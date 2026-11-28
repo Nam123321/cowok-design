@@ -19,6 +19,7 @@ import {
   forkConversationFromMessage,
   selectSdiClarificationVariant,
   sendSdiCompile,
+  sendStandaloneBotFleetTurn,
   type SendSdiCompileParams,
 } from "@/features/flow/utils/agent-chat-actions";
 import type { NodeSubSessionItem } from "../types";
@@ -91,25 +92,26 @@ async function ingestDetectedTurnSecrets(params: {
   for (const entry of params.compiledCheck.detectedSecrets) {
     const rcpt = await apiChatVault.ingestVaultSecret({
       sessionId: params.activeSid,
-      projectId: params.projectId ?? null,
+      projectId: params.projectId?.trim() || null,
       provider: entry.provider,
       rawSecretEnvelope: entry.rawSecretEnvelope,
       enterpriseLocalOnlyLock: params.localOnly,
     });
     receipts.push(rcpt);
   }
+  const cleanProjectId = params.projectId?.trim() || undefined;
   await sharedChatStore.persistAndAppend(
     params.sessionKey,
     params.activeSid,
     { id: `msg-${params.now}-${params.msgSuffix}`, sender: "human", text: displayCheck.redactedPreview, timestamp: params.formatTime(params.now), createdAtMs: params.now, nodeId: params.nodeId, vaultReceipt: receipts[0] },
-    params.projectId
+    cleanProjectId
   );
   for (const [idx, extra] of receipts.slice(1).entries()) {
     await sharedChatStore.persistAndAppend(
       params.sessionKey,
       params.activeSid,
       { id: `msg-${params.now}-${params.msgSuffix}-r${idx + 1}`, sender: "human", text: `[VAULTED:${extra.provider}] ${extra.presenterMask}`, timestamp: params.formatTime(params.now), createdAtMs: params.now, nodeId: params.nodeId, vaultReceipt: extra },
-      params.projectId
+      cleanProjectId
     );
   }
 }
@@ -147,12 +149,28 @@ function dispatchConversationTurn(opts: {
   clearInput: () => void;
   enterpriseLocalOnlyLock: boolean;
   setChatVaultError: (msg: string | null) => void;
+  activeAbortRef: React.MutableRefObject<AbortController | null>;
+  setIsProcessing: (processing: boolean) => void;
   coordinator: ReturnType<typeof useKeyedParallelCoordinator>;
   t: (k: string, f: string) => string;
   formatTime: (v: number) => string;
   formatNumber: (n: number) => string;
 }) {
-  const { sessionKey, inputValue, conv, lastSendRef, clearInput, enterpriseLocalOnlyLock, setChatVaultError, coordinator, t, formatTime, formatNumber } = opts;
+  const {
+    sessionKey,
+    inputValue,
+    conv,
+    lastSendRef,
+    clearInput,
+    enterpriseLocalOnlyLock,
+    setChatVaultError,
+    activeAbortRef,
+    setIsProcessing,
+    coordinator,
+    t,
+    formatTime,
+    formatNumber,
+  } = opts;
   if (!inputValue.trim() && conv.attachmentChips.length === 0) return;
   const { displayMessage, compiledPrompt } = composePromptWithAttachments(inputValue, conv.attachmentChips, conv.attachmentSnippets, t("chat.attachedFallback", "Đính kèm"));
   const sourceCommentId = extractSourceCommentId(conv.attachmentChips, conv.attachmentSnippets);
@@ -172,20 +190,28 @@ function dispatchConversationTurn(opts: {
   conv.onSendMessage?.(compiledPrompt);
   conv.onClearAttachments?.();
   clearInput();
-  if (!conv.projectId) {
-    const ackMsg = { id: `msg-standalone-${now}`, sender: "agent" as const, text: `${t("workbench.standaloneChatAck", "Đã ghi nhận trao đổi trong phiên độc lập")}: ${displayMessage}`, timestamp: formatTime(now), createdAtMs: now };
-    void sharedChatStore.persistAndAppend(sessionKey, activeSid, ackMsg, undefined).catch(() => { /* ignore when daemon is offline */ });
-    return;
-  }
-  if (primaryNode && conv.selectedNodes && conv.selectedNodes.length > 0 && UUID_RE.test(conv.projectId)) {
-    void dispatchNodeExecutionToDaemon({
-      projectId: conv.projectId, sessionId: conv.activeSessionId || "session-1", primaryNode: primaryNode as unknown as WorkbenchNode,
-      selectedNodeIds: conv.selectedNodes.map((n) => n.id), prompt: compiledPrompt, sourceCommentId, coordinator, t, formatNumber,
-      onAppendMsg: (m) => void sharedChatStore.persistAndAppend(sessionKey, activeSid, { id: m.id, sender: m.role === "user" ? "human" : "agent", text: m.content, timestamp: formatTime(m.timestamp), createdAtMs: m.timestamp, nodeId: m.nodeId, projectSeq: m.projectSeq, fencingToken: m.fencingToken, sdiClarification: m.sdiClarification }, conv.projectId).catch(() => {}),
-    });
-    return;
-  }
-  sendSdiCompile({ projectId: conv.projectId, targetKey: sessionKey, primaryNodeId: primaryNode?.id, sourceCommentId, sentPrompt: compiledPrompt, formatTime, formatNumber, t });
+
+  activeAbortRef.current?.abort();
+  const controller = new AbortController();
+  activeAbortRef.current = controller;
+  setIsProcessing(true);
+
+  const runPromise: Promise<unknown> = !conv.projectId
+    ? sendStandaloneBotFleetTurn({ sessionKey, activeSid, prompt: compiledPrompt, signal: controller.signal, formatTime, t })
+    : primaryNode && conv.selectedNodes && conv.selectedNodes.length > 0 && UUID_RE.test(conv.projectId)
+      ? dispatchNodeExecutionToDaemon({
+          projectId: conv.projectId, sessionId: conv.activeSessionId || "session-1", primaryNode: primaryNode as unknown as WorkbenchNode,
+          selectedNodeIds: conv.selectedNodes.map((n) => n.id), prompt: compiledPrompt, sourceCommentId, coordinator, t, formatNumber,
+          onAppendMsg: (m) => void sharedChatStore.persistAndAppend(sessionKey, activeSid, { id: m.id, sender: m.role === "user" ? "human" : "agent", text: m.content, timestamp: formatTime(m.timestamp), createdAtMs: m.timestamp, nodeId: m.nodeId, projectSeq: m.projectSeq, fencingToken: m.fencingToken, sdiClarification: m.sdiClarification }, conv.projectId).catch(() => {}),
+        })
+      : sendSdiCompile({ projectId: conv.projectId, sessionId: activeSid, targetKey: sessionKey, primaryNodeId: primaryNode?.id, sourceCommentId, sentPrompt: compiledPrompt, signal: controller.signal, formatTime, formatNumber, t });
+
+  void Promise.resolve(runPromise).finally(() => {
+    if (activeAbortRef.current === controller) {
+      activeAbortRef.current = null;
+      setIsProcessing(false);
+    }
+  });
 }
 
 export function useAgentChatConversation(opts: UseAgentChatConversationOpts) {
@@ -202,8 +228,10 @@ export function useAgentChatConversation(opts: UseAgentChatConversationOpts) {
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [enterpriseLocalOnlyLock, setEnterpriseLocalOnlyLock] = useState(false);
   const [chatVaultError, setChatVaultError] = useState<string | null>(null);
+  const [isProcessing, setIsProcessing] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const lastSendRef = useRef<{ at: number; displayMessage: string } | null>(null);
+  const activeAbortRef = useRef<AbortController | null>(null);
   const shared = sharedChatStore.getMessages(sessionKey);
   const messages = useMemo(() => [initialGreeting, ...shared.map((m) => ({ id: m.id, sender: m.sender, text: m.text, timestamp: m.timestamp, vaultReceipt: m.vaultReceipt ?? null, sdiClarification: m.sdiClarification }))], [initialGreeting, snap.version, sessionKey]);
   const inputValue = sharedChatStore.getDraft(sessionKey);
@@ -239,7 +267,21 @@ export function useAgentChatConversation(opts: UseAgentChatConversationOpts) {
 
   const handleScrollMessages = (e: React.UIEvent<HTMLDivElement>) => setShowScrollBottom(e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight > SCROLL_BOTTOM_THRESHOLD_PX);
   const scrollToBottom = () => { messagesEndRef.current?.scrollIntoView?.({ behavior: "smooth" }); setShowScrollBottom(false); };
-  const handleSend = () => dispatchConversationTurn({ sessionKey, inputValue, conv: opts, lastSendRef, clearInput: () => setInputValue(""), enterpriseLocalOnlyLock, setChatVaultError, coordinator, t, formatTime, formatNumber });
+  const handleSend = () => dispatchConversationTurn({ sessionKey, inputValue, conv: opts, lastSendRef, clearInput: () => setInputValue(""), enterpriseLocalOnlyLock, setChatVaultError, activeAbortRef, setIsProcessing, coordinator, t, formatTime, formatNumber });
+  const handleStop = () => {
+    const controller = activeAbortRef.current;
+    activeAbortRef.current = null;
+    controller?.abort();
+    setIsProcessing(false);
+    const ts = Date.now();
+    sharedChatStore.appendMessage(sessionKey, {
+      id: `msg-stopped-${ts}`,
+      sender: "agent",
+      text: t("chat.stoppedNotice", "Đã dừng phản hồi theo yêu cầu của bạn."),
+      timestamp: formatTime(ts),
+      createdAtMs: ts,
+    });
+  };
   const handleForkFromMessage = (msg: ChatMessage) => forkConversationFromMessage({ projectId: opts.projectId, sourceSessionId: opts.activeSessionId, messageId: msg.id });
   const handleReplaceVaultReceipt = async (receiptId: string, nextSecret: string) => {
     const existing = sharedChatStore.getMessages(sessionKey).find((m) => m.vaultReceipt?.receiptId === receiptId)?.vaultReceipt;
@@ -253,7 +295,7 @@ export function useAgentChatConversation(opts: UseAgentChatConversationOpts) {
     sharedChatStore.updateVaultReceipt(sessionKey, receiptId, null);
   };
 
-  return { messages, inputValue, setInputValue, showScrollBottom, messagesEndRef, handleScrollMessages, scrollToBottom, handleSend, handleSelectSdiVariant, handleForkFromMessage, handleReplaceVaultReceipt, handleRevokeVaultReceipt, enterpriseLocalOnlyLock, setEnterpriseLocalOnlyLock, chatVaultError, setChatVaultError };
+  return { messages, inputValue, setInputValue, showScrollBottom, messagesEndRef, handleScrollMessages, scrollToBottom, handleSend, handleStop, isProcessing, handleSelectSdiVariant, handleForkFromMessage, handleReplaceVaultReceipt, handleRevokeVaultReceipt, enterpriseLocalOnlyLock, setEnterpriseLocalOnlyLock, chatVaultError, setChatVaultError };
 }
 
 export function useV7NodeSubSessions(projectId?: string, activeSessionId?: string) {

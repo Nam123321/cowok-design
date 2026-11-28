@@ -1,9 +1,14 @@
-// @story 07.2, 07.3
-// @implements AC-01, AC-02, AC-03, AC-04
+// @story 07.2, 07.3, 15.2
+// @implements AC-01, AC-02, AC-03, AC-04, AC-05, AC-06, AC-07
 import React, { useState } from "react";
 import { BrandIcon } from "../../components/ui/BrandIcon";
 import { useFormatter } from "../../hooks/useFormatter";
 import { useTranslation } from "../../hooks/useTranslation";
+import type {
+  CanvaImportJobStatus,
+  CanvaReadyExportData,
+  FigmaSceneData,
+} from "../../lib/validations/multi-tool-export";
 import {
   type HtmlBundleExportData,
   type PptxExportData,
@@ -13,7 +18,7 @@ import {
   SAFE_RELATIVE_INSTALL_ACTION_REGEX,
   type VectorPdfExportData,
 } from "../../lib/validations/split-export";
-import type { SplitExportActiveFormat } from "./useSplitExport";
+import type { FigmaPreflightErrorState, SplitExportActiveFormat } from "./useSplitExport";
 
 const BYTES_PER_KB = 1024;
 const BYTES_PER_MB = BYTES_PER_KB * BYTES_PER_KB;
@@ -26,6 +31,7 @@ const FONT_WEIGHT_SEMIBOLD = 600;
 const LINE_HEIGHT_TIGHT = 1.35;
 const LINE_HEIGHT_SNUG = 1.4;
 const LINE_HEIGHT_NORMAL = 1.45;
+const MS_PER_SECOND = 1000;
 const LINE_HEIGHT_RELAXED = 1.5;
 
 type TranslateFn = (
@@ -35,6 +41,26 @@ type TranslateFn = (
 ) => string;
 
 type FormatNumberFn = (val: number, decimals?: number) => string;
+type FormatTimeFn = (dateInput?: Date | number | string) => string;
+
+const CANVA_STATUS_I18N: Record<CanvaImportJobStatus["status"], { key: string; fallback: string }> = {
+  queued: { key: "splitExport.canvaStatus.queued", fallback: "Đang xếp hàng" },
+  uploading: { key: "splitExport.canvaStatus.uploading", fallback: "Đang tải lên Canva" },
+  polling: { key: "splitExport.canvaStatus.polling", fallback: "Đang xử lý trên Canva" },
+  completed: { key: "splitExport.canvaStatus.completed", fallback: "Đã sẵn sàng trên Canva" },
+  failed_retryable: { key: "splitExport.canvaStatus.failed_retryable", fallback: "Tạm nghẽn, có thể thử lại" },
+  failed_terminal: { key: "splitExport.canvaStatus.failed_terminal", fallback: "Không thể đồng bộ" },
+};
+
+function getSafeHttpsDesignUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
 
 const WARNING_I18N_MAP: Record<PptxFidelityWarningCode, { key: string; fallback: string }> = {
   BACKDROP_FILTER_RASTERIZED: {
@@ -107,11 +133,21 @@ export interface SharePresentPanelProps {
   pdfResult: VectorPdfExportData | null;
   pptxResult: PptxExportData | null;
   pptxPluginInstalled: boolean;
+  pptxComingSoon?: boolean;
   pptxExportMode?: PptxExportMode;
+  figmaSceneResult?: FigmaSceneData | null;
+  figmaPreflightError?: FigmaPreflightErrorState | null;
+  canvaReadyResult?: CanvaReadyExportData | null;
+  canvaImportJob?: CanvaImportJobStatus | null;
+  airgappedMode?: boolean;
+  canvaConnectPluginEnabled?: boolean;
   onPptxExportModeChange?: (mode: PptxExportMode) => void;
   onExportOfflineHtml: () => void;
   onExportVectorPdf: () => void;
   onExportPptx: (mode?: PptxExportMode) => void;
+  onExportFigmaScene?: () => void;
+  onExportCanvaReady?: () => void;
+  onImportToCanva?: () => void;
   onNavigatePluginInstall?: (installAction: string) => void;
 }
 
@@ -404,6 +440,7 @@ const PptxLegacyInstallGuide: React.FC<{
 const PptxExportCard: React.FC<{
   pptxResult: PptxExportData | null;
   pptxPluginInstalled: boolean;
+  pptxComingSoon: boolean;
   controlledMode?: PptxExportMode;
   onModeChange?: (mode: PptxExportMode) => void;
   activeFormat: SplitExportActiveFormat;
@@ -412,37 +449,325 @@ const PptxExportCard: React.FC<{
   onNavigatePluginInstall?: (installAction: string) => void;
   formatNumber: FormatNumberFn;
   t: TranslateFn;
-}> = ({ pptxResult, pptxPluginInstalled, controlledMode, onModeChange, activeFormat, isBusy, onExportPptx, onNavigatePluginInstall, formatNumber, t }) => {
+}> = ({ pptxResult, pptxPluginInstalled, pptxComingSoon, controlledMode, onModeChange, activeFormat, isBusy, onExportPptx, onNavigatePluginInstall, formatNumber, t }) => {
   const [localMode, setLocalMode] = useState<PptxExportMode>("editable");
   const effectiveMode = controlledMode ?? localMode;
   const handleModeChange = (next: PptxExportMode) => {
     setLocalMode(next);
     onModeChange?.(next);
   };
-  const showInstallGuide = pptxResult !== null && !pptxResult.pluginInstalled;
+  const showInstallGuide = !pptxComingSoon && pptxResult !== null && !pptxResult.pluginInstalled;
+  const effectiveDisabled = pptxComingSoon || isBusy;
 
   return (
-    <article style={cardStyle} data-testid="export-card-pptx">
+    <article
+      style={pptxComingSoon ? { ...cardStyle, opacity: 0.72 } : cardStyle}
+      data-testid="export-card-pptx"
+      data-status={pptxComingSoon ? "coming-soon" : "active"}
+    >
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "14px", alignItems: "start" }}>
         <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-          <span style={pillBadgeStyle} data-plugin-active={pptxPluginInstalled ? "true" : "false"}>
+          <span style={pillBadgeStyle} data-plugin-active={pptxComingSoon ? "false" : pptxPluginInstalled ? "true" : "false"}>
             <BrandIcon name="layers" size={ICON_XS} />
-            {t("splitExport.pptxBuiltInBadge", "Tích hợp sẵn • 16:9")}
+            {pptxComingSoon
+              ? t("splitExport.pptxComingSoonBadge", "Sắp ra mắt • Tạm ẩn")
+              : t("splitExport.pptxBuiltInBadge", "Tích hợp sẵn • 16:9")}
           </span>
           <h4 style={titleStyle}>{t("splitExport.pptxTitle", "Tệp PowerPoint (.pptx)")}</h4>
           <p style={descStyle}>
-            {t("splitExport.pptxBuiltInDesc", "Xuất trực tiếp tệp trình chiếu tương thích PowerPoint, Keynote và Google Slides mà không cần cài thêm phần mềm.")}
+            {pptxComingSoon
+              ? t(
+                  "splitExport.pptxComingSoonDesc",
+                  "Tính năng xuất PowerPoint (.pptx) đang được hoàn thiện độ chuẩn bố cục và tạm chuyển về trạng thái Sắp ra mắt để đánh giá chất lượng trước khi mở lại."
+                )
+              : t("splitExport.pptxBuiltInDesc", "Xuất trực tiếp tệp trình chiếu tương thích PowerPoint, Keynote và Google Slides mà không cần cài thêm phần mềm.")}
           </p>
-          <PptxModeSelector mode={effectiveMode} disabled={isBusy} onSelect={handleModeChange} t={t} />
-          <button type="button" style={primaryBtnStyle} disabled={isBusy} onClick={() => onExportPptx(effectiveMode)} data-ff-id="export-pptx-btn" data-testid="export-pptx-btn">
-            {activeFormat === "pptx" ? t("splitExport.pptxExportingBtn", "Đang tạo tệp PowerPoint...") : t("splitExport.exportPptxBtn", "Xuất PowerPoint (.pptx)")}
+          <PptxModeSelector mode={effectiveMode} disabled={effectiveDisabled} onSelect={handleModeChange} t={t} />
+          <button
+            type="button"
+            style={effectiveDisabled ? { ...primaryBtnStyle, opacity: 0.55, cursor: "not-allowed" } : primaryBtnStyle}
+            disabled={effectiveDisabled}
+            onClick={() => {
+              if (!pptxComingSoon) onExportPptx(effectiveMode);
+            }}
+            data-ff-id="export-pptx-btn"
+            data-testid="export-pptx-btn"
+          >
+            {pptxComingSoon
+              ? t("splitExport.pptxComingSoonBtn", "Sắp ra mắt (Đang hoàn thiện)")
+              : activeFormat === "pptx"
+              ? t("splitExport.pptxExportingBtn", "Đang tạo tệp PowerPoint...")
+              : t("splitExport.exportPptxBtn", "Xuất PowerPoint (.pptx)")}
           </button>
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
           <PptxLimitationsNotice t={t} />
           {showInstallGuide && <PptxLegacyInstallGuide installAction={pptxResult.installAction} onNavigatePluginInstall={onNavigatePluginInstall} t={t} />}
-          {pptxResult && pptxResult.pluginInstalled && <PptxFidelitySummary pptxResult={pptxResult} formatNumber={formatNumber} t={t} />}
+          {!pptxComingSoon && pptxResult && pptxResult.pluginInstalled && (
+            <PptxFidelitySummary pptxResult={pptxResult} formatNumber={formatNumber} t={t} />
+          )}
         </div>
+      </div>
+    </article>
+  );
+};
+
+const FigmaSceneCard: React.FC<{
+  figmaSceneResult: FigmaSceneData | null;
+  figmaPreflightError: FigmaPreflightErrorState | null;
+  activeFormat: SplitExportActiveFormat;
+  isBusy: boolean;
+  onExportFigmaScene?: () => void;
+  formatNumber: FormatNumberFn;
+  t: TranslateFn;
+}> = ({
+  figmaSceneResult,
+  figmaPreflightError,
+  activeFormat,
+  isBusy,
+  onExportFigmaScene,
+  formatNumber,
+  t,
+}) => (
+  <article style={cardStyle} data-testid="export-figma-scene-card" data-ff-id="export-figma-scene-card">
+    <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+      <span style={{ ...pillBadgeStyle, backgroundColor: "var(--bg-subtle)", color: "var(--text-primary)" }}>
+        <BrandIcon name="layers" size={ICON_XS} />
+        {t("splitExport.figmaSceneBadge", "Figma Scene Graph v2 • 1440×900")}
+      </span>
+      <h4 style={titleStyle}>{t("splitExport.figmaSceneTitle", "Xuất cho Figma (Scene Graph)")}</h4>
+      <p style={descStyle}>
+        {t(
+          "splitExport.figmaSceneDesc",
+          "Chạy preflight font & bố cục tại 1440×900 để xuất .cowok-figma.json (Auto Layout + Variables) kèm plugin nhập vào Figma."
+        )}
+      </p>
+    </div>
+
+    {figmaPreflightError && (
+      <div
+        style={{
+          ...receiptBoxStyle,
+          border: "1px solid var(--state-warning)",
+          backgroundColor: "var(--state-warning-soft)",
+          color: "var(--text-primary)",
+        }}
+        data-testid="figma-missing-fonts-list"
+      >
+        <strong>{figmaPreflightError.message}</strong>
+        {figmaPreflightError.missingFonts.length > 0 && (
+          <ul style={{ margin: 0, paddingLeft: "16px" }}>
+            {figmaPreflightError.missingFonts.map((mf, idx) => (
+              <li key={`${mf.nodeId}-${idx}`}>{mf.remediation}</li>
+            ))}
+          </ul>
+        )}
+        {figmaPreflightError.unresolvedCssErrors.length > 0 && (
+          <ul style={{ margin: 0, paddingLeft: "16px" }}>
+            {figmaPreflightError.unresolvedCssErrors.map((errMsg, idx) => (
+              <li key={`css-${idx}`}>{errMsg}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+    )}
+
+    {figmaSceneResult && (
+      <div
+        style={receiptBoxStyle}
+        data-testid="figma-awaiting-import-steps"
+        data-figma-state={figmaSceneResult.scene.state}
+      >
+        <strong style={{ color: "var(--state-success)" }}>
+          {figmaSceneResult.scene.fileName} •{" "}
+          {t("splitExport.figmaAwaitingImportLabel", "Chờ nhập vào Figma")}
+        </strong>
+        <span>
+          {t("splitExport.figmaFontsCheckedCount", "Đã kiểm tra {{count}} phông chữ", {
+            count: formatNumber(figmaSceneResult.scene.fontsRequired.length),
+          })}
+        </span>
+        <ol style={{ margin: 0, paddingLeft: "16px", display: "flex", flexDirection: "column", gap: "2px" }}>
+          <li>{t("splitExport.figmaStep1", "Tải tệp .cowok-figma.json v2 vừa tạo.")}</li>
+          <li>{t("splitExport.figmaStep2", "Mở plugin Cowok Figma Dev Importer trong Figma và nạp tệp.")}</li>
+          <li>{t("splitExport.figmaStep3", "Chạy figma-compare để xác nhận khớp hình ảnh (verified-editable).")}</li>
+        </ol>
+      </div>
+    )}
+
+    <button
+      type="button"
+      style={secondaryBtnStyle}
+      disabled={isBusy || !onExportFigmaScene}
+      onClick={() => onExportFigmaScene?.()}
+      data-ff-id="export-figma-scene-btn"
+      data-testid="export-figma-scene-btn"
+    >
+      {activeFormat === "figma-scene"
+        ? t("splitExport.packagingBtn", "Đang đóng gói...")
+        : t("splitExport.exportFigmaSceneBtn", "Xuất Figma Scene (.json)")}
+    </button>
+  </article>
+);
+
+const CanvaExportCard: React.FC<{
+  canvaReadyResult: CanvaReadyExportData | null;
+  canvaImportJob: CanvaImportJobStatus | null;
+  airgappedMode: boolean;
+  canvaConnectPluginEnabled: boolean;
+  activeFormat: SplitExportActiveFormat;
+  isBusy: boolean;
+  onExportCanvaReady?: () => void;
+  onImportToCanva?: () => void;
+  formatHumanSize: (bytes: number) => string;
+  formatNumber: FormatNumberFn;
+  formatTime: FormatTimeFn;
+  t: TranslateFn;
+}> = ({
+  canvaReadyResult,
+  canvaImportJob,
+  airgappedMode,
+  canvaConnectPluginEnabled,
+  activeFormat,
+  isBusy,
+  onExportCanvaReady,
+  onImportToCanva,
+  formatHumanSize,
+  formatNumber,
+  formatTime,
+  t,
+}) => {
+  const tier2Blocked = airgappedMode || !canvaConnectPluginEnabled;
+  const isRetryable = canvaImportJob?.status === "failed_retryable";
+  const safeDesignUrl = getSafeHttpsDesignUrl(canvaImportJob?.designUrl);
+  const statusMeta = canvaImportJob ? CANVA_STATUS_I18N[canvaImportJob.status] : null;
+  const showNextPoll =
+    canvaImportJob &&
+    (canvaImportJob.status === "polling" || canvaImportJob.status === "failed_retryable") &&
+    typeof canvaImportJob.nextPollAt === "number" &&
+    canvaImportJob.nextPollAt > 0;
+  const pollWaitSecs = showNextPoll
+    ? Math.max(0, Math.ceil((canvaImportJob.nextPollAt! - Date.now()) / MS_PER_SECOND))
+    : 0;
+
+  return (
+    <article style={cardStyle} data-testid="export-canva-ready-card" data-ff-id="export-canva-ready-card">
+      <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+        <span style={pillBadgeStyle}>
+          <BrandIcon name="deploy" size={ICON_XS} />
+          {t("splitExport.canvaReadyBadge", "Tier 1 Nội bộ • <= 300 MB")}
+        </span>
+        <h4 style={titleStyle}>{t("splitExport.canvaReadyTitle", "Gói Canva-Ready (2 Tầng)")}</h4>
+        <p style={descStyle}>
+          {t(
+            "splitExport.canvaReadyDesc",
+            "Tier 1 xuất .pptx shape phẳng tách lớp nền kính mờ dưới chữ chỉnh sửa được + bộ vector PDF/SVG hoàn toàn ngoại tuyến."
+          )}
+        </p>
+      </div>
+
+      {canvaReadyResult && (
+        <div style={receiptBoxStyle} data-testid="canva-ready-receipt">
+          <strong style={{ color: "var(--state-success)" }}>
+            {canvaReadyResult.bundle.pptxFileName} ({formatHumanSize(canvaReadyResult.bundle.pptxByteSize)})
+          </strong>
+          <span>
+            {t("splitExport.canvaOfflineFontCount", "{{fonts}} phông ánh xạ ngoại tuyến • {{plates}} lớp nền tách", {
+              fonts: formatNumber(canvaReadyResult.bundle.fontMappings.length),
+              plates: formatNumber(canvaReadyResult.bundle.separatedBackdropPlatesCount),
+            })}
+          </span>
+          <span>
+            {t("splitExport.canvaAssetKitCount", "Bộ vector đính kèm: {{count}} tệp", {
+              count: formatNumber(canvaReadyResult.bundle.assetKit.length),
+            })}
+          </span>
+        </div>
+      )}
+
+      <button
+        type="button"
+        style={primaryBtnStyle}
+        disabled={isBusy || !onExportCanvaReady}
+        onClick={() => onExportCanvaReady?.()}
+        data-ff-id="export-canva-ready-btn"
+        data-testid="export-canva-ready-btn"
+      >
+        {activeFormat === "canva-ready"
+          ? t("splitExport.packagingBtn", "Đang đóng gói...")
+          : t("splitExport.exportCanvaReadyBtn", "Tải gói Canva-Ready (Offline)")}
+      </button>
+
+      <div
+        style={{
+          borderTop: "1px solid var(--border-subtle)",
+          paddingTop: "10px",
+          display: "flex",
+          flexDirection: "column",
+          gap: "8px",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+          <strong style={{ fontSize: "12.5px", color: "var(--text-primary)" }}>
+            {t("splitExport.canvaConnectTier2Title", "Tier 2: Đẩy lên Canva (Plugin tùy chọn)")}
+          </strong>
+          {airgappedMode && (
+            <span
+              style={{ ...pillBadgeStyle, backgroundColor: "var(--state-warning-soft)", color: "var(--state-warning)" }}
+              data-testid="canva-airgapped-badge"
+            >
+              <BrandIcon name="warning" size={ICON_XS} />
+              {t("splitExport.canvaAirgappedLock", "Khóa Air-Gapped")}
+            </span>
+          )}
+          {!airgappedMode && !canvaConnectPluginEnabled && (
+            <span
+              style={{ ...pillBadgeStyle, backgroundColor: "var(--bg-subtle)", color: "var(--text-secondary)" }}
+              data-testid="canva-plugin-disabled-badge"
+            >
+              {t("splitExport.canvaPluginDisabledBadge", "Chưa bật tiện ích")}
+            </span>
+          )}
+        </div>
+
+        {canvaImportJob && statusMeta && (
+          <div style={receiptBoxStyle} data-testid="canva-import-job-status" data-job-status={canvaImportJob.status}>
+            <span>
+              {t("splitExport.canvaJobStatusLabel", "Trạng thái:")}{" "}
+              <strong>{t(statusMeta.key, statusMeta.fallback)}</strong>
+            </span>
+            {showNextPoll && (
+              <span>
+                {t("splitExport.canvaNextPollLabel", "Kiểm tra lại lúc {{time}} ({{seconds}}s)", {
+                  time: formatTime(canvaImportJob.nextPollAt),
+                  seconds: formatNumber(pollWaitSecs),
+                })}
+              </span>
+            )}
+            {safeDesignUrl && (
+              <a href={safeDesignUrl} target="_blank" rel="noreferrer" style={{ color: "var(--action-primary)" }}>
+                {t("splitExport.canvaOpenDesignLink", "Mở thiết kế trên Canva")}
+              </a>
+            )}
+          </div>
+        )}
+
+        <button
+          type="button"
+          style={tier2Blocked ? { ...secondaryBtnStyle, opacity: 0.55, cursor: "not-allowed" } : secondaryBtnStyle}
+          disabled={isBusy || tier2Blocked || !onImportToCanva}
+          onClick={() => {
+            if (!tier2Blocked) onImportToCanva?.();
+          }}
+          data-ff-id="export-canva-connect-btn"
+          data-testid="export-canva-connect-btn"
+        >
+          {activeFormat === "canva-connect"
+            ? t("splitExport.canvaPushingBtn", "Đang đồng bộ lên Canva...")
+            : isRetryable
+            ? t("splitExport.canvaRetryPushBtn", "Thử đẩy lại lên Canva")
+            : t("splitExport.canvaPushBtn", "Đẩy lên Canva (OAuth)")}
+        </button>
       </div>
     </article>
   );
@@ -455,16 +780,27 @@ export const SharePresentPanel: React.FC<SharePresentPanelProps> = ({
   pdfResult,
   pptxResult,
   pptxPluginInstalled,
+  pptxComingSoon = false,
   pptxExportMode,
+  figmaSceneResult = null,
+  figmaPreflightError = null,
+  canvaReadyResult = null,
+  canvaImportJob = null,
+  airgappedMode = false,
+  canvaConnectPluginEnabled = false,
   onPptxExportModeChange,
   onExportOfflineHtml,
   onExportVectorPdf,
   onExportPptx,
+  onExportFigmaScene,
+  onExportCanvaReady,
+  onImportToCanva,
   onNavigatePluginInstall,
 }) => {
   const { t, locale } = useTranslation();
-  const { formatNumber } = useFormatter({ locale });
+  const { formatNumber, formatTime } = useFormatter({ locale });
   const isBusy = activeFormat !== null || disabled;
+  const formatHumanSize = (bytes: number) => formatHumanFileSize(bytes, formatNumber, t);
 
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: "12px" }} aria-label={t("splitExport.sharePresentTab", "Chia sẻ & Trình chiếu")} data-ff-id="share-present-panel" data-testid="share-present-panel">
@@ -475,9 +811,35 @@ export const SharePresentPanel: React.FC<SharePresentPanelProps> = ({
         <OfflineHtmlCard htmlResult={htmlResult} activeFormat={activeFormat} isBusy={isBusy} onExport={onExportOfflineHtml} formatNumber={formatNumber} t={t} />
         <VectorPdfCard pdfResult={pdfResult} activeFormat={activeFormat} isBusy={isBusy} onExport={onExportVectorPdf} formatNumber={formatNumber} t={t} />
       </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "12px" }}>
+        <FigmaSceneCard
+          figmaSceneResult={figmaSceneResult}
+          figmaPreflightError={figmaPreflightError}
+          activeFormat={activeFormat}
+          isBusy={isBusy}
+          onExportFigmaScene={onExportFigmaScene}
+          formatNumber={formatNumber}
+          t={t}
+        />
+        <CanvaExportCard
+          canvaReadyResult={canvaReadyResult}
+          canvaImportJob={canvaImportJob}
+          airgappedMode={airgappedMode}
+          canvaConnectPluginEnabled={canvaConnectPluginEnabled}
+          activeFormat={activeFormat}
+          isBusy={isBusy}
+          onExportCanvaReady={onExportCanvaReady}
+          onImportToCanva={onImportToCanva}
+          formatHumanSize={formatHumanSize}
+          formatNumber={formatNumber}
+          formatTime={formatTime}
+          t={t}
+        />
+      </div>
       <PptxExportCard
         pptxResult={pptxResult}
         pptxPluginInstalled={pptxPluginInstalled}
+        pptxComingSoon={pptxComingSoon}
         controlledMode={pptxExportMode}
         onModeChange={onPptxExportModeChange}
         activeFormat={activeFormat}

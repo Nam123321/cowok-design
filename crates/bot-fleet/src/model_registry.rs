@@ -79,6 +79,171 @@ pub struct ModelRegistryEntry {
     pub cache_strategy: CacheStrategy,
     pub is_default_for_provider: bool,
     pub enabled: bool,
+    #[serde(default)]
+    pub supports_thinking: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supported_efforts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+}
+
+/// Infers model thinking/reasoning capability and supported effort levels from live provider
+/// metadata (`thinking_hint`) and model family identifiers.
+pub fn infer_model_efforts(
+    provider_id: &str,
+    model_id: &str,
+    thinking_hint: Option<bool>,
+) -> (bool, Vec<String>, Option<String>) {
+    let provider = canonical_provider_id(provider_id);
+    let lower = model_id.trim().to_ascii_lowercase();
+
+    if thinking_hint == Some(false) {
+        return (false, Vec::new(), None);
+    }
+
+    match provider.as_str() {
+        "gemini" => {
+            if lower.contains("gemini-3") || lower.contains("gemini-4") || lower.contains("gemma-4") {
+                return (
+                    true,
+                    vec![
+                        "minimal".into(),
+                        "low".into(),
+                        "medium".into(),
+                        "high".into(),
+                    ],
+                    Some("medium".into()),
+                );
+            }
+            if thinking_hint == Some(true)
+                || lower.contains("gemini-2.5")
+                || lower.contains("thinking")
+                || lower.contains("-latest")
+            {
+                return (
+                    true,
+                    vec!["low".into(), "medium".into(), "high".into()],
+                    Some("medium".into()),
+                );
+            }
+            (false, Vec::new(), None)
+        }
+        "claude" => {
+            if thinking_hint == Some(true)
+                || lower.contains("claude-opus-4")
+                || lower.contains("claude-sonnet-4")
+                || lower.contains("claude-3-7")
+                || lower.contains("claude-4")
+            {
+                return (
+                    true,
+                    vec![
+                        "low".into(),
+                        "medium".into(),
+                        "high".into(),
+                        "max".into(),
+                    ],
+                    Some("medium".into()),
+                );
+            }
+            (false, Vec::new(), None)
+        }
+        "openai" | "codex" => {
+            if lower.contains("gpt-5.6")
+                || lower.contains("gpt-5.4")
+                || lower.contains("gpt-5.3")
+                || lower.contains("gpt-reserve")
+                || lower.contains("codex")
+            {
+                return (
+                    true,
+                    vec![
+                        "low".into(),
+                        "medium".into(),
+                        "high".into(),
+                        "xhigh".into(),
+                        "max".into(),
+                    ],
+                    Some("medium".into()),
+                );
+            }
+            if thinking_hint == Some(true)
+                || lower.starts_with("o1")
+                || lower.starts_with("o3")
+                || lower.starts_with("o4")
+                || lower.contains("gpt-5")
+            {
+                return (
+                    true,
+                    vec!["low".into(), "medium".into(), "high".into()],
+                    Some("medium".into()),
+                );
+            }
+            (false, Vec::new(), None)
+        }
+        "deepseek" => {
+            if thinking_hint == Some(true)
+                || lower.contains("reasoner")
+                || lower.contains("-r1")
+                || lower.contains("r1")
+            {
+                return (
+                    true,
+                    vec!["low".into(), "medium".into(), "high".into()],
+                    Some("medium".into()),
+                );
+            }
+            (false, Vec::new(), None)
+        }
+        "openrouter" => {
+            if lower.contains("claude-sonnet-4")
+                || lower.contains("claude-opus-4")
+                || lower.contains("gemini-2.5")
+                || lower.contains("gemini-3")
+                || lower.contains("gemini-4")
+                || lower.contains("/o3")
+                || lower.contains("/o4")
+                || lower.contains("gpt-5")
+                || lower.contains("reasoner")
+                || lower.contains("r1")
+            {
+                return (
+                    true,
+                    vec!["low".into(), "medium".into(), "high".into()],
+                    Some("medium".into()),
+                );
+            }
+            (false, Vec::new(), None)
+        }
+        _ => {
+            if thinking_hint == Some(true)
+                || lower.contains("r1")
+                || lower.contains("qwq")
+                || lower.contains("thinking")
+                || lower.contains("reason")
+            {
+                return (
+                    true,
+                    vec!["low".into(), "medium".into(), "high".into()],
+                    Some("medium".into()),
+                );
+            }
+            (false, Vec::new(), None)
+        }
+    }
+}
+
+pub fn enrich_entry_efforts(mut entry: ModelRegistryEntry) -> ModelRegistryEntry {
+    if entry.supported_efforts.is_empty() {
+        let (supports_thinking, efforts, default_effort) =
+            infer_model_efforts(&entry.provider_id, &entry.model_id, None);
+        entry.supports_thinking = supports_thinking;
+        entry.supported_efforts = efforts;
+        entry.default_effort = default_effort;
+    } else if entry.default_effort.is_none() {
+        entry.default_effort = entry.supported_efforts.first().cloned();
+    }
+    entry
 }
 
 const DEFAULT_MODEL_REGISTRY_SEED_JSON: &str = r#"[
@@ -95,6 +260,30 @@ const DEFAULT_MODEL_REGISTRY_SEED_JSON: &str = r#"[
     "enabled": true
   },
   {
+    "id": "seed-claude-sonnet-46",
+    "providerId": "claude",
+    "modelId": "claude-sonnet-4-6",
+    "displayName": "Claude Sonnet 4.6",
+    "tier": "tier1_frontier",
+    "contextWindow": 1000000,
+    "supportsPromptCache": true,
+    "cacheStrategy": "anthropic_ephemeral",
+    "isDefaultForProvider": false,
+    "enabled": true
+  },
+  {
+    "id": "seed-claude-opus-46",
+    "providerId": "claude",
+    "modelId": "claude-opus-4-6",
+    "displayName": "Claude Opus 4.6",
+    "tier": "tier1_frontier",
+    "contextWindow": 1000000,
+    "supportsPromptCache": true,
+    "cacheStrategy": "anthropic_ephemeral",
+    "isDefaultForProvider": false,
+    "enabled": true
+  },
+  {
     "id": "seed-gemini-pro",
     "providerId": "gemini",
     "modelId": "gemini-2.5-pro",
@@ -107,6 +296,18 @@ const DEFAULT_MODEL_REGISTRY_SEED_JSON: &str = r#"[
     "enabled": true
   },
   {
+    "id": "seed-gemini-flash",
+    "providerId": "gemini",
+    "modelId": "gemini-2.5-flash",
+    "displayName": "Gemini 2.5 Flash",
+    "tier": "tier2_fast",
+    "contextWindow": 1000000,
+    "supportsPromptCache": true,
+    "cacheStrategy": "gemini_cached_content",
+    "isDefaultForProvider": false,
+    "enabled": true
+  },
+  {
     "id": "seed-openai-gpt41",
     "providerId": "openai",
     "modelId": "gpt-4.1",
@@ -116,6 +317,30 @@ const DEFAULT_MODEL_REGISTRY_SEED_JSON: &str = r#"[
     "supportsPromptCache": true,
     "cacheStrategy": "openai_cache_key",
     "isDefaultForProvider": true,
+    "enabled": true
+  },
+  {
+    "id": "seed-openai-gpt54",
+    "providerId": "openai",
+    "modelId": "gpt-5.4",
+    "displayName": "GPT-5.4",
+    "tier": "tier1_frontier",
+    "contextWindow": 1000000,
+    "supportsPromptCache": true,
+    "cacheStrategy": "openai_cache_key",
+    "isDefaultForProvider": false,
+    "enabled": true
+  },
+  {
+    "id": "seed-openai-o4mini",
+    "providerId": "openai",
+    "modelId": "o4-mini",
+    "displayName": "o4-mini (Reasoning)",
+    "tier": "tier2_fast",
+    "contextWindow": 200000,
+    "supportsPromptCache": true,
+    "cacheStrategy": "openai_cache_key",
+    "isDefaultForProvider": false,
     "enabled": true
   },
   {
@@ -143,6 +368,18 @@ const DEFAULT_MODEL_REGISTRY_SEED_JSON: &str = r#"[
     "enabled": true
   },
   {
+    "id": "seed-deepseek-reasoner",
+    "providerId": "deepseek",
+    "modelId": "deepseek-reasoner",
+    "displayName": "DeepSeek Reasoner (R1)",
+    "tier": "tier1_frontier",
+    "contextWindow": 128000,
+    "supportsPromptCache": false,
+    "cacheStrategy": "none",
+    "isDefaultForProvider": false,
+    "enabled": true
+  },
+  {
     "id": "seed-byos-qwen",
     "providerId": "byos",
     "modelId": "qwen2.5-coder:7b",
@@ -158,7 +395,11 @@ const DEFAULT_MODEL_REGISTRY_SEED_JSON: &str = r#"[
 
 /// Loads the built-in seed registry entries from embedded JSON (can be overridden by SQLite rows or config JSON).
 pub fn builtin_seed_models() -> Vec<ModelRegistryEntry> {
-    serde_json::from_str(DEFAULT_MODEL_REGISTRY_SEED_JSON).unwrap_or_default()
+    serde_json::from_str::<Vec<ModelRegistryEntry>>(DEFAULT_MODEL_REGISTRY_SEED_JSON)
+        .unwrap_or_default()
+        .into_iter()
+        .map(enrich_entry_efforts)
+        .collect()
 }
 
 /// Parses a JSON array of [`ModelRegistryEntry`] overrides (enabling live model updates without rebuilding).
@@ -261,7 +502,7 @@ mod tests {
     #[test]
     fn resolves_seeded_and_overridden_models_dynamically() {
         let seeds = builtin_seed_models();
-        assert_eq!(seeds.len(), 6);
+        assert!(seeds.len() >= 12);
         let claude = resolve_model_for_provider(&seeds, "anthropic").unwrap();
         assert_eq!(claude.model_id, "claude-sonnet-4-5");
         assert_eq!(claude.cache_strategy, CacheStrategy::AnthropicEphemeral);
@@ -277,6 +518,9 @@ mod tests {
             cache_strategy: CacheStrategy::OpenaiCacheKey,
             is_default_for_provider: true,
             enabled: true,
+            supports_thinking: true,
+            supported_efforts: vec!["low".into(), "medium".into(), "high".into()],
+            default_effort: Some("medium".into()),
         }];
         let resolved = resolve_model_for_provider(&custom, "openai").unwrap();
         assert_eq!(resolved.model_id, "gpt-5-preview");

@@ -27,6 +27,26 @@ function openMigratedMemoryDb(): InstanceType<typeof DatabaseSync> {
       "utf-8"
     )
   );
+  // Mirror pool.rs apply_v5_columns idempotent guards prior to V5 SQL
+  db.exec(`
+    ALTER TABLE change_proposals ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'local-default';
+    ALTER TABLE change_proposals ADD COLUMN intent_id TEXT;
+    ALTER TABLE change_proposals ADD COLUMN title TEXT NOT NULL DEFAULT '';
+    ALTER TABLE change_proposals ADD COLUMN description TEXT NOT NULL DEFAULT '';
+    ALTER TABLE change_proposals ADD COLUMN files_json TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE change_proposals ADD COLUMN validation_status TEXT NOT NULL DEFAULT 'unverified';
+    ALTER TABLE change_proposals ADD COLUMN validation_checks_json TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE version_snapshots ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'local-default';
+    ALTER TABLE version_snapshots ADD COLUMN version_tag TEXT NOT NULL DEFAULT '';
+    ALTER TABLE version_snapshots ADD COLUMN label TEXT NOT NULL DEFAULT '';
+    ALTER TABLE version_snapshots ADD COLUMN description TEXT NOT NULL DEFAULT '';
+    ALTER TABLE version_snapshots ADD COLUMN trigger TEXT NOT NULL DEFAULT 'manual';
+    ALTER TABLE version_snapshots ADD COLUMN tree_sha256 TEXT NOT NULL DEFAULT '';
+    ALTER TABLE version_snapshots ADD COLUMN files_json TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE project_workspace_files ADD COLUMN content TEXT NOT NULL DEFAULT '';
+    ALTER TABLE github_pull_requests ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'local-default';
+    ALTER TABLE github_pull_requests ADD COLUMN pr_url TEXT NOT NULL DEFAULT '';
+  `);
   db.exec(
     fs.readFileSync(
       path.join(migrationsDir, "V5__proposals_snapshots_runtime_columns.sql"),
@@ -313,6 +333,28 @@ function openMigratedMemoryDb(): InstanceType<typeof DatabaseSync> {
       "utf-8"
     )
   );
+  // Mirror pool.rs apply_v34_columns idempotent guards prior to V34 SQL
+  db.exec(`
+    ALTER TABLE chat_sessions ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0 CHECK (is_pinned IN (0, 1));
+    ALTER TABLE chat_sessions ADD COLUMN session_scope TEXT NOT NULL DEFAULT 'project' CHECK (session_scope IN ('project', 'standalone'));
+  `);
+  db.exec(
+    fs.readFileSync(
+      path.join(migrationsDir, "V34__workbench_sessions_tabs_and_chart_drafts.sql"),
+      "utf-8"
+    )
+  );
+  // Mirror pool.rs apply_v35_columns idempotent guards prior to V35 SQL
+  db.exec(`
+    ALTER TABLE mcp_external_activity_logs ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default';
+    ALTER TABLE mcp_host_install_backups ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default';
+  `);
+  db.exec(
+    fs.readFileSync(
+      path.join(migrationsDir, "V35__mcp_tenant_policies_and_idempotency.sql"),
+      "utf-8"
+    )
+  );
   db.exec("PRAGMA foreign_keys = ON;");
   return db;
 }
@@ -417,10 +459,14 @@ describe("P1 Persistence Contract & SQLite WAL V1-V15 Mirror Verification (ADR-0
     expect(mappedTables).toContain("cloud_skill_advisories");
     expect(mappedTables).toContain("cloud_offline_licenses");
     expect(mappedTables).toContain("eval_benchmark_runs");
-    expect(mappedTables).toHaveLength(94);
+    expect(mappedTables).toContain("project_canvas_tabs");
+    expect(mappedTables).toContain("dashboard_chart_drafts");
+    expect(mappedTables).toContain("mcp_idempotency_records");
+    expect(mappedTables).toContain("project_ux_patterns");
+    expect(mappedTables).toHaveLength(98);
   });
 
-  it("UT-DB-02: executes V1-V33 Rust migrations cleanly and matches 1:1 with schema.prisma @@map tables", () => {
+  it("UT-DB-02: executes V1-V34 Rust migrations cleanly and matches 1:1 with schema.prisma @@map tables and columns", () => {
     expect(fs.existsSync(migrationsDir)).toBe(true);
     const db = openMigratedMemoryDb();
 
@@ -437,6 +483,20 @@ describe("P1 Persistence Contract & SQLite WAL V1-V15 Mirror Verification (ADR-0
       .sort();
 
     expect(sqliteTableNames).toEqual(prismaTableNames);
+
+    // Verify 1:1 column parity across ALL 96 mapped tables
+    for (const m of schemaContent.matchAll(/model\s+(\w+)\s+\{([\s\S]*?)\n\}/g)) {
+      const modelName = m[1];
+      const mapMatch = /@@map\("([^"]+)"\)/.exec(m[2]);
+      expect(mapMatch, `Prisma model ${modelName} must declare @@map(...)`).not.toBeNull();
+      const tableName = mapMatch![1];
+      const pragmaRows = db
+        .prepare(`PRAGMA table_info(${tableName})`)
+        .all() as Array<{ name: string }>;
+      const sqliteCols = pragmaRows.map((r) => r.name).sort();
+      const prismaCols = parsePrismaModelColumns(schemaContent, modelName);
+      expect(sqliteCols, `Column parity for ${tableName} <-> ${modelName}`).toEqual(prismaCols);
+    }
   });
 
   it("UT-DB-03: enforces unique constraints and cascade deletion on projects -> project_specs -> spec_revisions", () => {
@@ -911,5 +971,108 @@ describe("P1 Persistence Contract & SQLite WAL V1-V15 Mirror Verification (ADR-0
       db.prepare("SELECT COUNT(*) as c FROM eval_benchmark_runs").get() as { c: number }
     ).c;
     expect(count).toBe(1);
+  });
+
+  it("UT-DB-14: verifies V34 project_canvas_tabs, dashboard_chart_drafts, chat_sessions columns, indexes, CHECKs, and cascade", () => {
+    const db = openMigratedMemoryDb();
+    const schemaText = fs.readFileSync(schemaPath, "utf-8");
+
+    for (const [modelName, tableName] of [
+      ["ProjectCanvasTab", "project_canvas_tabs"],
+      ["DashboardChartDraft", "dashboard_chart_drafts"],
+      ["ChatSession", "chat_sessions"],
+      ["Project", "projects"],
+    ] as const) {
+      const pragmaRows = db
+        .prepare(`PRAGMA table_info(${tableName})`)
+        .all() as Array<{ name: string }>;
+      const sqliteCols = pragmaRows.map((r) => r.name).sort();
+      const prismaCols = parsePrismaModelColumns(schemaText, modelName);
+      expect(sqliteCols, `Column parity for ${tableName} <-> ${modelName}`).toEqual(prismaCols);
+    }
+
+    const tabsIdx = (
+      db.prepare("PRAGMA index_list(project_canvas_tabs)").all() as Array<{ name: string }>
+    ).map((r) => r.name);
+    expect(tabsIdx).toContain("idx_project_canvas_tabs_project");
+
+    const draftsIdx = (
+      db.prepare("PRAGMA index_list(dashboard_chart_drafts)").all() as Array<{ name: string }>
+    ).map((r) => r.name);
+    expect(draftsIdx).toContain("idx_dashboard_chart_drafts_project");
+
+    const now = Date.now();
+    db.prepare(
+      "INSERT INTO projects (id, tenant_id, name, slug, created_at, updated_at) VALUES ('p-v34', 'tenant-a', 'Proj V34', 'p-v34', ?, ?)"
+    ).run(now, now);
+
+    // Invalid is_pinned or session_scope must fail CHECK
+    expect(() => {
+      db.prepare(
+        "INSERT INTO chat_sessions (id, tenant_id, project_id, title, is_pinned, created_at, updated_at) VALUES ('cs-bad-pin', 'tenant-a', 'p-v34', 'Bad', 2, ?, ?)"
+      ).run(now, now);
+    }).toThrow();
+    expect(() => {
+      db.prepare(
+        "INSERT INTO chat_sessions (id, tenant_id, project_id, title, session_scope, created_at, updated_at) VALUES ('cs-bad-scope', 'tenant-a', 'p-v34', 'Bad', 'invalid', ?, ?)"
+      ).run(now, now);
+    }).toThrow();
+
+    db.prepare(
+      "INSERT INTO project_canvas_tabs (tenant_id, project_id, tabs_json, active_tab_id, revision, updated_at) VALUES ('tenant-a', 'p-v34', '[]', 'tab-1', 1, ?)"
+    ).run(now);
+    db.prepare(
+      "INSERT INTO dashboard_chart_drafts (tenant_id, project_id, draft_key, snapshot_json, revision, updated_at) VALUES ('tenant-a', 'p-v34', 'chart-1', '{}', 1, ?)"
+    ).run(now);
+
+    db.prepare("DELETE FROM projects WHERE id = 'p-v34'").run();
+    const tabsCount = (
+      db.prepare("SELECT COUNT(*) as c FROM project_canvas_tabs").get() as { c: number }
+    ).c;
+    const draftsCount = (
+      db.prepare("SELECT COUNT(*) as c FROM dashboard_chart_drafts").get() as { c: number }
+    ).c;
+    expect(tabsCount).toBe(0);
+    expect(draftsCount).toBe(0);
+  });
+
+  it("UT-DB-15: verifies V35 tenant-scoped MCP policies, activity/backups, idempotency, and project_ux_patterns parity & cascade", () => {
+    const db = openMigratedMemoryDb();
+    const schemaText = fs.readFileSync(schemaPath, "utf-8");
+
+    for (const [modelName, tableName] of [
+      ["McpToolPolicy", "mcp_tool_policies"],
+      ["McpExternalActivityLog", "mcp_external_activity_logs"],
+      ["McpHostInstallBackup", "mcp_host_install_backups"],
+      ["McpIdempotencyRecord", "mcp_idempotency_records"],
+      ["ProjectUxPattern", "project_ux_patterns"],
+    ] as const) {
+      const pragmaRows = db
+        .prepare(`PRAGMA table_info(${tableName})`)
+        .all() as Array<{ name: string }>;
+      const sqliteCols = pragmaRows.map((r) => r.name).sort();
+      const prismaCols = parsePrismaModelColumns(schemaText, modelName);
+      expect(sqliteCols, `Column parity for ${tableName} <-> ${modelName}`).toEqual(prismaCols);
+    }
+
+    const now = Date.now();
+    // CHECK: HUMAN_ONLY cannot have mcp_callable = 1
+    expect(() => {
+      db.prepare(
+        "INSERT INTO mcp_tool_policies (tenant_id, tool_name, permission_tier, enabled, mcp_callable, updated_at) VALUES ('t-a', 'bad_tool', 'HUMAN_ONLY', 1, 1, ?)"
+      ).run(now);
+    }).toThrow();
+
+    db.prepare(
+      "INSERT INTO projects (id, tenant_id, name, slug, created_at, updated_at) VALUES ('p-v35', 'tenant-a', 'Proj V35', 'p-v35', ?, ?)"
+    ).run(now, now);
+    db.prepare(
+      "INSERT INTO project_ux_patterns (tenant_id, project_id, patterns_json, selected_navigation, revision, locked_at, updated_at) VALUES ('tenant-a', 'p-v35', '[{\"id\":\"topnav\"}]', 'Topbar + Rail', 1, ?, ?)"
+    ).run(now, now);
+    db.prepare("DELETE FROM projects WHERE id = 'p-v35'").run();
+    const uxCount = (
+      db.prepare("SELECT COUNT(*) as c FROM project_ux_patterns").get() as { c: number }
+    ).c;
+    expect(uxCount).toBe(0);
   });
 });

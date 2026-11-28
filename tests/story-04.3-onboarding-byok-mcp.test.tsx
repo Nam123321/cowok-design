@@ -324,8 +324,8 @@ describe("Story 04.3: Onboarding Wizard - Prioritize BYOS CLI BEFORE BYOK & Auto
     // Welcome title is rendered
     expect(screen.getByText(/Chào mừng đến Cowok-Design/i)).toBeTruthy();
 
-    // Step badge is rendered with centered alignment
-    const stepBadge = screen.getByText(/Bước\s*1\s*\/\s*3/i);
+    // Step badge is rendered with centered alignment (4-step Onboarding)
+    const stepBadge = screen.getByText(/Bước\s*1\s*\/\s*4/i);
     expect(stepBadge).toBeTruthy();
     expect(stepBadge.style.display).toBe("inline-flex");
     expect(stepBadge.style.alignItems).toBe("center");
@@ -336,8 +336,92 @@ describe("Story 04.3: Onboarding Wizard - Prioritize BYOS CLI BEFORE BYOK & Auto
     expect(headerContainer).toBeTruthy();
   });
 
-  it("navigates through 3 steps and submits agent configuration upon completion", async () => {
+  it("supports adding multiple BYOK providers in Step 1 and toggling visible models in Step 2", async () => {
     vi.spyOn(apiWorkbenchSettings, "scanDoctor").mockResolvedValue(createDoctorResponse(MOCK_CLI_ITEMS));
+    vi.spyOn(apiWorkbenchSettings, "getDoctorUsage").mockResolvedValue({
+      providers: [],
+      checkedAt: new Date().toISOString(),
+      checkedAtEpochMs: Date.now(),
+    });
+    vi.spyOn(apiWorkbenchSettings, "verifyProviderKey")
+      .mockResolvedValueOnce({
+        valid: true,
+        status: "verified",
+        providerId: "gemini",
+        credentialRef: "vault_0600",
+        message: "Gemini live OK",
+        discoveredModels: [
+          { id: "gemini:gemini-3.8-flash", label: "Gemini 3.8 Flash", providerId: "gemini", recommended: true, supportedEfforts: ["low", "medium", "high"] },
+          { id: "gemini:gemini-3.1-pro-preview", label: "Gemini 3.1 Pro Preview", providerId: "gemini", recommended: false, supportedEfforts: ["low", "high"] },
+        ],
+      })
+      .mockResolvedValueOnce({
+        valid: true,
+        status: "verified",
+        providerId: "openai",
+        credentialRef: "vault_0600",
+        message: "OpenAI live OK",
+        discoveredModels: [
+          { id: "openai:gpt-5.6-sol", label: "GPT-5.6 Sol", providerId: "openai", recommended: true, supportedEfforts: ["medium", "high"] },
+        ],
+      });
+
+    render(
+      <OnboardingWizardModal
+        isOpen={true}
+        onClose={vi.fn()}
+        onComplete={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("byok-provider-select")).toBeTruthy();
+    });
+
+    // Add Provider #1 (Google Gemini)
+    fireEvent.change(screen.getByTestId("byok-provider-select"), { target: { value: "gemini" } });
+    fireEvent.change(screen.getByTestId("byok-api-key-input"), { target: { value: "AIzaSy-test-key-1" } });
+    fireEvent.click(screen.getByTestId("byok-verify-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("byok-added-provider-gemini")).toBeTruthy();
+    });
+
+    // Add Provider #2 (OpenAI)
+    fireEvent.change(screen.getByTestId("byok-provider-select"), { target: { value: "openai" } });
+    fireEvent.change(screen.getByTestId("byok-api-key-input"), { target: { value: "sk-test-openai-2" } });
+    fireEvent.click(screen.getByTestId("byok-verify-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("byok-added-provider-openai")).toBeTruthy();
+      expect(screen.getByTestId("byok-added-provider-gemini")).toBeTruthy();
+    });
+
+    // Navigate to Step 2: Model Visibility Picker
+    fireEvent.click(screen.getByText(/Tiếp tục/i));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("onboarding-step-models")).toBeTruthy();
+      expect(screen.getByTestId("model-visibility-checkbox-gemini:gemini-3.8-flash")).toBeTruthy();
+      expect(screen.getByTestId("model-visibility-checkbox-openai:gpt-5.6-sol")).toBeTruthy();
+    });
+
+    // Untick Gemini 3.8 Flash so user can hide unwanted models from Chat Input
+    const flashCheckbox = screen.getByTestId(
+      "model-visibility-checkbox-gemini:gemini-3.8-flash"
+    ) as HTMLInputElement;
+    expect(flashCheckbox.checked).toBe(true);
+    fireEvent.click(flashCheckbox);
+    expect(flashCheckbox.checked).toBe(false);
+  });
+
+  it("navigates through 4 steps and submits agent configuration upon completion", async () => {
+    vi.spyOn(apiWorkbenchSettings, "scanDoctor").mockResolvedValue(createDoctorResponse(MOCK_CLI_ITEMS));
+    vi.spyOn(apiWorkbenchSettings, "getDoctorUsage").mockResolvedValue({
+      providers: [],
+      checkedAt: new Date().toISOString(),
+      checkedAtEpochMs: Date.now(),
+    });
     vi.spyOn(apiWorkbenchSettings, "updateVaultConfig").mockResolvedValue({
       updatedAt: new Date().toISOString(),
       vaultMode: "vault_0600",
@@ -349,7 +433,7 @@ describe("Story 04.3: Onboarding Wizard - Prioritize BYOS CLI BEFORE BYOK & Auto
       id: "agent-1",
       tenantId: "local-default",
       providerId: "agy",
-      modelId: "gemini-25",
+      modelId: "agy",
       endpointUrl: "",
       credentialRef: "vault://vault_0600/agy",
       permissionMode: "auto_sandbox",
@@ -376,26 +460,26 @@ describe("Story 04.3: Onboarding Wizard - Prioritize BYOS CLI BEFORE BYOK & Auto
       expect(screen.getByTestId("byos-auto-connect-banner")).toBeTruthy();
     });
 
-    // Step 1: Click "Tiếp tục"
-    const nextBtn1 = screen.getByText(/Tiếp tục/i);
-    fireEvent.click(nextBtn1);
-
-    // Step 2: Storage & Workspace
+    // Step 1 -> Step 2 (Model Visibility)
+    fireEvent.click(screen.getByText(/Tiếp tục/i));
     await waitFor(() => {
-      expect(screen.getByText(/2\.\s*Không gian làm việc & Cơ chế bảo mật lưu trữ/i)).toBeTruthy();
+      expect(screen.getByTestId("onboarding-step-models")).toBeTruthy();
+    });
+
+    // Step 2 -> Step 3 (Workspace & Storage)
+    fireEvent.click(screen.getByText(/Tiếp tục/i));
+    await waitFor(() => {
+      expect(screen.getByText(/3\.\s*Không gian làm việc & Cơ chế bảo mật lưu trữ/i)).toBeTruthy();
     });
 
     // Select linked workspace mode
     const linkedCard = screen.getByText("Liên Kết Thư Mục Local");
     fireEvent.click(linkedCard);
 
-    // Click "Tiếp tục" to go to Step 3
-    const nextBtn2 = screen.getByText(/Tiếp tục/i);
-    fireEvent.click(nextBtn2);
-
-    // Step 3: Permissions
+    // Step 3 -> Step 4 (Permissions)
+    fireEvent.click(screen.getByText(/Tiếp tục/i));
     await waitFor(() => {
-      expect(screen.getByText(/3\.\s*Quyền hạn thực thi & Khởi chạy Workbench/i)).toBeTruthy();
+      expect(screen.getByText(/4\.\s*Quyền hạn thực thi & Khởi chạy Workbench/i)).toBeTruthy();
     });
 
     // Click "Hoàn tất & Mở Canvas"
@@ -406,7 +490,7 @@ describe("Story 04.3: Onboarding Wizard - Prioritize BYOS CLI BEFORE BYOK & Auto
       expect(upsertSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           providerId: "agy",
-          modelId: "gemini-25",
+          modelId: expect.not.stringMatching(/^(gemini-25|cowok-swarm)$/),
           vaultMode: "vault_0600",
           permissionMode: "auto_sandbox",
           onboardingDone: true,

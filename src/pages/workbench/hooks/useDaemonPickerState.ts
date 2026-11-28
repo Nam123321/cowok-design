@@ -119,20 +119,29 @@ export function useDaemonPickerState(props: UseDaemonPickerStateProps) {
   tRef.current = t;
   const resolvedDefaultTab = props.initialTab ?? (props.mode === "promote" ? "browse" : "managed");
   const [activeTab, setActiveTab] = useState<"managed" | "browse">(resolvedDefaultTab);
-  const [slugInput, setSlugInput] = useState(toManagedSlug(props.initialSlug || "cowok-project"));
+  const [slugInput, setSlugInputState] = useState(toManagedSlug(props.initialSlug || "cowok-project"));
   const [isSubmitting, setIsSubmitting] = useState(false);
   const loadedForOpenRef = useRef(false);
   const autoDedupedRef = useRef(false);
+  const userEditedSlugRef = useRef(false);
   const dir = useDirectoryLoader(tRef);
+
+  const setSlugInput = useCallback((nextVal: string) => {
+    userEditedSlugRef.current = true;
+    setSlugInputState(nextVal);
+  }, []);
 
   useEffect(() => {
     if (!props.isOpen) {
       loadedForOpenRef.current = false;
       autoDedupedRef.current = false;
+      userEditedSlugRef.current = false;
       return;
     }
     dir.setErrorMsg(null);
-    setSlugInput(toManagedSlug(props.initialSlug || "cowok-project"));
+    if (!userEditedSlugRef.current) {
+      setSlugInputState(toManagedSlug(props.initialSlug || "cowok-project"));
+    }
     setActiveTab(resolvedDefaultTab);
     dir.setNewSubfolderName("");
     if (!loadedForOpenRef.current) {
@@ -146,9 +155,10 @@ export function useDaemonPickerState(props: UseDaemonPickerStateProps) {
   useEffect(() => {
     if (!props.isOpen || props.mode !== "create" || autoDedupedRef.current || !dir.browseData) return;
     autoDedupedRef.current = true;
+    if (userEditedSlugRef.current) return;
     const existing = new Set((dir.browseData.entries ?? []).map((e) => e.name.toLowerCase()));
     const base = toManagedSlug(props.initialSlug || "cowok-project");
-    setSlugInput(pickNonCollidingSlug(base, existing));
+    setSlugInputState(pickNonCollidingSlug(base, existing));
   }, [props.isOpen, props.mode, props.initialSlug, dir.browseData]);
 
   return {

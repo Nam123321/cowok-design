@@ -6,8 +6,10 @@
 //! OKLCH WCAG AA contrast clamping.
 
 pub mod brand_studio;
+pub mod canva_export;
 pub mod export_bundler;
 pub mod fe_contract;
+pub mod figma_scene;
 pub mod oklch;
 pub mod patcher;
 pub mod pptx_ir;
@@ -40,6 +42,19 @@ pub use patcher::{
     MAX_SLOT_TEXT_CHARS,
 };
 pub use reconcile::{reconcile_ff_ids, ReconcileReport, DEFAULT_RECONCILE_MIN_CONFIDENCE};
+pub use canva_export::{
+    build_and_stage_canva_ready_bundle, map_font_for_canva_offline, CanvaAssetKitItem,
+    CanvaFontMapping, CanvaReadyBundle, CanvaReadyInput, CANVA_DEFAULT_MAX_RASTER_DPI,
+    CANVA_MAX_PPTX_BYTES,
+};
+pub use figma_scene::{
+    build_figma_scene_v2, delimit_external_design_label, extract_static_figma_nodes,
+    normalize_css_font_to_figma, sanitize_external_design_label, strip_data_figma_attributes,
+    FigmaExportMode, FigmaExportState, FigmaFontLoadSpec, FigmaPreflightReport,
+    FigmaSceneGraphV2, FigmaSceneNodeInput, FigmaSceneNodeV2, FigmaScenePreflightInput,
+    MissingFontRemediation, FIGMA_PINNED_ROOT_FONT_SIZE_PX, FIGMA_PINNED_VIEWPORT_HEIGHT,
+    FIGMA_PINNED_VIEWPORT_WIDTH, FIGMA_PREFLIGHT_PROBE_JS, FIGMA_SCENE_SCHEMA_VERSION,
+};
 pub use sketch_scanner::{
     default_popular_deck_catalog, default_popular_fe_catalog, scan_sketch_components,
     CatalogComponentEntry, PopularComponentAuditItem, PopularComponentCategory,

@@ -61,6 +61,9 @@ export const ModelRegistryEntrySchema = z.object({
   ]),
   isDefaultForProvider: z.boolean(),
   enabled: z.boolean(),
+  supportsThinking: z.boolean().optional().default(false),
+  supportedEfforts: z.array(z.string()).optional().default([]),
+  defaultEffort: z.string().nullable().optional(),
 });
 export type ModelRegistryEntry = z.infer<typeof ModelRegistryEntrySchema>;
 
@@ -75,6 +78,21 @@ export const ModelsRegistryEnvelopeSchema = z.object({
   requestId: z.string().min(1),
 });
 export type ModelsRegistryEnvelope = z.infer<typeof ModelsRegistryEnvelopeSchema>;
+
+export const ModelVisibilityUpdateItemSchema = z.object({
+  providerId: z.string().min(1).max(32),
+  modelId: z.string().min(1).max(128),
+  displayName: z.string().min(1).max(128).optional(),
+  enabled: z.boolean(),
+});
+export type ModelVisibilityUpdateItem = z.infer<typeof ModelVisibilityUpdateItemSchema>;
+
+export const UpdateModelsVisibilityRequestSchema = z
+  .object({
+    updates: z.array(ModelVisibilityUpdateItemSchema).min(1).max(256),
+  })
+  .strict();
+export type UpdateModelsVisibilityRequest = z.infer<typeof UpdateModelsVisibilityRequestSchema>;
 
 export const StudioCorrectionKindSchema = z.enum([
   "chart_type_override",

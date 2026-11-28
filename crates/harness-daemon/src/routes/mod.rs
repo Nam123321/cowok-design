@@ -37,7 +37,9 @@ pub mod legacy_sessions;
 pub mod legacy_specs;
 pub mod legacy_workbench_v6;
 pub mod mcp_gateway;
+pub mod mcp_sqlite_backend;
 pub mod models_registry;
+pub mod multi_tool_export;
 pub mod orchestrator;
 pub mod plugins;
 pub mod plugins_cron;
@@ -54,6 +56,7 @@ pub mod split_export;
 pub mod ssot_registry;
 pub mod support_telemetry;
 pub mod visual_qc;
+pub mod workbench_persistence;
 
 use std::sync::Arc;
 
@@ -177,6 +180,9 @@ async fn handle_health(State(state): State<DaemonAppState>) -> Json<HealthRespon
 /// `/api/v1/auth/local-session`, and the scoped Dual-Ingress `/api/v1/projects/:id/flow/*` router.
 pub fn build_router(state: DaemonAppState) -> Router {
     let _ = ensure_ac06_tables(&state.registry);
+    if let Ok(mut conn) = state.registry.pool().connection() {
+        let _ = multi_tool_export::reconcile_stalled_canva_import_jobs(&mut conn);
+    }
     let active_paths_opt = state.registry.pool().connection().ok().and_then(|conn| {
         spec_registry::presentation_repo::list_active_slide_html_paths(&conn).ok()
     });

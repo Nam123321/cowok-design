@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createTournamentApiClient, TournamentApiClient, TournamentApiError } from "../../api/tournament";
 import { getGlobalLocale, translateGlobal } from "../../hooks/useTranslation";
+import { loadPersistedSettings } from "../../utils/workbench-settings-storage";
 import { normalizeViewportPreset, type ViewportPreset } from "../../lib/validations/screen-fixture";
 import type {
   CrystallizeData,
@@ -420,7 +421,17 @@ function useTournamentLaunchAction(params: {
     setIsLaunching(true);
     params.onError(null);
     try {
-      const { data: nextRun } = await params.apiPort.startTournament({ projectId: params.projectId, prompt: effectivePrompt });
+      const persisted = loadPersistedSettings();
+      const rawModel = (persisted.defaultModel || "").trim();
+      const modelId = rawModel && rawModel !== "cowok-swarm" ? rawModel : undefined;
+      const rawEffort = (persisted.reasoningEffort || "").trim().toLowerCase();
+      const reasoningEffort = rawEffort && rawEffort !== "auto" ? rawEffort : undefined;
+      const { data: nextRun } = await params.apiPort.startTournament({
+        projectId: params.projectId,
+        prompt: effectivePrompt,
+        ...(modelId ? { modelId } : {}),
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+      });
       params.onRunStarted(nextRun);
       return nextRun;
     } catch (err) {

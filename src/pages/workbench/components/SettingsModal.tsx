@@ -61,7 +61,7 @@ const SettingsTabStrip: React.FC<{
       {tabs.map((tab) => {
         const active = selectedTab === tab.id;
         return (
-          <button key={tab.id} type="button" onClick={() => onSelectTab(tab.id)} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", padding: "10px 8px", fontSize: "11.5px", fontWeight: active ? FONT_WEIGHT_SEMIBOLD : FONT_WEIGHT_MEDIUM, color: active ? "var(--text-primary)" : "var(--text-secondary)", borderBottom: active ? "2px solid var(--action-primary)" : "2px solid transparent", backgroundColor: active ? "var(--bg-selected)" : "transparent", borderTop: "none", borderLeft: "none", borderRight: "none", cursor: "pointer" }}>
+          <button key={tab.id} type="button" data-testid={`settings-tab-${tab.id}`} onClick={() => onSelectTab(tab.id)} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", padding: "10px 8px", fontSize: "11.5px", fontWeight: active ? FONT_WEIGHT_SEMIBOLD : FONT_WEIGHT_MEDIUM, color: active ? "var(--text-primary)" : "var(--text-secondary)", borderBottom: active ? "2px solid var(--action-primary)" : "2px solid transparent", backgroundColor: active ? "var(--bg-selected)" : "transparent", borderTop: "none", borderLeft: "none", borderRight: "none", cursor: "pointer" }}>
             <BrandIcon name={tab.icon} size={TAB_ICON_SIZE} color="currentColor" />
             <span>{tab.label}</span>
           </button>
@@ -113,11 +113,13 @@ function normalizeVaultMode(raw: string): "keychain" | "vault_0600" | "ram_only"
 }
 
 function buildSavePayload(s: ReturnType<typeof useSettingsDialogState>, resolvedCredentialRef?: string) {
+  const cleanModel = s.defaultModel && s.defaultModel !== "cowok-swarm" ? s.defaultModel : "auto";
+  const providerPrefix = cleanModel.includes(":") ? cleanModel.split(":")[0] : cleanModel;
   return {
-    providerId: s.defaultModel || "cowok-swarm",
-    modelId: s.defaultModel || "cowok-swarm",
+    providerId: providerPrefix || "auto",
+    modelId: cleanModel,
     endpointUrl: s.byosEndpoint || "",
-    credentialRef: resolvedCredentialRef || (s.vaultMode ? `vault://${normalizeVaultMode(s.vaultMode)}/${s.defaultModel || "cowok-swarm"}` : "vault://vault_0600/cowok-swarm"),
+    credentialRef: resolvedCredentialRef || (s.vaultMode ? `vault://${normalizeVaultMode(s.vaultMode)}/${providerPrefix || "auto"}` : "vault://vault_0600/auto"),
     status: s.permissionMode || "auto_sandbox",
     permissionMode: s.permissionMode || "auto_sandbox",
     vaultMode: normalizeVaultMode(s.vaultMode || "vault_0600"),

@@ -50,6 +50,29 @@ const ALLOWED_INLINE_CSS_PROPS: &[&str] = &[
     "height",
     "max-width",
     "box-shadow",
+    "position",
+    "transform",
+    "perspective",
+    "clip-path",
+    "backdrop-filter",
+    "transform-style",
+    "transform-origin",
+    "mix-blend-mode",
+    "will-change",
+    "animation",
+    "animation-delay",
+    "animation-duration",
+    "animation-timing-function",
+    "animation-fill-mode",
+    "animation-iteration-count",
+    "transition",
+    "transition-delay",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "background-clip",
+    "-webkit-background-clip",
+    "mask-image",
+    "-webkit-mask-image",
 ];
 
 const ALLOWED_DISPLAY_VALUES: &[&str] = &[
@@ -164,7 +187,7 @@ const ALLOWED_HTML_ELEMENTS_COMMON: &[&str] = &[
 
 const ALLOWED_APP_PREVIEW_EXTRA_ELEMENTS: &[&str] = &[
     "button", "label", "form", "input", "textarea", "select", "option", "fieldset", "legend",
-    "dialog", "details", "summary", "dl", "dt", "dd",
+    "dialog", "details", "summary", "dl", "dt", "dd", "canvas",
 ];
 
 const ALLOWED_SVG_ELEMENTS: &[&str] = &[
@@ -178,10 +201,23 @@ const ALLOWED_SVG_ELEMENTS: &[&str] = &[
     "polygon",
     "g",
     "defs",
+    "marker",
+    "clippath",
+    "mask",
+    "text",
+    "tspan",
+    "title",
     "lineargradient",
     "radialgradient",
     "stop",
     "desc",
+    "filter",
+    "feturbulence",
+    "fedisplacementmap",
+    "fegaussianblur",
+    "fecolormatrix",
+    "feblend",
+    "fecomposite",
 ];
 
 const ALLOWED_VOID_ELEMENTS: &[&str] = &["br", "hr", "img", "input"];
@@ -218,6 +254,40 @@ const ALLOWED_SVG_ATTRS: &[&str] = &[
     "stop-opacity",
     "preserveaspectratio",
     "xmlns",
+    "result",
+    "in",
+    "in2",
+    "mode",
+    "basefrequency",
+    "numoctaves",
+    "seed",
+    "scale",
+    "stddeviation",
+    "values",
+    "type",
+    "operator",
+    "k2",
+    "k3",
+    "xchannelselector",
+    "ychannelselector",
+    "filter",
+    "marker-end",
+    "marker-start",
+    "marker-mid",
+    "markerwidth",
+    "markerheight",
+    "refx",
+    "refy",
+    "orient",
+    "markerunits",
+    "clip-path",
+    "text-anchor",
+    "dominant-baseline",
+    "font-size",
+    "font-weight",
+    "font-family",
+    "dx",
+    "dy",
 ];
 
 const ALLOWED_COMMON_ATTRS: &[&str] = &[
@@ -389,11 +459,33 @@ pub fn strip_css_comments_fail_closed(input: &str) -> Result<String, HtmlForgeEr
     Ok(out)
 }
 
+fn contains_standalone_css_property(haystack: &str, prop_with_colon: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(prop_with_colon) {
+        let idx = start + rel;
+        let preceded_by_ident = idx > 0 && {
+            let prev = bytes[idx - 1];
+            prev.is_ascii_alphanumeric() || prev == b'-' || prev == b'_'
+        };
+        if !preceded_by_ident {
+            return true;
+        }
+        start = idx + prop_with_colon.len();
+    }
+    false
+}
+
 pub fn scan_forbidden_css_tokens(stripped: &str) -> Result<(), HtmlForgeError> {
     let lower = stripped.to_ascii_lowercase();
     let compact: String = lower.chars().filter(|c| !c.is_whitespace()).collect();
     if lower.contains('<') || compact.contains("</style") {
         return Err(HtmlForgeError::CssTokenBlocked("</style".to_string()));
+    }
+    if contains_standalone_css_property(&lower, "behavior:")
+        || contains_standalone_css_property(&compact, "behavior:")
+    {
+        return Err(HtmlForgeError::CssTokenBlocked("behavior:".to_string()));
     }
     for needle in [
         "@import",
@@ -403,7 +495,6 @@ pub fn scan_forbidden_css_tokens(stripped: &str) -> Result<(), HtmlForgeError> {
         "@-moz-",
         "expression(",
         "-moz-binding",
-        "behavior:",
         "unsafe-inline",
         "url(",
         "image-set(",
@@ -598,6 +689,41 @@ fn is_valid_css_value(prop: &str, raw_val: &str) -> bool {
                         b.is_ascii_alphanumeric()
                             || matches!(b, b' ' | b',' | b'-' | b'.' | b'#' | b'(' | b')' | b'%')
                     }))
+        }
+        "position" => matches!(val.to_ascii_lowercase().as_str(), "relative" | "sticky" | "static"),
+        "transform-style" => matches!(val.to_ascii_lowercase().as_str(), "preserve-3d" | "flat"),
+        "mix-blend-mode" => matches!(
+            val.to_ascii_lowercase().as_str(),
+            "normal" | "multiply" | "screen" | "overlay" | "soft-light" | "plus-lighter"
+        ),
+        "perspective"
+        | "clip-path"
+        | "backdrop-filter"
+        | "animation"
+        | "animation-delay"
+        | "animation-duration"
+        | "animation-timing-function"
+        | "animation-fill-mode"
+        | "animation-iteration-count"
+        | "transition"
+        | "transition-delay"
+        | "transform"
+        | "transform-origin"
+        | "will-change"
+        | "stroke-dasharray"
+        | "stroke-dashoffset"
+        | "background-clip"
+        | "-webkit-background-clip"
+        | "mask-image"
+        | "-webkit-mask-image" => {
+            let low = val.to_ascii_lowercase();
+            !low.contains("url(")
+                && !low.contains("expression(")
+                && val.len() <= 160
+                && val.bytes().all(|b| {
+                    b.is_ascii_alphanumeric()
+                        || matches!(b, b' ' | b',' | b'-' | b'_' | b'.' | b'#' | b'(' | b')' | b'%' | b'/')
+                })
         }
         _ => false,
     }

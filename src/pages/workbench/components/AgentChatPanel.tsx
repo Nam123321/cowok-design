@@ -223,6 +223,8 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = (props) => {
         inputValue={chat.inputValue}
         onInputChange={chat.setInputValue}
         onSend={chat.handleSend}
+        isProcessing={chat.isProcessing}
+        onStop={chat.handleStop}
         attachmentChips={props.attachmentChips || []}
         onRemoveAttachmentChip={props.onRemoveAttachmentChip}
         onAttachClick={props.onAttachClick}

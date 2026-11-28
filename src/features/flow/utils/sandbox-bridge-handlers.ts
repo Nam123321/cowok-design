@@ -21,6 +21,7 @@ export interface BridgeCallbackParams {
   onRegionClick: (regionId: string, label: string, ffId?: string, domHash?: string, rect?: ElementRectBox) => void;
   onSpatialTargetSelect?: (target: SpatialTargetSelection) => void;
   onQuoteText?: (text: string) => void;
+  onNavigateScreen?: (screenId: string) => void;
   onDeckProtocolEvent?: (msg: IframeToHostDeckMessage) => void;
 }
 
@@ -150,6 +151,10 @@ function dispatchSlotMessageByType(
   }
   if (msg.type === "TEXT_QUOTE" && (!deps.isActiveSlot || deps.isActiveSlot())) {
     latestParamsRef.current.onQuoteText?.(msg.text);
+    return;
+  }
+  if (msg.type === "NAVIGATE_SCREEN" && (!deps.isActiveSlot || deps.isActiveSlot())) {
+    latestParamsRef.current.onNavigateScreen?.(msg.screenId);
   }
 }
 

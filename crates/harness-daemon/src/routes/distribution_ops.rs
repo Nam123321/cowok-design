@@ -180,51 +180,115 @@ fn ensure_catalog_async_lifecycle_constraint(conn: &Connection) -> Result<(), St
     })
 }
 
-/// Ensures V29 + V32 tables exist and seeds the 3 clean built-in plugins if catalog is empty.
+/// Ensures V29 + V32 tables exist and idempotently seeds the canonical built-in & recommended GitHub catalog entries.
 pub fn ensure_v32_tables_and_seed(conn: &Connection) -> Result<(), String> {
     ensure_v29_tables(conn)?;
     conn.execute_batch(ENSURE_V32_SQL)
         .map_err(|e| format!("ensure V32 distribution ops tables failed: {e}"))?;
     ensure_catalog_async_lifecycle_constraint(conn)?;
-    let count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM cloud_plugin_catalog_entries",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(|e| format!("count plugin catalog failed: {e}"))?;
-    if count == 0 {
-        let now_ms = Utc::now().timestamp_millis();
-        let seeds: [(&str, &str, &str, &str); 3] = [
-            (
-                "html-forge-core",
-                r#"{"en":"HTML Forge Core","vi":"Lõi Dựng HTML Forge"}"#,
-                r#"{"en":"Zero-bloat semantic HTML & design-token renderer","vi":"Trình kết xuất HTML ngữ nghĩa & token thiết kế tốc độ cao"}"#,
-                r#"{"strictTokens":true}"#,
-            ),
-            (
-                "visual-qc-17rule",
-                r#"{"en":"Visual QC 17-Rule Engine","vi":"Kiểm định Thị giác 17 Quy tắc"}"#,
-                r#"{"en":"Automated contrast, layout, and responsive visual audit","vi":"Kiểm tra tự động tương phản, bố cục và hiển thị đa màn hình"}"#,
-                r#"{"autoFix":false}"#,
-            ),
-            (
-                "mcp-open-gateway",
-                r#"{"en":"MCP Open Gateway","vi":"Cổng Kết nối MCP Mở"}"#,
-                r#"{"en":"Standardized MCP connector for IDE & AI agent hosts","vi":"Cầu nối MCP chuẩn hóa cho IDE và các tác nhân AI"}"#,
-                r#"{"readOnlyDefault":true}"#,
-            ),
-        ];
-        for (plugin_id, title_i18n, summary_i18n, default_config) in seeds {
-            let _ = conn.execute(
-                "INSERT OR IGNORE INTO cloud_plugin_catalog_entries (
-                    plugin_id, source_kind, lifecycle_status, repo_url, pinned_commit_sha,
-                    min_app_version, default_enabled, default_config_json, title_i18n_json,
-                    summary_i18n_json, manifest_seq, updated_by, updated_at
-                ) VALUES (?1, 'DEFAULT_BUILTIN', 'ACTIVE', NULL, NULL, '0.1.0', 1, ?2, ?3, ?4, 1, 'system:seed', ?5)",
-                params![plugin_id, default_config, title_i18n, summary_i18n, now_ms],
-            );
-        }
+    let now_ms = Utc::now().timestamp_millis();
+    let builtin_seeds: [(&str, &str, &str, &str); 6] = [
+        (
+            "html-forge-core",
+            r#"{"en":"HTML Forge Core","vi":"Lõi Dựng HTML Forge"}"#,
+            r#"{"en":"Zero-bloat semantic HTML & design-token renderer","vi":"Trình kết xuất HTML ngữ nghĩa & token thiết kế tốc độ cao"}"#,
+            r#"{"strictTokens":true}"#,
+        ),
+        (
+            "visual-qc-17rule",
+            r#"{"en":"Visual QC 17-Rule Engine","vi":"Kiểm định Thị giác 17 Quy tắc"}"#,
+            r#"{"en":"Automated contrast, layout, and responsive visual audit","vi":"Kiểm tra tự động tương phản, bố cục và hiển thị đa màn hình"}"#,
+            r#"{"autoFix":false}"#,
+        ),
+        (
+            "mcp-open-gateway",
+            r#"{"en":"MCP Open Gateway","vi":"Cổng Kết nối MCP Mở"}"#,
+            r#"{"en":"Standardized MCP connector for IDE & AI agent hosts","vi":"Cầu nối MCP chuẩn hóa cho IDE và các tác nhân AI"}"#,
+            r#"{"readOnlyDefault":true}"#,
+        ),
+        (
+            "design-craft-core",
+            r#"{"en":"Design Craft Cognitive Pack (12 Lessons + 5 Recipes)","vi":"Bộ Kỹ năng Design Craft (12 Bài học + 5 Công thức Motion)"}"#,
+            r#"{"en":"Progressive 20-skill UX craft suite, 12 design lessons, and declarative landing motion patterns","vi":"Bộ 20 kỹ năng thiết kế luồng, 12 bài học kiến trúc app & 5 công thức landing motion"}"#,
+            r#"{"lessonCount":12,"recipeCount":5,"skillCount":20}"#,
+        ),
+        (
+            "motion-craft-runtime",
+            r#"{"en":"Motion Craft 60fps Declarative Runtime","vi":"Động cơ Chuyển động 60fps Motion Craft"}"#,
+            r#"{"en":"Zero-Trust GPU-composited animations, Canvas Constellation/Aurora, SVG Beams, 3D Tilt & Scroll Progress","vi":"Hiệu ứng 60fps an toàn trong sandbox: Canvas Constellation/Aurora, SVG Beam, 3D Tilt & Scroll Progress"}"#,
+            r#"{"fpsTarget":60,"prefersReducedMotion":true}"#,
+        ),
+        (
+            "awesome-re-ui-library",
+            r#"{"en":"Awesome-RE Prior-Art Library (301 Apps)","vi":"Thư viện Tham chiếu Awesome-RE (301 Ứng dụng)"}"#,
+            r#"{"en":"SQLite FTS5 catalog of 301 MIT/Apache-2.0 clean-room architectural & UI blueprints","vi":"Kho FTS5 301 kiến trúc giao diện sạch MIT/Apache-2.0 sẵn sàng tra cứu qua MCP & Launchpad"}"#,
+            r#"{"totalEntries":301,"licenseFirewall":true}"#,
+        ),
+    ];
+    for (plugin_id, title_i18n, summary_i18n, default_config) in builtin_seeds {
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO cloud_plugin_catalog_entries (
+                plugin_id, source_kind, lifecycle_status, repo_url, pinned_commit_sha,
+                min_app_version, default_enabled, default_config_json, title_i18n_json,
+                summary_i18n_json, manifest_seq, updated_by, updated_at
+            ) VALUES (?1, 'DEFAULT_BUILTIN', 'ACTIVE', NULL, NULL, '0.1.0', 1, ?2, ?3, ?4, 1, 'system:seed', ?5)",
+            params![plugin_id, default_config, title_i18n, summary_i18n, now_ms],
+        );
+    }
+
+    let github_seeds: [(&str, &str, &str, &str, &str); 6] = [
+        (
+            "motion-react-kit",
+            "https://github.com/motiondivision/motion",
+            r#"{"en":"Motion for React (MIT Export Handoff)","vi":"Motion cho React (Xuất mã Handoff MIT)"}"#,
+            r#"{"en":"Spring physics, layout animations & ScrollTimeline for exported React handoff code","vi":"Thư viện vật lý spring & scroll-timeline khi xuất mã nguồn React Handoff"}"#,
+            r#"{"license":"MIT","optionalSetup":true,"target":"handoff-react"}"#,
+        ),
+        (
+            "lenis-smooth-scroll",
+            "https://github.com/darkroomengineering/lenis",
+            r#"{"en":"Lenis Smooth Scroll (MIT)","vi":"Cuộn Mượt Quán tính Lenis (MIT)"}"#,
+            r#"{"en":"Inertial smooth scrolling companion for exported storytelling landing pages","vi":"Cuộn quán tính mượt mà cho landing page storytelling khi xuất React"}"#,
+            r#"{"license":"MIT","optionalSetup":true,"target":"handoff-react"}"#,
+        ),
+        (
+            "motion-primitives-ui",
+            "https://github.com/ibelick/motion-primitives",
+            r#"{"en":"Motion Primitives Recipe Kit (MIT)","vi":"Bộ Mẫu Chuyển động Motion Primitives (MIT)"}"#,
+            r#"{"en":"Cursor spotlights, glow borders & micro-interaction primitives for design handoff","vi":"Mẫu hiệu ứng spotlight con trỏ, viền sáng và tương tác vi mô sạch MIT"}"#,
+            r#"{"license":"MIT","optionalSetup":true,"target":"recipes"}"#,
+        ),
+        (
+            "magicui-components",
+            "https://github.com/magicuidesign/magicui",
+            r#"{"en":"Magic UI Showcase Patterns (MIT)","vi":"Thành phần Showcase Magic UI (MIT)"}"#,
+            r#"{"en":"Animated SVG beams, Bento spotlight grids, marquees & particle backdrops","vi":"Bento spotlight, tia sáng SVG truyền dữ liệu, marquee & hạt nền chuẩn MIT"}"#,
+            r#"{"license":"MIT","optionalSetup":true,"target":"recipes"}"#,
+        ),
+        (
+            "react-three-fiber-3d",
+            "https://github.com/pmndrs/react-three-fiber",
+            r#"{"en":"React Three Fiber WebGL Stage (MIT)","vi":"Sân khấu WebGL 3D React Three Fiber (MIT)"}"#,
+            r#"{"en":"Optional 3D canvas product showcase renderer for exported React bundles","vi":"Sân khấu 3D WebGL tùy chọn khi dự án cần trưng bày sản phẩm 3D trong gói React"}"#,
+            r#"{"license":"MIT","optionalSetup":true,"target":"3d-handoff"}"#,
+        ),
+        (
+            "awesome-reverse-engineered",
+            "https://github.com/alexgaoth/awesome-reverse-engineered",
+            r#"{"en":"Awesome Reverse Engineered Upstream Index","vi":"Kho Gốc Awesome Reverse Engineered (GitHub)"}"#,
+            r#"{"en":"Opt-in upstream sync source for refreshing the 301 clean-room architectural catalog","vi":"Kho GitHub gốc để đồng bộ cập nhật danh mục 301 ứng dụng tham chiếu sạch"}"#,
+            r#"{"license":"MIT/Apache-2.0","optionalSetup":true,"target":"catalog-sync"}"#,
+        ),
+    ];
+    for (plugin_id, repo_url, title_i18n, summary_i18n, default_config) in github_seeds {
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO cloud_plugin_catalog_entries (
+                plugin_id, source_kind, lifecycle_status, repo_url, pinned_commit_sha,
+                min_app_version, default_enabled, default_config_json, title_i18n_json,
+                summary_i18n_json, manifest_seq, updated_by, updated_at
+            ) VALUES (?1, 'RECOMMENDED_GITHUB', 'ACTIVE', ?2, 'v1.0.0', '0.1.0', 0, ?3, ?4, ?5, 1, 'system:seed', ?6)",
+            params![plugin_id, repo_url, default_config, title_i18n, summary_i18n, now_ms],
+        );
     }
     Ok(())
 }
@@ -3215,12 +3279,28 @@ pub fn distribution_ops_mount_router() -> Router<DaemonAppState> {
             get(handle_get_latest_release_manifest),
         )
         .route(
+            "/api/v1/distribution-ops/releases/latest",
+            get(handle_get_latest_release_manifest),
+        )
+        .route(
             "/v1/skills/advisories.json",
+            get(handle_get_advisories_manifest),
+        )
+        .route(
+            "/api/v1/distribution-ops/skills/advisories-manifest",
             get(handle_get_advisories_manifest),
         )
         .route("/v1/skills/catalog.json", get(handle_get_catalog_manifest))
         .route(
+            "/api/v1/distribution-ops/skills/catalog-manifest",
+            get(handle_get_catalog_manifest),
+        )
+        .route(
             "/v1/experiments/config.json",
+            get(handle_get_experiments_manifest),
+        )
+        .route(
+            "/api/v1/distribution-ops/experiments-manifest",
             get(handle_get_experiments_manifest),
         )
         .route(
@@ -3228,7 +3308,15 @@ pub fn distribution_ops_mount_router() -> Router<DaemonAppState> {
             get(handle_list_rollouts).post(handle_publish_rollout),
         )
         .route(
+            "/api/v1/distribution-ops/releases/rollout",
+            get(handle_list_rollouts).post(handle_publish_rollout),
+        )
+        .route(
             "/v1/admin/skills/catalog",
+            get(handle_list_admin_catalog).post(handle_upsert_admin_catalog),
+        )
+        .route(
+            "/api/v1/distribution-ops/skills/catalog",
             get(handle_list_admin_catalog).post(handle_upsert_admin_catalog),
         )
         .route(
@@ -3236,7 +3324,15 @@ pub fn distribution_ops_mount_router() -> Router<DaemonAppState> {
             post(handle_bulk_update_admin_catalog),
         )
         .route(
+            "/api/v1/distribution-ops/skills/catalog/bulk",
+            post(handle_bulk_update_admin_catalog),
+        )
+        .route(
             "/v1/admin/experiments",
+            get(handle_list_admin_experiments).post(handle_upsert_admin_experiment),
+        )
+        .route(
+            "/api/v1/distribution-ops/experiments",
             get(handle_list_admin_experiments).post(handle_upsert_admin_experiment),
         )
         .route(
@@ -3244,16 +3340,36 @@ pub fn distribution_ops_mount_router() -> Router<DaemonAppState> {
             get(handle_list_quarantines).post(handle_issue_global_quarantine),
         )
         .route(
+            "/api/v1/distribution-ops/skills/quarantine",
+            get(handle_list_quarantines).post(handle_issue_global_quarantine),
+        )
+        .route(
             "/v1/admin/licenses/issue",
+            get(handle_list_licenses).post(handle_issue_license),
+        )
+        .route(
+            "/api/v1/distribution-ops/licenses",
             get(handle_list_licenses).post(handle_issue_license),
         )
         .route(
             "/v1/admin/distribution/audit-logs",
             get(handle_list_distribution_audit_logs),
         )
+        .route(
+            "/api/v1/distribution-ops/audit-logs",
+            get(handle_list_distribution_audit_logs),
+        )
         .route("/v1/client/edge/sync", post(handle_client_edge_sync))
         .route(
+            "/api/v1/distribution-ops/edge/sync",
+            post(handle_client_edge_sync),
+        )
+        .route(
             "/v1/federation/cowok-org",
+            post(handle_cowok_org_federation),
+        )
+        .route(
+            "/api/v1/distribution-ops/federation/cowok-org",
             post(handle_cowok_org_federation),
         )
 }

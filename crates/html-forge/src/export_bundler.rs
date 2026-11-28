@@ -12,6 +12,7 @@ use lol_html::{element, rewrite_str, text, RewriteStrSettings};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+use unicode_normalization::UnicodeNormalization;
 
 /// Strict 25 MiB cap for offline self-contained bundles and PDF outputs to prevent OOM.
 pub const MAX_BUNDLE_BYTES: usize = 25 * 1024 * 1024;
@@ -29,37 +30,48 @@ const OFFLINE_IMG_PLACEHOLDER_DATA_URI: &str = "data:image/svg+xml,%3Csvg%20xmln
 
 const STAGESHOW_PRESENTER_CSS: &str = r#"
 /* Stageshow 16:9 Offline Presenter Runtime */
-html, body {
-  margin: 0;
-  padding: 0;
-  width: 100%;
-  height: 100%;
-  background: #0f172a;
-  color: #f8fafc;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+html, body[data-stageshow-active="true"] {
+  margin: 0 !important;
+  padding: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  overflow: hidden !important;
+  background: #0f172a !important;
+}
+body[data-stageshow-active="true"] > :not([data-stageshow-stage="true"]):not(.stageshow-hud) {
+  display: none !important;
 }
 [data-stageshow-stage="true"] {
+  position: fixed;
+  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 100vh;
-  padding: 24px;
+  padding: 20px;
   box-sizing: border-box;
+  background: #0f172a;
+  overflow: hidden;
 }
 [data-stageshow-slide="true"] {
-  width: min(96vw, calc(96vh * 16 / 9));
+  width: min(96vw, calc(94vh * 16 / 9));
   aspect-ratio: 16 / 9;
+  max-height: 94vh;
+  margin: 0 auto !important;
+  background: var(--bg-canvas, #F7F5F0);
+  color: var(--text-primary, #081E3A);
   box-sizing: border-box;
-  overflow: auto;
-  border-radius: 12px;
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.35);
+  overflow-y: auto;
+  overflow-x: hidden;
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  position: relative;
 }
 [data-stageshow-slide="true"][data-slide-hidden="true"] {
   display: none !important;
 }
 .stageshow-hud {
   position: fixed;
-  right: 16px;
+  right: 18px;
   bottom: 16px;
   z-index: 9999;
   display: inline-flex;
@@ -67,10 +79,11 @@ html, body {
   gap: 8px;
   padding: 6px 12px;
   border-radius: 9999px;
-  background: rgba(15, 23, 42, 0.85);
+  background: rgba(15, 23, 42, 0.88);
   color: #f8fafc;
   font-size: 12px;
   border: 1px solid rgba(148, 163, 184, 0.35);
+  backdrop-filter: blur(8px);
 }
 .stageshow-hud button {
   background: transparent;
@@ -96,6 +109,13 @@ const STAGESHOW_PRESENTER_JS: &str = r#"
     document.body.appendChild(wrapper);
     slides = [wrapper];
   }
+  var stage = document.createElement('div');
+  stage.setAttribute('data-stageshow-stage', 'true');
+  slides.forEach(function (el) {
+    stage.appendChild(el);
+  });
+  document.body.appendChild(stage);
+  document.body.setAttribute('data-stageshow-active', 'true');
   var idx = 0;
   function renderSlide(next) {
     idx = Math.max(0, Math.min(slides.length - 1, next));
@@ -153,6 +173,237 @@ const STAGESHOW_PRESENTER_JS: &str = r#"
 })();
 "#;
 
+const COWOK_DECLARATIVE_MOTION_CSS: &str = r#"
+html[data-cowok-motion-js='1'] [data-cowok-motion='reveal']:not(.cowok-in-view),html[data-cowok-motion-js='1'] [data-cowok-motion='reveal-up']:not(.cowok-in-view),html[data-cowok-motion-js='1'] [data-cowok-motion='stagger']:not(.cowok-in-view)>*{opacity:0.01;transform:translateY(14px)}
+[data-cowok-motion='reveal'],[data-cowok-motion='reveal-up'],[data-cowok-motion='stagger']>*{transition:opacity 480ms ease,transform 520ms cubic-bezier(.16,1,.3,1)}
+[data-cowok-motion='reveal'].cowok-in-view,[data-cowok-motion='reveal-up'].cowok-in-view,[data-cowok-motion='stagger'].cowok-in-view>*{opacity:1;transform:none}
+html[data-cowok-motion-js='1'] [data-cowok-motion='reveal-left']:not(.cowok-in-view){opacity:0.01;transform:translateX(-16px)}
+html[data-cowok-motion-js='1'] [data-cowok-motion='reveal-right']:not(.cowok-in-view){opacity:0.01;transform:translateX(16px)}
+html[data-cowok-motion-js='1'] [data-cowok-motion='scale-in']:not(.cowok-in-view){opacity:0.01;transform:scale(0.95)}
+[data-cowok-motion='reveal-left'],[data-cowok-motion='reveal-right'],[data-cowok-motion='scale-in']{transition:opacity 480ms ease,transform 520ms cubic-bezier(.16,1,.3,1)}
+[data-cowok-motion='reveal-left'].cowok-in-view,[data-cowok-motion='reveal-right'].cowok-in-view,[data-cowok-motion='scale-in'].cowok-in-view{opacity:1;transform:none}
+[data-cowok-motion='tilt'],[data-cowok-motion='tilt-3d']{transition:transform 200ms cubic-bezier(.16,1,.3,1);transform-style:preserve-3d;will-change:transform}
+[data-cowok-motion='spotlight']{background-image:radial-gradient(280px circle at var(--mx,var(--cowok-spot-x,50%)) var(--my,var(--cowok-spot-y,50%)),rgba(0,87,255,0.12),transparent 72%)}
+[data-cowok-motion='beam']{animation:cowok-exp-beam 3.2s ease-in-out infinite}
+[data-cowok-motion='beam'] path,[data-cowok-motion='beam'] line{stroke-dasharray:8 6;animation:cowok-exp-svg-flow 2.4s linear infinite}
+[data-cowok-motion='marquee']{overflow:hidden}
+[data-cowok-motion='marquee']>.cowok-marquee-track{display:flex;gap:16px;width:max-content;animation:cowok-exp-marquee 22s linear infinite}
+[data-cowok-motion='marquee']:hover>.cowok-marquee-track{animation-play-state:paused}
+[data-cowok-motion='scroll-progress']{position:fixed;top:0;left:0;right:0;height:3px;z-index:9998;transform-origin:0 50%;transform:scaleX(var(--cowok-scroll-progress,0));pointer-events:none}
+[data-cowok-motion='glow-border']{box-shadow:0 0 0 1px rgba(0,87,255,0.22),0 14px 36px -14px rgba(0,87,255,0.18)}
+[data-cowok-modal]:not([data-open='true']),[data-cowok-modal][hidden]{display:none!important}
+@keyframes cowok-exp-beam{0%,100%{opacity:.78;transform:translateY(0)}50%{opacity:1;transform:translateY(-2px)}}
+@keyframes cowok-exp-svg-flow{0%{stroke-dashoffset:28}100%{stroke-dashoffset:0}}
+@keyframes cowok-exp-marquee{0%{transform:translateX(0)}100%{transform:translateX(-50%)}}
+@media (prefers-reduced-motion:reduce){[data-cowok-motion],[data-cowok-motion] *{animation:none!important;transition:none!important;transform:none!important;opacity:1!important}}
+"#;
+
+const COWOK_MOTION_RUNTIME_JS: &str = r#"
+(function(){
+  document.documentElement.setAttribute('data-cowok-motion-js','1');
+  var reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var parallaxEls = [];
+  function runCounter(el) {
+    if (el.getAttribute('data-cowok-counted') === '1') return;
+    el.setAttribute('data-cowok-counted', '1');
+    var rawTarget = el.getAttribute('data-cowok-target') || el.getAttribute('data-target') || el.textContent || '0';
+    var numMatch = String(rawTarget).replace(/,/g, '').match(/(-?\d+(?:\.\d+)?)/);
+    if (!numMatch) return;
+    var targetVal = parseFloat(numMatch[1]);
+    var suffix = el.getAttribute('data-cowok-suffix') || '';
+    if (reduced) { el.textContent = String(targetVal) + suffix; return; }
+    var start = performance.now ? performance.now() : Date.now();
+    var dur = 760;
+    function step(now) {
+      var t = Math.min(1, ((now || Date.now()) - start) / dur);
+      var eased = 1 - Math.pow(1 - t, 3);
+      var val = Math.round(targetVal * eased);
+      el.textContent = String(t >= 1 ? targetVal : val) + suffix;
+      if (t < 1 && typeof requestAnimationFrame === 'function') requestAnimationFrame(step);
+    }
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(step);
+    else el.textContent = String(targetVal) + suffix;
+  }
+  document.querySelectorAll('[data-cowok-motion]').forEach(function(el){
+    var kind = String(el.getAttribute('data-cowok-motion') || '').toLowerCase();
+    if (kind === 'reveal' || kind === 'reveal-up' || kind === 'reveal-left' || kind === 'reveal-right' || kind === 'scale-in' || kind === 'stagger') {
+      if (kind === 'stagger') {
+        Array.prototype.forEach.call(el.children || [], function(ch, idx){ ch.style.transitionDelay = (idx * 65) + 'ms'; });
+      }
+      if (reduced || typeof IntersectionObserver !== 'function') { el.classList.add('cowok-in-view'); }
+      else {
+        var io = new IntersectionObserver(function(es){ es.forEach(function(e){ if (e.isIntersecting) { el.classList.add('cowok-in-view'); io.disconnect(); } }); }, { threshold: 0.05 });
+        io.observe(el);
+        setTimeout(function(){ el.classList.add('cowok-in-view'); }, 350);
+      }
+    }
+    if (kind === 'counter') {
+      if (reduced || typeof IntersectionObserver !== 'function') { runCounter(el); }
+      else {
+        var cio = new IntersectionObserver(function(es){ es.forEach(function(e){ if (e.isIntersecting) { runCounter(el); cio.disconnect(); } }); }, { threshold: 0.1 });
+        cio.observe(el);
+        setTimeout(function(){ runCounter(el); }, 450);
+      }
+    }
+    if (!reduced && kind === 'parallax') parallaxEls.push(el);
+    if (!reduced && (kind === 'tilt' || kind === 'tilt-3d' || kind === 'spotlight' || kind === 'magnetic')) {
+      el.addEventListener('pointermove', function(ev){
+        var r = el.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        var rx = (ev.clientX - r.left) / r.width;
+        var ry = (ev.clientY - r.top) / r.height;
+        if (kind === 'spotlight') {
+          var px = Math.round(rx * 100) + '%'; var py = Math.round(ry * 100) + '%';
+          el.style.setProperty('--mx', px); el.style.setProperty('--my', py);
+          el.style.setProperty('--cowok-spot-x', px); el.style.setProperty('--cowok-spot-y', py);
+        } else if (kind === 'magnetic') {
+          el.style.transform = 'translate3d(' + ((rx - 0.5) * 10).toFixed(1) + 'px,' + ((ry - 0.5) * 10).toFixed(1) + 'px,0)';
+        } else {
+          el.style.transform = 'perspective(1100px) rotateX(' + ((0.5 - ry) * 11).toFixed(2) + 'deg) rotateY(' + ((rx - 0.5) * 11).toFixed(2) + 'deg)';
+        }
+      });
+      el.addEventListener('pointerleave', function(){ if (kind !== 'spotlight') el.style.transform = ''; });
+    }
+    if (kind === 'marquee' && !el.querySelector('.cowok-marquee-track') && el.children.length > 0) {
+      var tr = document.createElement('div'); tr.className = 'cowok-marquee-track';
+      var orig = Array.prototype.slice.call(el.children);
+      orig.forEach(function(c){ tr.appendChild(c); });
+      orig.forEach(function(c){ var cl = c.cloneNode(true); cl.setAttribute('aria-hidden', 'true'); tr.appendChild(cl); });
+      el.appendChild(tr);
+    }
+    if (el.tagName === 'CANVAS' && (kind === 'constellation' || kind === 'particles' || kind === 'aurora')) {
+      var ctx = el.getContext && el.getContext('2d');
+      if (ctx) {
+        var cw = el.offsetWidth || el.width || 1200;
+        var ch = el.offsetHeight || el.height || 520;
+        if (cw > 60) el.width = cw;
+        if (ch > 60) el.height = ch;
+        var w = el.width || 1200, h = el.height || 520, nodes = [], pointer = { x: -9999, y: -9999 };
+        for (var i = 0; i < 32; i++) nodes.push({ x: (i * 97) % w, y: (i * 53) % h, vx: ((i % 5) - 2) * 0.42 + 0.15, vy: ((i % 3) - 1) * 0.38 + 0.12 });
+        var host = el.parentElement || el;
+        host.addEventListener('pointermove', function(ev){
+          var r = el.getBoundingClientRect();
+          if (r.width && r.height) { pointer.x = (ev.clientX - r.left) * (w / r.width); pointer.y = (ev.clientY - r.top) * (h / r.height); }
+        });
+        host.addEventListener('pointerleave', function(){ pointer.x = -9999; pointer.y = -9999; });
+        var phase = 0;
+        var tick = function(){
+          if (document.hidden) { if (!reduced) requestAnimationFrame(tick); return; }
+          ctx.clearRect(0, 0, w, h);
+          phase += 0.016;
+          if (kind === 'aurora') {
+            var gx = w * (0.35 + 0.18 * Math.sin(phase * 0.7));
+            var gy = h * (0.45 + 0.15 * Math.cos(phase * 0.5));
+            var g = ctx.createRadialGradient(gx, gy, 20, gx, gy, Math.max(w, h) * 0.55);
+            g.addColorStop(0, 'rgba(0,87,255,0.16)'); g.addColorStop(0.55, 'rgba(232,154,53,0.10)'); g.addColorStop(1, 'rgba(247,245,240,0)');
+            ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+          }
+          for (var a = 0; a < nodes.length; a++) {
+            var n = nodes[a];
+            if (!reduced) {
+              var pdx = pointer.x - n.x, pdy = pointer.y - n.y, pd2 = pdx * pdx + pdy * pdy;
+              if (pointer.x > 0 && pd2 > 16 && pd2 < 32000) { n.x += pdx * 0.012; n.y += pdy * 0.012; }
+              n.x = (n.x + n.vx + w) % w; n.y = (n.y + n.vy + h) % h;
+            }
+            ctx.fillStyle = a % 3 === 0 ? 'rgba(232,154,53,0.75)' : 'rgba(0,87,255,0.68)';
+            ctx.beginPath(); ctx.arc(n.x, n.y, 2.4, 0, Math.PI * 2); ctx.fill();
+            for (var b = a + 1; b < nodes.length; b++) {
+              var m = nodes[b], dx = n.x - m.x, dy = n.y - m.y;
+              if (dx * dx + dy * dy < 18500) {
+                ctx.strokeStyle = 'rgba(0,87,255,0.18)'; ctx.lineWidth = 1;
+                ctx.beginPath(); ctx.moveTo(n.x, n.y); ctx.lineTo(m.x, m.y); ctx.stroke();
+              }
+            }
+          }
+          if (!reduced && typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
+        };
+        tick();
+      }
+    }
+  });
+  window.addEventListener('click', function(ev){
+    var target = ev.target;
+    var tabBtn = target && target.closest ? target.closest('[data-cowok-tab]') : null;
+    if (tabBtn) {
+      var tabId = tabBtn.getAttribute('data-cowok-tab');
+      var group = tabBtn.closest('[data-cowok-motion="tabs"]') || document;
+      group.querySelectorAll('[data-cowok-tab]').forEach(function(b){
+        var active = b.getAttribute('data-cowok-tab') === tabId;
+        b.setAttribute('aria-selected', String(active));
+        b.classList.toggle('active', active);
+        b.classList.toggle('is-active', active);
+      });
+      group.querySelectorAll('[data-cowok-tab-panel],[data-cowok-panel]').forEach(function(p){
+        var pid = p.getAttribute('data-cowok-tab-panel') || p.getAttribute('data-cowok-panel');
+        var show = pid === tabId;
+        p.hidden = !show;
+        p.classList.toggle('active', show);
+        p.classList.toggle('is-active', show);
+      });
+    }
+    var accBtn = target && target.closest ? target.closest('[data-cowok-accordion-trigger]') : null;
+    if (accBtn) {
+      var accKey = accBtn.getAttribute('data-cowok-accordion-trigger');
+      var accPanel = document.querySelector('[data-cowok-accordion-panel="' + String(accKey || '') + '"]');
+      if (accPanel) { accPanel.hidden = !accPanel.hidden; accBtn.setAttribute('aria-expanded', String(!accPanel.hidden)); }
+    }
+    var pricingBtn = target && target.closest ? target.closest('[data-cowok-motion="pricing-toggle"],[data-cowok-billing]') : null;
+    if (pricingBtn) {
+      var toggleHost = (pricingBtn.closest && pricingBtn.closest('[data-cowok-motion="pricing-toggle"]')) || pricingBtn;
+      var explicitBilling = pricingBtn.getAttribute('data-cowok-billing');
+      var annual = explicitBilling ? explicitBilling === 'annual' : toggleHost.getAttribute('data-annual') !== 'true';
+      toggleHost.setAttribute('data-annual', String(annual));
+      toggleHost.querySelectorAll('[data-cowok-billing]').forEach(function(b){
+        var isOn = (b.getAttribute('data-cowok-billing') === 'annual') === annual;
+        b.setAttribute('aria-pressed', String(isOn));
+        b.classList.toggle('active', isOn);
+        b.classList.toggle('is-active', isOn);
+      });
+      document.querySelectorAll('[data-cowok-price-annual],[data-cowok-price],[data-annual],[data-monthly]').forEach(function(p){
+        var nv = p.getAttribute(annual ? 'data-cowok-price-annual' : 'data-cowok-price-monthly') || p.getAttribute(annual ? 'data-annual' : 'data-monthly');
+        if (nv !== null) p.textContent = nv;
+      });
+    }
+    var openBtn = target && target.closest ? target.closest('[data-cowok-modal-open]') : null;
+    if (openBtn) {
+      var mid = openBtn.getAttribute('data-cowok-modal-open') || '';
+      var mEl = (mid.charAt(0) === '#' || mid.charAt(0) === '.' ? document.querySelector(mid) : null) || document.querySelector('[data-cowok-modal="' + mid + '"]') || document.querySelector('[data-cowok-modal]');
+      if (mEl) { mEl.removeAttribute('hidden'); mEl.setAttribute('data-open', 'true'); }
+    }
+    var closeBtn = target && target.closest ? target.closest('[data-cowok-modal-close],[data-cowok-motion="modal-close"]') : null;
+    if (closeBtn) {
+      var hm = closeBtn.closest('[data-cowok-modal]');
+      if (hm) { hm.setAttribute('data-open', 'false'); hm.hidden = true; }
+    } else if (target && target.hasAttribute && target.hasAttribute('data-cowok-modal')) {
+      target.setAttribute('data-open', 'false'); target.hidden = true;
+    }
+    var navEl = target && target.closest ? target.closest('[data-cowok-nav]') : null;
+    if (navEl && navEl.tagName !== 'A') {
+      var navId = String(navEl.getAttribute('data-cowok-nav') || '').replace(/^#/, '');
+      var dest = navId ? document.getElementById(navId) : null;
+      if (dest && dest.scrollIntoView) dest.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth' });
+    }
+  }, true);
+  window.addEventListener('keydown', function(ev){
+    if (ev.key === 'Escape') {
+      document.querySelectorAll('[data-cowok-modal][data-open="true"]').forEach(function(m){ m.setAttribute('data-open', 'false'); m.hidden = true; });
+    }
+  });
+  function updateScroll() {
+    var sh = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    var ratio = Math.max(0, Math.min(1, window.scrollY / sh));
+    document.documentElement.style.setProperty('--cowok-scroll-progress', ratio.toFixed(4));
+    for (var i = 0; i < parallaxEls.length; i++) {
+      var pel = parallaxEls[i], rect = pel.getBoundingClientRect();
+      var shift = Math.max(-24, Math.min(24, ((rect.top + rect.height * 0.5) - window.innerHeight * 0.5) * -0.04));
+      pel.style.transform = 'translate3d(0,' + shift.toFixed(1) + 'px,0)';
+    }
+  }
+  window.addEventListener('scroll', updateScroll, { passive: true });
+  updateScroll();
+})();
+"#;
+
 #[derive(Debug, Error)]
 pub enum ExportBundlerError {
     #[error("export artifact exceeds limit of {limit_bytes} bytes (actual: {actual_bytes} bytes)")]
@@ -170,7 +421,7 @@ pub enum ExportBundlerError {
     InvalidInput(String),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OfflineHtmlInput {
     pub title: String,
@@ -181,6 +432,8 @@ pub struct OfflineHtmlInput {
     pub cas_assets: BTreeMap<String, String>,
     #[serde(default = "default_true")]
     pub enable_presenter: bool,
+    #[serde(default)]
+    pub enable_motion_runtime: Option<bool>,
     #[serde(default)]
     pub max_bytes: Option<usize>,
 }
@@ -244,7 +497,15 @@ pub struct VectorPdfBundle {
     pub warnings: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtraHandoffFile {
+    pub path: String,
+    pub mime_type: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeveloperHandoffInput {
     pub project_name: String,
@@ -260,6 +521,8 @@ pub struct DeveloperHandoffInput {
     pub html_source: Option<String>,
     #[serde(default)]
     pub e2e_spec_ts: Option<String>,
+    #[serde(default)]
+    pub extra_files: Vec<ExtraHandoffFile>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -328,34 +591,62 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// Computes the canonical hardened CSP header value for an offline HTML bundle,
 /// pinning the Stageshow runtime script by its exact SHA-256 digest instead of `'unsafe-inline'`.
 pub fn build_offline_csp_header(enable_presenter: bool) -> String {
+    build_offline_csp_header_with_motion(enable_presenter, false)
+}
+
+pub fn build_offline_csp_header_with_motion(
+    enable_presenter: bool,
+    enable_motion_runtime: bool,
+) -> String {
+    let mut script_hashes: Vec<String> = Vec::new();
     if enable_presenter {
         let digest = sha256_bytes(STAGESHOW_PRESENTER_JS.as_bytes());
-        let b64 = encode_base64(&digest);
-        format!("{OFFLINE_CSP_CONTENT} script-src 'sha256-{b64}';")
-    } else {
+        script_hashes.push(format!("'sha256-{}'", encode_base64(&digest)));
+    }
+    if enable_motion_runtime {
+        let digest = sha256_bytes(COWOK_MOTION_RUNTIME_JS.as_bytes());
+        script_hashes.push(format!("'sha256-{}'", encode_base64(&digest)));
+    }
+    if script_hashes.is_empty() {
         format!("{OFFLINE_CSP_CONTENT} script-src 'none';")
+    } else {
+        format!("{OFFLINE_CSP_CONTENT} script-src {};", script_hashes.join(" "))
     }
 }
 
 fn slugify_filename(raw: &str, fallback: &str) -> String {
     let mut out = String::new();
     let mut last_dash = false;
-    for ch in raw.trim().chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
+    for ch in raw.trim().nfd() {
+        let mapped = match ch {
+            'đ' | 'Đ' => Some('d'),
+            c if c.is_ascii_alphanumeric() => Some(c.to_ascii_lowercase()),
+            c if ('\u{0300}'..='\u{036F}').contains(&c) => None, // strip combining diacritics
+            _ => {
+                if !last_dash && !out.is_empty() {
+                    out.push('-');
+                    last_dash = true;
+                }
+                None
+            }
+        };
+        if let Some(m) = mapped {
+            out.push(m);
             last_dash = false;
-        } else if !last_dash && !out.is_empty() {
-            out.push('-');
-            last_dash = true;
         }
     }
     let trimmed = out.trim_matches('-').to_string();
-    if trimmed.is_empty() {
+    let base = if trimmed.is_empty() {
         fallback.to_string()
     } else if trimmed.len() > 64 {
         trimmed[..64].trim_end_matches('-').to_string()
     } else {
         trimmed
+    };
+    if base.is_empty() {
+        fallback.to_string()
+    } else {
+        base
     }
 }
 
@@ -761,7 +1052,7 @@ fn strip_external_css_urls(css: &str) -> (String, usize) {
         if !in_single
             && !in_double
             && i + 7 <= bytes.len()
-            && decoded[i..i + 7].eq_ignore_ascii_case("@import")
+            && bytes[i..i + 7].eq_ignore_ascii_case(b"@import")
             && (i + 7 == bytes.len()
                 || !bytes[i + 7].is_ascii_alphanumeric()
                     && bytes[i + 7] != b'-'
@@ -1297,16 +1588,31 @@ pub fn bundle_offline_html(
     };
 
     let enable_presenter = input.enable_presenter;
-    let csp_header = build_offline_csp_header(enable_presenter);
+    let doc_lower = doc.to_ascii_lowercase();
+    let has_cowok_motion = doc_lower.contains("data-cowok-motion");
+    let inject_motion_runtime =
+        has_cowok_motion && input.enable_motion_runtime.unwrap_or(enable_presenter);
+    let csp_header = build_offline_csp_header_with_motion(enable_presenter, inject_motion_runtime);
     let csp_meta =
         format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{csp_header}\">");
 
     let mut head_injection = String::new();
+    if !doc_lower.contains("charset=") {
+        head_injection.push_str("<meta charset=\"utf-8\">\n");
+    }
     head_injection.push_str(&csp_meta);
+    if !doc_lower.contains("name=\"viewport\"") && !doc_lower.contains("name='viewport'") {
+        head_injection.push_str("\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">");
+    }
     if let Some(css) = sanitized_inline_css {
         head_injection.push_str("\n<style data-offline-inline=\"true\">\n");
         head_injection.push_str(&css);
         head_injection.push_str("\n</style>");
+    }
+    if has_cowok_motion {
+        head_injection.push_str("\n<style data-cowok-motion-style=\"true\">");
+        head_injection.push_str(COWOK_DECLARATIVE_MOTION_CSS);
+        head_injection.push_str("</style>");
     }
     if enable_presenter {
         head_injection.push_str("\n<style data-stageshow-style=\"true\">");
@@ -1314,11 +1620,17 @@ pub fn bundle_offline_html(
         head_injection.push_str("</style>");
     }
 
-    let body_injection = if enable_presenter {
-        format!("\n<script data-stageshow-runtime=\"true\">{STAGESHOW_PRESENTER_JS}</script>")
-    } else {
-        String::new()
-    };
+    let mut body_injection = String::new();
+    if enable_presenter {
+        body_injection.push_str(&format!(
+            "\n<script data-stageshow-runtime=\"true\">{STAGESHOW_PRESENTER_JS}</script>"
+        ));
+    }
+    if inject_motion_runtime {
+        body_injection.push_str(&format!(
+            "\n<script data-cowok-motion-runtime=\"true\">{COWOK_MOTION_RUNTIME_JS}</script>"
+        ));
+    }
 
     let initial_bytes = doc
         .len()
@@ -2276,6 +2588,279 @@ pub fn build_vector_pdf(input: &VectorPdfInput) -> Result<VectorPdfBundle, Expor
     })
 }
 
+fn count_pdf_pages_in_bytes(pdf: &[u8]) -> usize {
+    let text = String::from_utf8_lossy(pdf);
+    let count = text.matches("/Type /Page\n").count()
+        + text.matches("/Type /Page ").count()
+        + text.matches("/Type/Page").count();
+    let pages_arrays = text.matches("/Type /Pages").count() + text.matches("/Type/Pages").count();
+    count.saturating_sub(pages_arrays).max(1)
+}
+
+/// Renders HTML/CSS/SVG/Vietnamese UTF-8 typography faithfully into a real vector PDF via
+/// local headless Chromium `--print-to-pdf`, preserving exact colors, multi-column grid/flex
+/// layout, and zero external network dependencies.
+pub fn render_chromium_vector_pdf(
+    input: &VectorPdfInput,
+    chrome_bin: &str,
+) -> Result<VectorPdfBundle, ExportBundlerError> {
+    let limit = input
+        .max_bytes
+        .unwrap_or(MAX_BUNDLE_BYTES)
+        .min(MAX_BUNDLE_BYTES);
+    let raw_html = input
+        .html
+        .as_deref()
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| {
+            ExportBundlerError::InvalidInput("HTML content required for Chromium PDF".to_string())
+        })?;
+
+    let sanitized = bundle_offline_html(&OfflineHtmlInput {
+        title: input.title.clone(),
+        html: raw_html.to_string(),
+        inline_css: None,
+        cas_assets: BTreeMap::new(),
+        enable_presenter: false,
+        enable_motion_runtime: Some(false),
+        max_bytes: Some(limit),
+    })?;
+
+    let print_css = r#"<style data-cowok-pdf-print="true">
+@page { size: 1440px 810px; margin: 0; }
+html, body {
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+  width: 1440px !important;
+  max-width: 1440px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: var(--bg-canvas, #F7F5F0) !important;
+}
+canvas[data-cowok-motion], .hero-canvas, .scroll-progress, [data-cowok-motion="marquee"], .marquee-wrap, [data-cowok-modal] {
+  display: none !important;
+}
+html [data-cowok-motion], html [data-cowok-motion] > *, html [data-cowok-motion] * {
+  opacity: 1 !important;
+  transform: none !important;
+  transition: none !important;
+  animation: none !important;
+}
+header, nav { position: relative !important; backdrop-filter: none !important; }
+@media print {
+  * { backdrop-filter: none !important; box-shadow: none !important; }
+}
+.cowok-pdf-page {
+  width: 1440px;
+  height: 810px;
+  overflow: hidden;
+  box-sizing: border-box;
+  background: var(--bg-canvas, #F7F5F0);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  page-break-after: always;
+  break-after: page;
+  position: relative;
+}
+.cowok-pdf-page[data-pdf-first="true"] {
+  justify-content: flex-start;
+}
+.cowok-pdf-page:last-child {
+  page-break-after: auto;
+  break-after: auto;
+}
+.cowok-pdf-inner {
+  width: 1440px;
+  box-sizing: border-box;
+}
+.cowok-pdf-inner > section {
+  padding-top: 28px !important;
+  padding-bottom: 28px !important;
+  min-height: 0 !important;
+}
+</style>"#;
+
+    let pdf_prep_script = r#"<script data-cowok-pdf-prep="true">
+(function(){
+  try {
+    // 1. Disable narrow responsive @media (max-width: ...) rules so 1440px print never collapses grids
+    Array.prototype.slice.call(document.styleSheets || []).forEach(function(sheet){
+      try {
+        var rules = sheet.cssRules;
+        if (!rules) return;
+        for (var i = rules.length - 1; i >= 0; i--) {
+          var rule = rules[i];
+          if (rule.type === 4 && rule.media) {
+            var cond = (rule.conditionText || rule.media.mediaText || '').toLowerCase();
+            if (cond.indexOf('max-width') !== -1) {
+              rule.media.mediaText = 'not all';
+            }
+          }
+        }
+      } catch (e) {}
+    });
+
+    // 2. Force all motion elements static and snap counter targets immediately
+    document.querySelectorAll('[data-cowok-motion]').forEach(function(el){
+      el.classList.add('cowok-in-view');
+    });
+    document.querySelectorAll('[data-cowok-motion="counter"][data-target]').forEach(function(el){
+      var prefix = el.getAttribute('data-prefix') || '';
+      var suffix = el.getAttribute('data-suffix') || '';
+      el.textContent = prefix + el.getAttribute('data-target') + suffix;
+    });
+
+    // 3. Paginate strictly 1 top-level section per 16:9 (1440x810) PDF page and scale to fit cleanly
+    var sections = Array.prototype.slice.call(document.querySelectorAll('section[data-slide], .slide, main > section, body > section'));
+    if (sections.length > 0) {
+      var headerEl = document.querySelector('body > header, body > nav');
+      var pages = sections.map(function(sec, idx){
+        var pageDiv = document.createElement('div');
+        pageDiv.className = 'cowok-pdf-page';
+        if (idx === 0) pageDiv.setAttribute('data-pdf-first', 'true');
+        var inner = document.createElement('div');
+        inner.className = 'cowok-pdf-inner';
+        if (idx === 0 && headerEl && !sec.contains(headerEl)) {
+          inner.appendChild(headerEl);
+        }
+        inner.appendChild(sec);
+        pageDiv.appendChild(inner);
+        return { pageDiv: pageDiv, inner: inner };
+      });
+      Array.prototype.slice.call(document.body.children).forEach(function(ch){
+        if (ch.tagName !== 'SCRIPT' && ch.tagName !== 'STYLE') {
+          ch.parentNode.removeChild(ch);
+        }
+      });
+      pages.forEach(function(item){
+        document.body.appendChild(item.pageDiv);
+      });
+      pages.forEach(function(item){
+        var w = Math.max(1440, item.inner.scrollWidth || 1440);
+        var h = item.inner.scrollHeight || 0;
+        if (h > 792 || w > 1440) {
+          var zoom = Math.min(1432 / w, 788 / Math.max(h, 1), 1.0);
+          item.inner.style.zoom = String(zoom.toFixed(4));
+        }
+      });
+    }
+  } catch (e) {}
+})();
+</script>"#;
+
+    let mut printable = sanitized.html_content;
+    let printable_lower = printable.to_ascii_lowercase();
+    if let Some(csp_start) = printable_lower.find("<meta http-equiv=\"content-security-policy\"") {
+        if let Some(gt_rel) = printable_lower[csp_start..].find('>') {
+            let mut stripped = String::with_capacity(printable.len());
+            stripped.push_str(&printable[..csp_start]);
+            stripped.push_str(&printable[csp_start + gt_rel + 1..]);
+            printable = stripped;
+        }
+    }
+    if let Some(idx) = printable.to_ascii_lowercase().rfind("</head>") {
+        printable.insert_str(idx, print_css);
+    } else {
+        printable = format!("{print_css}\n{printable}");
+    }
+    if let Some(body_end) = printable.to_ascii_lowercase().rfind("</body>") {
+        printable.insert_str(body_end, pdf_prep_script);
+    } else {
+        printable.push_str(pdf_prep_script);
+    }
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let tmp_dir = std::env::temp_dir();
+    let html_path = tmp_dir.join(format!("cowok_pdf_{pid}_{nonce}.html"));
+    let pdf_path = tmp_dir.join(format!("cowok_pdf_{pid}_{nonce}.pdf"));
+    let profile_dir = tmp_dir.join(format!("cowok_pdf_prof_{pid}_{nonce}"));
+
+    if let Err(err) = std::fs::write(&html_path, printable.as_bytes()) {
+        return Err(ExportBundlerError::HtmlRewrite(format!(
+            "Failed to stage temp PDF HTML: {err}"
+        )));
+    }
+
+    let file_url = format!("file://{}", html_path.to_string_lossy());
+    let pdf_arg = format!("--print-to-pdf={}", pdf_path.to_string_lossy());
+    let prof_arg = format!("--user-data-dir={}", profile_dir.to_string_lossy());
+
+    let status = std::process::Command::new(chrome_bin)
+        .args([
+            "--headless=new",
+            "--disable-gpu",
+            "--no-sandbox",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--no-pdf-header-footer",
+            "--run-all-compositor-stages-before-draw",
+            "--virtual-time-budget=1500",
+            "--window-size=1440,810",
+            &prof_arg,
+            &pdf_arg,
+            &file_url,
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+
+    let pdf_bytes_res = std::fs::read(&pdf_path);
+    let _ = std::fs::remove_file(&html_path);
+    let _ = std::fs::remove_file(&pdf_path);
+    let _ = std::fs::remove_dir_all(&profile_dir);
+
+    let out_status = status.map_err(|e| {
+        ExportBundlerError::HtmlRewrite(format!("Chromium print-to-pdf launch failed: {e}"))
+    })?;
+    if !out_status.success() {
+        return Err(ExportBundlerError::HtmlRewrite(format!(
+            "Chromium print-to-pdf exited with status {out_status}"
+        )));
+    }
+
+    let pdf = pdf_bytes_res.map_err(|e| {
+        ExportBundlerError::HtmlRewrite(format!("Failed to read rendered Chromium PDF: {e}"))
+    })?;
+    if !pdf.starts_with(b"%PDF-") {
+        return Err(ExportBundlerError::HtmlRewrite(
+            "Chromium output did not start with valid %PDF- header".to_string(),
+        ));
+    }
+    if pdf.len() > limit {
+        return Err(ExportBundlerError::AssetSizeExceeded {
+            actual_bytes: pdf.len(),
+            limit_bytes: limit,
+        });
+    }
+
+    let page_count = count_pdf_pages_in_bytes(&pdf);
+    let sha256 = sha256_hex(&pdf);
+    let pdf_base64 = encode_base64(&pdf);
+    let file_name = format!(
+        "{}-16x9.pdf",
+        slugify_filename(&input.title, "presentation")
+    );
+
+    Ok(VectorPdfBundle {
+        file_name,
+        pdf_base64,
+        sha256,
+        byte_size: pdf.len(),
+        page_count,
+        width_pt: VECTOR_PDF_WIDTH_PT,
+        height_pt: VECTOR_PDF_HEIGHT_PT,
+        engine: "chromium_cdp_vector_pdf".to_string(),
+        warnings: Vec::new(),
+    })
+}
+
 /// Packages structured Developer Handoff artifacts (`SPEC.md`, `DESIGN_TOKENS.css`,
 /// `DESIGN_TOKENS.json`, `Screen.tsx`, `flow.e2e.spec.ts`) with deterministic SHA-256 digests,
 /// upfront input bounds, and safe JSX escaping.
@@ -2283,6 +2868,10 @@ pub fn build_developer_handoff(
     input: &DeveloperHandoffInput,
 ) -> Result<DeveloperHandoffBundle, ExportBundlerError> {
     // Upfront input-size bound check before allocating or hashing
+    let extra_bytes = input
+        .extra_files
+        .iter()
+        .fold(0usize, |acc, f| acc.saturating_add(f.content.len()));
     let raw_input_bytes = input
         .project_name
         .len()
@@ -2291,7 +2880,8 @@ pub fn build_developer_handoff(
         .saturating_add(input.design_tokens_json.as_deref().map_or(0, str::len))
         .saturating_add(input.screen_tsx.as_deref().map_or(0, str::len))
         .saturating_add(input.html_source.as_deref().map_or(0, str::len))
-        .saturating_add(input.e2e_spec_ts.as_deref().map_or(0, str::len));
+        .saturating_add(input.e2e_spec_ts.as_deref().map_or(0, str::len))
+        .saturating_add(extra_bytes);
     if raw_input_bytes > MAX_BUNDLE_BYTES {
         return Err(ExportBundlerError::AssetSizeExceeded {
             actual_bytes: raw_input_bytes,
@@ -2333,16 +2923,24 @@ pub fn build_developer_handoff(
         .to_string()
     });
 
-    let screen_tsx = input.screen_tsx.clone().unwrap_or_else(|| {
-        let preview_comment = input
-            .html_source
-            .as_deref()
-            .map(|h| format!("// Source HTML length: {} bytes", h.len()))
-            .unwrap_or_else(|| "// Generated clean React handoff shell".to_string());
-        format!(
-            "import React from \"react\";\nimport \"./DESIGN_TOKENS.css\";\n\n{preview_comment}\nexport const ExportedScreen: React.FC = () => (\n  <main style={{{{ background: \"var(--bg-canvas)\", color: \"var(--text-primary)\", padding: \"24px\" }}}}>\n    <h1>{{{jsx_project_name}}}</h1>\n  </main>\n);\n\nexport default ExportedScreen;\n"
-        )
-    });
+    let sanitized_html_source = input
+        .html_source
+        .as_deref()
+        .map(crate::figma_scene::strip_data_figma_attributes);
+
+    let screen_tsx = input
+        .screen_tsx
+        .as_deref()
+        .map(crate::figma_scene::strip_data_figma_attributes)
+        .unwrap_or_else(|| {
+            let preview_comment = sanitized_html_source
+                .as_deref()
+                .map(|h| format!("// Source HTML length: {} bytes", h.len()))
+                .unwrap_or_else(|| "// Generated clean React handoff shell".to_string());
+            format!(
+                "import React from \"react\";\nimport \"./DESIGN_TOKENS.css\";\n\n{preview_comment}\nexport const ExportedScreen: React.FC = () => (\n  <main style={{{{ background: \"var(--bg-canvas)\", color: \"var(--text-primary)\", padding: \"24px\" }}}}>\n    <h1>{{{jsx_project_name}}}</h1>\n  </main>\n);\n\nexport default ExportedScreen;\n"
+            )
+        });
 
     let e2e_spec = input.e2e_spec_ts.clone().unwrap_or_else(|| {
         format!(
@@ -2350,13 +2948,43 @@ pub fn build_developer_handoff(
         )
     });
 
-    let entries = vec![
-        ("DESIGN_TOKENS.css", "text/css", tokens_css),
-        ("DESIGN_TOKENS.json", "application/json", tokens_json),
-        ("SPEC.md", "text/markdown", spec_md),
-        ("Screen.tsx", "text/tsx", screen_tsx),
-        ("flow.e2e.spec.ts", "text/typescript", e2e_spec),
+    let mut entries: Vec<(String, String, String)> = vec![
+        ("DESIGN_TOKENS.css".to_string(), "text/css".to_string(), tokens_css),
+        ("DESIGN_TOKENS.json".to_string(), "application/json".to_string(), tokens_json),
+        ("SPEC.md".to_string(), "text/markdown".to_string(), spec_md),
+        ("Screen.tsx".to_string(), "text/tsx".to_string(), screen_tsx),
+        ("flow.e2e.spec.ts".to_string(), "text/typescript".to_string(), e2e_spec),
     ];
+    for extra in &input.extra_files {
+        let raw_path = extra.path.trim();
+        if raw_path.is_empty()
+            || raw_path.starts_with('/')
+            || raw_path.starts_with('\\')
+            || raw_path.contains('\\')
+            || raw_path.contains('\0')
+            || raw_path.split('/').any(|seg| seg == "..")
+        {
+            return Err(ExportBundlerError::InvalidInput(format!(
+                "Unsafe extra handoff path rejected: '{}'",
+                extra.path
+            )));
+        }
+        let clean_path = raw_path.to_string();
+        if !entries.iter().any(|(p, _, _)| p == &clean_path) {
+            let lower_path = clean_path.to_ascii_lowercase();
+            let content = if lower_path.ends_with(".html")
+                || lower_path.ends_with(".tsx")
+                || lower_path.ends_with(".jsx")
+                || extra.mime_type.contains("html")
+                || extra.mime_type.contains("tsx")
+            {
+                crate::figma_scene::strip_data_figma_attributes(&extra.content)
+            } else {
+                extra.content.clone()
+            };
+            entries.push((clean_path, extra.mime_type.clone(), content));
+        }
+    }
 
     let mut files = Vec::with_capacity(entries.len());
     let mut manifest_hasher = Sha256::new();
@@ -2377,8 +3005,8 @@ pub fn build_developer_handoff(
         manifest_hasher.update(file_sha.as_bytes());
         manifest_hasher.update(b"\n");
         files.push(DeveloperHandoffFile {
-            path: path.to_string(),
-            mime_type: mime.to_string(),
+            path,
+            mime_type: mime,
             byte_size,
             sha256: file_sha,
             content,

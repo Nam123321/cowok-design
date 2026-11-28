@@ -3,11 +3,11 @@
 import { useCallback, useEffect } from "react";
 import { apiHarnessDaemon } from "../../../api/harness-daemon";
 import { apiVersionSnapshot } from "../../../api/version-snapshot";
+import { apiWorkbenchPersistence } from "../../../api/workbench-persistence";
 import { ProjectDtoSchema } from "../../../lib/validations/harness-daemon";
 import type { WorkbenchProject } from "../constants";
 import { SESSION_FORKED_EVENT } from "../../../features/flow/store/shared-chat-sync";
 import type { ChatSession, PostCreateProjectOptions } from "../types";
-import { writeStandaloneSessions } from "./usePinnedSessionsStorage";
 import {
   extractDaemonErrorMessage,
   mapDtoToWorkbenchProject,
@@ -234,14 +234,28 @@ export function useProjectCreationActions(deps: ProjectSyncDeps) {
   }, [deps]);
 
   const handleCreateStandalone = useCallback((title: string, entryKind: "fe-dag" | "presentation" = "fe-dag") => {
-    const sId = typeof crypto?.randomUUID === "function" ? crypto.randomUUID() : `session-${Date.now()}`;
-    setSessions((prev) => {
-      const next = [{ id: sId, title, projectId: undefined, entryKind, updatedAt: justNowText }, ...prev];
-      writeStandaloneSessions(next);
-      return next;
-    });
+    const prev = { sess: sessionsRef.current, actSess: activeSessionIdRef.current };
+    const sId = generateSafeUuidV4();
+    const optimistic: ChatSession = { id: sId, title, projectId: undefined, entryKind, isPinned: false, updatedAt: justNowText };
+    setSessions((cur) => [optimistic, ...cur]);
     setActiveSessionIdState(sId);
-  }, [justNowText, setActiveSessionIdState, setSessions]);
+    void apiWorkbenchPersistence
+      .createStandaloneSession({ id: sId, title, entryKind })
+      .then((dto) => {
+        setSessions((cur) =>
+          cur.map((s) =>
+            s.id === sId
+              ? { ...s, id: dto.id, title: dto.title, entryKind: dto.entryKind, isPinned: dto.isPinned, projectId: undefined }
+              : s
+          )
+        );
+      })
+      .catch((err) => {
+        setSessions(prev.sess);
+        setActiveSessionIdState(prev.actSess);
+        showToast({ kind: "danger", message: extractDaemonErrorMessage(err, t("workbench.daemonActionError", "Lỗi đồng bộ Daemon SQLite V7")) });
+      });
+  }, [activeSessionIdRef, justNowText, sessionsRef, setActiveSessionIdState, setSessions, showToast, t]);
 
   return { handleCreateInProject, handleCreateNewProject, handleCreateStandalone };
 }

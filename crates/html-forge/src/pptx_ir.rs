@@ -735,7 +735,8 @@ pub fn border_radius_to_geom(
         return PptxShapeGeom::Rect;
     }
     let min_dim = width_px.min(height_px).max(1.0);
-    if radius_px >= (min_dim * 0.49) {
+    let is_near_square = (width_px - height_px).abs() <= (min_dim * 0.15);
+    if radius_px >= (min_dim * 0.49) && is_near_square {
         return PptxShapeGeom::Ellipse;
     }
     let ratio = (radius_px / min_dim).clamp(0.0, 0.5);

@@ -280,3 +280,125 @@ async fn it_11_1_02_execute_enforces_rbac_tenant_anti_idor_and_input_hardening()
     assert_eq!(st_unconf, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body_unconf["error"]["code"], "INVALID_REQUEST");
 }
+
+#[tokio::test]
+async fn it_11_1_03_standalone_execute_omitting_project_id_enforces_tenant_isolation() {
+    let tmp = TempDir::new().expect("tempdir");
+    let (state, router, editor_tok, _viewer_tok, other_tok) = setup_daemon(&tmp);
+
+    // 1. Standalone POST omitting projectId passes request validation, ensures tenant default project,
+    //    and reaches provider routing (NO_PROVIDER_CONFIGURED, NOT missing projectId 422).
+    let (st_standalone, body_standalone) = send_json(
+        &router,
+        "POST",
+        "/api/v1/bot-fleet/execute",
+        &editor_tok,
+        Some(json!({
+            "sessionId": "standalone-sess-alpha",
+            "mode": "byok",
+            "prompt": "Summarize dashboard metrics"
+        })),
+    )
+    .await;
+    assert_eq!(
+        st_standalone,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "body={body_standalone}"
+    );
+    assert_eq!(
+        body_standalone["error"]["details"]["reason"],
+        "NO_PROVIDER_CONFIGURED"
+    );
+    assert_ne!(
+        body_standalone["error"]["field"],
+        json!("projectId"),
+        "standalone execute must not reject omitted projectId"
+    );
+
+    // Verify tenant default sentinel project row was created cleanly for tenant-alpha
+    {
+        let conn = state.registry.pool().connection().expect("conn");
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM projects WHERE tenant_id = 'tenant-alpha' AND id LIKE '__workbench_default__%'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count default project");
+        assert_eq!(count, 1, "standalone default project should exist for tenant-alpha");
+    }
+
+    // 2. Empty string projectId also takes standalone path (never projectId UUID error)
+    let (st_empty, body_empty) = send_json(
+        &router,
+        "POST",
+        "/api/v1/bot-fleet/execute",
+        &editor_tok,
+        Some(json!({
+            "projectId": "",
+            "sessionId": "standalone-sess-alpha-2",
+            "mode": "byok",
+            "prompt": "Hello standalone"
+        })),
+    )
+    .await;
+    assert_eq!(st_empty, StatusCode::UNPROCESSABLE_ENTITY, "body={body_empty}");
+    assert_eq!(
+        body_empty["error"]["details"]["reason"],
+        "NO_PROVIDER_CONFIGURED"
+    );
+
+    // 3. Cross-tenant session isolation: seed a chat_sessions row owned by tenant-alpha and attempt
+    //    standalone execution as tenant-beta using that sessionId -> 403 SESSION_TENANT_MISMATCH.
+    {
+        let conn = state.registry.pool().connection().expect("conn");
+        let def_proj_id: String = conn
+            .query_row(
+                "SELECT id FROM projects WHERE tenant_id = 'tenant-alpha' AND id LIKE '__workbench_default__%' LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .expect("default project id");
+        conn.execute(
+            "INSERT INTO chat_sessions (id, project_id, title, model_provider, tenant_id, created_at, updated_at)
+             VALUES ('sess-owned-by-alpha', ?1, 'Alpha Private', 'anthropic', 'tenant-alpha', 1000, 1000)",
+            rusqlite::params![def_proj_id],
+        )
+        .expect("seed alpha chat_session");
+    }
+    let (st_cross, body_cross) = send_json(
+        &router,
+        "POST",
+        "/api/v1/bot-fleet/execute",
+        &other_tok,
+        Some(json!({
+            "sessionId": "sess-owned-by-alpha",
+            "mode": "byok",
+            "prompt": "Attempt cross-tenant session reuse"
+        })),
+    )
+    .await;
+    assert_eq!(st_cross, StatusCode::FORBIDDEN, "body={body_cross}");
+    assert_eq!(body_cross["error"]["code"], "SESSION_TENANT_MISMATCH");
+
+    // 4. Non-empty invalid projectId still fails strict UUID validation
+    let (st_bad_uuid, body_bad_uuid) = send_json(
+        &router,
+        "POST",
+        "/api/v1/bot-fleet/execute",
+        &editor_tok,
+        Some(json!({
+            "projectId": "not-a-valid-uuid",
+            "sessionId": "standalone-sess-alpha",
+            "mode": "byok",
+            "prompt": "Hello"
+        })),
+    )
+    .await;
+    assert_eq!(
+        st_bad_uuid,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "body={body_bad_uuid}"
+    );
+    assert_eq!(body_bad_uuid["error"]["field"], "projectId");
+}

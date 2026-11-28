@@ -1,6 +1,6 @@
 // @story 04.1, 05.1
 // @implements AC-04, AC-07, AC-08, Option 5 Vertical Storyboard
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { useTranslation } from "@/hooks/useTranslation";
 import { WorkbenchNode, NodeSubState } from "../store/flow-workbench-store";
@@ -32,6 +32,7 @@ export interface DagNodeCardProps {
   onHoverCta?: (ffId: string, hovered: boolean) => void;
   nodeWidth: number;
   nodeHeight: number;
+  onMeasureNodeSize?: (nodeId: string, width: number, height: number) => void;
   substateFixtures?: Partial<Record<NodeSubState, string>>;
   flowTier?: "PRIMARY" | "EDGE_CASE";
   severityBand?: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
@@ -420,9 +421,33 @@ const DagNodeBody: React.FC<{
 
 export const DagNodeCard: React.FC<DagNodeCardProps> = (props) => {
   const { t } = useTranslation();
+  const cardRef = useRef<HTMLDivElement>(null);
+  const [measuredSize, setMeasuredSize] = useState<{ width: number; height: number }>({
+    width: props.nodeWidth,
+    height: props.nodeHeight,
+  });
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState(props.node.title);
   const isDraft = props.node.status === "draft";
+
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    const syncSize = () => {
+      const w = el.offsetWidth || props.nodeWidth;
+      const h = el.offsetHeight || props.nodeHeight;
+      if (w > 0 && h > 0) {
+        setMeasuredSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+        props.onMeasureNodeSize?.(props.node.id, w, h);
+      }
+    };
+    syncSize();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [props.node.id, props.nodeWidth, props.nodeHeight, props.onMeasureNodeSize]);
+
   const startRename = () => {
     setRenameDraft(props.node.title);
     setIsRenaming(true);
@@ -452,9 +477,11 @@ export const DagNodeCard: React.FC<DagNodeCardProps> = (props) => {
 
   return (
     <div
+      ref={cardRef}
       className="dag-node-card"
       data-testid={`dag-node-${props.node.id}`}
       data-flow-tier={props.flowTier || "PRIMARY"}
+      data-measured-height={measuredSize.height}
       aria-label={t("flow.nodeCard", `Node ${props.node.screenKey}`)}
       onMouseDown={(e) => props.onNodeMouseDown(e, props.node)}
       style={cardStyle}
@@ -486,8 +513,8 @@ export const DagNodeCard: React.FC<DagNodeCardProps> = (props) => {
       />
       <DagNodePorts
         node={props.node}
-        nodeWidth={props.nodeWidth}
-        nodeHeight={props.nodeHeight}
+        nodeWidth={measuredSize.width}
+        nodeHeight={measuredSize.height}
         onPortMouseDown={props.onPortMouseDown}
       />
     </div>

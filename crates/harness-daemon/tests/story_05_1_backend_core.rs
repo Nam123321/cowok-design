@@ -349,6 +349,22 @@ async fn story_05_1_two_phase_idempotency_and_sdi_grounding() {
     assert_eq!(variants.len(), 3);
     let intent_id = res_vague["id"].as_str().unwrap().to_string();
 
+    // 2b. Natural product/userflow discovery prompt with "giao diện" passes directly without blocking on SDI cards
+    let (st_natural, res_natural) = send_req(
+        &router,
+        "POST",
+        &sdi_uri,
+        &tok,
+        &[("idempotency-key", "idem-natural")],
+        Some(json!({
+            "rawPrompt": "Mình muốn xây dựng sản phẩm thương mại cowok-design: công cụ thiết kế giao diện có AI Agent đồng hành cho team sản phẩm. Hãy bắt đầu giúp mình phác thảo luồng E2E trước nhé."
+        })),
+    )
+    .await;
+    assert_eq!(st_natural, StatusCode::CREATED, "natural sdi compile: {res_natural}");
+    assert_ne!(res_natural["status"], "clarifying");
+    assert_eq!(res_natural["routingMode"], "full_plan");
+
     // 3. Replay with identical payload & Idempotency-Key returns cached response
     let (st_replay, res_replay) = send_req(
         &router,

@@ -294,11 +294,53 @@ impl IsolatedSessionDir {
             create_dir_0700(&sub_path, true)?;
         }
 
-        Ok(Self {
+        let session = Self {
             root,
             session_id: safe_session,
             tracked_secrets: Arc::new(Mutex::new(Vec::new())),
-        })
+        };
+        // Stage read-only ephemeral copies (0o600, zeroized & unlinked on Drop) of user-signed OAuth
+        // credential files from $HOME into xdg_config/{codex,gemini,claude} so official BYOS CLIs can
+        // authenticate without EVER writing to ~/.codex, ~/.gemini, or ~/.claude.
+        session.stage_readonly_byos_auth_files();
+        Ok(session)
+    }
+
+    fn stage_readonly_byos_auth_files(&self) {
+        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+            return;
+        };
+        let xdg_cfg = self.xdg_config_dir();
+        let mappings: &[(&str, &str)] = &[
+            (".codex/auth.json", "codex/auth.json"),
+            (".codex/config.toml", "codex/config.toml"),
+            (".gemini/oauth_creds.json", "gemini/oauth_creds.json"),
+            (".gemini/settings.json", "gemini/settings.json"),
+            (".gemini/google_accounts.json", "gemini/google_accounts.json"),
+            (".claude/.credentials.json", "claude/.credentials.json"),
+        ];
+        for (src_rel, dst_rel) in mappings {
+            let src = home.join(src_rel);
+            if !src.is_file() {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&src) else {
+                continue;
+            };
+            if bytes.is_empty() || bytes.len() > 256 * 1024 {
+                continue;
+            }
+            let dst = xdg_cfg.join(dst_rel);
+            let (Some(parent), Some(fname)) = (dst.parent(), dst.file_name().and_then(|n| n.to_str())) else {
+                continue;
+            };
+            let _ = create_dir_0700(parent, true);
+            if let Ok(staged_path) = create_file_0600_nofollow(parent, fname, &bytes) {
+                if let Ok(mut list) = self.tracked_secrets.lock() {
+                    list.push(staged_path);
+                }
+            }
+        }
     }
 
     /// Creates an isolated session directory inside a per-UID subdirectory of OS temp dir.

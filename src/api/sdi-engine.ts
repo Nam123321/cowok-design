@@ -36,7 +36,7 @@ export class SdiEngineClient extends HarnessDaemonTransport {
   compileIntent(
     projectId: string,
     input: CompileIntentInput,
-    options?: { idempotencyKey?: string }
+    options?: { idempotencyKey?: string; signal?: AbortSignal }
   ): Promise<DesignIntentResponse> {
     const validated = CompileIntentSchema.parse(input);
     const headers: Record<string, string> = {};
@@ -51,6 +51,7 @@ export class SdiEngineClient extends HarnessDaemonTransport {
         method: "POST",
         headers,
         body: JSON.stringify(validated),
+        signal: options?.signal,
       }
     );
   }

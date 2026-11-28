@@ -23,6 +23,18 @@ import {
   TournamentErrorResponseSchema,
 } from "@/lib/validations/tournament";
 import {
+  type OptionalPeerCatalogMeta,
+  OptionalPeerCatalogMetaSchema,
+  type OptionalPeerManifest,
+  OptionalPeerManifestSchema,
+  type SkillCatalogCacheParity,
+  SkillCatalogCacheParitySchema,
+  type SkillsCatalogResponse,
+  SkillsCatalogResponseSchema,
+  type TournamentGenuiStartExtension,
+  TournamentGenuiStartExtensionSchema,
+} from "@/lib/validations/tournament-genui";
+import {
   type HarnessDaemonClientConfig,
   HarnessDaemonTransport,
 } from "./harness-daemon-transport";
@@ -125,6 +137,54 @@ export class TournamentApiClient extends HarnessDaemonTransport {
   ): Promise<StartTournamentResponse> {
     const validated: StartTournamentRequest = StartTournamentRequestSchema.parse(payload);
     return this.postJson("/api/v1/tournament/start", validated, StartTournamentResponseSchema, opts);
+  }
+
+  startGenuiTournament(
+    base: Omit<z.input<typeof StartTournamentRequestSchema>, "genuiLevelTarget" | "includeDiagramPack" | "axisGenuiDirective">,
+    genui: z.input<typeof TournamentGenuiStartExtensionSchema>,
+    opts?: { signal?: AbortSignal }
+  ): Promise<StartTournamentResponse> {
+    const parsedGenui: TournamentGenuiStartExtension =
+      TournamentGenuiStartExtensionSchema.parse(genui);
+    return this.startTournament({ ...base, ...parsedGenui }, opts);
+  }
+
+  parseOptionalPeerManifest(raw: unknown): OptionalPeerManifest {
+    return OptionalPeerManifestSchema.parse(raw);
+  }
+
+  parseOptionalPeerCatalogMeta(raw: unknown): OptionalPeerCatalogMeta {
+    return OptionalPeerCatalogMetaSchema.parse(raw);
+  }
+
+  parseSkillCatalogCacheParity(raw: unknown): SkillCatalogCacheParity {
+    return SkillCatalogCacheParitySchema.parse(raw);
+  }
+
+  getSkillsCatalog(
+    projectId: string,
+    query?: string,
+    signal?: AbortSignal
+  ): Promise<SkillsCatalogResponse> {
+    const trimmedProjectId = projectId.trim();
+    if (!trimmedProjectId) {
+      throw new TournamentApiError({
+        status: 400,
+        code: "VALIDATION_ERROR",
+        message: "projectId must not be empty",
+        field: "projectId",
+      });
+    }
+    const qs = new URLSearchParams({ projectId: trimmedProjectId });
+    const trimmedQuery = query?.trim();
+    if (trimmedQuery) {
+      qs.set("q", trimmedQuery);
+    }
+    return this.getJson(
+      `/api/v1/skills/catalog?${qs.toString()}`,
+      SkillsCatalogResponseSchema,
+      { signal }
+    );
   }
 
   selectWinner(

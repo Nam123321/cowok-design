@@ -26,9 +26,10 @@ pub use adapters::{
     validate_model_id, CliAdapterCategory, CliAdapterRegistry, CliAdapterSpec, CliAdapterStatusDto,
 };
 pub use byok_gateway::{
-    build_gemini_cached_content_create_payload, build_provider_wire_payload, canonical_provider_id,
-    default_model_for_provider, extract_cache_telemetry_from_provider_json,
-    format_openai_prompt_cache_key, resolve_and_pin_provider_endpoint, resolve_default_model_id,
+    build_gemini_cached_content_create_payload, build_provider_wire_payload,
+    build_provider_wire_payload_with_effort, canonical_provider_id, default_model_for_provider,
+    extract_cache_telemetry_from_provider_json, format_openai_prompt_cache_key,
+    normalize_upstream_model_id, resolve_and_pin_provider_endpoint, resolve_default_model_id,
     resolve_gemini_cached_contents_endpoint, shared_gemini_cache_registry, ByokCredential,
     ByokExecutionResult, ByokGatewayRouter, CooldownTracker, GeminiCacheHandleRegistry,
     GeminiCachedContentCreateRequest, GeminiCachedContentHandle, PromptCacheHints,
@@ -42,8 +43,9 @@ pub use decision_cascade::{
     EGRESS_MAX_CONTEXT_BYTES, EGRESS_MAX_PROMPT_BYTES,
 };
 pub use model_registry::{
-    builtin_seed_models, list_registry_models, parse_registry_json, resolve_cache_strategy,
-    resolve_model_for_provider, CacheStrategy, ModelRegistryEntry, ModelTier,
+    builtin_seed_models, enrich_entry_efforts, infer_model_efforts, list_registry_models,
+    parse_registry_json, resolve_cache_strategy, resolve_model_for_provider, CacheStrategy,
+    ModelRegistryEntry, ModelTier,
 };
 pub use normalizer::{
     coerce_json_value, extract_fenced_or_raw_json, normalize_svg_viewboxes, strip_ansi_sequences,

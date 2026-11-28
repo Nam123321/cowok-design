@@ -6,7 +6,6 @@ import {
   toSessionChatKey,
 } from "../../../features/flow/store/shared-chat-sync";
 import type { ChatSession } from "../types";
-import { readPinnedSessionIds, writeStandaloneSessions } from "./usePinnedSessionsStorage";
 import type { WorkbenchToastState } from "./useProjectTrashAndBrowse";
 
 export interface SessionForkSyncDeps {
@@ -22,7 +21,6 @@ export interface SessionForkSyncDeps {
 function refreshDaemonProjectSessions(deps: SessionForkSyncDeps, projId: string): void {
   if (!/^[0-9a-f-]{36}$/i.test(projId)) return;
   void apiHarnessDaemon.listSessions(projId).then((rows) => {
-    const pinnedIds = readPinnedSessionIds();
     deps.setSessions((prev) => {
       const prevById = new Map(prev.map((s) => [s.id, s]));
       const ids = new Set(rows.map((r) => r.id));
@@ -31,7 +29,7 @@ function refreshDaemonProjectSessions(deps: SessionForkSyncDeps, projId: string)
         title: r.title,
         projectId: r.project_id,
         entryKind: r.entry_kind ?? "fe-dag",
-        isPinned: pinnedIds.has(r.id),
+        isPinned: Boolean(r.is_pinned ?? prevById.get(r.id)?.isPinned),
         updatedAt: prevById.get(r.id)?.updatedAt || deps.justNowText,
       }));
       return [...mapped, ...prev.filter((s) => s.projectId !== projId || !ids.has(s.id))];
@@ -50,11 +48,7 @@ export function handleSessionForkedEvent(ev: Event, deps: SessionForkSyncDeps): 
   sharedChatStore.copyBranchMessages(toSessionChatKey(projId, detail.sourceSessionId), toSessionChatKey(projId, detail.forkedSessionId), detail.cutoffMessageId, detail.cutoffCreatedAtMs);
   const branchTitle = detail.forkedTitle?.trim() || `${source?.title || deps.t("workbench.defaultNewSessionTitle", "Phiên thiết kế mới")} (Fork)`;
   const forkedItem: ChatSession = { id: detail.forkedSessionId, title: branchTitle, projectId: projId, entryKind: detail.entryKind ?? source?.entryKind ?? "fe-dag", updatedAt: deps.justNowText };
-  deps.setSessions((prev) => {
-    const next = prev.some((s) => s.id === forkedItem.id) ? prev : [forkedItem, ...prev];
-    if (!projId) writeStandaloneSessions(next);
-    return next;
-  });
+  deps.setSessions((prev) => (prev.some((s) => s.id === forkedItem.id) ? prev : [forkedItem, ...prev]));
   if (projId) {
     deps.setActiveProjectId(projId);
     refreshDaemonProjectSessions(deps, projId);

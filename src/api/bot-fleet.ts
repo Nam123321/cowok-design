@@ -41,6 +41,21 @@ async function parseBotFleetError(res: Response): Promise<BotFleetApiError> {
   }
 }
 
+export type BotFleetExecutePayload = Omit<
+  BotFleetExecuteRequest,
+  "projectId" | "mode" | "timeoutMs"
+> & {
+  projectId?: string | null;
+} & Partial<Pick<BotFleetExecuteRequest, "mode" | "timeoutMs">>;
+
+export interface BotFleetExecuteRequestOptions {
+  signal?: AbortSignal;
+}
+
+const BotFleetExecutePayloadSchema = BotFleetExecuteRequestSchema.extend({
+  projectId: z.string().uuid().nullable().optional(),
+});
+
 export class BotFleetApiClient extends HarnessDaemonTransport {
   constructor(config: HarnessDaemonClientConfig = {}) {
     super(config);
@@ -57,19 +72,35 @@ export class BotFleetApiClient extends HarnessDaemonTransport {
   }
 
   executePrompt(
-    payload: Omit<BotFleetExecuteRequest, "mode" | "timeoutMs"> &
-      Partial<Pick<BotFleetExecuteRequest, "mode" | "timeoutMs">>
+    payload: BotFleetExecutePayload,
+    opts?: BotFleetExecuteRequestOptions
   ): Promise<BotFleetExecuteResponse> {
-    const validated = BotFleetExecuteRequestSchema.parse(payload);
+    const normalizedInput =
+      payload.projectId === null || payload.projectId === undefined
+        ? { ...payload, projectId: undefined }
+        : payload;
+    const validated = BotFleetExecutePayloadSchema.parse(normalizedInput);
+    const wireBody: Record<string, unknown> = { ...validated };
+    if (wireBody.projectId === undefined || wireBody.projectId === null) {
+      delete wireBody.projectId;
+    }
     return this.requestValidated(
       "/api/v1/bot-fleet/execute",
       {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(validated),
+        body: JSON.stringify(wireBody),
+        signal: opts?.signal,
       },
       BotFleetExecuteResponseSchema
     );
+  }
+
+  execute(
+    payload: BotFleetExecutePayload,
+    opts?: BotFleetExecuteRequestOptions
+  ): Promise<BotFleetExecuteResponse> {
+    return this.executePrompt(payload, opts);
   }
 
   getProvidersStatus(): Promise<BotFleetProvidersStatusResponse> {
@@ -84,10 +115,10 @@ export class BotFleetApiClient extends HarnessDaemonTransport {
 export const apiBotFleet = new BotFleetApiClient();
 
 export function executeBotFleetPrompt(
-  payload: Omit<BotFleetExecuteRequest, "mode" | "timeoutMs"> &
-    Partial<Pick<BotFleetExecuteRequest, "mode" | "timeoutMs">>
+  payload: BotFleetExecutePayload,
+  opts?: BotFleetExecuteRequestOptions
 ): Promise<BotFleetExecuteResponse> {
-  return apiBotFleet.executePrompt(payload);
+  return apiBotFleet.executePrompt(payload, opts);
 }
 
 export function getBotFleetProvidersStatus(): Promise<BotFleetProvidersStatusResponse> {

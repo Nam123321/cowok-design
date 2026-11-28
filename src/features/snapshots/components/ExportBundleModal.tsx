@@ -21,7 +21,6 @@ import { HandoffManifestPanel } from "./HandoffManifestPanel";
 
 const HTTP_NOT_IMPLEMENTED = 501;
 const SHORT_SHA_LEN = 16;
-const DEFAULT_WORKBENCH_PROJECT_ID = "11111111-1111-4111-8111-111111111111";
 
 export type ExportInitialSection = "zip" | "github-pr" | "ide-handoff";
 export type ExportAudienceTab = "share-present" | "developer-handoff";
@@ -55,6 +54,7 @@ export interface ExportBundleModalProps {
   onBindGitRemote?: (remoteUrl: string) => Promise<void>;
   onSetDefaultIde?: (ide: IdeTarget) => void;
   onNavigatePluginInstall?: (installAction: string) => void;
+  pptxComingSoon?: boolean;
   onClose: () => void;
 }
 
@@ -392,13 +392,11 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
   onBindGitRemote,
   onSetDefaultIde,
   onNavigatePluginInstall,
+  pptxComingSoon,
   onClose,
 }) => {
   const { t } = useTranslation();
-  const isMountedInLiveWorkbench =
-    typeof document !== "undefined" && Boolean(document.querySelector(".workbench-shell"));
-  const effectiveProjectId =
-    projectId || (isMountedInLiveWorkbench ? DEFAULT_WORKBENCH_PROJECT_ID : undefined);
+  const effectiveProjectId = projectId?.trim() || undefined;
   const resolvedProjectTitle =
     projectTitle || t("splitExport.defaultProjectTitle", "Bản trình chiếu");
   const hasLegacyDevContext = Boolean(metadata || prError || prResult || handoffResult || handoffError);
@@ -492,11 +490,21 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
             pdfResult={splitExport.pdfResult}
             pptxResult={splitExport.pptxResult}
             pptxPluginInstalled={splitExport.pptxPluginInstalled}
+            pptxComingSoon={pptxComingSoon ?? splitExport.pptxComingSoon}
             pptxExportMode={splitExport.pptxExportMode}
+            figmaSceneResult={splitExport.figmaSceneResult}
+            figmaPreflightError={splitExport.figmaPreflightError}
+            canvaReadyResult={splitExport.canvaReadyResult}
+            canvaImportJob={splitExport.canvaImportJob}
+            airgappedMode={splitExport.airgappedMode}
+            canvaConnectPluginEnabled={splitExport.canvaConnectPluginEnabled}
             onPptxExportModeChange={splitExport.setPptxExportMode}
             onExportOfflineHtml={() => void splitExport.runOfflineHtmlExport()}
             onExportVectorPdf={() => void splitExport.runVectorPdfExport()}
             onExportPptx={(mode) => void splitExport.runPptxExport(mode)}
+            onExportFigmaScene={() => void splitExport.runFigmaSceneExport()}
+            onExportCanvaReady={() => void splitExport.runCanvaReadyExport()}
+            onImportToCanva={() => void splitExport.runCanvaConnectImport()}
             onNavigatePluginInstall={onNavigatePluginInstall}
           />
         ) : (

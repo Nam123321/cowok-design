@@ -10,6 +10,7 @@ use crate::lifecycle::parse_semver_strict;
 use crate::models::SkillManifest;
 use crate::registry::SkillRegistry;
 use crate::repackager::security_scanner::scan_skill_markdown_safety;
+use crate::unified_catalog::{OptionalJitPackManifest, MAX_SKILL_BYTES};
 use crate::validator::{
     parse_and_validate_skill_frontmatter, FrontmatterMetadata, ValidationError,
 };
@@ -23,6 +24,7 @@ pub const DESIGN_CRAFT_PLUGIN_NAME: &str = "design-craft";
 pub const DESIGN_CRAFT_SPEC_STANDARD: &str = "agentskills.io/v1";
 pub const DESIGN_CRAFT_HOST_ID: &str = "cowok-design";
 pub const DESIGN_CRAFT_RELATIVE_DIR: &str = "packages/builtin-skills/design-craft";
+pub const CANONICAL_DESIGN_CRAFT_RELATIVE_DIR: &str = "packages/design-craft";
 pub const SIBLING_FORGED_SKILLS_RELATIVE_DIR: &str = "packages/builtin-skills/skills";
 
 pub const REQUIRED_BUILDER_TOOLS: &[&str] = &[
@@ -61,6 +63,10 @@ pub enum DefaultMountError {
     BundleNotFound(PathBuf),
     #[error("symlink rejected under Zero-Trust mount policy: {0}")]
     SymlinkRejected(PathBuf),
+    #[error("hardlink rejected under Zero-Trust mount policy (nlink != 1): {0}")]
+    HardlinkRejected(PathBuf),
+    #[error("asset file exceeds {max_bytes} byte ceiling: {path}")]
+    FileTooLarge { path: PathBuf, max_bytes: usize },
     #[error("I/O error reading {path}: {source}")]
     Io {
         path: PathBuf,
@@ -85,16 +91,47 @@ pub enum DefaultMountError {
     SkillSafety { path: String, reason: String },
 }
 
+fn deserialize_null_default_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OptionalPeerSpec {
     pub id: String,
     pub kind: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_null_default_string",
+        skip_serializing_if = "String::is_empty"
+    )]
     pub repo_url: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub negative_keywords: Vec<String>,
+    #[serde(default)]
+    pub default_opt_in: bool,
     pub purpose: String,
     pub fallback: String,
+}
+
+impl OptionalPeerSpec {
+    pub fn repo_url_opt(&self) -> Option<&str> {
+        let trimmed = self.repo_url.trim();
+        (!trimmed.is_empty()).then_some(trimmed)
+    }
+
+    pub fn is_local_jit_pack(&self) -> bool {
+        self.kind == "local-jit-pack"
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -333,19 +370,55 @@ fn read_file_no_follow(path: &Path) -> Result<String, DefaultMountError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW);
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
     }
-    let mut file = opts.open(path).map_err(|source| DefaultMountError::Io {
+    let file = opts.open(path).map_err(|source| DefaultMountError::Io {
         path: path.to_path_buf(),
         source,
     })?;
-    let mut content = String::new();
-    file.read_to_string(&mut content)
+    let meta = file.metadata().map_err(|source| DefaultMountError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if !meta.file_type().is_file() {
+        return Err(DefaultMountError::Io {
+            path: path.to_path_buf(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "non-regular file rejected under Zero-Trust mount policy",
+            ),
+        });
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return Err(DefaultMountError::HardlinkRejected(path.to_path_buf()));
+        }
+    }
+    if meta.len() > MAX_SKILL_BYTES as u64 {
+        return Err(DefaultMountError::FileTooLarge {
+            path: path.to_path_buf(),
+            max_bytes: MAX_SKILL_BYTES,
+        });
+    }
+    let mut bytes = Vec::with_capacity((meta.len() as usize).min(MAX_SKILL_BYTES));
+    file.take((MAX_SKILL_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
         .map_err(|source| DefaultMountError::Io {
             path: path.to_path_buf(),
             source,
         })?;
-    Ok(content)
+    if bytes.len() > MAX_SKILL_BYTES {
+        return Err(DefaultMountError::FileTooLarge {
+            path: path.to_path_buf(),
+            max_bytes: MAX_SKILL_BYTES,
+        });
+    }
+    String::from_utf8(bytes).map_err(|e| DefaultMountError::Io {
+        path: path.to_path_buf(),
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, e),
+    })
 }
 
 fn validate_manifest_contract(
@@ -380,9 +453,9 @@ fn validate_manifest_contract(
     }
     validate_capabilities(&manifest.capabilities)?;
     let mut hashed_assets = BTreeSet::new();
-    let fallback_rel =
+    let peer_assets =
         validate_optional_peers(bundle_dir, canonical_bundle_dir, &manifest.optional_peers)?;
-    hashed_assets.insert(fallback_rel);
+    hashed_assets.extend(peer_assets);
     let agent_assets = validate_agents(bundle_dir, canonical_bundle_dir, &manifest.agents)?;
     hashed_assets.extend(agent_assets);
     let core_assets = validate_core_assets(bundle_dir, canonical_bundle_dir, manifest)?;
@@ -421,39 +494,200 @@ fn validate_optional_peers(
     bundle_dir: &Path,
     canonical_bundle_dir: &Path,
     peers: &[OptionalPeerSpec],
-) -> Result<String, DefaultMountError> {
-    let Some(rea) = peers.iter().find(|p| p.id == "rea-upstream") else {
+) -> Result<Vec<String>, DefaultMountError> {
+    if !peers.iter().any(|p| p.id == "rea-upstream") {
         return Err(DefaultMountError::InvalidOptionalPeer(
             "optionalPeers must declare 'rea-upstream'".to_string(),
         ));
-    };
-    if rea.kind != "upstream-github-mcp" {
-        return Err(DefaultMountError::InvalidOptionalPeer(format!(
-            "rea-upstream kind must be 'upstream-github-mcp', found '{}'",
-            rea.kind
-        )));
     }
-    if !is_valid_github_repo_url(&rea.repo_url) {
-        return Err(DefaultMountError::InvalidOptionalPeer(format!(
-            "rea-upstream repoUrl must match https://github.com/<owner>/<repo>, found '{}'",
-            rea.repo_url
-        )));
-    }
-    if let Some(hint) = &rea.install_hint {
-        let expected = format!("git clone {}", rea.repo_url);
-        if hint != &expected {
+
+    let mut seen_ids = BTreeSet::new();
+    let mut validated_assets = Vec::with_capacity(peers.len());
+
+    for peer in peers {
+        if peer.id.trim().is_empty() || !seen_ids.insert(peer.id.as_str()) {
             return Err(DefaultMountError::InvalidOptionalPeer(format!(
-                "rea-upstream installHint must equal '{expected}', found '{hint}'"
+                "duplicate or empty optionalPeer id '{}'",
+                peer.id
             )));
         }
-    }
-    verify_confined_no_symlink(bundle_dir, canonical_bundle_dir, &rea.fallback).map_err(|err| {
-        match err {
-            DefaultMountError::InvalidManifest(msg) => DefaultMountError::InvalidOptionalPeer(msg),
-            other => other,
+
+        match peer.kind.as_str() {
+            "upstream-github-mcp" | "upstream-github-skill" => {
+                if peer.id == "rea-upstream" && peer.kind != "upstream-github-mcp" {
+                    return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                        "rea-upstream kind must be 'upstream-github-mcp', found '{}'",
+                        peer.kind
+                    )));
+                }
+                if !is_valid_github_repo_url(&peer.repo_url) {
+                    return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                        "{} repoUrl must match https://github.com/<owner>/<repo>, found '{}'",
+                        peer.id, peer.repo_url
+                    )));
+                }
+                if let Some(hint) = &peer.install_hint {
+                    let expected = format!("git clone {}", peer.repo_url);
+                    if hint != &expected {
+                        return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                            "{} installHint must equal '{expected}', found '{hint}'",
+                            peer.id
+                        )));
+                    }
+                }
+            }
+            "upstream-git" => {
+                if !peer.repo_url.starts_with("https://") || peer.repo_url.contains("..") {
+                    return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                        "{} repoUrl must be an https:// git URL, found '{}'",
+                        peer.id, peer.repo_url
+                    )));
+                }
+                if let Some(hint) = &peer.install_hint {
+                    let expected = format!("git clone {}", peer.repo_url);
+                    if hint != &expected {
+                        return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                            "{} installHint must equal '{expected}', found '{hint}'",
+                            peer.id
+                        )));
+                    }
+                }
+            }
+            "local-jit-pack" => {
+                let raw_local = peer
+                    .local_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        DefaultMountError::InvalidOptionalPeer(format!(
+                            "{} (local-jit-pack) must declare a non-empty localPath",
+                            peer.id
+                        ))
+                    })?;
+                if raw_local.contains("..") || raw_local.starts_with('/') || raw_local.contains('\\') {
+                    return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                        "{} localPath '{}' violates confinement rules",
+                        peer.id, raw_local
+                    )));
+                }
+                let Some(_pack_dir) =
+                    verify_confined_dir_no_symlink(bundle_dir, canonical_bundle_dir, raw_local)
+                        .map_err(|err| match err {
+                            DefaultMountError::InvalidManifest(msg) => {
+                                DefaultMountError::InvalidOptionalPeer(msg)
+                            }
+                            other => other,
+                        })?
+                else {
+                    return Err(DefaultMountError::MissingAsset(format!(
+                        "{raw_local}/"
+                    )));
+                };
+                let trimmed_local = raw_local.trim_end_matches('/');
+                let manifest_rel = format!("{trimmed_local}/manifest.json");
+                let manifest_raw =
+                    read_confined_file(bundle_dir, canonical_bundle_dir, &manifest_rel)?;
+                let pack_manifest: OptionalJitPackManifest = serde_json::from_str(&manifest_raw)
+                    .map_err(|e| {
+                        DefaultMountError::InvalidOptionalPeer(format!(
+                            "{} invalid {manifest_rel}: {e}",
+                            peer.id
+                        ))
+                    })?;
+                if pack_manifest.id != peer.id {
+                    return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                        "{} manifest id mismatch: expected '{}', found '{}'",
+                        peer.id, peer.id, pack_manifest.id
+                    )));
+                }
+                if pack_manifest.kind != "local-jit-pack" {
+                    return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                        "{} manifest kind must be 'local-jit-pack', found '{}'",
+                        peer.id, pack_manifest.kind
+                    )));
+                }
+
+                let skill_entry = {
+                    let s = pack_manifest.skill_entry.trim();
+                    if s.is_empty() {
+                        "SKILL.md"
+                    } else {
+                        s
+                    }
+                };
+                if skill_entry.starts_with('/')
+                    || skill_entry.contains("..")
+                    || skill_entry.contains('\\')
+                {
+                    return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                        "{} unsafe skillEntry '{}'",
+                        peer.id, skill_entry
+                    )));
+                }
+                let skill_rel = format!("{trimmed_local}/{skill_entry}");
+                let skill_raw = read_confined_file(bundle_dir, canonical_bundle_dir, &skill_rel)?;
+                parse_and_validate_skill_frontmatter(&skill_raw).map_err(|source| {
+                    DefaultMountError::SkillValidation {
+                        path: skill_rel.clone(),
+                        source,
+                    }
+                })?;
+                scan_skill_markdown_safety(&skill_rel, &skill_raw).map_err(|e| {
+                    DefaultMountError::SkillSafety {
+                        path: skill_rel.clone(),
+                        reason: e.to_string(),
+                    }
+                })?;
+                validated_assets.push(manifest_rel);
+                validated_assets.push(skill_rel);
+
+                for ref_entry in &pack_manifest.reference_paths {
+                    let trimmed_ref = ref_entry.trim();
+                    if trimmed_ref.is_empty()
+                        || trimmed_ref.starts_with('/')
+                        || trimmed_ref.contains("..")
+                        || trimmed_ref.contains('\\')
+                        || !trimmed_ref.starts_with("references/")
+                        || !trimmed_ref.ends_with(".md")
+                    {
+                        return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                            "{} unsafe referencePath '{}'",
+                            peer.id, ref_entry
+                        )));
+                    }
+                    let ref_rel = format!("{trimmed_local}/{trimmed_ref}");
+                    let ref_raw =
+                        read_confined_file(bundle_dir, canonical_bundle_dir, &ref_rel)?;
+                    scan_skill_markdown_safety(&ref_rel, &ref_raw).map_err(|e| {
+                        DefaultMountError::SkillSafety {
+                            path: ref_rel.clone(),
+                            reason: e.to_string(),
+                        }
+                    })?;
+                    validated_assets.push(ref_rel);
+                }
+            }
+            other => {
+                return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                    "{} has unsupported optionalPeer kind '{other}'",
+                    peer.id
+                )));
+            }
         }
-    })?;
-    Ok(rea.fallback.clone())
+
+        verify_confined_no_symlink(bundle_dir, canonical_bundle_dir, &peer.fallback).map_err(
+            |err| match err {
+                DefaultMountError::InvalidManifest(msg) => {
+                    DefaultMountError::InvalidOptionalPeer(msg)
+                }
+                other => other,
+            },
+        )?;
+        validated_assets.push(peer.fallback.clone());
+    }
+
+    Ok(validated_assets)
 }
 
 fn validate_agents(
@@ -657,6 +891,18 @@ pub fn mount_default_design_craft_plugin(
     repo_root: &Path,
 ) -> Result<DesignCraftDefaultMount, DefaultMountError> {
     mount_design_craft_bundle_at(repo_root, DESIGN_CRAFT_RELATIVE_DIR)
+}
+
+/// Mounts `packages/design-craft` (canonical `ADR-009` path) if present,
+/// falling back cleanly to `packages/builtin-skills/design-craft`.
+pub fn mount_canonical_or_default_design_craft_plugin(
+    repo_root: &Path,
+) -> Result<DesignCraftDefaultMount, DefaultMountError> {
+    if repo_root.join(CANONICAL_DESIGN_CRAFT_RELATIVE_DIR).is_dir() {
+        mount_design_craft_bundle_at(repo_root, CANONICAL_DESIGN_CRAFT_RELATIVE_DIR)
+    } else {
+        mount_design_craft_bundle_at(repo_root, DESIGN_CRAFT_RELATIVE_DIR)
+    }
 }
 
 /// Mounts and validates a `design-craft` bundle at `bundle_rel_dir` beneath `repo_root`,

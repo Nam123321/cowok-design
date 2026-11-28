@@ -270,7 +270,7 @@ impl CachePreservingSkillRouter {
         let mut zone2_sections = Vec::with_capacity(selected_slugs.len());
         for slug in &selected_slugs {
             if let Some(dyn_entry) = dynamic_entries.iter().find(|e| e.slug == *slug) {
-                let body_excerpt: String = dyn_entry.tier2_body.trim().chars().take(1200).collect();
+                let body_excerpt: String = dyn_entry.tier2_body.trim().chars().take(6000).collect();
                 zone2_sections.push(format!(
                     "Rule[{}]: {}\n{}",
                     dyn_entry.slug,

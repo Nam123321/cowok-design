@@ -1,0 +1,1400 @@
+// @story cowok-mcp-jit-v35
+//! SQLite-backed `McpWorkspaceBackend` shared cleanly by `harness-daemon` HTTP `/mcp` &
+//! `/api/v1/mcp/rpc`, `bot_fleet.rs` ReAct loops, and CLI `cowok-design mcp serve`.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use chrono::Utc;
+use html_forge::{compute_sha256_hex, extract_fe_data_contract, render_fe_data_contract_ts};
+use mcp_gateway::{default_tool_policies, McpWorkspaceBackend, PermissionTier, SelfHealingToolError};
+use plugin_host::{discover_design_lessons, read_design_lesson_by_slug};
+use rea_bridge::catalog::{ensure_awesome_re_catalog_schema_and_seed, query_awesome_re_catalog};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use spec_registry::SpecRegistry;
+use uuid::Uuid;
+
+fn deterministic_node_uuid(project_id: &str, screen_key: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(format!("cowok-flow-node:{project_id}:{screen_key}").as_bytes());
+    let digest = hasher.finalize();
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Uuid::from_bytes(bytes).to_string()
+}
+
+#[derive(Debug, Clone)]
+struct ResolvedProjectRow {
+    id: String,
+    tenant_id: String,
+    slug: String,
+    name: String,
+    product_brief: String,
+    status: String,
+}
+
+pub struct SqliteMcpWorkspaceBackend {
+    registry: Arc<SpecRegistry>,
+    workspace_root: PathBuf,
+    tenant_id: String,
+    default_project: Option<String>,
+}
+
+impl SqliteMcpWorkspaceBackend {
+    pub fn new(
+        registry: Arc<SpecRegistry>,
+        workspace_root: impl Into<PathBuf>,
+        tenant_id: impl Into<String>,
+        default_project: Option<String>,
+    ) -> Self {
+        Self {
+            registry,
+            workspace_root: workspace_root.into(),
+            tenant_id: tenant_id.into(),
+            default_project,
+        }
+    }
+
+    fn resolve_craft_root(&self) -> Option<PathBuf> {
+        let mut candidates = vec![self.workspace_root.clone()];
+        if let Ok(env_root) = std::env::var("COWOK_REPO_ROOT") {
+            candidates.push(PathBuf::from(env_root));
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            candidates.push(cwd);
+        }
+        if let Some(root) = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+        {
+            candidates.push(root.to_path_buf());
+        }
+        for base in candidates {
+            let direct = base.join("packages/builtin-skills/design-craft");
+            if direct.is_dir() {
+                return Some(direct);
+            }
+            let alt = base.join("packages/design-craft");
+            if alt.join("lessons").is_dir() {
+                return Some(alt);
+            }
+            let flat = base.join("lessons");
+            if flat.is_dir() {
+                return Some(base);
+            }
+        }
+        None
+    }
+
+    fn resolve_lessons_repo_root(&self) -> Option<PathBuf> {
+        let craft_root = self.resolve_craft_root()?;
+        if craft_root.ends_with("packages/builtin-skills/design-craft") {
+            return craft_root
+                .parent()
+                .and_then(Path::parent)
+                .and_then(Path::parent)
+                .map(Path::to_path_buf);
+        }
+        if craft_root.ends_with("packages/design-craft") {
+            return craft_root
+                .parent()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf);
+        }
+        Some(craft_root)
+    }
+
+    fn resolve_project(
+        &self,
+        conn: &Connection,
+        explicit: Option<&str>,
+    ) -> Result<ResolvedProjectRow, SelfHealingToolError> {
+        let candidate = explicit
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "default-workbench" && *s != "cowok-design-cli")
+            .or_else(|| {
+                self.default_project
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && *s != "default-workbench" && *s != "cowok-design-cli")
+            });
+
+        if let Some(key) = candidate {
+            let row: Option<ResolvedProjectRow> = conn
+                .query_row(
+                    "SELECT id, tenant_id, slug, name, product_brief, status
+                     FROM projects
+                     WHERE (id = ?1 OR slug = ?1) AND trash_deleted_at IS NULL
+                     LIMIT 1",
+                    params![key],
+                    |r| {
+                        Ok(ResolvedProjectRow {
+                            id: r.get(0)?,
+                            tenant_id: r.get(1)?,
+                            slug: r.get(2)?,
+                            name: r.get(3)?,
+                            product_brief: r.get(4)?,
+                            status: r.get(5)?,
+                        })
+                    },
+                )
+                .optional()
+                .map_err(|e| self_err("DB_ERROR", &format!("Failed resolving project: {e}")))?;
+            if let Some(p) = row {
+                if p.tenant_id != self.tenant_id {
+                    return Err(self_err(
+                        "PROJECT_NOT_FOUND",
+                        "Project not found for caller tenant (Anti-IDOR).",
+                    ));
+                }
+                return Ok(p);
+            }
+            return Err(self_err(
+                "PROJECT_NOT_FOUND",
+                &format!("No active project found matching '{key}' for caller tenant."),
+            ));
+        }
+
+        let active: Option<ResolvedProjectRow> = conn
+            .query_row(
+                "SELECT id, tenant_id, slug, name, product_brief, status
+                 FROM projects
+                 WHERE tenant_id = ?1 AND trash_deleted_at IS NULL AND status = 'ACTIVE'
+                 ORDER BY updated_at DESC
+                 LIMIT 1",
+                params![self.tenant_id],
+                |r| {
+                    Ok(ResolvedProjectRow {
+                        id: r.get(0)?,
+                        tenant_id: r.get(1)?,
+                        slug: r.get(2)?,
+                        name: r.get(3)?,
+                        product_brief: r.get(4)?,
+                        status: r.get(5)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| self_err("DB_ERROR", &format!("Failed resolving active project: {e}")))?;
+
+        active.ok_or_else(|| {
+            self_err(
+                "NO_ACTIVE_PROJECT",
+                "No ACTIVE project exists in the workspace yet. Create a project or pass explicit `project`.",
+            )
+        })
+    }
+
+    fn read_cached_idempotency(
+        &self,
+        conn: &Connection,
+        tool_name: &str,
+        key_opt: Option<&str>,
+    ) -> Option<Value> {
+        let key = key_opt.map(str::trim).filter(|s| !s.is_empty())?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT result_json FROM mcp_idempotency_records
+                 WHERE tenant_id = ?1 AND idempotency_key = ?2 AND tool_name = ?3",
+                params![self.tenant_id, key, tool_name],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .map(|mut v| {
+                if let Some(obj) = v.as_object_mut() {
+                    obj.insert("idempotentReplay".to_string(), json!(true));
+                }
+                v
+            })
+    }
+
+    fn write_cached_idempotency(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        tool_name: &str,
+        key_opt: Option<&str>,
+        payload: &Value,
+    ) {
+        let Some(key) = key_opt.map(str::trim).filter(|s| !s.is_empty()) else {
+            return;
+        };
+        if let Ok(json_str) = serde_json::to_string(payload) {
+            let _ = tx.execute(
+                "INSERT OR REPLACE INTO mcp_idempotency_records
+                    (tenant_id, idempotency_key, tool_name, result_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    self.tenant_id,
+                    key,
+                    tool_name,
+                    json_str,
+                    Utc::now().timestamp_millis()
+                ],
+            );
+        }
+    }
+
+    fn exec_discover(&self, conn: &mut Connection, args: &Value) -> Result<(Value, String, Vec<Value>), SelfHealingToolError> {
+        let query = args
+            .get("query")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let query_terms: Vec<String> = query
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+            .filter(|w| w.len() >= 2)
+            .map(|w| w.to_string())
+            .collect();
+        let matches_query = |haystack: &str| -> bool {
+            if query_terms.is_empty() {
+                return true;
+            }
+            let h = haystack.to_ascii_lowercase();
+            query_terms.iter().any(|t| h.contains(t.as_str()))
+        };
+        let category = args
+            .get("category")
+            .and_then(Value::as_str)
+            .unwrap_or("all")
+            .trim()
+            .to_ascii_lowercase();
+        let slug_req = args
+            .get("slug")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        if let Some(slug) = slug_req {
+            if let Some(repo_root) = self.resolve_lessons_repo_root() {
+                if let Ok((meta, body)) = read_design_lesson_by_slug(&repo_root, slug) {
+                    return Ok((
+                        json!({
+                            "kind": "lesson",
+                            "slug": meta.slug,
+                            "title": meta.title,
+                            "content": body,
+                        }),
+                        format!("Read lesson {}", meta.slug),
+                        Vec::new(),
+                    ));
+                }
+            }
+            if let Some(craft_root) = self.resolve_craft_root() {
+                let recipe_path = craft_root
+                    .join("references/landing-motion-recipes")
+                    .join(format!("{slug}.md"));
+                if recipe_path.is_file() {
+                    if let Ok(body) = std::fs::read_to_string(&recipe_path) {
+                        return Ok((
+                            json!({
+                                "kind": "recipe",
+                                "slug": slug,
+                                "content": body,
+                            }),
+                            format!("Read motion recipe {slug}"),
+                            Vec::new(),
+                        ));
+                    }
+                }
+                let ref_path = craft_root.join("catalogs/reference-archetypes.json");
+                if let Ok(raw) = std::fs::read_to_string(&ref_path) {
+                    if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+                        let arr_opt = val.as_array().or_else(|| val.get("archetypes").and_then(Value::as_array)).or_else(|| val.get("items").and_then(Value::as_array));
+                        if let Some(arr) = arr_opt {
+                            if let Some(found) = arr.iter().find(|item| {
+                                item.get("slug").and_then(Value::as_str) == Some(slug)
+                                    || item.get("id").and_then(Value::as_str) == Some(slug)
+                            }) {
+                                return Ok((
+                                    json!({
+                                        "kind": "reference",
+                                        "slug": slug,
+                                        "archetype": found,
+                                    }),
+                                    format!("Read reference archetype {slug}"),
+                                    Vec::new(),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            if ensure_awesome_re_catalog_schema_and_seed(conn).is_ok() {
+                if let Ok(Some((name, repo_url, cat, subcat, stars, license, desc, topics_json, arch))) = conn
+                    .query_row(
+                        "SELECT name, repo_url, category, subcategory, stars, license_spdx, description, topics_json, layout_archetype
+                         FROM awesome_re_catalog WHERE slug = ?1 LIMIT 1",
+                        params![slug],
+                        |r| {
+                            Ok((
+                                r.get::<_, String>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, String>(2)?,
+                                r.get::<_, String>(3)?,
+                                r.get::<_, i64>(4)?,
+                                r.get::<_, String>(5)?,
+                                r.get::<_, String>(6)?,
+                                r.get::<_, String>(7)?,
+                                r.get::<_, String>(8)?,
+                            ))
+                        },
+                    )
+                    .optional()
+                {
+                    let topics: Value = serde_json::from_str(&topics_json).unwrap_or_else(|_| json!([]));
+                    return Ok((
+                        json!({
+                            "kind": "awesome-re",
+                            "slug": slug,
+                            "name": name,
+                            "repoUrl": repo_url,
+                            "category": cat,
+                            "subcategory": subcat,
+                            "stars": stars,
+                            "licenseSpdx": license,
+                            "description": desc,
+                            "topics": topics,
+                            "layoutArchetype": arch,
+                        }),
+                        format!("Read awesome-re app {slug}"),
+                        Vec::new(),
+                    ));
+                }
+            }
+            return Err(self_err(
+                "DISCOVER_SLUG_NOT_FOUND",
+                &format!("No lesson, recipe, reference, or awesome-re entry matched slug '{slug}'."),
+            ));
+        }
+
+        let mut matches = Vec::new();
+        if category == "all" || category == "tools" {
+            let mut db_tools: HashMap<String, (String, bool, bool)> = HashMap::new();
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT tool_name, permission_tier, enabled, mcp_callable FROM mcp_tool_policies WHERE tenant_id = ?1",
+            ) {
+                if let Ok(rows) = stmt.query_map(params![self.tenant_id], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)? != 0,
+                        r.get::<_, i64>(3)? != 0,
+                    ))
+                }) {
+                    for (name, tier, en, mc) in rows.flatten() {
+                        db_tools.insert(name, (tier, en, mc));
+                    }
+                }
+            }
+            for p in default_tool_policies() {
+                let (tier, en, mc) = db_tools
+                    .get(&p.tool_name)
+                    .cloned()
+                    .unwrap_or((p.permission_tier.as_str().to_string(), p.enabled, p.mcp_callable));
+                if tier == PermissionTier::HumanOnly.as_str() || !en || !mc {
+                    continue;
+                }
+                if matches_query(&format!("{} {}", p.tool_name, p.description)) {
+                    matches.push(json!({
+                        "kind": "tool",
+                        "name": p.tool_name,
+                        "permissionTier": tier,
+                        "deferLoading": mcp_gateway::tool_defer_loading(&p.tool_name),
+                        "description": p.description,
+                    }));
+                }
+            }
+        }
+
+        if category == "all" || category == "lessons" {
+            if let Some(repo_root) = self.resolve_lessons_repo_root() {
+                for l in discover_design_lessons(&repo_root) {
+                    if matches_query(&format!("{} {}", l.slug, l.title)) {
+                        matches.push(json!({
+                            "kind": "lesson",
+                            "slug": l.slug,
+                            "title": l.title,
+                            "uri": format!("cowok://design-craft/lessons/{}", l.slug),
+                        }));
+                    }
+                }
+            }
+        }
+        if let Some(craft_root) = self.resolve_craft_root() {
+            if category == "all" || category == "recipes" {
+                let rec_dir = craft_root.join("references/landing-motion-recipes");
+                if let Ok(entries) = std::fs::read_dir(&rec_dir) {
+                    for ent in entries.flatten() {
+                        let fname = ent.file_name().to_string_lossy().to_string();
+                        if let Some(stem) = fname.strip_suffix(".md") {
+                            let preview = std::fs::read_to_string(ent.path()).unwrap_or_default();
+                            if matches_query(&format!("{stem} {preview}")) {
+                                matches.push(json!({
+                                    "kind": "recipe",
+                                    "slug": stem,
+                                    "path": format!("references/landing-motion-recipes/{fname}"),
+                                }));
+                            }
+                        }
+                    }
+                }
+            }
+            if category == "all" || category == "references" {
+                let ref_path = craft_root.join("catalogs/reference-archetypes.json");
+                if let Ok(raw) = std::fs::read_to_string(&ref_path) {
+                    if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+                        let arr_opt = val.as_array().or_else(|| val.get("archetypes").and_then(Value::as_array)).or_else(|| val.get("items").and_then(Value::as_array));
+                        if let Some(arr) = arr_opt {
+                            for item in arr.iter().take(12) {
+                                if matches_query(&item.to_string()) {
+                                    matches.push(json!({
+                                        "kind": "reference",
+                                        "slug": item.get("slug").or_else(|| item.get("id")).cloned().unwrap_or(Value::Null),
+                                        "title": item.get("name").or_else(|| item.get("title")).cloned().unwrap_or(Value::Null),
+                                        "summary": item.get("summary").or_else(|| item.get("description")).cloned().unwrap_or(Value::Null),
+                                    }));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if category == "all" || category == "awesome-re" || category == "awesome_re" {
+            let re_limit = if category == "all" { 5 } else { 10 };
+            let mut re_items = query_awesome_re_catalog(conn, &query, re_limit)
+                .map(|r| r.items)
+                .unwrap_or_default();
+            if re_items.is_empty() && !query_terms.is_empty() {
+                for term in &query_terms {
+                    if let Ok(r) = query_awesome_re_catalog(conn, term, re_limit) {
+                        for item in r.items {
+                            if !re_items.iter().any(|existing| existing.slug == item.slug) {
+                                re_items.push(item);
+                            }
+                        }
+                    }
+                    if re_items.len() >= re_limit {
+                        break;
+                    }
+                }
+            }
+            if re_items.is_empty() {
+                if let Ok(r) = query_awesome_re_catalog(conn, "", re_limit) {
+                    re_items = r.items;
+                }
+            }
+            for item in re_items.into_iter().take(re_limit) {
+                    matches.push(json!({
+                        "kind": "awesome-re",
+                        "slug": item.slug,
+                        "name": item.name,
+                        "category": item.category,
+                        "subcategory": item.subcategory,
+                        "layoutArchetype": item.layout_archetype,
+                        "stars": item.stars,
+                        "licenseSpdx": item.license_spdx,
+                        "repoUrl": item.repo_url,
+                        "description": item.description,
+                    }));
+            }
+        }
+
+        Ok((
+            json!({
+                "category": category,
+                "query": query,
+                "totalMatches": matches.len(),
+                "matches": matches,
+            }),
+            format!("cowok_discover matched {} item(s)", matches.len()),
+            Vec::new(),
+        ))
+    }
+
+    fn exec_project_context(
+        &self,
+        conn: &Connection,
+        args: &Value,
+    ) -> Result<(Value, String, Vec<Value>), SelfHealingToolError> {
+        let proj = self.resolve_project(conn, args.get("project").and_then(Value::as_str))?;
+        let include_specs = args
+            .get("includeSpecs")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        let nodes_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM flow_nodes WHERE project_id = ?1 AND tenant_id = ?2",
+                params![proj.id, proj.tenant_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let screens_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(DISTINCT screen_id) FROM screen_artifact_patches WHERE project_id = ?1 AND tenant_id = ?2",
+                params![proj.id, proj.tenant_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let ux_patterns: Option<(String, String, i64, Option<i64>)> = conn
+            .query_row(
+                "SELECT patterns_json, selected_navigation, revision, locked_at
+                 FROM project_ux_patterns WHERE tenant_id = ?1 AND project_id = ?2",
+                params![proj.tenant_id, proj.id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()
+            .unwrap_or(None);
+
+        let mut stored_brief: Option<String> = None;
+        let mut stored_brand: Option<String> = None;
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT spec_key, content_markdown FROM hidden_spec_documents
+             WHERE tenant_id = ?1 AND project_id = ?2
+               AND spec_key IN ('01_PRODUCT_BRIEF', '02_BRAND_IDENTITY')",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![proj.tenant_id, proj.id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            }) {
+                for (k, md) in rows.flatten() {
+                    let trimmed = md.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if k == "01_PRODUCT_BRIEF" {
+                        stored_brief = Some(trimmed.chars().take(3600).collect());
+                    } else if k == "02_BRAND_IDENTITY" {
+                        stored_brand = Some(trimmed.chars().take(1200).collect());
+                    }
+                }
+            }
+        }
+        let resolved_brief = stored_brief.unwrap_or_else(|| proj.product_brief.clone());
+
+        let mut specs_summary = Vec::new();
+        if include_specs {
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT spec_key, status, version FROM project_specs WHERE project_id = ?1 ORDER BY spec_key ASC",
+            ) {
+                if let Ok(rows) = stmt.query_map(params![proj.id], |r| {
+                    Ok(json!({
+                        "specKey": r.get::<_, String>(0)?,
+                        "status": r.get::<_, String>(1)?,
+                        "version": r.get::<_, i64>(2)?,
+                    }))
+                }) {
+                    specs_summary = rows.flatten().collect();
+                }
+            }
+        }
+
+        let payload = json!({
+            "projectId": proj.id,
+            "resolvedProject": {
+                "id": proj.id,
+                "slug": proj.slug,
+                "name": proj.name,
+                "status": proj.status,
+                "productBrief": resolved_brief,
+                "brandIdentityExcerpt": stored_brand,
+            },
+            "nodeCount": nodes_count,
+            "screenCount": screens_count,
+            "uxPatternsLocked": ux_patterns.as_ref().is_some_and(|u| u.3.is_some()),
+            "selectedNavigation": ux_patterns.as_ref().map(|u| u.1.clone()).unwrap_or_default(),
+            "specs": specs_summary,
+        });
+        Ok((
+            payload,
+            format!("cowok_project_context {} ({} nodes)", proj.slug, nodes_count),
+            Vec::new(),
+        ))
+    }
+
+    fn exec_userflow_graph(
+        &self,
+        conn: &mut Connection,
+        args: &Value,
+        idempotency_key: Option<&str>,
+    ) -> Result<(Value, String, Vec<Value>), SelfHealingToolError> {
+        let action = args
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("get")
+            .trim()
+            .to_ascii_lowercase();
+        let proj = self.resolve_project(conn, args.get("project").and_then(Value::as_str))?;
+
+        if action == "upsert" {
+            let eff_key = args
+                .get("idempotencyKey")
+                .and_then(Value::as_str)
+                .or(idempotency_key);
+            if let Some(cached) = self.read_cached_idempotency(conn, "cowok_userflow_graph", eff_key) {
+                return Ok((cached, "cowok_userflow_graph replay".to_string(), Vec::new()));
+            }
+            let now = Utc::now().timestamp_millis();
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|e| self_err("STORAGE_BUSY", &e.to_string()))?;
+
+            let graph_id: String = tx
+                .query_row(
+                    "SELECT id FROM flow_graphs WHERE project_id = ?1 AND tenant_id = ?2 LIMIT 1",
+                    params![proj.id, proj.tenant_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .unwrap_or(None)
+                .unwrap_or_else(|| {
+                    let gid = Uuid::new_v4().to_string();
+                    let _ = tx.execute(
+                        "INSERT INTO flow_graphs (id, tenant_id, project_id, portal_key, title, version, layout_version, revision, updated_at)
+                         VALUES (?1, ?2, ?3, 'default', 'Main Userflow', 1, 1, 1, ?4)",
+                        params![gid, proj.tenant_id, proj.id, now],
+                    );
+                    gid
+                });
+
+            let mut upserted_nodes = 0usize;
+            let mut key_to_id: std::collections::HashMap<String, String> =
+                std::collections::HashMap::new();
+            if let Some(nodes_arr) = args.get("nodes").and_then(Value::as_array) {
+                for (idx, n) in nodes_arr.iter().enumerate() {
+                    let skey = n
+                        .get("screenKey")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| format!("screen-{}", idx + 1));
+                    let explicit_uuid = n
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| Uuid::parse_str(s).is_ok())
+                        .map(str::to_string);
+                    let existing_uuid: Option<String> = tx
+                        .query_row(
+                            "SELECT id FROM flow_nodes
+                             WHERE tenant_id = ?1 AND project_id = ?2 AND screen_key = ?3
+                             LIMIT 1",
+                            params![proj.tenant_id, proj.id, skey],
+                            |r| r.get(0),
+                        )
+                        .optional()
+                        .unwrap_or(None)
+                        .filter(|s: &String| Uuid::parse_str(s).is_ok());
+                    let nid = explicit_uuid
+                        .or(existing_uuid)
+                        .unwrap_or_else(|| deterministic_node_uuid(&proj.id, &skey));
+                    let title = n.get("title").and_then(Value::as_str).unwrap_or("Screen");
+                    let raw_ntype = n
+                        .get("nodeType")
+                        .and_then(Value::as_str)
+                        .unwrap_or("screen")
+                        .trim()
+                        .to_ascii_lowercase();
+                    let ntype = match raw_ntype.as_str() {
+                        "modal" | "popup" | "drawer" | "dialog" | "overlay" | "sheet" => "modal",
+                        "condition" | "branch" | "decision" | "gate" => "condition",
+                        "action" | "cta" | "trigger" => "action",
+                        _ => "screen",
+                    };
+                    let route = n.get("routePath").and_then(Value::as_str).unwrap_or("/");
+                    let px = n.get("posX").and_then(Value::as_f64).unwrap_or((idx as f64) * 320.0);
+                    let py = n.get("posY").and_then(Value::as_f64).unwrap_or(80.0);
+                    tx.execute(
+                        "INSERT OR REPLACE INTO flow_nodes
+                            (id, graph_id, tenant_id, project_id, portal_id, screen_key, title, node_type, route_path, pos_x, pos_y, version, revision, created_at, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, 'default', ?5, ?6, ?7, ?8, ?9, ?10, 1, 1, ?11, ?11)",
+                        params![nid, graph_id, proj.tenant_id, proj.id, skey, title, ntype, route, px, py, now],
+                    )
+                    .map_err(|e| self_err("DB_ERROR", &format!("upsert flow_node: {e}")))?;
+                    key_to_id.insert(skey, nid.clone());
+                    key_to_id.insert(nid.clone(), nid);
+                    upserted_nodes += 1;
+                }
+            }
+            let mut upserted_edges = 0usize;
+            if let Some(edges_arr) = args.get("edges").and_then(Value::as_array) {
+                for e in edges_arr {
+                    let Some(src_raw) = e
+                        .get("sourceNodeId")
+                        .or_else(|| e.get("source"))
+                        .or_else(|| e.get("from"))
+                        .and_then(Value::as_str)
+                    else {
+                        continue;
+                    };
+                    let Some(dst_raw) = e
+                        .get("targetNodeId")
+                        .or_else(|| e.get("target"))
+                        .or_else(|| e.get("to"))
+                        .and_then(Value::as_str)
+                    else {
+                        continue;
+                    };
+                    let src = key_to_id.get(src_raw).map(String::as_str).unwrap_or(src_raw);
+                    let dst = key_to_id.get(dst_raw).map(String::as_str).unwrap_or(dst_raw);
+                    let eid = Uuid::new_v4().to_string();
+                    let raw_trig = e
+                        .get("triggerEvent")
+                        .and_then(Value::as_str)
+                        .unwrap_or("onClick")
+                        .trim();
+                    let raw_trig_low = raw_trig.to_ascii_lowercase();
+                    let trig = if raw_trig_low == "onsubmit" || raw_trig_low.starts_with("onsubmit") || raw_trig_low.contains("submit") {
+                        "onSubmit"
+                    } else if raw_trig_low == "onnavigate" || raw_trig_low.starts_with("onnavigate") || raw_trig_low.contains("navigate") {
+                        "onNavigate"
+                    } else if raw_trig_low == "ontimeout" || raw_trig_low.starts_with("ontimeout") || raw_trig_low.contains("timeout") {
+                        "onTimeout"
+                    } else if raw_trig_low == "onclick" || raw_trig_low.starts_with("onclick") || raw_trig_low.contains("click") {
+                        "onClick"
+                    } else {
+                        "custom"
+                    };
+                    let raw_ftype = e
+                        .get("flowType")
+                        .and_then(Value::as_str)
+                        .unwrap_or("main")
+                        .trim()
+                        .to_ascii_lowercase();
+                    let ftype = match raw_ftype.as_str() {
+                        "if_else" | "branch" | "conditional" => "if_else",
+                        "if_not" | "error" | "fallback" => "if_not",
+                        "loopback" | "retry" | "back" => "loopback",
+                        _ => "main",
+                    };
+                    let guard_cond = e
+                        .get("guardCondition")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .or_else(|| {
+                            if raw_trig.len() > trig.len() && raw_trig.contains(':') {
+                                Some(raw_trig.split_once(':').map(|(_, rhs)| rhs.trim()).unwrap_or(raw_trig).to_string())
+                            } else {
+                                None
+                            }
+                        });
+                    if tx
+                        .execute(
+                            "INSERT OR REPLACE INTO flow_edges
+                                (id, graph_id, tenant_id, project_id, source_node_id, target_node_id, flow_type, trigger_event, guard_condition, version, revision, created_at, updated_at)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, 1, ?10, ?10)",
+                            params![eid, graph_id, proj.tenant_id, proj.id, src, dst, ftype, trig, guard_cond, now],
+                        )
+                        .is_ok()
+                    {
+                        upserted_edges += 1;
+                    }
+                }
+            }
+
+            let receipt = json!({
+                "resolvedProject": { "id": proj.id, "slug": proj.slug },
+                "graphId": graph_id,
+                "upsertedNodes": upserted_nodes,
+                "upsertedEdges": upserted_edges,
+                "idempotentReplay": false,
+            });
+            self.write_cached_idempotency(&tx, "cowok_userflow_graph", eff_key, &receipt);
+            tx.commit().map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+            let evt = json!({
+                "kind": "dag-updated",
+                "type": "DAG_SYNC",
+                "projectId": proj.id,
+                "upsertedNodes": upserted_nodes,
+                "upsertedEdges": upserted_edges,
+            });
+            return Ok((
+                receipt,
+                format!("Upserted {upserted_nodes} DAG nodes and {upserted_edges} edges"),
+                vec![evt],
+            ));
+        }
+
+        // `get` or `validate_closure`
+        let mut nodes = Vec::new();
+        let mut stmt_n = conn
+            .prepare(
+                "SELECT id, screen_key, title, node_type, route_path, pos_x, pos_y
+                 FROM flow_nodes WHERE project_id = ?1 AND tenant_id = ?2 ORDER BY created_at ASC",
+            )
+            .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+        let n_rows = stmt_n
+            .query_map(params![proj.id, proj.tenant_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, f64>(5)?,
+                    r.get::<_, f64>(6)?,
+                ))
+            })
+            .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+        for row in n_rows.flatten() {
+            nodes.push(row);
+        }
+
+        let mut edges = Vec::new();
+        let mut out_sources = HashSet::new();
+        let mut stmt_e = conn
+            .prepare(
+                "SELECT source_node_id, target_node_id, flow_type, trigger_event
+                 FROM flow_edges WHERE project_id = ?1 AND tenant_id = ?2",
+            )
+            .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+        let e_rows = stmt_e
+            .query_map(params![proj.id, proj.tenant_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+        for (src, dst, ftype, trig) in e_rows.flatten() {
+            out_sources.insert(src.clone());
+            edges.push(json!({
+                "sourceNodeId": src,
+                "targetNodeId": dst,
+                "flowType": ftype,
+                "triggerEvent": trig,
+            }));
+        }
+
+        let popup_nodes: Vec<String> = nodes
+            .iter()
+            .filter(|n| matches!(n.3.as_str(), "modal" | "popup" | "drawer" | "dialog"))
+            .map(|n| n.0.clone())
+            .collect();
+        let terminal_leaves: Vec<String> = nodes
+            .iter()
+            .filter(|n| !out_sources.contains(&n.0))
+            .map(|n| n.0.clone())
+            .collect();
+
+        let node_dtos: Vec<Value> = nodes
+            .into_iter()
+            .map(|(id, skey, title, ntype, route, pos_x, pos_y)| {
+                json!({
+                    "id": id,
+                    "screenKey": skey,
+                    "title": title,
+                    "nodeType": ntype,
+                    "routePath": route,
+                    "posX": pos_x,
+                    "posY": pos_y,
+                })
+            })
+            .collect();
+
+        let payload = json!({
+            "resolvedProject": { "id": proj.id, "slug": proj.slug },
+            "nodes": node_dtos,
+            "edges": edges,
+            "popupNodeIds": popup_nodes,
+            "terminalLeafNodeIds": terminal_leaves,
+            "closureValid": !node_dtos.is_empty(),
+        });
+        Ok((
+            payload,
+            format!("Userflow DAG {} ({} nodes, {} edges)", proj.slug, node_dtos.len(), edges.len()),
+            Vec::new(),
+        ))
+    }
+
+    fn exec_screen_studio(
+        &self,
+        conn: &mut Connection,
+        args: &Value,
+        idempotency_key: Option<&str>,
+    ) -> Result<(Value, String, Vec<Value>), SelfHealingToolError> {
+        let action = args
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("list")
+            .trim()
+            .to_ascii_lowercase();
+        let proj = self.resolve_project(conn, args.get("project").and_then(Value::as_str))?;
+
+        if action == "upsert_screen" {
+            let eff_key = args
+                .get("idempotencyKey")
+                .and_then(Value::as_str)
+                .or(idempotency_key);
+            if let Some(cached) = self.read_cached_idempotency(conn, "cowok_screen_studio", eff_key) {
+                return Ok((cached, "cowok_screen_studio replay".to_string(), Vec::new()));
+            }
+            let node_id = args
+                .get("nodeId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| self_err("MISSING_NODE_ID", "upsert_screen requires non-empty `nodeId`."))?;
+            let raw_html = args
+                .get("html")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| self_err("MISSING_HTML", "upsert_screen requires non-empty `html`."))?;
+            let clean_html = super::design_tournament::sanitize_llm_tournament_html(raw_html)
+                .map_err(|reason| self_err("SANDBOX_POLICY_VIOLATION", &reason.to_string()))?;
+            let sha = compute_sha256_hex(clean_html.as_bytes());
+            let now = Utc::now().timestamp_millis();
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|e| self_err("STORAGE_BUSY", &e.to_string()))?;
+            let next_rev: i64 = tx
+                .query_row(
+                    "SELECT COALESCE(MAX(ast_revision), 0) + 1 FROM screen_artifact_patches
+                     WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3",
+                    params![proj.tenant_id, proj.id, node_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(1);
+            tx.execute(
+                "INSERT INTO screen_artifact_patches
+                    (id, tenant_id, project_id, screen_id, ast_revision, base_artifact_sha, result_artifact_sha, ff_id, op_kind, apply_tier, reconciled_ff_ids, html_snapshot, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 'mcp-screen', 'TEXT_EDIT', 'REVISE_PROPOSE', 0, ?7, ?8)",
+                params![Uuid::new_v4().to_string(), proj.tenant_id, proj.id, node_id, next_rev, sha, clean_html, now],
+            )
+            .map_err(|e| self_err("DB_ERROR", &format!("insert screen patch: {e}")))?;
+
+            let payload = json!({
+                "resolvedProject": { "id": proj.id, "slug": proj.slug },
+                "screenId": node_id,
+                "revision": next_rev,
+                "sha256": sha,
+                "byteSize": clean_html.len(),
+                "idempotentReplay": false,
+            });
+            self.write_cached_idempotency(&tx, "cowok_screen_studio", eff_key, &payload);
+            tx.commit().map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+            let evt = json!({
+                "kind": "screen-updated",
+                "type": "SCREEN_UPDATED",
+                "projectId": proj.id,
+                "screenId": node_id,
+                "html": clean_html,
+            });
+            return Ok((
+                payload,
+                format!("Saved screen {node_id} (rev {next_rev})"),
+                vec![evt],
+            ));
+        }
+
+        if action == "get" {
+            let sid = args.get("nodeId").and_then(Value::as_str).unwrap_or("default");
+            let row: Option<(i64, String)> = conn
+                .query_row(
+                    "SELECT ast_revision, html_snapshot FROM screen_artifact_patches
+                     WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
+                     ORDER BY ast_revision DESC LIMIT 1",
+                    params![proj.tenant_id, proj.id, sid],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .unwrap_or(None);
+            let Some((rev, html)) = row else {
+                return Err(self_err("SCREEN_NOT_FOUND", &format!("No saved HTML found for screen '{sid}'.")));
+            };
+            return Ok((
+                json!({
+                    "resolvedProject": { "id": proj.id, "slug": proj.slug },
+                    "screenId": sid,
+                    "revision": rev,
+                    "html": html,
+                }),
+                format!("Read screen {sid} rev {rev}"),
+                Vec::new(),
+            ));
+        }
+
+        let mut stmt = conn
+            .prepare(
+                "SELECT screen_id, MAX(ast_revision), LENGTH(html_snapshot)
+                 FROM screen_artifact_patches
+                 WHERE tenant_id = ?1 AND project_id = ?2
+                 GROUP BY screen_id ORDER BY screen_id ASC",
+            )
+            .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+        let screens: Vec<Value> = stmt
+            .query_map(params![proj.tenant_id, proj.id], |r| {
+                Ok(json!({
+                    "screenId": r.get::<_, String>(0)?,
+                    "revision": r.get::<_, i64>(1)?,
+                    "byteSize": r.get::<_, i64>(2)?,
+                }))
+            })
+            .map_err(|e| self_err("DB_ERROR", &e.to_string()))?
+            .flatten()
+            .collect();
+        Ok((
+            json!({
+                "resolvedProject": { "id": proj.id, "slug": proj.slug },
+                "screens": screens,
+            }),
+            format!("Listed {} screen(s)", screens.len()),
+            Vec::new(),
+        ))
+    }
+
+    fn exec_brand_and_patterns(
+        &self,
+        conn: &mut Connection,
+        args: &Value,
+        idempotency_key: Option<&str>,
+    ) -> Result<(Value, String, Vec<Value>), SelfHealingToolError> {
+        let action = args
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("get")
+            .trim()
+            .to_ascii_lowercase();
+        let proj = self.resolve_project(conn, args.get("project").and_then(Value::as_str))?;
+
+        if action == "lock_ux_patterns" {
+            let eff_key = args
+                .get("idempotencyKey")
+                .and_then(Value::as_str)
+                .or(idempotency_key);
+            if let Some(cached) =
+                self.read_cached_idempotency(conn, "cowok_brand_and_patterns", eff_key)
+            {
+                return Ok((cached, "cowok_brand_and_patterns replay".to_string(), Vec::new()));
+            }
+            let nav = args
+                .get("selectedNavigation")
+                .and_then(Value::as_str)
+                .unwrap_or("Sidebar + Contextual Topbar");
+            let patterns = args.get("patterns").cloned().unwrap_or_else(|| json!([]));
+            let patterns_json = serde_json::to_string(&patterns).unwrap_or_else(|_| "[]".to_string());
+            let now = Utc::now().timestamp_millis();
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|e| self_err("STORAGE_BUSY", &e.to_string()))?;
+            tx.execute(
+                "INSERT INTO project_ux_patterns
+                    (tenant_id, project_id, patterns_json, selected_navigation, revision, locked_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)
+                 ON CONFLICT(tenant_id, project_id) DO UPDATE SET
+                    patterns_json = excluded.patterns_json,
+                    selected_navigation = excluded.selected_navigation,
+                    revision = project_ux_patterns.revision + 1,
+                    locked_at = excluded.locked_at,
+                    updated_at = excluded.updated_at",
+                params![proj.tenant_id, proj.id, patterns_json, nav, now],
+            )
+            .map_err(|e| self_err("DB_ERROR", &format!("upsert project_ux_patterns: {e}")))?;
+
+            let rev: i64 = tx
+                .query_row(
+                    "SELECT revision FROM project_ux_patterns WHERE tenant_id = ?1 AND project_id = ?2",
+                    params![proj.tenant_id, proj.id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(1);
+
+            let receipt = json!({
+                "resolvedProject": { "id": proj.id, "slug": proj.slug },
+                "locked": true,
+                "selectedNavigation": nav,
+                "patterns": patterns,
+                "revision": rev,
+                "idempotentReplay": false,
+            });
+            self.write_cached_idempotency(&tx, "cowok_brand_and_patterns", eff_key, &receipt);
+            tx.commit().map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+            let evt = json!({
+                "kind": "ux-patterns-locked",
+                "type": "UX_PATTERNS_UPDATED",
+                "projectId": proj.id,
+                "selectedNavigation": nav,
+                "revision": rev,
+            });
+            return Ok((
+                receipt,
+                format!("Locked Stage 3 UX patterns (rev {rev})"),
+                vec![evt],
+            ));
+        }
+
+        if action == "launch_tournament" {
+            let evt = json!({
+                "kind": "launch-tournament",
+                "type": "TOURNAMENT_OPEN",
+                "projectId": proj.id,
+                "prompt": args.get("prompt").and_then(Value::as_str).unwrap_or(&proj.product_brief),
+            });
+            return Ok((
+                json!({
+                    "resolvedProject": { "id": proj.id, "slug": proj.slug },
+                    "tournamentTriggered": true,
+                    "recommendedEndpoint": "/api/v1/tournament/run",
+                }),
+                "Triggered Design Tournament launch event".to_string(),
+                vec![evt],
+            ));
+        }
+
+        let row: Option<(String, String, i64, Option<i64>)> = conn
+            .query_row(
+                "SELECT patterns_json, selected_navigation, revision, locked_at
+                 FROM project_ux_patterns WHERE tenant_id = ?1 AND project_id = ?2",
+                params![proj.tenant_id, proj.id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()
+            .unwrap_or(None);
+
+        let (patterns, nav, rev, locked_at) = match row {
+            Some((pj, n, r, la)) => (
+                serde_json::from_str::<Value>(&pj).unwrap_or_else(|_| json!([])),
+                n,
+                r,
+                la,
+            ),
+            None => (json!([]), String::new(), 0, None),
+        };
+        Ok((
+            json!({
+                "resolvedProject": { "id": proj.id, "slug": proj.slug },
+                "selectedNavigation": nav,
+                "patterns": patterns,
+                "revision": rev,
+                "lockedAt": locked_at,
+            }),
+            format!("Read UX patterns & brand state (rev {rev})"),
+            Vec::new(),
+        ))
+    }
+
+    fn exec_qc_audit(
+        &self,
+        conn: &Connection,
+        args: &Value,
+    ) -> Result<(Value, String, Vec<Value>), SelfHealingToolError> {
+        let html_arg = args
+            .get("html")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let html = match html_arg {
+            Some(h) => h,
+            None => {
+                let proj = self.resolve_project(conn, args.get("project").and_then(Value::as_str))?;
+                let sid = args.get("nodeId").and_then(Value::as_str).unwrap_or("default");
+                conn.query_row(
+                    "SELECT html_snapshot FROM screen_artifact_patches
+                     WHERE tenant_id = ?1 AND project_id = ?2 AND (?3 = 'default' OR screen_id = ?3)
+                     ORDER BY ast_revision DESC LIMIT 1",
+                    params![proj.tenant_id, proj.id, sid],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .unwrap_or(None)
+                .unwrap_or_else(|| "<html><body><main><h1>Empty Screen</h1></main></body></html>".to_string())
+            }
+        };
+
+        let sanitizer_result = super::design_tournament::sanitize_llm_tournament_html(&html);
+        let (safe, sanitizer_error, audited_html) = match sanitizer_result {
+            Ok(clean) => (true, Value::Null, clean),
+            Err(err) => (false, json!(err.to_string()), html),
+        };
+        let qc = super::design_tournament::audit_variant_html_qc(&audited_html, 1, false);
+        Ok((
+            json!({
+                "sandboxSafe": safe,
+                "sanitizerError": sanitizer_error,
+                "qcScore": qc.score,
+                "contrastPassed": qc.contrast_passed,
+                "minContrastRatio": qc.min_contrast_ratio,
+                "responsivePassed": qc.responsive_passed,
+                "semanticTokensPassed": qc.semantic_tokens_passed,
+            }),
+            format!("QC Audit score {}/100 (safe={safe})", qc.score),
+            Vec::new(),
+        ))
+    }
+
+    fn exec_export_and_specs(
+        &self,
+        conn: &Connection,
+        args: &Value,
+    ) -> Result<(Value, String, Vec<Value>), SelfHealingToolError> {
+        let proj = self.resolve_project(conn, args.get("project").and_then(Value::as_str))?;
+        let (pages, _) =
+            super::cognitive_studio::load_project_sketch_pages(conn, &proj.tenant_id, &proj.id);
+        let screen_ids: Vec<String> = pages.iter().map(|p| p.screen_id.clone()).collect();
+        let combined_html =
+            super::cognitive_studio::combine_project_pages_for_fe_contract(&pages);
+        let fe_draft = extract_fe_data_contract(&proj.id, "all-screens", &combined_html);
+        let fe_ts = render_fe_data_contract_ts(&fe_draft);
+        Ok((
+            json!({
+                "resolvedProject": { "id": proj.id, "slug": proj.slug },
+                "screenIds": screen_ids,
+                "feContractFieldCount": fe_draft.view_model_fields.len(),
+                "feContractActionCount": fe_draft.action_inputs.len(),
+                "feContractPreview": fe_ts.chars().take(1800).collect::<String>(),
+                "stageNote": "Final Step 6 artifact ready for export_bundler.",
+            }),
+            format!(
+                "Synthesized FE contract ({} fields, {} screens)",
+                fe_draft.view_model_fields.len(),
+                screen_ids.len()
+            ),
+            Vec::new(),
+        ))
+    }
+
+    fn exec_submit_feedback(
+        &self,
+        conn: &mut Connection,
+        args: &Value,
+    ) -> Result<(Value, String, Vec<Value>), SelfHealingToolError> {
+        let message = args
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| self_err("MISSING_MESSAGE", "cowok_submit_feedback requires non-empty `message`."))?;
+        let proj = self.resolve_project(conn, args.get("project").and_then(Value::as_str)).ok();
+        let category = args
+            .get("category")
+            .and_then(Value::as_str)
+            .unwrap_or("design_critique");
+        let now = Utc::now().timestamp_millis();
+        let fb_id = Uuid::new_v4().to_string();
+        let summary = format!("[{category}] {}", message.chars().take(180).collect::<String>());
+        let _ = conn.execute(
+            "INSERT INTO mcp_external_activity_logs
+                (id, tenant_id, project_id, actor_kind, host_client, method_name, tool_name, permission_tier, status, latency_ms, summary, created_at)
+             VALUES (?1, ?2, ?3, 'MCP_CLIENT', 'cowok-mcp', 'tools/call', 'cowok_submit_feedback', 'REVISE_PROPOSE', 'OK', 0, ?4, ?5)",
+            params![
+                fb_id,
+                self.tenant_id,
+                proj.as_ref().map(|p| p.id.as_str()),
+                summary,
+                now
+            ],
+        );
+        let evt = json!({
+            "kind": "feedback-recorded",
+            "type": "FEEDBACK_RECORDED",
+            "feedbackId": fb_id,
+            "category": category,
+            "projectId": proj.as_ref().map(|p| p.id.clone()),
+        });
+        Ok((
+            json!({ "recorded": true, "feedbackId": fb_id, "category": category, "summary": summary }),
+            format!("Recorded feedback {fb_id}"),
+            vec![evt],
+        ))
+    }
+}
+
+impl McpWorkspaceBackend for SqliteMcpWorkspaceBackend {
+    fn handles_tool(&self, tool_name: &str) -> bool {
+        matches!(
+            tool_name,
+            "cowok_discover"
+                | "cowok_project_context"
+                | "cowok_userflow_graph"
+                | "cowok_screen_studio"
+                | "cowok_brand_and_patterns"
+                | "cowok_qc_audit"
+                | "cowok_export_and_specs"
+                | "cowok_submit_feedback"
+        )
+    }
+
+    fn call_tool(
+        &self,
+        tool_name: &str,
+        args: &Value,
+        idempotency_key: Option<&str>,
+    ) -> Result<(Value, String, Vec<Value>), SelfHealingToolError> {
+        let mut conn = self
+            .registry
+            .pool()
+            .connection()
+            .map_err(|e| self_err("STORAGE_BUSY", &format!("SQLite pool busy: {e}")))?;
+        match tool_name {
+            "cowok_discover" => self.exec_discover(&mut conn, args),
+            "cowok_project_context" => self.exec_project_context(&conn, args),
+            "cowok_userflow_graph" => self.exec_userflow_graph(&mut conn, args, idempotency_key),
+            "cowok_screen_studio" => self.exec_screen_studio(&mut conn, args, idempotency_key),
+            "cowok_brand_and_patterns" => {
+                self.exec_brand_and_patterns(&mut conn, args, idempotency_key)
+            }
+            "cowok_qc_audit" => self.exec_qc_audit(&conn, args),
+            "cowok_export_and_specs" => self.exec_export_and_specs(&conn, args),
+            "cowok_submit_feedback" => self.exec_submit_feedback(&mut conn, args),
+            other => Err(self_err(
+                "UNSUPPORTED_BACKEND_TOOL",
+                &format!("Backend does not handle tool '{other}'"),
+            )),
+        }
+    }
+
+    fn list_extra_resources(&self) -> Vec<Value> {
+        let mut out = Vec::new();
+        if let Some(repo_root) = self.resolve_lessons_repo_root() {
+            for l in discover_design_lessons(&repo_root) {
+                out.push(json!({
+                    "uri": format!("cowok://design-craft/lessons/{}", l.slug),
+                    "name": format!("Lesson: {}", l.title),
+                    "mimeType": "text/markdown",
+                }));
+            }
+        }
+        out
+    }
+
+    fn read_extra_resource(&self, uri: &str) -> Option<(String, String)> {
+        if let Some(slug) = uri.strip_prefix("cowok://design-craft/lessons/") {
+            if let Some(repo_root) = self.resolve_lessons_repo_root() {
+                if let Ok((_meta, body)) = read_design_lesson_by_slug(&repo_root, slug) {
+                    return Some(("text/markdown".to_string(), body));
+                }
+            }
+        }
+        None
+    }
+}
+
+fn self_err(code: &str, message: &str) -> SelfHealingToolError {
+    SelfHealingToolError {
+        code: code.to_string(),
+        message: message.to_string(),
+        recovery_hint: "Call cowok_project_context or cowok_discover first to confirm valid project & parameters.".to_string(),
+        valid_examples: vec![
+            json!({ "name": "cowok_discover", "arguments": { "query": "userflow" } }),
+            json!({ "name": "cowok_project_context", "arguments": {} }),
+        ],
+        workbench_deep_link: None,
+        failed_step: None,
+        rolled_back_steps: None,
+    }
+}

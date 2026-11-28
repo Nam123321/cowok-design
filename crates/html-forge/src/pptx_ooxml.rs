@@ -1087,11 +1087,19 @@ fn write_textbox_node(
     let r_ins = padding.right.to_string();
     let t_ins = padding.top.to_string();
     let b_ins = padding.bottom.to_string();
+    let anchor = if (*fill != PptxFill::None || border_color.is_some())
+        && rect.cy <= 64 * crate::pptx_ir::EMU_PER_PX
+    {
+        "ctr"
+    } else {
+        "t"
+    };
     write_start_el(
         w,
         "a:bodyPr",
         &[
             ("wrap", "square"),
+            ("anchor", anchor),
             ("lIns", &l_ins),
             ("tIns", &t_ins),
             ("rIns", &r_ins),

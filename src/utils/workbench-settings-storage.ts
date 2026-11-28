@@ -9,8 +9,10 @@ export interface PersistedWorkbenchSettingsData {
   locale: string;
   fontSize: string;
   defaultModel: string;
+  reasoningEffort: string;
   byosEndpoint: string;
   autoContextSlice: boolean;
+  optionalRepoPacks?: string[];
 }
 
 export const WORKBENCH_SETTINGS_STORAGE_KEY = "cowok:workbench:settings";
@@ -19,7 +21,12 @@ export function loadPersistedSettings(): Partial<PersistedWorkbenchSettingsData>
   if (typeof window === "undefined") return {};
   try {
     const raw = window.localStorage.getItem(WORKBENCH_SETTINGS_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as Partial<PersistedWorkbenchSettingsData>) : {};
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Partial<PersistedWorkbenchSettingsData>;
+    if (parsed.defaultModel === "cowok-swarm") {
+      parsed.defaultModel = "";
+    }
+    return parsed;
   } catch {
     return {};
   }
@@ -31,13 +38,16 @@ export function savePersistedSettings(patch: Partial<PersistedWorkbenchSettingsD
     const prev = loadPersistedSettings();
     const defaultByos =
       (typeof import.meta !== "undefined" && import.meta.env?.VITE_DEFAULT_BYOS_ENDPOINT) || "";
+    const rawModel = patch.defaultModel ?? prev.defaultModel ?? "";
     const safeNext: Partial<PersistedWorkbenchSettingsData> = {
       theme: patch.theme ?? prev.theme ?? "warm",
       locale: patch.locale ?? prev.locale ?? "vi",
       fontSize: patch.fontSize ?? prev.fontSize ?? "13px",
-      defaultModel: patch.defaultModel ?? prev.defaultModel ?? "cowok-swarm",
+      defaultModel: rawModel === "cowok-swarm" ? "" : rawModel,
+      reasoningEffort: patch.reasoningEffort ?? prev.reasoningEffort ?? "auto",
       byosEndpoint: patch.byosEndpoint ?? prev.byosEndpoint ?? defaultByos,
       autoContextSlice: patch.autoContextSlice ?? prev.autoContextSlice ?? true,
+      optionalRepoPacks: patch.optionalRepoPacks ?? prev.optionalRepoPacks ?? [],
     };
     window.localStorage.setItem(WORKBENCH_SETTINGS_STORAGE_KEY, JSON.stringify(safeNext));
     window.dispatchEvent(new CustomEvent("cowok:settings-changed", { detail: safeNext }));

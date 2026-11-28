@@ -66,6 +66,10 @@ export const DoctorModelOptionSchema = z.object({
   label: z.string(),
   providerId: z.string().optional(),
   recommended: z.boolean().optional().default(false),
+  contextWindow: z.number().int().positive().nullable().optional(),
+  supportedEfforts: z.array(z.string()).optional().default([]),
+  defaultEffort: z.string().nullable().optional(),
+  source: z.string().nullable().optional(),
 });
 
 export const QuotaWindowSchema = z.object({
@@ -91,6 +95,8 @@ export const ProviderUsageDtoSchema = z.object({
   checkedAtEpochMs: z.number(),
   fiveHour: QuotaWindowSchema.nullable().optional(),
   weekly: QuotaWindowSchema.nullable().optional(),
+  complianceLane: z.string().nullable().optional(),
+  complianceNote: z.string().nullable().optional(),
   models: z.array(DoctorModelOptionSchema).optional().default([]),
 });
 
@@ -169,6 +175,7 @@ export const VerifyProviderKeyResponseSchema = z.object({
   credentialRef: z.string(),
   liveProbed: z.boolean().optional(),
   httpStatus: z.number().optional(),
+  discoveredModels: z.array(DoctorModelOptionSchema).optional().default([]),
 });
 
 export const VaultKeyDtoSchema = z.object({

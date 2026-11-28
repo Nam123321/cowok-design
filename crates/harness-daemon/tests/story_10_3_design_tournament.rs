@@ -621,3 +621,61 @@ async fn stage3_p0_p1_regressions_xss_equal_epoch_immutable_base_idor_and_adviso
         );
     }
 }
+
+#[tokio::test]
+async fn llm_candidate_html_strips_script_and_onerror_and_no_key_degrades_to_offline_structural() {
+    // (a) Verify <script>alert(1)</script> and onerror= in fenced LLM candidate HTML are stripped
+    //     and validated through html_forge::sanitize_html_with_profile(AppPreview).
+    let raw_llm_output = r#"Here is your layout:
+```html
+<!DOCTYPE html>
+<html>
+<head><style>.hero { display: grid; gap: 16px; }</style></head>
+<body>
+  <main class="hero" data-ff-id="llm-hero">
+    <h1 data-ff-id="llm-title">FinPulse Portfolio</h1>
+    <script>alert(1)</script>
+    <img src="/assets/logo.png" onerror="alert(1)" alt="logo" />
+    <button type="button" onclick="evil()" data-ff-id="llm-cta">Open Report</button>
+  </main>
+</body>
+</html>
+```"#;
+    let sanitized = harness_daemon::routes::design_tournament::sanitize_llm_tournament_html(
+        raw_llm_output,
+    )
+    .expect("fenced LLM HTML with stripped script & onerror must sanitize cleanly");
+    let lower = sanitized.to_ascii_lowercase();
+    assert!(!lower.contains("<script"), "sanitized={sanitized}");
+    assert!(!lower.contains("alert(1)"), "sanitized={sanitized}");
+    assert!(!lower.contains("onerror="), "sanitized={sanitized}");
+    assert!(!lower.contains("onclick="), "sanitized={sanitized}");
+    assert!(sanitized.contains("FinPulse Portfolio"), "sanitized={sanitized}");
+
+    // Forbidden elements like <iframe> must still fail closed via SanitizeProfile::AppPreview
+    let iframe_res = harness_daemon::routes::design_tournament::sanitize_llm_tournament_html(
+        "<html><body><iframe src=\"https://evil.example\"></iframe></body></html>",
+    );
+    assert!(
+        iframe_res.is_err(),
+        "forbidden <iframe> must still be blocked fail-closed by AppPreview sanitizer"
+    );
+
+    // (b) No configured BYOK key degrades cleanly to offline_structural without panicking or deadlocking.
+    let h = setup_harness();
+    let (status, body) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/tournament/start",
+        &h.editor_a_tok,
+        Some(json!({
+            "projectId": h.project_id,
+            "prompt": "FinPulse treasury workbench",
+            "budgetMs": 2000
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body={body}");
+    assert_eq!(body["data"]["generationMode"], "offline_structural");
+    assert_eq!(body["data"]["variants"].as_array().unwrap().len(), 4);
+}

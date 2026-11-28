@@ -55,6 +55,124 @@ pub fn resolve_default_model_id(entries: &[ModelRegistryEntry], provider_id: &st
         .unwrap_or_else(|| "gpt-4.1".to_string())
 }
 
+/// Normalizes a caller- or DB-supplied `raw_model` into a valid upstream provider model ID:
+/// - Strips `<provider>:` prefix (e.g. `gemini:gemini-2.5-flash` -> `gemini-2.5-flash`)
+/// - Strips Google `models/` resource prefix
+/// - Rejects non-model placeholders/legacy aliases (`cowok-swarm`, `gemini`, `gemini-25`, `claude-37`, etc.)
+/// - Rejects cross-provider model mismatches during failover (e.g. `gpt-5.4` against `gemini`)
+pub fn normalize_upstream_model_id(
+    provider: &str,
+    raw_model: Option<&str>,
+    registry: &[ModelRegistryEntry],
+) -> String {
+    let canon_provider = canonical_provider_id(provider);
+    let Some(raw) = raw_model.map(str::trim).filter(|s| !s.is_empty()) else {
+        return resolve_default_model_id(registry, &canon_provider);
+    };
+
+    // Strip leading "<prefix>:" except for BYOS/Ollama tags like "qwen2.5-coder:7b"
+    let stripped = if canon_provider != "byos" {
+        if let Some((pfx, rest)) = raw.split_once(':') {
+            let pfx_norm = pfx.trim().to_ascii_lowercase();
+            let rest_trimmed = rest.trim();
+            if matches!(
+                pfx_norm.as_str(),
+                "gemini"
+                    | "google"
+                    | "claude"
+                    | "anthropic"
+                    | "openai"
+                    | "codex"
+                    | "deepseek"
+                    | "openrouter"
+                    | "byos"
+                    | "ollama"
+                    | "agy"
+            ) && !rest_trimmed.is_empty()
+            {
+                rest_trimmed
+            } else {
+                raw
+            }
+        } else {
+            raw
+        }
+    } else {
+        raw.strip_prefix("ollama:")
+            .or_else(|| raw.strip_prefix("byos:"))
+            .unwrap_or(raw)
+            .trim()
+    };
+
+    let stripped = stripped
+        .strip_prefix("models/")
+        .unwrap_or(stripped)
+        .trim();
+
+    let lower = stripped.to_ascii_lowercase();
+    let is_placeholder_alias = matches!(
+        lower.as_str(),
+        ""
+            | "auto"
+            | "default"
+            | "cowok-swarm"
+            | "gemini"
+            | "google"
+            | "gemini-25"
+            | "claude"
+            | "anthropic"
+            | "claude-37"
+            | "openai"
+            | "codex"
+            | "openai-gpt4o"
+            | "deepseek"
+            | "deepseek-r1"
+            | "openrouter"
+            | "byos"
+            | "byos-custom"
+            | "ollama"
+            | "agy"
+    );
+    if is_placeholder_alias {
+        return resolve_default_model_id(registry, &canon_provider);
+    }
+
+    let cross_provider_mismatch = match canon_provider.as_str() {
+        "gemini" => {
+            lower.starts_with("gpt-")
+                || lower.starts_with("claude-")
+                || lower.starts_with("deepseek-")
+                || lower.starts_with("o1")
+                || lower.starts_with("o3")
+                || lower.starts_with("o4")
+                || lower.contains('/')
+        }
+        "claude" => {
+            lower.starts_with("gemini-")
+                || lower.starts_with("gpt-")
+                || lower.starts_with("deepseek-")
+                || lower.starts_with("gemma-")
+        }
+        "openai" => {
+            lower.starts_with("gemini-")
+                || lower.starts_with("claude-")
+                || lower.starts_with("deepseek-")
+                || lower.starts_with("gemma-")
+        }
+        "deepseek" => {
+            lower.starts_with("gemini-")
+                || lower.starts_with("claude-")
+                || lower.starts_with("gpt-")
+        }
+        _ => false,
+    };
+    if cross_provider_mismatch {
+        return resolve_default_model_id(registry, &canon_provider);
+    }
+
+    stripped.to_string()
+}
+
 /// Backward-compatible static helper delegating directly to `builtin_seed_models()`
 /// (zero duplicate hardcoded provider match table).
 pub fn default_model_for_provider(provider_id: &str) -> &'static str {
@@ -683,6 +801,28 @@ pub fn build_provider_wire_payload(
     cache_strategy: CacheStrategy,
     cache_hints: Option<&PromptCacheHints>,
 ) -> Value {
+    build_provider_wire_payload_with_effort(
+        provider,
+        model,
+        prompt,
+        cache_strategy,
+        cache_hints,
+        None,
+    )
+}
+
+/// Builds provider-specific wire-native JSON payloads with optional reasoning/thinking effort tuning.
+pub fn build_provider_wire_payload_with_effort(
+    provider: &str,
+    model: &str,
+    prompt: &str,
+    cache_strategy: CacheStrategy,
+    cache_hints: Option<&PromptCacheHints>,
+    reasoning_effort: Option<&str>,
+) -> Value {
+    let effort_norm = reasoning_effort
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty() && s != "auto" && s != "default");
     let zone1_opt = cache_hints
         .and_then(|h| h.zone1_static_prefix.as_deref())
         .map(str::trim)
@@ -724,6 +864,38 @@ pub fn build_provider_wire_payload(
                     );
                 }
             }
+            if let Some(ref eff) = effort_norm {
+                let lower_model = model.to_ascii_lowercase();
+                if lower_model.contains("gemini-3") || lower_model.contains("gemini-4") {
+                    let level = match eff.as_str() {
+                        "none" | "minimal" => "MINIMAL",
+                        "low" => "LOW",
+                        "high" | "xhigh" | "max" | "ultra" => "HIGH",
+                        _ => "MEDIUM",
+                    };
+                    obj.insert(
+                        "generationConfig".to_string(),
+                        json!({ "thinkingConfig": { "thinkingLevel": level } }),
+                    );
+                } else if lower_model.contains("gemini-2.5") || lower_model.contains("thinking") {
+                    let budget: u32 = match eff.as_str() {
+                        "none" | "minimal" => {
+                            if lower_model.contains("flash") {
+                                0
+                            } else {
+                                1024
+                            }
+                        }
+                        "low" => 1024,
+                        "high" | "xhigh" | "max" | "ultra" => 24576,
+                        _ => 8192,
+                    };
+                    obj.insert(
+                        "generationConfig".to_string(),
+                        json!({ "thinkingConfig": { "thinkingBudget": budget } }),
+                    );
+                }
+            }
             obj.insert(
                 "contents".to_string(),
                 json!([{ "role": "user", "parts": [{ "text": combined_user_prompt() }] }]),
@@ -731,10 +903,25 @@ pub fn build_provider_wire_payload(
             Value::Object(obj)
         }
         "claude" => {
+            let thinking_budget: Option<u32> = effort_norm.as_deref().and_then(|eff| match eff {
+                "none" | "minimal" => None,
+                "low" => Some(2048),
+                "medium" => Some(8192),
+                "high" | "xhigh" => Some(16384),
+                "max" | "ultra" => Some(32768),
+                _ => None,
+            });
+            let max_tokens = thinking_budget.map_or(2048, |b| b + 4096);
             if cache_strategy == CacheStrategy::AnthropicEphemeral {
                 let mut obj = serde_json::Map::new();
                 obj.insert("model".to_string(), json!(model));
-                obj.insert("max_tokens".to_string(), json!(2048));
+                obj.insert("max_tokens".to_string(), json!(max_tokens));
+                if let Some(budget) = thinking_budget {
+                    obj.insert(
+                        "thinking".to_string(),
+                        json!({ "type": "enabled", "budget_tokens": budget }),
+                    );
+                }
                 if let Some(z1) = zone1_opt {
                     obj.insert(
                         "system".to_string(),
@@ -765,7 +952,13 @@ pub fn build_provider_wire_payload(
             } else {
                 let mut obj = serde_json::Map::new();
                 obj.insert("model".to_string(), json!(model));
-                obj.insert("max_tokens".to_string(), json!(2048));
+                obj.insert("max_tokens".to_string(), json!(max_tokens));
+                if let Some(budget) = thinking_budget {
+                    obj.insert(
+                        "thinking".to_string(),
+                        json!({ "type": "enabled", "budget_tokens": budget }),
+                    );
+                }
                 if let Some(z1) = zone1_opt {
                     obj.insert("system".to_string(), json!(z1));
                 }
@@ -785,6 +978,22 @@ pub fn build_provider_wire_payload(
             }
             messages.push(json!({ "role": "user", "content": combined_user_prompt() }));
             obj.insert("messages".to_string(), Value::Array(messages));
+            if let Some(ref eff) = effort_norm {
+                let lower_model = model.to_ascii_lowercase();
+                if matches!(provider, "openai" | "openrouter")
+                    && (lower_model.starts_with("o1")
+                        || lower_model.starts_with("o3")
+                        || lower_model.starts_with("o4")
+                        || lower_model.contains("gpt-5"))
+                {
+                    let mapped = match eff.as_str() {
+                        "low" | "minimal" => "low",
+                        "high" | "xhigh" | "max" | "ultra" => "high",
+                        _ => "medium",
+                    };
+                    obj.insert("reasoning_effort".to_string(), json!(mapped));
+                }
+            }
             if cache_strategy == CacheStrategy::OpenaiCacheKey {
                 if let Some(hints) = cache_hints {
                     let key =
@@ -1086,6 +1295,31 @@ impl ByokGatewayRouter {
         timeout_ms: u64,
         cache_hints: Option<&PromptCacheHints>,
     ) -> Result<ByokExecutionResult, BotFleetError> {
+        self.execute_with_failover_and_options(
+            tenant_id,
+            prompt,
+            preferred_provider,
+            model_override,
+            credentials,
+            timeout_ms,
+            cache_hints,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn execute_with_failover_and_options(
+        &self,
+        tenant_id: &str,
+        prompt: &str,
+        preferred_provider: Option<&str>,
+        model_override: Option<&str>,
+        credentials: &[ByokCredential],
+        timeout_ms: u64,
+        cache_hints: Option<&PromptCacheHints>,
+        reasoning_effort: Option<&str>,
+    ) -> Result<ByokExecutionResult, BotFleetError> {
         if credentials.is_empty() {
             return Err(BotFleetError::NoConfiguredProvider(
                 "No BYOK provider credentials configured in VaultStore".into(),
@@ -1095,7 +1329,7 @@ impl ByokGatewayRouter {
         let all_secrets: Vec<Zeroizing<String>> =
             credentials.iter().map(|c| c.api_key.clone()).collect();
         let candidates = self.build_candidate_order(credentials, preferred_provider);
-        let timeout = Duration::from_millis(timeout_ms.clamp(500, 120_000));
+        let timeout = Duration::from_millis(timeout_ms.clamp(500, 180_000));
 
         let start = Instant::now();
         let mut cooldown_applied = false;
@@ -1111,20 +1345,15 @@ impl ByokGatewayRouter {
                 continue;
             }
 
-            let model = model_override
+            let raw_requested_model = model_override
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .or_else(|| {
-                    cred.model_id
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string)
-                })
-                .unwrap_or_else(|| resolve_default_model_id(&self.model_registry, &provider));
+                .or_else(|| cred.model_id.as_deref().map(str::trim).filter(|s| !s.is_empty()));
+            let mut model =
+                normalize_upstream_model_id(&provider, raw_requested_model, &self.model_registry);
+            let mut tried_deprecated_model_fallback = false;
 
-            let endpoint = match resolve_provider_endpoint_url(cred, &model) {
+            let mut endpoint = match resolve_provider_endpoint_url(cred, &model) {
                 Ok(url) => url,
                 Err(e) => {
                     last_err = redact_secrets_from_text(&e.to_string(), &all_secrets);
@@ -1172,7 +1401,9 @@ impl ByokGatewayRouter {
             };
 
             let mut active_strategy = initial_strategy;
+            let mut active_effort = reasoning_effort.map(str::to_string);
             let mut fallback_uncached = false;
+            let mut fallback_no_effort = false;
             let mut effective_hints = cache_hints.cloned();
 
             // Live Gemini explicit `cachedContents` lifecycle (`Story 08.7 AC-03`):
@@ -1198,12 +1429,13 @@ impl ByokGatewayRouter {
             }
 
             loop {
-                let payload = build_provider_wire_payload(
+                let payload = build_provider_wire_payload_with_effort(
                     &provider,
                     &model,
                     prompt,
                     active_strategy,
                     effective_hints.as_ref(),
+                    active_effort.as_deref(),
                 );
                 let req_builder = Self::build_request_builder(&client, &provider, &endpoint, cred);
 
@@ -1246,6 +1478,13 @@ impl ByokGatewayRouter {
                             });
                         }
 
+                        // Graceful fallback if upstream rejects reasoning/thinking effort parameter (HTTP 400)
+                        if code == 400 && active_effort.is_some() && !fallback_no_effort {
+                            active_effort = None;
+                            fallback_no_effort = true;
+                            continue;
+                        }
+
                         // AC-05 graceful fallback: retry uncached once when custom endpoint rejects cache params (400/501)
                         // or when a Gemini cachedContents handle expired upstream (404).
                         let is_cache_rejection = code == 400
@@ -1262,6 +1501,29 @@ impl ByokGatewayRouter {
                             active_strategy = CacheStrategy::None;
                             fallback_uncached = true;
                             continue;
+                        }
+
+                        // Graceful fallback when upstream returns HTTP 404 for a deprecated/retired model
+                        // (e.g. Google retiring `gemini-2.5-*` for new users): retry ONCE with the next active
+                        // model for this provider from `self.model_registry`.
+                        if code == 404 && !tried_deprecated_model_fallback {
+                            if let Some(alt_entry) = self.model_registry.iter().find(|e| {
+                                e.enabled
+                                    && canonical_provider_id(&e.provider_id) == provider
+                                    && e.model_id != model
+                                    && !e.model_id.to_ascii_lowercase().starts_with("gemini-2.5")
+                            }) {
+                                if let Ok(alt_ep) =
+                                    resolve_provider_endpoint_url(cred, &alt_entry.model_id)
+                                {
+                                    model = alt_entry.model_id.clone();
+                                    endpoint = alt_ep;
+                                    tried_deprecated_model_fallback = true;
+                                    active_strategy = CacheStrategy::None;
+                                    fallback_uncached = true;
+                                    continue;
+                                }
+                            }
                         }
 
                         if code == 429 {

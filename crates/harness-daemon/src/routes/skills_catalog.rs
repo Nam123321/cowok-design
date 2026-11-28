@@ -32,6 +32,8 @@ pub struct SkillsCatalogQuery {
     pub q: Option<String>,
     #[serde(default)]
     pub project_id: Option<String>,
+    #[serde(default)]
+    pub include_diagram_pack: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -288,6 +290,16 @@ pub async fn handle_get_skills_catalog(
             Ok(p) => p,
             Err(resp) => return resp,
         };
+    if let Some(ref q) = query.q {
+        if q.chars().count() > 4096 {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                "VALIDATION_ERROR",
+                "Query parameter 'q' must be <= 4096 characters",
+                request_id,
+            );
+        }
+    }
     let tenant_id = principal.tenant_id.clone();
     let project_id = query
         .project_id
@@ -296,6 +308,7 @@ pub async fn handle_get_skills_catalog(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     let search_q = query.q.clone();
+    let include_diagram_pack = query.include_diagram_pack.unwrap_or(false);
 
     let res = tokio::task::spawn_blocking(
         move || -> Result<UnifiedSkillCatalogSnapshot, (StatusCode, &'static str, String)> {
@@ -304,12 +317,12 @@ pub async fn handle_get_skills_catalog(
             }
             let catalog =
                 load_or_discover_catalog(&state, &tenant_id, project_id.as_deref(), false);
-            Ok(
-                match search_q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                    Some(q) => catalog.filter_snapshot(q),
-                    None => catalog.snapshot(),
-                },
-            )
+            let explicit_packs: &[&str] = if include_diagram_pack {
+                &["diagram-infographic"]
+            } else {
+                &[]
+            };
+            Ok(catalog.snapshot_with_optional_peers(search_q.as_deref(), explicit_packs))
         },
     )
     .await;

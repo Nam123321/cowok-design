@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use mcp_gateway::{
@@ -35,6 +35,12 @@ const AGENT_UI_CRAFTER: &str =
     include_str!("../../../packages/builtin-skills/design-craft/agents/ui-crafter.md");
 const AGENT_DESIGN_AUDITOR: &str =
     include_str!("../../../packages/builtin-skills/design-craft/agents/design-auditor.md");
+const MCP_INSTRUCTIONS_MD: &str =
+    include_str!("../../../packages/builtin-skills/design-craft/mcp/instructions.md");
+const GEMINI_EXT_JSON: &str =
+    include_str!("../../../packages/builtin-skills/design-craft/gemini-extension.json");
+const GEMINI_EXT_MD: &str =
+    include_str!("../../../packages/builtin-skills/design-craft/GEMINI.md");
 
 pub const AGENTS_MD_BEGIN_MARKER: &str = "<!-- BEGIN COWOK-DESIGN-PACK -->";
 pub const AGENTS_MD_END_MARKER: &str = "<!-- END COWOK-DESIGN-PACK -->";
@@ -722,7 +728,86 @@ fn emit_embedded_skills(
         let receipt = write_static_pack_file(canon_install_root, &rel, skill.content.as_bytes())?;
         files_written.push(receipt);
     }
+    emit_pack_craft_extras(canon_install_root, skills_prefix, files_written)?;
     Ok(skills_registry.skills().len())
+}
+
+fn emit_pack_craft_extras(
+    canon_install_root: &Path,
+    skills_prefix: &str,
+    files_written: &mut Vec<EmittedFileReceipt>,
+) -> Result<(), PluginPackError> {
+    let base_prefix = skills_prefix
+        .trim_end_matches("/skills")
+        .trim_end_matches("skills")
+        .trim_end_matches('/');
+    let rel_with_base = |sub: &str| {
+        if base_prefix.is_empty() {
+            sub.to_string()
+        } else {
+            format!("{base_prefix}/{sub}")
+        }
+    };
+
+    files_written.push(write_static_pack_file(
+        canon_install_root,
+        &rel_with_base("mcp/instructions.md"),
+        MCP_INSTRUCTIONS_MD.as_bytes(),
+    )?);
+    files_written.push(write_static_pack_file(
+        canon_install_root,
+        &rel_with_base("gemini-extension.json"),
+        GEMINI_EXT_JSON.as_bytes(),
+    )?);
+    files_written.push(write_static_pack_file(
+        canon_install_root,
+        &rel_with_base("GEMINI.md"),
+        GEMINI_EXT_MD.as_bytes(),
+    )?);
+
+    let craft_src = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .map(|r| r.join("packages/builtin-skills/design-craft"));
+    if let Some(craft_dir) = craft_src {
+        for sub_dir in ["lessons", "references/landing-motion-recipes"] {
+            let src_sub = craft_dir.join(sub_dir);
+            if !src_sub.is_dir() {
+                continue;
+            }
+            if let Ok(mut entries) = fs::read_dir(&src_sub) {
+                let mut paths: Vec<PathBuf> = entries
+                    .by_ref()
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("md"))
+                    .collect();
+                paths.sort();
+                for path in paths {
+                    let meta = fs::symlink_metadata(&path)
+                        .map_err(|e| PluginPackError::Io(format!("stat pack asset: {e}")))?;
+                    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                        return Err(PluginPackError::TrustBoundary(
+                            TrustBoundaryError::SymlinkRejected,
+                        ));
+                    }
+                    let fname = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("asset.md");
+                    let bytes = fs::read(&path)
+                        .map_err(|e| PluginPackError::Io(format!("read pack asset: {e}")))?;
+                    let target_rel = rel_with_base(&format!("{sub_dir}/{fname}"));
+                    files_written.push(write_static_pack_file(
+                        canon_install_root,
+                        &target_rel,
+                        &bytes,
+                    )?);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn emit_embedded_agents(

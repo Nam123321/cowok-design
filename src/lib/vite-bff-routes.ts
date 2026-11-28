@@ -16,6 +16,12 @@ import {
   VerifyProviderKeyInputSchema,
 } from "./validations/workbench-settings";
 import {
+  CreateStandaloneChatSessionRequestSchema,
+  PatchChatSessionRequestSchema,
+  PutChartDraftRequestSchema,
+  PutWorkspaceTabsRequestSchema,
+} from "./validations/workbench-persistence";
+import {
   FLOW_AND_WORKBENCH_ROUTES,
   proxyRoute,
   safeDecodeSegment,
@@ -83,6 +89,7 @@ import * as learnStudioCorrectionsRoute from "../app/api/v1/learn/studio-correct
 import * as cognitiveBrandProposalsRoute from "../app/api/v1/cognitive/brand-proposals/route";
 import * as cognitiveScanComponentsRoute from "../app/api/v1/cognitive/scan-components/route";
 import * as cognitiveFeDataContractRoute from "../app/api/v1/cognitive/fe-data-contract/route";
+import * as cognitiveUxPatternsRoute from "../app/api/v1/cognitive/ux-patterns/route";
 import * as cognitiveSpecsRevealRoute from "../app/api/v1/cognitive/specs/reveal/route";
 import * as cognitiveHiddenSpecsRoute from "../app/api/v1/cognitive/hidden-specs/route";
 import * as cognitiveHeritagePacksRoute from "../app/api/v1/cognitive/heritage-packs/route";
@@ -229,6 +236,14 @@ const ROUTE_TABLE: RouteEntry[] = [
   { method: "POST", pattern: /^\/api\/projects\/([^/]+)\/sdi\/clarification$/, extractParams: idOnly, resolveHandler: () => sdiClarificationRoute.POST },
   ...PLUGIN_ECOSYSTEM_ROUTES,
   ...CHAT_VAULT_ROUTES,
+  proxyRoute("GET", /^\/api\/chat-sessions\/standalone$/, () => "/api/v1/chat-sessions/standalone"),
+  proxyRoute("POST", /^\/api\/chat-sessions\/standalone$/, () => "/api/v1/chat-sessions/standalone", CreateStandaloneChatSessionRequestSchema),
+  proxyRoute("PATCH", /^\/api\/chat-sessions\/([^/]+)$/, (m) => `/api/v1/chat-sessions/${safeEncodeSegment(m[1])}`, PatchChatSessionRequestSchema),
+  proxyRoute("DELETE", /^\/api\/chat-sessions\/([^/]+)$/, (m) => `/api/v1/chat-sessions/${safeEncodeSegment(m[1])}`),
+  proxyRoute("GET", /^\/api\/projects\/([^/]+)\/workspace-tabs$/, (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/workspace-tabs`),
+  proxyRoute("PUT", /^\/api\/projects\/([^/]+)\/workspace-tabs$/, (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/workspace-tabs`, PutWorkspaceTabsRequestSchema),
+  proxyRoute("GET", /^\/api\/projects\/([^/]+)\/chart-drafts\/([^/]+)$/, (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/chart-drafts/${safeEncodeSegment(m[2])}`),
+  proxyRoute("PUT", /^\/api\/projects\/([^/]+)\/chart-drafts\/([^/]+)$/, (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/chart-drafts/${safeEncodeSegment(m[2])}`, PutChartDraftRequestSchema),
   { method: "POST", pattern: /^\/api\/context\/assemble$/, extractParams: noParams, resolveHandler: () => contextAssembleRoute.POST },
   { method: "GET", pattern: /^\/api\/context\/telemetry$/, extractParams: noParams, resolveHandler: () => contextTelemetryRoute.GET },
   { method: "GET", pattern: /^\/api\/ssot\/components$/, extractParams: noParams, resolveHandler: () => ssotComponentsRoute.GET },
@@ -270,10 +285,15 @@ const ROUTE_TABLE: RouteEntry[] = [
   { method: "GET", pattern: /^\/api\/skills\/catalog$/, extractParams: noParams, resolveHandler: () => skillsCatalogRoute.GET },
   { method: "POST", pattern: /^\/api\/skills\/catalog\/reload$/, extractParams: noParams, resolveHandler: () => skillsCatalogReloadRoute.POST },
   { method: "GET", pattern: /^\/api\/models\/registry$/, extractParams: noParams, resolveHandler: () => modelsRegistryRoute.GET },
+  { method: "PUT", pattern: /^\/api\/models\/registry$/, extractParams: noParams, resolveHandler: () => modelsRegistryRoute.PUT },
   { method: "POST", pattern: /^\/api\/learn\/studio-corrections$/, extractParams: noParams, resolveHandler: () => learnStudioCorrectionsRoute.POST },
   { method: "POST", pattern: /^\/api\/cognitive\/brand-proposals$/, extractParams: noParams, resolveHandler: () => cognitiveBrandProposalsRoute.POST },
   { method: "POST", pattern: /^\/api\/cognitive\/scan-components$/, extractParams: noParams, resolveHandler: () => cognitiveScanComponentsRoute.POST },
   { method: "GET", pattern: /^\/api\/cognitive\/fe-data-contract$/, extractParams: noParams, resolveHandler: () => cognitiveFeDataContractRoute.GET },
+  { method: "GET", pattern: /^\/api\/v1\/cognitive\/ux-patterns$/, extractParams: noParams, resolveHandler: () => cognitiveUxPatternsRoute.GET },
+  { method: "PUT", pattern: /^\/api\/v1\/cognitive\/ux-patterns$/, extractParams: noParams, resolveHandler: () => cognitiveUxPatternsRoute.PUT },
+  { method: "GET", pattern: /^\/api\/cognitive\/ux-patterns$/, extractParams: noParams, resolveHandler: () => cognitiveUxPatternsRoute.GET },
+  { method: "PUT", pattern: /^\/api\/cognitive\/ux-patterns$/, extractParams: noParams, resolveHandler: () => cognitiveUxPatternsRoute.PUT },
   { method: "POST", pattern: /^\/api\/cognitive\/specs\/reveal$/, extractParams: noParams, resolveHandler: () => cognitiveSpecsRevealRoute.POST },
   { method: "GET", pattern: /^\/api\/cognitive\/hidden-specs$/, extractParams: noParams, resolveHandler: () => cognitiveHiddenSpecsRoute.GET },
   { method: "PUT", pattern: /^\/api\/cognitive\/hidden-specs$/, extractParams: noParams, resolveHandler: () => cognitiveHiddenSpecsRoute.PUT },

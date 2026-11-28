@@ -20,6 +20,7 @@ export interface DagSvgEdgesProps {
   wiringCurrentPos: Point2D | null;
   nodeWidth: number;
   nodeHeight: number;
+  nodeSizes?: Record<string, { width: number; height: number }>;
   edgeTiers?: Map<string, string>;
 }
 
@@ -34,13 +35,14 @@ const DagClusterFrame: React.FC<{
   nodes: WorkbenchNode[];
   nodeWidth: number;
   nodeHeight: number;
-}> = ({ cluster, nodes, nodeWidth, nodeHeight }) => {
+  nodeSizes?: Record<string, { width: number; height: number }>;
+}> = ({ cluster, nodes, nodeWidth, nodeHeight, nodeSizes }) => {
   const clusterNodes = nodes.filter((n) => cluster.nodeIds.includes(n.id));
   if (clusterNodes.length === 0) return null;
   const cMinX = Math.min(...clusterNodes.map((n) => n.posX)) - CLUSTER_PADDING_X;
-  const cMaxX = Math.max(...clusterNodes.map((n) => n.posX + nodeWidth)) + CLUSTER_PADDING_X;
+  const cMaxX = Math.max(...clusterNodes.map((n) => n.posX + (nodeSizes?.[n.id]?.width ?? nodeWidth))) + CLUSTER_PADDING_X;
   const cMinY = Math.min(...clusterNodes.map((n) => n.posY)) - CLUSTER_HEADER_HEIGHT;
-  const cMaxY = Math.max(...clusterNodes.map((n) => n.posY + nodeHeight)) + CLUSTER_PADDING_Y;
+  const cMaxY = Math.max(...clusterNodes.map((n) => n.posY + (nodeSizes?.[n.id]?.height ?? nodeHeight))) + CLUSTER_PADDING_Y;
   return (
     <g className="dag-cluster-frame">
       <rect x={cMinX} y={cMinY} width={cMaxX - cMinX} height={cMaxY - cMinY} rx={CLUSTER_CORNER_RADIUS} fill="none" stroke={cluster.color} strokeWidth="1.5" strokeDasharray="4,4" opacity="0.35" />
@@ -59,7 +61,7 @@ export const DagSvgEdges: React.FC<DagSvgEdgesProps> = (p) => {
   return (
     <svg className="dag-svg-edges" aria-label={t("flow.dagEdges", "DAG Edges")} style={{ position: "absolute", left: 0, top: 0, width: SVG_CANVAS_EXTENT, height: SVG_CANVAS_EXTENT, overflow: "visible", pointerEvents: "none" }}>
       <DagSvgDefs />
-      {p.clusters.map((c) => <DagClusterFrame key={c.id} cluster={c} nodes={p.nodes} nodeWidth={p.nodeWidth} nodeHeight={p.nodeHeight} />)}
+      {p.clusters.map((c) => <DagClusterFrame key={c.id} cluster={c} nodes={p.nodes} nodeWidth={p.nodeWidth} nodeHeight={p.nodeHeight} nodeSizes={p.nodeSizes} />)}
       {p.transitions.map((tr) => {
         const source = p.nodes.find((n) => n.id === tr.sourceNodeId);
         const target = p.nodes.find((n) => n.id === tr.targetNodeId);
@@ -74,6 +76,8 @@ export const DagSvgEdges: React.FC<DagSvgEdgesProps> = (p) => {
             onSelectTransition={p.onSelectTransition}
             nodeWidth={p.nodeWidth}
             nodeHeight={p.nodeHeight}
+            sourceSize={p.nodeSizes?.[source.id]}
+            targetSize={p.nodeSizes?.[target.id]}
             flowTier={p.edgeTiers?.get(tr.id)}
           />
         );

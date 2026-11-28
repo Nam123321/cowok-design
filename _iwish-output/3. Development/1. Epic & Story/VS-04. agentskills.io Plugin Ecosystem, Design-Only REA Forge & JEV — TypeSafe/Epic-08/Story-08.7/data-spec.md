@@ -66,6 +66,20 @@ export const ModelRegistryEntrySchema = z.object({
   cacheStrategy: z.enum(["anthropic_ephemeral", "gemini_cached_content", "openai_cache_key", "none"]),
   isDefaultForProvider: z.boolean(),
   enabled: z.boolean(),
+  supportsThinking: z.boolean().optional().default(false),
+  supportedEfforts: z.array(z.string()).optional().default([]),
+  defaultEffort: z.string().nullable().optional(),
+});
+
+export const ModelVisibilityUpdateItemSchema = z.object({
+  providerId: z.string().min(1).max(32),
+  modelId: z.string().min(1).max(128),
+  displayName: z.string().min(1).max(128).optional(),
+  enabled: z.boolean(),
+});
+
+export const UpdateModelsVisibilityRequestSchema = z.object({
+  updates: z.array(ModelVisibilityUpdateItemSchema).min(1).max(256),
 });
 
 export const StudioCorrectionKindSchema = z.enum([
@@ -109,5 +123,6 @@ export const RecordStudioCorrectionResponseSchema = z.object({
 | :--- | :---: | :---: | :--- |
 | `/api/v1/skills/catalog` | `GET` | `READ_ONLY` | `SkillCatalogResponseSchema` (optional `?q=` multilingual VI/EN filter) |
 | `/api/v1/skills/catalog/reload` | `POST` | `AGENT_FACING` | Triggers hot-reload of 4 buckets -> returns `SkillCatalogResponseSchema` |
-| `/api/v1/models/registry` | `GET` | `READ_ONLY` | `{ models: ModelRegistryEntry[] }` |
+| `/api/v1/models/registry` | `GET` | `READ_ONLY` | `{ models: ModelRegistryEntry[] }` (optional `?providerId=` & `?includeDisabled=true`) |
+| `/api/v1/models/registry` | `PUT` | `EDITOR_OR_ADMIN` | `UpdateModelsVisibilityRequestSchema` -> persists `enabled` visibility flags in `model_registry_profiles` (preserved across live refreshes) -> `{ models: ModelRegistryEntry[] }` |
 | `/api/v1/learn/studio-corrections` | `POST` | `AGENT_FACING` | `RecordStudioCorrectionRequestSchema` -> `RecordStudioCorrectionResponseSchema` |

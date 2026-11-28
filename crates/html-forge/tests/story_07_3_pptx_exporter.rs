@@ -582,6 +582,7 @@ fn ut_07_3_06_cdp_snapshot_shape_budget_visual_exact_empty_malformed_and_25mib_c
             image_src: None,
             raster_png_base64: None,
             table_rows: Vec::new(),
+            runs: Vec::new(),
         });
     }
     let cdp_bundle = build_pptx_deck(
@@ -971,6 +972,7 @@ fn ut_07_3_10_adv04_visual_exact_non_blank_fallback_and_real_cdp_png() {
                         image_src: None,
                         raster_png_base64: None,
                         table_rows: Vec::new(),
+                        runs: Vec::new(),
                     }],
                 }],
             }),

@@ -38,6 +38,7 @@ const SHORT_HASH_LEN = 8;
 
 export interface VersionHistoryDrawerProps {
   isOpen: boolean;
+  projectId?: string;
   snapshots: VersionSnapshotResponse[];
   turnSnapshots?: ChatArtifactSnapshotResponse[];
   artifactFormat?: "dag" | "slide-cms" | "md" | "assets" | "code";
@@ -207,7 +208,7 @@ export const VersionHistoryDrawer: React.FC<VersionHistoryDrawerProps> = (props)
         onOpenExport={() => setExportOpen(true)}
       />
       <RevertConfirmModal isOpen={Boolean(rev.target)} targetSnapshot={rev.target} isReverting={rev.isReverting} requiresGraphRestore={rev.requiresGraphRestore} restoreMissingNodes={rev.restoreMissingNodes} errorMessage={rev.revertError} onToggleRestoreMissingNodes={rev.setRestoreMissingNodes} onConfirm={() => void rev.handleRevert()} onClose={rev.resetRevert} />
-      <ExportBundleModal isOpen={exportOpen} metadata={props.exportMetadata ?? null} isExporting={isExporting} initialSection={props.exportInitialSection} integrationsStatus={props.integrationsStatus} integrationBusy={props.integrationBusy} prResult={props.prResult} prError={props.prError} handoffResult={props.handoffResult} handoffError={props.handoffError} onDownloadZip={() => void withBusy(props.onExportZip)} onCreateGitHubPR={(inVal) => void withBusy(() => props.onCreatePR(inVal))} onOpenIde={props.onOpenIde ? (ide) => void withBusy(() => props.onOpenIde!(ide)) : undefined} onConnectGitHub={props.onConnectGitHub} onSelectGitHubAccount={props.onSelectGitHubAccount} onBindGitRemote={props.onBindGitRemote} onSetDefaultIde={props.onSetDefaultIde} onClose={() => setExportOpen(false)} />
+      <ExportBundleModal isOpen={exportOpen} projectId={props.projectId} metadata={props.exportMetadata ?? null} isExporting={isExporting} initialSection={props.exportInitialSection} integrationsStatus={props.integrationsStatus} integrationBusy={props.integrationBusy} prResult={props.prResult} prError={props.prError} handoffResult={props.handoffResult} handoffError={props.handoffError} onDownloadZip={() => void withBusy(props.onExportZip)} onCreateGitHubPR={(inVal) => void withBusy(() => props.onCreatePR(inVal))} onOpenIde={props.onOpenIde ? (ide) => void withBusy(() => props.onOpenIde!(ide)) : undefined} onConnectGitHub={props.onConnectGitHub} onSelectGitHubAccount={props.onSelectGitHubAccount} onBindGitRemote={props.onBindGitRemote} onSetDefaultIde={props.onSetDefaultIde} onClose={() => setExportOpen(false)} />
     </>
   );
 };
@@ -239,6 +240,7 @@ export const CanvasSnapshotDrawerAndModalHost: React.FC<{
   <>
     <VersionHistoryDrawer
       isOpen={controller.isDrawerOpen}
+      projectId={projectId}
       snapshots={controller.snapshots}
       turnSnapshots={controller.turnSnapshots}
       artifactFormat={artifactFormat}

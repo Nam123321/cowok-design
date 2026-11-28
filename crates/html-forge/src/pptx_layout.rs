@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Cursor;
 use std::rc::Rc;
 
+use crate::export_bundler::{bundle_offline_html, OfflineHtmlInput};
+
 use html5ever::parse_document;
 use html5ever::tendril::TendrilSink;
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
@@ -21,14 +23,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::export_bundler::{ExportBundlerError, MAX_BUNDLE_BYTES};
 use crate::pptx_ir::{
-    border_radius_to_geom, encode_solid_png, font_size_px_to_ooxml, is_valid_jpeg_magic,
-    is_valid_png_magic, parse_css_box_shadow, parse_css_color, parse_css_linear_gradient,
-    parse_css_px_token, px_rect_to_emu, sanitize_xml_text, sha256_bytes, PptxColor, PptxDeckIr,
-    PptxExportMode, PptxFidelityWarning, PptxFidelityWarningCode, PptxFidelityWarningSeverity,
-    PptxFill, PptxMediaAsset, PptxMediaFormat, PptxNode, PptxPaddingEmu, PptxParagraph,
-    PptxRectEmu, PptxShapeGeom, PptxSlideIr, PptxSlideTransition, PptxTableGrid, PptxTableRawCell,
-    PptxTextAlign, PptxTextRun, DEFAULT_CS_FONT, DEFAULT_EA_FONT, DEFAULT_LATIN_FONT, EMU_PER_PX,
-    MAX_SHAPES_PER_SLIDE, MAX_SLIDES_PER_DECK, MAX_SVG_NODES, SLIDE_H_EMU, SLIDE_H_PX, SLIDE_W_EMU,
+    apply_text_width_buffer, border_radius_to_geom, encode_solid_png, font_size_px_to_ooxml,
+    is_valid_jpeg_magic, is_valid_png_magic, parse_css_box_shadow, parse_css_color,
+    parse_css_linear_gradient, parse_css_px_token, px_rect_to_emu, sanitize_xml_text, sha256_bytes,
+    PptxColor, PptxDeckIr, PptxExportMode, PptxFidelityWarning, PptxFidelityWarningCode,
+    PptxFidelityWarningSeverity, PptxFill, PptxMediaAsset, PptxMediaFormat, PptxNode,
+    PptxPaddingEmu, PptxParagraph, PptxRectEmu, PptxShapeGeom, PptxSlideIr, PptxSlideTransition,
+    PptxTableGrid, PptxTableRawCell, PptxTextAlign, PptxTextRun, DEFAULT_CS_FONT, DEFAULT_EA_FONT,
+    DEFAULT_LATIN_FONT, EMU_PER_PX, MAX_SHAPES_PER_SLIDE, MAX_SLIDES_PER_DECK, MAX_SVG_NODES,
+    SLIDE_H_EMU, SLIDE_H_PX, SLIDE_W_EMU,
 };
 use crate::visual_qc::PooledCdpEvaluator;
 
@@ -200,6 +203,24 @@ pub struct CdpElementSnapshot {
     pub raster_png_base64: Option<String>,
     #[serde(default)]
     pub table_rows: Vec<Vec<PptxTableRawCell>>,
+    #[serde(default)]
+    pub runs: Vec<CdpTextRunSnapshot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CdpTextRunSnapshot {
+    pub text: String,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub font_family: Option<String>,
+    #[serde(default)]
+    pub font_size_px: Option<f64>,
+    #[serde(default)]
+    pub font_weight: Option<u16>,
+    #[serde(default)]
+    pub italic: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -291,6 +312,374 @@ impl PptxLayoutExtractor {
         }
         extract_from_static_html5ever(&title, &locale, input, max_bytes)
     }
+}
+
+/// Captures a real `CdpDeckSnapshot` (`1920x1080` 2D multi-column geometry, computed CSS colors,
+/// inline SVG vectors, and painted Canvas2D bitmaps) via local headless Chromium `--dump-dom`.
+pub fn capture_chromium_pptx_snapshot(
+    html: &str,
+    inline_css: Option<&str>,
+    chrome_bin: &str,
+) -> Result<CdpDeckSnapshot, String> {
+    if html.trim().is_empty() {
+        return Err("Empty HTML input".to_string());
+    }
+    let sanitized = bundle_offline_html(&OfflineHtmlInput {
+        title: "Cowok Pptx Capture".to_string(),
+        html: html.to_string(),
+        inline_css: inline_css.map(str::to_string),
+        cas_assets: BTreeMap::new(),
+        enable_presenter: false,
+        enable_motion_runtime: Some(true),
+        max_bytes: Some(MAX_BUNDLE_BYTES),
+    })
+    .map_err(|e| format!("Sanitize HTML failed: {e}"))?;
+
+    // Strip the CSP <meta> from the local temp capture file ONLY so our local geometry probe
+    // script can run inside headless Chromium (all external URLs were already stripped fail-closed).
+    let mut probe_doc = sanitized.html_content;
+    let lower = probe_doc.to_ascii_lowercase();
+    if let Some(csp_start) = lower.find("<meta http-equiv=\"content-security-policy\"") {
+        if let Some(gt_rel) = lower[csp_start..].find('>') {
+            let mut stripped = String::with_capacity(probe_doc.len());
+            stripped.push_str(&probe_doc[..csp_start]);
+            stripped.push_str(&probe_doc[csp_start + gt_rel + 1..]);
+            probe_doc = stripped;
+        }
+    }
+
+    let probe_script = r#"<style data-cowok-pptx-probe="true">
+html [data-cowok-motion], html [data-cowok-motion] > *, html [data-cowok-motion] * {
+  opacity: 1 !important;
+  transform: none !important;
+  transition: none !important;
+  animation: none !important;
+}
+canvas[data-cowok-motion], .hero-canvas, .scroll-progress { display: none !important; }
+[data-cowok-modal]:not([data-open="true"]) { display: none !important; }
+</style>
+<script data-cowok-pptx-probe="true">
+(function(){
+  setTimeout(function(){
+    try {
+      document.querySelectorAll('[data-cowok-motion]').forEach(function(el){
+        el.classList.add('cowok-in-view');
+      });
+      document.querySelectorAll('[data-cowok-motion="counter"][data-target]').forEach(function(el){
+        var prefix = el.getAttribute('data-prefix') || '';
+        var suffix = el.getAttribute('data-suffix') || '';
+        el.textContent = prefix + el.getAttribute('data-target') + suffix;
+      });
+      var slides = Array.prototype.slice.call(document.querySelectorAll('section[data-slide], .slide, main > section, body > section'));
+      var targets = slides.length ? slides : [document.body];
+      if (targets.length > 200) {
+        var overEl = document.createElement('script');
+        overEl.id = 'cowok-cdp-pptx-snapshot';
+        overEl.type = 'application/json';
+        overEl.textContent = JSON.stringify({
+          slides: targets.map(function(_, i){ return { index: i + 1, elements: [] }; })
+        });
+        document.body.appendChild(overEl);
+        return;
+      }
+      var INLINE_TAGS = { SPAN:1, STRONG:1, EM:1, B:1, I:1, U:1, SMALL:1, CODE:1, MARK:1, A:1, BR:1, SUB:1, SUP:1 };
+      var pptxFontScale = (2.0 / 3.0) * 0.92;
+      function hasOwnBox(node, nCss) {
+        var bg = nCss.backgroundColor && nCss.backgroundColor !== 'rgba(0, 0, 0, 0)' && nCss.backgroundColor !== 'transparent';
+        var bw = parseFloat(nCss.borderTopWidth) || 0;
+        var bdr = bw > 0 && nCss.borderTopColor && nCss.borderTopColor !== 'rgba(0, 0, 0, 0)' && nCss.borderTopColor !== 'transparent';
+        return Boolean(bg || bdr);
+      }
+      function isInlineLeafBlock(el) {
+        if (!el || !el.childNodes || !el.childNodes.length) return false;
+        var hasText = false;
+        function checkChild(node) {
+          if (node.nodeType === 3) {
+            if ((node.textContent || '').trim()) hasText = true;
+            return true;
+          }
+          if (node.nodeType !== 1) return true;
+          if (!INLINE_TAGS[node.tagName]) return false;
+          var nCss = getComputedStyle(node);
+          if (nCss.display === 'none' || nCss.visibility === 'hidden') return true;
+          if (node.tagName !== 'BR' && nCss.display.indexOf('inline') !== 0) return false;
+          if (hasOwnBox(node, nCss)) return false;
+          for (var i = 0; i < node.childNodes.length; i++) {
+            if (!checkChild(node.childNodes[i])) return false;
+          }
+          return true;
+        }
+        for (var j = 0; j < el.childNodes.length; j++) {
+          if (!checkChild(el.childNodes[j])) return false;
+        }
+        return hasText;
+      }
+      function collectInlineRuns(root, scale) {
+        var rawRuns = [];
+        var prevOwner = null;
+        var prevTop = null;
+        function pushTextRun(txt, styleCss, ownerEl) {
+          if (!txt) return;
+          var curTop = null;
+          try {
+            if (ownerEl && ownerEl.getBoundingClientRect) {
+              curTop = ownerEl.getBoundingClientRect().top;
+            }
+          } catch (e) {}
+          if (rawRuns.length > 0 && ownerEl !== prevOwner) {
+            var prevTxt = rawRuns[rawRuns.length - 1].text;
+            var endsWs = /[\s\n]$/.test(prevTxt);
+            var startsWs = /^[\s\n]/.test(txt);
+            if (!endsWs && !startsWs) {
+              if (prevTop !== null && curTop !== null && curTop > prevTop + 4) {
+                txt = '\n' + txt;
+              } else {
+                txt = ' ' + txt;
+              }
+            }
+          }
+          prevOwner = ownerEl;
+          if (curTop !== null) prevTop = curTop;
+          rawRuns.push({
+            text: txt,
+            color: styleCss.color,
+            fontFamily: styleCss.fontFamily,
+            fontSizePx: Math.max(7.5, (parseFloat(styleCss.fontSize) || 14) * scale * pptxFontScale),
+            fontWeight: parseInt(styleCss.fontWeight, 10) || 400,
+            italic: styleCss.fontStyle === 'italic'
+          });
+        }
+        function walkInline(node, styleCss) {
+          if (node.nodeType === 3) {
+            var raw = (node.textContent || '').replace(/\s+/g, ' ');
+            if (!raw) return;
+            pushTextRun(raw, styleCss, node.parentNode);
+            return;
+          }
+          if (node.nodeType !== 1) return;
+          if (node.tagName === 'BR') {
+            rawRuns.push({
+              text: '\n',
+              color: styleCss.color,
+              fontFamily: styleCss.fontFamily,
+              fontSizePx: Math.max(7.5, (parseFloat(styleCss.fontSize) || 14) * scale * pptxFontScale),
+              fontWeight: parseInt(styleCss.fontWeight, 10) || 400,
+              italic: styleCss.fontStyle === 'italic'
+            });
+            prevOwner = node;
+            return;
+          }
+          var nextCss = getComputedStyle(node);
+          if (nextCss.display === 'none' || nextCss.visibility === 'hidden') return;
+          for (var i = 0; i < node.childNodes.length; i++) {
+            walkInline(node.childNodes[i], nextCss);
+          }
+        }
+        walkInline(root, getComputedStyle(root));
+        if (rawRuns.length) {
+          rawRuns[0].text = rawRuns[0].text.replace(/^\s+/, '');
+          rawRuns[rawRuns.length - 1].text = rawRuns[rawRuns.length - 1].text.replace(/\s+$/, '');
+        }
+        return rawRuns.filter(function(r){ return r.text.length > 0; }).slice(0, 64);
+      }
+      var bodyBg = getComputedStyle(document.body).backgroundColor || '#F7F5F0';
+      if (bodyBg === 'rgba(0, 0, 0, 0)' || bodyBg === 'transparent') bodyBg = '#F7F5F0';
+      var outSlides = targets.map(function(slide, idx){
+        var sr = slide.getBoundingClientRect();
+        var sCss = getComputedStyle(slide);
+        var slideBg = sCss.backgroundColor;
+        if (!slideBg || slideBg === 'rgba(0, 0, 0, 0)' || slideBg === 'transparent') slideBg = bodyBg;
+        var sw = Math.max(1, sr.width || 1440);
+        var sh = Math.max(1, sr.height || 810);
+        var scale = Math.min(1820 / sw, 1000 / sh, 1.0);
+        var offX = (1920 - sw * scale) * 0.5;
+        var offY = Math.max(24, (1080 - sh * scale) * 0.5);
+        var els = [];
+        var order = 0;
+        function walk(el){
+          if (!el || el.nodeType !== 1) return;
+          if (el.hasAttribute('hidden')) return;
+          if (el.hasAttribute('data-cowok-modal') && el.getAttribute('data-open') !== 'true') return;
+          var cs = getComputedStyle(el);
+          if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.02) return;
+          var tag = el.tagName.toLowerCase();
+          if (tag === 'script' || tag === 'style' || tag === 'noscript') return;
+          if (tag === 'canvas' && (el.hasAttribute('data-cowok-motion') || el.classList.contains('hero-canvas'))) return;
+          var r = el.getBoundingClientRect();
+          if (r.width < 2 || r.height < 2) {
+            if (tag !== 'svg' && tag !== 'canvas') {
+              for (var k = 0; k < el.children.length; k++) walk(el.children[k]);
+            }
+            return;
+          }
+          var px = offX + (r.left - sr.left) * scale;
+          var py = offY + (r.top - sr.top) * scale;
+          var pw = r.width * scale;
+          var ph = r.height * scale;
+          if (py >= 1080 || py + ph <= 0) return;
+          var isRootSlide = (el === slide);
+          var hasBg = !isRootSlide && cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent';
+          var hasGrad = !isRootSlide && cs.backgroundImage && cs.backgroundImage.indexOf('linear-gradient') !== -1;
+          var bwT = parseFloat(cs.borderTopWidth) || 0;
+          var bwR = parseFloat(cs.borderRightWidth) || 0;
+          var bwB = parseFloat(cs.borderBottomWidth) || 0;
+          var bwL = parseFloat(cs.borderLeftWidth) || 0;
+          var hasBorder = !isRootSlide && bwT > 0 && bwR > 0 && bwB > 0 && bwL > 0 && cs.borderTopColor && cs.borderTopColor !== 'rgba(0, 0, 0, 0)' && cs.borderTopColor !== 'transparent';
+          var bw = Math.max(bwT, bwR, bwB, bwL);
+          var hasShadow = !isRootSlide && cs.boxShadow && cs.boxShadow !== 'none';
+          var hasBackdrop = !isRootSlide && ((cs.backdropFilter && cs.backdropFilter !== 'none') || (cs.webkitBackdropFilter && cs.webkitBackdropFilter !== 'none')) && el.children.length === 0;
+          var hasAnim = Boolean((cs.animationName && cs.animationName !== 'none') || el.hasAttribute('data-cowok-motion'));
+          var inlineLeaf = !isRootSlide && isInlineLeafBlock(el);
+          var inlineRuns = inlineLeaf ? collectInlineRuns(el, scale) : [];
+          var directText = inlineLeaf ? inlineRuns.map(function(run){ return run.text; }).join('').trim() : '';
+          var base = {
+            tag: tag,
+            x: px, y: py, width: pw, height: ph,
+            zIndex: parseInt(cs.zIndex, 10) || 0,
+            paintOrder: order++,
+            opacity: parseFloat(cs.opacity) || 1,
+            visible: true,
+            borderRadiusPx: (parseFloat(cs.borderTopLeftRadius) || 0) * scale,
+            hasBackdropFilter: hasBackdrop,
+            hasCssAnimation: hasAnim
+          };
+          if (tag === 'canvas') {
+            var pngB64 = '';
+            try { pngB64 = (el.toDataURL('image/png').split(',')[1]) || ''; } catch(e){}
+            if (pngB64) {
+              base.isCanvasOr3d = true;
+              base.rasterPngBase64 = pngB64;
+              els.push(base);
+            }
+            return;
+          }
+          if (tag === 'svg') {
+            base.svgMarkup = el.outerHTML;
+            base.svgNodeCount = el.querySelectorAll('path,rect,circle,line,polygon,polyline,ellipse,text').length;
+            els.push(base);
+            return;
+          }
+          if (tag === 'img' && el.src) {
+            base.imageSrc = el.getAttribute('src') || el.src;
+            els.push(base);
+            return;
+          }
+          if (tag === 'table') {
+            for (var t = 0; t < el.children.length; t++) walk(el.children[t]);
+            return;
+          }
+          if (hasBg || hasGrad || hasBorder || hasShadow || directText || hasBackdrop) {
+            if (directText) {
+              base.text = directText.slice(0, 600);
+              if (inlineRuns.length) base.runs = inlineRuns;
+            }
+            if (hasBg) base.backgroundColor = cs.backgroundColor;
+            if (hasGrad) base.backgroundImage = cs.backgroundImage;
+            if (hasBorder) { base.borderColor = cs.borderTopColor; base.borderWidthPx = bw * scale; }
+            if (hasShadow) base.boxShadow = cs.boxShadow;
+            base.color = cs.color;
+            base.fontFamily = cs.fontFamily;
+            base.fontSizePx = Math.max(7.5, (parseFloat(cs.fontSize) || 14) * scale * pptxFontScale);
+            base.fontWeight = parseInt(cs.fontWeight, 10) || 400;
+            base.textAlign = cs.textAlign || 'left';
+            var hasBoxedChrome = hasBg || hasGrad || hasBorder;
+            base.paddingPx = hasBoxedChrome ? [
+              (parseFloat(cs.paddingTop)||0)*scale*0.22,
+              (parseFloat(cs.paddingRight)||0)*scale*0.22,
+              (parseFloat(cs.paddingBottom)||0)*scale*0.22,
+              (parseFloat(cs.paddingLeft)||0)*scale*0.22
+            ] : [0, 0, 0, 0];
+            els.push(base);
+          }
+          if (!inlineLeaf) {
+            for (var j = 0; j < el.children.length; j++) walk(el.children[j]);
+          }
+        }
+        walk(slide);
+        return {
+          index: idx + 1,
+          transition: slide.getAttribute('data-transition') || 'none',
+          backgroundColor: slideBg,
+          backgroundImage: sCss.backgroundImage && sCss.backgroundImage.indexOf('linear-gradient') !== -1 ? sCss.backgroundImage : null,
+          elements: els
+        };
+      });
+      var holder = document.createElement('script');
+      holder.id = 'cowok-cdp-pptx-snapshot';
+      holder.type = 'application/json';
+      holder.textContent = JSON.stringify({ slides: outSlides });
+      document.body.appendChild(holder);
+    } catch (err) {
+      var errEl = document.createElement('script');
+      errEl.id = 'cowok-cdp-pptx-snapshot';
+      errEl.type = 'application/json';
+      errEl.textContent = JSON.stringify({ error: String(err), slides: [] });
+      document.body.appendChild(errEl);
+    }
+  }, 180);
+})();
+</script>"#;
+
+    if let Some(body_end) = probe_doc.to_ascii_lowercase().rfind("</body>") {
+        probe_doc.insert_str(body_end, probe_script);
+    } else {
+        probe_doc.push_str(probe_script);
+    }
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let tmp_dir = std::env::temp_dir();
+    let html_path = tmp_dir.join(format!("cowok_pptx_probe_{pid}_{nonce}.html"));
+    let profile_dir = tmp_dir.join(format!("cowok_pptx_prof_{pid}_{nonce}"));
+    std::fs::write(&html_path, probe_doc.as_bytes())
+        .map_err(|e| format!("Write temp PPTX probe failed: {e}"))?;
+
+    let file_url = format!("file://{}", html_path.to_string_lossy());
+    let prof_arg = format!("--user-data-dir={}", profile_dir.to_string_lossy());
+    let output = std::process::Command::new(chrome_bin)
+        .args([
+            "--headless=new",
+            "--disable-gpu",
+            "--no-sandbox",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--window-size=1920,1080",
+            "--virtual-time-budget=1200",
+            "--dump-dom",
+            &prof_arg,
+            &file_url,
+        ])
+        .output();
+
+    let _ = std::fs::remove_file(&html_path);
+    let _ = std::fs::remove_dir_all(&profile_dir);
+
+    let out = output.map_err(|e| format!("Chromium dump-dom failed: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("Chromium dump-dom exited with {}", out.status));
+    }
+    let dom = String::from_utf8_lossy(&out.stdout);
+    let marker = "id=\"cowok-cdp-pptx-snapshot\"";
+    let start_pos = dom
+        .find(marker)
+        .ok_or_else(|| "Missing cowok-cdp-pptx-snapshot marker in DOM".to_string())?;
+    let gt_rel = dom[start_pos..]
+        .find('>')
+        .ok_or_else(|| "Malformed snapshot tag".to_string())?;
+    let json_start = start_pos + gt_rel + 1;
+    let json_end_rel = dom[json_start..]
+        .find("</script>")
+        .ok_or_else(|| "Unterminated snapshot script".to_string())?;
+    let json_str = dom[json_start..json_start + json_end_rel].trim();
+    let snapshot: CdpDeckSnapshot =
+        serde_json::from_str(json_str).map_err(|e| format!("Invalid CDP snapshot JSON: {e}"))?;
+    if snapshot.slides.is_empty() {
+        return Err("CDP snapshot captured 0 slides".to_string());
+    }
+    Ok(snapshot)
 }
 
 fn normalize_locale(raw: Option<&str>) -> String {
@@ -515,7 +904,17 @@ pub fn sanitize_and_analyze_svg(raw_svg: &str) -> Option<SanitizedSvg> {
 
                 if matches!(
                     local_lower.as_str(),
-                    "script" | "iframe" | "object" | "embed" | "applet"
+                    "script"
+                        | "iframe"
+                        | "object"
+                        | "embed"
+                        | "applet"
+                        | "foreignobject"
+                        | "set"
+                        | "animate"
+                        | "animatetransform"
+                        | "animatemotion"
+                        | "animatecolor"
                 ) {
                     skip_depth = 1;
                     buf.clear();
@@ -566,7 +965,17 @@ pub fn sanitize_and_analyze_svg(raw_svg: &str) -> Option<SanitizedSvg> {
                 if skip_depth > 0
                     || matches!(
                         local_lower.as_str(),
-                        "script" | "iframe" | "object" | "embed" | "applet"
+                        "script"
+                            | "iframe"
+                            | "object"
+                            | "embed"
+                            | "applet"
+                            | "foreignobject"
+                            | "set"
+                            | "animate"
+                            | "animatetransform"
+                            | "animatemotion"
+                            | "animatecolor"
                     )
                 {
                     buf.clear();
@@ -1221,6 +1630,40 @@ fn extract_from_cdp_snapshot(
     let mut media_pool = Stage1MediaPool::new(max_bytes);
     let mut slides = Vec::new();
 
+    let combined_lower = format!(
+        "{}\n{}",
+        input.html,
+        input.inline_css.as_deref().unwrap_or("")
+    )
+    .to_ascii_lowercase();
+    if combined_lower.contains("@keyframes") {
+        push_warning_once(
+            &mut warnings,
+            &mut seen_warnings,
+            1,
+            PptxFidelityWarningCode::CssAnimationOmitted,
+            "css_anim",
+            PptxFidelityWarningSeverity::Warning,
+            Some("stylesheet".to_string()),
+            "omitted_keyframes",
+            "Slide 1: Custom @keyframes CSS animation omitted for PowerPoint compatibility."
+                .to_string(),
+        );
+    }
+    if combined_lower.contains(":hover") {
+        push_warning_once(
+            &mut warnings,
+            &mut seen_warnings,
+            1,
+            PptxFidelityWarningCode::HoverStateOmitted,
+            "hover",
+            PptxFidelityWarningSeverity::Info,
+            Some("stylesheet".to_string()),
+            "omitted_hover",
+            "Slide 1: Interactive :hover state does not apply in PowerPoint.".to_string(),
+        );
+    }
+
     for (pos, s) in snapshot.slides.iter().enumerate() {
         let slide_idx = if s.index == 0 { pos + 1 } else { s.index };
         let background =
@@ -1684,10 +2127,79 @@ fn extract_from_cdp_snapshot(
                     .as_deref()
                     .map(PptxTextAlign::from_css)
                     .unwrap_or(PptxTextAlign::Left);
+                let mut ooxml_runs = Vec::new();
+                if el.runs.is_empty() {
+                    ooxml_runs.push(PptxTextRun {
+                        text: txt,
+                        font_latin,
+                        font_ea: DEFAULT_EA_FONT.to_string(),
+                        font_cs: DEFAULT_CS_FONT.to_string(),
+                        font_size_hundredths_pt: font_size_px_to_ooxml(el.font_size_px),
+                        bold: el.font_weight >= 600,
+                        italic: el.italic,
+                        underline: false,
+                        color: text_color,
+                        lang: locale.to_string(),
+                        hyperlink: None,
+                    });
+                } else {
+                    for snap_run in &el.runs {
+                        let clean_run = sanitize_xml_text(&snap_run.text);
+                        if clean_run.is_empty() {
+                            continue;
+                        }
+                        let r_font = snap_run
+                            .font_family
+                            .as_deref()
+                            .map(|f| primary_font_name(Some(f)))
+                            .unwrap_or_else(|| font_latin.clone());
+                        let r_color = snap_run
+                            .color
+                            .as_deref()
+                            .and_then(parse_css_color)
+                            .filter(|c| !c.is_transparent())
+                            .unwrap_or_else(|| text_color.clone());
+                        let r_size = snap_run.font_size_px.unwrap_or(el.font_size_px);
+                        let r_weight = snap_run.font_weight.unwrap_or(el.font_weight);
+                        ooxml_runs.push(PptxTextRun {
+                            text: clean_run,
+                            font_latin: r_font,
+                            font_ea: DEFAULT_EA_FONT.to_string(),
+                            font_cs: DEFAULT_CS_FONT.to_string(),
+                            font_size_hundredths_pt: font_size_px_to_ooxml(r_size),
+                            bold: r_weight >= 600,
+                            italic: snap_run.italic,
+                            underline: false,
+                            color: r_color,
+                            lang: locale.to_string(),
+                            hyperlink: None,
+                        });
+                    }
+                    if ooxml_runs.is_empty() {
+                        ooxml_runs.push(PptxTextRun {
+                            text: txt,
+                            font_latin,
+                            font_ea: DEFAULT_EA_FONT.to_string(),
+                            font_cs: DEFAULT_CS_FONT.to_string(),
+                            font_size_hundredths_pt: font_size_px_to_ooxml(el.font_size_px),
+                            bold: el.font_weight >= 600,
+                            italic: el.italic,
+                            underline: false,
+                            color: text_color,
+                            lang: locale.to_string(),
+                            hyperlink: None,
+                        });
+                    }
+                }
+                let final_rect = if fill == PptxFill::None && border_color.is_none() {
+                    apply_text_width_buffer(rect, None)
+                } else {
+                    rect
+                };
                 nodes.push(PptxNode::TextBox {
                     id: next_id,
                     name: format!("TextBox {}", next_id),
-                    rect,
+                    rect: final_rect,
                     fill,
                     border_color,
                     border_width_emu,
@@ -1701,20 +2213,12 @@ fn extract_from_cdp_snapshot(
                     ),
                     paragraphs: vec![PptxParagraph {
                         align,
-                        line_spacing_pct: Some(120_000),
-                        runs: vec![PptxTextRun {
-                            text: txt,
-                            font_latin,
-                            font_ea: DEFAULT_EA_FONT.to_string(),
-                            font_cs: DEFAULT_CS_FONT.to_string(),
-                            font_size_hundredths_pt: font_size_px_to_ooxml(el.font_size_px),
-                            bold: el.font_weight >= 600,
-                            italic: el.italic,
-                            underline: false,
-                            color: text_color,
-                            lang: locale.to_string(),
-                            hyperlink: None,
-                        }],
+                        line_spacing_pct: Some(if el.font_size_px >= 20.0 {
+                            108_000
+                        } else {
+                            112_000
+                        }),
+                        runs: ooxml_runs,
                     }],
                     auto_fit: true,
                 });

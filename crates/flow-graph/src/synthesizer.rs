@@ -31,7 +31,7 @@ pub const MAX_GUARD_CONDITION_LEN: usize = 512;
 const PRIMARY_STEP_X: i32 = 320;
 const PRIMARY_BASE_X: i32 = 120;
 const PRIMARY_BASE_Y: i32 = 140;
-const EDGE_CASE_BASE_Y: i32 = 420;
+const EDGE_CASE_BASE_Y: i32 = 540;
 const MAX_TITLE_LEN: usize = 100;
 
 /// Canonical 8 dimensions from `/simulate-user`.
@@ -361,6 +361,60 @@ fn classify_fmea_severity(text: &str) -> SeverityBand {
 
 fn derive_default_screens_from_brief(brief: &str) -> Vec<ScreenSeedInput> {
     let lower = brief.to_ascii_lowercase();
+    if lower.contains("cowok")
+        || (lower.contains("workbench") && (lower.contains("dag") || lower.contains("brand") || lower.contains("design")))
+    {
+        return vec![
+            ScreenSeedInput {
+                screen_key: "day0-onboarding".to_string(),
+                title: "Day-0 Onboarding & AI Setup".to_string(),
+                route_path: Some("/onboarding".to_string()),
+                persona_dimension: Some(SIMULATE_USER_8D[0].to_string()),
+                fmea_failure_mode: Some("BYOS OAuth or BYOK API key verification failure".to_string()),
+                severity_band: Some(SeverityBand::Medium),
+            },
+            ScreenSeedInput {
+                screen_key: "design-workbench".to_string(),
+                title: "3-Column Design Workbench".to_string(),
+                route_path: Some("/workbench".to_string()),
+                persona_dimension: Some(SIMULATE_USER_8D[1].to_string()),
+                fmea_failure_mode: Some("Empty canvas before first agent synthesis turn".to_string()),
+                severity_band: Some(SeverityBand::Medium),
+            },
+            ScreenSeedInput {
+                screen_key: "dag-userflow-canvas".to_string(),
+                title: "2D DAG Userflow & FMEA Canvas".to_string(),
+                route_path: Some("/flow-dag".to_string()),
+                persona_dimension: Some(SIMULATE_USER_8D[2].to_string()),
+                fmea_failure_mode: Some("Orphan screen node or cyclic transition detected".to_string()),
+                severity_band: Some(SeverityBand::High),
+            },
+            ScreenSeedInput {
+                screen_key: "brand-visual-studio".to_string(),
+                title: "Brand Visual Studio & OKLCH Tokens".to_string(),
+                route_path: Some("/brand-studio".to_string()),
+                persona_dimension: Some(SIMULATE_USER_8D[3].to_string()),
+                fmea_failure_mode: Some("WCAG AA contrast violation across Light/Night themes".to_string()),
+                severity_band: Some(SeverityBand::High),
+            },
+            ScreenSeedInput {
+                screen_key: "design-tournament".to_string(),
+                title: "4-Axis Design Tournament & Verifier".to_string(),
+                route_path: Some("/tournament".to_string()),
+                persona_dimension: Some(SIMULATE_USER_8D[4].to_string()),
+                fmea_failure_mode: Some("Variant clone similarity > 78% or QC contrast failure".to_string()),
+                severity_band: Some(SeverityBand::Critical),
+            },
+            ScreenSeedInput {
+                screen_key: "qc-export-handoff".to_string(),
+                title: "QC Certification & Export Handoff".to_string(),
+                route_path: Some("/export".to_string()),
+                persona_dimension: Some(SIMULATE_USER_8D[5].to_string()),
+                fmea_failure_mode: Some("Offline HTML/ZIP bundle export verification mismatch".to_string()),
+                severity_band: Some(SeverityBand::Low),
+            },
+        ];
+    }
     let mut seeds = vec![
         ScreenSeedInput {
             screen_key: "landing-onboarding".to_string(),

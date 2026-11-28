@@ -153,7 +153,7 @@ const DrawerHeader: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
         <BrandIcon name="file-text" size={ICON_SM} strokeWidth={STROKE_MONO} color="var(--action-primary)" />
         <strong style={{ fontSize: "13.5px", color: "var(--text-primary)" }}>
-          {t("brandStudio.hiddenSpecsTitle", "Đặc tả ẩn 01..09 & FE Contract")}
+          {t("brandStudio.hiddenSpecsTitleFinal", "Bước 6 (Cuối) · Đặc tả 01..09 & Hợp đồng FE")}
         </strong>
       </div>
       <button type="button" aria-label={t("common.close", "Đóng")} data-testid="close-hidden-spec-drawer-btn" onClick={onClose} style={{ height: "28px", width: "28px", display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", color: "var(--text-secondary)", cursor: "pointer" }}>
@@ -182,7 +182,7 @@ const DrawerTabs: React.FC<{ activeTab: DrawerTab; onChange: (t: DrawerTab) => v
         {t("brandStudio.tabSpecs0109", "Đặc tả 01..09")}
       </button>
       <button type="button" role="tab" aria-selected={activeTab === "fe-contract"} data-testid="drawer-tab-fe-contract" onClick={() => onChange("fe-contract")} style={tabBtnStyle(activeTab === "fe-contract")}>
-        {t("brandStudio.tabFeContract", "FE Data Contract")}
+        {t("brandStudio.tabFeContractFinal", "Bước 6 · Hợp đồng dữ liệu FE")}
       </button>
     </div>
   );

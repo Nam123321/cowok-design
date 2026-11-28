@@ -262,6 +262,7 @@ export const SsotApiErrorCodeSchema = z.enum([
   "PAYLOAD_TOO_LARGE",
   "FORBIDDEN",
   "STORAGE_ERROR",
+  "UPSTREAM_PROVIDER_ERROR",
   "INTERNAL_ERROR",
 ]);
 

@@ -23,6 +23,9 @@ model Project {
   productBrief              String   @default("") @map("product_brief")
   inheritBrandFromProjectId String?  @map("inherit_brand_from_project_id")
   status                    String   @default("ACTIVE")
+  projectCode               String?  @map("project_code")
+  trashDeletedAt            BigInt?  @map("trash_deleted_at")
+  provenance                String   @default("scratch")
   createdAt                 BigInt   @map("created_at")
   updatedAt                 BigInt   @map("updated_at")
 
@@ -41,6 +44,9 @@ model Project {
   gateFailureLedgers GateFailureLedger[]
   decisionAuditLogs DecisionAuditLog[]
   studioCorrectionSignals StudioCorrectionSignal[]
+  canvasTabs ProjectCanvasTab[]
+  dashboardChartDrafts DashboardChartDraft[]
+  uxPatterns ProjectUxPattern[]
 
   @@unique([id, tenantId], map: "uq_projects_id_tenant")
   @@index([inheritBrandFromProjectId])
@@ -557,6 +563,8 @@ model ChatSession {
   archivedAt          BigInt? @map("archived_at")
   forkedFromSessionId String? @map("forked_from_session_id")
   forkedFromMessageId String? @map("forked_from_message_id")
+  isPinned            Int     @default(0) @map("is_pinned")
+  sessionScope        String  @default("project") @map("session_scope")
   createdAt           BigInt  @map("created_at")
   updatedAt           BigInt  @map("updated_at")
 
@@ -1516,17 +1524,20 @@ model FleetJuryVerdict {
 }
 
 model McpToolPolicy {
-  toolName       String @id @map("tool_name")
+  tenantId       String @default("default") @map("tenant_id")
+  toolName       String @map("tool_name")
   permissionTier String @map("permission_tier")
   enabled        Int    @default(1)
   mcpCallable    Int    @default(1) @map("mcp_callable")
   updatedAt      BigInt @map("updated_at")
 
+  @@id([tenantId, toolName])
   @@map("mcp_tool_policies")
 }
 
 model McpExternalActivityLog {
   id             String  @id
+  tenantId       String  @default("default") @map("tenant_id")
   projectId      String? @map("project_id")
   actorKind      String  @map("actor_kind")
   hostClient     String  @map("host_client")
@@ -1541,11 +1552,13 @@ model McpExternalActivityLog {
   createdAt      BigInt  @map("created_at")
 
   @@index([createdAt], map: "idx_mcp_activity_created")
+  @@index([tenantId, createdAt], map: "idx_mcp_activity_tenant_created")
   @@map("mcp_external_activity_logs")
 }
 
 model McpHostInstallBackup {
   id           String @id
+  tenantId     String @default("default") @map("tenant_id")
   hostId       String @map("host_id")
   configPath   String @map("config_path")
   backupPath   String @map("backup_path")
@@ -1554,6 +1567,7 @@ model McpHostInstallBackup {
   rolledBack   Int    @default(0) @map("rolled_back")
   createdAt    BigInt @map("created_at")
 
+  @@index([tenantId, createdAt], map: "idx_mcp_backups_tenant_created")
   @@map("mcp_host_install_backups")
 }
 
@@ -1839,4 +1853,85 @@ model EvalBenchmarkRun {
   @@index([tenantId, createdAt], map: "idx_eval_benchmark_runs_tenant_created")
   @@index([tier, createdAt], map: "idx_eval_benchmark_runs_tier_created")
   @@map("eval_benchmark_runs")
+}
+
+model ProjectCanvasTab {
+  tenantId    String @map("tenant_id")
+  projectId   String @map("project_id")
+  tabsJson    String @default("[]") @map("tabs_json")
+  activeTabId String @default("") @map("active_tab_id")
+  revision    Int    @default(1)
+  updatedAt   BigInt @map("updated_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, projectId])
+  @@index([projectId], map: "idx_project_canvas_tabs_project")
+  @@map("project_canvas_tabs")
+}
+
+model DashboardChartDraft {
+  tenantId     String @map("tenant_id")
+  projectId    String @map("project_id")
+  draftKey     String @map("draft_key")
+  snapshotJson String @map("snapshot_json")
+  revision     Int    @default(1)
+  updatedAt    BigInt @map("updated_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, projectId, draftKey])
+  @@index([projectId, updatedAt(sort: Desc)], map: "idx_dashboard_chart_drafts_project")
+  @@map("dashboard_chart_drafts")
+}
+
+model McpIdempotencyRecord {
+  tenantId       String @map("tenant_id")
+  idempotencyKey String @map("idempotency_key")
+  toolName       String @map("tool_name")
+  resultJson     String @map("result_json")
+  createdAt      BigInt @map("created_at")
+
+  @@id([tenantId, idempotencyKey, toolName])
+  @@index([createdAt(sort: Desc)], map: "idx_mcp_idempotency_created")
+  @@map("mcp_idempotency_records")
+}
+
+model ProjectUxPattern {
+  tenantId           String  @map("tenant_id")
+  projectId          String  @map("project_id")
+  patternsJson       String  @default("[]") @map("patterns_json")
+  selectedNavigation String  @default("") @map("selected_navigation")
+  revision           Int     @default(1)
+  lockedAt           BigInt? @map("locked_at")
+  updatedAt          BigInt  @map("updated_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, projectId])
+  @@index([projectId], map: "idx_project_ux_patterns_project")
+  @@map("project_ux_patterns")
+}
+
+model CanvaImportJob {
+  id             String  @id
+  tenantId       String  @map("tenant_id")
+  projectId      String  @map("project_id")
+  idempotencyKey String  @map("idempotency_key")
+  externalJobId  String? @map("external_job_id")
+  designUrl      String? @map("design_url")
+  title          String
+  exportProfile  String  @map("export_profile")
+  artifactSha256 String  @map("artifact_sha256")
+  attemptCount   Int     @default(0) @map("attempt_count")
+  nextPollAt     BigInt  @default(0) @map("next_poll_at")
+  errorCode      String? @map("error_code")
+  status         String  @default("queued")
+  createdAt      BigInt  @map("created_at")
+  updatedAt      BigInt  @map("updated_at")
+
+  @@unique([tenantId, projectId, idempotencyKey])
+  @@index([status, nextPollAt], map: "idx_canva_import_jobs_status_poll")
+  @@index([tenantId, projectId], map: "idx_canva_import_jobs_tenant_project")
+  @@map("canva_import_jobs")
 }

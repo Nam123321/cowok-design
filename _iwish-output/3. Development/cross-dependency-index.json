@@ -1,13 +1,17 @@
 {
   "version": "1.0",
-  "compiled_at": "2026-11-20T14:16:03.778019+00:00",
+  "compiled_at": "2026-11-28T11:41:52.284538+00:00",
   "sources_used": {
-    "story_frontmatter": 45,
-    "epic_tables": 13,
+    "story_frontmatter": 55,
+    "epic_tables": 15,
     "cross_dependencies_md": true,
-    "data_specs": 15
+    "data_specs": 33
   },
   "epics": {
+    "Epic-15": {
+      "upstream": [],
+      "downstream": []
+    },
     "Epic-09": {
       "upstream": [],
       "downstream": []
@@ -29,6 +33,10 @@
       "downstream": []
     },
     "Epic-13": {
+      "upstream": [],
+      "downstream": []
+    },
+    "Epic-14": {
       "upstream": [],
       "downstream": []
     },
@@ -62,6 +70,110 @@
     }
   },
   "stories": {
+    "Story-15.4": {
+      "declared_deps": [
+        "08.6",
+        "08.7"
+      ],
+      "analyzed_deps": [],
+      "merged_deps": [
+        {
+          "id": "08.6",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "08.7",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        }
+      ],
+      "conflicts": []
+    },
+    "Story-15.3": {
+      "declared_deps": [
+        "08.6",
+        "08.7"
+      ],
+      "analyzed_deps": [],
+      "merged_deps": [
+        {
+          "id": "08.6",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "08.7",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        }
+      ],
+      "conflicts": []
+    },
+    "Story-15.2": {
+      "declared_deps": [
+        "07.2",
+        "07.3",
+        "11.2"
+      ],
+      "analyzed_deps": [],
+      "merged_deps": [
+        {
+          "id": "07.2",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "07.3",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "11.2",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        }
+      ],
+      "conflicts": []
+    },
+    "Story-15.1": {
+      "declared_deps": [
+        "08.7",
+        "10.3"
+      ],
+      "analyzed_deps": [],
+      "merged_deps": [
+        {
+          "id": "08.7",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "10.3",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        }
+      ],
+      "conflicts": []
+    },
     "Story-09.1": {
       "declared_deps": [
         "03.1",
@@ -286,6 +398,94 @@
       ],
       "conflicts": []
     },
+    "Story-08.7": {
+      "declared_deps": [
+        "08.5",
+        "08.6",
+        "09.2",
+        "10.1",
+        "11.1"
+      ],
+      "analyzed_deps": [],
+      "merged_deps": [
+        {
+          "id": "08.5",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "08.6",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "09.2",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "10.1",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "11.1",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        }
+      ],
+      "conflicts": []
+    },
+    "Story-08.6": {
+      "declared_deps": [
+        "08.5",
+        "05.4",
+        "05.6",
+        "02.4"
+      ],
+      "analyzed_deps": [],
+      "merged_deps": [
+        {
+          "id": "08.5",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "05.4",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "05.6",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "02.4",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        }
+      ],
+      "conflicts": []
+    },
     "Story-08.1": {
       "declared_deps": [
         "01.1",
@@ -469,6 +669,7 @@
         "05.5",
         "07.1",
         "08.5",
+        "08.7",
         "09.2",
         "10.3",
         "12.1",
@@ -498,6 +699,13 @@
           ]
         },
         {
+          "id": "08.7",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
           "id": "09.2",
           "confidence": 0.5,
           "evidence": [
@@ -520,6 +728,70 @@
         },
         {
           "id": "12.3",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        }
+      ],
+      "conflicts": []
+    },
+    "Story-14.1": {
+      "declared_deps": [
+        "04.6",
+        "08.5"
+      ],
+      "analyzed_deps": [],
+      "merged_deps": [
+        {
+          "id": "04.6",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "08.5",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        }
+      ],
+      "conflicts": []
+    },
+    "Story-14.3": {
+      "declared_deps": [
+        "14.2",
+        "08.6"
+      ],
+      "analyzed_deps": [],
+      "merged_deps": [
+        {
+          "id": "14.2",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "08.6",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        }
+      ],
+      "conflicts": []
+    },
+    "Story-14.2": {
+      "declared_deps": [
+        "14.1"
+      ],
+      "analyzed_deps": [],
+      "merged_deps": [
+        {
+          "id": "14.1",
           "confidence": 0.5,
           "evidence": [
             "frontmatter"
@@ -603,7 +875,7 @@
     "Story-07.3": {
       "declared_deps": [
         "07.1",
-        "06.5"
+        "07.2"
       ],
       "analyzed_deps": [],
       "merged_deps": [
@@ -615,7 +887,7 @@
           ]
         },
         {
-          "id": "06.5",
+          "id": "07.2",
           "confidence": 0.5,
           "evidence": [
             "frontmatter"
@@ -939,6 +1211,7 @@
     "Story-10.3": {
       "declared_deps": [
         "05.4",
+        "08.7",
         "09.2",
         "10.2"
       ],
@@ -946,6 +1219,13 @@
       "merged_deps": [
         {
           "id": "05.4",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "08.7",
           "confidence": 0.5,
           "evidence": [
             "frontmatter"
@@ -971,7 +1251,8 @@
     "Story-12.2": {
       "declared_deps": [
         "12.1",
-        "08.5"
+        "08.6",
+        "14.3"
       ],
       "analyzed_deps": [],
       "merged_deps": [
@@ -983,7 +1264,14 @@
           ]
         },
         {
-          "id": "08.5",
+          "id": "08.6",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "14.3",
           "confidence": 0.5,
           "evidence": [
             "frontmatter"
@@ -1020,7 +1308,8 @@
       "declared_deps": [
         "07.2",
         "11.1",
-        "11.2"
+        "11.2",
+        "14.1"
       ],
       "analyzed_deps": [],
       "merged_deps": [
@@ -1040,6 +1329,13 @@
         },
         {
           "id": "11.2",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "14.1",
           "confidence": 0.5,
           "evidence": [
             "frontmatter"
@@ -1224,6 +1520,38 @@
       "merged_deps": [
         {
           "id": "05.2",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        }
+      ],
+      "conflicts": []
+    },
+    "Story-05.6": {
+      "declared_deps": [
+        "05.4",
+        "05.5",
+        "02.4"
+      ],
+      "analyzed_deps": [],
+      "merged_deps": [
+        {
+          "id": "05.4",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "05.5",
+          "confidence": 0.5,
+          "evidence": [
+            "frontmatter"
+          ]
+        },
+        {
+          "id": "02.4",
           "confidence": 0.5,
           "evidence": [
             "frontmatter"

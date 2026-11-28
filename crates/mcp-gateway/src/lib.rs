@@ -2,10 +2,15 @@
 // @implements AC-01, AC-02, AC-03, AC-04 (Compiler-Grade Bidirectional Open MCP Server, Run-Scoped Tool Bundles, Deterministic Solvers & Safe 1-Click Host Installer)
 //! `mcp-gateway` crate for `cowok-design`.
 
+pub mod catalog;
 pub mod host_installer;
 pub mod protocol;
 pub mod solvers;
 
+pub use catalog::{
+    tool_annotations, tool_defer_loading, tool_input_schema_full, tool_output_schema,
+    COWOK_MCP_INSTRUCTIONS, McpWorkspaceBackend, SUPPORTED_PROTOCOL_VERSIONS,
+};
 pub use host_installer::{
     install_host_config, list_supported_hosts, merge_codex_toml_config, merge_json_host_config,
     reject_symlinks_in_path, rollback_host_install, HostClientId, HostConfigFormat,

@@ -1,0 +1,51 @@
+{
+  "id": "3d-shader",
+  "kind": "local-jit-pack",
+  "version": "1.0.0",
+  "title": "3D, R3F & GLSL Shader JIT Pack",
+  "description": "Interactive Three.js, React Three Fiber, and GLSL shader pack with pre-flight dependency checks, SSR guards, <= 2 WebGL context cap, deep .dispose() cleanup, and print fallback.",
+  "skillEntry": "SKILL.md",
+  "triggers": [
+    "3d",
+    "three.js",
+    "threejs",
+    "react three fiber",
+    "r3f",
+    "webgl",
+    "shader",
+    "glsl",
+    "3d hero",
+    "interactive 3d",
+    "khoi 3d",
+    "do hoa 3d",
+    "hieu ung shader"
+  ],
+  "negativeKeywords": [
+    "crud",
+    "simple table",
+    "data table",
+    "login form",
+    "signup form",
+    "registration form",
+    "settings form",
+    "settings page",
+    "admin table",
+    "invoice list",
+    "user management",
+    "user profile",
+    "bang don gian",
+    "bang quan tri",
+    "dang nhap",
+    "form dang nhap",
+    "dang ky",
+    "bieu mau",
+    "hoa don",
+    "cai dat",
+    "trang cai dat",
+    "danh sach nguoi dung"
+  ],
+  "defaultOptIn": false,
+  "referencePaths": [
+    "references/r3f-webgl-hygiene.md"
+  ]
+}

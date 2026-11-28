@@ -1,18 +1,26 @@
 // @story 04.3, 04.5
 // @implements Clean-Room EV-001 & EV-002 (Local CLI Identity, Model Catalog & Honest 5h/Weekly Quota Telemetry)
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::sync::{OnceLock, RwLock};
+use std::time::{Duration, Instant, SystemTime};
 
-use axum::extract::{Extension, Query};
+use axum::extract::{Extension, Query, State};
 use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::daemon_auth::FlowPrincipal;
+use crate::routes::bot_fleet::load_tenant_byok_credentials;
 use crate::routes::doctor_vault::{
-    resolve_cli_binary_path_pub, CliDoctorToolDto, SUPPORTED_CLI_DEFINITIONS_PUB,
+    probe_provider_and_discover_models, resolve_cli_binary_path_pub, CliDoctorToolDto,
+    SUPPORTED_CLI_DEFINITIONS_PUB,
 };
+use crate::routes::models_registry::{
+    load_tenant_model_registry, upsert_discovered_models_for_tenant,
+};
+use crate::routes::DaemonAppState;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,6 +29,14 @@ pub struct DoctorModelOptionDto {
     pub label: String,
     pub provider_id: String,
     pub recommended: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supported_efforts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,6 +76,10 @@ pub struct ProviderUsageDto {
     pub five_hour: Option<QuotaWindowDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weekly: Option<QuotaWindowDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compliance_lane: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compliance_note: Option<String>,
     #[serde(default)]
     pub models: Vec<DoctorModelOptionDto>,
 }
@@ -94,36 +114,468 @@ pub fn provider_group_for_cli(id: &str) -> &'static str {
     }
 }
 
+const LIVE_MODEL_CACHE_TTL_SECS: u64 = 300;
+const MODELS_DEV_CACHE_TTL_SECS: u64 = 86_400;
+
+struct CachedLiveModels {
+    fetched_at: Instant,
+    models: Vec<DoctorModelOptionDto>,
+}
+
+#[derive(Debug, Clone)]
+struct ModelsDevEntryMeta {
+    context_window: Option<usize>,
+    supported_efforts: Vec<String>,
+    supports_reasoning: bool,
+    deprecated: bool,
+}
+
+struct CachedModelsDevCatalog {
+    fetched_at: Instant,
+    by_provider_model: HashMap<(String, String), ModelsDevEntryMeta>,
+}
+
+fn models_dev_cache() -> &'static RwLock<Option<CachedModelsDevCatalog>> {
+    static CACHE: OnceLock<RwLock<Option<CachedModelsDevCatalog>>> = OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(None))
+}
+
+fn canonical_models_dev_provider(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "google" | "gemini" => "gemini".to_string(),
+        "anthropic" | "claude" => "claude".to_string(),
+        "openai" | "codex" => "openai".to_string(),
+        "deepseek" => "deepseek".to_string(),
+        "openrouter" => "openrouter".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn parse_models_dev_catalog(raw_json: &str) -> HashMap<(String, String), ModelsDevEntryMeta> {
+    let mut map = HashMap::new();
+    let Ok(root) = serde_json::from_str::<Value>(raw_json) else {
+        return map;
+    };
+    let Some(providers) = root.as_object() else {
+        return map;
+    };
+    for (prov_key, prov_val) in providers {
+        let canon_prov = canonical_models_dev_provider(prov_key);
+        if !matches!(
+            canon_prov.as_str(),
+            "gemini" | "claude" | "openai" | "deepseek" | "openrouter"
+        ) {
+            continue;
+        }
+        let Some(models_obj) = prov_val.get("models").and_then(Value::as_object) else {
+            continue;
+        };
+        for (model_key, model_val) in models_obj {
+            let ctx = model_val
+                .get("limit")
+                .and_then(|l| l.get("context"))
+                .and_then(Value::as_u64)
+                .map(|n| n as usize);
+            let supports_reasoning = model_val
+                .get("reasoning")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let mut efforts: Vec<String> = Vec::new();
+            if let Some(opts) = model_val.get("reasoning_options") {
+                if let Some(arr) = opts.as_array() {
+                    for v in arr {
+                        if let Some(s) = v.as_str() {
+                            efforts.push(s.trim().to_ascii_lowercase());
+                        }
+                    }
+                } else if let Some(obj) = opts.as_object() {
+                    if let Some(arr) = obj.get("effort").and_then(Value::as_array) {
+                        for v in arr {
+                            if let Some(s) = v.as_str() {
+                                efforts.push(s.trim().to_ascii_lowercase());
+                            }
+                        }
+                    } else {
+                        for k in obj.keys() {
+                            let kl = k.trim().to_ascii_lowercase();
+                            if matches!(
+                                kl.as_str(),
+                                "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
+                            ) {
+                                efforts.push(kl);
+                            }
+                        }
+                    }
+                }
+            }
+            let deprecated = model_val
+                .get("status")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.eq_ignore_ascii_case("deprecated"));
+            map.insert(
+                (canon_prov.clone(), model_key.trim().to_ascii_lowercase()),
+                ModelsDevEntryMeta {
+                    context_window: ctx,
+                    supported_efforts: efforts,
+                    supports_reasoning,
+                    deprecated,
+                },
+            );
+        }
+    }
+    map
+}
+
+async fn load_models_dev_catalog() -> Option<HashMap<(String, String), ModelsDevEntryMeta>> {
+    if matches!(
+        std::env::var("COWOK_OFFLINE_MODEL_CATALOG").as_deref(),
+        Ok("1" | "true" | "yes")
+    ) {
+        return None;
+    }
+    if let Ok(guard) = models_dev_cache().read() {
+        if let Some(ref cached) = *guard {
+            if cached.fetched_at.elapsed() < Duration::from_secs(MODELS_DEV_CACHE_TTL_SECS) {
+                return Some(cached.by_provider_model.clone());
+            }
+        }
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_millis(2500))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("cowok-design-daemon")
+        .build()
+        .ok()?;
+    let resp = client.get("https://models.dev/api.json").send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body = resp.text().await.ok()?;
+    if body.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let parsed = parse_models_dev_catalog(&body);
+    if parsed.is_empty() {
+        return None;
+    }
+    if let Ok(mut guard) = models_dev_cache().write() {
+        *guard = Some(CachedModelsDevCatalog {
+            fetched_at: Instant::now(),
+            by_provider_model: parsed.clone(),
+        });
+    }
+    Some(parsed)
+}
+
+/// Tier-2 Live Metadata Enrichment: hydrates `context_window` and `supported_efforts` from
+/// `models.dev/api.json` (24h cached, fail-open offline) without removing brand-new Tier-1 models.
+pub(crate) async fn enrich_models_with_models_dev(
+    provider: &str,
+    models: &mut [DoctorModelOptionDto],
+) {
+    if models.is_empty() {
+        return;
+    }
+    let Some(catalog) = load_models_dev_catalog().await else {
+        return;
+    };
+    let canon_prov = canonical_models_dev_provider(provider);
+    for m in models.iter_mut() {
+        let stripped = m
+            .id
+            .split_once(':')
+            .map(|(_, rest)| rest)
+            .unwrap_or(&m.id)
+            .trim()
+            .to_ascii_lowercase();
+        let Some(meta) = catalog.get(&(canon_prov.clone(), stripped)) else {
+            continue;
+        };
+        if m.context_window.is_none() {
+            m.context_window = meta.context_window;
+        }
+        if !meta.supported_efforts.is_empty() {
+            m.supported_efforts = meta.supported_efforts.clone();
+            if m.default_effort.is_none() {
+                m.default_effort = Some(
+                    if meta.supported_efforts.iter().any(|e| e == "medium") {
+                        "medium".to_string()
+                    } else {
+                        meta.supported_efforts[0].clone()
+                    },
+                );
+            }
+        } else if meta.supports_reasoning && m.supported_efforts.is_empty() {
+            m.supported_efforts = vec!["low".into(), "medium".into(), "high".into()];
+            m.default_effort = Some("medium".into());
+        }
+        if meta.deprecated && m.recommended {
+            m.recommended = false;
+        }
+    }
+}
+
+fn live_model_cache() -> &'static RwLock<HashMap<String, CachedLiveModels>> {
+    static CACHE: OnceLock<RwLock<HashMap<String, CachedLiveModels>>> = OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn get_cached_live_models(cache_key: &str) -> Option<Vec<DoctorModelOptionDto>> {
+    let guard = live_model_cache().read().ok()?;
+    let entry = guard.get(cache_key)?;
+    if entry.fetched_at.elapsed() < Duration::from_secs(LIVE_MODEL_CACHE_TTL_SECS) {
+        Some(entry.models.clone())
+    } else {
+        None
+    }
+}
+
+fn put_cached_live_models(cache_key: String, models: Vec<DoctorModelOptionDto>) {
+    if let Ok(mut guard) = live_model_cache().write() {
+        guard.insert(
+            cache_key,
+            CachedLiveModels {
+                fetched_at: Instant::now(),
+                models,
+            },
+        );
+    }
+}
+
+fn parse_toml_string_field(raw: &str, key: &str) -> Option<String> {
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some((lhs, rhs)) = trimmed.split_once('=') {
+            if lhs.trim() == key {
+                let val = rhs
+                    .split('#')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .trim_matches('"')
+                    .trim_matches('\'')
+                    .trim();
+                if !val.is_empty() {
+                    return Some(val.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Reads live Codex CLI model catalog + per-model reasoning effort levels from `~/.codex/models_cache.json`
+/// and active selection from `~/.codex/config.toml`.
+pub fn parse_codex_models_cache_json(
+    cache_raw: &str,
+    config_raw: Option<&str>,
+) -> Vec<DoctorModelOptionDto> {
+    let Ok(json) = serde_json::from_str::<Value>(cache_raw) else {
+        return Vec::new();
+    };
+    let Some(arr) = json.get("models").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let configured_model = config_raw.and_then(|c| parse_toml_string_field(c, "model"));
+    let configured_effort =
+        config_raw.and_then(|c| parse_toml_string_field(c, "model_reasoning_effort"));
+
+    let mut out = Vec::new();
+    for item in arr {
+        let Some(slug) = item.get("slug").and_then(Value::as_str).map(str::trim) else {
+            continue;
+        };
+        let hidden = item
+            .get("visibility")
+            .and_then(Value::as_str)
+            .is_some_and(|v| v.eq_ignore_ascii_case("hide"));
+        if slug.is_empty() || hidden || slug == "codex-auto-review" {
+            continue;
+        }
+        let display = item
+            .get("display_name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(slug)
+            .to_string();
+        let ctx = item
+            .get("context_window")
+            .and_then(Value::as_u64)
+            .map(|n| n as usize);
+        let efforts: Vec<String> = item
+            .get("supported_reasoning_levels")
+            .and_then(Value::as_array)
+            .map(|lvls| {
+                lvls.iter()
+                    .filter_map(|l| l.get("effort").and_then(Value::as_str))
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let is_configured = configured_model
+            .as_deref()
+            .is_some_and(|m| m.eq_ignore_ascii_case(slug));
+        let default_effort = if is_configured && configured_effort.is_some() {
+            configured_effort.clone()
+        } else {
+            item.get("default_reasoning_level")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .or_else(|| efforts.first().cloned())
+        };
+        out.push(DoctorModelOptionDto {
+            id: format!("codex:{slug}"),
+            label: display,
+            provider_id: "codex".to_string(),
+            recommended: is_configured,
+            context_window: ctx,
+            supported_efforts: efforts,
+            default_effort,
+            source: Some("cli_cache".to_string()),
+        });
+    }
+    if !out.is_empty() && !out.iter().any(|m| m.recommended) {
+        out[0].recommended = true;
+    }
+    // Put configured/recommended model first
+    out.sort_by_key(|m| !m.recommended);
+    out
+}
+
+fn read_codex_live_models() -> Option<Vec<DoctorModelOptionDto>> {
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let config_raw = std::fs::read_to_string(home.join(".codex/config.toml")).ok();
+    if let Ok(cache_raw) = std::fs::read_to_string(home.join(".codex/models_cache.json")) {
+        let parsed = parse_codex_models_cache_json(&cache_raw, config_raw.as_deref());
+        if !parsed.is_empty() {
+            return Some(parsed);
+        }
+    }
+    if let Some(ref cfg) = config_raw {
+        if let Some(model) = parse_toml_string_field(cfg, "model") {
+            let (_, efforts, default_eff) = bot_fleet::infer_model_efforts("codex", &model, None);
+            let cfg_eff = parse_toml_string_field(cfg, "model_reasoning_effort");
+            return Some(vec![DoctorModelOptionDto {
+                id: format!("codex:{model}"),
+                label: model,
+                provider_id: "codex".to_string(),
+                recommended: true,
+                context_window: None,
+                supported_efforts: efforts,
+                default_effort: cfg_eff.or(default_eff),
+                source: Some("cli_config".to_string()),
+            }]);
+        }
+    }
+    None
+}
+
+fn read_claude_live_models() -> Option<Vec<DoctorModelOptionDto>> {
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let mut configured_model: Option<String> = None;
+    let mut configured_effort: Option<String> = None;
+    for rel in [".claude/settings.json", ".claude.json"] {
+        if let Ok(raw) = std::fs::read_to_string(home.join(rel)) {
+            if let Ok(json) = serde_json::from_str::<Value>(&raw) {
+                if configured_model.is_none() {
+                    configured_model = json
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                }
+                if configured_effort.is_none() {
+                    configured_effort = json
+                        .get("effortLevel")
+                        .or_else(|| json.get("reasoningEffort"))
+                        .and_then(Value::as_str)
+                        .map(|s| s.trim().to_ascii_lowercase())
+                        .filter(|s| !s.is_empty());
+                }
+            }
+        }
+    }
+    let model = configured_model?;
+    let (_, efforts, def_eff) = bot_fleet::infer_model_efforts("claude", &model, None);
+    Some(vec![DoctorModelOptionDto {
+        id: format!("claude:{model}"),
+        label: model,
+        provider_id: "claude".to_string(),
+        recommended: true,
+        context_window: None,
+        supported_efforts: efforts,
+        default_effort: configured_effort.or(def_eff),
+        source: Some("cli_config".to_string()),
+    }])
+}
+
 pub fn default_models_for_cli(id: &str) -> Vec<DoctorModelOptionDto> {
+    if id == "codex" {
+        if let Some(live) = read_codex_live_models() {
+            return live;
+        }
+    }
+    if id == "claude" {
+        if let Some(live) = read_claude_live_models() {
+            return live;
+        }
+    }
     let items: &[(&str, &str, bool)] = match id {
-        "codex" => &[
-            ("codex:gpt-5.3-codex", "GPT-5.3 Codex", true),
-            ("codex:gpt-5.2-codex", "GPT-5.2 Codex", false),
-            ("openai-gpt4o", "GPT-4o / o3-mini", false),
-        ],
+        "codex" => &[("codex:gpt-5.4", "GPT-5.4", true)],
         "claude" => &[
-            ("claude-37", "Claude Sonnet 4 / 3.7", true),
-            ("claude:opus-4", "Claude Opus 4", false),
+            ("claude:claude-sonnet-4-6", "Claude Sonnet 4.6", true),
+            ("claude:claude-opus-4-6", "Claude Opus 4.6", false),
         ],
-        "agy" | "gemini" => &[
-            ("gemini-25", "Gemini 2.5 Pro", true),
-            ("gemini:flash-25", "Gemini 2.5 Flash", false),
+        "agy" => &[
+            ("agy:gemini-4-neon-high", "Gemini 4 Neon (High)", true),
+            ("agy:gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)", false),
+            ("agy:gemini-4-neon-medium", "Gemini 4 Neon (Medium)", false),
+            ("agy:gemini-4-neon-low", "Gemini 4 Neon (Low)", false),
+            ("agy:gemini-pro-orchestrator-neon", "Orchestrator (Neon)", false),
+            ("agy:gemini-pro-orchestrator", "Orchestrator (Carbon)", false),
+            ("agy:gemini-pro-orchestrator-argon", "Orchestrator (Argon)", false),
+            ("agy:gemini-4-carbon-high", "Gemini 4 Carbon (High)", false),
+            ("agy:gemini-4-argon-high", "Gemini 4 Argon (High)", false),
+            ("agy:gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)", false),
+            ("agy:gemini-3.8-flash-high", "Gemini 3.8 Flash (High)", false),
+            ("agy:claude-sonnet-4-6", "Claude Sonnet 4.6 (Thinking)", false),
+            ("agy:claude-opus-4-6-thinking", "Claude Opus 4.6 (Thinking)", false),
+        ],
+        "gemini" => &[
+            ("gemini:gemini-4-neon", "Gemini 4 Neon", true),
+            ("gemini:gemini-3.8-flash", "Gemini 3.8 Flash", false),
         ],
         "opencode" => &[("opencode:auto", "OpenCode Multi-Model", true)],
         "qwen" => &[("qwen:qwen3-coder", "Qwen3 Coder", true)],
         "pi" => &[("pi:agent-default", "Pi Coding Agent", true)],
-        "copilot" => &[("copilot:gpt-4.1", "GitHub Copilot Agent", true)],
-        "ollama" => &[("deepseek-r1", "DeepSeek R1 (Ollama Local)", true)],
+        "copilot" => &[("copilot:auto", "GitHub Copilot Agent", true)],
+        "ollama" => &[],
         "cursor" => &[("cursor:agent", "Cursor Agent CLI", true)],
         _ => &[],
     };
     items
         .iter()
-        .map(|(m_id, label, rec)| DoctorModelOptionDto {
-            id: (*m_id).to_string(),
-            label: (*label).to_string(),
-            provider_id: id.to_string(),
-            recommended: *rec,
+        .map(|(m_id, label, rec)| {
+            let stripped = m_id.split_once(':').map(|(_, r)| r).unwrap_or(m_id);
+            let (_, supported_efforts, default_effort) =
+                bot_fleet::infer_model_efforts(id, stripped, None);
+            DoctorModelOptionDto {
+                id: (*m_id).to_string(),
+                label: (*label).to_string(),
+                provider_id: id.to_string(),
+                recommended: *rec,
+                context_window: None,
+                supported_efforts,
+                default_effort,
+                source: Some("fallback".to_string()),
+            }
         })
         .collect()
 }
@@ -379,11 +831,19 @@ async fn fetch_ollama_models() -> Option<Vec<DoctorModelOptionDto>> {
         .take(12)
         .filter_map(|m| m.get("name").and_then(Value::as_str))
         .enumerate()
-        .map(|(idx, name)| DoctorModelOptionDto {
-            id: format!("ollama:{name}"),
-            label: format!("{name} (Ollama Local)"),
-            provider_id: "ollama".to_string(),
-            recommended: idx == 0,
+        .map(|(idx, name)| {
+            let (_, supported_efforts, default_effort) =
+                bot_fleet::infer_model_efforts("byos", name, None);
+            DoctorModelOptionDto {
+                id: format!("ollama:{name}"),
+                label: format!("{name} (Ollama Local)"),
+                provider_id: "ollama".to_string(),
+                recommended: idx == 0,
+                context_window: None,
+                supported_efforts,
+                default_effort,
+                source: Some("live_api".to_string()),
+            }
         })
         .collect();
     if mapped.is_empty() {
@@ -408,14 +868,65 @@ pub async fn enrich_cli_tool_dto(mut dto: CliDoctorToolDto) -> CliDoctorToolDto 
     dto
 }
 
+fn display_name_for_byok_provider(canon: &str) -> &'static str {
+    match canon {
+        "gemini" => "Google Gemini API",
+        "claude" => "Anthropic Claude API",
+        "openai" => "OpenAI API",
+        "deepseek" => "DeepSeek API",
+        "openrouter" => "OpenRouter API",
+        "byos" => "Custom BYOS Gateway",
+        _ => "BYOK Provider",
+    }
+}
+
+fn provider_group_for_byok(canon: &str) -> &'static str {
+    match canon {
+        "gemini" => "google",
+        "claude" => "anthropic",
+        "openai" => "openai",
+        "deepseek" => "deepseek",
+        "openrouter" => "openrouter",
+        _ => "byok",
+    }
+}
+
+fn registry_models_for_provider(
+    entries: &[bot_fleet::ModelRegistryEntry],
+    canon_provider: &str,
+) -> Vec<DoctorModelOptionDto> {
+    entries
+        .iter()
+        .filter(|e| e.enabled && bot_fleet::canonical_provider_id(&e.provider_id) == canon_provider)
+        .map(|e| DoctorModelOptionDto {
+            id: format!("{canon_provider}:{}", e.model_id),
+            label: e.display_name.clone(),
+            provider_id: canon_provider.to_string(),
+            recommended: e.is_default_for_provider,
+            context_window: Some(e.context_window),
+            supported_efforts: e.supported_efforts.clone(),
+            default_effort: e.default_effort.clone(),
+            source: Some("registry".to_string()),
+        })
+        .collect()
+}
+
 pub async fn handle_get_doctor_usage(
-    Extension(_principal): Extension<FlowPrincipal>,
-    Query(_query): Query<DoctorUsageQuery>,
+    State(state): State<DaemonAppState>,
+    Extension(principal): Extension<FlowPrincipal>,
+    Query(query): Query<DoctorUsageQuery>,
 ) -> Json<DoctorUsageResponse> {
     let now = Utc::now();
     let now_ms = now.timestamp_millis();
     let now_iso = now.to_rfc3339();
+    let force_refresh = matches!(
+        query.refresh.as_deref().map(str::trim),
+        Some("1" | "true" | "yes")
+    );
+    let tenant_id = principal.tenant_id.clone();
 
+    let state_scan = state.clone();
+    let tid_scan = tenant_id.clone();
     let blocking_scan = tokio::task::spawn_blocking(move || {
         let mut codex_snapshot: Option<CodexQuotaSnapshot> = None;
         let mut discovered = Vec::new();
@@ -430,12 +941,14 @@ pub async fn handle_get_doctor_usage(
             let account_label = extract_cli_account_label(def.id);
             discovered.push((def, installed, account_label));
         }
-        (discovered, codex_snapshot)
+        let (byok_creds, _) = load_tenant_byok_credentials(&state_scan, &tid_scan);
+        let registry_entries = load_tenant_model_registry(&state_scan, &tid_scan);
+        (discovered, codex_snapshot, byok_creds, registry_entries)
     })
     .await
-    .unwrap_or_else(|_| (Vec::new(), None));
+    .unwrap_or_else(|_| (Vec::new(), None, Vec::new(), Vec::new()));
 
-    let (discovered, codex_snapshot) = blocking_scan;
+    let (discovered, codex_snapshot, byok_creds, registry_entries) = blocking_scan;
     let ollama_installed = discovered
         .iter()
         .any(|(def, installed, _)| def.id == "ollama" && *installed);
@@ -445,7 +958,59 @@ pub async fn handle_get_doctor_usage(
         None
     };
 
+    // Live model discovery for connected BYOK Vault providers (5-min TTL cache, bypassed by ?refresh=1)
+    let mut live_byok_models: HashMap<String, Vec<DoctorModelOptionDto>> = HashMap::new();
     let mut providers = Vec::new();
+
+    for cred in &byok_creds {
+        let canon = bot_fleet::canonical_provider_id(&cred.provider_id);
+        let cache_key = format!("{}::{}", tenant_id, canon);
+        let cached = if force_refresh {
+            None
+        } else {
+            get_cached_live_models(&cache_key)
+        };
+        let models = if let Some(hit) = cached {
+            hit
+        } else {
+            let endpoint = cred.endpoint_url.as_deref().unwrap_or("");
+            let (valid, _st, _msg, _http, discovered_live) =
+                probe_provider_and_discover_models(&canon, cred.api_key.as_str(), endpoint).await;
+            if valid && !discovered_live.is_empty() {
+                put_cached_live_models(cache_key, discovered_live.clone());
+                let state_up = state.clone();
+                let tid_up = tenant_id.clone();
+                let pid_up = canon.clone();
+                let to_persist = discovered_live.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    upsert_discovered_models_for_tenant(&state_up, &tid_up, &pid_up, &to_persist);
+                })
+                .await;
+                discovered_live
+            } else {
+                registry_models_for_provider(&registry_entries, &canon)
+            }
+        };
+        live_byok_models.insert(canon.clone(), models.clone());
+        providers.push(ProviderUsageDto {
+            id: format!("byok-{canon}"),
+            name: display_name_for_byok_provider(&canon).to_string(),
+            provider_group: provider_group_for_byok(&canon).to_string(),
+            status: "ready".to_string(),
+            account_label: Some("API Key (BYOK Vault)".to_string()),
+            plan: Some("API Key · Live Sync".to_string()),
+            ok: true,
+            note: Some(format!("{} mô hình đồng bộ trực tiếp từ API", models.len())),
+            checked_at: now_iso.clone(),
+            checked_at_epoch_ms: now_ms,
+            five_hour: None,
+            weekly: None,
+            compliance_lane: Some("byok_api".to_string()),
+            compliance_note: Some("Official API Key · 100% ToS Compliant (Parallel OK)".to_string()),
+            models,
+        });
+    }
+
     for (def, installed, account_label) in discovered {
         let is_ollama_ready = def.id == "ollama" && ollama_live.is_some();
         let (five_hour, weekly, plan, note) = match def.id {
@@ -472,9 +1037,24 @@ pub async fn handle_get_doctor_usage(
             _ => (None, None, None, None),
         };
         let models = if def.id == "ollama" {
-            ollama_live
-                .clone()
-                .unwrap_or_else(|| default_models_for_cli("ollama"))
+            ollama_live.clone().unwrap_or_default()
+        } else if def.id == "gemini" {
+            if let Some(live_gem) = live_byok_models.get("gemini") {
+                live_gem.clone()
+            } else {
+                let from_reg = registry_models_for_provider(&registry_entries, "gemini");
+                if !from_reg.is_empty() {
+                    from_reg
+                } else {
+                    default_models_for_cli(def.id)
+                }
+            }
+        } else if def.id == "claude" {
+            if let Some(live_cl) = live_byok_models.get("claude") {
+                live_cl.clone()
+            } else {
+                default_models_for_cli("claude")
+            }
         } else {
             default_models_for_cli(def.id)
         };
@@ -482,6 +1062,20 @@ pub async fn handle_get_doctor_usage(
             is_ollama_ready
         } else {
             account_label.is_some()
+        };
+        let (compliance_lane, compliance_note) = if def.id == "ollama" {
+            (
+                Some("local_runtime".to_string()),
+                Some("Local Runtime · Zero-Egress".to_string()),
+            )
+        } else {
+            (
+                Some("byos_local_cli".to_string()),
+                Some(
+                    "Official Local CLI Subprocess · Zero OAuth Token Extraction · Concurrency=1"
+                        .to_string(),
+                ),
+            )
         };
         providers.push(ProviderUsageDto {
             id: def.id.to_string(),
@@ -502,6 +1096,8 @@ pub async fn handle_get_doctor_usage(
             checked_at_epoch_ms: now_ms,
             five_hour,
             weekly,
+            compliance_lane,
+            compliance_note,
             models,
         });
     }
@@ -557,14 +1153,58 @@ mod tests {
         );
     }
 
+    #[test]
+    fn parses_live_codex_models_cache_with_efforts() {
+        let cache = r#"{
+            "models": [
+                {
+                    "slug": "gpt-5.6-sol",
+                    "display_name": "GPT-5.6-Sol",
+                    "default_reasoning_level": "low",
+                    "context_window": 272000,
+                    "supported_reasoning_levels": [
+                        {"effort": "low"}, {"effort": "medium"}, {"effort": "high"}, {"effort": "xhigh"}, {"effort": "max"}, {"effort": "ultra"}
+                    ]
+                },
+                {
+                    "slug": "gpt-5.6-luna",
+                    "display_name": "GPT-5.6-Luna",
+                    "default_reasoning_level": "medium",
+                    "context_window": 272000,
+                    "supported_reasoning_levels": [
+                        {"effort": "low"}, {"effort": "medium"}, {"effort": "high"}, {"effort": "xhigh"}, {"effort": "max"}
+                    ]
+                }
+            ]
+        }"#;
+        let cfg = "model = \"gpt-5.6-luna\"\nmodel_reasoning_effort = \"high\"\n";
+        let parsed = parse_codex_models_cache_json(cache, Some(cfg));
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].id, "codex:gpt-5.6-luna");
+        assert!(parsed[0].recommended);
+        assert_eq!(parsed[0].default_effort.as_deref(), Some("high"));
+        assert_eq!(parsed[0].supported_efforts, vec!["low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(parsed[1].supported_efforts, vec!["low", "medium", "high", "xhigh", "max", "ultra"]);
+    }
+
     #[tokio::test]
     async fn handle_get_doctor_usage_returns_clean_payload() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let db_path = tmp.path().join("doctor-usage-test.sqlite");
+        let pool = spec_registry::SqlitePool::open_wal(spec_registry::SqliteWalConfig::new(
+            &db_path,
+            tmp.path(),
+        ))
+        .expect("open pool");
+        let reg = std::sync::Arc::new(spec_registry::SpecRegistry::new(pool));
+        let state = DaemonAppState::new(reg, "127.0.0.1".to_string(), 0);
         let principal = FlowPrincipal {
             tenant_id: "default".to_string(),
             user_id: "qa-user".to_string(),
             role: "editor".to_string(),
         };
         let Json(resp) = handle_get_doctor_usage(
+            State(state),
             Extension(principal),
             Query(DoctorUsageQuery { refresh: None }),
         )

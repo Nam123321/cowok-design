@@ -547,6 +547,30 @@ pub async fn handle_synthesize_flow(
     };
 
     req.project_id = normalized_project_id.clone();
+    // Enrich short generic synthesis briefs with the project's persisted `01_PROJECT_BRIEF` PRD hidden spec
+    if req.screens.is_empty() && req.brief_summary.len() < 240 {
+        let pool_brief = state.registry.pool().clone();
+        let tid_brief = tenant_id.clone();
+        let pid_brief = normalized_project_id.clone();
+        if let Ok(Some(hidden_brief)) = tokio::task::spawn_blocking(move || {
+            let conn = pool_brief.connection().ok()?;
+            conn.query_row(
+                "SELECT content_markdown FROM hidden_spec_documents
+                 WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '01_PRODUCT_BRIEF'",
+                params![tid_brief, pid_brief],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+        })
+        .await
+        {
+            let trimmed = hidden_brief.trim();
+            if !trimmed.is_empty() {
+                let merged = format!("{} — {}", req.brief_summary.trim(), trimmed);
+                req.brief_summary = merged.chars().take(3800).collect();
+            }
+        }
+    }
     let decision_kind =
         match run_verdict_shield_for_synthesis(&state, &tenant_id, &normalized_project_id, &req)
             .await

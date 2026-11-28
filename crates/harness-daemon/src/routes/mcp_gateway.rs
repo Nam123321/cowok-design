@@ -23,6 +23,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::mcp_sqlite_backend::SqliteMcpWorkspaceBackend;
 use super::DaemonAppState;
 use crate::daemon_auth::{
     is_valid_superadmin_bearer, FlowPrincipal, HttpActorKind, LegacyAuthKind, VerifiedActorContext,
@@ -49,7 +50,11 @@ impl ScopedMcpEngineStore {
         }
     }
 
-    fn get_or_create(&mut self, key: McpEngineScopeKey) -> Arc<McpGatewayEngine> {
+    fn get_or_create(
+        &mut self,
+        state: &DaemonAppState,
+        key: McpEngineScopeKey,
+    ) -> Arc<McpGatewayEngine> {
         if let Some(existing) = self.engines.get(&key) {
             return Arc::clone(existing);
         }
@@ -60,8 +65,20 @@ impl ScopedMcpEngineStore {
                 break;
             }
         }
+        let tenant_key = key.1.clone();
         let project_label = key.2.clone();
-        let engine = Arc::new(McpGatewayEngine::new(project_label));
+        let default_proj = if project_label == "default-workbench" {
+            None
+        } else {
+            Some(project_label.clone())
+        };
+        let backend = Arc::new(SqliteMcpWorkspaceBackend::new(
+            Arc::clone(&state.registry),
+            state.registry.pool().workspace_root(),
+            tenant_key,
+            default_proj,
+        ));
+        let engine = Arc::new(McpGatewayEngine::with_backend(project_label, backend));
         self.insertion_order.push_back(key.clone());
         self.engines.insert(key, Arc::clone(&engine));
         engine
@@ -82,11 +99,16 @@ fn scoped_mcp_engines() -> &'static Mutex<ScopedMcpEngineStore> {
 }
 
 fn resolve_scoped_mcp_engine(
-    workspace_root: &Path,
+    state: &DaemonAppState,
     tenant_id: &str,
     project_id: Option<&str>,
 ) -> Arc<McpGatewayEngine> {
-    let ws_key = workspace_root.to_string_lossy().into_owned();
+    let ws_key = state
+        .registry
+        .pool()
+        .workspace_root()
+        .to_string_lossy()
+        .into_owned();
     let tenant_trimmed = tenant_id.trim();
     let tenant_key = if tenant_trimmed.is_empty() {
         "local-default".to_string()
@@ -98,10 +120,18 @@ fn resolve_scoped_mcp_engine(
         .filter(|s| !s.is_empty())
         .unwrap_or("default-workbench")
         .to_string();
-    let scope_key = (ws_key, tenant_key, project_key.clone());
+    let scope_key = (ws_key, tenant_key.clone(), project_key.clone());
     match scoped_mcp_engines().lock() {
-        Ok(mut store) => store.get_or_create(scope_key),
-        Err(_) => Arc::new(McpGatewayEngine::new(project_key)),
+        Ok(mut store) => store.get_or_create(state, scope_key),
+        Err(_) => {
+            let backend = Arc::new(SqliteMcpWorkspaceBackend::new(
+                Arc::clone(&state.registry),
+                state.registry.pool().workspace_root(),
+                tenant_key,
+                project_id.map(str::to_string),
+            ));
+            Arc::new(McpGatewayEngine::with_backend(project_key, backend))
+        }
     }
 }
 
@@ -351,7 +381,10 @@ fn require_write_role(principal: &FlowPrincipal, request_id: &str) -> Result<(),
     Ok(())
 }
 
-fn ensure_default_policies_seeded(conn: &mut Connection) -> Result<(), rusqlite::Error> {
+fn ensure_default_policies_seeded(
+    conn: &mut Connection,
+    tenant_id: &str,
+) -> Result<(), rusqlite::Error> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     for policy in default_tool_policies() {
         let enabled_int: i64 = if policy.enabled { 1 } else { 0 };
@@ -363,9 +396,10 @@ fn ensure_default_policies_seeded(conn: &mut Connection) -> Result<(), rusqlite:
             0
         };
         tx.execute(
-            "INSERT OR IGNORE INTO mcp_tool_policies (tool_name, permission_tier, enabled, mcp_callable, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT OR IGNORE INTO mcp_tool_policies (tenant_id, tool_name, permission_tier, enabled, mcp_callable, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
+                tenant_id,
                 policy.tool_name,
                 policy.permission_tier.as_str(),
                 enabled_int,
@@ -377,7 +411,10 @@ fn ensure_default_policies_seeded(conn: &mut Connection) -> Result<(), rusqlite:
     tx.commit()
 }
 
-fn load_tool_policies(conn: &Connection) -> Result<Vec<ToolPolicyRecord>, rusqlite::Error> {
+fn load_tool_policies(
+    conn: &Connection,
+    tenant_id: &str,
+) -> Result<Vec<ToolPolicyRecord>, rusqlite::Error> {
     let desc_map: HashMap<String, String> = default_tool_policies()
         .into_iter()
         .map(|p| (p.tool_name, p.description))
@@ -385,6 +422,7 @@ fn load_tool_policies(conn: &Connection) -> Result<Vec<ToolPolicyRecord>, rusqli
     let mut stmt = conn.prepare(
         "SELECT tool_name, permission_tier, enabled, mcp_callable, updated_at
          FROM mcp_tool_policies
+         WHERE tenant_id = ?1
          ORDER BY
             CASE permission_tier
                 WHEN 'READ_ONLY' THEN 1
@@ -394,7 +432,7 @@ fn load_tool_policies(conn: &Connection) -> Result<Vec<ToolPolicyRecord>, rusqli
             END,
             tool_name ASC",
     )?;
-    let rows = stmt.query_map([], |row| {
+    let rows = stmt.query_map(params![tenant_id], |row| {
         let tool_name: String = row.get(0)?;
         let tier_raw: String = row.get(1)?;
         let enabled: i64 = row.get(2)?;
@@ -436,6 +474,7 @@ fn policy_to_dto(rec: &ToolPolicyRecord) -> McpToolPolicyDto {
 }
 
 struct ActivityInsert<'a> {
+    tenant_id: &'a str,
     project_id: Option<&'a str>,
     actor_kind: &'a str,
     host_client: &'a str,
@@ -458,11 +497,12 @@ fn insert_activity_log_immediate(
     let now = Utc::now().timestamp_millis();
     tx.execute(
         "INSERT INTO mcp_external_activity_logs
-            (id, project_id, actor_kind, host_client, method_name, tool_name, permission_tier,
+            (id, tenant_id, project_id, actor_kind, host_client, method_name, tool_name, permission_tier,
              status, jsonrpc_code, latency_ms, idempotency_key, summary, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             id,
+            entry.tenant_id,
             entry.project_id,
             entry.actor_kind,
             entry.host_client,
@@ -707,13 +747,13 @@ pub async fn handle_mcp_rpc(
         .map(str::to_string);
 
     let engine = resolve_scoped_mcp_engine(
-        state.registry.pool().workspace_root(),
+        &state,
         &principal.tenant_id,
         project_id.as_deref(),
     );
     if let Ok(mut conn) = state.registry.pool().connection() {
-        let _ = ensure_default_policies_seeded(&mut conn);
-        if let Ok(policies) = load_tool_policies(&conn) {
+        let _ = ensure_default_policies_seeded(&mut conn, &principal.tenant_id);
+        if let Ok(policies) = load_tool_policies(&conn, &principal.tenant_id) {
             engine.sync_tool_policies(&policies);
         }
     }
@@ -724,6 +764,7 @@ pub async fn handle_mcp_rpc(
         let _ = insert_activity_log_immediate(
             &mut conn,
             ActivityInsert {
+                tenant_id: &principal.tenant_id,
                 project_id: project_id.as_deref(),
                 actor_kind: actor.as_str(),
                 host_client: &host_client,
@@ -742,7 +783,7 @@ pub async fn handle_mcp_rpc(
     let wants_sse = headers
         .get(header::ACCEPT)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.contains("text/event-stream"));
+        .is_some_and(|v| v.contains("text/event-stream") && !v.contains("application/json"));
 
     if wants_sse {
         let sse_payload = format_sse_event(&outcome.response);
@@ -816,7 +857,7 @@ pub async fn handle_mcp_tools_toggle(
         }
     };
 
-    if let Err(err) = ensure_default_policies_seeded(&mut conn) {
+    if let Err(err) = ensure_default_policies_seeded(&mut conn, &principal.tenant_id) {
         return error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             "INTERNAL_ERROR",
@@ -829,8 +870,8 @@ pub async fn handle_mcp_tools_toggle(
 
     let existing: Option<(String, i64, i64)> = conn
         .query_row(
-            "SELECT permission_tier, enabled, mcp_callable FROM mcp_tool_policies WHERE tool_name = ?1",
-            params![req.tool_name],
+            "SELECT permission_tier, enabled, mcp_callable FROM mcp_tool_policies WHERE tenant_id = ?1 AND tool_name = ?2",
+            params![principal.tenant_id, req.tool_name],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()
@@ -855,6 +896,7 @@ pub async fn handle_mcp_tools_toggle(
         let _ = insert_activity_log_immediate(
             &mut conn,
             ActivityInsert {
+                tenant_id: &principal.tenant_id,
                 project_id: None,
                 actor_kind: ActorKind::McpClient.as_str(),
                 host_client: &extract_host_client_label(&headers),
@@ -896,11 +938,12 @@ pub async fn handle_mcp_tools_toggle(
     let update_res = (|| -> Result<(), rusqlite::Error> {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
-            "UPDATE mcp_tool_policies SET enabled = ?1, mcp_callable = ?2, updated_at = ?3 WHERE tool_name = ?4",
+            "UPDATE mcp_tool_policies SET enabled = ?1, mcp_callable = ?2, updated_at = ?3 WHERE tenant_id = ?4 AND tool_name = ?5",
             params![
                 if next_enabled { 1 } else { 0 },
                 if next_callable { 1 } else { 0 },
                 now,
+                principal.tenant_id,
                 req.tool_name
             ],
         )?;
@@ -918,7 +961,7 @@ pub async fn handle_mcp_tools_toggle(
         );
     }
 
-    let policies = load_tool_policies(&conn).unwrap_or_default();
+    let policies = load_tool_policies(&conn, &principal.tenant_id).unwrap_or_default();
     sync_workspace_mcp_policies(state.registry.pool().workspace_root(), &policies);
     let updated = policies
         .iter()
@@ -1030,8 +1073,8 @@ pub async fn handle_mcp_install(
                 conn.query_row(
                     "SELECT id, config_path, backup_path, before_sha256, after_sha256
                  FROM mcp_host_install_backups
-                 WHERE id = ?1 AND host_id = ?2 AND rolled_back = 0",
-                    params![bid, host.as_str()],
+                 WHERE tenant_id = ?1 AND id = ?2 AND host_id = ?3 AND rolled_back = 0",
+                    params![principal.tenant_id, bid, host.as_str()],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
                 )
                 .optional()
@@ -1040,9 +1083,9 @@ pub async fn handle_mcp_install(
                 conn.query_row(
                     "SELECT id, config_path, backup_path, before_sha256, after_sha256
                  FROM mcp_host_install_backups
-                 WHERE host_id = ?1 AND rolled_back = 0
+                 WHERE tenant_id = ?1 AND host_id = ?2 AND rolled_back = 0
                  ORDER BY created_at DESC LIMIT 1",
-                    params![host.as_str()],
+                    params![principal.tenant_id, host.as_str()],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
                 )
                 .optional()
@@ -1076,8 +1119,8 @@ pub async fn handle_mcp_install(
         let mark_res = (|| -> Result<(), rusqlite::Error> {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
             tx.execute(
-                "UPDATE mcp_host_install_backups SET rolled_back = 1 WHERE id = ?1",
-                params![backup_id],
+                "UPDATE mcp_host_install_backups SET rolled_back = 1 WHERE tenant_id = ?1 AND id = ?2",
+                params![principal.tenant_id, backup_id],
             )?;
             tx.commit()
         })();
@@ -1095,6 +1138,7 @@ pub async fn handle_mcp_install(
         let _ = insert_activity_log_immediate(
             &mut conn,
             ActivityInsert {
+                tenant_id: &principal.tenant_id,
                 project_id: None,
                 actor_kind: logged_actor.as_str(),
                 host_client: host.as_str(),
@@ -1166,10 +1210,11 @@ pub async fn handle_mcp_install(
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
             "INSERT INTO mcp_host_install_backups
-                (id, host_id, config_path, backup_path, before_sha256, after_sha256, rolled_back, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)",
+                (id, tenant_id, host_id, config_path, backup_path, before_sha256, after_sha256, rolled_back, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8)",
             params![
                 receipt.backup_id,
+                principal.tenant_id,
                 receipt.host_id,
                 receipt.config_path,
                 receipt.backup_path,
@@ -1194,6 +1239,7 @@ pub async fn handle_mcp_install(
     let _ = insert_activity_log_immediate(
         &mut conn,
         ActivityInsert {
+            tenant_id: &principal.tenant_id,
             project_id: None,
             actor_kind: logged_actor.as_str(),
             host_client: host.as_str(),
@@ -1296,14 +1342,15 @@ pub async fn handle_mcp_external_activity(
     Query(query): Query<McpExternalActivityQuery>,
 ) -> Response {
     let request_id = extract_request_id(&headers);
-    if let Err(resp) = resolve_principal(
+    let principal = match resolve_principal(
         caller.as_ref().map(|e| &e.0),
         principal_ext.as_ref().map(|e| &e.0),
         &headers,
         &request_id,
     ) {
-        return resp;
-    }
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
 
     let mut conn = match state.registry.pool().connection() {
         Ok(c) => c,
@@ -1319,7 +1366,7 @@ pub async fn handle_mcp_external_activity(
         }
     };
 
-    if let Err(err) = ensure_default_policies_seeded(&mut conn) {
+    if let Err(err) = ensure_default_policies_seeded(&mut conn, &principal.tenant_id) {
         return error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             "INTERNAL_ERROR",
@@ -1330,7 +1377,7 @@ pub async fn handle_mcp_external_activity(
         );
     }
 
-    let policies_raw = load_tool_policies(&conn).unwrap_or_default();
+    let policies_raw = load_tool_policies(&conn, &principal.tenant_id).unwrap_or_default();
     sync_workspace_mcp_policies(state.registry.pool().workspace_root(), &policies_raw);
     let policies: Vec<McpToolPolicyDto> = policies_raw.iter().map(policy_to_dto).collect();
 
@@ -1350,8 +1397,9 @@ pub async fn handle_mcp_external_activity(
         .filter(|s| !s.is_empty());
 
     let activities =
-        query_activity_logs(&conn, limit, host_filter, status_filter).unwrap_or_default();
-    let backups = query_host_backups(&conn).unwrap_or_default();
+        query_activity_logs(&conn, &principal.tenant_id, limit, host_filter, status_filter)
+            .unwrap_or_default();
+    let backups = query_host_backups(&conn, &principal.tenant_id).unwrap_or_default();
 
     let home_base = resolve_home_base(state.registry.pool().workspace_root());
     let supported = list_supported_hosts(Some(&home_base));
@@ -1391,6 +1439,7 @@ pub async fn handle_mcp_external_activity(
 
 fn query_activity_logs(
     conn: &Connection,
+    tenant_id: &str,
     limit: i64,
     host_filter: Option<&str>,
     status_filter: Option<&str>,
@@ -1399,12 +1448,13 @@ fn query_activity_logs(
         "SELECT id, project_id, actor_kind, host_client, method_name, tool_name,
                 permission_tier, status, jsonrpc_code, latency_ms, idempotency_key, summary, created_at
          FROM mcp_external_activity_logs
-         WHERE (?1 IS NULL OR host_client = ?1)
-           AND (?2 IS NULL OR status = ?2)
+         WHERE tenant_id = ?1
+           AND (?2 IS NULL OR host_client = ?2)
+           AND (?3 IS NULL OR status = ?3)
          ORDER BY created_at DESC
-         LIMIT ?3",
+         LIMIT ?4",
     )?;
-    let rows = stmt.query_map(params![host_filter, status_filter, limit], |row| {
+    let rows = stmt.query_map(params![tenant_id, host_filter, status_filter, limit], |row| {
         Ok(McpExternalActivityDto {
             id: row.get(0)?,
             project_id: row.get(1)?,
@@ -1428,14 +1478,18 @@ fn query_activity_logs(
     Ok(out)
 }
 
-fn query_host_backups(conn: &Connection) -> Result<Vec<McpHostBackupDto>, rusqlite::Error> {
+fn query_host_backups(
+    conn: &Connection,
+    tenant_id: &str,
+) -> Result<Vec<McpHostBackupDto>, rusqlite::Error> {
     let mut stmt = conn.prepare(
         "SELECT id, host_id, config_path, backup_path, before_sha256, after_sha256, rolled_back, created_at
          FROM mcp_host_install_backups
+         WHERE tenant_id = ?1
          ORDER BY created_at DESC
          LIMIT 50",
     )?;
-    let rows = stmt.query_map([], |row| {
+    let rows = stmt.query_map(params![tenant_id], |row| {
         let rb: i64 = row.get(6)?;
         Ok(McpHostBackupDto {
             id: row.get(0)?,
@@ -1455,8 +1509,21 @@ fn query_host_backups(conn: &Connection) -> Result<Vec<McpHostBackupDto>, rusqli
     Ok(out)
 }
 
+async fn handle_mcp_streamable_get() -> Response {
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "transport": "streamable-http",
+            "protocolVersion": mcp_gateway::MCP_PROTOCOL_VERSION,
+            "endpoint": "/mcp"
+        })),
+    )
+        .into_response()
+}
+
 pub fn mcp_gateway_router() -> Router<DaemonAppState> {
     Router::new()
+        .route("/mcp", post(handle_mcp_rpc).get(handle_mcp_streamable_get))
         .route("/api/v1/mcp/rpc", post(handle_mcp_rpc))
         .route("/api/v1/mcp/install", post(handle_mcp_install))
         .route("/api/v1/mcp/tools/toggle", post(handle_mcp_tools_toggle))

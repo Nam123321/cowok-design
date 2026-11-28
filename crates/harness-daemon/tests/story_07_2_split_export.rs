@@ -248,7 +248,26 @@ async fn it_07_2_02_vector_pdf_developer_handoff_and_plugin_isolated_pptx_fallba
     .await;
     assert_eq!(st_dev, StatusCode::OK);
     assert_eq!(dev_res["data"]["audienceMode"], json!("DEVELOPER_HANDOFF"));
-    assert_eq!(dev_res["data"]["files"].as_array().unwrap().len(), 5);
+    let dev_files = dev_res["data"]["files"].as_array().unwrap();
+    assert!(dev_files.len() >= 15, "Expected canonical 5 + multi-page/specs files, got {}", dev_files.len());
+    let paths: Vec<&str> = dev_files.iter().filter_map(|f| f["path"].as_str()).collect();
+    assert_eq!(
+        &paths[..5],
+        &[
+            "DESIGN_TOKENS.css",
+            "DESIGN_TOKENS.json",
+            "SPEC.md",
+            "Screen.tsx",
+            "flow.e2e.spec.ts"
+        ]
+    );
+    assert!(paths.contains(&"specs/01_PRODUCT_BRIEF.md"));
+    assert!(paths.contains(&"specs/USERFLOW_E2E.md"));
+    assert!(paths.contains(&"specs/UX_PATTERNS.md"));
+    assert!(paths.contains(&"fe-data-contract.ts"));
+    assert!(paths.contains(&"icon-manifest.json"));
+    assert!(paths.contains(&"DECISION_LOG.md"));
+    assert!(paths.iter().any(|p| p.starts_with("screens/") && p.ends_with(".html")));
 }
 
 #[tokio::test]

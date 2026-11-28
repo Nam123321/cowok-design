@@ -143,7 +143,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         command: "codex",
         category: CliAdapterCategory::Cli,
         prompt_transport: PromptTransport::StdinFd,
-        base_args: &["exec", "-"],
+        base_args: &["exec", "--skip-git-repo-check", "-"],
         model_flag: Some("--model"),
         sandbox_flags: &["--sandbox", "read-only"],
         env_keys: &["OPENAI_API_KEY", "CODEX_API_KEY"],
@@ -157,16 +157,24 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         command: "agy",
         category: CliAdapterCategory::Ide,
         prompt_transport: PromptTransport::StdinFd,
-        base_args: &["run", "--stdin"],
+        base_args: &[
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--disable-slash-commands",
+        ],
         model_flag: Some("--model"),
-        sandbox_flags: &["--sandbox"],
+        sandbox_flags: &[],
         env_keys: &["GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTIGRAVITY_API_KEY"],
         config_subpaths: &[
+            ".gemini/antigravity-cli/jetski_state.pbtxt",
+            ".gemini/antigravity/antigravity_state.pbtxt",
             ".gemini/oauth_creds.json",
             ".gemini/antigravity/mcp_config.json",
         ],
         supports_mcp_config: true,
-        default_model: "gemini-2.5-pro",
+        default_model: "gemini-4-neon-high",
     },
     CliAdapterSpec {
         id: "gemini",
@@ -176,14 +184,14 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         prompt_transport: PromptTransport::StdinFd,
         base_args: &["--output-format", "text"],
         model_flag: Some("--model"),
-        sandbox_flags: &["--sandbox"],
+        sandbox_flags: &[],
         env_keys: &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
         config_subpaths: &[
             ".gemini/oauth_creds.json",
             ".config/gemini/oauth_creds.json",
         ],
         supports_mcp_config: true,
-        default_model: "gemini-2.5-pro",
+        default_model: "gemini-3.8-flash",
     },
     CliAdapterSpec {
         id: "cursor",
@@ -677,8 +685,12 @@ impl CliAdapterRegistry {
             prompt_transport: spec.prompt_transport,
             working_dir: None,
             extra_env: Vec::new(),
-            timeout_ms: timeout_ms.clamp(500, 120_000),
-            max_output_bytes: 512 * 1024,
+            timeout_ms: timeout_ms.clamp(500, 180_000),
+            max_output_bytes: if spec.id == "agy" {
+                4 * 1024 * 1024
+            } else {
+                512 * 1024
+            },
             redact_secrets: Vec::new(),
         })
     }

@@ -67,7 +67,24 @@ const SubChatBody: React.FC<{
     <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: "6px", padding: "6px 10px", minHeight: 0 }}>
       <div data-testid="studio-subchat-messages" style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "4px", fontSize: "11px" }}>
         {messages.map((msg) => (
-          <div key={msg.id} style={{ alignSelf: msg.role === "user" ? "flex-end" : "flex-start", backgroundColor: msg.role === "user" ? "var(--bg-selected)" : "var(--bg-subtle)", color: "var(--text-primary)", padding: "4px 8px", borderRadius: "var(--radius-sm)", maxWidth: "92%" }}>
+          <div
+            key={msg.id}
+            role={msg.isError ? "alert" : undefined}
+            data-testid={msg.isError ? "studio-subchat-error-banner" : undefined}
+            style={{
+              alignSelf: msg.role === "user" ? "flex-end" : "flex-start",
+              backgroundColor: msg.isError
+                ? "var(--state-danger-soft)"
+                : msg.role === "user"
+                  ? "var(--bg-selected)"
+                  : "var(--bg-subtle)",
+              color: msg.isError ? "var(--state-danger)" : "var(--text-primary)",
+              border: msg.isError ? "1px solid var(--state-danger)" : "none",
+              padding: "4px 8px",
+              borderRadius: "var(--radius-sm)",
+              maxWidth: "92%",
+            }}
+          >
             {msg.text}
           </div>
         ))}

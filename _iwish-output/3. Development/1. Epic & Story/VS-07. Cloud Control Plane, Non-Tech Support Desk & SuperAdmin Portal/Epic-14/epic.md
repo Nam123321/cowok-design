@@ -42,3 +42,19 @@ links_to:
 | **6. Architectural Depth & Leverage** | `9.6/10` | Phục vụ đồng bộ cả 4 kênh phân phối + 5 nền tảng Plugin (`Cowok.ai`, `Claude`, `Codex`, `Antigravity`, `Cursor`) |
 | **7. UX Empathy** | `9.7/10` | Non-tech báo lỗi/gửi yêu cầu trong 1 chạm ngay trên Workbench, hoàn toàn không cần GitHub |
 | **TOTAL AVERAGE** | **9.56/10** | **PASSED (>= 8.5/10)** |
+
+| Story ID | Title | Dependencies | Status |
+|---|---|---|---|
+| [Story-14.1](./Story-14.1/story.md) | Client Edge — In-App Non-Tech Support/Request Drawer (No-GitHub), Zero-PII Diagnostic Scrubber & Multi-Channel Telemetry Outbox | 04.6, 08.5 | completed |
+| [Story-14.2](./Story-14.2/story.md) | Cloud Ingestion API & SuperAdmin Portal MVP — OIDC/MFA/RBAC, 2-Way Non-Tech Helpdesk, Feature Request Clustering, Activation Funnel & Crash Center | 14.1 | completed |
+| [Story-14.3](./Story-14.3/story.md) | 4-Channel Distribution Ops — Canary Rollout, Ed25519 Signed Updater & Skill Quarantine Advisory, Offline Licenses & Cowok.ai Federation | 14.2, 08.6 | completed |
+| Story ID | Title | Dependencies | Status |
+|---|---|---|---|
+| [Story-14.1](./Story-14.1/story.md) | Client Edge — In-App Non-Tech Support/Request Drawer (No-GitHub), Zero-PII Diagnostic Scrubber & Multi-Channel Telemetry Outbox | 04.6, 08.5 | completed |
+| [Story-14.2](./Story-14.2/story.md) | Cloud Ingestion API & SuperAdmin Portal MVP — OIDC/MFA/RBAC, 2-Way Non-Tech Helpdesk, Feature Request Clustering, Activation Funnel & Crash Center | 14.1 | completed |
+| [Story-14.3](./Story-14.3/story.md) | 4-Channel Distribution Ops — Canary Rollout, Ed25519 Signed Updater & Skill Quarantine Advisory, Offline Licenses & Cowok.ai Federation | 14.2, 08.6 | completed |
+| Story ID | Title | Dependencies | Status |
+|---|---|---|---|
+| [Story-14.1](./Story-14.1/story.md) | Client Edge — In-App Non-Tech Support/Request Drawer (No-GitHub), Zero-PII Diagnostic Scrubber & Multi-Channel Telemetry Outbox | 04.6, 08.5 | completed |
+| [Story-14.2](./Story-14.2/story.md) | Cloud Ingestion API & SuperAdmin Portal MVP — OIDC/MFA/RBAC, 2-Way Non-Tech Helpdesk, Feature Request Clustering, Activation Funnel & Crash Center | 14.1 | completed |
+| [Story-14.3](./Story-14.3/story.md) | 4-Channel Distribution Ops — Canary Rollout, Ed25519 Signed Updater & Skill Quarantine Advisory, Offline Licenses & Cowok.ai Federation | 14.2, 08.6 | completed |

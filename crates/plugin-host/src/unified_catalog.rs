@@ -11,7 +11,9 @@
 // @story 08.7
 // @implements AC-01, AC-02, AC-05
 
-use crate::default_mount::{mount_default_design_craft_plugin, mount_design_craft_bundle_at};
+use crate::default_mount::{
+    mount_default_design_craft_plugin, mount_design_craft_bundle_at, OptionalPeerSpec,
+};
 use crate::repackager::security_scanner::scan_skill_markdown_safety;
 use crate::validator::{estimate_token_count, parse_and_validate_skill_frontmatter};
 use rusqlite::{params, Connection};
@@ -86,6 +88,68 @@ pub struct UnifiedSkillEntry {
     pub inline_body: Option<String>,
 }
 
+fn default_local_jit_kind() -> String {
+    "local-jit-pack".to_string()
+}
+
+fn default_skill_entry() -> String {
+    "SKILL.md".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptionalJitPackManifest {
+    pub id: String,
+    #[serde(default = "default_local_jit_kind")]
+    pub kind: String,
+    pub version: String,
+    pub title: String,
+    pub description: String,
+    #[serde(default = "default_skill_entry")]
+    pub skill_entry: String,
+    #[serde(default)]
+    pub triggers: Vec<String>,
+    #[serde(default)]
+    pub negative_keywords: Vec<String>,
+    #[serde(default)]
+    pub default_opt_in: bool,
+    #[serde(default)]
+    pub reference_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptionalPeerCatalogMeta {
+    pub pack_id: String,
+    pub kind: String,
+    pub active: bool,
+    pub jit_injected: bool,
+    #[serde(default)]
+    pub default_opt_in: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub negative_keywords: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jit_token_estimate: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JitPackEvaluation {
+    pub pack_id: String,
+    pub active: bool,
+    pub jit_injected: bool,
+    pub matched_triggers: Vec<String>,
+    pub blocked_by_negative_keywords: Vec<String>,
+    pub token_estimate: usize,
+    pub reference_paths: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnifiedSkillCatalogSnapshot {
@@ -95,6 +159,8 @@ pub struct UnifiedSkillCatalogSnapshot {
     pub bucket_counts: BTreeMap<SkillSourceBucket, usize>,
     pub skills: Vec<UnifiedSkillEntry>,
     pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub optional_peers: Vec<OptionalPeerCatalogMeta>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -104,6 +170,134 @@ pub struct SkillMatchResult {
     pub bucket: SkillSourceBucket,
     pub score: f64,
     pub matched_terms: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesignLessonSummary {
+    pub slug: String,
+    pub title: String,
+    pub rel_path: String,
+}
+
+pub fn discover_design_lessons(repo_root: &Path) -> Vec<DesignLessonSummary> {
+    let base_candidates = [
+        repo_root.join(CANONICAL_DESIGN_CRAFT_RELATIVE_DIR).join("lessons"),
+        repo_root
+            .join(crate::default_mount::DESIGN_CRAFT_RELATIVE_DIR)
+            .join("lessons"),
+    ];
+    for dir in base_candidates {
+        let Ok(meta) = std::fs::symlink_metadata(&dir) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        let Ok(canon_dir) = std::fs::canonicalize(&dir) else {
+            continue;
+        };
+        let Ok(read_dir) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut out = Vec::new();
+        for entry in read_dir.flatten() {
+            let p = entry.path();
+            let Ok(m) = std::fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if m.file_type().is_symlink() || !m.is_file() {
+                continue;
+            }
+            #[cfg(unix)]
+            if m.nlink() != 1 {
+                continue;
+            }
+            if p.extension().and_then(|e| e.to_str()) != Some("md") {
+                continue;
+            }
+            let Ok(cp) = std::fs::canonicalize(&p) else {
+                continue;
+            };
+            if !cp.starts_with(&canon_dir) {
+                continue;
+            }
+            let Some(fname) = p.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let slug = fname.strip_suffix(".md").unwrap_or(fname).to_string();
+            let title = read_confined_file_nofollow_bounded(&dir, fname)
+                .ok()
+                .and_then(|txt| {
+                    txt.lines()
+                        .find(|l| l.trim_start().starts_with('#'))
+                        .map(|l| l.trim_start_matches('#').trim().to_string())
+                })
+                .unwrap_or_else(|| slug.clone());
+            out.push(DesignLessonSummary {
+                slug,
+                title,
+                rel_path: format!("lessons/{fname}"),
+            });
+        }
+        out.sort_by(|a, b| a.slug.cmp(&b.slug));
+        if !out.is_empty() {
+            return out;
+        }
+    }
+    Vec::new()
+}
+
+pub fn read_design_lesson_by_slug(
+    repo_root: &Path,
+    slug: &str,
+) -> Result<(DesignLessonSummary, String), UnifiedCatalogError> {
+    let trimmed = slug.trim().strip_suffix(".md").unwrap_or(slug.trim());
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(UnifiedCatalogError::PathTraversal(slug.to_string()));
+    }
+    let fname = format!("{trimmed}.md");
+    for base in [
+        repo_root.join(CANONICAL_DESIGN_CRAFT_RELATIVE_DIR).join("lessons"),
+        repo_root
+            .join(crate::default_mount::DESIGN_CRAFT_RELATIVE_DIR)
+            .join("lessons"),
+    ] {
+        if !base.is_dir() {
+            continue;
+        }
+        if let Ok(content) = read_confined_file_nofollow_bounded(&base, &fname) {
+            scan_skill_markdown_safety(&fname, &content).map_err(|e| {
+                UnifiedCatalogError::SafetyViolation {
+                    skill_id: format!("lessons/{fname}"),
+                    reason: e.to_string(),
+                }
+            })?;
+            let title = content
+                .lines()
+                .find(|l| l.trim_start().starts_with('#'))
+                .map(|l| l.trim_start_matches('#').trim().to_string())
+                .unwrap_or_else(|| trimmed.to_string());
+            return Ok((
+                DesignLessonSummary {
+                    slug: trimmed.to_string(),
+                    title,
+                    rel_path: format!("lessons/{fname}"),
+                },
+                content,
+            ));
+        }
+    }
+    Err(UnifiedCatalogError::ReferenceNotFound(format!(
+        "lessons/{fname}"
+    )))
 }
 
 #[derive(Debug, Error)]
@@ -133,12 +327,25 @@ pub enum UnifiedCatalogError {
 }
 
 #[derive(Debug, Clone)]
+struct DiscoveredOptionalJitPack {
+    manifest: OptionalJitPackManifest,
+    local_path: String,
+    pack_dir: PathBuf,
+    skill_rel_path: String,
+    skill_sha256: String,
+    jit_token_estimate: usize,
+    reference_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
 pub struct UnifiedSkillCatalog {
     entries: Vec<UnifiedSkillEntry>,
     warnings: Vec<String>,
     catalog_sha256: String,
     zone1_tier1_index: String,
     tier1_index_sha256: String,
+    optional_peers: Vec<OptionalPeerSpec>,
+    optional_packs: Vec<DiscoveredOptionalJitPack>,
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -1132,6 +1339,263 @@ fn expand_multilingual_query_terms(query: &str) -> Vec<String> {
     terms
 }
 
+fn is_valid_optional_pack_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn contains_folded_phrase(folded_haystack: &str, raw_phrase: &str) -> bool {
+    let phrase = fold_vietnamese_ascii(raw_phrase);
+    let trimmed = phrase.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let hay_bytes = folded_haystack.as_bytes();
+    let trimmed_bytes = trimmed.as_bytes();
+    let starts_alnum = trimmed_bytes
+        .first()
+        .is_some_and(|b| b.is_ascii_alphanumeric());
+    let ends_alnum = trimmed_bytes
+        .last()
+        .is_some_and(|b| b.is_ascii_alphanumeric());
+
+    let last_word = trimmed
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .rfind(|s| !s.is_empty())
+        .unwrap_or("");
+    let allow_english_plural = ends_alnum
+        && last_word.len() >= 3
+        && last_word.bytes().all(|b| b.is_ascii_alphabetic())
+        && !last_word.ends_with('s');
+
+    let mut start = 0usize;
+    while let Some(rel) = folded_haystack[start..].find(trimmed) {
+        let abs = start + rel;
+        let end = abs + trimmed.len();
+        let left_ok = !starts_alnum || abs == 0 || !hay_bytes[abs - 1].is_ascii_alphanumeric();
+        let right_ok =
+            if !ends_alnum || end == hay_bytes.len() || !hay_bytes[end].is_ascii_alphanumeric() {
+                true
+            } else if allow_english_plural {
+            let s_plural = hay_bytes.get(end) == Some(&b's')
+                && (end + 1 == hay_bytes.len() || !hay_bytes[end + 1].is_ascii_alphanumeric());
+            let es_plural = hay_bytes.get(end..end + 2) == Some(b"es")
+                && (end + 2 == hay_bytes.len() || !hay_bytes[end + 2].is_ascii_alphanumeric());
+            s_plural || es_plural
+        } else {
+            false
+        };
+        if left_ok && right_ok {
+            return true;
+        }
+        start = abs + trimmed.len();
+    }
+    false
+}
+
+fn discover_optional_jit_packs(
+    bundle_dir: &Path,
+    warnings: &mut Vec<String>,
+) -> Vec<DiscoveredOptionalJitPack> {
+    let packs_root = bundle_dir.join("optional-packs");
+    let Ok(root_meta) = std::fs::symlink_metadata(&packs_root) else {
+        return Vec::new();
+    };
+    if root_meta.file_type().is_symlink() {
+        warnings.push(format!(
+            "Symlink optional-packs/ directory rejected by path jail: {}",
+            packs_root.display()
+        ));
+        return Vec::new();
+    }
+    if !root_meta.is_dir() {
+        return Vec::new();
+    }
+    let Ok(canonical_bundle) = std::fs::canonicalize(bundle_dir) else {
+        return Vec::new();
+    };
+    let Ok(canonical_packs_root) = std::fs::canonicalize(&packs_root) else {
+        return Vec::new();
+    };
+    if !canonical_packs_root.starts_with(&canonical_bundle) {
+        warnings.push(format!(
+            "optional-packs/ escaped design-craft canonical root: {}",
+            packs_root.display()
+        ));
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(&packs_root) else {
+        return Vec::new();
+    };
+    let mut pack_dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    pack_dirs.sort();
+
+    let mut discovered = Vec::new();
+    let mut seen_pack_ids = BTreeSet::new();
+    for pack_dir in pack_dirs {
+        let Ok(dir_meta) = std::fs::symlink_metadata(&pack_dir) else {
+            continue;
+        };
+        if dir_meta.file_type().is_symlink() {
+            warnings.push(format!(
+                "Symlink optional pack directory rejected: {}",
+                pack_dir.display()
+            ));
+            continue;
+        }
+        if !dir_meta.is_dir() {
+            continue;
+        }
+        let Ok(canonical_pack) = std::fs::canonicalize(&pack_dir) else {
+            continue;
+        };
+        if !canonical_pack.starts_with(&canonical_packs_root) {
+            warnings.push(format!(
+                "Optional pack escaped optional-packs/ jail: {}",
+                pack_dir.display()
+            ));
+            continue;
+        }
+
+        let manifest_raw = match read_confined_file_nofollow_bounded(&pack_dir, "manifest.json") {
+            Ok(raw) => raw,
+            Err(e) => {
+                warnings.push(format!(
+                    "Isolated optional pack '{}' manifest error: {e}",
+                    pack_dir.display()
+                ));
+                continue;
+            }
+        };
+        let mut manifest: OptionalJitPackManifest = match serde_json::from_str(&manifest_raw) {
+            Ok(m) => m,
+            Err(e) => {
+                warnings.push(format!(
+                    "Isolated invalid optional pack manifest in '{}': {e}",
+                    pack_dir.display()
+                ));
+                continue;
+            }
+        };
+        if !is_valid_optional_pack_id(&manifest.id) {
+            warnings.push(format!(
+                "Isolated optional pack with invalid id '{}'",
+                manifest.id
+            ));
+            continue;
+        }
+        if manifest.kind != "local-jit-pack" {
+            warnings.push(format!(
+                "Isolated optional pack '{}' with invalid kind '{}' (expected 'local-jit-pack')",
+                manifest.id, manifest.kind
+            ));
+            continue;
+        }
+        if !seen_pack_ids.insert(manifest.id.clone()) {
+            warnings.push(format!(
+                "Isolated duplicate optional pack id '{}' in '{}'",
+                manifest.id,
+                pack_dir.display()
+            ));
+            continue;
+        }
+
+        let skill_rel = if manifest.skill_entry.trim().is_empty() {
+            "SKILL.md".to_string()
+        } else {
+            manifest.skill_entry.trim().to_string()
+        };
+        let skill_raw = match read_confined_file_nofollow_bounded(&pack_dir, &skill_rel) {
+            Ok(s) => s,
+            Err(e) => {
+                warnings.push(format!(
+                    "Isolated optional pack '{}' missing/unsafe {}: {e}",
+                    manifest.id, skill_rel
+                ));
+                continue;
+            }
+        };
+        if let Err(e) = parse_and_validate_skill_frontmatter(&skill_raw) {
+            warnings.push(format!(
+                "Isolated optional pack '{}' invalid SKILL.md frontmatter: {e}",
+                manifest.id
+            ));
+            continue;
+        }
+        if let Err(e) = scan_skill_markdown_safety(&skill_rel, &skill_raw) {
+            warnings.push(format!(
+                "Isolated optional pack '{}' unsafe SKILL.md: {e}",
+                manifest.id
+            ));
+            continue;
+        }
+
+        let mut invalid_declared_ref = false;
+        for declared_ref in &manifest.reference_paths {
+            let trimmed_ref = declared_ref.trim();
+            if !trimmed_ref.starts_with("references/")
+                || !trimmed_ref.ends_with(".md")
+                || extract_safe_relative_segments(trimmed_ref).is_err()
+            {
+                warnings.push(format!(
+                    "Isolated optional pack '{}' invalid/unsafe referencePath '{}'",
+                    manifest.id, declared_ref
+                ));
+                invalid_declared_ref = true;
+                break;
+            }
+            match read_confined_file_nofollow_bounded(&pack_dir, trimmed_ref) {
+                Ok(content) => {
+                    if let Err(e) = scan_skill_markdown_safety(trimmed_ref, &content) {
+                        warnings.push(format!(
+                            "Isolated optional pack '{}' unsafe reference '{}': {e}",
+                            manifest.id, trimmed_ref
+                        ));
+                        invalid_declared_ref = true;
+                        break;
+                    }
+                }
+                Err(e) => {
+                    warnings.push(format!(
+                        "Isolated optional pack '{}' unreadable reference '{}': {e}",
+                        manifest.id, trimmed_ref
+                    ));
+                    invalid_declared_ref = true;
+                    break;
+                }
+            }
+        }
+        if invalid_declared_ref {
+            continue;
+        }
+
+        let reference_paths = discover_reference_paths(&pack_dir, &canonical_pack, warnings);
+        manifest.reference_paths = reference_paths.clone();
+        let dir_name = pack_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&manifest.id);
+        let skill_sha256 = sha256_hex(skill_raw.as_bytes());
+        let jit_token_estimate = estimate_token_count(&skill_raw);
+
+        discovered.push(DiscoveredOptionalJitPack {
+            local_path: format!("optional-packs/{dir_name}"),
+            manifest,
+            pack_dir,
+            skill_rel_path: skill_rel,
+            skill_sha256,
+            jit_token_estimate,
+            reference_paths,
+        });
+    }
+
+    discovered.sort_by(|a, b| a.manifest.id.cmp(&b.manifest.id));
+    discovered
+}
+
 impl UnifiedSkillCatalog {
     /// Dynamically discovers all skills across the 4 canonical buckets with `O_NOFOLLOW`,
     /// canonical path-jail, and per-plugin fault isolation.
@@ -1143,6 +1607,8 @@ impl UnifiedSkillCatalog {
     ) -> Self {
         let mut entries_by_id: BTreeMap<String, UnifiedSkillEntry> = BTreeMap::new();
         let mut warnings: Vec<String> = Vec::new();
+        let mut optional_peers: Vec<OptionalPeerSpec> = Vec::new();
+        let mut optional_packs: Vec<DiscoveredOptionalJitPack> = Vec::new();
 
         // Bucket 1: Canonical Host-Runtime Skills (`packages/host-skills`)
         let host_root = repo_root.join(HOST_SKILLS_RELATIVE_DIR);
@@ -1173,6 +1639,11 @@ impl UnifiedSkillCatalog {
                     &mut entries_by_id,
                     &mut warnings,
                 );
+                optional_peers = mounted.manifest.optional_peers.clone();
+                // Auto-discover Zone-2 optional JIT packs (`optional-packs/*/manifest.json`)
+                // WITHOUT inserting them into `entries_by_id`, keeping `tier1_index_sha256`
+                // 100% byte-identical on baseline/CRUD prompts (`BS-08`).
+                optional_packs = discover_optional_jit_packs(&mounted.bundle_dir, &mut warnings);
             }
             Err(e) => warnings.push(format!(
                 "Default design-craft contract validation warning (isolated): {e}"
@@ -1211,6 +1682,8 @@ impl UnifiedSkillCatalog {
             catalog_sha256,
             zone1_tier1_index,
             tier1_index_sha256,
+            optional_peers,
+            optional_packs,
         }
     }
 
@@ -1238,7 +1711,245 @@ impl UnifiedSkillCatalog {
         &self.zone1_tier1_index
     }
 
+    pub fn optional_packs(&self) -> Vec<OptionalJitPackManifest> {
+        self.optional_packs
+            .iter()
+            .map(|p| p.manifest.clone())
+            .collect()
+    }
+
+    /// Evaluates Zone-2 JIT activation for auto-discovered optional packs (`optional-packs/*/manifest.json`)
+    /// using VI/EN `triggers` and `negative_keywords` guards (`EC-E15-10`).
+    /// Never mutates Zone-1 `tier1_index_sha256`.
+    pub fn evaluate_jit_optional_packs(
+        &self,
+        query: &str,
+        explicit_include_pack_ids: &[&str],
+    ) -> Vec<JitPackEvaluation> {
+        let folded_query = fold_vietnamese_ascii(query);
+        let mut results = Vec::with_capacity(self.optional_packs.len());
+
+        for pack in &self.optional_packs {
+            let explicit_opt_in = explicit_include_pack_ids
+                .iter()
+                .any(|id| id.trim() == pack.manifest.id);
+
+            let mut matched_triggers: Vec<String> = pack
+                .manifest
+                .triggers
+                .iter()
+                .filter(|t| contains_folded_phrase(&folded_query, t))
+                .cloned()
+                .collect();
+            let mut blocked_by: Vec<String> = pack
+                .manifest
+                .negative_keywords
+                .iter()
+                .filter(|nk| contains_folded_phrase(&folded_query, nk))
+                .cloned()
+                .collect();
+
+            // Merge any extra triggers/negativeKeywords declared in plugin.json optionalPeers
+            let peer_opt = self
+                .optional_peers
+                .iter()
+                .find(|p| p.id == pack.manifest.id);
+            if let Some(peer) = peer_opt {
+                for t in &peer.triggers {
+                    if contains_folded_phrase(&folded_query, t) && !matched_triggers.contains(t) {
+                        matched_triggers.push(t.clone());
+                    }
+                }
+                for nk in &peer.negative_keywords {
+                    if contains_folded_phrase(&folded_query, nk) && !blocked_by.contains(nk) {
+                        blocked_by.push(nk.clone());
+                    }
+                }
+            }
+
+            let effective_default_opt_in =
+                pack.manifest.default_opt_in || peer_opt.is_some_and(|p| p.default_opt_in);
+            let active = if explicit_opt_in {
+                true
+            } else if !blocked_by.is_empty() {
+                false
+            } else {
+                !matched_triggers.is_empty() || effective_default_opt_in
+            };
+
+            results.push(JitPackEvaluation {
+                pack_id: pack.manifest.id.clone(),
+                active,
+                jit_injected: active,
+                matched_triggers,
+                blocked_by_negative_keywords: blocked_by,
+                token_estimate: pack.jit_token_estimate,
+                reference_paths: pack.reference_paths.clone(),
+            });
+        }
+        results
+    }
+
+    /// Loads Zone-2 `SKILL.md` body for an auto-discovered optional JIT pack (`O_NOFOLLOW` + SHA-256 verified).
+    pub fn load_optional_pack_body(&self, pack_id: &str) -> Result<String, UnifiedCatalogError> {
+        let pack = self
+            .optional_packs
+            .iter()
+            .find(|p| p.manifest.id == pack_id)
+            .ok_or_else(|| UnifiedCatalogError::SkillNotFound(pack_id.to_string()))?;
+        let body = read_confined_file_nofollow_bounded(&pack.pack_dir, &pack.skill_rel_path)?;
+        let actual_sha = sha256_hex(body.as_bytes());
+        if actual_sha != pack.skill_sha256 {
+            return Err(UnifiedCatalogError::IntegrityMismatch {
+                skill_id: pack_id.to_string(),
+            });
+        }
+        scan_skill_markdown_safety(&pack.skill_rel_path, &body).map_err(|e| {
+            UnifiedCatalogError::SafetyViolation {
+                skill_id: pack_id.to_string(),
+                reason: e.to_string(),
+            }
+        })?;
+        Ok(body)
+    }
+
+    /// Loads a Tier-3 `references/*.md` doc inside an optional JIT pack (`O_NOFOLLOW` + path-jail).
+    pub fn load_optional_pack_reference(
+        &self,
+        pack_id: &str,
+        rel_ref_path: &str,
+    ) -> Result<String, UnifiedCatalogError> {
+        let pack = self
+            .optional_packs
+            .iter()
+            .find(|p| p.manifest.id == pack_id)
+            .ok_or_else(|| UnifiedCatalogError::SkillNotFound(pack_id.to_string()))?;
+        if !rel_ref_path.starts_with("references/") || !rel_ref_path.ends_with(".md") {
+            return Err(UnifiedCatalogError::PathTraversal(rel_ref_path.to_string()));
+        }
+        let content = read_confined_file_nofollow_bounded(&pack.pack_dir, rel_ref_path)?;
+        scan_skill_markdown_safety(rel_ref_path, &content).map_err(|e| {
+            UnifiedCatalogError::SafetyViolation {
+                skill_id: format!("{pack_id}:{rel_ref_path}"),
+                reason: e.to_string(),
+            }
+        })?;
+        Ok(content)
+    }
+
+    /// Returns `optionalPeers` metadata combining `plugin.json` declarations and auto-discovered
+    /// `optional-packs/*/manifest.json` packs with optional JIT trigger evaluation.
+    pub fn optional_peers_metadata(
+        &self,
+        query: Option<&str>,
+        explicit_include_pack_ids: &[&str],
+    ) -> Vec<OptionalPeerCatalogMeta> {
+        let evals = match query.map(str::trim).filter(|q| !q.is_empty()) {
+            Some(q) => self.evaluate_jit_optional_packs(q, explicit_include_pack_ids),
+            None => self
+                .optional_packs
+                .iter()
+                .map(|p| {
+                    let explicit_opt_in = explicit_include_pack_ids
+                        .iter()
+                        .any(|id| id.trim() == p.manifest.id);
+                    let peer_default = self
+                        .optional_peers
+                        .iter()
+                        .find(|peer| peer.id == p.manifest.id)
+                        .is_some_and(|peer| peer.default_opt_in);
+                    let active = explicit_opt_in || p.manifest.default_opt_in || peer_default;
+                    JitPackEvaluation {
+                        pack_id: p.manifest.id.clone(),
+                        active,
+                        jit_injected: active,
+                        matched_triggers: Vec::new(),
+                        blocked_by_negative_keywords: Vec::new(),
+                        token_estimate: p.jit_token_estimate,
+                        reference_paths: p.reference_paths.clone(),
+                    }
+                })
+                .collect(),
+        };
+        let eval_by_id: HashMap<&str, &JitPackEvaluation> =
+            evals.iter().map(|e| (e.pack_id.as_str(), e)).collect();
+
+        let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
+
+        for peer in &self.optional_peers {
+            seen.insert(peer.id.clone());
+            let pack = self
+                .optional_packs
+                .iter()
+                .find(|p| p.manifest.id == peer.id);
+            let eval = eval_by_id.get(peer.id.as_str()).copied();
+            let aligned_default_opt_in =
+                peer.default_opt_in || pack.is_some_and(|p| p.manifest.default_opt_in);
+            let active = eval.map(|e| e.active).unwrap_or(aligned_default_opt_in);
+            let jit_injected = eval.map(|e| e.jit_injected).unwrap_or(false);
+            out.push(OptionalPeerCatalogMeta {
+                pack_id: peer.id.clone(),
+                kind: peer.kind.clone(),
+                active,
+                jit_injected,
+                default_opt_in: aligned_default_opt_in,
+                local_path: peer
+                    .local_path
+                    .clone()
+                    .or_else(|| pack.map(|p| p.local_path.clone())),
+                triggers: if peer.triggers.is_empty() {
+                    pack.map(|p| p.manifest.triggers.clone())
+                        .unwrap_or_default()
+                } else {
+                    peer.triggers.clone()
+                },
+                negative_keywords: if peer.negative_keywords.is_empty() {
+                    pack.map(|p| p.manifest.negative_keywords.clone())
+                        .unwrap_or_default()
+                } else {
+                    peer.negative_keywords.clone()
+                },
+                skill_sha256: pack.map(|p| p.skill_sha256.clone()),
+                jit_token_estimate: pack.map(|p| p.jit_token_estimate),
+            });
+        }
+
+        for pack in &self.optional_packs {
+            if seen.contains(&pack.manifest.id) {
+                continue;
+            }
+            let eval = eval_by_id.get(pack.manifest.id.as_str()).copied();
+            out.push(OptionalPeerCatalogMeta {
+                pack_id: pack.manifest.id.clone(),
+                kind: pack.manifest.kind.clone(),
+                active: eval.map(|e| e.active).unwrap_or(pack.manifest.default_opt_in),
+                jit_injected: eval.map(|e| e.jit_injected).unwrap_or(false),
+                default_opt_in: pack.manifest.default_opt_in,
+                local_path: Some(pack.local_path.clone()),
+                triggers: pack.manifest.triggers.clone(),
+                negative_keywords: pack.manifest.negative_keywords.clone(),
+                skill_sha256: Some(pack.skill_sha256.clone()),
+                jit_token_estimate: Some(pack.jit_token_estimate),
+            });
+        }
+        out
+    }
+
     pub fn snapshot(&self) -> UnifiedSkillCatalogSnapshot {
+        self.snapshot_with_optional_peers(None, &[])
+    }
+
+    pub fn snapshot_with_optional_peers(
+        &self,
+        query: Option<&str>,
+        explicit_include_pack_ids: &[&str],
+    ) -> UnifiedSkillCatalogSnapshot {
+        if let Some(q) = query.map(str::trim).filter(|q| !q.is_empty()) {
+            let mut snap = self.filter_snapshot(q);
+            snap.optional_peers = self.optional_peers_metadata(Some(q), explicit_include_pack_ids);
+            return snap;
+        }
         let mut bucket_counts = BTreeMap::new();
         for b in [
             SkillSourceBucket::DesignCraft,
@@ -1259,6 +1970,7 @@ impl UnifiedSkillCatalog {
             bucket_counts,
             skills: self.entries.clone(),
             warnings: self.warnings.clone(),
+            optional_peers: self.optional_peers_metadata(None, explicit_include_pack_ids),
         }
     }
 
@@ -1293,6 +2005,7 @@ impl UnifiedSkillCatalog {
             bucket_counts,
             skills,
             warnings: self.warnings.clone(),
+            optional_peers: self.optional_peers_metadata(Some(trimmed), &[]),
         }
     }
 

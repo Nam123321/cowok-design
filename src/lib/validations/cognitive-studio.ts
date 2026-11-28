@@ -70,6 +70,7 @@ export const BrandPreviewBundleSchema = z.object({
   cappedToRepresentative: z.boolean(),
   pages: z.array(TokenizedPagePreviewSchema).max(3),
   totalRenderTimeMicros: z.number().nonnegative(),
+  needsFirstScreen: z.boolean().optional(),
 });
 
 export const GenerateBrandProposalsRequestSchema = z.object({
@@ -241,6 +242,35 @@ export const PutHiddenSpecResponseSchema = z.object({
   requestId: z.string(),
 });
 
+export const UxPatternItemSchema = z.object({
+  patternId: z.string().min(1).max(64),
+  name: z.string().min(1).max(120),
+  category: z.string().min(1).max(64),
+  rationale: z.string().max(400).default(""),
+  locked: z.boolean().default(true),
+});
+
+export const UxPatternsStateSchema = z.object({
+  projectId: z.string().uuid(),
+  selectedNavigation: z.string().max(160),
+  patterns: z.array(UxPatternItemSchema).max(64),
+  revision: z.number().int().nonnegative(),
+  lockedAt: z.number().int().nullable().optional(),
+  updatedAt: z.number().int().nonnegative(),
+});
+
+export const UxPatternsResponseSchema = z.object({
+  ok: z.literal(true),
+  data: UxPatternsStateSchema,
+  requestId: z.string(),
+});
+
+export const PutUxPatternsRequestSchema = z.object({
+  projectId: z.string().uuid(),
+  selectedNavigation: z.string().min(1).max(160),
+  patterns: z.array(UxPatternItemSchema).max(64),
+});
+
 export const AdaptiveEntryModeSchema = z.enum([
   "GREENFIELD",
   "ADD_FEATURE",
@@ -334,3 +364,7 @@ export type HeritageDesignPack = z.infer<typeof HeritageDesignPackSchema>;
 export type HeritagePacksListResponse = z.infer<typeof HeritagePacksListResponseSchema>;
 export type CreateHeritagePackRequest = z.infer<typeof CreateHeritagePackRequestSchema>;
 export type CreateHeritagePackResponse = z.infer<typeof CreateHeritagePackResponseSchema>;
+export type UxPatternItem = z.infer<typeof UxPatternItemSchema>;
+export type UxPatternsState = z.infer<typeof UxPatternsStateSchema>;
+export type UxPatternsResponse = z.infer<typeof UxPatternsResponseSchema>;
+export type PutUxPatternsRequest = z.infer<typeof PutUxPatternsRequestSchema>;

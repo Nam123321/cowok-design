@@ -200,14 +200,42 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const [isCertificationOpen, setIsCertificationOpen] = React.useState<boolean>(false);
   const [tournamentRunCount, setTournamentRunCount] = React.useState<number>(0);
   const [daemonWarning, setDaemonWarning] = React.useState<string | null>(null);
+  const [activePreviewHtml, setActivePreviewHtml] = React.useState<string>("");
   const activeTabKind = resolveStageTabKind(shell.activeTabId, shell.state.activeFormatTab);
   const activeTabTitle = resolveStageTabTitle(shell.activeTabId, shell.state.activeFormatTab);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onTournamentCommitted = (ev: Event) => {
+      const html = (ev as CustomEvent<{ mergedHtml?: string }>).detail?.mergedHtml;
+      if (html && html.trim().length > 0) setActivePreviewHtml(html);
+    };
+    const onChatPreviewHtml = (ev: Event) => {
+      const html = (ev as CustomEvent<{ html?: string }>).detail?.html;
+      if (html && html.trim().length > 0) setActivePreviewHtml(html);
+    };
+    window.addEventListener("cowok:tournament-committed", onTournamentCommitted as EventListener);
+    window.addEventListener("cowok:chat-preview-html", onChatPreviewHtml as EventListener);
+    return () => {
+      window.removeEventListener("cowok:tournament-committed", onTournamentCommitted as EventListener);
+      window.removeEventListener("cowok:chat-preview-html", onChatPreviewHtml as EventListener);
+    };
+  }, []);
+
   const visualQc = useVisualQcController({
     projectId: resolvedProjectId,
     targetId: shell.activeTabId || "workbench-stage",
     targetKind: "APP_SCREEN",
-    html: "<main><section data-ff-id='workbench-root'><h1>Workspace</h1></section></main>",
+    html:
+      activePreviewHtml ||
+      "<main><section data-ff-id='workbench-root'><h1>Workspace</h1></section></main>",
   });
+  const handleOpenVisualQc = React.useCallback(() => {
+    visualQc.setIsReadinessOpen(true);
+    if (!visualQc.isRunning) {
+      void visualQc.runQc();
+    }
+  }, [visualQc]);
   React.useEffect(() => {
     if (typeof window === "undefined") return;
     let cancelled = false;
@@ -241,7 +269,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   return (
     <div className={`workbench-shell theme-${settings.themeMode}`} data-theme={settings.themeMode} data-flow-hydrated={shell.isFlowHydrated ? "true" : "false"} style={createWorkbenchShellStyle(settings.currentFontSize)}>
       <WorkbenchTopNav projectId={resolvedProjectId} projectName={resolvedProjectName} activeSessionTitle={activeSession?.title} isStandaloneConversation={!activeSession?.projectId} themeMode={settings.themeMode} onOpenSupportDrawer={() => setIsSupportDrawerOpen(true)} />
-      <WorkbenchConnectedBody shell={shell} isOnboardingOpen={isOnboardingOpen} isSupportDrawerOpen={isSupportDrawerOpen} isTournamentOpen={isTournamentOpen} isCertificationOpen={isCertificationOpen} tournamentRunCount={tournamentRunCount} onOpenVisualQc={() => visualQc.setIsReadinessOpen(true)} onOpenTournament={() => setIsTournamentOpen(true)} onOpenCertification={() => setIsCertificationOpen(true)} resolvedProjectName={resolvedProjectName} resolvedProjectId={resolvedProjectId} defaultSessionTitle={t("workbench.defaultNewSessionTitle", "Phiên thiết kế mới")} />
+      <WorkbenchConnectedBody shell={shell} isOnboardingOpen={isOnboardingOpen} isSupportDrawerOpen={isSupportDrawerOpen} isTournamentOpen={isTournamentOpen} isCertificationOpen={isCertificationOpen} tournamentRunCount={tournamentRunCount} onOpenVisualQc={handleOpenVisualQc} onOpenTournament={() => setIsTournamentOpen(true)} onOpenCertification={() => setIsCertificationOpen(true)} resolvedProjectName={resolvedProjectName} resolvedProjectId={resolvedProjectId} defaultSessionTitle={t("workbench.defaultNewSessionTitle", "Phiên thiết kế mới")} />
       <WorkbenchModalsAndToasts shell={shell} resolvedProjectId={resolvedProjectId} isOnboardingOpen={isOnboardingOpen} daemonWarning={daemonWarning} onCloseOnboarding={closeOnboarding} onSetDaemonWarning={setDaemonWarning} />
       <ProjectReadinessModal open={visualQc.isReadinessOpen} onClose={() => visualQc.setIsReadinessOpen(false)} runResult={visualQc.runResult} isRunning={visualQc.isRunning} onRunQc={() => void visualQc.runQc()} onDeterministicFix={() => void visualQc.runDeterministicFix()} />
       <DesignTournamentStudioDrawer

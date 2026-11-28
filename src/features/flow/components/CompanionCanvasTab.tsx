@@ -87,6 +87,7 @@ export interface CompanionCanvasTabProps {
   onRegisterStageSkinSwap?: (fn: ((skin: "sketch-paper" | "brand-color", cssVars?: Record<string, string>) => void) | null) => void;
   onRegisterStageApplyHtml?: (fn: ((html: string) => void) | null) => void;
   onLockedRuleReceipt?: (notice: import("../../../lib/sketch-polish-occ-store").LockedRuleReceiptNotice) => void;
+  onNavigateScreen?: (screenId: string) => void;
   children: React.ReactNode;
 }
 
@@ -281,7 +282,7 @@ function useCompanionWorkspaceShell(props: CompanionCanvasTabProps) {
   const deckKeyNavRef = useRef<((dir: "prev" | "next" | "goto", targetIndex?: number) => void) | null>(null);
   const presenterBindingsRef = useRef<{ isPresenterActive: boolean; toggleBlackoutKey: (mode: "black" | "white") => void } | null>(null);
   const [isPresenterActiveState, setIsPresenterActiveState] = useState(false);
-  const nav = useTabNavigationState(props.activeTabId, props.onTabChange);
+  const nav = useTabNavigationState(props.activeTabId, props.onTabChange, props.projectId);
   const vp = useDualPaneViewportState(nav.activeTab, props.sessionId, props.sessionEntryKind);
   useInternalSplitResizer(vp.isDraggingInternalSplit, vp.setIsDraggingInternalSplit, splitContainerRef, vp.setLeftPanePercent);
   const { isLaunchpadOpen, setIsLaunchpadOpen, launchpadMaterialContext, setLaunchpadMaterialContext } = useLaunchpadOpenListener();

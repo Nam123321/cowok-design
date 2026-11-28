@@ -21,7 +21,7 @@ start_date: '2026-07-24'
 
 # Epic 03: Project-Scoped Configurable Constraint Engine & <1ms data-ff-id Patcher
 "Epic 03 - Project-Scoped Configurable Constraint Engine & <1ms data-ff-id Patcher": completed
-"Story 03.1 - Động cơ Ràng buộc Cấu hình theo Dự án (PROJECT_CONSTRAINTS) & oxc AST Linter": completed
+"Story 03.1 - Động cơ Ràng buộc Cấu hình theo Dự án (PROJECT_CONSTRAINTS) & oxc AST Linter": ready-for-dev
 "Story 03.2 - Trình kiểm duyệt Iconology, Typography & Component Registry theo Dự án (Flagship Preset 143 Icons)": completed
 "Story 03.3 - Deterministic data-ff-id AST Injector & <1ms Surgical Patcher": completed
 
@@ -83,6 +83,13 @@ start_date: '2026-07-24'
 "Story 09.2 - Decision Cascade Engine (`DecisionCascadeClient` ~450 LOC), 5-Stage `DE -> Decision #1 -> DR/DE -> DE -> Decision #2`, `RubricShield` & `MAX_ATTEMPTS = 3`": completed
 "Story 09.3 - [DEPRECATED -> 05.4, 07.1, 09.2] Tích hợp `window.__jevFast` + `elementFromPoint` Occlusion Guard, `StaleFile` OCC & 3-Strike Breaker": cancelled
 
+# Epic 15: Creative Medium JIT Packs, GenUI Tournament Proof & Verified Multi-Tool Export (Figma, Canva, PPTX v3)
+"Epic 15 - Creative Medium JIT Packs, GenUI Tournament Proof & Verified Multi-Tool Export (Figma, Canva, PPTX v3)": completed
+"Story 15.1 - GenUI Interactive Proof Blocks, Tournament Creativity Spectrum & Diagram/Infographic JIT Pack": completed
+"Story 15.2 - Verified Multi-Tool Design Export — Figma Scene Graph Bridge (`data-figma-*`), Canva-Ready Export (Tier 1 Local + Tier 2 Optional Connect Push) & PPTX v3 Graduation": completed
+"Story 15.3 - Motion Choreography & HyperFrames On-Demand JIT Plugin Pack": completed
+"Story 15.4 - 3D/Shader & Pixel Sprite Creative Medium On-Demand JIT Plugin Packs": completed
+
 # ==================================================
 # Feature Group: VS-05. cowok & advisor OPC Execution Fleet, Universal MCP & 4-Channel Distribution
 # ==================================================
@@ -100,10 +107,10 @@ start_date: '2026-07-24'
 "Story 11.3 - [DEPRECATED -> Story 11.2] Compiler-Grade Bidirectional Open MCP Server & 1-Click Host Installer UI": cancelled
 
 # Epic 12: 4-Channel Packaging, Standalone `/api/*` Parity & OCI Distribution
-"Epic 12 - 4-Channel Packaging, Standalone `/api/*` Parity & OCI Distribution": completed
+"Epic 12 - 4-Channel Packaging, Standalone `/api/*` Parity & OCI Distribution": in-progress
 "Story 12.1 - Kênh 1 — Single-Binary CLI (`uiux-os`) có Standalone `/api/*` Parity & Focus-Free Diff Suite": completed
-"Story 12.2 - Kênh 2 & 3 — Ứng dụng Desktop Tauri v2 (`.dmg/.msi/.AppImage`) & Universal Multi-Harness Plugin Pack (`Cowok.ai`, `Claude Code`, `Codex`, `Antigravity`, `Cursor`)": completed
-"Story 12.3 - Kênh 4 — Container Image (Docker / OCI) kèm Pooled 1-Chromium CDP cho Đội nhóm & CI/CD": completed
+"Story 12.2 - Kênh 2 & 3 — Ứng dụng Desktop Tauri v2 (`.dmg/.msi/.AppImage`) & Universal Multi-Harness Plugin Pack (`Cowok.ai`, `Claude Code`, `Codex`, `Antigravity`, `Cursor`)": refactored
+"Story 12.3 - Kênh 4 — Container Image (Docker / OCI) kèm Pooled 1-Chromium CDP cho Đội nhóm & CI/CD": refactored
 
 # ==================================================
 # Feature Group: VS-06. Release Certification & Anti-Goodhart Evaluation

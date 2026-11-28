@@ -25,10 +25,6 @@ import type {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_SINGLE_MODE: readonly string[] = ["warm"];
-const FALLBACK_SKETCH_PAGES = 3;
-const FALLBACK_SHA_LENGTH = 64;
-const FALLBACK_PAGE_RENDER_MICROS = 420;
-const FALLBACK_TOTAL_RENDER_MICROS = 950;
 const MAX_REFERENCE_APPS = 6;
 const MIN_REQUESTED_MODES = 1;
 const MAX_REQUESTED_MODES = 6;
@@ -59,73 +55,8 @@ export interface BrandStudioControllerParams {
   onSyncToMainChat?: (summaryText: string) => void;
 }
 
-function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function buildFallbackModeTokens(modeId: string): Record<string, string> {
-  const isDark = modeId === "dark" || modeId === "night";
-  return {
-    "--bg-canvas": isDark ? "#0D1016" : "#F6F2EA",
-    "--bg-surface": isDark ? "#151923" : "#FDFBF7",
-    "--text-primary": isDark ? "#F3F4F6" : "#23211D",
-    "--border-default": isDark ? "#2A3140" : "#DDD6C7",
-    "--action-primary": isDark ? "#93C5FD" : "#1D4ED8",
-    "--text-on-accent": isDark ? "#0B0E14" : "#FFFFFF",
-  };
-}
-
-function buildFallbackProposals(modes: string[]): BrandProposalV1[] {
-  const effectiveModes = modes.length > 0 ? modes : [...DEFAULT_SINGLE_MODE];
-  return [
-    {
-      id: "brand-atelier-precision",
-      brandName: "Precision Atelier",
-      rationale: "Crisp 1px borders, balanced hierarchy, and WCAG AA contrast.",
-      inspirationRefs: ["Linear", "Stripe"],
-      themeModes: effectiveModes.map((m) => ({
-        modeId: m,
-        label: m.charAt(0).toUpperCase() + m.slice(1),
-        tokens: buildFallbackModeTokens(m),
-        wcagAaVerified: true,
-      })),
-      fontPairing: { heading: "Inter, sans-serif", body: "Inter, sans-serif", mono: "JetBrains Mono, monospace" },
-      radiusScale: "balanced",
-      density: "comfortable",
-      componentStyleOverrides: {},
-    },
-  ];
-}
-
-function buildFallbackPreview(proposal: BrandProposalV1, activeMode: string): BrandPreviewBundle {
-  const safeMode = escapeHtml(activeMode);
-  const safeName = escapeHtml(proposal.brandName);
-  return {
-    proposalId: proposal.id,
-    activeModeId: activeMode,
-    requestedModes: proposal.themeModes.map((m) => m.modeId),
-    totalSketchPages: FALLBACK_SKETCH_PAGES,
-    cappedToRepresentative: false,
-    pages: [
-      {
-        screenId: "sketch-hero",
-        title: "Hero Overview",
-        pageRole: "hero",
-        modeId: activeMode,
-        renderedHtml: `<html data-brand-mode="${safeMode}"><body><main><h1>${safeName}</h1></main></body></html>`,
-        contentSha256: "0".repeat(FALLBACK_SHA_LENGTH),
-        wcagAaVerified: true,
-        contrastReports: [],
-        renderTimeMicros: FALLBACK_PAGE_RENDER_MICROS,
-      },
-    ],
-    totalRenderTimeMicros: FALLBACK_TOTAL_RENDER_MICROS,
-  };
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
 }
 
 function parseReferenceApps(raw: string): string[] {
@@ -234,6 +165,7 @@ interface BrandFetcherOpts {
   setSelectedProposalId: React.Dispatch<React.SetStateAction<string>>;
   setPreviewBundle: React.Dispatch<React.SetStateAction<BrandPreviewBundle | null>>;
   setIsLoadingStudio: React.Dispatch<React.SetStateAction<boolean>>;
+  setStudioError: React.Dispatch<React.SetStateAction<string | null>>;
 }
 
 function mergeStyleOverrides(
@@ -246,11 +178,11 @@ function mergeStyleOverrides(
   });
 }
 
-function applyBrandFallback(opts: BrandFetcherOpts, modes: string[], mode: string): void {
-  const fb = mergeStyleOverrides(buildFallbackProposals(modes), opts.styleOverridesRef.current);
-  opts.setProposals(fb);
-  opts.setActiveModeId(mode);
-  opts.setPreviewBundle(buildFallbackPreview(fb[0]!, mode));
+function formatStudioErrorMessage(err: unknown, locale: "vi" | "en"): string {
+  if (err instanceof Error && err.message.trim().length > 0) return err.message;
+  return locale === "vi"
+    ? "Không thể tải đề xuất diện mạo từ máy chủ. Vui lòng thử lại."
+    : "Failed to load brand proposals from the engine. Please retry.";
 }
 
 function useSequencedBrandFetcher(opts: BrandFetcherOpts) {
@@ -265,12 +197,22 @@ function useSequencedBrandFetcher(opts: BrandFetcherOpts) {
     const seq = ++seqRef.current;
     abortRef.current?.abort();
     if (!opts.isValidProject || !opts.projectId) {
-      applyBrandFallback(opts, modes, mode);
+      opts.setProposals([]);
+      opts.setSelectedProposalId("");
+      opts.setPreviewBundle(null);
+      opts.setIsLoadingStudio(false);
+      opts.setStudioError(
+        opts.locale === "vi"
+          ? "Vui lòng chọn hoặc tạo dự án hợp lệ để tạo đề xuất diện mạo."
+          : "Select or create a valid project to generate brand proposals."
+      );
       return;
     }
     const controller = new AbortController();
     abortRef.current = controller;
     opts.setIsLoadingStudio(true);
+    opts.setStudioError(null);
+    const requestedProposalId = (callOpts?.proposalId ?? opts.selectedProposalRef.current).trim();
     try {
       const res = await generateBrandProposals({
         projectId: opts.projectId,
@@ -278,15 +220,18 @@ function useSequencedBrandFetcher(opts: BrandFetcherOpts) {
         themeModes: modes,
         locale: opts.locale,
         activeModeId: mode,
-        selectedProposalId: callOpts?.proposalId ?? opts.selectedProposalRef.current,
+        selectedProposalId: requestedProposalId || undefined,
       }, controller.signal);
       if (seq !== seqRef.current || controller.signal.aborted) return;
+      opts.setStudioError(null);
       opts.setProposals(mergeStyleOverrides(res.data.proposals, opts.styleOverridesRef.current));
       opts.setActiveModeId(res.data.activeModeId);
       opts.setSelectedProposalId(res.data.selectedProposalId);
       opts.setPreviewBundle(res.data.previewBundle);
-    } catch {
-      if (seq === seqRef.current && !controller.signal.aborted) applyBrandFallback(opts, modes, mode);
+    } catch (err) {
+      if (seq === seqRef.current && !controller.signal.aborted && !isAbortError(err)) {
+        opts.setStudioError(formatStudioErrorMessage(err, opts.locale));
+      }
     } finally {
       if (seq === seqRef.current) opts.setIsLoadingStudio(false);
     }
@@ -366,14 +311,15 @@ function useStudioCoreState(initialThemeModes?: string[]) {
     initialThemeModes && initialThemeModes.length > 0 ? initialThemeModes : [...DEFAULT_SINGLE_MODE]
   );
   const [activeModeId, setActiveModeId] = useState<string>(requestedModes[0] ?? "warm");
-  const [referenceAppsText, setReferenceAppsText] = useState("Linear, Stripe");
-  const [proposals, setProposals] = useState<BrandProposalV1[]>(() => buildFallbackProposals(requestedModes));
-  const [selectedProposalId, setSelectedProposalId] = useState<string>("brand-atelier-precision");
+  const [referenceAppsText, setReferenceAppsText] = useState("");
+  const [proposals, setProposals] = useState<BrandProposalV1[]>([]);
+  const [selectedProposalId, setSelectedProposalId] = useState<string>("");
   const [previewBundle, setPreviewBundle] = useState<BrandPreviewBundle | null>(null);
   const [auditItems, setAuditItems] = useState<PopularComponentAuditItem[]>([]);
   const [extractedKinds, setExtractedKinds] = useState<string[]>([]);
   const [entryMode, setEntryMode] = useState<AdaptiveEntryMode>("GREENFIELD");
   const [isLoadingStudio, setIsLoadingStudio] = useState(false);
+  const [studioError, setStudioError] = useState<string | null>(null);
   const [toastNotice, setToastNotice] = useState<string | null>(null);
 
   return {
@@ -382,7 +328,8 @@ function useStudioCoreState(initialThemeModes?: string[]) {
     referenceAppsText, setReferenceAppsText, proposals, setProposals,
     selectedProposalId, setSelectedProposalId, previewBundle, setPreviewBundle,
     auditItems, setAuditItems, extractedKinds, setExtractedKinds,
-    entryMode, setEntryMode, isLoadingStudio, setIsLoadingStudio, toastNotice, setToastNotice,
+    entryMode, setEntryMode, isLoadingStudio, setIsLoadingStudio,
+    studioError, setStudioError, toastNotice, setToastNotice,
   };
 }
 
@@ -563,7 +510,7 @@ export function useBrandStudioController(params: BrandStudioControllerParams) {
     projectId, isValidProject, locale, ...refs,
     setProposals: core.setProposals, setActiveModeId: core.setActiveModeId,
     setSelectedProposalId: core.setSelectedProposalId, setPreviewBundle: core.setPreviewBundle,
-    setIsLoadingStudio: core.setIsLoadingStudio,
+    setIsLoadingStudio: core.setIsLoadingStudio, setStudioError: core.setStudioError,
   });
   const runComponentScan = useSequencedComponentScanner({
     projectId, isValidProject, setAuditItems: core.setAuditItems, setExtractedKinds: core.setExtractedKinds,
@@ -592,7 +539,8 @@ export function useBrandStudioController(params: BrandStudioControllerParams) {
     feContract: sideData.feContract, feContractTs: sideData.feContractTs, feContractDiskPath: sideData.feContractDiskPath,
     openSpecsFolder: sideData.openSpecsFolder, heritagePacks: sideData.heritagePacks,
     entryMode: core.entryMode, setEntryMode: core.setEntryMode,
-    isLoadingStudio: core.isLoadingStudio, toastNotice: core.toastNotice, clearToast: () => core.setToastNotice(null),
+    isLoadingStudio: core.isLoadingStudio, studioError: core.studioError, clearStudioError: () => core.setStudioError(null),
+    toastNotice: core.toastNotice, clearToast: () => core.setToastNotice(null),
     syncToMainChat: onSyncToMainChat,
     hiddenSpec, fetchBrandProposals, ...mutations,
   };

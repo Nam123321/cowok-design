@@ -1,17 +1,29 @@
 // @story-04.1, 04.5
 // @implements AC-01, AC-03
 import React, { createContext, useState, useEffect, useCallback, useRef } from "react";
+import { apiWorkbenchPersistence } from "../../../api/workbench-persistence";
 import { DEFAULT_TABS, INITIAL_SLIDES, SlidePhaseItem, createCanvasTabByKind } from "../components/companion-canvas-data";
 import type { CanvasTabItem } from "../components/CompanionCanvasTab";
 import type { FixtureVariant, ViewportPreset } from "../../../lib/validations/screen-fixture";
 
 export const ReadOnlyCanvasContext = createContext<boolean>(false);
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TAB_SAVE_DEBOUNCE_MS = 400;
+
 export const DEFAULT_LEFT_PANE_PCT = 38;
 export const MIN_LEFT_PANE_PCT = 26;
 export const MAX_LEFT_PANE_PCT = 72;
 export const PERCENT_MULTIPLIER = 100;
-export const DEFAULT_INLINE_CODE = `export const CheckoutScreenConfig = {\n  screenId: "SCR-02",\n  headline: "Xác thực Ủy thác Giao dịch Kho bạc Đa Chữ Ký",\n  subtitle: "Tối ưu hóa xác thực khóa cứng WebAuthn Passkey ngay trên một mặt phẳng duy nhất.",\n  ctaLabel: "Ký & Giải ngân Ngay"\n};`;
+export const DEFAULT_INLINE_CODE = `export const ScreenConfig = {\n  screenId: "SCR-01",\n  title: "Workspace Screen",\n  routePath: "/",\n  status: "draft"\n};`;
+
+function isAbortErr(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
+function serializeTabsState(tabs: CanvasTabItem[], activeTabId: string): string {
+  return JSON.stringify({ tabs, activeTabId });
+}
 
 export function useInternalSplitResizer(
   isDraggingInternalSplit: boolean,
@@ -35,11 +47,82 @@ export function useInternalSplitResizer(
   }, [isDraggingInternalSplit, setIsDraggingInternalSplit, splitContainerRef, setLeftPanePercent]);
 }
 
-export function useTabNavigationState(propActiveTabId?: string, onTabChange?: (tabId: string, format: CanvasTabItem["format"]) => void) {
+function useWorkspaceTabsPersistence(opts: {
+  projectId: string | undefined;
+  tabs: CanvasTabItem[];
+  activeTabId: string;
+  setTabs: React.Dispatch<React.SetStateAction<CanvasTabItem[]>>;
+  setInternalActiveTabId: React.Dispatch<React.SetStateAction<string>>;
+}) {
+  const { projectId, tabs, activeTabId, setTabs, setInternalActiveTabId } = opts;
+  const hydratedProjectRef = useRef<string | null>(null);
+  const lastSavedPayloadRef = useRef<string>("");
+
+  useEffect(() => {
+    const validProject = Boolean(projectId && UUID_RE.test(projectId));
+    hydratedProjectRef.current = null;
+    if (!validProject || !projectId) {
+      lastSavedPayloadRef.current = serializeTabsState(DEFAULT_TABS, DEFAULT_TABS[0]!.id);
+      return;
+    }
+    const controller = new AbortController();
+    void apiWorkbenchPersistence
+      .getWorkspaceTabs(projectId)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const resolvedTabs: CanvasTabItem[] = res.tabs.length > 0 ? res.tabs : DEFAULT_TABS;
+        const resolvedActiveId =
+          res.activeTabId && resolvedTabs.some((t) => t.id === res.activeTabId)
+            ? res.activeTabId
+            : resolvedTabs[0]!.id;
+        lastSavedPayloadRef.current = serializeTabsState(resolvedTabs, resolvedActiveId);
+        hydratedProjectRef.current = projectId;
+        setTabs(resolvedTabs);
+        setInternalActiveTabId(resolvedActiveId);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || isAbortErr(err)) return;
+        lastSavedPayloadRef.current = serializeTabsState(DEFAULT_TABS, DEFAULT_TABS[0]!.id);
+        hydratedProjectRef.current = projectId;
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [projectId, setInternalActiveTabId, setTabs]);
+
+  useEffect(() => {
+    if (!projectId || !UUID_RE.test(projectId) || hydratedProjectRef.current !== projectId) return;
+    const serialized = serializeTabsState(tabs, activeTabId);
+    if (serialized === lastSavedPayloadRef.current) return;
+    const controller = new AbortController();
+    const timerId = window.setTimeout(() => {
+      if (controller.signal.aborted) return;
+      void apiWorkbenchPersistence
+        .putWorkspaceTabs(projectId, { tabs, activeTabId })
+        .then(() => {
+          if (!controller.signal.aborted) lastSavedPayloadRef.current = serialized;
+        })
+        .catch((err) => {
+          if (controller.signal.aborted || isAbortErr(err)) return;
+        });
+    }, TAB_SAVE_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(timerId);
+      controller.abort();
+    };
+  }, [activeTabId, projectId, tabs]);
+}
+
+export function useTabNavigationState(
+  propActiveTabId?: string,
+  onTabChange?: (tabId: string, format: CanvasTabItem["format"]) => void,
+  projectId?: string
+) {
   const [tabs, setTabs] = useState<CanvasTabItem[]>(DEFAULT_TABS);
   const [internalActiveTabId, setInternalActiveTabId] = useState<string>("tab-userflow");
   const [isNewTabMenuOpen, setIsNewTabMenuOpen] = useState(false);
   const activeTab = tabs.find((item) => item.id === (propActiveTabId || internalActiveTabId)) || tabs[0];
+  useWorkspaceTabsPersistence({ projectId, tabs, activeTabId: activeTab.id, setTabs, setInternalActiveTabId });
   const handleTabSelect = (tabId: string, format: CanvasTabItem["format"]) => { setInternalActiveTabId(tabId); onTabChange?.(tabId, format); };
   const handleCreateTab = (kind: "app-flow" | "slide-deck" | "md" | "assets" | "code", customTitle?: string) => {
     const newTab = createCanvasTabByKind(kind, tabs.length, customTitle);
@@ -103,7 +186,7 @@ export function useDualPaneViewportState(activeTab: CanvasTabItem, sessionKey?: 
   );
   const [zoomMode, setZoomMode] = useState<"fit" | "pan-100">("fit");
   const [isPresenting, setIsPresenting] = useState(false);
-  const [highlightedRegionId, setHighlightedRegionId] = useState<string>("sec-biometric");
+  const [highlightedRegionId, setHighlightedRegionId] = useState<string>("");
   const [slides, setSlides] = useState<SlidePhaseItem[]>(INITIAL_SLIDES);
   const [activeSlideUid, setActiveSlideUid] = useState<string>(INITIAL_SLIDES[0]?.id ?? "");
   const activeSlideIndex = Math.max(0, slides.findIndex((s) => s.id === activeSlideUid));

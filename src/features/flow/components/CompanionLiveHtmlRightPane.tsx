@@ -143,6 +143,7 @@ export interface CompanionLiveHtmlRightPaneProps {
   onRegisterStageSkinSwap?: (fn: ((skin: "sketch-paper" | "brand-color", cssVars?: Record<string, string>) => void) | null) => void;
   onRegisterStageApplyHtml?: (fn: ((html: string) => void) | null) => void;
   onElementRectsChange?: (rects: Record<string, import("../hooks/useSandboxedIframeBridge").ElementRectBox>) => void;
+  onNavigateScreen?: (screenId: string) => void;
 }
 
 function usePaneInlineApplyHandler(deps: {
@@ -490,6 +491,7 @@ function useLiveHtmlPaneController(props: CompanionLiveHtmlRightPaneProps) {
     onQuoteText: props.onQuoteText, committedSlideCacheKey, pinnedSlideIds: props.pinnedSlideIds, onDeckProtocolEvent: combinedDeckProtocolEvent,
     onRegionClick: (selector, label, ffId) => { if (ffId) actionsRef.current?.setPrefillFfId(ffId); props.onRegionClick(selector, label); },
     onSpatialTargetSelect: (target) => spatialSelectRef.current?.(target),
+    onNavigateScreen: props.onNavigateScreen,
   });
   const handleSelectSubState = useCallback((v: FixtureVariant) => { setLocalSubState(v); bridge.postFixtureHydrate(v); props.onSelectSubState?.(v); }, [bridge, props]);
   const { actions, nodeBadgeKey, routeBadge, visiblePins } = usePaneCommentsAndBridgeSync(props, bridge, handleSelectSubState, deckSlideCountRef);

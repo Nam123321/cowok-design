@@ -24,22 +24,37 @@ const DAEMON_POLL_INTERVAL_MS = 40;
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_FORBIDDEN = 403;
 
+const MACOS_DEFAULT_CHROME_BIN =
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+
 /**
- * Local workspace bootstrap default IDs.
- * These deterministic UUIDs correspond to the V1 SQLite migration bootstrap seed rows
- * (projects 'cowok-design-default', 'cowok-ai-workbench', and 'markops-platform')
- * ensuring seamless offline dev bootstrap when no environment override is provided.
+ * Resolves the local Chromium/Google Chrome binary path forwarded via
+ * `COWOK_CDP_CHROME_BIN` to the spawned `harness-daemon` child process so
+ * Visual QC always discovers headless Chrome on macOS and custom setups.
+ */
+export function resolveChromeCdpBin(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  existsSyncImpl: (p: fs.PathLike) => boolean = fs.existsSync
+): string | undefined {
+  const configured = env.COWOK_CDP_CHROME_BIN?.trim();
+  if (configured) return configured;
+  if (platform === "darwin" && existsSyncImpl(MACOS_DEFAULT_CHROME_BIN)) {
+    return MACOS_DEFAULT_CHROME_BIN;
+  }
+  return undefined;
+}
+
+/**
+ * Optional local workspace bootstrap IDs (env-configured only; zero hardcoded demo UUIDs).
  */
 const LOCAL_BOOTSTRAP_DEFAULTS = {
   flowProjectId:
-    (typeof process !== "undefined" && process.env?.COWOK_DEFAULT_PROJECT_ID?.trim()) ||
-    "11111111-1111-4111-8111-111111111111",
+    (typeof process !== "undefined" && process.env?.COWOK_DEFAULT_PROJECT_ID?.trim()) || "",
   cowokAiProjectId:
-    (typeof process !== "undefined" && process.env?.COWOK_DEFAULT_COWOK_AI_PROJECT_ID?.trim()) ||
-    "22222222-2222-4222-8222-222222222222",
+    (typeof process !== "undefined" && process.env?.COWOK_DEFAULT_COWOK_AI_PROJECT_ID?.trim()) || "",
   markopsProjectId:
-    (typeof process !== "undefined" && process.env?.COWOK_DEFAULT_MARKOPS_PROJECT_ID?.trim()) ||
-    "33333333-3333-4333-8333-333333333333",
+    (typeof process !== "undefined" && process.env?.COWOK_DEFAULT_MARKOPS_PROJECT_ID?.trim()) || "",
   orgId:
     (typeof process !== "undefined" && process.env?.COWOK_DEFAULT_ORG_ID?.trim()) ||
     "00000000-0000-4000-8000-000000000001",
@@ -108,35 +123,40 @@ function resolveDaemonBinaryPath(): string {
 }
 
 function buildSeedProjects() {
-  const projects = [
-    {
+  const projects: Array<{ id: string; slug: string; name: string; product_brief: string }> = [];
+  if (LOCAL_BOOTSTRAP_DEFAULTS.flowProjectId) {
+    projects.push({
       id: LOCAL_BOOTSTRAP_DEFAULTS.flowProjectId,
       slug: "cowok-design-default",
       name: "cowok-design",
-      product_brief: "Default seeded Flow-First 2D DAG Studio project for local workbench execution.",
-    },
-  ];
+      product_brief: "Configured bootstrap Flow-First 2D DAG Studio project.",
+    });
+  }
   if (process.env.COWOK_DEMO_SEED === "1") {
-    projects.push(
-      {
+    if (LOCAL_BOOTSTRAP_DEFAULTS.cowokAiProjectId) {
+      projects.push({
         id: LOCAL_BOOTSTRAP_DEFAULTS.cowokAiProjectId,
         slug: "cowok-ai-workbench",
         name: "Cowok.ai",
         product_brief: "Seeded Cowok.ai multi-agent OS workbench project.",
-      },
-      {
+      });
+    }
+    if (LOCAL_BOOTSTRAP_DEFAULTS.markopsProjectId) {
+      projects.push({
         id: LOCAL_BOOTSTRAP_DEFAULTS.markopsProjectId,
         slug: "markops-platform",
         name: "Markops_platform",
         product_brief: "Seeded Markops scratch workbench project.",
-      }
-    );
+      });
+    }
   }
   return projects;
 }
 
 async function seedDefaultProjects(lock: DaemonLockRecord): Promise<void> {
-  await seedProjectsToDaemon(lock, buildSeedProjects());
+  const projects = buildSeedProjects();
+  if (projects.length === 0) return;
+  await seedProjectsToDaemon(lock, projects);
 }
 
 async function verifyHealthAndSeedDefaultProject(lock: DaemonLockRecord, workspaceRoot: string): Promise<void> {
@@ -170,6 +190,7 @@ export async function ensureRunningDaemon(): Promise<DaemonLockRecord> {
   spawningPromise = (async () => {
     try {
       const humanSecret = getOrInitWorkbenchHumanSecret(wsRoot);
+      const chromeBin = resolveChromeCdpBin();
       const child = spawn(resolveDaemonBinaryPath(), [], {
         cwd: wsRoot,
         env: {
@@ -177,6 +198,7 @@ export async function ensureRunningDaemon(): Promise<DaemonLockRecord> {
           UXUI_OS_WORKSPACE_ROOT: wsRoot,
           UXUI_OS_DAEMON_PORT: "0",
           COWOK_WORKBENCH_HUMAN_SECRET: humanSecret,
+          ...(chromeBin ? { COWOK_CDP_CHROME_BIN: chromeBin } : {}),
         },
         detached: true,
         stdio: "ignore",

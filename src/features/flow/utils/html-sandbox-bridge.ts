@@ -228,6 +228,7 @@ ${buildMountAppliedStylesSnippet()}
       applyStageSkinSwap(currentStageSkin, currentStageSkinVars);
     }
     if (typeof hydrateEmbeddedCharts === "function") hydrateEmbeddedCharts();
+    if (typeof hydrateDeclarativeMotion === "function") hydrateDeclarativeMotion();
     var h = document.documentElement ? document.documentElement.scrollHeight : 0;
     if (bridgePort) bridgePort.postMessage({ type: "HEIGHT_CHANGED", epoch: EPOCH, bootSecretAck: BOOT_SECRET, channelSecret: CHANNEL_SECRET, seq: ++localSeq, height: h });
     publishElementRects();
@@ -248,9 +249,237 @@ function buildBridgeCssStyleTagSnippet(): string {
       "body[data-ff-substate='ERROR'] [data-ff-id='sec-kpi']{border-color:var(--state-danger)}",
       "body[data-ff-substate='EMPTY'] [data-ff-id='sec-biometric']{display:none}",
       "html,body{max-width:100%;overflow-x:hidden;box-sizing:border-box}",
-      "body[data-cowok-deck-protocol='1'] .slide,.slide[data-slide-uid]{width:100%!important;max-width:100%!important;box-sizing:border-box!important;height:auto!important;min-height:100%!important}"
+      "body[data-cowok-deck-protocol='1'] .slide,.slide[data-slide-uid]{width:100%!important;max-width:100%!important;box-sizing:border-box!important;height:auto!important;min-height:100%!important}",
+      "[data-cowok-nav]{cursor:pointer}",
+      "[data-cowok-motion='reveal'],[data-cowok-motion='reveal-up'],[data-cowok-motion='stagger']>*{opacity:0.01;transform:translateY(14px);transition:opacity 460ms ease,transform 520ms cubic-bezier(.16,1,.3,1)}",
+      "[data-cowok-motion='reveal-left']{opacity:0.01;transform:translateX(-16px);transition:opacity 460ms ease,transform 520ms cubic-bezier(.16,1,.3,1)}",
+      "[data-cowok-motion='reveal-right']{opacity:0.01;transform:translateX(16px);transition:opacity 460ms ease,transform 520ms cubic-bezier(.16,1,.3,1)}",
+      "[data-cowok-motion='scale-in']{opacity:0.01;transform:scale(0.95);transition:opacity 460ms ease,transform 520ms cubic-bezier(.16,1,.3,1)}",
+      "[data-cowok-motion='reveal'].cowok-in-view,[data-cowok-motion='reveal-up'].cowok-in-view,[data-cowok-motion='reveal-left'].cowok-in-view,[data-cowok-motion='reveal-right'].cowok-in-view,[data-cowok-motion='scale-in'].cowok-in-view,[data-cowok-motion='stagger'].cowok-in-view>*{opacity:1;transform:none}",
+      "[data-cowok-motion='tilt'],[data-cowok-motion='tilt-3d']{position:relative;transition:transform 200ms cubic-bezier(.16,1,.3,1);transform-style:preserve-3d;will-change:transform}",
+      "[data-cowok-motion='tilt-3d']::after{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:radial-gradient(280px circle at var(--cowok-glare-x,50%) var(--cowok-glare-y,20%),rgba(255,255,255,0.22),transparent 65%);opacity:0;transition:opacity 200ms ease}",
+      "[data-cowok-motion='tilt-3d']:hover::after{opacity:1}",
+      "[data-cowok-motion='spotlight']{background-image:radial-gradient(280px circle at var(--mx,var(--cowok-spot-x,50%)) var(--my,var(--cowok-spot-y,50%)),rgba(0,87,255,0.12),transparent 72%)}",
+      "[data-cowok-motion='beam']{animation:cowok-beam-pulse 3.2s ease-in-out infinite}",
+      "[data-cowok-motion='beam'] path,[data-cowok-motion='beam'] line{stroke-dasharray:8 6;animation:cowok-svg-beam-flow 2.4s linear infinite}",
+      "[data-cowok-motion='glow-border']{box-shadow:0 0 0 1px rgba(0,87,255,0.25),0 14px 36px -14px rgba(0,87,255,0.2);transition:box-shadow 240ms ease,transform 240ms cubic-bezier(.16,1,.3,1)}",
+      "[data-cowok-motion='glow-border']:hover{box-shadow:0 0 0 1px rgba(0,87,255,0.52),0 18px 42px -12px rgba(232,154,53,0.26);transform:translateY(-2px)}",
+      "[data-cowok-motion='magnetic']{transition:transform 180ms cubic-bezier(.16,1,.3,1);will-change:transform}",
+      "[data-cowok-motion='parallax']{will-change:transform;transition:transform 90ms linear}",
+      "[data-cowok-motion='scroll-progress']{position:fixed;top:0;left:0;right:0;height:3px;z-index:9998;transform-origin:0 50%;transform:scaleX(var(--cowok-scroll-progress,0));pointer-events:none;background:linear-gradient(90deg,var(--action-primary,#0057FF),var(--action-agent,#E89A35))}",
+      "[data-cowok-motion='marquee']{overflow:hidden}",
+      "[data-cowok-motion='marquee']>.cowok-marquee-track{display:flex;gap:14px;width:max-content;animation:cowok-marquee-slide 22s linear infinite}",
+      "[data-cowok-motion='marquee']:hover>.cowok-marquee-track{animation-play-state:paused}",
+      "[data-cowok-modal]:not([data-open='true']),[data-cowok-modal][data-open='false'],[data-cowok-modal][hidden]{display:none!important}",
+      "@keyframes cowok-beam-pulse{0%,100%{opacity:.78;transform:translateY(0)}50%{opacity:1;transform:translateY(-2px)}}",
+      "@keyframes cowok-svg-beam-flow{0%{stroke-dashoffset:28}100%{stroke-dashoffset:0}}",
+      "@keyframes cowok-marquee-slide{0%{transform:translateX(0)}100%{transform:translateX(-50%)}}",
+      "@media (prefers-reduced-motion:reduce){[data-cowok-motion],[data-cowok-motion] *{animation:none!important;transition:none!important;transform:none!important;opacity:1!important}}"
     ].join("\\n");
     document.head.appendChild(st);
+  }
+  function hydrateDeclarativeMotion() {
+    var reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var parallaxEls = [];
+    document.querySelectorAll("[data-cowok-motion]").forEach(function(el) {
+      var kind = String(el.getAttribute("data-cowok-motion") || "").toLowerCase();
+      if ((kind === "reveal" || kind === "reveal-up" || kind === "reveal-left" || kind === "reveal-right" || kind === "scale-in" || kind === "stagger") && !el.classList.contains("cowok-in-view")) {
+        if (kind === "stagger") {
+          var children = el.children || [];
+          for (var sIdx = 0; sIdx < children.length; sIdx++) {
+            children[sIdx].style.transitionDelay = Math.min(sIdx * 65, 520) + "ms";
+          }
+        } else {
+          var explicitDelay = Number(el.getAttribute("data-cowok-delay") || el.getAttribute("data-delay") || "0");
+          if (Number.isFinite(explicitDelay) && explicitDelay > 0) {
+            el.style.transitionDelay = Math.min(explicitDelay, 800) + "ms";
+          }
+        }
+        if (reduced || typeof IntersectionObserver !== "function") {
+          el.classList.add("cowok-in-view");
+        } else {
+          try {
+            var io = new IntersectionObserver(function(entries) {
+              for (var i = 0; i < entries.length; i++) {
+                if (entries[i].isIntersecting) { el.classList.add("cowok-in-view"); io.disconnect(); }
+              }
+            }, { threshold: 0.05 });
+            io.observe(el);
+            setTimeout(function() { el.classList.add("cowok-in-view"); }, 450);
+          } catch (_) { el.classList.add("cowok-in-view"); }
+        }
+      }
+      if (!reduced && (kind === "tilt" || kind === "tilt-3d" || kind === "spotlight" || kind === "magnetic") && !el.getAttribute("data-cowok-bound")) {
+        el.setAttribute("data-cowok-bound", "1");
+        el.addEventListener("pointermove", function(ev) {
+          var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+          if (!r || !r.width || !r.height) return;
+          var rx = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+          var ry = Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height));
+          if (kind === "spotlight") {
+            var pxPct = Math.round(rx * 100) + "%";
+            var pyPct = Math.round(ry * 100) + "%";
+            el.style.setProperty("--cowok-spot-x", pxPct);
+            el.style.setProperty("--cowok-spot-y", pyPct);
+            el.style.setProperty("--mx", Math.round(ev.clientX - r.left) + "px");
+            el.style.setProperty("--my", Math.round(ev.clientY - r.top) + "px");
+          } else if (kind === "magnetic") {
+            var mx = ((rx - 0.5) * 10).toFixed(1);
+            var my = ((ry - 0.5) * 10).toFixed(1);
+            el.style.transform = "translate3d(" + mx + "px," + my + "px,0)";
+          } else {
+            var maxTilt = kind === "tilt-3d" ? 11 : 12;
+            var degY = ((rx - 0.5) * maxTilt).toFixed(2);
+            var degX = ((0.5 - ry) * maxTilt).toFixed(2);
+            el.style.setProperty("--cowok-glare-x", Math.round(rx * 100) + "%");
+            el.style.setProperty("--cowok-glare-y", Math.round(ry * 100) + "%");
+            el.style.transform = "perspective(1100px) rotateX(" + degX + "deg) rotateY(" + degY + "deg)";
+          }
+        });
+        el.addEventListener("pointerleave", function() {
+          if (kind === "tilt" || kind === "tilt-3d" || kind === "magnetic") el.style.transform = "";
+        });
+      }
+      if (kind === "marquee" && !el.getAttribute("data-cowok-marquee-cloned") && el.children && el.children.length > 0) {
+        el.setAttribute("data-cowok-marquee-cloned", "1");
+        var track = document.createElement("div");
+        track.className = "cowok-marquee-track";
+        var origChildren = Array.prototype.slice.call(el.children);
+        for (var mIdx = 0; mIdx < origChildren.length; mIdx++) track.appendChild(origChildren[mIdx]);
+        for (var cIdx = 0; cIdx < origChildren.length; cIdx++) {
+          var clone = origChildren[cIdx].cloneNode(true);
+          if (clone && clone.setAttribute) clone.setAttribute("aria-hidden", "true");
+          track.appendChild(clone);
+        }
+        el.appendChild(track);
+      }
+      if (kind === "counter" && !el.getAttribute("data-cowok-counted")) {
+        el.setAttribute("data-cowok-counted", "1");
+        var origTxt = String(el.textContent || "");
+        var rawAttr = el.getAttribute("data-cowok-target") || el.getAttribute("data-target") || origTxt;
+        var numMatch = String(rawAttr).match(/-?\\d+(?:\\.\\d+)?/);
+        var rawTarget = numMatch ? Number(numMatch[0]) : NaN;
+        if (Number.isFinite(rawTarget) && !reduced && rawTarget > 0) {
+          var decimals = numMatch[0].indexOf(".") >= 0 ? numMatch[0].split(".")[1].length : 0;
+          var templateTxt = origTxt.trim() && /\\d/.test(origTxt) ? origTxt : String(rawAttr);
+          var startTs = typeof performance !== "undefined" ? performance.now() : Date.now();
+          var animDur = 900;
+          var stepCounter = function(nowTs) {
+            var elapsed = (nowTs || Date.now()) - startTs;
+            var p = Math.max(0, Math.min(1, elapsed / animDur));
+            var eased = 1 - Math.pow(1 - p, 3);
+            var valStr = (rawTarget * eased).toFixed(decimals);
+            el.textContent = templateTxt.replace(/-?\\d+(?:\\.\\d+)?/, valStr);
+            if (p < 1 && typeof requestAnimationFrame === "function") requestAnimationFrame(stepCounter);
+          };
+          if (typeof requestAnimationFrame === "function") requestAnimationFrame(stepCounter);
+        }
+      }
+      if (kind === "parallax" && !reduced) {
+        parallaxEls.push(el);
+      }
+      if (String(el.tagName || "").toUpperCase() === "CANVAS" && (kind === "constellation" || kind === "particles" || kind === "aurora") && !el.getAttribute("data-cowok-canvas-bound")) {
+        el.setAttribute("data-cowok-canvas-bound", "1");
+        try {
+          var ctx = el.getContext && el.getContext("2d");
+          if (ctx) {
+            var cw = el.width || el.clientWidth || 960;
+            var ch = el.height || el.clientHeight || 320;
+            if (!el.width) el.width = cw;
+            if (!el.height) el.height = ch;
+            var ptr = { x: cw * 0.5, y: ch * 0.5, active: false };
+            el.addEventListener("pointermove", function(ev) {
+              var rc = el.getBoundingClientRect();
+              if (!rc.width || !rc.height) return;
+              ptr.x = ((ev.clientX - rc.left) / rc.width) * cw;
+              ptr.y = ((ev.clientY - rc.top) / rc.height) * ch;
+              ptr.active = true;
+            });
+            el.addEventListener("pointerleave", function() { ptr.active = false; });
+            var nodes = [];
+            for (var nIdx = 0; nIdx < 32; nIdx++) {
+              nodes.push({
+                x: ((nIdx * 137) % Math.max(120, cw)),
+                y: ((nIdx * 83) % Math.max(80, ch)),
+                vx: ((nIdx % 5) - 2) * 0.35 + 0.18,
+                vy: ((nIdx % 3) - 1) * 0.32 + 0.14,
+                r: (nIdx % 3) + 1.6
+              });
+            }
+            var phase = 0;
+            var renderCanvasFrame = function() {
+              if (document.hidden) {
+                if (!reduced && typeof requestAnimationFrame === "function") requestAnimationFrame(renderCanvasFrame);
+                return;
+              }
+              phase += 0.018;
+              ctx.clearRect(0, 0, cw, ch);
+              if (kind === "aurora") {
+                var g1 = ctx.createRadialGradient(cw * (0.35 + Math.sin(phase) * 0.14), ch * 0.45, 20, cw * 0.4, ch * 0.5, cw * 0.55);
+                g1.addColorStop(0, "rgba(0,87,255,0.22)");
+                g1.addColorStop(1, "rgba(0,87,255,0)");
+                ctx.fillStyle = g1;
+                ctx.fillRect(0, 0, cw, ch);
+                var g2 = ctx.createRadialGradient(cw * (0.68 + Math.cos(phase * 0.8) * 0.12), ch * 0.52, 16, cw * 0.65, ch * 0.5, cw * 0.5);
+                g2.addColorStop(0, "rgba(232,154,53,0.18)");
+                g2.addColorStop(1, "rgba(232,154,53,0)");
+                ctx.fillStyle = g2;
+                ctx.fillRect(0, 0, cw, ch);
+              }
+              for (var a = 0; a < nodes.length; a++) {
+                var nd = nodes[a];
+                if (!reduced) {
+                  nd.x = (nd.x + nd.vx + cw) % cw;
+                  nd.y = (nd.y + nd.vy + ch) % ch;
+                  if (ptr.active) {
+                    nd.x += (ptr.x - nd.x) * 0.008;
+                    nd.y += (ptr.y - nd.y) * 0.008;
+                  }
+                }
+                ctx.fillStyle = a % 4 === 0 ? "rgba(232,154,53,0.78)" : "rgba(0,87,255,0.68)";
+                ctx.beginPath();
+                ctx.arc(nd.x, nd.y, nd.r, 0, Math.PI * 2);
+                ctx.fill();
+                for (var b = a + 1; b < nodes.length; b++) {
+                  var nb = nodes[b];
+                  var dx = nd.x - nb.x, dy = nd.y - nb.y;
+                  var distSq = dx * dx + dy * dy;
+                  if (distSq < 18500) {
+                    var alpha = (1 - distSq / 18500) * 0.28;
+                    ctx.strokeStyle = "rgba(0,87,255," + alpha.toFixed(3) + ")";
+                    ctx.lineWidth = 1;
+                    ctx.beginPath();
+                    ctx.moveTo(nd.x, nd.y);
+                    ctx.lineTo(nb.x, nb.y);
+                    ctx.stroke();
+                  }
+                }
+              }
+              if (!reduced && typeof requestAnimationFrame === "function") requestAnimationFrame(renderCanvasFrame);
+            };
+            renderCanvasFrame();
+          }
+        } catch (_) {}
+      }
+    });
+    if (!window.__cowokScrollMotionBound && (parallaxEls.length > 0 || document.querySelector("[data-cowok-motion='scroll-progress']"))) {
+      window.__cowokScrollMotionBound = true;
+      var updateScrollMotion = function() {
+        var docH = Math.max(1, (document.documentElement.scrollHeight || 1) - (window.innerHeight || 0));
+        var ratio = Math.max(0, Math.min(1, (window.scrollY || 0) / docH));
+        document.documentElement.style.setProperty("--cowok-scroll-progress", ratio.toFixed(4));
+        for (var pIdx = 0; pIdx < parallaxEls.length; pIdx++) {
+          var pEl = parallaxEls[pIdx];
+          var speed = Number(pEl.getAttribute("data-cowok-speed") || "0.14");
+          if (Number.isFinite(speed)) {
+            var offset = Math.round(((window.scrollY || 0) * speed * 10)) / 10;
+            pEl.style.transform = "translate3d(0," + (-Math.min(48, Math.max(-48, offset * 0.15))) + "px,0)";
+          }
+        }
+      };
+      window.addEventListener("scroll", updateScrollMotion, { passive: true });
+      updateScrollMotion();
+    }
   }`;
 }
 
@@ -631,6 +860,7 @@ function buildDeckInitAndPortSnippet(): string {
       bridgePort.postMessage({ type: "DECK_PROTOCOL_INIT", epoch: EPOCH, bootSecretAck: BOOT_SECRET, channelSecret: CHANNEL_SECRET, seq: ++localSeq, protocolVersion: "1", slideCount: deckNodes.length, activeSlideIndex: activeIdx, uniqueFfIdsCount: uniqueFfCount });
     }
     if (typeof hydrateEmbeddedCharts === "function") hydrateEmbeddedCharts();
+    if (typeof hydrateDeclarativeMotion === "function") hydrateDeclarativeMotion();
     publishElementRects();
     var h = document.documentElement ? document.documentElement.scrollHeight : 0;
     bridgePort.postMessage({ type: "HEIGHT_CHANGED", epoch: EPOCH, bootSecretAck: BOOT_SECRET, channelSecret: CHANNEL_SECRET, seq: ++localSeq, height: h });`;
@@ -737,7 +967,62 @@ function buildStageWindowListenersSnippet(): string {
   return `  window.addEventListener("click", function(event) {
     var linkEl = event.target && event.target.closest ? event.target.closest("a[href]") : null;
     if (linkEl) event.preventDefault();
+    var targetEl = event.target && event.target.closest ? event.target : null;
+    var tabBtn = targetEl && targetEl.closest ? targetEl.closest("[data-cowok-tab]") : null;
+    if (tabBtn) {
+      var tabId = tabBtn.getAttribute("data-cowok-tab");
+      document.querySelectorAll("[data-cowok-tab]").forEach(function(btn) {
+        var active = btn.getAttribute("data-cowok-tab") === tabId;
+        btn.setAttribute("aria-selected", String(active));
+        if (btn.classList) btn.classList.toggle("active", active);
+      });
+      document.querySelectorAll("[data-cowok-tab-panel],[data-cowok-panel]").forEach(function(p) {
+        var key = p.getAttribute("data-cowok-tab-panel") || p.getAttribute("data-cowok-panel");
+        p.hidden = key !== tabId;
+      });
+    }
+    var accBtn = targetEl && targetEl.closest ? targetEl.closest("[data-cowok-accordion-trigger]") : null;
+    if (accBtn) {
+      var accKey = accBtn.getAttribute("data-cowok-accordion-trigger");
+      var panel = document.querySelector('[data-cowok-accordion-panel="' + CSS.escape(String(accKey || "")) + '"]');
+      if (panel) {
+        panel.hidden = !panel.hidden;
+        accBtn.setAttribute("aria-expanded", String(!panel.hidden));
+      }
+    }
+    var pricingBtn = targetEl && targetEl.closest ? targetEl.closest('[data-cowok-motion="pricing-toggle"],[data-cowok-billing]') : null;
+    if (pricingBtn) {
+      var toggleHost = pricingBtn.closest('[data-cowok-motion="pricing-toggle"]') || pricingBtn;
+      var explicitBilling = pricingBtn.getAttribute("data-cowok-billing");
+      var annual = explicitBilling ? explicitBilling === "annual" : toggleHost.getAttribute("data-annual") !== "true";
+      toggleHost.setAttribute("data-annual", String(annual));
+      toggleHost.querySelectorAll("[data-cowok-billing]").forEach(function(b) {
+        b.setAttribute("aria-pressed", String((b.getAttribute("data-cowok-billing") === "annual") === annual));
+      });
+      document.querySelectorAll("[data-cowok-price-annual],[data-annual]").forEach(function(p) {
+        var nextVal = p.getAttribute(annual ? "data-cowok-price-annual" : "data-cowok-price-monthly") || p.getAttribute(annual ? "data-annual" : "data-monthly");
+        if (nextVal !== null) p.textContent = nextVal;
+      });
+    }
+    var modalOpenBtn = targetEl && targetEl.closest ? targetEl.closest("[data-cowok-modal-open]") : null;
+    if (modalOpenBtn) {
+      var mid = modalOpenBtn.getAttribute("data-cowok-modal-open") || "";
+      var mEl = document.querySelector('[data-cowok-modal="' + CSS.escape(mid) + '"]');
+      if (mEl) { mEl.removeAttribute("hidden"); mEl.setAttribute("data-open", "true"); }
+    }
+    var modalCloseBtn = targetEl && targetEl.closest ? targetEl.closest('[data-cowok-motion="modal-close"],[data-cowok-modal-close]') : null;
+    if (modalCloseBtn) {
+      var hostModal = modalCloseBtn.closest("[data-cowok-modal]");
+      if (hostModal) { hostModal.setAttribute("data-open", "false"); hostModal.hidden = true; }
+    }
     if (!event.isTrusted || !bridgePort) return;
+    var navEl = targetEl && targetEl.closest ? targetEl.closest("[data-cowok-nav]") : null;
+    if (navEl) {
+      var navScreenId = String(navEl.getAttribute("data-cowok-nav") || "").trim().slice(0, 128);
+      if (navScreenId) {
+        bridgePort.postMessage({ type: "NAVIGATE_SCREEN", epoch: EPOCH, bootSecretAck: BOOT_SECRET, channelSecret: CHANNEL_SECRET, seq: ++localSeq, screenId: navScreenId });
+      }
+    }
     var el = event.target && event.target.closest ? event.target.closest("[data-ff-id]") : null;
     if (!el) {
       var slideEl = document.querySelector(".slide.active");
@@ -809,5 +1094,6 @@ ${buildHtmlPatchSnippet(opts.subStateLabels)}
 ${buildFfIdPatchAndRectsSnippet()}
 ${buildBridgeListenersSnippet()}
   ensureFixtureAndHoverStyleTag();
+  if (typeof hydrateDeclarativeMotion === "function") hydrateDeclarativeMotion();
 })();</script>`;
 }

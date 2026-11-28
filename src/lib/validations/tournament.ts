@@ -1,6 +1,35 @@
 // @story 10.3
 // @implements AC-01, AC-02, AC-03, AC-04 (Strict Zod Contracts for V31 Anti-Slop Design Tournament, Cross-Variant Borrow, /crystallize & advisor 6-Step GEPA Loop)
 import { z } from "zod";
+import {
+  GenuiInteractivityLevelSchema,
+  type GenuiInteractivityLevel,
+  OptionalPeerCatalogMetaSchema,
+  type OptionalPeerCatalogMeta,
+  OptionalPeerManifestSchema,
+  type OptionalPeerManifest,
+  SkillCatalogCacheParitySchema,
+  type SkillCatalogCacheParity,
+  SkillsCatalogDataSchema,
+  type SkillsCatalogData,
+  SkillsCatalogResponseSchema,
+  type SkillsCatalogResponse,
+} from "./tournament-genui";
+
+export {
+  GenuiInteractivityLevelSchema,
+  type GenuiInteractivityLevel,
+  OptionalPeerCatalogMetaSchema,
+  type OptionalPeerCatalogMeta,
+  OptionalPeerManifestSchema,
+  type OptionalPeerManifest,
+  SkillCatalogCacheParitySchema,
+  type SkillCatalogCacheParity,
+  SkillsCatalogDataSchema,
+  type SkillsCatalogData,
+  SkillsCatalogResponseSchema,
+  type SkillsCatalogResponse,
+};
 
 const SHA256_HEX_RE = /^[a-fA-F0-9]{64}$/;
 const SAFE_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
@@ -53,12 +82,31 @@ export const StartTournamentRequestSchema = z
     projectId: z.string().trim().min(1).max(128),
     prompt: z.string().trim().min(1).max(4_096),
     axes: z.array(DesignAxisSchema).min(2).max(4).optional(),
-    budgetMs: z.number().int().min(500).max(15_000).optional(),
+    budgetMs: z.number().int().min(500).max(180_000).optional(),
     branchOverrides: z.array(VariantBranchOverrideSchema).max(4).optional(),
     rubricCriteria: z.array(z.string().trim().min(1).max(160)).max(12).optional(),
+    modelId: z.string().trim().min(1).max(128).optional(),
+    reasoningEffort: z.string().trim().min(1).max(32).optional(),
+    genuiLevelTarget: GenuiInteractivityLevelSchema.optional(),
+    includeDiagramPack: z.boolean().optional(),
+    axisGenuiDirective: z.string().trim().min(1).max(480).optional(),
   })
   .strict();
 export type StartTournamentRequest = z.infer<typeof StartTournamentRequestSchema>;
+
+export const VariantQcAuditSchema = z
+  .object({
+    score: z.number().int().min(0).max(100),
+    contrastPassed: z.boolean(),
+    responsivePassed: z.boolean(),
+    semanticTokensPassed: z.boolean(),
+    verifierRounds: z.number().int().min(1).max(3),
+    repaired: z.boolean(),
+    minContrastRatio: z.number().min(0).max(21),
+    issues: z.array(z.string()).max(16),
+  })
+  .strict();
+export type VariantQcAudit = z.infer<typeof VariantQcAuditSchema>;
 
 export const GeneratedVariantSchema = z
   .object({
@@ -78,6 +126,7 @@ export const GeneratedVariantSchema = z
     deScoreBps: z.number().int().min(0).max(10_000),
     elapsedMs: z.number().int().min(0),
     archived: z.boolean(),
+    qcAudit: VariantQcAuditSchema.optional(),
   })
   .strict();
 export type GeneratedVariant = z.infer<typeof GeneratedVariantSchema>;
@@ -128,6 +177,10 @@ export const StartTournamentDataSchema = z
     lowDiversityWarning: z.boolean(),
     variants: z.array(GeneratedVariantSchema).min(2).max(4),
     rubricSummary: BlindRubricSummarySchema,
+    generationMode: z.enum(["live_llm", "offline_structural", "hybrid"]).optional(),
+    genuiLevelTarget: GenuiInteractivityLevelSchema.optional(),
+    includeDiagramPack: z.boolean().optional(),
+    axisGenuiDirective: z.string().optional(),
     createdAt: z.number().int(),
   })
   .strict();

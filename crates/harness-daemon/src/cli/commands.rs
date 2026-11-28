@@ -2,7 +2,7 @@
 // @implements AC-01, AC-02, AC-03, AC-04 (CLI Subcommand Execution Engine with 1:1 /api/v1/* JSON Parity)
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -40,6 +40,7 @@ use crate::routes::doctor_vault::{
     handle_get_doctor_cli_matrix, handle_probe_cli_tool, DoctorMatrixQuery, ProbeCliToolRequest,
 };
 use crate::routes::mcp_gateway::McpHostInstallData;
+use crate::routes::mcp_sqlite_backend::SqliteMcpWorkspaceBackend;
 use crate::routes::split_export::ensure_v30_tables;
 use crate::routes::visual_qc::{evaluate_qc_for_project, QcRunRequest};
 use crate::routes::DaemonAppState;
@@ -1110,6 +1111,7 @@ fn exec_export(
                 inline_css: None,
                 cas_assets: BTreeMap::new(),
                 enable_presenter: true,
+                enable_motion_runtime: None,
                 max_bytes: None,
             }) {
                 Ok(b) => b,
@@ -1334,6 +1336,7 @@ fn exec_export(
                 screen_tsx: None,
                 html_source: Some(html_source),
                 e2e_spec_ts: None,
+                extra_files: Vec::new(),
             }) {
                 Ok(b) => b,
                 Err(err) => return cli_err(1, "EXPORT_DEV_FAILED", &err.to_string(), None, json),
@@ -1426,8 +1429,8 @@ fn load_or_seed_mcp_policies(conn: &mut rusqlite::Connection) -> Vec<ToolPolicyR
                 0i64
             };
             let _ = tx.execute(
-                "INSERT OR IGNORE INTO mcp_tool_policies (tool_name, permission_tier, enabled, mcp_callable, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT OR IGNORE INTO mcp_tool_policies (tenant_id, tool_name, permission_tier, enabled, mcp_callable, updated_at)
+                 VALUES ('default', ?1, ?2, ?3, ?4, ?5)",
                 params![
                     p.tool_name,
                     p.permission_tier.as_str(),
@@ -1441,7 +1444,8 @@ fn load_or_seed_mcp_policies(conn: &mut rusqlite::Connection) -> Vec<ToolPolicyR
     }
     let mut out = Vec::new();
     if let Ok(mut stmt) = conn.prepare(
-        "SELECT tool_name, permission_tier, enabled, mcp_callable, updated_at FROM mcp_tool_policies",
+        "SELECT tool_name, permission_tier, enabled, mcp_callable, updated_at
+         FROM mcp_tool_policies WHERE tenant_id = 'default'",
     ) {
         if let Ok(rows) = stmt.query_map([], |r| {
             let tool_name: String = r.get(0)?;
@@ -1484,26 +1488,79 @@ fn exec_mcp(action: McpSubcommand, workspace: Option<&Path>, json: bool) -> CliO
 
     match action {
         McpSubcommand::Serve => {
-            let engine = McpGatewayEngine::new("cowok-design-cli".to_string());
+            let ws_root = pool.workspace_root().to_path_buf();
+            let registry = Arc::new(SpecRegistry::new(pool.clone()));
+            let backend = Arc::new(SqliteMcpWorkspaceBackend::new(
+                registry,
+                ws_root,
+                "local-default",
+                None,
+            ));
+            let engine = McpGatewayEngine::with_backend("cowok-design-cli".to_string(), backend);
             let policies = load_or_seed_mcp_policies(&mut conn);
             engine.sync_tool_policies(&policies);
 
             let stdin = io::stdin();
+            let mut reader = stdin.lock();
             let mut stdout = io::stdout();
-            for line_res in stdin.lock().lines() {
-                let Ok(line) = line_res else { break };
-                if line.trim().is_empty() {
+            loop {
+                let mut first_line = String::new();
+                let Ok(n) = reader.read_line(&mut first_line) else {
+                    break;
+                };
+                if n == 0 {
+                    break;
+                }
+                if first_line.trim().is_empty() {
                     continue;
                 }
-                match parse_stdio_frame(&line) {
+                let (frame_raw, use_content_length) = if first_line
+                    .trim_start()
+                    .starts_with('{')
+                {
+                    (first_line, false)
+                } else if first_line
+                    .to_ascii_lowercase()
+                    .starts_with("content-length:")
+                {
+                    let len_opt = first_line
+                        .split_once(':')
+                        .and_then(|(_, v)| v.trim().parse::<usize>().ok());
+                    let mut headers_buf = first_line;
+                    loop {
+                        let mut hdr_line = String::new();
+                        let Ok(hn) = reader.read_line(&mut hdr_line) else {
+                            break;
+                        };
+                        if hn == 0 {
+                            break;
+                        }
+                        headers_buf.push_str(&hdr_line);
+                        if hdr_line.trim().is_empty() {
+                            break;
+                        }
+                    }
+                    if let Some(len) = len_opt {
+                        let mut body_bytes = vec![0u8; len];
+                        if reader.read_exact(&mut body_bytes).is_err() {
+                            break;
+                        }
+                        headers_buf.push_str(&String::from_utf8_lossy(&body_bytes));
+                    }
+                    (headers_buf, true)
+                } else {
+                    (first_line, false)
+                };
+
+                match parse_stdio_frame(&frame_raw) {
                     Ok(rpc_req) => {
                         let outcome = engine.dispatch(rpc_req, ActorKind::McpClient);
-                        let frame = format_stdio_frame(&outcome.response, false);
+                        let frame = format_stdio_frame(&outcome.response, use_content_length);
                         let _ = stdout.write_all(frame.as_bytes());
                         let _ = stdout.flush();
                     }
                     Err(err_resp) => {
-                        let frame = format_stdio_frame(&err_resp, false);
+                        let frame = format_stdio_frame(&err_resp, use_content_length);
                         let _ = stdout.write_all(frame.as_bytes());
                         let _ = stdout.flush();
                     }
@@ -1607,14 +1664,25 @@ fn exec_mcp(action: McpSubcommand, workspace: Option<&Path>, json: bool) -> CliO
                 p
             };
 
+            let resolved_cmd = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.canonicalize().ok().or(Some(p)))
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|| CLI_BIN_NAME.to_string());
+            let ws_arg = storage.workspace_root.to_string_lossy().into_owned();
             let backup_dir = storage.data_dir.join("mcp-host-backups");
             let server_url = format!("http://127.0.0.1:{DEFAULT_DAEMON_PORT}/api/v1/mcp/rpc");
             let receipt = match install_host_config(&HostInstallOptions {
                 host: host_id,
                 config_path: target_path,
                 backup_dir,
-                server_command: CLI_BIN_NAME.to_string(),
-                server_args: vec!["mcp".to_string(), "serve".to_string()],
+                server_command: resolved_cmd,
+                server_args: vec![
+                    "mcp".to_string(),
+                    "serve".to_string(),
+                    "--workspace".to_string(),
+                    ws_arg,
+                ],
                 server_url,
             }) {
                 Ok(r) => r,
@@ -1625,8 +1693,8 @@ fn exec_mcp(action: McpSubcommand, workspace: Option<&Path>, json: bool) -> CliO
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 tx.execute(
                     "INSERT INTO mcp_host_install_backups
-                        (id, host_id, config_path, backup_path, before_sha256, after_sha256, rolled_back, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)",
+                        (id, tenant_id, host_id, config_path, backup_path, before_sha256, after_sha256, rolled_back, created_at)
+                     VALUES (?1, 'default', ?2, ?3, ?4, ?5, ?6, 0, ?7)",
                     params![
                         receipt.backup_id,
                         receipt.host_id,

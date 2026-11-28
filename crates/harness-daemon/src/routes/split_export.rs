@@ -14,13 +14,15 @@ use axum::{
 use chrono::Utc;
 use domain::HarnessError;
 use html_forge::export_bundler::{
-    build_developer_handoff, build_vector_pdf, bundle_offline_html, DeveloperHandoffFile,
-    DeveloperHandoffInput, ExportBundlerError, OfflineHtmlInput, VectorPdfInput, VectorPdfSlide,
-    MAX_BUNDLE_BYTES,
+    build_developer_handoff, build_vector_pdf, bundle_offline_html, render_chromium_vector_pdf,
+    DeveloperHandoffFile, DeveloperHandoffInput, ExportBundlerError, ExtraHandoffFile,
+    OfflineHtmlInput, VectorPdfInput, VectorPdfSlide, MAX_BUNDLE_BYTES,
 };
+use html_forge::{extract_fe_data_contract, render_fe_data_contract_ts};
 use html_forge::pptx_ir::{PptxExportMode, PptxFidelityWarning};
-use html_forge::pptx_layout::PptxExportInput;
+use html_forge::pptx_layout::{capture_chromium_pptx_snapshot, PptxExportInput};
 use html_forge::pptx_ooxml::build_pptx_deck;
+use html_forge::visual_qc::discover_local_chromium_binary;
 use rusqlite::{params, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use spec_registry::retry_on_busy;
@@ -121,6 +123,8 @@ pub struct HtmlBundleExportRequest {
     pub cas_assets: BTreeMap<String, String>,
     #[serde(default = "default_true")]
     pub enable_presenter: bool,
+    #[serde(default)]
+    pub enable_motion_runtime: Option<bool>,
     #[serde(default)]
     pub override_qc_warning: bool,
 }
@@ -323,7 +327,47 @@ pub struct ExportHistoryData {
     pub project_id: String,
     pub qc_gate: QcGateSummary,
     pub pptx_plugin_installed: bool,
+    pub pptx_coming_soon: bool,
+    pub airgapped_mode: bool,
+    pub canva_connect_plugin_enabled: bool,
     pub items: Vec<ExportHistoryItem>,
+}
+
+/// Returns true when the server-side `pptxComingSoon` graduation gate is enabled
+/// (`COWOK_PPTX_COMING_SOON=1|true|yes|on`). Defaults to graduated (`false`) once Story 15.2
+/// Slides `1..5+` QA graduation passes so existing Story 07.2/07.3 exports work seamlessly.
+pub fn is_pptx_coming_soon_enabled() -> bool {
+    std::env::var("COWOK_PPTX_COMING_SOON")
+        .map(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+        .unwrap_or(false)
+}
+
+/// Returns true when an authenticated superadmin Bearer token is present OR when the caller
+/// supplies `x-cowok-pptx-qa-override` matching server env `COWOK_PPTX_QA_OVERRIDE_SECRET`
+/// in constant time. Ordinary editors cannot spoof the QA override header.
+pub fn has_pptx_qa_override(headers: &HeaderMap) -> bool {
+    if is_valid_superadmin_bearer(headers) {
+        return true;
+    }
+    let Some(provided) = headers
+        .get("x-cowok-pptx-qa-override")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return false;
+    };
+    match std::env::var("COWOK_PPTX_QA_OVERRIDE_SECRET") {
+        Ok(ref secret) if !secret.trim().is_empty() => {
+            super::legacy_specs::constant_time_eq(provided.as_bytes(), secret.trim().as_bytes())
+        }
+        _ => false,
+    }
 }
 
 fn default_export_title() -> String {
@@ -338,7 +382,7 @@ fn default_history_limit() -> usize {
     20
 }
 
-fn extract_request_id(headers: &HeaderMap) -> String {
+pub(crate) fn extract_request_id(headers: &HeaderMap) -> String {
     headers
         .get("x-correlation-id")
         .and_then(|v| v.to_str().ok())
@@ -348,7 +392,7 @@ fn extract_request_id(headers: &HeaderMap) -> String {
         .unwrap_or_else(|| Uuid::new_v4().to_string())
 }
 
-fn err_resp(status: StatusCode, code: &str, message: &str, request_id: String) -> Response {
+pub(crate) fn err_resp(status: StatusCode, code: &str, message: &str, request_id: String) -> Response {
     (
         status,
         Json(SplitExportErrorEnvelope {
@@ -365,7 +409,7 @@ fn err_resp(status: StatusCode, code: &str, message: &str, request_id: String) -
         .into_response()
 }
 
-fn ok_resp<T: Serialize>(data: T, request_id: String) -> Response {
+pub(crate) fn ok_resp<T: Serialize>(data: T, request_id: String) -> Response {
     (
         StatusCode::OK,
         Json(ApiSuccessEnvelope {
@@ -377,7 +421,7 @@ fn ok_resp<T: Serialize>(data: T, request_id: String) -> Response {
         .into_response()
 }
 
-fn require_caller<'a>(
+pub(crate) fn require_caller<'a>(
     caller: Option<&'a VerifiedLegacyIngress>,
     headers: &HeaderMap,
     request_id: &str,
@@ -401,7 +445,7 @@ fn require_caller<'a>(
     Ok(verified)
 }
 
-fn require_export_role(verified: &VerifiedLegacyIngress, request_id: &str) -> Result<(), Response> {
+pub(crate) fn require_export_role(verified: &VerifiedLegacyIngress, request_id: &str) -> Result<(), Response> {
     let allowed = matches!(
         verified.principal.role.trim().to_ascii_lowercase().as_str(),
         "editor" | "admin" | "owner"
@@ -417,7 +461,7 @@ fn require_export_role(verified: &VerifiedLegacyIngress, request_id: &str) -> Re
     Ok(())
 }
 
-fn resolve_tenant_for_project(
+pub(crate) fn resolve_tenant_for_project(
     state: &DaemonAppState,
     project_id: &str,
     headers: &HeaderMap,
@@ -577,7 +621,7 @@ fn inspect_latest_qc_gate(
 /// Enforces the Pre-Export QC Gate: if any target's latest QC run has `p0_count > 0` and
 /// `override_qc_warning` is false, returns `409 Conflict` with `{ error: "QC_GATE_P0_BLOCKED", p0Count, message }`.
 /// Returns `503 STORAGE_BUSY` fail-closed on unexpected SQLite failures.
-fn enforce_pre_export_qc_gate(
+pub(crate) fn enforce_pre_export_qc_gate(
     conn: &rusqlite::Connection,
     project_id: &str,
     override_qc_warning: bool,
@@ -707,23 +751,23 @@ fn is_pptx_plugin_installed(
         || is_safe_local_plugin_dir(root, &[".cowok-design", "plugins", PPTX_PLUGIN_ID])
 }
 
-struct ExportAuditRecord<'a> {
-    id: &'a str,
-    tenant_id: &'a str,
-    project_id: &'a str,
-    audience_mode: &'a str,
-    format: &'a str,
-    file_name: &'a str,
-    artifact_sha256: &'a str,
-    byte_size: usize,
-    external_cdn_refs_count: usize,
-    qc_gate_status: &'a str,
-    qc_override_acknowledged: bool,
-    plugin_status: &'a str,
-    created_at: i64,
+pub(crate) struct ExportAuditRecord<'a> {
+    pub id: &'a str,
+    pub tenant_id: &'a str,
+    pub project_id: &'a str,
+    pub audience_mode: &'a str,
+    pub format: &'a str,
+    pub file_name: &'a str,
+    pub artifact_sha256: &'a str,
+    pub byte_size: usize,
+    pub external_cdn_refs_count: usize,
+    pub qc_gate_status: &'a str,
+    pub qc_override_acknowledged: bool,
+    pub plugin_status: &'a str,
+    pub created_at: i64,
 }
 
-fn persist_export_audit_run(
+pub(crate) fn persist_export_audit_run(
     conn: &mut rusqlite::Connection,
     rec: &ExportAuditRecord<'_>,
 ) -> Result<(), HarnessError> {
@@ -763,7 +807,7 @@ fn persist_export_audit_run(
     })
 }
 
-fn map_bundler_err(err: ExportBundlerError, request_id: String) -> Response {
+pub(crate) fn map_bundler_err(err: ExportBundlerError, request_id: String) -> Response {
     match err {
         ExportBundlerError::AssetSizeExceeded {
             actual_bytes,
@@ -898,6 +942,7 @@ async fn handle_post_html_bundle(
             inline_css: req.inline_css.clone(),
             cas_assets: req.cas_assets.clone(),
             enable_presenter: req.enable_presenter,
+            enable_motion_runtime: req.enable_motion_runtime,
             max_bytes: Some(MAX_BUNDLE_BYTES),
         }) {
             Ok(b) => b,
@@ -1033,12 +1078,29 @@ async fn handle_post_vector_pdf(
             Err(resp) => return resp,
         };
 
-        let pdf = match build_vector_pdf(&VectorPdfInput {
+        let pdf_input = VectorPdfInput {
             title: req.title.clone(),
             slides: req.slides.clone(),
             html: req.html.clone(),
             max_bytes: Some(MAX_BUNDLE_BYTES),
-        }) {
+        };
+        let pdf_result = if req
+            .html
+            .as_deref()
+            .is_some_and(|h| !h.trim().is_empty())
+        {
+            if let Some(chrome_bin) = discover_local_chromium_binary() {
+                match render_chromium_vector_pdf(&pdf_input, &chrome_bin) {
+                    Ok(bundle) => Ok(bundle),
+                    Err(_) => build_vector_pdf(&pdf_input),
+                }
+            } else {
+                build_vector_pdf(&pdf_input)
+            }
+        } else {
+            build_vector_pdf(&pdf_input)
+        };
+        let pdf = match pdf_result {
             Ok(v) => v,
             Err(e) => return map_bundler_err(e, worker_req_id),
         };
@@ -1110,6 +1172,14 @@ async fn handle_post_pptx(
     };
     if let Err(resp) = require_export_role(&verified, &request_id) {
         return resp;
+    }
+    if is_pptx_coming_soon_enabled() && !has_pptx_qa_override(&headers) {
+        return err_resp(
+            StatusCode::FORBIDDEN,
+            "FEATURE_COMING_SOON",
+            "PowerPoint (.pptx) export is gated until multi-slide QA graduation completes.",
+            request_id,
+        );
     }
     if body.len() > MAX_EXPORT_HTTP_BODY_BYTES {
         return map_bundler_err(
@@ -1250,6 +1320,14 @@ async fn handle_post_pptx(
         // Story 07.3 Built-in Native Rust OOXML `.pptx` Exporter (ACTIVE default)
         let export_mode = req.export_mode.unwrap_or(PptxExportMode::Editable);
         let cdp_pool = shared_cdp_evaluator();
+        let cdp_snapshot = if let (Some(html_str), Some(chrome_bin)) = (
+            req.html.as_deref().filter(|h| !h.trim().is_empty()),
+            discover_local_chromium_binary(),
+        ) {
+            capture_chromium_pptx_snapshot(html_str, req.inline_css.as_deref(), &chrome_bin).ok()
+        } else {
+            None
+        };
         let pptx_bundle = match build_pptx_deck(
             &PptxExportInput {
                 title: req.title.clone(),
@@ -1259,7 +1337,7 @@ async fn handle_post_pptx(
                 export_mode,
                 locale: req.locale.clone(),
                 slide_count_hint: req.slide_count,
-                cdp_snapshot: None,
+                cdp_snapshot,
                 max_bytes: Some(MAX_BUNDLE_BYTES),
             },
             Some(cdp_pool.as_ref()),
@@ -1407,6 +1485,135 @@ async fn handle_post_developer_handoff(
             Err(resp) => return resp,
         };
 
+        let mut extra_files: Vec<ExtraHandoffFile> = Vec::new();
+        let (pages, _) = super::cognitive_studio::load_project_sketch_pages(
+            &conn,
+            &tenant_id,
+            &req.project_id,
+        );
+        let mut screen_routes_for_e2e: Vec<String> = Vec::new();
+        for (idx, page) in pages.iter().enumerate() {
+            let safe_id: String = page
+                .screen_id
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                        c
+                    } else {
+                        '-'
+                    }
+                })
+                .collect();
+            let slug = if safe_id.trim_matches('-').is_empty() {
+                format!("SCR-{}", idx + 1)
+            } else {
+                safe_id
+            };
+            screen_routes_for_e2e.push(slug.clone());
+            extra_files.push(ExtraHandoffFile {
+                path: format!("screens/{slug}.html"),
+                mime_type: "text/html".to_string(),
+                content: page.html.clone(),
+            });
+            let jsx_title =
+                serde_json::to_string(&page.title).unwrap_or_else(|_| "\"Screen\"".to_string());
+            let tsx_body = format!(
+                "import React from \"react\";\nimport \"../DESIGN_TOKENS.css\";\n\n// Screen: {} ({})\nexport const ScreenView: React.FC = () => (\n  <section data-screen-id=\"{slug}\" style={{{{ background: \"var(--bg-surface)\", color: \"var(--text-primary)\", padding: \"20px\", borderRadius: \"12px\", border: \"1px solid var(--border-default)\" }}}}>\n    <h2>{{{jsx_title}}}</h2>\n  </section>\n);\n\nexport default ScreenView;\n",
+                page.title, page.page_role
+            );
+            extra_files.push(ExtraHandoffFile {
+                path: format!("screens/{slug}.tsx"),
+                mime_type: "text/tsx".to_string(),
+                content: tsx_body,
+            });
+        }
+
+        for (spec_key, spec_title) in super::cognitive_studio::CANONICAL_HIDDEN_SPECS {
+            let stored_md: Option<String> = conn
+                .query_row(
+                    "SELECT content_markdown FROM hidden_spec_documents
+                     WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = ?3",
+                    params![&tenant_id, &req.project_id, spec_key],
+                    |r| r.get(0),
+                )
+                .ok()
+                .filter(|s: &String| !s.trim().is_empty());
+            let md = stored_md.unwrap_or_else(|| {
+                super::cognitive_studio::synthesize_project_hidden_spec(
+                    &conn,
+                    &tenant_id,
+                    &req.project_id,
+                    spec_key,
+                    spec_title,
+                )
+            });
+            extra_files.push(ExtraHandoffFile {
+                path: format!("specs/{spec_key}.md"),
+                mime_type: "text/markdown".to_string(),
+                content: md.clone(),
+            });
+            if *spec_key == "03_UX_FLOW" {
+                extra_files.push(ExtraHandoffFile {
+                    path: "specs/USERFLOW_E2E.md".to_string(),
+                    mime_type: "text/markdown".to_string(),
+                    content: md,
+                });
+            } else if *spec_key == "07_COMPONENT_REGISTRY" {
+                extra_files.push(ExtraHandoffFile {
+                    path: "specs/UX_PATTERNS.md".to_string(),
+                    mime_type: "text/markdown".to_string(),
+                    content: md,
+                });
+            }
+        }
+
+        let combined_html =
+            super::cognitive_studio::combine_project_pages_for_fe_contract(&pages);
+        let fe_draft = extract_fe_data_contract(&req.project_id, "default", &combined_html);
+        extra_files.push(ExtraHandoffFile {
+            path: "fe-data-contract.ts".to_string(),
+            mime_type: "text/typescript".to_string(),
+            content: render_fe_data_contract_ts(&fe_draft),
+        });
+        extra_files.push(ExtraHandoffFile {
+            path: "icon-manifest.json".to_string(),
+            mime_type: "application/json".to_string(),
+            content: serde_json::to_string_pretty(&serde_json::json!({
+                "sprite": "cowok-ai-icon-sprite.svg",
+                "strokeWidth": 1.85,
+                "projectId": req.project_id,
+                "screens": screen_routes_for_e2e,
+            }))
+            .unwrap_or_else(|_| "{}".to_string()),
+        });
+        extra_files.push(ExtraHandoffFile {
+            path: "DECISION_LOG.md".to_string(),
+            mime_type: "text/markdown".to_string(),
+            content: format!(
+                "# Decision Log — {}\n\n- Bundled multi-page screens: {}\n- Synthesized specs: `specs/01_PRODUCT_BRIEF.md` .. `specs/09_QA_ACCEPTANCE.md`\n- FE Data Contract: `fe-data-contract.ts` ({} viewModelFields, {} actionInputs)\n",
+                req.project_name,
+                pages.len(),
+                fe_draft.view_model_fields.len(),
+                fe_draft.action_inputs.len()
+            ),
+        });
+
+        let resolved_e2e_spec = req.e2e_spec_ts.clone().or_else(|| {
+            if screen_routes_for_e2e.is_empty() {
+                None
+            } else {
+                let steps = screen_routes_for_e2e
+                    .iter()
+                    .map(|sid| format!("  // Verify screen {sid}\n  await expect(page.locator(\"main\")).toBeVisible();"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                Some(format!(
+                    "import {{ expect, test }} from \"@playwright/test\";\n\ntest(\"{} multi-page e2e flow\", async ({{ page }}) => {{\n  await page.goto(\"/\");\n{steps}\n}});\n",
+                    req.project_name.replace('"', "")
+                ))
+            }
+        });
+
         let handoff = match build_developer_handoff(&DeveloperHandoffInput {
             project_name: req.project_name.clone(),
             spec_markdown: req.spec_markdown.clone(),
@@ -1414,7 +1621,8 @@ async fn handle_post_developer_handoff(
             design_tokens_json: req.design_tokens_json.clone(),
             screen_tsx: req.screen_tsx.clone(),
             html_source: req.html_source.clone(),
-            e2e_spec_ts: req.e2e_spec_ts.clone(),
+            e2e_spec_ts: resolved_e2e_spec,
+            extra_files,
         }) {
             Ok(b) => b,
             Err(e) => return map_bundler_err(e, worker_req_id),
@@ -1575,11 +1783,21 @@ async fn handle_get_export_history(
             .map(|rows| rows.filter_map(Result::ok).collect())
             .unwrap_or_default();
 
+        let airgapped_mode = super::multi_tool_export::is_airgapped_mode();
+        let canva_connect_plugin_enabled =
+            super::multi_tool_export::is_canva_connect_plugin_enabled(
+                &conn,
+                &tenant_id,
+                &query.project_id,
+            );
         ok_resp(
             ExportHistoryData {
                 project_id: query.project_id,
                 qc_gate,
                 pptx_plugin_installed,
+                pptx_coming_soon: is_pptx_coming_soon_enabled(),
+                airgapped_mode,
+                canva_connect_plugin_enabled,
                 items,
             },
             worker_req_id,

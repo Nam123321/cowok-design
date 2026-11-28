@@ -1,0 +1,50 @@
+{
+  "id": "sprite-pixel",
+  "kind": "local-jit-pack",
+  "version": "1.0.0",
+  "title": "Pixel Art & Step Sprite JIT Pack",
+  "description": "Crisp SVG pixel grids, <canvas> sprite sheets with imageSmoothingEnabled=false, integer scaling, steps(N, end) animations, and frame-0 print freeze.",
+  "skillEntry": "SKILL.md",
+  "triggers": [
+    "pixel art",
+    "pixel sprite",
+    "sprite sheet",
+    "8-bit",
+    "16-bit",
+    "retro sprite",
+    "pixel grid",
+    "step animation",
+    "steps",
+    "nghe thuat pixel",
+    "hoat anh pixel",
+    "sprite"
+  ],
+  "negativeKeywords": [
+    "crud",
+    "simple table",
+    "data table",
+    "login form",
+    "signup form",
+    "registration form",
+    "settings form",
+    "settings page",
+    "admin table",
+    "invoice list",
+    "user management",
+    "user profile",
+    "bang don gian",
+    "bang quan tri",
+    "dang nhap",
+    "form dang nhap",
+    "dang ky",
+    "bieu mau",
+    "hoa don",
+    "cai dat",
+    "trang cai dat",
+    "danh sach nguoi dung"
+  ],
+  "defaultOptIn": false,
+  "referencePaths": [
+    "references/pixel-grid-step-motion.md"
+  ]
+}

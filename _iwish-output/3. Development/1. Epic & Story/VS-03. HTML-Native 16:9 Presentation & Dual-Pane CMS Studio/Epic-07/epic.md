@@ -136,3 +136,18 @@ flowchart TD
 | [Story-07.1](./Story-07.1/story.md) | Pooled 1-Chromium Rust CDP Visual QC (lib-audit + slides-check), QC Overlay & 1-Click Auto-Fix | 05.4, 05.5, 06.2, 06.5 | refactored |
 | [Story-07.2](./Story-07.2/story.md) | Non-Tech Share & Present Export vs Developer Handoff (Offline HTML, Vector PDF & Plugin PPTX) | 06.1, 06.5, 07.1 | `completed` |
 | [Story-07.3](./Story-07.3/story.md) | Built-in Native Rust OOXML .pptx Exporter (Editable Native Shapes + Visual-Exact Fallback & Limitations Disclosure) | 07.1, 07.2 | refactored |
+| Story ID | Title | Dependencies | Status |
+|---|---|---|---|
+| [Story-07.1](./Story-07.1/story.md) | Pooled 1-Chromium Rust CDP Visual QC (lib-audit + slides-check), QC Overlay & 1-Click Auto-Fix | 05.4, 05.5, 06.2, 06.5 | completed |
+| [Story-07.2](./Story-07.2/story.md) | Non-Tech Share & Present Export vs Developer Handoff (Offline HTML, Vector PDF & Plugin PPTX) | 06.1, 06.5, 07.1 | completed |
+| [Story-07.3](./Story-07.3/story.md) | Built-in Native Rust OOXML .pptx Exporter (Editable Native Shapes + Visual-Exact Fallback & Limitations Disclosure) | 07.1, 07.2 | completed |
+| Story ID | Title | Dependencies | Status |
+|---|---|---|---|
+| [Story-07.1](./Story-07.1/story.md) | Pooled 1-Chromium Rust CDP Visual QC (lib-audit + slides-check), QC Overlay & 1-Click Auto-Fix | 05.4, 05.5, 06.2, 06.5 | completed |
+| [Story-07.2](./Story-07.2/story.md) | Non-Tech Share & Present Export vs Developer Handoff (Offline HTML, Vector PDF & Plugin PPTX) | 06.1, 06.5, 07.1 | completed |
+| [Story-07.3](./Story-07.3/story.md) | Built-in Native Rust OOXML .pptx Exporter (Editable Native Shapes + Visual-Exact Fallback & Limitations Disclosure) | 07.1, 07.2 | completed |
+| Story ID | Title | Dependencies | Status |
+|---|---|---|---|
+| [Story-07.1](./Story-07.1/story.md) | Pooled 1-Chromium Rust CDP Visual QC (lib-audit + slides-check), QC Overlay & 1-Click Auto-Fix | 05.4, 05.5, 06.2, 06.5 | completed |
+| [Story-07.2](./Story-07.2/story.md) | Non-Tech Share & Present Export vs Developer Handoff (Offline HTML, Vector PDF & Plugin PPTX) | 06.1, 06.5, 07.1 | completed |
+| [Story-07.3](./Story-07.3/story.md) | Built-in Native Rust OOXML .pptx Exporter (Editable Native Shapes + Visual-Exact Fallback & Limitations Disclosure) | 07.1, 07.2 | completed |

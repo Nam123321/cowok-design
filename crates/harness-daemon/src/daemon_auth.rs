@@ -1228,7 +1228,7 @@ fn attach_loopback_cors_headers(headers: &mut HeaderMap, origin: Option<&str>) {
                 headers.insert(
                     header::ACCESS_CONTROL_ALLOW_HEADERS,
                     HeaderValue::from_static(
-                        "Authorization, Content-Type, X-Cowok-Session-Token, X-Cowok-Human-Session, X-Cowok-Client-Kind, X-Cowok-Workspace-Root, X-Cowok-Actor-Id, X-Cowok-Portal, X-Correlation-Id",
+                        "Authorization, Content-Type, X-Cowok-Session-Token, X-Cowok-Human-Session, X-Cowok-Client-Kind, X-Cowok-Workspace-Root, X-Cowok-Actor-Id, X-Cowok-Portal, X-Correlation-Id, X-Admin-Session, X-Cloud-Admin-Oidc-Secret",
                     ),
                 );
             }
@@ -1502,7 +1502,8 @@ pub async fn legacy_project_auth_middleware(
         || path.starts_with("/api/v1/skills/catalog")
         || path.starts_with("/api/v1/models/registry")
         || path.starts_with("/api/v1/cognitive/")
-        || path.starts_with("/api/v1/eval/");
+        || path.starts_with("/api/v1/eval/")
+        || path.starts_with("/api/v1/chat-sessions/");
 
     if let Some(ref caller) = verified {
         if requires_strict_non_legacy_bearer

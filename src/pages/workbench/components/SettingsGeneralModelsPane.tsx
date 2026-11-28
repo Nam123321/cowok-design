@@ -1,11 +1,17 @@
 // @story 04.1, 04.2
 // @implements AC-04 (Settings Models Pane with Live BYOK Verifier, Storage Mode & Permissions)
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { CowokSelect } from "../../../components/ui/CowokSelect";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
+import { ModelVisibilitySelector } from "../../../components/workbench/ModelVisibilitySelector";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
-import { useDoctorProvidersUsage } from "../../../hooks/useDoctorProvidersUsage";
+import {
+  collectSelectableModels,
+  splitProviderAndModelId,
+  useDoctorProvidersUsage,
+  type SelectableChatModel,
+} from "../../../hooks/useDoctorProvidersUsage";
 import { apiSupport } from "../../../api/support";
 import { apiWorkbenchSettings } from "../../../api/workbench-settings";
 import type { TelemetryPreferences } from "../../../lib/validations/support";
@@ -16,6 +22,7 @@ import {
   type ApiBentoProviderId,
   type ApiVerifyStatus,
 } from "./SettingsApiBentoPanel";
+import { SettingsProviderQuotaPanel } from "./SettingsProviderQuotaPanel";
 import { SettingsRuntimeSummaryBento } from "./SettingsRuntimeSummaryBento";
 import type { ThemeMode } from "./WorkbenchTopNav";
 
@@ -392,11 +399,13 @@ const ModelsByosSection: React.FC<
       : "auto_sandbox";
     try {
       await apiWorkbenchSettings.updateVaultConfig({ vaultMode: resolvedVault });
+      const cleanModel = modelId && modelId !== "cowok-swarm" ? modelId : "auto";
+      const providerPrefix = cleanModel.includes(":") ? cleanModel.split(":")[0] : cleanModel;
       await apiWorkbenchSettings.upsertAgentSetting({
-        providerId: modelId || "cowok-swarm",
-        modelId: modelId || "cowok-swarm",
+        providerId: providerPrefix || "auto",
+        modelId: cleanModel,
         endpointUrl: endpoint || "",
-        credentialRef: `vault://${resolvedVault}/${modelId || "cowok-swarm"}`,
+        credentialRef: `vault://${resolvedVault}/${providerPrefix || "auto"}`,
         status: resolvedPerm,
         permissionMode: resolvedPerm,
         vaultMode: resolvedVault,
@@ -457,6 +466,9 @@ const ModelsByosSection: React.FC<
           message: result.message || (result.valid ? `OK (${result.status})` : "Verification failed"),
         },
       }));
+      if (result.valid) {
+        void doctor.refresh({ active: false, refreshUsage: true });
+      }
     } catch (err) {
       setVerifyStates((prev) => ({
         ...prev,
@@ -477,6 +489,43 @@ const ModelsByosSection: React.FC<
     if (!isCurrentlyConnected && primaryModel) {
       p.onDefaultModelChange(primaryModel);
     }
+  };
+
+  const allConnectedModels = useMemo(
+    () =>
+      collectSelectableModels(
+        doctor.readyTools,
+        doctor.usageProviders,
+        doctor.allRegistryModels,
+        doctor.disabledModelIds,
+        { includeDisabled: true }
+      ),
+    [doctor.readyTools, doctor.usageProviders, doctor.allRegistryModels, doctor.disabledModelIds]
+  );
+
+  const handleToggleModelVisibility = (model: SelectableChatModel, enabled: boolean) => {
+    const split = splitProviderAndModelId(model.id, model.providerId);
+    void doctor.updateModelVisibility([
+      {
+        providerId: split.providerId,
+        modelId: split.modelId,
+        displayName: model.label,
+        enabled,
+      },
+    ]);
+  };
+
+  const handleBatchToggleModels = (models: SelectableChatModel[], enabled: boolean) => {
+    const updates = models.slice(0, 256).map((m) => {
+      const split = splitProviderAndModelId(m.id, m.providerId);
+      return {
+        providerId: split.providerId,
+        modelId: split.modelId,
+        displayName: m.label,
+        enabled,
+      };
+    });
+    void doctor.updateModelVisibility(updates);
   };
 
   return (
@@ -505,6 +554,47 @@ const ModelsByosSection: React.FC<
             {daemonNotice}
           </div>
         )}
+      </div>
+
+      <SettingsProviderQuotaPanel
+        usageProviders={doctor.usageProviders}
+        checkedAtMs={doctor.checkedAtEpochMs}
+        loading={doctor.loading}
+        onRefresh={() => { void doctor.refresh({ active: false, refreshUsage: true }); }}
+      />
+
+      <div
+        data-testid="settings-model-visibility-section"
+        style={{
+          padding: "12px",
+          borderRadius: "var(--radius-sm)",
+          border: "1px solid var(--border-subtle)",
+          backgroundColor: "var(--bg-workspace)",
+          display: "flex",
+          flexDirection: "column",
+          gap: "8px",
+        }}
+      >
+        <div>
+          <div style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-primary)" }}>
+            {t("settings.modelVisibilityTitle", "Mô hình hiển thị trên khung Chat")}
+          </div>
+          <div style={{ fontSize: "10.5px", color: "var(--text-muted)", marginTop: "2px" }}>
+            {t(
+              "settings.modelVisibilityDesc",
+              "Tick bật hoặc bỏ chọn các mô hình bạn muốn hiển thị trong menu chọn mô hình tại khung Chat Input (lưu bền vững trên SQLite)."
+            )}
+          </div>
+        </div>
+        <ModelVisibilitySelector
+          models={allConnectedModels}
+          disabledIds={doctor.disabledModelIds}
+          onToggleModel={handleToggleModelVisibility}
+          onBatchToggle={handleBatchToggleModels}
+          saving={doctor.savingVisibility}
+          compact
+          testIdPrefix="settings-models"
+        />
       </div>
 
       <SettingsDetectedProvidersPanel

@@ -1219,7 +1219,34 @@ pub(super) async fn handle_sdi_intent(
         || lower.contains("cải tiến")
         || lower.contains("giao diện")
         || lower.contains("better");
-    let is_vague = has_vague_keyword && !has_specific_element && !is_node_targeted;
+    let has_product_or_flow_intent = [
+        "sản phẩm",
+        "website",
+        "landing",
+        "web ",
+        "ứng dụng",
+        "app ",
+        "luồng",
+        "userflow",
+        "phác thảo",
+        "giới thiệu",
+        "tính năng",
+        "dashboard",
+        "portal",
+        "showcase",
+        "hero",
+        "cowok",
+        "dựng ",
+        "xây dựng",
+        "khởi tạo",
+    ]
+    .iter()
+    .any(|k| lower.contains(k));
+    let is_vague = has_vague_keyword
+        && !has_specific_element
+        && !is_node_targeted
+        && !has_product_or_flow_intent
+        && word_count < 8;
 
     let is_multi_flow = lower.contains("luồng")
         || lower.contains("flow")
@@ -1235,14 +1262,16 @@ pub(super) async fn handle_sdi_intent(
         (0.15, "direct_edit")
     } else if is_node_targeted {
         (0.25, "direct_edit")
-    } else if is_multi_flow && word_count >= 6 {
-        (0.30, "full_plan")
+    } else if is_multi_flow && word_count >= 5 {
+        (0.25, "full_plan")
     } else if is_multi_flow {
         (0.55, "clarification_required")
-    } else if existing_nodes.is_empty() && word_count >= 6 {
-        (0.20, "full_plan")
     } else if has_specific_element {
         (0.35, "direct_edit")
+    } else if word_count >= 5 {
+        // Natural conversational discovery / product prompts (>= 5 words without pure vague-fix phrasing)
+        // pass directly as ready so the real AI Agent leads Socratic discovery & E2E modeling.
+        (0.25, "full_plan")
     } else if word_count <= 3 {
         (0.70, "clarification_required")
     } else {

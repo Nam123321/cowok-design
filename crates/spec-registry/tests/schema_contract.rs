@@ -232,8 +232,8 @@ fn mig_01_concurrent_open_wal_is_idempotent() {
             )
             .expect("count");
         assert_eq!(
-            table_count, 94,
-            "17 V1 + 8 V2 + flow_draft_deployments + schema_migrations + 4 V4 + 8 V6 + 3 V8 + 1 V9 + 3 V10 + 3 V12 + 6 V16 + 1 V17 + 2 V18 + 2 V19 + 2 V20 + 1 V21 + 1 V22 + 3 V23 + 2 V24 + 3 V25 + 1 V26 + 2 V27 + 3 V28 + 6 V29 + 1 V30 + 3 V31 + 5 V32 + 1 V33 = 94 tables"
+            table_count, 99,
+            "17 V1 + 8 V2 + flow_draft_deployments + schema_migrations + 4 V4 + 8 V6 + 3 V8 + 1 V9 + 3 V10 + 3 V12 + 6 V16 + 1 V17 + 2 V18 + 2 V19 + 2 V20 + 1 V21 + 1 V22 + 3 V23 + 2 V24 + 3 V25 + 1 V26 + 2 V27 + 3 V28 + 6 V29 + 1 V30 + 3 V31 + 5 V32 + 1 V33 + 2 V34 + 2 V35 + 1 V36 = 99 tables"
         );
     }
 }
@@ -599,4 +599,228 @@ fn tc_05_3_01_v11_migration_adds_snapshot_fork_handoff_columns_and_indexes() {
         .expect("fk rows")
         .count();
     assert_eq!(fk_violations, 0);
+}
+
+#[test]
+fn tc_v34_01_fresh_genesis_has_v34_tables_columns_indexes_and_checks() {
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join("v34-genesis.db");
+    let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path())).expect("open_wal");
+    let conn = pool.connection().expect("conn");
+
+    let v34_sha: String = conn
+        .query_row(
+            "SELECT checksum_sha256 FROM schema_migrations WHERE version = 34",
+            [],
+            |r| r.get(0),
+        )
+        .expect("schema_migrations v34 row");
+    assert_eq!(v34_sha, spec_registry::pool::v34_migration_checksum());
+
+    let chat_cols = get_table_columns(&conn, "chat_sessions");
+    assert!(chat_cols.contains("is_pinned"), "chat_sessions missing is_pinned");
+    assert!(chat_cols.contains("session_scope"), "chat_sessions missing session_scope");
+
+    let tabs_cols = get_table_columns(&conn, "project_canvas_tabs");
+    for col in ["tenant_id", "project_id", "tabs_json", "active_tab_id", "revision", "updated_at"] {
+        assert!(tabs_cols.contains(col), "project_canvas_tabs missing {col}");
+    }
+
+    let drafts_cols = get_table_columns(&conn, "dashboard_chart_drafts");
+    for col in ["tenant_id", "project_id", "draft_key", "snapshot_json", "revision", "updated_at"] {
+        assert!(drafts_cols.contains(col), "dashboard_chart_drafts missing {col}");
+    }
+
+    for idx_name in [
+        "idx_project_canvas_tabs_project",
+        "idx_dashboard_chart_drafts_project",
+    ] {
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?1",
+                [idx_name],
+                |r| r.get(0),
+            )
+            .expect("index count");
+        assert_eq!(count, 1, "Missing mandatory V34 index: {idx_name}");
+    }
+
+    // Seed project + verify defaults, CHECK constraints, and ON DELETE CASCADE
+    conn.execute(
+        "INSERT INTO projects (id, tenant_id, slug, name, workspace_root, product_brief, status, created_at, updated_at)
+         VALUES ('p-v34', 'tenant-a', 'p-v34', 'Proj V34', '/tmp/p-v34', '', 'ACTIVE', 1000, 1000)",
+        [],
+    )
+    .expect("insert project");
+
+    // Default is_pinned=0, session_scope='project'
+    conn.execute(
+        "INSERT INTO chat_sessions (id, tenant_id, project_id, title, model_provider, created_at, updated_at)
+         VALUES ('cs-1', 'tenant-a', 'p-v34', 'Default Chat', 'gemini', 1000, 1000)",
+        [],
+    )
+    .expect("insert chat_session");
+    let (is_pinned, scope): (i64, String) = conn
+        .query_row(
+            "SELECT is_pinned, session_scope FROM chat_sessions WHERE id = 'cs-1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("read defaults");
+    assert_eq!(is_pinned, 0);
+    assert_eq!(scope, "project");
+
+    // Invalid is_pinned (2) and invalid session_scope ('invalid') must fail CHECK
+    assert!(
+        conn.execute(
+            "INSERT INTO chat_sessions (id, tenant_id, project_id, title, model_provider, is_pinned, created_at, updated_at)
+             VALUES ('cs-bad-pin', 'tenant-a', 'p-v34', 'Bad Pin', 'gemini', 2, 1000, 1000)",
+            [],
+        )
+        .is_err(),
+        "is_pinned outside (0, 1) must be rejected by CHECK"
+    );
+    assert!(
+        conn.execute(
+            "INSERT INTO chat_sessions (id, tenant_id, project_id, title, model_provider, session_scope, created_at, updated_at)
+             VALUES ('cs-bad-scope', 'tenant-a', 'p-v34', 'Bad Scope', 'gemini', 'global', 1000, 1000)",
+            [],
+        )
+        .is_err(),
+        "session_scope outside ('project', 'standalone') must be rejected by CHECK"
+    );
+
+    conn.execute(
+        "INSERT INTO project_canvas_tabs (tenant_id, project_id, tabs_json, active_tab_id, revision, updated_at)
+         VALUES ('tenant-a', 'p-v34', '[{\"id\":\"t1\"}]', 't1', 1, 1000)",
+        [],
+    )
+    .expect("insert project_canvas_tabs");
+    conn.execute(
+        "INSERT INTO dashboard_chart_drafts (tenant_id, project_id, draft_key, snapshot_json, revision, updated_at)
+         VALUES ('tenant-a', 'p-v34', 'kpi-main', '{\"kind\":\"bar\"}', 1, 1000)",
+        [],
+    )
+    .expect("insert dashboard_chart_drafts");
+
+    // Deleting project cascades to both V34 tables
+    conn.execute("DELETE FROM projects WHERE id = 'p-v34'", [])
+        .expect("delete project");
+    let tabs_remaining: i64 = conn
+        .query_row("SELECT COUNT(*) FROM project_canvas_tabs", [], |r| r.get(0))
+        .expect("tabs count");
+    let drafts_remaining: i64 = conn
+        .query_row("SELECT COUNT(*) FROM dashboard_chart_drafts", [], |r| r.get(0))
+        .expect("drafts count");
+    assert_eq!(tabs_remaining, 0);
+    assert_eq!(drafts_remaining, 0);
+}
+
+#[test]
+fn tc_v34_02_upgrade_from_v33_backfills_standalone_sessions_and_enforces_checksum() {
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join("v33-to-v34-upgrade.db");
+
+    // 1. Create a genesis DB, then roll back only V34 artifacts to construct a realistic populated V33 DB
+    {
+        let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path())).expect("genesis");
+        let conn = pool.connection().expect("conn");
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             DROP TABLE project_canvas_tabs;
+             DROP TABLE dashboard_chart_drafts;
+             CREATE TABLE chat_sessions_v33 (
+                 id TEXT PRIMARY KEY NOT NULL,
+                 project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                 title TEXT NOT NULL,
+                 model_provider TEXT NOT NULL DEFAULT 'gemini',
+                 created_at BIGINT NOT NULL,
+                 updated_at BIGINT NOT NULL,
+                 archived_at BIGINT,
+                 tenant_id TEXT NOT NULL DEFAULT 'local-default',
+                 forked_from_session_id TEXT REFERENCES chat_sessions(id) ON DELETE SET NULL,
+                 forked_from_message_id TEXT REFERENCES chat_messages(id) ON DELETE SET NULL
+             );
+             DROP TABLE chat_sessions;
+             ALTER TABLE chat_sessions_v33 RENAME TO chat_sessions;
+             DELETE FROM schema_migrations WHERE version = 34;
+             PRAGMA foreign_keys = ON;",
+        )
+        .expect("construct populated v33 db");
+
+        conn.execute(
+            "INSERT INTO projects (id, tenant_id, slug, name, workspace_root, product_brief, status, created_at, updated_at)
+             VALUES ('p-real', 'tenant-a', 'p-real', 'Real Project', '/tmp/p-real', '', 'ACTIVE', 1000, 1000),
+                    ('__workbench_default__tenant-a', 'tenant-a', 'wb-default', 'Workbench Default', '/tmp/wb-default', '', 'ACTIVE', 1000, 1000)",
+            [],
+        )
+        .expect("seed projects");
+        conn.execute(
+            "INSERT INTO chat_sessions (id, tenant_id, project_id, title, model_provider, created_at, updated_at)
+             VALUES ('cs-project', 'tenant-a', 'p-real', 'Project Chat', 'gemini', 1000, 1000),
+                    ('cs-standalone', 'tenant-a', '__workbench_default__tenant-a', 'Standalone Chat', 'gemini', 1000, 1000)",
+            [],
+        )
+        .expect("seed pre-v34 sessions");
+    }
+
+    // 2. Re-open via open_wal -> incremental V33 -> V34 upgrade executes apply_v34_columns + V34 SQL
+    let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path()))
+        .expect("V33 -> V34 incremental upgrade must succeed");
+    let conn = pool.connection().expect("conn");
+
+    let v34_sha: String = conn
+        .query_row(
+            "SELECT checksum_sha256 FROM schema_migrations WHERE version = 34",
+            [],
+            |r| r.get(0),
+        )
+        .expect("v34 migration recorded");
+    assert_eq!(v34_sha, spec_registry::pool::v34_migration_checksum());
+
+    let (proj_pin, proj_scope): (i64, String) = conn
+        .query_row(
+            "SELECT is_pinned, session_scope FROM chat_sessions WHERE id = 'cs-project'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("project session");
+    assert_eq!((proj_pin, proj_scope.as_str()), (0, "project"));
+
+    let (standalone_pin, standalone_scope): (i64, String) = conn
+        .query_row(
+            "SELECT is_pinned, session_scope FROM chat_sessions WHERE id = 'cs-standalone'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("standalone session");
+    assert_eq!((standalone_pin, standalone_scope.as_str()), (0, "standalone"));
+
+    let fk_violations: usize = conn
+        .prepare("PRAGMA foreign_key_check;")
+        .expect("fk check")
+        .query_map([], |r| r.get::<_, String>(0))
+        .expect("fk rows")
+        .count();
+    assert_eq!(fk_violations, 0);
+
+    // 3. Idempotent re-open succeeds
+    drop(conn);
+    drop(pool);
+    let pool2 = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path()))
+        .expect("idempotent V34 reopen");
+    let conn2 = pool2.connection().expect("conn2");
+
+    // 4. Tampered V34 checksum fails closed
+    conn2
+        .execute(
+            "UPDATE schema_migrations SET checksum_sha256 = 'bad-v34-sha' WHERE version = 34",
+            [],
+        )
+        .expect("tamper v34");
+    drop(conn2);
+    drop(pool2);
+    let err = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path()))
+        .expect_err("tampered V34 checksum must fail closed");
+    assert!(format!("{err:?}").contains("MIGRATION_CHECKSUM_MISMATCH"));
 }

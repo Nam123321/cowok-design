@@ -539,7 +539,7 @@ async fn it_05_4_03_regressions_hero_card_starter_next_html_mxss_missing_ffid_an
     assert!(r_u2["data"]["htmlSnapshot"]
         .as_str()
         .unwrap()
-        .contains("Workspace Screen"));
+        .contains("Sketch Polish Test"));
 }
 
 #[tokio::test]

@@ -140,3 +140,21 @@ flowchart TD
 | [Story-02.2](./Story-02.2/story.md) | Token Budget Governor (<= 1,500 Input Tokens) & Deterministic Prompt Compiler | 02.1 | cancelled |
 | [Story-02.3](./Story-02.3/story.md) | Bộ chuyển đổi 3 Hồ sơ Năng lực Mô hình (3-Profile Model Capability Adapter) | 02.1 | cancelled |
 | [Story-02.4](./Story-02.4/story.md) | Hidden Dual-Use SSOT (V18), AppShell & Component Registry, cowok-design-opt Spine, 7 Craft Skills & 3-Zone Router | 01.3, 02.1, 03.1 | completed |
+| Story ID | Title | Dependencies | Status |
+|---|---|---|---|
+| [Story-02.1](./Story-02.1/story.md) | Portal-Safe Context Slicing, KV-Cache Static-Prefix Prompt Compiler & 3-Profile Live Execution | 01.2, 01.3 | completed |
+| [Story-02.2](./Story-02.2/story.md) | Token Budget Governor (<= 1,500 Input Tokens) & Deterministic Prompt Compiler | 02.1 | cancelled |
+| [Story-02.3](./Story-02.3/story.md) | Bộ chuyển đổi 3 Hồ sơ Năng lực Mô hình (3-Profile Model Capability Adapter) | 02.1 | cancelled |
+| [Story-02.4](./Story-02.4/story.md) | Hidden Dual-Use SSOT (V18), AppShell & Component Registry, cowok-design-opt Spine, 7 Craft Skills & 3-Zone Router | 01.3, 02.1, 03.1 | completed |
+| Story ID | Title | Dependencies | Status |
+|---|---|---|---|
+| [Story-02.1](./Story-02.1/story.md) | Portal-Safe Context Slicing, KV-Cache Static-Prefix Prompt Compiler & 3-Profile Live Execution | 01.2, 01.3 | completed |
+| [Story-02.2](./Story-02.2/story.md) | Token Budget Governor (<= 1,500 Input Tokens) & Deterministic Prompt Compiler | 02.1 | cancelled |
+| [Story-02.3](./Story-02.3/story.md) | Bộ chuyển đổi 3 Hồ sơ Năng lực Mô hình (3-Profile Model Capability Adapter) | 02.1 | cancelled |
+| [Story-02.4](./Story-02.4/story.md) | Hidden Dual-Use SSOT (V18), AppShell & Component Registry, cowok-design-opt Spine, 7 Craft Skills & 3-Zone Router | 01.3, 02.1, 03.1 | completed |
+| Story ID | Title | Dependencies | Status |
+|---|---|---|---|
+| [Story-02.1](./Story-02.1/story.md) | Portal-Safe Context Slicing, KV-Cache Static-Prefix Prompt Compiler & 3-Profile Live Execution | 01.2, 01.3 | completed |
+| [Story-02.2](./Story-02.2/story.md) | Token Budget Governor (<= 1,500 Input Tokens) & Deterministic Prompt Compiler | 02.1 | cancelled |
+| [Story-02.3](./Story-02.3/story.md) | Bộ chuyển đổi 3 Hồ sơ Năng lực Mô hình (3-Profile Model Capability Adapter) | 02.1 | cancelled |
+| [Story-02.4](./Story-02.4/story.md) | Hidden Dual-Use SSOT (V18), AppShell & Component Registry, cowok-design-opt Spine, 7 Craft Skills & 3-Zone Router | 01.3, 02.1, 03.1 | completed |

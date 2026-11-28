@@ -40,28 +40,23 @@ export interface SynthPreviewLabels {
   ctaOpen?: string;
 }
 
-const AMOUNT_SCR_01 = 4850000;
-const AMOUNT_SCR_02 = 1284500;
-const AMOUNT_SLIDE_01 = 1284500;
-const AMOUNT_SLIDE_03 = 960000;
-
 export const DEFAULT_TABS: CanvasTabItem[] = [
   {
     id: "tab-userflow",
-    title: "checkout-app.html",
+    title: "app-flow.html",
     iconName: "globe",
     format: "dag",
     defaultLens: "userflow",
-    filePath: "src/pages/checkout-app.html",
+    filePath: "src/pages/app-flow.html",
     isClosable: false,
   },
   {
     id: "tab-slide",
-    title: "q4-architecture-deck.html",
+    title: "presentation-deck.html",
     iconName: "layers",
     format: "slide-cms",
     defaultLens: "slide-cms",
-    filePath: "presentations/q4-architecture-deck.html",
+    filePath: "presentations/presentation-deck.html",
     isClosable: true,
   },
   {
@@ -74,10 +69,10 @@ export const DEFAULT_TABS: CanvasTabItem[] = [
   },
   {
     id: "tab-code",
-    title: "CheckoutForm.tsx",
+    title: "Screen.tsx",
     iconName: "code",
     format: "code",
-    filePath: "src/components/CheckoutForm.tsx",
+    filePath: "src/components/Screen.tsx",
     isClosable: true,
   },
 ];
@@ -85,88 +80,61 @@ export const DEFAULT_TABS: CanvasTabItem[] = [
 export const INITIAL_SLIDES: SlidePhaseItem[] = [
   {
     id: DEFAULT_FALLBACK_SLIDE_UID,
-    code: "SLIDE 01 • HERO",
-    title: "Kiến trúc Điều phối cowok-design v5.4",
-    headline: "Kiến trúc Điều phối cowok-design v5.4 — Dual-Pane Studio",
-    subtitle: "Kết hợp Userflow (2D DAG) + Slide Deck CMS ở khung trái và Live HTML Preview ở khung phải.",
-    kpi1: AMOUNT_SLIDE_01,
-    kpi2: "99.4% SAFE",
-    kpi3: "12.4 ms",
+    code: "SLIDE 01 • OVERVIEW",
+    title: "Project Overview",
+    headline: "Presentation Workspace",
+    subtitle: "Add or generate slides to build your presentation deck.",
+    kpi1: 0,
+    kpi2: "READY",
+    kpi3: "16:9",
   },
   {
     id: "SLD-01ARZ3NDEKTSV4RRFFQ69G5FAW",
     code: "SLIDE 02 • ARCHITECTURE",
-    title: "Hybrid Project Boundary & OpenDesign Sync",
-    headline: "Đồng bộ 2 chiều Folder-Backed Git & Managed Scratch",
-    subtitle: "1 Dự án chia sẻ DESIGN.md, tokens.css và đồ thị Userflow xuyên suốt N phiên hội thoại.",
-    kpi1: AMOUNT_SCR_01,
-    kpi2: "100% SSOT",
-    kpi3: "8.2 ms",
+    title: "Structure & Flow",
+    headline: "System & Screen Structure",
+    subtitle: "Outline key screens, flows, and shared design tokens.",
+    kpi1: 0,
+    kpi2: "DRAFT",
+    kpi3: "16:9",
   },
   {
     id: "SLD-01ARZ3NDEKTSV4RRFFQ69G5FAX",
-    code: "SLIDE 03 • BENCHMARK",
-    title: "Tournament 3 Phương án UI & Zero-Drift AST",
-    headline: "So sánh trực tiếp Option A / B / C trên Live HTML Stage",
-    subtitle: "Tự động kiểm tra E1..E4 và niêm phong giao diện không lệch token.",
-    kpi1: AMOUNT_SLIDE_03,
-    kpi2: "9.6 / 10",
-    kpi3: "14.0 ms",
+    code: "SLIDE 03 • SUMMARY",
+    title: "Next Steps",
+    headline: "Review & Export",
+    subtitle: "Review slides, capture notes, and export your deck.",
+    kpi1: 0,
+    kpi2: "DRAFT",
+    kpi3: "16:9",
   },
 ];
 
-export const SCREEN_PREVIEW_MAP: Record<string, ScreenPreviewData> = {
-  "node-scr-01": {
-    eyebrow: "SCR-01 • ENTRY SCREEN (/login)",
-    headline: "Đăng nhập Kho bạc & Kiểm tra Danh mục Ủy thác",
-    subtitle: "Xác thực danh tính đa nhân tố trước khi mở khóa luồng ký giao dịch.",
-    amount: AMOUNT_SCR_01,
-    statusText: "3 Lệnh Chờ",
-    latency: "9.8 ms",
-    actionTitle: "Xác thực Phiên Kho bạc (Passkey / SSO)",
-    ctaLabel: "Tiếp tục sang Thanh toán (SCR-02) →",
-  },
-  "node-scr-02": {
-    eyebrow: "SCR-02 • DECISION NODE (/checkout • Option B Winner)",
-    headline: "Xác thực Ủy thác Giao dịch Kho bạc Đa Chữ Ký",
-    subtitle: "Tối ưu hóa xác thực khóa cứng WebAuthn Passkey ngay trên một mặt phẳng duy nhất.",
-    amount: AMOUNT_SCR_02,
-    statusText: "99.4% SAFE",
-    latency: "12.4 ms",
-    actionTitle: "Xác nhận Chữ ký Sinh trắc học (Hardware Passkey)",
-    ctaLabel: "Ký & Giải ngân Ngay",
-  },
-  "node-scr-02b": {
-    eyebrow: "SCR-02B • FALLBACK BRANCH (/checkout/verify-3ds)",
-    headline: "Xác thực Dự phòng 3DS OTP & Phê duyệt Giám đốc",
-    subtitle: "Kích hoạt tự động khi WebAuthn thất bại hoặc giao dịch vượt hạn mức.",
-    amount: AMOUNT_SCR_02,
-    statusText: "FALLBACK OTP",
-    latency: "18.2 ms",
-    actionTitle: "Nhập mã 3DS OTP 6 số từ Thiết bị Bảo mật",
-    ctaLabel: "Xác nhận OTP & Hội tụ về SCR-03",
-  },
-  "node-scr-03": {
-    eyebrow: "SCR-03 • TERMINAL CONVERGENCE (/checkout/success)",
-    headline: "Biên nhận Ủy thác Đã Niêm phong Sổ cái",
-    subtitle: "Giao dịch đã hội tụ thành công và được xác thực bởi 3/3 chữ ký phần cứng.",
-    amount: AMOUNT_SCR_02,
-    statusText: "100% SEALED",
-    latency: "6.4 ms",
-    actionTitle: "Biên bản Nghiệm thu Giao dịch Hoàn tất",
-    ctaLabel: "Tải Biên nhận PDF / JSON",
-  },
+export const EMPTY_SCREEN_PREVIEW: ScreenPreviewData = {
+  eyebrow: "WORKSPACE • EMPTY STAGE",
+  headline: "No Screen Selected",
+  subtitle: "Select a screen node from the Userflow graph or add a screen to preview.",
+  amount: 0,
+  kpi1Label: "Route",
+  kpi1Display: "/",
+  kpi2Label: "Node Status",
+  statusText: "IDLE",
+  kpi3Label: "Node Type",
+  latency: "SCREEN",
+  actionTitle: "Workspace Ready",
+  actionHint: "Select or create a screen node in the left pane to synthesize live preview.",
+  ctaLabel: "Open /",
 };
 
-const SCREEN_KEY_TO_PREVIEW_ID: Record<string, string> = {
-  "SCR-01": "node-scr-01",
-  "SCR-02": "node-scr-02",
-  "SCR-02B": "node-scr-02b",
-  "SCR-03": "node-scr-03",
-  "11111111-1111-4111-8111-111111111101": "node-scr-01",
-  "11111111-1111-4111-8111-111111111102": "node-scr-02",
-  "11111111-1111-4111-8111-111111111103": "node-scr-02b",
-  "11111111-1111-4111-8111-111111111104": "node-scr-03",
+/**
+ * @deprecated Neutral fallback map retained solely for legacy test imports.
+ * `resolveScreenPreviewData` always synthesizes previews dynamically from `selectedNode`.
+ */
+export const SCREEN_PREVIEW_MAP: Record<string, ScreenPreviewData> = {
+  "node-scr-01": EMPTY_SCREEN_PREVIEW,
+  "node-scr-02": EMPTY_SCREEN_PREVIEW,
+  "node-scr-02b": EMPTY_SCREEN_PREVIEW,
+  "node-scr-03": EMPTY_SCREEN_PREVIEW,
 };
 
 export function synthesizeFallbackScreenPreview(
@@ -200,23 +168,10 @@ export function resolveScreenPreviewData(
   labels?: SynthPreviewLabels
 ): ScreenPreviewData {
   if (selectedNode) {
-    const normalizedKey = selectedNode.screenKey.trim().toUpperCase();
-    const mappedId = SCREEN_KEY_TO_PREVIEW_ID[normalizedKey];
-    if (mappedId && SCREEN_PREVIEW_MAP[mappedId]) {
-      return SCREEN_PREVIEW_MAP[mappedId];
-    }
     return synthesizeFallbackScreenPreview(selectedNode, labels);
   }
 
   if (selectedNodeId) {
-    if (SCREEN_PREVIEW_MAP[selectedNodeId]) {
-      return SCREEN_PREVIEW_MAP[selectedNodeId];
-    }
-    const normalized = selectedNodeId.trim().toUpperCase();
-    const mappedByKey = SCREEN_KEY_TO_PREVIEW_ID[normalized] || SCREEN_KEY_TO_PREVIEW_ID[selectedNodeId];
-    if (mappedByKey && SCREEN_PREVIEW_MAP[mappedByKey]) {
-      return SCREEN_PREVIEW_MAP[mappedByKey];
-    }
     return synthesizeFallbackScreenPreview(
       {
         screenKey: selectedNodeId,
@@ -228,7 +183,14 @@ export function resolveScreenPreviewData(
     );
   }
 
-  return SCREEN_PREVIEW_MAP["node-scr-02"];
+  return {
+    ...EMPTY_SCREEN_PREVIEW,
+    kpi1Label: labels?.kpiRoute || EMPTY_SCREEN_PREVIEW.kpi1Label,
+    kpi2Label: labels?.kpiState || EMPTY_SCREEN_PREVIEW.kpi2Label,
+    kpi3Label: labels?.kpiType || EMPTY_SCREEN_PREVIEW.kpi3Label,
+    actionHint: labels?.actionHint || EMPTY_SCREEN_PREVIEW.actionHint,
+    ctaLabel: `${labels?.ctaOpen || "Open"} /`,
+  };
 }
 
 export function createCanvasTabByKind(
@@ -238,10 +200,10 @@ export function createCanvasTabByKind(
 ): CanvasTabItem {
   const id = `tab-${Date.now()}`;
   const presetMap: Record<string, Omit<CanvasTabItem, "id">> = {
-    "app-flow": { title: customTitle || "multi-sig-flow.html", iconName: "globe", format: "dag", defaultLens: "userflow", isClosable: true },
-    "slide-deck": { title: customTitle || "series-a-deck.html", iconName: "layers", format: "slide-cms", defaultLens: "slide-cms", isClosable: true },
-    assets: { title: customTitle || "brand-symbol.svg", iconName: "image", format: "assets", filePath: "src/assets/logo/03-symbol/cowok-symbol-color-2048.png", isClosable: true },
-    code: { title: customTitle || "tokens.css", iconName: "code", format: "code", isClosable: true },
+    "app-flow": { title: customTitle || "app-flow.html", iconName: "globe", format: "dag", defaultLens: "userflow", isClosable: true },
+    "slide-deck": { title: customTitle || "presentation-deck.html", iconName: "layers", format: "slide-cms", defaultLens: "slide-cms", isClosable: true },
+    assets: { title: customTitle || "asset-preview.svg", iconName: "image", format: "assets", filePath: "src/assets/asset-preview.svg", isClosable: true },
+    code: { title: customTitle || "Screen.tsx", iconName: "code", format: "code", isClosable: true },
     md: { title: customTitle || `spec-${tabsCount + 1}.md`, iconName: "wiki", format: "md", isClosable: true },
   };
   return { id, ...(presetMap[kind] || presetMap.md) };

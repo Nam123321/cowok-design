@@ -20,3 +20,10 @@ decisions:
   - id: TDR-007
     title: "Split DE+DR Plugin Runtime, 7 Built-in DE Tools, Controlled Ephemeral Tool Jail & Sealed Anti-Goodhart Eval Runner"
     status: "Active"
+  - id: TDR-008
+    adr_ref: "ADR-010"
+    category: "export-and-jit-skills"
+    chosen: "html-forge"
+    rationale: "Figma Scene Graph JSON v2 (no fake binary .fig/.canva), 2-Tier Canva-Ready Export, and optionalPeers JIT creative packs with zero startup token bloat."
+    title: "Creative Medium JIT Plugin Packs (optionalPeers), GenUI Tournament Spectrum & Verified Multi-Tool Export (Figma / 2-Tier Canva / PPTX v3)"
+    status: "Active"

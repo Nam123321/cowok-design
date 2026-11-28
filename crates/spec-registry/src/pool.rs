@@ -300,6 +300,36 @@ pub fn v33_migration_checksum() -> String {
     static CACHE: OnceLock<String> = OnceLock::new();
     cached_migration_sha256(&CACHE, V33_MIGRATION_SQL)
 }
+
+pub const V34_MIGRATION_VERSION: i64 = 34;
+pub const V34_MIGRATION_SQL: &str =
+    include_str!("../migrations/V34__workbench_sessions_tabs_and_chart_drafts.sql");
+pub const V34_MIGRATION_NAME: &str = "V34__workbench_sessions_tabs_and_chart_drafts.sql";
+
+pub fn v34_migration_checksum() -> String {
+    static CACHE: OnceLock<String> = OnceLock::new();
+    cached_migration_sha256(&CACHE, V34_MIGRATION_SQL)
+}
+
+pub const V35_MIGRATION_VERSION: i64 = 35;
+pub const V35_MIGRATION_SQL: &str =
+    include_str!("../migrations/V35__mcp_tenant_policies_and_idempotency.sql");
+pub const V35_MIGRATION_NAME: &str = "V35__mcp_tenant_policies_and_idempotency.sql";
+
+pub fn v35_migration_checksum() -> String {
+    static CACHE: OnceLock<String> = OnceLock::new();
+    cached_migration_sha256(&CACHE, V35_MIGRATION_SQL)
+}
+
+pub const V36_MIGRATION_VERSION: i64 = 36;
+pub const V36_MIGRATION_SQL: &str =
+    include_str!("../migrations/V36__story_15_2_canva_import_jobs.sql");
+pub const V36_MIGRATION_NAME: &str = "V36__story_15_2_canva_import_jobs.sql";
+
+pub fn v36_migration_checksum() -> String {
+    static CACHE: OnceLock<String> = OnceLock::new();
+    cached_migration_sha256(&CACHE, V36_MIGRATION_SQL)
+}
 /// Configuration for the embedded SQLite WAL connection pool.
 #[derive(Debug, Clone)]
 pub struct SqliteWalConfig {
@@ -592,6 +622,9 @@ impl SqlitePool {
             Self::apply_v31_migration_if_needed(&mut conn, &config.db_path)?;
             Self::apply_v32_migration_if_needed(&mut conn, &config.db_path)?;
             Self::apply_v33_migration_if_needed(&mut conn, &config.db_path)?;
+            Self::apply_v34_migration_if_needed(&mut conn, &config.db_path)?;
+            Self::apply_v35_migration_if_needed(&mut conn, &config.db_path)?;
+            Self::apply_v36_migration_if_needed(&mut conn, &config.db_path)?;
         }
         harden_sqlite_files(&config.db_path)?;
 
@@ -1227,6 +1260,36 @@ impl SqlitePool {
         Self::ensure_columns_idempotent(tx, "chat_messages", &[("seq_no", "BIGINT")][..])
     }
 
+    fn apply_v34_columns(tx: &Connection) -> Result<(), HarnessError> {
+        Self::ensure_columns_idempotent(
+            tx,
+            "chat_sessions",
+            &[
+                (
+                    "is_pinned",
+                    "INTEGER NOT NULL DEFAULT 0 CHECK (is_pinned IN (0, 1))",
+                ),
+                (
+                    "session_scope",
+                    "TEXT NOT NULL DEFAULT 'project' CHECK (session_scope IN ('project', 'standalone'))",
+                ),
+            ][..],
+        )
+    }
+
+    fn apply_v35_columns(tx: &Connection) -> Result<(), HarnessError> {
+        Self::ensure_columns_idempotent(
+            tx,
+            "mcp_external_activity_logs",
+            &[("tenant_id", "TEXT NOT NULL DEFAULT 'default'")][..],
+        )?;
+        Self::ensure_columns_idempotent(
+            tx,
+            "mcp_host_install_backups",
+            &[("tenant_id", "TEXT NOT NULL DEFAULT 'default'")][..],
+        )
+    }
+
     fn cached_genesis_db_bytes(parent_dir: &Path) -> Result<&'static [u8], HarnessError> {
         static GENESIS_BYTES: OnceLock<Vec<u8>> = OnceLock::new();
         static GENESIS_INIT_LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
@@ -1242,40 +1305,7 @@ impl SqlitePool {
         if let Some(cached) = GENESIS_BYTES.get() {
             return Ok(cached.as_slice());
         }
-        let built = (|| -> Result<Vec<u8>, HarnessError> {
-            let mut mem_conn = Connection::open_in_memory()
-                .map_err(|e| map_sqlite_error(e, "open_genesis_memory"))?;
-            Self::apply_genesis_single_tx(&mut mem_conn)?;
-            let tmp_path = parent_dir.join(format!(".genesis-tpl-{}.tmp", uuid::Uuid::new_v4()));
-            let _ = fs::remove_file(&tmp_path);
-            let target_str = tmp_path.to_string_lossy().into_owned();
-            let vac_res = mem_conn.execute("VACUUM INTO ?1;", params![target_str]);
-            let read_res = vac_res
-                .map_err(|e| map_sqlite_error(e, "vacuum_genesis"))
-                .and_then(|_| {
-                    use std::io::Read;
-                    let mut opts = OpenOptions::new();
-                    opts.read(true);
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::OpenOptionsExt;
-                        opts.custom_flags(libc::O_NOFOLLOW);
-                    }
-                    let mut f =
-                        opts.open(&tmp_path)
-                            .map_err(|e| HarnessError::ValidationFailed {
-                                reason: format!("GENESIS_READ_FAILED: {e}"),
-                            })?;
-                    let mut buf = Vec::new();
-                    f.read_to_end(&mut buf)
-                        .map_err(|e| HarnessError::ValidationFailed {
-                            reason: format!("GENESIS_READ_FAILED: {e}"),
-                        })?;
-                    Ok(buf)
-                });
-            let _ = fs::remove_file(&tmp_path);
-            read_res
-        })()?;
+        let built = Self::build_genesis_db_bytes(parent_dir)?;
         let _ = GENESIS_BYTES.set(built);
         GENESIS_BYTES
             .get()
@@ -1283,6 +1313,45 @@ impl SqlitePool {
             .ok_or_else(|| HarnessError::ValidationFailed {
                 reason: "GENESIS_CACHE_INIT_FAILED".to_string(),
             })
+    }
+
+    fn write_genesis_template_file(tmp_path: &Path) -> Result<(), HarnessError> {
+        let mut tpl_conn =
+            Connection::open(tmp_path).map_err(|e| map_sqlite_error(e, "open_genesis_template"))?;
+        tpl_conn
+            .execute_batch(
+                "PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF; PRAGMA temp_store = MEMORY;",
+            )
+            .map_err(|e| map_sqlite_error(e, "genesis_template_pragmas"))?;
+        Self::apply_genesis_single_tx(&mut tpl_conn)?;
+        Ok(())
+    }
+
+    fn build_genesis_db_bytes(parent_dir: &Path) -> Result<Vec<u8>, HarnessError> {
+        let tmp_path = parent_dir.join(format!(".genesis-tpl-{}.tmp", uuid::Uuid::new_v4()));
+        let _ = fs::remove_file(&tmp_path);
+        let build_res = Self::write_genesis_template_file(&tmp_path);
+        let read_res = build_res.and_then(|_| {
+            use std::io::Read;
+            let mut opts = OpenOptions::new();
+            opts.read(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.custom_flags(libc::O_NOFOLLOW);
+            }
+            let mut f = opts.open(&tmp_path).map_err(|e| HarnessError::ValidationFailed {
+                reason: format!("GENESIS_READ_FAILED: {e}"),
+            })?;
+            let mut buf = Vec::new();
+            f.read_to_end(&mut buf)
+                .map_err(|e| HarnessError::ValidationFailed {
+                    reason: format!("GENESIS_READ_FAILED: {e}"),
+                })?;
+            Ok(buf)
+        });
+        let _ = fs::remove_file(&tmp_path);
+        read_res
     }
 
     fn apply_genesis_single_tx(conn: &mut Connection) -> Result<(), HarnessError> {
@@ -1393,6 +1462,14 @@ impl SqlitePool {
             .map_err(|e| map_sqlite_error(e, "genesis_v32"))?;
         tx.execute_batch(V33_MIGRATION_SQL)
             .map_err(|e| map_sqlite_error(e, "genesis_v33"))?;
+        Self::apply_v34_columns(&tx)?;
+        tx.execute_batch(V34_MIGRATION_SQL)
+            .map_err(|e| map_sqlite_error(e, "genesis_v34"))?;
+        Self::apply_v35_columns(&tx)?;
+        tx.execute_batch(V35_MIGRATION_SQL)
+            .map_err(|e| map_sqlite_error(e, "genesis_v35"))?;
+        tx.execute_batch(V36_MIGRATION_SQL)
+            .map_err(|e| map_sqlite_error(e, "genesis_v36"))?;
 
         let now = Utc::now().timestamp_millis();
         for (version, name, sha) in [
@@ -1427,6 +1504,21 @@ impl SqlitePool {
             (31i64, V31_MIGRATION_NAME, v31_migration_checksum()),
             (32i64, V32_MIGRATION_NAME, v32_migration_checksum()),
             (33i64, V33_MIGRATION_NAME, v33_migration_checksum()),
+            (
+                V34_MIGRATION_VERSION,
+                V34_MIGRATION_NAME,
+                v34_migration_checksum(),
+            ),
+            (
+                V35_MIGRATION_VERSION,
+                V35_MIGRATION_NAME,
+                v35_migration_checksum(),
+            ),
+            (
+                V36_MIGRATION_VERSION,
+                V36_MIGRATION_NAME,
+                v36_migration_checksum(),
+            ),
         ] {
             tx.execute(
                 "INSERT INTO schema_migrations (version, name, checksum_sha256, applied_at)
@@ -3021,6 +3113,116 @@ impl SqlitePool {
             V33_MIGRATION_NAME,
             V33_MIGRATION_SQL,
             v33_migration_checksum(),
+        )
+    }
+
+    fn apply_v34_migration_if_needed(
+        conn: &mut Connection,
+        _db_path: &Path,
+    ) -> Result<(), HarnessError> {
+        let expected_sha = v34_migration_checksum();
+        let recorded_sha: Option<String> = conn
+            .query_row(
+                "SELECT checksum_sha256 FROM schema_migrations WHERE version = ?1",
+                params![V34_MIGRATION_VERSION],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| map_sqlite_error(e, "read_v34_migration_ledger"))?;
+
+        if let Some(actual_sha) = recorded_sha {
+            if actual_sha != expected_sha {
+                return Err(HarnessError::ValidationFailed {
+                    reason: format!(
+                        "MIGRATION_CHECKSUM_MISMATCH [V34]: expected {expected_sha}, found {actual_sha}"
+                    ),
+                });
+            }
+            Self::apply_v34_columns(conn)?;
+            return Ok(());
+        }
+
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| map_sqlite_error(e, "begin_immediate_v34"))?;
+        Self::apply_v34_columns(&tx)?;
+        tx.execute_batch(V34_MIGRATION_SQL)
+            .map_err(|e| map_sqlite_error(e, "execute_v34_sql"))?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, checksum_sha256, applied_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                V34_MIGRATION_VERSION,
+                V34_MIGRATION_NAME,
+                expected_sha,
+                Utc::now().timestamp_millis()
+            ],
+        )
+        .map_err(|e| map_sqlite_error(e, "insert_v34_schema_migration"))?;
+        tx.commit()
+            .map_err(|e| map_sqlite_error(e, "commit_v34_migration"))?;
+        Ok(())
+    }
+
+    fn apply_v35_migration_if_needed(
+        conn: &mut Connection,
+        _db_path: &Path,
+    ) -> Result<(), HarnessError> {
+        let expected_sha = v35_migration_checksum();
+        let recorded_sha: Option<String> = conn
+            .query_row(
+                "SELECT checksum_sha256 FROM schema_migrations WHERE version = ?1",
+                params![V35_MIGRATION_VERSION],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| map_sqlite_error(e, "read_v35_migration_ledger"))?;
+
+        if let Some(actual_sha) = recorded_sha {
+            if actual_sha != expected_sha {
+                return Err(HarnessError::ValidationFailed {
+                    reason: format!(
+                        "MIGRATION_CHECKSUM_MISMATCH [V35]: expected {expected_sha}, found {actual_sha}"
+                    ),
+                });
+            }
+            Self::apply_v35_columns(conn)?;
+            return Ok(());
+        }
+
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| map_sqlite_error(e, "begin_immediate_v35"))?;
+        Self::apply_v35_columns(&tx)?;
+        tx.execute_batch(V35_MIGRATION_SQL)
+            .map_err(|e| map_sqlite_error(e, "execute_v35_sql"))?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, checksum_sha256, applied_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                V35_MIGRATION_VERSION,
+                V35_MIGRATION_NAME,
+                expected_sha,
+                Utc::now().timestamp_millis()
+            ],
+        )
+        .map_err(|e| map_sqlite_error(e, "insert_v35_schema_migration"))?;
+        tx.commit()
+            .map_err(|e| map_sqlite_error(e, "commit_v35_migration"))?;
+        Ok(())
+    }
+
+    fn apply_v36_migration_if_needed(
+        conn: &mut Connection,
+        _db_path: &Path,
+    ) -> Result<(), HarnessError> {
+        Self::apply_simple_additive_migration_if_needed(
+            conn,
+            V36_MIGRATION_VERSION,
+            "V36",
+            V36_MIGRATION_NAME,
+            V36_MIGRATION_SQL,
+            v36_migration_checksum(),
         )
     }
 

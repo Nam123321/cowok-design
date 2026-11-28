@@ -39,9 +39,9 @@ export function resolveStageTabKind(
   }
   if (
     activeFormatTab === "code" ||
-    idLower === "tab-checkout-tsx" ||
     idLower === "tab-code" ||
-    idLower.includes("tsx")
+    idLower.includes("tsx") ||
+    idLower.includes("code")
   ) {
     return "code";
   }
@@ -57,15 +57,18 @@ export function resolveStageTabKind(
 
 export function resolveStageTabTitle(
   activeTabId: string,
-  activeFormatTab?: string
+  activeFormatTab?: string,
+  activeTabTitle?: string
 ): string {
+  const explicitTitle = activeTabTitle?.trim();
+  if (explicitTitle) return explicitTitle;
   const matched = DEFAULT_TABS.find((tab) => tab.id === activeTabId);
   if (matched) return matched.title;
   const kind = resolveStageTabKind(activeTabId, activeFormatTab);
   if (kind === "md") return "DESIGN.md";
-  if (kind === "code") return "CheckoutForm.tsx";
-  if (kind === "slide") return "q4-architecture-deck.html";
-  return "checkout-app.html";
+  if (kind === "code") return "Screen.tsx";
+  if (kind === "slide") return "presentation-deck.html";
+  return "app-flow.html";
 }
 
 const TOOLBAR_ROOT_STYLE: React.CSSProperties = {

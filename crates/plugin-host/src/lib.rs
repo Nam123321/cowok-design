@@ -4,11 +4,14 @@
 
 // @story 08.1, 08.2, 08.3, 08.5, 08.6
 // @implements AC-01, AC-02, AC-03, AC-04, AC-05, AC-06, AC-07
+pub mod creative_3d_sprite_qc;
 pub mod de_tools;
 pub mod default_mount;
+pub mod genui_guard;
 pub mod learn_filter;
 pub mod lifecycle;
 pub mod models;
+pub mod motion_qc;
 pub mod registry;
 pub mod repackager;
 pub mod staging;
@@ -28,11 +31,19 @@ pub use de_tools::{
     GET_ARTIFACT_MAX_FILES,
 };
 pub use default_mount::{
-    mount_default_design_craft_plugin, mount_design_craft_bundle_at, DefaultMountError,
-    DesignCraftCapabilities, DesignCraftDefaultMount, DesignCraftPluginManifest,
-    MountedSkillSummary, OptionalPeerSpec, DESIGN_CRAFT_HOST_ID, DESIGN_CRAFT_PLUGIN_NAME,
-    DESIGN_CRAFT_RELATIVE_DIR, DESIGN_CRAFT_SPEC_STANDARD, REQUIRED_AGENTS, REQUIRED_BUILDER_TOOLS,
+    mount_canonical_or_default_design_craft_plugin, mount_default_design_craft_plugin,
+    mount_design_craft_bundle_at, DefaultMountError, DesignCraftCapabilities,
+    DesignCraftDefaultMount, DesignCraftPluginManifest, MountedSkillSummary, OptionalPeerSpec,
+    DESIGN_CRAFT_HOST_ID, DESIGN_CRAFT_PLUGIN_NAME, DESIGN_CRAFT_RELATIVE_DIR,
+    DESIGN_CRAFT_SPEC_STANDARD, REQUIRED_AGENTS, REQUIRED_BUILDER_TOOLS,
     REQUIRED_HOST_UPGRADE_KEYS, REQUIRED_QC_AUDIT_TOOLS,
+};
+pub use genui_guard::{
+    check_media_print_freeze_contract, check_responsive_390_contract,
+    sanitize_genui_diagram_html, validate_and_sanitize_genui_fragment,
+    verify_390px_element_bounds, ElementBoundsSample, GenuiGuardReport, GenuiGuardSeverity,
+    GenuiGuardViolation, CANONICAL_GENUI_PRINT_AND_RESPONSIVE_CSS, GENUI_MIN_SVG_TEXT_PX,
+    GENUI_MOBILE_VIEWPORT_WIDTH_PX,
 };
 pub use learn_filter::{
     check_learn_smuggling_safety, compute_jev_noul_fingerprint, evaluate_hysteresis_transition,
@@ -79,10 +90,11 @@ pub use triangle_linter::{
     auto_fix_issues, check_geometric_and_wcag_rules, scan_slop_and_tells, TriangleLinter,
 };
 pub use unified_catalog::{
-    SkillMatchResult, SkillSourceBucket, UnifiedCatalogError, UnifiedSkillCatalog,
-    UnifiedSkillCatalogSnapshot, UnifiedSkillEntry, CANONICAL_DESIGN_CRAFT_RELATIVE_DIR,
-    HOST_SKILLS_RELATIVE_DIR, MAX_SKILL_BYTES, MAX_TIER1_SKILL_TOKENS,
-    UPSTREAM_SKILLS_RELATIVE_DIR,
+    discover_design_lessons, read_design_lesson_by_slug, DesignLessonSummary, JitPackEvaluation,
+    OptionalJitPackManifest, OptionalPeerCatalogMeta, SkillMatchResult, SkillSourceBucket,
+    UnifiedCatalogError, UnifiedSkillCatalog, UnifiedSkillCatalogSnapshot, UnifiedSkillEntry,
+    CANONICAL_DESIGN_CRAFT_RELATIVE_DIR, HOST_SKILLS_RELATIVE_DIR, MAX_SKILL_BYTES,
+    MAX_TIER1_SKILL_TOKENS, UPSTREAM_SKILLS_RELATIVE_DIR,
 };
 pub use validator::{
     estimate_token_count, parse_and_validate_skill_frontmatter, validate_skill_frontmatter,

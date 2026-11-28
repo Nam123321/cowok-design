@@ -176,7 +176,7 @@ export function DualPaneRightStage(props: {
         onRegisterDeckBlackout={props.onRegisterDeckBlackout} presenterToastNode={props.presenterToastNode}
         stageSkin={p.stageSkin} sketchPolishBarNode={p.sketchPolishBarNode}
         onRegisterStageSkinSwap={p.onRegisterStageSkinSwap} onRegisterStageApplyHtml={p.onRegisterStageApplyHtml}
-        onElementRectsChange={setLiveElementRects}
+        onElementRectsChange={setLiveElementRects} onNavigateScreen={p.onNavigateScreen}
         copilotToastNode={isDeckTab ? <SlideCopilotToastBanner toast={copilot.receiptToast} onDismiss={dismissReceiptToast} /> : null}
         floatingCopilotNode={isDeckTab ? (
           <FloatingSlideCopilot isOpen={copilot.isOpen} isCollapsed={copilot.isCollapsed} isReadOnly={copilotReadOnly} projectId={p.projectId} deckId={cmsController.deckId !== "local-deck" ? cmsController.deckId : undefined} slideRevision={cmsController.revision} slideCode={props.slideCode} slideUid={cmsController.slideUid} targetFfId={copilot.targetFfId} draftPrompt={copilot.draftPrompt} attachedComment={copilot.attachedComment} activeLease={copilot.activeLease} messages={copilot.messages} activeGlobalSlots={copilot.activeGlobalSlots} maxGlobalSlots={copilot.maxGlobalSlots} onDraftPromptChange={setDraftPrompt} onSendPrompt={(kind) => { void submitPrompt(copilot.draftPrompt, kind); }} onRewriteCommitted={(result) => { setDraftPrompt(""); void cmsController.reloadServerRevision(); if (result.continuationSlides.length > 0) props.onReloadDeck?.(); }} onCancelLease={() => { void cancelCopilot(); }} onCollapse={() => setIsCollapsed(true)} onExpand={() => setIsCollapsed(false)} onClose={() => setIsOpen(false)} onClearAttachedComment={clearAttachedComment} />

@@ -258,6 +258,7 @@ export const ChatSessionDtoSchema = z.object({
   project_id: z.string().uuid(),
   title: z.string(),
   entry_kind: SessionEntryKindSchema.optional(),
+  is_pinned: z.boolean().optional(),
   created_at: SafeJsIntegerSchema,
   updated_at: SafeJsIntegerSchema,
 });

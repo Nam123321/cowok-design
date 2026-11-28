@@ -458,8 +458,48 @@ fn build_live_directions(locale: &str) -> Vec<LiveDirectionOption> {
     }
 }
 
-fn default_starter_screen_html(screen_id: &str, ff_id: &str) -> String {
+fn escape_html_text(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn default_starter_screen_html(
+    screen_id: &str,
+    ff_id: &str,
+    project_name: Option<&str>,
+    screen_title: Option<&str>,
+    screen_subtitle: Option<&str>,
+) -> String {
     let safe_screen = html_forge::escape_html_attr(screen_id);
+    let eyebrow_raw = project_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(screen_id);
+    let title_raw = screen_title
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| project_name.map(str::trim).filter(|s| !s.is_empty()))
+        .unwrap_or(screen_id);
+    let subtitle_raw = screen_subtitle
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Click any element to refine wording or spacing.");
+
+    let safe_eyebrow = escape_html_text(eyebrow_raw);
+    let safe_title = escape_html_text(title_raw);
+    let safe_subtitle = escape_html_text(subtitle_raw);
+    let safe_screen_text = escape_html_text(screen_id);
+
     let builtin_ids = [
         "stage-root",
         "sec-header",
@@ -485,10 +525,10 @@ fn default_starter_screen_html(screen_id: &str, ff_id: &str) -> String {
         String::new()
     } else {
         let safe_ff = html_forge::escape_html_attr(ff_id);
-        format!("<div data-ff-id=\"{safe_ff}\">Workspace Element</div>")
+        format!("<div data-ff-id=\"{safe_ff}\">{safe_title} Element</div>")
     };
     format!(
-        "<!DOCTYPE html><html><head><style>body{{margin:0;padding:16px;font-family:sans-serif;display:flex;flex-direction:column;gap:12px}}.card{{padding:12px;border-radius:8px;border:1px solid #d4d1c7}}.kpi-grid{{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}}</style></head><body><main data-ff-id=\"stage-root\" data-screen-id=\"{safe_screen}\"><section class=\"card\" data-ff-id=\"sec-header\"><span data-ff-id=\"ff-slide-eyebrow\">WORKSPACE</span><h2 data-ff-id=\"ff-slide-headline\">Workspace Screen</h2><p data-ff-id=\"ff-slide-subtitle\">Click any element to refine wording or spacing.</p></section><section class=\"card\" data-ff-id=\"hero-card\"><h1 data-ff-id=\"hero-title\">Workspace Screen</h1><p data-ff-id=\"hero-subtitle\">Click any element to refine wording or spacing.</p></section><section class=\"card kpi-grid\" data-ff-id=\"sec-kpi\"><div><div data-ff-id=\"ff-kpi-1-label\">Metric 1</div><div data-ff-id=\"ff-kpi-1-val\">$0</div></div><div><div data-ff-id=\"ff-kpi-2-label\">Metric 2</div><div data-ff-id=\"ff-kpi-2-val\">Active</div></div><div><div data-ff-id=\"ff-kpi-3-label\">Metric 3</div><div data-ff-id=\"ff-kpi-3-val\">12ms</div></div></section><section class=\"card\" data-ff-id=\"sec-biometric\"><div data-ff-id=\"ff-action-title\">Primary Action</div><div data-ff-id=\"ff-action-hint\">Auto-synced live HTML preview.</div><button type=\"button\" data-ff-id=\"ff-action-cta\">Continue</button></section>{extra_slot}</main></body></html>"
+        "<!DOCTYPE html><html><head><style>body{{margin:0;padding:16px;font-family:sans-serif;display:flex;flex-direction:column;gap:12px}}.card{{padding:12px;border-radius:8px;border:1px solid #d4d1c7}}.kpi-grid{{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}}</style></head><body><main data-ff-id=\"stage-root\" data-screen-id=\"{safe_screen}\"><section class=\"card\" data-ff-id=\"sec-header\"><span data-ff-id=\"ff-slide-eyebrow\">{safe_eyebrow}</span><h2 data-ff-id=\"ff-slide-headline\">{safe_title}</h2><p data-ff-id=\"ff-slide-subtitle\">{safe_subtitle}</p></section><section class=\"card\" data-ff-id=\"hero-card\"><h1 data-ff-id=\"hero-title\">{safe_title}</h1><p data-ff-id=\"hero-subtitle\">{safe_subtitle}</p></section><section class=\"card kpi-grid\" data-ff-id=\"sec-kpi\"><div><div data-ff-id=\"ff-kpi-1-label\">Screen</div><div data-ff-id=\"ff-kpi-1-val\">{safe_screen_text}</div></div><div><div data-ff-id=\"ff-kpi-2-label\">Status</div><div data-ff-id=\"ff-kpi-2-val\">Draft</div></div><div><div data-ff-id=\"ff-kpi-3-label\">Metric</div><div data-ff-id=\"ff-kpi-3-val\">--</div></div></section><section class=\"card\" data-ff-id=\"sec-biometric\"><div data-ff-id=\"ff-action-title\">Primary Action</div><div data-ff-id=\"ff-action-hint\">Auto-synced live HTML preview.</div><button type=\"button\" data-ff-id=\"ff-action-cta\">Continue</button></section>{extra_slot}</main></body></html>"
     )
 }
 
@@ -1416,7 +1456,52 @@ pub async fn handle_apply_sketch_patch(
                 .base_html
                 .clone()
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| default_starter_screen_html(screen_id, &req.ff_id)),
+                .unwrap_or_else(|| {
+                    let proj_meta: Option<(String, String)> = tx
+                        .query_row(
+                            "SELECT name, product_brief FROM projects
+                             WHERE id = ?1 AND tenant_id = ?2 AND trash_deleted_at IS NULL",
+                            params![req.project_id, tenant_id],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        )
+                        .optional()
+                        .ok()
+                        .flatten();
+                    let node_meta: Option<(String, String)> = tx
+                        .query_row(
+                            "SELECT title, COALESCE(note, '') FROM flow_nodes
+                             WHERE project_id = ?1 AND tenant_id = ?2 AND screen_key = ?3
+                             LIMIT 1",
+                            params![req.project_id, tenant_id, screen_id],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        )
+                        .optional()
+                        .ok()
+                        .flatten();
+                    let project_name = proj_meta.as_ref().map(|(n, _)| n.as_str());
+                    let screen_title = node_meta
+                        .as_ref()
+                        .map(|(t, _)| t.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                        .or(project_name);
+                    let screen_subtitle = node_meta
+                        .as_ref()
+                        .map(|(_, note)| note.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| {
+                            proj_meta
+                                .as_ref()
+                                .map(|(_, brief)| brief.as_str())
+                                .filter(|s| !s.trim().is_empty())
+                        });
+                    default_starter_screen_html(
+                        screen_id,
+                        &req.ff_id,
+                        project_name,
+                        screen_title,
+                        screen_subtitle,
+                    )
+                }),
         };
 
         let (mut working_html, _) =

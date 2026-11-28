@@ -395,6 +395,58 @@ const BrandDetailActiveTabBody: React.FC<{
   );
 };
 
+const BrandStudioErrorBanner: React.FC<{
+  errorMessage: string;
+  isLoading: boolean;
+  onRetry: () => void;
+}> = ({ errorMessage, isLoading, onRetry }) => {
+  const { t } = useTranslation();
+  return (
+    <div
+      role="alert"
+      data-testid="brand-studio-error-banner"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: "10px",
+        padding: "10px 12px",
+        marginBottom: "12px",
+        borderRadius: "var(--radius-sm)",
+        border: "1px solid var(--state-danger)",
+        backgroundColor: "var(--state-danger-soft)",
+        color: "var(--state-danger)",
+        fontSize: "12px",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+        <BrandIcon name="warning" size={ICON_SM} strokeWidth={STROKE_MONO} color="currentColor" />
+        <span style={{ lineHeight: LINE_HEIGHT_BODY, wordBreak: "break-word" }}>{errorMessage}</span>
+      </div>
+      <button
+        type="button"
+        data-testid="brand-studio-retry-btn"
+        disabled={isLoading}
+        onClick={onRetry}
+        style={{
+          height: "26px",
+          padding: "0 10px",
+          borderRadius: "var(--radius-xs)",
+          border: "1px solid var(--state-danger)",
+          backgroundColor: "var(--bg-surface)",
+          color: "var(--state-danger)",
+          fontSize: "11px",
+          fontWeight: FONT_WEIGHT_SEMIBOLD,
+          cursor: "pointer",
+          flexShrink: 0,
+        }}
+      >
+        {t("common.retry", "Thử lại")}
+      </button>
+    </div>
+  );
+};
+
 const BrandDetailPaneContent: React.FC<{
   controller: Controller;
   ws: ReturnType<typeof useBrandStudioWorkspaceState>;
@@ -421,6 +473,13 @@ const BrandDetailPaneContent: React.FC<{
         <StudioMarqueeOverlay rect={marquee.marqueeRect} />
         <StudioCanvasPinsLayer pins={ws.pinnedComments} onSelectPin={() => onExpandSubChat()} />
         <StudioSpatialActionBar target={ws.spatialTarget} onCoreAction={ws.handleSpatialCoreAction} onSubmitComment={ws.handleSubmitSpatialComment} onClose={() => ws.setSpatialTarget(null)} />
+        {controller.studioError && (
+          <BrandStudioErrorBanner
+            errorMessage={controller.studioError}
+            isLoading={controller.isLoadingStudio}
+            onRetry={() => { void controller.fetchBrandProposals(); }}
+          />
+        )}
         <BrandDetailActiveTabBody controller={controller} ws={ws} activeTab={activeTab} activeProposal={activeProposal} pages={pages} />
       </div>
     </>
@@ -438,7 +497,7 @@ export const BrandVisualStudioModal: React.FC<BrandVisualStudioModalProps> = ({ 
   const pages = (controller.previewBundle?.pages ?? []).slice(0, MAX_PREVIEW_PAGES);
   const handleInspectTarget = useCallback(() => setActiveTab("component-gallery"), []);
   const ws = useBrandStudioWorkspaceState(controller, activeProposal, layout.expandSubChatPanel, handleInspectTarget);
-  const renderMs = controller.previewBundle ? (controller.previewBundle.totalRenderTimeMicros / MICROS_PER_MS).toFixed(MS_DECIMALS) : "0.95";
+  const renderMs = controller.previewBundle ? (controller.previewBundle.totalRenderTimeMicros / MICROS_PER_MS).toFixed(MS_DECIMALS) : "0.00";
 
   return (
     <StudioDrawerShell

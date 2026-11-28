@@ -1,0 +1,13 @@
+{
+  "name": "Cowok Design — Figma Dev Importer",
+  "id": "cowok-design-figma-dev-importer",
+  "api": "1.0.0",
+  "main": "code.js",
+  "capabilities": [],
+  "enableProposedApi": false,
+  "documentAccess": "dynamic-page",
+  "editorType": ["figma", "dev"],
+  "networkAccess": {
+    "allowedDomains": ["none"]
+  }
+}

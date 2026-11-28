@@ -21,7 +21,7 @@ start_date: '2026-07-24'
 
 # Epic 03: Project-Scoped Configurable Constraint Engine & <1ms data-ff-id Patcher
 "Epic 03 - Project-Scoped Configurable Constraint Engine & <1ms data-ff-id Patcher": completed
-"Story 03.1 - Động cơ Ràng buộc Cấu hình theo Dự án (PROJECT_CONSTRAINTS) & oxc AST Linter": completed
+"Story 03.1 - Động cơ Ràng buộc Cấu hình theo Dự án (PROJECT_CONSTRAINTS) & oxc AST Linter": ready-for-dev
 "Story 03.2 - Trình kiểm duyệt Iconology, Typography & Component Registry theo Dự án (Flagship Preset 143 Icons)": completed
 "Story 03.3 - Deterministic data-ff-id AST Injector & <1ms Surgical Patcher": completed
 
@@ -58,10 +58,10 @@ start_date: '2026-07-24'
 "Story 06.5 - End-to-End AI Multi-Slide Deck Generation, CSV/PDF-to-`ChartSpecV12` Normalizer & `<Stage>/<Window>/<Phone>` (`stageshow`) Flow": completed
 
 # Epic 07: Pooled 1-Chromium CDP Visual QC & Split Share vs Developer Handoff Exporter
-"Epic 07 - Pooled 1-Chromium CDP Visual QC & Split Share vs Developer Handoff Exporter": in-progress
+"Epic 07 - Pooled 1-Chromium CDP Visual QC & Split Share vs Developer Handoff Exporter": completed
 "Story 07.1 - Pooled 1-Chromium Rust CDP Visual QC (`lib-audit` + `slides-check`), QC Overlay & 1-Click Auto-Fix": completed
 "Story 07.2 - Split Export & Packaging Engine (Share & Present vs Developer Handoff — Offline HTML, Vector PDF & Plugin-Isolated PPTX)": completed
-"Story 07.3 - Built-in Native Rust OOXML `.pptx` Exporter (Editable Native Shapes + Visual-Exact Fallback & Limitations Disclosure)": refactored
+"Story 07.3 - Built-in Native Rust OOXML `.pptx` Exporter (Editable Native Shapes + Visual-Exact Fallback & Limitations Disclosure)": completed
 
 # ==================================================
 # Feature Group: VS-04. agentskills.io Plugin Ecosystem, Design-Only REA Forge & JEV — TypeSafe
@@ -83,12 +83,19 @@ start_date: '2026-07-24'
 "Story 09.2 - Decision Cascade Engine (`DecisionCascadeClient` ~450 LOC), 5-Stage `DE -> Decision #1 -> DR/DE -> DE -> Decision #2`, `RubricShield` & `MAX_ATTEMPTS = 3`": completed
 "Story 09.3 - [DEPRECATED -> 05.4, 07.1, 09.2] Tích hợp `window.__jevFast` + `elementFromPoint` Occlusion Guard, `StaleFile` OCC & 3-Strike Breaker": cancelled
 
+# Epic 15: Creative Medium JIT Packs, GenUI Tournament Proof & Verified Multi-Tool Export (Figma, Canva, PPTX v3)
+"Epic 15 - Creative Medium JIT Packs, GenUI Tournament Proof & Verified Multi-Tool Export (Figma, Canva, PPTX v3)": completed
+"Story 15.1 - GenUI Interactive Proof Blocks, Tournament Creativity Spectrum & Diagram/Infographic JIT Pack": completed
+"Story 15.2 - Verified Multi-Tool Design Export — Figma Scene Graph Bridge (`data-figma-*`), Canva-Ready Export (Tier 1 Local + Tier 2 Optional Connect Push) & PPTX v3 Graduation": completed
+"Story 15.3 - Motion Choreography & HyperFrames On-Demand JIT Plugin Pack": completed
+"Story 15.4 - 3D/Shader & Pixel Sprite Creative Medium On-Demand JIT Plugin Packs": completed
+
 # ==================================================
 # Feature Group: VS-05. cowok & advisor OPC Execution Fleet, Universal MCP & 4-Channel Distribution
 # ==================================================
 
 # Epic 10: `cowok` Master Orchestrator, File Leases, `Builder!=Scorer` & `CMP-07` Design Tournament
-"Epic 10 - `cowok` Master Orchestrator, File Leases, `Builder!=Scorer` & `CMP-07` Design Tournament": in-progress
+"Epic 10 - `cowok` Master Orchestrator, File Leases, `Builder!=Scorer` & `CMP-07` Design Tournament": completed
 "Story 10.1 - `cowok` Master Orchestrator, `3-Lane Router`, Single MPSC SQLite Write Actor & `$UIUX_LIVE_SPEC` `<50ms` Hot-Apply": completed
 "Story 10.2 - Parallel Swarm Dispatch, Disjoint `V17 worker_file_leases`, `429` Semaphore Clamp & Independent `Builder != Scorer` QC (`E1..E4 >= 95%`)": completed
 "Story 10.3 - Anti-Slop Design Tournament (`CMP-07`, 4 Trục Trực giao `<=15s`, AST Distance `<=0.78`, Position-Swapped `RubricShield`), Cross-Variant Borrow & `advisor` 6-Step Loop": completed
@@ -101,7 +108,7 @@ start_date: '2026-07-24'
 
 # Epic 12: 4-Channel Packaging, Standalone `/api/*` Parity & OCI Distribution
 "Epic 12 - 4-Channel Packaging, Standalone `/api/*` Parity & OCI Distribution": in-progress
-"Story 12.1 - Kênh 1 — Single-Binary CLI (`uiux-os`) có Standalone `/api/*` Parity & Focus-Free Diff Suite": refactored
+"Story 12.1 - Kênh 1 — Single-Binary CLI (`uiux-os`) có Standalone `/api/*` Parity & Focus-Free Diff Suite": completed
 "Story 12.2 - Kênh 2 & 3 — Ứng dụng Desktop Tauri v2 (`.dmg/.msi/.AppImage`) & Universal Multi-Harness Plugin Pack (`Cowok.ai`, `Claude Code`, `Codex`, `Antigravity`, `Cursor`)": refactored
 "Story 12.3 - Kênh 4 — Container Image (Docker / OCI) kèm Pooled 1-Chromium CDP cho Đội nhóm & CI/CD": refactored
 
@@ -110,15 +117,15 @@ start_date: '2026-07-24'
 # ==================================================
 
 # Epic 13: End-to-End Sealed Anti-Goodhart Benchmark & 25-Case `/simulate-user` Certification Suite
-"Epic 13 - End-to-End Sealed Anti-Goodhart Benchmark & 25-Case `/simulate-user` Certification Suite": in-progress
-"Story 13.1 - End-to-End Sealed Anti-Goodhart Benchmark Runner & 25-Case `/simulate-user` `M1..M5` Certification Suite": refactored
+"Epic 13 - End-to-End Sealed Anti-Goodhart Benchmark & 25-Case `/simulate-user` Certification Suite": completed
+"Story 13.1 - End-to-End Sealed Anti-Goodhart Benchmark Runner & 25-Case `/simulate-user` `M1..M5` Certification Suite": completed
 
 # ==================================================
 # Feature Group: VS-07. Cloud Control Plane, Non-Tech Support Desk & SuperAdmin Portal
 # ==================================================
 
 # Epic 14: Cloud Control Plane, Non-Tech Support Desk & SuperAdmin Portal (`cowok-design`)
-"Epic 14 - Cloud Control Plane, Non-Tech Support Desk & SuperAdmin Portal (`cowok-design`)": in-progress
+"Epic 14 - Cloud Control Plane, Non-Tech Support Desk & SuperAdmin Portal (`cowok-design`)": completed
 "Story 14.1 - Client Edge — In-App Non-Tech Support/Request Drawer (No-GitHub), Zero-PII Diagnostic Scrubber & Multi-Channel Telemetry Outbox": completed
 "Story 14.2 - Cloud Ingestion API & SuperAdmin Portal MVP — OIDC/MFA/RBAC, 2-Way Non-Tech Helpdesk, Feature Request Clustering, Activation Funnel & Crash Center": completed
 "Story 14.3 - 4-Channel Distribution Ops — Canary Rollout, Ed25519 Signed Updater & Skill Quarantine Advisory, Offline Licenses & Cowok.ai Federation": completed

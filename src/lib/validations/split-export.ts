@@ -24,6 +24,8 @@ export const ExportFormatSchema = z.enum([
   "VECTOR_PDF",
   "PLUGIN_PPTX",
   "DEV_HANDOFF_BUNDLE",
+  "FIGMA_SCENE",
+  "CANVA_READY",
 ]);
 
 export const QcGateSummarySchema = z.object({

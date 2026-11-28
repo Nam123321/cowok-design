@@ -18,8 +18,8 @@ use crate::decision_cascade::DecisionCascadeClient;
 use crate::design_jury::{evaluate_e1_e4_evidence, QcRunInput};
 use crate::swarm_leases::validate_disjoint_write_sets;
 
-/// Hard wall-clock budget for 4-axis parallel tournament fan-out (`<= 15s`).
-pub const MAX_TOURNAMENT_BUDGET_MS: u64 = 15_000;
+/// Hard wall-clock budget for 4-axis parallel live LLM tournament fan-out (`<= 180s`).
+pub const MAX_TOURNAMENT_BUDGET_MS: u64 = 180_000;
 
 /// Minimum surviving variants required to proceed gracefully if slow branches time out.
 pub const MIN_TOURNAMENT_VARIANTS: usize = 2;
@@ -145,6 +145,75 @@ pub struct VariantBranchOverride {
     pub simulated_latency_ms: Option<u64>,
 }
 
+/// GenUI Interactivity Spectrum (`Story 15.1`: Level 0 Static Proof -> Level 3 Adaptive Workbench).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GenuiInteractivityLevel {
+    #[serde(rename = "level_0_static_visual_proof")]
+    Level0StaticVisualProof,
+    #[serde(rename = "level_1_controlled_micro_demo")]
+    Level1ControlledMicroDemo,
+    #[serde(rename = "level_2_interactive_sandbox")]
+    Level2InteractiveSandbox,
+    #[serde(rename = "level_3_adaptive_workbench")]
+    Level3AdaptiveWorkbench,
+}
+
+impl Default for GenuiInteractivityLevel {
+    fn default() -> Self {
+        Self::Level2InteractiveSandbox
+    }
+}
+
+impl GenuiInteractivityLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Level0StaticVisualProof => "level_0_static_visual_proof",
+            Self::Level1ControlledMicroDemo => "level_1_controlled_micro_demo",
+            Self::Level2InteractiveSandbox => "level_2_interactive_sandbox",
+            Self::Level3AdaptiveWorkbench => "level_3_adaptive_workbench",
+        }
+    }
+
+    pub fn prompt_summary(self) -> &'static str {
+        match self {
+            Self::Level0StaticVisualProof => {
+                "Level 0 (Editorial Static Visual Proof): crisp typography, comparison tables, and clear inline SVG figures"
+            }
+            Self::Level1ControlledMicroDemo => {
+                "Level 1 (Diagrammatic & Controlled Micro-Demo): inline SVG sparklines/topology, tabular-num KPI strips, and comparison tables"
+            }
+            Self::Level2InteractiveSandbox => {
+                "Level 2 (Interactive Micro-Sandbox): clickable DAG/tab nodes, split-rail previews, and inline CSS state controls"
+            }
+            Self::Level3AdaptiveWorkbench => {
+                "Level 3 (Kinetic / Adaptive GenUI Workbench): live interactive proof blocks, SVG flow paths, and multi-state showcase cards"
+            }
+        }
+    }
+
+    pub fn default_for_axis(axis: DesignAxis) -> Self {
+        match axis {
+            DesignAxis::InformationDensity => Self::Level1ControlledMicroDemo,
+            DesignAxis::NavigationTopology => Self::Level2InteractiveSandbox,
+            DesignAxis::VisualMetaphor => Self::Level3AdaptiveWorkbench,
+            DesignAxis::InteractionRhythm => Self::Level2InteractiveSandbox,
+        }
+    }
+}
+
+/// Optional Story 15.1 GenUI directive overlay (kept separate from `TournamentStartConfig`
+/// so existing `Story 10.3` struct literals compile unchanged).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TournamentGenuiConfig {
+    #[serde(default)]
+    pub genui_level_target: Option<GenuiInteractivityLevel>,
+    #[serde(default)]
+    pub include_diagram_pack: bool,
+    #[serde(default)]
+    pub axis_genui_directive: Option<String>,
+}
+
 /// Configuration for launching a 4-Axis Anti-Slop Design Tournament.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -163,6 +232,21 @@ pub struct TournamentStartConfig {
 
 fn default_budget_ms() -> u64 {
     MAX_TOURNAMENT_BUDGET_MS
+}
+
+/// Deterministic WCAG AA Contrast + Responsive + Token QC Verifier audit attached to each variant.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VariantQcAudit {
+    pub score: u8,
+    pub contrast_passed: bool,
+    pub responsive_passed: bool,
+    pub semantic_tokens_passed: bool,
+    pub verifier_rounds: u8,
+    pub repaired: bool,
+    pub min_contrast_ratio: f64,
+    #[serde(default)]
+    pub issues: Vec<String>,
 }
 
 /// Single anonymized tournament variant ready for blind comparison.
@@ -185,6 +269,8 @@ pub struct GeneratedVariant {
     pub de_score_bps: u32,
     pub elapsed_ms: u64,
     pub archived: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qc_audit: Option<VariantQcAudit>,
 }
 
 /// Position-swapped `(A, B) / (B, A)` pairwise record from `RubricShield`.
@@ -224,6 +310,14 @@ pub struct TournamentRunOutput {
     pub low_diversity_warning: bool,
     pub variants: Vec<GeneratedVariant>,
     pub rubric_summary: BlindRubricSummary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub genui_level_target: Option<GenuiInteractivityLevel>,
+    #[serde(default)]
+    pub include_diagram_pack: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis_genui_directive: Option<String>,
     pub created_at: i64,
 }
 
@@ -604,15 +698,186 @@ pub fn compute_ast_structural_similarity(html_a: &str, html_b: &str) -> f64 {
     }
 }
 
+/// Resolves the GenUI & Creativity Spectrum directive for a given design axis (`Story 15.1`, `AC-01`).
+pub fn resolve_axis_genui_directive(
+    axis: DesignAxis,
+    genui: Option<&TournamentGenuiConfig>,
+) -> String {
+    let base = match axis {
+        DesignAxis::InformationDensity => {
+            "GenUI Level 1 (Diagrammatic & Metric Proof): Replace long explanatory prose paragraphs with concise comparison tables, inline SVG sparklines/bar visuals, and clean tabular-nums KPI strips."
+        }
+        DesignAxis::NavigationTopology => {
+            "GenUI Level 2 (Split-Rail Interactive Workspace): Include a multi-pane workspace preview with selectable sidebar nodes and an inline SVG flow/architecture map inside the main canvas."
+        }
+        DesignAxis::VisualMetaphor => {
+            "GenUI Level 2-3 (Interactive Visual Proof & Live Preview Cards): NEVER output 4 text-only Bento cards. Every hero/feature module must visualize the capability directly with an inline SVG DAG, chart, metric gauge, or CSS visual state preview."
+        }
+        DesignAxis::InteractionRhythm => {
+            "GenUI Level 2 (Progressive Guided Flow): Illustrate step-by-step execution using connected inline SVG step nodes and interactive state previews rather than generic bullet lists."
+        }
+    };
+
+    let mut parts = vec![base.to_string()];
+    if let Some(cfg) = genui {
+        if let Some(level) = cfg.genui_level_target {
+            parts.push(format!("Target GenUI Spectrum: {}.", level.prompt_summary()));
+        }
+        if cfg.include_diagram_pack {
+            parts.push(
+                "Diagram/Infographic JIT Pack Active: emit normalized inline <svg viewBox=\"0 0 640 240\"> diagrams (max-width:100%; height:auto; zero <foreignObject>; zero remote https:// URLs), min(100%, ...) responsive cards for 390px viewports, tabular-nums metrics, and @media print expanded tab DOM with transition/animation: none !important."
+                    .to_string(),
+            );
+        }
+        if let Some(custom) = cfg
+            .axis_genui_directive
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let bounded: String = custom.chars().take(480).collect();
+            parts.push(format!("Custom Axis GenUI Directive: {bounded}"));
+        }
+    }
+    parts.join(" ")
+}
+
+/// Builds the canonical LLM prompt for a Design Tournament axis (`Story 15.1` + `Story 10.3`).
+pub fn build_axis_llm_prompt(
+    user_prompt: &str,
+    axis: DesignAxis,
+    craft_context: &str,
+    genui: Option<&TournamentGenuiConfig>,
+) -> String {
+    let craft_section = if craft_context.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\nDesign Craft & Skill Guidance (Tier-2 JIT):\n{craft_context}\n")
+    };
+    let axis_genui_directive = resolve_axis_genui_directive(axis, genui);
+    format!(
+        "Target Design Axis: {} ({})\n\
+         Structural Profile: {}\n\
+         GenUI & Creativity Directive: {axis_genui_directive}\n\
+         Brief: {user_prompt}\n\
+         {craft_section}",
+        axis.as_str(),
+        axis.display_title(),
+        axis.structural_profile(),
+    )
+}
+
 /// Generates a deterministic, genuinely distinct HTML/CSS layout for each of the 4 orthogonal axes.
 /// Re-roll attempts (`1..=2`) inject additional orthogonal structural landmarks to break clone similarity.
 pub fn generate_axis_html(prompt: &str, axis: DesignAxis, reroll_attempt: u8) -> String {
+    generate_axis_html_with_genui(prompt, axis, reroll_attempt, None)
+}
+
+/// GenUI-enriched deterministic fallback HTML generator for `Story 15.1` (`include_diagram_pack` / `genui_level_target` / `axis_genui_directive`).
+pub fn generate_axis_html_with_genui(
+    prompt: &str,
+    axis: DesignAxis,
+    reroll_attempt: u8,
+    genui: Option<&TournamentGenuiConfig>,
+) -> String {
     let safe_prompt = escape_html_text(prompt.trim());
     let title = if safe_prompt.is_empty() {
         "Workspace Experience".to_string()
     } else {
         safe_prompt
     };
+
+    let genui_active = genui.is_some_and(|g| {
+        g.include_diagram_pack
+            || g.genui_level_target.is_some()
+            || g.axis_genui_directive
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+    });
+
+    if genui_active {
+        let level_label = genui
+            .and_then(|g| g.genui_level_target)
+            .unwrap_or_else(|| GenuiInteractivityLevel::default_for_axis(axis))
+            .as_str();
+        let directive_note = genui
+            .and_then(|g| g.axis_genui_directive.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(escape_html_text)
+            .unwrap_or_else(|| escape_html_text(axis.display_title()));
+        let reroll_badge = if reroll_attempt > 0 {
+            format!(
+                r#"<aside class="genui-reroll-note" data-ff-id="ff-genui-reroll-{reroll_attempt}">Variant Pass {reroll_attempt}</aside>"#
+            )
+        } else {
+            String::new()
+        };
+
+        let genui_css = r#"
+:root {
+  --bg-canvas: #f7f5f0;
+  --bg-surface: #fffdfc;
+  --text-primary: #081e3a;
+  --text-secondary: #475569;
+  --border-default: #e2ddd3;
+  --action-primary: #0057ff;
+}
+.editorial-shell, .split-workspace, .bento-stage, .guided-flow, .genui-proof-section, .genui-diagram-wrap, .genui-kpi-row { box-sizing: border-box; }
+.genui-proof-section { width: min(100%, 680px); max-width: 100%; border: 1px solid var(--border-default, #e2ddd3); background: var(--bg-surface, #fffdfc); color: var(--text-primary, #081e3a); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 12px; font-variant-numeric: tabular-nums; }
+.genui-diagram-wrap { width: min(100%, 640px); max-width: 100%; }
+.genui-diagram-wrap svg { display: block; width: 100%; max-width: 100%; height: auto; }
+.genui-kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; font-variant-numeric: tabular-nums; }
+.genui-kpi-badge { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary, #475569); }
+@media (max-width: 900px) {
+  .editorial-shell, .split-workspace, .bento-stage, .guided-flow, .interactive-workbench, .kpi-strip { grid-template-columns: 1fr !important; width: 100%; max-width: 100%; padding: 12px; }
+  .stepper-track { flex-wrap: wrap; }
+}
+@media print {
+  [role="tabpanel"], [hidden], [data-genui-collapsed="true"], .genui-tab-panel, details, details summary {
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+    animation: none !important;
+  }
+}"#;
+        let genui_block = format!(
+            r#"<section class="genui-proof-section" data-ff-id="ff-genui-proof-{tag}" data-genui-level="{level_label}">
+  <div class="genui-kpi-row" data-ff-id="ff-genui-kpi-{tag}">
+    <span class="genui-kpi-badge"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v4m0 10v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M3 12h4m10 0h4"/></svg>{directive_note}</span>
+    <span class="genui-kpi-badge"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>99.4%</span>
+  </div>
+  <div class="genui-diagram-wrap" data-ff-id="ff-genui-diagram-{tag}">
+    <svg viewBox="0 0 360 96" role="img" aria-label="Architecture Flow Diagram">
+      <title>{title} Topology Proof</title>
+      <rect x="8" y="20" width="96" height="48" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+      <text x="56" y="48" text-anchor="middle" font-size="11" fill="currentColor">Input</text>
+      <line x1="104" y1="44" x2="132" y2="44" stroke="currentColor" stroke-width="1.5" />
+      <rect x="132" y="20" width="96" height="48" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+      <text x="180" y="48" text-anchor="middle" font-size="11" fill="currentColor">Synthesize</text>
+      <line x1="228" y1="44" x2="256" y2="44" stroke="currentColor" stroke-width="1.5" />
+      <rect x="256" y="20" width="96" height="48" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+      <text x="304" y="48" text-anchor="middle" font-size="11" fill="currentColor">Verify</text>
+    </svg>
+  </div>
+  <div role="tabpanel" class="genui-tab-panel" data-genui-collapsed="true" data-ff-id="ff-genui-tabpanel-{tag}"><p>Expanded print proof state</p></div>
+  {reroll_badge}
+</section>"#,
+            tag = axis.as_str().to_ascii_lowercase()
+        );
+
+        let base = generate_axis_html_base(&title, axis, reroll_attempt);
+        return base
+            .replace("</style>", &format!("{genui_css}\n</style>"))
+            .replace("</body>", &format!("{genui_block}\n</body>"));
+    }
+
+    generate_axis_html_base(&title, axis, reroll_attempt)
+}
+
+fn generate_axis_html_base(title: &str, axis: DesignAxis, reroll_attempt: u8) -> String {
 
     let reroll_extra = match reroll_attempt {
         0 => String::new(),
@@ -808,6 +1073,28 @@ pub fn run_design_tournament_in_workspace(
     workspace_root: Option<&Path>,
     config: &TournamentStartConfig,
 ) -> Result<TournamentRunOutput, TournamentError> {
+    let empty_candidates = BTreeMap::new();
+    run_design_tournament_with_candidates(workspace_root, config, &empty_candidates)
+}
+
+/// Workspace-aware tournament runner accepting pre-sanitized async LLM candidate HTML per axis.
+/// Existing callers using `run_design_tournament` or `run_design_tournament_in_workspace` compile unchanged.
+pub fn run_design_tournament_with_candidates(
+    workspace_root: Option<&Path>,
+    config: &TournamentStartConfig,
+    llm_candidates: &BTreeMap<DesignAxis, String>,
+) -> Result<TournamentRunOutput, TournamentError> {
+    run_design_tournament_with_candidates_and_genui(workspace_root, config, llm_candidates, None)
+}
+
+/// Story 15.1 GenUI-aware tournament runner supporting optional `genui_level_target`,
+/// `include_diagram_pack`, and `axis_genui_directive`.
+pub fn run_design_tournament_with_candidates_and_genui(
+    workspace_root: Option<&Path>,
+    config: &TournamentStartConfig,
+    llm_candidates: &BTreeMap<DesignAxis, String>,
+    genui: Option<&TournamentGenuiConfig>,
+) -> Result<TournamentRunOutput, TournamentError> {
     let started = Instant::now();
     let project_id = config.project_id.trim();
     if project_id.is_empty() || project_id.len() > 128 {
@@ -869,6 +1156,7 @@ pub fn run_design_tournament_in_workspace(
 
     let mut variants: Vec<GeneratedVariant> = Vec::with_capacity(unique_axes.len());
     let mut timed_out_axes: Vec<DesignAxis> = Vec::new();
+    let mut llm_used_count: usize = 0;
 
     for (idx, axis) in unique_axes.iter().copied().enumerate() {
         let branch_start = Instant::now();
@@ -881,10 +1169,22 @@ pub fn run_design_tournament_in_workspace(
             continue;
         }
 
-        let mut html = override_cfg
+        let mut used_llm = false;
+        let mut html = if let Some(override_html) = override_cfg
             .and_then(|o| o.initial_html.clone())
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| generate_axis_html(prompt, axis, 0));
+        {
+            override_html
+        } else if let Some(llm_html) = llm_candidates
+            .get(&axis)
+            .filter(|s| !s.trim().is_empty())
+            .cloned()
+        {
+            used_llm = true;
+            llm_html
+        } else {
+            generate_axis_html_with_genui(prompt, axis, 0, genui)
+        };
 
         let mut max_sim = variants
             .iter()
@@ -897,12 +1197,19 @@ pub fn run_design_tournament_in_workspace(
             html = override_cfg
                 .and_then(|o| o.reroll_htmls.get(reroll_attempts as usize).cloned())
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| generate_axis_html(prompt, axis, next_attempt));
+                .unwrap_or_else(|| {
+                    used_llm = false;
+                    generate_axis_html_with_genui(prompt, axis, next_attempt, genui)
+                });
             reroll_attempts = next_attempt;
             max_sim = variants
                 .iter()
                 .map(|prev| compute_ast_structural_similarity(&prev.html, &html))
                 .fold(0.0_f64, f64::max);
+        }
+
+        if used_llm {
+            llm_used_count += 1;
         }
 
         let display_label = BLIND_OPTION_LABELS
@@ -930,6 +1237,7 @@ pub fn run_design_tournament_in_workspace(
             de_score_bps: 0,
             elapsed_ms,
             archived: false,
+            qc_audit: None,
         });
     }
 
@@ -1065,6 +1373,13 @@ pub fn run_design_tournament_in_workspace(
 
     let degraded_min_variants = !timed_out_axes.is_empty();
     let elapsed_ms = started.elapsed().as_millis() as u64;
+    let generation_mode = if !config.branch_overrides.is_empty() || llm_used_count == 0 {
+        "offline_structural"
+    } else if llm_used_count == variants.len() && timed_out_axes.is_empty() {
+        "live_llm"
+    } else {
+        "hybrid"
+    };
 
     Ok(TournamentRunOutput {
         run_id,
@@ -1079,6 +1394,16 @@ pub fn run_design_tournament_in_workspace(
         low_diversity_warning: any_low_diversity,
         variants,
         rubric_summary,
+        generation_mode: Some(generation_mode.to_string()),
+        genui_level_target: genui.and_then(|g| g.genui_level_target),
+        include_diagram_pack: genui.is_some_and(|g| g.include_diagram_pack),
+        axis_genui_directive: genui.and_then(|g| {
+            g.axis_genui_directive
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        }),
         created_at: Utc::now().timestamp_millis(),
     })
 }
@@ -2170,5 +2495,45 @@ mod tests {
         assert!(res.borrowed_ff_id.starts_with("sidebar-nav-borrowed-"));
         assert!(res.merged_html.contains("Donor Sidebar"));
         assert!(!res.merged_html.contains("Donor Header"));
+    }
+
+    #[test]
+    fn run_design_tournament_with_candidates_reports_live_hybrid_and_offline_modes() {
+        let base_cfg = TournamentStartConfig {
+            project_id: "proj-mode-check".to_string(),
+            prompt: "Fintech portfolio overview".to_string(),
+            axes: vec![
+                DesignAxis::InformationDensity,
+                DesignAxis::NavigationTopology,
+            ],
+            budget_ms: MAX_TOURNAMENT_BUDGET_MS,
+            branch_overrides: Vec::new(),
+            rubric_criteria: Vec::new(),
+        };
+
+        // 1. Offline when no LLM candidates are supplied
+        let offline = run_design_tournament_in_workspace(None, &base_cfg).expect("offline run");
+        assert_eq!(offline.generation_mode.as_deref(), Some("offline_structural"));
+
+        // 2. Hybrid when only 1 of 2 axes has a sanitized LLM candidate
+        let mut partial = BTreeMap::new();
+        partial.insert(
+            DesignAxis::InformationDensity,
+            "<!DOCTYPE html><html><head><style>.llm-editorial{display:grid;gap:24px}</style></head><body><main class=\"llm-editorial\" data-ff-id=\"llm-main\"><h1 data-ff-id=\"llm-h1\">FinPulse Live</h1><section data-ff-id=\"llm-kpi\"><article><dl><dt>AUM</dt><dd>14.2M</dd></dl></article></section></main></body></html>".to_string(),
+        );
+        let hybrid = run_design_tournament_with_candidates(None, &base_cfg, &partial)
+            .expect("hybrid run");
+        assert_eq!(hybrid.generation_mode.as_deref(), Some("hybrid"));
+        assert!(hybrid.variants[0].html.contains("FinPulse Live"));
+
+        // 3. Live LLM when all requested axes have distinct sanitized LLM candidates
+        let mut full = partial;
+        full.insert(
+            DesignAxis::NavigationTopology,
+            "<!DOCTYPE html><html><head><style>.llm-rail{display:flex;flex-direction:row;gap:12px}</style></head><body><div class=\"llm-rail\" data-ff-id=\"llm-nav-shell\"><nav data-ff-id=\"llm-nav\"><ul><li>Accounts</li><li>Transfers</li></ul></nav><section data-ff-id=\"llm-table\"><table><thead><tr><th>Asset</th><th>Yield</th></tr></thead><tbody><tr><td>Treasury</td><td>5.1%</td></tr></tbody></table></section></div></body></html>".to_string(),
+        );
+        let live = run_design_tournament_with_candidates(None, &base_cfg, &full)
+            .expect("live run");
+        assert_eq!(live.generation_mode.as_deref(), Some("live_llm"));
     }
 }

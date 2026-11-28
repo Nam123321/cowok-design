@@ -610,3 +610,101 @@ async fn it_05_6_03_regression_auth_body_cap_null_pack_bidirectional_occ_and_unc
     assert_eq!(st_q, StatusCode::OK, "r_q={r_q}");
     assert_eq!(r_q["data"]["draft"]["screenId"], "screen alpha/1");
 }
+
+#[tokio::test]
+async fn it_05_6_04_brand_studio_uses_real_project_metadata_and_flow_nodes_instead_of_demo_copy() {
+    let tmp = TempDir::new().expect("tempdir");
+    let (state, router, editor_tok, _viewer_tok, _other_tenant_tok) = setup_daemon(&tmp);
+
+    // Create a brand-new empty project with a real custom name & brief
+    let (st_create, created) = send_json(
+        &router,
+        "POST",
+        "/api/v1/projects",
+        &editor_tok,
+        Some(json!({
+            "slug": "finpulse-real-app",
+            "name": "FinPulse App",
+            "product_brief": "Real-time treasury cashflow command center"
+        })),
+    )
+    .await;
+    assert_eq!(st_create, StatusCode::CREATED);
+    let project_id = created["id"].as_str().expect("project id").to_string();
+
+    // 1. With 0 screen_artifact_patches and 0 flow_nodes:
+    //    Synthesizes a project-contextual starter page with actual project name & needsFirstScreen=true
+    //    and ZERO hardcoded "$24,800" / "Deal Alpha" demo strings.
+    let (st1, res1) = send_json(
+        &router,
+        "POST",
+        "/api/v1/cognitive/brand-proposals",
+        &editor_tok,
+        Some(json!({
+            "projectId": project_id,
+            "themeModes": ["warm"],
+            "locale": "en"
+        })),
+    )
+    .await;
+    assert_eq!(st1, StatusCode::OK, "res1={res1}");
+    assert_eq!(res1["data"]["previewBundle"]["needsFirstScreen"], true);
+    let starter_pages = res1["data"]["previewBundle"]["pages"].as_array().unwrap();
+    assert_eq!(starter_pages.len(), 1);
+    let starter_html = starter_pages[0]["renderedHtml"].as_str().unwrap();
+    assert!(
+        starter_html.contains("FinPulse App"),
+        "expected real project name in starter preview: {starter_html}"
+    );
+    assert!(
+        !starter_html.contains("$24,800") && !starter_html.contains("Deal Alpha"),
+        "starter preview must not contain hardcoded demo copy: {starter_html}"
+    );
+
+    // 2. Seed a real flow_graph + flow_nodes row -> Brand Studio synthesizes from flow_nodes with needsFirstScreen=false
+    {
+        let conn = state.registry.pool().connection().expect("conn");
+        let graph_id = Uuid::new_v4().to_string();
+        let node_id = Uuid::new_v4().to_string();
+        conn.execute(
+            "INSERT INTO flow_graphs (id, tenant_id, project_id, portal_key, title, version, layout_version, updated_at)
+             VALUES (?1, 'tenant-alpha', ?2, 'default', 'Treasury Flow', 1, 1, 1000)",
+            rusqlite::params![graph_id, project_id],
+        )
+        .expect("seed flow_graph");
+        conn.execute(
+            "INSERT INTO flow_nodes (id, graph_id, tenant_id, project_id, portal_id, screen_key, title, node_type, route_path, note, viewport_preset, created_at, updated_at)
+             VALUES (?1, ?2, 'tenant-alpha', ?3, 'default', 'liquidity-ledger', 'Liquidity Ledger', 'screen', '/treasury/ledger', 'Live multi-bank cash balances', 'desktop-1440', 1000, 1000)",
+            rusqlite::params![node_id, graph_id, project_id],
+        )
+        .expect("seed flow_node");
+    }
+
+    let (st2, res2) = send_json(
+        &router,
+        "POST",
+        "/api/v1/cognitive/brand-proposals",
+        &editor_tok,
+        Some(json!({
+            "projectId": project_id,
+            "themeModes": ["warm"],
+            "locale": "en"
+        })),
+    )
+    .await;
+    assert_eq!(st2, StatusCode::OK, "res2={res2}");
+    assert_eq!(res2["data"]["previewBundle"]["needsFirstScreen"], false);
+    let flow_pages = res2["data"]["previewBundle"]["pages"].as_array().unwrap();
+    assert_eq!(flow_pages.len(), 1);
+    assert_eq!(flow_pages[0]["screenId"], "liquidity-ledger");
+    let flow_html = flow_pages[0]["renderedHtml"].as_str().unwrap();
+    assert!(flow_html.contains("Liquidity Ledger"), "flow_html={flow_html}");
+    assert!(
+        flow_html.contains("/treasury/ledger"),
+        "flow_html={flow_html}"
+    );
+    assert!(
+        !flow_html.contains("$24,800") && !flow_html.contains("Deal Alpha"),
+        "flow preview must not contain hardcoded demo copy: {flow_html}"
+    );
+}

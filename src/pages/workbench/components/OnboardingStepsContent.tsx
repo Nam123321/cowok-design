@@ -1,9 +1,22 @@
-// @story 04.2, 04.3
-// @implements Gate H6 (Prioritize BYOS CLI Doctor BEFORE BYOK, Auto-Connect Zero-Click UX)
+// @story 04.2, 04.3, 08.7
+// @implements Gate H6 (4-Step Onboarding: BYOS CLI + Multi-Provider BYOK -> Model Visibility -> Workspace/Vault -> Permissions)
 import React, { useState } from "react";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
+import { ModelVisibilitySelector } from "../../../components/workbench/ModelVisibilitySelector";
+import type { SelectableChatModel } from "../../../hooks/useDoctorProvidersUsage";
 import { useTranslation } from "../../../hooks/useTranslation";
-import type { CliDiagnosticItem } from "../../../lib/validations/workbench-settings";
+import type {
+  CliDiagnosticItem,
+  DoctorModelOption,
+} from "../../../lib/validations/workbench-settings";
+
+export interface VerifiedByokProviderItem {
+  providerId: string;
+  providerLabel: string;
+  apiKey: string;
+  message: string;
+  discoveredModels: DoctorModelOption[];
+}
 
 export interface OnboardingStepsContentProps {
   currentStep: number;
@@ -18,7 +31,7 @@ export interface OnboardingStepsContentProps {
   onChangeStorageMode: (mode: "vault_0600" | "ram_only") => void;
   permissionLevel: "auto_sandbox" | "ask_risky" | "ask_all";
   onChangePermissionLevel: (level: "auto_sandbox" | "ask_risky" | "ask_all") => void;
-  // Step 1 BYOS & BYOK enhancements
+  // Step 1 BYOS & Multi-Provider BYOK enhancements
   autoConnectedCliIds?: string[];
   probingCliId?: string | null;
   onProbeCli?: (id: string) => void;
@@ -29,6 +42,16 @@ export interface OnboardingStepsContentProps {
   isVerifyingByok?: boolean;
   onVerifyByok?: () => void;
   byokVerifyStatus?: { valid: boolean; message: string } | null;
+  verifiedByokProviders?: VerifiedByokProviderItem[];
+  onRemoveVerifiedByok?: (providerId: string) => void;
+  // Step 2 Model Visibility Picker
+  availableModels?: SelectableChatModel[];
+  disabledModelIds?: Set<string>;
+  onToggleModelVisibility?: (model: SelectableChatModel, enabled: boolean) => void;
+  onBatchToggleModels?: (models: SelectableChatModel[], enabled: boolean) => void;
+  // Step 4 Optional Ecosystem & Motion Repo Setup
+  selectedOptionalPacks?: string[];
+  onToggleOptionalPack?: (packId: string) => void;
 }
 
 const cardStyle = (active: boolean): React.CSSProperties => ({
@@ -52,6 +75,7 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
     const byokProvider = p.byokProvider || "openai";
     const byokApiKey = p.byokApiKey || "";
     const isVerifyingByok = p.isVerifyingByok || false;
+    const verifiedProviders = p.verifiedByokProviders || [];
 
     const getPlaceholder = (provider: string) => {
       switch (provider) {
@@ -76,7 +100,7 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                 <h3 style={{ margin: 0, fontSize: "13.5px", fontWeight: 600, color: "var(--text-primary)" }}>
-                  {t("onboarding.step1Title", "1. Kết nối CLI sẵn có trên máy — Bring Your Own Subscription (BYOS)")}
+                  {t("onboarding.step1Title", "1. Kết nối công cụ AI sẵn có trên máy (BYOS)")}
                 </h3>
               </div>
               <p style={{ margin: "4px 0 0 0", fontSize: "11.5px", color: "var(--text-secondary)", lineHeight: "1.4" }}>
@@ -298,7 +322,7 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
           )}
         </div>
 
-        {/* 2. Secondary Section: Paste API Key Directly (BYOK) */}
+        {/* 2. Secondary Section: Multi-Provider BYOK API Keys */}
         <div
           style={{
             paddingTop: "14px",
@@ -310,12 +334,12 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
         >
           <div>
             <h4 style={{ margin: 0, fontSize: "12.5px", fontWeight: 600, color: "var(--text-primary)" }}>
-              {t("onboarding.byokSectionTitle", "2. Hoặc dán API Key trực tiếp (BYOK)")}
+              {t("onboarding.byokSectionTitle", "2. Hoặc kết nối bằng Khóa API của bạn (BYOK)")}
             </h4>
             <p style={{ margin: "3px 0 0 0", fontSize: "11px", color: "var(--text-secondary)" }}>
               {t(
-                "onboarding.byokSectionDesc",
-                "Nhập khóa API nhà cung cấp (OpenAI, Claude, Gemini, v.v.) để kích hoạt nhanh"
+                "onboarding.byokMultiSectionDesc",
+                "Bạn có thể thêm nhiều nhà cung cấp LLM khác nhau (Google Gemini, OpenAI, Anthropic, DeepSeek, OpenRouter). Sang Bước 2 để tick chọn các mô hình hiển thị trên khung Chat."
               )}
             </p>
           </div>
@@ -340,11 +364,11 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
                 lineHeight: 1,
               }}
             >
-              <option value="openai">{t("settings.modelOptionOpenAi4o", "OpenAI")}</option>
-              <option value="anthropic">{t("settings.modelOptionClaude37", "Anthropic Claude")}</option>
-              <option value="gemini">{t("settings.modelOptionGemini25", "Google Gemini")}</option>
-              <option value="deepseek">{t("settings.modelOptionDeepseekR1", "DeepSeek")}</option>
-              <option value="openrouter">{t("settings.modelOptionByos", "OpenRouter")}</option>
+              <option value="openai">{t("onboarding.providerOpenAi", "OpenAI")}</option>
+              <option value="anthropic">{t("onboarding.providerAnthropic", "Anthropic Claude")}</option>
+              <option value="gemini">{t("onboarding.providerGemini", "Google Gemini")}</option>
+              <option value="deepseek">{t("onboarding.providerDeepseek", "DeepSeek")}</option>
+              <option value="openrouter">{t("onboarding.providerOpenRouter", "OpenRouter")}</option>
             </select>
 
             <div style={{ display: "flex", flex: 1, minWidth: "220px", gap: "6px" }}>
@@ -377,7 +401,7 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
                 onClick={p.onVerifyByok}
                 style={{
                   height: "34px",
-                  padding: "0 16px",
+                  padding: "0 14px",
                   borderRadius: "var(--radius-xs)",
                   border: "none",
                   backgroundColor: "var(--action-primary)",
@@ -391,15 +415,24 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
                   justifyContent: "center",
                   lineHeight: 1,
                   whiteSpace: "nowrap",
+                  gap: "5px",
                 }}
               >
-                {isVerifyingByok ? t("onboarding.verifying", "Đang kiểm tra...") : t("onboarding.verifyBtn", "Xác thực Key")}
+                <BrandIcon name="plus" size={11} color="currentColor" />
+                <span>
+                  {isVerifyingByok
+                    ? t("onboarding.verifying", "Đang kiểm tra...")
+                    : verifiedProviders.length > 0
+                      ? t("onboarding.verifyAddMoreBtn", "Thêm nhà cung cấp")
+                      : t("onboarding.verifyAddBtn", "Xác thực & Thêm")}
+                </span>
               </button>
             </div>
           </div>
 
           {p.byokVerifyStatus && (
             <div
+              data-testid="byok-verify-status"
               style={{
                 fontSize: "11px",
                 color: p.byokVerifyStatus.valid ? "var(--state-success)" : "var(--state-danger)",
@@ -412,16 +445,114 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
               <span>{p.byokVerifyStatus.message}</span>
             </div>
           )}
+
+          {/* Added Multi-Provider BYOK List */}
+          {verifiedProviders.length > 0 && (
+            <div
+              data-testid="byok-added-providers-list"
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "6px",
+                padding: "8px 10px",
+                borderRadius: "var(--radius-sm)",
+                border: "1px solid var(--border-subtle)",
+                backgroundColor: "var(--bg-subtle)",
+              }}
+            >
+              <div style={{ fontSize: "10.5px", fontWeight: 600, color: "var(--text-secondary)" }}>
+                {t("onboarding.byokAddedListTitle", "Nhà cung cấp API đã xác thực")} ({verifiedProviders.length}) —{" "}
+                <span style={{ fontWeight: 400, color: "var(--text-muted)" }}>
+                  {t("onboarding.byokCanAddMoreHint", "chọn nhà cung cấp khác phía trên để thêm tiếp")}
+                </span>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                {verifiedProviders.map((prov) => (
+                  <div
+                    key={prov.providerId}
+                    data-testid={`byok-added-provider-${prov.providerId}`}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      padding: "4px 8px",
+                      borderRadius: "var(--radius-pill)",
+                      backgroundColor: "var(--state-success-soft)",
+                      border: "1px solid var(--state-success)",
+                      color: "var(--state-success)",
+                      fontSize: "11px",
+                      fontWeight: 600,
+                    }}
+                  >
+                    <BrandIcon name="check-circle" size={12} color="currentColor" />
+                    <span>{prov.providerLabel}</span>
+                    {prov.discoveredModels.length > 0 && (
+                      <span style={{ fontSize: "10px", opacity: 0.85 }}>
+                        · {prov.discoveredModels.length} models
+                      </span>
+                    )}
+                    {p.onRemoveVerifiedByok && (
+                      <button
+                        type="button"
+                        data-testid={`byok-remove-provider-${prov.providerId}`}
+                        aria-label={`${t("common.remove", "Xóa")} ${prov.providerLabel}`}
+                        onClick={() => p.onRemoveVerifiedByok?.(prov.providerId)}
+                        style={{
+                          border: "none",
+                          background: "transparent",
+                          color: "inherit",
+                          cursor: "pointer",
+                          padding: "0 2px",
+                          fontSize: "12px",
+                          lineHeight: 1,
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     );
   }
 
+  // Step 2: Model Visibility Picker (show all available models from BYOS + BYOK so user can tick/untick for Chat Input)
   if (p.currentStep === 2) {
+    return (
+      <div data-testid="onboarding-step-models" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+        <div>
+          <h3 style={{ margin: 0, fontSize: "13.5px", fontWeight: 600, color: "var(--text-primary)" }}>
+            {t("onboarding.step2ModelsTitle", "2. Chọn mô hình AI hiển thị trên khung Chat")}
+          </h3>
+          <p style={{ margin: "4px 0 0 0", fontSize: "11.5px", color: "var(--text-secondary)", lineHeight: 1.45 }}>
+            {t(
+              "onboarding.step2ModelsDesc",
+              "Tick chọn các mô hình bạn muốn dùng cho dự án và bỏ tick những mô hình không cần thiết để danh sách khung Chat luôn gọn gàng. Bạn có thể bật/tắt lại bất cứ lúc nào trong Cài đặt → Mô hình AI."
+            )}
+          </p>
+        </div>
+
+        <ModelVisibilitySelector
+          models={p.availableModels || []}
+          disabledIds={p.disabledModelIds || new Set()}
+          onToggleModel={(model, enabled) => p.onToggleModelVisibility?.(model, enabled)}
+          onBatchToggle={(models, enabled) => p.onBatchToggleModels?.(models, enabled)}
+          testIdPrefix="onboarding-models"
+        />
+      </div>
+    );
+  }
+
+  // Step 3: Workspace & Vault Storage Mode
+  if (p.currentStep === 3) {
     return (
       <div>
         <h3 style={{ margin: 0, fontSize: "13.5px", fontWeight: 600 }}>
-          {t("onboarding.step2Title", "2. Không gian làm việc & Cơ chế bảo mật lưu trữ")}
+          {t("onboarding.step3WorkspaceTitle", "3. Không gian làm việc & Cơ chế bảo mật lưu trữ")}
         </h3>
         <p style={{ margin: "4px 0 16px 0", fontSize: "11.5px", color: "var(--text-secondary)" }}>
           {t("onboarding.step2Desc", "Định cấu hình cách thức lưu trữ dữ liệu dự án và token bảo mật")}
@@ -470,6 +601,7 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
     );
   }
 
+  // Step 4: Permissions & Launch
   const permissionItems: Array<{ id: "auto_sandbox" | "ask_risky" | "ask_all"; title: string; desc: string }> = [
     {
       id: "auto_sandbox",
@@ -488,22 +620,50 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
     },
   ];
 
+  const optionalPackItems: Array<{ id: string; title: string; repoLabel: string; desc: string }> = [
+    {
+      id: "motion-lenis-react",
+      title: t("onboarding.packMotionLenis", "Motion + Lenis (React Handoff)"),
+      repoLabel: "motiondivision/motion · darkroomengineering/lenis (MIT)",
+      desc: t("onboarding.packMotionLenisDesc", "Xuất kèm React Spring Physics & inertial smooth scroll trong Developer Handoff."),
+    },
+    {
+      id: "magicui-motion-primitives",
+      title: t("onboarding.packMagicUi", "Magic UI + Motion Primitives Recipes"),
+      repoLabel: "magicuidesign/magicui · ibelick/motion-primitives (MIT)",
+      desc: t("onboarding.packMagicUiDesc", "Đồng bộ thêm kho Bento Spotlight, SVG Beams & micro-interactions."),
+    },
+    {
+      id: "react-three-fiber-3d",
+      title: t("onboarding.packR3f", "React Three Fiber 3D Stage"),
+      repoLabel: "pmndrs/react-three-fiber (MIT)",
+      desc: t("onboarding.packR3fDesc", "Bật gói 3D WebGL stage cho các sản phẩm flagship khi xuất mã React."),
+    },
+    {
+      id: "auto-install-host-mcp",
+      title: t("onboarding.packAutoMcp", "Tự động cài MCP cho Antigravity / Claude / Codex / Cursor"),
+      repoLabel: "cowok-design mcp install --host ...",
+      desc: t("onboarding.packAutoMcpDesc", "Ghi cấu hình MCP có SHA-256 backup để các IDE agent kết nối cowok-design ngay."),
+    },
+  ];
+  const selectedPacks = new Set(p.selectedOptionalPacks || []);
+
   return (
     <div>
       <h3 style={{ margin: 0, fontSize: "13.5px", fontWeight: 600 }}>
-        {t("onboarding.step3Title", "3. Quyền hạn thực thi & Khởi chạy Workbench")}
+        {t("onboarding.step4PermTitle", "4. Quyền hạn thực thi & Gói mở rộng Workbench")}
       </h3>
-      <p style={{ margin: "4px 0 16px 0", fontSize: "11.5px", color: "var(--text-secondary)" }}>
+      <p style={{ margin: "4px 0 12px 0", fontSize: "11.5px", color: "var(--text-secondary)" }}>
         {t("onboarding.step3Desc", "Chọn mức độ tự động phê duyệt khi Agent can thiệp vào mã nguồn và file hệ thống")}
       </p>
-      <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
         {permissionItems.map((item) => {
           const isChecked = p.permissionLevel === item.id;
           return (
             <div
               key={item.id}
               onClick={() => p.onChangePermissionLevel(item.id)}
-              style={{ ...cardStyle(isChecked), padding: "12px 14px", display: "flex", alignItems: "flex-start", gap: "12px" }}
+              style={{ ...cardStyle(isChecked), padding: "10px 14px", display: "flex", alignItems: "flex-start", gap: "12px" }}
             >
               <input
                 type="radio"
@@ -525,6 +685,80 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
             </div>
           );
         })}
+      </div>
+
+      {/* Optional Ecosystem & Motion Repo Setup */}
+      <div
+        data-testid="onboarding-optional-ecosystem-repos"
+        style={{
+          marginTop: "14px",
+          padding: "12px",
+          borderRadius: "var(--radius-sm)",
+          border: "1px solid var(--border-default)",
+          backgroundColor: "var(--bg-subtle)",
+          display: "flex",
+          flexDirection: "column",
+          gap: "8px",
+        }}
+      >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+          <div style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-primary)" }}>
+            {t("onboarding.ecosystemTitle", "Gói Kỹ năng & Kho Thư viện Mở rộng (Tùy chọn)")}
+          </div>
+          <span
+            style={{
+              fontSize: "10.5px",
+              fontWeight: 600,
+              padding: "2px 8px",
+              borderRadius: "var(--radius-pill)",
+              backgroundColor: "var(--state-success-soft)",
+              color: "var(--state-success)",
+            }}
+          >
+            {t("onboarding.builtinReadyPill", "Sẵn có: 12 Lessons · 60fps Motion · 301 Awesome-RE")}
+          </span>
+        </div>
+        <div style={{ fontSize: "11px", color: "var(--text-secondary)", lineHeight: 1.4 }}>
+          {t(
+            "onboarding.ecosystemDesc",
+            "Design Craft (12 Lessons + 5 Motion Recipes), Motion Craft 60fps Runtime và 301 mẫu Awesome-RE đã sẵn sàng không cần cài thêm. Chọn thêm repo GitHub nếu muốn dùng cho React Handoff hoặc cài MCP IDE:"
+          )}
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+          {optionalPackItems.map((pack) => {
+            const active = selectedPacks.has(pack.id);
+            return (
+              <label
+                key={pack.id}
+                data-testid={`onboarding-pack-${pack.id}`}
+                style={{
+                  ...cardStyle(active),
+                  padding: "8px 10px",
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: "8px",
+                  backgroundColor: active ? "var(--bg-selected)" : "var(--bg-surface)",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={active}
+                  onChange={() => p.onToggleOptionalPack?.(pack.id)}
+                  style={{ marginTop: "2px" }}
+                />
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: "11.5px", fontWeight: 600, color: "var(--text-primary)" }}>{pack.title}</div>
+                  <div style={{ fontSize: "10px", color: "var(--action-primary)", fontFamily: "var(--font-mono)", marginTop: "2px", wordBreak: "break-word" }}>
+                    {pack.repoLabel}
+                  </div>
+                  <div style={{ fontSize: "10.5px", color: "var(--text-secondary)", marginTop: "3px", lineHeight: 1.35 }}>
+                    {pack.desc}
+                  </div>
+                </div>
+              </label>
+            );
+          })}
+        </div>
       </div>
     </div>
   );

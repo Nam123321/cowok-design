@@ -75,6 +75,7 @@ export interface SubChatMessage {
   targetFfId?: string;
   kind?: "chat" | "comment";
   pinNumber?: number;
+  isError?: boolean;
 }
 
 export interface UploadedFileState {
@@ -120,6 +121,10 @@ export interface StudioSnapshot {
 export interface DeckCsvGeneratorModalProps {
   isOpen: boolean;
   projectId: string;
+  deckId?: string;
+  slideUid?: string;
+  slideRevision?: number;
+  slideContentSha256?: string;
   aspectRatio?: "16:9" | "16:10" | "Auto";
   onClose: () => void;
   onDeckGenerated?: (response: GenerateDeckResponse) => void;

@@ -51,6 +51,8 @@ export const WorkbenchTopNav: React.FC<WorkbenchTopNavProps> = ({
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
+        gap: "8px",
+        overflow: "hidden",
         backgroundColor: "var(--bg-surface)",
         zIndex: 40,
         flexShrink: 0,
@@ -59,7 +61,16 @@ export const WorkbenchTopNav: React.FC<WorkbenchTopNavProps> = ({
       }}
     >
       {/* Left Zone: Global Window Controls (Red / Yellow / Green) + Canonical Path Breadcrumb */}
-      <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "12px",
+          minWidth: 0,
+          flex: "1 1 auto",
+          overflow: "hidden",
+        }}
+      >
         {/* macOS Global Window Traffic Lights (Hình 2 / Item 4) */}
         <div
           className="window-traffic-lights"
@@ -69,6 +80,7 @@ export const WorkbenchTopNav: React.FC<WorkbenchTopNavProps> = ({
             alignItems: "center",
             gap: "7px",
             paddingRight: "4px",
+            flexShrink: 0,
           }}
         >
           <span
@@ -109,12 +121,18 @@ export const WorkbenchTopNav: React.FC<WorkbenchTopNavProps> = ({
         {/* Canonical Context Path: cowok-design / projects / <project_name> OR cowok-design / conversation */}
         <nav
           aria-label={t("workbench.breadcrumbNav", "Đường dẫn ngữ cảnh")}
+          data-testid="workbench-breadcrumb-nav"
           style={{
             display: "flex",
             alignItems: "center",
             gap: "6px",
             fontSize: "12px",
             fontFamily: "var(--font-sans)",
+            minWidth: 0,
+            flex: "1 1 auto",
+            overflow: "hidden",
+            whiteSpace: "nowrap",
+            textOverflow: "ellipsis",
           }}
         >
           <span
@@ -123,11 +141,16 @@ export const WorkbenchTopNav: React.FC<WorkbenchTopNavProps> = ({
               fontWeight: 500,
               fontFamily: "var(--font-mono)",
               fontSize: "11.5px",
+              minWidth: 0,
+              flexShrink: 1,
+              overflow: "hidden",
+              whiteSpace: "nowrap",
+              textOverflow: "ellipsis",
             }}
           >
             {t("workbench.appName", "cowok-design")}
           </span>
-          <span style={{ color: "var(--border-strong)", fontSize: "11px" }}>/</span>
+          <span style={{ color: "var(--border-strong)", fontSize: "11px", flexShrink: 0 }}>/</span>
 
           {isStandaloneConversation ? (
             <>
@@ -137,18 +160,29 @@ export const WorkbenchTopNav: React.FC<WorkbenchTopNavProps> = ({
                   fontWeight: 500,
                   fontFamily: "var(--font-mono)",
                   fontSize: "11.5px",
+                  minWidth: 0,
+                  flexShrink: 1,
+                  overflow: "hidden",
+                  whiteSpace: "nowrap",
+                  textOverflow: "ellipsis",
                 }}
               >
                 {t("workbench.conversationSegment", "conversation")}
               </span>
               {activeSessionTitle && (
                 <>
-                  <span style={{ color: "var(--border-strong)", fontSize: "11px" }}>/</span>
+                  <span style={{ color: "var(--border-strong)", fontSize: "11px", flexShrink: 0 }}>/</span>
                   <span
+                    title={activeSessionTitle}
                     style={{
                       fontWeight: 600,
                       color: "var(--text-primary)",
                       fontSize: "12px",
+                      minWidth: 0,
+                      flexShrink: 2,
+                      overflow: "hidden",
+                      whiteSpace: "nowrap",
+                      textOverflow: "ellipsis",
                     }}
                   >
                     {activeSessionTitle}
@@ -164,28 +198,45 @@ export const WorkbenchTopNav: React.FC<WorkbenchTopNavProps> = ({
                   fontWeight: 500,
                   fontFamily: "var(--font-mono)",
                   fontSize: "11.5px",
+                  minWidth: 0,
+                  flexShrink: 1,
+                  overflow: "hidden",
+                  whiteSpace: "nowrap",
+                  textOverflow: "ellipsis",
                 }}
               >
                 {t("workbench.projectsSegment", "projects")}
               </span>
-              <span style={{ color: "var(--border-strong)", fontSize: "11px" }}>/</span>
+              <span style={{ color: "var(--border-strong)", fontSize: "11px", flexShrink: 0 }}>/</span>
               <span
+                title={projectName}
                 style={{
                   fontWeight: 600,
                   color: "var(--text-primary)",
                   fontSize: "12px",
+                  minWidth: 0,
+                  flexShrink: 1,
+                  overflow: "hidden",
+                  whiteSpace: "nowrap",
+                  textOverflow: "ellipsis",
                 }}
               >
                 {projectName}
               </span>
               {activeSessionTitle && (
                 <>
-                  <span style={{ color: "var(--border-strong)", fontSize: "11px" }}>/</span>
+                  <span style={{ color: "var(--border-strong)", fontSize: "11px", flexShrink: 0 }}>/</span>
                   <span
+                    title={activeSessionTitle}
                     style={{
                       fontWeight: 500,
                       color: "var(--text-secondary)",
                       fontSize: "12px",
+                      minWidth: 0,
+                      flexShrink: 2,
+                      overflow: "hidden",
+                      whiteSpace: "nowrap",
+                      textOverflow: "ellipsis",
                     }}
                   >
                     {activeSessionTitle}
@@ -198,7 +249,7 @@ export const WorkbenchTopNav: React.FC<WorkbenchTopNavProps> = ({
       </div>
 
       {/* Right Zone: Slim 3-Item Global Window Controls (Tab-local tools live in ContextualStageToolbar) */}
-      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0, whiteSpace: "nowrap" }}>
         <ContextMeterWidget projectId={projectId} />
         <a
           href={pluginCenterHref}

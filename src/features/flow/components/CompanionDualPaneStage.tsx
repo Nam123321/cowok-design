@@ -345,6 +345,29 @@ export function DualPaneHtmlStage(p: StageProps) {
   const copilot = useSlideCopilotController({ enabled: isDeckTab && vp.structureLens === "slide-cms", projectId: p.projectId, deckId: cmsController.deckId, slideUid: cmsController.slideUid, isReadOnly: deckReadOnly, slots: cmsController.slots, flushSlideBeforeDispatch: cmsController.flushPendingBatchNow, getSlideCommitSnapshot: cmsController.getSlideCommitSnapshot, reloadServerRevision: cmsController.reloadServerRevision, applyCopilotBatchCommit: cmsController.applyCopilotBatchCommit });
   const model = useDualPanePreviewModel(p, isDeckTab, selectedNode, isDeckTab ? baseScreenData : appCms.mergedScreenData);
   const editor = useInlineHtmlEditorActions(p, model);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const applyLivePreviewHtml = (incomingHtml: string | undefined | null, incomingProjectId?: string | null) => {
+      if (!incomingHtml || !incomingHtml.trim() || model.isHistoricalReadOnly) return;
+      if (incomingProjectId && p.projectId && incomingProjectId !== p.projectId) return;
+      vp.setCustomHtmlForTarget(model.targetKey, incomingHtml);
+      vp.setBaselineHtmlText(incomingHtml);
+    };
+    const onTournamentCommitted = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ projectId?: string; mergedHtml?: string }>).detail;
+      applyLivePreviewHtml(detail?.mergedHtml, detail?.projectId);
+    };
+    const onChatPreviewHtml = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ projectId?: string; html?: string }>).detail;
+      applyLivePreviewHtml(detail?.html, detail?.projectId);
+    };
+    window.addEventListener("cowok:tournament-committed", onTournamentCommitted);
+    window.addEventListener("cowok:chat-preview-html", onChatPreviewHtml);
+    return () => {
+      window.removeEventListener("cowok:tournament-committed", onTournamentCommitted);
+      window.removeEventListener("cowok:chat-preview-html", onChatPreviewHtml);
+    };
+  }, [model.isHistoricalReadOnly, model.targetKey, p.projectId, vp]);
   const paneProps = buildLiveRightPaneProps({ p, model, editor, isDeckResolving: isDeckTab && isDeckResolving, onDeckGenerated, onSyncToMainChat, onEmbedIntoActiveSlide });
   const { presenter, onRegisterDeckBlackout, presenterToastNode } = useStagePresenterSession({
     p, isDeckTab, deckId: cmsController.deckId, activeSlideId: model.activeSlide.id,

@@ -207,11 +207,11 @@ describe("Story 06.1 Presentation Stage & HostRuntimeContract", () => {
     expect(document.getElementById("structureSubPane")).toBeTruthy();
     expect(document.getElementById("htmlSubPane")).toBeTruthy();
     expect(screen.getByTestId("lens-slide-cms")).toBeTruthy();
-    // Inside an App HTML tab (checkout-app.html), toggling Left Lens to Slide/CMS must NOT jump Right Stage to Presentation Deck
+    // Inside an App HTML tab (app-flow.html), toggling Left Lens to Slide/CMS must NOT jump Right Stage to Presentation Deck
     expect(screen.getByTestId("viewport-btn-desktop-1440")).toBeTruthy();
 
     // Switching to the Presentation Deck tab activates 16:9 Presentation Stage & Present Walkthrough
-    const deckTab = screen.getByRole("tab", { name: /q4-architecture-deck\.html/i });
+    const deckTab = screen.getByRole("tab", { name: /presentation-deck\.html/i });
     fireEvent.click(deckTab);
 
     const unifiedWalkthroughBtn = screen.getByTestId("walkthrough-playback-btn");

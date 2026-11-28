@@ -2766,15 +2766,35 @@ pub async fn handle_list_audit_logs(
 pub fn cloud_admin_router_with_limiter(limiter: Arc<IngestRateLimiter>) -> Router<DaemonAppState> {
     let ingest_tickets_route = Router::new()
         .route("/v1/ingest/tickets", post(handle_ingest_ticket))
+        .route(
+            "/api/v1/cloud-admin/ingest/tickets",
+            post(handle_ingest_ticket),
+        )
         .layer(DefaultBodyLimit::max(INGEST_TICKET_ROUTE_LIMIT));
 
     Router::new()
         .merge(ingest_tickets_route)
         .route("/v1/ingest/telemetry", post(handle_ingest_telemetry))
+        .route(
+            "/api/v1/cloud-admin/ingest/telemetry",
+            post(handle_ingest_telemetry),
+        )
         .route("/v1/admin/auth/session", post(handle_admin_auth_session))
+        .route(
+            "/api/v1/cloud-admin/auth/session",
+            post(handle_admin_auth_session),
+        )
         .route("/v1/admin/tickets", get(handle_list_admin_tickets))
         .route(
+            "/api/v1/cloud-admin/tickets",
+            get(handle_list_admin_tickets),
+        )
+        .route(
             "/v1/admin/tickets/:id/attachment",
+            get(handle_get_ticket_attachment),
+        )
+        .route(
+            "/api/v1/cloud-admin/tickets/:id/attachment",
             get(handle_get_ticket_attachment),
         )
         .route(
@@ -2782,15 +2802,32 @@ pub fn cloud_admin_router_with_limiter(limiter: Arc<IngestRateLimiter>) -> Route
             post(handle_reply_admin_ticket),
         )
         .route(
+            "/api/v1/cloud-admin/tickets/:id/reply",
+            post(handle_reply_admin_ticket),
+        )
+        .route(
             "/v1/admin/clusters",
+            get(handle_list_clusters).post(handle_upsert_cluster),
+        )
+        .route(
+            "/api/v1/cloud-admin/clusters",
             get(handle_list_clusters).post(handle_upsert_cluster),
         )
         .route(
             "/v1/admin/analytics/funnel",
             get(handle_get_analytics_funnel),
         )
+        .route(
+            "/api/v1/cloud-admin/analytics/funnel",
+            get(handle_get_analytics_funnel),
+        )
         .route("/v1/admin/crashes", get(handle_list_crashes))
+        .route("/api/v1/cloud-admin/crashes", get(handle_list_crashes))
         .route("/v1/admin/audit-logs", get(handle_list_audit_logs))
+        .route(
+            "/api/v1/cloud-admin/audit-logs",
+            get(handle_list_audit_logs),
+        )
         .layer(Extension(limiter))
 }
 

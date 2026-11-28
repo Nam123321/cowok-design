@@ -446,4 +446,79 @@ describe("Story 05.6 — Brand Visual Studio, Dynamic themeModes, Gallery, Hidde
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("hidden-spec-drawer")).toBeNull());
   });
+
+  it("surfaces studioError with Retry instead of injecting dummy Precision Atelier fallback when brand-proposals fails", async () => {
+    let shouldFail = true;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? "GET";
+      if (url.includes("/api/auth/local-session")) {
+        return new Response(JSON.stringify({ sessionToken: "test-session-token" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/v1/cognitive/brand-proposals") && method === "POST") {
+        if (shouldFail) {
+          return new Response(
+            JSON.stringify({ error: { code: "ENGINE_UNAVAILABLE", message: "Brand engine offline" } }),
+            { status: 503, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            requestId: "req-bp-retry",
+            data: {
+              projectId: PROJECT_ID,
+              requestedModes: ["warm"],
+              activeModeId: "warm",
+              selectedProposalId: "brand-real-project",
+              proposals: [{ ...SAMPLE_PROPOSAL_WARM, id: "brand-real-project", brandName: "Workspace Signal" }],
+              previewBundle: {
+                proposalId: "brand-real-project",
+                activeModeId: "warm",
+                requestedModes: ["warm"],
+                totalSketchPages: 1,
+                cappedToRepresentative: false,
+                pages: [
+                  {
+                    screenId: "sketch-hero",
+                    title: "Project Home",
+                    pageRole: "hero",
+                    modeId: "warm",
+                    renderedHtml: '<html data-brand-mode="warm"><body><main><h1>Workspace Signal</h1></main></body></html>',
+                    contentSha256: "c".repeat(64),
+                    wcagAaVerified: true,
+                    contrastReports: [],
+                    renderTimeMicros: 210,
+                  },
+                ],
+                totalRenderTimeMicros: 210,
+              },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, requestId: "req-other", data: { packs: [], auditItems: [], extractedKinds: [], projectId: PROJECT_ID, portalId: "SalesApp", detectedCount: 0, suggestedCount: 0, notNeededCount: 0, syncedToRegistryCount: 0 } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    render(<StudioHarness initialModes={["warm"]} autoOpenStudio />);
+
+    const errBanner = await screen.findByTestId("brand-studio-error-banner");
+    expect(errBanner.textContent).toContain("Brand engine offline");
+    expect(screen.queryByTestId("brand-proposal-card-brand-atelier-precision")).toBeNull();
+    expect(screen.queryByText("Precision Atelier")).toBeNull();
+    expect((screen.getByTestId("brand-studio-reference-apps-input") as HTMLInputElement).value).toBe("");
+
+    // Clicking Retry recovers cleanly from the real engine response
+    shouldFail = false;
+    fireEvent.click(screen.getByTestId("brand-studio-retry-btn"));
+    await waitFor(() => expect(screen.queryByTestId("brand-studio-error-banner")).toBeNull());
+    expect(await screen.findByTestId("brand-proposal-card-brand-real-project")).toBeTruthy();
+  });
 });

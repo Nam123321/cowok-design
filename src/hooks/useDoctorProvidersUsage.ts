@@ -1,7 +1,9 @@
-// @story 04.3, 04.5
-// @implements Clean-Room EV-001 & EV-002 (Shared BYOS Auto-Detection & Quota Sync Hook)
+// @story 04.3, 04.5, 08.7
+// @implements Clean-Room EV-001 & EV-002 (Shared BYOS Auto-Detection, Quota Sync & SQLite Model Visibility Hook)
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { getModelsRegistry, updateModelsVisibility } from "../api/ai-harness";
 import { apiWorkbenchSettings } from "../api/workbench-settings";
+import type { ModelVisibilityUpdateItem } from "../lib/validations/ai-harness";
 import type {
   CliDiagnosticItem,
   DoctorModelOption,
@@ -14,60 +16,235 @@ export interface DetectedProviderCatalogState {
   setupTools: CliDiagnosticItem[];
   moreTools: CliDiagnosticItem[];
   usageProviders: ProviderUsageDto[];
+  registryModels: DoctorModelOption[];
+  allRegistryModels: DoctorModelOption[];
+  disabledModelIds: Set<string>;
+  savingVisibility: boolean;
   checkedAtEpochMs: number | null;
   loading: boolean;
   error: string | null;
   probingId: string | null;
   refresh: (opts?: { active?: boolean; refreshUsage?: boolean }) => Promise<void>;
   probeTool: (cliId: string) => Promise<void>;
+  updateModelVisibility: (updates: ModelVisibilityUpdateItem[]) => Promise<void>;
 }
 
-const BUILTIN_MODEL_MODELS: DoctorModelOption[] = [
-  { id: "cowok-swarm", label: "Cowok Swarm · Multi-Agent (Antigravity 2.0)", providerId: "cowok", recommended: true },
-  { id: "claude-37", label: "Claude Sonnet 4 / 3.7", providerId: "claude", recommended: false },
-  { id: "gemini-25", label: "Gemini 2.5 Pro", providerId: "gemini", recommended: false },
-  { id: "openai-gpt4o", label: "GPT-4o / o3-mini", providerId: "codex", recommended: false },
-  { id: "deepseek-r1", label: "DeepSeek R1 (Ollama Local)", providerId: "ollama", recommended: false },
-];
+export type SelectableChatModel = DoctorModelOption & {
+  providerName: string;
+  ready: boolean;
+  accountLabel?: string | null;
+  complianceLane?: string | null;
+  complianceNote?: string | null;
+};
+
+export function normalizeProviderKey(raw?: string | null): string {
+  const s = (raw || "").trim().toLowerCase().replace(/^byok-/, "");
+  if (s === "anthropic" || s === "claude-code") return "claude";
+  if (s === "google" || s === "google-gemini" || s === "gemini-cli") return "gemini";
+  if (s === "codex-cli") return "codex";
+  return s;
+}
+
+export function canonicalModelVisibilityKey(modelId: string, providerId?: string | null): string {
+  const trimmed = modelId.trim();
+  const colonIdx = trimmed.indexOf(":");
+  if (colonIdx > 0) {
+    const prefix = normalizeProviderKey(trimmed.slice(0, colonIdx));
+    const bare = trimmed.slice(colonIdx + 1).trim();
+    if (prefix && bare) return `${prefix}:${bare}`;
+  }
+  const prov = normalizeProviderKey(providerId);
+  return prov ? `${prov}:${trimmed}` : trimmed;
+}
+
+export function splitProviderAndModelId(
+  modelId: string,
+  fallbackProvider?: string | null
+): { providerId: string; modelId: string } {
+  const trimmed = modelId.trim();
+  const colonIdx = trimmed.indexOf(":");
+  if (colonIdx > 0) {
+    const prefix = normalizeProviderKey(trimmed.slice(0, colonIdx));
+    const bare = trimmed.slice(colonIdx + 1).trim();
+    if (prefix && bare) {
+      return { providerId: prefix, modelId: bare };
+    }
+  }
+  return {
+    providerId: normalizeProviderKey(fallbackProvider) || "custom",
+    modelId: trimmed,
+  };
+}
+
+export function isModelVisibilityDisabled(
+  model: Pick<DoctorModelOption, "id" | "providerId">,
+  disabledIds?: Set<string>
+): boolean {
+  if (!disabledIds || disabledIds.size === 0) return false;
+  if (disabledIds.has(model.id)) return true;
+  const canon = canonicalModelVisibilityKey(model.id, model.providerId);
+  return disabledIds.has(canon);
+}
 
 export function collectSelectableModels(
   readyTools: CliDiagnosticItem[],
-  usageProviders: ProviderUsageDto[]
-): Array<DoctorModelOption & { providerName: string; ready: boolean; accountLabel?: string | null }> {
-  const seen = new Set<string>();
-  const out: Array<DoctorModelOption & { providerName: string; ready: boolean; accountLabel?: string | null }> = [];
+  usageProviders: ProviderUsageDto[],
+  registryModels: DoctorModelOption[] = [],
+  disabledModelIds?: Set<string>,
+  opts?: { includeDisabled?: boolean }
+): SelectableChatModel[] {
+  const byId = new Map<string, SelectableChatModel>();
+  const connectedProviders = new Set<string>();
   const usageById = new Map(usageProviders.map((u) => [u.id, u]));
 
+  const upsertModel = (item: SelectableChatModel) => {
+    if (!item.id || item.id === "cowok-swarm") return;
+    const prev = byId.get(item.id);
+    if (!prev) {
+      byId.set(item.id, item);
+      return;
+    }
+    byId.set(item.id, {
+      ...prev,
+      label: prev.label || item.label,
+      contextWindow: prev.contextWindow ?? item.contextWindow ?? null,
+      supportedEfforts:
+        prev.supportedEfforts && prev.supportedEfforts.length > 0
+          ? prev.supportedEfforts
+          : item.supportedEfforts ?? [],
+      defaultEffort: prev.defaultEffort ?? item.defaultEffort ?? null,
+      source:
+        prev.source === "live_api" || prev.source === "cli_cache"
+          ? prev.source
+          : item.source ?? prev.source,
+      recommended: prev.recommended || item.recommended,
+      complianceLane: prev.complianceLane ?? item.complianceLane ?? null,
+      complianceNote: prev.complianceNote ?? item.complianceNote ?? null,
+    });
+  };
+
+  // 1. Live-connected BYOK Vault API providers first (e.g. Google Gemini API, OpenAI API, Anthropic API)
+  for (const usage of usageProviders) {
+    if (!usage.ok || usage.status !== "ready") continue;
+    if (!usage.id.startsWith("byok-")) continue;
+    connectedProviders.add(normalizeProviderKey(usage.id));
+    for (const m of usage.models ?? []) {
+      connectedProviders.add(normalizeProviderKey(m.providerId));
+      upsertModel({
+        ...m,
+        providerName: usage.name,
+        ready: true,
+        accountLabel: usage.accountLabel ?? null,
+        complianceLane: usage.complianceLane ?? "byok_api",
+        complianceNote: usage.complianceNote ?? null,
+      });
+    }
+  }
+
+  // 2. Live-detected & authenticated Local BYOS CLIs (Codex, Claude Code, Gemini CLI, Ollama, etc.)
   for (const tool of readyTools) {
     const usage = usageById.get(tool.id);
+    connectedProviders.add(normalizeProviderKey(tool.id));
     const list = usage?.models?.length ? usage.models : tool.models ?? [];
     for (const m of list) {
-      if (seen.has(m.id)) continue;
-      seen.add(m.id);
-      out.push({
+      connectedProviders.add(normalizeProviderKey(m.providerId));
+      upsertModel({
         ...m,
         providerName: tool.name,
         ready: true,
         accountLabel: tool.accountLabel ?? usage?.accountLabel ?? null,
+        complianceLane: usage?.complianceLane ?? (tool.id === "ollama" ? "local_runtime" : "byos_local_cli"),
+        complianceNote: usage?.complianceNote ?? null,
       });
     }
   }
-  for (const preset of BUILTIN_MODEL_MODELS) {
-    if (seen.has(preset.id)) continue;
-    seen.add(preset.id);
-    out.push({
-      ...preset,
-      providerName: preset.providerId || "Cowok",
-      ready: preset.id === "cowok-swarm",
+
+  // 3. Also include any other ready usage providers
+  for (const usage of usageProviders) {
+    if (!usage.ok || usage.status !== "ready" || usage.id.startsWith("byok-")) continue;
+    connectedProviders.add(normalizeProviderKey(usage.id));
+    for (const m of usage.models ?? []) {
+      connectedProviders.add(normalizeProviderKey(m.providerId));
+      upsertModel({
+        ...m,
+        providerName: usage.name,
+        ready: true,
+        accountLabel: usage.accountLabel ?? null,
+        complianceLane: usage.complianceLane ?? "byos_local_cli",
+        complianceNote: usage.complianceNote ?? null,
+      });
+    }
+  }
+
+  // 4. Enrich / include persisted SQLite registry models ONLY for actually connected providers
+  for (const reg of registryModels) {
+    const canon = normalizeProviderKey(reg.providerId);
+    if (!connectedProviders.has(canon)) continue;
+    upsertModel({
+      ...reg,
+      providerName: reg.providerId || "API",
+      ready: true,
       accountLabel: null,
     });
   }
-  return out;
+
+  const all = Array.from(byId.values());
+  if (opts?.includeDisabled || !disabledModelIds || disabledModelIds.size === 0) {
+    return all;
+  }
+  return all.filter((m) => !isModelVisibilityDisabled(m, disabledModelIds));
+}
+
+function splitRegistryRows(
+  rows: Array<{
+    providerId: string;
+    modelId: string;
+    displayName?: string;
+    isDefaultForProvider?: boolean;
+    contextWindow?: number | null;
+    supportedEfforts?: string[];
+    defaultEffort?: string | null;
+    enabled: boolean;
+  }>
+): {
+  enabledModels: DoctorModelOption[];
+  allModels: DoctorModelOption[];
+  disabledSet: Set<string>;
+} {
+  const enabledModels: DoctorModelOption[] = [];
+  const allModels: DoctorModelOption[] = [];
+  const disabledSet = new Set<string>();
+
+  for (const m of rows) {
+    const compositeId = `${m.providerId}:${m.modelId}`;
+    const item: DoctorModelOption = {
+      id: compositeId,
+      label: m.displayName || m.modelId,
+      providerId: m.providerId,
+      recommended: Boolean(m.isDefaultForProvider),
+      contextWindow: m.contextWindow ?? null,
+      supportedEfforts: m.supportedEfforts ?? [],
+      defaultEffort: m.defaultEffort ?? null,
+      source: "registry",
+    };
+    allModels.push(item);
+    if (m.enabled) {
+      enabledModels.push(item);
+    } else {
+      disabledSet.add(compositeId);
+      disabledSet.add(canonicalModelVisibilityKey(compositeId, m.providerId));
+    }
+  }
+  return { enabledModels, allModels, disabledSet };
 }
 
 export function useDoctorProvidersUsage(autoLoad = true): DetectedProviderCatalogState {
   const [tools, setTools] = useState<CliDiagnosticItem[]>([]);
   const [usageProviders, setUsageProviders] = useState<ProviderUsageDto[]>([]);
+  const [registryModels, setRegistryModels] = useState<DoctorModelOption[]>([]);
+  const [allRegistryModels, setAllRegistryModels] = useState<DoctorModelOption[]>([]);
+  const [disabledModelIds, setDisabledModelIds] = useState<Set<string>>(() => new Set());
+  const [savingVisibility, setSavingVisibility] = useState<boolean>(false);
   const [checkedAtEpochMs, setCheckedAtEpochMs] = useState<number | null>(null);
   const [loading, setLoading] = useState<boolean>(autoLoad);
   const [error, setError] = useState<string | null>(null);
@@ -77,9 +254,10 @@ export function useDoctorProvidersUsage(autoLoad = true): DetectedProviderCatalo
     setLoading(true);
     setError(null);
     try {
-      const [matrixRes, usageRes] = await Promise.all([
+      const [matrixRes, usageRes, registryRes] = await Promise.all([
         apiWorkbenchSettings.getDoctorCliMatrix(opts?.active ? "active" : "passive"),
         apiWorkbenchSettings.getDoctorUsage(Boolean(opts?.refreshUsage)).catch(() => null),
+        getModelsRegistry(undefined, { includeDisabled: true }).catch(() => null),
       ]);
       setTools(matrixRes.clis || matrixRes.tools || []);
       if (usageRes) {
@@ -87,6 +265,12 @@ export function useDoctorProvidersUsage(autoLoad = true): DetectedProviderCatalo
         setCheckedAtEpochMs(usageRes.checkedAtEpochMs);
       } else {
         setCheckedAtEpochMs(Date.now());
+      }
+      if (registryRes?.models) {
+        const parsed = splitRegistryRows(registryRes.models);
+        setRegistryModels(parsed.enabledModels);
+        setAllRegistryModels(parsed.allModels);
+        setDisabledModelIds(parsed.disabledSet);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "provider_scan_failed");
@@ -97,6 +281,18 @@ export function useDoctorProvidersUsage(autoLoad = true): DetectedProviderCatalo
 
   useEffect(() => {
     if (autoLoad) void refresh({ active: false, refreshUsage: false });
+  }, [autoLoad, refresh]);
+
+  useEffect(() => {
+    if (!autoLoad || typeof window === "undefined") return;
+    const onSettingsChanged = () => {
+      setLoading(true);
+      void refresh({ active: false, refreshUsage: false });
+    };
+    window.addEventListener("cowok:settings-changed", onSettingsChanged);
+    return () => {
+      window.removeEventListener("cowok:settings-changed", onSettingsChanged);
+    };
   }, [autoLoad, refresh]);
 
   const probeTool = useCallback(async (cliId: string) => {
@@ -116,6 +312,27 @@ export function useDoctorProvidersUsage(autoLoad = true): DetectedProviderCatalo
     }
   }, []);
 
+  const handleUpdateModelVisibility = useCallback(async (updates: ModelVisibilityUpdateItem[]) => {
+    if (updates.length === 0) return;
+    setSavingVisibility(true);
+    setError(null);
+    try {
+      const res = await updateModelsVisibility(updates);
+      const parsed = splitRegistryRows(res.models || []);
+      setRegistryModels(parsed.enabledModels);
+      setAllRegistryModels(parsed.allModels);
+      setDisabledModelIds(parsed.disabledSet);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("cowok:settings-changed"));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "visibility_update_failed");
+      throw err;
+    } finally {
+      setSavingVisibility(false);
+    }
+  }, []);
+
   const readyTools = useMemo(
     () => tools.filter((t) => t.status === "ready" || (t.installed && t.authenticated)),
     [tools]
@@ -132,12 +349,17 @@ export function useDoctorProvidersUsage(autoLoad = true): DetectedProviderCatalo
     setupTools,
     moreTools,
     usageProviders,
+    registryModels,
+    allRegistryModels,
+    disabledModelIds,
+    savingVisibility,
     checkedAtEpochMs,
     loading,
     error,
     probingId,
     refresh,
     probeTool,
+    updateModelVisibility: handleUpdateModelVisibility,
   };
 }
 

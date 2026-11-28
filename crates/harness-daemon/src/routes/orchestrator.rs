@@ -663,16 +663,88 @@ async fn resolve_actor_handle_async(
         .map_err(|e| map_actor_error_to_response(e, req_id))
 }
 
-fn default_live_canvas_html(screen_id: &str, ff_id: &str) -> String {
+fn escape_html_text(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn resolve_project_screen_title_on_conn(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    screen_id: &str,
+) -> Option<String> {
+    let node_title: Option<String> = conn
+        .query_row(
+            "SELECT title FROM flow_nodes
+             WHERE tenant_id = ?1 AND project_id = ?2 AND screen_key = ?3
+             LIMIT 1",
+            params![tenant_id, project_id, screen_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .filter(|s: &String| !s.trim().is_empty());
+    if node_title.is_some() {
+        return node_title;
+    }
+    conn.query_row(
+        "SELECT name FROM projects
+         WHERE id = ?1 AND tenant_id = ?2 AND trash_deleted_at IS NULL",
+        params![project_id, tenant_id],
+        |r| r.get(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .filter(|s: &String| !s.trim().is_empty())
+}
+
+async fn fetch_project_screen_title_async(
+    state: DaemonAppState,
+    tenant_id: String,
+    project_id: String,
+    screen_id: String,
+) -> Option<String> {
+    tokio::task::spawn_blocking(move || {
+        let conn = state.registry.pool().connection().ok()?;
+        resolve_project_screen_title_on_conn(&conn, &tenant_id, &project_id, &screen_id)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+fn default_live_canvas_html(
+    screen_id: &str,
+    ff_id: &str,
+    title_override: Option<&str>,
+) -> String {
     let safe_screen = escape_html_attr(screen_id);
     let safe_ff = escape_html_attr(ff_id);
+    let title_raw = title_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(screen_id);
+    let safe_title = escape_html_text(title_raw);
     let extra = if ff_id == "stage-root" || ff_id == "hero-title" {
         String::new()
     } else {
-        format!("<div data-ff-id=\"{safe_ff}\">Live Element</div>")
+        format!("<div data-ff-id=\"{safe_ff}\">{safe_title} Element</div>")
     };
     format!(
-        "<!DOCTYPE html><html><head><style>body{{margin:0;padding:16px;font-family:sans-serif}}</style></head><body><main data-ff-id=\"stage-root\" data-screen-id=\"{safe_screen}\"><h1 data-ff-id=\"hero-title\">Workspace Screen</h1>{extra}</main></body></html>"
+        "<!DOCTYPE html><html><head><style>body{{margin:0;padding:16px;font-family:sans-serif}}</style></head><body><main data-ff-id=\"stage-root\" data-screen-id=\"{safe_screen}\"><h1 data-ff-id=\"hero-title\">{safe_title}</h1>{extra}</main></body></html>"
     )
 }
 
@@ -774,7 +846,20 @@ fn map_live_op_kind_to_v19(op_kind: &str) -> &'static str {
     }
 }
 
+pub const COWOK_HOST_CAPABILITY_MAP: &str = "\
+[COWOK_HOST_ENVIRONMENT]
+You operate inside the `cowok-design` Visual Harness Workbench (2D Multi-Page Userflow DAG, Live Interactive Sandbox Preview, Multi-Agent Design Tournament, UX Pattern Lock, Visual QC Audit, 12-Lesson Library & Landing Motion Recipes, and Final Multi-Page Handoff Compiler).
+Rules:
+1. Autonomous JIT Tools (NEVER ask the user to mention 'MCP' or tool names): Proactively call `cowok_project_context` when grounding on product brief/brand, `cowok_discover` to search deferred tools (`cowok_qc_audit`, `cowok_export_and_specs`, `cowok_submit_feedback`) or any of the 12 craft lessons & landing-motion recipes, and call `cowok_userflow_graph` / `cowok_screen_studio` / `cowok_brand_and_patterns` directly when the user wants to create or modify userflows, screens, patterns, or brand directions.
+2. Natural Product Strategy & Clean Formatting: Lead with conversational clarity and Socratic discovery (zero internal jargon like SSOT/OKLCH/BYOS in user-facing copy). Put each bullet (`- `) or numbered point (`1. `) on its own line. Put complete HTML5 prototypes strictly inside one fenced ```html ... ``` code block (never dump raw markup/CSS inline in prose).
+3. Phase 1 E2E Closure: Architect complete multi-page flows with separate modal/popup nodes and clickable links (`data-cowok-nav=\"<screenId>\"`, flowing only to end states with 0 forward CTAs).";
+
 const CANONICAL_ORCHESTRATOR_TOOL_SCHEMAS_JSON: &str = r#"[
+  {"name":"cowok_discover","tier":"eager","params":{"query":"string","category":"all|tools|lessons|recipes|prompts|resources","slug":"string"}},
+  {"name":"cowok_project_context","tier":"eager","params":{"project":"string?","includeSpecs":"boolean?"}},
+  {"name":"cowok_userflow_graph","tier":"eager","params":{"action":"get|validate_closure|upsert","nodes":"array?","edges":"array?"}},
+  {"name":"cowok_screen_studio","tier":"eager","params":{"action":"list|get|upsert_screen","nodeId":"string?","title":"string?","html":"string?","kind":"page|modal|drawer|terminal"}},
+  {"name":"cowok_brand_and_patterns","tier":"eager","params":{"action":"get|launch_tournament|lock_ux_patterns|set_brand","selectedNavigation":"string?","patterns":"array?","prompt":"string?"}},
   {"name":"de-phase-router","kind":"builder"},
   {"name":"de-intake","kind":"builder"},
   {"name":"de-scan-sketch","kind":"builder"},
@@ -850,7 +935,7 @@ pub(crate) fn compute_workspace_design_tokens_sha256(workspace_root: &Path) -> S
     }
 }
 
-fn load_session_conversation_history(
+pub(crate) fn load_session_conversation_history(
     state: &DaemonAppState,
     tenant_id: &str,
     project_id: &str,
@@ -880,16 +965,44 @@ fn load_session_conversation_history(
     rows.flatten().collect()
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivatedSkillTrace {
+    pub skill_id: String,
+    pub bucket: String,
+    pub score: f64,
+    pub matched_terms: Vec<String>,
+    pub tier2_loaded: bool,
+    pub tier3_refs_loaded: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillTraceSummary {
+    pub catalog_sha256: String,
+    pub zone1_prefix_sha256: String,
+    pub total_catalog_skills: usize,
+    pub activated_skills: Vec<ActivatedSkillTrace>,
+    pub tier2_loaded_count: usize,
+    pub tier3_ref_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lessons_loaded: Vec<String>,
+    pub history_turns: usize,
+    pub compaction_applied: bool,
+    pub prompt_mode: String,
+}
+
 /// Compiles a 2-Breakpoint Cache-Safe prompt (`Story 08.7 AC-02`) backed by the cached
 /// `UnifiedSkillCatalog`, real `DESIGN.md`/`tokens.css` hash, canonical tool schemas,
-/// and the active model's `context_window` from the tenant's dynamic `ModelRegistry`.
-pub fn compile_orchestrator_turn_prompt(
+/// and the active model's `context_window` from the tenant's dynamic `ModelRegistry`,
+/// returning both the compiled prompt and structured skill-activation trace telemetry.
+pub fn compile_orchestrator_turn_prompt_with_trace(
     state: &DaemonAppState,
     tenant_id: &str,
     project_id: &str,
     user_turn: &str,
     history: Vec<ConversationTurn>,
-) -> (String, CompiledTwoBreakpointPrompt) {
+) -> (String, CompiledTwoBreakpointPrompt, SkillTraceSummary) {
     let ws = state.registry.pool().workspace_root();
     let models = load_tenant_model_registry(state, tenant_id);
     let active_context_window = models
@@ -898,15 +1011,160 @@ pub fn compile_orchestrator_turn_prompt(
         .or_else(|| models.iter().find(|m| m.enabled))
         .map(|m| m.context_window)
         .unwrap_or(200_000);
-    compile_orchestrator_turn_prompt_with_context(
-        state,
-        tenant_id,
-        project_id,
-        ws,
-        user_turn,
-        history,
-        active_context_window,
-    )
+    let history_turns = history.len();
+    let catalog = load_or_discover_catalog(state, tenant_id, Some(project_id), false);
+    let catalog_sha = catalog.catalog_sha256().to_string();
+    let total_catalog_skills = catalog.snapshot().total_skills;
+    let matched = catalog.route_skills_multilingual(user_turn, 3);
+    let mut jit_tier2 = Vec::with_capacity(matched.len());
+    let mut jit_tier3 = Vec::new();
+    let mut activated_skills = Vec::with_capacity(matched.len());
+    for m in &matched {
+        let mut tier2_loaded = false;
+        let mut tier3_refs_loaded = 0usize;
+        if let Ok(body) = catalog.load_tier2_skill_body(&m.skill_id) {
+            jit_tier2.push((m.skill_id.clone(), body));
+            tier2_loaded = true;
+        }
+        if let Some(entry) = catalog.get(&m.skill_id) {
+            for ref_path in entry.reference_paths.iter().take(2) {
+                if let Ok(ref_text) = catalog.load_tier3_reference(&m.skill_id, ref_path) {
+                    jit_tier3.push((m.skill_id.clone(), ref_path.clone(), ref_text));
+                    tier3_refs_loaded += 1;
+                }
+            }
+        }
+        activated_skills.push(ActivatedSkillTrace {
+            skill_id: m.skill_id.clone(),
+            bucket: m.bucket.as_str().to_string(),
+            score: m.score,
+            matched_terms: m.matched_terms.clone(),
+            tier2_loaded,
+            tier3_refs_loaded,
+        });
+    }
+    // Inject Host Capability Map + top JIT stage-matched lessons in Zone 2 Dynamic Tail
+    // (preserving 100% invariant Zone 1 prefix SHA-256 across turns).
+    jit_tier3.push((
+        "cowok-host".to_string(),
+        "host-capability-map.md".to_string(),
+        COWOK_HOST_CAPABILITY_MAP.to_string(),
+    ));
+    let mut lessons_loaded = Vec::new();
+    let repo_root = super::skills_catalog::resolve_catalog_repo_root(state);
+    let lessons_dir = repo_root.join("packages/builtin-skills/design-craft/lessons");
+    if lessons_dir.is_dir() {
+        let turn_lower = user_turn.to_ascii_lowercase();
+        let all_lessons = plugin_host::discover_design_lessons(&lessons_dir);
+        let mut scored: Vec<(i32, plugin_host::DesignLessonSummary)> = all_lessons
+            .into_iter()
+            .map(|lesson| {
+                let mut score = 0i32;
+                let hay = format!("{} {} {}", lesson.slug, lesson.title, lesson.rel_path)
+                    .to_ascii_lowercase();
+                for token in turn_lower
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|w| w.len() >= 3)
+                {
+                    if hay.contains(token) {
+                        score += 3;
+                    }
+                }
+                if (turn_lower.contains("sketch")
+                    || turn_lower.contains("wireframe")
+                    || turn_lower.contains("userflow")
+                    || turn_lower.contains("luồng")
+                    || turn_lower.contains("phác thảo"))
+                    && (lesson.slug.starts_with("01-") || lesson.slug.starts_with("04-"))
+                {
+                    score += 8;
+                }
+                if (turn_lower.contains("taste")
+                    || turn_lower.contains("style")
+                    || turn_lower.contains("tournament")
+                    || turn_lower.contains("phong cách")
+                    || turn_lower.contains("gu"))
+                    && (lesson.slug.starts_with("05-") || lesson.slug.starts_with("06-"))
+                {
+                    score += 8;
+                }
+                if (turn_lower.contains("landing")
+                    || turn_lower.contains("hero")
+                    || turn_lower.contains("saas")
+                    || turn_lower.contains("commerce")
+                    || turn_lower.contains("thương mại")
+                    || turn_lower.contains("website")
+                    || turn_lower.contains("giới thiệu")
+                    || turn_lower.contains("motion"))
+                    && (lesson.slug.starts_with("02-")
+                        || lesson.slug.starts_with("07-")
+                        || lesson.slug.starts_with("08-"))
+                {
+                    score += 8;
+                }
+                if lesson.slug.starts_with("01-")
+                    || lesson.slug.starts_with("04-")
+                    || lesson.slug.starts_with("05-")
+                {
+                    score += 1;
+                }
+                (score, lesson)
+            })
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.slug.cmp(&b.1.slug)));
+        for (_, lesson) in scored.into_iter().take(2) {
+            if let Ok((_meta, body)) = plugin_host::read_design_lesson_by_slug(&lessons_dir, &lesson.slug) {
+                let clipped: String = body.chars().take(2800).collect();
+                lessons_loaded.push(lesson.slug.clone());
+                jit_tier3.push((
+                    "design-craft-lesson".to_string(),
+                    format!("lessons/{}.md", lesson.slug),
+                    clipped,
+                ));
+            }
+        }
+    }
+    let tier2_loaded_count = jit_tier2.len();
+    let tier3_ref_count = jit_tier3.len();
+    let design_tokens_hash = compute_workspace_design_tokens_sha256(ws);
+    let compiled = compile_two_breakpoint_prompt(&TwoBreakpointPromptInput {
+        system_identity: "cowok-host-spine (Zero-Hardcode 2-Breakpoint AI Harness)".to_string(),
+        tool_schemas_json: CANONICAL_ORCHESTRATOR_TOOL_SCHEMAS_JSON.to_string(),
+        tier1_skill_index: catalog.render_zone1_tier1_index().to_string(),
+        design_tokens_sha256: design_tokens_hash,
+        catalog_sha256: catalog_sha.clone(),
+        jit_tier2_skills: jit_tier2,
+        jit_tier3_references: jit_tier3,
+        conversation_history: history,
+        user_turn: user_turn.to_string(),
+        context_window_tokens: active_context_window,
+    });
+    let trace = SkillTraceSummary {
+        catalog_sha256: catalog_sha.clone(),
+        zone1_prefix_sha256: compiled.zone1_prefix_sha256.clone(),
+        total_catalog_skills,
+        activated_skills,
+        tier2_loaded_count,
+        tier3_ref_count,
+        lessons_loaded,
+        history_turns,
+        compaction_applied: compiled.compaction_applied,
+        prompt_mode: "two_breakpoint_jit_skills".to_string(),
+    };
+    (catalog_sha, compiled, trace)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn compile_orchestrator_turn_prompt(
+    state: &DaemonAppState,
+    tenant_id: &str,
+    project_id: &str,
+    user_turn: &str,
+    history: Vec<ConversationTurn>,
+) -> (String, CompiledTwoBreakpointPrompt) {
+    let (sha, compiled, _) =
+        compile_orchestrator_turn_prompt_with_trace(state, tenant_id, project_id, user_turn, history);
+    (sha, compiled)
 }
 
 fn compile_orchestrator_turn_prompt_with_context(
@@ -1211,10 +1469,27 @@ pub async fn handle_orchestrator_chat(
         };
 
         let html_snapshot = if route_out.is_undo {
-            let candidate = route_out
+            let candidate = match route_out
                 .restored_html_snapshot
                 .clone()
-                .unwrap_or_else(|| default_live_canvas_html(&resolved_screen_id, "stage-root"));
+                .filter(|s| !s.trim().is_empty())
+            {
+                Some(snap) => snap,
+                None => {
+                    let screen_title = fetch_project_screen_title_async(
+                        state.clone(),
+                        tenant_id.clone(),
+                        normalized_project_id.clone(),
+                        resolved_screen_id.clone(),
+                    )
+                    .await;
+                    default_live_canvas_html(
+                        &resolved_screen_id,
+                        "stage-root",
+                        screen_title.as_deref(),
+                    )
+                }
+            };
             match sanitize_html_with_profile(&candidate, SanitizeProfile::AppPreview) {
                 Ok((clean, _)) => clean,
                 Err(err) => return map_html_forge_error_to_response(err, request_id),
@@ -1222,14 +1497,16 @@ pub async fn handle_orchestrator_chat(
         } else {
             let base_html = match bridge_guard.current_html_snapshot() {
                 Some(snap) if !snap.trim().is_empty() => snap.to_string(),
-                _ => fetch_latest_html_snapshot_async(
-                    state.clone(),
-                    tenant_id.clone(),
-                    normalized_project_id.clone(),
-                    resolved_screen_id.clone(),
-                )
-                .await
-                .unwrap_or_else(|| default_live_canvas_html(&resolved_screen_id, &first_ff)),
+                _ => {
+                    fetch_latest_or_default_canvas_html_async(
+                        state.clone(),
+                        tenant_id.clone(),
+                        normalized_project_id.clone(),
+                        resolved_screen_id.clone(),
+                        first_ff.clone(),
+                    )
+                    .await
+                }
             };
             let (sanitized_base, reconciled) =
                 match apply_lines_to_html_snapshot(&base_html, &route_out.applied_patch_lines) {
@@ -1654,10 +1931,26 @@ pub async fn handle_orchestrator_live_patch(
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .unwrap_or_else(|| undo.screen_id.clone());
-        let prev_html_raw = undo
+        let prev_html_raw = match undo
             .restored_html_snapshot
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| default_live_canvas_html(&resolved_screen_id, "stage-root"));
+        {
+            Some(snap) => snap,
+            None => {
+                let screen_title = fetch_project_screen_title_async(
+                    state.clone(),
+                    tenant_id.clone(),
+                    normalized_project_id.clone(),
+                    resolved_screen_id.clone(),
+                )
+                .await;
+                default_live_canvas_html(
+                    &resolved_screen_id,
+                    "stage-root",
+                    screen_title.as_deref(),
+                )
+            }
+        };
         let prev_html =
             match sanitize_html_with_profile(&prev_html_raw, SanitizeProfile::AppPreview) {
                 Ok((clean, _)) => clean,
@@ -1701,14 +1994,14 @@ pub async fn handle_orchestrator_live_patch(
             {
                 mem_html.to_string()
             } else {
-                fetch_latest_html_snapshot_async(
+                fetch_latest_or_default_canvas_html_async(
                     state.clone(),
                     tenant_id.clone(),
                     normalized_project_id.clone(),
                     target_screen_id.clone(),
+                    first_ff.clone(),
                 )
                 .await
-                .unwrap_or_else(|| default_live_canvas_html(&target_screen_id, &first_ff))
             };
 
         // Fail-closed HTML sanitization + patching BEFORE mutating bridge state or SQLite.
@@ -2044,31 +2337,41 @@ pub async fn handle_orchestrator_assets(
     )
 }
 
-async fn fetch_latest_html_snapshot_async(
+async fn fetch_latest_or_default_canvas_html_async(
     state: DaemonAppState,
     tenant_id: String,
     project_id: String,
     screen_id: String,
-) -> Option<String> {
+    ff_id: String,
+) -> String {
+    let fallback_screen = screen_id.clone();
+    let fallback_ff = ff_id.clone();
     tokio::task::spawn_blocking(move || {
-        let conn = state.registry.pool().connection().ok()?;
-        conn.query_row(
-            "SELECT html_snapshot
-             FROM screen_artifact_patches
-             WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
-             ORDER BY ast_revision DESC
-             LIMIT 1",
-            params![tenant_id, project_id, screen_id],
-            |r| r.get::<_, String>(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .filter(|s| !s.trim().is_empty())
+        let Ok(conn) = state.registry.pool().connection() else {
+            return default_live_canvas_html(&screen_id, &ff_id, None);
+        };
+        if let Some(snap) = conn
+            .query_row(
+                "SELECT html_snapshot
+                 FROM screen_artifact_patches
+                 WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
+                 ORDER BY ast_revision DESC
+                 LIMIT 1",
+                params![tenant_id, project_id, screen_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .filter(|s| !s.trim().is_empty())
+        {
+            return snap;
+        }
+        let title = resolve_project_screen_title_on_conn(&conn, &tenant_id, &project_id, &screen_id);
+        default_live_canvas_html(&screen_id, &ff_id, title.as_deref())
     })
     .await
-    .ok()
-    .flatten()
+    .unwrap_or_else(|_| default_live_canvas_html(&fallback_screen, &fallback_ff, None))
 }
 
 /// Standalone Axum sub-router for Story 10.1 (`POST /api/v1/orchestrator/chat`,

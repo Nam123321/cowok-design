@@ -67,7 +67,9 @@ function useSettingsModalSyncEffect(params: {
 export function useSettingsDialogState(isOpen: boolean, onClose: () => void, activeTab: SettingsTab) {
   const initial = loadPersistedSettings();
   const [selectedTab, setSelectedTab] = useState<SettingsTab>(activeTab);
-  const [defaultModel, setDefaultModel] = useState(initial.defaultModel || "cowok-swarm");
+  const [defaultModel, setDefaultModel] = useState(
+    initial.defaultModel && initial.defaultModel !== "cowok-swarm" ? initial.defaultModel : ""
+  );
   const [byosEndpoint, setByosEndpoint] = useState(initial.byosEndpoint || "");
   const [vaultMode, setVaultMode] = useState<string>("vault_0600");
   const [permissionMode, setPermissionMode] = useState<string>("auto_sandbox");

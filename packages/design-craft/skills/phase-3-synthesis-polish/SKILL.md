@@ -1,17 +1,21 @@
 ---
 name: phase-3-synthesis-polish
-version: 2.0.0
-description: Synthesizes polished screens or adaptive decks using dynamic tokens.css variables and surgical DOM patching.
+version: 3.0.0
+description: Multi-page high-craft UI, interactive landing pages with declarative motion, and 16:9 adaptive decks.
 risk_tier: 1
 ---
 
-# Phase 3 — Synthesis, Polish & Craft Execution
+# Phase 3 — Multi-Page Synthesis, Motion Craft & Polish
 
-## Objective
-Assemble production-grade application screens (`app-fe-be`) or executive adaptive slide decks (`presentation-16-9`, `16:10`, or `Auto`) using Phase 2 semantic CSS variables, registered catalog components, data storytelling patterns, and responsive accessibility craft.
+## Primary Goal
+Roll out the locked Brand Tokens and UX Patterns across **every screen in the E2E Userflow (`SCR-01..SCR-N`)** or 16:9 Presentation Deck with editorial hierarchy, expressive typography, `0px` mobile overflow, and tactile motion.
 
-## Operating Procedure
-1. **Dynamic `tokens.css` Binding:** Resolve and bind every color, surface, border, and elevation strictly to the active project `tokens.css` semantic variables (`var(--bg-workspace)`, `var(--bg-surface)`, `var(--bg-elevated)`, `var(--border-default)`, `var(--text-primary)`, `var(--text-secondary)`, `var(--action-primary)`) — zero raw hex leaks, zero mismatched non-canonical token names, and zero Tailwind `dark:` utilities.
-2. **Compose Domain & Craft Specialists:** Pair with `data-viz-storyteller` for insight-led charts/dashboards, `dashboard-ux` / `stageshow-slide` / `impeccable-polish` for craft execution, and `responsive-and-a11y-craft` for fluid viewport & keyboard resilience.
-3. **Surgical Patch Discipline:** For targeted refinements (`MICRO_POLISH` or iterative edits), invoke `de-patch-dom` against stable `data-ff-id` / `data-ff-role` anchors so untouched regions stay byte-stable.
-4. **Disjoint Scope Containment:** Keep every parallel writer confined strictly to its assigned disjoint `write_scope`.
+## Design Engineering & Craft Standards (Minimum Floor, High Creative Ceiling)
+1. **State Your Design Read First (`lessons/07`):** Before building a complex landing page or screen, align on page kind, audience, aesthetic voice, and focal proof. Never emit generic "AI slop" (predictable purple gradients, centered 3-icon boxes, filler copy).
+2. **High-Craft Landing & Interactive Motion (`lessons/08`, `09`, `references/landing-motion-recipes/*`):**
+   - Use **`data-cowok-motion`** declarative attributes (`reveal-up`, `stagger`, `spotlight`, `tilt-3d`, `counter`, `pricing-toggle`, `tabs`, `marquee`, `beam`), `<canvas data-cowok-motion="constellation">`, SVG filters (`<feTurbulence>` grain), `animation-timeline: view()`, `perspective`, and `prefers-reduced-motion` safety inside the Zero-Trust sandbox (never emit inline script tags in preview HTML).
+   - For React Handoff (`Screen.tsx`), translate smoothly to **Motion (MIT)** + **Lenis (MIT)**.
+3. **Full Multi-Page Coherence & `tokens.css` Discipline:**
+   - Bind surfaces/text/borders to active `tokens.css` variables (`var(--bg-surface)`, `var(--text-primary)`, `var(--action-primary)`), apply `cowok_brand_and_ux_patterns` choices consistently across all screens, preserve clickable `data-cowok-nav` links, and ensure all `>= 4` states (`default`, `loading`, `empty`, `error`) exist.
+4. **Surgical Steering & Instant Swap (`de-patch-dom` / `cowok_screen_studio`):**
+   - Support `< 16ms` sketch/brand lens toggle and targeted `data-ff-id` refinements without wiping untouched layout structure.
