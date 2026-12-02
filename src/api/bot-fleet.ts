@@ -52,6 +52,21 @@ export interface BotFleetExecuteRequestOptions {
   signal?: AbortSignal;
 }
 
+const HTTP_RATE_LIMITED = 429;
+const RATE_LIMIT_MSG_RE = /429|rate.?limit|quota.?exhausted/i;
+
+function emitByosQuotaEvent(name: "cowok:byos-infer-completed" | "cowok:byos-quota-429") {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(name));
+  }
+}
+
+function isRateLimitError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  if ("status" in err && Number((err as { status?: unknown }).status) === HTTP_RATE_LIMITED) return true;
+  return err instanceof Error && RATE_LIMIT_MSG_RE.test(err.message);
+}
+
 const BotFleetExecutePayloadSchema = BotFleetExecuteRequestSchema.extend({
   projectId: z.string().uuid().nullable().optional(),
 });
@@ -71,7 +86,7 @@ export class BotFleetApiClient extends HarnessDaemonTransport {
     return schema.parse(await res.json());
   }
 
-  executePrompt(
+  async executePrompt(
     payload: BotFleetExecutePayload,
     opts?: BotFleetExecuteRequestOptions
   ): Promise<BotFleetExecuteResponse> {
@@ -84,16 +99,23 @@ export class BotFleetApiClient extends HarnessDaemonTransport {
     if (wireBody.projectId === undefined || wireBody.projectId === null) {
       delete wireBody.projectId;
     }
-    return this.requestValidated(
-      "/api/v1/bot-fleet/execute",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(wireBody),
-        signal: opts?.signal,
-      },
-      BotFleetExecuteResponseSchema
-    );
+    try {
+      const response = await this.requestValidated(
+        "/api/v1/bot-fleet/execute",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify(wireBody),
+          signal: opts?.signal,
+        },
+        BotFleetExecuteResponseSchema
+      );
+      emitByosQuotaEvent("cowok:byos-infer-completed");
+      return response;
+    } catch (err) {
+      if (isRateLimitError(err)) emitByosQuotaEvent("cowok:byos-quota-429");
+      throw err;
+    }
   }
 
   execute(

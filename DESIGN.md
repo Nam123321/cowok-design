@@ -123,7 +123,7 @@ Theme switching is controlled via `document.documentElement.dataset.theme` (`"wa
 | **`preset-cowok-v4.3` (Default Flagship)** | `cowok.ai v4.3 Warm Editorial` | Default for `cowok-design` Workbench & AI-native SaaS products | `#F7F5F0` Warm Paper / `#0B1220` Night, `#081E3A` Ink CTA, `#4B7FFF` Human Blue, `#E89A35` Agent Orange, Geist Sans/Mono |
 | **`preset-enterprise-neutral`** | `Enterprise Slate Neutral` | B2B ERP, Fintech, Dense Operations Portals | `#F8FAFC` Cool Alabaster / `#090D16` Dark Slate, `#0F172A` Primary CTA, `6px` compact radii, high-density `32px` table rows |
 | **`preset-editorial-craft`** | `High-Craft Editorial Studio` | Consumer apps, Creative tools, Pitch Decks | `#FAF7F2` Cream / `#121316` Obsidian, high-contrast display headers, generous `24px` card padding |
-| **`preset-custom-project`** | `Project-Scoped Custom Brand` | Imported via `05_DESIGN_SYSTEM.md` or `REA Forge` extraction | Dynamically compiled from `.cowok-design/specs/05_DESIGN_SYSTEM.md` into isolated iframe CSS variables |
+| **`preset-custom-project`** | `Project-Scoped Custom Brand` | Imported via `02_BRAND_IDENTITY.md` / `04_DESIGN_TOKENS.md` or `REA Forge` extraction | Dynamically compiled from `.cowok-design/specs/02_BRAND_IDENTITY.md` and `.cowok-design/specs/04_DESIGN_TOKENS.md` into isolated iframe CSS variables |
 
 ---
 
@@ -161,18 +161,18 @@ All stories and `ui-spec.md` specifications in `cowok-design` MUST leverage the 
 | Component ID | Component Name | Target File Path | Mandatory Visual & Behavioral Contract |
 | :--- | :--- | :--- | :--- |
 | **`CMP-01`** | `WorkbenchShell` | `src/pages/workbench/WorkbenchShell.tsx` | Master 3-Zone CSS Grid layout (`TopNav 48px` + `Left Spec/Flow Navigator 260px` + `Center Multi-Mode Stage 1fr` + `Right Contextual Drawer 360px` + `Bottom Telemetry & PTY Strip`). Zero Tailwind classes; uses `.ff-workbench-shell` and CSS variables. |
-| **`CMP-02`** | `WorkbenchTopNav` | `src/pages/workbench/components/WorkbenchTopNav.tsx` | Displays official `cowok-design` logo lockup, Project Breadcrumb, **4-Mode Segmented Switcher (`Flow & Preview | Presentation 16:9 | Fleet & PTY | Skills & REA`)**, `MetricLine [5.10]` (SDI score + Gate pill), Theme Switcher (`Warm | Dim | Night | Low-Focus`), Brand Preset selector, and `⌘K` trigger. |
-| **`CMP-03`** | `SpecHierarchyTree` | `src/features/spec-tree/components/SpecHierarchyTree.tsx` | Left Zone navigator rendering the 9 canonical specs (`01_PROJECT_BRIEF` .. `09_EVAL_SPEC`), Userflow graphs (`FLW-*`), and Screen Registry (`SCR-*`) with live sync status dots and drift badges. |
+| **`CMP-02`** | `WorkbenchTopNav` | `src/pages/workbench/components/WorkbenchTopNav.tsx` | Displays window controls, Project / Session Breadcrumb, `stageToolbarSlot` contextual stage actions, `ContextMeterWidget`, and Support/Readiness triggers (canvas surface switching lives inside `CompanionCanvasTab`, §9.1–§9.2). |
+| **`CMP-03`** | `SpecHierarchyTree` | `src/features/spec-tree/components/SpecHierarchyTree.tsx` | Left Zone / drawer navigator rendering the 9 canonical Living Specs (`01_PRODUCT_BRIEF.md` .. `09_QA_ACCEPTANCE.md`), Userflow graphs (`FLW-*`), and Screen Registry (`SCR-*`) with live sync status dots and drift badges. |
 | **`CMP-04`** | `ScreenStateNode` | `src/features/flow/components/ScreenStateNode.tsx` | Custom XYFlow node representing a screen and its state variants (`default`, `loading`, `empty`, `error`, `offline`, `permission-denied`). Features header with `SCR-*` mono ID, ownership badge (`@human` `#4B7FFF` vs `@agent` `#E89A35`), mini wireframe/live thumbnail, state pill selector, and typed edge handles. |
 | **`CMP-05`** | `FlowValidationToolbar` | `src/features/flow/components/FlowValidationToolbar.tsx` | Floating canvas HUD (`top-left` / `bottom-center`) providing **Canvas Sub-Mode Toggle (`Flow Graph | Split Stage | Live Preview`)**, **Pointer Mode (`Inspect data-ff-id` vs `Interact Runtime`)**, Viewport Breakpoint (`Desktop 1440 | Tablet 768 | Mobile 390`), Zoom controls, and `E1..E4` Graph Completeness Check. |
 | **`CMP-06`** | `ClarificationCardWidget` | `src/features/orchestrator/components/ClarificationCardWidget.tsx` | Structured Socratic Question Card inside the `cowok` Orchestrator stream when user intent is ambiguous. Renders single/multi-choice visual option cards, trade-off badges, recommended default, and custom rationale input (replaces wall-of-text AI chat). |
 | **`CMP-07`** | `DesignTournamentArena` | `src/features/tournament/components/DesignTournamentArena.tsx` | Side-by-side (`2-up` or `3-up`) comparative arena for evaluating competing AI-generated layout variants (`Variant A`, `Variant B`, `Variant C`) with synchronized viewport scrolling, rubric scorecards (Brand Fit, Accessibility, Density), and **"Promote Winner"** or **"Synthesize Hybrid"** actions. |
 | **`CMP-08`** | `ChangeProposalDiffModal` | `src/features/proposals/components/ChangeProposalDiffModal.tsx` | Implements `PAT-04` (`Approval Center`) + `PAT-07` (`Artifact Review Surface`). Shows `Draft` vs `Approved` status, Risk Tier (`R0..R3`), `E1..E4` gate results, visual before/after preview, AST/Spec diff hunks, and explicit `@human` approval signature button (`--human-accent`). |
 | **`CMP-09`** | `CommentPinOverlay` | `src/features/comments/components/CommentPinOverlay.tsx` | Spatial pin overlay anchored deterministically to `[data-ff-id]` DOM nodes on both UI screens and 16:9 HTML slides. Supports `@cowok` / `@advisor` / `@human` thread resolution and converts comments directly into scoped `ChangeProposal` tasks. |
-| **`CMP-10`** | `PresentationDualPaneView` | `src/features/presentation/components/PresentationDualPaneView.tsx` | **Mode 2 Studio**: Synchronized split-screen combining a **16:9 HTML Slide Stage** (left/center) with a **Structured Markdown/CMS Outline & Non-Tech Property Editor** (right). Edits to text, metrics, or charts patch `[data-ff-id]` DOM nodes in `<16ms` without full iframe reloads. |
-| **`CMP-11`** | `OPCFleetControlConsole` | `src/features/fleet/components/OPCFleetControlConsole.tsx` | **Mode 3 Hub**: Multi-agent orchestration console monitoring `cowok` (Worker) and `advisor` (Reviewer) agents, active worktree leases, `.cowok-design/coordination/` mailbox queues, token/cost budgets, and `Run Timeline [PAT-03]`. |
+| **`CMP-10`** | `PresentationDualPaneView` | `src/features/presentation/components/PresentationDualPaneView.tsx` | **Slide Deck / CMS Tab (`slide-deck`)**: Synchronized split-screen combining a **16:9 HTML Slide Stage** (right) with a **Structured Markdown/CMS Outline & Non-Tech Property Editor** (left `#structureSubPane`). Edits to text, metrics, or charts patch `[data-ff-id]` DOM nodes in `<16ms` without full iframe reloads. |
+| **`CMP-11`** | `OPCFleetControlConsole` | `src/features/fleet/components/OPCFleetControlConsole.tsx` | **Fleet & PTY Hub**: Multi-agent orchestration console monitoring `cowok` (Worker) and `advisor` (Reviewer) agents, active worktree leases, `.cowok-design/coordination/` mailbox queues, token/cost budgets, and `Run Timeline [PAT-03]`. |
 | **`CMP-12`** | `EmbeddedTerminalPanel` | `src/features/terminal/components/EmbeddedTerminalPanel.tsx` | Dockable bottom/split PTY terminal (`xterm.js` style surface in Night theme `#0B1220`) streaming live CLI agent runs (`claude`, `codex`, `gemini`) and `<50ms` `$UIUX_LIVE_SPEC` IPC file-watch events. |
-| **`CMP-13`** | `SkillLifecycleManagerView` | `src/features/skills/components/SkillLifecycleManagerView.tsx` | **Mode 4 Hub**: Browse, inspect, test, and toggle `agentskills.io` design/UX skills, MCP connectors, and `Design-Only REA Forge` (Reverse-Engineering Reference URL/Image into isolated Design DNA tokens without polluting project specs). |
+| **`CMP-13`** | `SkillLifecycleManagerView` | `src/features/skills/components/SkillLifecycleManagerView.tsx` | **Skills & REA Hub**: Browse, inspect, test, and toggle `agentskills.io` design/UX skills, MCP connectors, and `Design-Only REA Forge` (Reverse-Engineering Reference URL/Image into isolated Design DNA tokens without polluting project specs). |
 | **`CMP-14`** | `SpecDriftIndicator` | `src/features/drift/components/SpecDriftIndicator.tsx` | Real-time Spec Drift Index (`SDI`) gauge & breakdown drawer (`0.00` = In Sync, `>0.25` = Warning, `>0.50` = Drift Block). Clicking opens the bi-directional reconciliation wizard (`Sync Code → Spec` or `Patch Code ← Spec`). |
 | **`CMP-15`** | `TokenInspectorPanel` | `src/features/inspector/components/TokenInspectorPanel.tsx` | Live token & style inspector inside `RightDrawer [5.25]`. Displays the selected `[data-ff-id]` element's computed CSS variables (`--bg-*`, `--text-*`, `--space-*`), checks zero-hardcoded-hex compliance (`E1 Gate`), and performs `<16ms` surgical AST patches. |
 | **`CMP-16`** | `SnapshotTimelineDrawer` | `src/features/snapshots/components/SnapshotTimelineDrawer.tsx` | Immutable Git-backed visual time-travel timeline (`SNAP-*`) allowing instant preview, visual diffing, and 1-click rollback of any screen, flow, or slide deck. |
@@ -216,26 +216,25 @@ Every AI action in `cowok-design` transitions visibly through 6 deterministic st
 
 ---
 
-## 7. Workbench Spatial Architecture (3 Coordinated Zones & 4 Integrated Modes)
+## 7. Workbench Spatial Architecture (3 Coordinated Zones & Multi-Tab Canvas Surfaces)
 
 ```
 +--------------------------------------------------------------------------------------------------+
-| CMP-02 WorkbenchTopNav (48px): [Logo] [Project/Branch] | [Mode 1: Flow & UI] [Mode 2: Deck 16:9] |
-| [Mode 3: Fleet & PTY] [Mode 4: Skills & REA] | [MetricLine 5.10: SDI 0.04 | E1-E4 PASS] [Theme]  |
+| CMP-02 WorkbenchTopNav (36px): [Traffic Lights] [Project / Session] | [ContextualStageToolbar]   |
 +----------------------+----------------------------------------------------+----------------------+
-| LEFT ZONE (260px)    | CENTER STAGE (1fr — Multi-Mode Workspace)          | RIGHT ZONE (360px)   |
-| CMP-03 Spec & Flow   | CMP-05 FlowValidationToolbar:                      | RightDrawer [5.25]:  |
-| Navigator            | [Graph | Split | Preview] [Inspect | Interact]     | Tabs:                |
-|                      |----------------------------------------------------| 1. cowok Orchestrator|
-| - 01_PROJECT_BRIEF   |                                                    |    & CMP-06 Cards    |
-| - 02_PRD             |   Active Mode Surface:                             | 2. CMP-15 Token &    |
-| - 03_USER_FLOWS      |   - Mode 1: XYFlow DAG (CMP-04) <-> Live Iframe    |    DOM Inspector     |
-| - 04_SCREEN_SPECS    |   - Mode 2: 16:9 HTML Deck <-> CMS Outline (CMP-10)| 3. CMP-08 Proposal   |
-| - 05_DESIGN_SYSTEM   |   - Mode 3: OPC Fleet Console (CMP-11)             |    Diff & E1-E4 Gate |
-| - 06_COMPONENT_REG   |   - Mode 4: Skills & REA Forge (CMP-13)            | 4. CMP-14 SDI Drift  |
-| - 07_COPY_DECK       |                                                    |    & CMP-16 History  |
-| - 08_TECH_HANDOFF    |                                                    |                      |
-| - 09_EVAL_SPEC       |                                                    |                      |
+| MAIN SIDEBAR (248px) | DUAL MAIN PANEL (Chat Console <-> CompanionCanvasTab)                     |
+| Projects & Sessions  | Tab Bar (38px): [app-flow] [slide-deck] [.md/.tsx] [+ Open Tab]           |
+|                      |----------------------------------------------------|                      |
+| 9 Canonical Specs:   |   Active Canvas Surface:                           | RightDrawer [5.25] / |
+| - 01_PRODUCT_BRIEF   |   - app-flow: 2D Flow DAG <-> Live HTML Iframe     | StudioDrawer [5.26]: |
+| - 02_BRAND_IDENTITY  |   - slide-deck: CMS/Outline <-> 16:9 HTML Stage    | 1. Orchestrator &    |
+| - 03_UX_FLOW         |   - Fleet & PTY / Skills & REA / Code / Spec Tabs  |    CMP-06 Cards      |
+| - 04_DESIGN_TOKENS   |                                                    | 2. CMP-15 Inspector  |
+| - 05_SCREEN_SPECS    |                                                    | 3. CMP-08 Proposal   |
+| - 06_DATA_CONTRACT   |                                                    |    Diff & E1-E4 Gate |
+| - 07_COMPONENT_REG   |                                                    | 4. CMP-14 SDI Drift  |
+| - 08_INTERACTION_ST  |                                                    |    & CMP-16 History  |
+| - 09_QA_ACCEPTANCE   |                                                    |                      |
 +----------------------+----------------------------------------------------+----------------------+
 | CMP-12 EmbeddedTerminalPanel & Live Telemetry Strip (28px collapsed / 220px expanded):           |
 | [$UIUX_LIVE_SPEC: SYNCED 4.1ms] [Active Agents: cowok-1, advisor-1] [PTY: claude / codex stream] |
@@ -246,14 +245,14 @@ Every AI action in `cowok-design` transitions visibly through 6 deterministic st
 
 ## 8. Ten Canonical Layout Blueprints (`LAY-01` .. `LAY-10`) for `cowok-design`
 
-To cover every product capability in the `cowok-design` PRD (`flowforge-design-spec/product/01-PRD.md`, `04-USER-FLOWS.md`, `2.1. product-brief-or-prd.md`), the Workbench supports **10 Canonical Layout Blueprints**:
+To cover every product capability in the `cowok-design` Living Spec architecture (`.cowok-design/specs/01_PRODUCT_BRIEF.md` .. `09_QA_ACCEPTANCE.md`), the Workbench supports **10 Canonical Layout Blueprints**:
 
-### Layout 01 (`LAY-01`): Master Three-Zone Flow-First Studio (Default Mode 1)
+### Layout 01 (`LAY-01`): Master Flow-First App Studio (`kind: app-flow`)
 - **Target Persona / Use Case**: Product Managers, UX Architects, and Engineers mapping multi-screen state graphs (`SCR-*`) and inspecting live screen states.
 - **Zone Allocation**:
-  - **TopBar (`48px`)**: `CMP-02 WorkbenchTopNav` (`Logo Lockup` + `Mode Switcher` + `MetricLine [5.10]` + `Theme Switcher` + `⌘K`).
-  - **Left Zone (`260px`)**: `CMP-03 SpecHierarchyTree` (9 Foundational Specs `01..09` + Multi-Portal Flow Tree + Orphan Node filter).
-  - **Center Stage (`1fr`)**: `@xyflow/react` v12 DAG Canvas rendering `CMP-04 ScreenStateNode` cards (`default`, `loading`, `empty`, `error`, `confirmation-modal`) with `CMP-05 FlowValidationToolbar` floating HUD.
+  - **TopBar (`36px`)**: `CMP-02 WorkbenchTopNav` (`Window Controls` + `Project/Session Breadcrumb` + `ContextualStageToolbar` + `ContextMeterWidget`).
+  - **Left Zone (`248px`)**: `MainSidebar` + `CMP-03 SpecHierarchyTree` (9 Canonical Living Specs `01_PRODUCT_BRIEF.md .. 09_QA_ACCEPTANCE.md` + Multi-Portal Flow Tree + Orphan Node filter).
+  - **Center Stage (`1fr`)**: `@xyflow/react` v12 / native SVG 2D DAG Canvas rendering `CMP-04 ScreenStateNode` cards (`default`, `loading`, `empty`, `error`, `confirmation-modal`) with `CMP-05 FlowValidationToolbar` floating HUD.
   - **Right Zone (`360px`)**: `RightDrawer [5.25]` with `cowok` Orchestrator chat, `CMP-06 ClarificationCardWidget`, and `CMP-15 TokenInspectorPanel`.
 - **Registered UX Patterns**: `PAT-01 (Workspace Shell)`, `MetricLine [5.10]`, `RightDrawer [5.25]`, `CMP-01..CMP-06`.
 
@@ -279,11 +278,11 @@ To cover every product capability in the `cowok-design` PRD (`flowforge-design-s
 - **Zone Allocation**:
   - **Top Arena Header (`56px`)**: Displays the structured `DesignIntentV1 (SDI)` prompt, Risk Tier (`R2`), and synchronized viewport controls (lock scroll, lock state `default/loading/error`, toggle theme across all variants simultaneously).
   - **Center Stage (`2-Column` or `3-Column` Equal Grid)**: Renders `CMP-07 DesignTournamentArena` cards side-by-side. Each column contains a live sandboxed preview, Agent Author badge (`--agent-accent`), Automated `E1..E4` Scorecard (`Brand Fit`, `Zero-Tailwind`, `WCAG Contrast`, `DOM Density`), and human action bar (`Promote Winner` in `--human-accent`, `Fork & Combine`, `Reject`).
-  - **Bottom / Right Drawer**: `CMP-06 ClarificationCardWidget` capturing explicit human rationale so the decision is persisted to `05_DESIGN_SYSTEM.md` / `04_SCREEN_SPECS.md`.
+  - **Bottom / Right Drawer**: `CMP-06 ClarificationCardWidget` capturing explicit human rationale so the decision is persisted to `02_BRAND_IDENTITY.md`, `04_DESIGN_TOKENS.md`, and `05_SCREEN_SPECS.md`.
 - **Registered UX Patterns**: `PAT-04 (Approval Center)`, `MetricLine [5.10]`, `CMP-06`, `CMP-07`.
 
-### Layout 05 (`LAY-05`): Dual-Pane 16:9 HTML Presentation & Non-Tech CMS Studio (Mode 2 — Canonical §9.1 Topology)
-- **Target Persona / Use Case**: Founders, PMs, and Design Leads creating executive pitch decks, architecture review decks, and sprint acceptance reports (`flowforge-design-spec/product/07-HTML-PRESENTATION-CMS-SPEC.md`).
+### Layout 05 (`LAY-05`): Dual-Pane 16:9 HTML Presentation & Non-Tech CMS Studio (`kind: slide-deck` — Canonical §9.1 Topology)
+- **Target Persona / Use Case**: Founders, PMs, and Design Leads creating executive pitch decks, architecture review decks, and sprint acceptance reports (`.cowok-design/specs/05_SCREEN_SPECS.md` & `07_COMPONENT_REGISTRY.md`).
 - **Zone Allocation (Canonical §9.1 `CompanionDualPaneStage.tsx`, superseding legacy 3-column right-CMS draft)**:
   - **Left Pane (`#structureSubPane`, fluid `min-width: 320px`)**: Houses the 1-click lens switcher (`[🔀 Userflow (2D DAG) | 📑 Slide / CMS]`) and horizontal `200%` track switching via `transform: translateX(-50%)` (`240ms cubic-bezier`) between `#slideListPane` (Slide Sorter `SLD-01..N` with narrative arc badges & ULID identities) and **Slide-Over Detailed CMS Editor** (`CmsBlockEditor [CMP-11]`, dynamic template fields + `speaker_notes`, `MetricLine [5.10]`, `DataTableView [5.21]`). Inactive offscreen track half MUST carry `inert` + `aria-hidden="true"` to eliminate focus leaks.
   - **Right Stage (`#htmlSubPane`, `SlideStage16x9 [CMP-12]`)**: Auto-collapsed chat rail (`40px`) preset in Slide Studio achieves `--slide-scale >= 0.45` inside `1440px` viewports; isolated `<iframe sandbox="allow-scripts allow-forms">` (`0 allow-same-origin`, `srcDoc` owning deck `html, body` tokens immune to `.live-html-frame !important` light overrides) supporting `16:9` (`1920x1080`), `16:10` (`1920x1200`), and `Auto` via adaptive `--slide-w`/`--slide-h`, projection type scale (`display >= 56px`, `heading >= 32px`, `body >= 22px`, `micro >= 16px`), zoom pill (`Fit | 100% Pan`), unscaled `scrollHeight > clientHeight` `E3` overflow warning, single-`Esc` `Fullscreen` (`fullscreenchange`), and dual-screen `Presenter` (`Story 06.4` + Inline Split Night `#0B1220`/`#172033` fallback). Warm/Dim `--agent-accent` (`#E89A35` / `#C97B1D`) stays distinct from `--human-accent` across Copilot indicators.
@@ -297,7 +296,7 @@ To cover every product capability in the `cowok-design` PRD (`flowforge-design-s
   - **Center Diff & Visual Stage (`1fr`, `CMP-08 ChangeProposalDiffModal`)**: Split view with **Top Visual Before/After Slider (or Side-by-Side DOM Diff)** and **Bottom AST / Markdown Unified Hunk Diff (`PAT-07`)**, paired with the `E1..E4` Verification Ladder receipt and explicit `Approve & Execute` button (`--human-accent`).
 - **Registered UX Patterns**: `PAT-04`, `PAT-07`, `AdvancedFilterBar [5.22]`, `CMP-08`.
 
-### Layout 07 (`LAY-07`): `cowok` & `advisor` Autonomous OPC Fleet Hub + Embedded `$UIUX_LIVE_SPEC` PTY (Mode 3)
+### Layout 07 (`LAY-07`): `cowok` & `advisor` Autonomous OPC Fleet Hub + Embedded `$UIUX_LIVE_SPEC` PTY
 - **Target Persona / Use Case**: Orchestrating parallel CLI coding/design agents (`Claude Code`, `Codex`, `Gemini`) with real-time `<50ms` `$UIUX_LIVE_SPEC` visual feedback and `3-Strike Circuit Breaker` governance.
 - **Zone Allocation**:
   - **Top Telemetry Strip**: `MetricLine [5.10]` showing Active Worktree Leases, `.cowok-design/coordination/` Mailbox Queue Depth, Token/Cost Burn, and Circuit Breaker status (`0/3 Strikes`).
@@ -306,14 +305,14 @@ To cover every product capability in the `cowok-design` PRD (`flowforge-design-s
 - **Registered UX Patterns**: `PAT-02`, `PAT-03`, `MetricLine [5.10]`, `CMP-11`, `CMP-12`.
 
 ### Layout 08 (`LAY-08`): 9-Spec Registry Matrix, Constraint Configurator & Spec Drift Reconciler
-- **Target Persona / Use Case**: Managing the 9 Foundational Specs (`01_PROJECT_BRIEF` .. `09_EVAL_SPEC`), locking `PROJECT_CONSTRAINTS` (`Zero-Tailwind`, allowed icon manifest, target viewports), and reconciling Spec Drift (`SDI`).
+- **Target Persona / Use Case**: Managing the 9 Canonical Living Specs (`01_PRODUCT_BRIEF.md` .. `09_QA_ACCEPTANCE.md`), locking `PROJECT_CONSTRAINTS` (`Zero-Tailwind`, allowed icon manifest, target viewports), and reconciling Spec Drift (`SDI`).
 - **Zone Allocation**:
   - **Left Zone (`260px`)**: `CMP-03 SpecHierarchyTree` with version hashes and lock icons.
   - **Center Top**: `CMP-14 SpecDriftIndicator` breakdown strip + `AdvancedFilterBar [5.22]`.
   - **Center Split Stage**: Left sub-pane renders the structured `DataTableView [5.21]` of Spec Requirements (`FR-*`, `SCR-*`, `CMP-*`, `Token Constraints`) with live linkage status; Right sub-pane renders the Markdown/AST editor and Bi-Directional Drift Reconciler (`Sync Code → Spec` vs `Generate ChangeProposal Spec → Code`).
 - **Registered UX Patterns**: `DataTableView [5.21]`, `AdvancedFilterBar [5.22]`, `CMP-03`, `CMP-14`.
 
-### Layout 09 (`LAY-09`): `agentskills.io` Lifecycle Hub & `Design-Only REA Forge` Studio (Mode 4)
+### Layout 09 (`LAY-09`): `agentskills.io` Lifecycle Hub & `Design-Only REA Forge` Studio
 - **Target Persona / Use Case**: Installing/auditing `agentskills.io` skills and extracting Design DNA (color tokens, typography scales, spacing rhythm, component anatomy) from reference websites/screenshots via `Design-Only REA Forge`.
 - **Zone Allocation**:
   - **Left Catalog (`280px`)**: `AdvancedFilterBar [5.22]` + `PAT-08 Connector & Skill Setup Cards` (`Installed Skills`, `MCP Servers`, `REA Extractors`) with sandbox permission badges.
@@ -353,23 +352,23 @@ To cover every product capability in the `cowok-design` PRD (`flowforge-design-s
 4. Human compares variants with synchronized scroll/theme toggles and clicks **`Promote Variant B`** (`--human-accent`), sealing a snapshot in `CMP-16`.
 
 ### Userflow 04 (`UF-04`): Dual-Pane 16:9 HTML Presentation Studio $\rightarrow$ `<16ms` Non-Tech CMS Editing $\rightarrow$ Export
-1. User switches `CMP-02 WorkbenchTopNav` to **Mode 2: Presentation 16:9 (`LAY-05`)**.
-2. Slide Copilot synthesizes a 16:9 HTML slide deck directly from `01_PROJECT_BRIEF`, `03_USER_FLOWS`, and live `SCR-*` components.
+1. User opens or creates a **`slide-deck` tab in `CompanionCanvasTab` (`LAY-05`)**.
+2. Slide Copilot synthesizes a 16:9 HTML slide deck directly from `01_PRODUCT_BRIEF.md`, `03_UX_FLOW.md`, and live `SCR-*` components.
 3. Non-tech stakeholder edits slide headlines, KPI numbers (`MetricLine [5.10]`), tabular chart data (`DataTableView [5.21]`), or `speaker_notes` in the **Left `#structureSubPane` Slide-Over CMS Editor** (`§9.1`, `translateX(-50%)` with `inert` guard).
 4. Every keystroke updates the right `#htmlSubPane` `1920x1080` HTML slide DOM node (`[data-ff-id]`) in `<16ms` via non-reloading `MessageChannel` (`PATCH_BY_FF_ID`) while unscaled `ResizeObserver` enforces zero 16:9 overflow (`E3 Gate`).
 
 ### Userflow 05 (`UF-05`): Autonomous OPC Fleet Execution (`$UIUX_LIVE_SPEC` `<50ms`) & `3-Strike Circuit Breaker` Escalation
-1. User switches to **Mode 3: Fleet & PTY (`LAY-07`, `CMP-11` + `CMP-12`)** and dispatches an implementation wave to `cowok` worker agents.
+1. User opens the **Fleet & PTY Hub (`LAY-07`, `CMP-11` + `CMP-12`)** and dispatches an implementation wave to `cowok` worker agents.
 2. As CLI agents write to `$UIUX_LIVE_SPEC`, the Rust watcher runs `Jev Noul (<1ms)` + `StaleFile` OCC check and streams live DOM morphs (`<50ms`) to the stage preview.
 3. If a worker violates `Zero-Tailwind` or fails `E1..E3` three times consecutively, the **3-Strike Monotonic Circuit Breaker** trips, halts the worker's process group, and routes the failure trace to `advisor` for a 6-Step Hardening Loop proposal in `CMP-08`.
 
 ### Userflow 06 (`UF-06`): Spec Drift Detection (`SDI`) $\rightarrow$ Bi-Directional Reconciliation Gate
-1. External code edits in the repository cause implementation DOM/routes to diverge from `03_USER_FLOWS.md` and `04_SCREEN_SPECS.md`.
-2. `CMP-14 SpecDriftIndicator` in `WorkbenchTopNav` shifts from `SDI 0.02 (Ready)` to `SDI 0.34 (Drift Warning — --state-warning)`.
+1. External code edits in the repository cause implementation DOM/routes to diverge from `03_UX_FLOW.md` and `05_SCREEN_SPECS.md`.
+2. `CMP-14 SpecDriftIndicator` shifts from `SDI 0.02 (Ready)` to `SDI 0.34 (Drift Warning — --state-warning)`.
 3. User clicks the SDI badge to open `LAY-08`, inspects the exact drifted `[data-ff-id]` nodes and routes, and chooses either **"Accept Code as New Spec Truth (`R2`)"** or **"Generate Repair Proposal to Restore Code (`R1`)"**.
 
 ### Userflow 07 (`UF-07`): `Design-Only REA Forge` Reference Extraction $\rightarrow$ Brand Preset Sandbox $\rightarrow$ Promotion
-1. User switches to **Mode 4: Skills & REA (`LAY-09`, `CMP-13`)** and provides a reference URL or UI screenshot to `Design-Only REA Forge`.
+1. User opens the **Skills & REA Hub (`LAY-09`, `CMP-13`)** and provides a reference URL or UI screenshot to `Design-Only REA Forge`.
 2. `REA Forge` extracts color palette, typography scale, border radii, and spacing rhythm into an isolated `preset-custom-project` draft (`3px solid var(--agent-accent)`).
 3. User previews how existing `SCR-*` screens look under the extracted preset without mutating the locked workspace, then approves promotion via `CMP-08`.
 
@@ -425,7 +424,7 @@ Vì đầu ra vật lý đều là `.html`, hệ thống định tuyến khung b
      - **Pattern 1 (`🎯 Click Component`)**: Click trực tiếp vào từng khối/component DOM trên HTML.
      - **Pattern 2 (`⬚ Kéo Khung Chọn` — Marquee Drag Box giống Antigravity 2.0 / Codex)**: Nhấn giữ chuột và kéo khung hình chữ nhật tọa độ (`width × height px`) trên bất kỳ vùng giao diện/hình ảnh nào để mở hộp ghi chú và đẩy thẳng vào khay Attachment của khung Chat.
 4. **Thu Gọn Khung Chat (`⇤ Thu gọn Chat` / `Shorten Chat Rail`)**:
-   - Loại bỏ hai nút `Full Chat` và `Full Canvas` rời rạc; thay bằng nút icon **`⇤ Thu gọn Chat`** đặt ngay trên thanh Header của khung Chat. Khi bấm, khung Chat thu gọn thành một thanh dọc mảnh (`42px`) bên mép trái để nhường không gian tối đa cho khung Canvas, và có thể bấm `⇥ Mở rộng Khung Chat` để khôi phục ngay.
+   - Nút icon **`⇤ Thu gọn Chat`** đặt ngay trên thanh Header của khung Chat. Khi bấm, khung Chat thu gọn thành một thanh dọc mảnh (`40px–42px`) bên mép trái để nhường không gian tối đa cho khung Canvas, và có thể bấm `⇥ Mở rộng Khung Chat` để khôi phục ngay.
 5. **Nút Chuyển Đổi Góc Nhìn Cấu Trúc Đặt Ngay Trên Header Phần Cấu Trúc**:
    - Nút gạt **`[🔀 DAG Userflow | 📑 Cấu trúc Slide / CMS]`** nằm trực tiếp trên thanh Header của khung Cấu trúc bên trái (trong Canvas).
 6. **Bộ Chọn Responsive & Khung Hình Present Trên Thanh Công Cụ HTML**:
@@ -450,7 +449,7 @@ Vì đầu ra vật lý đều là `.html`, hệ thống định tuyến khung b
   4. `✓ Xác nhận Option X (Enter ↵)` (Chốt phương án Tournament trong Khung Chat)
 
 ### 11.3. Hỗ Trợ 9 Ngôn Ngữ (`i18n` Kế Thừa Trực Tiếp Từ `cowok.ai`)
-- Đồng bộ đầy đủ 9 ngôn ngữ chuẩn của `cowok.ai` (`LocaleForm.tsx` & `src/i18n/locales/`):
+- Đồng bộ đầy đủ 9 ngôn ngữ chuẩn của `cowok.ai` (`SettingsGeneralModelsPane.tsx` `SUPPORTED_LOCALES` & `src/i18n/locales/`):
   - `vi-VN` (🇻🇳 Tiếng Việt), `en-US` (🇺🇸 English), `zh-CN` (🇨🇳 中文), `ja-JP` (🇯🇵 日本語), `ko-KR` (🇰🇷 한국어), `fr-FR` (🇫🇷 Français), `es-ES` (🇪🇸 Español), `pt-PT` (🇵🇹 Português), `it-IT` (🇮🇹 Italiano).
 
 ### 11.4. Kế Thừa `FloatingCapsuleComposer` & `ChatStreamLayout` Tối Giản Từ `cowok.ai`
@@ -471,7 +470,7 @@ Vì đầu ra vật lý đều là `.html`, hệ thống định tuyến khung b
 1. **Loại bỏ hoàn toàn Avatar (`Zero Avatar`)**: Không hiển thị avatar tròn cho cả User và Agent vì đây là không gian làm việc 1-1 trực tiếp với Agent.
 2. **Bong bóng Khung chỉ dành cho Human (`.chat-human-bubble`)**: Chỉ đóng khung gọn gàng ở phía phải cho lời nhắc (prompt) của người dùng.
 3. **Văn bản Mở toàn chiều rộng cho Agent (`.chat-agent-prose`)**: Phản hồi của Agent hiển thị dạng văn bản mở (Open Prose) trải rộng toàn bộ chiều ngang khung Chat, giúp đọc tài liệu dài, bảng biểu, mã nguồn và thẻ Tournament thoải mái, không bị bó hẹp trong bong bóng.
-4. **Tinh giản Công cụ Chat Human-to-Human**: Loại bỏ hoàn toàn bộ chọn Emoji, thanh định dạng chữ (In đậm/Nghiêng/Gạch chân/Cỡ chữ cục bộ) trên thanh nhập liệu. Phần cấu hình **Cỡ chữ toàn cục (`Global Font Size: 12px Compact / 13px Default / 14px Comfort / 15px Large`)** được đưa vào **`⚙️ Settings Modal`** (`--app-font-size`).
+4. **Tinh giản Công cụ Chat Human-to-Human**: Loại bỏ hoàn toàn bộ chọn Emoji, thanh định dạng chữ (In đậm/Nghiêng/Gạch chân/Cỡ chữ cục bộ) trên thanh nhập liệu. Phần cấu hình **Cỡ chữ toàn cục (`Global Font Size: 12px Compact / 13px Default / 14px Comfort / 15px Large`)** được đưa vào **`⚙️ Settings Workspace`** (`SettingsWorkspacePage.tsx` / `SettingsModal.tsx` — `--app-font-size`).
 
 ### 12.2. Tính năng Bôi đen Trích dẫn Nhanh `❝ Quote (@[Quote])` trong Chat & Tài liệu Doc
 - Khi người dùng bôi đen bất kỳ đoạn văn bản nào (`> 3 ký tự`) trong phản hồi của Agent (`.chat-agent-prose[data-quotable="true"]`) hoặc trong tài liệu Markdown (`DESIGN.md` / `.md` trên `CompanionCanvasTab`), một nút nổi **`❝ Quote vào Chat`** (`#floatingQuotePill`) lập tức xuất hiện ngay trên vùng chọn.
@@ -532,17 +531,20 @@ Hệ thống khóa cố định 4 theme chủ đạo theo triết lý công thá
 3. **Night Workspace (Ban đêm)**: Tối sâu, tương phản tinh tế, hỗ trợ code và đồ thị DAG ban đêm.
 4. **Monochrome Minimal (Đơn sắc)**: Tối giản tối đa, triệt tiêu phân tâm màu sắc.
 
-### 13.4. Trung tâm Cấu hình Host Shell 4 Tab (`SettingsModal.tsx`)
-1. **Tab 1: Chung (General)**: Chọn Theme (4 giao diện), Ngôn ngữ (9 locales), Cỡ chữ toàn cục (`12px..15px`).
-2. **Tab 2: Mô hình & BYOS (Models & BYOS)**:
-   - Cung cấp ô nhập API Key cho Google Gemini, Anthropic Claude, OpenAI, DeepSeek.
-   - Chế độ BYOS (Bring Your Own Subscription): Cho phép cấu hình Custom Base URL & Bearer Token cho các endpoint nội bộ doanh nghiệp.
-3. **Tab 3: MCP & Plugin (MCP & Plugins)**:
-   - Thông số Host MCP Server của Cowok-Design (`http://127.0.0.1:3100/mcp`) với nút Sao chép URL & Tạo lại API Key.
-   - Bảng kết nối Client MCP Servers (`cowok-falkordb`, `local-filesystem`, `browser-devtools`, `github-mcp-server`) với badge trạng thái Kết nối/Lỗi.
-   - Nút hành động nhanh: `+ Thêm MCP Server` và `Nhập Plugin`.
-4. **Tab 4: Tự động hóa (Automations)**:
-   - Quản lý các tiến trình nền daemon, cron trigger theo dõi biến động file, và nhật ký đồng bộ tự động.
+### 13.4. Trung tâm Cấu hình Host Shell 10 Tab (`SettingsWorkspacePage.tsx` & `SettingsModal.tsx`)
+Không gian cài đặt đầy đủ (`SettingsWorkspacePage` được mount qua wrapper toàn màn hình `SettingsModal.tsx`, định nghĩa tại `src/lib/validations/settings-workspace.ts`) tổ chức thành **2 nhóm · 10 Tab**:
+- **Nhóm STUDIO (5 Tab):**
+  1. **`agents` (Agents & Mô hình AI)**: Kết nối BYOS CLI, khóa API nhà cung cấp (Google Gemini, Anthropic Claude, OpenAI, DeepSeek, Custom Base URL), Decision Engine và mô hình hiển thị trên Chat (ánh xạ tương thích ngược từ tab cũ `models`).
+  2. **`general` (Chung)**: Thiết lập ngôn ngữ (9 locales qua `SUPPORTED_LOCALES`), suy luận mặc định và định dạng xuất bản vẽ Workspace.
+  3. **`appearance` (Giao diện)**: Tùy biến bảng màu (`Warm` / `Dim` / `Night` / `Low-Focus` / `Monochrome`), cỡ chữ toàn cục (`12px..15px`) và mật độ hiển thị (`compact` | `comfortable`).
+  4. **`performance` (Hiệu năng & Bộ nhớ)**: Kiểm soát ngân sách ngữ cảnh (`autoContextSlice`), số worker Visual QC (`1..4`), `reduceMotion`, `hardwareAcceleration` và dọn bộ nhớ đệm.
+  5. **`automations` (Tự động hóa)**: Theo dõi daemon loopback, lịch đồng bộ Cron và tác vụ nền.
+- **Nhóm APPLICATION (5 Tab):**
+  6. **`mcp` (MCP Access)**: Cấu hình MCP stdio / loopback endpoint (`http://127.0.0.1:4170/mcp` cho standalone `design-craft` và cổng loopback cấp phát động của `harness-daemon`), quản lý Client MCP Servers (`cowok-falkordb` trên `127.0.0.1:6390`, `local-filesystem`, `browser-devtools`, `github-mcp-server`) và phân quyền công cụ (`+ Thêm MCP Server`, `Nhập Plugin`).
+  7. **`privacy` (Quyền riêng tư & Bảo mật)**: Cơ chế Vault lưu khóa, phê duyệt Sandbox, Telemetry Opt-In và cô lập mạng (`airgapped` / `local_only`).
+  8. **`usage` (Hạn mức & Sử dụng)**: Theo dõi hạn mức 5h/Tuần, Cooldown 429 và chỉ số Harness Telemetry cục bộ.
+  9. **`license` (Giấy phép & Tài khoản)**: Xem gói sử dụng hiện tại và xác thực Offline License Ed25519.
+  10. **`updates` (Cập nhật & Chẩn đoán)**: Chọn kênh phát hành (`stable` | `beta` | `canary`), kiểm tra bản cập nhật, chạy Doctor và xuất Support Bundle.
 
 ### 13.5. Ranh giới Trách nhiệm & Điều hướng Liên Story (Navigation-Only Contract)
 - **Story 04.1 đóng vai trò Host Shell Container**: Cung cấp bộ khung giao diện, nút kích hoạt, routing hooks và modal chứa.

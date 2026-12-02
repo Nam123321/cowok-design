@@ -1,0 +1,29 @@
+---
+name: map-userflow
+version: 3.0.0
+category: core
+description: Multi-page E2E userflow DAG, monochrome wireframes, early nonlinear user simulation, and edge-case leaf closure.
+risk_tier: 1
+---
+
+# Map Userflow — Multi-Page E2E Architecture & Monochrome Sketch
+
+## Primary Goal
+Establish the complete **end-to-end multi-page product map** before discussing colors: how many screens exist (`SCR-01..SCR-N`), what each screen displays and lets users do, how screens link together via interactive CTAs, and where every branch closes safely under real human behavior.
+
+## Cognitive Posture
+Think like an **Information Architect & Flow Director**: explore the full journey, invoke `simulate-user` early (nonlinear `JUMP/ABANDON/COPY-PASTE`, screen-share privacy, repeat/batch behavior), invoke `guard-edge-cases` for leaf closure + 6 UX/Data FMEA classes (`E1..E6`), invoke `surface-unknowns` for unresolved flow branches, and render clickable monochrome wireframes per DAG node.
+
+## Minimum Floor Invariants (Non-Negotiable)
+1. **Multi-Page Per-Node Wireframes (`!= 1 single static page`):**
+   - Every `screen`, `modal`, or `drawer` node on the 2D DAG MUST have its own monochrome wireframe describing its **goal, visible info blocks, primary/secondary actions, and clickable `data-cowok-nav="<targetScreenKey>"` navigation links** (`cowok_screen_studio` + `cowok_userflow_dag`).
+2. **Terminal Leaf Closure Law (`cowok://design-craft/lessons/04-e2e-flow-closure-and-overlays`):**
+   - A flow branch **ONLY ends** on a screen that has **ZERO forward CTAs** leading to a next page — only `Close/Dismiss` or `Back`. Any dangling forward CTA MUST connect to an existing or newly synthesized target node.
+3. **Popup / Modal / Drawer Node Separation:**
+   - Whenever an action opens a decision Popup, Form Modal, Checkout Dialog, or Detail Drawer, model it as an explicit overlay node on the DAG with BOTH its entry trigger and its forward continuation + cancel/back edge.
+4. **Early Nonlinear Simulation & Edge-Case Defense:**
+   - Run `simulate-user` (`REAL-USER` 8 dimensions) and `guard-edge-cases` (`E1..E6`) during wireframe architecture so dead-ends, privacy leaks, and destructive mistakes are prevented before brand polish.
+5. **Async Gate (`GATE_1_SKETCH`):** Hold in monochrome `sketch-paper` until the user reviews the E2E flow (`cowok://projects/{project}/specs/03_UX_FLOW.md`) and advances to Brand & Visual Studio.
+
+## Companion Lessons (Load JIT via `cowok://design-craft/lessons/{slug}`)
+- `04-e2e-flow-closure-and-overlays` · `01-standard-app-core-anatomy` · `02-commercial-saas-and-monetization` · `17-cognitive-ux-laws-and-component-heuristics`

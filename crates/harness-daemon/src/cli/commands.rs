@@ -1495,6 +1495,8 @@ fn exec_mcp(action: McpSubcommand, workspace: Option<&Path>, json: bool) -> CliO
                 ws_root,
                 "local-default",
                 None,
+                "editor",
+                false,
             ));
             let engine = McpGatewayEngine::with_backend("cowok-design-cli".to_string(), backend);
             let policies = load_or_seed_mcp_policies(&mut conn);
@@ -1514,10 +1516,7 @@ fn exec_mcp(action: McpSubcommand, workspace: Option<&Path>, json: bool) -> CliO
                 if first_line.trim().is_empty() {
                     continue;
                 }
-                let (frame_raw, use_content_length) = if first_line
-                    .trim_start()
-                    .starts_with('{')
-                {
+                let (frame_raw, use_content_length) = if first_line.trim_start().starts_with('{') {
                     (first_line, false)
                 } else if first_line
                     .to_ascii_lowercase()

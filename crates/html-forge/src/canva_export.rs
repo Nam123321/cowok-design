@@ -176,9 +176,9 @@ impl BoundedDiskWriter {
                     limit_bytes: self.limit,
                 });
             }
-            self.writer
-                .write_all(slice)
-                .map_err(|e| ExportBundlerError::HtmlRewrite(format!("Disk stage write failed: {e}")))?;
+            self.writer.write_all(slice).map_err(|e| {
+                ExportBundlerError::HtmlRewrite(format!("Disk stage write failed: {e}"))
+            })?;
             self.hasher.update(slice);
             self.written = next;
         }
@@ -186,9 +186,9 @@ impl BoundedDiskWriter {
     }
 
     fn finish(mut self) -> Result<(String, usize), ExportBundlerError> {
-        self.writer
-            .flush()
-            .map_err(|e| ExportBundlerError::HtmlRewrite(format!("Disk stage flush failed: {e}")))?;
+        self.writer.flush().map_err(|e| {
+            ExportBundlerError::HtmlRewrite(format!("Disk stage flush failed: {e}"))
+        })?;
         let digest = self.hasher.finalize();
         let sha256 = digest.iter().map(|b| format!("{b:02x}")).collect();
         Ok((sha256, self.written))
@@ -231,7 +231,12 @@ fn unix_o_nofollow_flag() -> i32 {
         target_os = "dragonfly",
         all(
             any(target_os = "linux", target_os = "android"),
-            any(target_arch = "x86_64", target_arch = "x86", target_arch = "aarch64", target_arch = "arm")
+            any(
+                target_arch = "x86_64",
+                target_arch = "x86",
+                target_arch = "aarch64",
+                target_arch = "arm"
+            )
         )
     )))]
     {
@@ -258,8 +263,9 @@ fn write_staged_file_atomic(
             ));
         }
     }
-    fs::create_dir_all(dir)
-        .map_err(|e| ExportBundlerError::HtmlRewrite(format!("Failed creating staging dir: {e}")))?;
+    fs::create_dir_all(dir).map_err(|e| {
+        ExportBundlerError::HtmlRewrite(format!("Failed creating staging dir: {e}"))
+    })?;
 
     let final_path = dir.join(file_name);
     if let Ok(meta) = fs::symlink_metadata(&final_path) {
@@ -283,9 +289,9 @@ fn write_staged_file_atomic(
             opts.custom_flags(nofollow);
         }
     }
-    let file = opts
-        .open(&tmp_path)
-        .map_err(|e| ExportBundlerError::HtmlRewrite(format!("Failed opening staging file: {e}")))?;
+    let file = opts.open(&tmp_path).map_err(|e| {
+        ExportBundlerError::HtmlRewrite(format!("Failed opening staging file: {e}"))
+    })?;
 
     let mut bounded = BoundedDiskWriter::new(file, limit_bytes);
     if let Err(err) = bounded.write_all_checked(bytes) {
@@ -327,7 +333,8 @@ fn flatten_deck_for_canva(
     let mut separated_plates = 0usize;
     let mut editable_text_boxes = 0usize;
     let mut seen_fonts: BTreeSet<(String, String, bool)> = BTreeSet::new();
-    let plate_px = ((u32::from(clamped_dpi) * 16) / u32::from(CANVA_DEFAULT_MAX_RASTER_DPI)).clamp(8, 32);
+    let plate_px =
+        ((u32::from(clamped_dpi) * 16) / u32::from(CANVA_DEFAULT_MAX_RASTER_DPI)).clamp(8, 32);
 
     for slide in &mut deck.slides {
         let mut next_nodes: Vec<PptxNode> = Vec::with_capacity(slide.nodes.len() + 4);
@@ -412,7 +419,10 @@ fn flatten_deck_for_canva(
                                 });
                             next_nodes.push(PptxNode::Image {
                                 id: next_shape_id,
-                                name: format!("{}_backdrop_plate", sanitize_external_design_label(&name)),
+                                name: format!(
+                                    "{}_backdrop_plate",
+                                    sanitize_external_design_label(&name)
+                                ),
                                 rect,
                                 geom: PptxShapeGeom::Rect,
                                 shadow: None,
@@ -542,12 +552,14 @@ fn flatten_deck_for_canva(
 
     let font_mappings = seen_fonts
         .into_iter()
-        .map(|(source_family, canva_family, exact_match)| CanvaFontMapping {
-            source_family,
-            canva_family,
-            exact_match,
-            offline_table_used: true,
-        })
+        .map(
+            |(source_family, canva_family, exact_match)| CanvaFontMapping {
+                source_family,
+                canva_family,
+                exact_match,
+                offline_table_used: true,
+            },
+        )
         .collect();
 
     (separated_plates, editable_text_boxes, font_mappings)
@@ -617,12 +629,16 @@ pub fn build_and_stage_canva_ready_bundle(
     let (separated_backdrop_plates_count, editable_text_boxes_count, font_mappings) =
         flatten_deck_for_canva(&mut deck, clamped_dpi);
 
-    let max_raster_px =
-        ((u32::from(clamped_dpi) * 1920) / u32::from(CANVA_DEFAULT_MAX_RASTER_DPI)).clamp(720, 2560);
+    let max_raster_px = ((u32::from(clamped_dpi) * 1920) / u32::from(CANVA_DEFAULT_MAX_RASTER_DPI))
+        .clamp(720, 2560);
     let oversized_raster_count = deck
         .media_pool
         .iter()
-        .filter(|m| m.format == PptxMediaFormat::Png && m.bytes.len() >= 24 && m.bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
+        .filter(|m| {
+            m.format == PptxMediaFormat::Png
+                && m.bytes.len() >= 24
+                && m.bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        })
         .filter(|m| {
             let w = u32::from_be_bytes([m.bytes[16], m.bytes[17], m.bytes[18], m.bytes[19]]);
             let h = u32::from_be_bytes([m.bytes[20], m.bytes[21], m.bytes[22], m.bytes[23]]);
@@ -661,11 +677,12 @@ pub fn build_and_stage_canva_ready_bundle(
             html: Some(input.html.clone()),
             max_bytes: Some(MAX_BUNDLE_BYTES),
         })?;
-        let pdf_bytes = crate::pptx_layout::decode_base64(&pdf_bundle.pdf_base64).ok_or_else(|| {
-            ExportBundlerError::HtmlRewrite(
-                "Failed decoding generated Vector PDF payload".to_string(),
-            )
-        })?;
+        let pdf_bytes =
+            crate::pptx_layout::decode_base64(&pdf_bundle.pdf_base64).ok_or_else(|| {
+                ExportBundlerError::HtmlRewrite(
+                    "Failed decoding generated Vector PDF payload".to_string(),
+                )
+            })?;
         let pdf_name = format!("{slug}-canva-vector-kit.pdf");
         let (staged_pdf, pdf_sha, pdf_len) =
             write_staged_file_atomic(staging_dir, &pdf_name, &pdf_bytes, MAX_BUNDLE_BYTES)?;
@@ -678,7 +695,10 @@ pub fn build_and_stage_canva_ready_bundle(
         });
     }
 
-    for (idx, svg_xml) in extract_inline_svg_blocks(&input.html).into_iter().enumerate() {
+    for (idx, svg_xml) in extract_inline_svg_blocks(&input.html)
+        .into_iter()
+        .enumerate()
+    {
         let svg_name = format!("{slug}-vector-{}.svg", idx + 1);
         let svg_bytes = svg_xml.as_bytes();
         let (staged_svg, svg_sha, svg_len) =

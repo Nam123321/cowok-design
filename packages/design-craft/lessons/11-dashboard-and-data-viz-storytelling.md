@@ -1,3 +1,12 @@
+---
+name: 11-dashboard-and-data-viz-storytelling
+version: 1.0.0
+description: Three-second executive dashboard scannability with tabular metric lines and focused data stories.
+stage_affinity: phase-3
+token_cost_estimate: 340
+user_guide_visible: true
+---
+
 # Lesson 11 — Dashboard Vận hành & Kể chuyện Bằng Dữ liệu (Data Storytelling)
 
 ## 1. Quy tắc "Quét 3 Giây" (3-Second Executive Scannability)
@@ -11,3 +20,6 @@
 
 ## 3. Liên kết Tương tác Lọc Chéo & Ngăn Đọc Chi tiết
 - Bấm vào một lát cắt hay thanh bar trên biểu đồ nên lọc được `DataTableView` bên dưới và mở `RightDrawer` xem chi tiết bản ghi mà không đánh mất toàn cảnh Dashboard.
+## 4. Guardrails Đồ họa SVG & Bảng Dữ liệu (`R42, R44`)
+- **R44 Chữ `<text>` / `<tspan>` trong SVG phải nằm gọn trong `<rect>` bọc ngoài:** Kiểm tra thực tế kích thước khung node SVG (`rect.width >= text.width + 24px`); mở rộng khung hoặc ngắt dòng `<tspan>` an toàn, tránh tràn chữ ra ngoài hộp hoặc đè lên node cạnh.
+- **R42 Khoảng thở ô bảng & badge:** Đặt `padding` hợp lý cho pill trạng thái và nút thao tác bảng; tuyệt đối không ghép dính chữ giữa các phần tử chân bảng.

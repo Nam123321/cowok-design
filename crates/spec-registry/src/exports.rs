@@ -810,19 +810,34 @@ fn read_manifest_path_no_verify(manifest_path: &Path) -> Result<ExportManifest, 
     Ok(manifest)
 }
 
-fn read_manifest_raw_no_verify(export_root: &Path) -> Result<ExportManifest, SsotExportError> {
-    read_manifest_path_no_verify(&export_root.join("latest-manifest.json"))
+fn collect_scoped_manifests(export_root: &Path) -> Vec<ExportManifest> {
+    let mut manifests = Vec::new();
+    let Ok(entries) = fs::read_dir(export_root) else {
+        return manifests;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !(name.starts_with("latest-manifest.") && name.ends_with(".json")) {
+            continue;
+        }
+        if let Ok(m) = read_manifest_path_no_verify(&entry.path()) {
+            manifests.push(m);
+        }
+    }
+    manifests.sort_by(|a, b| {
+        b.created_at_ms
+            .cmp(&a.created_at_ms)
+            .then_with(|| b.export_revision.cmp(&a.export_revision))
+    });
+    manifests
 }
 
-/// Reads and cryptographically verifies `latest-manifest.json` + all listed bundle files via `O_NOFOLLOW`.
-pub fn read_and_verify_latest_export(
-    workspace_root: &Path,
-    relative_subdir: Option<&str>,
+fn verify_manifest_contents(
+    export_root: &Path,
+    manifest: ExportManifest,
     now_ms: Option<i64>,
 ) -> Result<ExportManifest, SsotExportError> {
-    let export_root = resolve_jailed_export_root(workspace_root, relative_subdir)?;
     let now = now_ms.unwrap_or_else(current_epoch_ms);
-    let manifest = read_manifest_raw_no_verify(&export_root)?;
 
     let mut gen_comps = Path::new(&manifest.generation_id).components();
     match (gen_comps.next(), gen_comps.next()) {
@@ -834,10 +849,10 @@ pub fn read_and_verify_latest_export(
         }
     }
     let gens_root = export_root.join("generations");
-    verify_no_symlink_in_path(&export_root, Path::new("generations"))?;
+    verify_no_symlink_in_path(export_root, Path::new("generations"))?;
     verify_no_symlink_in_path(&gens_root, Path::new(&manifest.generation_id))?;
 
-    let _lease = acquire_export_reader_lease(&export_root, &manifest.generation_id, 10_000, now)?;
+    let _lease = acquire_export_reader_lease(export_root, &manifest.generation_id, 10_000, now)?;
     let gen_dir = gens_root.join(&manifest.generation_id);
     if !gen_dir.exists() {
         return Err(SsotExportError::ManifestInvalid {
@@ -892,6 +907,45 @@ pub fn read_and_verify_latest_export(
     }
 
     Ok(manifest)
+}
+
+/// Reads and cryptographically verifies the `(tenant_id, project_id, portal_id)`-scoped manifest
+/// (`latest-manifest.<hash>.json`) + all listed bundle files via `O_NOFOLLOW`.
+pub fn read_and_verify_scoped_export(
+    workspace_root: &Path,
+    tenant_id: &str,
+    project_id: &str,
+    portal_id: &str,
+    relative_subdir: Option<&str>,
+    now_ms: Option<i64>,
+) -> Result<ExportManifest, SsotExportError> {
+    let export_root = resolve_jailed_export_root(workspace_root, relative_subdir)?;
+    let scoped_path = export_root.join(scope_manifest_filename(tenant_id, project_id, portal_id));
+    let manifest = read_manifest_path_no_verify(&scoped_path)?;
+    if manifest.tenant_id != tenant_id
+        || manifest.project_id != project_id
+        || manifest.portal_id != portal_id
+    {
+        return Err(SsotExportError::ManifestInvalid {
+            reason: "Scoped export manifest identity mismatch".to_string(),
+        });
+    }
+    verify_manifest_contents(&export_root, manifest, now_ms)
+}
+
+/// Reads and cryptographically verifies the latest scoped `latest-manifest.<hash>.json` + all listed bundle files via `O_NOFOLLOW`.
+pub fn read_and_verify_latest_export(
+    workspace_root: &Path,
+    relative_subdir: Option<&str>,
+    now_ms: Option<i64>,
+) -> Result<ExportManifest, SsotExportError> {
+    let export_root = resolve_jailed_export_root(workspace_root, relative_subdir)?;
+    let manifest = if let Some(scoped) = collect_scoped_manifests(&export_root).into_iter().next() {
+        scoped
+    } else {
+        read_manifest_path_no_verify(&export_root.join("latest-manifest.json"))?
+    };
+    verify_manifest_contents(&export_root, manifest, now_ms)
 }
 
 fn render_human_markdown_export(req: &SsotExportRequest, snapshot: &ExportSnapshot) -> String {
@@ -953,12 +1007,10 @@ pub fn commit_export_snapshot(
             ));
             let prior_scope_manifest = read_manifest_path_no_verify(&scoped_manifest_path)
                 .ok()
-                .or_else(|| {
-                    read_manifest_raw_no_verify(&export_root).ok().filter(|m| {
-                        m.tenant_id == req.tenant_id
-                            && m.project_id == req.project_id
-                            && m.portal_id == req.portal_id
-                    })
+                .filter(|m| {
+                    m.tenant_id == req.tenant_id
+                        && m.project_id == req.project_id
+                        && m.portal_id == req.portal_id
                 });
             if let Some(current) = prior_scope_manifest {
                 if snapshot.export_revision <= current.export_revision {
@@ -1097,7 +1149,6 @@ pub fn commit_export_snapshot(
             stage_guard.disarm();
 
             write_atomic_file(&scoped_manifest_path, &manifest_bytes)?;
-            write_atomic_file(&export_root.join("latest-manifest.json"), &manifest_bytes)?;
             let _ = prune_export_generations(&export_root, now_ms)?;
 
             Ok(SsotExportResult {
@@ -1146,4 +1197,120 @@ pub fn export_hidden_ssot_bundle(
         now_ms,
     )?;
     commit_export_snapshot(workspace_root, req, snapshot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pool::{SqlitePool, SqliteWalConfig};
+    use tempfile::TempDir;
+
+    fn seed_project_for_export(
+        conn: &Connection,
+        tenant_id: &str,
+        project_id: &str,
+        slug: &str,
+        ws_root: &Path,
+    ) {
+        let now = current_epoch_ms();
+        conn.execute(
+            "INSERT INTO projects (
+                id, tenant_id, slug, name, workspace_root, product_brief,
+                project_code, provenance, status, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, 'brief', ?6, 'scratch', 'ACTIVE', ?7, ?7)",
+            params![
+                project_id,
+                tenant_id,
+                slug,
+                slug,
+                ws_root.to_string_lossy().as_ref(),
+                format!("CWK-{}", &project_id[..6]),
+                now
+            ],
+        )
+        .expect("insert project");
+    }
+
+    #[test]
+    fn scoped_exports_prevent_cross_tenant_manifest_clobbering() {
+        let tmp = TempDir::new().expect("tempdir");
+        let db_path = tmp.path().join(".cowok-design/cowok-design.sqlite3");
+        let pool =
+            SqlitePool::open_wal(SqliteWalConfig::new(&db_path, tmp.path())).expect("open wal");
+        let mut conn = pool.connection().expect("conn");
+
+        let proj_a = Uuid::new_v4().to_string();
+        let proj_b = Uuid::new_v4().to_string();
+        seed_project_for_export(
+            &conn,
+            "tenant-a",
+            &proj_a,
+            "proj-a",
+            &tmp.path().join("tenant-a"),
+        );
+        seed_project_for_export(
+            &conn,
+            "tenant-b",
+            &proj_b,
+            "proj-b",
+            &tmp.path().join("tenant-b"),
+        );
+
+        let req_a = SsotExportRequest {
+            tenant_id: "tenant-a".to_string(),
+            project_id: proj_a.clone(),
+            portal_id: "DeveloperPortal".to_string(),
+            formats: vec!["markdown".to_string(), "json".to_string()],
+            include_quarantined: false,
+            relative_export_subdir: None,
+            now_ms: Some(1_700_000_001_000),
+        };
+        let req_b = SsotExportRequest {
+            tenant_id: "tenant-b".to_string(),
+            project_id: proj_b.clone(),
+            portal_id: "DeveloperPortal".to_string(),
+            formats: vec!["markdown".to_string(), "json".to_string()],
+            include_quarantined: false,
+            relative_export_subdir: None,
+            now_ms: Some(1_700_000_002_000),
+        };
+
+        let res_a = export_hidden_ssot_bundle(&mut conn, tmp.path(), &req_a).expect("export a");
+        let res_b = export_hidden_ssot_bundle(&mut conn, tmp.path(), &req_b).expect("export b");
+        assert_eq!(res_a.revision, 1);
+        assert_eq!(res_b.revision, 1);
+        assert!(
+            !tmp.path()
+                .join(".cowok-design/exports/latest-manifest.json")
+                .exists(),
+            "global clobbering latest-manifest.json must not be written"
+        );
+
+        let verified_a = read_and_verify_scoped_export(
+            tmp.path(),
+            "tenant-a",
+            &proj_a,
+            "DeveloperPortal",
+            None,
+            Some(1_700_000_003_000),
+        )
+        .expect("verify tenant-a manifest");
+        let verified_b = read_and_verify_scoped_export(
+            tmp.path(),
+            "tenant-b",
+            &proj_b,
+            "DeveloperPortal",
+            None,
+            Some(1_700_000_003_000),
+        )
+        .expect("verify tenant-b manifest");
+        assert_eq!(verified_a.tenant_id, "tenant-a");
+        assert_eq!(verified_a.project_id, proj_a);
+        assert_eq!(verified_b.tenant_id, "tenant-b");
+        assert_eq!(verified_b.project_id, proj_b);
+
+        let latest = read_and_verify_latest_export(tmp.path(), None, Some(1_700_000_003_000))
+            .expect("verify latest scoped export");
+        assert_eq!(latest.tenant_id, "tenant-b");
+    }
 }

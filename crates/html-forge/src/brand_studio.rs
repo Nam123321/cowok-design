@@ -5,7 +5,10 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-use crate::oklch::{evaluate_oklch_contrast_guard, OklchContrastReport, WCAG_AA_MIN_CONTRAST};
+use crate::oklch::{
+    evaluate_oklch_contrast_guard, hex_to_oklch, oklch_to_hex, OklchColor, OklchContrastReport,
+    WCAG_AA_MIN_CONTRAST,
+};
 use crate::patcher::{
     compute_sha256_hex, escape_html_attr, sanitize_html_with_profile, scan_forbidden_css_tokens,
     strip_css_comments_fail_closed, validate_and_scrub_css_tokens, HtmlForgeError, SanitizeProfile,
@@ -577,74 +580,168 @@ pub fn render_tokenized_brand_preview(
     })
 }
 
-fn palette_for_mode(mode_id: &str, accent_hex: &str, dark_accent_hex: &str) -> BrandModeTokens {
-    let mut tokens = BTreeMap::new();
-    let (label, bg_canvas, bg_surface, text_primary, border, accent, on_accent) = match mode_id {
-        "dark" => (
-            "Dark",
-            "#0D1016",
-            "#151923",
-            "#F3F4F6",
-            "#2A3140",
-            dark_accent_hex,
-            "#0B0E14",
-        ),
-        "night" => (
-            "Night",
-            "#0A0C10",
-            "#13161E",
-            "#F5F5F4",
-            "#282D3A",
-            dark_accent_hex,
-            "#0A0C10",
-        ),
-        "dim" => (
-            "Dim",
-            "#181B22",
-            "#222631",
-            "#ECEEF2",
-            "#353C4B",
-            dark_accent_hex,
-            "#11141B",
-        ),
-        "warm" => (
-            "Warm", "#F6F2EA", "#FDFBF7", "#23211D", "#DDD6C7", accent_hex, "#FFFFFF",
-        ),
-        "high-contrast" => (
-            "High Contrast",
-            "#FFFFFF",
-            "#FFFFFF",
-            "#000000",
-            "#000000",
-            "#0038A8",
-            "#FFFFFF",
-        ),
-        other => (
-            if other == "light" { "Light" } else { other },
-            "#F8FAFC",
-            "#FFFFFF",
-            "#111827",
-            "#E2E8F0",
-            accent_hex,
-            "#FFFFFF",
-        ),
+/// Spec-driven brand seed resolved from `.cowok-design/specs/02_BRAND_IDENTITY.md`,
+/// `04_DESIGN_TOKENS.md`, or ingested `V43 project_brand_assets` (Story 17.3 AC-02).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpecBrandSeed {
+    #[serde(default)]
+    pub project_name: String,
+    #[serde(default)]
+    pub confirmed_accent_hex: Option<String>,
+    #[serde(default)]
+    pub confirmed_surface_hex: Option<String>,
+    #[serde(default)]
+    pub mode_token_overrides: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(default)]
+    pub font_heading: Option<String>,
+    #[serde(default)]
+    pub font_body: Option<String>,
+    #[serde(default)]
+    pub font_mono: Option<String>,
+}
+
+fn deterministic_seed_hue_deg(seed_text: &str, proposal_offset_deg: f64) -> f64 {
+    let digest = compute_sha256_hex(seed_text.as_bytes());
+    let head = u32::from_str_radix(&digest[..4], 16).unwrap_or(220);
+    ((f64::from(head % 360) + proposal_offset_deg) % 360.0).abs()
+}
+
+fn humanize_mode_label(mode_id: &str) -> String {
+    mode_id
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Dynamically computes WCAG-AA-compliant semantic tokens in OKLCH space for any declared
+/// display mode (`1..N` arbitrary mode IDs — zero hardcoded preset color palettes).
+pub fn derive_mode_tokens_from_oklch_seed(
+    mode_id: &str,
+    base_hue_deg: f64,
+    base_chroma: f64,
+    spec_overrides: Option<&BTreeMap<String, String>>,
+) -> BrandModeTokens {
+    let lower = mode_id.to_ascii_lowercase();
+    let is_dark_family =
+        lower.contains("dark") || lower.contains("night") || lower.contains("oled");
+    let is_dim_family = lower.contains("dim") || lower.contains("dusk") || lower.contains("slate");
+    let is_low_chroma =
+        lower.contains("low-chroma") || lower.contains("muted") || lower.contains("mono");
+    let is_warm_family =
+        lower.contains("warm") || lower.contains("paper") || lower.contains("sepia");
+    let is_high_contrast = lower.contains("high-contrast") || lower.contains("hc");
+
+    let surface_chroma = if is_low_chroma || is_high_contrast {
+        0.002
+    } else if is_warm_family {
+        0.016
+    } else {
+        0.008
     };
-    tokens.insert("--bg-canvas".to_string(), bg_canvas.to_string());
-    tokens.insert("--bg-surface".to_string(), bg_surface.to_string());
-    tokens.insert("--text-primary".to_string(), text_primary.to_string());
-    tokens.insert("--border-default".to_string(), border.to_string());
-    tokens.insert("--action-primary".to_string(), accent.to_string());
-    tokens.insert("--text-on-accent".to_string(), on_accent.to_string());
+    let surface_hue = if is_warm_family { 75.0 } else { base_hue_deg };
+    let accent_chroma = if is_low_chroma {
+        (base_chroma * 0.35).clamp(0.03, 0.07)
+    } else if is_high_contrast {
+        base_chroma.clamp(0.14, 0.22)
+    } else {
+        base_chroma.clamp(0.08, 0.19)
+    };
+
+    let (canvas_l, surface_l, text_l, border_l, accent_l, on_accent_l) = if is_high_contrast {
+        (1.0, 1.0, 0.0, 0.0, 0.38, 1.0)
+    } else if is_dark_family {
+        (0.14, 0.19, 0.95, 0.30, 0.76, 0.14)
+    } else if is_dim_family {
+        (0.22, 0.27, 0.93, 0.38, 0.78, 0.16)
+    } else if is_warm_family {
+        (0.95, 0.985, 0.22, 0.87, 0.48, 0.99)
+    } else {
+        (0.97, 0.995, 0.20, 0.89, 0.47, 0.99)
+    };
+
+    let mut tokens = BTreeMap::new();
+    tokens.insert(
+        "--bg-canvas".to_string(),
+        oklch_to_hex(OklchColor {
+            l: canvas_l,
+            c: surface_chroma,
+            h: surface_hue,
+        }),
+    );
+    tokens.insert(
+        "--bg-surface".to_string(),
+        oklch_to_hex(OklchColor {
+            l: surface_l,
+            c: surface_chroma * 0.75,
+            h: surface_hue,
+        }),
+    );
+    tokens.insert(
+        "--text-primary".to_string(),
+        oklch_to_hex(OklchColor {
+            l: text_l,
+            c: surface_chroma * 0.5,
+            h: surface_hue,
+        }),
+    );
+    tokens.insert(
+        "--border-default".to_string(),
+        oklch_to_hex(OklchColor {
+            l: border_l,
+            c: surface_chroma * 1.1,
+            h: surface_hue,
+        }),
+    );
+    tokens.insert(
+        "--action-primary".to_string(),
+        oklch_to_hex(OklchColor {
+            l: accent_l,
+            c: accent_chroma,
+            h: base_hue_deg,
+        }),
+    );
+    tokens.insert(
+        "--text-on-accent".to_string(),
+        oklch_to_hex(OklchColor {
+            l: on_accent_l,
+            c: 0.004,
+            h: base_hue_deg,
+        }),
+    );
+
+    if let Some(overrides) = spec_overrides {
+        for (k, v) in overrides {
+            if is_valid_css_token_name(k) && !v.trim().is_empty() {
+                tokens.insert(k.clone(), v.trim().to_string());
+            }
+        }
+    }
+
+    let wcag_ok = enforce_mode_oklch_contrast(&mut tokens)
+        .map(|(ok, _)| ok)
+        .unwrap_or(false);
+
     BrandModeTokens {
         mode_id: mode_id.to_string(),
-        label: label.to_string(),
+        label: humanize_mode_label(mode_id),
         tokens,
-        wcag_aa_verified: true,
+        wcag_aa_verified: wcag_ok,
     }
 }
 
-/// Generates 3 deterministic `BrandProposalV1` proposals strictly matching `requested_modes`.
-pub fn generate_default_brand_proposals(
+/// Generates 3 spec-driven OKLCH `BrandProposalV1` proposals strictly matching `requested_modes`
+/// without any hardcoded color preset table (Story 17.3 AC-02).
+pub fn generate_spec_driven_brand_proposals(
+    seed: &SpecBrandSeed,
     reference_apps: &[String],
     requested_modes: &[String],
     locale: &str,
@@ -662,7 +759,7 @@ pub fn generate_default_brand_proposals(
         }
     }
     let refs: Vec<String> = if reference_apps.is_empty() {
-        vec!["Linear".to_string(), "Stripe".to_string()]
+        vec!["Spec-SSOT".to_string()]
     } else {
         reference_apps
             .iter()
@@ -670,66 +767,104 @@ pub fn generate_default_brand_proposals(
             .cloned()
             .collect()
     };
-    let is_vi = locale.eq_ignore_ascii_case("vi");
-    let presets = [
+
+    let seed_key = format!(
+        "{}|{}|{}",
+        seed.project_name.trim(),
+        refs.join(","),
+        requested_modes.join(",")
+    );
+    let anchor_oklch = seed
+        .confirmed_accent_hex
+        .as_deref()
+        .and_then(|hex| hex_to_oklch(hex).ok());
+
+    let base_hue = anchor_oklch
+        .map(|c| c.h)
+        .unwrap_or_else(|| deterministic_seed_hue_deg(&seed_key, 0.0));
+    let base_chroma = anchor_oklch.map(|c| c.c).unwrap_or(0.14);
+
+    let is_vi = locale.trim().to_ascii_lowercase().starts_with("vi");
+    let heading_font = seed
+        .font_heading
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Inter, system-ui, sans-serif".to_string());
+    let body_font = seed
+        .font_body
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Inter, system-ui, sans-serif".to_string());
+    let mono_font = seed
+        .font_mono
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "JetBrains Mono, monospace".to_string());
+
+    let directions = [
         (
-            "brand-atelier-precision",
+            "brand-spec-primary",
             if is_vi {
-                "Atelier Chuẩn Xác"
+                "Chuẩn Spec Thương Hiệu"
             } else {
-                "Precision Atelier"
+                "Spec-Aligned Primary"
             },
             if is_vi {
-                "Nhấn mạnh hệ phân cấp rõ ràng, đường biên 1px sắc nét và khoảng thở cân bằng cho màn hình nghiệp vụ."
+                "Đồng bộ trực tiếp dải màu OKLCH từ Living Spec của dự án, bảo đảm tương phản WCAG AA trên mọi chế độ xem."
             } else {
-                "Emphasizes crisp 1px hierarchy, tabular clarity, and balanced rhythm for high-trust operational flows."
+                "Derived directly from project Living Spec OKLCH anchors with WCAG AA contrast verified across all declared modes."
             },
-            "#1D4ED8",
-            "#93C5FD",
+            0.0_f64,
+            1.0_f64,
             RadiusScale::Balanced,
             DensityScale::Comfortable,
         ),
         (
-            "brand-editorial-warmth",
+            "brand-spec-editorial",
             if is_vi {
-                "Biên Tập Ấm Áp"
+                "Biên Tập Cân Bằng"
             } else {
-                "Editorial Studio"
+                "Editorial Harmonic"
             },
             if is_vi {
-                "Bề mặt ấm dịu mắt kết hợp chữ tiêu đề sắc sảo, tối ưu trải nghiệm đọc lâu dài và trình bày."
+                "Chuyển sắc hài hòa (+32° OKLCH) với khoảng thở rộng cho luồng đọc và trình bày dữ liệu."
             } else {
-                "Warm tactile surfaces paired with refined typography for sustained reading and executive storytelling."
+                "Harmonic analogous OKLCH shift (+32°) with airy spatial rhythm for reading and analytical surfaces."
             },
-            "#0F766E",
-            "#5EEAD4",
+            32.0_f64,
+            0.88_f64,
             RadiusScale::Soft,
             DensityScale::Airy,
         ),
         (
-            "brand-kinetic-signal",
+            "brand-spec-kinetic",
             if is_vi {
-                "Tín Hiệu Mật Độ Cao"
+                "Tương Phản Tác Vụ"
             } else {
-                "Kinetic Signal"
+                "Operational Contrast"
             },
             if is_vi {
-                "Bố cục gọn mật độ cao, góc bo dứt khoát và điểm nhấn tương phản mạnh cho thao tác tốc độ."
+                "Chuyển sắc tương phản có kiểm soát (-28° OKLCH), mật độ gọn và góc bo sắc nét cho thao tác nhanh."
             } else {
-                "High-density layout with sharp geometry and unmistakable action contrast for rapid operator workflows."
+                "Controlled complementary OKLCH accent (-28°), crisp geometry, and compact density for rapid workflows."
             },
-            "#B45309",
-            "#FCD34D",
+            332.0_f64,
+            1.05_f64,
             RadiusScale::Sharp,
             DensityScale::Compact,
         ),
     ];
 
-    let mut out = Vec::with_capacity(presets.len());
-    for (id, name, rationale, accent, dark_accent, radius, density) in presets {
+    let mut out = Vec::with_capacity(directions.len());
+    for (id, name, rationale, hue_shift, chroma_scale, radius, density) in directions {
+        let proposal_hue = (base_hue + hue_shift) % 360.0;
+        let proposal_chroma = (base_chroma * chroma_scale).clamp(0.05, 0.21);
         let modes = requested_modes
             .iter()
-            .map(|m| palette_for_mode(m, accent, dark_accent))
+            .map(|m| {
+                let overrides = seed.mode_token_overrides.get(m);
+                derive_mode_tokens_from_oklch_seed(m, proposal_hue, proposal_chroma, overrides)
+            })
             .collect();
         let raw = BrandProposalV1 {
             id: id.to_string(),
@@ -738,9 +873,9 @@ pub fn generate_default_brand_proposals(
             inspiration_refs: refs.clone(),
             theme_modes: modes,
             font_pairing: FontPairing {
-                heading: "Inter, system-ui, sans-serif".to_string(),
-                body: "Inter, system-ui, sans-serif".to_string(),
-                mono: "JetBrains Mono, monospace".to_string(),
+                heading: heading_font.clone(),
+                body: body_font.clone(),
+                mono: mono_font.clone(),
             },
             radius_scale: radius,
             density,
@@ -750,4 +885,18 @@ pub fn generate_default_brand_proposals(
         out.push(validated);
     }
     Ok(out)
+}
+
+/// Generates 3 deterministic spec-driven `BrandProposalV1` proposals strictly matching `requested_modes`.
+pub fn generate_default_brand_proposals(
+    reference_apps: &[String],
+    requested_modes: &[String],
+    locale: &str,
+) -> Result<Vec<BrandProposalV1>, HtmlForgeError> {
+    generate_spec_driven_brand_proposals(
+        &SpecBrandSeed::default(),
+        reference_apps,
+        requested_modes,
+        locale,
+    )
 }

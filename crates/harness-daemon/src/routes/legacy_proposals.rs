@@ -271,6 +271,12 @@ pub struct CreateSnapshotRequest {
     pub files: Vec<SnapshotFileItemDto>,
     #[serde(default)]
     pub metadata: Option<std::collections::HashMap<String, String>>,
+    #[serde(default)]
+    pub waiver_ids: Vec<String>,
+    #[serde(default)]
+    pub refactored_screen_ids: Vec<String>,
+    #[serde(default)]
+    pub updated_spec_keys: Vec<String>,
     #[serde(default, alias = "proposal_id")]
     pub proposal_id: Option<String>,
     #[serde(default, alias = "parent_snapshot_id")]
@@ -301,6 +307,8 @@ pub struct VersionSnapshotDto {
     #[serde(alias = "projectId")]
     pub project_id: Uuid,
     pub version_tag: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_tag: Option<String>,
     pub label: String,
     pub description: String,
     pub trigger: String,
@@ -309,6 +317,12 @@ pub struct VersionSnapshotDto {
     pub files: Vec<SnapshotFileItemDto>,
     #[serde(default)]
     pub metadata: Option<std::collections::HashMap<String, String>>,
+    #[serde(default)]
+    pub waiver_ids: Vec<String>,
+    #[serde(default)]
+    pub refactored_screen_ids: Vec<String>,
+    #[serde(default)]
+    pub updated_spec_keys: Vec<String>,
     #[serde(default)]
     pub proposal_id: Option<String>,
     #[serde(default)]
@@ -608,9 +622,6 @@ fn has_forbidden_dynamic_execution_pattern(patch: &str) -> bool {
 }
 
 fn has_type_mismatch(patch: &str) -> bool {
-    if patch.contains("TYPE_ERROR_TRIGGER") || patch.contains("SYNTAX_ERROR_TRIGGER") {
-        return true;
-    }
     for line in patch.lines() {
         let t = line.trim();
         let target = if let Some(stripped) = t.strip_prefix('+') {
@@ -702,9 +713,6 @@ fn has_type_mismatch(patch: &str) -> bool {
 
 fn has_syntax_errors(files: &[FileDiffItemDto]) -> bool {
     for f in files {
-        if f.patch.contains("SYNTAX_ERROR_TRIGGER") {
-            return true;
-        }
         let added_lines: Vec<&str> = f
             .patch
             .lines()
@@ -960,9 +968,6 @@ fn has_missing_relative_imports_with_context(
     }
 
     for f in files {
-        if f.patch.contains("MISSING_IMPORT_TRIGGER") {
-            return true;
-        }
         if f.status.eq_ignore_ascii_case("deleted") {
             continue;
         }
@@ -3636,6 +3641,82 @@ fn append_execution_event_tx(
     Ok(event_id)
 }
 
+fn derive_snapshot_spec_and_screen_refs(
+    files: &[SnapshotFileItemDto],
+) -> (Vec<String>, Vec<String>) {
+    let mut updated_spec_keys = std::collections::BTreeSet::new();
+    let mut refactored_screen_ids = std::collections::BTreeSet::new();
+
+    for f in files {
+        let normalized = f.path.trim().replace('\\', "/");
+        if let Some(spec_key) = extract_hidden_spec_key_from_snapshot_path(&normalized) {
+            updated_spec_keys.insert(spec_key.to_string());
+            continue;
+        }
+        let lower = normalized.to_ascii_lowercase();
+        if (lower.ends_with(".html") || lower.ends_with(".htm"))
+            && !lower.starts_with(".cowok-design/specs/")
+            && !lower.starts_with("product/specs/")
+        {
+            if let Some(stem) = Path::new(&normalized)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                refactored_screen_ids.insert(stem.to_string());
+            }
+        }
+    }
+
+    (
+        refactored_screen_ids.into_iter().collect(),
+        updated_spec_keys.into_iter().collect(),
+    )
+}
+
+fn populate_snapshot_waiver_ids(conn: &rusqlite::Connection, snap: &mut VersionSnapshotDto) {
+    let table_exists: bool = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'design_exception_waivers'",
+            [],
+            |_| Ok(()),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .is_some();
+    if !table_exists {
+        return;
+    }
+    let snap_uuid = snap.id.to_string();
+    let snap_tag = snap.snapshot_tag.as_deref();
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT id FROM design_exception_waivers
+         WHERE tenant_id = ?1 AND project_id = ?2
+           AND (snapshot_id = ?3 OR (?4 IS NOT NULL AND snapshot_id = ?4))
+         ORDER BY created_at ASC",
+    ) {
+        if let Ok(rows) = stmt.query_map(
+            params![
+                snap.tenant_id,
+                snap.project_id.to_string(),
+                snap_uuid,
+                snap_tag
+            ],
+            |r| r.get::<_, String>(0),
+        ) {
+            let mut ids: Vec<String> = rows.flatten().collect();
+            for existing in &snap.waiver_ids {
+                if !ids.contains(existing) {
+                    ids.push(existing.clone());
+                }
+            }
+            snap.waiver_ids = ids;
+        }
+    }
+}
+
 fn map_snapshot_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<VersionSnapshotDto> {
     let id_str: String = row.get(0)?;
     let proj_id_str: String = row.get(1)?;
@@ -3650,18 +3731,25 @@ fn map_snapshot_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<VersionSnapshot
     let proposal_id: Option<String> = row.get(10)?;
     let parent_snapshot_id: Option<String> = row.get(11)?;
     let chat_artifact_snapshot_id: Option<String> = row.get(12)?;
+    let snapshot_tag: Option<String> = row.get(13).ok().flatten();
+    let files: Vec<SnapshotFileItemDto> = serde_json::from_str(&files_json).unwrap_or_default();
+    let (refactored_screen_ids, updated_spec_keys) = derive_snapshot_spec_and_screen_refs(&files);
 
     Ok(VersionSnapshotDto {
         id: Uuid::parse_str(&id_str).unwrap_or_else(|_| Uuid::nil()),
         tenant_id,
         project_id: Uuid::parse_str(&proj_id_str).unwrap_or_else(|_| Uuid::nil()),
         version_tag,
+        snapshot_tag,
         label,
         description,
         trigger,
         tree_sha256,
-        files: serde_json::from_str(&files_json).unwrap_or_default(),
+        files,
         metadata: None,
+        waiver_ids: Vec::new(),
+        refactored_screen_ids,
+        updated_spec_keys,
         proposal_id,
         parent_snapshot_id,
         chat_artifact_snapshot_id,
@@ -3715,17 +3803,22 @@ pub(super) async fn handle_get_snapshot(
 
     let found = tokio::task::spawn_blocking(move || {
         let conn = project_registry.pool().connection()?;
-        conn.query_row(
-            "SELECT id, project_id, tenant_id, version_tag, label, description,
-                    trigger, tree_sha256, files_json, created_at,
-                    proposal_id, parent_snapshot_id, chat_artifact_snapshot_id
-             FROM version_snapshots
-             WHERE id = ?1 AND project_id = ?2 AND tenant_id = ?3",
-            params![snapshot_id.to_string(), project_id.to_string(), tenant_id],
-            map_snapshot_row,
-        )
-        .optional()
-        .map_err(|e| map_sqlite_error(e, "get_snapshot_by_id"))
+        let mut snap = conn
+            .query_row(
+                "SELECT id, project_id, tenant_id, version_tag, label, description,
+                        trigger, tree_sha256, files_json, created_at,
+                        proposal_id, parent_snapshot_id, chat_artifact_snapshot_id, snapshot_tag
+                 FROM version_snapshots
+                 WHERE id = ?1 AND project_id = ?2 AND tenant_id = ?3",
+                params![snapshot_id.to_string(), project_id.to_string(), tenant_id],
+                map_snapshot_row,
+            )
+            .optional()
+            .map_err(|e| map_sqlite_error(e, "get_snapshot_by_id"))?;
+        if let Some(ref mut s) = snap {
+            populate_snapshot_waiver_ids(&conn, s);
+        }
+        Ok::<_, HarnessError>(snap)
     })
     .await
     .map_err(|e| {
@@ -3858,7 +3951,7 @@ pub(super) async fn handle_list_snapshots(
             .prepare(
                 "SELECT id, project_id, tenant_id, version_tag, label, description,
                         trigger, tree_sha256, files_json, created_at,
-                        proposal_id, parent_snapshot_id, chat_artifact_snapshot_id
+                        proposal_id, parent_snapshot_id, chat_artifact_snapshot_id, snapshot_tag
                  FROM version_snapshots
                  WHERE project_id = ?1 AND tenant_id = ?2
                  ORDER BY created_at ASC",
@@ -3869,7 +3962,9 @@ pub(super) async fn handle_list_snapshots(
             .map_err(|e| map_sqlite_error(e, "query_list_snapshots"))?;
         let mut out = Vec::new();
         for r in rows {
-            out.push(r.map_err(|e| map_sqlite_error(e, "row_list_snapshots"))?);
+            let mut snap = r.map_err(|e| map_sqlite_error(e, "row_list_snapshots"))?;
+            populate_snapshot_waiver_ids(&conn, &mut snap);
+            out.push(snap);
         }
         Ok::<_, HarnessError>(out)
     })
@@ -4103,8 +4198,36 @@ fn collect_live_snapshot_files(
                 .map_err(map_error_to_response)?
             {
                 if let Ok(content) = String::from_utf8(bytes) {
-                    let rel = format!("product/specs/{}", spec_key.as_str());
+                    let rel = format!(".cowok-design/specs/{}", spec_key.as_str());
                     if !is_secret_path(&rel) && seen.insert(rel.clone()) {
+                        files.push(SnapshotFileItemDto {
+                            path: rel,
+                            content,
+                            sha256: None,
+                            size_bytes: None,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // Story 17.3 AC-04: Also include persisted V25 hidden_spec_documents under `.cowok-design/specs/`
+    // (covering 01_PRODUCT_BRIEF.md .. 09_QA_ACCEPTANCE.md including Approved User Design Exceptions).
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT spec_key, content_markdown FROM hidden_spec_documents
+         WHERE project_id = ?1 ORDER BY spec_key ASC",
+    ) {
+        if let Ok(rows) = stmt.query_map(params![project_id.to_string()], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        }) {
+            for (raw_key, content) in rows.flatten() {
+                if let Ok(spec_key) = CanonicalSpecKey::parse_hidden_key(&raw_key) {
+                    let rel = format!(".cowok-design/specs/{}", spec_key.as_str());
+                    if !content.trim().is_empty()
+                        && !is_secret_path(&rel)
+                        && seen.insert(rel.clone())
+                    {
                         files.push(SnapshotFileItemDto {
                             path: rel,
                             content,
@@ -4229,6 +4352,7 @@ pub(super) async fn handle_create_snapshot(
             .unwrap_or_else(|| format!("v1.{}.0", existing_count + 1));
         let mut effective_turn_snap_id = chat_artifact_snapshot_id.clone();
 
+        let snapshot_tag = format!("{version_tag}-{}", &snapshot_id.to_string()[..8]);
         retry_on_busy_053("insert_version_snapshot", || {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if effective_turn_snap_id.is_none() {
@@ -4255,7 +4379,7 @@ pub(super) async fn handle_create_snapshot(
                 params![
                     snapshot_id.to_string(),
                     project_id.to_string(),
-                    format!("{version_tag}-{}", &snapshot_id.to_string()[..8]),
+                    snapshot_tag,
                     tree_sha256,
                     tenant_id,
                     version_tag,
@@ -4302,22 +4426,40 @@ pub(super) async fn handle_create_snapshot(
             tx.commit()
         })?;
 
-        Ok::<_, Response>(VersionSnapshotDto {
+        let (derived_screens, derived_specs) =
+            derive_snapshot_spec_and_screen_refs(&normalized_files);
+        let refactored_screen_ids = if req.refactored_screen_ids.is_empty() {
+            derived_screens
+        } else {
+            req.refactored_screen_ids
+        };
+        let updated_spec_keys = if req.updated_spec_keys.is_empty() {
+            derived_specs
+        } else {
+            req.updated_spec_keys
+        };
+        let mut created_dto = VersionSnapshotDto {
             id: snapshot_id,
             tenant_id,
             project_id,
             version_tag,
+            snapshot_tag: Some(snapshot_tag),
             label: req.label,
             description: req.description,
             trigger: req.trigger,
             tree_sha256,
             files: normalized_files,
             metadata: req.metadata,
+            waiver_ids: req.waiver_ids,
+            refactored_screen_ids,
+            updated_spec_keys,
             proposal_id,
             parent_snapshot_id,
             chat_artifact_snapshot_id: effective_turn_snap_id,
             created_at: now,
-        })
+        };
+        populate_snapshot_waiver_ids(&conn, &mut created_dto);
+        Ok::<_, Response>(created_dto)
     })
     .await
     .map_err(|e| {
@@ -4586,6 +4728,180 @@ fn apply_files_to_disk_jail(
     Ok(())
 }
 
+fn extract_hidden_spec_key_from_snapshot_path(rel_path: &str) -> Option<&'static str> {
+    let norm = rel_path.trim().replace('\\', "/");
+    let file_name = norm
+        .strip_prefix(".cowok-design/specs/")
+        .or_else(|| norm.strip_prefix("product/specs/"))?;
+    CanonicalSpecKey::parse(file_name)
+        .ok()
+        .map(|k| k.hidden_spec_key())
+}
+
+fn sync_hidden_specs_from_snapshot_files_tx(
+    tx: &rusqlite::Transaction<'_>,
+    tenant_id: &str,
+    project_id: Uuid,
+    files: &[SnapshotFileItemDto],
+    now_ms: i64,
+) -> Result<(), rusqlite::Error> {
+    let pid_str = project_id.to_string();
+    let table_exists: bool = tx
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'hidden_spec_documents'",
+            [],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if !table_exists {
+        return Ok(());
+    }
+    let mut present_spec_keys: HashSet<&'static str> = HashSet::new();
+    for f in files {
+        let Some(hidden_key) = extract_hidden_spec_key_from_snapshot_path(&f.path) else {
+            continue;
+        };
+        present_spec_keys.insert(hidden_key);
+        let sha = format!("{:x}", Sha256::digest(f.content.as_bytes()));
+        tx.execute(
+            "INSERT INTO hidden_spec_documents (
+                id, tenant_id, project_id, spec_key, revision, content_sha256, content_markdown, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7)
+             ON CONFLICT(tenant_id, project_id, spec_key) DO UPDATE SET
+                revision = revision + 1,
+                content_sha256 = excluded.content_sha256,
+                content_markdown = excluded.content_markdown,
+                updated_at = excluded.updated_at",
+            params![
+                Uuid::new_v4().to_string(),
+                tenant_id,
+                pid_str,
+                hidden_key,
+                sha,
+                f.content,
+                now_ms,
+            ],
+        )?;
+    }
+    if !present_spec_keys.is_empty() {
+        let existing_keys: Vec<String> = {
+            let mut stmt = tx.prepare(
+                "SELECT spec_key FROM hidden_spec_documents WHERE tenant_id = ?1 AND project_id = ?2",
+            )?;
+            let rows = stmt.query_map(params![tenant_id, pid_str], |r| r.get::<_, String>(0))?;
+            rows.filter_map(Result::ok).collect()
+        };
+        for existing_key in existing_keys {
+            if !present_spec_keys.contains(existing_key.as_str()) {
+                tx.execute(
+                    "DELETE FROM hidden_spec_documents
+                     WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = ?3",
+                    params![tenant_id, pid_str, existing_key],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn invalidate_compiled_spec_constraints_tx(
+    tx: &rusqlite::Transaction<'_>,
+    tenant_id: &str,
+    project_id: Uuid,
+) -> Result<(), rusqlite::Error> {
+    let table_exists: bool = tx
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'compiled_spec_constraints'",
+            [],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if !table_exists {
+        return Ok(());
+    }
+    tx.execute(
+        "DELETE FROM compiled_spec_constraints WHERE tenant_id = ?1 AND project_id = ?2",
+        params![tenant_id, project_id.to_string()],
+    )?;
+    Ok(())
+}
+
+fn revoke_waivers_after_snapshot_tx(
+    tx: &rusqlite::Transaction<'_>,
+    tenant_id: &str,
+    project_id: Uuid,
+    target_snapshot_id: Uuid,
+    target_created_ms: i64,
+) -> Result<Vec<String>, rusqlite::Error> {
+    let table_exists: bool = tx
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'design_exception_waivers'",
+            [],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if !table_exists {
+        return Ok(Vec::new());
+    }
+    let pid_str = project_id.to_string();
+    let target_snap_str = target_snapshot_id.to_string();
+    let ids: Vec<String> = {
+        let mut stmt = tx.prepare(
+            "SELECT id FROM design_exception_waivers
+             WHERE tenant_id = ?1 AND project_id = ?2 AND status = 'ACTIVE'
+               AND (snapshot_id IS NULL OR snapshot_id != ?3)
+               AND created_at >= ?4",
+        )?;
+        let rows = stmt.query_map(
+            params![tenant_id, pid_str, target_snap_str, target_created_ms],
+            |r| r.get::<_, String>(0),
+        )?;
+        rows.filter_map(Result::ok).collect()
+    };
+    for wid in &ids {
+        tx.execute(
+            "UPDATE design_exception_waivers SET status = 'REVOKED_BY_REVERT'
+             WHERE id = ?1 AND tenant_id = ?2 AND project_id = ?3 AND status = 'ACTIVE'",
+            params![wid, tenant_id, pid_str],
+        )?;
+    }
+    Ok(ids)
+}
+
+fn restore_compensated_waivers_tx(
+    tx: &rusqlite::Transaction<'_>,
+    tenant_id: &str,
+    project_id: Uuid,
+    revoked_waiver_ids: &[String],
+) -> Result<(), rusqlite::Error> {
+    if revoked_waiver_ids.is_empty() {
+        return Ok(());
+    }
+    let table_exists: bool = tx
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'design_exception_waivers'",
+            [],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if !table_exists {
+        return Ok(());
+    }
+    let pid_str = project_id.to_string();
+    for wid in revoked_waiver_ids {
+        tx.execute(
+            "UPDATE design_exception_waivers SET status = 'ACTIVE'
+             WHERE id = ?1 AND tenant_id = ?2 AND project_id = ?3 AND status = 'REVOKED_BY_REVERT'",
+            params![wid, tenant_id, pid_str],
+        )?;
+    }
+    Ok(())
+}
+
 fn update_revert_journal_status(
     conn: &mut rusqlite::Connection,
     event_id: &str,
@@ -4593,12 +4909,14 @@ fn update_revert_journal_status(
     target_snapshot_id: Uuid,
     safety_snapshot_id: Uuid,
     target_tree_sha256: &str,
+    revoked_waiver_ids: &[String],
 ) -> Result<(), Response> {
     let payload = serde_json::json!({
         "status": status,
         "target_snapshot_id": target_snapshot_id.to_string(),
         "safety_snapshot_id": safety_snapshot_id.to_string(),
         "target_tree_sha256": target_tree_sha256,
+        "revoked_waiver_ids": revoked_waiver_ids,
     })
     .to_string();
     retry_on_busy_053("update_revert_journal", || {
@@ -4611,7 +4929,7 @@ fn update_revert_journal_status(
     })
 }
 
-fn reconcile_incomplete_revert_journals(
+pub fn reconcile_incomplete_revert_journals(
     conn: &mut rusqlite::Connection,
     canon_project_root: &Path,
     project_id: Uuid,
@@ -4661,7 +4979,29 @@ fn reconcile_incomplete_revert_journals(
                 .get("target_tree_sha256")
                 .and_then(|s| s.as_str())
                 .unwrap_or("");
+            let revoked_waiver_ids: Vec<String> = val
+                .get("revoked_waiver_ids")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|item| item.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let now_ms = chrono::Utc::now().timestamp_millis();
             if apply_files_to_disk_jail(canon_project_root, &[], &committed_files).is_ok() {
+                let _ = retry_on_busy_053("reconcile_sync_specs_and_invalidate", || {
+                    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                    sync_hidden_specs_from_snapshot_files_tx(
+                        &tx,
+                        tenant_id,
+                        project_id,
+                        &committed_files,
+                        now_ms,
+                    )?;
+                    invalidate_compiled_spec_constraints_tx(&tx, tenant_id, project_id)?;
+                    tx.commit()
+                });
                 update_revert_journal_status(
                     conn,
                     &event_id,
@@ -4669,20 +5009,88 @@ fn reconcile_incomplete_revert_journals(
                     target_id,
                     safety_id,
                     sha,
+                    &revoked_waiver_ids,
                 )?;
             } else {
+                let now_str = chrono::Utc::now().to_rfc3339();
+                let safety_files_opt: Option<Vec<SnapshotFileItemDto>> = if safety_id != Uuid::nil()
+                {
+                    conn.query_row(
+                        "SELECT files_json FROM version_snapshots
+                         WHERE id = ?1 AND project_id = ?2 AND tenant_id = ?3",
+                        params![safety_id.to_string(), project_id.to_string(), tenant_id],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()
+                    .ok()
+                    .flatten()
+                    .and_then(|json_raw| {
+                        serde_json::from_str::<Vec<SnapshotFileItemDto>>(&json_raw).ok()
+                    })
+                } else {
+                    None
+                };
+
+                let db_comp_ok =
+                    retry_on_busy_053("reconcile_compensate_safety_and_waivers", || {
+                        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                        if let Some(ref safety_files) = safety_files_opt {
+                            rewrite_workspace_files_tx(&tx, project_id, safety_files, &now_str)?;
+                            sync_hidden_specs_from_snapshot_files_tx(
+                                &tx,
+                                tenant_id,
+                                project_id,
+                                safety_files,
+                                now_ms,
+                            )?;
+                        }
+                        restore_compensated_waivers_tx(
+                            &tx,
+                            tenant_id,
+                            project_id,
+                            &revoked_waiver_ids,
+                        )?;
+                        invalidate_compiled_spec_constraints_tx(&tx, tenant_id, project_id)?;
+                        tx.commit()
+                    })
+                    .is_ok();
+
+                let disk_comp_ok = match safety_files_opt.as_deref() {
+                    Some(safety_files) => restore_safety_files_to_disk(
+                        canon_project_root,
+                        safety_files,
+                        &committed_files,
+                    )
+                    .is_ok(),
+                    None => false,
+                };
+
+                let next_status = if db_comp_ok && disk_comp_ok {
+                    "COMPENSATED"
+                } else {
+                    "COMPENSATION_FAILED"
+                };
                 update_revert_journal_status(
                     conn,
                     &event_id,
-                    "COMPENSATION_FAILED",
+                    next_status,
                     target_id,
                     safety_id,
                     sha,
+                    &revoked_waiver_ids,
                 )?;
                 return Err(json_err_resp(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    "DISK_REVERT_COMPENSATION_FAILED",
-                    "Failed reconciling incomplete revert journal to disk",
+                    if next_status == "COMPENSATED" {
+                        "DISK_REVERT_COMPENSATED"
+                    } else {
+                        "DISK_REVERT_COMPENSATION_FAILED"
+                    },
+                    if next_status == "COMPENSATED" {
+                        "Failed reconciling incomplete revert journal to disk; workspace, hidden specs, and waivers compensated back to safety snapshot"
+                    } else {
+                        "Failed reconciling incomplete revert journal to disk"
+                    },
                 ));
             }
         }
@@ -4696,11 +5104,11 @@ fn load_revert_target_snapshot(
     tenant_id: &str,
     snapshot_id: Uuid,
 ) -> Result<Option<VersionSnapshotDto>, Response> {
-    let vs: Option<VersionSnapshotDto> = conn
+    let mut vs: Option<VersionSnapshotDto> = conn
         .query_row(
             "SELECT id, project_id, tenant_id, version_tag, label, description,
                     trigger, tree_sha256, files_json, created_at,
-                    proposal_id, parent_snapshot_id, chat_artifact_snapshot_id
+                    proposal_id, parent_snapshot_id, chat_artifact_snapshot_id, snapshot_tag
              FROM version_snapshots
              WHERE id = ?1 AND project_id = ?2 AND tenant_id = ?3",
             params![snapshot_id.to_string(), project_id.to_string(), tenant_id],
@@ -4708,7 +5116,8 @@ fn load_revert_target_snapshot(
         )
         .optional()
         .map_err(|e| map_error_to_response(map_sqlite_error(e, "load_target_snapshot")))?;
-    if vs.is_some() {
+    if let Some(ref mut snap) = vs {
+        populate_snapshot_waiver_ids(conn, snap);
         return Ok(vs);
     }
     let turn_row: Option<(String, String, i64)> = conn
@@ -4742,17 +5151,22 @@ fn load_revert_target_snapshot(
             "Turn snapshot manifest contains zero restorable files",
         ));
     }
+    let (refactored_screen_ids, updated_spec_keys) = derive_snapshot_spec_and_screen_refs(&files);
     Ok(Some(VersionSnapshotDto {
         id: snapshot_id,
         tenant_id: tenant_id.to_string(),
         project_id,
         version_tag: "turn-snapshot".to_string(),
+        snapshot_tag: None,
         label: "Turn Snapshot".to_string(),
         description: String::new(),
         trigger: "turn_receipt".to_string(),
         tree_sha256: content_hash,
         files,
         metadata: None,
+        waiver_ids: Vec::new(),
+        refactored_screen_ids,
+        updated_spec_keys,
         proposal_id: None,
         parent_snapshot_id: None,
         chat_artifact_snapshot_id: Some(snapshot_id.to_string()),
@@ -4786,9 +5200,10 @@ fn restore_safety_files_to_disk(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn compensate_failed_revert_swap(
+pub fn compensate_failed_revert_swap(
     conn: &mut rusqlite::Connection,
     canon_project_root: &Path,
+    tenant_id: &str,
     project_id: Uuid,
     event_id: &str,
     snapshot_id: Uuid,
@@ -4796,11 +5211,16 @@ fn compensate_failed_revert_swap(
     safety_files: &[SnapshotFileItemDto],
     target_files: &[SnapshotFileItemDto],
     target_tree_sha: &str,
+    revoked_waiver_ids: &[String],
 ) -> Response {
     let now_str = chrono::Utc::now().to_rfc3339();
+    let now_ms = chrono::Utc::now().timestamp_millis();
     let db_res = retry_on_busy_053("compensate_revert_db", || {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         rewrite_workspace_files_tx(&tx, project_id, safety_files, &now_str)?;
+        restore_compensated_waivers_tx(&tx, tenant_id, project_id, revoked_waiver_ids)?;
+        sync_hidden_specs_from_snapshot_files_tx(&tx, tenant_id, project_id, safety_files, now_ms)?;
+        invalidate_compiled_spec_constraints_tx(&tx, tenant_id, project_id)?;
         tx.commit()
     });
     if db_res.is_err()
@@ -4813,6 +5233,7 @@ fn compensate_failed_revert_swap(
             snapshot_id,
             safety_id,
             target_tree_sha,
+            revoked_waiver_ids,
         );
         return json_err_resp(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -4827,6 +5248,7 @@ fn compensate_failed_revert_swap(
         snapshot_id,
         safety_id,
         target_tree_sha,
+        revoked_waiver_ids,
     );
     json_err_resp(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -4914,16 +5336,12 @@ fn execute_revert_tx(
     target: &VersionSnapshotDto,
     node_restores: &[NodeRestorePayload],
     now: &str,
-) -> Result<String, Response> {
+) -> Result<(String, Vec<String>), Response> {
     let safety_tag = format!("safety-backup-{}", &safety_id.to_string()[..8]);
     let now_ms = chrono::Utc::now().timestamp_millis();
-    let journal_payload = serde_json::json!({
-        "status": "PENDING_DISK_SWAP",
-        "target_snapshot_id": snapshot_id.to_string(),
-        "safety_snapshot_id": safety_id.to_string(),
-        "target_tree_sha256": target.tree_sha256,
-    })
-    .to_string();
+    let target_created_ms = chrono::DateTime::parse_from_rfc3339(&target.created_at)
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or(0);
     retry_on_busy_053("revert_version_snapshot", || {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
@@ -4949,6 +5367,29 @@ fn execute_revert_tx(
         )?;
         insert_restored_nodes_tx(&tx, tenant_id, project_id, node_restores, now_ms)?;
         rewrite_workspace_files_tx(&tx, project_id, &target.files, now)?;
+        let revoked_waiver_ids = revoke_waivers_after_snapshot_tx(
+            &tx,
+            tenant_id,
+            project_id,
+            snapshot_id,
+            target_created_ms,
+        )?;
+        sync_hidden_specs_from_snapshot_files_tx(
+            &tx,
+            tenant_id,
+            project_id,
+            &target.files,
+            now_ms,
+        )?;
+        invalidate_compiled_spec_constraints_tx(&tx, tenant_id, project_id)?;
+        let journal_payload = serde_json::json!({
+            "status": "PENDING_DISK_SWAP",
+            "target_snapshot_id": snapshot_id.to_string(),
+            "safety_snapshot_id": safety_id.to_string(),
+            "target_tree_sha256": target.tree_sha256,
+            "revoked_waiver_ids": revoked_waiver_ids,
+        })
+        .to_string();
         let journal_event_id = append_execution_event_tx(
             &tx,
             tenant_id,
@@ -4958,7 +5399,7 @@ fn execute_revert_tx(
             now_ms,
         )?;
         tx.commit()?;
-        Ok(journal_event_id)
+        Ok((journal_event_id, revoked_waiver_ids))
     })
 }
 
@@ -5025,7 +5466,7 @@ pub(super) async fn handle_revert_snapshot(
                 .map_err(map_error_to_response)?;
         }
 
-        let journal_event_id = execute_revert_tx(
+        let (journal_event_id, revoked_waiver_ids) = execute_revert_tx(
             &mut conn,
             project_id,
             &tenant_id,
@@ -5043,6 +5484,7 @@ pub(super) async fn handle_revert_snapshot(
             return Err(compensate_failed_revert_swap(
                 &mut conn,
                 &canon_project_root,
+                &tenant_id,
                 project_id,
                 &journal_event_id,
                 snapshot_id,
@@ -5050,6 +5492,7 @@ pub(super) async fn handle_revert_snapshot(
                 &safety_files,
                 &target.files,
                 &target.tree_sha256,
+                &revoked_waiver_ids,
             ));
         }
         drop(staging_guard);
@@ -5060,6 +5503,7 @@ pub(super) async fn handle_revert_snapshot(
             snapshot_id,
             safety_id,
             &target.tree_sha256,
+            &revoked_waiver_ids,
         )?;
 
         Ok(RevertResultDto {
@@ -5566,18 +6010,52 @@ fn collect_exportable_files(
     }
 
     for spec_key in CanonicalSpecKey::ALL {
-        if project_registry
+        let rel = format!(".cowok-design/specs/{}", spec_key.as_str());
+        if is_secret_path(&rel) {
+            continue;
+        }
+        let in_project_specs = project_registry
             .get_spec(project_id, spec_key)
             .map_err(map_error_to_response)?
-            .is_some()
-        {
+            .is_some();
+        if in_project_specs {
             if let Some(bytes) = read_jailed_spec_bytes(canon_project_root, spec_key)
                 .map_err(map_error_to_response)?
             {
-                let rel = format!("product/specs/{}", spec_key.as_str());
-                if !is_secret_path(&rel) && seen.insert(rel.clone()) {
+                if seen.insert(rel.clone()) {
                     out.push((rel, bytes));
                 }
+                continue;
+            }
+        }
+
+        // Bidirectional split-brain fallback: check V25 `hidden_spec_documents` if `project_specs`
+        // has not been populated yet, verifying path jail on `.cowok-design/specs/<canonical>`.
+        let hidden_md: Option<String> = conn
+            .query_row(
+                "SELECT content_markdown
+                 FROM hidden_spec_documents
+                 WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = ?3",
+                params![
+                    tenant_id,
+                    project_id.to_string(),
+                    spec_key.hidden_spec_key()
+                ],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| {
+                map_error_to_response(map_sqlite_error(e, "load_hidden_spec_for_export"))
+            })?;
+        if let Some(md) = hidden_md.filter(|s| !s.trim().is_empty()) {
+            verify_disk_path_not_escaping_jail(canon_project_root, &rel)
+                .map_err(map_error_to_response)?;
+            let bytes = read_jailed_spec_bytes(canon_project_root, spec_key)
+                .map_err(map_error_to_response)?
+                .filter(|b| !b.is_empty())
+                .unwrap_or_else(|| md.into_bytes());
+            if seen.insert(rel.clone()) {
+                out.push((rel, bytes));
             }
         }
     }
@@ -7222,7 +7700,8 @@ mod tests {
         assert!(has_type_mismatch("const n: number = 'hello';"));
         assert!(has_type_mismatch("const flag: boolean = 'true';"));
         assert!(has_type_mismatch("const str: string = getNumericValue();"));
-        assert!(has_type_mismatch("TYPE_ERROR_TRIGGER"));
+        assert!(has_type_mismatch("const count: number = true;"));
+        assert!(has_type_mismatch("const label: string = [1, 2];"));
 
         // Clean types
         assert!(!has_type_mismatch("const x: string = 'valid';"));
@@ -7270,6 +7749,15 @@ mod tests {
             patch: "+import { missing } from './does-not-exist';".to_string(),
         }];
         assert!(has_missing_relative_imports(&missing));
+
+        let missing_dynamic = vec![FileDiffItemDto {
+            path: "src/nested/Lazy.ts".to_string(),
+            status: "added".to_string(),
+            additions: 1,
+            deletions: 0,
+            patch: "+const mod = import('../missing-lazy');".to_string(),
+        }];
+        assert!(has_missing_relative_imports(&missing_dynamic));
 
         let clean = vec![FileDiffItemDto {
             path: "src/Good.ts".to_string(),

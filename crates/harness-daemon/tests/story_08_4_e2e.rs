@@ -1401,10 +1401,10 @@ async fn e2e_round2_audit_remediations_registry_quarantine_promote_and_cron() {
         role: "editor",
     };
 
-    // Seed two builtin skills on disk under canon_root/packages/builtin-skills/skills
+    // Seed two builtin skills on disk under canon_root/packages/design-craft/skills
     let builtins_root = canon_root
         .join("packages")
-        .join("builtin-skills")
+        .join("design-craft")
         .join("skills");
     for (slug, desc) in [
         ("design-taste-and-ux-guard", "Builtin UX guard skill"),
@@ -1491,7 +1491,7 @@ async fn e2e_round2_audit_remediations_registry_quarantine_promote_and_cron() {
     assert!(!scoped_design_id_a.contains(':'));
     assert_eq!(
         reg_arr[0]["sourceRepoUrl"],
-        "builtin://packages/builtin-skills/skills/design-taste-and-ux-guard"
+        "builtin://packages/design-craft/skills/design-taste-and-ux-guard"
     );
     assert_eq!(reg_arr[0]["projectId"], proj_a);
     assert_eq!(reg_arr[0]["sourceType"], "builtin");

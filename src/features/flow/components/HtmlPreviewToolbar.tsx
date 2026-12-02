@@ -16,7 +16,9 @@ import {
   type HtmlToolbarCmsActions,
 } from "./HtmlPreviewCmsActions";
 import {
+  DensityDialControl,
   ExportActionDropdown,
+  LiveStateChipsStrip,
   NARROW_TOOLBAR_BREAKPOINT_PX,
   NARROW_UTILITY_FLOW_BREAKPOINT_PX,
   NARROW_UTILITY_SLIDE_BREAKPOINT_PX,
@@ -25,6 +27,8 @@ import {
   TOOLBAR_BTN_BASE,
   TOOLBAR_ICON_BTN_BASE,
 } from "./HtmlPreviewToolbarControls";
+import type { DensityScalePreset } from "../../../lib/validations/material-vault";
+import type { LiveStageStateChip } from "../utils/sandbox-bridge-protocol";
 
 const ICON_SIZE_SM = 12;
 const ICON_SIZE_MD = 13;
@@ -104,6 +108,10 @@ export interface HtmlPreviewToolbarProps {
   cmsActions?: HtmlToolbarCmsActions;
   isPresenterActive?: boolean;
   onOpenPresenter?: () => void;
+  liveStateChips?: LiveStageStateChip[];
+  onActivateLiveState?: (chip: LiveStageStateChip) => void;
+  densityScale?: DensityScalePreset;
+  onSelectDensityScale?: (scale: DensityScalePreset) => void;
 }
 
 const CMS_WIDE_TOOLBAR_BREAKPOINT_PX = 740;
@@ -359,8 +367,12 @@ const RowTwoIconUtilityStrip: React.FC<HtmlPreviewToolbarProps & { isCompactRowT
   const aspectTitle = `${t("canvas.aspectRatio", "Tỷ lệ khung hình")}: ${aspectLabelMap[p.aspectRatio]} (→ ${aspectLabelMap[nextAspect]})`;
   return (
     <div style={{ ...ROW_STYLE, borderTop: "1px solid var(--border-subtle)", paddingTop: "3px" }}>
-      <SubStateSwitcher activeSubState={p.activeSubState} isReadOnly={p.isReadOnly} isCompact={p.isCompactRowTwo} onSelectSubState={p.onSelectSubState} />
+      <div style={{ display: "flex", alignItems: "center", gap: "4px", minWidth: 0, overflow: "hidden" }}>
+        <SubStateSwitcher activeSubState={p.activeSubState} isReadOnly={p.isReadOnly} isCompact={p.isCompactRowTwo} onSelectSubState={p.onSelectSubState} />
+        <LiveStateChipsStrip chips={p.liveStateChips} isReadOnly={p.isReadOnly} onActivateChip={p.onActivateLiveState} />
+      </div>
       <div style={{ display: "flex", alignItems: "center", gap: "4px", flexWrap: "nowrap", flexShrink: 0 }}>
+        <DensityDialControl densityScale={p.densityScale} isReadOnly={p.isReadOnly} onSelectDensityScale={p.onSelectDensityScale} />
         {capability.showViewportPresets && <ViewportSwitcherControl activePreset={activePreset} isReadOnly={p.isReadOnly} isCompact={p.isCompactRowTwo} onSetViewportPreset={p.onSetViewportPreset} />}
         {capability.showSlideAspectAndZoom ? (
           <SlideAspectAndZoomControls aspectRatio={p.aspectRatio} zoomMode={p.zoomMode} isCompact={p.isCompactRowTwo} projectId={p.projectId} onSetAspectRatio={p.onSetAspectRatio} onSetZoomMode={p.onSetZoomMode} onDeckGenerated={p.onDeckGenerated} onSyncToMainChat={p.onSyncToMainChat} onEmbedIntoActiveSlide={p.onEmbedIntoActiveSlide} />

@@ -837,7 +837,8 @@ pub async fn handle_get_chart_draft(
         .flatten();
 
     let draft = row.map(|(snapshot_json, revision, updated_at)| {
-        let payload = serde_json::from_str(&snapshot_json).unwrap_or_else(|_| serde_json::json!({}));
+        let payload =
+            serde_json::from_str(&snapshot_json).unwrap_or_else(|_| serde_json::json!({}));
         ChartDraftRecordDto {
             project_id: pid_str.clone(),
             draft_key: draft_key.clone(),

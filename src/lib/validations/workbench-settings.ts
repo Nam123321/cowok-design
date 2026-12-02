@@ -82,6 +82,18 @@ export const QuotaWindowSchema = z.object({
   resetPassed: z.boolean().optional().default(false),
 });
 
+export const QuotaGroupBucketSchema = z.object({
+  id: z.string(),
+  groupName: z.string(),
+  windowType: z.enum(["FIVE_HOUR", "WEEKLY", "MONTHLY"]),
+  remainingPercent: z.number(),
+  usedPercent: z.number(),
+  resetsAt: z.string().nullable().optional(),
+  resetsAtEpochMs: z.number().nullable().optional(),
+  resetPassed: z.boolean().optional().default(false),
+});
+export type QuotaGroupBucketDto = z.infer<typeof QuotaGroupBucketSchema>;
+
 export const ProviderUsageDtoSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -98,6 +110,13 @@ export const ProviderUsageDtoSchema = z.object({
   complianceLane: z.string().nullable().optional(),
   complianceNote: z.string().nullable().optional(),
   models: z.array(DoctorModelOptionSchema).optional().default([]),
+  quotaGroups: z.array(QuotaGroupBucketSchema).optional(),
+  quotaSource: z.string().nullable().optional(),
+  quotaStatus: z.string().nullable().optional(),
+  profileKey: z.string().nullable().optional(),
+  cacheAgeSeconds: z.number().int().nonnegative().nullable().optional(),
+  ttlSeconds: z.number().int().positive().nullable().optional(),
+  switchEpoch: z.number().int().nonnegative().nullable().optional(),
 });
 
 export const DoctorUsageResponseSchema = z.object({

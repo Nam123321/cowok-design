@@ -1,3 +1,12 @@
+---
+name: 06-ux-patterns-and-navigation-coherence
+version: 1.0.0
+description: Locking consistent cross-screen UX conventions for CRUD surfaces, modals, drawers, filters, and feedback.
+stage_affinity: phase-2
+token_cost_estimate: 460
+user_guide_visible: true
+---
+
 # Lesson 06 — Chốt UX Patterns & Tính Nhất quán Hành vi Xuyên Toàn Bộ Luồng
 
 ## 1. Tại sao Phải Có Bước Chốt UX Patterns Sau Khi Chọn Diện Mạo?

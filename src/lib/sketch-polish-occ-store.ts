@@ -45,6 +45,7 @@ export interface PatchHistoryEntryLike {
   lockedRuleReceipt?: { applied: boolean } | null;
 }
 
+// @transient-algorithm client-side OCC coordinator & serial patch queue (authoritative state in daemon SQLite)
 const occMap = new Map<string, ScreenOccState>();
 const queueMap = new Map<string, Promise<unknown>>();
 const baseHtmlProviderMap = new Map<string, () => string | undefined>();

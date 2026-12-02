@@ -641,16 +641,18 @@ async fn llm_candidate_html_strips_script_and_onerror_and_no_key_degrades_to_off
 </body>
 </html>
 ```"#;
-    let sanitized = harness_daemon::routes::design_tournament::sanitize_llm_tournament_html(
-        raw_llm_output,
-    )
-    .expect("fenced LLM HTML with stripped script & onerror must sanitize cleanly");
+    let sanitized =
+        harness_daemon::routes::design_tournament::sanitize_llm_tournament_html(raw_llm_output)
+            .expect("fenced LLM HTML with stripped script & onerror must sanitize cleanly");
     let lower = sanitized.to_ascii_lowercase();
     assert!(!lower.contains("<script"), "sanitized={sanitized}");
     assert!(!lower.contains("alert(1)"), "sanitized={sanitized}");
     assert!(!lower.contains("onerror="), "sanitized={sanitized}");
     assert!(!lower.contains("onclick="), "sanitized={sanitized}");
-    assert!(sanitized.contains("FinPulse Portfolio"), "sanitized={sanitized}");
+    assert!(
+        sanitized.contains("FinPulse Portfolio"),
+        "sanitized={sanitized}"
+    );
 
     // Forbidden elements like <iframe> must still fail closed via SanitizeProfile::AppPreview
     let iframe_res = harness_daemon::routes::design_tournament::sanitize_llm_tournament_html(
@@ -662,6 +664,7 @@ async fn llm_candidate_html_strips_script_and_onerror_and_no_key_degrades_to_off
     );
 
     // (b) No configured BYOK key degrades cleanly to offline_structural without panicking or deadlocking.
+    std::env::set_var("COWOK_TOURNAMENT_ALLOW_BYOS", "0");
     let h = setup_harness();
     let (status, body) = send_json(
         &h.app,

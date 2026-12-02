@@ -327,8 +327,8 @@ function DrawerSourceAndAuditFields({ form, canEdit, onPatch }: { form: DrawerFo
             <input type="url" disabled={!canEdit} value={form.repoUrl} onChange={(e) => onPatch({ repoUrl: e.target.value })} data-testid="catalog-repo-url-input" placeholder="https://github.com/cowok-design/figma-sync" style={FIELD_STYLE} />
           </label>
           <label style={LABEL_STYLE}>
-            <span>{t("superadmin.ops.fieldPinnedCommit", "Commit SHA (40 ký tự hex) hoặc thẻ phát hành cố định")}</span>
-            <input type="text" disabled={!canEdit} value={form.pinnedCommitSha} onChange={(e) => onPatch({ pinnedCommitSha: e.target.value })} data-testid="catalog-commit-sha-input" placeholder={t("superadmin.ops.commitShaPlaceholder", "Commit SHA 40 ký tự hoặc thẻ semver")} style={FIELD_STYLE} />
+            <span>{t("superadmin.ops.fieldPinnedCommit", "Commit SHA ghim cố định (40 ký tự hex chữ thường)")}</span>
+            <input type="text" disabled={!canEdit} value={form.pinnedCommitSha} onChange={(e) => onPatch({ pinnedCommitSha: e.target.value })} data-testid="catalog-commit-sha-input" placeholder={t("superadmin.ops.commitShaPlaceholder", "Commit SHA 40 ký tự hex chữ thường (vd: a31edee...)")} style={FIELD_STYLE} />
           </label>
         </>
       )}

@@ -325,7 +325,10 @@ async fn it_11_1_03_standalone_execute_omitting_project_id_enforces_tenant_isola
                 |r| r.get(0),
             )
             .expect("count default project");
-        assert_eq!(count, 1, "standalone default project should exist for tenant-alpha");
+        assert_eq!(
+            count, 1,
+            "standalone default project should exist for tenant-alpha"
+        );
     }
 
     // 2. Empty string projectId also takes standalone path (never projectId UUID error)
@@ -342,7 +345,11 @@ async fn it_11_1_03_standalone_execute_omitting_project_id_enforces_tenant_isola
         })),
     )
     .await;
-    assert_eq!(st_empty, StatusCode::UNPROCESSABLE_ENTITY, "body={body_empty}");
+    assert_eq!(
+        st_empty,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "body={body_empty}"
+    );
     assert_eq!(
         body_empty["error"]["details"]["reason"],
         "NO_PROVIDER_CONFIGURED"

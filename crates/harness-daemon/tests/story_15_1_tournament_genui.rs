@@ -9,9 +9,7 @@ use axum::{
     http::{Method, Request, StatusCode},
     Router,
 };
-use bot_fleet::design_tournament::{
-    DesignAxis, GenuiInteractivityLevel, TournamentGenuiConfig,
-};
+use bot_fleet::design_tournament::{DesignAxis, GenuiInteractivityLevel, TournamentGenuiConfig};
 use chrono::Utc;
 use harness_daemon::daemon_auth::{DaemonAuthState, FlowPrincipal};
 use harness_daemon::routes::design_tournament::{
@@ -35,6 +33,7 @@ struct Story151Harness {
 }
 
 fn setup_harness() -> Story151Harness {
+    std::env::set_var("COWOK_TOURNAMENT_ALLOW_BYOS", "0");
     let dir = tempdir().expect("tempdir");
     fs::create_dir_all(dir.path().join("skills/design-craft")).expect("mkdir skills");
 
@@ -117,7 +116,9 @@ fn build_axis_llm_prompt_emits_4_axis_creativity_spectrum_and_custom_genui_direc
     let cfg = TournamentGenuiConfig {
         genui_level_target: Some(GenuiInteractivityLevel::Level3AdaptiveWorkbench),
         include_diagram_pack: true,
-        axis_genui_directive: Some("Show clickable Userflow DAG nodes instead of prose".to_string()),
+        axis_genui_directive: Some(
+            "Show clickable Userflow DAG nodes instead of prose".to_string(),
+        ),
     };
 
     for axis in DesignAxis::ALL {
@@ -137,7 +138,8 @@ fn build_axis_llm_prompt_emits_4_axis_creativity_spectrum_and_custom_genui_direc
 }
 
 #[tokio::test]
-async fn tournament_start_supports_genui_directives_and_diagram_pack_while_preserving_story_10_3_compat() {
+async fn tournament_start_supports_genui_directives_and_diagram_pack_while_preserving_story_10_3_compat(
+) {
     let h = setup_harness();
 
     // 1. Backward-compatible Story 10.3 request (no GenUI extension fields)
@@ -296,7 +298,10 @@ async fn skills_catalog_exposes_optional_peers_jit_activation_without_mutating_t
     let (st_long, body_long) = send_json(
         &h.app,
         Method::GET,
-        &format!("/api/v1/skills/catalog?projectId={}&q={long_q}", h.project_id),
+        &format!(
+            "/api/v1/skills/catalog?projectId={}&q={long_q}",
+            h.project_id
+        ),
         &h.editor_tok,
         None,
     )
@@ -306,7 +311,8 @@ async fn skills_catalog_exposes_optional_peers_jit_activation_without_mutating_t
 }
 
 #[tokio::test]
-async fn tournament_enforces_genui_guard_on_overrides_select_crystallize_and_preserves_native_html5() {
+async fn tournament_enforces_genui_guard_on_overrides_select_crystallize_and_preserves_native_html5(
+) {
     // 1. strip_markdown_code_fences does not truncate inline ``` inside HTML, and normalize_untrusted_llm_html
     //    preserves native <figure>/<details>/<summary>/<dialog>/<dl> while stripping remote http(s) src/href.
     let html_with_inline_ticks_and_native_tags = r#"<!DOCTYPE html><html><head><style>.box{display:grid}</style></head><body>
@@ -419,4 +425,187 @@ async fn tournament_enforces_genui_guard_on_overrides_select_crystallize_and_pre
         "body={cryst_bad_body}"
     );
     assert_eq!(cryst_bad_body["error"]["code"], "GENUI_VALIDATION_ERROR");
+}
+
+#[tokio::test]
+async fn dogfood_v8_query_alias_fast_fail_axes_verify_key_persist_and_live_web_export() {
+    let h = setup_harness();
+
+    // 1. GET /api/v1/skills/catalog?query=... alias activates motion-hyperframes JIT pack
+    let (cat_st, cat_body) = send_json(
+        &h.app,
+        Method::GET,
+        &format!(
+            "/api/v1/skills/catalog?projectId={}&query=landing+page+motion+choreography",
+            h.project_id
+        ),
+        &h.editor_tok,
+        None,
+    )
+    .await;
+    assert_eq!(cat_st, StatusCode::OK, "cat_body={cat_body}");
+    let peers = cat_body["data"]["optionalPeers"]
+        .as_array()
+        .expect("optionalPeers");
+    let motion = peers
+        .iter()
+        .find(|p| p["packId"] == "motion-hyperframes")
+        .expect("motion-hyperframes peer");
+    assert_eq!(
+        motion["jitInjected"], true,
+        "query alias must activate motion-hyperframes: {motion}"
+    );
+
+    // 2. POST /api/v1/tournament/start with 1 axis fails fast (< 500ms) with 400 VALIDATION_ERROR
+    let t0 = std::time::Instant::now();
+    let (bad_ax_st, bad_ax_body) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/tournament/start",
+        &h.editor_tok,
+        Some(json!({
+            "projectId": h.project_id,
+            "prompt": "Cowok.ai Landing Page",
+            "axes": ["INFORMATION_DENSITY"]
+        })),
+    )
+    .await;
+    assert_eq!(bad_ax_st, StatusCode::BAD_REQUEST, "body={bad_ax_body}");
+    assert!(
+        t0.elapsed().as_millis() < 500,
+        "1-axis validation took {:?}",
+        t0.elapsed()
+    );
+
+    // 3. POST /api/v1/doctor/verify-key with persistInVault=true persists gemini_decision_1
+    let (vk_st, vk_body) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/doctor/verify-key",
+        &h.editor_tok,
+        Some(json!({
+            "providerId": "gemini_decision_1",
+            "apiKey": "AIzaSyDogfoodV8TestKey1234567890",
+            "dryRunFormatOnly": true,
+            "persistInVault": true
+        })),
+    )
+    .await;
+    assert_eq!(vk_st, StatusCode::OK, "vk_body={vk_body}");
+    assert_eq!(vk_body["valid"], true);
+
+    let (vk_list_st, vk_list_body) = send_json(
+        &h.app,
+        Method::GET,
+        "/api/v1/vault/keys",
+        &h.editor_tok,
+        None,
+    )
+    .await;
+    assert_eq!(vk_list_st, StatusCode::OK, "vk_list_body={vk_list_body}");
+    let keys_arr = vk_list_body.as_array().expect("vault keys array");
+    assert!(
+        keys_arr
+            .iter()
+            .any(|k| k["providerId"] == "gemini_decision_1" && k["status"] == "configured"),
+        "verify-key with persistInVault=true must persist gemini_decision_1 into vault: {vk_list_body}"
+    );
+
+    // 4. POST /api/v1/export/html-bundle blocks UNSCANNED without override, and with layoutMode=LIVE_WEB + overrideQcWarning disables Stageshow 16:9 wrapper
+    let (exp_block_st, exp_block_body) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/export/html-bundle",
+        &h.editor_tok,
+        Some(json!({
+            "projectId": h.project_id,
+            "title": "Cowok.ai Live Web",
+            "layoutMode": "LIVE_WEB",
+            "html": "<!DOCTYPE html><html><body><header>Nav</header><main><section><h1>Cowok.ai</h1></section></main></body></html>"
+        })),
+    )
+    .await;
+    assert_eq!(
+        exp_block_st,
+        StatusCode::CONFLICT,
+        "UNSCANNED html-bundle must block: {exp_block_body}"
+    );
+    assert_eq!(exp_block_body["error"], "QC_GATE_UNSCANNED_BLOCKED");
+
+    let (exp_st, exp_body) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/export/html-bundle",
+        &h.editor_tok,
+        Some(json!({
+            "projectId": h.project_id,
+            "title": "Cowok.ai Live Web",
+            "layoutMode": "LIVE_WEB",
+            "overrideQcWarning": true,
+            "html": "<!DOCTYPE html><html><body><header>Nav</header><main><section><h1>Cowok.ai</h1></section></main></body></html>"
+        })),
+    )
+    .await;
+    assert_eq!(exp_st, StatusCode::OK, "exp_body={exp_body}");
+    assert_eq!(exp_body["data"]["presenterEnabled"], false);
+    assert!(
+        !exp_body["data"]["htmlContent"]
+            .as_str()
+            .unwrap()
+            .contains("data-stageshow-active"),
+        "LIVE_WEB export must not inject Stageshow 16:9 wrapper"
+    );
+
+    // 5. POST /api/v1/projects/:id/skills/prompt-bundles resolves `design-craft` + optional JIT packs
+    let (pb_st, pb_body) = send_json(
+        &h.app,
+        Method::POST,
+        &format!("/api/v1/projects/{}/skills/prompt-bundles", h.project_id),
+        &h.editor_tok,
+        Some(json!({
+            "runId": "dogfood-v8-upgrade-pb",
+            "selectedSkillNames": ["design-craft", "impeccable-polish", "motion-hyperframes", "diagram-infographic"],
+            "maxLearnTokens": 1200
+        })),
+    )
+    .await;
+    assert_eq!(pb_st, StatusCode::OK, "pb_body={pb_body}");
+    let pb_xml = pb_body["fencedPromptXml"].as_str().unwrap_or("");
+    assert!(
+        pb_xml.contains("design-craft"),
+        "design-craft alias missing in prompt bundle: {pb_xml}"
+    );
+    assert!(
+        pb_xml.contains("motion-hyperframes"),
+        "motion-hyperframes missing: {pb_xml}"
+    );
+    assert!(
+        pb_xml.contains("diagram-infographic"),
+        "diagram-infographic missing: {pb_xml}"
+    );
+
+    // 6. Surgical inline style sanitizer keeps safe layout declarations while dropping blocked CSS tokens
+    let mixed_inline_html = r#"<!DOCTYPE html><html><body><main data-ff-id="m1"><div style="display:block;margin-bottom:8px;background:url(https://evil.example/a.png)" data-ff-id="k1">KPI</div></main></body></html>"#;
+    let surgical_clean = sanitize_llm_tournament_html(mixed_inline_html)
+        .expect("surgical inline style filter must keep safe layout CSS and drop blocked url()");
+    let surgical_compact: String = surgical_clean
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert!(
+        surgical_compact.contains("display:block")
+            && surgical_compact.contains("margin-bottom:8px"),
+        "safe inline declarations must survive surgical filtering: {surgical_clean}"
+    );
+    assert!(
+        !surgical_clean.contains("evil.example"),
+        "blocked external url() must be stripped: {surgical_clean}"
+    );
+
+    // 7. Pure-CSS checkbox/radio toggle labels count as interactive controls for live Chromium QC probe
+    let pure_css_html = r#"<!DOCTYPE html><html><body><input type="checkbox" id="t1"><label for="t1">Toggle</label></body></html>"#;
+    assert!(
+        html_forge::visual_qc::has_interactive_controls_in_html(pure_css_html),
+        "pure-CSS checkbox/radio <label for> must trigger live Chromium probe instead of UNVERIFIED_NO_BROWSER"
+    );
 }

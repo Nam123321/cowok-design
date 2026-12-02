@@ -6,10 +6,11 @@ pub mod plugin_state_machine;
 
 pub use breaking_diff::{detect_breaking_change, parse_semver_strict, BreakingDiffReport, SemVer};
 pub use learn_pipeline::{
-    map_storage_constraint_error, ActorKind, CardDecisionAction, CardStatus, ConsumedNonceRecord,
-    DomainStorageAction, HumanApproverToken, HumanSessionAuthority, KnowledgeCard,
-    LearnCardCategory, LearnError, LearnPipeline, MintTokenInput, PromptInjectionResult,
-    ProposeCardInput, StorageConstraintError, StorageConstraintTarget, MAX_LEARN_PROMPT_TOKENS,
+    compute_card_content_sha256, map_storage_constraint_error, ActorKind, CardDecisionAction,
+    CardStatus, ConsumedNonceRecord, DomainStorageAction, HumanApproverToken,
+    HumanSessionAuthority, KnowledgeCard, LearnCardCategory, LearnError, LearnPipeline,
+    MintTokenInput, PromptInjectionResult, ProposeCardInput, StorageConstraintError,
+    StorageConstraintTarget, MAX_LEARN_PROMPT_TOKENS,
 };
 pub use plugin_state_machine::{
     ManagedPlugin, ManagedPluginSnapshot, ManifestUpdateOutcome, PluginLifecycleError, PluginState,

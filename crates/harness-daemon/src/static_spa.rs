@@ -11,32 +11,25 @@ use plugin_host::BuiltInDeTool;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// Compiled-in `packages/builtin-skills/design-craft/plugin.json` manifest so the single binary
+/// Compiled-in `packages/design-craft/plugin.json` manifest so the single binary
 /// remains self-contained even when copied outside the repository (e.g. `/opt/homebrew/bin`).
 pub const EMBEDDED_DESIGN_CRAFT_PLUGIN_JSON: &str =
-    include_str!("../../../packages/builtin-skills/design-craft/plugin.json");
+    include_str!("../../../packages/design-craft/plugin.json");
 
-const SKILL_PHASE_0: &str = include_str!(
-    "../../../packages/builtin-skills/design-craft/skills/phase-0-intent-framing/SKILL.md"
-);
-const SKILL_PHASE_1: &str = include_str!(
-    "../../../packages/builtin-skills/design-craft/skills/phase-1-structural-sketch/SKILL.md"
-);
-const SKILL_PHASE_2: &str = include_str!(
-    "../../../packages/builtin-skills/design-craft/skills/phase-2-brand-visual-studio/SKILL.md"
-);
-const SKILL_PHASE_3: &str = include_str!(
-    "../../../packages/builtin-skills/design-craft/skills/phase-3-synthesis-polish/SKILL.md"
-);
-const SKILL_PHASE_4: &str = include_str!(
-    "../../../packages/builtin-skills/design-craft/skills/phase-4-verify-handoff/SKILL.md"
-);
-const SKILL_CRAFT_IMPECCABLE: &str = include_str!(
-    "../../../packages/builtin-skills/design-craft/skills/craft/impeccable-polish/SKILL.md"
-);
-const SKILL_DOMAIN_BUSINESS: &str = include_str!(
-    "../../../packages/builtin-skills/design-craft/skills/domain-business/business-requirements-distiller/SKILL.md"
-);
+const SKILL_FRAME_INTENT: &str =
+    include_str!("../../../packages/design-craft/skills/frame-intent/SKILL.md");
+const SKILL_MAP_USERFLOW: &str =
+    include_str!("../../../packages/design-craft/skills/map-userflow/SKILL.md");
+const SKILL_DIRECT_BRAND_STYLE: &str =
+    include_str!("../../../packages/design-craft/skills/direct-brand-style/SKILL.md");
+const SKILL_CRAFT_SCREEN: &str =
+    include_str!("../../../packages/design-craft/skills/craft-screen/SKILL.md");
+const SKILL_VERIFY_HANDOFF: &str =
+    include_str!("../../../packages/design-craft/skills/verify-handoff/SKILL.md");
+const SKILL_CRAFT_IMPECCABLE: &str =
+    include_str!("../../../packages/design-craft/skills/impeccable-polish/SKILL.md");
+const SKILL_DOMAIN_BUSINESS: &str =
+    include_str!("../../../packages/design-craft/skills/business-requirements-distiller/SKILL.md");
 
 const MAX_STATIC_ASSET_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -108,15 +101,15 @@ impl EmbeddedBuiltinSkillsRegistry {
     /// deterministic SHA-256 digests and zero filesystem I/O.
     pub fn load() -> Self {
         let raw_entries: [(&str, &str, &'static str); 7] = [
-            ("phase-0-intent-framing", "phase-0", SKILL_PHASE_0),
-            ("phase-1-structural-sketch", "phase-1", SKILL_PHASE_1),
-            ("phase-2-brand-visual-studio", "phase-2", SKILL_PHASE_2),
-            ("phase-3-synthesis-polish", "phase-3", SKILL_PHASE_3),
-            ("phase-4-verify-handoff", "phase-4", SKILL_PHASE_4),
-            ("craft/impeccable-polish", "craft", SKILL_CRAFT_IMPECCABLE),
+            ("frame-intent", "core", SKILL_FRAME_INTENT),
+            ("map-userflow", "core", SKILL_MAP_USERFLOW),
+            ("direct-brand-style", "core", SKILL_DIRECT_BRAND_STYLE),
+            ("craft-screen", "core", SKILL_CRAFT_SCREEN),
+            ("verify-handoff", "core", SKILL_VERIFY_HANDOFF),
+            ("impeccable-polish", "craft", SKILL_CRAFT_IMPECCABLE),
             (
-                "domain-business/business-requirements-distiller",
-                "domain-business",
+                "business-requirements-distiller",
+                "domain",
                 SKILL_DOMAIN_BUSINESS,
             ),
         ];

@@ -3,7 +3,10 @@
 import React from "react";
 import { PLUGIN_CENTER_CARDS } from "../../features/plugin-center/cards";
 import { PLUGIN_CENTER_ENTRYPOINTS } from "../../features/plugin-center/entrypoints";
-import { PluginCenterWorkspace } from "../../features/plugins/PluginCenterWorkspace";
+import {
+  PluginCenterWorkspace,
+  type PluginCenterTabScope,
+} from "../../features/plugins/PluginCenterWorkspace";
 import { registerFeatureEntrypoints, resolveHostSlotEntrypoints } from "../../host/slot-registry";
 import { DEFAULT_FLOW_PROJECT_ID } from "../workbench/constants";
 
@@ -13,9 +16,16 @@ export interface PluginCenterPageProps {
   projectId?: string;
 }
 
+function resolveScopeFromTab(tab: string): PluginCenterTabScope {
+  if (tab === "cron" || tab === "automations") return "automations";
+  if (tab === "telemetry") return "telemetry";
+  if (tab === "lessons") return "lessons";
+  return "mcp";
+}
+
 function resolveRouteContext(explicitProjectId?: string): {
   projectId: string;
-  initialScope: "mcp" | "automations";
+  initialScope: PluginCenterTabScope;
   initialLearnFilter: "ALL" | "PROPOSED" | "ACCEPTED" | "REJECTED";
 } {
   if (typeof window === "undefined") {
@@ -32,7 +42,7 @@ function resolveRouteContext(explicitProjectId?: string): {
   const tab = (params.get("tab") || "").trim().toLowerCase();
   return {
     projectId,
-    initialScope: tab === "cron" || tab === "automations" ? "automations" : "mcp",
+    initialScope: resolveScopeFromTab(tab),
     initialLearnFilter: tab === "learn" ? "PROPOSED" : "ALL",
   };
 }

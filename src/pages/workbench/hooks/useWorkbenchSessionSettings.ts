@@ -36,8 +36,7 @@ export {
 export function resolveTargetProjectId(projectId?: string | null): string | null {
   if (projectId && projectId.trim().length > 0) return projectId.trim();
   if (typeof window !== "undefined") {
-    const bootstrapDefault = (window as unknown as { __COWOK_BOOTSTRAP__?: { defaultProjectId?: string } })
-      .__COWOK_BOOTSTRAP__?.defaultProjectId;
+    const bootstrapDefault = window.__COWOK_BOOTSTRAP__?.defaultProjectId;
     if (bootstrapDefault && bootstrapDefault.trim().length > 0) return bootstrapDefault.trim();
     const stored =
       window.localStorage.getItem("cowok:active-project-id") ||
@@ -240,12 +239,20 @@ async function runInitialHydrationPass(args: InitialHydrationArgs, isCancelled: 
 }
 
 function useInitialProjectHydration(args: InitialHydrationArgs) {
+  const argsRef = useRef(args);
+  argsRef.current = args;
   useEffect(() => {
     let cancelled = false;
-    void runInitialHydrationPass(args, () => cancelled);
+    void runInitialProjectHydrationPassWrapper(argsRef, () => cancelled);
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+}
+
+function runInitialProjectHydrationPassWrapper(
+  argsRef: React.MutableRefObject<InitialHydrationArgs>,
+  isCancelled: () => boolean
+) {
+  return runInitialHydrationPass(argsRef.current, isCancelled);
 }
 
 export function useWorkbenchProjectsAndSessions() {

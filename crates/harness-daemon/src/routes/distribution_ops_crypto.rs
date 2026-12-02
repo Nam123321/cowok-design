@@ -635,6 +635,16 @@ pub fn is_valid_ascii_identifier(raw: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// Strictly validates a lowercase 40-character Git commit SHA (`^[0-9a-f]{40}$`).
+/// Rejects mutable refs, semver tags (`v1.0.0`), and uppercase hex characters.
+pub fn is_valid_lowercase_commit_sha40(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.len() == 40
+        && trimmed
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 fn normalize_lookalike_char(ch: char) -> Option<char> {
     if ch.is_control()
         || matches!(

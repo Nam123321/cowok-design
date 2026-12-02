@@ -666,7 +666,7 @@ fn build_theme_xml() -> Result<Vec<u8>, ExportBundlerError> {
         ("a:accent1", "2563EB"),
         ("a:accent2", "0EA5E9"),
         ("a:accent3", "10B981"),
-        ("a:accent4", "F59E0B"),
+        ("a:accent4", "6366F1"),
         ("a:accent5", "8B5CF6"),
         ("a:accent6", "EC4899"),
         ("a:hlink", "2563EB"),
@@ -1507,4 +1507,20 @@ pub fn encode_base64(input: &[u8]) -> String {
         i += 3;
     }
     out
+}
+
+#[cfg(test)]
+mod t7_theme_tests {
+    use super::*;
+
+    #[test]
+    fn t7_theme_xml_has_no_hardcoded_amber_f59e0b() {
+        let theme_bytes = build_theme_xml().expect("theme xml builds");
+        let theme_str = String::from_utf8(theme_bytes).expect("utf8");
+        assert!(
+            !theme_str.to_ascii_uppercase().contains("F59E0B"),
+            "theme1.xml must not hardcode amber F59E0B: {theme_str}"
+        );
+        assert!(theme_str.contains("6366F1"));
+    }
 }

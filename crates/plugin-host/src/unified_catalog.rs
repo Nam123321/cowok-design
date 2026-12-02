@@ -12,13 +12,21 @@
 // @implements AC-01, AC-02, AC-05
 
 use crate::default_mount::{
-    mount_default_design_craft_plugin, mount_design_craft_bundle_at, OptionalPeerSpec,
+    mount_default_design_craft_plugin, mount_design_craft_bundle_at, probe_external_cli_peer,
+    ExternalPeerProbeStatus, GovernanceTier, OptionalPeerSpec,
 };
 use crate::repackager::security_scanner::scan_skill_markdown_safety;
-use crate::validator::{estimate_token_count, parse_and_validate_skill_frontmatter};
+use crate::validator::{
+    estimate_token_count, parse_and_validate_lesson_frontmatter,
+    parse_and_validate_skill_frontmatter, strip_markdown_frontmatter,
+};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use spec_registry::locks::SsotLockError;
+use spec_registry::skill_router::{
+    CachePreservingSkillRouter, DynamicSkillEntry, SkillRouteCommand, SkillRouteOutcome,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
 use std::io::Read;
@@ -46,6 +54,38 @@ const MAX_SKILL_DESC_LEN: usize = 600;
 const MAX_SKILL_TAGS: usize = 24;
 const MAX_REFERENCE_PATHS: usize = 32;
 
+/// 1-release compatibility alias map from legacy phase/noun skill slugs to canonical verb-first slugs.
+pub const LEGACY_SKILL_ALIASES: &[(&str, &str)] = &[
+    ("phase-0-intent-framing", "frame-intent"),
+    ("phase-1-structural-sketch", "map-userflow"),
+    ("phase-2-brand-visual-studio", "direct-brand-style"),
+    ("phase-3-synthesis-polish", "craft-screen"),
+    ("phase-4-verify-handoff", "verify-handoff"),
+    ("user-simulation-8d", "simulate-user"),
+    ("flow-state-completer", "guard-edge-cases"),
+];
+
+/// Resolves a legacy skill slug to its canonical verb-first slug, returning `(slug, was_legacy)`.
+pub fn resolve_legacy_skill_alias(slug: &str) -> (&str, bool) {
+    let trimmed = slug.trim();
+    for &(legacy, canonical) in LEGACY_SKILL_ALIASES {
+        if trimmed == legacy {
+            return (canonical, true);
+        }
+    }
+    (trimmed, false)
+}
+
+/// Host CSS-variable adapter metadata injected for `dashboard-design-upstream`.
+pub const DASHBOARD_DESIGN_HOST_CSS_VARS: &[&str] = &["var(--bg-surface)", "var(--text-primary)"];
+
+/// Wraps an upstream `dashboard-design` skill body with Cowok CSS-var host adapter instructions.
+pub fn wrap_dashboard_design_with_css_var_adapter(body: &str) -> String {
+    format!(
+        "<!-- cowok-host-css-adapter: map surface and ink tokens to var(--bg-surface), var(--text-primary) -->\n{body}"
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkillSourceBucket {
@@ -54,6 +94,8 @@ pub enum SkillSourceBucket {
     UpstreamVerbatim,
     SqlitePlugin,
     LearnCard,
+    UserSkill,
+    UserMaterial,
 }
 
 impl SkillSourceBucket {
@@ -64,6 +106,8 @@ impl SkillSourceBucket {
             Self::UpstreamVerbatim => "upstream_verbatim",
             Self::SqlitePlugin => "sqlite_plugin",
             Self::LearnCard => "learn_card",
+            Self::UserSkill => "user_skill",
+            Self::UserMaterial => "user_material",
         }
     }
 }
@@ -75,6 +119,12 @@ pub struct UnifiedSkillEntry {
     pub name: String,
     pub version: String,
     pub bucket: SkillSourceBucket,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host_css_vars: Vec<String>,
     pub description: String,
     pub tags: Vec<String>,
     pub reference_paths: Vec<String>,
@@ -102,11 +152,21 @@ pub struct OptionalJitPackManifest {
     pub id: String,
     #[serde(default = "default_local_jit_kind")]
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub governance_tier: Option<GovernanceTier>,
     pub version: String,
     pub title: String,
     pub description: String,
     #[serde(default = "default_skill_entry")]
     pub skill_entry: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_binary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_pin: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub healthcheck_args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_label: Option<String>,
     #[serde(default)]
     pub triggers: Vec<String>,
     #[serde(default)]
@@ -117,17 +177,44 @@ pub struct OptionalJitPackManifest {
     pub reference_paths: Vec<String>,
 }
 
+impl OptionalJitPackManifest {
+    pub fn resolved_governance_tier(&self) -> GovernanceTier {
+        if let Some(tier) = self.governance_tier {
+            return tier;
+        }
+        match self.kind.as_str() {
+            "external-cli-peer" => GovernanceTier::ExternalCliPeer,
+            "opt-in-specialist" => GovernanceTier::OptInSpecialist,
+            "local-jit-pack" if self.id == "sceneview-web" => GovernanceTier::OptInSpecialist,
+            _ => GovernanceTier::CoreForgeAbsorbed,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OptionalPeerCatalogMeta {
     pub pack_id: String,
     pub kind: String,
+    pub governance_tier: GovernanceTier,
     pub active: bool,
     pub jit_injected: bool,
     #[serde(default)]
     pub default_opt_in: bool,
+    #[serde(default)]
+    pub opt_in_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_binary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_pin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_status: Option<ExternalPeerProbeStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub triggers: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -136,6 +223,8 @@ pub struct OptionalPeerCatalogMeta {
     pub skill_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jit_token_estimate: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host_css_vars: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,14 +264,71 @@ pub struct SkillMatchResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesignLessonSummary {
+    pub id: String,
     pub slug: String,
     pub title: String,
+    pub description: String,
+    pub summary: String,
+    pub stage_affinity: String,
+    pub token_cost_estimate: usize,
+    pub user_guide_visible: bool,
     pub rel_path: String,
+    pub path: String,
+}
+
+fn parse_design_lesson_summary(slug: &str, fname: &str, raw_text: &str) -> DesignLessonSummary {
+    let body = strip_markdown_frontmatter(raw_text);
+    let title = body
+        .lines()
+        .find(|l| l.trim_start().starts_with('#'))
+        .map(|l| l.trim_start_matches('#').trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| slug.to_string());
+    let rel_path = format!("lessons/{fname}");
+
+    if let Ok(fm) = parse_and_validate_lesson_frontmatter(raw_text) {
+        return DesignLessonSummary {
+            id: fm.name,
+            slug: slug.to_string(),
+            title,
+            description: fm.description.clone(),
+            summary: fm.description,
+            stage_affinity: fm.stage_affinity,
+            token_cost_estimate: fm.token_cost_estimate,
+            user_guide_visible: fm.user_guide_visible,
+            rel_path: rel_path.clone(),
+            path: rel_path,
+        };
+    }
+
+    let fallback_desc: String = body
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'))
+        .unwrap_or(&title)
+        .chars()
+        .take(160)
+        .collect();
+    let token_cost_estimate = estimate_token_count(body);
+    DesignLessonSummary {
+        id: slug.to_string(),
+        slug: slug.to_string(),
+        title,
+        description: fallback_desc.clone(),
+        summary: fallback_desc,
+        stage_affinity: "all".to_string(),
+        token_cost_estimate,
+        user_guide_visible: true,
+        rel_path: rel_path.clone(),
+        path: rel_path,
+    }
 }
 
 pub fn discover_design_lessons(repo_root: &Path) -> Vec<DesignLessonSummary> {
     let base_candidates = [
-        repo_root.join(CANONICAL_DESIGN_CRAFT_RELATIVE_DIR).join("lessons"),
+        repo_root
+            .join(CANONICAL_DESIGN_CRAFT_RELATIVE_DIR)
+            .join("lessons"),
         repo_root
             .join(crate::default_mount::DESIGN_CRAFT_RELATIVE_DIR)
             .join("lessons"),
@@ -226,19 +372,11 @@ pub fn discover_design_lessons(repo_root: &Path) -> Vec<DesignLessonSummary> {
                 continue;
             };
             let slug = fname.strip_suffix(".md").unwrap_or(fname).to_string();
-            let title = read_confined_file_nofollow_bounded(&dir, fname)
-                .ok()
-                .and_then(|txt| {
-                    txt.lines()
-                        .find(|l| l.trim_start().starts_with('#'))
-                        .map(|l| l.trim_start_matches('#').trim().to_string())
-                })
-                .unwrap_or_else(|| slug.clone());
-            out.push(DesignLessonSummary {
-                slug,
-                title,
-                rel_path: format!("lessons/{fname}"),
-            });
+            let summary = match read_confined_file_nofollow_bounded(&dir, fname) {
+                Ok(txt) => parse_design_lesson_summary(&slug, fname, &txt),
+                Err(_) => parse_design_lesson_summary(&slug, fname, ""),
+            };
+            out.push(summary);
         }
         out.sort_by(|a, b| a.slug.cmp(&b.slug));
         if !out.is_empty() {
@@ -265,7 +403,9 @@ pub fn read_design_lesson_by_slug(
     }
     let fname = format!("{trimmed}.md");
     for base in [
-        repo_root.join(CANONICAL_DESIGN_CRAFT_RELATIVE_DIR).join("lessons"),
+        repo_root
+            .join(CANONICAL_DESIGN_CRAFT_RELATIVE_DIR)
+            .join("lessons"),
         repo_root
             .join(crate::default_mount::DESIGN_CRAFT_RELATIVE_DIR)
             .join("lessons"),
@@ -280,19 +420,9 @@ pub fn read_design_lesson_by_slug(
                     reason: e.to_string(),
                 }
             })?;
-            let title = content
-                .lines()
-                .find(|l| l.trim_start().starts_with('#'))
-                .map(|l| l.trim_start_matches('#').trim().to_string())
-                .unwrap_or_else(|| trimmed.to_string());
-            return Ok((
-                DesignLessonSummary {
-                    slug: trimmed.to_string(),
-                    title,
-                    rel_path: format!("lessons/{fname}"),
-                },
-                content,
-            ));
+            let summary = parse_design_lesson_summary(trimmed, &fname, &content);
+            let stripped_body = strip_markdown_frontmatter(&content).to_string();
+            return Ok((summary, stripped_body));
         }
     }
     Err(UnifiedCatalogError::ReferenceNotFound(format!(
@@ -940,7 +1070,7 @@ fn scan_directory_bucket(
             .unwrap_or("unnamed-skill")
             .to_string();
 
-        let (name, version, raw_description, mut tags) = if strict_frontmatter {
+        let (name, version, raw_description, mut tags, category) = if strict_frontmatter {
             match parse_and_validate_skill_frontmatter(&raw) {
                 Ok(fm) => (
                     truncate_chars(&fm.name, MAX_SKILL_NAME_LEN),
@@ -954,6 +1084,7 @@ fn scan_directory_bucket(
                         .filter(|t| !t.trim().is_empty() && t.len() <= 48)
                         .take(MAX_SKILL_TAGS)
                         .collect(),
+                    fm.category,
                 ),
                 Err(e) => {
                     warnings.push(format!("Isolated invalid frontmatter in '{rel}': {e}"));
@@ -961,7 +1092,8 @@ fn scan_directory_bucket(
                 }
             }
         } else {
-            parse_lenient_upstream_frontmatter(&raw, &fallback_name)
+            let (n, v, d, t) = parse_lenient_upstream_frontmatter(&raw, &fallback_name);
+            (n, v, d, t, None)
         };
 
         let skill_id = truncate_chars(&name, MAX_SKILL_ID_LEN);
@@ -976,6 +1108,31 @@ fn scan_directory_bucket(
         if tags.is_empty() {
             tags = infer_default_tags(&name, &description, bucket);
         }
+        if let Some(ref cat) = category {
+            if !tags.iter().any(|t| t == cat) && tags.len() < MAX_SKILL_TAGS {
+                tags.push(cat.clone());
+            }
+        }
+        let namespace = if bucket == SkillSourceBucket::HostSkills {
+            let host_tag = format!("host:{skill_id}");
+            if !tags.iter().any(|t| t == &host_tag) && tags.len() < MAX_SKILL_TAGS {
+                tags.push(host_tag);
+            }
+            Some("host".to_string())
+        } else {
+            None
+        };
+        let host_css_vars = if matches!(
+            skill_id.as_str(),
+            "dashboard-design" | "dashboard-design-upstream"
+        ) {
+            DASHBOARD_DESIGN_HOST_CSS_VARS
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect()
+        } else {
+            Vec::new()
+        };
         let skill_dir = skill_md_path.parent().unwrap_or(bucket_root);
         let reference_paths = discover_reference_paths(skill_dir, &canonical_root, warnings);
         let content_sha256 = sha256_hex(raw.as_bytes());
@@ -987,6 +1144,9 @@ fn scan_directory_bucket(
                 name,
                 version,
                 bucket,
+                category,
+                namespace,
+                host_css_vars,
                 description,
                 tags,
                 reference_paths,
@@ -1100,6 +1260,9 @@ fn load_sqlite_active_plugins_and_learn_cards(
                                 name: safe_name,
                                 version: safe_version,
                                 bucket: SkillSourceBucket::SqlitePlugin,
+                                category: None,
+                                namespace: None,
+                                host_css_vars: Vec::new(),
                                 description: fitted_desc,
                                 tags,
                                 reference_paths: Vec::new(),
@@ -1178,6 +1341,9 @@ fn load_sqlite_active_plugins_and_learn_cards(
                                 name: safe_name,
                                 version: "1.0.0".to_string(),
                                 bucket: SkillSourceBucket::LearnCard,
+                                category: None,
+                                namespace: None,
+                                host_css_vars: Vec::new(),
                                 description: desc,
                                 tags: vec!["learn".to_string(), category.to_ascii_lowercase()],
                                 reference_paths: Vec::new(),
@@ -1195,9 +1361,219 @@ fn load_sqlite_active_plugins_and_learn_cards(
         }
         Err(e) => warnings.push(format!("SQLite knowledge_cards unavailable: {e}")),
     }
+
+    // 3. Story 17.2 V20 Orphan Repair: SQLite `user_skill_registry` (PASS verdict only)
+    load_sqlite_user_skills_and_global_materials(
+        conn,
+        tenant_id,
+        project_id,
+        entries_by_id,
+        warnings,
+    );
 }
 
-fn render_deterministic_tier1_index(entries: &[UnifiedSkillEntry]) -> String {
+fn load_sqlite_user_skills_and_global_materials(
+    conn: &Connection,
+    tenant_id: &str,
+    project_id: Option<&str>,
+    entries_by_id: &mut BTreeMap<String, UnifiedSkillEntry>,
+    warnings: &mut Vec<String>,
+) {
+    // 3a. V20 `user_skill_registry` (strict tenant isolation; includes global project_id IS NULL + matching project_id)
+    let user_skill_sql = if project_id.is_some() {
+        "SELECT id, skill_slug, COALESCE(repo_source_url, ''), skill_md_path, header_tokens \
+         FROM user_skill_registry \
+         WHERE tenant_id = ?1 AND (project_id IS NULL OR project_id = ?2) AND security_scan_verdict = 'PASS' \
+         ORDER BY skill_slug ASC"
+    } else {
+        "SELECT id, skill_slug, COALESCE(repo_source_url, ''), skill_md_path, header_tokens \
+         FROM user_skill_registry \
+         WHERE tenant_id = ?1 AND security_scan_verdict = 'PASS' \
+         ORDER BY skill_slug ASC"
+    };
+    match conn.prepare(user_skill_sql) {
+        Ok(mut stmt) => {
+            type UserSkillRow = (String, String, String, String, i64);
+            let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<UserSkillRow> {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            };
+            let rows_res: rusqlite::Result<Vec<UserSkillRow>> = if let Some(pid) = project_id {
+                stmt.query_map(params![tenant_id, pid], map_row)
+                    .map(|iter| iter.flatten().collect())
+            } else {
+                stmt.query_map(params![tenant_id], map_row)
+                    .map(|iter| iter.flatten().collect())
+            };
+            match rows_res {
+                Ok(rows) => {
+                    for (row_id, slug, repo_url, skill_md_path, header_tokens) in rows {
+                        let safe_slug = truncate_chars(&slug, MAX_SKILL_NAME_LEN);
+                        if safe_slug.is_empty() {
+                            continue;
+                        }
+                        let skill_id =
+                            truncate_chars(&format!("user-skill:{safe_slug}"), MAX_SKILL_ID_LEN);
+                        let raw_desc = if repo_url.trim().is_empty() {
+                            format!("User packaged skill '{safe_slug}' ({skill_md_path})")
+                        } else {
+                            format!("User packaged skill '{safe_slug}' from {repo_url}")
+                        };
+                        let (desc, _) = fit_tier1_description(
+                            &skill_id,
+                            SkillSourceBucket::UserSkill,
+                            "1.0.0",
+                            &raw_desc,
+                            warnings,
+                        );
+                        let tok_est = usize::try_from(header_tokens)
+                            .unwrap_or(1)
+                            .clamp(1, MAX_TIER1_SKILL_TOKENS);
+                        let digest = sha256_hex(
+                            format!("user-skill:{row_id}:{safe_slug}:{skill_md_path}").as_bytes(),
+                        );
+                        entries_by_id.insert(
+                            skill_id.clone(),
+                            UnifiedSkillEntry {
+                                skill_id,
+                                name: safe_slug.clone(),
+                                version: "1.0.0".to_string(),
+                                bucket: SkillSourceBucket::UserSkill,
+                                category: Some("user-skill".to_string()),
+                                namespace: Some("user".to_string()),
+                                host_css_vars: Vec::new(),
+                                description: desc,
+                                tags: vec!["user-skill".to_string(), safe_slug],
+                                reference_paths: Vec::new(),
+                                tier1_token_estimate: tok_est,
+                                content_sha256: digest,
+                                source_root: None,
+                                skill_md_rel_path: Some(skill_md_path),
+                                inline_body: Some(raw_desc),
+                            },
+                        );
+                    }
+                }
+                Err(e) => warnings.push(format!("SQLite user_skill_registry query warning: {e}")),
+            }
+        }
+        Err(e) => {
+            if !e.to_string().contains("no such table") {
+                warnings.push(format!("SQLite user_skill_registry unavailable: {e}"));
+            }
+        }
+    }
+
+    // 3b. V42 `user_global_materials` (strict tenant isolation across all projects)
+    let user_mat_sql = "SELECT id, slug, title, plain_description, prompt_term, material_kind, fx_channel, payload_json \
+         FROM user_global_materials \
+         WHERE tenant_id = ?1 \
+         ORDER BY slug ASC";
+    match conn.prepare(user_mat_sql) {
+        Ok(mut stmt) => {
+            type UserMatRow = (
+                String,
+                String,
+                String,
+                String,
+                String,
+                String,
+                String,
+                String,
+            );
+            let rows_res: rusqlite::Result<Vec<UserMatRow>> = stmt
+                .query_map(params![tenant_id], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
+                        r.get::<_, String>(7)?,
+                    ))
+                })
+                .map(|iter| iter.flatten().collect());
+            match rows_res {
+                Ok(rows) => {
+                    for (
+                        row_id,
+                        slug,
+                        title,
+                        plain_desc,
+                        prompt_term,
+                        material_kind,
+                        fx_channel,
+                        payload_json,
+                    ) in rows
+                    {
+                        let safe_slug = truncate_chars(&slug, MAX_SKILL_NAME_LEN);
+                        if safe_slug.is_empty() {
+                            continue;
+                        }
+                        let skill_id =
+                            truncate_chars(&format!("user-material:{safe_slug}"), MAX_SKILL_ID_LEN);
+                        let raw_desc =
+                            format!("[{material_kind}/{fx_channel}] {title}: {plain_desc}");
+                        let (desc, tok_est) = fit_tier1_description(
+                            &skill_id,
+                            SkillSourceBucket::UserMaterial,
+                            "1.0.0",
+                            &raw_desc,
+                            warnings,
+                        );
+                        let digest = sha256_hex(
+                            format!("user-material:{row_id}:{safe_slug}:{payload_json}").as_bytes(),
+                        );
+                        let mut tags = vec![
+                            "user-material".to_string(),
+                            truncate_chars(&material_kind, 48),
+                            truncate_chars(&fx_channel, 48),
+                        ];
+                        let pt = truncate_chars(&prompt_term, 48);
+                        if !pt.is_empty() && !tags.contains(&pt) {
+                            tags.push(pt);
+                        }
+                        entries_by_id.insert(
+                            skill_id.clone(),
+                            UnifiedSkillEntry {
+                                skill_id,
+                                name: truncate_chars(&title, MAX_SKILL_NAME_LEN),
+                                version: "1.0.0".to_string(),
+                                bucket: SkillSourceBucket::UserMaterial,
+                                category: Some(material_kind),
+                                namespace: Some("user-material".to_string()),
+                                host_css_vars: Vec::new(),
+                                description: desc,
+                                tags,
+                                reference_paths: Vec::new(),
+                                tier1_token_estimate: tok_est,
+                                content_sha256: digest,
+                                source_root: None,
+                                skill_md_rel_path: None,
+                                inline_body: Some(payload_json),
+                            },
+                        );
+                    }
+                }
+                Err(e) => warnings.push(format!("SQLite user_global_materials query warning: {e}")),
+            }
+        }
+        Err(e) => {
+            if !e.to_string().contains("no such table") {
+                warnings.push(format!("SQLite user_global_materials unavailable: {e}"));
+            }
+        }
+    }
+}
+
+fn render_deterministic_tier1_index(entries: &[&UnifiedSkillEntry]) -> String {
     let mut lines = Vec::with_capacity(entries.len() + 1);
     lines.push("# Unified Tier-1 Skill Index (Deterministic Sorted <= 100 tok/skill)".to_string());
     for e in entries {
@@ -1380,14 +1756,14 @@ fn contains_folded_phrase(folded_haystack: &str, raw_phrase: &str) -> bool {
             if !ends_alnum || end == hay_bytes.len() || !hay_bytes[end].is_ascii_alphanumeric() {
                 true
             } else if allow_english_plural {
-            let s_plural = hay_bytes.get(end) == Some(&b's')
-                && (end + 1 == hay_bytes.len() || !hay_bytes[end + 1].is_ascii_alphanumeric());
-            let es_plural = hay_bytes.get(end..end + 2) == Some(b"es")
-                && (end + 2 == hay_bytes.len() || !hay_bytes[end + 2].is_ascii_alphanumeric());
-            s_plural || es_plural
-        } else {
-            false
-        };
+                let s_plural = hay_bytes.get(end) == Some(&b's')
+                    && (end + 1 == hay_bytes.len() || !hay_bytes[end + 1].is_ascii_alphanumeric());
+                let es_plural = hay_bytes.get(end..end + 2) == Some(b"es")
+                    && (end + 2 == hay_bytes.len() || !hay_bytes[end + 2].is_ascii_alphanumeric());
+                s_plural || es_plural
+            } else {
+                false
+            };
         if left_ok && right_ok {
             return true;
         }
@@ -1487,9 +1863,12 @@ fn discover_optional_jit_packs(
             ));
             continue;
         }
-        if manifest.kind != "local-jit-pack" {
+        if !matches!(
+            manifest.kind.as_str(),
+            "local-jit-pack" | "opt-in-specialist" | "external-cli-peer"
+        ) {
             warnings.push(format!(
-                "Isolated optional pack '{}' with invalid kind '{}' (expected 'local-jit-pack')",
+                "Isolated optional pack '{}' with invalid kind '{}' (expected 'local-jit-pack', 'opt-in-specialist', or 'external-cli-peer')",
                 manifest.id, manifest.kind
             ));
             continue;
@@ -1596,6 +1975,21 @@ fn discover_optional_jit_packs(
     discovered
 }
 
+fn effective_pack_default_opt_in(
+    manifest: &OptionalJitPackManifest,
+    peer_opt: Option<&OptionalPeerSpec>,
+) -> bool {
+    let is_opt_in_specialist = manifest.resolved_governance_tier()
+        == GovernanceTier::OptInSpecialist
+        || peer_opt
+            .is_some_and(|p| p.resolved_governance_tier() == GovernanceTier::OptInSpecialist);
+    if is_opt_in_specialist {
+        false
+    } else {
+        manifest.default_opt_in || peer_opt.is_some_and(|p| p.default_opt_in)
+    }
+}
+
 impl UnifiedSkillCatalog {
     /// Dynamically discovers all skills across the 4 canonical buckets with `O_NOFOLLOW`,
     /// canonical path-jail, and per-plugin fault isolation.
@@ -1673,7 +2067,18 @@ impl UnifiedSkillCatalog {
 
         let entries: Vec<UnifiedSkillEntry> = entries_by_id.into_values().collect();
         let catalog_sha256 = compute_catalog_sha256(&entries);
-        let zone1_tier1_index = render_deterministic_tier1_index(&entries);
+        // Keep Zone-1 `tier1_index_sha256` 100% byte-invariant when user-saved V20 skills
+        // or V42 user_global_materials are added (Story 17.2 AC-03 / BS-08).
+        let zone1_entries: Vec<&UnifiedSkillEntry> = entries
+            .iter()
+            .filter(|e| {
+                !matches!(
+                    e.bucket,
+                    SkillSourceBucket::UserSkill | SkillSourceBucket::UserMaterial
+                )
+            })
+            .collect();
+        let zone1_tier1_index = render_deterministic_tier1_index(&zone1_entries);
         let tier1_index_sha256 = sha256_hex(zone1_tier1_index.as_bytes());
 
         Self {
@@ -1691,8 +2096,44 @@ impl UnifiedSkillCatalog {
         &self.entries
     }
 
+    pub fn user_skills(&self) -> Vec<&UnifiedSkillEntry> {
+        self.entries
+            .iter()
+            .filter(|e| e.bucket == SkillSourceBucket::UserSkill)
+            .collect()
+    }
+
+    pub fn user_global_materials(&self) -> Vec<&UnifiedSkillEntry> {
+        self.entries
+            .iter()
+            .filter(|e| e.bucket == SkillSourceBucket::UserMaterial)
+            .collect()
+    }
+
     pub fn get(&self, skill_id: &str) -> Option<&UnifiedSkillEntry> {
-        self.entries.iter().find(|e| e.skill_id == skill_id)
+        let trimmed = skill_id.trim();
+        if let Some(exact) = self.entries.iter().find(|e| e.skill_id == trimmed) {
+            return Some(exact);
+        }
+        if let Some(stripped) = trimmed.strip_prefix("host:") {
+            if let Some(host_entry) = self
+                .entries
+                .iter()
+                .find(|e| e.bucket == SkillSourceBucket::HostSkills && e.skill_id == stripped)
+            {
+                return Some(host_entry);
+            }
+        }
+        let (canonical, is_legacy) = resolve_legacy_skill_alias(trimmed);
+        if is_legacy {
+            if let Some(entry) = self.entries.iter().find(|e| e.skill_id == canonical) {
+                eprintln!(
+                    "[plugin-host] warning: legacy skill slug '{trimmed}' resolved to canonical '{canonical}' (1-release compatibility alias)"
+                );
+                return Some(entry);
+            }
+        }
+        None
     }
 
     pub fn warnings(&self) -> &[String] {
@@ -1767,14 +2208,17 @@ impl UnifiedSkillCatalog {
                 }
             }
 
-            let effective_default_opt_in =
-                pack.manifest.default_opt_in || peer_opt.is_some_and(|p| p.default_opt_in);
+            let effective_default_opt_in = effective_pack_default_opt_in(&pack.manifest, peer_opt);
             let active = if explicit_opt_in {
                 true
+            } else if !matched_triggers.is_empty() {
+                let positive_score = matched_triggers.len().saturating_mul(3);
+                let negative_score = blocked_by.len();
+                positive_score > negative_score
             } else if !blocked_by.is_empty() {
                 false
             } else {
-                !matched_triggers.is_empty() || effective_default_opt_in
+                effective_default_opt_in
             };
 
             results.push(JitPackEvaluation {
@@ -1853,12 +2297,13 @@ impl UnifiedSkillCatalog {
                     let explicit_opt_in = explicit_include_pack_ids
                         .iter()
                         .any(|id| id.trim() == p.manifest.id);
-                    let peer_default = self
+                    let peer_opt = self
                         .optional_peers
                         .iter()
-                        .find(|peer| peer.id == p.manifest.id)
-                        .is_some_and(|peer| peer.default_opt_in);
-                    let active = explicit_opt_in || p.manifest.default_opt_in || peer_default;
+                        .find(|peer| peer.id == p.manifest.id);
+                    let effective_default_opt_in =
+                        effective_pack_default_opt_in(&p.manifest, peer_opt);
+                    let active = explicit_opt_in || effective_default_opt_in;
                     JitPackEvaluation {
                         pack_id: p.manifest.id.clone(),
                         active,
@@ -1884,20 +2329,63 @@ impl UnifiedSkillCatalog {
                 .iter()
                 .find(|p| p.manifest.id == peer.id);
             let eval = eval_by_id.get(peer.id.as_str()).copied();
-            let aligned_default_opt_in =
-                peer.default_opt_in || pack.is_some_and(|p| p.manifest.default_opt_in);
+            let governance_tier = peer.resolved_governance_tier();
+            let explicit_opt_in = explicit_include_pack_ids
+                .iter()
+                .any(|id| id.trim() == peer.id);
+            let aligned_default_opt_in = if governance_tier == GovernanceTier::OptInSpecialist {
+                false
+            } else {
+                peer.default_opt_in || pack.is_some_and(|p| p.manifest.default_opt_in)
+            };
             let active = eval.map(|e| e.active).unwrap_or(aligned_default_opt_in);
             let jit_injected = eval.map(|e| e.jit_injected).unwrap_or(false);
+            let opt_in_enabled = explicit_opt_in || active;
+            let cli_binary = peer
+                .cli_binary
+                .clone()
+                .or_else(|| pack.and_then(|p| p.manifest.cli_binary.clone()));
+            let version_pin = peer
+                .version_pin
+                .clone()
+                .or_else(|| pack.and_then(|p| p.manifest.version_pin.clone()));
+            let healthcheck_args = if peer.healthcheck_args.is_empty() {
+                pack.map(|p| p.manifest.healthcheck_args.clone())
+                    .unwrap_or_default()
+            } else {
+                peer.healthcheck_args.clone()
+            };
+            let fallback_label = pack.and_then(|p| p.manifest.fallback_label.as_deref());
+            let peer_status = if governance_tier == GovernanceTier::ExternalCliPeer {
+                cli_binary.as_deref().map(|bin| {
+                    probe_external_cli_peer(
+                        &peer.id,
+                        bin,
+                        version_pin.as_deref(),
+                        &healthcheck_args,
+                        fallback_label,
+                    )
+                })
+            } else {
+                None
+            };
             out.push(OptionalPeerCatalogMeta {
                 pack_id: peer.id.clone(),
                 kind: peer.kind.clone(),
+                governance_tier,
                 active,
                 jit_injected,
                 default_opt_in: aligned_default_opt_in,
+                opt_in_enabled,
                 local_path: peer
                     .local_path
                     .clone()
                     .or_else(|| pack.map(|p| p.local_path.clone())),
+                cli_binary,
+                version_pin,
+                peer_status,
+                purpose: Some(peer.purpose.clone()),
+                fallback: Some(peer.fallback.clone()),
                 triggers: if peer.triggers.is_empty() {
                     pack.map(|p| p.manifest.triggers.clone())
                         .unwrap_or_default()
@@ -1912,6 +2400,14 @@ impl UnifiedSkillCatalog {
                 },
                 skill_sha256: pack.map(|p| p.skill_sha256.clone()),
                 jit_token_estimate: pack.map(|p| p.jit_token_estimate),
+                host_css_vars: if peer.id == "dashboard-design-upstream" {
+                    DASHBOARD_DESIGN_HOST_CSS_VARS
+                        .iter()
+                        .map(|s| (*s).to_string())
+                        .collect()
+                } else {
+                    Vec::new()
+                },
             });
         }
 
@@ -1920,17 +2416,56 @@ impl UnifiedSkillCatalog {
                 continue;
             }
             let eval = eval_by_id.get(pack.manifest.id.as_str()).copied();
+            let governance_tier = pack.manifest.resolved_governance_tier();
+            let explicit_opt_in = explicit_include_pack_ids
+                .iter()
+                .any(|id| id.trim() == pack.manifest.id);
+            let default_opt_in = if governance_tier == GovernanceTier::OptInSpecialist {
+                false
+            } else {
+                pack.manifest.default_opt_in
+            };
+            let active = eval.map(|e| e.active).unwrap_or(default_opt_in);
+            let opt_in_enabled = explicit_opt_in || active;
+            let peer_status = if governance_tier == GovernanceTier::ExternalCliPeer {
+                pack.manifest.cli_binary.as_deref().map(|bin| {
+                    probe_external_cli_peer(
+                        &pack.manifest.id,
+                        bin,
+                        pack.manifest.version_pin.as_deref(),
+                        &pack.manifest.healthcheck_args,
+                        pack.manifest.fallback_label.as_deref(),
+                    )
+                })
+            } else {
+                None
+            };
             out.push(OptionalPeerCatalogMeta {
                 pack_id: pack.manifest.id.clone(),
                 kind: pack.manifest.kind.clone(),
-                active: eval.map(|e| e.active).unwrap_or(pack.manifest.default_opt_in),
+                governance_tier,
+                active,
                 jit_injected: eval.map(|e| e.jit_injected).unwrap_or(false),
-                default_opt_in: pack.manifest.default_opt_in,
+                default_opt_in,
+                opt_in_enabled,
                 local_path: Some(pack.local_path.clone()),
+                cli_binary: pack.manifest.cli_binary.clone(),
+                version_pin: pack.manifest.version_pin.clone(),
+                peer_status,
+                purpose: Some(pack.manifest.description.clone()),
+                fallback: None,
                 triggers: pack.manifest.triggers.clone(),
                 negative_keywords: pack.manifest.negative_keywords.clone(),
                 skill_sha256: Some(pack.skill_sha256.clone()),
                 jit_token_estimate: Some(pack.jit_token_estimate),
+                host_css_vars: if pack.manifest.id == "dashboard-design-upstream" {
+                    DASHBOARD_DESIGN_HOST_CSS_VARS
+                        .iter()
+                        .map(|s| (*s).to_string())
+                        .collect()
+                } else {
+                    Vec::new()
+                },
             });
         }
         out
@@ -2044,6 +2579,62 @@ impl UnifiedSkillCatalog {
             }
         })?;
         Ok(body)
+    }
+
+    /// Converts catalog entries into `spec_registry::skill_router::DynamicSkillEntry` items
+    /// so `skill_router.rs` resolves from `UnifiedSkillCatalog` instead of a static table.
+    pub fn to_dynamic_skill_entries(&self, target_slugs: &[String]) -> Vec<DynamicSkillEntry> {
+        let resolved_targets: BTreeSet<String> = target_slugs
+            .iter()
+            .map(|s| {
+                let (canon, _) = resolve_legacy_skill_alias(s);
+                canon.to_string()
+            })
+            .collect();
+        self.entries
+            .iter()
+            .map(|entry| {
+                let tier2_body = if target_slugs.iter().any(|s| s.trim() == entry.skill_id)
+                    || resolved_targets.contains(&entry.skill_id)
+                {
+                    self.load_tier2_skill_body(&entry.skill_id)
+                        .unwrap_or_else(|_| entry.description.clone())
+                } else {
+                    String::new()
+                };
+                DynamicSkillEntry {
+                    slug: entry.skill_id.clone(),
+                    tier1_summary: entry.description.clone(),
+                    tier2_body,
+                }
+            })
+            .collect()
+    }
+
+    /// Converged routing helper: resolves skills through `UnifiedSkillCatalog` and compiles
+    /// the cache-preserving 3-zone output via `CachePreservingSkillRouter`.
+    pub fn route_via_skill_router(
+        &self,
+        cmd: &SkillRouteCommand,
+    ) -> Result<SkillRouteOutcome, SsotLockError> {
+        let auto_selected: Vec<String> = if cmd.requested_slugs.is_none() {
+            self.route_skills_multilingual(&cmd.intent_summary, 5)
+                .into_iter()
+                .map(|m| m.skill_id)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let target_slugs: Vec<String> = match &cmd.requested_slugs {
+            Some(list) => list.clone(),
+            None => auto_selected.clone(),
+        };
+        let dynamic_entries = self.to_dynamic_skill_entries(&target_slugs);
+        CachePreservingSkillRouter::route_with_dynamic_catalog(
+            cmd,
+            &dynamic_entries,
+            &auto_selected,
+        )
     }
 
     /// Lazy Tier-3 `references/*.md` loader enforcing stepwise `openat(O_NOFOLLOW)`, hardlink rejection,
@@ -2317,5 +2908,65 @@ mod tests {
                 "Rendered Tier-1 line exceeded 100 tokens: {line}"
             );
         }
+    }
+
+    #[test]
+    fn discovers_v20_user_skills_and_v42_user_global_materials_keeping_tier1_sha_invariant() {
+        let db_dir = tempfile::tempdir().expect("db tempdir");
+        let pool = spec_registry::SqlitePool::open_wal(spec_registry::SqliteWalConfig::new(
+            db_dir.path().join(".cowok-design/cowok-design.sqlite3"),
+            db_dir.path(),
+        ))
+        .expect("open wal");
+        let mut conn = pool.connection().expect("conn");
+
+        let before =
+            UnifiedSkillCatalog::discover(&workspace_root(), Some(&conn), "tenant-17-2", None);
+        let baseline_tier1_sha = before.tier1_index_sha256().to_string();
+
+        conn.execute(
+            "INSERT INTO user_skill_registry (
+                id, tenant_id, project_id, skill_slug, repo_source_url, header_tokens,
+                security_scan_verdict, license_classification, skill_md_path, created_at
+             ) VALUES ('us-1', 'tenant-17-2', NULL, 'acme-brand-kit', 'https://github.com/acme/kit', 42,
+                       'PASS', 'ADOPT_PRIOR_ART', 'user-skills/acme-brand-kit/SKILL.md', 1700000000000)",
+            [],
+        )
+        .expect("insert user_skill_registry");
+
+        crate::material_vault::upsert_user_global_material(
+            &mut conn,
+            &crate::material_vault::UpsertUserGlobalMaterialInput {
+                tenant_id: "tenant-17-2".to_string(),
+                owner_user_id: "u-1".to_string(),
+                slug: "neon-bento-glow".to_string(),
+                title: "Neon Bento Glow".to_string(),
+                plain_description: "Reusable glow + lift preset".to_string(),
+                prompt_term: "neon bento glow".to_string(),
+                material_kind: crate::material_vault::MaterialKind::FxCombo,
+                fx_channel: crate::material_vault::MaterialFxChannel::Combo,
+                allowed_contexts: vec!["card".to_string()],
+                payload: serde_json::json!({ "fxIds": ["reveal-up", "glow-border"] }),
+                source_project_id: None,
+            },
+        )
+        .expect("insert user_global_material");
+
+        let after =
+            UnifiedSkillCatalog::discover(&workspace_root(), Some(&conn), "tenant-17-2", None);
+        assert_eq!(
+            after.tier1_index_sha256(),
+            baseline_tier1_sha,
+            "Zone-1 tier1_index_sha256 must remain byte-invariant after V20/V42 user inserts"
+        );
+        assert!(after.get("user-skill:acme-brand-kit").is_some());
+        assert!(after.get("user-material:neon-bento-glow").is_some());
+        assert_eq!(after.user_skills().len(), 1);
+        assert_eq!(after.user_global_materials().len(), 1);
+
+        let other_tenant =
+            UnifiedSkillCatalog::discover(&workspace_root(), Some(&conn), "tenant-other", None);
+        assert!(other_tenant.user_skills().is_empty());
+        assert!(other_tenant.user_global_materials().is_empty());
     }
 }

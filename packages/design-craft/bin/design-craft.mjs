@@ -23,6 +23,7 @@ const BUNDLE_ROOT = path.resolve(BIN_DIR, "..");
 const VALID_TARGETS = ["cowok", "claude", "codex", "cursor", "antigravity", "openclaw"];
 const AGENT_NAME_RE = /^[a-z0-9-]+$/;
 const GITHUB_REPO_URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/;
+const LOWERCASE_SHA_RE = /^[0-9a-f]{40}$/;
 
 export { scrubFeedbackPii };
 
@@ -40,6 +41,16 @@ export function validateOptionalPeer(peer) {
   }
   if (!isValidGitHubRepoUrl(peer.repoUrl)) {
     throw new Error(`Invalid upstream GitHub repoUrl '${String(peer.repoUrl)}'`);
+  }
+  if (peer.commitSha !== undefined && peer.commitSha !== null) {
+    if (typeof peer.commitSha !== "string" || !LOWERCASE_SHA_RE.test(peer.commitSha)) {
+      throw new Error(`Invalid commitSha '${String(peer.commitSha)}': expected 40-char lowercase hex`);
+    }
+  }
+  if (peer.licenseSpdx !== undefined && peer.licenseSpdx !== null) {
+    if (typeof peer.licenseSpdx !== "string" || peer.licenseSpdx.trim().length === 0) {
+      throw new Error(`Invalid licenseSpdx '${String(peer.licenseSpdx)}'`);
+    }
   }
   if (peer.installHint !== undefined && peer.installHint !== null) {
     const expected = `git clone ${peer.repoUrl}`;
@@ -138,7 +149,63 @@ function writeOut(baseDir, relPath, content, written) {
   written.push(posixRel);
 }
 
-function exportTargetArtifacts(target, targetDir, manifest, agents, flowYaml) {
+function collectBundleSkillFiles(bundleRoot = BUNDLE_ROOT) {
+  const skillsRoot = path.join(bundleRoot, "skills");
+  if (!fs.existsSync(skillsRoot)) return [];
+  const results = [];
+  const walk = (absDir, relDir) => {
+    for (const entry of fs.readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.isSymbolicLink()) {
+        throw new Error(`Refusing symlink inside skills bundle: ${path.join(relDir, entry.name)}`);
+      }
+      const nextAbs = path.join(absDir, entry.name);
+      const nextRel = relDir ? path.posix.join(relDir, entry.name) : entry.name;
+      if (entry.isDirectory()) {
+        walk(nextAbs, nextRel);
+      } else if (entry.isFile()) {
+        results.push({ relPath: nextRel, content: fs.readFileSync(nextAbs, "utf8") });
+      }
+    }
+  };
+  walk(skillsRoot, "");
+  return results;
+}
+
+function buildPortableMcpConfig(target) {
+  if (target === "claude") {
+    return {
+      mcpServers: {
+        "design-craft": {
+          command: "node",
+          args: ["${CLAUDE_PLUGIN_ROOT}/mcp/server.mjs"],
+          env: {
+            COWOK_PLUGIN_HOST: "claude_code",
+          },
+        },
+      },
+    };
+  }
+  const hostChannelByTarget = {
+    cursor: "cursor",
+    codex: "codex",
+    antigravity: "antigravity",
+    cowok: "cowok_ai",
+    openclaw: "cli",
+  };
+  return {
+    mcpServers: {
+      "design-craft": {
+        command: "npx",
+        args: ["-y", "design-craft-mcp"],
+        env: {
+          COWOK_PLUGIN_HOST: hostChannelByTarget[target] ?? "cli",
+        },
+      },
+    },
+  };
+}
+
+function exportTargetArtifacts(target, targetDir, manifest, agents, flowYaml, bundleRoot = BUNDLE_ROOT) {
   fs.mkdirSync(targetDir, { recursive: true });
   const written = [];
   const prefixByTarget = {
@@ -164,11 +231,24 @@ function exportTargetArtifacts(target, targetDir, manifest, agents, flowYaml) {
       writeOut(targetDir, rel, agent.content, written);
     }
   }
+  const skillFiles = collectBundleSkillFiles(bundleRoot);
+  for (const skillFile of skillFiles) {
+    const skillRel =
+      target === "openclaw"
+        ? path.posix.join("skills", skillFile.relPath)
+        : path.posix.join(basePrefix, "skills", skillFile.relPath);
+    writeOut(targetDir, skillRel, skillFile.content, written);
+  }
   const flowRel =
     target === "openclaw"
       ? "flows/cognitive-progressive.yaml"
       : path.posix.join(basePrefix, "flows", "cognitive-progressive.yaml");
   writeOut(targetDir, flowRel, flowYaml, written);
+  const mcpConfigJson = JSON.stringify(buildPortableMcpConfig(target), null, 2) + "\n";
+  writeOut(targetDir, ".mcp.json", mcpConfigJson, written);
+  if (target === "cursor") {
+    writeOut(targetDir, ".cursor/mcp.json", mcpConfigJson, written);
+  }
   if (target === "openclaw") {
     const pack = {
       schemaVersion: "1.0",
@@ -176,6 +256,7 @@ function exportTargetArtifacts(target, targetDir, manifest, agents, flowYaml) {
       version: manifest.version,
       mcpServer: manifest.mcpServer,
       flow: "flows/cognitive-progressive.yaml",
+      skillsDir: "skills",
       agents: agents.map((a) => ({
         name: a.name,
         role: a.role,
@@ -189,7 +270,7 @@ function exportTargetArtifacts(target, targetDir, manifest, agents, flowYaml) {
   } else if (target === "cursor") {
     const mdc = [
       "---",
-      "description: design-craft Cognitive Progressive 5-Phase Design Rules",
+      "description: design-craft Cognitive Progressive Design Rules",
       "alwaysApply: false",
       "---",
       "Follow `.cursor/flows/cognitive-progressive.yaml` and keep `design-auditor` strictly read-only.",
@@ -209,6 +290,7 @@ function exportTargetArtifacts(target, targetDir, manifest, agents, flowYaml) {
           version: manifest.version,
           target,
           agents: manifest.agents,
+          skillsDir: path.posix.join(basePrefix, "skills"),
           mcpServer: manifest.mcpServer,
         },
         null,

@@ -78,6 +78,7 @@ export const KnowledgeCardDtoSchema = z.object({
   decisionReason: z.string().nullable().default(null),
   createdAt: z.number().int(),
   acceptedAt: z.number().int().nullable().default(null),
+  appliedCount: z.number().int().min(0).optional().default(0),
 }) satisfies z.ZodType<RustKnowledgeCardDto, z.ZodTypeDef, unknown>;
 
 export const ProposeLearnCardRequestSchema = z.object({

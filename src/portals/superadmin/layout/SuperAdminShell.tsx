@@ -73,10 +73,10 @@ const SIDEBAR_STYLE: React.CSSProperties = {
   flexDirection: "column",
   justifyContent: "space-between",
   gap: "20px",
-  position: "sticky",
-  top: 0,
-  height: "100vh",
+  height: "100%",
+  minHeight: 0,
   overflowY: "auto",
+  overscrollBehavior: "contain",
   boxSizing: "border-box",
 };
 
@@ -462,15 +462,38 @@ function buildShellRootStyle(isMobile: boolean): React.CSSProperties {
     display: isMobile ? "flex" : "grid",
     flexDirection: isMobile ? "column" : undefined,
     gridTemplateColumns: isMobile ? undefined : "256px minmax(0, 1fr)",
-    minHeight: "100vh",
+    height: isMobile ? "100dvh" : "100vh",
     width: "100%",
     maxWidth: "100vw",
-    overflowX: "hidden",
+    overflow: "hidden",
     backgroundColor: "var(--bg-canvas)",
     color: "var(--text-primary)",
     boxSizing: "border-box",
   };
 }
+
+function buildScrollFrameStyle(isMobile: boolean): React.CSSProperties {
+  return {
+    flex: 1,
+    minHeight: 0,
+    minWidth: 0,
+    overflowY: "auto",
+    overflowX: "hidden",
+    overscrollBehavior: "contain",
+    padding: isMobile ? "12px" : "20px 24px 28px",
+    boxSizing: "border-box",
+  };
+}
+
+const CONTENT_INNER_FRAME_STYLE: React.CSSProperties = {
+  width: "100%",
+  maxWidth: "1280px",
+  margin: "0 auto",
+  display: "flex",
+  flexDirection: "column",
+  gap: "16px",
+  minWidth: 0,
+};
 
 export const SuperAdminShell: React.FC<SuperAdminShellProps> = (props) => {
   const isMobile = useIsMobileViewport();
@@ -482,21 +505,23 @@ export const SuperAdminShell: React.FC<SuperAdminShellProps> = (props) => {
   };
 
   return (
-    <div style={buildShellRootStyle(isMobile)}>
+    <div data-testid="superadmin-viewport-frame" style={buildShellRootStyle(isMobile)}>
       {!isMobile && (
         <DesktopSidebar operator={props.operator} activeSection={props.activeSection} openTicketCount={props.openTicketCount} activeCrashCount={props.activeCrashCount} onSelectSection={props.onSelectSection} />
       )}
-      <div style={{ display: "flex", flexDirection: "column", minWidth: 0, flex: 1 }}>
-        <PortalTopbar activeItem={activeItem} operator={props.operator} loading={props.loading} isMobile={isMobile} mobileMenuOpen={mobileMenuOpen} onToggleMobileMenu={() => setMobileMenuOpen((prev) => !prev)} onRefresh={props.onRefresh} onPreviewRole={props.onPreviewRole} onSignOut={props.onSignOut} />
-        {isMobile && <MobileQuickPillBar activeSection={props.activeSection} onSelectSection={handleSelectMobile} />}
-        {isMobile && mobileMenuOpen && (
-          <div data-testid="superadmin-mobile-drawer" style={{ padding: "12px", backgroundColor: "var(--bg-surface)", borderBottom: "1px solid var(--border-default)" }}>
-            <NavGroupList activeSection={props.activeSection} openTicketCount={props.openTicketCount} activeCrashCount={props.activeCrashCount} testIdPrefix="superadmin-drawer-tab" onSelectSection={handleSelectMobile} />
-          </div>
-        )}
-        <div style={{ padding: isMobile ? "12px" : "20px 24px", display: "flex", flexDirection: "column", gap: "16px", minWidth: 0, boxSizing: "border-box" }}>
-          {props.children}
+      <div style={{ display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, height: "100%", flex: 1, overflow: "hidden" }}>
+        <div style={{ flexShrink: 0 }}>
+          <PortalTopbar activeItem={activeItem} operator={props.operator} loading={props.loading} isMobile={isMobile} mobileMenuOpen={mobileMenuOpen} onToggleMobileMenu={() => setMobileMenuOpen((prev) => !prev)} onRefresh={props.onRefresh} onPreviewRole={props.onPreviewRole} onSignOut={props.onSignOut} />
+          {isMobile && <MobileQuickPillBar activeSection={props.activeSection} onSelectSection={handleSelectMobile} />}
+          {isMobile && mobileMenuOpen && (
+            <div data-testid="superadmin-mobile-drawer" style={{ padding: "12px", maxHeight: "55dvh", overflowY: "auto", backgroundColor: "var(--bg-surface)", borderBottom: "1px solid var(--border-default)" }}>
+              <NavGroupList activeSection={props.activeSection} openTicketCount={props.openTicketCount} activeCrashCount={props.activeCrashCount} testIdPrefix="superadmin-drawer-tab" onSelectSection={handleSelectMobile} />
+            </div>
+          )}
         </div>
+        <main data-testid="superadmin-scroll-frame" style={buildScrollFrameStyle(isMobile)}>
+          <div style={CONTENT_INNER_FRAME_STYLE}>{props.children}</div>
+        </main>
       </div>
     </div>
   );

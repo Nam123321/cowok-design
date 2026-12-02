@@ -1097,17 +1097,20 @@ fn default_vault_mode() -> String {
     "keychain".to_string()
 }
 
-pub(crate) fn sanitize_credential_ref(raw: &str) -> String {
+fn is_safe_credential_ref_metadata(t: &str) -> bool {
+    t.len() <= 64
+        && (t.starts_with("env:") || t.starts_with("keychain:") || t.starts_with("vault://"))
+        && t.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '/' | '_' | '-' | '.'))
+}
+
+pub(crate) fn mask_secret_hint(raw: &str) -> String {
     let t = raw.trim();
     if t.is_empty() {
         return String::new();
     }
-    if t.starts_with("env:")
-        || t.starts_with("keychain:")
-        || t.starts_with("vault://")
-        || t.contains("****")
-    {
-        return t.chars().take(64).collect();
+    if t.chars().count() < 8 {
+        return "redacted:****".to_string();
     }
     let suffix: String = t
         .chars()
@@ -1118,6 +1121,17 @@ pub(crate) fn sanitize_credential_ref(raw: &str) -> String {
         .rev()
         .collect();
     format!("redacted:****{suffix}")
+}
+
+pub(crate) fn sanitize_credential_ref(raw: &str) -> String {
+    let t = raw.trim();
+    if t.is_empty() {
+        return String::new();
+    }
+    if is_safe_credential_ref_metadata(t) {
+        return t.chars().take(32).collect();
+    }
+    mask_secret_hint(t)
 }
 
 fn map_agent_setting_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentSettingDto> {
@@ -1422,7 +1436,9 @@ pub async fn handle_list_mcp_servers(
     Ok(Json(list))
 }
 
-pub const ALLOWED_LOOPBACK_PORTS: &[u16] = &[11434, 1234, 8000, 8080, 5000];
+/// Allowed loopback ports for local BYOS/CLI endpoints (excludes AGENTS.md §2.3 prohibited ports
+/// such as `5000`, `6379`, `6380`–`6383`, `6390`, `7000`, `11434`, `54321`–`54324`).
+pub const ALLOWED_LOOPBACK_PORTS: &[u16] = &[1234, 8000, 8080];
 
 fn validate_ipv4_ssrf(
     v4: std::net::Ipv4Addr,
@@ -2067,15 +2083,19 @@ mod tests {
 
     #[test]
     fn test_ssrf_loopback_policy_with_port_allowlist() {
-        // Allowed loopback ports: 11434, 1234, 8000, 8080, 5000
-        assert!(validate_ssrf_safe_url("http://127.0.0.1:11434/v1", true).is_ok());
-        assert!(validate_ssrf_safe_url("http://localhost:11434/v1", true).is_ok());
+        // Allowed loopback ports: 1234, 8000, 8080 (5000 and 11434 are prohibited per AGENTS.md §2.3)
         assert!(validate_ssrf_safe_url("http://127.0.0.1:1234/v1", true).is_ok());
         assert!(validate_ssrf_safe_url("http://localhost:8000/v1", true).is_ok());
         assert!(validate_ssrf_safe_url("http://127.0.0.1:8080/v1", true).is_ok());
-        assert!(validate_ssrf_safe_url("http://127.0.0.1:5000/v1", true).is_ok());
-        assert!(validate_ssrf_safe_url("http://[::1]:11434/v1", true).is_ok());
-        assert!(validate_ssrf_safe_url("http://[::ffff:127.0.0.1]:11434/v1", true).is_ok());
+        assert!(validate_ssrf_safe_url("http://[::1]:1234/v1", true).is_ok());
+        assert!(validate_ssrf_safe_url("http://[::ffff:127.0.0.1]:1234/v1", true).is_ok());
+
+        // Prohibited infrastructure ports (AGENTS.md §2.3)
+        assert!(validate_ssrf_safe_url("http://127.0.0.1:5000/v1", true).is_err());
+        assert!(validate_ssrf_safe_url("http://127.0.0.1:11434/v1", true).is_err());
+        assert!(validate_ssrf_safe_url("http://localhost:11434/v1", true).is_err());
+        assert!(validate_ssrf_safe_url("http://[::1]:11434/v1", true).is_err());
+        assert!(validate_ssrf_safe_url("http://[::ffff:127.0.0.1]:11434/v1", true).is_err());
 
         // Disallowed loopback ports
         assert!(validate_ssrf_safe_url("http://127.0.0.1:22/", true).is_err());
@@ -2088,9 +2108,9 @@ mod tests {
         assert!(validate_ssrf_safe_url("http://[::ffff:127.0.0.1]:22/", true).is_err());
 
         // When loopback is disallowed entirely
-        assert!(validate_ssrf_safe_url("http://127.0.0.1:11434/v1", false).is_err());
-        assert!(validate_ssrf_safe_url("http://localhost:11434/v1", false).is_err());
-        assert!(validate_ssrf_safe_url("http://[::ffff:127.0.0.1]:11434/v1", false).is_err());
+        assert!(validate_ssrf_safe_url("http://127.0.0.1:1234/v1", false).is_err());
+        assert!(validate_ssrf_safe_url("http://localhost:8000/v1", false).is_err());
+        assert!(validate_ssrf_safe_url("http://[::ffff:127.0.0.1]:8080/v1", false).is_err());
     }
 
     #[test]
@@ -2126,7 +2146,8 @@ mod tests {
 
     #[test]
     fn test_mcp_http_sse_ssrf_validation() {
-        assert!(validate_mcp_target("http_sse", "http://127.0.0.1:11434/sse").is_ok());
+        assert!(validate_mcp_target("http_sse", "http://127.0.0.1:8080/sse").is_ok());
+        assert!(validate_mcp_target("http_sse", "http://127.0.0.1:11434/sse").is_err());
         assert!(validate_mcp_target("http_sse", "https://mcp.example.com/sse").is_ok());
         assert!(validate_mcp_target("http_sse", "http://169.254.169.254/sse").is_err());
         assert!(validate_mcp_target("http_sse", "http://10.0.0.1:8080/sse").is_err());

@@ -1,5 +1,4 @@
-# 04 — UX Microcopy & i18n Glossary
-- **Domain Vocabulary:**
-- **Forbidden Internal Jargon Check:** `0 leaks`
-- **Error Recovery Copy Table:**
-- **+35% i18n Expansion Verified:**
+<!-- @deprecated Alias stub: use canonical `02_BRAND_IDENTITY.md` and `06_DATA_CONTRACT.md` -->
+# 04 — Microcopy & i18n (Deprecated Alias: `04-microcopy-i18n.md`)
+
+> Canonical templates: `./02_BRAND_IDENTITY.md` and `./06_DATA_CONTRACT.md` (`cowok://projects/{project}/specs/06_DATA_CONTRACT.md`).

@@ -3,6 +3,7 @@ import { apiChangeProposal } from "../../../api/change-proposal";
 import type { CreateProposalInput } from "../../../lib/validations/change-proposal";
 
 type ProposalChangeListener = (projectId: string) => void;
+// @transient-algorithm browser UI event subscriber set
 const listeners = new Set<ProposalChangeListener>();
 
 /** Notifies mounted proposal controllers that a project's ChangeProposals changed. */

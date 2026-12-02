@@ -196,6 +196,7 @@ pub struct DispatchOutcome {
 }
 
 impl DispatchOutcome {
+    #[allow(clippy::too_many_arguments)]
     fn ok_simple(
         id: Value,
         result: Value,
@@ -560,7 +561,8 @@ impl McpGatewayEngine {
     }
 
     /// Synchronizes persisted SQLite tool policies into the gateway engine while enforcing
-    /// immutable `HUMAN_ONLY` isolation (`mcp_callable = false`).
+    /// immutable `HUMAN_ONLY` isolation (`mcp_callable = false`) and preserving canonical
+    /// descriptions when persistence overrides omit them.
     pub fn sync_tool_policies(&self, overrides: &[ToolPolicyRecord]) {
         if let Ok(mut guard) = self.inner.lock() {
             for rec in overrides {
@@ -570,6 +572,16 @@ impl McpGatewayEngine {
                 {
                     clean.permission_tier = PermissionTier::HumanOnly;
                     clean.mcp_callable = false;
+                }
+                if clean.description.trim().is_empty() {
+                    if let Some(existing) = guard.policies.get(&clean.tool_name) {
+                        if !existing.description.trim().is_empty() {
+                            clean.description = existing.description.clone();
+                        }
+                    }
+                    if clean.description.trim().is_empty() {
+                        clean.description = format!("MCP tool {}", clean.tool_name);
+                    }
                 }
                 guard.policies.insert(clean.tool_name.clone(), clean);
             }
@@ -743,14 +755,9 @@ impl McpGatewayEngine {
                 None,
                 format!("prompts/get {name}"),
             ),
-            Err(err) => self_healing_outcome(
-                id,
-                None,
-                PermissionTier::ReadOnly,
-                started,
-                None,
-                err,
-            ),
+            Err(err) => {
+                self_healing_outcome(id, None, PermissionTier::ReadOnly, started, None, err)
+            }
         }
     }
 
@@ -985,6 +992,16 @@ impl McpGatewayEngine {
             .unwrap_or(PermissionTier::ReadOnly);
 
         if let Some(ref backend) = self.backend {
+            if let Err(err) = backend.authorize_capability(&tool_name, &arguments) {
+                return self_healing_outcome(
+                    id,
+                    Some(tool_name),
+                    effective_tier,
+                    started,
+                    idempotency_key,
+                    err,
+                );
+            }
             if backend.handles_tool(&tool_name) {
                 return match backend.call_tool(&tool_name, &arguments, idempotency_key.as_deref()) {
                     Ok((payload, summary, ui_events)) => DispatchOutcome {
@@ -1042,7 +1059,12 @@ impl McpGatewayEngine {
         }
     }
 
-    fn exec_cowok_discover(&self, id: Value, arguments: &Value, started: Instant) -> DispatchOutcome {
+    fn exec_cowok_discover(
+        &self,
+        id: Value,
+        arguments: &Value,
+        started: Instant,
+    ) -> DispatchOutcome {
         let policies = self.list_policies();
         let payload = builtin_discover(arguments, &policies);
         DispatchOutcome::ok_simple(

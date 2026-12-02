@@ -45,6 +45,7 @@ import {
   type FixtureVariant,
   type ViewportPreset,
 } from "../../../lib/validations/screen-fixture";
+import type { DensityScalePreset } from "../../../lib/validations/material-vault";
 
 const INVALID_HTML_MSG_MAP: Record<"empty" | "too_large" | "invalid_html", { key: string; fallback: string }> = {
   empty: { key: "canvas.invalidHtmlEmpty", fallback: "HTML cannot be empty." },
@@ -382,49 +383,26 @@ function usePaneCommentsAndBridgeSync(
   deckSlideCountRef: React.MutableRefObject<number>
 ) {
   useEffect(() => {
-    const guardedPostKeyNav = (dir: "prev" | "next" | "goto", targetIndex?: number) => {
-      if (deckSlideCountRef.current > 1) {
-        bridge.postDeckKeyNav(dir, targetIndex);
-      }
-    };
-    props.onRegisterDeckKeyNav?.(guardedPostKeyNav);
-    return () => props.onRegisterDeckKeyNav?.(null);
-  }, [bridge.postDeckKeyNav, deckSlideCountRef, props.onRegisterDeckKeyNav]);
-
-  useEffect(() => {
+    const guarded = (dir: "prev" | "next" | "goto", targetIndex?: number) => { if (deckSlideCountRef.current > 1) bridge.postDeckKeyNav(dir, targetIndex); };
+    props.onRegisterDeckKeyNav?.(guarded);
     props.onRegisterPatchByFfId?.(bridge.postPatchByFfId);
-    return () => props.onRegisterPatchByFfId?.(null);
-  }, [bridge.postPatchByFfId, props.onRegisterPatchByFfId]);
-
-  useEffect(() => {
     props.onRegisterRender2DChart?.(bridge.postRender2DChart);
-    return () => props.onRegisterRender2DChart?.(null);
-  }, [bridge.postRender2DChart, props.onRegisterRender2DChart]);
-
-  useEffect(() => {
     props.onRegisterDeckBlackout?.(bridge.postDeckBlackout);
-    return () => props.onRegisterDeckBlackout?.(null);
-  }, [bridge.postDeckBlackout, props.onRegisterDeckBlackout]);
-
-  useEffect(() => {
     props.onRegisterStageSkinSwap?.(bridge.postStageSkinSwap);
-    return () => props.onRegisterStageSkinSwap?.(null);
-  }, [bridge.postStageSkinSwap, props.onRegisterStageSkinSwap]);
-
-  useEffect(() => {
     props.onRegisterStageApplyHtml?.(bridge.postApplyHtml);
-    return () => props.onRegisterStageApplyHtml?.(null);
-  }, [bridge.postApplyHtml, props.onRegisterStageApplyHtml]);
+    return () => {
+      props.onRegisterDeckKeyNav?.(null);
+      props.onRegisterPatchByFfId?.(null);
+      props.onRegisterRender2DChart?.(null);
+      props.onRegisterDeckBlackout?.(null);
+      props.onRegisterStageSkinSwap?.(null);
+      props.onRegisterStageApplyHtml?.(null);
+    };
+  }, [bridge.postApplyHtml, bridge.postDeckBlackout, bridge.postDeckKeyNav, bridge.postPatchByFfId, bridge.postRender2DChart, bridge.postStageSkinSwap, deckSlideCountRef, props.onRegisterDeckBlackout, props.onRegisterDeckKeyNav, props.onRegisterPatchByFfId, props.onRegisterRender2DChart, props.onRegisterStageApplyHtml, props.onRegisterStageSkinSwap]);
 
-  useEffect(() => {
-    props.onElementRectsChange?.(bridge.elementRects);
-  }, [bridge.elementRects, props.onElementRectsChange]);
+  useEffect(() => { props.onElementRectsChange?.(bridge.elementRects); }, [bridge.elementRects, props.onElementRectsChange]);
 
-  const actions = usePreviewPaneActions({
-    projectId: props.projectId, selectedNodeId: props.selectedNodeId, artifactSha256: bridge.artifactSha256,
-    elementRects: bridge.elementRects, postFixtureHydrate: bridge.postFixtureHydrate,
-    onSetViewportPreset: props.onSetViewportPreset, onSelectSubState, isReadOnly: props.isReadOnly,
-  });
+  const actions = usePreviewPaneActions({ projectId: props.projectId, selectedNodeId: props.selectedNodeId, artifactSha256: bridge.artifactSha256, elementRects: bridge.elementRects, postFixtureHydrate: bridge.postFixtureHydrate, onSetViewportPreset: props.onSetViewportPreset, onSelectSubState, isReadOnly: props.isReadOnly });
   const nodeBadgeKey = props.selectedNodeKey || props.selectedNodeId || props.activeSlide.code.split(" ")[0];
   const routeBadge = `${props.activeTab.title}#${props.structureLens === "userflow" ? nodeBadgeKey : props.activeSlide.code.split(" ")[0]}`;
   const visiblePins = actions.comments.filter((c) => Boolean(bridge.elementRects[c.elementFfId]?.width && bridge.elementRects[c.elementFfId]?.height));
@@ -447,7 +425,13 @@ function usePaneSpatialAndApply(opts: {
     structureLens: props.structureLens, pointerMode: props.pointerMode, isLeftStructureHidden: props.isLeftStructureHidden,
     isLeftDagFocused: props.isLeftDagFocused, isReadOnly: props.isReadOnly, artifactSha256: bridge.artifactSha256,
     actions, postPatchByFfId: bridge.postPatchByFfId, onCmsInlineFieldEdit: props.onCmsInlineFieldEdit,
-    onOpenRegionCmsEdit: props.onOpenRegionCmsEdit, onLinkToDag: props.onLinkToDag,
+    onOpenRegionCmsEdit: props.onOpenRegionCmsEdit,
+    onOpenQuickVariations: (ffId) => {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("cowok:open-quick-variations", { detail: { ffId, mode: "layout" } }));
+      }
+    },
+    onLinkToDag: props.onLinkToDag,
     onHighlightRegion: (selector) => props.onRegionClick(selector, selector),
   });
   const handleApplyInlineHtml = usePaneInlineApplyHandler({ props, postApplyHtml: bridge.postApplyHtml, setHtmlEditorError: opts.setHtmlEditorError, setLocalCustomRawHtml: opts.setLocalCustomRawHtml, t });
@@ -464,6 +448,7 @@ function useLiveHtmlPaneController(props: CompanionLiveHtmlRightPaneProps) {
   const [localSubState, setLocalSubState] = useState<FixtureVariant>("DEFAULT");
   const [htmlEditorError, setHtmlEditorError] = useState<string | null>(null);
   const [isCommentsDrawerOpen, setIsCommentsDrawerOpen] = useState(false);
+  const [densityScale, setDensityScale] = useState<DensityScalePreset>(1.0);
 
   const activeSubState = normalizeFixtureRef(props.activeSubState ?? localSubState);
   const effectiveCustomHtml = props.customRawHtml ?? localCustomRawHtml;
@@ -479,28 +464,23 @@ function useLiveHtmlPaneController(props: CompanionLiveHtmlRightPaneProps) {
   const actionsRef = useRef<ReturnType<typeof usePreviewPaneActions> | null>(null);
   const spatialSelectRef = useRef<((target: SpatialTargetSelection) => void) | null>(null);
   const { deckWarning, deckSlideCountRef, handleDeckProtocolEvent } = useDeckProtocolCallback(props.onChangeSlideIndex);
-  const combinedDeckProtocolEvent = useCallback((msg: IframeToHostDeckMessage) => {
-    handleDeckProtocolEvent(msg);
-    props.onDeckTelemetryEvent?.(msg);
-  }, [handleDeckProtocolEvent, props.onDeckTelemetryEvent]);
+  const combinedDeckProtocolEvent = useCallback((msg: IframeToHostDeckMessage) => { handleDeckProtocolEvent(msg); props.onDeckTelemetryEvent?.(msg); }, [handleDeckProtocolEvent, props.onDeckTelemetryEvent]);
   const committedSlideCacheKey = props.structureLens === "slide-cms" ? props.activeSlide.id : props.customRawHtml ? undefined : `app-live::${props.activeTab.id}::${props.selectedNodeId || "default"}::${activeSubState}::${locale}`;
-
   const bridge = useSandboxedIframeBridge({
     projectId: props.projectId, activeTabId: props.activeTab.id, selectedNodeId: props.selectedNodeId, selectedNodeKey: props.selectedNodeKey,
     structureLens: props.structureLens, activeSlideId: props.activeSlide.id, activeSubState, effectiveCustomHtml, rawHtml, subStateLabels,
     onQuoteText: props.onQuoteText, committedSlideCacheKey, pinnedSlideIds: props.pinnedSlideIds, onDeckProtocolEvent: combinedDeckProtocolEvent,
-    onRegionClick: (selector, label, ffId) => { if (ffId) actionsRef.current?.setPrefillFfId(ffId); props.onRegionClick(selector, label); },
-    onSpatialTargetSelect: (target) => spatialSelectRef.current?.(target),
-    onNavigateScreen: props.onNavigateScreen,
+    onRegionClick: (selector, label, ffId) => { if (ffId) { actionsRef.current?.setPrefillFfId(ffId); if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("cowok:active-element-selected", { detail: { ffId } })); } props.onRegionClick(selector, label); },
+    onSpatialTargetSelect: (target) => spatialSelectRef.current?.(target), onNavigateScreen: props.onNavigateScreen,
   });
   const handleSelectSubState = useCallback((v: FixtureVariant) => { setLocalSubState(v); bridge.postFixtureHydrate(v); props.onSelectSubState?.(v); }, [bridge, props]);
   const { actions, nodeBadgeKey, routeBadge, visiblePins } = usePaneCommentsAndBridgeSync(props, bridge, handleSelectSubState, deckSlideCountRef);
   actionsRef.current = actions;
   const { spatial, handleApplyInlineHtml, wrappedSrcDoc } = usePaneSpatialAndApply({ props, bridge, actions, setHtmlEditorError, setLocalCustomRawHtml, rawHtml, subStateLabels, t });
   spatialSelectRef.current = spatial.handleSpatialTargetSelect;
+  const handleSelectDensityScale = useCallback((scale: DensityScalePreset) => { setDensityScale(scale); bridge.postDensityScale(scale); }, [bridge]);
   useSampleFixtureSyncEffect({ projectId: props.projectId, selectedNodeId: props.selectedNodeId, postFixtureHydrate: bridge.postFixtureHydrate, setLocalSubState, onSelectSubState: props.onSelectSubState });
-
-  return { t, locale, activeSubState, htmlEditorError, setHtmlEditorError, isCommentsDrawerOpen, setIsCommentsDrawerOpen, bridge: { ...bridge, protocolError: bridge.protocolError || deckWarning }, actions, spatial, handleApplyInlineHtml, wrappedSrcDoc, nodeBadgeKey, routeBadge, visiblePins };
+  return { t, locale, activeSubState, htmlEditorError, setHtmlEditorError, isCommentsDrawerOpen, setIsCommentsDrawerOpen, densityScale, handleSelectDensityScale, bridge: { ...bridge, protocolError: bridge.protocolError || deckWarning }, actions, spatial, handleApplyInlineHtml, wrappedSrcDoc, nodeBadgeKey, routeBadge, visiblePins };
 }
 
 function buildWalkthroughBarProps(
@@ -561,43 +541,24 @@ export const CompanionLiveHtmlRightPane: React.FC<CompanionLiveHtmlRightPaneProp
   return (
     <div id="htmlSubPane" className="canvas-live-html-right-pane" data-stage-skin={props.stageSkin ?? "brand-color"} aria-label={c.t("canvas.liveHtmlPane", "Live HTML Preview Sandbox")} style={{ flex: 1, minWidth: 0, height: "100%", display: "flex", flexDirection: "column", backgroundColor: "var(--bg-surface)", overflow: "hidden", position: "relative" }}>
       <HtmlPreviewToolbar
-        projectId={props.projectId}
-        onDeckGenerated={props.onDeckGenerated}
-        onSyncToMainChat={props.onSyncToMainChat}
-        onEmbedIntoActiveSlide={props.onEmbedIntoActiveSlide}
-        structureLens={props.structureLens}
-        pointerMode={props.pointerMode} onSetPointerMode={props.onSetPointerMode} activeSubState={c.activeSubState}
-        onSelectSubState={(v) => { void c.actions.handleSelectFixtureVariant(v); }} isInlineCodeOpen={props.isInlineCodeOpen}
-        dirtyBuffer={props.dirtyBuffer} onToggleInlineCode={props.onToggleInlineCode} viewportPreset={props.viewportPreset}
-        onSetViewportPreset={(vp) => { void c.actions.handlePersistViewport(vp); }} aspectRatio={props.aspectRatio}
-        onSetAspectRatio={props.onSetAspectRatio} zoomMode={props.zoomMode} onSetZoomMode={props.onSetZoomMode}
-        isPresenting={props.isPresenting} onTogglePresenting={props.onTogglePresenting}
-        isLeftStructureHidden={props.isLeftStructureHidden} onToggleLeftStructureHidden={props.onToggleLeftStructureHidden}
-        isCommentsDrawerOpen={c.isCommentsDrawerOpen} commentCount={c.actions.comments.length}
-        onToggleCommentsDrawer={() => c.setIsCommentsDrawerOpen((v) => !v)} isSampleDataOpen={props.isSampleDataOpen}
-        onToggleSampleData={props.onToggleSampleData} isWalkthroughActive={props.isWalkthroughActive}
-        onToggleWalkthrough={props.onToggleWalkthrough} snapshotsCount={props.snapshotsCount}
+        projectId={props.projectId} onDeckGenerated={props.onDeckGenerated} onSyncToMainChat={props.onSyncToMainChat} onEmbedIntoActiveSlide={props.onEmbedIntoActiveSlide}
+        structureLens={props.structureLens} pointerMode={props.pointerMode} onSetPointerMode={props.onSetPointerMode} activeSubState={c.activeSubState}
+        onSelectSubState={(v) => { void c.actions.handleSelectFixtureVariant(v); }} isInlineCodeOpen={props.isInlineCodeOpen} dirtyBuffer={props.dirtyBuffer}
+        onToggleInlineCode={props.onToggleInlineCode} viewportPreset={props.viewportPreset} onSetViewportPreset={(vp) => { void c.actions.handlePersistViewport(vp); }}
+        aspectRatio={props.aspectRatio} onSetAspectRatio={props.onSetAspectRatio} zoomMode={props.zoomMode} onSetZoomMode={props.onSetZoomMode}
+        isPresenting={props.isPresenting} onTogglePresenting={props.onTogglePresenting} isLeftStructureHidden={props.isLeftStructureHidden}
+        onToggleLeftStructureHidden={props.onToggleLeftStructureHidden} isCommentsDrawerOpen={c.isCommentsDrawerOpen} commentCount={c.actions.comments.length}
+        onToggleCommentsDrawer={() => c.setIsCommentsDrawerOpen((v) => !v)} isSampleDataOpen={props.isSampleDataOpen} onToggleSampleData={props.onToggleSampleData}
+        isWalkthroughActive={props.isWalkthroughActive} onToggleWalkthrough={props.onToggleWalkthrough} snapshotsCount={props.snapshotsCount}
         onOpenVersionHistory={props.onOpenVersionHistory} onOpenExportSection={props.onOpenExportSection} isReadOnly={props.isReadOnly}
-        cmsActions={props.cmsActions}
-        isPresenterActive={props.isPresenterActive}
-        onOpenPresenter={props.onOpenPresenter}
+        cmsActions={props.cmsActions} isPresenterActive={props.isPresenterActive} onOpenPresenter={props.onOpenPresenter}
+        liveStateChips={c.bridge.liveStateChips} onActivateLiveState={(chip) => c.bridge.postActivateLiveState(chip.kind, chip.id)}
+        densityScale={c.densityScale} onSelectDensityScale={c.handleSelectDensityScale}
       />
       {props.sketchPolishBarNode}
       <div style={{ position: "relative", flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
-        <PaneStageViewportBody
-          props={props} activeSubState={c.activeSubState} htmlEditorError={c.htmlEditorError} setHtmlEditorError={c.setHtmlEditorError}
-          handleApplyInlineHtml={c.handleApplyInlineHtml} routeBadge={c.routeBadge} bridge={c.bridge} wrappedSrcDoc={c.wrappedSrcDoc}
-          visiblePins={c.visiblePins} isCommentsDrawerOpen={c.isCommentsDrawerOpen} setIsCommentsDrawerOpen={c.setIsCommentsDrawerOpen} actions={c.actions} spatial={c.spatial}
-        />
-        {props.blackoutMode && props.blackoutMode !== "none" && (
-          <div
-            role="status"
-            aria-live="assertive"
-            data-testid="audience-blackout-overlay"
-            data-mode={props.blackoutMode}
-            className={`ff-audience-blackout ff-audience-blackout--${props.blackoutMode}`}
-          />
-        )}
+        <PaneStageViewportBody props={props} activeSubState={c.activeSubState} htmlEditorError={c.htmlEditorError} setHtmlEditorError={c.setHtmlEditorError} handleApplyInlineHtml={c.handleApplyInlineHtml} routeBadge={c.routeBadge} bridge={c.bridge} wrappedSrcDoc={c.wrappedSrcDoc} visiblePins={c.visiblePins} isCommentsDrawerOpen={c.isCommentsDrawerOpen} setIsCommentsDrawerOpen={c.setIsCommentsDrawerOpen} actions={c.actions} spatial={c.spatial} />
+        {props.blackoutMode && props.blackoutMode !== "none" && <div role="status" aria-live="assertive" data-testid="audience-blackout-overlay" data-mode={props.blackoutMode} className={`ff-audience-blackout ff-audience-blackout--${props.blackoutMode}`} />}
         {props.cmsRecovery && <CmsStageRecoveryPopup {...props.cmsRecovery} />}
         <StageOverflowAndWalkthroughOverlay props={props} nodeBadgeKey={c.nodeBadgeKey} locale={c.locale} t={c.t} />
         {props.copilotToastNode}

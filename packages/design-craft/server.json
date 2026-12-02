@@ -1,29 +1,34 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
-  "name": "io.cowok/cowok-design",
-  "title": "Cowok Design Workbench",
-  "description": "Cognitive Progressive Design & Presentation Operating Kit MCP Server (2025-11-25 JIT tools, 12 Craft Lessons, Multi-Page Userflow DAG, Tournament & Visual QC).",
+  "name": "io.cowok/design-craft",
+  "title": "Design Craft Operating Kit MCP Server",
+  "description": "Standalone Cognitive Progressive Design & Presentation Operating Kit MCP Server (22 flat verb-first agentskills.io skills, 16 MIT Craft Lessons, 5 Agents, and 14 typed Builder/QC tools).",
   "version": "1.0.0",
   "repository": {
-    "url": "https://github.com/cowok-ai/uxui-os",
+    "url": "https://github.com/cowok-ai/design-craft",
     "source": "github"
   },
   "packages": [
     {
-      "registryType": "oci",
-      "identifier": "cowok-design",
+      "registryType": "npm",
+      "identifier": "design-craft",
       "version": "1.0.0",
       "transport": {
         "type": "stdio"
       },
-      "runtimeHint": "cowok-design",
+      "runtimeHint": "npx",
       "packageArguments": [
-        { "type": "positional", "value": "mcp" }
+        { "type": "positional", "value": "design-craft-mcp" }
       ],
       "environmentVariables": [
         {
-          "name": "COWOK_WORKSPACE_ROOT",
-          "description": "Workspace root containing .cowok-design/cowok-design.sqlite3",
+          "name": "DESIGN_CRAFT_ROOT",
+          "description": "Optional workspace root directory enforced by the Zero-Trust Path Jail",
+          "isRequired": false
+        },
+        {
+          "name": "COWOK_PLUGIN_HOST",
+          "description": "Host attribution channel (claude_code, cursor, codex, antigravity, cowok_ai, cli)",
           "isRequired": false
         }
       ]

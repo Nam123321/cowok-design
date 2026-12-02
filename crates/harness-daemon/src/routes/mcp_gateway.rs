@@ -24,6 +24,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::mcp_sqlite_backend::SqliteMcpWorkspaceBackend;
+use super::support_telemetry::{
+    record_harness_usage_events_nonblocking, HarnessSessionDiagDelta, HarnessUsageEventInput,
+};
+use super::telemetry_pii::record_activity_rollup_nonblocking;
 use super::DaemonAppState;
 use crate::daemon_auth::{
     is_valid_superadmin_bearer, FlowPrincipal, HttpActorKind, LegacyAuthKind, VerifiedActorContext,
@@ -35,7 +39,7 @@ const DEFAULT_ACTIVITY_LIMIT: u32 = 50;
 const MAX_ACTIVITY_LIMIT: u32 = 200;
 const MAX_SCOPED_MCP_ENGINES: usize = 256;
 
-type McpEngineScopeKey = (String, String, String);
+type McpEngineScopeKey = (String, String, String, String, bool);
 
 struct ScopedMcpEngineStore {
     engines: HashMap<McpEngineScopeKey, Arc<McpGatewayEngine>>,
@@ -67,6 +71,8 @@ impl ScopedMcpEngineStore {
         }
         let tenant_key = key.1.clone();
         let project_label = key.2.clone();
+        let role_key = key.3.clone();
+        let is_human_session = key.4;
         let default_proj = if project_label == "default-workbench" {
             None
         } else {
@@ -77,6 +83,8 @@ impl ScopedMcpEngineStore {
             state.registry.pool().workspace_root(),
             tenant_key,
             default_proj,
+            role_key,
+            is_human_session,
         ));
         let engine = Arc::new(McpGatewayEngine::with_backend(project_label, backend));
         self.insertion_order.push_back(key.clone());
@@ -85,7 +93,7 @@ impl ScopedMcpEngineStore {
     }
 
     fn sync_policies_for_workspace(&self, workspace_root: &str, policies: &[ToolPolicyRecord]) {
-        for ((ws, _, _), engine) in &self.engines {
+        for ((ws, _, _, _, _), engine) in &self.engines {
             if ws == workspace_root {
                 engine.sync_tool_policies(policies);
             }
@@ -102,6 +110,8 @@ fn resolve_scoped_mcp_engine(
     state: &DaemonAppState,
     tenant_id: &str,
     project_id: Option<&str>,
+    principal_role: &str,
+    is_human_session: bool,
 ) -> Arc<McpGatewayEngine> {
     let ws_key = state
         .registry
@@ -120,7 +130,19 @@ fn resolve_scoped_mcp_engine(
         .filter(|s| !s.is_empty())
         .unwrap_or("default-workbench")
         .to_string();
-    let scope_key = (ws_key, tenant_key.clone(), project_key.clone());
+    let role_trimmed = principal_role.trim();
+    let role_key = if role_trimmed.is_empty() {
+        "viewer".to_string()
+    } else {
+        role_trimmed.to_ascii_lowercase()
+    };
+    let scope_key = (
+        ws_key,
+        tenant_key.clone(),
+        project_key.clone(),
+        role_key.clone(),
+        is_human_session,
+    );
     match scoped_mcp_engines().lock() {
         Ok(mut store) => store.get_or_create(state, scope_key),
         Err(_) => {
@@ -129,6 +151,8 @@ fn resolve_scoped_mcp_engine(
                 state.registry.pool().workspace_root(),
                 tenant_key,
                 project_id.map(str::to_string),
+                role_key,
+                is_human_session,
             ));
             Arc::new(McpGatewayEngine::with_backend(project_key, backend))
         }
@@ -739,17 +763,37 @@ pub async fn handle_mcp_rpc(
 
     let actor = resolve_rpc_actor(&headers, actor_ext.as_ref().map(|e| &e.0));
     let host_client = extract_host_client_label(&headers);
+    let rpc_project_arg = rpc_req
+        .params
+        .as_ref()
+        .and_then(|p| p.get("arguments"))
+        .and_then(|a| a.get("project"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let rpc_resource_uri = rpc_req
+        .params
+        .as_ref()
+        .and_then(|p| p.get("uri"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     let project_id = headers
         .get("x-cowok-project-id")
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_string);
+        .map(str::to_string)
+        .or(rpc_project_arg);
 
     let engine = resolve_scoped_mcp_engine(
         &state,
         &principal.tenant_id,
         project_id.as_deref(),
+        &principal.role,
+        actor == ActorKind::HumanWorkbenchSession,
     );
     if let Ok(mut conn) = state.registry.pool().connection() {
         let _ = ensure_default_policies_seeded(&mut conn, &principal.tenant_id);
@@ -759,13 +803,28 @@ pub async fn handle_mcp_rpc(
     }
 
     let outcome = engine.dispatch(rpc_req, actor);
+    let resolved_project_id = outcome
+        .response
+        .result
+        .as_ref()
+        .and_then(|r| r.get("structuredContent"))
+        .and_then(|sc| {
+            sc.get("resolvedProject")
+                .and_then(|rp| rp.get("id"))
+                .or_else(|| sc.get("projectId"))
+                .and_then(|v| v.as_str())
+        })
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| project_id.clone());
 
     if let Ok(mut conn) = state.registry.pool().connection() {
         let _ = insert_activity_log_immediate(
             &mut conn,
             ActivityInsert {
                 tenant_id: &principal.tenant_id,
-                project_id: project_id.as_deref(),
+                project_id: resolved_project_id.as_deref(),
                 actor_kind: actor.as_str(),
                 host_client: &host_client,
                 method_name: &outcome.method_name,
@@ -779,6 +838,74 @@ pub async fn handle_mcp_rpc(
             },
         );
     }
+    let mcp_had_error = outcome.status.as_str() != "OK" || outcome.jsonrpc_code.is_some();
+    if matches!(
+        outcome.method_name.as_str(),
+        "tools/call" | "resources/read"
+    ) {
+        if let Some(ref pid) = resolved_project_id {
+            let (entity_kind, entity_id) = if outcome.method_name == "resources/read" {
+                (
+                    "lesson",
+                    rpc_resource_uri
+                        .clone()
+                        .unwrap_or_else(|| "mcp:resource".to_string()),
+                )
+            } else {
+                (
+                    "tool",
+                    format!("mcp:{}", outcome.tool_name.as_deref().unwrap_or("unknown")),
+                )
+            };
+            let sess_id = format!("mcp-{host_client}");
+            record_harness_usage_events_nonblocking(
+                state.registry.pool(),
+                vec![HarnessUsageEventInput {
+                    tenant_id: principal.tenant_id.clone(),
+                    project_id: pid.clone(),
+                    session_id: sess_id.clone(),
+                    stage_name: "MCP".to_string(),
+                    entity_kind: entity_kind.to_string(),
+                    entity_id,
+                    visibility_bucket: "official_catalog".to_string(),
+                    jit_hit_kind: if mcp_had_error {
+                        "groping_error".to_string()
+                    } else {
+                        "first_try_hit".to_string()
+                    },
+                    applied_to_output: if mcp_had_error { 0 } else { 1 },
+                    tokens_in: 0,
+                    tokens_out: 0,
+                    cached_tokens: 0,
+                    latency_ms: outcome.latency_ms as i64,
+                }],
+                Some(HarnessSessionDiagDelta {
+                    session_id: sess_id,
+                    tenant_id: principal.tenant_id.clone(),
+                    project_id: pid.clone(),
+                    adapter_kind: "mcp_gateway".to_string(),
+                    model_family: host_client.clone(),
+                    decision_tier_used: "LOCAL_FTS5_BM25".to_string(),
+                    delta_turns: 1,
+                    delta_drift_turns: 0,
+                    delta_drift_steps: 0,
+                    delta_groping_count: if mcp_had_error { 1 } else { 0 },
+                    delta_user_correction_turns: 0,
+                    delta_qc_retry_count: 0,
+                    cache_hit_ratio_bp: 0,
+                    is_stateless_cli_probe: false,
+                }),
+            );
+        }
+    }
+    record_activity_rollup_nonblocking(
+        state.registry.pool(),
+        "mcp_call",
+        0,
+        outcome.latency_ms as i64,
+        mcp_had_error,
+        &host_client,
+    );
 
     let wants_sse = headers
         .get(header::ACCEPT)
@@ -795,7 +922,20 @@ pub async fn handle_mcp_rpc(
             .into_response();
     }
 
-    (StatusCode::OK, Json(outcome.response)).into_response()
+    let is_capability_forbidden = outcome
+        .response
+        .error
+        .as_ref()
+        .and_then(|err| err.data.as_ref())
+        .and_then(|d| d.get("code"))
+        .and_then(|c| c.as_str())
+        == Some("CAPABILITY_FORBIDDEN");
+    let http_status = if is_capability_forbidden {
+        StatusCode::FORBIDDEN
+    } else {
+        StatusCode::OK
+    };
+    (http_status, Json(outcome.response)).into_response()
 }
 
 pub async fn handle_mcp_tools_toggle(
@@ -1396,9 +1536,14 @@ pub async fn handle_mcp_external_activity(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
-    let activities =
-        query_activity_logs(&conn, &principal.tenant_id, limit, host_filter, status_filter)
-            .unwrap_or_default();
+    let activities = query_activity_logs(
+        &conn,
+        &principal.tenant_id,
+        limit,
+        host_filter,
+        status_filter,
+    )
+    .unwrap_or_default();
     let backups = query_host_backups(&conn, &principal.tenant_id).unwrap_or_default();
 
     let home_base = resolve_home_base(state.registry.pool().workspace_root());
@@ -1454,23 +1599,26 @@ fn query_activity_logs(
          ORDER BY created_at DESC
          LIMIT ?4",
     )?;
-    let rows = stmt.query_map(params![tenant_id, host_filter, status_filter, limit], |row| {
-        Ok(McpExternalActivityDto {
-            id: row.get(0)?,
-            project_id: row.get(1)?,
-            actor_kind: row.get(2)?,
-            host_client: row.get(3)?,
-            method_name: row.get(4)?,
-            tool_name: row.get(5)?,
-            permission_tier: row.get(6)?,
-            status: row.get(7)?,
-            jsonrpc_code: row.get(8)?,
-            latency_ms: row.get(9)?,
-            idempotency_key: row.get(10)?,
-            summary: row.get(11)?,
-            created_at: row.get(12)?,
-        })
-    })?;
+    let rows = stmt.query_map(
+        params![tenant_id, host_filter, status_filter, limit],
+        |row| {
+            Ok(McpExternalActivityDto {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                actor_kind: row.get(2)?,
+                host_client: row.get(3)?,
+                method_name: row.get(4)?,
+                tool_name: row.get(5)?,
+                permission_tier: row.get(6)?,
+                status: row.get(7)?,
+                jsonrpc_code: row.get(8)?,
+                latency_ms: row.get(9)?,
+                idempotency_key: row.get(10)?,
+                summary: row.get(11)?,
+                created_at: row.get(12)?,
+            })
+        },
+    )?;
     let mut out = Vec::new();
     for item in rows {
         out.push(item?);

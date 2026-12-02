@@ -461,16 +461,19 @@ pub fn sanitize_external_design_label(raw: &str) -> String {
         }
     }
     let trimmed = cleaned.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    let stripped_scheme = if lower.contains("javascript:") || lower.contains("vbscript:") {
-        trimmed
-            .replace("javascript:", "")
-            .replace("JAVASCRIPT:", "")
-            .replace("vbscript:", "")
-            .replace("VBSCRIPT:", "")
-    } else {
-        trimmed.to_string()
-    };
+    let mut stripped_scheme = trimmed.to_string();
+    loop {
+        let lower = stripped_scheme.to_ascii_lowercase();
+        let found = lower
+            .find("javascript:")
+            .map(|pos| (pos, "javascript:".len()))
+            .or_else(|| lower.find("vbscript:").map(|pos| (pos, "vbscript:".len())));
+        if let Some((pos, len)) = found {
+            stripped_scheme.replace_range(pos..pos + len, "");
+        } else {
+            break;
+        }
+    }
     let final_str = stripped_scheme.trim().to_string();
     if final_str.is_empty() {
         "Untitled Layer".to_string()
@@ -557,19 +560,22 @@ fn find_tag_close_gt(input: &str, start: usize) -> Option<usize> {
     let mut k = start;
     let mut in_single = false;
     let mut in_double = false;
+    let mut in_backtick = false;
     let mut brace_depth = 0usize;
 
     while k < bytes.len() {
         let b = bytes[k];
-        if b == b'\\' && (in_single || in_double) && k + 1 < bytes.len() {
+        if b == b'\\' && (in_single || in_double || in_backtick) && k + 1 < bytes.len() {
             k += 2;
             continue;
         }
-        if b == b'\'' && !in_double {
+        if b == b'\'' && !in_double && !in_backtick {
             in_single = !in_single;
-        } else if b == b'"' && !in_single {
+        } else if b == b'"' && !in_single && !in_backtick {
             in_double = !in_double;
-        } else if !in_single && !in_double {
+        } else if b == b'`' && !in_single && !in_double {
+            in_backtick = !in_backtick;
+        } else if !in_single && !in_double && !in_backtick {
             if b == b'{' {
                 brace_depth += 1;
             } else if b == b'}' {
@@ -589,22 +595,19 @@ fn strip_data_figma_from_opening_tag(tag: &str) -> String {
     let mut i = 0usize;
     let mut in_single = false;
     let mut in_double = false;
+    let mut in_backtick = false;
     let mut brace_depth = 0usize;
 
     while i < bytes.len() {
         let b = bytes[i];
-        if b == b'\\' && (in_single || in_double) && i + 1 < bytes.len() {
+        if b == b'\\' && (in_single || in_double || in_backtick) && i + 1 < bytes.len() {
             let next_ch = tag[i + 1..].chars().next().unwrap_or(' ');
             out.push('\\');
             out.push(next_ch);
             i += 1 + next_ch.len_utf8();
             continue;
         }
-        if !in_single
-            && !in_double
-            && brace_depth == 0
-            && b.is_ascii_whitespace()
-        {
+        if !in_single && !in_double && !in_backtick && brace_depth == 0 && b.is_ascii_whitespace() {
             // Look ahead past whitespace to see if attribute starts with `data-figma-`
             let mut j = i;
             while j < bytes.len() && bytes[j].is_ascii_whitespace() {
@@ -629,7 +632,7 @@ fn strip_data_figma_from_opening_tag(tag: &str) -> String {
                     }
                     if m < bytes.len() {
                         match bytes[m] {
-                            b'"' | b'\'' => {
+                            b'"' | b'\'' | b'`' => {
                                 let quote = bytes[m];
                                 m += 1;
                                 while m < bytes.len() {
@@ -649,17 +652,20 @@ fn strip_data_figma_from_opening_tag(tag: &str) -> String {
                                 m += 1;
                                 let mut qs = false;
                                 let mut qd = false;
+                                let mut qb = false;
                                 while m < bytes.len() && d > 0 {
                                     let c = bytes[m];
-                                    if c == b'\\' && (qs || qd) && m + 1 < bytes.len() {
+                                    if c == b'\\' && (qs || qd || qb) && m + 1 < bytes.len() {
                                         m += 2;
                                         continue;
                                     }
-                                    if c == b'\'' && !qd {
+                                    if c == b'\'' && !qd && !qb {
                                         qs = !qs;
-                                    } else if c == b'"' && !qs {
+                                    } else if c == b'"' && !qs && !qb {
                                         qd = !qd;
-                                    } else if !qs && !qd {
+                                    } else if c == b'`' && !qs && !qd {
+                                        qb = !qb;
+                                    } else if !qs && !qd && !qb {
                                         if c == b'{' {
                                             d += 1;
                                         } else if c == b'}' {
@@ -673,7 +679,9 @@ fn strip_data_figma_from_opening_tag(tag: &str) -> String {
                                 while m < bytes.len()
                                     && !bytes[m].is_ascii_whitespace()
                                     && bytes[m] != b'>'
-                                    && !(bytes[m] == b'/' && m + 1 < bytes.len() && bytes[m + 1] == b'>')
+                                    && !(bytes[m] == b'/'
+                                        && m + 1 < bytes.len()
+                                        && bytes[m + 1] == b'>')
                                 {
                                     m += 1;
                                 }
@@ -689,11 +697,13 @@ fn strip_data_figma_from_opening_tag(tag: &str) -> String {
                 }
             }
         }
-        if b == b'\'' && !in_double {
+        if b == b'\'' && !in_double && !in_backtick {
             in_single = !in_single;
-        } else if b == b'"' && !in_single {
+        } else if b == b'"' && !in_single && !in_backtick {
             in_double = !in_double;
-        } else if !in_single && !in_double {
+        } else if b == b'`' && !in_single && !in_double {
+            in_backtick = !in_backtick;
+        } else if !in_single && !in_double && !in_backtick {
             if b == b'{' {
                 brace_depth += 1;
             } else if b == b'}' {
@@ -752,14 +762,21 @@ fn normalize_css_color_to_hex(raw: Option<&str>) -> Option<String> {
             return Some(format!("#{r:02X}{g:02X}{b:02X}"));
         }
     }
-    if let Some(inner) = lower.strip_prefix("oklch(").and_then(|s| s.strip_suffix(')')) {
+    if let Some(inner) = lower
+        .strip_prefix("oklch(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
         let parts: Vec<f64> = inner
             .split_whitespace()
             .filter_map(|p| p.trim_end_matches('%').parse::<f64>().ok())
             .collect();
         if parts.len() >= 3 {
             let hex = oklch_to_hex(OklchColor {
-                l: if parts[0] > 1.0 { parts[0] / 100.0 } else { parts[0] },
+                l: if parts[0] > 1.0 {
+                    parts[0] / 100.0
+                } else {
+                    parts[0]
+                },
                 c: parts[1],
                 h: parts[2],
             });
@@ -908,13 +925,19 @@ pub fn extract_static_figma_nodes(
         } = handle.data
         {
             let tag = name.local.to_string().to_ascii_lowercase();
-            if matches!(tag.as_str(), "script" | "style" | "head" | "meta" | "link" | "noscript") {
+            if matches!(
+                tag.as_str(),
+                "script" | "style" | "head" | "meta" | "link" | "noscript"
+            ) {
                 return results;
             }
             let attrs_ref = attrs.borrow();
             let mut attr_map: BTreeMap<String, String> = BTreeMap::new();
             for a in attrs_ref.iter() {
-                attr_map.insert(a.name.local.to_string().to_ascii_lowercase(), a.value.to_string());
+                attr_map.insert(
+                    a.name.local.to_string().to_ascii_lowercase(),
+                    a.value.to_string(),
+                );
             }
             let style_map = attr_map
                 .get("style")
@@ -931,26 +954,29 @@ pub fn extract_static_figma_nodes(
             let mut child_nodes = Vec::new();
             let mut child_y = *cursor_y;
             for ch in handle.children.borrow().iter() {
-                child_nodes.extend(walk_dom(
-                    ch,
-                    &mut child_y,
-                    seq,
-                    collapsed,
-                    fallback_font,
-                ));
+                child_nodes.extend(walk_dom(ch, &mut child_y, seq, collapsed, fallback_font));
             }
 
             let direct_text = collect_direct_text(handle);
             let has_figma_attr = attr_map.keys().any(|k| k.starts_with("data-figma-"));
-            let has_bg = style_map.contains_key("background")
-                || style_map.contains_key("background-color");
-            let has_border = style_map.contains_key("border") || style_map.contains_key("border-width");
+            let has_bg =
+                style_map.contains_key("background") || style_map.contains_key("background-color");
+            let has_border =
+                style_map.contains_key("border") || style_map.contains_key("border-width");
             let is_layout = style_map
                 .get("display")
                 .is_some_and(|d| d.contains("flex") || d.contains("grid"));
             let is_semantic_container = matches!(
                 tag.as_str(),
-                "body" | "main" | "section" | "header" | "footer" | "nav" | "article" | "svg" | "img"
+                "body"
+                    | "main"
+                    | "section"
+                    | "header"
+                    | "footer"
+                    | "nav"
+                    | "article"
+                    | "svg"
+                    | "img"
             );
 
             // Collapse pure unannotated wrapper <div> / <span> elements (`div-47` noise)
@@ -981,10 +1007,13 @@ pub fn extract_static_figma_nodes(
                 .or_else(|| attr_map.get("data-figma-component-name"))
                 .cloned()
                 .unwrap_or_else(|| tag.clone());
-            let role = attr_map
-                .get("data-figma-role")
-                .cloned()
-                .or_else(|| Some(if direct_text.is_empty() { "frame".into() } else { "text".into() }));
+            let role = attr_map.get("data-figma-role").cloned().or_else(|| {
+                Some(if direct_text.is_empty() {
+                    "frame".into()
+                } else {
+                    "text".into()
+                })
+            });
 
             let mut raw_css_expressions = Vec::new();
             for (k, v) in &style_map {
@@ -1081,7 +1110,9 @@ pub fn extract_static_figma_nodes(
                 corner_radius_px: style_map
                     .get("border-radius")
                     .and_then(|v| parse_px_with_root(v, FIGMA_PINNED_ROOT_FONT_SIZE_PX, 16.0).ok()),
-                opacity: style_map.get("opacity").and_then(|v| v.trim().parse::<f64>().ok()),
+                opacity: style_map
+                    .get("opacity")
+                    .and_then(|v| v.trim().parse::<f64>().ok()),
                 display: style_map.get("display").cloned(),
                 flex_direction: style_map.get("flex-direction").cloned(),
                 gap_px: style_map
@@ -1094,13 +1125,7 @@ pub fn extract_static_figma_nodes(
             });
         } else {
             for ch in handle.children.borrow().iter() {
-                results.extend(walk_dom(
-                    ch,
-                    cursor_y,
-                    seq,
-                    collapsed,
-                    fallback_font,
-                ));
+                results.extend(walk_dom(ch, cursor_y, seq, collapsed, fallback_font));
             }
         }
         results
@@ -1141,7 +1166,10 @@ fn validate_finite_node_floats(src: &FigmaSceneNodeInput, errors: &mut Vec<Strin
     ];
     for (field, val) in checks {
         if !val.is_finite() {
-            errors.push(format!("Node '{}': non-finite numeric field '{field}'", src.id));
+            errors.push(format!(
+                "Node '{}': non-finite numeric field '{field}'",
+                src.id
+            ));
         }
     }
     let opt_checks: [(&str, Option<f64>); 6] = [
@@ -1155,7 +1183,10 @@ fn validate_finite_node_floats(src: &FigmaSceneNodeInput, errors: &mut Vec<Strin
     for (field, opt_val) in opt_checks {
         if let Some(val) = opt_val {
             if !val.is_finite() {
-                errors.push(format!("Node '{}': non-finite numeric field '{field}'", src.id));
+                errors.push(format!(
+                    "Node '{}': non-finite numeric field '{field}'",
+                    src.id
+                ));
             }
         }
     }
@@ -1167,7 +1198,10 @@ fn validate_finite_node_floats(src: &FigmaSceneNodeInput, errors: &mut Vec<Strin
             ("padding.left", pad.left),
         ] {
             if !val.is_finite() {
-                errors.push(format!("Node '{}': non-finite numeric field '{field}'", src.id));
+                errors.push(format!(
+                    "Node '{}': non-finite numeric field '{field}'",
+                    src.id
+                ));
             }
         }
     }
@@ -1227,7 +1261,10 @@ pub fn build_figma_scene_v2(
     ) -> FigmaSceneNodeV2 {
         validate_finite_node_floats(src, unresolved_css_errors);
         for expr in &src.raw_css_expressions {
-            unresolved_css_errors.push(format!("Node '{}': unresolved CSS expression '{expr}'", src.id));
+            unresolved_css_errors.push(format!(
+                "Node '{}': unresolved CSS expression '{expr}'",
+                src.id
+            ));
         }
         let mut font_load_spec = None;
         let has_text = src.text.as_deref().is_some_and(|t| !t.trim().is_empty());
@@ -1238,7 +1275,11 @@ pub fn build_figma_scene_v2(
             match normalize_css_font_to_figma(raw_family, weight, f_style, &src.id) {
                 Ok(spec) => {
                     if let Some(avail) = available_fonts {
-                        let key = format!("{}:{}", spec.family.to_ascii_lowercase(), spec.style.to_ascii_lowercase());
+                        let key = format!(
+                            "{}:{}",
+                            spec.family.to_ascii_lowercase(),
+                            spec.style.to_ascii_lowercase()
+                        );
                         let fam_key = spec.family.to_ascii_lowercase();
                         if !avail.contains(&key) && !avail.contains(&fam_key) {
                             missing_fonts.push(MissingFontRemediation {
@@ -1346,7 +1387,10 @@ pub fn build_figma_scene_v2(
         .design_tokens
         .iter()
         .map(|(k, v)| {
-            let kind = if v.trim().starts_with('#') || v.trim().starts_with("rgb") || v.trim().starts_with("oklch") {
+            let kind = if v.trim().starts_with('#')
+                || v.trim().starts_with("rgb")
+                || v.trim().starts_with("oklch")
+            {
                 "COLOR"
             } else if v.trim().ends_with("px") || v.trim().parse::<f64>().is_ok() {
                 "FLOAT"
@@ -1564,7 +1608,7 @@ pub fn capture_chromium_figma_preflight(
     var el = document.createElement('script');
     el.id = 'cowok-figma-preflight-snapshot';
     el.type = 'application/json';
-    el.textContent = JSON.stringify(payload);
+    el.textContent = JSON.stringify(payload).replace(/<\//g, '<\\/');
     (document.body || document.documentElement).appendChild(el);
   }} catch (e) {{}}
 }})();
@@ -1581,15 +1625,46 @@ pub fn capture_chromium_figma_preflight(
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let pid = std::process::id();
-    let tmp_dir = std::env::temp_dir();
-    let html_path = tmp_dir.join(format!("cowok_figma_probe_{pid}_{nonce}.html"));
-    let profile_dir = tmp_dir.join(format!("cowok_figma_prof_{pid}_{nonce}"));
-    std::fs::write(&html_path, probe_doc.as_bytes())
-        .map_err(|e| format!("Write temp Figma probe failed: {e}"))?;
+
+    let (stage_root, cleanup_stage_root) = {
+        let ws_candidate = std::env::var("COWOK_WORKSPACE_ROOT")
+            .ok()
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::current_dir().ok())
+            .map(|root| root.join(".cowok-design").join("tmp"));
+
+        let prepare_private_dir = |dir: &std::path::Path| -> std::io::Result<()> {
+            std::fs::create_dir_all(dir)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+            }
+            Ok(())
+        };
+
+        if let Some(ws_tmp) = ws_candidate.filter(|d| prepare_private_dir(d).is_ok()) {
+            (ws_tmp, false)
+        } else {
+            let isolated = std::env::temp_dir().join(format!("cowok_figma_stage_{pid}_{nonce}"));
+            prepare_private_dir(&isolated)
+                .map_err(|e| format!("Failed preparing isolated Figma probe temp dir: {e}"))?;
+            (isolated, true)
+        }
+    };
+
+    let html_path = stage_root.join(format!("cowok_figma_probe_{pid}_{nonce}.html"));
+    let profile_dir = stage_root.join(format!("cowok_figma_prof_{pid}_{nonce}"));
+    if let Err(e) = std::fs::write(&html_path, probe_doc.as_bytes()) {
+        if cleanup_stage_root {
+            let _ = std::fs::remove_dir_all(&stage_root);
+        }
+        return Err(format!("Write temp Figma probe failed: {e}"));
+    }
 
     let file_url = format!("file://{}", html_path.to_string_lossy());
     let prof_arg = format!("--user-data-dir={}", profile_dir.to_string_lossy());
-    let output = std::process::Command::new(chrome_bin)
+    let mut child = match std::process::Command::new(chrome_bin)
         .args([
             "--headless=new",
             "--disable-gpu",
@@ -1603,16 +1678,83 @@ pub fn capture_chromium_figma_preflight(
             &prof_arg,
             &file_url,
         ])
-        .output();
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = std::fs::remove_file(&html_path);
+            let _ = std::fs::remove_dir_all(&profile_dir);
+            if cleanup_stage_root {
+                let _ = std::fs::remove_dir_all(&stage_root);
+            }
+            return Err(format!("Chromium Figma preflight failed: {e}"));
+        }
+    };
+
+    let stdout_reader = child.stdout.take().map(|mut stdout| {
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let mut buf = Vec::new();
+            let _ = stdout.read_to_end(&mut buf);
+            buf
+        })
+    });
+
+    let started = std::time::Instant::now();
+    let deadline = std::time::Duration::from_secs(10);
+    let mut timed_out = false;
+    let mut exit_status: Option<std::process::ExitStatus> = None;
+
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                exit_status = Some(status);
+                break;
+            }
+            Ok(None) => {
+                if started.elapsed() >= deadline {
+                    timed_out = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_file(&html_path);
+                let _ = std::fs::remove_dir_all(&profile_dir);
+                if cleanup_stage_root {
+                    let _ = std::fs::remove_dir_all(&stage_root);
+                }
+                return Err(format!("Chromium Figma preflight wait failed: {e}"));
+            }
+        }
+    }
+
+    let stdout_bytes = stdout_reader
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
 
     let _ = std::fs::remove_file(&html_path);
     let _ = std::fs::remove_dir_all(&profile_dir);
-
-    let out = output.map_err(|e| format!("Chromium Figma preflight failed: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("Chromium Figma preflight exited with {}", out.status));
+    if cleanup_stage_root {
+        let _ = std::fs::remove_dir_all(&stage_root);
     }
-    let dom = String::from_utf8_lossy(&out.stdout);
+
+    if timed_out {
+        return Err("Chromium Figma preflight timed out".to_string());
+    }
+    let Some(status) = exit_status else {
+        return Err("Chromium Figma preflight exited without status".to_string());
+    };
+    if !status.success() {
+        return Err(format!("Chromium Figma preflight exited with {status}"));
+    }
+    let dom = String::from_utf8_lossy(&stdout_bytes);
     let marker = "id=\"cowok-figma-preflight-snapshot\"";
     let start_pos = dom
         .find(marker)

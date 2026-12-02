@@ -151,6 +151,8 @@ export async function relayDaemonResponse(
   if (
     contentType.includes("application/zip") ||
     contentType.includes("application/octet-stream") ||
+    contentType.includes("application/vnd.openxmlformats-") ||
+    contentType.includes("application/pdf") ||
     contentType.startsWith("image/") ||
     contentType.startsWith("video/")
   ) {

@@ -42,7 +42,11 @@
     "hoa don",
     "cai dat",
     "trang cai dat",
-    "danh sach nguoi dung"
+    "danh sach nguoi dung",
+    ".glb",
+    ".3mf",
+    "ar viewer",
+    "sceneview"
   ],
   "defaultOptIn": false,
   "referencePaths": [

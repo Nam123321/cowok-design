@@ -19,6 +19,7 @@ fn golden_fixture() -> Value {
     serde_json::from_str(&raw).expect("Golden fixture must be valid JSON")
 }
 
+#[allow(dead_code)]
 fn builtin_skills_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packages/builtin-skills")
 }
@@ -231,7 +232,8 @@ fn ut_081_atomic_readonly_staging_and_prompt_sanitization() {
 
 #[test]
 fn ut_081_registry_parity_and_builtin_skills_audit() {
-    let skills_dir = builtin_skills_root().join("skills");
+    let skills_dir =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packages/design-craft/skills");
     let reg = SkillRegistry::with_directory(&skills_dir);
     let list = reg.list();
     assert!(

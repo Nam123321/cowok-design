@@ -129,7 +129,245 @@ const TOOL_DESCRIPTIONS = {
     "Submits a Zero-PII scrubbed non-tech bug report, feature request, skill/template request, or question attributed to the host channel (claude_code, codex, antigravity, cursor, cowok_ai, cli, desktop, docker).",
 };
 
-const TOOL_INPUT_SCHEMAS = {
+const OUTPUT_TRACK_ENUM = ["app-fe-ui", "app-fe-be", "presentation-16-9"];
+const ENTRY_MODE_ENUM = ["GREENFIELD", "ADD_FEATURE", "REVAMP", "MICRO_POLISH", "DECK_FROM_APP"];
+
+export const TOOL_INPUT_SCHEMAS = {
+  "de-phase-router": {
+    type: "object",
+    properties: {
+      entryMode: { type: "string", enum: ENTRY_MODE_ENUM },
+      prompt: { type: "string" },
+      outputTrack: { type: "string", enum: OUTPUT_TRACK_ENUM },
+      autoPilot: { type: "boolean" },
+      inheritedHeritagePackId: { type: ["string", "null"] },
+    },
+    additionalProperties: false,
+  },
+  "de-intake": {
+    type: "object",
+    properties: {
+      projectId: { type: "string", minLength: 1, maxLength: 128 },
+      outputTrack: { type: "string", enum: OUTPUT_TRACK_ENUM },
+      entryMode: { type: "string", enum: ENTRY_MODE_ENUM },
+      prompt: { type: "string" },
+      themeModes: { type: "array", items: { type: "string" } },
+      files: { type: "array", items: { type: "string" }, maxItems: 12 },
+      domainBlueprintId: { type: "string" },
+      referenceApps: { type: "array", items: { type: "string" }, maxItems: 5 },
+      inheritedHeritagePackId: { type: ["string", "null"] },
+      autoPilot: { type: "boolean" },
+    },
+    additionalProperties: false,
+  },
+  "de-scan-sketch": {
+    type: "object",
+    properties: {
+      html: { type: "string" },
+      filePath: { type: "string" },
+    },
+    additionalProperties: false,
+  },
+  "de-tokens-oklch": {
+    type: "object",
+    required: ["themeModes"],
+    properties: {
+      themeModes: { type: "array", minItems: 1, items: { type: "string" } },
+      brandHue: { type: "number" },
+      accentChroma: { type: "number" },
+    },
+    additionalProperties: false,
+  },
+  "de-brand-preview": {
+    type: "object",
+    required: ["themeModes"],
+    properties: {
+      themeModes: { type: "array", minItems: 1, items: { type: "string" } },
+      brandName: { type: "string" },
+      brandHue: { type: "number" },
+      accentChroma: { type: "number" },
+      outputPath: { type: "string" },
+      themes: { type: "object" },
+      css: { type: "string" },
+    },
+    additionalProperties: false,
+  },
+  "de-extract-contract": {
+    type: "object",
+    properties: {
+      fetchUrl: { type: "string" },
+      referenceName: { type: "string" },
+      archetypeId: { type: "string" },
+      reaEvidence: {
+        type: "object",
+        properties: {
+          observations: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                aspect: { type: "string" },
+                value: { type: "string" },
+                source: { type: "string", enum: ["observed", "provided", "inferred"] },
+              },
+              additionalProperties: false,
+            },
+          },
+          keep: { type: "array", items: { type: "string" } },
+          change: { type: "array", items: { type: "string" } },
+          doNotCopy: { type: "array", items: { type: "string" } },
+        },
+        additionalProperties: false,
+      },
+    },
+    additionalProperties: false,
+  },
+  "de-patch-dom": {
+    type: "object",
+    properties: {
+      html: { type: "string" },
+      filePath: { type: "string" },
+      writeBack: { type: "boolean" },
+      patches: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["targetId", "op"],
+          properties: {
+            targetId: { type: "string" },
+            op: { type: "string", enum: ["setText", "replaceInnerHtml", "setAttr", "addClass"] },
+            value: { type: "string" },
+            attr: { type: "string" },
+          },
+          additionalProperties: false,
+        },
+      },
+    },
+    additionalProperties: false,
+  },
+  "qc-a11y-contrast": {
+    type: "object",
+    required: ["pairs"],
+    properties: {
+      pairs: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["fg", "bg"],
+          properties: {
+            name: { type: "string" },
+            fg: { type: "string" },
+            bg: { type: "string" },
+            largeText: { type: "boolean" },
+          },
+          additionalProperties: false,
+        },
+      },
+    },
+    additionalProperties: false,
+  },
+  "qc-anti-slop-linter": {
+    type: "object",
+    properties: {
+      content: { type: "string" },
+      filePath: { type: "string" },
+      allowRawHex: { type: "boolean" },
+    },
+    additionalProperties: false,
+  },
+  "qc-layout-overflow": {
+    type: "object",
+    properties: {
+      preset: { type: "string", enum: ["desktop", "mobile", "slide-16-9"] },
+      viewport: {
+        type: "object",
+        properties: {
+          width: { type: "number" },
+          height: { type: "number" },
+          checkVertical: { type: "boolean" },
+        },
+        additionalProperties: false,
+      },
+      boxes: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["id", "x", "y", "width", "height"],
+          properties: {
+            id: { type: "string" },
+            x: { type: "number" },
+            y: { type: "number" },
+            width: { type: "number" },
+            height: { type: "number" },
+            layer: { type: "number" },
+          },
+          additionalProperties: false,
+        },
+      },
+      html: { type: "string" },
+    },
+    additionalProperties: false,
+  },
+  "qc-chart-and-data": {
+    type: "object",
+    required: ["charts"],
+    properties: {
+      charts: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["series"],
+          properties: {
+            id: { type: "string" },
+            type: { type: "string" },
+            title: { type: "string" },
+            ariaLabel: { type: "string" },
+            unit: { type: "string" },
+            series: {
+              type: "array",
+              items: {
+                oneOf: [
+                  { type: "number" },
+                  {
+                    type: "object",
+                    properties: {
+                      label: { type: "string" },
+                      value: { type: "number" },
+                    },
+                    additionalProperties: false,
+                  },
+                ],
+              },
+            },
+          },
+          additionalProperties: false,
+        },
+      },
+    },
+    additionalProperties: false,
+  },
+  "qc-spec-parity": {
+    type: "object",
+    properties: {
+      requiredScreens: { type: "array", items: { type: "string" } },
+      requiredStates: { type: "array", items: { type: "string" } },
+      requiredThemeModes: { type: "array", items: { type: "string" } },
+      requiredComponents: { type: "array", items: { type: "string" } },
+      actualScreens: { type: "array", items: { type: "string" } },
+      actualStates: { type: "array", items: { type: "string" } },
+      actualThemeModes: { type: "array", items: { type: "string" } },
+      actualComponents: { type: "array", items: { type: "string" } },
+    },
+    additionalProperties: false,
+  },
+  "qc-popular-coverage": {
+    type: "object",
+    properties: {
+      outputTrack: { type: "string", enum: OUTPUT_TRACK_ENUM },
+      usedComponents: { type: "array", items: { type: "string" } },
+    },
+    additionalProperties: false,
+  },
   cowok_submit_feedback: {
     type: "object",
     required: ["category", "title", "description"],
@@ -148,14 +386,17 @@ const TOOL_INPUT_SCHEMAS = {
 };
 
 export function listToolDefinitions() {
-  return Object.keys(ALL_TOOLS).map((name) => ({
-    name,
-    description: TOOL_DESCRIPTIONS[name] ?? name,
-    inputSchema: TOOL_INPUT_SCHEMAS[name] ?? {
-      type: "object",
-      additionalProperties: true,
-    },
-  }));
+  return Object.keys(ALL_TOOLS).map((name) => {
+    const inputSchema = TOOL_INPUT_SCHEMAS[name];
+    if (!inputSchema) {
+      throw new Error(`Missing explicit inputSchema for MCP tool '${name}'`);
+    }
+    return {
+      name,
+      description: TOOL_DESCRIPTIONS[name] ?? name,
+      inputSchema,
+    };
+  });
 }
 
 export function executeMcpTool(toolName, args = {}, ctx = {}) {

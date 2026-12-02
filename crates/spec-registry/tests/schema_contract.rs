@@ -71,8 +71,8 @@ fn schema_01_to_16_verifies_wal_pragmas_and_exact_16_table_ledger() {
 
     let pool = SqlitePool::open_wal(config).expect("open_wal must succeed");
     assert!(
-        pool.migration_elapsed_ms() < 500,
-        "Cold-start migration should be fast, got {}ms",
+        pool.migration_elapsed_ms() < 1500,
+        "Cold-start V1..V47 migration should be fast, got {}ms",
         pool.migration_elapsed_ms()
     );
 
@@ -232,8 +232,8 @@ fn mig_01_concurrent_open_wal_is_idempotent() {
             )
             .expect("count");
         assert_eq!(
-            table_count, 99,
-            "17 V1 + 8 V2 + flow_draft_deployments + schema_migrations + 4 V4 + 8 V6 + 3 V8 + 1 V9 + 3 V10 + 3 V12 + 6 V16 + 1 V17 + 2 V18 + 2 V19 + 2 V20 + 1 V21 + 1 V22 + 3 V23 + 2 V24 + 3 V25 + 1 V26 + 2 V27 + 3 V28 + 6 V29 + 1 V30 + 3 V31 + 5 V32 + 1 V33 + 2 V34 + 2 V35 + 1 V36 = 99 tables"
+            table_count, 111,
+            "17 V1 + 8 V2 + flow_draft_deployments + schema_migrations + 4 V4 + 8 V6 + 3 V8 + 1 V9 + 3 V10 + 3 V12 + 6 V16 + 1 V17 + 2 V18 + 2 V19 + 2 V20 + 1 V21 + 1 V22 + 3 V23 + 2 V24 + 3 V25 + 1 V26 + 2 V27 + 3 V28 + 6 V29 + 1 V30 + 3 V31 + 5 V32 + 1 V33 + 2 V34 + 2 V35 + 1 V36 + 2 V37 + 3 V39 + 1 V40 + 1 V41 + 2 V42 + 3 V43 = 111 tables"
         );
     }
 }
@@ -618,17 +618,40 @@ fn tc_v34_01_fresh_genesis_has_v34_tables_columns_indexes_and_checks() {
     assert_eq!(v34_sha, spec_registry::pool::v34_migration_checksum());
 
     let chat_cols = get_table_columns(&conn, "chat_sessions");
-    assert!(chat_cols.contains("is_pinned"), "chat_sessions missing is_pinned");
-    assert!(chat_cols.contains("session_scope"), "chat_sessions missing session_scope");
+    assert!(
+        chat_cols.contains("is_pinned"),
+        "chat_sessions missing is_pinned"
+    );
+    assert!(
+        chat_cols.contains("session_scope"),
+        "chat_sessions missing session_scope"
+    );
 
     let tabs_cols = get_table_columns(&conn, "project_canvas_tabs");
-    for col in ["tenant_id", "project_id", "tabs_json", "active_tab_id", "revision", "updated_at"] {
+    for col in [
+        "tenant_id",
+        "project_id",
+        "tabs_json",
+        "active_tab_id",
+        "revision",
+        "updated_at",
+    ] {
         assert!(tabs_cols.contains(col), "project_canvas_tabs missing {col}");
     }
 
     let drafts_cols = get_table_columns(&conn, "dashboard_chart_drafts");
-    for col in ["tenant_id", "project_id", "draft_key", "snapshot_json", "revision", "updated_at"] {
-        assert!(drafts_cols.contains(col), "dashboard_chart_drafts missing {col}");
+    for col in [
+        "tenant_id",
+        "project_id",
+        "draft_key",
+        "snapshot_json",
+        "revision",
+        "updated_at",
+    ] {
+        assert!(
+            drafts_cols.contains(col),
+            "dashboard_chart_drafts missing {col}"
+        );
     }
 
     for idx_name in [
@@ -710,7 +733,9 @@ fn tc_v34_01_fresh_genesis_has_v34_tables_columns_indexes_and_checks() {
         .query_row("SELECT COUNT(*) FROM project_canvas_tabs", [], |r| r.get(0))
         .expect("tabs count");
     let drafts_remaining: i64 = conn
-        .query_row("SELECT COUNT(*) FROM dashboard_chart_drafts", [], |r| r.get(0))
+        .query_row("SELECT COUNT(*) FROM dashboard_chart_drafts", [], |r| {
+            r.get(0)
+        })
         .expect("drafts count");
     assert_eq!(tabs_remaining, 0);
     assert_eq!(drafts_remaining, 0);
@@ -723,7 +748,8 @@ fn tc_v34_02_upgrade_from_v33_backfills_standalone_sessions_and_enforces_checksu
 
     // 1. Create a genesis DB, then roll back only V34 artifacts to construct a realistic populated V33 DB
     {
-        let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path())).expect("genesis");
+        let pool =
+            SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path())).expect("genesis");
         let conn = pool.connection().expect("conn");
         conn.execute_batch(
             "PRAGMA foreign_keys = OFF;
@@ -794,7 +820,10 @@ fn tc_v34_02_upgrade_from_v33_backfills_standalone_sessions_and_enforces_checksu
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .expect("standalone session");
-    assert_eq!((standalone_pin, standalone_scope.as_str()), (0, "standalone"));
+    assert_eq!(
+        (standalone_pin, standalone_scope.as_str()),
+        (0, "standalone")
+    );
 
     let fk_violations: usize = conn
         .prepare("PRAGMA foreign_key_check;")

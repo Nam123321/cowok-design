@@ -2112,17 +2112,20 @@ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 name = "presentation-cms"
 version = "1.0.0-rc.1"
 dependencies = [
+ "base64 0.22.1",
  "domain",
  "html-forge",
  "html5ever",
  "lol_html",
  "markup5ever_rcdom",
+ "quick-xml",
  "serde",
  "serde_json",
  "sha2",
  "thiserror",
  "ts-rs",
  "uuid",
+ "zip",
 ]
 
 [[package]]

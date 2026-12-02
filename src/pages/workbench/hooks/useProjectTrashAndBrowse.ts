@@ -29,6 +29,7 @@ interface TrashedStoreSnapshot {
 }
 
 let trashedSnapshot: TrashedStoreSnapshot = { items: [], restoringId: null };
+// @transient-algorithm browser useSyncExternalStore subscriber set
 const trashedListeners = new Set<() => void>();
 let activeRestoreHandler: ((projectId: string) => Promise<void>) | null = null;
 

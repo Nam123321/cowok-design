@@ -18,8 +18,16 @@ export const GET = guardedRoute(
     const params = new URLSearchParams();
     const q = url.searchParams.get("q")?.trim();
     const projectId = url.searchParams.get("projectId")?.trim();
+    const includeDiagramPack =
+      url.searchParams.get("includeDiagramPack")?.trim() ??
+      url.searchParams.get("include_diagram_pack")?.trim();
+    const includeSceneviewWeb =
+      url.searchParams.get("includeSceneviewWeb")?.trim() ??
+      url.searchParams.get("include_sceneview_web")?.trim();
     if (q) params.set("q", q);
     if (projectId) params.set("projectId", projectId);
+    if (includeDiagramPack) params.set("includeDiagramPack", includeDiagramPack);
+    if (includeSceneviewWeb) params.set("includeSceneviewWeb", includeSceneviewWeb);
 
     const daemonResp = await forwardToDaemonFlow({
       method: "GET",

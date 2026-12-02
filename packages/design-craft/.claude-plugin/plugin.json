@@ -1,0 +1,23 @@
+{
+  "name": "design-craft",
+  "version": "1.0.0",
+  "description": "Cognitive Progressive Design & Presentation Operating Kit (22 flat agentskills.io skills, 16 MIT craft lessons, 5 specialized agents, and 14-tool portable MCP server).",
+  "author": {
+    "name": "Cowok AI",
+    "url": "https://github.com/cowok-ai/design-craft"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/cowok-ai/design-craft",
+  "keywords": [
+    "design-craft",
+    "agentskills",
+    "ui-ux",
+    "mcp",
+    "oklch",
+    "accessibility",
+    "microinteractions"
+  ],
+  "skills": "./skills",
+  "agents": "./agents",
+  "mcpServers": "./.mcp.json"
+}

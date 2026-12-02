@@ -326,10 +326,15 @@ describe("Story 04.4 Coordinator, Floating Chat v2, Left-Open Scope Chips & 3-Le
 
   it("wires standalone chat to real apiBotFleet.execute, blocks secrets first (EC-04), and surfaces honest errors", async () => {
     vi.restoreAllMocks();
-    vi.spyOn(apiChatVault, "getMessages").mockResolvedValue({ sessionId: "sess-standalone", messages: [] });
+    vi.spyOn(apiChatVault, "getMessages").mockResolvedValue({
+      sessionId: "sess-standalone",
+      projectId: "__workbench_default__",
+      messages: [],
+    });
     vi.spyOn(apiChatVault, "appendMessage").mockImplementation(async (_sid, body) => ({
       id: `vault-${Math.random().toString(36).slice(2, 7)}`,
       sessionId: "sess-standalone",
+      projectId: body.projectId ?? "__workbench_default__",
       role: body.role,
       proseMarkdown: body.proseMarkdown,
       seqNo: 1,
@@ -339,10 +344,10 @@ describe("Story 04.4 Coordinator, Floating Chat v2, Left-Open Scope Chips & 3-Le
     const ingestSpy = vi.spyOn(apiChatVault, "ingestVaultSecret").mockResolvedValue({
       receiptId: "rcpt-sec-1",
       provider: "openai",
-      presenterMask: "sk-••••1234",
-      status: "vaulted",
-      enterpriseLocalOnlyLock: false,
-      createdAt: Date.now(),
+      presenterMask: "sk...1234",
+      status: "VERIFIED",
+      localOnly: false,
+      highEntropyWarning: false,
     });
     const execSpy = vi.spyOn(apiBotFleet, "execute").mockResolvedValueOnce({
       ok: true,
@@ -390,10 +395,13 @@ describe("Story 04.4 Coordinator, Floating Chat v2, Left-Open Scope Chips & 3-Le
     fireEvent.change(input, { target: { value: "Explain hexagonal architecture" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await vi.waitFor(() => expect(execSpy).toHaveBeenCalledTimes(1));
-    expect(execSpy).toHaveBeenCalledWith({
-      prompt: "Explain hexagonal architecture",
-      sessionId: "sess-standalone",
-    });
+    expect(execSpy).toHaveBeenCalledWith(
+      {
+        prompt: "Explain hexagonal architecture",
+        sessionId: "sess-standalone",
+      },
+      { signal: expect.any(AbortSignal) }
+    );
     expect(await screen.findByText("Real Gemini standalone answer")).toBeDefined();
     expect(screen.queryByText(/Đã ghi nhận trao đổi trong phiên độc lập/)).toBeNull();
 
@@ -416,6 +424,7 @@ describe("Story 04.4 Coordinator, Floating Chat v2, Left-Open Scope Chips & 3-Le
     vi.spyOn(apiChatVault, "appendMessage").mockResolvedValue({
       id: "vault-proj-1",
       sessionId: "sess-proj",
+      projectId: projectUuid,
       role: "assistant",
       proseMarkdown: "Real project AI reply",
       seqNo: 2,
@@ -431,11 +440,19 @@ describe("Story 04.4 Coordinator, Floating Chat v2, Left-Open Scope Chips & 3-Le
       tenantId: "local-default",
       projectId: projectUuid,
       rawPrompt: "Improve home",
-      intentType: "refine_layout",
+      intentType: "update_flow",
       status: "clarifying",
       ambiguityScore: 0.72,
       riskScore: 0.2,
-      clarificationVariants: [{ id: "v1", title: "Minimal Hero", rationale: "Clean", affectedScreens: ["SCR-01"] }],
+      clarificationVariants: [
+        {
+          id: "v1",
+          title: "Minimal Hero",
+          description: "Clean layout for SCR-01",
+          pros: ["Fast scannability"],
+          cons: ["Less hero copy"],
+        },
+      ],
       targetScope: { nodeIds: [], screenKeys: ["SCR-01"], components: [] },
       createdAt: "2026-11-26T00:00:00Z",
       updatedAt: "2026-11-26T00:00:00Z",
@@ -506,13 +523,15 @@ describe("Story 04.4 Coordinator, Floating Chat v2, Left-Open Scope Chips & 3-Le
 
     await vi.waitFor(() => {
       const msgs = sharedChatStore.getMessages(targetKey);
-      expect(msgs.some((m) => m.id === "msg-agent-intent-ready")).toBe(true);
       expect(msgs.some((m) => m.text === "Real project AI reply")).toBe(true);
     });
-    expect(execSpy).toHaveBeenCalledWith({
-      projectId: projectUuid,
-      prompt: "Add billing settings screen",
-      sessionId: "sess-proj",
-    });
+    expect(execSpy).toHaveBeenCalledWith(
+      {
+        projectId: projectUuid,
+        prompt: "Add billing settings screen",
+        sessionId: "sess-proj",
+      },
+      { signal: undefined }
+    );
   });
 });

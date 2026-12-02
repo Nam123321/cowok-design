@@ -1,3 +1,12 @@
+---
+name: 09-visual-signatures-svg-canvas-3d
+version: 1.0.0
+description: Studio visual depth using animated SVG data beams, SVG noise filters, CSS grids, and lightweight 3D.
+stage_affinity: phase-3
+token_cost_estimate: 450
+user_guide_visible: true
+---
+
 # Lesson 09 — Dấu ấn Thị giác Cao cấp: SVG Beams, Film Grain, Canvas & 3D Nhẹ
 
 ## 1. Năm Kỹ thuật Tạo Chiều sâu Thị giác Cấp độ Studio (Không cần ảnh ngoài nặng)

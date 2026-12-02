@@ -78,15 +78,19 @@ describe("Chat Vault SDK, Pre-Persistence Interceptor & UI Cards", () => {
 
   it("renders Onboarding Card links, VaultReceiptCard 44px controls, and prevents binary paste leaks", async () => {
     const onToggle = vi.fn();
-    const { getByTestId, rerender } = render(
+    const { getByTestId, queryByTestId, rerender } = render(
       React.createElement(DecisionEngineOnboardingCard, {
-        enterpriseLocalOnlyLock: false,
+        enterpriseLocalOnlyLock: true,
         onToggleLocalOnlyLock: onToggle,
       })
     );
     expect(getByTestId("decision-engine-onboarding-card").textContent).toContain("Google AI Studio");
+    expect(queryByTestId("decision-engine-2tab-panel")).toBeNull();
+    expect(getByTestId("decision-engine-local-only-panel")).toBeTruthy();
+    fireEvent.click(getByTestId("decision-model-google-btn"));
+    expect(getByTestId("decision-engine-2tab-panel")).toBeTruthy();
     fireEvent.click(getByTestId("enterprise-local-only-toggle"));
-    expect(onToggle).toHaveBeenCalledWith(true);
+    expect(onToggle).toHaveBeenCalledWith(false);
 
     const onRevoke = vi.fn().mockResolvedValue(undefined);
     rerender(

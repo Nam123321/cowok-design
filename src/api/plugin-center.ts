@@ -51,79 +51,39 @@ import {
   type VideoStoryboardReceipt,
   VideoStoryboardReceiptSchema,
 } from "../lib/validations/plugins-repackager";
+import {
+  type HarnessMetricsResponse,
+  HarnessMetricsResponseSchema,
+  type HarnessMetricsScope,
+  type ProposeLearnFromChatRequest,
+  ProposeLearnFromChatRequestSchema,
+  type ProposeLearnFromChatResponse,
+  ProposeLearnFromChatResponseSchema,
+  type SanitizedTicketPreviewRequest,
+  SanitizedTicketPreviewRequestSchema,
+  type SanitizedTicketPreviewResponse,
+  SanitizedTicketPreviewResponseSchema,
+  type SanitizedTicketSubmitRequest,
+  SanitizedTicketSubmitRequestSchema,
+  type SanitizedTicketSubmitResponse,
+  SanitizedTicketSubmitResponseSchema,
+} from "../lib/validations/harness-telemetry";
 import { HarnessDaemonTransport } from "./harness-daemon-transport";
-
-const SSE_DATA_PREFIX_LEN = 5;
-
-function parsePluginSseFrame(
-  frame: string,
-  onRefresh: () => void,
-  onConnected?: () => void
-): void {
-  const dataLines = frame
-    .split("\n")
-    .filter((line) => line.startsWith("data:"))
-    .map((line) => line.slice(SSE_DATA_PREFIX_LEN).trim())
-    .join("\n");
-  if (!dataLines) return;
-  try {
-    const parsed = JSON.parse(dataLines) as { kind?: string };
-    if (parsed.kind === "connected") onConnected?.();
-    else if (parsed.kind === "refresh") onRefresh();
-  } catch {
-    // Ignore malformed heartbeat frames
-  }
-}
-
-async function consumePluginSseStream(
-  body: ReadableStream<Uint8Array>,
-  onRefresh: () => void,
-  onConnected?: () => void,
-  signal?: AbortSignal
-): Promise<void> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  const onAbort = () => {
-    void reader.cancel().catch(() => undefined);
-  };
-  signal?.addEventListener("abort", onAbort, { once: true });
-  try {
-    while (!signal?.aborted) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
-      const frames = buffer.split("\n\n");
-      buffer = frames.pop() ?? "";
-      for (const frame of frames) parsePluginSseFrame(frame, onRefresh, onConnected);
-    }
-  } finally {
-    signal?.removeEventListener("abort", onAbort);
-    reader.releaseLock();
-  }
-}
+import { buildPluginListTarget, consumePluginSseStream } from "../lib/plugin-sse-stream";
 
 export class PluginEcosystemClient extends HarnessDaemonTransport {
   listPlugins(opts?: { enabled?: boolean; projectId?: string }): Promise<PluginSummaryDto[]> {
-    const params = new URLSearchParams();
-    if (opts?.enabled !== undefined) params.set("enabled", opts.enabled ? "true" : "false");
-    if (opts?.projectId) params.set("projectId", opts.projectId);
-    const qs = params.toString();
-    const target = qs ? "/api/plugins?" + qs : "/api/plugins";
-    return this.request(target, z.array(PluginSummaryDtoSchema), {
+    return this.request(buildPluginListTarget("/api/plugins", opts), z.array(PluginSummaryDtoSchema), {
       method: "GET",
     });
   }
 
   getPluginRegistry(opts?: { enabled?: boolean; projectId?: string }): Promise<PluginSummaryDto[]> {
-    const params = new URLSearchParams();
-    if (opts?.enabled !== undefined) params.set("enabled", opts.enabled ? "true" : "false");
-    if (opts?.projectId) params.set("projectId", opts.projectId);
-    const qs = params.toString();
-    const target = qs ? "/api/plugins/registry?" + qs : "/api/plugins/registry";
-    return this.request(target, z.array(PluginSummaryDtoSchema), {
-      method: "GET",
-    });
+    return this.request(
+      buildPluginListTarget("/api/plugins/registry", opts),
+      z.array(PluginSummaryDtoSchema),
+      { method: "GET" }
+    );
   }
 
   discoverPlugin(input: DiscoverOrInstallPluginRequest): Promise<PluginSummaryDto> {
@@ -294,6 +254,57 @@ export class PluginEcosystemClient extends HarnessDaemonTransport {
     const res = await this.openEventStream(streamPath, opts.signal);
     if (!res.body) return;
     await consumePluginSseStream(res.body, opts.onRefresh, opts.onConnected, opts.signal);
+  }
+
+  async getHarnessMetrics(opts?: {
+    scope?: HarnessMetricsScope;
+    projectId?: string;
+  }): Promise<HarnessMetricsResponse> {
+    const params = new URLSearchParams();
+    if (opts?.scope) params.set("scope", opts.scope);
+    if (opts?.projectId?.trim()) params.set("projectId", opts.projectId.trim());
+    const qs = params.toString();
+    const target = qs
+      ? `/api/v1/telemetry/harness-metrics?${qs}`
+      : "/api/v1/telemetry/harness-metrics";
+    const res = await this.request(target, HarnessMetricsResponseSchema, { method: "GET" });
+    return HarnessMetricsResponseSchema.parse(res);
+  }
+
+  async proposeLearnFromChat(
+    input: ProposeLearnFromChatRequest
+  ): Promise<ProposeLearnFromChatResponse> {
+    const validated = ProposeLearnFromChatRequestSchema.parse(input);
+    const res = await this.request(
+      "/api/v1/learn/propose-from-chat",
+      ProposeLearnFromChatResponseSchema,
+      { method: "POST", body: JSON.stringify(validated) }
+    );
+    return ProposeLearnFromChatResponseSchema.parse(res);
+  }
+
+  async previewSanitizedDiagnosticTicket(
+    input: SanitizedTicketPreviewRequest = {}
+  ): Promise<SanitizedTicketPreviewResponse> {
+    const validated = SanitizedTicketPreviewRequestSchema.parse(input);
+    const res = await this.request(
+      "/api/v1/telemetry/sanitized-ticket/preview",
+      SanitizedTicketPreviewResponseSchema,
+      { method: "POST", body: JSON.stringify(validated) }
+    );
+    return SanitizedTicketPreviewResponseSchema.parse(res);
+  }
+
+  async submitSanitizedDiagnosticTicket(
+    input: SanitizedTicketSubmitRequest
+  ): Promise<SanitizedTicketSubmitResponse> {
+    const validated = SanitizedTicketSubmitRequestSchema.parse(input);
+    const res = await this.request(
+      "/api/v1/telemetry/sanitized-ticket/submit",
+      SanitizedTicketSubmitResponseSchema,
+      { method: "POST", body: JSON.stringify(validated) }
+    );
+    return SanitizedTicketSubmitResponseSchema.parse(res);
   }
 }
 

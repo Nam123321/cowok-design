@@ -10,6 +10,7 @@
 
 pub mod adapters;
 pub mod byok_gateway;
+pub mod byos_profiles;
 pub mod decision_cascade;
 pub mod design_jury;
 pub mod design_tournament;
@@ -23,24 +24,36 @@ pub mod swarm_leases;
 use thiserror::Error;
 
 pub use adapters::{
-    validate_model_id, CliAdapterCategory, CliAdapterRegistry, CliAdapterSpec, CliAdapterStatusDto,
+    get_byos_one_click_spec, validate_model_id, ByosOneClickSetupSpec, CliAdapterCategory,
+    CliAdapterRegistry, CliAdapterSpec, CliAdapterStatusDto, BYOS_ONE_CLICK_SPECS,
 };
 pub use byok_gateway::{
     build_gemini_cached_content_create_payload, build_provider_wire_payload,
     build_provider_wire_payload_with_effort, canonical_provider_id, default_model_for_provider,
     extract_cache_telemetry_from_provider_json, format_openai_prompt_cache_key,
     normalize_upstream_model_id, resolve_and_pin_provider_endpoint, resolve_default_model_id,
-    resolve_gemini_cached_contents_endpoint, shared_gemini_cache_registry, ByokCredential,
-    ByokExecutionResult, ByokGatewayRouter, CooldownTracker, GeminiCacheHandleRegistry,
-    GeminiCachedContentCreateRequest, GeminiCachedContentHandle, PromptCacheHints,
-    PromptCacheTelemetry, ProviderCooldownDto, CANONICAL_BYOK_PROVIDERS,
+    resolve_gemini_cached_contents_endpoint, shared_gemini_cache_registry, AccountSwitchPolicy,
+    ByokCredential, ByokExecutionResult, ByokGatewayRouter, CooldownTracker,
+    GeminiCacheHandleRegistry, GeminiCachedContentCreateRequest, GeminiCachedContentHandle,
+    PromptCacheHints, PromptCacheTelemetry, ProviderCooldownDto, CANONICAL_BYOK_PROVIDERS,
     DEFAULT_GEMINI_CACHE_TTL_SECS, PROHIBITED_LOCAL_PORTS,
+};
+pub use byos_profiles::{
+    canonical_byos_flagship_provider_id, default_isolation_mode_for_provider,
+    ensure_safe_profile_dir, ensure_safe_profile_dir_for_tenant, extract_safe_oauth_url,
+    format_scoped_login_command, format_scoped_login_command_for_tenant,
+    is_allowed_official_installer_url, resolve_provider_profile_dir,
+    resolve_provider_profile_dir_for_tenant, runtime_profile_env_override,
+    runtime_profile_env_override_for_tenant, slugify_account_label_to_profile_key,
+    tenant_profile_slug, validate_profile_key, ProfileIsolationMode, BYOS_PROFILES_DIR,
+    COWOK_DESIGN_DIR,
 };
 pub use decision_cascade::{
     detect_verdict_oscillation, egress_guard, evaluate_rubric_pairwise_with_judge,
-    seal_verdict_shield, verify_stale_file_occ, DecisionCascadeClient, DecisionCascadeError,
-    DrDeHookFn, DrDeHookInput, DrDeHookResult, EgressGuardedPayload, VaultLookupFn,
-    EGRESS_MAX_CONTEXT_BYTES, EGRESS_MAX_PROMPT_BYTES,
+    is_allowed_decision_endpoint_override, resolve_decision_endpoint_url, seal_verdict_shield,
+    verify_stale_file_occ, DecisionCascadeClient, DecisionCascadeError, DecisionMode,
+    DecisionModelId, DecisionPolicy, DrDeHookFn, DrDeHookInput, DrDeHookResult,
+    EgressGuardedPayload, VaultLookupFn, EGRESS_MAX_CONTEXT_BYTES, EGRESS_MAX_PROMPT_BYTES,
 };
 pub use model_registry::{
     builtin_seed_models, enrich_entry_efforts, infer_model_efforts, list_registry_models,

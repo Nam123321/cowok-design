@@ -328,7 +328,7 @@ export function qcSpecParity(input = {}, ctx = {}) {
 }
 
 export function qcPopularCoverage(input = {}, ctx = {}) {
-  const track = input.outputTrack === "presentation-16-9" ? "presentation-16-9" : "app-fe-be";
+  const track = input.outputTrack === "presentation-16-9" ? "presentation-16-9" : "app-fe-ui";
   const catalogPath =
     track === "presentation-16-9"
       ? "catalogs/popular-components.deck.json"

@@ -41,6 +41,9 @@ export interface ContextualNodeFloatingChatProps {
   onAttachContext?: (content: string) => void;
   onOpenSettings?: (tab?: "general" | "models" | "mcp" | "automations") => void;
   defaultExpanded?: boolean;
+  alwaysShowWhenCollapsed?: boolean;
+  activeElementFfId?: string | null;
+  onClearElementFfId?: () => void;
 }
 
 function resolveFloatingModeBadge(
@@ -48,7 +51,7 @@ function resolveFloatingModeBadge(
   isMulti: boolean,
   t: (k: string, defVal?: string) => string
 ): string {
-  if (selectedCount === 0) return t("floatingChat.batchMode", "Đính kèm");
+  if (selectedCount === 0) return t("chat.agentTitle", "cowok Agent");
   if (isMulti) return t("floatingChat.parallelMode", "Song song");
   return t("floatingChat.fifoMode", "FIFO per-node");
 }
@@ -57,16 +60,25 @@ function resolveFloatingTitleAndPlaceholder(opts: {
   selectedCount: number;
   isMulti: boolean;
   chipsCount: number;
+  activeElementFfId?: string | null;
   primaryTitle?: string;
   primaryScreenKey?: string;
   formatNumber: (n: number) => string;
   t: (k: string, defVal?: string) => string;
 }): { titleText: string; composerPlaceholder: string } {
-  const { selectedCount, isMulti, chipsCount, primaryTitle, primaryScreenKey, formatNumber, t } = opts;
+  const { selectedCount, isMulti, chipsCount, activeElementFfId, primaryTitle, primaryScreenKey, formatNumber, t } = opts;
   if (selectedCount === 0) {
+    if (chipsCount > 0) {
+      return {
+        titleText: `${t("floatingChat.commentBatchTitle", "Nhận xét đã ghim")} (${formatNumber(chipsCount)})`,
+        composerPlaceholder: t("floatingChat.commentBatchPlaceholder", "Gửi các nhận xét đang đính kèm hoặc nhập thêm chỉ thị cho Agent..."),
+      };
+    }
     return {
-      titleText: `${t("floatingChat.commentBatchTitle", "Nhận xét đã ghim")} (${formatNumber(chipsCount)})`,
-      composerPlaceholder: t("floatingChat.commentBatchPlaceholder", "Gửi các nhận xét đang đính kèm hoặc nhập thêm chỉ thị cho Agent..."),
+      titleText: activeElementFfId
+        ? `${t("chat.agentTitle", "cowok Agent")} · #${activeElementFfId}`
+        : t("chat.agentTitle", "cowok Agent"),
+      composerPlaceholder: t("editPlane.chat.floatingGeneralPlaceholder", "Nhập yêu cầu chỉnh sửa hoặc tạo mới gửi cho cowok Agent..."),
     };
   }
   if (isMulti) {
@@ -310,6 +322,18 @@ const ExpandedFloatingChatWindow: React.FC<{
       style={buildExpandedChatStyle(c, winX, winBottom)}
     >
       <FloatingChatHeader titleText={titleText} selectedCount={props.selectedNodes.length} isMulti={isMulti} isDragging={c.geo.isDragging} isRunning={c.primaryStatus?.status === "running"} isQueued={c.primaryStatus?.status === "queued"} isPaused={c.primaryStatus?.status === "paused"} isInterrupted={c.primaryStatus?.status === "interrupted"} queuePosition={c.primaryStatus?.queuePosition} fencingToken={c.primaryStatus?.fencingToken} onMouseDown={c.geo.handleHeaderMouseDown} onRedock={c.geo.handleRedockToBottom} onOpenLeftChat={props.onOpenLeftChat} onCollapse={() => c.setIsCollapsed(true)} onClose={props.onClearSelection} />
+      {props.activeElementFfId && (
+        <div data-testid="floating-chat-target-ff-chip" style={{ padding: "4px 10px", backgroundColor: "var(--bg-workspace)", borderBottom: "1px solid var(--border-subtle)", display: "flex", alignItems: "center", gap: "6px" }}>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "10.5px", fontFamily: "var(--font-mono)", fontWeight: 600, backgroundColor: "var(--bg-selected)", border: "1px solid var(--action-primary)", borderRadius: "var(--radius-pill)", padding: "1px 8px", color: "var(--action-primary)" }}>
+            <span>{`#${props.activeElementFfId}`}</span>
+            {props.onClearElementFfId && (
+              <button type="button" onClick={props.onClearElementFfId} aria-label={c.t("editPlane.chat.clearTargetFf", "Bỏ ghim phần tử")} style={{ border: "none", background: "transparent", color: "currentColor", cursor: "pointer", padding: 0, display: "inline-flex" }}>
+                <BrandIcon name="close" size={10} color="currentColor" />
+              </button>
+            )}
+          </span>
+        </div>
+      )}
       <FloatingChatStreamPanel projectId={props.projectId} sessionId={props.sessionId} selectedNodes={props.selectedNodes} primaryNode={c.primaryNode} isMulti={isMulti} messages={c.messages} historyEndRef={c.historyEndRef} isRunning={c.primaryStatus?.status === "running"} isQueued={c.primaryStatus?.status === "queued"} isPaused={c.primaryStatus?.status === "paused"} isInterrupted={c.primaryStatus?.status === "interrupted"} activeJobId={c.primaryStatus?.jobId} fencingToken={c.primaryStatus?.fencingToken} projectSeq={c.primaryStatus?.projectSeq} isSteering={c.isSteering} steerDraft={c.steerDraft} onDeselectNode={props.onDeselectNode} onFocusNode={props.onFocusNode} onPauseJob={(id) => c.handleTransition("pause", id)} onResumeJob={(id) => c.handleTransition("resume", id)} onCancelJob={(id) => c.handleTransition("cancel", id)} onToggleSteer={() => c.setIsSteering((p) => !p)} onSteerDraftChange={c.setSteerDraft} onSteerSubmit={c.handleSteerSubmit} onForkFromMessage={(m) => { void forkConversationFromMessage({ projectId: props.projectId, sourceSessionId: props.sessionId, messageId: m.id }); }} onSelectSdiVariant={(intentId, pid, variantId) => { void selectSdiClarificationVariant({ sessionKey: toSessionChatKey(props.projectId, props.sessionId), intentId, pid, variantId, formatTime: c.formatTime, t: c.t }); }} />
       <AgentChatComposer inputValue={c.inputPrompt} onInputChange={c.setInputPrompt} onSend={c.handleSendMessage} attachmentChips={props.attachmentChips || []} onRemoveAttachmentChip={props.onRemoveAttachmentChip} onAttachFiles={props.onAttachFiles} onOpenSettings={props.onOpenSettings} testIdPrefix="floating-chat-composer" compact placeholder={composerPlaceholder} />
       <FloatingChatResizeHandles resizeCtx={resizeCtx} onApply={applyResize} />
@@ -322,7 +346,7 @@ export const ContextualNodeFloatingChat: React.FC<ContextualNodeFloatingChatProp
   const { formatNumber } = useFormatter();
   const c = useFloatingChatController(props);
   const chips = props.attachmentChips ?? [];
-  if (props.selectedNodes.length === 0 && chips.length === 0) return null;
+  if (!props.alwaysShowWhenCollapsed && props.selectedNodes.length === 0 && chips.length === 0) return null;
 
   const isMulti = props.selectedNodes.length > 1;
   const winX = c.geo.anchor ? c.geo.anchor.x : FLOATING_CHAT_BOUNDS.DEFAULT_LEFT;
@@ -343,6 +367,7 @@ export const ContextualNodeFloatingChat: React.FC<ContextualNodeFloatingChatProp
     selectedCount: props.selectedNodes.length,
     isMulti,
     chipsCount: chips.length,
+    activeElementFfId: props.activeElementFfId,
     primaryTitle: c.primaryNode?.title,
     primaryScreenKey: c.primaryNode?.screenKey,
     formatNumber,

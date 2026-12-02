@@ -1,3 +1,12 @@
+---
+name: 13-generative-ui-and-interactive-proof
+version: 1.0.0
+description: Show-and-play interactive micro-sandboxes and live visual proof instead of static text walls.
+stage_affinity: phase-3
+token_cost_estimate: 640
+user_guide_visible: true
+---
+
 # Lesson 13 — Generative UI (GenUI) & Interactive Proof Over Text Walls
 
 ## 1. Nguyên tắc Cốt lõi: "Show & Play" Thay Vì "Tell With Text"

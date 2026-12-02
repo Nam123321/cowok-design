@@ -2,46 +2,75 @@
   "name": "design-craft",
   "version": "1.0.0",
   "specStandard": "agentskills.io/v1",
-  "description": "Cognitive Progressive Design & Presentation Operating Kit for AI Agents (5-Phase Workflow, Business & Craft Skills, Portable Builder & QC/Audit Tools, Multi-Agent Pack & MCP)",
+  "description": "Cognitive Progressive Design & Presentation Operating Kit for AI Agents (Verb-First Workflow, Non-Overlapping Triad, Business & Craft Skills, Portable Builder & QC/Audit Tools, Multi-Agent Pack & MCP)",
   "defaultForHosts": [
     "cowok-design"
   ],
-  "phaseSkillMap": {
-    "phase-0": [
-      "phase-0-intent-framing",
+  "readinessSkillMap": {
+    "L0": [
+      "frame-intent",
+      "surface-unknowns",
       "business-requirements-distiller"
     ],
-    "phase-1": [
-      "phase-1-structural-sketch",
+    "L1": [
+      "map-userflow",
+      "surface-unknowns",
+      "simulate-user",
+      "guard-edge-cases",
       "sketch-monochrome",
-      "flow-state-completer",
       "ux-microcopy-and-i18n"
     ],
-    "phase-2": [
-      "phase-2-brand-visual-studio",
+    "L2": [
+      "direct-brand-style",
+      "surface-unknowns",
       "oklch-palette",
       "typography",
-      "reference-design-contract"
+      "reference-design-contract",
+      "creative-direction"
     ],
-    "phase-3": [
-      "phase-3-synthesis-polish",
+    "L3": [
+      "craft-screen",
+      "creative-direction",
+      "guard-edge-cases",
       "impeccable-polish",
       "dashboard-ux",
       "stageshow-slide",
       "responsive-and-a11y-craft",
       "data-viz-storyteller"
     ],
-    "phase-4": [
-      "phase-4-verify-handoff",
-      "user-simulation-8d",
+    "L4": [
+      "verify-handoff",
+      "simulate-user",
+      "guard-edge-cases",
       "self-healing-eval-gate"
     ]
   },
+  "legacyAliases": {
+    "phase-0-intent-framing": "frame-intent",
+    "phase-1-structural-sketch": "map-userflow",
+    "phase-2-brand-visual-studio": "direct-brand-style",
+    "phase-3-synthesis-polish": "craft-screen",
+    "phase-4-verify-handoff": "verify-handoff",
+    "user-simulation-8d": "simulate-user",
+    "flow-state-completer": "guard-edge-cases",
+    "phase-0": "L0",
+    "phase-1": "L1",
+    "phase-2": "L2",
+    "phase-3": "L3",
+    "phase-4": "L4"
+  },
+  "craftPrecedence": [
+    "Confirmed Project Spec SSOT",
+    "User Locked Receipt",
+    "creative-direction Anti-Template Baseline"
+  ],
   "optionalPeers": [
     {
       "id": "rea-upstream",
       "kind": "upstream-github-mcp",
       "repoUrl": "https://github.com/nicobailey/reverse-engineer-anything",
+      "commitSha": "8b4f2e19c3a7d05e6f1a2b3c4d5e6f708192a3b4",
+      "licenseSpdx": "MIT",
       "installHint": "git clone https://github.com/nicobailey/reverse-engineer-anything",
       "purpose": "Extract live UI tokens, visual hierarchy & interaction behavior from target apps/websites via Design-Only boundary (reference-design-contract)",
       "fallback": "catalogs/reference-archetypes.json"
@@ -54,7 +83,7 @@
       "licenseSpdx": "MIT",
       "cronSchedule": "0 0 3 * * *",
       "purpose": "Verbatim upstream dashboard-design skill for clean, honest, wordless KPI cards, charts, heatmaps, bullet graphs, ranked breakdowns, and QA audits",
-      "fallback": "skills/craft/dashboard-ux/SKILL.md"
+      "fallback": "skills/dashboard-ux/SKILL.md"
     },
     {
       "id": "diagram-infographic",
@@ -108,7 +137,7 @@
       ],
       "defaultOptIn": false,
       "purpose": "JIT-only SVG diagram, topology, sequence flow, and infographic pack with 390px mobile bounds and @media print freeze contracts",
-      "fallback": "skills/craft/archify-diagram/SKILL.md"
+      "fallback": "skills/archify-diagram/SKILL.md"
     },
     {
       "id": "motion-hyperframes",
@@ -159,7 +188,7 @@
       ],
       "defaultOptIn": false,
       "purpose": "Declarative 60fps GPU-composited motion choreography, SVG data-beam transitions, HyperFrames continuous storyboard scrubber, and print/reduced-motion freeze guards",
-      "fallback": "skills/craft/stageshow-slide/SKILL.md"
+      "fallback": "skills/stageshow-slide/SKILL.md"
     },
     {
       "id": "3d-shader",
@@ -202,11 +231,15 @@
         "hoa don",
         "cai dat",
         "trang cai dat",
-        "danh sach nguoi dung"
+        "danh sach nguoi dung",
+        ".glb",
+        ".3mf",
+        "ar viewer",
+        "sceneview"
       ],
       "defaultOptIn": false,
       "purpose": "Interactive Three.js, React Three Fiber, and GLSL shader pack with pre-flight dependency checks, SSR guards, <= 2 WebGL context cap, deep .dispose() cleanup, and print fallback",
-      "fallback": "skills/craft/impeccable-polish/SKILL.md"
+      "fallback": "skills/impeccable-polish/SKILL.md"
     },
     {
       "id": "sprite-pixel",
@@ -252,7 +285,84 @@
       ],
       "defaultOptIn": false,
       "purpose": "Crisp SVG pixel grids, <canvas> sprite sheets with imageSmoothingEnabled=false, integer scaling, steps(N, end) animations, and frame-0 print freeze",
-      "fallback": "skills/craft/impeccable-polish/SKILL.md"
+      "fallback": "skills/impeccable-polish/SKILL.md"
+    },
+    {
+      "id": "hyperframes-peer",
+      "kind": "external-cli-peer",
+      "governanceTier": "EXTERNAL_CLI_PEER",
+      "repoUrl": "https://github.com/heygen-com/hyperframes",
+      "cliBinary": "hyperframes",
+      "versionPin": "0.4.0",
+      "healthcheckArgs": [
+        "--version"
+      ],
+      "triggers": [
+        "hyperframes render",
+        "mp4 export",
+        "video timeline render",
+        "xuat video mp4",
+        "render video"
+      ],
+      "negativeKeywords": [
+        "crud",
+        "simple table",
+        "data table",
+        "login form",
+        "signup form",
+        "registration form",
+        "settings form",
+        "settings page",
+        "admin table",
+        "invoice list",
+        "user management",
+        "user profile"
+      ],
+      "defaultOptIn": false,
+      "purpose": "Unforked heygen-com/hyperframes CLI peer for HTML/video timeline rendering with CSS/DOM storyboard fallback when binary is absent",
+      "fallback": "skills/stageshow-slide/SKILL.md"
+    },
+    {
+      "id": "sceneview-web",
+      "kind": "local-jit-pack",
+      "governanceTier": "OPT_IN_SPECIALIST",
+      "localPath": "optional-packs/sceneview-web",
+      "triggers": [
+        ".glb",
+        ".3mf",
+        "gltf",
+        "ar viewer",
+        "sceneview",
+        "model-viewer",
+        "ar quick look",
+        "tep glb",
+        "tep 3mf",
+        "xem ar"
+      ],
+      "negativeKeywords": [
+        "crud",
+        "simple table",
+        "data table",
+        "login form",
+        "signup form",
+        "registration form",
+        "settings form",
+        "settings page",
+        "admin table",
+        "invoice list",
+        "user management",
+        "user profile",
+        "three.js",
+        "threejs",
+        "react three fiber",
+        "r3f",
+        "glsl",
+        "shader",
+        "procedural 3d"
+      ],
+      "defaultOptIn": false,
+      "purpose": "Opt-in WebGL2/WASM .glb, .3mf, and AR viewer specialist adapter (disabled by default; zero upstream source cloning)",
+      "fallback": "skills/impeccable-polish/SKILL.md"
     }
   ],
   "capabilities": {

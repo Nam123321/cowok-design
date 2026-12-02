@@ -2,6 +2,7 @@
 // @implements AC-01, AC-02, AC-03, AC-04
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::Instant;
 
 use axum::{
     body::Bytes,
@@ -18,17 +19,18 @@ use html_forge::export_bundler::{
     DeveloperHandoffFile, DeveloperHandoffInput, ExportBundlerError, ExtraHandoffFile,
     OfflineHtmlInput, VectorPdfInput, VectorPdfSlide, MAX_BUNDLE_BYTES,
 };
-use html_forge::{extract_fe_data_contract, render_fe_data_contract_ts};
 use html_forge::pptx_ir::{PptxExportMode, PptxFidelityWarning};
 use html_forge::pptx_layout::{capture_chromium_pptx_snapshot, PptxExportInput};
 use html_forge::pptx_ooxml::build_pptx_deck;
 use html_forge::visual_qc::discover_local_chromium_binary;
-use rusqlite::{params, TransactionBehavior};
+use html_forge::{extract_fe_data_contract, render_fe_data_contract_ts, BrandProposalV1};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use spec_registry::retry_on_busy;
+use spec_registry::{retry_on_busy, SqlitePool};
 use uuid::Uuid;
 
 use super::legacy_specs::verify_anti_idor_with_caller;
+use super::telemetry_pii::{record_activity_rollup_nonblocking, resolve_telemetry_host_client};
 use super::visual_qc::shared_cdp_evaluator;
 use super::DaemonAppState;
 use crate::daemon_auth::{is_valid_superadmin_bearer, LegacyAuthKind, VerifiedLegacyIngress};
@@ -47,21 +49,26 @@ pub const V30_FALLBACK_DDL: &str =
     include_str!("../../../spec-registry/migrations/V30__story_07_2_split_export_audit.sql");
 
 pub fn ensure_v30_tables(conn: &mut rusqlite::Connection) -> Result<(), rusqlite::Error> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    tx.execute_batch(V30_FALLBACK_DDL)?;
-    // Upgrade legacy V30 databases created before `tenant_id` column was added
+    let mut has_table = false;
     let mut has_tenant_id = false;
     {
-        let mut stmt = tx.prepare("PRAGMA table_info(export_bundle_runs)")?;
+        let mut stmt = conn.prepare("PRAGMA table_info(export_bundle_runs)")?;
         let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
         for col in cols.flatten() {
+            has_table = true;
             if col.eq_ignore_ascii_case("tenant_id") {
                 has_tenant_id = true;
                 break;
             }
         }
     }
-    if !has_tenant_id {
+    if has_table && has_tenant_id {
+        return Ok(());
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if !has_table {
+        tx.execute_batch(V30_FALLBACK_DDL)?;
+    } else {
         tx.execute(
             "ALTER TABLE export_bundle_runs ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'local-default'",
             [],
@@ -123,6 +130,8 @@ pub struct HtmlBundleExportRequest {
     pub cas_assets: BTreeMap<String, String>,
     #[serde(default = "default_true")]
     pub enable_presenter: bool,
+    #[serde(default)]
+    pub layout_mode: Option<String>,
     #[serde(default)]
     pub enable_motion_runtime: Option<bool>,
     #[serde(default)]
@@ -392,7 +401,12 @@ pub(crate) fn extract_request_id(headers: &HeaderMap) -> String {
         .unwrap_or_else(|| Uuid::new_v4().to_string())
 }
 
-pub(crate) fn err_resp(status: StatusCode, code: &str, message: &str, request_id: String) -> Response {
+pub(crate) fn err_resp(
+    status: StatusCode,
+    code: &str,
+    message: &str,
+    request_id: String,
+) -> Response {
     (
         status,
         Json(SplitExportErrorEnvelope {
@@ -445,7 +459,10 @@ pub(crate) fn require_caller<'a>(
     Ok(verified)
 }
 
-pub(crate) fn require_export_role(verified: &VerifiedLegacyIngress, request_id: &str) -> Result<(), Response> {
+pub(crate) fn require_export_role(
+    verified: &VerifiedLegacyIngress,
+    request_id: &str,
+) -> Result<(), Response> {
     let allowed = matches!(
         verified.principal.role.trim().to_ascii_lowercase().as_str(),
         "editor" | "admin" | "owner"
@@ -548,6 +565,7 @@ fn is_no_such_table_err(err: &rusqlite::Error) -> bool {
 /// any other SQLite error fail-closed so callers return `503 STORAGE_BUSY`.
 fn inspect_latest_qc_gate(
     conn: &rusqlite::Connection,
+    tenant_id: &str,
     project_id: &str,
 ) -> Result<QcGateSummary, rusqlite::Error> {
     let row_result = conn.query_row(
@@ -558,7 +576,7 @@ fn inspect_latest_qc_gate(
                         ORDER BY created_at DESC, rowid DESC
                     ) AS rn
              FROM qc_gate_runs
-             WHERE project_id = ?1
+             WHERE project_id = ?1 AND tenant_id = ?2
          )
          SELECT
              COUNT(*) AS target_count,
@@ -569,7 +587,7 @@ fn inspect_latest_qc_gate(
              (SELECT id FROM latest_per_target WHERE rn = 1 ORDER BY created_at DESC, rowid DESC LIMIT 1) AS latest_run_id
          FROM latest_per_target
          WHERE rn = 1",
-        params![project_id.trim()],
+        params![project_id.trim(), tenant_id.trim()],
         |r| {
             Ok((
                 r.get::<_, i64>(0)?,
@@ -618,16 +636,20 @@ fn inspect_latest_qc_gate(
     }
 }
 
-/// Enforces the Pre-Export QC Gate: if any target's latest QC run has `p0_count > 0` and
-/// `override_qc_warning` is false, returns `409 Conflict` with `{ error: "QC_GATE_P0_BLOCKED", p0Count, message }`.
-/// Returns `503 STORAGE_BUSY` fail-closed on unexpected SQLite failures.
-pub(crate) fn enforce_pre_export_qc_gate(
+/// Enforces the tenant-scoped Pre-Export QC Gate: blocks `FAIL` (even when `p0_count == 0`) and
+/// `UNVERIFIED_NO_BROWSER` with `409 Conflict` unless `override_qc_warning` is acknowledged.
+/// When `block_unscanned` is true (e.g. `html-bundle`), `UNSCANNED` also returns `409 QC_GATE_UNSCANNED_BLOCKED`
+/// unless `override_qc_warning` is acknowledged; `vector-pdf` / `pptx` keep `block_unscanned = false`
+/// for Story 07.2/07.3/15.2 fresh-project compatibility.
+pub(crate) fn enforce_pre_export_qc_gate_for_tenant_with_policy(
     conn: &rusqlite::Connection,
+    tenant_id: &str,
     project_id: &str,
     override_qc_warning: bool,
+    block_unscanned: bool,
     request_id: &str,
 ) -> Result<(String, bool), Response> {
-    let summary = inspect_latest_qc_gate(conn, project_id).map_err(|_| {
+    let summary = inspect_latest_qc_gate(conn, tenant_id, project_id).map_err(|_| {
         err_resp(
             StatusCode::SERVICE_UNAVAILABLE,
             "STORAGE_BUSY",
@@ -635,15 +657,35 @@ pub(crate) fn enforce_pre_export_qc_gate(
             request_id.to_string(),
         )
     })?;
-    if summary.p0_count > 0 && !override_qc_warning {
+    let is_blocked_verdict = matches!(summary.status.as_str(), "FAIL" | "UNVERIFIED_NO_BROWSER")
+        || (block_unscanned && summary.status == "UNSCANNED");
+    if is_blocked_verdict && !override_qc_warning {
+        let (code, message) = match summary.status.as_str() {
+            "UNSCANNED" => (
+                "QC_GATE_UNSCANNED_BLOCKED".to_string(),
+                "Export blocked because Visual QC has not scanned this project yet (UNSCANNED). Run Visual QC first or acknowledge overrideQcWarning to continue.".to_string(),
+            ),
+            "UNVERIFIED_NO_BROWSER" => (
+                "QC_GATE_UNVERIFIED_BLOCKED".to_string(),
+                "Export paused because Visual QC could not verify layout in a real browser (UNVERIFIED_NO_BROWSER). Re-run QC with Chromium or acknowledge overrideQcWarning to continue.".to_string(),
+            ),
+            _ => (
+                "QC_GATE_P0_BLOCKED".to_string(),
+                if summary.p0_count > 0 {
+                    format!(
+                        "Export paused because {} critical layout issue(s) must be reviewed first. Fix them or acknowledge the override to continue.",
+                        summary.p0_count
+                    )
+                } else {
+                    "Export paused because Visual QC reported verdict FAIL. Fix failing checks or acknowledge overrideQcWarning to continue.".to_string()
+                },
+            ),
+        };
         return Err((
             StatusCode::CONFLICT,
             Json(SplitExportErrorEnvelope {
-                error: "QC_GATE_P0_BLOCKED".to_string(),
-                message: format!(
-                    "Export paused because {} critical layout issue(s) must be reviewed first. Fix them or acknowledge the override to continue.",
-                    summary.p0_count
-                ),
+                error: code,
+                message,
                 p0_count: Some(summary.p0_count),
                 p1_count: Some(summary.p1_count),
                 qc_run_id: summary.latest_run_id,
@@ -654,13 +696,67 @@ pub(crate) fn enforce_pre_export_qc_gate(
         )
             .into_response());
     }
-    let acknowledged = summary.p0_count > 0 && override_qc_warning;
+    let acknowledged = is_blocked_verdict && override_qc_warning;
     let status_label = if acknowledged {
-        "FAIL_OVERRIDDEN".to_string()
+        match summary.status.as_str() {
+            "UNSCANNED" => "UNSCANNED_OVERRIDDEN".to_string(),
+            "UNVERIFIED_NO_BROWSER" => "UNVERIFIED_NO_BROWSER_OVERRIDDEN".to_string(),
+            _ => "FAIL_OVERRIDDEN".to_string(),
+        }
     } else {
         summary.status
     };
     Ok((status_label, acknowledged))
+}
+
+pub(crate) fn enforce_pre_export_qc_gate_for_tenant(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    override_qc_warning: bool,
+    request_id: &str,
+) -> Result<(String, bool), Response> {
+    enforce_pre_export_qc_gate_for_tenant_with_policy(
+        conn,
+        tenant_id,
+        project_id,
+        override_qc_warning,
+        false,
+        request_id,
+    )
+}
+
+/// Backward-compatible wrapper resolving the project's owning `tenant_id` before running
+/// `enforce_pre_export_qc_gate_for_tenant`.
+pub(crate) fn enforce_pre_export_qc_gate(
+    conn: &rusqlite::Connection,
+    project_id: &str,
+    override_qc_warning: bool,
+    request_id: &str,
+) -> Result<(String, bool), Response> {
+    let resolved_tenant: String = conn
+        .query_row(
+            "SELECT tenant_id FROM projects WHERE id = ?1 AND trash_deleted_at IS NULL",
+            params![project_id.trim()],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|_| {
+            err_resp(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "STORAGE_BUSY",
+                "Unable to resolve project tenant for QC gate",
+                request_id.to_string(),
+            )
+        })?
+        .unwrap_or_else(|| "local-default".to_string());
+    enforce_pre_export_qc_gate_for_tenant(
+        conn,
+        &resolved_tenant,
+        project_id,
+        override_qc_warning,
+        request_id,
+    )
 }
 
 /// Verifies a local workspace plugin directory exists without following symlinks and remains
@@ -866,6 +962,28 @@ where
     }
 }
 
+pub(crate) async fn run_blocking_export_tracked<F>(
+    pool: SqlitePool,
+    host_client: String,
+    request_id: String,
+    task: F,
+) -> Response
+where
+    F: FnOnce() -> Response + Send + 'static,
+{
+    let started = Instant::now();
+    let resp = run_blocking_export(request_id, task).await;
+    record_activity_rollup_nonblocking(
+        &pool,
+        "export_artifact",
+        0,
+        started.elapsed().as_millis() as i64,
+        !resp.status().is_success(),
+        &host_client,
+    );
+    resp
+}
+
 async fn handle_post_html_bundle(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
@@ -901,8 +1019,10 @@ async fn handle_post_html_bundle(
         }
     };
 
+    let telemetry_pool = state.registry.pool().clone();
+    let telemetry_host = resolve_telemetry_host_client(&headers, "workbench");
     let worker_req_id = request_id.clone();
-    run_blocking_export(request_id, move || {
+    run_blocking_export_tracked(telemetry_pool, telemetry_host, request_id, move || {
         let tenant_id = match resolve_tenant_for_project(
             &state,
             &req.project_id,
@@ -926,23 +1046,49 @@ async fn handle_post_html_bundle(
             }
         };
 
-        let (qc_gate_status, qc_override_acknowledged) = match enforce_pre_export_qc_gate(
-            &conn,
-            &req.project_id,
-            req.override_qc_warning,
-            &worker_req_id,
-        ) {
-            Ok(v) => v,
-            Err(resp) => return resp,
-        };
+        let (qc_gate_status, qc_override_acknowledged) =
+            match enforce_pre_export_qc_gate_for_tenant_with_policy(
+                &conn,
+                &tenant_id,
+                &req.project_id,
+                req.override_qc_warning,
+                true,
+                &worker_req_id,
+            ) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            };
 
+        let layout_norm = req
+            .layout_mode
+            .as_deref()
+            .map(str::trim)
+            .map(str::to_ascii_uppercase);
+        let html_lower = req.html.to_ascii_lowercase();
+        let has_slide_markers = html_lower.contains("data-slide")
+            || html_lower.contains("class=\"slide")
+            || html_lower.contains("class='slide");
+        let is_live_web = matches!(
+            layout_norm.as_deref(),
+            Some("LIVE_WEB") | Some("SCROLLABLE_WEB")
+        ) || (layout_norm.is_none() && !has_slide_markers);
+        let effective_enable_presenter = match layout_norm.as_deref() {
+            Some("LIVE_WEB") | Some("SCROLLABLE_WEB") => false,
+            Some("STAGESHOW_16_9") | Some("PRESENTATION") => true,
+            _ => req.enable_presenter && has_slide_markers,
+        };
+        let effective_motion_runtime = if is_live_web {
+            req.enable_motion_runtime.or(Some(true))
+        } else {
+            req.enable_motion_runtime
+        };
         let bundled = match bundle_offline_html(&OfflineHtmlInput {
             title: req.title.clone(),
             html: req.html.clone(),
             inline_css: req.inline_css.clone(),
             cas_assets: req.cas_assets.clone(),
-            enable_presenter: req.enable_presenter,
-            enable_motion_runtime: req.enable_motion_runtime,
+            enable_presenter: effective_enable_presenter,
+            enable_motion_runtime: effective_motion_runtime,
             max_bytes: Some(MAX_BUNDLE_BYTES),
         }) {
             Ok(b) => b,
@@ -1043,8 +1189,10 @@ async fn handle_post_vector_pdf(
         }
     };
 
+    let telemetry_pool = state.registry.pool().clone();
+    let telemetry_host = resolve_telemetry_host_client(&headers, "workbench");
     let worker_req_id = request_id.clone();
-    run_blocking_export(request_id, move || {
+    run_blocking_export_tracked(telemetry_pool, telemetry_host, request_id, move || {
         let tenant_id = match resolve_tenant_for_project(
             &state,
             &req.project_id,
@@ -1068,8 +1216,9 @@ async fn handle_post_vector_pdf(
             }
         };
 
-        let (qc_gate_status, qc_override_acknowledged) = match enforce_pre_export_qc_gate(
+        let (qc_gate_status, qc_override_acknowledged) = match enforce_pre_export_qc_gate_for_tenant(
             &conn,
+            &tenant_id,
             &req.project_id,
             req.override_qc_warning,
             &worker_req_id,
@@ -1092,7 +1241,17 @@ async fn handle_post_vector_pdf(
             if let Some(chrome_bin) = discover_local_chromium_binary() {
                 match render_chromium_vector_pdf(&pdf_input, &chrome_bin) {
                     Ok(bundle) => Ok(bundle),
-                    Err(_) => build_vector_pdf(&pdf_input),
+                    Err(chrome_err) => {
+                        eprintln!(
+                            "[split_export] Chromium vector PDF failed ({chrome_err}); falling back to html_forge_vector"
+                        );
+                        build_vector_pdf(&pdf_input).map(|mut bundle| {
+                            bundle.warnings.push(format!(
+                                "Chromium vector PDF rendering fell back to html_forge_vector: {chrome_err}"
+                            ));
+                            bundle
+                        })
+                    }
                 }
             } else {
                 build_vector_pdf(&pdf_input)
@@ -1219,8 +1378,10 @@ async fn handle_post_pptx(
         );
     }
 
+    let telemetry_pool = state.registry.pool().clone();
+    let telemetry_host = resolve_telemetry_host_client(&headers, "workbench");
     let worker_req_id = request_id.clone();
-    run_blocking_export(request_id, move || {
+    run_blocking_export_tracked(telemetry_pool, telemetry_host, request_id, move || {
         let tenant_id = match resolve_tenant_for_project(
             &state,
             &req.project_id,
@@ -1244,8 +1405,9 @@ async fn handle_post_pptx(
             }
         };
 
-        let (qc_gate_status, qc_override_acknowledged) = match enforce_pre_export_qc_gate(
+        let (qc_gate_status, qc_override_acknowledged) = match enforce_pre_export_qc_gate_for_tenant(
             &conn,
+            &tenant_id,
             &req.project_id,
             req.override_qc_warning,
             &worker_req_id,
@@ -1415,6 +1577,124 @@ async fn handle_post_pptx(
     .await
 }
 
+fn hydrate_developer_handoff_tokens(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+) -> (Option<String>, Option<String>) {
+    let snapshot_json: Option<String> = conn
+        .query_row(
+            "SELECT proposal_json
+             FROM brand_proposal_snapshots
+             WHERE tenant_id = ?1 AND project_id = ?2
+             ORDER BY is_selected DESC, created_at DESC
+             LIMIT 1",
+            params![tenant_id, project_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+
+    if let Some(raw) = snapshot_json {
+        if let Ok(prop) = serde_json::from_str::<BrandProposalV1>(&raw) {
+            if let Some(primary_mode) = prop.theme_modes.first() {
+                let mut css = String::from(":root {\n");
+                for (k, v) in &primary_mode.tokens {
+                    css.push_str(&format!("  {k}: {v};\n"));
+                }
+                css.push_str(&format!(
+                    "  --font-heading: {};\n  --font-body: {};\n  --font-mono: {};\n}}\n",
+                    prop.font_pairing.heading, prop.font_pairing.body, prop.font_pairing.mono
+                ));
+                for mode in &prop.theme_modes {
+                    css.push_str(&format!("\n[data-theme=\"{}\"] {{\n", mode.mode_id));
+                    for (k, v) in &mode.tokens {
+                        css.push_str(&format!("  {k}: {v};\n"));
+                    }
+                    css.push_str("}\n");
+                }
+                let json = serde_json::to_string_pretty(&serde_json::json!({
+                    "projectId": project_id,
+                    "proposalId": prop.id,
+                    "brandName": prop.brand_name,
+                    "fontPairing": prop.font_pairing,
+                    "themeModes": prop.theme_modes,
+                }))
+                .ok();
+                return (Some(css), json);
+            }
+        }
+    }
+
+    let tokens_md: Option<String> = conn
+        .query_row(
+            "SELECT content_markdown
+             FROM hidden_spec_documents
+             WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '04_DESIGN_TOKENS'",
+            params![tenant_id, project_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+
+    if let Some(md) = tokens_md.filter(|s| !s.trim().is_empty()) {
+        let mut modes: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+        let mut current_mode = String::from("default");
+        for line in md.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("## Mode `") {
+                if let Some(end) = rest.find('`') {
+                    let m = rest[..end].trim();
+                    if !m.is_empty() {
+                        current_mode = m.to_string();
+                    }
+                }
+                continue;
+            }
+            if let Some(after_bullet) = trimmed.strip_prefix("- `") {
+                if let Some((tok_key, rest)) = after_bullet.split_once("`: `") {
+                    if tok_key.starts_with("--") {
+                        if let Some((tok_val, _)) = rest.split_once('`') {
+                            modes
+                                .entry(current_mode.clone())
+                                .or_default()
+                                .insert(tok_key.to_string(), tok_val.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        if !modes.is_empty() {
+            let mut css = String::new();
+            if let Some((_first_mode, first_tokens)) = modes.iter().next() {
+                css.push_str(":root {\n");
+                for (k, v) in first_tokens {
+                    css.push_str(&format!("  {k}: {v};\n"));
+                }
+                css.push_str("}\n");
+            }
+            for (mode_id, toks) in &modes {
+                css.push_str(&format!("\n[data-theme=\"{mode_id}\"] {{\n"));
+                for (k, v) in toks {
+                    css.push_str(&format!("  {k}: {v};\n"));
+                }
+                css.push_str("}\n");
+            }
+            let json = serde_json::to_string_pretty(&serde_json::json!({
+                "projectId": project_id,
+                "source": "04_DESIGN_TOKENS",
+                "modes": modes,
+            }))
+            .ok();
+            return (Some(css), json);
+        }
+    }
+
+    (None, None)
+}
+
 async fn handle_post_developer_handoff(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
@@ -1450,8 +1730,10 @@ async fn handle_post_developer_handoff(
         }
     };
 
+    let telemetry_pool = state.registry.pool().clone();
+    let telemetry_host = resolve_telemetry_host_client(&headers, "workbench");
     let worker_req_id = request_id.clone();
-    run_blocking_export(request_id, move || {
+    run_blocking_export_tracked(telemetry_pool, telemetry_host, request_id, move || {
         let tenant_id = match resolve_tenant_for_project(
             &state,
             &req.project_id,
@@ -1475,8 +1757,9 @@ async fn handle_post_developer_handoff(
             }
         };
 
-        let (qc_gate_status, qc_override_acknowledged) = match enforce_pre_export_qc_gate(
+        let (qc_gate_status, qc_override_acknowledged) = match enforce_pre_export_qc_gate_for_tenant(
             &conn,
+            &tenant_id,
             &req.project_id,
             req.override_qc_warning,
             &worker_req_id,
@@ -1614,11 +1897,42 @@ async fn handle_post_developer_handoff(
             }
         });
 
+        let hydrated_tokens = hydrate_developer_handoff_tokens(&conn, &tenant_id, &req.project_id);
+        let hydrated_spec_md = req.spec_markdown.clone().or_else(|| {
+            let mut sections = Vec::new();
+            for (spec_key, spec_title) in [
+                ("01_PRODUCT_BRIEF", "01 · Product Brief & Goals"),
+                ("05_SCREEN_SPECS", "05 · Screen Specifications"),
+                ("09_QA_ACCEPTANCE", "09 · Acceptance & Heritage"),
+            ] {
+                let stored: Option<String> = conn
+                    .query_row(
+                        "SELECT content_markdown FROM hidden_spec_documents
+                         WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = ?3",
+                        params![&tenant_id, &req.project_id, spec_key],
+                        |r| r.get(0),
+                    )
+                    .ok()
+                    .filter(|s: &String| !s.trim().is_empty());
+                let content = stored.unwrap_or_else(|| {
+                    super::cognitive_studio::synthesize_project_hidden_spec(
+                        &conn,
+                        &tenant_id,
+                        &req.project_id,
+                        spec_key,
+                        spec_title,
+                    )
+                });
+                sections.push(content);
+            }
+            Some(sections.join("\n\n---\n\n"))
+        });
+
         let handoff = match build_developer_handoff(&DeveloperHandoffInput {
             project_name: req.project_name.clone(),
-            spec_markdown: req.spec_markdown.clone(),
-            design_tokens_css: req.design_tokens_css.clone(),
-            design_tokens_json: req.design_tokens_json.clone(),
+            spec_markdown: hydrated_spec_md,
+            design_tokens_css: req.design_tokens_css.clone().or(hydrated_tokens.0),
+            design_tokens_json: req.design_tokens_json.clone().or(hydrated_tokens.1),
             screen_tsx: req.screen_tsx.clone(),
             html_source: req.html_source.clone(),
             e2e_spec_ts: resolved_e2e_spec,
@@ -1722,7 +2036,7 @@ async fn handle_get_export_history(
             );
         }
 
-        let qc_gate = match inspect_latest_qc_gate(&conn, &query.project_id) {
+        let qc_gate = match inspect_latest_qc_gate(&conn, &tenant_id, &query.project_id) {
             Ok(summary) => summary,
             Err(_) => {
                 return err_resp(

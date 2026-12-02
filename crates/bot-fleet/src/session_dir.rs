@@ -316,7 +316,10 @@ impl IsolatedSessionDir {
             (".codex/config.toml", "codex/config.toml"),
             (".gemini/oauth_creds.json", "gemini/oauth_creds.json"),
             (".gemini/settings.json", "gemini/settings.json"),
-            (".gemini/google_accounts.json", "gemini/google_accounts.json"),
+            (
+                ".gemini/google_accounts.json",
+                "gemini/google_accounts.json",
+            ),
             (".claude/.credentials.json", "claude/.credentials.json"),
         ];
         for (src_rel, dst_rel) in mappings {
@@ -331,7 +334,9 @@ impl IsolatedSessionDir {
                 continue;
             }
             let dst = xdg_cfg.join(dst_rel);
-            let (Some(parent), Some(fname)) = (dst.parent(), dst.file_name().and_then(|n| n.to_str())) else {
+            let (Some(parent), Some(fname)) =
+                (dst.parent(), dst.file_name().and_then(|n| n.to_str()))
+            else {
                 continue;
             };
             let _ = create_dir_0700(parent, true);

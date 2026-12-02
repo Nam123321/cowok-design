@@ -97,6 +97,7 @@ export const HOST_SHELL_POLICIES: Record<string, HostShellSlotPolicy> = {
   },
 };
 
+// @transient-algorithm static IoC host slot catalog
 const REGISTERED_ENTRYPOINTS_MAP = new Map<string, FeatureEntrypointContract>([
   [
     'plugin-center-origin-return-banner',

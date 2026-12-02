@@ -1,24 +1,30 @@
-// @story 04.2, 04.5, 11.1
-// @implements Dedicated Provider Quota & Rate-Limit Cooldown Panel in Settings -> Models
-import React, { useCallback, useEffect, useState } from "react";
+// @story 04.2, 04.5, 11.1, 16.2
+// @implements Full-Width Provider Quota & Account Management Panel in Settings -> Models
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { apiBotFleet } from "@/api/bot-fleet";
 import { BrandIcon } from "@/components/ui/BrandIcon";
 import { useFormatter } from "@/hooks/useFormatter";
 import { useTranslation } from "@/hooks/useTranslation";
 import type { ByokProviderCooldown } from "@/lib/validations/bot-fleet";
-import type { ProviderUsageDto, QuotaWindowDto } from "@/lib/validations/workbench-settings";
+import type { ByosAccountDto, ByosFlagshipProviderId } from "@/lib/validations/decision";
+import type { ProviderUsageDto } from "@/lib/validations/workbench-settings";
+import { normalizeQuotaToByosPid, ProviderQuotaCard } from "./SettingsProviderQuotaCard";
+
+const REFRESH_ICON_SIZE = 11;
+const WEIGHT_SEMIBOLD = 600;
+const WEIGHT_MEDIUM = 500;
+export const OPEN_BYOS_DRAWER_EVENT = "cowok:open-byos-drawer";
 
 export interface SettingsProviderQuotaPanelProps {
   usageProviders: ProviderUsageDto[];
   checkedAtMs: number | null;
   loading: boolean;
   onRefresh: () => void;
-}
-
-function barFillColor(usedPercent: number): string {
-  if (usedPercent >= 90) return "var(--state-danger)";
-  if (usedPercent >= 70) return "var(--state-warning)";
-  return "var(--state-success)";
+  byosAccounts?: ByosAccountDto[];
+  onOpenAddAccount?: (providerId?: ByosFlagshipProviderId) => void;
+  onSwitchByosAccount?: (providerId: ByosAccountDto["providerId"], accountId: string) => void | Promise<void>;
+  onRenameByosAccount?: (accountId: string, accountLabel: string) => void | Promise<void>;
+  onDisconnectByosAccount?: (accountId: string) => void | Promise<void>;
 }
 
 function normalizeByokId(raw: string): string {
@@ -28,247 +34,111 @@ function normalizeByokId(raw: string): string {
   return s;
 }
 
-const QuotaBarRow: React.FC<{ label: string; window: QuotaWindowDto }> = ({ label, window }) => {
-  const { t, locale } = useTranslation();
-  const { formatDate, formatTime } = useFormatter({ locale });
-  const used = Math.min(100, Math.max(0, Math.round(window.usedPercent ?? 0)));
-  const left = Math.min(100, Math.max(0, Math.round(window.remainingPercent ?? 100 - used)));
-  const atLimit = used >= 100 && !window.resetPassed;
-  const resetStr = window.resetsAtEpochMs
-    ? `${formatDate(window.resetsAtEpochMs)} ${formatTime(window.resetsAtEpochMs)}`.trim()
-    : null;
+function dispatchOpenByosDrawerEvent(providerId?: ByosFlagshipProviderId) {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(OPEN_BYOS_DRAWER_EVENT, { detail: { providerId: providerId ?? "claude" } }));
+}
 
+function useQuotaPanelData(checkedAtMs: number | null, byosAccounts: ByosAccountDto[]) {
+  const [byokCooldowns, setByokCooldowns] = useState<ByokProviderCooldown[]>([]);
+  const [loadingCooldowns, setLoadingCooldowns] = useState(false);
+  const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
+
+  const loadCooldowns = useCallback(async () => {
+    setLoadingCooldowns(true);
+    try { const res = await apiBotFleet.getProvidersStatus(); setByokCooldowns(res.data.byokProviders || []); }
+    catch { /* Daemon offline or unavailable */ }
+    finally { setLoadingCooldowns(false); }
+  }, []);
+
+  useEffect(() => { void loadCooldowns(); }, [loadCooldowns, checkedAtMs]);
+
+  const accountsByPid = useMemo(() => {
+    const map = new Map<string, ByosAccountDto[]>();
+    for (const acc of byosAccounts) { const norm = normalizeQuotaToByosPid(acc.providerId); const list = map.get(norm) ?? []; list.push(acc); map.set(norm, list); }
+    return map;
+  }, [byosAccounts]);
+
+  const cooldownMap = useMemo(() => {
+    const map = new Map<string, ByokProviderCooldown>();
+    for (const item of byokCooldowns) map.set(normalizeByokId(item.providerId), item);
+    return map;
+  }, [byokCooldowns]);
+
+  const runBusy = async (id: string, fn: (() => void | Promise<void>) | undefined) => {
+    if (!fn) return;
+    setBusyAccountId(id);
+    try { await fn(); } finally { setBusyAccountId(null); }
+  };
+
+  return { loadingCooldowns, loadCooldowns, accountsByPid, cooldownMap, busyAccountId, runBusy };
+}
+
+const QuotaPanelHeader: React.FC<{
+  checkedAtMs: number | null;
+  busy: boolean;
+  onAddAccount: () => void;
+  onRefresh: () => void;
+}> = ({ checkedAtMs, busy, onAddAccount, onRefresh }) => {
+  const { t, locale } = useTranslation();
+  const { formatTime } = useFormatter({ locale });
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "10.5px", gap: "8px" }}>
-        <span style={{ color: "var(--text-secondary)", fontWeight: 500 }}>{label}</span>
-        <span style={{ color: atLimit ? "var(--state-warning)" : "var(--text-primary)", fontWeight: 600 }}>
-          {atLimit ? t("quota.atLimit", "Đã chạm hạn mức") : `${left}% ${t("quota.percentLeft", "còn lại")}`}
-          {resetStr ? ` · ${t("quota.resetsAt", "đặt lại")} ${resetStr}` : ""}
-        </span>
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: "12px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>{t("settings.providerQuotaTitle", "Hạn mức & Quota Nhà cung cấp AI")}</div>
+        <div style={{ fontSize: "10.5px", color: "var(--text-muted)", marginTop: "2px" }}>{t("settings.providerQuotaDesc", "Theo dõi hạn mức 5 giờ / Tuần của tài khoản BYOS, trạng thái Active / Standby và Cooldown 429 của BYOK.")}</div>
       </div>
-      <div
-        style={{
-          height: "6px",
-          borderRadius: "var(--radius-pill)",
-          backgroundColor: "var(--bg-subtle)",
-          border: "1px solid var(--border-subtle)",
-          overflow: "hidden",
-        }}
-      >
-        <div
-          style={{
-            height: "100%",
-            width: `${atLimit ? 100 : used}%`,
-            backgroundColor: barFillColor(atLimit ? 100 : used),
-            transition: "width var(--duration-fast)",
-          }}
-        />
+      <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", flexShrink: 0, flexWrap: "wrap" }}>
+        {checkedAtMs && <span style={{ fontSize: "10px", color: "var(--text-muted)" }}>{t("quota.lastUpdated", "Cập nhật")}: {formatTime(checkedAtMs)}</span>}
+        <button type="button" data-testid="quota-panel-add-account-btn" onClick={onAddAccount} style={{ height: "26px", padding: "0 10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--action-primary)", backgroundColor: "var(--bg-selected)", color: "var(--action-primary)", fontSize: "10.5px", fontWeight: WEIGHT_SEMIBOLD, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "4px" }}>
+          <BrandIcon name="plus" size={REFRESH_ICON_SIZE} color="currentColor" />
+          <span>{t("byos.openAddDrawerBtn", "Thêm tài khoản")}</span>
+        </button>
+        <button type="button" data-testid="settings-quota-refresh-btn" disabled={busy} onClick={onRefresh} style={{ height: "26px", padding: "0 10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", color: "var(--text-primary)", fontSize: "10.5px", fontWeight: WEIGHT_MEDIUM, cursor: busy ? "wait" : "pointer", display: "inline-flex", alignItems: "center", gap: "5px" }}>
+          <BrandIcon name="refresh-cw" size={REFRESH_ICON_SIZE} color="currentColor" />
+          <span>{busy ? t("common.loading", "Đang tải...") : t("quota.refreshQuota", "Làm mới hạn mức")}</span>
+        </button>
       </div>
     </div>
   );
 };
 
-export const SettingsProviderQuotaPanel: React.FC<SettingsProviderQuotaPanelProps> = ({
-  usageProviders,
-  checkedAtMs,
-  loading,
-  onRefresh,
-}) => {
-  const { t, locale } = useTranslation();
-  const { formatTime } = useFormatter({ locale });
-  const [byokCooldowns, setByokCooldowns] = useState<ByokProviderCooldown[]>([]);
-  const [loadingCooldowns, setLoadingCooldowns] = useState(false);
-
-  const loadCooldowns = useCallback(async () => {
-    setLoadingCooldowns(true);
-    try {
-      const res = await apiBotFleet.getProvidersStatus();
-      setByokCooldowns(res.data.byokProviders || []);
-    } catch {
-      // Daemon offline or unavailable; render usageProviders gracefully
-    } finally {
-      setLoadingCooldowns(false);
+export const SettingsProviderQuotaPanel: React.FC<SettingsProviderQuotaPanelProps> = (p) => {
+  const { t } = useTranslation();
+  const st = useQuotaPanelData(p.checkedAtMs, p.byosAccounts ?? []);
+  const activeProviders = useMemo(() => {
+    const deduped = new Map<string, (typeof p.usageProviders)[number]>();
+    for (const pr of p.usageProviders) {
+      if (!(pr.ok || pr.status === "ready" || pr.fiveHour?.available || pr.weekly?.available)) continue;
+      const key = normalizeByokId(pr.id);
+      if (!deduped.has(key)) deduped.set(key, pr);
     }
-  }, []);
-
-  useEffect(() => {
-    void loadCooldowns();
-  }, [loadCooldowns, checkedAtMs]);
-
-  const activeProviders = usageProviders.filter(
-    (p) => p.ok || p.status === "ready" || p.fiveHour?.available || p.weekly?.available
-  );
-
-  const cooldownMap = new Map<string, ByokProviderCooldown>();
-  for (const item of byokCooldowns) {
-    cooldownMap.set(normalizeByokId(item.providerId), item);
-  }
+    return Array.from(deduped.values());
+  }, [p.usageProviders]);
+  const handleAddAccount = () => (p.onOpenAddAccount ? p.onOpenAddAccount() : dispatchOpenByosDrawerEvent());
+  const handleRefresh = () => { p.onRefresh(); void st.loadCooldowns(); };
 
   return (
-    <div
-      data-testid="settings-provider-quota-panel"
-      style={{
-        padding: "12px",
-        borderRadius: "var(--radius-sm)",
-        border: "1px solid var(--border-subtle)",
-        backgroundColor: "var(--bg-workspace)",
-        display: "flex",
-        flexDirection: "column",
-        gap: "10px",
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
-        <div>
-          <div style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-primary)" }}>
-            {t("settings.providerQuotaTitle", "Hạn mức & Quota Nhà cung cấp AI")}
-          </div>
-          <div style={{ fontSize: "10.5px", color: "var(--text-muted)", marginTop: "2px" }}>
-            {t(
-              "settings.providerQuotaDesc",
-              "Theo dõi hạn mức 5 giờ / Tuần của CLI thuê bao (BYOS) và trạng thái HTTP 429 Cooldown của API Key (BYOK)."
-            )}
-          </div>
-        </div>
-
-        <div style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
-          {checkedAtMs && (
-            <span style={{ fontSize: "10px", color: "var(--text-muted)" }}>
-              {t("quota.lastUpdated", "Cập nhật")}: {formatTime(checkedAtMs)}
-            </span>
-          )}
-          <button
-            type="button"
-            data-testid="settings-quota-refresh-btn"
-            disabled={loading || loadingCooldowns}
-            onClick={() => {
-              onRefresh();
-              void loadCooldowns();
-            }}
-            style={{
-              height: "26px",
-              padding: "0 10px",
-              borderRadius: "var(--radius-xs)",
-              border: "1px solid var(--border-default)",
-              backgroundColor: "var(--bg-subtle)",
-              color: "var(--text-primary)",
-              fontSize: "10.5px",
-              fontWeight: 500,
-              cursor: loading || loadingCooldowns ? "wait" : "pointer",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "5px",
-            }}
-          >
-            <BrandIcon name="refresh-cw" size={11} color="currentColor" />
-            <span>{loading || loadingCooldowns ? t("common.loading", "Đang tải...") : t("quota.refreshQuota", "Làm mới hạn mức")}</span>
-          </button>
-        </div>
-      </div>
-
+    <div data-testid="settings-provider-quota-panel" style={{ padding: "12px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-workspace)", display: "flex", flexDirection: "column", gap: "10px" }}>
+      <QuotaPanelHeader checkedAtMs={p.checkedAtMs} busy={p.loading || st.loadingCooldowns} onAddAccount={handleAddAccount} onRefresh={handleRefresh} />
       {activeProviders.length === 0 ? (
-        <div
-          data-testid="settings-provider-quota-empty"
-          style={{
-            padding: "10px",
-            borderRadius: "var(--radius-xs)",
-            backgroundColor: "var(--bg-subtle)",
-            fontSize: "11px",
-            color: "var(--text-muted)",
-          }}
-        >
-          {t(
-            "settings.providerQuotaEmpty",
-            "Chưa có nhà cung cấp nào đang hoạt động. Kết nối BYOS CLI hoặc thêm API Key để xem hạn mức trực tiếp."
-          )}
+        <div data-testid="settings-provider-quota-empty" style={{ padding: "10px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-subtle)", fontSize: "11px", color: "var(--text-muted)" }}>
+          {t("settings.providerQuotaEmpty", "Chưa có nhà cung cấp nào đang hoạt động. Kết nối tài khoản BYOS hoặc thêm API Key để xem hạn mức trực tiếp.")}
         </div>
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: "8px" }}>
-          {activeProviders.map((prov) => {
-            const isByok = prov.id.startsWith("byok-") || prov.complianceLane === "byok_api";
-            const cd = isByok ? cooldownMap.get(normalizeByokId(prov.id)) : undefined;
-            const hasWindows = Boolean(prov.fiveHour?.available || prov.weekly?.available);
-
-            return (
-              <div
-                key={prov.id}
-                data-testid={`settings-quota-card-${prov.id}`}
-                style={{
-                  padding: "10px",
-                  borderRadius: "var(--radius-xs)",
-                  border: "1px solid var(--border-subtle)",
-                  backgroundColor: "var(--bg-subtle)",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "7px",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
-                  <span style={{ fontSize: "11.5px", fontWeight: 600, color: "var(--text-primary)" }}>
-                    {prov.name}
-                  </span>
-                  <span
-                    style={{
-                      fontSize: "9.5px",
-                      fontWeight: 600,
-                      padding: "1px 6px",
-                      borderRadius: "var(--radius-xs)",
-                      backgroundColor: isByok ? "var(--state-success-soft)" : "var(--bg-workspace)",
-                      color: isByok ? "var(--state-success)" : "var(--text-secondary)",
-                      border: "1px solid var(--border-subtle)",
-                    }}
-                  >
-                    {isByok ? "BYOK API" : prov.complianceLane === "local_runtime" ? "Local" : "BYOS CLI"}
-                  </span>
-                </div>
-
-                {prov.fiveHour?.available && (
-                  <QuotaBarRow label={t("quota.fiveHourWindow", "Cửa sổ 5 giờ")} window={prov.fiveHour} />
-                )}
-                {prov.weekly?.available && (
-                  <QuotaBarRow label={t("quota.weeklyWindow", "Cửa sổ Tuần")} window={prov.weekly} />
-                )}
-
-                {isByok && (
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      fontSize: "10.5px",
-                      padding: "4px 6px",
-                      borderRadius: "var(--radius-xs)",
-                      backgroundColor: cd?.inCooldown ? "var(--state-warning-soft)" : "var(--bg-workspace)",
-                      color: cd?.inCooldown ? "var(--state-warning)" : "var(--state-success)",
-                    }}
-                  >
-                    <span>
-                      {cd?.inCooldown
-                        ? `${t("quota.cooldownActive", "Tạm nghỉ 429")}: ${cd.retryAfterSecs}s (${cd.consecutive429s}x)`
-                        : t("quota.byokReadyStatus", "Sẵn sàng · 0 cooldown 429")}
-                    </span>
-                    <span style={{ color: "var(--text-muted)", fontWeight: 500 }}>
-                      {(prov.models ?? []).length} models
-                    </span>
-                  </div>
-                )}
-
-                {!hasWindows && !isByok && (
-                  <div style={{ fontSize: "10px", color: "var(--text-muted)", lineHeight: 1.4 }}>
-                    {prov.note ||
-                      t(
-                        "quota.cliNoLocalFeed",
-                        "CLI chưa xuất tệp quota 5h/Tuần cục bộ; theo dõi hạn mức trên trang tài khoản nhà cung cấp."
-                      )}
-                  </div>
-                )}
-
-                <div style={{ fontSize: "9.5px", color: "var(--text-muted)", display: "flex", justifyContent: "space-between", gap: "6px" }}>
-                  <span>{prov.plan || prov.accountLabel || (isByok ? t("quota.byokConsoleHint", "Giới hạn thanh toán xem tại Console nhà cung cấp") : "")}</span>
-                </div>
-              </div>
-            );
-          })}
+        <div data-testid="settings-provider-quota-list" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+          {activeProviders.map((prov) => (
+            <ProviderQuotaCard
+              key={prov.id}
+              prov={prov}
+              cooldown={st.cooldownMap.get(normalizeByokId(prov.id))}
+              matchedAccounts={st.accountsByPid.get(normalizeQuotaToByosPid(prov.id)) ?? []}
+              busyAccountId={st.busyAccountId}
+              onSwitch={p.onSwitchByosAccount ? (acc) => void st.runBusy(acc.id, () => p.onSwitchByosAccount?.(acc.providerId, acc.id)) : undefined}
+              onRename={p.onRenameByosAccount ? (id, lbl) => void st.runBusy(id, () => p.onRenameByosAccount?.(id, lbl)) : undefined}
+              onDisconnect={p.onDisconnectByosAccount ? (id) => void st.runBusy(id, () => p.onDisconnectByosAccount?.(id)) : undefined}
+            />
+          ))}
         </div>
       )}
     </div>

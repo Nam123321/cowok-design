@@ -8,6 +8,7 @@ const MAX_URL_LEN = 512;
 const MAX_REASON_LEN = 1000;
 const MIN_REASON_LEN = 5;
 const SHA256_HEX_LEN = 64;
+const COMMIT_SHA40_LEN = 40;
 const MAX_SEATS_LIMIT = 100_000;
 const MAX_VALID_DAYS = 3650;
 const MAX_ROLLOUT_PCT = 100;
@@ -15,8 +16,7 @@ const MAX_GITHUB_SEG_LEN = 100;
 
 export const ASCII_IDENTIFIER_REGEX = /^[a-zA-Z0-9._-]{2,80}$/;
 export const SHA256_HEX_REGEX = /^[0-9a-fA-F]{64}$/;
-export const COMMIT_SHA40_REGEX = /^[0-9a-fA-F]{40}$/;
-export const SEMVER_RELEASE_TAG_REGEX = /^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
+export const COMMIT_SHA40_REGEX = /^[0-9a-f]{40}$/;
 const GITHUB_SEGMENT_REGEX = /^[a-zA-Z0-9._-]+$/;
 const HOSTNAME_REGEX = /^[a-zA-Z0-9.-]+$/;
 
@@ -52,16 +52,9 @@ export function isValidGithubRepoUrl(raw: string): boolean {
 
 export function isValidPinnedCommitOrTag(raw: string): boolean {
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > SHA256_HEX_LEN) return false;
+  if (trimmed.length !== COMMIT_SHA40_LEN) return false;
   if (FORBIDDEN_MUTABLE_GITHUB_REFS.has(trimmed.toLowerCase())) return false;
-  if (COMMIT_SHA40_REGEX.test(trimmed)) return true;
-  if (!SEMVER_RELEASE_TAG_REGEX.test(trimmed)) return false;
-  const dashIdx = trimmed.indexOf("-");
-  if (dashIdx !== -1) {
-    const pre = trimmed.slice(dashIdx + 1);
-    if (pre.startsWith(".") || pre.endsWith(".") || pre.includes("..")) return false;
-  }
-  return true;
+  return COMMIT_SHA40_REGEX.test(trimmed);
 }
 
 export function isValidHttpsDownloadUrl(raw: string): boolean {
@@ -283,7 +276,7 @@ export const UpsertCatalogPluginRequestSchema = z
           code: z.ZodIssueCode.custom,
           path: ["pinnedCommitSha"],
           message:
-            "RECOMMENDED_GITHUB requires a pinned 40-char hex commit SHA or strict semver release tag (mutable branches are forbidden)",
+            "RECOMMENDED_GITHUB requires a pinned lowercase 40-char hex commit SHA (^[0-9a-f]{40}$; tags and mutable branches are forbidden)",
         });
       }
     }

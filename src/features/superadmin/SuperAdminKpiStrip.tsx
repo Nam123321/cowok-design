@@ -5,9 +5,11 @@ import { BrandIcon } from "../../components/ui/BrandIcon";
 import { useFormatter } from "../../hooks/useFormatter";
 import { useTranslation } from "../../hooks/useTranslation";
 import type { AnalyticsFunnelData } from "../../lib/validations/cloud-admin";
+import type { SuperAdminExecutiveAnalytics } from "../../lib/validations/cloud-admin-analytics";
 
 export interface SuperAdminKpiStripProps {
   funnel: AnalyticsFunnelData | null;
+  executive?: SuperAdminExecutiveAnalytics | null;
   openTicketFallback: number;
   p0Fallback: number;
   crashFallback: number;
@@ -64,19 +66,54 @@ interface KpiMetricItem {
   sublabel?: string;
 }
 
+function buildExecutiveExtraCards(
+  executive: SuperAdminExecutiveAnalytics,
+  t: (k: string, d?: string) => string,
+  formatNumber: (v: number, decimals?: number) => string
+): KpiMetricItem[] {
+  return [
+    {
+      id: "installed",
+      label: t("superadmin.kpi.totalInstalled", "Total Installed"),
+      value: formatNumber(executive.userLifecycle.totalInstalledDevices),
+      icon: "layers",
+      accent: "var(--action-primary)",
+      sublabel: `${formatNumber(executive.userLifecycle.loggedInUsers)} ${t("superadmin.kpi.loggedInShort", "logged-in")}`,
+    },
+    {
+      id: "transactions",
+      label: t("superadmin.kpi.transactions", "Transactions"),
+      value: formatNumber(executive.activitySummary.totalTransactions),
+      icon: "activity",
+      accent: "var(--state-info)",
+      sublabel: `${formatNumber(executive.activitySummary.crashFreeSessionPct, 1)}% ${t("superadmin.kpi.crashFreeShort", "crash-free")}`,
+    },
+  ];
+}
+
 function buildKpiItems(
   props: SuperAdminKpiStripProps,
   t: (k: string, d?: string) => string,
-  formatNumber: (v: number) => string
+  formatNumber: (v: number, decimals?: number) => string
 ): KpiMetricItem[] {
-  const { funnel, openTicketFallback, p0Fallback, crashFallback } = props;
+  const { funnel, executive, openTicketFallback, p0Fallback, crashFallback } = props;
   const openTickets = funnel?.openTickets ?? openTicketFallback;
   const p0Tickets = funnel?.p0Tickets ?? p0Fallback;
   const crashes = funnel?.activeCrashGroups ?? crashFallback;
-  return [
-    { id: "dau", label: t("superadmin.kpi.dau", "DAU (24h)"), value: formatNumber(funnel?.dau ?? 0), icon: "activity", accent: "var(--action-primary)" },
-    { id: "wau", label: t("superadmin.kpi.wau", "WAU (7d)"), value: formatNumber(funnel?.wau ?? 0), icon: "users", accent: "var(--state-info)" },
-    { id: "mau", label: t("superadmin.kpi.mau", "MAU (30d)"), value: formatNumber(funnel?.mau ?? 0), icon: "globe", accent: "var(--state-success)" },
+  const items: KpiMetricItem[] = [
+    {
+      id: "dau",
+      label: t("superadmin.kpi.dau", "DAU (24h)"),
+      value: formatNumber(Math.max(funnel?.dau ?? 0, executive?.userLifecycle.dau ?? 0)),
+      icon: "activity",
+      accent: "var(--action-primary)",
+      sublabel: executive
+        ? `${t("superadmin.kpi.stickiness", "Stickiness")} ${formatNumber(executive.userLifecycle.stickinessPct, 1)}%`
+        : undefined,
+    },
+    { id: "wau", label: t("superadmin.kpi.wau", "WAU (7d)"), value: formatNumber(Math.max(funnel?.wau ?? 0, executive?.userLifecycle.wau ?? 0)), icon: "users", accent: "var(--state-info)" },
+    { id: "mau", label: t("superadmin.kpi.mau", "MAU (30d)"), value: formatNumber(Math.max(funnel?.mau ?? 0, executive?.userLifecycle.mau ?? 0)), icon: "globe", accent: "var(--state-success)" },
+    ...(executive ? buildExecutiveExtraCards(executive, t, formatNumber) : []),
     {
       id: "open-tickets",
       label: t("superadmin.kpi.openTickets", "Open Helpdesk"),
@@ -93,6 +130,7 @@ function buildKpiItems(
       accent: crashes > 0 ? "var(--state-danger)" : "var(--state-success)",
     },
   ];
+  return items;
 }
 
 function KpiMetricCard({ item }: { item: KpiMetricItem }) {
@@ -113,8 +151,8 @@ function KpiMetricCard({ item }: { item: KpiMetricItem }) {
 }
 
 export const SuperAdminKpiStrip: React.FC<SuperAdminKpiStripProps> = (props) => {
-  const { t } = useTranslation();
-  const { formatNumber } = useFormatter();
+  const { t, locale } = useTranslation();
+  const { formatNumber } = useFormatter({ locale });
   const items = buildKpiItems(props, t, formatNumber);
 
   return (

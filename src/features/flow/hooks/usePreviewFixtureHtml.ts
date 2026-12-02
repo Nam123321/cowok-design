@@ -5,7 +5,8 @@ import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
 import type { FixtureVariant } from "../../../lib/validations/screen-fixture";
 import type { ScreenPreviewData, SlidePhaseItem } from "../components/companion-canvas-data";
-import { buildPreviewDocumentHtml } from "../utils/html-sandbox-wrapper";
+import { buildPresentationExportHtml, buildPreviewDocumentHtml } from "../utils/html-sandbox-wrapper";
+export { buildPresentationExportHtml };
 
 const PREVIEW_HOST_TOKEN_KEYS = [
   "--bg-canvas",

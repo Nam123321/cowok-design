@@ -29,6 +29,24 @@ fn setup_router() -> TestHarness {
     let db_path = dir.path().join(".cowok-design").join("daemon-091.db");
     let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path())).expect("open_wal");
     let registry = Arc::new(SpecRegistry::new(pool));
+    {
+        let conn = registry.pool().connection().expect("conn");
+        let now_ms = Utc::now().timestamp_millis();
+        let expires_ms = now_ms + 86_400_000;
+        for (lic_id, tenant) in [
+            ("lic-091-alpha", "tenant-alpha"),
+            ("lic-091-beta", "tenant-beta"),
+        ] {
+            conn.execute(
+                "INSERT OR REPLACE INTO cloud_offline_licenses (
+                    license_id, tier, subject_org, cowok_org_id, max_seats,
+                    issued_at, expires_at, signed_token, revoked, issued_by
+                 ) VALUES (?1, 'PRO', ?2, ?2, 5, ?3, ?4, 'test-pro-token', 0, 'test-harness')",
+                rusqlite::params![lic_id, tenant, now_ms, expires_ms],
+            )
+            .expect("seed PRO license for Story 09.1 tenant");
+        }
+    }
     let auth =
         DaemonAuthState::from_registry_root_with_pool(dir.path(), Some(registry.pool().clone()));
     let expires_at = Utc::now().timestamp() + 3600;

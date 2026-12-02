@@ -612,21 +612,23 @@ async fn ac04_bridge1_real_http_and_db_enforces_human_session_project_isolation_
             StudioCorrectionError::ProjectNotFound(_)
         ));
 
-        // Valid owned project with opt-out returns hit_count == 0, opt_out_skipped == true
+        // Story 16.3 AC-03: With telemetry opt-out (`telemetry_enabled = 0`), local persistence
+        // STILL records `hit_count = 1` locally while setting `opt_out_skipped = true` for cloud outbox.
+        let optout_sig = "chart_type:optout_local_only:bar_to_tick";
         let optout_res = record_studio_correction_in_db(
             &mut conn,
             "tenant-087",
             &RecordStudioCorrectionRequest {
                 project_id: project_a.clone(),
                 correction_kind: StudioCorrectionKind::ChartTypeOverride,
-                signature_key: sig.to_string(),
+                signature_key: optout_sig.to_string(),
                 from_value: Some("bar".to_string()),
                 to_value: Some("tick-bar".to_string()),
                 skill_id: Some("data-viz-storyteller".to_string()),
             },
         )
         .expect("opt-out response");
-        assert_eq!(optout_res.hit_count, 0);
+        assert_eq!(optout_res.hit_count, 1);
         assert!(optout_res.opt_out_skipped);
         assert!(!optout_res.escalated_to_ledger);
 
@@ -823,7 +825,9 @@ async fn ac03_put_models_registry_persists_visibility_and_include_disabled_retur
     )
     .await;
     assert_eq!(get_st, StatusCode::OK);
-    let active_models = get_body["data"]["models"].as_array().expect("active models");
+    let active_models = get_body["data"]["models"]
+        .as_array()
+        .expect("active models");
     assert!(
         !active_models
             .iter()

@@ -15,6 +15,7 @@ import {
   parseChartSpecSafely,
   renderOffline2DChartSvg,
 } from "../utils/offline-chart-2d-renderer";
+import { convertChartSpecKind } from "../../../lib/validations/material-vault";
 
 const CHART_KINDS: readonly ChartKind2D[] = ChartKind2DSchema.options;
 const FALLBACK_SPEC: ChartSpecV12 = {
@@ -213,7 +214,7 @@ export const OfflineChart2DRenderer: React.FC<OfflineChart2DRendererProps> = (pr
     <div className="ff-chart2d-editor" data-testid={`offline-chart-editor-${props.ffId}`}>
       <div className="ff-chart2d-toolbar">
         <span className="ff-chart2d-kind-badge"><BrandIcon name="trending-up" size={12} color="var(--human-accent)" /><span>{t("presentation.charts.offlineSvgLabel", "2D SVG Chart")}</span></span>
-        <select className="ff-cms-input ff-chart2d-kind-select" aria-label={t("presentation.charts.kindSelectAria", "Chart Kind")} value={draftSpec.kind} disabled={Boolean(props.disabled)} onChange={(e) => applyDraftMutation({ ...draftSpec, kind: e.target.value as ChartKind2D })}>
+        <select className="ff-cms-input ff-chart2d-kind-select" aria-label={t("presentation.charts.kindSelectAria", "Chart Kind")} value={draftSpec.kind} disabled={Boolean(props.disabled)} onChange={(e) => applyDraftMutation(convertChartSpecKind(draftSpec, e.target.value as ChartKind2D))}>
           {CHART_KINDS.map((k) => <option key={k} value={k}>{t(`presentation.charts.kinds.${k}`, k)}</option>)}
         </select>
       </div>

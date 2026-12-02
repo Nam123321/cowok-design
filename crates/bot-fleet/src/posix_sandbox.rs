@@ -355,7 +355,11 @@ impl PgidProcessSupervisor {
             cmd.env(k, v);
         }
         for (k, v) in &spec.extra_env {
-            cmd.env(k, v.as_str());
+            if v.is_empty() {
+                cmd.env_remove(k);
+            } else {
+                cmd.env(k, v.as_str());
+            }
         }
 
         match spec.prompt_transport {

@@ -107,9 +107,11 @@ impl ConfidenceKind {
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum PipelineStageName {
     DePreFilter,
+    #[serde(rename = "DECISION_1")]
     Decision1,
     DrDeExecution,
     DePostCheck,
+    #[serde(rename = "DECISION_2")]
     Decision2,
     RubricShield,
     EscalateHumanAdvisor,
@@ -280,6 +282,14 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&ConfidenceKind::DeterministicFallback).unwrap(),
             "\"DeterministicFallback\""
+        );
+        assert_eq!(
+            serde_json::to_string(&PipelineStageName::Decision1).unwrap(),
+            "\"DECISION_1\""
+        );
+        assert_eq!(
+            serde_json::to_string(&PipelineStageName::Decision2).unwrap(),
+            "\"DECISION_2\""
         );
     }
 

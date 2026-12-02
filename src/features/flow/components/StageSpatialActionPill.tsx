@@ -6,7 +6,7 @@ import { useTranslation } from "../../../hooks/useTranslation";
 import { useFormatter } from "../../../hooks/useFormatter";
 import type { SpatialTargetSelection } from "../utils/sandbox-bridge-protocol";
 
-export type SpatialActionKind = "comment" | "edit-draft" | "inspect" | "link-dag";
+export type SpatialActionKind = "comment" | "edit-draft" | "inspect" | "link-dag" | "quick-variations";
 
 const ICON_PX = 14;
 const PILL_OFFSET_Y = 8;
@@ -50,6 +50,19 @@ function isEditableKeyboardEvent(ev: KeyboardEvent): boolean {
 const PILL_TOP_OFFSET_PX = 40;
 const PILL_START_ALIGN_PX = 120;
 
+function resolveSpatialHotkeyAction(
+  key: string,
+  opts: { isReadOnly: boolean; isRegion: boolean; showLinkDag: boolean }
+): SpatialActionKind | "close" | null {
+  if (key === "escape") return "close";
+  if (key === "c" && !opts.isReadOnly) return "comment";
+  if (key === "e" && !opts.isReadOnly) return "edit-draft";
+  if (key === "v" && !opts.isReadOnly && !opts.isRegion) return "quick-variations";
+  if (key === "i" && !opts.isRegion) return "inspect";
+  if (key === "l" && opts.showLinkDag) return "link-dag";
+  return null;
+}
+
 function useSpatialPillHotkeys(opts: {
   isReadOnly: boolean;
   isRegion: boolean;
@@ -61,12 +74,11 @@ function useSpatialPillHotkeys(opts: {
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
       if (isEditableKeyboardEvent(ev)) return;
-      const key = ev.key.toLowerCase();
-      if (key === "escape") { ev.preventDefault(); onClose(); return; }
-      if (key === "c" && !isReadOnly) { ev.preventDefault(); onSelectAction("comment"); }
-      else if (key === "e" && !isReadOnly) { ev.preventDefault(); onSelectAction("edit-draft"); }
-      else if (key === "i" && !isRegion) { ev.preventDefault(); onSelectAction("inspect"); }
-      else if (key === "l" && showLinkDag) { ev.preventDefault(); onSelectAction("link-dag"); }
+      const resolved = resolveSpatialHotkeyAction(ev.key.toLowerCase(), { isReadOnly, isRegion, showLinkDag });
+      if (!resolved) return;
+      ev.preventDefault();
+      if (resolved === "close") onClose();
+      else onSelectAction(resolved);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -101,6 +113,7 @@ export const StageSpatialActionPill: React.FC<StageSpatialActionPillProps> = ({
     ? (target.coveredFfIds.length > 0 ? t("spatial.action.editRegionCountTooltip", "Mở khung CMS bên trái lọc theo {{count}} khối trong vùng chọn").replace("{{count}}", formatNumber(target.coveredFfIds.length)) : t("spatial.action.editRegionTooltip", "Mở khung CMS bên trái lọc theo các khối trong vùng chọn"))
     : t("spatial.action.editSingleTooltip", "Sửa trực tiếp ngay trên thành phần này");
   const inspectTip = isRegion ? t("spatial.action.inspectRegionDisabled", "Chỉ khả dụng khi chọn {{count}} thành phần đơn lẻ").replace("{{count}}", formatNumber(1)) : t("spatial.action.inspectTooltip", "Xem thông số & token CSS");
+  const quickVarTip = t("editPlane.qv.pillTooltip", "Biến tấu 3 kiểu nhanh (A · B · C) cho riêng khối này");
   const linkDagTip = t("spatial.action.linkDagTooltip", "Nhảy tới Node tương ứng trên sơ đồ Userflow DAG");
   const closeTip = t("common.close", "Đóng");
 
@@ -108,6 +121,7 @@ export const StageSpatialActionPill: React.FC<StageSpatialActionPillProps> = ({
     <div className="ff-spatial-action-pill" data-testid="stage-spatial-action-pill" data-target-type={target.targetType} data-trigger-source={target.triggerSource} data-tooltip-placement={tooltipPlacement} data-tooltip-align={tooltipAlign} role="toolbar" aria-label={t("spatial.action.toolbarLabel", "Thanh thao tác nhanh theo ngữ cảnh")} style={{ left: `${clampedLeft}px`, top: `${resolvedTop}px` }} onMouseDown={(e) => e.stopPropagation()}>
       <button type="button" className="ff-spatial-pill-icon-btn" data-testid="spatial-action-comment" disabled={isReadOnly} aria-label={commentTip} data-tooltip={commentTip} onClick={() => onSelectAction("comment")}><BrandIcon name="message-square" size={ICON_PX} color="currentColor" /></button>
       <button type="button" className="ff-spatial-pill-icon-btn" data-testid="spatial-action-edit-draft" disabled={isReadOnly} aria-label={editTip} data-tooltip={editTip} onClick={() => onSelectAction("edit-draft")}><BrandIcon name="edit" size={ICON_PX} color="currentColor" /></button>
+      <button type="button" className="ff-spatial-pill-icon-btn" data-testid="spatial-action-quick-variations" disabled={isReadOnly || isRegion} aria-disabled={isReadOnly || isRegion ? "true" : undefined} aria-label={quickVarTip} data-tooltip={quickVarTip} onClick={() => { if (!isReadOnly && !isRegion) onSelectAction("quick-variations"); }}><BrandIcon name="sparkles" size={ICON_PX} color="currentColor" /></button>
       <button type="button" className="ff-spatial-pill-icon-btn" data-testid="spatial-action-inspect" disabled={isRegion} aria-disabled={isRegion ? "true" : undefined} aria-label={inspectTip} data-tooltip={inspectTip} onClick={() => { if (!isRegion) onSelectAction("inspect"); }}><BrandIcon name="info" size={ICON_PX} color="currentColor" /></button>
       {showLinkDag && <button type="button" className="ff-spatial-pill-icon-btn" data-testid="spatial-action-link-dag" aria-label={linkDagTip} data-tooltip={linkDagTip} onClick={() => onSelectAction("link-dag")}><BrandIcon name="workflow" size={ICON_PX} color="currentColor" /></button>}
       <span className="ff-spatial-pill-divider" aria-hidden="true" />

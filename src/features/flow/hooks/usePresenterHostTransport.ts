@@ -140,16 +140,18 @@ export function useHostSyncEffects(opts: {
   onCmdRef.current = opts.onBroadcastCommand;
   onDisconnectRef.current = opts.onDisconnect;
 
+  const isSessionInactive =
+    connectionState === "CLOSED" || connectionState === "POPUP_BLOCKED_INLINE_FALLBACK";
+
   useEffect(() => {
-    if (connectionState === "CLOSED" || connectionState === "POPUP_BLOCKED_INLINE_FALLBACK") return undefined;
+    if (isSessionInactive) return undefined;
     if (typeof window === "undefined") return undefined;
     return subscribeHostSyncListeners({
       effectiveDeckId, transportMode, seqState: seqRef.current,
       isHistoricalReadOnly, snapshotTag, connectionStateRef, onAuthRef, onCmdRef, onDisconnectRef,
     });
   // Intentional: keep listeners pinned across OPENING_POPUP -> AUTHENTICATED to avoid dropping REQUEST_SYNC_FULL_STATE
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveDeckId, isHistoricalReadOnly, launchGeneration, seqRef, snapshotTag, transportMode, connectionState === "CLOSED" || connectionState === "POPUP_BLOCKED_INLINE_FALLBACK"]);
+  }, [effectiveDeckId, isHistoricalReadOnly, isSessionInactive, launchGeneration, seqRef, snapshotTag, transportMode]);
 }
 
 function extractPresenterApiError(err: unknown, snapshotTag: string | null): PresenterApiErrorState | null {

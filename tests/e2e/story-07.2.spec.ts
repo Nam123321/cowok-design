@@ -210,7 +210,8 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     // =========================================================================
     const topNav = page.getByTestId("workbench-top-nav");
     await expect(topNav).toBeVisible({ timeout: 10000 });
-    await expect(topNav.getByTestId("nav-plugin-center")).toBeVisible();
+    await expect(topNav.getByTestId("nav-plugin-center")).toHaveCount(0);
+    await expect(page.getByTestId("sidebar-customizations-btn")).toBeVisible();
     await expect(topNav.getByTestId("nav-support-drawer-btn")).toBeVisible();
     await expect(topNav.getByTestId("nav-visual-qc-btn")).toHaveCount(0);
     await expect(topNav.getByTestId("nav-tournament-btn")).toHaveCount(0);

@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   # ==========================================
-  # LANE 1: RUST CORE HARNESS (11 CRATES)
+  # LANE 1: RUST CORE HARNESS (12 CRATES)
   # ==========================================
   rust-core:
     name: Rust Core Verification
@@ -41,14 +41,28 @@ jobs:
       - name: Rust Clippy (Zero Warnings Allowed)
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Rust Workspace Unit & Integration Tests
-        run: cargo test --workspace --verbose
+      - name: Rust Workspace Unit & Integration Tests (Default Client Features)
+        run: cargo test --workspace --locked --verbose
+
+      - name: Rust Harness Daemon Tests (cloud-control-plane Feature)
+        run: cargo test -p harness-daemon --features cloud-control-plane --locked
+
+      - name: Build Client Release Daemon (Zero SuperAdmin Feature Strip)
+        run: cargo build --release --no-default-features -p harness-daemon --locked
+
+      - name: Setup Node.js 22 (Binary Zero-Leak Verification)
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+        with:
+          node-version: 22
+
+      - name: Verify Zero SuperAdmin Routes in Release Binary
+        run: node scripts/verify-release-no-superadmin.mjs --skip-dist --check-binary
 
   # ==========================================
-  # LANE 2: FRONTEND REACT 19 SPA & TYPES
+  # LANE 2: FRONTEND REACT 19 SPA, PRISMA & PACKAGING
   # ==========================================
   frontend-core:
-    name: Frontend Typecheck & Vitest
+    name: Frontend Typecheck, Vitest, Zero-Leak & Packaging
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
@@ -67,6 +81,9 @@ jobs:
 
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Validate Prisma DDL Mirror (ADR-091)
+        run: npx prisma validate
 
       - name: Build Workspace Shared Contracts
         run: pnpm --filter @cowok-design/shared-types build
@@ -90,8 +107,19 @@ jobs:
       - name: Vitest Unit Tests
         run: pnpm run test
 
-      - name: Vite Production Build Verification
-        run: pnpm run build
+      - name: Release Production Build (VITE_ENABLE_CLOUD_ADMIN=false)
+        run: npm run build:release
+
+      - name: Verify Zero SuperAdmin Leak in Production dist/
+        run: node scripts/verify-release-no-superadmin.mjs
+
+      - name: Dependency Vulnerability Audit Ratchet
+        run: node scripts/ci-audit-ratchet.js
+
+      - name: Assemble Clean-Room design-craft & Verify Dual-Repo GitHub Packaging
+        run: |
+          npm run assemble:design-craft
+          npm run verify:github-packaging
 
   # ==========================================
   # MASTER GATE: BRANCH PROTECTION ANCHOR
@@ -106,9 +134,9 @@ jobs:
         run: |
           if [ "${{ needs.rust-core.result }}" != "success" ] || \
              [ "${{ needs.frontend-core.result }}" != "success" ]; then
-            echo "❌ Upstream verification failed."
+            echo "Upstream verification failed."
             echo "rust-core: ${{ needs.rust-core.result }}"
             echo "frontend-core: ${{ needs.frontend-core.result }}"
             exit 1
           fi
-          echo "✅ All CI gates verified successfully."
+          echo "All CI gates verified successfully."

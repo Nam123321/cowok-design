@@ -1,10 +1,18 @@
 // @story 04.2, 04.3, 08.7
 // @implements Gate H6 (4-Step Onboarding: BYOS CLI + Multi-Provider BYOK -> Model Visibility -> Workspace/Vault -> Permissions)
-import React, { useState } from "react";
+import React from "react";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
+import { LlmProviderLogo } from "../../../components/ui/LlmProviderLogo";
 import { ModelVisibilitySelector } from "../../../components/workbench/ModelVisibilitySelector";
+import { DecisionEngineOnboardingCard } from "../../../features/chat-vault/DecisionEngineOnboardingCard";
+import { SettingsDetectedProvidersPanel } from "./SettingsDetectedProvidersPanel";
 import type { SelectableChatModel } from "../../../hooks/useDoctorProvidersUsage";
 import { useTranslation } from "../../../hooks/useTranslation";
+import type {
+  ByosAccountDto,
+  DecisionConfigDto,
+  DecisionModelId,
+} from "../../../lib/validations/decision";
 import type {
   CliDiagnosticItem,
   DoctorModelOption,
@@ -52,6 +60,17 @@ export interface OnboardingStepsContentProps {
   // Step 4 Optional Ecosystem & Motion Repo Setup
   selectedOptionalPacks?: string[];
   onToggleOptionalPack?: (packId: string) => void;
+  // Story 16.2: 1-Click BYOS ManualOnly & Unified Decision Engine Group
+  byosAccounts?: ByosAccountDto[];
+  settingUpByosId?: string | null;
+  byosSetupNotice?: string | null;
+  onOneClickByosSetup?: (providerId: "agy" | "claude" | "codex", action?: "detect" | "install" | "login") => void;
+  onSwitchByosAccount?: (providerId: string, accountId: string) => void;
+  onRefreshByosAccounts?: () => void | Promise<void>;
+  decisionConfig?: DecisionConfigDto;
+  onToggleDecisionLocalOnly?: (next: boolean) => void;
+  onSelectDecisionModel?: (model: DecisionModelId) => void;
+  onDecisionConfigUpdated?: (cfg: DecisionConfigDto) => void;
 }
 
 const cardStyle = (active: boolean): React.CSSProperties => ({
@@ -65,12 +84,12 @@ const cardStyle = (active: boolean): React.CSSProperties => ({
 
 export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p) => {
   const { t } = useTranslation();
-  const [isCliExpanded, setIsCliExpanded] = useState<boolean>(true);
 
   if (p.currentStep === 1) {
     const autoConnectedIds = p.autoConnectedCliIds || [];
-    const autoConnectedTools = p.cliItems.filter((c) => autoConnectedIds.includes(c.id));
-    const autoConnectedNames = autoConnectedTools.map((c) => c.name).join(", ");
+    const readyTools = p.cliItems.filter((c) => c.installed && (c.authenticated || autoConnectedIds.includes(c.id)));
+    const setupTools = p.cliItems.filter((c) => c.installed && !c.authenticated && !autoConnectedIds.includes(c.id));
+    const moreTools = p.cliItems.filter((c) => !c.installed);
 
     const byokProvider = p.byokProvider || "openai";
     const byokApiKey = p.byokApiKey || "";
@@ -93,234 +112,23 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
     };
 
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-        {/* 1. Primary Section: Bring Your Own Subscription (BYOS) Local CLI Doctor */}
-        <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px" }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <h3 style={{ margin: 0, fontSize: "13.5px", fontWeight: 600, color: "var(--text-primary)" }}>
-                  {t("onboarding.step1Title", "1. Kết nối công cụ AI sẵn có trên máy (BYOS)")}
-                </h3>
-              </div>
-              <p style={{ margin: "4px 0 0 0", fontSize: "11.5px", color: "var(--text-secondary)", lineHeight: "1.4" }}>
-                {t(
-                  "onboarding.step1Desc",
-                  "Tận dụng gói thuê bao AI đã đăng nhập sẵn trên máy (Claude Code, OpenAI Codex, Gemini CLI, Cursor, v.v.)"
-                )}
-              </p>
-            </div>
-
-            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-              <button
-                type="button"
-                data-testid="cli-doctor-accordion-toggle"
-                onClick={() => setIsCliExpanded((prev) => !prev)}
-                style={{
-                  height: "28px",
-                  padding: "0 10px",
-                  borderRadius: "var(--radius-xs)",
-                  border: "1px solid var(--border-default)",
-                  backgroundColor: "transparent",
-                  color: "var(--text-secondary)",
-                  fontSize: "11px",
-                  cursor: "pointer",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  lineHeight: 1,
-                  gap: "4px",
-                }}
-                title={t("onboarding.byosAccordionToggle", "Thu gọn / Mở rộng danh sách CLI")}
-              >
-                <BrandIcon name={isCliExpanded ? "chevron-up" : "chevron-down"} size={11} color="currentColor" />
-                <span>{isCliExpanded ? t("settings.sizeCompact", "Thu gọn") : t("settings.sizeDefault", "Mở rộng")}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={p.onRefreshDoctor}
-                disabled={p.loadingDoctor}
-                style={{
-                  height: "28px",
-                  padding: "0 10px",
-                  borderRadius: "var(--radius-xs)",
-                  border: "1px solid var(--border-default)",
-                  backgroundColor: "transparent",
-                  color: "var(--text-primary)",
-                  fontSize: "11px",
-                  cursor: p.loadingDoctor ? "wait" : "pointer",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  lineHeight: 1,
-                  gap: "6px",
-                }}
-              >
-                <BrandIcon name="refresh-cw" size={11} color="currentColor" />
-                <span>{p.loadingDoctor ? t("onboarding.scanning", "Đang quét...") : t("onboarding.rescan", "Quét lại")}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Prominent Auto-Connect Banner (Zero-Click UX Pattern) */}
-          {autoConnectedIds.length > 0 && (
-            <div
-              data-testid="byos-auto-connect-banner"
-              style={{
-                padding: "10px 14px",
-                borderRadius: "var(--radius-sm)",
-                backgroundColor: "var(--state-success-soft)",
-                border: "1px solid var(--state-success)",
-                color: "var(--state-success)",
-                fontSize: "12px",
-                fontWeight: 500,
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-              }}
-            >
-              <BrandIcon name="check-circle" size={16} color="currentColor" />
-              <div style={{ flex: 1 }}>
-                <span>
-                  {t(
-                    "onboarding.byosAutoConnectedNotice",
-                    "Đã tự động phát hiện & kết nối {{count}} gói thuê bao local BYOS: {{names}}"
-                  )
-                    .replace("{{count}}", String(autoConnectedIds.length))
-                    .replace("{{names}}", autoConnectedNames || "Local CLIs")}
-                </span>
-              </div>
-            </div>
-          )}
-
-          {/* Collapsible CLI Tool Grid (Expanded by default) */}
-          {isCliExpanded && (
-            <>
-              {p.loadingDoctor ? (
-                <div style={{ textAlign: "center", padding: "32px 0", color: "var(--text-secondary)" }}>
-                  <p style={{ fontSize: "12px", margin: 0 }}>
-                    {t("onboarding.scanningLocal", "Đang quét hệ thống CLI cục bộ...")}
-                  </p>
-                </div>
-              ) : (
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-                  {p.cliItems.map((cli) => {
-                    const isAutoConnected = autoConnectedIds.includes(cli.id);
-                    const isSelected = p.selectedCli === cli.id;
-                    const isReady = cli.installed && (cli.authenticated || isAutoConnected);
-                    const isProbing = p.probingCliId === cli.id;
-
-                    return (
-                      <div
-                        key={cli.id}
-                        data-testid={`cli-tool-card-${cli.id}`}
-                        onClick={() => cli.installed && p.onSelectCli(cli.id)}
-                        style={{
-                          ...cardStyle(isSelected),
-                          padding: "10px 12px",
-                          cursor: cli.installed ? "pointer" : "default",
-                          opacity: cli.installed ? 1 : 0.6,
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: "6px",
-                        }}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
-                          <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-primary)" }}>
-                            {cli.name}
-                          </span>
-
-                          {isAutoConnected ? (
-                            <span
-                              style={{
-                                fontSize: "10px",
-                                padding: "3px 8px",
-                                borderRadius: "var(--radius-pill)",
-                                backgroundColor: "var(--state-success)",
-                                color: "var(--action-primary-fg)",
-                                fontWeight: 600,
-                                display: "inline-flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                lineHeight: 1,
-                              }}
-                            >
-                              {t("onboarding.autoConnectedBadge", "Đã tự động kết nối")}
-                            </span>
-                          ) : (
-                            <span
-                              style={{
-                                fontSize: "10px",
-                                padding: "2px 6px",
-                                borderRadius: "var(--radius-xs)",
-                                backgroundColor: isReady
-                                  ? "var(--state-success-soft)"
-                                  : cli.installed
-                                  ? "var(--bg-hover)"
-                                  : "var(--bg-subtle)",
-                                color: isReady
-                                  ? "var(--state-success)"
-                                  : "var(--text-secondary)",
-                                fontWeight: 500,
-                                display: "inline-flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                lineHeight: 1,
-                              }}
-                            >
-                              {cli.installed
-                                ? cli.authenticated
-                                  ? t("onboarding.ready", "Sẵn sàng")
-                                  : t("onboarding.authNeeded", "Cần đăng nhập")
-                                : t("onboarding.notInstalled", "Chưa cài")}
-                            </span>
-                          )}
-                        </div>
-
-                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: "2px" }}>
-                          <div style={{ fontSize: "10.5px", color: "var(--text-secondary)" }}>
-                            <code>{cli.command}</code> {cli.version ? `• ${cli.version}` : ""}
-                          </div>
-
-                          {cli.installed && p.onProbeCli && (
-                            <button
-                              type="button"
-                              data-testid={`cli-probe-btn-${cli.id}`}
-                              disabled={isProbing}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                p.onProbeCli?.(cli.id);
-                              }}
-                              style={{
-                                padding: "2px 8px",
-                                height: "22px",
-                                borderRadius: "var(--radius-xs)",
-                                border: "1px solid var(--border-default)",
-                                backgroundColor: "var(--bg-workspace)",
-                                color: "var(--text-primary)",
-                                fontSize: "10px",
-                                cursor: isProbing ? "wait" : "pointer",
-                                display: "inline-flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                lineHeight: 1,
-                                gap: "3px",
-                              }}
-                            >
-                              <BrandIcon name="play" size={8} color="currentColor" />
-                              <span>{isProbing ? t("onboarding.probing", "Đang thử...") : t("onboarding.probeBtn", "Kiểm tra")}</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </>
-          )}
-        </div>
+      <div data-testid="unified-provider-groups" style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+        {/* 1. Unified Block 1: Local BYOS Providers (Flagship Bento Grid + Non-Tech Install + Manual Switch) */}
+        <SettingsDetectedProvidersPanel
+          readyTools={readyTools}
+          setupTools={setupTools}
+          moreTools={moreTools}
+          connectedIds={autoConnectedIds}
+          loading={p.loadingDoctor}
+          probingId={p.probingCliId ?? null}
+          onToggleConnect={(tool) => p.onSelectCli(tool.id)}
+          onRecheckAll={p.onRefreshDoctor}
+          onProbeTool={(id) => p.onProbeCli?.(id)}
+          byosAccounts={p.byosAccounts || []}
+          byosSetupNotice={p.byosSetupNotice}
+          onSwitchByosAccount={(pid, aid) => p.onSwitchByosAccount?.(pid, aid)}
+          onRefreshByosAccounts={p.onRefreshByosAccounts}
+        />
 
         {/* 2. Secondary Section: Multi-Provider BYOK API Keys */}
         <div
@@ -345,6 +153,7 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
           </div>
 
           <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+            <LlmProviderLogo provider={byokProvider} size={20} showFrame />
             <select
               data-testid="byok-provider-select"
               value={byokProvider}
@@ -516,6 +325,19 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
             </div>
           )}
         </div>
+
+        {/* 3. Group 3: Decision Engine (TypeSafe JEV & Google Decision Engine + Local-Only Offline) */}
+        <DecisionEngineOnboardingCard
+          enterpriseLocalOnlyLock={(p.decisionConfig?.decisionMode ?? "local_only") === "local_only"}
+          onToggleLocalOnlyLock={(next) => p.onToggleDecisionLocalOnly?.(next)}
+          selectedModel={p.decisionConfig?.selectedDecisionModel ?? "typesafe_jev"}
+          onSelectModel={(model) => p.onSelectDecisionModel?.(model)}
+          activeStatus={p.decisionConfig?.activeStatus}
+          hasConfiguredKey={p.decisionConfig?.hasConfiguredKey ?? false}
+          maskedKeyHint={p.decisionConfig?.maskedKeyHint ?? null}
+          vaultMode={p.storageMode}
+          onConfigUpdated={p.onDecisionConfigUpdated}
+        />
       </div>
     );
   }
@@ -622,16 +444,16 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
 
   const optionalPackItems: Array<{ id: string; title: string; repoLabel: string; desc: string }> = [
     {
-      id: "motion-lenis-react",
-      title: t("onboarding.packMotionLenis", "Motion + Lenis (React Handoff)"),
-      repoLabel: "motiondivision/motion · darkroomengineering/lenis (MIT)",
-      desc: t("onboarding.packMotionLenisDesc", "Xuất kèm React Spring Physics & inertial smooth scroll trong Developer Handoff."),
+      id: "motion-hyperframes",
+      title: t("onboarding.packMotionHyperframes", "Hyperframes & Kinetic Motion Runtime"),
+      repoLabel: "cowok-design / motion-hyperframes (Built-in)",
+      desc: t("onboarding.packMotionHyperframesDesc", "Kích hoạt choreography modal & scroll transitions 60fps trong runtime."),
     },
     {
-      id: "magicui-motion-primitives",
-      title: t("onboarding.packMagicUi", "Magic UI + Motion Primitives Recipes"),
-      repoLabel: "magicuidesign/magicui · ibelick/motion-primitives (MIT)",
-      desc: t("onboarding.packMagicUiDesc", "Đồng bộ thêm kho Bento Spotlight, SVG Beams & micro-interactions."),
+      id: "diagram-infographic",
+      title: t("onboarding.packDiagramInfographic", "SVG Diagram & Infographic Recipes"),
+      repoLabel: "cowok-design / diagram-infographic (Built-in)",
+      desc: t("onboarding.packDiagramInfographicDesc", "Đồng bộ thêm kho sơ đồ hệ thống SVG sắc nét & bento data cards."),
     },
     {
       id: "react-three-fiber-3d",

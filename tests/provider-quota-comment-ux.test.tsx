@@ -144,14 +144,14 @@ describe("UX Alignment: Dark Monochrome Tokens, Comment Draft Guard, Auto-Detect
       // Redundant default model dropdown removed
       expect(screen.queryByTestId("settings-default-model-select")).toBeNull();
 
-      // Bento 1: Ready BYOS auto-detected & auto-connected; expand shows setup flow
-      await waitFor(() => expect(screen.getByTestId("provider-row-codex")).toBeTruthy());
-      expect(screen.getByTestId("ready-byos-list").textContent).toContain("user@example.com");
-      expect(screen.getByTestId("ready-byos-list").textContent).toContain("Đã nối");
+      // Bento 1: Unified Flagship BYOS cards render connected account state + expandable manage panel
+      await waitFor(() => expect(screen.getByTestId("byos-1click-setup-codex")).toBeTruthy());
+      const codexCard = screen.getByTestId("byos-1click-setup-codex");
+      expect(codexCard.textContent).toContain("user@example.com");
+      expect(codexCard.textContent).toContain("Đang hoạt động");
 
-      fireEvent.click(screen.getByTestId("toggle-more-providers-btn"));
-      fireEvent.click(screen.getByTestId("provider-row-claude"));
-      expect(screen.getByTestId("setup-flow-claude")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("byos-1click-setup-claude"));
+      expect(screen.getByTestId("byos-provider-manage-panel")).toBeTruthy();
 
       // Bento 2: API Providers starts shortened; click opens 6-provider Bento Grid (not just Gemini)
       expect(screen.queryByTestId("api-bento-tile-openrouter")).toBeNull();

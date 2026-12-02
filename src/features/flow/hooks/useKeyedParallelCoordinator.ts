@@ -31,10 +31,17 @@ export function useKeyedParallelCoordinator() {
     return res;
   }, []);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const getNodeStatus = useCallback((nodeId: string, scope?: ScopeFilter): NodeStatusSnapshot | null => globalKeyedParallelCoordinator.getNodeStatus(nodeId, scope), [summary]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const getActiveJobs = useCallback((): NodeExecutionJob[] => globalKeyedParallelCoordinator.getActiveJobs(), [summary]);
+  const getNodeStatus = useCallback(
+    (nodeId: string, scope?: ScopeFilter): NodeStatusSnapshot | null => {
+      void summary;
+      return globalKeyedParallelCoordinator.getNodeStatus(nodeId, scope);
+    },
+    [summary]
+  );
+  const getActiveJobs = useCallback((): NodeExecutionJob[] => {
+    void summary;
+    return globalKeyedParallelCoordinator.getActiveJobs();
+  }, [summary]);
 
   return { summary, enqueueJob, steerJob, pauseJob, resumeJob, cancelJob, failJob, completeJob, reconcileSingleJob, syncFromDaemon, getNodeStatus, getActiveJobs };
 }

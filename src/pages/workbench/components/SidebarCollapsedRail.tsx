@@ -3,10 +3,12 @@ import React from "react";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { useTranslation } from "../../../hooks/useTranslation";
 
+import type { LegacySettingsTabId } from "../../../lib/validations/settings-workspace";
+
 interface SidebarCollapsedRailProps {
   onToggleCollapse?: () => void;
   onOpenNewConversationModal: () => void;
-  onOpenSettings: (tab?: "general" | "models" | "mcp" | "automations") => void;
+  onOpenSettings: (tab?: LegacySettingsTabId) => void;
 }
 
 const RAIL_STYLE: React.CSSProperties = {

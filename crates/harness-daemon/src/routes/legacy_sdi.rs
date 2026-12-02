@@ -1262,6 +1262,8 @@ pub(super) async fn handle_sdi_intent(
         (0.15, "direct_edit")
     } else if is_node_targeted {
         (0.25, "direct_edit")
+    } else if is_multi_flow && has_vague_keyword && !has_specific_element && word_count <= 7 {
+        (0.55, "clarification_required")
     } else if is_multi_flow && word_count >= 5 {
         (0.25, "full_plan")
     } else if is_multi_flow {

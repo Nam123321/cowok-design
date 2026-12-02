@@ -92,21 +92,11 @@ fn motion_hyperframes_preserves_tier1_index_sha256_and_enforces_vi_en_jit_routin
         &workspace_root().join("packages/design-craft"),
         &tmp_with_pack.path().join("packages/design-craft"),
     );
-    copy_dir_all(
-        &workspace_root().join("packages/builtin-skills/skills"),
-        &tmp_with_pack.path().join("packages/builtin-skills/skills"),
-    );
 
     let tmp_without_pack = tempfile::tempdir().expect("tempdir without pack");
     copy_dir_all(
         &workspace_root().join("packages/design-craft"),
         &tmp_without_pack.path().join("packages/design-craft"),
-    );
-    copy_dir_all(
-        &workspace_root().join("packages/builtin-skills/skills"),
-        &tmp_without_pack
-            .path()
-            .join("packages/builtin-skills/skills"),
     );
     let removed_pack_dir = tmp_without_pack
         .path()
@@ -189,8 +179,8 @@ fn motion_hyperframes_preserves_tier1_index_sha256_and_enforces_vi_en_jit_routin
     assert!(!mh_crud_en.jit_injected);
     assert!(!mh_crud_en.blocked_by_negative_keywords.is_empty());
 
-    let eval_crud_vi = cat_with
-        .evaluate_jit_optional_packs("Quản lý danh sách người dùng và bảng đơn giản", &[]);
+    let eval_crud_vi =
+        cat_with.evaluate_jit_optional_packs("Quản lý danh sách người dùng và bảng đơn giản", &[]);
     let mh_crud_vi = eval_crud_vi
         .iter()
         .find(|e| e.pack_id == "motion-hyperframes")
@@ -205,18 +195,12 @@ fn motion_hyperframes_preserves_tier1_index_sha256_and_enforces_vi_en_jit_routin
     assert!(body.contains("Motion Choreography & HyperFrames JIT Pack"));
 
     let ref_storyboard = cat_with
-        .load_optional_pack_reference(
-            "motion-hyperframes",
-            "references/hyperframes-storyboard.md",
-        )
+        .load_optional_pack_reference("motion-hyperframes", "references/hyperframes-storyboard.md")
         .expect("load hyperframes-storyboard.md");
     assert!(ref_storyboard.contains("visibilitychange"));
 
     let ref_css = cat_with
-        .load_optional_pack_reference(
-            "motion-hyperframes",
-            "references/60fps-css-choreography.md",
-        )
+        .load_optional_pack_reference("motion-hyperframes", "references/60fps-css-choreography.md")
         .expect("load 60fps-css-choreography.md");
     assert!(ref_css.contains("@media print"));
 
@@ -284,7 +268,8 @@ fn motion_qc_rejects_offline_csp_violations_and_non_gpu_animations() {
           <div role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
         </main></body></html>"#
     );
-    let gpu_err = check_gpu_composited_motion(&non_gpu_html).expect_err("must reject layout motion");
+    let gpu_err =
+        check_gpu_composited_motion(&non_gpu_html).expect_err("must reject layout motion");
     assert!(gpu_err
         .iter()
         .any(|v| v.code == "MOTION_NON_GPU_KEYFRAME_PROPERTY"));
@@ -468,7 +453,6 @@ fn motion_qc_enforces_print_reduced_motion_freeze_beforeprint_raf_pause_and_scru
     assert!(sanitized.contains("data-hf-action=\"replay\""));
     assert!(sanitized.contains("role=\"slider\""));
 }
-
 
 #[test]
 fn motion_qc_closes_spacebar_aria_gpu_allowlist_csp_media_xmlns_and_transform_bypasses() {

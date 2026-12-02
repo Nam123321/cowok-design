@@ -8,7 +8,10 @@ import {
   validatePluginCards,
 } from "../plugin-center/cards";
 import { CronSyncStatus } from "./CronSyncStatus";
+import { ExternalGovernancePanel } from "./ExternalGovernancePanel";
+import { HarnessTelemetryPanel } from "./HarnessTelemetryPanel";
 import { LearnCardReviewQueue } from "./LearnCardReviewQueue";
+import { LessonLibraryPanel } from "./LessonLibraryPanel";
 import { PluginRegistryPanel } from "./PluginRegistryPanel";
 import { usePluginRegistry } from "./hooks/usePluginRegistry";
 import { DeToolsStatusList } from "../plugin-center/DeToolsStatusList";
@@ -20,20 +23,39 @@ import { HostInstallerList } from "../mcp-gateway/HostInstallerList";
 import { McpToolPermissionTable } from "../mcp-gateway/McpToolPermissionTable";
 import { useMcpGatewayController } from "../mcp-gateway/useMcpGatewayController";
 
+export type PluginCenterTabScope = "mcp" | "automations" | "telemetry" | "lessons";
+
 export interface PluginCenterWorkspaceProps {
   projectId: string;
+  activeSessionId?: string;
   hostSlotId: string;
   cardSchemaVersion: number;
-  initialScope?: "mcp" | "automations";
+  initialScope?: PluginCenterTabScope;
   initialLearnFilter?: "ALL" | "PROPOSED" | "ACCEPTED" | "REJECTED";
   headerTabIds?: readonly string[];
 }
 
-function updateTabQueryParam(nextScope: "mcp" | "automations", preserveLearnTab: boolean): void {
+function resolveActiveSessionId(explicitSessionId?: string): string {
+  if (explicitSessionId?.trim()) return explicitSessionId.trim();
+  if (typeof window === "undefined") return "session-1";
+  const fromQuery = new URLSearchParams(window.location.search).get("sessionId")?.trim();
+  if (fromQuery) return fromQuery;
+  try {
+    const stored =
+      window.localStorage.getItem("cowok.activeSessionId")?.trim() ||
+      window.localStorage.getItem("cowok:active-session-id")?.trim();
+    if (stored) return stored;
+  } catch { /* ignore storage restrictions */ }
+  return "session-1";
+}
+
+function updateTabQueryParam(nextScope: PluginCenterTabScope, preserveLearnTab: boolean): void {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
   if (url.pathname !== "/plugins" && url.pathname !== "/plugins/") return;
   if (nextScope === "automations") url.searchParams.set("tab", "cron");
+  else if (nextScope === "telemetry") url.searchParams.set("tab", "telemetry");
+  else if (nextScope === "lessons") url.searchParams.set("tab", "lessons");
   else if (preserveLearnTab) url.searchParams.set("tab", "learn");
   else url.searchParams.delete("tab");
   window.history.replaceState({}, "", `${url.pathname}${url.search}`);
@@ -118,6 +140,7 @@ const PluginCenterMcpContent: React.FC<{
         onDiscardStaging={(plugin, reason) => void registry.discardStaging(plugin, reason)}
       />
       <DeToolsStatusList projectId={projectId} />
+      <ExternalGovernancePanel projectId={projectId} />
       <RepoImportForm projectId={projectId} />
       <EphemeralToolAuditDrawerPanel projectId={projectId} />
       <LearnLedgerQueueList
@@ -135,13 +158,14 @@ const PluginCenterMcpContent: React.FC<{
         onApprove={(card, reason) => void registry.approveLearnCard(card, reason)}
         onReject={(card, reason) => void registry.rejectLearnCard(card, reason)}
       />
+      <HarnessTelemetryPanel projectId={projectId} />
     </>
   );
 };
 
 const PluginCenterHeader: React.FC<{
-  scope: "mcp" | "automations";
-  onSwitchScope: (next: "mcp" | "automations") => void;
+  scope: PluginCenterTabScope;
+  onSwitchScope: (next: PluginCenterTabScope) => void;
 }> = ({ scope, onSwitchScope }) => {
   const { t } = useTranslation();
   return (
@@ -158,6 +182,22 @@ const PluginCenterHeader: React.FC<{
         </button>
         <button type="button" className={`plugin-eco-tab ${scope === "automations" ? "plugin-eco-tab-active" : ""}`} onClick={() => onSwitchScope("automations")}>
           {t("settings.tabAutomations", "Tự động hóa")}
+        </button>
+        <button
+          type="button"
+          data-testid="plugin-center-tab-telemetry"
+          className={`plugin-eco-tab ${scope === "telemetry" ? "plugin-eco-tab-active" : ""}`}
+          onClick={() => onSwitchScope("telemetry")}
+        >
+          {t("harnessTelemetry.tabLabel", "Observability")}
+        </button>
+        <button
+          type="button"
+          data-testid="plugin-center-tab-lessons"
+          className={`plugin-eco-tab ${scope === "lessons" ? "plugin-eco-tab-active" : ""}`}
+          onClick={() => onSwitchScope("lessons")}
+        >
+          {t("lessonLibrary.tabLabel", "Lesson Library")}
         </button>
       </div>
     </div>
@@ -186,16 +226,19 @@ const PluginCenterAutomationsBody: React.FC<{
 
 export const PluginCenterWorkspace: React.FC<PluginCenterWorkspaceProps> = ({
   projectId,
+  activeSessionId,
   hostSlotId,
   cardSchemaVersion,
   initialScope = "mcp",
   initialLearnFilter = "ALL",
   headerTabIds = [],
 }) => {
-  const [scope, setScope] = useState<"mcp" | "automations">(initialScope);
-  const registry = usePluginRegistry(projectId, scope);
+  const [scope, setScope] = useState<PluginCenterTabScope>(initialScope);
+  const resolvedSessionId = resolveActiveSessionId(activeSessionId);
+  const registryScope: "mcp" | "automations" = scope === "automations" ? "automations" : "mcp";
+  const registry = usePluginRegistry(projectId, registryScope);
   const mcpGateway = useMcpGatewayController(scope === "mcp");
-  const switchScope = (next: "mcp" | "automations") => {
+  const switchScope = (next: PluginCenterTabScope) => {
     setScope(next);
     updateTabQueryParam(next, initialLearnFilter === "PROPOSED");
   };
@@ -210,16 +253,17 @@ export const PluginCenterWorkspace: React.FC<PluginCenterWorkspaceProps> = ({
       style={{ maxWidth: "1120px", margin: "24px auto" }}
     >
       <PluginCenterHeader scope={scope} onSwitchScope={switchScope} />
-      {scope === "mcp" ? (
+      {scope === "mcp" && (
         <PluginCenterMcpContent
           projectId={projectId}
           registry={registry}
           gateway={mcpGateway}
           initialLearnFilter={initialLearnFilter}
         />
-      ) : (
-        <PluginCenterAutomationsBody registry={registry} />
       )}
+      {scope === "automations" && <PluginCenterAutomationsBody registry={registry} />}
+      {scope === "telemetry" && <HarnessTelemetryPanel projectId={projectId} />}
+      {scope === "lessons" && <LessonLibraryPanel projectId={projectId} activeSessionId={resolvedSessionId} />}
     </main>
   );
 };

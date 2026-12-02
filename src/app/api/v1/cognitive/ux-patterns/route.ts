@@ -104,5 +104,10 @@ export const PUT = guardedRoute(
     });
     return validateUxPatternsResp(daemonResp, requestId);
   },
-  { authMode: "strict-loopback", roles: ["editor", "admin"] }
+  {
+    authMode: "strict-loopback",
+    roles: ["editor", "admin"],
+    rawBinary: true,
+    body: PutUxPatternsRequestSchema,
+  }
 );

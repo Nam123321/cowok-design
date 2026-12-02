@@ -52,8 +52,9 @@ use super::legacy_specs::constant_time_eq;
 use super::split_export::{
     enforce_pre_export_qc_gate, err_resp, extract_request_id, map_bundler_err, ok_resp,
     persist_export_audit_run, require_caller, require_export_role, resolve_tenant_for_project,
-    ExportAuditRecord,
+    run_blocking_export_tracked, ExportAuditRecord,
 };
+use super::telemetry_pii::resolve_telemetry_host_client;
 use super::visual_qc::shared_cdp_evaluator;
 use super::DaemonAppState;
 use crate::daemon_auth::VerifiedLegacyIngress;
@@ -76,6 +77,27 @@ pub const V36_FALLBACK_DDL: &str =
     include_str!("../../../spec-registry/migrations/V36__story_15_2_canva_import_jobs.sql");
 
 pub fn ensure_v36_tables(conn: &mut rusqlite::Connection) -> Result<(), rusqlite::Error> {
+    let has_canva_jobs = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'canva_import_jobs'",
+            [],
+            |_| Ok(true),
+        )
+        .optional()?
+        .unwrap_or(false);
+    let export_runs_sql: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'export_bundle_runs'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let has_extended_export_runs = export_runs_sql
+        .as_deref()
+        .is_some_and(|sql| sql.contains("'FIGMA_SCENE'") && sql.contains("'CANVA_READY'"));
+    if has_canva_jobs && has_extended_export_runs {
+        return Ok(());
+    }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute_batch(V36_FALLBACK_DDL)?;
     tx.commit()
@@ -131,6 +153,27 @@ pub fn is_canva_connect_plugin_enabled(
         if matches!(norm.as_str(), "1" | "true" | "on" | "yes") {
             return true;
         }
+    }
+
+    let active_in_skill_plugins = conn
+        .query_row(
+            "SELECT 1
+             FROM skill_plugins
+             WHERE tenant_id = ?1
+               AND project_id = ?2
+               AND plugin_slug = ?3
+               AND lifecycle_state = 'ACTIVE'
+               AND quarantined = 0
+             LIMIT 1",
+            params![tenant_id.trim(), project_id.trim(), CANVA_CONNECT_PLUGIN_ID],
+            |_| Ok(true),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or(false);
+    if active_in_skill_plugins {
+        return true;
     }
 
     let verdicts_result: Result<Vec<String>, rusqlite::Error> = conn
@@ -209,7 +252,10 @@ pub fn generate_pkce_challenge() -> PkceAuthChallenge {
 }
 
 /// Verifies OAuth 2.0 `state` CSRF parameter in constant time (`AC-06`).
-pub fn verify_oauth_state_csrf(expected_state: &str, received_state: &str) -> Result<(), HarnessError> {
+pub fn verify_oauth_state_csrf(
+    expected_state: &str,
+    received_state: &str,
+) -> Result<(), HarnessError> {
     let exp = expected_state.trim();
     let got = received_state.trim();
     if exp.is_empty() || got.is_empty() || !constant_time_eq(exp.as_bytes(), got.as_bytes()) {
@@ -257,7 +303,27 @@ fn store_pending_canva_oauth(state: String, entry: PendingOAuthEntry) {
     guard.insert(state, entry);
 }
 
-fn take_pending_canva_oauth_by_state(received_state: &str) -> Result<PendingOAuthEntry, &'static str> {
+fn peek_pending_canva_oauth_by_state(
+    received_state: &str,
+) -> Result<PendingOAuthEntry, &'static str> {
+    let now = Utc::now().timestamp_millis();
+    let mut guard = pending_canva_oauth_store()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    guard.retain(|_, v| v.expires_at_ms > now);
+    let matched_key = guard
+        .keys()
+        .find(|expected| verify_oauth_state_csrf(expected, received_state).is_ok())
+        .cloned();
+    let Some(key) = matched_key else {
+        return Err("OAUTH_STATE_CSRF_MISMATCH");
+    };
+    Ok(guard.get(&key).expect("entry just verified").clone())
+}
+
+fn take_pending_canva_oauth_by_state(
+    received_state: &str,
+) -> Result<PendingOAuthEntry, &'static str> {
     let now = Utc::now().timestamp_millis();
     let mut guard = pending_canva_oauth_store()
         .lock()
@@ -378,6 +444,10 @@ pub fn redact_canva_secrets(input: &str, known_secrets: &[&str]) -> String {
         "refresh_token",
         "code_verifier",
         "client_secret",
+        "accesstoken",
+        "refreshtoken",
+        "codeverifier",
+        "clientsecret",
     ] {
         out = redact_kv_key(&out, key);
     }
@@ -395,9 +465,7 @@ fn redact_kv_key(input: &str, key: &str) -> String {
         let mut cursor = pos + key.len();
         let bytes = input.as_bytes();
         // Match `key=val`, `"key":"val"`, `key: val`
-        while cursor < bytes.len()
-            && matches!(bytes[cursor], b'"' | b'\'' | b':' | b'=' | b' ')
-        {
+        while cursor < bytes.len() && matches!(bytes[cursor], b'"' | b'\'' | b':' | b'=' | b' ') {
             out.push(bytes[cursor] as char);
             cursor += 1;
         }
@@ -482,8 +550,8 @@ pub fn load_canva_oauth_tokens(
     let Some(raw) = secrets.get(&scoped) else {
         return Ok(None);
     };
-    let parsed: CanvaOAuthTokens =
-        serde_json::from_str(raw).map_err(|e| format!("Invalid stored Canva OAuth payload: {e}"))?;
+    let parsed: CanvaOAuthTokens = serde_json::from_str(raw)
+        .map_err(|e| format!("Invalid stored Canva OAuth payload: {e}"))?;
     Ok(Some(parsed))
 }
 
@@ -522,14 +590,18 @@ where
 
     let vault_read = vault.clone();
     let tid_read = tenant_id.to_string();
-    let existing = tokio::task::spawn_blocking(move || load_canva_oauth_tokens(&vault_read, &tid_read))
-        .await
-        .map_err(|_| HarnessError::ValidationFailed {
-            reason: "Vault read worker task failed".to_string(),
-        })?
-        .map_err(|e| HarnessError::ValidationFailed {
-            reason: redact_canva_secrets(&format!("Failed loading Canva OAuth tokens: {e}"), &[]),
-        })?;
+    let existing =
+        tokio::task::spawn_blocking(move || load_canva_oauth_tokens(&vault_read, &tid_read))
+            .await
+            .map_err(|_| HarnessError::ValidationFailed {
+                reason: "Vault read worker task failed".to_string(),
+            })?
+            .map_err(|e| HarnessError::ValidationFailed {
+                reason: redact_canva_secrets(
+                    &format!("Failed loading Canva OAuth tokens: {e}"),
+                    &[],
+                ),
+            })?;
 
     if let Some(ref current) = existing {
         if current.token_epoch > observed_epoch {
@@ -548,17 +620,19 @@ where
     let vault_write = vault.clone();
     let tid_write = tenant_id.to_string();
     let tokens_write = refreshed.clone();
-    tokio::task::spawn_blocking(move || store_canva_oauth_tokens(&vault_write, &tid_write, &tokens_write))
-        .await
-        .map_err(|_| HarnessError::ValidationFailed {
-            reason: "Vault write worker task failed".to_string(),
-        })?
-        .map_err(|e| HarnessError::ValidationFailed {
-            reason: redact_canva_secrets(
-                &format!("Failed sealing refreshed Canva OAuth tokens: {e}"),
-                &[&refreshed.access_token],
-            ),
-        })?;
+    tokio::task::spawn_blocking(move || {
+        store_canva_oauth_tokens(&vault_write, &tid_write, &tokens_write)
+    })
+    .await
+    .map_err(|_| HarnessError::ValidationFailed {
+        reason: "Vault write worker task failed".to_string(),
+    })?
+    .map_err(|e| HarnessError::ValidationFailed {
+        reason: redact_canva_secrets(
+            &format!("Failed sealing refreshed Canva OAuth tokens: {e}"),
+            &[&refreshed.access_token],
+        ),
+    })?;
     Ok(refreshed)
 }
 
@@ -601,7 +675,10 @@ pub struct AirgapGuardedCanvaClient {
 impl AirgapGuardedCanvaClient {
     /// Constructs a Canva Connect HTTP client, failing closed immediately (`0` outbound
     /// connections) if `COWOK_AIRGAPPED=1` or the `Canva Connect` plugin is disabled (`AC-05`).
-    pub fn new(plugin_enabled: bool, base_url_override: Option<&str>) -> Result<Self, CanvaHttpError> {
+    pub fn new(
+        plugin_enabled: bool,
+        base_url_override: Option<&str>,
+    ) -> Result<Self, CanvaHttpError> {
         if is_airgapped_mode() {
             return Err(CanvaHttpError::AirgappedBlocked);
         }
@@ -723,6 +800,92 @@ impl AirgapGuardedCanvaClient {
         Ok(CanvaOAuthTokens {
             access_token: token_resp.access_token,
             refresh_token: token_resp.refresh_token,
+            expires_at_ms: Utc::now().timestamp_millis().saturating_add(expires_in_ms),
+            token_epoch: 1,
+        })
+    }
+
+    /// Refreshes an expired or near-expiry OAuth 2.0 token via `POST /v1/oauth/token`
+    /// (`grant_type=refresh_token`).
+    pub async fn refresh_oauth_token(
+        &self,
+        refresh_token: &str,
+    ) -> Result<CanvaOAuthTokens, CanvaHttpError> {
+        if is_airgapped_mode() {
+            return Err(CanvaHttpError::AirgappedBlocked);
+        }
+        let trimmed_refresh = refresh_token.trim();
+        if trimmed_refresh.is_empty() {
+            return Err(CanvaHttpError::Transport(
+                "Missing Canva OAuth refresh_token".to_string(),
+            ));
+        }
+        let client_id = std::env::var("COWOK_CANVA_CLIENT_ID")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "cowok-design-canva-connect".to_string());
+        let url = format!("{}/v1/oauth/token", self.base_url);
+        let resp = self
+            .client
+            .post(&url)
+            .form(&[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", trimmed_refresh),
+                ("client_id", client_id.as_str()),
+            ])
+            .send()
+            .await
+            .map_err(|e| {
+                CanvaHttpError::Transport(redact_canva_secrets(&e.to_string(), &[trimmed_refresh]))
+            })?;
+
+        let status = resp.status();
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            let retry_after = resp
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok());
+            return Err(CanvaHttpError::RateLimited {
+                retry_after_secs: parse_retry_after_seconds(retry_after, 1),
+            });
+        }
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(CanvaHttpError::UpstreamStatus {
+                status: status.as_u16(),
+                message: redact_canva_secrets(&body, &[trimmed_refresh]),
+            });
+        }
+
+        #[derive(Deserialize)]
+        struct OAuthRefreshResp {
+            access_token: String,
+            #[serde(default)]
+            refresh_token: Option<String>,
+            #[serde(default = "default_oauth_refresh_expires_in")]
+            expires_in: i64,
+        }
+        fn default_oauth_refresh_expires_in() -> i64 {
+            3600
+        }
+
+        let token_resp: OAuthRefreshResp = resp.json().await.map_err(|e| {
+            CanvaHttpError::Transport(redact_canva_secrets(&e.to_string(), &[trimmed_refresh]))
+        })?;
+        if token_resp.access_token.trim().is_empty() {
+            return Err(CanvaHttpError::Transport(
+                "Empty access_token in Canva OAuth refresh response".to_string(),
+            ));
+        }
+        let expires_in_ms = token_resp.expires_in.max(60).saturating_mul(1000);
+        let next_refresh = token_resp
+            .refresh_token
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| Some(trimmed_refresh.to_string()));
+        Ok(CanvaOAuthTokens {
+            access_token: token_resp.access_token,
+            refresh_token: next_refresh,
             expires_at_ms: Utc::now().timestamp_millis().saturating_add(expires_in_ms),
             token_epoch: 1,
         })
@@ -1093,8 +1256,10 @@ async fn handle_post_figma_scene(
         }
     };
 
+    let telemetry_pool = state.registry.pool().clone();
+    let telemetry_host = resolve_telemetry_host_client(&headers, "workbench");
     let worker_req_id = request_id.clone();
-    match tokio::task::spawn_blocking(move || {
+    run_blocking_export_tracked(telemetry_pool, telemetry_host, request_id, move || {
         let tenant_id = match resolve_tenant_for_project(
             &state,
             &req.project_id,
@@ -1250,15 +1415,6 @@ async fn handle_post_figma_scene(
         )
     })
     .await
-    {
-        Ok(resp) => resp,
-        Err(_) => err_resp(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "EXPORT_WORKER_FAILED",
-            "Figma scene worker thread failed",
-            request_id,
-        ),
-    }
 }
 
 async fn handle_post_canva_ready(
@@ -1296,8 +1452,10 @@ async fn handle_post_canva_ready(
         }
     };
 
+    let telemetry_pool = state.registry.pool().clone();
+    let telemetry_host = resolve_telemetry_host_client(&headers, "workbench");
     let worker_req_id = request_id.clone();
-    match tokio::task::spawn_blocking(move || {
+    run_blocking_export_tracked(telemetry_pool, telemetry_host, request_id, move || {
         let tenant_id = match resolve_tenant_for_project(
             &state,
             &req.project_id,
@@ -1424,15 +1582,6 @@ async fn handle_post_canva_ready(
         )
     })
     .await
-    {
-        Ok(resp) => resp,
-        Err(_) => err_resp(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "EXPORT_WORKER_FAILED",
-            "Canva-Ready worker thread failed",
-            request_id,
-        ),
-    }
 }
 
 fn read_canva_job_row(
@@ -1505,7 +1654,19 @@ fn find_canva_job_by_idempotency(
     .optional()
 }
 
-fn read_staged_file_nofollow(path: &std::path::Path, max_bytes: usize) -> Result<Vec<u8>, ()> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StagedFileReadError {
+    SizeExceeded {
+        actual_bytes: usize,
+        limit_bytes: usize,
+    },
+    Unavailable,
+}
+
+fn read_staged_file_nofollow(
+    path: &std::path::Path,
+    max_bytes: usize,
+) -> Result<Vec<u8>, StagedFileReadError> {
     let mut opts = std::fs::OpenOptions::new();
     opts.read(true);
     #[cfg(unix)]
@@ -1513,15 +1674,29 @@ fn read_staged_file_nofollow(path: &std::path::Path, max_bytes: usize) -> Result
         use std::os::unix::fs::OpenOptionsExt;
         opts.custom_flags(libc::O_NOFOLLOW);
     }
-    let mut file = opts.open(path).map_err(|_| ())?;
-    let meta = file.metadata().map_err(|_| ())?;
-    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() as usize > max_bytes {
-        return Err(());
+    let mut file = opts
+        .open(path)
+        .map_err(|_| StagedFileReadError::Unavailable)?;
+    let meta = file
+        .metadata()
+        .map_err(|_| StagedFileReadError::Unavailable)?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return Err(StagedFileReadError::Unavailable);
+    }
+    if meta.len() as usize > max_bytes {
+        return Err(StagedFileReadError::SizeExceeded {
+            actual_bytes: meta.len() as usize,
+            limit_bytes: max_bytes,
+        });
     }
     let mut buf = Vec::with_capacity(meta.len() as usize);
-    file.read_to_end(&mut buf).map_err(|_| ())?;
+    file.read_to_end(&mut buf)
+        .map_err(|_| StagedFileReadError::Unavailable)?;
     if buf.len() > max_bytes {
-        return Err(());
+        return Err(StagedFileReadError::SizeExceeded {
+            actual_bytes: buf.len(),
+            limit_bytes: max_bytes,
+        });
     }
     Ok(buf)
 }
@@ -1532,7 +1707,7 @@ fn load_staged_canva_pptx_bytes(
     tenant_id: &str,
     project_id: &str,
     artifact_sha256: &str,
-) -> Option<Vec<u8>> {
+) -> Result<Option<Vec<u8>>, StagedFileReadError> {
     let row: Option<(String, String)> = conn
         .query_row(
             "SELECT id, file_name
@@ -1549,13 +1724,15 @@ fn load_staged_canva_pptx_bytes(
         .optional()
         .ok()
         .flatten();
-    let (export_id, file_name) = row?;
+    let Some((export_id, file_name)) = row else {
+        return Ok(None);
+    };
     if Uuid::parse_str(export_id.trim()).is_err()
         || file_name.contains('/')
         || file_name.contains('\\')
         || file_name.contains("..")
     {
-        return None;
+        return Ok(None);
     }
     let staged_path = workspace_root
         .join(".cowok-design")
@@ -1563,15 +1740,95 @@ fn load_staged_canva_pptx_bytes(
         .join("canva-ready")
         .join(export_id.trim())
         .join(file_name.trim());
-    let bytes = read_staged_file_nofollow(&staged_path, MAX_BUNDLE_BYTES).ok()?;
+    let bytes = match read_staged_file_nofollow(&staged_path, MAX_BUNDLE_BYTES) {
+        Ok(b) => b,
+        Err(StagedFileReadError::SizeExceeded {
+            actual_bytes,
+            limit_bytes,
+        }) => {
+            return Err(StagedFileReadError::SizeExceeded {
+                actual_bytes,
+                limit_bytes,
+            });
+        }
+        Err(StagedFileReadError::Unavailable) => return Ok(None),
+    };
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
-    let actual_sha: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    let actual_sha: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     if actual_sha.eq_ignore_ascii_case(artifact_sha256.trim()) {
-        Some(bytes)
+        Ok(Some(bytes))
     } else {
-        None
+        Ok(None)
     }
+}
+
+const CANVA_TOKEN_EXPIRY_SKEW_MS: i64 = 60_000;
+
+async fn refresh_canva_tokens_via_client(
+    client: &AirgapGuardedCanvaClient,
+    vault: &VaultStore,
+    tenant_id: &str,
+    current: &CanvaOAuthTokens,
+) -> Result<CanvaOAuthTokens, CanvaHttpError> {
+    let Some(refresh_tok) = current
+        .refresh_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
+        return Err(CanvaHttpError::UpstreamStatus {
+            status: 401,
+            message: "No refresh_token available for Canva OAuth refresh".to_string(),
+        });
+    };
+    let client_clone = client.clone();
+    refresh_canva_token_single_flight(vault, tenant_id, current.token_epoch, move || async move {
+        client_clone
+            .refresh_oauth_token(&refresh_tok)
+            .await
+            .map_err(|err| match err {
+                CanvaHttpError::AirgappedBlocked => HarnessError::ValidationFailed {
+                    reason: "AIRGAPPED_MODE_BLOCKED".to_string(),
+                },
+                CanvaHttpError::RateLimited { retry_after_secs } => {
+                    HarnessError::ValidationFailed {
+                        reason: format!("CANVA_RATE_LIMITED_429:{retry_after_secs}"),
+                    }
+                }
+                CanvaHttpError::UpstreamStatus { status, message } => {
+                    HarnessError::ValidationFailed {
+                        reason: format!("CANVA_UPSTREAM_{status}:{message}"),
+                    }
+                }
+                other => HarnessError::ValidationFailed {
+                    reason: format!("CANVA_REFRESH_FAILED:{other:?}"),
+                },
+            })
+    })
+    .await
+    .map_err(|e| {
+        let msg = e.to_string();
+        if msg.contains("AIRGAPPED_MODE_BLOCKED") {
+            CanvaHttpError::AirgappedBlocked
+        } else if let Some(rest) = msg.split("CANVA_RATE_LIMITED_429:").nth(1) {
+            let secs = rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(5);
+            CanvaHttpError::RateLimited {
+                retry_after_secs: secs,
+            }
+        } else {
+            CanvaHttpError::Transport(redact_canva_secrets(&msg, &[]))
+        }
+    })
 }
 
 async fn handle_get_canva_ready_download(
@@ -1783,8 +2040,7 @@ async fn handle_post_canva_connect_import(
             );
         }
 
-        let plugin_enabled =
-            is_canva_connect_plugin_enabled(&conn, &tenant_id, &req.project_id);
+        let plugin_enabled = is_canva_connect_plugin_enabled(&conn, &tenant_id, &req.project_id);
         if is_airgapped_mode() {
             return err_resp(
                 StatusCode::FORBIDDEN,
@@ -1809,7 +2065,21 @@ async fn handle_post_canva_connect_import(
             &req.idempotency_key,
         ) {
             Ok(Some(existing)) => {
-                if matches!(existing.status.as_str(), "completed" | "polling" | "uploading") {
+                if !existing
+                    .artifact_sha256
+                    .eq_ignore_ascii_case(req.artifact_sha256.trim())
+                {
+                    return err_resp(
+                        StatusCode::CONFLICT,
+                        "CANVA_IDEMPOTENCY_KEY_MISMATCH",
+                        "idempotencyKey was already used with a different artifactSha256",
+                        request_id,
+                    );
+                }
+                if matches!(
+                    existing.status.as_str(),
+                    "completed" | "polling" | "uploading"
+                ) {
                     return ok_resp(existing, request_id);
                 }
                 if existing.status == "failed_terminal"
@@ -1834,13 +2104,28 @@ async fn handle_post_canva_connect_import(
             }
         }
 
-        let staged_pptx_bytes = load_staged_canva_pptx_bytes(
+        let staged_pptx_bytes = match load_staged_canva_pptx_bytes(
             &conn,
             state.registry.pool().workspace_root(),
             &tenant_id,
             &req.project_id,
             &req.artifact_sha256,
-        );
+        ) {
+            Ok(bytes) => bytes,
+            Err(StagedFileReadError::SizeExceeded {
+                actual_bytes,
+                limit_bytes,
+            }) => {
+                return map_bundler_err(
+                    ExportBundlerError::AssetSizeExceeded {
+                        actual_bytes,
+                        limit_bytes,
+                    },
+                    request_id,
+                );
+            }
+            Err(StagedFileReadError::Unavailable) => None,
+        };
 
         (tenant_id, plugin_enabled, staged_pptx_bytes)
     };
@@ -1849,13 +2134,14 @@ async fn handle_post_canva_connect_import(
 
     // Load OAuth tokens inside spawn_blocking so Vault Argon2/AES does not block Tokio executor
     let vault = VaultStore::from_workspace_root(state.registry.pool().workspace_root());
+    let vault_for_load = vault.clone();
     let tid_vault = tenant_id.clone();
-    let access_token = match tokio::task::spawn_blocking(move || {
-        load_canva_oauth_tokens(&vault, &tid_vault)
+    let mut oauth_tokens = match tokio::task::spawn_blocking(move || {
+        load_canva_oauth_tokens(&vault_for_load, &tid_vault)
     })
     .await
     {
-        Ok(Ok(Some(tok))) => Zeroizing::new(tok.access_token),
+        Ok(Ok(Some(tok))) => tok,
         Ok(Ok(None)) => {
             return err_resp(
                 StatusCode::UNAUTHORIZED,
@@ -1981,7 +2267,31 @@ async fn handle_post_canva_connect_import(
         }
     };
 
-    let submit_res = client
+    if oauth_tokens.expires_at_ms
+        <= Utc::now()
+            .timestamp_millis()
+            .saturating_add(CANVA_TOKEN_EXPIRY_SKEW_MS)
+        && oauth_tokens
+            .refresh_token
+            .as_deref()
+            .is_some_and(|rt| !rt.trim().is_empty())
+    {
+        match refresh_canva_tokens_via_client(&client, &vault, &tenant_id, &oauth_tokens).await {
+            Ok(fresh) => oauth_tokens = fresh,
+            Err(CanvaHttpError::AirgappedBlocked) => {
+                return err_resp(
+                    StatusCode::FORBIDDEN,
+                    "AIRGAPPED_MODE_BLOCKED",
+                    "Canva Connect cloud push is locked while COWOK_AIRGAPPED=1.",
+                    request_id,
+                );
+            }
+            Err(_) => {}
+        }
+    }
+
+    let mut access_token = Zeroizing::new(oauth_tokens.access_token.clone());
+    let mut submit_res = client
         .submit_import(
             &access_token,
             &job.title,
@@ -1990,6 +2300,30 @@ async fn handle_post_canva_connect_import(
             staged_pptx_bytes.as_deref(),
         )
         .await;
+
+    if matches!(
+        submit_res,
+        Err(CanvaHttpError::UpstreamStatus { status: 401, .. })
+    ) && oauth_tokens
+        .refresh_token
+        .as_deref()
+        .is_some_and(|rt| !rt.trim().is_empty())
+    {
+        if let Ok(fresh) =
+            refresh_canva_tokens_via_client(&client, &vault, &tenant_id, &oauth_tokens).await
+        {
+            access_token = Zeroizing::new(fresh.access_token.clone());
+            submit_res = client
+                .submit_import(
+                    &access_token,
+                    &job.title,
+                    &job.idempotency_key,
+                    &job.artifact_sha256,
+                    staged_pptx_bytes.as_deref(),
+                )
+                .await;
+        }
+    }
 
     // Phase 3: Persist updated status atomically via TransactionBehavior::Immediate (fail-closed)
     let now = Utc::now().timestamp_millis();
@@ -2135,8 +2469,7 @@ async fn handle_get_canva_job_status(
                 request_id,
             );
         }
-        let plugin_enabled =
-            is_canva_connect_plugin_enabled(&conn, &tenant_id, &query.project_id);
+        let plugin_enabled = is_canva_connect_plugin_enabled(&conn, &tenant_id, &query.project_id);
         let job = match read_canva_job_row(&conn, &tenant_id, &query.project_id, &job_id) {
             Ok(Some(job)) => job,
             Ok(None) => {
@@ -2160,21 +2493,49 @@ async fn handle_get_canva_job_status(
     };
 
     let now = Utc::now().timestamp_millis();
-    if job.status == "polling"
-        && now >= job.next_poll_at
-        && !is_airgapped_mode()
-        && plugin_enabled
+    if job.status == "polling" && now >= job.next_poll_at && !is_airgapped_mode() && plugin_enabled
     {
         if let Some(ext_id) = job.external_job_id.clone() {
             let vault = VaultStore::from_workspace_root(state.registry.pool().workspace_root());
+            let vault_for_load = vault.clone();
             let tid_vault = tenant_id.clone();
-            if let Ok(Ok(Some(tok))) = tokio::task::spawn_blocking(move || {
-                load_canva_oauth_tokens(&vault, &tid_vault)
+            if let Ok(Ok(Some(mut tok))) = tokio::task::spawn_blocking(move || {
+                load_canva_oauth_tokens(&vault_for_load, &tid_vault)
             })
             .await
             {
                 if let Ok(client) = AirgapGuardedCanvaClient::new(plugin_enabled, None) {
-                    let poll_res = client.poll_import_job(&tok.access_token, &ext_id).await;
+                    if tok.expires_at_ms
+                        <= Utc::now()
+                            .timestamp_millis()
+                            .saturating_add(CANVA_TOKEN_EXPIRY_SKEW_MS)
+                        && tok
+                            .refresh_token
+                            .as_deref()
+                            .is_some_and(|rt| !rt.trim().is_empty())
+                    {
+                        if let Ok(fresh) =
+                            refresh_canva_tokens_via_client(&client, &vault, &tenant_id, &tok).await
+                        {
+                            tok = fresh;
+                        }
+                    }
+                    let mut poll_res = client.poll_import_job(&tok.access_token, &ext_id).await;
+                    if matches!(
+                        poll_res,
+                        Err(CanvaHttpError::UpstreamStatus { status: 401, .. })
+                    ) && tok
+                        .refresh_token
+                        .as_deref()
+                        .is_some_and(|rt| !rt.trim().is_empty())
+                    {
+                        if let Ok(fresh) =
+                            refresh_canva_tokens_via_client(&client, &vault, &tenant_id, &tok).await
+                        {
+                            tok = fresh;
+                            poll_res = client.poll_import_job(&tok.access_token, &ext_id).await;
+                        }
+                    }
                     let poll_now = Utc::now().timestamp_millis();
                     match poll_res {
                         Ok(ext) => {
@@ -2183,9 +2544,8 @@ async fn handle_get_canva_job_status(
                                 "failed" | "failed_terminal" => "failed_terminal",
                                 _ => "polling",
                             };
-                            job.design_url =
-                                sanitize_https_design_url(ext.design_url.as_deref())
-                                    .or(job.design_url);
+                            job.design_url = sanitize_https_design_url(ext.design_url.as_deref())
+                                .or(job.design_url);
                             job.status = next_status.to_string();
                             if next_status == "polling" {
                                 job.next_poll_at = poll_now
@@ -2291,117 +2651,160 @@ fn spawn_bounded_oauth_loopback_listener(state: DaemonAppState, listener: TcpLis
     };
     tokio::spawn(async move {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let Ok(Ok((mut stream, _))) =
-            tokio::time::timeout(Duration::from_secs(120), tokio_listener.accept()).await
-        else {
-            return;
-        };
-        let mut buf = [0u8; 4096];
-        let Ok(Ok(n)) = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut buf)).await
-        else {
-            return;
-        };
-        let req_str = String::from_utf8_lossy(&buf[..n]);
-        let first_line = req_str.lines().next().unwrap_or("");
-        let target = first_line.split_whitespace().nth(1).unwrap_or("");
-        let query = target.split_once('?').map(|(_, q)| q).unwrap_or("");
-        let mut state_val = String::new();
-        let mut code_val = String::new();
-        for pair in query.split('&') {
-            if let Some((k, v)) = pair.split_once('=') {
-                if k == "state" {
-                    state_val = percent_decode_query_value(v);
-                } else if k == "code" {
-                    code_val = percent_decode_query_value(v);
-                }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+        let mut probe_count = 0usize;
+        loop {
+            let now = tokio::time::Instant::now();
+            if now >= deadline || probe_count >= 32 {
+                return;
             }
-        }
+            let remaining = deadline.saturating_duration_since(now);
+            let Ok(Ok((mut stream, _))) =
+                tokio::time::timeout(remaining, tokio_listener.accept()).await
+            else {
+                return;
+            };
+            let mut buf = [0u8; 4096];
+            let Ok(Ok(n)) =
+                tokio::time::timeout(Duration::from_secs(5), stream.read(&mut buf)).await
+            else {
+                probe_count += 1;
+                continue;
+            };
+            if n == 0 {
+                probe_count += 1;
+                continue;
+            }
+            let req_str = String::from_utf8_lossy(&buf[..n]);
+            let first_line = req_str.lines().next().unwrap_or("");
+            let target = first_line.split_whitespace().nth(1).unwrap_or("");
+            let path = target.split_once('?').map(|(p, _)| p).unwrap_or(target);
+            if path != "/oauth/canva/callback" {
+                let not_found_body = "<!doctype html><html><body><p>Not Found</p></body></html>";
+                let not_found_resp = format!(
+                    "HTTP/1.1 404 Not Found\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    not_found_body.len(),
+                    not_found_body
+                );
+                let _ = stream.write_all(not_found_resp.as_bytes()).await;
+                probe_count += 1;
+                continue;
+            }
 
-        let (status_line, body) = if code_val.trim().is_empty() || state_val.trim().is_empty() {
-            (
-                "400 Bad Request",
-                "<!doctype html><html><body><p>Invalid or missing OAuth code/state parameter.</p></body></html>",
-            )
-        } else {
-            match take_pending_canva_oauth_by_state(&state_val) {
-                Err(_) => (
-                    "400 Bad Request",
-                    "<!doctype html><html><body><p>Invalid or expired OAuth callback state.</p></body></html>",
-                ),
-                Ok(pending) => {
-                    let guard_ok = {
-                        let conn_res = state.registry.pool().connection();
-                        !is_airgapped_mode()
-                            && conn_res.is_ok_and(|conn| {
-                                is_canva_connect_plugin_enabled(
-                                    &conn,
-                                    &pending.tenant_id,
-                                    &pending.project_id,
-                                )
-                            })
-                    };
-                    if !guard_ok {
-                        (
-                            "403 Forbidden",
-                            "<!doctype html><html><body><p>Canva Connect is disabled or blocked in Air-Gapped mode.</p></body></html>",
-                        )
-                    } else if let Ok(client) = AirgapGuardedCanvaClient::new(true, None) {
-                        match client
-                            .exchange_oauth_code(
-                                code_val.trim(),
-                                &pending.code_verifier,
-                                &pending.redirect_uri,
-                            )
-                            .await
-                        {
-                            Ok(mut tokens) => {
-                                let vault = VaultStore::from_workspace_root(
-                                    state.registry.pool().workspace_root(),
-                                );
-                                let tid = pending.tenant_id.clone();
-                                let stored = tokio::task::spawn_blocking(move || {
-                                    let prev_epoch = load_canva_oauth_tokens(&vault, &tid)
-                                        .ok()
-                                        .flatten()
-                                        .map(|t| t.token_epoch)
-                                        .unwrap_or(0);
-                                    tokens.token_epoch = prev_epoch.saturating_add(1);
-                                    store_canva_oauth_tokens(&vault, &tid, &tokens)
-                                })
-                                .await;
-                                if matches!(stored, Ok(Ok(_))) {
-                                    (
-                                        "200 OK",
-                                        "<!doctype html><html><body><p>Canva authorization connected and encrypted into Vault. You may return to Cowok Design.</p></body></html>",
-                                    )
-                                } else {
-                                    (
-                                        "500 Internal Server Error",
-                                        "<!doctype html><html><body><p>Failed persisting Canva OAuth tokens in 0o600 Vault.</p></body></html>",
-                                    )
-                                }
-                            }
-                            Err(_) => (
-                                "502 Bad Gateway",
-                                "<!doctype html><html><body><p>Failed exchanging Canva OAuth authorization code.</p></body></html>",
-                            ),
-                        }
-                    } else {
-                        (
-                            "403 Forbidden",
-                            "<!doctype html><html><body><p>Unable to initialize Canva Connect OAuth client.</p></body></html>",
-                        )
+            let query = target.split_once('?').map(|(_, q)| q).unwrap_or("");
+            let mut state_val = String::new();
+            let mut code_val = String::new();
+            for pair in query.split('&') {
+                if let Some((k, v)) = pair.split_once('=') {
+                    if k == "state" {
+                        state_val = percent_decode_query_value(v);
+                    } else if k == "code" {
+                        code_val = percent_decode_query_value(v);
                     }
                 }
             }
-        };
 
-        let resp = format!(
-            "HTTP/1.1 {status_line}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body.len(),
-            body
-        );
-        let _ = stream.write_all(resp.as_bytes()).await;
+            let (status_line, body) = if code_val.trim().is_empty() || state_val.trim().is_empty() {
+                (
+                    "400 Bad Request",
+                    "<!doctype html><html><body><p>Invalid or missing OAuth code/state parameter.</p></body></html>",
+                )
+            } else {
+                match peek_pending_canva_oauth_by_state(&state_val) {
+                    Err(_) => (
+                        "400 Bad Request",
+                        "<!doctype html><html><body><p>Invalid or expired OAuth callback state.</p></body></html>",
+                    ),
+                    Ok(peeked) => {
+                        let guard_ok = {
+                            let conn_res = state.registry.pool().connection();
+                            !is_airgapped_mode()
+                                && conn_res.is_ok_and(|conn| {
+                                    is_canva_connect_plugin_enabled(
+                                        &conn,
+                                        &peeked.tenant_id,
+                                        &peeked.project_id,
+                                    )
+                                })
+                        };
+                        if !guard_ok {
+                            (
+                                "403 Forbidden",
+                                "<!doctype html><html><body><p>Canva Connect is disabled or blocked in Air-Gapped mode.</p></body></html>",
+                            )
+                        } else {
+                            match take_pending_canva_oauth_by_state(&state_val) {
+                                Err(_) => (
+                                    "400 Bad Request",
+                                    "<!doctype html><html><body><p>Invalid or expired OAuth callback state.</p></body></html>",
+                                ),
+                                Ok(pending) => {
+                                    if let Ok(client) = AirgapGuardedCanvaClient::new(true, None) {
+                                        match client
+                                            .exchange_oauth_code(
+                                                code_val.trim(),
+                                                &pending.code_verifier,
+                                                &pending.redirect_uri,
+                                            )
+                                            .await
+                                        {
+                                            Ok(mut tokens) => {
+                                                let vault = VaultStore::from_workspace_root(
+                                                    state.registry.pool().workspace_root(),
+                                                );
+                                                let tid = pending.tenant_id.clone();
+                                                let lock = canva_refresh_mutex_for_tenant(&tid);
+                                                let _vault_guard = lock.lock().await;
+                                                let stored = tokio::task::spawn_blocking(move || {
+                                                    let prev_epoch =
+                                                        load_canva_oauth_tokens(&vault, &tid)
+                                                            .ok()
+                                                            .flatten()
+                                                            .map(|t| t.token_epoch)
+                                                            .unwrap_or(0);
+                                                    tokens.token_epoch =
+                                                        prev_epoch.saturating_add(1);
+                                                    store_canva_oauth_tokens(&vault, &tid, &tokens)
+                                                })
+                                                .await;
+                                                if matches!(stored, Ok(Ok(_))) {
+                                                    (
+                                                        "200 OK",
+                                                        "<!doctype html><html><body><p>Canva authorization connected and encrypted into Vault. You may return to Cowok Design.</p></body></html>",
+                                                    )
+                                                } else {
+                                                    (
+                                                        "500 Internal Server Error",
+                                                        "<!doctype html><html><body><p>Failed persisting Canva OAuth tokens in 0o600 Vault.</p></body></html>",
+                                                    )
+                                                }
+                                            }
+                                            Err(_) => (
+                                                "502 Bad Gateway",
+                                                "<!doctype html><html><body><p>Failed exchanging Canva OAuth authorization code.</p></body></html>",
+                                            ),
+                                        }
+                                    } else {
+                                        (
+                                            "403 Forbidden",
+                                            "<!doctype html><html><body><p>Unable to initialize Canva Connect OAuth client.</p></body></html>",
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+
+            let resp = format!(
+                "HTTP/1.1 {status_line}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+            return;
+        }
     });
 }
 
@@ -2439,16 +2842,12 @@ async fn handle_post_canva_oauth_start(
             );
         }
     };
-    let tenant_id = match resolve_tenant_for_project(
-        &state,
-        &req.project_id,
-        &headers,
-        &verified,
-        &request_id,
-    ) {
-        Ok(t) => t,
-        Err(resp) => return resp,
-    };
+    let tenant_id =
+        match resolve_tenant_for_project(&state, &req.project_id, &headers, &verified, &request_id)
+        {
+            Ok(t) => t,
+            Err(resp) => return resp,
+        };
     let conn = match state.registry.pool().connection() {
         Ok(c) => c,
         Err(_) => {
@@ -2486,7 +2885,14 @@ async fn handle_post_canva_oauth_start(
                 spawn_bounded_oauth_loopback_listener(state.clone(), listener);
                 format!("http://127.0.0.1:{port}/oauth/canva/callback")
             }
-            Err(_) => "urn:ietf:wg:oauth:2.0:oob".to_string(),
+            Err(err) => {
+                return err_resp(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "OAUTH_LOOPBACK_BIND_FAILED",
+                    &format!("Failed to bind RFC 8252 loopback callback listener: {err}"),
+                    request_id,
+                );
+            }
         }
     };
 
@@ -2601,8 +3007,7 @@ async fn handle_post_canva_oauth_exchange(
                 request_id,
             );
         }
-        let plugin_enabled =
-            is_canva_connect_plugin_enabled(&conn, &tenant_id, &req.project_id);
+        let plugin_enabled = is_canva_connect_plugin_enabled(&conn, &tenant_id, &req.project_id);
         if !plugin_enabled {
             return err_resp(
                 StatusCode::FORBIDDEN,
@@ -2696,6 +3101,8 @@ async fn handle_post_canva_oauth_exchange(
     let vault = VaultStore::from_workspace_root(state.registry.pool().workspace_root());
     let tid_store = tenant_id.clone();
     let expires_at_ms = tokens.expires_at_ms;
+    let lock = canva_refresh_mutex_for_tenant(&tenant_id);
+    let _vault_guard = lock.lock().await;
     match tokio::task::spawn_blocking(move || {
         let prev_epoch = load_canva_oauth_tokens(&vault, &tid_store)
             .ok()

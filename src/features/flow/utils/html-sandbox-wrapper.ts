@@ -21,12 +21,17 @@ import {
   sanitizeViaDomParser,
   validateUserHtmlPayload,
 } from "./html-sandbox-sanitizer";
-import { buildPreviewDocumentHtml, type PreviewDocumentLabels } from "./html-preview-document";
+import {
+  buildPresentationExportHtml,
+  buildPreviewDocumentHtml,
+  type PreviewDocumentLabels,
+} from "./html-preview-document";
 import { getStartupDesignCdnCspAllowlist, parseDesignCdnCspAllowlist } from "./html-sandbox-svg-policy";
 
 export {
   HostToIframeMessageSchema,
   IframeToHostMessageSchema,
+  buildPresentationExportHtml,
   buildPreviewDocumentHtml,
   computeArtifactSha256,
   computeArtifactSha256Sync,

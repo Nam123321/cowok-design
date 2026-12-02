@@ -45,6 +45,16 @@ pub struct ChatMessageDto {
     pub seq_no: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vault_receipt: Option<VaultReceiptDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execution_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adapter_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub react_trace: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skill_trace: Option<serde_json::Value>,
     pub created_at: i64,
 }
 
@@ -67,6 +77,63 @@ pub struct CreateChatMessageBody {
     pub project_id: Option<String>,
     #[serde(default)]
     pub vault_receipt: Option<VaultReceiptDto>,
+    #[serde(default)]
+    pub execution_id: Option<String>,
+    #[serde(default)]
+    pub model_id: Option<String>,
+    #[serde(default)]
+    pub adapter_id: Option<String>,
+    #[serde(default)]
+    pub react_trace: Option<serde_json::Value>,
+    #[serde(default)]
+    pub skill_trace: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredTurnReceiptEnvelope {
+    kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vault_receipt: Option<VaultReceiptDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    execution_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    adapter_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    react_trace: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    skill_trace: Option<serde_json::Value>,
+}
+
+type StoredTurnReceiptTuple = (
+    Option<VaultReceiptDto>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<serde_json::Value>,
+    Option<serde_json::Value>,
+);
+
+fn decode_stored_turn_receipt(raw: Option<&str>) -> StoredTurnReceiptTuple {
+    let Some(s) = raw.filter(|v| !v.trim().is_empty()) else {
+        return (None, None, None, None, None, None);
+    };
+    if let Ok(env) = serde_json::from_str::<StoredTurnReceiptEnvelope>(s) {
+        if env.kind == "chat_turn_trace_v1" {
+            return (
+                env.vault_receipt,
+                env.execution_id,
+                env.model_id,
+                env.adapter_id,
+                env.react_trace,
+                env.skill_trace,
+            );
+        }
+    }
+    let vr = serde_json::from_str::<VaultReceiptDto>(s).ok();
+    (vr, None, None, None, None, None)
 }
 
 #[derive(Debug, Deserialize)]
@@ -254,9 +321,8 @@ pub async fn handle_get_chat_messages(
         .query_map(params![sid, caller.principal.tenant_id], |r| {
             let raw_prose: String = r.get(3)?;
             let raw_receipt: Option<String> = r.get(5)?;
-            let vault_receipt = raw_receipt
-                .as_deref()
-                .and_then(|s| serde_json::from_str::<VaultReceiptDto>(s).ok());
+            let (vault_receipt, execution_id, model_id, adapter_id, react_trace, skill_trace) =
+                decode_stored_turn_receipt(raw_receipt.as_deref());
             Ok(ChatMessageDto {
                 id: r.get(0)?,
                 session_id: r.get(1)?,
@@ -265,6 +331,11 @@ pub async fn handle_get_chat_messages(
                 prose_markdown: redact_secrets(&raw_prose),
                 seq_no: r.get(4)?,
                 vault_receipt,
+                execution_id,
+                model_id,
+                adapter_id,
+                react_trace,
+                skill_trace,
                 created_at: r.get(6)?,
             })
         })
@@ -311,9 +382,47 @@ pub async fn handle_post_chat_message(
     }
     let clean_prose = redact_secrets(&body.prose_markdown);
     let sanitized_receipt = body.vault_receipt.as_ref().map(sanitize_vault_receipt);
-    let receipt_json = sanitized_receipt
-        .as_ref()
-        .and_then(|r| serde_json::to_string(r).ok());
+    let execution_id = body
+        .execution_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let model_id = body
+        .model_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let adapter_id = body
+        .adapter_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let react_trace = body.react_trace.clone();
+    let skill_trace = body.skill_trace.clone();
+    let has_trace_metadata = execution_id.is_some()
+        || model_id.is_some()
+        || adapter_id.is_some()
+        || react_trace.is_some()
+        || skill_trace.is_some();
+    let receipt_json = if has_trace_metadata {
+        serde_json::to_string(&StoredTurnReceiptEnvelope {
+            kind: "chat_turn_trace_v1".to_string(),
+            vault_receipt: sanitized_receipt.clone(),
+            execution_id: execution_id.clone(),
+            model_id: model_id.clone(),
+            adapter_id: adapter_id.clone(),
+            react_trace: react_trace.clone(),
+            skill_trace: skill_trace.clone(),
+        })
+        .ok()
+    } else {
+        sanitized_receipt
+            .as_ref()
+            .and_then(|r| serde_json::to_string(r).ok())
+    };
     let now_ms = Utc::now().timestamp_millis();
     let tenant_id = caller.principal.tenant_id.clone();
 
@@ -356,6 +465,11 @@ pub async fn handle_post_chat_message(
                 prose_markdown: clean_prose.clone(),
                 seq_no: next_seq,
                 vault_receipt: sanitized_receipt.clone(),
+                execution_id: execution_id.clone(),
+                model_id: model_id.clone(),
+                adapter_id: adapter_id.clone(),
+                react_trace: react_trace.clone(),
+                skill_trace: skill_trace.clone(),
                 created_at: now_ms,
             })
         },

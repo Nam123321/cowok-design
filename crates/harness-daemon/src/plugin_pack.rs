@@ -26,21 +26,18 @@ pub const EMBEDDED_CANONICAL_PACK_MANIFEST_JSON: &str =
     include_str!("../../../packaging/plugins/canonical-manifest.json");
 
 const AGENT_DESIGN_ORCHESTRATOR: &str =
-    include_str!("../../../packages/builtin-skills/design-craft/agents/design-orchestrator.md");
+    include_str!("../../../packages/design-craft/agents/design-orchestrator.md");
 const AGENT_FLOW_ARCHITECT: &str =
-    include_str!("../../../packages/builtin-skills/design-craft/agents/flow-architect.md");
+    include_str!("../../../packages/design-craft/agents/flow-architect.md");
 const AGENT_BRAND_STYLIST: &str =
-    include_str!("../../../packages/builtin-skills/design-craft/agents/brand-stylist.md");
-const AGENT_UI_CRAFTER: &str =
-    include_str!("../../../packages/builtin-skills/design-craft/agents/ui-crafter.md");
+    include_str!("../../../packages/design-craft/agents/brand-stylist.md");
+const AGENT_UI_CRAFTER: &str = include_str!("../../../packages/design-craft/agents/ui-crafter.md");
 const AGENT_DESIGN_AUDITOR: &str =
-    include_str!("../../../packages/builtin-skills/design-craft/agents/design-auditor.md");
+    include_str!("../../../packages/design-craft/agents/design-auditor.md");
 const MCP_INSTRUCTIONS_MD: &str =
-    include_str!("../../../packages/builtin-skills/design-craft/mcp/instructions.md");
-const GEMINI_EXT_JSON: &str =
-    include_str!("../../../packages/builtin-skills/design-craft/gemini-extension.json");
-const GEMINI_EXT_MD: &str =
-    include_str!("../../../packages/builtin-skills/design-craft/GEMINI.md");
+    include_str!("../../../packages/design-craft/mcp/instructions.md");
+const GEMINI_EXT_JSON: &str = include_str!("../../../packages/design-craft/gemini-extension.json");
+const GEMINI_EXT_MD: &str = include_str!("../../../packages/design-craft/GEMINI.md");
 
 pub const AGENTS_MD_BEGIN_MARKER: &str = "<!-- BEGIN COWOK-DESIGN-PACK -->";
 pub const AGENTS_MD_END_MARKER: &str = "<!-- END COWOK-DESIGN-PACK -->";
@@ -768,7 +765,7 @@ fn emit_pack_craft_extras(
     let craft_src = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
-        .map(|r| r.join("packages/builtin-skills/design-craft"));
+        .map(|r| r.join("packages/design-craft"));
     if let Some(craft_dir) = craft_src {
         for sub_dir in ["lessons", "references/landing-motion-recipes"] {
             let src_sub = craft_dir.join(sub_dir);

@@ -39,6 +39,8 @@ const SHORT_HASH_LEN = 8;
 export interface VersionHistoryDrawerProps {
   isOpen: boolean;
   projectId?: string;
+  projectTitle?: string;
+  previewHtml?: string;
   snapshots: VersionSnapshotResponse[];
   turnSnapshots?: ChatArtifactSnapshotResponse[];
   artifactFormat?: "dag" | "slide-cms" | "md" | "assets" | "code";
@@ -67,6 +69,8 @@ export interface VersionHistoryDrawerProps {
   onSelectGitHubAccount?: (login: string) => Promise<void>;
   onBindGitRemote?: (remoteUrl: string) => Promise<void>;
   onSetDefaultIde?: (ide: IdeTarget) => Promise<void> | void;
+  onVerifyIdeCli?: () => Promise<void> | void;
+  onNavigatePluginInstall?: (installAction: string) => void;
 }
 
 function resolveDefaultHistoryEntry(
@@ -208,7 +212,7 @@ export const VersionHistoryDrawer: React.FC<VersionHistoryDrawerProps> = (props)
         onOpenExport={() => setExportOpen(true)}
       />
       <RevertConfirmModal isOpen={Boolean(rev.target)} targetSnapshot={rev.target} isReverting={rev.isReverting} requiresGraphRestore={rev.requiresGraphRestore} restoreMissingNodes={rev.restoreMissingNodes} errorMessage={rev.revertError} onToggleRestoreMissingNodes={rev.setRestoreMissingNodes} onConfirm={() => void rev.handleRevert()} onClose={rev.resetRevert} />
-      <ExportBundleModal isOpen={exportOpen} projectId={props.projectId} metadata={props.exportMetadata ?? null} isExporting={isExporting} initialSection={props.exportInitialSection} integrationsStatus={props.integrationsStatus} integrationBusy={props.integrationBusy} prResult={props.prResult} prError={props.prError} handoffResult={props.handoffResult} handoffError={props.handoffError} onDownloadZip={() => void withBusy(props.onExportZip)} onCreateGitHubPR={(inVal) => void withBusy(() => props.onCreatePR(inVal))} onOpenIde={props.onOpenIde ? (ide) => void withBusy(() => props.onOpenIde!(ide)) : undefined} onConnectGitHub={props.onConnectGitHub} onSelectGitHubAccount={props.onSelectGitHubAccount} onBindGitRemote={props.onBindGitRemote} onSetDefaultIde={props.onSetDefaultIde} onClose={() => setExportOpen(false)} />
+      <ExportBundleModal isOpen={exportOpen} projectId={props.projectId} projectTitle={props.projectTitle} previewHtml={props.previewHtml} artifactFormat={props.artifactFormat} enablePresenter={props.artifactFormat ? props.artifactFormat === "slide-cms" : undefined} metadata={props.exportMetadata ?? null} isExporting={isExporting} initialSection={props.exportInitialSection} integrationsStatus={props.integrationsStatus} integrationBusy={props.integrationBusy} prResult={props.prResult} prError={props.prError} handoffResult={props.handoffResult} handoffError={props.handoffError} onDownloadZip={() => void withBusy(props.onExportZip)} onCreateGitHubPR={(inVal) => void withBusy(() => props.onCreatePR(inVal))} onOpenIde={props.onOpenIde ? (ide) => void withBusy(() => props.onOpenIde!(ide)) : undefined} onConnectGitHub={props.onConnectGitHub} onSelectGitHubAccount={props.onSelectGitHubAccount} onBindGitRemote={props.onBindGitRemote} onSetDefaultIde={props.onSetDefaultIde} onVerifyIdeCli={props.onVerifyIdeCli} onNavigatePluginInstall={props.onNavigatePluginInstall} onClose={() => setExportOpen(false)} />
     </>
   );
 };
@@ -232,15 +236,34 @@ export const HistoricalPreviewBanner: React.FC<{
   );
 };
 
+async function revertAndNotifyProjectState(
+  projectId: string | undefined,
+  snapId: string,
+  input: RevertSnapshotInput | undefined,
+  controller: ReturnType<typeof useSnapshotWorkspaceController>
+): Promise<void> {
+  if (!projectId) return;
+  await apiVersionSnapshot.revertSnapshot(projectId, snapId, input);
+  await controller.refreshData();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("cowok:project-state-invalidated", { detail: { projectId } }));
+  }
+}
+
 export const CanvasSnapshotDrawerAndModalHost: React.FC<{
   projectId?: string;
+  projectTitle?: string;
+  previewHtml?: string;
   artifactFormat?: "dag" | "slide-cms" | "md" | "assets" | "code";
   controller: ReturnType<typeof useSnapshotWorkspaceController>;
-}> = ({ projectId, artifactFormat, controller }) => (
+  onNavigatePluginInstall?: (installAction: string) => void;
+}> = ({ projectId, projectTitle, previewHtml, artifactFormat, controller, onNavigatePluginInstall }) => (
   <>
     <VersionHistoryDrawer
       isOpen={controller.isDrawerOpen}
       projectId={projectId}
+      projectTitle={projectTitle}
+      previewHtml={previewHtml}
       snapshots={controller.snapshots}
       turnSnapshots={controller.turnSnapshots}
       artifactFormat={artifactFormat}
@@ -257,7 +280,7 @@ export const CanvasSnapshotDrawerAndModalHost: React.FC<{
       isExportOpen={controller.exp.isExportOpen}
       onSetExportOpen={controller.exp.setIsExportOpen}
       onClose={() => controller.setIsDrawerOpen(false)}
-      onRevert={async (snapId, input) => { if (!projectId) return; await apiVersionSnapshot.revertSnapshot(projectId, snapId, input); await controller.refreshData(); }}
+      onRevert={(snapId, input) => revertAndNotifyProjectState(projectId, snapId, input, controller)}
       onCreateCheckpoint={controller.createManualCheckpoint}
       onPreviewTurn={controller.turn.handlePreviewTurn}
       onUndoTurn={(tSnap) => void controller.turn.handleUndoTurn(tSnap)}
@@ -269,6 +292,8 @@ export const CanvasSnapshotDrawerAndModalHost: React.FC<{
       onSelectGitHubAccount={controller.selectGitHubAccount}
       onBindGitRemote={controller.bindGitRemote}
       onSetDefaultIde={controller.setDefaultIde}
+      onVerifyIdeCli={controller.refreshIntegrations}
+      onNavigatePluginInstall={onNavigatePluginInstall}
     />
     <RevertConfirmModal
       isOpen={Boolean(controller.turn.turnRevertTarget)}
@@ -285,11 +310,13 @@ export const CanvasSnapshotDrawerAndModalHost: React.FC<{
 
 export interface CanvasSnapshotControlsProps {
   projectId?: string;
+  artifactFormat?: "dag" | "slide-cms" | "md" | "assets" | "code";
   onPreviewStateChange?: (previewTurn: ChatArtifactSnapshotResponse | null) => void;
 }
 
 export const CanvasSnapshotControls: React.FC<CanvasSnapshotControlsProps> = ({
   projectId,
+  artifactFormat,
   onPreviewStateChange,
 }) => {
   const { t } = useTranslation();
@@ -321,7 +348,7 @@ export const CanvasSnapshotControls: React.FC<CanvasSnapshotControlsProps> = ({
         )}
       </div>
       <HistoricalPreviewBanner activePreviewTurn={ctrl.turn.activePreviewTurn} onExit={ctrl.turn.handlePreviewTurn} />
-      <CanvasSnapshotDrawerAndModalHost projectId={projectId} controller={ctrl} />
+      <CanvasSnapshotDrawerAndModalHost projectId={projectId} artifactFormat={artifactFormat} controller={ctrl} />
     </>
   );
 };

@@ -69,6 +69,16 @@ body[data-stageshow-active="true"] > :not([data-stageshow-stage="true"]):not(.st
 [data-stageshow-slide="true"][data-slide-hidden="true"] {
   display: none !important;
 }
+[data-stageshow-slide="true"][data-slide-active="true"] {
+  display: flex !important;
+  flex-direction: column;
+  opacity: 1 !important;
+  visibility: visible !important;
+  position: relative !important;
+  inset: auto !important;
+  transform: none !important;
+  pointer-events: auto !important;
+}
 .stageshow-hud {
   position: fixed;
   right: 18px;
@@ -100,6 +110,11 @@ const STAGESHOW_PRESENTER_JS: &str = r#"
   var slides = Array.prototype.slice.call(
     document.querySelectorAll('section[data-slide], .slide, main > section, body > section')
   );
+  if (slides.length > 1) {
+    slides = slides.filter(function (el) {
+      return !slides.some(function (other) { return other !== el && el.contains(other); });
+    });
+  }
   if (!slides.length) {
     var wrapper = document.createElement('section');
     wrapper.setAttribute('data-slide', '1');
@@ -173,6 +188,80 @@ const STAGESHOW_PRESENTER_JS: &str = r#"
 })();
 "#;
 
+/// Parity allowlist of `data-cowok-motion` kinds supported identically across
+/// `COWOK_MOTION_RUNTIME_JS` / `COWOK_DECLARATIVE_MOTION_CSS` and `html-sandbox-bridge.ts`.
+pub const COWOK_PARITY_MOTION_KINDS: &[&str] = &[
+    "reveal",
+    "reveal-up",
+    "reveal-left",
+    "reveal-right",
+    "scale-in",
+    "stagger",
+    "tabs",
+    "beam",
+    "constellation",
+    "particles",
+    "aurora",
+    "spotlight",
+    "glow-border",
+    "tilt",
+    "tilt-3d",
+    "magnetic",
+    "parallax",
+    "scroll-progress",
+    "marquee",
+    "counter",
+    "pricing-toggle",
+    "modal-open",
+    "modal-close",
+    "hyperframes-play",
+    "hyperframes-scrubber",
+];
+
+/// Story 17.2 additive offline CSS (`<= 6KB` combined with `COWOK_MICRO_AND_ROLLING_JS`) covering:
+/// - Orthogonal CSS-var Multi-FX transform composition
+/// - `carousel-x` / `marquee-x` (Rolling ngang) & `sticky-stack-y` / `scroll-step-y` (Rolling down)
+/// - 24 Clean-Room MIT `data-cowok-micro` & `data-cowok-icon-anim` primitives
+/// - `@media (prefers-reduced-motion: reduce)` and `@media print` unwrap guarantees.
+pub const COWOK_MICRO_AND_ROLLING_CSS: &str = r#"
+[data-cowok-delay]{transition-delay:var(--cowok-fx-delay,0ms);animation-delay:var(--cowok-fx-delay,0ms)}
+[data-cowok-flow='carousel-x']{display:flex;gap:var(--cowok-carousel-gap,16px);overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px}
+[data-cowok-flow='carousel-x']>*{flex:0 0 auto;scroll-snap-align:var(--cowok-carousel-snap,start)}
+[data-cowok-flow='marquee-x']{overflow:hidden}
+[data-cowok-flow='marquee-x']>.cowok-marquee-track{display:flex;gap:var(--cowok-marquee-gap,16px);width:max-content;animation:cowok-exp-marquee var(--cowok-marquee-dur,24s) linear infinite}
+[data-cowok-flow='marquee-x']:hover>.cowok-marquee-track,[data-cowok-flow='marquee-x']:focus-within>.cowok-marquee-track,[data-cowok-flow='marquee-x'][data-cowok-editing='true']>.cowok-marquee-track{animation-play-state:paused}
+[data-cowok-flow='sticky-stack-y'],[data-cowok-flow='scroll-step-y']{display:flex;flex-direction:column;gap:var(--cowok-stack-step,20px);position:relative}
+[data-cowok-flow='sticky-stack-y']>*{position:sticky;top:var(--cowok-stack-top,64px)}
+[data-cowok-micro='tactile-press'],[data-cowok-micro='ripple-confirm']{transition:transform var(--cowok-fx-dur,150ms) cubic-bezier(.22,1,.36,1)}
+[data-cowok-micro='tactile-press']:active,[data-cowok-micro='ripple-confirm']:active{transform:scale(var(--cowok-press-scale,0.97))}
+[data-cowok-micro='copy-confirm'][data-copied='true']{transform:scale(1.03);transition:transform 200ms ease}
+[data-cowok-micro='hold-confirm']{position:relative;overflow:hidden}
+[data-cowok-micro='pill-glide'],[data-cowok-micro='floating-label'],[data-cowok-micro='disclosure-spring'],[data-cowok-micro='tooltip-pop'],[data-cowok-micro='toast-stack'],[data-cowok-micro='drawer-spring'],[data-cowok-micro='swipe-snap']{transition:transform var(--cowok-fx-dur,240ms) cubic-bezier(.16,1,.3,1),opacity 200ms ease}
+[data-cowok-micro='odometer-roll']{font-variant-numeric:tabular-nums;transition:transform var(--cowok-fx-dur,420ms) cubic-bezier(.16,1,.3,1),opacity 220ms ease}
+[data-cowok-micro='progress-spring']{transform-origin:0 50%;transition:transform var(--cowok-fx-dur,480ms) cubic-bezier(.16,1,.3,1)}
+[data-cowok-micro='validation-shake'][data-invalid='true']{animation:cowok-m-shake var(--cowok-fx-dur,320ms) ease}
+[data-cowok-micro='text-shimmer']{background-size:200% 100%;animation:cowok-m-shimmer var(--cowok-shimmer-dur,2.2s) linear infinite}
+[data-cowok-micro='delta-flash-up'],[data-cowok-micro='delta-flash-down']{animation:cowok-m-pulse var(--cowok-fx-dur,520ms) ease}
+[data-cowok-micro='status-ping']{animation:cowok-m-pulse var(--cowok-fx-dur,1.8s) ease-in-out infinite}
+[data-cowok-icon-anim='bell-ring']:hover svg{transform-origin:50% 15%;animation:cowok-i-bell var(--cowok-icon-dur,420ms) ease}
+[data-cowok-icon-anim='check-draw'] path{stroke-dasharray:48;animation:cowok-i-draw var(--cowok-icon-dur,360ms) ease forwards}
+[data-cowok-icon-anim='arrow-nudge']:hover svg{transform:translateX(3px);transition:transform var(--cowok-icon-dur,200ms) ease}
+[data-cowok-icon-anim='sparkle-pop']:hover svg{transform:scale(1.14) rotate(12deg);transition:transform var(--cowok-icon-dur,320ms) ease}
+[data-cowok-icon-anim='refresh-spin']:hover svg{transform:rotate(180deg);transition:transform var(--cowok-icon-dur,460ms) ease}
+[data-cowok-icon-anim='heart-pulse']:hover svg{animation:cowok-m-pulse var(--cowok-icon-dur,380ms) ease}
+@keyframes cowok-m-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+@keyframes cowok-m-shimmer{0%,100%{opacity:.72}50%{opacity:1}}
+@keyframes cowok-m-pulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.06);opacity:.86}}
+@keyframes cowok-i-bell{0%,100%{transform:rotate(0)}25%{transform:rotate(12deg)}75%{transform:rotate(-10deg)}}
+@keyframes cowok-i-draw{from{stroke-dashoffset:48}to{stroke-dashoffset:0}}
+@media (prefers-reduced-motion:reduce){[data-cowok-micro],[data-cowok-micro] *,[data-cowok-icon-anim],[data-cowok-icon-anim] *,[data-cowok-flow],[data-cowok-flow] *{animation:none!important;transition:none!important;transform:none!important;opacity:1!important}}
+@media print{[data-cowok-flow='sticky-stack-y']>*,[data-cowok-flow='carousel-x']{position:static!important;overflow:visible!important;flex-wrap:wrap!important}[data-cowok-flow='marquee-x']>.cowok-marquee-track{animation:none!important;flex-wrap:wrap!important;width:auto!important}[data-cowok-micro],[data-cowok-icon-anim],[data-cowok-flow]{opacity:1!important;transform:none!important;animation:none!important;transition:none!important}}
+"#;
+
+/// Story 17.2 compact offline JS runtime for `marquee-x`, `copy-confirm`, `odometer-roll`,
+/// and `data-cowok-delay` hydration (`<= 6KB` combined with `COWOK_MICRO_AND_ROLLING_CSS`).
+pub const COWOK_MICRO_AND_ROLLING_JS: &str = r#"(function(){var rm=typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;document.querySelectorAll('[data-cowok-delay]').forEach(function(el){var ms=Number(el.getAttribute('data-cowok-delay')||'0');if(isFinite(ms)&&ms>=0)el.style.setProperty('--cowok-fx-delay',Math.min(2000,ms)+'ms');});document.querySelectorAll('[data-cowok-flow="marquee-x"]').forEach(function(el){if(!el.querySelector('.cowok-marquee-track')&&el.children.length){var tr=document.createElement('div');tr.className='cowok-marquee-track';var orig=[].slice.call(el.children);orig.forEach(function(c){tr.appendChild(c);});if(!rm)orig.forEach(function(c){var cl=c.cloneNode(true);cl.setAttribute('aria-hidden','true');tr.appendChild(cl);});el.appendChild(tr);}});addEventListener('click',function(ev){var cp=ev.target&&ev.target.closest?ev.target.closest('[data-cowok-micro="copy-confirm"]'):null;if(cp){cp.setAttribute('data-copied','true');setTimeout(function(){cp.removeAttribute('data-copied');},1400);}},true);})();"#;
+
 const COWOK_DECLARATIVE_MOTION_CSS: &str = r#"
 html[data-cowok-motion-js='1'] [data-cowok-motion='reveal']:not(.cowok-in-view),html[data-cowok-motion-js='1'] [data-cowok-motion='reveal-up']:not(.cowok-in-view),html[data-cowok-motion-js='1'] [data-cowok-motion='stagger']:not(.cowok-in-view)>*{opacity:0.01;transform:translateY(14px)}
 [data-cowok-motion='reveal'],[data-cowok-motion='reveal-up'],[data-cowok-motion='stagger']>*{transition:opacity 480ms ease,transform 520ms cubic-bezier(.16,1,.3,1)}
@@ -182,7 +271,11 @@ html[data-cowok-motion-js='1'] [data-cowok-motion='reveal-right']:not(.cowok-in-
 html[data-cowok-motion-js='1'] [data-cowok-motion='scale-in']:not(.cowok-in-view){opacity:0.01;transform:scale(0.95)}
 [data-cowok-motion='reveal-left'],[data-cowok-motion='reveal-right'],[data-cowok-motion='scale-in']{transition:opacity 480ms ease,transform 520ms cubic-bezier(.16,1,.3,1)}
 [data-cowok-motion='reveal-left'].cowok-in-view,[data-cowok-motion='reveal-right'].cowok-in-view,[data-cowok-motion='scale-in'].cowok-in-view{opacity:1;transform:none}
-[data-cowok-motion='tilt'],[data-cowok-motion='tilt-3d']{transition:transform 200ms cubic-bezier(.16,1,.3,1);transform-style:preserve-3d;will-change:transform}
+[data-cowok-motion='tilt'],[data-cowok-motion='tilt-3d']{position:relative;transition:transform 200ms cubic-bezier(.16,1,.3,1);transform-style:preserve-3d;will-change:transform}
+[data-cowok-motion='tilt-3d']::after{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:radial-gradient(280px circle at var(--cowok-glare-x,50%) var(--cowok-glare-y,20%),rgba(255,255,255,0.22),transparent 65%);opacity:0;transition:opacity 200ms ease}
+[data-cowok-motion='tilt-3d']:hover::after{opacity:1}
+[data-cowok-motion='magnetic']{transition:transform 180ms cubic-bezier(.16,1,.3,1);will-change:transform}
+[data-cowok-motion='parallax']{will-change:transform;transition:transform 90ms linear}
 [data-cowok-motion='spotlight']{background-image:radial-gradient(280px circle at var(--mx,var(--cowok-spot-x,50%)) var(--my,var(--cowok-spot-y,50%)),rgba(0,87,255,0.12),transparent 72%)}
 [data-cowok-motion='beam']{animation:cowok-exp-beam 3.2s ease-in-out infinite}
 [data-cowok-motion='beam'] path,[data-cowok-motion='beam'] line{stroke-dasharray:8 6;animation:cowok-exp-svg-flow 2.4s linear infinite}
@@ -191,18 +284,48 @@ html[data-cowok-motion-js='1'] [data-cowok-motion='scale-in']:not(.cowok-in-view
 [data-cowok-motion='marquee']:hover>.cowok-marquee-track{animation-play-state:paused}
 [data-cowok-motion='scroll-progress']{position:fixed;top:0;left:0;right:0;height:3px;z-index:9998;transform-origin:0 50%;transform:scaleX(var(--cowok-scroll-progress,0));pointer-events:none}
 [data-cowok-motion='glow-border']{box-shadow:0 0 0 1px rgba(0,87,255,0.22),0 14px 36px -14px rgba(0,87,255,0.18)}
-[data-cowok-modal]:not([data-open='true']),[data-cowok-modal][hidden]{display:none!important}
+[data-cowok-motion='hyperframes-scrubber']:focus-visible{outline:2px solid var(--action-primary,#0057FF);outline-offset:2px}
+[data-cowok-modal]:not([data-open='true']),[data-cowok-modal][data-open='false'],[data-cowok-modal][hidden]{display:none!important}
 @keyframes cowok-exp-beam{0%,100%{opacity:.78;transform:translateY(0)}50%{opacity:1;transform:translateY(-2px)}}
 @keyframes cowok-exp-svg-flow{0%{stroke-dashoffset:28}100%{stroke-dashoffset:0}}
 @keyframes cowok-exp-marquee{0%{transform:translateX(0)}100%{transform:translateX(-50%)}}
 @media (prefers-reduced-motion:reduce){[data-cowok-motion],[data-cowok-motion] *{animation:none!important;transition:none!important;transform:none!important;opacity:1!important}}
+@media print{html [data-cowok-motion],html [data-cowok-motion]>*,html [data-cowok-motion] *,[data-hf-reveal]{opacity:1!important;transform:none!important;transition:none!important;animation:none!important}[data-cowok-modal]{display:none!important}}
 "#;
 
-const COWOK_MOTION_RUNTIME_JS: &str = r#"
+pub const COWOK_MOTION_RUNTIME_JS: &str = r#"
 (function(){
   document.documentElement.setAttribute('data-cowok-motion-js','1');
-  var reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var rmQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  var reduced = Boolean(rmQuery && rmQuery.matches);
   var parallaxEls = [];
+  var activeRafIds = [];
+  function trackRaf(id) { if (id) activeRafIds.push(id); return id; }
+  function cancelAllMotionRafs() {
+    if (typeof cancelAnimationFrame === 'function') {
+      while (activeRafIds.length > 0) cancelAnimationFrame(activeRafIds.pop());
+    } else {
+      activeRafIds.length = 0;
+    }
+  }
+  if (rmQuery && typeof rmQuery.addEventListener === 'function') {
+    rmQuery.addEventListener('change', function(ev) {
+      reduced = Boolean(ev && ev.matches);
+      if (reduced) cancelAllMotionRafs();
+    });
+  }
+  document.addEventListener('visibilitychange', function() {
+    if (document.hidden) cancelAllMotionRafs();
+  });
+  function revealForPrint() {
+    document.querySelectorAll('[data-cowok-motion],[data-hf-reveal]').forEach(function(el){
+      el.classList.add('cowok-in-view');
+      el.style.opacity = '1';
+      el.style.transform = 'none';
+    });
+    document.querySelectorAll('[data-cowok-motion="counter"]').forEach(runCounter);
+  }
+  window.addEventListener('beforeprint', revealForPrint);
   function runCounter(el) {
     if (el.getAttribute('data-cowok-counted') === '1') return;
     el.setAttribute('data-cowok-counted', '1');
@@ -215,14 +338,78 @@ const COWOK_MOTION_RUNTIME_JS: &str = r#"
     var start = performance.now ? performance.now() : Date.now();
     var dur = 760;
     function step(now) {
+      if (document.hidden || reduced) { cancelAllMotionRafs(); el.textContent = String(targetVal) + suffix; return; }
       var t = Math.min(1, ((now || Date.now()) - start) / dur);
       var eased = 1 - Math.pow(1 - t, 3);
       var val = Math.round(targetVal * eased);
       el.textContent = String(t >= 1 ? targetVal : val) + suffix;
-      if (t < 1 && typeof requestAnimationFrame === 'function') requestAnimationFrame(step);
+      if (t < 1 && typeof requestAnimationFrame === 'function') trackRaf(requestAnimationFrame(step));
     }
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(step);
+    if (typeof requestAnimationFrame === 'function') trackRaf(requestAnimationFrame(step));
     else el.textContent = String(targetVal) + suffix;
+  }
+  function syncStoryboardProgress(stage, rawPct) {
+    var host = stage || document;
+    var pct = Math.max(0, Math.min(100, Math.round(Number(rawPct) || 0)));
+    if (host.style && host.style.setProperty) host.style.setProperty('--cowok-hf-progress', (pct / 100).toFixed(3));
+    if (host.setAttribute) host.setAttribute('data-cowok-progress', String(pct));
+    host.querySelectorAll('[data-cowok-motion="hyperframes-scrubber"],[role="slider"]').forEach(function(sc){
+      sc.setAttribute('aria-valuenow', String(pct));
+      if (sc.tagName === 'INPUT') sc.value = String(pct);
+    });
+    var frames = host.querySelectorAll('[data-cowok-frame],[data-hf-frame],[data-cowok-scene]');
+    if (frames.length > 0) {
+      var activeIdx = 0;
+      for (var fi = 0; fi < frames.length; fi++) {
+        var fp = Number(frames[fi].getAttribute('data-cowok-frame') || frames[fi].getAttribute('data-hf-frame') || (frames.length > 1 ? Math.round((fi / (frames.length - 1)) * 100) : 0));
+        if (pct >= fp) activeIdx = fi;
+      }
+      for (var fj = 0; fj < frames.length; fj++) {
+        var isCur = fj === activeIdx;
+        frames[fj].setAttribute('data-active', String(isCur));
+        if (isCur) frames[fj].removeAttribute('hidden');
+        else frames[fj].hidden = true;
+      }
+    }
+  }
+  function toggleHyperframesPlay(btn) {
+    var stage = (btn.closest && btn.closest('[data-cowok-storyboard],[data-hf-stage]')) || document;
+    var playing = btn.getAttribute('data-playing') === 'true';
+    if (reduced) {
+      syncStoryboardProgress(stage, 100);
+      btn.setAttribute('data-playing', 'false');
+      btn.setAttribute('aria-pressed', 'false');
+      return;
+    }
+    if (playing) {
+      btn.setAttribute('data-playing', 'false');
+      btn.setAttribute('aria-pressed', 'false');
+      cancelAllMotionRafs();
+      return;
+    }
+    btn.setAttribute('data-playing', 'true');
+    btn.setAttribute('aria-pressed', 'true');
+    var startTs = performance.now ? performance.now() : Date.now();
+    var dur = 1200;
+    function stepPlay(nowTs) {
+      if (btn.getAttribute('data-playing') !== 'true' || document.hidden || reduced) {
+        cancelAllMotionRafs();
+        btn.setAttribute('data-playing', 'false');
+        btn.setAttribute('aria-pressed', 'false');
+        return;
+      }
+      var p = Math.min(1, ((nowTs || Date.now()) - startTs) / dur);
+      syncStoryboardProgress(stage, Math.round(p * 100));
+      if (p < 1 && typeof requestAnimationFrame === 'function') {
+        trackRaf(requestAnimationFrame(stepPlay));
+      } else {
+        btn.setAttribute('data-playing', 'false');
+        btn.setAttribute('aria-pressed', 'false');
+      }
+    }
+    syncStoryboardProgress(stage, 0);
+    if (typeof requestAnimationFrame === 'function') trackRaf(requestAnimationFrame(stepPlay));
+    else { syncStoryboardProgress(stage, 100); btn.setAttribute('data-playing', 'false'); btn.setAttribute('aria-pressed', 'false'); }
   }
   document.querySelectorAll('[data-cowok-motion]').forEach(function(el){
     var kind = String(el.getAttribute('data-cowok-motion') || '').toLowerCase();
@@ -243,6 +430,15 @@ const COWOK_MOTION_RUNTIME_JS: &str = r#"
         var cio = new IntersectionObserver(function(es){ es.forEach(function(e){ if (e.isIntersecting) { runCounter(el); cio.disconnect(); } }); }, { threshold: 0.1 });
         cio.observe(el);
         setTimeout(function(){ runCounter(el); }, 450);
+      }
+    }
+    if (kind === 'hyperframes-scrubber') {
+      if (el.tagName !== 'INPUT') {
+        if (!el.getAttribute('role')) el.setAttribute('role', 'slider');
+        if (!el.getAttribute('tabindex')) el.setAttribute('tabindex', '0');
+        if (!el.getAttribute('aria-valuemin')) el.setAttribute('aria-valuemin', '0');
+        if (!el.getAttribute('aria-valuemax')) el.setAttribute('aria-valuemax', '100');
+        if (!el.getAttribute('aria-valuenow')) el.setAttribute('aria-valuenow', '0');
       }
     }
     if (!reduced && kind === 'parallax') parallaxEls.push(el);
@@ -287,15 +483,20 @@ const COWOK_MOTION_RUNTIME_JS: &str = r#"
         });
         host.addEventListener('pointerleave', function(){ pointer.x = -9999; pointer.y = -9999; });
         var phase = 0;
+        var csFx = getComputedStyle(el);
+        var secCol = (csFx.getPropertyValue('--action-secondary') || csFx.getPropertyValue('--accent-secondary') || '').trim();
+        var priCol = (csFx.getPropertyValue('--action-primary') || '').trim();
+        var dotPri = priCol || 'rgba(0,87,255,0.88)';
+        var dotSec = secCol || 'rgba(14,165,233,0.88)';
         var tick = function(){
-          if (document.hidden) { if (!reduced) requestAnimationFrame(tick); return; }
+          if (document.hidden || reduced) { cancelAllMotionRafs(); return; }
           ctx.clearRect(0, 0, w, h);
           phase += 0.016;
           if (kind === 'aurora') {
             var gx = w * (0.35 + 0.18 * Math.sin(phase * 0.7));
             var gy = h * (0.45 + 0.15 * Math.cos(phase * 0.5));
             var g = ctx.createRadialGradient(gx, gy, 20, gx, gy, Math.max(w, h) * 0.55);
-            g.addColorStop(0, 'rgba(0,87,255,0.16)'); g.addColorStop(0.55, 'rgba(232,154,53,0.10)'); g.addColorStop(1, 'rgba(247,245,240,0)');
+            g.addColorStop(0, 'rgba(0,87,255,0.22)'); g.addColorStop(0.55, 'rgba(14,165,233,0.16)'); g.addColorStop(1, 'rgba(247,245,240,0)');
             ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
           }
           for (var a = 0; a < nodes.length; a++) {
@@ -305,24 +506,43 @@ const COWOK_MOTION_RUNTIME_JS: &str = r#"
               if (pointer.x > 0 && pd2 > 16 && pd2 < 32000) { n.x += pdx * 0.012; n.y += pdy * 0.012; }
               n.x = (n.x + n.vx + w) % w; n.y = (n.y + n.vy + h) % h;
             }
-            ctx.fillStyle = a % 3 === 0 ? 'rgba(232,154,53,0.75)' : 'rgba(0,87,255,0.68)';
-            ctx.beginPath(); ctx.arc(n.x, n.y, 2.4, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = a % 3 === 0 ? dotSec : dotPri;
+            ctx.beginPath(); ctx.arc(n.x, n.y, 2.6, 0, Math.PI * 2); ctx.fill();
             for (var b = a + 1; b < nodes.length; b++) {
-              var m = nodes[b], dx = n.x - m.x, dy = n.y - m.y;
-              if (dx * dx + dy * dy < 18500) {
-                ctx.strokeStyle = 'rgba(0,87,255,0.18)'; ctx.lineWidth = 1;
+              var m = nodes[b], dx = n.x - m.x, dy = n.y - m.y, d2 = dx * dx + dy * dy;
+              if (d2 < 18500) {
+                ctx.strokeStyle = 'rgba(0,87,255,' + ((1 - d2 / 18500) * 0.36).toFixed(3) + ')'; ctx.lineWidth = 1.15;
                 ctx.beginPath(); ctx.moveTo(n.x, n.y); ctx.lineTo(m.x, m.y); ctx.stroke();
               }
             }
           }
-          if (!reduced && typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
+          if (!reduced && typeof requestAnimationFrame === 'function') trackRaf(requestAnimationFrame(tick));
         };
         tick();
       }
     }
   });
+  window.addEventListener('input', function(ev){
+    var sc = ev.target && ev.target.closest ? ev.target.closest('[data-cowok-motion="hyperframes-scrubber"]') : null;
+    if (sc) {
+      var st = (sc.closest && sc.closest('[data-cowok-storyboard],[data-hf-stage]')) || document;
+      syncStoryboardProgress(st, sc.value || sc.getAttribute('aria-valuenow') || 0);
+    }
+  }, true);
   window.addEventListener('click', function(ev){
     var target = ev.target;
+    var playBtn = target && target.closest ? target.closest('[data-cowok-motion="hyperframes-play"],[data-hf-action="replay"]') : null;
+    if (playBtn) toggleHyperframesPlay(playBtn);
+    var scrubEl = target && target.closest ? target.closest('[data-cowok-motion="hyperframes-scrubber"]') : null;
+    if (scrubEl && scrubEl.tagName !== 'INPUT') {
+      var stHost = (scrubEl.closest && scrubEl.closest('[data-cowok-storyboard],[data-hf-stage]')) || document;
+      var sr = scrubEl.getBoundingClientRect ? scrubEl.getBoundingClientRect() : null;
+      var cur = Number(scrubEl.getAttribute('aria-valuenow') || '0') || 0;
+      var nextVal = (sr && sr.width > 0 && typeof ev.clientX === 'number')
+        ? Math.round(((ev.clientX - sr.left) / sr.width) * 100)
+        : ((cur + 10) > 100 ? 0 : cur + 10);
+      syncStoryboardProgress(stHost, nextVal);
+    }
     var tabBtn = target && target.closest ? target.closest('[data-cowok-tab]') : null;
     if (tabBtn) {
       var tabId = tabBtn.getAttribute('data-cowok-tab');
@@ -343,8 +563,11 @@ const COWOK_MOTION_RUNTIME_JS: &str = r#"
     }
     var accBtn = target && target.closest ? target.closest('[data-cowok-accordion-trigger]') : null;
     if (accBtn) {
-      var accKey = accBtn.getAttribute('data-cowok-accordion-trigger');
-      var accPanel = document.querySelector('[data-cowok-accordion-panel="' + String(accKey || '') + '"]');
+      var accKey = (accBtn.getAttribute('data-cowok-accordion-trigger') || '').trim();
+      var escAcc = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+        ? CSS.escape(accKey)
+        : String(accKey).replace(/(["\\])/g, '\\$1');
+      var accPanel = accKey ? document.querySelector('[data-cowok-accordion-panel="' + escAcc + '"]') : null;
       if (accPanel) { accPanel.hidden = !accPanel.hidden; accBtn.setAttribute('aria-expanded', String(!accPanel.hidden)); }
     }
     var pricingBtn = target && target.closest ? target.closest('[data-cowok-motion="pricing-toggle"],[data-cowok-billing]') : null;
@@ -359,34 +582,83 @@ const COWOK_MOTION_RUNTIME_JS: &str = r#"
         b.classList.toggle('active', isOn);
         b.classList.toggle('is-active', isOn);
       });
-      document.querySelectorAll('[data-cowok-price-annual],[data-cowok-price],[data-annual],[data-monthly]').forEach(function(p){
+      document.querySelectorAll('[data-cowok-billing-label],[data-cowok-label-annual],[data-cowok-label-monthly]').forEach(function(lbl){
+        var txt = lbl.getAttribute(annual ? 'data-cowok-label-annual' : 'data-cowok-label-monthly');
+        if (txt !== null) lbl.textContent = txt;
+      });
+      document.querySelectorAll('[data-cowok-price-annual],[data-cowok-price-monthly],[data-cowok-price],[data-annual],[data-monthly]').forEach(function(p){
+        if (String(p.getAttribute('data-cowok-motion') || '').trim().toLowerCase() === 'pricing-toggle' || p.hasAttribute('data-cowok-billing')) return;
         var nv = p.getAttribute(annual ? 'data-cowok-price-annual' : 'data-cowok-price-monthly') || p.getAttribute(annual ? 'data-annual' : 'data-monthly');
         if (nv !== null) p.textContent = nv;
       });
     }
-    var openBtn = target && target.closest ? target.closest('[data-cowok-modal-open]') : null;
+    var openBtn = target && target.closest ? target.closest('[data-cowok-modal-open],[data-cowok-motion="modal-open"]') : null;
     if (openBtn) {
-      var mid = openBtn.getAttribute('data-cowok-modal-open') || '';
-      var mEl = (mid.charAt(0) === '#' || mid.charAt(0) === '.' ? document.querySelector(mid) : null) || document.querySelector('[data-cowok-modal="' + mid + '"]') || document.querySelector('[data-cowok-modal]');
-      if (mEl) { mEl.removeAttribute('hidden'); mEl.setAttribute('data-open', 'true'); }
+      var mid = (openBtn.getAttribute('data-cowok-modal-open') || openBtn.getAttribute('data-cowok-target') || '').trim();
+      if (mid) {
+        var normMid = mid.replace(/^[#.]+/, '');
+        var escRaw = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+          ? CSS.escape(mid)
+          : String(mid).replace(/(["\\])/g, '\\$1');
+        var escNorm = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+          ? CSS.escape(normMid)
+          : String(normMid).replace(/(["\\])/g, '\\$1');
+        var mEl = (mid.charAt(0) === '#' && normMid ? document.getElementById(normMid) : (mid.charAt(0) === '.' && normMid ? document.querySelector('.' + escNorm) : null))
+          || document.querySelector('[data-cowok-modal="' + escRaw + '"]')
+          || (normMid ? document.querySelector('[data-cowok-modal="' + escNorm + '"]') : null);
+        if (mEl) { mEl.removeAttribute('hidden'); mEl.setAttribute('data-open', 'true'); mEl.setAttribute('aria-hidden', 'false'); }
+      }
     }
     var closeBtn = target && target.closest ? target.closest('[data-cowok-modal-close],[data-cowok-motion="modal-close"]') : null;
     if (closeBtn) {
       var hm = closeBtn.closest('[data-cowok-modal]');
-      if (hm) { hm.setAttribute('data-open', 'false'); hm.hidden = true; }
+      if (hm) { hm.setAttribute('data-open', 'false'); hm.setAttribute('aria-hidden', 'true'); hm.hidden = true; }
     } else if (target && target.hasAttribute && target.hasAttribute('data-cowok-modal')) {
-      target.setAttribute('data-open', 'false'); target.hidden = true;
+      target.setAttribute('data-open', 'false'); target.setAttribute('aria-hidden', 'true'); target.hidden = true;
     }
     var navEl = target && target.closest ? target.closest('[data-cowok-nav]') : null;
     if (navEl && navEl.tagName !== 'A') {
-      var navId = String(navEl.getAttribute('data-cowok-nav') || '').replace(/^#/, '');
-      var dest = navId ? document.getElementById(navId) : null;
-      if (dest && dest.scrollIntoView) dest.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth' });
+      var navId = String(navEl.getAttribute('data-cowok-nav') || '').replace(/^#/, '').trim();
+      if (navId) {
+        var escNav = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+          ? CSS.escape(navId)
+          : navId.replace(/(["\\])/g, '\\$1');
+        var navModal = document.querySelector('[data-cowok-modal="' + escNav + '"]');
+        var dest = document.getElementById(navId);
+        if (navModal) {
+          navModal.removeAttribute('hidden');
+          navModal.setAttribute('data-open', 'true');
+          navModal.setAttribute('aria-hidden', 'false');
+        } else if (dest && dest.hasAttribute('data-cowok-modal')) {
+          dest.removeAttribute('hidden');
+          dest.setAttribute('data-open', 'true');
+          dest.setAttribute('aria-hidden', 'false');
+        } else if (dest && dest.scrollIntoView) {
+          dest.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth' });
+        }
+      }
     }
   }, true);
   window.addEventListener('keydown', function(ev){
+    var sc = ev.target && ev.target.closest ? ev.target.closest('[data-cowok-motion="hyperframes-scrubber"],[role="slider"]') : null;
+    if (sc) {
+      var stHost = (sc.closest && sc.closest('[data-cowok-storyboard],[data-hf-stage]')) || document;
+      var minV = Number(sc.getAttribute('aria-valuemin') || '0') || 0;
+      var maxV = Number(sc.getAttribute('aria-valuemax') || '100') || 100;
+      var curV = Number(sc.getAttribute('aria-valuenow') || sc.value || '0') || 0;
+      var step = ev.shiftKey ? 10 : 5;
+      if (ev.key === 'ArrowLeft') { ev.preventDefault(); syncStoryboardProgress(stHost, Math.max(minV, curV - step)); }
+      else if (ev.key === 'ArrowRight') { ev.preventDefault(); syncStoryboardProgress(stHost, Math.min(maxV, curV + step)); }
+      else if (ev.key === 'Home') { ev.preventDefault(); syncStoryboardProgress(stHost, minV); }
+      else if (ev.key === 'End') { ev.preventDefault(); syncStoryboardProgress(stHost, maxV); }
+      else if (ev.key === ' ' || ev.code === 'Space' || ev.key === 'Enter') {
+        ev.preventDefault();
+        var pb = stHost.querySelector('[data-cowok-motion="hyperframes-play"],[data-hf-action="replay"]');
+        if (pb) toggleHyperframesPlay(pb);
+      }
+    }
     if (ev.key === 'Escape') {
-      document.querySelectorAll('[data-cowok-modal][data-open="true"]').forEach(function(m){ m.setAttribute('data-open', 'false'); m.hidden = true; });
+      document.querySelectorAll('[data-cowok-modal][data-open="true"]').forEach(function(m){ m.setAttribute('data-open', 'false'); m.setAttribute('aria-hidden', 'true'); m.hidden = true; });
     }
   });
   function updateScroll() {
@@ -421,6 +693,246 @@ pub enum ExportBundlerError {
     InvalidInput(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportInteractiveContractDefect {
+    pub code: String,
+    pub selector: String,
+    pub control_kind: String,
+    pub message: String,
+}
+
+/// Static pre-finalize validator for `data-cowok-motion` allowlist parity and control-to-target
+/// pairing invariants (used by both `bundle_offline_html` and `plugin_host::motion_qc::InteractiveContractLinter`).
+pub fn check_export_interactive_contracts(html: &str) -> Vec<ExportInteractiveContractDefect> {
+    use markup5ever_rcdom::{Handle, NodeData};
+
+    #[derive(Default)]
+    struct ScanState {
+        motion_kinds: Vec<(String, String)>,
+        modal_opens: Vec<String>,
+        modal_targets: Vec<String>,
+        tab_triggers: Vec<(usize, String)>,
+        tab_panels: Vec<(usize, String)>,
+        acc_triggers: Vec<String>,
+        acc_panels: Vec<String>,
+        has_pricing_toggle: bool,
+        has_price_target: bool,
+        has_scrubber: bool,
+        has_hf_frame: bool,
+        scrubbers_missing_a11y: Vec<String>,
+        next_tab_group: usize,
+    }
+
+    fn attr_val(attrs: &[html5ever::Attribute], name: &str) -> Option<String> {
+        attrs
+            .iter()
+            .find(|a| AsRef::<str>::as_ref(&a.name.local).eq_ignore_ascii_case(name))
+            .map(|a| a.value.to_string())
+    }
+
+    fn walk(handle: &Handle, current_tab_group: usize, st: &mut ScanState) {
+        let mut child_tab_group = current_tab_group;
+        if let NodeData::Element { name, attrs, .. } = &handle.data {
+            let tag = AsRef::<str>::as_ref(&name.local).to_ascii_lowercase();
+            let attrs_ref = attrs.borrow();
+            let motion = attr_val(&attrs_ref, "data-cowok-motion");
+            if let Some(ref raw_kind) = motion {
+                let kind = raw_kind.trim().to_ascii_lowercase();
+                st.motion_kinds.push((tag.clone(), kind.clone()));
+                if kind == "tabs" {
+                    st.next_tab_group += 1;
+                    child_tab_group = st.next_tab_group;
+                } else if kind == "pricing-toggle" {
+                    st.has_pricing_toggle = true;
+                } else if kind == "hyperframes-scrubber" {
+                    st.has_scrubber = true;
+                    let is_range = tag == "input"
+                        && attr_val(&attrs_ref, "type")
+                            .is_some_and(|t| t.trim().eq_ignore_ascii_case("range"));
+                    if !is_range {
+                        let has_slider = attr_val(&attrs_ref, "role")
+                            .is_some_and(|v| v.trim().eq_ignore_ascii_case("slider"));
+                        let has_tabindex =
+                            attr_val(&attrs_ref, "tabindex").is_some_and(|v| v.trim() == "0");
+                        let has_min = attr_val(&attrs_ref, "aria-valuemin")
+                            .is_some_and(|v| !v.trim().is_empty());
+                        let has_max = attr_val(&attrs_ref, "aria-valuemax")
+                            .is_some_and(|v| !v.trim().is_empty());
+                        let has_now = attr_val(&attrs_ref, "aria-valuenow")
+                            .is_some_and(|v| !v.trim().is_empty());
+                        if !(has_slider && has_tabindex && has_min && has_max && has_now) {
+                            st.scrubbers_missing_a11y
+                                .push(format!("{tag}[data-cowok-motion=\"hyperframes-scrubber\"]"));
+                        }
+                    }
+                }
+            }
+            if attr_val(&attrs_ref, "data-cowok-frame").is_some()
+                || attr_val(&attrs_ref, "data-hf-frame").is_some()
+                || attr_val(&attrs_ref, "data-cowok-scene").is_some()
+                || attr_val(&attrs_ref, "data-hf-stage").is_some()
+                || attr_val(&attrs_ref, "data-cowok-storyboard").is_some()
+            {
+                st.has_hf_frame = true;
+            }
+            if let Some(mid) = attr_val(&attrs_ref, "data-cowok-modal-open") {
+                st.modal_opens.push(mid.trim().to_string());
+            } else if motion
+                .as_deref()
+                .is_some_and(|m| m.trim().eq_ignore_ascii_case("modal-open"))
+            {
+                let tid = attr_val(&attrs_ref, "data-cowok-target")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                st.modal_opens.push(tid);
+            }
+            if let Some(mid) = attr_val(&attrs_ref, "data-cowok-modal") {
+                st.modal_targets.push(mid.trim().to_string());
+            }
+            if let Some(tid) = attr_val(&attrs_ref, "data-cowok-tab") {
+                st.tab_triggers
+                    .push((child_tab_group, tid.trim().to_string()));
+            }
+            if let Some(pid) = attr_val(&attrs_ref, "data-cowok-tab-panel")
+                .or_else(|| attr_val(&attrs_ref, "data-cowok-panel"))
+            {
+                st.tab_panels
+                    .push((child_tab_group, pid.trim().to_string()));
+            }
+            if let Some(aid) = attr_val(&attrs_ref, "data-cowok-accordion-trigger") {
+                st.acc_triggers.push(aid.trim().to_string());
+            }
+            if let Some(apid) = attr_val(&attrs_ref, "data-cowok-accordion-panel") {
+                st.acc_panels.push(apid.trim().to_string());
+            }
+            if attr_val(&attrs_ref, "data-cowok-billing").is_some() {
+                st.has_pricing_toggle = true;
+            }
+            if attr_val(&attrs_ref, "data-cowok-price-annual").is_some()
+                || attr_val(&attrs_ref, "data-cowok-price-monthly").is_some()
+                || attr_val(&attrs_ref, "data-annual").is_some()
+                || attr_val(&attrs_ref, "data-monthly").is_some()
+            {
+                // Avoid counting the toggle host's own `data-annual` attribute as a price target.
+                if !motion
+                    .as_deref()
+                    .is_some_and(|m| m.trim().eq_ignore_ascii_case("pricing-toggle"))
+                {
+                    st.has_price_target = true;
+                }
+            }
+        }
+        for child in handle.children.borrow().iter() {
+            walk(child, child_tab_group, st);
+        }
+    }
+
+    let dom = crate::patcher::parse_html5_dom(html);
+    let mut st = ScanState::default();
+    walk(&dom.document, 0, &mut st);
+
+    let mut defects = Vec::new();
+    for (tag, kind) in &st.motion_kinds {
+        if !COWOK_PARITY_MOTION_KINDS.contains(&kind.as_str()) {
+            defects.push(ExportInteractiveContractDefect {
+                code: "UNPAIRED_TARGET".to_string(),
+                selector: format!("{tag}[data-cowok-motion=\"{kind}\"]"),
+                control_kind: kind.clone(),
+                message: format!(
+                    "Unsupported data-cowok-motion kind '{kind}' not in parity runtime allowlist"
+                ),
+            });
+        }
+        if kind == "hyperframes-play" && !st.has_scrubber && !st.has_hf_frame {
+            defects.push(ExportInteractiveContractDefect {
+                code: "UNPAIRED_TARGET".to_string(),
+                selector: format!("{tag}[data-cowok-motion=\"hyperframes-play\"]"),
+                control_kind: "hyperframes-play".to_string(),
+                message: "hyperframes-play requires a paired hyperframes-scrubber or storyboard frame target".to_string(),
+            });
+        }
+    }
+
+    for sel in &st.scrubbers_missing_a11y {
+        defects.push(ExportInteractiveContractDefect {
+            code: "MISSING_REDUCED_MOTION_A11Y".to_string(),
+            selector: sel.clone(),
+            control_kind: "hyperframes-scrubber".to_string(),
+            message: "hyperframes-scrubber must declare role=\"slider\", tabindex=\"0\", aria-valuemin, aria-valuemax, and aria-valuenow (or use <input type=\"range\">)".to_string(),
+        });
+    }
+
+    for mid in &st.modal_opens {
+        let norm = mid.trim_start_matches(['#', '.']);
+        let paired = !mid.is_empty()
+            && !norm.is_empty()
+            && st.modal_targets.iter().any(|t| {
+                let t_norm = t.trim_start_matches(['#', '.']);
+                t == mid || t == norm || (!t_norm.is_empty() && t_norm == norm)
+            });
+        if !paired {
+            defects.push(ExportInteractiveContractDefect {
+                code: "UNPAIRED_TARGET".to_string(),
+                selector: format!("[data-cowok-modal-open=\"{mid}\"]"),
+                control_kind: "modal-open".to_string(),
+                message: if mid.is_empty() {
+                    "Modal trigger [data-cowok-modal-open] must declare a non-empty target id"
+                        .to_string()
+                } else {
+                    format!(
+                        "Modal trigger '{mid}' has no matching [data-cowok-modal=\"{mid}\"] target"
+                    )
+                },
+            });
+        }
+    }
+
+    if st.has_pricing_toggle && !st.has_price_target {
+        defects.push(ExportInteractiveContractDefect {
+            code: "UNPAIRED_TARGET".to_string(),
+            selector: "[data-cowok-motion=\"pricing-toggle\"]".to_string(),
+            control_kind: "pricing-toggle".to_string(),
+            message: "pricing-toggle requires at least one price target ([data-cowok-price-annual]/[data-cowok-price-monthly] or [data-annual]/[data-monthly])".to_string(),
+        });
+    }
+
+    for (group_id, tid) in &st.tab_triggers {
+        let matched = !tid.is_empty()
+            && if *group_id == 0 {
+                st.tab_panels.iter().any(|(_, pid)| pid == tid)
+            } else {
+                st.tab_panels
+                    .iter()
+                    .any(|(pg, pid)| pg == group_id && pid == tid)
+            };
+        if !matched {
+            defects.push(ExportInteractiveContractDefect {
+                code: "UNPAIRED_TARGET".to_string(),
+                selector: format!("[data-cowok-tab=\"{tid}\"]"),
+                control_kind: "tabs".to_string(),
+                message: format!("Tab trigger '{tid}' has no matching [data-cowok-tab-panel=\"{tid}\"] or [data-cowok-panel=\"{tid}\"] in its tabs container"),
+            });
+        }
+    }
+
+    for aid in &st.acc_triggers {
+        if aid.is_empty() || !st.acc_panels.iter().any(|p| p == aid) {
+            defects.push(ExportInteractiveContractDefect {
+                code: "UNPAIRED_TARGET".to_string(),
+                selector: format!("[data-cowok-accordion-trigger=\"{aid}\"]"),
+                control_kind: "accordion".to_string(),
+                message: format!(
+                    "Accordion trigger '{aid}' has no matching [data-cowok-accordion-panel=\"{aid}\"]"
+                ),
+            });
+        }
+    }
+
+    defects
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OfflineHtmlInput {
@@ -430,16 +942,12 @@ pub struct OfflineHtmlInput {
     pub inline_css: Option<String>,
     #[serde(default)]
     pub cas_assets: BTreeMap<String, String>,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub enable_presenter: bool,
     #[serde(default)]
     pub enable_motion_runtime: Option<bool>,
     #[serde(default)]
     pub max_bytes: Option<usize>,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -598,6 +1106,14 @@ pub fn build_offline_csp_header_with_motion(
     enable_presenter: bool,
     enable_motion_runtime: bool,
 ) -> String {
+    build_offline_csp_header_full(enable_presenter, enable_motion_runtime, false)
+}
+
+pub fn build_offline_csp_header_full(
+    enable_presenter: bool,
+    enable_motion_runtime: bool,
+    enable_micro_runtime: bool,
+) -> String {
     let mut script_hashes: Vec<String> = Vec::new();
     if enable_presenter {
         let digest = sha256_bytes(STAGESHOW_PRESENTER_JS.as_bytes());
@@ -607,10 +1123,17 @@ pub fn build_offline_csp_header_with_motion(
         let digest = sha256_bytes(COWOK_MOTION_RUNTIME_JS.as_bytes());
         script_hashes.push(format!("'sha256-{}'", encode_base64(&digest)));
     }
+    if enable_micro_runtime {
+        let digest = sha256_bytes(COWOK_MICRO_AND_ROLLING_JS.as_bytes());
+        script_hashes.push(format!("'sha256-{}'", encode_base64(&digest)));
+    }
     if script_hashes.is_empty() {
         format!("{OFFLINE_CSP_CONTENT} script-src 'none';")
     } else {
-        format!("{OFFLINE_CSP_CONTENT} script-src {};", script_hashes.join(" "))
+        format!(
+            "{OFFLINE_CSP_CONTENT} script-src {};",
+            script_hashes.join(" ")
+        )
     }
 }
 
@@ -1587,12 +2110,50 @@ pub fn bundle_offline_html(
         _ => (None, 0),
     };
 
-    let enable_presenter = input.enable_presenter;
     let doc_lower = doc.to_ascii_lowercase();
-    let has_cowok_motion = doc_lower.contains("data-cowok-motion");
-    let inject_motion_runtime =
-        has_cowok_motion && input.enable_motion_runtime.unwrap_or(enable_presenter);
-    let csp_header = build_offline_csp_header_with_motion(enable_presenter, inject_motion_runtime);
+    let is_explicit_non_deck = doc_lower.contains("data-layout-mode=\"live_web\"")
+        || doc_lower.contains("data-layout-mode=\"scrollable_web\"")
+        || doc_lower.contains("data-layout-mode='live_web'")
+        || doc_lower.contains("data-layout-mode='scrollable_web'")
+        || doc_lower.contains("data-cowok-deck-protocol=\"0\"")
+        || doc_lower.contains("data-cowok-surface=\"landing\"")
+        || doc_lower.contains("data-cowok-surface=\"app\"");
+    let has_deck_markers = doc_lower.contains("data-slide")
+        || doc_lower.contains("data-cowok-deck-protocol=\"1\"")
+        || doc_lower.contains("class=\"slide\"")
+        || doc_lower.contains("class='slide'")
+        || doc_lower.contains("class=\"slide ")
+        || doc_lower.contains(" slide\"");
+    let looks_like_web_app_or_landing = !has_deck_markers
+        && (doc_lower.contains("<nav")
+            || doc_lower.contains("<header")
+            || doc_lower.contains("<footer")
+            || doc_lower.contains("<table"));
+    let enable_presenter =
+        input.enable_presenter && !is_explicit_non_deck && !looks_like_web_app_or_landing;
+    let has_cowok_motion = doc_lower.contains("data-cowok-motion")
+        || doc_lower.contains("data-cowok-modal-open")
+        || doc_lower.contains("data-cowok-modal")
+        || doc_lower.contains("data-cowok-tab")
+        || doc_lower.contains("data-cowok-billing")
+        || doc_lower.contains("data-cowok-accordion-trigger");
+    let has_cowok_micro_or_flow = doc_lower.contains("data-cowok-micro")
+        || doc_lower.contains("data-cowok-icon-anim")
+        || doc_lower.contains("data-cowok-flow")
+        || doc_lower.contains("data-cowok-delay");
+    let inject_motion_runtime = has_cowok_motion
+        && input
+            .enable_motion_runtime
+            .unwrap_or(input.enable_presenter);
+    let inject_micro_runtime = has_cowok_micro_or_flow
+        && input
+            .enable_motion_runtime
+            .unwrap_or(input.enable_presenter);
+    let csp_header = build_offline_csp_header_full(
+        enable_presenter,
+        inject_motion_runtime,
+        inject_micro_runtime,
+    );
     let csp_meta =
         format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{csp_header}\">");
 
@@ -1602,7 +2163,9 @@ pub fn bundle_offline_html(
     }
     head_injection.push_str(&csp_meta);
     if !doc_lower.contains("name=\"viewport\"") && !doc_lower.contains("name='viewport'") {
-        head_injection.push_str("\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">");
+        head_injection.push_str(
+            "\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">",
+        );
     }
     if let Some(css) = sanitized_inline_css {
         head_injection.push_str("\n<style data-offline-inline=\"true\">\n");
@@ -1612,6 +2175,11 @@ pub fn bundle_offline_html(
     if has_cowok_motion {
         head_injection.push_str("\n<style data-cowok-motion-style=\"true\">");
         head_injection.push_str(COWOK_DECLARATIVE_MOTION_CSS);
+        head_injection.push_str("</style>");
+    }
+    if has_cowok_micro_or_flow {
+        head_injection.push_str("\n<style data-cowok-micro-style=\"true\">");
+        head_injection.push_str(COWOK_MICRO_AND_ROLLING_CSS);
         head_injection.push_str("</style>");
     }
     if enable_presenter {
@@ -1629,6 +2197,11 @@ pub fn bundle_offline_html(
     if inject_motion_runtime {
         body_injection.push_str(&format!(
             "\n<script data-cowok-motion-runtime=\"true\">{COWOK_MOTION_RUNTIME_JS}</script>"
+        ));
+    }
+    if inject_micro_runtime {
+        body_injection.push_str(&format!(
+            "\n<script data-cowok-micro-runtime=\"true\">{COWOK_MICRO_AND_ROLLING_JS}</script>"
         ));
     }
 
@@ -2123,6 +2696,21 @@ pub fn bundle_offline_html(
         });
     }
 
+    // Fail-closed interactive contract parity check before finalizing standalone HTML bundle
+    let contract_defects = check_export_interactive_contracts(&final_html);
+    if !contract_defects.is_empty() {
+        let summary = contract_defects
+            .iter()
+            .take(4)
+            .map(|d| format!("[{}] {}: {}", d.code, d.selector, d.message))
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(ExportBundlerError::InvalidInput(format!(
+            "interactive contract validation failed ({} defect(s)): {summary}",
+            contract_defects.len()
+        )));
+    }
+
     let final_stats = stats.borrow();
     let sha256 = sha256_hex(final_html.as_bytes());
     let file_name = format!(
@@ -2215,6 +2803,69 @@ fn extract_slides_from_html(html: &str, fallback_title: &str) -> Vec<VectorPdfSl
             });
         }
         offset = end;
+    }
+
+    if slides.len() < 2 {
+        let mut div_slides = Vec::new();
+        let mut pos = 0usize;
+        while let Some(rel) = lower[pos..].find("<div") {
+            let start = pos + rel;
+            let Some(tag_end_rel) = lower[start..].find('>') else {
+                break;
+            };
+            let open_tag = &lower[start..start + tag_end_rel + 1];
+            let is_slide_div = (open_tag.contains("class=") && open_tag.contains("slide"))
+                || open_tag.contains("data-slide");
+            if !is_slide_div {
+                pos = start + tag_end_rel + 1;
+                continue;
+            }
+            let mut depth = 1usize;
+            let mut scan = start + tag_end_rel + 1;
+            let mut end_idx = html.len();
+            while depth > 0 && scan < lower.len() {
+                let next_open = lower[scan..].find("<div").map(|i| scan + i);
+                let next_close = lower[scan..].find("</div>").map(|i| scan + i);
+                match (next_open, next_close) {
+                    (Some(o), Some(c)) if o < c => {
+                        depth += 1;
+                        scan = o + 4;
+                    }
+                    (_, Some(c)) => {
+                        depth -= 1;
+                        scan = c + "</div>".len();
+                        if depth == 0 {
+                            end_idx = scan;
+                            break;
+                        }
+                    }
+                    _ => break,
+                }
+            }
+            let chunk = &html[start..end_idx];
+            let plain = strip_html_tags_to_text(chunk);
+            if !plain.is_empty() {
+                let mut sentences: Vec<String> = plain
+                    .split(". ")
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                let heading = if sentences.is_empty() {
+                    format!("Slide {}", div_slides.len() + 1)
+                } else {
+                    sentences.remove(0)
+                };
+                div_slides.push(VectorPdfSlide {
+                    heading,
+                    body_lines: sentences,
+                    footer: Some(format!("{fallback_title} — Slide {}", div_slides.len() + 1)),
+                });
+            }
+            pos = end_idx.max(start + tag_end_rel + 1);
+        }
+        if div_slides.len() >= 2 {
+            slides = div_slides;
+        }
     }
 
     if slides.is_empty() {
@@ -2650,6 +3301,13 @@ html [data-cowok-motion], html [data-cowok-motion] > *, html [data-cowok-motion]
 header, nav { position: relative !important; backdrop-filter: none !important; }
 @media print {
   * { backdrop-filter: none !important; box-shadow: none !important; }
+  [style*="background-clip"], [style*="-webkit-background-clip"], .text-gradient, .gradient-text {
+    -webkit-background-clip: border-box !important;
+    background-clip: border-box !important;
+    -webkit-text-fill-color: currentColor !important;
+    background: none !important;
+    background-image: none !important;
+  }
 }
 .cowok-pdf-page {
   width: 1440px;
@@ -2659,14 +3317,11 @@ header, nav { position: relative !important; backdrop-filter: none !important; }
   background: var(--bg-canvas, #F7F5F0);
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: stretch;
   page-break-after: always;
   break-after: page;
   position: relative;
-}
-.cowok-pdf-page[data-pdf-first="true"] {
-  justify-content: flex-start;
 }
 .cowok-pdf-page:last-child {
   page-break-after: auto;
@@ -2674,12 +3329,21 @@ header, nav { position: relative !important; backdrop-filter: none !important; }
 }
 .cowok-pdf-inner {
   width: 1440px;
+  min-height: 810px;
+  display: flex;
+  flex-direction: column;
   box-sizing: border-box;
 }
 .cowok-pdf-inner > section {
-  padding-top: 28px !important;
-  padding-bottom: 28px !important;
-  min-height: 0 !important;
+  flex: 1 1 auto !important;
+  width: 100% !important;
+  min-height: 810px !important;
+  box-sizing: border-box !important;
+  padding-top: 32px !important;
+  padding-bottom: 32px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: space-between !important;
 }
 </style>"#;
 
@@ -2699,6 +3363,25 @@ header, nav { position: relative !important; backdrop-filter: none !important; }
               rule.media.mediaText = 'not all';
             }
           }
+        }
+      } catch (e) {}
+    });
+
+    // 1b. Neutralize background-clip: text hairline rendering artifacts in Chromium --print-to-pdf
+    document.querySelectorAll('*').forEach(function(el){
+      try {
+        var cs = getComputedStyle(el);
+        var bgClip = (cs.webkitBackgroundClip || cs.backgroundClip || '').toLowerCase();
+        if (bgClip === 'text') {
+          el.style.webkitBackgroundClip = 'border-box';
+          el.style.backgroundClip = 'border-box';
+          el.style.backgroundImage = 'none';
+          el.style.background = 'none';
+          var curCol = cs.color;
+          if (!curCol || curCol === 'rgba(0, 0, 0, 0)' || curCol === 'transparent') {
+            el.style.color = 'var(--text-primary, inherit)';
+          }
+          el.style.webkitTextFillColor = 'currentColor';
         }
       } catch (e) {}
     });
@@ -2741,8 +3424,8 @@ header, nav { position: relative !important; backdrop-filter: none !important; }
       pages.forEach(function(item){
         var w = Math.max(1440, item.inner.scrollWidth || 1440);
         var h = item.inner.scrollHeight || 0;
-        if (h > 792 || w > 1440) {
-          var zoom = Math.min(1432 / w, 788 / Math.max(h, 1), 1.0);
+        if (h > 814 || w > 1440) {
+          var zoom = Math.min(1440 / w, 808 / Math.max(h, 1), 1.0);
           item.inner.style.zoom = String(zoom.toFixed(4));
         }
       });
@@ -2949,11 +3632,23 @@ pub fn build_developer_handoff(
     });
 
     let mut entries: Vec<(String, String, String)> = vec![
-        ("DESIGN_TOKENS.css".to_string(), "text/css".to_string(), tokens_css),
-        ("DESIGN_TOKENS.json".to_string(), "application/json".to_string(), tokens_json),
+        (
+            "DESIGN_TOKENS.css".to_string(),
+            "text/css".to_string(),
+            tokens_css,
+        ),
+        (
+            "DESIGN_TOKENS.json".to_string(),
+            "application/json".to_string(),
+            tokens_json,
+        ),
         ("SPEC.md".to_string(), "text/markdown".to_string(), spec_md),
         ("Screen.tsx".to_string(), "text/tsx".to_string(), screen_tsx),
-        ("flow.e2e.spec.ts".to_string(), "text/typescript".to_string(), e2e_spec),
+        (
+            "flow.e2e.spec.ts".to_string(),
+            "text/typescript".to_string(),
+            e2e_spec,
+        ),
     ];
     for extra in &input.extra_files {
         let raw_path = extra.path.trim();
@@ -3025,4 +3720,83 @@ pub fn build_developer_handoff(
         byte_size: total_bytes,
         files,
     })
+}
+
+#[cfg(test)]
+mod micro_runtime_tests {
+    use super::*;
+
+    #[test]
+    fn micro_and_rolling_additive_runtime_fits_6kb_budget_and_injects_csp() {
+        let additive_bytes = COWOK_MICRO_AND_ROLLING_CSS.len() + COWOK_MICRO_AND_ROLLING_JS.len();
+        assert!(
+            additive_bytes <= 6144,
+            "Additive micro+rolling CSS+JS runtime ({additive_bytes} bytes) must be <= 6144 bytes"
+        );
+        assert!(COWOK_MICRO_AND_ROLLING_CSS.contains("@media (prefers-reduced-motion:reduce)"));
+        assert!(COWOK_MICRO_AND_ROLLING_CSS.contains("@media print"));
+        assert!(COWOK_MICRO_AND_ROLLING_CSS.contains("carousel-x"));
+        assert!(COWOK_MICRO_AND_ROLLING_CSS.contains("marquee-x"));
+        assert!(COWOK_MICRO_AND_ROLLING_CSS.contains("sticky-stack-y"));
+        assert!(COWOK_MICRO_AND_ROLLING_CSS.contains("scroll-step-y"));
+
+        let html = r#"<!DOCTYPE html><html><head><title>Micro Test</title></head><body>
+            <div data-cowok-flow="marquee-x"><span>One</span><span>Two</span></div>
+            <button data-cowok-micro="copy-confirm" data-cowok-icon-anim="bell-ring">Copy</button>
+        </body></html>"#;
+        let bundle = bundle_offline_html(&OfflineHtmlInput {
+            title: "Micro Test".to_string(),
+            html: html.to_string(),
+            inline_css: None,
+            cas_assets: BTreeMap::new(),
+            enable_presenter: false,
+            enable_motion_runtime: Some(true),
+            max_bytes: None,
+        })
+        .expect("bundle offline html with micro runtime");
+        assert!(bundle
+            .html_content
+            .contains("data-cowok-micro-style=\"true\""));
+        assert!(bundle
+            .html_content
+            .contains("data-cowok-micro-runtime=\"true\""));
+        assert!(bundle.csp_header.contains("sha256-"));
+        assert_eq!(bundle.external_cdn_refs_count, 0);
+    }
+
+    #[test]
+    fn t5_t7_and_presenter_default_fixes_verified() {
+        // 1. T7: motion runtime must not hardcode amber rgba(232,154,53,...)
+        assert!(
+            !COWOK_MOTION_RUNTIME_JS.contains("232,154,53"),
+            "COWOK_MOTION_RUNTIME_JS must not hardcode amber rgba(232,154,53,...)"
+        );
+
+        // 2. OfflineHtmlInput deserializes with enable_presenter = false by default
+        let parsed: OfflineHtmlInput = serde_json::from_value(serde_json::json!({
+            "title": "Landing",
+            "html": "<header><nav><a href='#s1'>Pricing</a></nav></header><main><section>Hero</section></main><footer>Footer</footer>"
+        }))
+        .expect("deserialize OfflineHtmlInput");
+        assert!(
+            !parsed.enable_presenter,
+            "enable_presenter must default to false"
+        );
+
+        // 3. Even if caller passes enable_presenter: true on a web landing page without slide markers,
+        // bundle_offline_html must NOT inject StageShow presenter wrapper
+        let non_deck = bundle_offline_html(&OfflineHtmlInput {
+            title: "Kinetix Landing".to_string(),
+            html: "<header><nav><a href='#s1'>Pricing</a></nav></header><main><section>Hero</section></main><footer>Footer</footer>".to_string(),
+            inline_css: None,
+            cas_assets: BTreeMap::new(),
+            enable_presenter: true,
+            enable_motion_runtime: Some(false),
+            max_bytes: None,
+        })
+        .expect("non-deck offline bundle");
+        assert!(!non_deck.presenter_enabled);
+        assert!(!non_deck.html_content.contains("data-stageshow-runtime"));
+        assert!(!non_deck.html_content.contains("data-stageshow-style"));
+    }
 }

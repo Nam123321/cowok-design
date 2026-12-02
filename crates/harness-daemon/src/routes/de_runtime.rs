@@ -10,12 +10,13 @@ use axum::{
     Json, Router,
 };
 use plugin_host::{
-    execute_in_ephemeral_tool_jail, list_gate_failure_ledger_scoped, list_user_skills_scoped,
-    package_and_register_user_skill, record_gate_failure_and_evaluate, run_builtin_de_suite,
-    ActorKind as DomainActorKind, ArchifyBfsError, BuiltInDeTool, DeRunReport, DeSuiteInput,
-    EphemeralRuntime, EphemeralToolRequest, GateFailureLedgerEntry, ImportUserSkillRequest,
-    LearnFilterError, PackagedUserSkillReceipt, RecordGateFailureInput, StagedJailFile,
-    TokenPairInput, ToolJailAuditReceipt, ToolJailError, UserSkillPackagerError,
+    execute_in_ephemeral_tool_jail_authorized, list_gate_failure_ledger_scoped,
+    list_user_skills_scoped, package_and_register_user_skill, record_gate_failure_and_evaluate,
+    run_builtin_de_suite, ActorKind as DomainActorKind, ArchifyBfsError, BuiltInDeTool,
+    CapabilityEnforcer, DeRunReport, DeSuiteInput, EphemeralRuntime, EphemeralToolRequest,
+    GateFailureLedgerEntry, ImportUserSkillRequest, LearnFilterError, PackagedUserSkillReceipt,
+    RecordGateFailureInput, StagedJailFile, TokenPairInput, ToolJailAuditReceipt, ToolJailError,
+    UserSkillPackagerError,
 };
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -624,14 +625,31 @@ pub async fn handle_execute_ephemeral_tool(
         .join("ephemeral-jail");
     let tenant_id = principal.tenant_id.clone();
     let domain_actor = to_domain_actor(actor.kind);
+    let is_human_session = actor.kind == HttpActorKind::HumanWorkbenchSession;
     let project_id = body.project_id.trim().to_string();
 
     let res = tokio::task::spawn_blocking(
         move || -> Result<ToolJailAuditReceipt, Result<domain::HarnessError, ToolJailError>> {
             let conn = pool.connection().map_err(Ok)?;
             verify_project_scope(&conn, &tenant_id, &project_id).map_err(Ok)?;
-            execute_in_ephemeral_tool_jail(
+            let enforcer =
+                CapabilityEnforcer::load_with_default_fallback(&conn, &tenant_id, &project_id)
+                    .map_err(|e| {
+                        Ok(domain::HarnessError::SqliteBusy {
+                            details: format!("capability policy load: {e}"),
+                        })
+                    })?;
+            let cap_ctx = crate::routes::plugins::build_server_capability_context(
+                &conn,
+                &principal,
+                &project_id,
+                is_human_session,
+            );
+            execute_in_ephemeral_tool_jail_authorized(
                 domain_actor,
+                &enforcer,
+                &cap_ctx,
+                "ephemeral-tool-jail",
                 &jail_parent,
                 &EphemeralToolRequest {
                     tool_name: body.tool_name,
@@ -656,6 +674,24 @@ pub async fn handle_execute_ephemeral_tool(
             None,
             request_id,
         ),
+        Ok(Err(Err(ToolJailError::CapabilityForbidden(denied)))) => (
+            StatusCode::FORBIDDEN,
+            Json(ApiErrorBody {
+                error: ApiErrorDetail {
+                    code: "CAPABILITY_FORBIDDEN".to_string(),
+                    message: denied.to_string(),
+                    field: None,
+                    request_id,
+                    details: Some(serde_json::json!({
+                        "gate": denied.gate.as_str(),
+                        "capabilityId": denied.capability_id,
+                        "required": denied.required,
+                        "actual": denied.actual,
+                    })),
+                },
+            }),
+        )
+            .into_response(),
         Ok(Err(Err(ToolJailError::CapabilityBlocked { rule_id, reason }))) => err_resp(
             StatusCode::UNPROCESSABLE_ENTITY,
             "AST_CAPABILITY_BLOCKED",

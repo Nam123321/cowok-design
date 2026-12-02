@@ -10,19 +10,87 @@ use crate::solvers::MAX_NODES;
 pub const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2024-11-05"];
 
 pub const COWOK_MCP_INSTRUCTIONS: &str =
-    include_str!("../../../packages/builtin-skills/design-craft/mcp/instructions.md");
+    include_str!("../../../packages/design-craft/mcp/instructions.md");
 
-const PROMPT_DISCOVER_MD: &str = include_str!(
-    "../../../packages/builtin-skills/design-craft/mcp/prompts/discover-product-and-taste.md"
-);
+const PROMPT_DISCOVER_MD: &str =
+    include_str!("../../../packages/design-craft/mcp/prompts/discover-product-and-taste.md");
 const PROMPT_AUDIT_UX_MD: &str =
-    include_str!("../../../packages/builtin-skills/design-craft/mcp/prompts/audit-and-lock-ux.md");
+    include_str!("../../../packages/design-craft/mcp/prompts/audit-and-lock-ux.md");
+
+/// Dynamically discovers the count of markdown lessons in `packages/design-craft/lessons`.
+pub fn discover_design_lesson_count() -> Option<usize> {
+    let mut candidates = Vec::new();
+    if let Ok(env_root) = std::env::var("COWOK_REPO_ROOT") {
+        candidates.push(std::path::PathBuf::from(env_root));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd);
+    }
+    if let Some(root) = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(std::path::Path::parent)
+    {
+        candidates.push(root.to_path_buf());
+    }
+    for base in candidates {
+        let dir = base.join("packages/design-craft/lessons");
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            let count = entries
+                .flatten()
+                .filter(|e| {
+                    e.path()
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| ext == "md")
+                })
+                .count();
+            if count > 0 {
+                return Some(count);
+            }
+        }
+    }
+    None
+}
+
+/// Maps an MCP tool name to the gated capability ID enforced by `plugin_host::CapabilityEnforcer`.
+pub fn required_capability_for_mcp_tool(tool_name: &str) -> Option<String> {
+    let trimmed = tool_name.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower == "rea"
+        || lower == "rea-upstream"
+        || lower.starts_with("rea_")
+        || lower.starts_with("rea-")
+        || lower.contains("rea_")
+        || lower.contains("reverse_engineer")
+    {
+        Some("rea-upstream".to_string())
+    } else if lower.contains("hyperframes") || lower == "hyperframes-peer" {
+        Some("hyperframes-peer".to_string())
+    } else if lower.contains("ephemeral_tool") {
+        Some("ephemeral-tool-jail".to_string())
+    } else if lower.starts_with("cowok_") {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
 
 /// Trait inverting SQLite/Daemon persistence into pure `mcp-gateway` without introducing
 /// database dependencies into `crates/mcp-gateway/Cargo.toml`.
 pub trait McpWorkspaceBackend: Send + Sync {
     fn handles_tool(&self, tool_name: &str) -> bool;
 
+    /// Optional 4-Gate `CapabilityEnforcer` hook evaluated prior to tool execution.
+    #[allow(clippy::result_large_err)]
+    fn authorize_capability(
+        &self,
+        _tool_name: &str,
+        _args: &Value,
+    ) -> Result<(), SelfHealingToolError> {
+        Ok(())
+    }
+
+    #[allow(clippy::result_large_err)]
     fn call_tool(
         &self,
         tool_name: &str,
@@ -80,13 +148,17 @@ pub fn is_human_only_alias(lower: &str) -> bool {
 }
 
 pub fn cohesive_tool_policies(now: i64) -> Vec<ToolPolicyRecord> {
+    let lessons_label = match discover_design_lesson_count() {
+        Some(n) => format!("{n} design lessons"),
+        None => "pre-seeded design lessons".to_string(),
+    };
     vec![
         ToolPolicyRecord {
             tool_name: "cowok_discover".to_string(),
             permission_tier: PermissionTier::ReadOnly,
             enabled: true,
             mcp_callable: true,
-            description: "JIT discovery search across Cowok-Design tools, 12 design lessons, MIT motion recipes, prompts, and resources.".to_string(),
+            description: format!("JIT discovery search across Cowok-Design tools, {lessons_label}, MIT motion recipes, prompts, and resources."),
             updated_at: now,
         },
         ToolPolicyRecord {
@@ -145,6 +217,30 @@ pub fn cohesive_tool_policies(now: i64) -> Vec<ToolPolicyRecord> {
             description: "Submit structured design refinement notes, review feedback, or telemetry issue notes cleanly into the active workspace.".to_string(),
             updated_at: now,
         },
+        ToolPolicyRecord {
+            tool_name: "cowok_create_project".to_string(),
+            permission_tier: PermissionTier::RevisePropose,
+            enabled: true,
+            mcp_callable: true,
+            description: "Create a new isolated Cowok-Design project workspace with UUID, slug, name, and product brief.".to_string(),
+            updated_at: now,
+        },
+        ToolPolicyRecord {
+            tool_name: "cowok_decision_route".to_string(),
+            permission_tier: PermissionTier::Inspect,
+            enabled: true,
+            mcp_callable: true,
+            description: "Route a discrete design or capability decision via the configured Decision Engine (Google gemini-decision-1, TypeSafe JEV, or local FTS5/BM25) with 0% float leakage.".to_string(),
+            updated_at: now,
+        },
+        ToolPolicyRecord {
+            tool_name: "cowok_export_html_bundle".to_string(),
+            permission_tier: PermissionTier::Inspect,
+            enabled: true,
+            mcp_callable: true,
+            description: "Export a self-contained CSP-hashed offline HTML5 bundle (scrollable LIVE_WEB by default, or 16:9 Stageshow deck when enablePresenter=true).".to_string(),
+            updated_at: now,
+        },
     ]
 }
 
@@ -162,7 +258,8 @@ pub fn tool_defer_loading(tool_name: &str) -> bool {
 pub fn tool_annotations(tool_name: &str, tier: PermissionTier) -> Value {
     let read_only = matches!(tier, PermissionTier::ReadOnly | PermissionTier::Inspect);
     let destructive = tool_name == "workspace_destructive_reset";
-    let idempotent = read_only || tool_name == "apply_batch" || tool_name == "cowok_brand_and_patterns";
+    let idempotent =
+        read_only || tool_name == "apply_batch" || tool_name == "cowok_brand_and_patterns";
     json!({
         "readOnlyHint": read_only,
         "destructiveHint": destructive,
@@ -239,8 +336,37 @@ pub fn tool_input_schema_full(tool_name: &str) -> Value {
             "properties": {
                 "project": { "type": "string" },
                 "action": { "type": "string", "enum": ["get", "validate_closure", "upsert"] },
-                "nodes": { "type": "array" },
-                "edges": { "type": "array" },
+                "nodes": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "screenKey": { "type": "string", "description": "Stable screen identifier (alias: id or nodeId)" },
+                            "id": { "type": "string", "description": "Optional screen key or UUID" },
+                            "title": { "type": "string" },
+                            "nodeType": { "type": "string", "enum": ["screen", "modal", "condition", "action"] },
+                            "kind": { "type": "string", "enum": ["page", "modal", "drawer", "terminal"] },
+                            "routePath": { "type": "string" },
+                            "posX": { "type": "number" },
+                            "posY": { "type": "number" }
+                        }
+                    }
+                },
+                "edges": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "source": { "type": "string", "description": "Source node screenKey/id/UUID (alias: sourceNodeId, from)" },
+                            "target": { "type": "string", "description": "Target node screenKey/id/UUID (alias: targetNodeId, to)" },
+                            "triggerEvent": { "type": "string" },
+                            "label": { "type": "string" },
+                            "flowType": { "type": "string", "enum": ["main", "if_else", "if_not", "loopback"] },
+                            "guardCondition": { "type": "string" }
+                        },
+                        "required": ["source", "target"]
+                    }
+                },
                 "idempotencyKey": { "type": "string" }
             }
         }),
@@ -293,6 +419,51 @@ pub fn tool_input_schema_full(tool_name: &str) -> Value {
                 "idempotencyKey": { "type": "string" }
             }
         }),
+        "cowok_create_project" => json!({
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+                "name": { "type": "string", "description": "Human-readable project name" },
+                "slug": { "type": "string", "description": "Optional URL-safe slug (auto-generated when omitted)" },
+                "productBrief": { "type": "string", "description": "Optional initial product brief" },
+                "idempotencyKey": { "type": "string" }
+            }
+        }),
+        "cowok_decision_route" => json!({
+            "type": "object",
+            "required": ["stage", "prompt", "candidates"],
+            "properties": {
+                "project": { "type": "string" },
+                "stage": { "type": "string", "enum": ["DECISION_1", "DECISION_2", "RUBRIC_SHIELD"] },
+                "prompt": { "type": "string" },
+                "context": { "type": "string" },
+                "preferExternalTier": { "type": "boolean" },
+                "candidates": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["id", "label", "text"],
+                        "properties": {
+                            "id": { "type": "string" },
+                            "label": { "type": "string" },
+                            "text": { "type": "string" },
+                            "deScoreBps": { "type": "integer" }
+                        }
+                    }
+                }
+            }
+        }),
+        "cowok_export_html_bundle" => json!({
+            "type": "object",
+            "properties": {
+                "project": { "type": "string" },
+                "nodeId": { "type": "string", "description": "Optional saved screenId when html is omitted" },
+                "title": { "type": "string" },
+                "html": { "type": "string" },
+                "enablePresenter": { "type": "boolean", "description": "false (default) exports scrollable LIVE_WEB; true wraps 16:9 Stageshow deck" },
+                "enableMotionRuntime": { "type": "boolean" }
+            }
+        }),
         _ => json!({ "type": "object" }),
     }
 }
@@ -339,7 +510,10 @@ pub fn resource_templates_list() -> Vec<Value> {
         json!({
             "uriTemplate": "cowok://design-craft/lessons/{slug}",
             "name": "Design Craft Lesson",
-            "description": "Pre-seeded minimum-floor craft lesson markdown (01..12).",
+            "description": match discover_design_lesson_count() {
+                Some(n) => format!("Pre-seeded minimum-floor craft lesson markdown ({n} lessons discovered dynamically)."),
+                None => "Pre-seeded minimum-floor craft lesson markdown (discovered dynamically).".to_string(),
+            },
             "mimeType": "text/markdown"
         }),
         json!({
@@ -371,6 +545,7 @@ pub fn prompts_list() -> Vec<Value> {
     ]
 }
 
+#[allow(clippy::result_large_err)]
 pub fn get_prompt_payload(name: &str, args: Option<&Value>) -> Result<Value, SelfHealingToolError> {
     let args_obj = args.and_then(Value::as_object);
     match name {

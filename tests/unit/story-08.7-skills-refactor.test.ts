@@ -14,7 +14,6 @@ import { RecordStudioCorrectionRequestSchema } from "../../src/lib/validations/a
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
 const DESIGN_CRAFT_ROOT = path.join(REPO_ROOT, "packages/design-craft");
-const BUILTIN_DC_ROOT = path.join(REPO_ROOT, "packages/builtin-skills/design-craft");
 const HOST_SKILLS_ROOT = path.join(REPO_ROOT, "packages/host-skills");
 const UPSTREAM_DASHBOARD_ROOT = path.join(
   REPO_ROOT,
@@ -66,7 +65,7 @@ describe("Story 08.7: 3-Bucket Skill Separation, Zero-Hardcode Refactor & Bridge
     expect(fs.existsSync(path.join(UPSTREAM_DASHBOARD_ROOT, "LICENSE"))).toBe(true);
     expect(fs.existsSync(path.join(UPSTREAM_DASHBOARD_ROOT, "SKILL.md"))).toBe(true);
 
-    // 3. packages/design-craft absorbs the 3 formerly cross-bucket skills and resolves 100% of phaseSkillMap internally
+    // 3. packages/design-craft owns flat 1-level verb-first skills and resolves 100% of readinessSkillMap internally
     const dcSkills = collectSkillMdFiles(path.join(DESIGN_CRAFT_ROOT, "skills"));
     const dcSkillNames = new Set<string>();
     for (const file of dcSkills) {
@@ -76,21 +75,33 @@ describe("Story 08.7: 3-Bucket Skill Separation, Zero-Hardcode Refactor & Bridge
       expect(nameMatch).not.toBeNull();
       dcSkillNames.add(nameMatch![1].trim());
     }
-    expect(dcSkillNames.has("flow-state-completer")).toBe(true);
+    expect(dcSkillNames.has("frame-intent")).toBe(true);
+    expect(dcSkillNames.has("map-userflow")).toBe(true);
+    expect(dcSkillNames.has("direct-brand-style")).toBe(true);
+    expect(dcSkillNames.has("craft-screen")).toBe(true);
+    expect(dcSkillNames.has("verify-handoff")).toBe(true);
+    expect(dcSkillNames.has("simulate-user")).toBe(true);
+    expect(dcSkillNames.has("surface-unknowns")).toBe(true);
+    expect(dcSkillNames.has("guard-edge-cases")).toBe(true);
     expect(dcSkillNames.has("reference-design-contract")).toBe(true);
     expect(dcSkillNames.has("self-healing-eval-gate")).toBe(true);
 
     const manifest = JSON.parse(
       fs.readFileSync(path.join(DESIGN_CRAFT_ROOT, "plugin.json"), "utf8")
-    ) as { phaseSkillMap: Record<string, string[]> };
-    for (const [phase, skills] of Object.entries(manifest.phaseSkillMap)) {
+    ) as {
+      readinessSkillMap: Record<string, string[]>;
+      legacyAliases: Record<string, string>;
+    };
+    for (const [level, skills] of Object.entries(manifest.readinessSkillMap)) {
       for (const skill of skills) {
         expect(
           dcSkillNames.has(skill),
-          `phaseSkillMap '${phase}' references unmounted skill '${skill}'`
+          `readinessSkillMap '${level}' references unmounted skill '${skill}'`
         ).toBe(true);
       }
     }
+    expect(manifest.legacyAliases["flow-state-completer"]).toBe("guard-edge-cases");
+    expect(manifest.legacyAliases["user-simulation-8d"]).toBe("simulate-user");
 
     // 4. Every host skill also satisfies <= 100 tok frontmatter
     for (const file of collectSkillMdFiles(HOST_SKILLS_ROOT)) {
@@ -100,8 +111,8 @@ describe("Story 08.7: 3-Bucket Skill Separation, Zero-Hardcode Refactor & Bridge
   });
 
   it("AC-01: data-viz-storyteller v2.1 has 0 hardcoded demo anchors, Semantic Role Contract, 5 Core + 8 Extensible Patterns", () => {
-    for (const root of [DESIGN_CRAFT_ROOT, BUILTIN_DC_ROOT]) {
-      const base = path.join(root, "skills/domain-business/data-viz-storyteller");
+    for (const root of [DESIGN_CRAFT_ROOT]) {
+      const base = path.join(root, "skills/data-viz-storyteller");
       const skillMd = fs.readFileSync(path.join(base, "SKILL.md"), "utf8");
       const arcMd = fs.readFileSync(path.join(base, "references/storytelling-arc.md"), "utf8");
       const canvasMd = fs.readFileSync(
@@ -181,9 +192,9 @@ describe("Story 08.7: 3-Bucket Skill Separation, Zero-Hardcode Refactor & Bridge
       "typography",
     ];
 
-    for (const root of [DESIGN_CRAFT_ROOT, BUILTIN_DC_ROOT]) {
+    for (const root of [DESIGN_CRAFT_ROOT]) {
       for (const slug of craftSlugs) {
-        const dir = path.join(root, "skills/craft", slug);
+        const dir = path.join(root, "skills", slug);
         const skillText = fs.readFileSync(path.join(dir, "SKILL.md"), "utf8");
         expect(skillText.split("\n").length).toBeGreaterThanOrEqual(15);
         expect(estimateTokenCount(extractFrontmatter(skillText))).toBeLessThanOrEqual(100);
@@ -195,9 +206,9 @@ describe("Story 08.7: 3-Bucket Skill Separation, Zero-Hardcode Refactor & Bridge
         expect(refFiles.length).toBeGreaterThanOrEqual(1);
       }
 
-      // phase-3-synthesis-polish uses dynamic tokens.css (--bg-surface), zero --surface-primary mismatch
+      // craft-screen uses dynamic tokens.css (--bg-surface), zero --surface-primary mismatch
       const p3 = fs.readFileSync(
-        path.join(root, "skills/phase-3-synthesis-polish/SKILL.md"),
+        path.join(root, "skills/craft-screen/SKILL.md"),
         "utf8"
       );
       expect(p3).toContain("--bg-surface");
@@ -205,7 +216,7 @@ describe("Story 08.7: 3-Bucket Skill Separation, Zero-Hardcode Refactor & Bridge
 
       // ux-microcopy-and-i18n removes rigid 18-word ceiling and supports RTL/CJK + >=35% floor
       const micro = fs.readFileSync(
-        path.join(root, "skills/domain-business/ux-microcopy-and-i18n/SKILL.md"),
+        path.join(root, "skills/ux-microcopy-and-i18n/SKILL.md"),
         "utf8"
       );
       expect(micro).not.toContain("under 18 words");
@@ -215,7 +226,7 @@ describe("Story 08.7: 3-Bucket Skill Separation, Zero-Hardcode Refactor & Bridge
 
       // stageshow-slide supports adaptive 16:9 | 16:10 | Auto without hardcoded 1280x720
       const slide = fs.readFileSync(
-        path.join(root, "skills/craft/stageshow-slide/SKILL.md"),
+        path.join(root, "skills/stageshow-slide/SKILL.md"),
         "utf8"
       );
       expect(slide).toContain("16:9");

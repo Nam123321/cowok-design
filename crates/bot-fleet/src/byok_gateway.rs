@@ -24,12 +24,28 @@ pub const CANONICAL_BYOK_PROVIDERS: &[&str] = &[
     "openai",
     "openrouter",
     "deepseek",
+    "typesafe",
     "byos",
 ];
 
+/// Hard invariant (`Story 16.2`): same-provider account switching is strictly manual-only (`0%` auto-rotation on 429).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountSwitchPolicy {
+    #[default]
+    ManualOnly,
+}
+
+impl AccountSwitchPolicy {
+    pub fn as_db_str(self) -> &'static str {
+        "manual_only"
+    }
+}
+
 /// Prohibited local infrastructure ports (`EC-SYNC-022` — FalkorDB, Redis, Distro, Ollama/Postgres infra).
 pub const PROHIBITED_LOCAL_PORTS: &[u16] = &[
-    3689, 5000, 6333, 6334, 6379, 6380, 6381, 6382, 6383, 6390, 7000, 54321, 54322, 54323, 54324,
+    3689, 5000, 6333, 6334, 6379, 6380, 6381, 6382, 6383, 6390, 7000, 11434, 54321, 54322, 54323,
+    54324,
 ];
 
 const MAX_UPSTREAM_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
@@ -38,7 +54,10 @@ const DNS_LOOKUP_TIMEOUT_SECS: u64 = 2;
 pub fn canonical_provider_id(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "anthropic" | "claude" => "claude".to_string(),
-        "google" | "gemini" => "gemini".to_string(),
+        "google" | "gemini" | "gemini_decision_1" | "gemini-decision-1" | "google_ai_studio" => {
+            "gemini".to_string()
+        }
+        "typesafe" | "typesafe_jev" | "typesafe-jev" => "typesafe".to_string(),
         "openai" => "openai".to_string(),
         "openrouter" => "openrouter".to_string(),
         "deepseek" => "deepseek".to_string(),
@@ -104,16 +123,12 @@ pub fn normalize_upstream_model_id(
             .trim()
     };
 
-    let stripped = stripped
-        .strip_prefix("models/")
-        .unwrap_or(stripped)
-        .trim();
+    let stripped = stripped.strip_prefix("models/").unwrap_or(stripped).trim();
 
     let lower = stripped.to_ascii_lowercase();
     let is_placeholder_alias = matches!(
         lower.as_str(),
-        ""
-            | "auto"
+        "" | "auto"
             | "default"
             | "cowok-swarm"
             | "gemini"
@@ -135,6 +150,29 @@ pub fn normalize_upstream_model_id(
     );
     if is_placeholder_alias {
         return resolve_default_model_id(registry, &canon_provider);
+    }
+
+    // Antigravity IDE BYOS-only Gemini aliases are not valid public REST `/v1beta/models/*` IDs
+    // unless explicitly synced into the tenant's enabled Gemini model registry.
+    let is_byos_only_gemini_alias = canon_provider == "gemini"
+        && matches!(
+            lower.as_str(),
+            "gemini-4-neon"
+                | "gemini-4-neon-high"
+                | "gemini-4-neon-xhigh"
+                | "gemini-4-neon-medium"
+                | "gemini-4-neon-low"
+                | "gemini-4-carbon"
+                | "gemini-4-carbon-high"
+                | "gemini-pro-orchestrator-neon"
+        )
+        && !registry.iter().any(|e| {
+            e.enabled
+                && canonical_provider_id(&e.provider_id) == "gemini"
+                && e.model_id.eq_ignore_ascii_case(stripped)
+        });
+    if is_byos_only_gemini_alias {
+        return resolve_default_model_id(registry, "gemini");
     }
 
     let cross_provider_mismatch = match canon_provider.as_str() {
@@ -259,6 +297,11 @@ struct GeminiCacheRegistryInner {
 
 /// Bounded in-memory TTL registry for Gemini `cachedContents/*` handles keyed by
 /// `(tenant_id, project_id, model_id, catalog_sha256)`.
+///
+/// Intentionally ephemeral across daemon restarts: Google Gemini `cachedContents/*`
+/// resources live on Google's side with bounded TTL (`60s..86400s`), so missing an
+/// entry after a process restart safely falls back to creating/refreshing a cache
+/// handle without risking stale server-side handle references.
 #[derive(Debug, Clone, Default)]
 pub struct GeminiCacheHandleRegistry {
     inner: Arc<RwLock<GeminiCacheRegistryInner>>,
@@ -405,6 +448,18 @@ struct CooldownEntry {
 
 type TenantProviderKey = (String, String);
 
+/// Serializable cooldown snapshot record for hydrating/persisting `CooldownTracker`
+/// across daemon restarts without losing active rate-limit backoff latches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedCooldownRecord {
+    pub tenant_id: String,
+    pub provider_id: String,
+    pub until_epoch_ms: i64,
+    pub consecutive_429s: u32,
+    pub last_error: Option<String>,
+}
+
 /// Tenant-scoped HTTP 429 cooldown tracker keyed by `(tenant_id, canonical_provider_id)`.
 #[derive(Debug, Clone, Default)]
 pub struct CooldownTracker {
@@ -521,6 +576,83 @@ impl CooldownTracker {
             })
             .collect()
     }
+
+    /// Hydrates a persisted cooldown latch from durable storage without incrementing
+    /// `consecutive_429s`. Returns `true` if a live cooldown was applied or extended.
+    pub fn hydrate_if_absent_or_later(
+        &self,
+        tenant_id: &str,
+        provider_id: &str,
+        until_epoch_ms: i64,
+        consecutive_429s: u32,
+        last_error: Option<String>,
+    ) -> bool {
+        let now_ms = Utc::now().timestamp_millis();
+        let remaining_ms = until_epoch_ms - now_ms;
+        if remaining_ms <= 0 {
+            return false;
+        }
+        let key = Self::key(tenant_id, provider_id);
+        let remaining_dur = Duration::from_millis((remaining_ms as u64).clamp(1_000, 300_000));
+        let now = Instant::now();
+        let until = now + remaining_dur;
+        let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
+        let should_write = match guard.get(&key) {
+            None => true,
+            Some(existing) => existing.until <= now || until_epoch_ms > existing.until_epoch_ms,
+        };
+        if !should_write {
+            return false;
+        }
+        let prev_count = guard.get(&key).map(|e| e.consecutive_429s).unwrap_or(0);
+        guard.insert(
+            key,
+            CooldownEntry {
+                until,
+                until_epoch_ms,
+                consecutive_429s: prev_count.max(consecutive_429s).max(1),
+                last_error,
+            },
+        );
+        true
+    }
+
+    /// Exports all currently active (unexpired) cooldown records for persistence.
+    pub fn export_live_records(&self) -> Vec<PersistedCooldownRecord> {
+        let now = Instant::now();
+        let now_ms = Utc::now().timestamp_millis();
+        let guard = self.entries.read().unwrap_or_else(|e| e.into_inner());
+        guard
+            .iter()
+            .filter(|(_, entry)| entry.until > now && entry.until_epoch_ms > now_ms)
+            .map(
+                |((tenant_id, provider_id), entry)| PersistedCooldownRecord {
+                    tenant_id: tenant_id.clone(),
+                    provider_id: provider_id.clone(),
+                    until_epoch_ms: entry.until_epoch_ms,
+                    consecutive_429s: entry.consecutive_429s,
+                    last_error: entry.last_error.clone(),
+                },
+            )
+            .collect()
+    }
+
+    /// Restores active cooldown records into this tracker, skipping expired rows.
+    pub fn hydrate_from_records(&self, records: &[PersistedCooldownRecord]) -> usize {
+        let mut applied = 0usize;
+        for rec in records {
+            if self.hydrate_if_absent_or_later(
+                &rec.tenant_id,
+                &rec.provider_id,
+                rec.until_epoch_ms,
+                rec.consecutive_429s,
+                rec.last_error.clone(),
+            ) {
+                applied += 1;
+            }
+        }
+        applied
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -542,28 +674,81 @@ fn normalize_ip(ip: IpAddr) -> IpAddr {
     }
 }
 
+fn is_forbidden_ipv4_address(v4: std::net::Ipv4Addr) -> bool {
+    let [a, b, c, _] = v4.octets();
+    v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_broadcast()
+        || v4.is_unspecified()
+        || v4.is_multicast()
+        || a == 0
+        || a >= 240
+        || (a == 100 && (b & 0b1100_0000) == 64)
+        || (a == 192 && b == 0 && c == 2)
+        || (a == 198 && (b == 18 || b == 19))
+        || (a == 198 && b == 51 && c == 100)
+        || (a == 203 && b == 0 && c == 113)
+}
+
 fn is_forbidden_non_public_ip(raw_ip: IpAddr) -> bool {
     match normalize_ip(raw_ip) {
-        IpAddr::V4(v4) => {
-            let [a, b, c, _] = v4.octets();
-            v4.is_private()
-                || v4.is_link_local()
-                || v4.is_broadcast()
-                || v4.is_unspecified()
-                || v4.is_multicast()
-                || a == 0
-                || a >= 240
-                || (a == 100 && (b & 0b1100_0000) == 64)
-                || (a == 192 && b == 0 && c == 2)
-                || (a == 198 && (b == 18 || b == 19))
-                || (a == 198 && b == 51 && c == 100)
-                || (a == 203 && b == 0 && c == 113)
-        }
+        IpAddr::V4(v4) => is_forbidden_ipv4_address(v4),
         IpAddr::V6(v6) => {
-            v6.is_unspecified()
-                || v6.is_multicast()
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
+            if v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() {
+                return true;
+            }
+            let segments = v6.segments();
+            if (segments[0] & 0xfe00) == 0xfc00 || (segments[0] & 0xffc0) == 0xfe80 {
+                return true;
+            }
+            let is_v4_embedded = segments[0] == 0
+                && segments[1] == 0
+                && segments[2] == 0
+                && segments[3] == 0
+                && segments[4] == 0
+                && (segments[5] == 0xffff || segments[5] == 0);
+            let is_nat64_embedded = segments[0] == 0x0064
+                && segments[1] == 0xff9b
+                && segments[2] == 0
+                && segments[3] == 0
+                && segments[4] == 0
+                && segments[5] == 0;
+            let is_nat64_local =
+                segments[0] == 0x0064 && segments[1] == 0xff9b && segments[2] == 0x0001;
+            let is_6to4 = segments[0] == 0x2002;
+            let is_teredo = segments[0] == 0x2001 && segments[1] == 0x0000;
+            let is_isatap = (segments[4] & 0xfcff) == 0 && segments[5] == 0x5efe;
+
+            if is_nat64_local || is_teredo {
+                return true;
+            }
+
+            if is_v4_embedded || is_nat64_embedded || is_6to4 || is_isatap {
+                let embedded_v4 = if is_v4_embedded {
+                    v6.to_ipv4()
+                } else if is_6to4 {
+                    Some(std::net::Ipv4Addr::new(
+                        (segments[1] >> 8) as u8,
+                        (segments[1] & 0xff) as u8,
+                        (segments[2] >> 8) as u8,
+                        (segments[2] & 0xff) as u8,
+                    ))
+                } else {
+                    Some(std::net::Ipv4Addr::new(
+                        (segments[6] >> 8) as u8,
+                        (segments[6] & 0xff) as u8,
+                        (segments[7] >> 8) as u8,
+                        (segments[7] & 0xff) as u8,
+                    ))
+                };
+                if let Some(v4) = embedded_v4 {
+                    if is_forbidden_ipv4_address(v4) {
+                        return true;
+                    }
+                }
+            }
+            false
         }
     }
 }
@@ -676,6 +861,7 @@ fn resolve_provider_endpoint_url(
         "openai" => Ok("https://api.openai.com/v1/chat/completions".to_string()),
         "openrouter" => Ok("https://openrouter.ai/api/v1/chat/completions".to_string()),
         "deepseek" => Ok("https://api.deepseek.com/chat/completions".to_string()),
+        "typesafe" => Ok("https://api.typesafe.ai/v1/systemone".to_string()),
         "byos" => Err(BotFleetError::InvalidEndpoint(
             "BYOS provider requires an explicit custom endpointUrl".into(),
         )),
@@ -1065,6 +1251,7 @@ pub fn extract_cache_telemetry_from_provider_json(
 pub struct ByokGatewayRouter {
     cooldowns: CooldownTracker,
     allow_loopback_test_endpoints: bool,
+    allow_cross_provider_failover: bool,
     model_registry: Vec<ModelRegistryEntry>,
     gemini_cache_registry: GeminiCacheHandleRegistry,
 }
@@ -1080,6 +1267,7 @@ impl ByokGatewayRouter {
         Self {
             cooldowns,
             allow_loopback_test_endpoints: false,
+            allow_cross_provider_failover: false,
             model_registry: builtin_seed_models(),
             gemini_cache_registry: shared_gemini_cache_registry(),
         }
@@ -1090,9 +1278,24 @@ impl ByokGatewayRouter {
         Self {
             cooldowns,
             allow_loopback_test_endpoints: true,
+            allow_cross_provider_failover: false,
             model_registry: builtin_seed_models(),
             gemini_cache_registry: GeminiCacheHandleRegistry::new(),
         }
+    }
+
+    /// Controls opt-in cross-provider BYOK failover (`AccountSwitchPolicy::ManualOnly` still strictly forbids same-provider rotation).
+    pub fn with_cross_provider_failover(mut self, allow: bool) -> Self {
+        self.allow_cross_provider_failover = allow;
+        self
+    }
+
+    pub fn allow_cross_provider_failover(&self) -> bool {
+        self.allow_cross_provider_failover
+    }
+
+    pub fn account_switch_policy(&self) -> AccountSwitchPolicy {
+        AccountSwitchPolicy::ManualOnly
     }
 
     /// Attaches live dynamic model registry entries (e.g. loaded from SQLite `model_registry_profiles`).
@@ -1210,24 +1413,55 @@ impl ByokGatewayRouter {
     ) -> Vec<&'a ByokCredential> {
         let pref_canon = preferred.map(canonical_provider_id);
         let mut ordered: Vec<&ByokCredential> = Vec::with_capacity(credentials.len());
+        // Enforce AccountSwitchPolicy::ManualOnly: at most ONE active account per canonical provider
+        // is ever tried per execution (0% automatic same-provider account rotation on 429).
+        let mut seen_providers = std::collections::HashSet::<String>::new();
 
+        let is_decision_only_cred = |raw: &str| {
+            let low = raw.trim().to_ascii_lowercase();
+            matches!(
+                low.as_str(),
+                "gemini_decision_1"
+                    | "gemini-decision-1"
+                    | "typesafe"
+                    | "typesafe_jev"
+                    | "typesafe-jev"
+            )
+        };
         if let Some(ref p) = pref_canon {
             for cred in credentials {
-                if canonical_provider_id(&cred.provider_id) == *p {
+                if is_decision_only_cred(&cred.provider_id) {
+                    continue;
+                }
+                let cid = canonical_provider_id(&cred.provider_id);
+                if cid == *p && seen_providers.insert(cid) {
                     ordered.push(cred);
                 }
             }
+            if !self.allow_cross_provider_failover {
+                return ordered;
+            }
         }
         for canonical in CANONICAL_BYOK_PROVIDERS {
+            if *canonical == "typesafe" {
+                continue;
+            }
             for cred in credentials {
+                if is_decision_only_cred(&cred.provider_id) {
+                    continue;
+                }
                 let cid = canonical_provider_id(&cred.provider_id);
-                if cid == *canonical && !ordered.iter().any(|x| std::ptr::eq(*x, cred)) {
+                if cid == *canonical && seen_providers.insert(cid) {
                     ordered.push(cred);
                 }
             }
         }
         for cred in credentials {
-            if !ordered.iter().any(|x| std::ptr::eq(*x, cred)) {
+            if is_decision_only_cred(&cred.provider_id) {
+                continue;
+            }
+            let cid = canonical_provider_id(&cred.provider_id);
+            if seen_providers.insert(cid) {
                 ordered.push(cred);
             }
         }
@@ -1329,7 +1563,7 @@ impl ByokGatewayRouter {
         let all_secrets: Vec<Zeroizing<String>> =
             credentials.iter().map(|c| c.api_key.clone()).collect();
         let candidates = self.build_candidate_order(credentials, preferred_provider);
-        let timeout = Duration::from_millis(timeout_ms.clamp(500, 180_000));
+        let timeout = Duration::from_millis(timeout_ms.clamp(500, 300_000));
 
         let start = Instant::now();
         let mut cooldown_applied = false;
@@ -1348,12 +1582,16 @@ impl ByokGatewayRouter {
             let raw_requested_model = model_override
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .or_else(|| cred.model_id.as_deref().map(str::trim).filter(|s| !s.is_empty()));
-            let mut model =
+                .or_else(|| {
+                    cred.model_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                });
+            let model =
                 normalize_upstream_model_id(&provider, raw_requested_model, &self.model_registry);
-            let mut tried_deprecated_model_fallback = false;
 
-            let mut endpoint = match resolve_provider_endpoint_url(cred, &model) {
+            let endpoint = match resolve_provider_endpoint_url(cred, &model) {
                 Ok(url) => url,
                 Err(e) => {
                     last_err = redact_secrets_from_text(&e.to_string(), &all_secrets);
@@ -1413,7 +1651,11 @@ impl ByokGatewayRouter {
                 if let Some(ref mut hints) = effective_hints {
                     match self
                         .resolve_or_create_gemini_cached_content(
-                            tenant_id, cred, &model, hints, timeout,
+                            tenant_id,
+                            cred,
+                            &model,
+                            hints,
+                            timeout.min(std::time::Duration::from_secs(15)),
                         )
                         .await
                     {
@@ -1503,29 +1745,6 @@ impl ByokGatewayRouter {
                             continue;
                         }
 
-                        // Graceful fallback when upstream returns HTTP 404 for a deprecated/retired model
-                        // (e.g. Google retiring `gemini-2.5-*` for new users): retry ONCE with the next active
-                        // model for this provider from `self.model_registry`.
-                        if code == 404 && !tried_deprecated_model_fallback {
-                            if let Some(alt_entry) = self.model_registry.iter().find(|e| {
-                                e.enabled
-                                    && canonical_provider_id(&e.provider_id) == provider
-                                    && e.model_id != model
-                                    && !e.model_id.to_ascii_lowercase().starts_with("gemini-2.5")
-                            }) {
-                                if let Ok(alt_ep) =
-                                    resolve_provider_endpoint_url(cred, &alt_entry.model_id)
-                                {
-                                    model = alt_entry.model_id.clone();
-                                    endpoint = alt_ep;
-                                    tried_deprecated_model_fallback = true;
-                                    active_strategy = CacheStrategy::None;
-                                    fallback_uncached = true;
-                                    continue;
-                                }
-                            }
-                        }
-
                         if code == 429 {
                             let applied_secs = self.cooldowns.record_rate_limit(
                                 tenant_id,
@@ -1546,8 +1765,9 @@ impl ByokGatewayRouter {
                             &all_secrets,
                         );
                         failover_providers.push(provider.clone());
-                        last_err =
-                            format!("Provider '{provider}' returned HTTP {code}: {safe_snippet}");
+                        last_err = format!(
+                            "Provider '{provider}' returned HTTP {code} for model '{model}': {safe_snippet}"
+                        );
                         break;
                     }
                     Err(err) => {
@@ -1964,5 +2184,42 @@ mod prompt_cache_wire_tests {
             gen_fb["systemInstruction"]["parts"][0]["text"],
             json!("ZONE1_STATIC_PREFIX_BODY")
         );
+    }
+
+    #[test]
+    fn dogfood_v8_p0_a1_byos_gemini4_neon_alias_normalizes_for_rest_api() {
+        let resolved = normalize_upstream_model_id("gemini", Some("gemini:gemini-4-neon"), &[]);
+        assert_ne!(resolved, "gemini-4-neon");
+        assert!(!resolved.is_empty());
+    }
+
+    #[test]
+    fn cooldown_tracker_hydrate_roundtrip_preserves_remaining_without_inflating_429_count() {
+        let tracker_a = CooldownTracker::new();
+        tracker_a.record_rate_limit("t-persist", "openai", Some(45), Some("429".into()));
+        let mut records = tracker_a.export_live_records();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].consecutive_429s, 1);
+
+        // Add an expired record that must be ignored during hydration.
+        records.push(PersistedCooldownRecord {
+            tenant_id: "t-persist".to_string(),
+            provider_id: "claude".to_string(),
+            until_epoch_ms: Utc::now().timestamp_millis() - 5_000,
+            consecutive_429s: 3,
+            last_error: Some("stale".into()),
+        });
+
+        let tracker_b = CooldownTracker::new();
+        let applied = tracker_b.hydrate_from_records(&records);
+        assert_eq!(applied, 1);
+        // Repeated hydration of the same DB snapshot must not inflate consecutive_429s.
+        assert_eq!(tracker_b.hydrate_from_records(&records), 0);
+        let snap = tracker_b.snapshot("t-persist", &["openai".into(), "claude".into()]);
+        let openai = snap.iter().find(|s| s.provider_id == "openai").unwrap();
+        assert!(openai.in_cooldown);
+        assert_eq!(openai.consecutive_429s, 1);
+        let claude = snap.iter().find(|s| s.provider_id == "claude").unwrap();
+        assert!(!claude.in_cooldown);
     }
 }

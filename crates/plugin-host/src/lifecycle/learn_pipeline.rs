@@ -623,6 +623,10 @@ fn validate_card_field(label: &str, value: &str, max_bytes: usize) -> Result<Str
     Ok(trimmed.to_string())
 }
 
+pub fn compute_card_content_sha256(clean_title: &str, clean_content: &str) -> String {
+    compute_content_sha256(clean_title, clean_content)
+}
+
 fn compute_content_sha256(clean_title: &str, clean_content: &str) -> String {
     let hash_input = format!(
         "{}:{}|{}:{}",

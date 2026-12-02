@@ -95,10 +95,6 @@ fn rejects_local_jit_pack_path_traversal_and_symlink_escape() {
         &workspace_root().join("packages/design-craft"),
         &tmp.path().join("packages/design-craft"),
     );
-    copy_dir_all(
-        &workspace_root().join("packages/builtin-skills/skills"),
-        &tmp.path().join("packages/builtin-skills/skills"),
-    );
 
     let manifest_path = tmp.path().join("packages/design-craft/plugin.json");
     let orig = std::fs::read_to_string(&manifest_path).expect("read plugin.json");
@@ -143,21 +139,11 @@ fn optional_jit_pack_preserves_tier1_index_sha256_and_enforces_vi_en_negative_ke
         &workspace_root().join("packages/design-craft"),
         &tmp_with_pack.path().join("packages/design-craft"),
     );
-    copy_dir_all(
-        &workspace_root().join("packages/builtin-skills/skills"),
-        &tmp_with_pack.path().join("packages/builtin-skills/skills"),
-    );
 
     let tmp_without_pack = tempfile::tempdir().expect("tempdir without pack");
     copy_dir_all(
         &workspace_root().join("packages/design-craft"),
         &tmp_without_pack.path().join("packages/design-craft"),
-    );
-    copy_dir_all(
-        &workspace_root().join("packages/builtin-skills/skills"),
-        &tmp_without_pack
-            .path()
-            .join("packages/builtin-skills/skills"),
     );
     // Remove diagram-infographic peer + optional-packs directory from baseline fixture
     std::fs::remove_dir_all(
@@ -288,9 +274,12 @@ fn genui_guard_rejects_xss_foreign_object_cdn_remote_https_and_enforces_390px_pr
 
     // Missing @media print & illegible SVG text (< 10px) must fail strict diagram QC
     let weak_diagram = r#"<!DOCTYPE html><html><head><style>.card{width:100px}</style></head><body><svg viewBox="0 0 200 80"><text x="10" y="20" font-size="8">Tiny</text></svg></body></html>"#;
-    let err = sanitize_genui_diagram_html(weak_diagram).expect_err("must reject missing print/responsive/tiny text");
+    let err = sanitize_genui_diagram_html(weak_diagram)
+        .expect_err("must reject missing print/responsive/tiny text");
     assert!(err.iter().any(|v| v.code == "GENUI_SVG_ILLEGIBLE_TEXT"));
-    assert!(err.iter().any(|v| v.code == "GENUI_PRINT_MISSING_MEDIA_BLOCK"));
+    assert!(err
+        .iter()
+        .any(|v| v.code == "GENUI_PRINT_MISSING_MEDIA_BLOCK"));
 
     // 390px element bounds sweep check
     assert!(verify_390px_element_bounds(&[ElementBoundsSample {
@@ -345,7 +334,8 @@ fn genui_guard_rejects_xss_foreign_object_cdn_remote_https_and_enforces_390px_pr
 }
 
 #[test]
-fn genui_guard_blocks_quote_and_entity_bypasses_and_enforces_balanced_css_and_viewbox_scaled_text() {
+fn genui_guard_blocks_quote_and_entity_bypasses_and_enforces_balanced_css_and_viewbox_scaled_text()
+{
     // 1. Quote-aware tag scanner catches `>` inside attribute values
     for (expected_code, payload) in [
         (
@@ -453,10 +443,6 @@ fn default_mount_and_catalog_validate_jit_pack_manifests_plurals_and_refined_vi_
         &workspace_root().join("packages/design-craft"),
         &tmp.path().join("packages/design-craft"),
     );
-    copy_dir_all(
-        &workspace_root().join("packages/builtin-skills/skills"),
-        &tmp.path().join("packages/builtin-skills/skills"),
-    );
 
     let base_mount = mount_canonical_or_default_design_craft_plugin(tmp.path())
         .expect("baseline mount must succeed");
@@ -466,7 +452,11 @@ fn default_mount_and_catalog_validate_jit_pack_manifests_plurals_and_refined_vi_
         .path()
         .join("packages/design-craft/optional-packs/diagram-infographic/references/svg-diagram-and-print-contract.md");
     let orig_ref = std::fs::read_to_string(&ref_path).expect("read ref");
-    std::fs::write(&ref_path, format!("{orig_ref}\n- Updated print check note.\n")).expect("write ref");
+    std::fs::write(
+        &ref_path,
+        format!("{orig_ref}\n- Updated print check note.\n"),
+    )
+    .expect("write ref");
     let updated_mount = mount_canonical_or_default_design_craft_plugin(tmp.path())
         .expect("updated reference mount must succeed");
     assert_ne!(
@@ -476,16 +466,14 @@ fn default_mount_and_catalog_validate_jit_pack_manifests_plurals_and_refined_vi_
 
     // Plural triggers & refined VI negative keywords + steps( prefix matching
     let catalog = UnifiedSkillCatalog::discover(tmp.path(), None, "tenant-15", None);
-    let eval_plurals = catalog
-        .evaluate_jit_optional_packs("Build architecture diagrams and flowcharts", &[]);
+    let eval_plurals =
+        catalog.evaluate_jit_optional_packs("Build architecture diagrams and flowcharts", &[]);
     assert!(eval_plurals
         .iter()
         .any(|e| e.pack_id == "diagram-infographic" && e.active));
 
-    let eval_vi_diagram_sso = catalog.evaluate_jit_optional_packs(
-        "Vẽ sơ đồ quy trình cài đặt và đăng nhập SSO",
-        &[],
-    );
+    let eval_vi_diagram_sso =
+        catalog.evaluate_jit_optional_packs("Vẽ sơ đồ quy trình cài đặt và đăng nhập SSO", &[]);
     assert!(
         eval_vi_diagram_sso
             .iter()

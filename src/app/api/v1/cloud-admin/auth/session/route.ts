@@ -81,7 +81,7 @@ export const POST = guardedRoute(
   },
   {
     authMode: "strict-loopback",
-    roles: ["viewer", "editor", "admin"],
+    roles: ["editor", "admin"],
     rawBinary: true,
     body: AdminAuthSessionRequestSchema,
   }

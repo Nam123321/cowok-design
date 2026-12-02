@@ -15,7 +15,10 @@ use axum::{
 };
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
-use bot_fleet::{ByokGatewayRouter, DecisionCascadeClient, PostExecutionNormalizer};
+use bot_fleet::{
+    ByokGatewayRouter, CliAdapterRegistry, DecisionCascadeClient, PgidProcessSupervisor,
+    PostExecutionNormalizer,
+};
 use chrono::Utc;
 use domain::decision::{CascadeStage, DecisionCandidate, DecisionRouteInput};
 use presentation_cms::deck_generator::assemble_one_page_stageshow_html;
@@ -251,6 +254,8 @@ pub struct GenerateDeckRequestBody {
     pub chart_source: Option<ChartSourceInputBody>,
     #[serde(default = "default_true")]
     pub use_byok: bool,
+    #[serde(default)]
+    pub use_byos: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -276,6 +281,7 @@ pub struct GenerateDeckResponseBody {
     pub normalized_chart: Option<NormalizedChartOutput>,
     pub generation_engine: String,
     pub slides_summary: Vec<GeneratedSlideSummaryDto>,
+    pub compiled_html: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -293,6 +299,8 @@ pub struct CopilotRewriteSlideRequestBody {
     pub requested_chart_kind: Option<ChartKind2D>,
     #[serde(default = "default_true")]
     pub auto_split_on_overflow: bool,
+    #[serde(default)]
+    pub use_byos: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -599,6 +607,7 @@ fn resolve_and_normalize_chart(
 }
 
 async fn route_deck_decision_cascade(
+    state: &DaemonAppState,
     tenant_id: &str,
     project_id: &str,
     prompt: &str,
@@ -606,7 +615,15 @@ async fn route_deck_decision_cascade(
     artifact_sha256: &str,
     use_byok: bool,
 ) -> Option<String> {
-    let client = DecisionCascadeClient::new();
+    let st = state.clone();
+    let tid = tenant_id.to_string();
+    let pid = project_id.to_string();
+    let policy = tokio::task::spawn_blocking(move || {
+        crate::routes::decision::load_persisted_decision_policy(&st, &tid, &pid)
+    })
+    .await
+    .unwrap_or_default();
+    let client = DecisionCascadeClient::from_policy(policy);
     let req = DecisionRouteInput {
         project_id: project_id.to_string(),
         stage: CascadeStage::Decision1,
@@ -675,6 +692,152 @@ async fn try_generate_slides_via_byok(
         .ok()?;
     let norm = PostExecutionNormalizer::normalize(&res.raw_content);
     norm.extracted_json
+}
+
+pub(crate) async fn run_deck_prompt_via_byos(
+    prompt: &str,
+    timeout_ms: u64,
+) -> Option<(String, String)> {
+    if std::env::var("COWOK_TOURNAMENT_ALLOW_BYOS").as_deref() == Ok("0") {
+        return None;
+    }
+    let candidates: Vec<(String, String)> = tokio::task::spawn_blocking(|| {
+        let priority_rank = |id: &str| -> usize {
+            match id {
+                "agy" => 0,
+                "codex" => 1,
+                "claude" => 2,
+                "gemini" => 3,
+                "cursor" => 4,
+                "copilot" => 5,
+                "opencode" => 6,
+                "pi" => 7,
+                "ollama" => 8,
+                _ => 9,
+            }
+        };
+        let mut ready: Vec<(String, String)> = Vec::new();
+        for a in CliAdapterRegistry::probe_all() {
+            if !a.sandbox_ready {
+                continue;
+            }
+            let Ok(live_models) = super::doctor_usage::discover_live_models_for_cli(&a.id) else {
+                continue;
+            };
+            if live_models.is_empty() {
+                continue;
+            }
+            let chosen = if a.id == "agy" {
+                live_models
+                    .iter()
+                    .find(|m| {
+                        let s = m.id.split_once(':').map(|(_, r)| r).unwrap_or(&m.id);
+                        s.ends_with("-low") || s.ends_with("-medium")
+                    })
+                    .or_else(|| live_models.iter().find(|m| m.recommended))
+                    .unwrap_or(&live_models[0])
+            } else {
+                live_models
+                    .iter()
+                    .find(|m| m.recommended)
+                    .unwrap_or(&live_models[0])
+            };
+            let clean_model = chosen
+                .id
+                .split_once(':')
+                .map(|(_, r)| r)
+                .unwrap_or(&chosen.id)
+                .to_string();
+            ready.push((a.id, clean_model));
+        }
+        ready.sort_by_key(|(id, _)| priority_rank(id));
+        ready
+    })
+    .await
+    .ok()?;
+
+    for (adapter_id, model_id) in candidates {
+        let transport_prompt = if adapter_id == "agy" {
+            let wrapped = format!(
+                "[HEADLESS_PRINT_MODE] Do NOT invoke any filesystem, browser, MCP, or shell tools. Output ONLY the requested response directly.\n\n{prompt}"
+            );
+            format!(
+                "{}\n",
+                serde_json::json!({
+                    "event": "user",
+                    "message": { "content": wrapped }
+                })
+            )
+        } else {
+            prompt.to_string()
+        };
+        let Ok(spec) = CliAdapterRegistry::build_sandbox_spec(
+            &adapter_id,
+            transport_prompt,
+            Some(model_id.as_str()),
+            timeout_ms,
+            None,
+        ) else {
+            continue;
+        };
+        let sess_id = format!("deck-{}", Uuid::new_v4().simple());
+        match tokio::time::timeout(
+            std::time::Duration::from_millis(timeout_ms),
+            PgidProcessSupervisor::execute_ephemeral(sess_id, spec),
+        )
+        .await
+        {
+            Ok(Ok(out))
+                if out.exit_code == Some(0) && !out.timed_out && !out.stdout.trim().is_empty() =>
+            {
+                let raw_opt = if adapter_id == "agy" {
+                    super::bot_fleet::parse_agy_stream_json_output(&out.stdout).0
+                } else {
+                    Some(out.stdout)
+                };
+                if let Some(raw) = raw_opt.filter(|s| !s.trim().is_empty()) {
+                    return Some((raw, adapter_id));
+                }
+            }
+            Ok(Ok(out)) => {
+                eprintln!(
+                    "[deck_generation] adapter={} model={} BYOS exec unsuccessful (exit={:?}, timed_out={})",
+                    adapter_id, model_id, out.exit_code, out.timed_out
+                );
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+async fn try_generate_slides_via_byos(
+    title: &str,
+    brief: &str,
+    frame_preset: StageshowFramePreset,
+) -> Option<(serde_json::Value, String)> {
+    let safe_title = redact_secrets(title);
+    let safe_brief = redact_secrets(brief);
+    let prompt = format!(
+        "Generate a rich stageshow executive multi-slide deck JSON for title='{safe_title}', frame='{}', brief='{safe_brief}'. \
+         Create 6 cohesive slides with real domain metrics matching the brief. \
+         Return ONLY valid JSON with no markdown commentary: \
+         {{\"slides\":[{{\"eyebrow\":\"...\",\"headline\":\"<=7 words\",\"bullets\":[\"3-7 words\",\"3-7 words\"],\"kpis\":[{{\"label\":\"...\",\"value\":\"...\"}}],\"chart\":{{\"title\":\"...\",\"points\":[{{\"label\":\"...\",\"value\":123}}]}},\"speakerNotes\":\"...\",\"includeChart\":false}}]}}. \
+         Keep each slide concise (<= 30 words total in eyebrow + headline + bullets) and include optional kpis + chart on quantitative slides.",
+        frame_preset.as_str()
+    );
+    let (raw_content, adapter_id) = run_deck_prompt_via_byos(&prompt, 65_000).await?;
+    let norm = PostExecutionNormalizer::normalize(&raw_content);
+    let extracted = norm.extracted_json?;
+    let has_slides = extracted
+        .get("slides")
+        .and_then(|v| v.as_array())
+        .or_else(|| extracted.as_array())
+        .is_some_and(|a| !a.is_empty());
+    if !has_slides {
+        return None;
+    }
+    Some((extracted, adapter_id))
 }
 
 async fn try_rewrite_slot_via_byok(
@@ -809,6 +972,7 @@ pub async fn handle_generate_deck(
 
     let brief_digest = compute_sha256_hex(format!("{}\n{}", body.title, body.brief).as_bytes());
     let cascade_verdict = route_deck_decision_cascade(
+        &state,
         &scoped.tenant_id,
         &scoped.project_id,
         &body.title,
@@ -818,20 +982,42 @@ pub async fn handle_generate_deck(
     )
     .await;
 
-    let llm_slides_json =
-        if body.use_byok && cascade_verdict.as_deref() != Some("ESCALATE_HUMAN_ADVISOR") {
-            try_generate_slides_via_byok(
-                &state,
-                &scoped.tenant_id,
-                &body.title,
-                &body.brief,
-                body.frame_preset,
-            )
-            .await
+    let (llm_slides_json, byos_adapter_used) =
+        if cascade_verdict.as_deref() == Some("ESCALATE_HUMAN_ADVISOR") {
+            (None, None)
         } else {
-            None
+            let byok_res = if body.use_byok {
+                try_generate_slides_via_byok(
+                    &state,
+                    &scoped.tenant_id,
+                    &body.title,
+                    &body.brief,
+                    body.frame_preset,
+                )
+                .await
+            } else {
+                None
+            };
+            if let Some(val) = byok_res {
+                (Some(val), None)
+            } else {
+                let allow_byos =
+                    body.use_byos == Some(true) || (body.use_byok && body.use_byos != Some(false));
+                if allow_byos {
+                    match try_generate_slides_via_byos(&body.title, &body.brief, body.frame_preset)
+                        .await
+                    {
+                        Some((val, adapter_id)) => (Some(val), Some(adapter_id)),
+                        None => (None, None),
+                    }
+                } else {
+                    (None, None)
+                }
+            }
         };
-    let generation_engine = if llm_slides_json.is_some() {
+    let generation_engine = if let Some(adapter_id) = byos_adapter_used {
+        format!("bot-fleet-byos:{adapter_id}")
+    } else if llm_slides_json.is_some() {
         "bot-fleet-byok".to_string()
     } else {
         "stageshow-deterministic".to_string()
@@ -870,7 +1056,7 @@ pub async fn handle_generate_deck(
     let mut staged_slides: Vec<(&GeneratedSlideArtifact, String, String)> =
         Vec::with_capacity(generated.slides.len());
 
-    if is_one_page {
+    let compiled_html = if is_one_page {
         let one_page_html = match assemble_one_page_stageshow_html(
             &generated.slides,
             generated.frame_preset,
@@ -912,6 +1098,7 @@ pub async fn handle_generate_deck(
         for slide in &generated.slides {
             staged_slides.push((slide, rel_path.clone(), one_page_sha.clone()));
         }
+        one_page_html
     } else {
         for slide in &generated.slides {
             let rel_path = match stage_slide_html_file(
@@ -929,7 +1116,15 @@ pub async fn handle_generate_deck(
             staged_rel_paths.push(rel_path.clone());
             staged_slides.push((slide, rel_path, slide.content_sha256.clone()));
         }
-    }
+        assemble_one_page_stageshow_html(
+            &generated.slides,
+            generated.frame_preset,
+            &generated.theme_preset,
+            &generated.aspect_ratio,
+            &primary_tokens_css,
+        )
+        .unwrap_or_default()
+    };
 
     let mut conn = match state.registry.pool().connection() {
         Ok(c) => c,
@@ -1061,6 +1256,7 @@ pub async fn handle_generate_deck(
             normalized_chart,
             generation_engine,
             slides_summary,
+            compiled_html,
         }),
     )
         .into_response()
@@ -1213,6 +1409,7 @@ pub async fn handle_copilot_rewrite_slide(
         .unwrap_or_default();
 
     let cascade_verdict = route_deck_decision_cascade(
+        &state,
         &scoped.tenant_id,
         &scoped.project_id,
         &body.prompt,
@@ -1222,8 +1419,10 @@ pub async fn handle_copilot_rewrite_slide(
     )
     .await;
 
-    let llm_output = if cascade_verdict.as_deref() != Some("ESCALATE_HUMAN_ADVISOR") {
-        try_rewrite_slot_via_byok(
+    let (llm_output, rw_byos_adapter) = if cascade_verdict.as_deref()
+        != Some("ESCALATE_HUMAN_ADVISOR")
+    {
+        let byok = try_rewrite_slot_via_byok(
             &state,
             &scoped.tenant_id,
             &body.prompt,
@@ -1231,11 +1430,41 @@ pub async fn handle_copilot_rewrite_slide(
             &slot_kind_str,
             body.frame_preset,
         )
-        .await
+        .await;
+        if byok.is_some() {
+            (byok, None)
+        } else if body.use_byos {
+            let safe_prompt = redact_secrets(&body.prompt);
+            let safe_current = redact_secrets(&current_text);
+            let full_prompt = format!(
+                    "Rewrite slide slot (kind='{}', frame='{}') strictly obeying <=30 words and 3-7 words per bullet. \
+                     Current copy: '{}'. Directive: '{}'. Output only the rewritten slide copy.",
+                    slot_kind_str,
+                    body.frame_preset.as_str(),
+                    safe_current,
+                    safe_prompt
+                );
+            match run_deck_prompt_via_byos(&full_prompt, 45_000).await {
+                Some((raw, aid)) => {
+                    let norm = PostExecutionNormalizer::normalize(&raw);
+                    let trimmed = norm.normalized_content.trim().to_string();
+                    if trimmed.is_empty() {
+                        (None, None)
+                    } else {
+                        (Some(trimmed), Some(aid))
+                    }
+                }
+                None => (None, None),
+            }
+        } else {
+            (None, None)
+        }
     } else {
-        None
+        (None, None)
     };
-    let generation_engine = if llm_output.is_some() {
+    let generation_engine = if let Some(aid) = rw_byos_adapter {
+        format!("bot-fleet-byos:{aid}")
+    } else if llm_output.is_some() {
         "bot-fleet-byok".to_string()
     } else {
         "stageshow-deterministic".to_string()
@@ -1346,6 +1575,7 @@ pub async fn handle_copilot_rewrite_slide(
                 .to_string(),
             charts_json: None,
             chart_title: None,
+            kpis: Vec::new(),
         };
         match enforce_slide_word_budget_and_split(
             &cont_draft,

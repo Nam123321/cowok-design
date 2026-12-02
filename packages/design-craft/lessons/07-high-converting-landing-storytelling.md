@@ -1,3 +1,12 @@
+---
+name: 07-high-converting-landing-storytelling
+version: 1.0.0
+description: High-converting landing page storytelling, design read framing, and anti-generic-template discipline.
+stage_affinity: phase-3
+token_cost_estimate: 510
+user_guide_visible: true
+---
+
 # Lesson 07 — Kiến trúc Kể chuyện Landing Page Cao cấp & Chống "AI Slop"
 
 ## 1. Bước "Design Read" Trước Khi Viết Dòng Code Đầu Tiên
@@ -16,3 +25,7 @@ Học hỏi từ `frontend-design` (Anthropic) và `design-taste-frontend`: trư
 4. **Bento Chứng cứ Kiến trúc & Hiệu năng:** Đường tia kết nối dữ liệu (SVG `animated-beam`), thẻ spotlight con trỏ chuột.
 5. **Pricing / ROI Tương tác:** Nút gạt Tháng/Năm tự tính tiết kiệm + làm rõ gói khuyến nghị.
 6. **FAQ Mở rộng Mượt & CTA Chốt + Footer Đa cột Chín chắn.**
+## 4. Guardrails Chống Lỗi Thực Tế Landing Page (`R39, R40, R45`)
+- **R40 Không để link chân trang bị xanh `#0000EE` mặc định:** Mọi thẻ `<a>` trong `<header>`, `.footer-col` và thanh pháp lý đáy trang (`Chính sách bảo mật · Điều khoản dịch vụ`) trên nền tối BẮT BUỘC khai báo CSS `color` theo biến ngữ nghĩa và `:hover` rõ nét.
+- **R39 Tuyệt đối không kẹp `overflow: hidden` lên `<nav>` hay hàng CTA:** Dùng `flex-wrap: wrap` hoặc responsive menu để link không bao giờ bị cắt mất chữ ở `1440px` lẫn `390px`.
+- **R45 Độ tương phản & Sắc độ nhất quán:** Mọi pill, nút CTA và gradient nền chữ đều phải đạt tương phản WCAG AA tới tận chân trang.

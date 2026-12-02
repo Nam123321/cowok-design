@@ -14,6 +14,20 @@ const MIN_LIVE_DIRECTIONS = 2;
 const SHA256_HEX_LEN = 64;
 const MAX_HTML_SNAPSHOT_CHARS = 524_288;
 
+type JsonPrimitive = string | number | boolean | null;
+type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
+
+const JsonValueSchema: z.ZodType<JsonValue, z.ZodTypeDef, unknown> = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.array(JsonValueSchema),
+    z.record(z.string(), JsonValueSchema),
+  ])
+);
+
 export const SSOT_PORTAL_ENUM = z.enum([
   "SuperAdmin",
   "TenantAdmin",
@@ -131,7 +145,7 @@ export const SurgicalPatchRequestSchema = z
     baseArtifactSha256: z.string().regex(/^[0-9a-fA-F]{64}$/),
     ffId: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).max(MAX_FF_ID_LEN),
     opKind: PatchOpKindSchema,
-    payloadJson: z.record(z.unknown()),
+    payloadJson: z.record(z.string(), JsonValueSchema),
     expectedAstRevision: z.number().int().nonnegative().optional(),
     baseHtml: z.string().max(MAX_HTML_SNAPSHOT_CHARS).optional(),
     nextHtml: z.string().max(MAX_HTML_SNAPSHOT_CHARS).optional(),
@@ -140,7 +154,7 @@ export const SurgicalPatchRequestSchema = z
   })
   .strict();
 
-export type SurgicalPatchRequest = z.infer<typeof SurgicalPatchRequestSchema>;
+export type SurgicalPatchRequest = z.input<typeof SurgicalPatchRequestSchema>;
 
 export const SurgicalPatchResultDataSchema = z.object({
   patchId: z.string().min(1),

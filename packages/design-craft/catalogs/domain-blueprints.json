@@ -4,7 +4,7 @@
     {
       "id": "saas-b2b-operations",
       "domain": "B2B SaaS Operations",
-      "defaultTrack": "app-fe-be",
+      "defaultTrack": "app-fe-ui",
       "recommendedArchetype": "linear-precision",
       "coreFlows": ["workspace-overview", "record-triage", "detail-inspection", "settings-permissions"],
       "recommendedComponents": ["kpi-metric-line", "advanced-filter-bar", "data-table-view", "right-drawer", "toast-feedback", "empty-state"]
@@ -12,7 +12,7 @@
     {
       "id": "fintech-ledger",
       "domain": "Fintech & Treasury",
-      "defaultTrack": "app-fe-be",
+      "defaultTrack": "app-fe-ui",
       "recommendedArchetype": "stripe-editorial",
       "coreFlows": ["balance-overview", "transactions-ledger", "approval-workflow", "reconciliation-export"],
       "recommendedComponents": ["kpi-metric-line", "advanced-filter-bar", "data-table-view", "modal-dialog", "chart-card", "toast-feedback"]
@@ -20,7 +20,7 @@
     {
       "id": "content-editorial-workspace",
       "domain": "Editorial & Knowledge Workspace",
-      "defaultTrack": "app-fe-be",
+      "defaultTrack": "app-fe-ui",
       "recommendedArchetype": "editorial-warm-studio",
       "coreFlows": ["library-index", "document-studio", "review-comments", "publish-checklist"],
       "recommendedComponents": ["advanced-filter-bar", "right-drawer", "command-palette", "empty-state", "toast-feedback"]

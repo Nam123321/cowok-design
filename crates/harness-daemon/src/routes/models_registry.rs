@@ -317,17 +317,27 @@ pub fn upsert_discovered_models_for_tenant(
         }
         let safe_model = truncate_bound(stripped_model, MAX_MODEL_ID_LEN);
         let safe_display = truncate_bound(&item.label, MAX_DISPLAY_NAME_LEN);
-        let ctx_win = item.context_window.unwrap_or(128_000).clamp(4096, 2_000_000) as i64;
+        let ctx_win = item
+            .context_window
+            .unwrap_or(128_000)
+            .clamp(4096, 2_000_000) as i64;
         let lower = safe_model.to_ascii_lowercase();
         let tier = if canon_provider == "byos" {
             ModelTier::Tier3Local.as_db_str()
-        } else if lower.contains("flash") || lower.contains("mini") || lower.contains("lite") || lower.contains("haiku") {
+        } else if lower.contains("flash")
+            || lower.contains("mini")
+            || lower.contains("lite")
+            || lower.contains("haiku")
+        {
             ModelTier::Tier2Fast.as_db_str()
         } else {
             ModelTier::Tier1Frontier.as_db_str()
         };
         let is_default: i64 = if item.recommended || idx == 0 { 1 } else { 0 };
-        let row_id = truncate_bound(&format!("live-{tenant_id}-{canon_provider}-{safe_model}"), MAX_ID_LEN);
+        let row_id = truncate_bound(
+            &format!("live-{tenant_id}-{canon_provider}-{safe_model}"),
+            MAX_ID_LEN,
+        );
         let _ = tx.execute(
             "INSERT INTO model_registry_profiles (
                 id, tenant_id, provider_id, model_id, display_name, tier, context_window,
@@ -535,7 +545,12 @@ pub async fn handle_put_models_visibility(
 
     match res {
         Ok(Ok(models)) => json_ok(ModelsRegistryPayload { models }, request_id),
-        Ok(Err(msg)) => json_err(StatusCode::SERVICE_UNAVAILABLE, "STORAGE_BUSY", msg, request_id),
+        Ok(Err(msg)) => json_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "STORAGE_BUSY",
+            msg,
+            request_id,
+        ),
         Err(_) => json_err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "INTERNAL_ERROR",

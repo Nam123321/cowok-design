@@ -9,7 +9,7 @@ pub mod solvers;
 
 pub use catalog::{
     tool_annotations, tool_defer_loading, tool_input_schema_full, tool_output_schema,
-    COWOK_MCP_INSTRUCTIONS, McpWorkspaceBackend, SUPPORTED_PROTOCOL_VERSIONS,
+    McpWorkspaceBackend, COWOK_MCP_INSTRUCTIONS, SUPPORTED_PROTOCOL_VERSIONS,
 };
 pub use host_installer::{
     install_host_config, list_supported_hosts, merge_codex_toml_config, merge_json_host_config,

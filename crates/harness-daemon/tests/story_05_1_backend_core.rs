@@ -361,7 +361,11 @@ async fn story_05_1_two_phase_idempotency_and_sdi_grounding() {
         })),
     )
     .await;
-    assert_eq!(st_natural, StatusCode::CREATED, "natural sdi compile: {res_natural}");
+    assert_eq!(
+        st_natural,
+        StatusCode::CREATED,
+        "natural sdi compile: {res_natural}"
+    );
     assert_ne!(res_natural["status"], "clarifying");
     assert_eq!(res_natural["routingMode"], "full_plan");
 

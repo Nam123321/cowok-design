@@ -1,3 +1,12 @@
+---
+name: 05-conversational-taste-and-tournament
+version: 1.0.0
+description: Two-beat conversational taste discovery leading into a 4-axis contrasting Design Tournament.
+stage_affinity: phase-2
+token_cost_estimate: 780
+user_guide_visible: true
+---
+
 # Lesson 05 — Hội thoại Khám phá Gu Thẩm mỹ & Tổ chức Design Tournament
 
 ## 1. Tuyệt đối Không Bắt Khách hàng "Điền Biểu mẫu Khô Cứng" Để Chọn Thiết Kế

@@ -16,6 +16,14 @@ const MAX_PRIOR_VERDICTS = 16;
 const MAX_CANDIDATES = 32;
 const DEFAULT_AUDIT_LIMIT = 50;
 const MAX_AUDIT_LIMIT = 200;
+const MAX_MASKED_KEY_HINT_LEN = 32;
+const MAX_PROJECT_ID_LEN = 80;
+const MAX_BYOS_ACCOUNT_ID_LEN = 80;
+const MAX_BYOS_ACCOUNT_LABEL_LEN = 64;
+const MAX_BYOS_ACCOUNT_LABEL_UPDATE_LEN = 120;
+const MAX_BYOS_PROFILE_KEY_LEN = 32;
+const MAX_BYOS_AUTH_METHOD_LEN = 32;
+const MAX_BYOS_ERROR_CODE_LEN = 64;
 
 export const CascadeStageSchema = z.enum(["DECISION_1", "DECISION_2", "RUBRIC_SHIELD"]);
 export type CascadeStage = z.infer<typeof CascadeStageSchema>;
@@ -194,6 +202,14 @@ export type DecisionAuditResponse = z.infer<typeof DecisionAuditResponseSchema>;
 export const DecisionErrorCodeSchema = z.enum([
   "STALE_FILE_OCC",
   "INVALID_REQUEST",
+  "INVALID_ENDPOINT",
+  "RATE_LIMIT",
+  "AUTH_REQUIRED",
+  "HUMAN_APPROVAL_REQUIRED",
+  "VALIDATION_ERROR",
+  "UNSUPPORTED_BYOS_CLI",
+  "CLI_NOT_FOUND",
+  "BYOS_ACCOUNT_NOT_FOUND",
   "UNAUTHORIZED",
   "FORBIDDEN",
   "AUTH_FORBIDDEN",
@@ -219,3 +235,275 @@ export const DecisionErrorResponseSchema = z
   })
   .strict();
 export type DecisionErrorResponse = z.infer<typeof DecisionErrorResponseSchema>;
+
+// Story 16.2: Unified Decision Engine Config & Multi-Account BYOS ManualOnly Contracts
+export const DecisionModeSchema = z.enum(["local_only", "third_party_allowed"]);
+export type DecisionMode = z.infer<typeof DecisionModeSchema>;
+
+export const DecisionModelIdSchema = z.enum(["typesafe_jev", "gemini_decision_1"]);
+export type DecisionModelId = z.infer<typeof DecisionModelIdSchema>;
+
+export const DecisionActiveStatusSchema = z.enum([
+  "active",
+  "local_only_offline",
+  "not_configured",
+  "auth_error",
+  "cooldown_429",
+]);
+export type DecisionActiveStatus = z.infer<typeof DecisionActiveStatusSchema>;
+
+export const AccountSwitchPolicySchema = z.literal("manual_only");
+export type AccountSwitchPolicy = z.infer<typeof AccountSwitchPolicySchema>;
+
+export const DecisionConfigDtoSchema = z
+  .object({
+    decisionMode: DecisionModeSchema,
+    selectedDecisionModel: DecisionModelIdSchema,
+    activeStatus: DecisionActiveStatusSchema,
+    hasConfiguredKey: z.boolean(),
+    maskedKeyHint: z.string().max(MAX_MASKED_KEY_HINT_LEN).nullable().optional(),
+    endpointOverride: z.string().url().nullable().optional(),
+    allowCrossProviderFailover: z.boolean().optional().default(false),
+  })
+  .strict();
+export type DecisionConfigDto = z.infer<typeof DecisionConfigDtoSchema>;
+
+export const DecisionConfigResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    data: DecisionConfigDtoSchema,
+    requestId: z.string().min(1),
+  })
+  .strict();
+export type DecisionConfigResponse = z.infer<typeof DecisionConfigResponseSchema>;
+
+export const UpdateDecisionConfigRequestSchema = z
+  .object({
+    decisionMode: DecisionModeSchema,
+    selectedDecisionModel: DecisionModelIdSchema,
+    endpointOverride: z.string().url().nullable().optional(),
+    projectId: z.string().min(1).max(MAX_PROJECT_ID_LEN).optional(),
+    allowCrossProviderFailover: z.boolean().optional(),
+  })
+  .strict();
+export type UpdateDecisionConfigRequest = z.infer<typeof UpdateDecisionConfigRequestSchema>;
+
+export const ProfileIsolationModeSchema = z.enum([
+  "ISOLATED_HOME",
+  "NATIVE_CLI_SWITCH",
+  "SHARED_OS_KEYCHAIN",
+  "LOCAL_DAEMON",
+]);
+export type ProfileIsolationMode = z.infer<typeof ProfileIsolationModeSchema>;
+
+export const ByosFlagshipProviderIdSchema = z.enum([
+  "agy",
+  "claude",
+  "codex",
+  "github-copilot",
+  "ollama",
+]);
+export type ByosFlagshipProviderId = z.infer<typeof ByosFlagshipProviderIdSchema>;
+
+export const ByosAccountDtoSchema = z
+  .object({
+    id: z.string().min(1).max(MAX_BYOS_ACCOUNT_ID_LEN),
+    providerId: z.enum([
+      "agy",
+      "claude",
+      "codex",
+      "github-copilot",
+      "copilot",
+      "ollama",
+      "openai",
+      "anthropic",
+      "gemini",
+      "deepseek",
+      "openrouter",
+    ]),
+    accountLabel: z.string().min(1).max(MAX_BYOS_ACCOUNT_LABEL_LEN),
+    profileKey: z.string().min(1).max(MAX_BYOS_PROFILE_KEY_LEN).optional().default("default"),
+    profileIsolationMode: ProfileIsolationModeSchema.optional().default("ISOLATED_HOME"),
+    authMethod: z.string().min(1).max(MAX_BYOS_AUTH_METHOD_LEN),
+    isActive: z.boolean(),
+    switchPolicy: AccountSwitchPolicySchema,
+    cooldownUntil: z.number().int().nullable().optional(),
+    lastErrorCode: z.string().max(MAX_BYOS_ERROR_CODE_LEN).nullable().optional(),
+  })
+  .strict();
+export type ByosAccountDto = z.infer<typeof ByosAccountDtoSchema>;
+
+export const ByosSetupRequestSchema = z
+  .object({
+    providerId: z.enum(["agy", "claude", "codex", "github-copilot", "copilot", "ollama"]),
+    action: z.enum(["detect", "install", "login", "register_account"]).default("detect"),
+    accountLabel: z.string().trim().min(1).max(MAX_BYOS_ACCOUNT_LABEL_LEN).optional(),
+    profileKey: z.string().trim().min(1).max(MAX_BYOS_PROFILE_KEY_LEN).optional(),
+  })
+  .strict();
+export type ByosSetupRequest = z.infer<typeof ByosSetupRequestSchema>;
+
+export const ByosSetupResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    data: z
+      .object({
+        providerId: ByosFlagshipProviderIdSchema,
+        displayName: z.string(),
+        installed: z.boolean(),
+        authenticated: z.boolean(),
+        status: z.string(),
+        accountLabel: z.string().nullable().optional(),
+        profileKey: z.string().optional().default("default"),
+        profileIsolationMode: ProfileIsolationModeSchema.optional().default("ISOLATED_HOME"),
+        switchPolicy: AccountSwitchPolicySchema,
+        message: z.string(),
+        setupSteps: z.array(z.string()),
+        accounts: z.array(ByosAccountDtoSchema),
+        authUrl: z.string().nullable().optional(),
+        fallbackCommand: z.string().nullable().optional(),
+        alreadyInProgress: z.boolean().optional().default(false),
+        requiresTerminalInteraction: z.boolean().optional().default(false),
+        manualUnixCmd: z.string().optional(),
+        manualWindowsCmd: z.string().optional(),
+        officialDocsUrl: z.string().optional(),
+      })
+      .strict(),
+    requestId: z.string().min(1),
+  })
+  .strict();
+export type ByosSetupResponse = z.infer<typeof ByosSetupResponseSchema>;
+
+export const ByosInstallStartRequestSchema = z
+  .object({
+    providerId: z.enum(["agy", "claude", "codex", "github-copilot", "copilot", "ollama"]),
+    confirmed: z.boolean(),
+  })
+  .strict();
+export type ByosInstallStartRequest = z.infer<typeof ByosInstallStartRequestSchema>;
+
+export const ByosInstallJobPhaseSchema = z.enum([
+  "queued",
+  "downloading",
+  "installing",
+  "verifying",
+  "completed",
+  "failed",
+  "manual_required",
+]);
+export type ByosInstallJobPhase = z.infer<typeof ByosInstallJobPhaseSchema>;
+
+export const ByosInstallJobDtoSchema = z
+  .object({
+    jobId: z.string().min(1),
+    providerId: ByosFlagshipProviderIdSchema,
+    phase: ByosInstallJobPhaseSchema,
+    progressPct: z.number().int().min(0).max(100),
+    installed: z.boolean(),
+    message: z.string(),
+    manualCommand: z.string(),
+    officialDocsUrl: z.string(),
+    updatedAt: z.number().int(),
+  })
+  .strict();
+export type ByosInstallJobDto = z.infer<typeof ByosInstallJobDtoSchema>;
+
+export const ByosInstallJobResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    data: ByosInstallJobDtoSchema,
+    requestId: z.string().min(1),
+  })
+  .strict();
+export type ByosInstallJobResponse = z.infer<typeof ByosInstallJobResponseSchema>;
+
+export const ByosAccountsListResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    data: z
+      .object({
+        accounts: z.array(ByosAccountDtoSchema),
+        switchPolicy: AccountSwitchPolicySchema,
+      })
+      .strict(),
+    requestId: z.string().min(1),
+  })
+  .strict();
+export type ByosAccountsListResponse = z.infer<typeof ByosAccountsListResponseSchema>;
+
+export const SwitchByosAccountRequestSchema = z
+  .object({
+    providerId: z.enum([
+      "agy",
+      "claude",
+      "codex",
+      "github-copilot",
+      "copilot",
+      "ollama",
+      "openai",
+      "anthropic",
+      "gemini",
+      "deepseek",
+      "openrouter",
+    ]),
+    accountId: z.string().min(1).max(MAX_BYOS_ACCOUNT_ID_LEN),
+  })
+  .strict();
+export type SwitchByosAccountRequest = z.infer<typeof SwitchByosAccountRequestSchema>;
+
+export const SwitchByosAccountResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    data: z
+      .object({
+        activeAccount: ByosAccountDtoSchema,
+        switchPolicy: AccountSwitchPolicySchema,
+        switchEpoch: z.number().int().min(0).optional(),
+        profileIsolationMode: ProfileIsolationModeSchema.optional(),
+        authStatus: z.string().optional(),
+        loginCommand: z.string().optional(),
+        message: z.string(),
+      })
+      .strict(),
+    requestId: z.string().min(1),
+  })
+  .strict();
+export type SwitchByosAccountResponse = z.infer<typeof SwitchByosAccountResponseSchema>;
+
+export const UpdateByosAccountRequestSchema = z
+  .object({
+    accountLabel: z.string().trim().min(1).max(MAX_BYOS_ACCOUNT_LABEL_UPDATE_LEN),
+  })
+  .strict();
+export type UpdateByosAccountRequest = z.infer<typeof UpdateByosAccountRequestSchema>;
+
+export const UpdateByosAccountResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    data: z
+      .object({
+        account: ByosAccountDtoSchema,
+        message: z.string(),
+      })
+      .strict(),
+    requestId: z.string().min(1),
+  })
+  .strict();
+export type UpdateByosAccountResponse = z.infer<typeof UpdateByosAccountResponseSchema>;
+
+export const DeleteByosAccountResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    data: z
+      .object({
+        removedAccountId: z.string().min(1),
+        providerId: ByosFlagshipProviderIdSchema,
+        promotedAccountId: z.string().nullable().optional(),
+        accounts: z.array(ByosAccountDtoSchema),
+        message: z.string(),
+      })
+      .strict(),
+    requestId: z.string().min(1),
+  })
+  .strict();
+export type DeleteByosAccountResponse = z.infer<typeof DeleteByosAccountResponseSchema>;

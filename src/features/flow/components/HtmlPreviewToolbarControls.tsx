@@ -10,6 +10,8 @@ import {
   type FixtureVariant,
 } from "../../../lib/validations/screen-fixture";
 import type { ExportInitialSection } from "../../snapshots/components/ExportBundleModal";
+import type { DensityScalePreset } from "../../../lib/validations/material-vault";
+import type { LiveStageStateChip } from "../utils/sandbox-bridge-protocol";
 
 export const NARROW_TOOLBAR_BREAKPOINT_PX = 460;
 export const NARROW_UTILITY_FLOW_BREAKPOINT_PX = 480;
@@ -439,6 +441,63 @@ export const SubStateSwitcher: React.FC<{
           {variant}
         </button>
       ))}
+    </div>
+  );
+};
+
+export const LiveStateChipsStrip: React.FC<{
+  chips?: LiveStageStateChip[];
+  isReadOnly?: boolean;
+  onActivateChip?: (chip: LiveStageStateChip) => void;
+}> = ({ chips = [], isReadOnly = false, onActivateChip }) => {
+  const { t } = useTranslation();
+  if (chips.length === 0) return null;
+  return (
+    <div data-testid="toolbar-live-state-chips" style={{ ...GROUP_WRAP_STYLE, overflowX: "auto", maxWidth: "240px" }}>
+      {chips.map((chip) => (
+        <button
+          key={`${chip.kind}:${chip.id}`}
+          type="button"
+          disabled={isReadOnly}
+          data-testid={`toolbar-live-chip-${chip.kind}-${chip.id}`}
+          aria-pressed={chip.active}
+          title={t("editPlane.toolbar.jumpLiveStateTip", "Nhảy nhanh vào trạng thái {{label}} để sửa nội dung bên trong", { label: chip.label })}
+          onClick={() => onActivateChip?.(chip)}
+          style={subStateBtnStyle(chip.active, isReadOnly)}
+        >
+          {chip.label}
+        </button>
+      ))}
+    </div>
+  );
+};
+
+export const DensityDialControl: React.FC<{
+  densityScale?: DensityScalePreset;
+  isReadOnly?: boolean;
+  onSelectDensityScale?: (scale: DensityScalePreset) => void;
+}> = ({ densityScale = 1.0, isReadOnly = false, onSelectDensityScale }) => {
+  const { t } = useTranslation();
+  const options: ReadonlyArray<CompactOptionItem<"1.25" | "1" | "0.8">> = [
+    { value: "1.25", label: t("editPlane.density.airy", "Thoáng 1.25×"), testId: "density-option-1.25" },
+    { value: "1", label: t("editPlane.density.standard", "Chuẩn 1.0×"), testId: "density-option-1.0" },
+    { value: "0.8", label: t("editPlane.density.compact", "Cô đọng 0.8×"), testId: "density-option-0.8" },
+  ];
+  const currentKey = densityScale === 1.25 ? "1.25" : densityScale === 0.8 ? "0.8" : "1";
+  const activeLabel = currentKey === "1.25" ? "1.25×" : currentKey === "0.8" ? "0.8×" : "1.0×";
+  return (
+    <div data-testid="toolbar-density-dial" style={{ display: "inline-flex" }}>
+      <CompactOptionDropdown
+        testId="toolbar-density-dial-btn"
+        ariaLabel={t("editPlane.density.dialAria", "Mật độ & nhịp đọc toàn trang")}
+        title={t("editPlane.density.dialTooltip", "Mật độ trang (Thoáng 1.25× | Chuẩn 1.0× | Cô đọng 0.8×)")}
+        activeLabel={activeLabel}
+        disabled={isReadOnly}
+        isMono
+        value={currentKey}
+        options={options}
+        onChange={(val) => onSelectDensityScale?.(val === "1.25" ? 1.25 : val === "0.8" ? 0.8 : 1.0)}
+      />
     </div>
   );
 };

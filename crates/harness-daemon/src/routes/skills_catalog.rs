@@ -5,13 +5,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use axum::{
-    extract::{Extension, Query, State},
+    extract::{Extension, Path as AxumPath, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
 use plugin_host::{
+    discover_design_lessons, read_design_lesson_by_slug, DesignLessonSummary, UnifiedCatalogError,
     UnifiedSkillCatalog, UnifiedSkillCatalogSnapshot, CANONICAL_DESIGN_CRAFT_RELATIVE_DIR,
     HOST_SKILLS_RELATIVE_DIR,
 };
@@ -28,12 +29,40 @@ use crate::routes::DaemonAppState;
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillsCatalogQuery {
-    #[serde(default)]
+    #[serde(default, alias = "query")]
     pub q: Option<String>,
     #[serde(default)]
     pub project_id: Option<String>,
     #[serde(default)]
     pub include_diagram_pack: Option<bool>,
+    #[serde(default)]
+    pub include_sceneview_web: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CraftLessonsQuery {
+    #[serde(default, alias = "stage_affinity")]
+    pub stage_affinity: Option<String>,
+    #[serde(default, alias = "query")]
+    pub q: Option<String>,
+    #[serde(default)]
+    pub include_hidden: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CraftLessonsResponse {
+    pub lessons: Vec<DesignLessonSummary>,
+    pub tier1_index_sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CraftLessonDetailResponse {
+    pub lesson: DesignLessonSummary,
+    pub markdown: String,
+    pub tier1_index_sha256: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -216,7 +245,6 @@ fn extract_principal_strict(
 fn looks_like_skill_repo_root(dir: &Path) -> bool {
     dir.join(CANONICAL_DESIGN_CRAFT_RELATIVE_DIR).is_dir()
         || dir.join(HOST_SKILLS_RELATIVE_DIR).is_dir()
-        || dir.join("packages/builtin-skills/design-craft").is_dir()
 }
 
 /// Resolves the canonical repository root containing `packages/design-craft` and `packages/host-skills`.
@@ -309,6 +337,7 @@ pub async fn handle_get_skills_catalog(
         .map(str::to_string);
     let search_q = query.q.clone();
     let include_diagram_pack = query.include_diagram_pack.unwrap_or(false);
+    let include_sceneview_web = query.include_sceneview_web.unwrap_or(false);
 
     let res = tokio::task::spawn_blocking(
         move || -> Result<UnifiedSkillCatalogSnapshot, (StatusCode, &'static str, String)> {
@@ -317,12 +346,14 @@ pub async fn handle_get_skills_catalog(
             }
             let catalog =
                 load_or_discover_catalog(&state, &tenant_id, project_id.as_deref(), false);
-            let explicit_packs: &[&str] = if include_diagram_pack {
-                &["diagram-infographic"]
-            } else {
-                &[]
-            };
-            Ok(catalog.snapshot_with_optional_peers(search_q.as_deref(), explicit_packs))
+            let mut explicit_packs: Vec<&str> = Vec::new();
+            if include_diagram_pack {
+                explicit_packs.push("diagram-infographic");
+            }
+            if include_sceneview_web {
+                explicit_packs.push("sceneview-web");
+            }
+            Ok(catalog.snapshot_with_optional_peers(search_q.as_deref(), &explicit_packs))
         },
     )
     .await;
@@ -382,6 +413,162 @@ pub async fn handle_reload_skills_catalog(
             StatusCode::INTERNAL_SERVER_ERROR,
             "INTERNAL_ERROR",
             "Skills catalog reload worker failed unexpectedly",
+            request_id,
+        ),
+    }
+}
+
+/// `GET /api/v1/craft/lessons`
+/// Mounted exclusively under `flow_dual_ingress_auth_middleware` (`Extension<FlowPrincipal>`).
+pub async fn handle_get_craft_lessons(
+    State(state): State<DaemonAppState>,
+    headers: HeaderMap,
+    Query(query): Query<CraftLessonsQuery>,
+    flow_principal: Option<Extension<FlowPrincipal>>,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let Some(Extension(principal)) = flow_principal else {
+        return json_err(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "Missing verified authentication credentials",
+            request_id,
+        );
+    };
+    if query.q.as_ref().is_some_and(|q| q.chars().count() > 512) {
+        return json_err(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            "Query parameter 'q' must be <= 512 characters",
+            request_id,
+        );
+    }
+    if query
+        .stage_affinity
+        .as_ref()
+        .is_some_and(|s| s.chars().count() > 64)
+    {
+        return json_err(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            "Query parameter 'stageAffinity' must be <= 64 characters",
+            request_id,
+        );
+    }
+    let tenant_id = principal.tenant_id.clone();
+    let stage_filter = query
+        .stage_affinity
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+        .map(str::to_ascii_lowercase);
+    let search_q = query
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    let include_hidden = query.include_hidden.unwrap_or(false);
+
+    let res = tokio::task::spawn_blocking(move || -> CraftLessonsResponse {
+        let repo_root = resolve_catalog_repo_root(&state);
+        let catalog = load_or_discover_catalog(&state, &tenant_id, None, false);
+        let tier1_index_sha256 = catalog.tier1_index_sha256().to_string();
+        let lessons = discover_design_lessons(&repo_root)
+            .into_iter()
+            .filter(|lesson| include_hidden || lesson.user_guide_visible)
+            .filter(|lesson| {
+                stage_filter
+                    .as_ref()
+                    .is_none_or(|stage| lesson.stage_affinity.trim().eq_ignore_ascii_case(stage))
+            })
+            .filter(|lesson| {
+                search_q.as_ref().is_none_or(|needle| {
+                    lesson.slug.to_ascii_lowercase().contains(needle)
+                        || lesson.title.to_ascii_lowercase().contains(needle)
+                        || lesson.description.to_ascii_lowercase().contains(needle)
+                        || lesson.stage_affinity.to_ascii_lowercase().contains(needle)
+                })
+            })
+            .collect();
+        CraftLessonsResponse {
+            lessons,
+            tier1_index_sha256,
+        }
+    })
+    .await;
+
+    match res {
+        Ok(payload) => json_ok(payload, request_id),
+        Err(_) => json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "Craft lessons discovery worker failed unexpectedly",
+            request_id,
+        ),
+    }
+}
+
+/// `GET /api/v1/craft/lessons/:slug`
+/// Mounted exclusively under `flow_dual_ingress_auth_middleware` (`Extension<FlowPrincipal>`).
+pub async fn handle_get_craft_lesson_by_slug(
+    State(state): State<DaemonAppState>,
+    headers: HeaderMap,
+    AxumPath(slug): AxumPath<String>,
+    flow_principal: Option<Extension<FlowPrincipal>>,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let Some(Extension(principal)) = flow_principal else {
+        return json_err(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "Missing verified authentication credentials",
+            request_id,
+        );
+    };
+    let tenant_id = principal.tenant_id.clone();
+    let res = tokio::task::spawn_blocking(
+        move || -> Result<CraftLessonDetailResponse, (StatusCode, &'static str, String)> {
+            let repo_root = resolve_catalog_repo_root(&state);
+            let catalog = load_or_discover_catalog(&state, &tenant_id, None, false);
+            let tier1_index_sha256 = catalog.tier1_index_sha256().to_string();
+            let (lesson, markdown) =
+                read_design_lesson_by_slug(&repo_root, &slug).map_err(|e| match e {
+                    UnifiedCatalogError::PathTraversal(_) => (
+                        StatusCode::BAD_REQUEST,
+                        "VALIDATION_ERROR",
+                        "Invalid craft lesson slug".to_string(),
+                    ),
+                    UnifiedCatalogError::ReferenceNotFound(_) => (
+                        StatusCode::NOT_FOUND,
+                        "LESSON_NOT_FOUND",
+                        "Craft lesson not found".to_string(),
+                    ),
+                    UnifiedCatalogError::SafetyViolation { reason, .. } => {
+                        (StatusCode::UNPROCESSABLE_ENTITY, "SAFETY_VIOLATION", reason)
+                    }
+                    other => (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "INTERNAL_ERROR",
+                        other.to_string(),
+                    ),
+                })?;
+            Ok(CraftLessonDetailResponse {
+                lesson,
+                markdown,
+                tier1_index_sha256,
+            })
+        },
+    )
+    .await;
+
+    match res {
+        Ok(Ok(payload)) => json_ok(payload, request_id),
+        Ok(Err((status, code, msg))) => json_err(status, code, msg, request_id),
+        Err(_) => json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "Craft lesson reader worker failed unexpectedly",
             request_id,
         ),
     }

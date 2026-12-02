@@ -17,14 +17,16 @@ use axum::{
 use chrono::Utc;
 use futures_util::stream::Stream;
 use plugin_host::{
-    ensure_safe_dir_no_symlink, load_verified_staged_bundle_from_dir, manifest_to_skill_plugin,
-    map_storage_constraint_error, mount_default_design_craft_plugin, scan_skill_markdown_safety,
-    validate_safe_segment, ActorKind as DomainActorKind, CardDecisionAction, CardStatus,
-    ConsumedNonceRecord, DomainStorageAction, HumanSessionAuthority, KnowledgeCard,
-    LearnCardCategory, LearnError, LearnPipeline, ManagedPlugin, MintTokenInput, PerRunStager,
-    PluginLifecycleError, PluginState, ProposeCardInput, SkillManifest, SkillRegistry,
-    SkillRepackager, StorageConstraintError, StorageConstraintTarget, TriangleLinter,
-    VideoIntakeProcessor, MAX_LEARN_PROMPT_TOKENS,
+    ensure_safe_dir_no_symlink, is_valid_lowercase_git_sha40, load_verified_staged_bundle_from_dir,
+    manifest_to_skill_plugin, map_storage_constraint_error,
+    mount_canonical_or_default_design_craft_plugin, scan_skill_markdown_safety,
+    validate_safe_segment, ActorKind as DomainActorKind, CapabilityContext, CapabilityEnforcer,
+    CardDecisionAction, CardStatus, ConsumedNonceRecord, DomainStorageAction,
+    EffectivePluginPolicy, HumanSessionAuthority, KnowledgeCard, LearnCardCategory, LearnError,
+    LearnPipeline, LicenseTier, ManagedPlugin, MintTokenInput, PerRunStager, PluginLifecycleError,
+    PluginState, ProposeCardInput, SkillManifest, SkillRegistry, SkillRepackager,
+    StorageConstraintError, StorageConstraintTarget, TriangleLinter, VideoIntakeProcessor,
+    WorkspaceRole, MAX_LEARN_PROMPT_TOKENS,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -448,13 +450,45 @@ pub async fn handle_list_plugins(
     Ok(Json(rows))
 }
 
+pub(crate) fn resolve_builtin_skills_repo_root(ws_root: &Path) -> PathBuf {
+    let has_skills = |base: &Path| {
+        base.join("packages")
+            .join("design-craft")
+            .join("skills")
+            .is_dir()
+    };
+    if has_skills(ws_root) {
+        return ws_root.to_path_buf();
+    }
+    if let Ok(env_root) = std::env::var("COWOK_REPO_ROOT") {
+        let pb = PathBuf::from(env_root);
+        if has_skills(&pb) {
+            return pb;
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        if has_skills(&cwd) {
+            return cwd;
+        }
+    }
+    if let Some(root) = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+    {
+        if has_skills(root) {
+            return root.to_path_buf();
+        }
+    }
+    ws_root.to_path_buf()
+}
+
 fn builtin_registry_from_workspace(ws_root: &Path) -> SkillRegistry {
-    SkillRegistry::with_directory(
-        ws_root
-            .join("packages")
-            .join("builtin-skills")
-            .join("skills"),
-    )
+    let resolved = resolve_builtin_skills_repo_root(ws_root);
+    let canonical = resolved
+        .join("packages")
+        .join("design-craft")
+        .join("skills");
+    SkillRegistry::with_directory(canonical)
 }
 
 fn effective_builtin_project_id(project_id: &str) -> &str {
@@ -502,33 +536,33 @@ pub(crate) fn load_builtin_upstream_meta(
     if validate_safe_segment("slug", slug).is_err() {
         return None;
     }
-    for subdir in ["upstream-skills", "skills"] {
-        let path = ws_root
-            .join("packages")
-            .join("builtin-skills")
-            .join(subdir)
-            .join(slug)
-            .join("upstream.json");
-        let Ok(meta) = std::fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if !meta.file_type().is_file() || meta.len() > 16_384 {
-            continue;
-        }
-        if let Ok(raw) = std::fs::read_to_string(&path) {
-            if let Ok(parsed) = serde_json::from_str::<BuiltinUpstreamMeta>(&raw) {
-                return Some(parsed);
-            }
+    let resolved = resolve_builtin_skills_repo_root(ws_root);
+    let path = resolved
+        .join("packages")
+        .join("design-craft")
+        .join("skills")
+        .join(slug)
+        .join("upstream.json");
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return None;
+    };
+    if !meta.file_type().is_file() || meta.len() > 16_384 {
+        return None;
+    }
+    if let Ok(raw) = std::fs::read_to_string(&path) {
+        if let Ok(parsed) = serde_json::from_str::<BuiltinUpstreamMeta>(&raw) {
+            return Some(parsed);
         }
     }
     None
 }
 
 fn list_bundled_upstream_skills(ws_root: &Path) -> Vec<(String, BuiltinUpstreamMeta)> {
-    let dir = ws_root
+    let resolved = resolve_builtin_skills_repo_root(ws_root);
+    let dir = resolved
         .join("packages")
-        .join("builtin-skills")
-        .join("upstream-skills");
+        .join("design-craft")
+        .join("skills");
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Vec::new();
     };
@@ -549,7 +583,7 @@ fn list_bundled_upstream_skills(ws_root: &Path) -> Vec<(String, BuiltinUpstreamM
             .map(|m| m.file_type().is_file())
             .unwrap_or(false)
         {
-            if let Some(meta) = load_builtin_upstream_meta(ws_root, &slug) {
+            if let Some(meta) = load_builtin_upstream_meta(&resolved, &slug) {
                 out.push((slug, meta));
             }
         }
@@ -562,71 +596,101 @@ pub(crate) fn seed_builtin_upstream_cron_schedules(
     ws_root: &Path,
 ) {
     let Ok(conn) = pool.connection() else {
+        eprintln!("[plugins] warning: failed to acquire SQLite connection while seeding builtin upstream cron schedules");
         return;
     };
-    let tenant_id = "default";
+    let mut tenant_ids = BTreeSet::new();
+    tenant_ids.insert("default".to_string());
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT DISTINCT tenant_id FROM projects WHERE trash_deleted_at IS NULL AND TRIM(tenant_id) != ''",
+    ) {
+        if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+            for tid in rows.flatten() {
+                let trimmed = tid.trim();
+                if !trimmed.is_empty() {
+                    tenant_ids.insert(trimmed.to_string());
+                }
+            }
+        }
+    }
     let project_id = "global";
-    for (slug, up) in list_bundled_upstream_skills(ws_root) {
-        let (Some(repo_url), Some(cron_expr)) =
-            (up.upstream_repo_url.as_deref(), up.cron_schedule.as_deref())
-        else {
-            continue;
-        };
-        if validate_ssrf_safe_url(repo_url, false).is_err()
-            || validate_cron_expression(cron_expr).is_err()
-        {
-            continue;
-        }
-        let scoped_id = builtin_scoped_plugin_id(tenant_id, project_id, &slug);
-        if get_cron_schedule_scoped(&conn, tenant_id, project_id, &scoped_id)
-            .ok()
-            .flatten()
-            .is_some()
-        {
-            continue;
-        }
-        let version = up.version.clone().unwrap_or_else(|| "1.0.0".to_string());
-        let description = up.description.clone().unwrap_or_default();
-        let manifest_json = serde_json::json!({
-            "name": slug,
-            "version": version,
-            "description": description,
-            "entry_point": "SKILL.md",
-            "risk_tier": 1,
-            "tags": ["upstream-verbatim", "dashboard-design"]
-        })
-        .to_string();
-        let row = SkillPluginRow {
-            id: scoped_id.clone(),
-            tenant_id: tenant_id.to_string(),
-            project_id: project_id.to_string(),
-            plugin_slug: slug.clone(),
-            version,
-            lifecycle_state: "ACTIVE".to_string(),
-            source_type: "github".to_string(),
-            source_repo_url: repo_url.to_string(),
-            upstream_repo_url: Some(repo_url.to_string()),
-            upstream_commit_sha: up.upstream_commit_sha.clone(),
-            cron_schedule: Some(cron_expr.to_string()),
-            skill_md_path: "SKILL.md".to_string(),
-            plugin_json_path: "upstream.json".to_string(),
-            manifest_json,
-            last_synced_at: None,
-            revision: 1,
-            staging_version: None,
-            staging_manifest_json: None,
-            staging_diff_reasons_json: None,
-            staging_bundle_dir: None,
-            staging_package_sha256: None,
-            breaking_change_isolated: false,
-            quarantined: false,
-            quarantine_reason: None,
-            updated_at: Utc::now().timestamp_millis(),
-        };
-        if insert_plugin_if_absent(pool, &row, None).is_ok() {
-            let _ = upsert_cron_schedule(
-                pool, tenant_id, project_id, &scoped_id, cron_expr, repo_url, None,
-            );
+    let bundled = list_bundled_upstream_skills(ws_root);
+    for tenant_id in tenant_ids {
+        for (slug, up) in &bundled {
+            let (Some(repo_url), Some(cron_expr)) =
+                (up.upstream_repo_url.as_deref(), up.cron_schedule.as_deref())
+            else {
+                continue;
+            };
+            if validate_ssrf_safe_url(repo_url, false).is_err()
+                || validate_cron_expression(cron_expr).is_err()
+            {
+                continue;
+            }
+            let scoped_id = builtin_scoped_plugin_id(&tenant_id, project_id, slug);
+            if get_cron_schedule_scoped(&conn, &tenant_id, project_id, &scoped_id)
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                continue;
+            }
+            let version = up.version.clone().unwrap_or_else(|| "1.0.0".to_string());
+            let description = up.description.clone().unwrap_or_default();
+            let manifest_json = serde_json::json!({
+                "name": slug,
+                "version": version,
+                "description": description,
+                "entry_point": "SKILL.md",
+                "risk_tier": 1,
+                "tags": ["upstream-verbatim", "dashboard-design"]
+            })
+            .to_string();
+            let row = SkillPluginRow {
+                id: scoped_id.clone(),
+                tenant_id: tenant_id.clone(),
+                project_id: project_id.to_string(),
+                plugin_slug: slug.clone(),
+                version,
+                lifecycle_state: "ACTIVE".to_string(),
+                source_type: "github".to_string(),
+                source_repo_url: repo_url.to_string(),
+                upstream_repo_url: Some(repo_url.to_string()),
+                upstream_commit_sha: up.upstream_commit_sha.clone(),
+                cron_schedule: Some(cron_expr.to_string()),
+                skill_md_path: "SKILL.md".to_string(),
+                plugin_json_path: "upstream.json".to_string(),
+                manifest_json,
+                last_synced_at: None,
+                revision: 1,
+                staging_version: None,
+                staging_manifest_json: None,
+                staging_diff_reasons_json: None,
+                staging_bundle_dir: None,
+                staging_package_sha256: None,
+                breaking_change_isolated: false,
+                quarantined: false,
+                quarantine_reason: None,
+                updated_at: Utc::now().timestamp_millis(),
+            };
+            match insert_plugin_if_absent(pool, &row, None) {
+                Ok(_) => {
+                    if let Err(err) = upsert_cron_schedule(
+                        pool, &tenant_id, project_id, &scoped_id, cron_expr, repo_url, None,
+                    ) {
+                        eprintln!(
+                            "[plugins] warning: failed to upsert builtin upstream cron schedule for tenant='{}' slug='{}': {}",
+                            tenant_id, slug, err
+                        );
+                    }
+                }
+                Err(err) => {
+                    eprintln!(
+                        "[plugins] warning: failed to seed builtin upstream plugin for tenant='{}' slug='{}': {}",
+                        tenant_id, slug, err
+                    );
+                }
+            }
         }
     }
 }
@@ -651,7 +715,7 @@ fn builtin_manifest_to_summary_dto(
         lifecycle_state: "ACTIVE".to_string(),
         enabled: true,
         source_type: "builtin".to_string(),
-        source_repo_url: format!("builtin://packages/builtin-skills/skills/{}", manifest.name),
+        source_repo_url: format!("builtin://packages/design-craft/skills/{}", manifest.name),
         upstream_repo_url: upstream.as_ref().and_then(|u| u.upstream_repo_url.clone()),
         upstream_commit_sha: upstream
             .as_ref()
@@ -668,7 +732,7 @@ fn builtin_manifest_to_summary_dto(
     }
 }
 
-/// Strictly read-only merged registry: combines `packages/builtin-skills/skills` defaults with scoped SQLite overrides.
+/// Strictly read-only merged registry: combines `packages/design-craft/skills` defaults with scoped SQLite overrides.
 pub async fn handle_get_plugin_registry(
     State(state): State<DaemonAppState>,
     Extension(principal): Extension<FlowPrincipal>,
@@ -713,8 +777,8 @@ pub async fn handle_get_plugin_registry(
                 ));
             }
         }
-        // Surface default mounted `design-craft` plugin cleanly when present on disk
-        if let Ok(mounted) = mount_default_design_craft_plugin(&ws_root) {
+        // Surface canonical/default mounted `design-craft` plugin cleanly when present on disk
+        if let Ok(mounted) = mount_canonical_or_default_design_craft_plugin(&ws_root) {
             if !overridden_slugs.contains(&mounted.manifest.name) {
                 overridden_slugs.insert(mounted.manifest.name.clone());
                 let eff_pid = effective_builtin_project_id(scope_pid);
@@ -748,9 +812,10 @@ pub async fn handle_get_plugin_registry(
                 let eff_pid = effective_builtin_project_id(scope_pid);
                 let version = up.version.clone().unwrap_or_else(|| "1.0.0".to_string());
                 let description = up.description.clone().unwrap_or_default();
-                let repo_url = up.upstream_repo_url.clone().unwrap_or_else(|| {
-                    format!("builtin://packages/builtin-skills/upstream-skills/{slug}")
-                });
+                let repo_url = up
+                    .upstream_repo_url
+                    .clone()
+                    .unwrap_or_else(|| format!("builtin://packages/design-craft/skills/{slug}"));
                 dtos.push(PluginSummaryDto {
                     id: builtin_scoped_plugin_id(&tenant_id, eff_pid, &slug),
                     tenant_id: tenant_id.clone(),
@@ -811,33 +876,81 @@ fn materialize_builtin_plugin_if_virtual(
     let conn = pool
         .connection()
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
-    ensure_project_owned_by_tenant(&conn, tenant_id, project_id)?;
+    let resolved_project_id: String = if project_id.trim().is_empty() || project_id == "global" {
+        conn.query_row(
+            "SELECT id FROM projects WHERE tenant_id = ?1 AND trash_deleted_at IS NULL ORDER BY created_at ASC LIMIT 1",
+            rusqlite::params![tenant_id],
+            |r| r.get::<_, String>(0),
+        )
+        .map_err(|_| err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "Project not found in tenant scope"))?
+    } else {
+        ensure_project_owned_by_tenant(&conn, tenant_id, project_id)?;
+        project_id.to_string()
+    };
 
-    let builtin_reg = builtin_registry_from_workspace(pool.workspace_root());
-    let manifest = if let Some(slug) = plugin_id.strip_prefix("builtin:") {
+    let ws_root = pool.workspace_root();
+    let explicit_slug = if let Some(slug) = plugin_id.strip_prefix("builtin:") {
         validate_safe_segment("plugin_slug", slug)
             .map_err(|reason| err_resp(StatusCode::BAD_REQUEST, "VALIDATION_ERROR", reason))?;
-        let Some(found) = builtin_reg.get(slug).cloned() else {
-            return Ok(None);
-        };
-        found
+        Some(slug)
     } else {
         validate_safe_segment("plugin_id", plugin_id)
             .map_err(|reason| err_resp(StatusCode::BAD_REQUEST, "VALIDATION_ERROR", reason))?;
-        let Some(found) = builtin_reg
-            .list()
-            .into_iter()
-            .find(|m| builtin_scoped_plugin_id(tenant_id, project_id, &m.name) == plugin_id)
-            .cloned()
-        else {
-            return Ok(None);
-        };
-        found
+        None
     };
-    let slug = manifest.name.clone();
-    let scoped_id = builtin_scoped_plugin_id(tenant_id, project_id, &slug);
+    let matches_virtual_slug = |candidate_slug: &str| -> bool {
+        if let Some(target_slug) = explicit_slug {
+            candidate_slug == target_slug
+        } else {
+            builtin_scoped_plugin_id(tenant_id, project_id, candidate_slug) == plugin_id
+                || builtin_scoped_plugin_id(tenant_id, &resolved_project_id, candidate_slug)
+                    == plugin_id
+                || builtin_scoped_plugin_id(tenant_id, "global", candidate_slug) == plugin_id
+        }
+    };
 
-    if let Some(existing) = list_plugins_for_tenant(&conn, tenant_id, Some(project_id))
+    enum VirtualBuiltinSource {
+        BuiltinSkill(SkillManifest),
+        DesignCraft(Box<plugin_host::DesignCraftDefaultMount>),
+        BundledUpstream(String, BuiltinUpstreamMeta),
+    }
+
+    let builtin_reg = builtin_registry_from_workspace(ws_root);
+    let source = if let Some(found) = builtin_reg
+        .list()
+        .into_iter()
+        .find(|m| matches_virtual_slug(&m.name))
+        .cloned()
+    {
+        VirtualBuiltinSource::BuiltinSkill(found)
+    } else if let Ok(mounted) = mount_canonical_or_default_design_craft_plugin(ws_root) {
+        if matches_virtual_slug(&mounted.manifest.name) {
+            VirtualBuiltinSource::DesignCraft(Box::new(mounted))
+        } else if let Some((slug, up)) = list_bundled_upstream_skills(ws_root)
+            .into_iter()
+            .find(|(slug, _)| matches_virtual_slug(slug))
+        {
+            VirtualBuiltinSource::BundledUpstream(slug, up)
+        } else {
+            return Ok(None);
+        }
+    } else if let Some((slug, up)) = list_bundled_upstream_skills(ws_root)
+        .into_iter()
+        .find(|(slug, _)| matches_virtual_slug(slug))
+    {
+        VirtualBuiltinSource::BundledUpstream(slug, up)
+    } else {
+        return Ok(None);
+    };
+
+    let slug = match &source {
+        VirtualBuiltinSource::BuiltinSkill(m) => m.name.clone(),
+        VirtualBuiltinSource::DesignCraft(mounted) => mounted.manifest.name.clone(),
+        VirtualBuiltinSource::BundledUpstream(slug, _) => slug.clone(),
+    };
+    let scoped_id = builtin_scoped_plugin_id(tenant_id, &resolved_project_id, &slug);
+
+    if let Some(existing) = list_plugins_for_tenant(&conn, tenant_id, Some(&resolved_project_id))
         .map_err(map_harness_to_resp)?
         .into_iter()
         .find(|r| r.id == scoped_id || r.id == plugin_id || r.plugin_slug == slug)
@@ -845,37 +958,107 @@ fn materialize_builtin_plugin_if_virtual(
         return Ok(Some(existing));
     }
 
-    let manifest_json = serde_json::to_string(&manifest).map_err(|e| {
-        err_resp(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "SERDE_ERROR",
-            e.to_string(),
-        )
-    })?;
-    let upstream = load_builtin_upstream_meta(pool.workspace_root(), &slug);
+    let (
+        version,
+        source_type,
+        source_repo_url,
+        upstream_repo_url,
+        upstream_commit_sha,
+        cron_schedule,
+        plugin_json_path,
+        manifest_json,
+    ) = match source {
+        VirtualBuiltinSource::BuiltinSkill(manifest) => {
+            let manifest_json = serde_json::to_string(&manifest).map_err(|e| {
+                err_resp(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "SERDE_ERROR",
+                    e.to_string(),
+                )
+            })?;
+            let upstream = load_builtin_upstream_meta(ws_root, &slug);
+            (
+                upstream
+                    .as_ref()
+                    .and_then(|u| u.version.clone())
+                    .unwrap_or_else(|| manifest.version.clone()),
+                "builtin".to_string(),
+                format!("builtin://packages/design-craft/skills/{slug}"),
+                upstream.as_ref().and_then(|u| u.upstream_repo_url.clone()),
+                upstream
+                    .as_ref()
+                    .and_then(|u| u.upstream_commit_sha.clone()),
+                upstream.as_ref().and_then(|u| u.cron_schedule.clone()),
+                if upstream.is_some() {
+                    "upstream.json".to_string()
+                } else {
+                    "plugin.json".to_string()
+                },
+                manifest_json,
+            )
+        }
+        VirtualBuiltinSource::DesignCraft(mounted) => {
+            let manifest_json = serde_json::to_string(&mounted.manifest).map_err(|e| {
+                err_resp(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "SERDE_ERROR",
+                    e.to_string(),
+                )
+            })?;
+            (
+                mounted.manifest.version.clone(),
+                "builtin".to_string(),
+                "builtin://packages/design-craft".to_string(),
+                None,
+                Some(mounted.bundle_fingerprint_sha256.clone()),
+                None,
+                "plugin.json".to_string(),
+                manifest_json,
+            )
+        }
+        VirtualBuiltinSource::BundledUpstream(up_slug, up) => {
+            let version = up.version.clone().unwrap_or_else(|| "1.0.0".to_string());
+            let description = up.description.clone().unwrap_or_default();
+            let repo_url = up
+                .upstream_repo_url
+                .clone()
+                .unwrap_or_else(|| format!("builtin://packages/design-craft/skills/{up_slug}"));
+            let manifest_json = serde_json::json!({
+                "name": up_slug,
+                "version": version,
+                "description": description,
+                "entry_point": "SKILL.md",
+                "risk_tier": 1,
+                "tags": ["upstream-verbatim"]
+            })
+            .to_string();
+            (
+                version,
+                "github".to_string(),
+                repo_url,
+                up.upstream_repo_url,
+                up.upstream_commit_sha,
+                up.cron_schedule,
+                "upstream.json".to_string(),
+                manifest_json,
+            )
+        }
+    };
+
     let row = SkillPluginRow {
         id: scoped_id,
         tenant_id: tenant_id.to_string(),
-        project_id: project_id.to_string(),
+        project_id: resolved_project_id.clone(),
         plugin_slug: slug.clone(),
-        version: upstream
-            .as_ref()
-            .and_then(|u| u.version.clone())
-            .unwrap_or_else(|| manifest.version.clone()),
+        version,
         lifecycle_state: "ACTIVE".to_string(),
-        source_type: "builtin".to_string(),
-        source_repo_url: format!("builtin://packages/builtin-skills/skills/{slug}"),
-        upstream_repo_url: upstream.as_ref().and_then(|u| u.upstream_repo_url.clone()),
-        upstream_commit_sha: upstream
-            .as_ref()
-            .and_then(|u| u.upstream_commit_sha.clone()),
-        cron_schedule: upstream.as_ref().and_then(|u| u.cron_schedule.clone()),
+        source_type,
+        source_repo_url,
+        upstream_repo_url,
+        upstream_commit_sha,
+        cron_schedule,
         skill_md_path: "SKILL.md".to_string(),
-        plugin_json_path: if upstream.is_some() {
-            "upstream.json".to_string()
-        } else {
-            "plugin.json".to_string()
-        },
+        plugin_json_path,
         manifest_json,
         last_synced_at: None,
         revision: 1,
@@ -891,7 +1074,7 @@ fn materialize_builtin_plugin_if_virtual(
     };
     let audit = AuditReceiptInput {
         tenant_id,
-        project_id,
+        project_id: &resolved_project_id,
         correlation_id: cid,
         gate_name: "plugin_builtin_materialize",
         passed: true,
@@ -913,6 +1096,8 @@ pub struct DiscoverOrInstallPluginRequest {
     pub plugin_slug: String,
     pub source_type: Option<String>,
     pub source_repo_url: String,
+    #[serde(default, alias = "commitSha")]
+    pub pinned_commit_sha: Option<String>,
     pub manifest: SkillManifest,
     pub skill_md: Option<String>,
 }
@@ -921,7 +1106,10 @@ fn ensure_editor_agent_or_human(
     principal: &FlowPrincipal,
     actor: &VerifiedActorContext,
 ) -> Result<(), Response> {
-    if !matches!(principal.role.as_str(), "editor" | "admin") {
+    if !matches!(
+        principal.role.trim().to_ascii_lowercase().as_str(),
+        "editor" | "admin" | "owner" | "design_lead" | "super_admin"
+    ) {
         return Err(err_resp(
             StatusCode::FORBIDDEN,
             "INSUFFICIENT_ROLE",
@@ -986,6 +1174,12 @@ async fn persist_discovered_or_installed(
     }
     validate_safe_segment("plugin_slug", &req.plugin_slug)
         .map_err(|reason| err_resp(StatusCode::BAD_REQUEST, "VALIDATION_ERROR", reason))?;
+    let pinned_commit_sha = req
+        .pinned_commit_sha
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     if source_type == "github" {
         let safe_url = validate_ssrf_safe_url(&req.source_repo_url, false)
             .map_err(|reason| err_resp(StatusCode::BAD_REQUEST, "SSRF_BLOCKED", reason))?;
@@ -994,6 +1188,24 @@ async fn persist_discovered_or_installed(
                 StatusCode::BAD_REQUEST,
                 "SSRF_BLOCKED",
                 "GitHub sourceRepoUrl must use https://",
+            ));
+        }
+        if !pinned_commit_sha
+            .as_deref()
+            .is_some_and(is_valid_lowercase_git_sha40)
+        {
+            return Err(err_resp(
+                StatusCode::BAD_REQUEST,
+                "INVALID_COMMIT_SHA",
+                "GitHub plugins strictly require a lowercase 40-char hex pinnedCommitSha (^[0-9a-f]{40}$)",
+            ));
+        }
+    } else if let Some(ref sha) = pinned_commit_sha {
+        if !is_valid_lowercase_git_sha40(sha) {
+            return Err(err_resp(
+                StatusCode::BAD_REQUEST,
+                "INVALID_COMMIT_SHA",
+                "pinnedCommitSha must match lowercase 40-char hex ^[0-9a-f]{40}$",
             ));
         }
     }
@@ -1082,7 +1294,7 @@ async fn persist_discovered_or_installed(
             None
         },
         source_repo_url: req.source_repo_url,
-        upstream_commit_sha: None,
+        upstream_commit_sha: pinned_commit_sha,
         cron_schedule: None,
         skill_md_path: "SKILL.md".to_string(),
         plugin_json_path: "plugin.json".to_string(),
@@ -1385,7 +1597,9 @@ pub async fn handle_transition_plugin(
     let pid = req.project_id.clone();
     let actor_label = actor_kind_label(actor.kind);
     let updated = run_blocking_resp(move || {
-        let current = {
+        let current = if req.project_id.trim().is_empty() || req.project_id == "global" {
+            None
+        } else {
             let conn = pool.connection().map_err(|e| {
                 err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string())
             })?;
@@ -1441,7 +1655,7 @@ pub async fn handle_transition_plugin(
             spec_registry::plugin_store::list_plugins_for_tenant(
                 &conn,
                 &principal.tenant_id,
-                Some(&req.project_id),
+                Some(&next.project_id),
             )
             .map_err(map_harness_to_resp)?
             .into_iter()
@@ -1505,7 +1719,9 @@ pub async fn handle_quarantine_plugin(
     let pid = req.project_id.clone();
     let actor_label = actor_kind_label(actor.kind);
     let updated = run_blocking_resp(move || {
-        let current = {
+        let current = if req.project_id.trim().is_empty() || req.project_id == "global" {
+            None
+        } else {
             let conn = pool.connection().map_err(|e| {
                 err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string())
             })?;
@@ -2114,20 +2330,50 @@ pub fn compile_skill_prompt_bundle_sync(
     project_id: &str,
     req: &CompilePromptBundleRequest,
 ) -> Result<CompiledPromptSnapshotDto, Response> {
+    let default_principal = FlowPrincipal {
+        tenant_id: tenant_id.to_string(),
+        user_id: "daemon-internal".to_string(),
+        role: "editor".to_string(),
+    };
+    compile_skill_prompt_bundle_for_principal_sync(pool, &default_principal, false, project_id, req)
+}
+
+pub fn compile_skill_prompt_bundle_for_principal_sync(
+    pool: &spec_registry::SqlitePool,
+    principal: &FlowPrincipal,
+    is_human_session: bool,
+    project_id: &str,
+    req: &CompilePromptBundleRequest,
+) -> Result<CompiledPromptSnapshotDto, Response> {
+    let tenant_id = principal.tenant_id.as_str();
     validate_safe_segment("run_id", &req.run_id)
         .map_err(|reason| err_resp(StatusCode::BAD_REQUEST, "VALIDATION_ERROR", reason))?;
-    {
+    let (enforcer, cap_ctx) = {
         let conn = pool
             .connection()
             .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
         ensure_project_owned_by_tenant(&conn, tenant_id, project_id)?;
-    }
+        let enforcer = CapabilityEnforcer::load_with_default_fallback(&conn, tenant_id, project_id)
+            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+        let cap_ctx =
+            build_server_capability_context(&conn, principal, project_id, is_human_session);
+        (enforcer, cap_ctx)
+    };
     let ws_root = pool.workspace_root().to_path_buf();
     let max_tokens = req
         .max_learn_tokens
         .unwrap_or(MAX_LEARN_PROMPT_TOKENS)
         .min(MAX_LEARN_PROMPT_TOKENS);
     let selected_set: BTreeSet<String> = req.selected_skill_names.iter().cloned().collect();
+    for requested in &selected_set {
+        let cap_slug = requested
+            .trim()
+            .strip_prefix("builtin:")
+            .unwrap_or(requested.trim());
+        if let Err(denied) = enforcer.authorize(&cap_ctx, cap_slug) {
+            return Err(capability_forbidden_response(&denied));
+        }
+    }
     let now_s = Utc::now().timestamp();
     let (pipeline, _) = build_hydrated_pipeline(pool, &ws_root, tenant_id, project_id, now_s)?;
     let all_db_rows = {
@@ -2141,13 +2387,32 @@ pub fn compile_skill_prompt_bundle_sync(
     let mut staged_items: Vec<(SkillManifest, Option<String>)> = Vec::new();
     for r in all_db_rows {
         overridden_slugs.insert(r.plugin_slug.clone());
-        if r.lifecycle_state != "ACTIVE" || r.quarantined {
+        let explicitly_requested = !selected_set.is_empty()
+            && (selected_set.contains(&r.plugin_slug) || selected_set.contains(&r.id));
+        if r.quarantined {
+            if explicitly_requested {
+                let denied = plugin_host::CapabilityDenied::new(
+                    plugin_host::CapabilityGate::Quarantine,
+                    &r.plugin_slug,
+                    "quarantined=false",
+                    r.quarantine_reason
+                        .clone()
+                        .unwrap_or_else(|| "quarantined=true".to_string()),
+                );
+                return Err(capability_forbidden_response(&denied));
+            }
             continue;
         }
-        if !selected_set.is_empty()
-            && !selected_set.contains(&r.plugin_slug)
-            && !selected_set.contains(&r.id)
-        {
+        if r.lifecycle_state != "ACTIVE" {
+            continue;
+        }
+        if !selected_set.is_empty() && !explicitly_requested {
+            continue;
+        }
+        if let Err(denied) = enforcer.authorize(&cap_ctx, &r.plugin_slug) {
+            if explicitly_requested {
+                return Err(capability_forbidden_response(&denied));
+            }
             continue;
         }
         let manifest = serde_json::from_str::<SkillManifest>(&r.manifest_json).map_err(|e| {
@@ -2196,11 +2461,17 @@ pub fn compile_skill_prompt_bundle_sync(
         }
         let scoped_builtin_id = builtin_scoped_plugin_id(tenant_id, project_id, &manifest.name);
         let legacy_builtin_id = format!("builtin:{}", manifest.name);
-        if !selected_set.is_empty()
-            && !selected_set.contains(&manifest.name)
-            && !selected_set.contains(&scoped_builtin_id)
-            && !selected_set.contains(&legacy_builtin_id)
-        {
+        let explicitly_requested = !selected_set.is_empty()
+            && (selected_set.contains(&manifest.name)
+                || selected_set.contains(&scoped_builtin_id)
+                || selected_set.contains(&legacy_builtin_id));
+        if !selected_set.is_empty() && !explicitly_requested {
+            continue;
+        }
+        if let Err(denied) = enforcer.authorize(&cap_ctx, &manifest.name) {
+            if explicitly_requested {
+                return Err(capability_forbidden_response(&denied));
+            }
             continue;
         }
         if !seen_skill_names.insert(manifest.name.clone()) {
@@ -2210,6 +2481,140 @@ pub fn compile_skill_prompt_bundle_sync(
             .skill_md_sha256(&manifest.name)
             .map(str::to_string);
         staged_items.push((manifest.clone(), md_sha));
+    }
+
+    // Also resolve any explicitly requested skills from UnifiedSkillCatalog (packages/design-craft,
+    // skills/*, optional-packs/*, etc.) so selectedSkillNames from GET /api/v1/skills/catalog never compile empty.
+    if !selected_set.is_empty() {
+        let missing_any = selected_set
+            .iter()
+            .any(|s| !seen_skill_names.contains(s) && !overridden_slugs.contains(s));
+        if missing_any {
+            let repo_root = resolve_builtin_skills_repo_root(&ws_root);
+            let conn_opt = pool.connection().ok();
+            let catalog = plugin_host::UnifiedSkillCatalog::discover(
+                &repo_root,
+                conn_opt.as_ref(),
+                tenant_id,
+                Some(project_id),
+            );
+            let snap = catalog.snapshot();
+            for entry in &snap.skills {
+                let id_key = entry.skill_id.as_str();
+                let short_slug = id_key.rsplit('/').next().unwrap_or(id_key);
+                let matched_req = selected_set.contains(id_key)
+                    || selected_set.contains(short_slug)
+                    || selected_set.contains(&entry.name);
+                if !matched_req
+                    || overridden_slugs.contains(short_slug)
+                    || overridden_slugs.contains(&entry.name)
+                {
+                    continue;
+                }
+                if let Err(denied) = enforcer.authorize(&cap_ctx, short_slug) {
+                    return Err(capability_forbidden_response(&denied));
+                }
+                let canonical_name = short_slug.to_string();
+                if !seen_skill_names.insert(canonical_name.clone()) {
+                    continue;
+                }
+                let body_sha = catalog
+                    .load_tier2_skill_body(&entry.skill_id)
+                    .ok()
+                    .map(|body| {
+                        let mut h = Sha256::new();
+                        h.update(body.as_bytes());
+                        format!("{:x}", h.finalize())
+                    });
+                staged_items.push((
+                    SkillManifest {
+                        name: canonical_name,
+                        version: "1.0.0".to_string(),
+                        description: entry.description.clone(),
+                        entry_point: "SKILL.md".to_string(),
+                        capabilities_required: Vec::new(),
+                        risk_tier: 1,
+                        parameters: None,
+                        tags: entry.tags.clone(),
+                        prompt_overview: Some(entry.description.clone()),
+                    },
+                    body_sha,
+                ));
+            }
+            for peer in catalog.evaluate_jit_optional_packs("", &[]) {
+                if !selected_set.contains(&peer.pack_id)
+                    || overridden_slugs.contains(&peer.pack_id)
+                    || !seen_skill_names.insert(peer.pack_id.clone())
+                {
+                    continue;
+                }
+                if let Err(denied) = enforcer.authorize(&cap_ctx, &peer.pack_id) {
+                    return Err(capability_forbidden_response(&denied));
+                }
+                let body_sha = catalog
+                    .load_optional_pack_body(&peer.pack_id)
+                    .ok()
+                    .map(|body| {
+                        let mut h = Sha256::new();
+                        h.update(body.as_bytes());
+                        format!("{:x}", h.finalize())
+                    });
+                let desc = format!("Optional JIT pack {}", peer.pack_id);
+                staged_items.push((
+                    SkillManifest {
+                        name: peer.pack_id.clone(),
+                        version: "1.0.0".to_string(),
+                        description: desc.clone(),
+                        entry_point: "SKILL.md".to_string(),
+                        capabilities_required: Vec::new(),
+                        risk_tier: 1,
+                        parameters: None,
+                        tags: Vec::new(),
+                        prompt_overview: Some(desc),
+                    },
+                    body_sha,
+                ));
+            }
+            if selected_set.contains("design-craft")
+                && !overridden_slugs.contains("design-craft")
+                && seen_skill_names.insert("design-craft".to_string())
+            {
+                if let Err(denied) = enforcer.authorize(&cap_ctx, "design-craft") {
+                    return Err(capability_forbidden_response(&denied));
+                }
+                let dc_dir = repo_root.join("packages").join("design-craft");
+                let dc_doc = dc_dir.join("GEMINI.md");
+                let dc_manifest = dc_dir.join("plugin.json");
+                let body_sha = std::fs::read(&dc_doc)
+                    .or_else(|_| std::fs::read(&dc_manifest))
+                    .ok()
+                    .map(|bytes| {
+                        let mut h = Sha256::new();
+                        h.update(&bytes);
+                        format!("{:x}", h.finalize())
+                    });
+                if body_sha.is_some() {
+                    let lesson_count = plugin_host::discover_design_lessons(&repo_root).len();
+                    let desc = format!(
+                        "Cowok Design Craft core bundle ({lesson_count} lessons, 6 motion recipes, OKLCH & anti-slop guardrails)"
+                    );
+                    staged_items.push((
+                        SkillManifest {
+                            name: "design-craft".to_string(),
+                            version: "1.0.0".to_string(),
+                            description: desc.clone(),
+                            entry_point: "GEMINI.md".to_string(),
+                            capabilities_required: Vec::new(),
+                            risk_tier: 1,
+                            parameters: None,
+                            tags: vec!["design-craft".to_string(), "builtin".to_string()],
+                            prompt_overview: Some(desc),
+                        },
+                        body_sha,
+                    ));
+                }
+            }
+        }
     }
 
     let skill_refs: Vec<(&SkillManifest, Option<&str>)> = staged_items
@@ -2226,6 +2631,41 @@ pub fn compile_skill_prompt_bundle_sync(
         .map_err(|e| err_resp(StatusCode::CONFLICT, "STAGE_RUN_FAILED", e.to_string()))?;
 
     let learn_pack = pipeline.render_prompt_fenced_cards(tenant_id, project_id, max_tokens);
+    if !learn_pack.card_ids.is_empty() {
+        super::support_telemetry::increment_learn_cards_applied_count_nonblocking(
+            pool,
+            tenant_id,
+            project_id,
+            &learn_pack.card_ids,
+        );
+        let events: Vec<super::support_telemetry::HarnessUsageEventInput> = learn_pack
+            .card_ids
+            .iter()
+            .enumerate()
+            .map(
+                |(idx, card_id)| super::support_telemetry::HarnessUsageEventInput {
+                    tenant_id: tenant_id.to_string(),
+                    project_id: project_id.to_string(),
+                    session_id: req.run_id.clone(),
+                    stage_name: "FLOW".to_string(),
+                    entity_kind: "lesson".to_string(),
+                    entity_id: format!("learn:{card_id}"),
+                    visibility_bucket: "custom_private".to_string(),
+                    jit_hit_kind: "first_try_hit".to_string(),
+                    applied_to_output: 1,
+                    tokens_in: if idx == 0 {
+                        learn_pack.total_tokens as i64
+                    } else {
+                        0
+                    },
+                    tokens_out: 0,
+                    cached_tokens: 0,
+                    latency_ms: 0,
+                },
+            )
+            .collect();
+        super::support_telemetry::record_harness_usage_events_nonblocking(pool, events, None);
+    }
     let catalog_xml = staged_items
         .iter()
         .map(|(m, _)| {
@@ -2261,12 +2701,20 @@ pub fn compile_skill_prompt_bundle_sync(
 pub async fn handle_compile_skill_prompt_bundle(
     State(state): State<DaemonAppState>,
     Extension(principal): Extension<FlowPrincipal>,
+    Extension(actor): Extension<VerifiedActorContext>,
     AxumPath(project_id): AxumPath<String>,
     Json(req): Json<CompilePromptBundleRequest>,
 ) -> Result<Json<CompiledPromptSnapshotDto>, Response> {
     let pool = state.registry.pool().clone();
+    let is_human_session = actor.kind == HttpActorKind::HumanWorkbenchSession;
     let dto = run_blocking_resp(move || {
-        compile_skill_prompt_bundle_sync(&pool, &principal.tenant_id, &project_id, &req)
+        compile_skill_prompt_bundle_for_principal_sync(
+            &pool,
+            &principal,
+            is_human_session,
+            &project_id,
+            &req,
+        )
     })
     .await?;
 
@@ -2299,6 +2747,9 @@ pub struct KnowledgeCardDto {
     pub created_at: i64,
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub accepted_at: Option<i64>,
+    #[serde(rename = "appliedCount", default)]
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub applied_count: i64,
 }
 
 fn card_row_to_dto(r: KnowledgeCardRow) -> KnowledgeCardDto {
@@ -2318,6 +2769,7 @@ fn card_row_to_dto(r: KnowledgeCardRow) -> KnowledgeCardDto {
         decision_reason: r.decision_reason,
         created_at: r.created_at,
         accepted_at: r.accepted_at,
+        applied_count: r.applied_count.max(0),
     }
 }
 
@@ -2443,6 +2895,7 @@ pub async fn handle_propose_learn_card(
             decision_reason: card.decision_reason.clone(),
             created_at: card.created_at,
             accepted_at: card.accepted_at,
+            applied_count: 0,
         };
         let audit = AuditReceiptInput {
             tenant_id: &row.tenant_id,
@@ -2659,6 +3112,7 @@ async fn decide_learn_card(
             decision_reason: updated_domain.decision_reason.clone(),
             created_at: updated_domain.created_at,
             accepted_at: updated_domain.accepted_at,
+            applied_count: 0,
         };
         let nonce_row = ConsumedNonceRow {
             tenant_id: principal.tenant_id.clone(),
@@ -3003,6 +3457,752 @@ pub async fn handle_stream_plugin_events(
         }
     });
     Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
+}
+
+// ============================================================================
+// Story 17.1: V41 EffectivePluginState & 4-Gate CapabilityEnforcer Routes
+// ============================================================================
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectivePluginStateQuery {
+    pub workspace_id: Option<String>,
+    pub license_tier: Option<String>,
+    pub workspace_role: Option<String>,
+    pub lease_ids: Option<String>,
+    pub capability_id: Option<String>,
+    pub command: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectivePluginStateRowDto {
+    pub id: String,
+    pub tenant_id: String,
+    pub workspace_id: String,
+    pub plugin_id: String,
+    pub source_kind: String,
+    pub enabled: bool,
+    pub quarantined: bool,
+    pub quarantine_reason: Option<String>,
+    pub min_license_tier: String,
+    pub min_workspace_role: String,
+    pub allowed_commands: Vec<String>,
+    pub pinned_commit_sha: Option<String>,
+    pub updated_by: String,
+    pub updated_at: i64,
+    pub authorized: bool,
+    pub denied_gate: Option<String>,
+    pub denied_required: Option<String>,
+    pub denied_actual: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectivePluginStateResponseDto {
+    pub tenant_id: String,
+    pub workspace_id: String,
+    pub license_tier: String,
+    pub workspace_role: String,
+    pub plugins: Vec<EffectivePluginStateRowDto>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PutPluginRbacPolicyRequest {
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    pub plugin_id: String,
+    pub source_kind: String,
+    #[serde(default = "default_true_bool")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub quarantined: bool,
+    #[serde(default)]
+    pub quarantine_reason: Option<String>,
+    pub min_license_tier: String,
+    pub min_workspace_role: String,
+    #[serde(default)]
+    pub allowed_commands: Vec<String>,
+    #[serde(default)]
+    pub pinned_commit_sha: Option<String>,
+    #[serde(default)]
+    pub actor_role: Option<String>,
+}
+
+fn default_true_bool() -> bool {
+    true
+}
+
+fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+pub(crate) fn principal_to_workspace_role(role: &str) -> WorkspaceRole {
+    match role.trim().to_ascii_lowercase().as_str() {
+        "owner" | "admin" | "super_admin" => WorkspaceRole::Owner,
+        "design_lead" | "designlead" => WorkspaceRole::DesignLead,
+        "editor" => WorkspaceRole::Editor,
+        _ => WorkspaceRole::Viewer,
+    }
+}
+
+pub(crate) fn resolve_server_license_tier(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+) -> LicenseTier {
+    let now_ms = Utc::now().timestamp_millis();
+    let trimmed = tenant_id.trim();
+    if trimmed.is_empty() {
+        return LicenseTier::Free;
+    }
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT tier FROM cloud_offline_licenses
+         WHERE revoked = 0 AND expires_at > ?1
+           AND (cowok_org_id = ?2 OR subject_org = ?2)",
+    ) else {
+        return LicenseTier::Free;
+    };
+    let Ok(rows) = stmt.query_map(rusqlite::params![now_ms, trimmed], |r| {
+        r.get::<_, String>(0)
+    }) else {
+        return LicenseTier::Free;
+    };
+    let mut best = LicenseTier::Free;
+    for tier_raw in rows.flatten() {
+        if let Some(parsed) = LicenseTier::parse_strict(&tier_raw) {
+            if parsed > best {
+                best = parsed;
+            }
+        }
+    }
+    best
+}
+
+pub(crate) fn resolve_server_active_leases(
+    _conn: &rusqlite::Connection,
+    tenant_id: &str,
+    workspace_id: &str,
+    role: WorkspaceRole,
+    tier: LicenseTier,
+    is_human_session: bool,
+) -> Vec<String> {
+    let mut leases = Vec::new();
+    if is_human_session && role >= WorkspaceRole::Editor {
+        leases.push(CapabilityEnforcer::issue_scoped_lease(
+            tenant_id,
+            workspace_id,
+            "ephemeral-tool-jail",
+        ));
+    }
+    if tier >= LicenseTier::Pro && role >= WorkspaceRole::Editor {
+        leases.push(CapabilityEnforcer::issue_scoped_lease(
+            tenant_id,
+            workspace_id,
+            "rea-upstream",
+        ));
+        leases.push(CapabilityEnforcer::issue_scoped_lease(
+            tenant_id,
+            workspace_id,
+            "hyperframes-peer",
+        ));
+    }
+    leases
+}
+
+pub(crate) fn build_server_capability_context(
+    conn: &rusqlite::Connection,
+    principal: &FlowPrincipal,
+    workspace_id: &str,
+    is_human_session: bool,
+) -> CapabilityContext {
+    let role = principal_to_workspace_role(&principal.role);
+    let tier = resolve_server_license_tier(conn, &principal.tenant_id);
+    let leases = resolve_server_active_leases(
+        conn,
+        &principal.tenant_id,
+        workspace_id,
+        role,
+        tier,
+        is_human_session,
+    );
+    CapabilityContext::new(
+        principal.tenant_id.clone(),
+        workspace_id.to_string(),
+        tier,
+        role,
+        leases,
+    )
+}
+
+fn capability_forbidden_response(err: &plugin_host::CapabilityDenied) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({
+            "error": {
+                "code": "CAPABILITY_FORBIDDEN",
+                "message": err.to_string(),
+                "gate": err.gate.as_str(),
+                "capabilityId": err.capability_id,
+                "required": err.required,
+                "actual": err.actual,
+            }
+        })),
+    )
+        .into_response()
+}
+
+/// `GET /api/v1/plugins/effective-state`:
+/// Returns unified `V41 effective_plugin_states` rows merged with 4-Gate `CapabilityEnforcer`
+/// authorization decisions. Strictly derives principal role, license tier, and scoped leases
+/// server-side; any query/header escalation attempt fails closed with HTTP `403 CAPABILITY_FORBIDDEN`.
+pub async fn handle_get_effective_plugin_state(
+    State(state): State<DaemonAppState>,
+    Extension(principal): Extension<FlowPrincipal>,
+    Extension(actor): Extension<VerifiedActorContext>,
+    headers: HeaderMap,
+    Query(query): Query<EffectivePluginStateQuery>,
+) -> Result<Json<EffectivePluginStateResponseDto>, Response> {
+    let workspace_id = query
+        .workspace_id
+        .as_deref()
+        .or_else(|| header_str(&headers, "x-cowok-workspace-id"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 128)
+        .unwrap_or("default")
+        .to_string();
+
+    let requested_tier = match query
+        .license_tier
+        .as_deref()
+        .or_else(|| header_str(&headers, "x-cowok-license-tier"))
+    {
+        Some(raw) => Some(LicenseTier::parse_strict(raw).ok_or_else(|| {
+            err_resp(
+                StatusCode::BAD_REQUEST,
+                "VALIDATION_ERROR",
+                format!("Invalid licenseTier '{raw}'; expected FREE|PRO|TEAM|ENTERPRISE"),
+            )
+        })?),
+        None => None,
+    };
+
+    let requested_role = match query
+        .workspace_role
+        .as_deref()
+        .or_else(|| header_str(&headers, "x-cowok-workspace-role"))
+    {
+        Some(raw) => Some(WorkspaceRole::parse_strict(raw).ok_or_else(|| {
+            err_resp(
+                StatusCode::BAD_REQUEST,
+                "VALIDATION_ERROR",
+                format!("Invalid workspaceRole '{raw}'; expected VIEWER|EDITOR|DESIGN_LEAD|OWNER"),
+            )
+        })?),
+        None => None,
+    };
+
+    let auth_role = principal_to_workspace_role(&principal.role);
+    let workspace_role = match requested_role {
+        Some(req_role) if req_role > auth_role => {
+            let denied = plugin_host::CapabilityDenied::new(
+                plugin_host::CapabilityGate::WorkspaceRbac,
+                query
+                    .capability_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("effective-state"),
+                format!("<={}", auth_role.as_str()),
+                req_role.as_str(),
+            );
+            return Err(capability_forbidden_response(&denied));
+        }
+        Some(req_role) => auth_role.min(req_role),
+        None => auth_role,
+    };
+
+    let requested_command = query
+        .command
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let capability_id_check = query
+        .capability_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let pool = state.registry.pool().clone();
+    let tenant_id = principal.tenant_id;
+    let is_human_session = actor.kind == HttpActorKind::HumanWorkbenchSession;
+
+    let response = run_blocking_resp(move || {
+        let conn = pool
+            .connection()
+            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+
+        let auth_tier = resolve_server_license_tier(&conn, &tenant_id);
+        let license_tier = match requested_tier {
+            Some(req_tier) if req_tier > auth_tier => {
+                let denied = plugin_host::CapabilityDenied::new(
+                    plugin_host::CapabilityGate::LicenseTier,
+                    capability_id_check.as_deref().unwrap_or("effective-state"),
+                    format!("<={}", auth_tier.as_str()),
+                    req_tier.as_str(),
+                );
+                return Err(capability_forbidden_response(&denied));
+            }
+            Some(req_tier) => auth_tier.min(req_tier),
+            None => auth_tier,
+        };
+
+        // Always ignore untrusted query.lease_ids / x-cowok-lease-ids; mint strictly server-side
+        let active_lease_ids = resolve_server_active_leases(
+            &conn,
+            &tenant_id,
+            &workspace_id,
+            workspace_role,
+            license_tier,
+            is_human_session,
+        );
+        let mut cap_ctx = CapabilityContext::new(
+            tenant_id.clone(),
+            workspace_id.clone(),
+            license_tier,
+            workspace_role,
+            active_lease_ids,
+        );
+        if let Some(ref cmd) = requested_command {
+            cap_ctx = cap_ctx.with_command(cmd.clone());
+        }
+
+        let enforcer =
+            CapabilityEnforcer::load_with_default_fallback(&conn, &tenant_id, &workspace_id)
+                .map_err(|e| {
+                    err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string())
+                })?;
+
+        if let Some(ref cap_id) = capability_id_check {
+            if let Err(denied) = enforcer.authorize(&cap_ctx, cap_id) {
+                return Err(capability_forbidden_response(&denied));
+            }
+        }
+
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, tenant_id, workspace_id, plugin_id, source_kind, enabled, quarantined,
+                        quarantine_reason, min_license_tier, min_workspace_role,
+                        allowed_commands_json, pinned_commit_sha, updated_by, updated_at
+                 FROM effective_plugin_states
+                 WHERE tenant_id = ?1 AND workspace_id = ?2
+                 ORDER BY plugin_id ASC",
+            )
+            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+
+        let mut seen_plugins = BTreeSet::new();
+        let mut plugins = Vec::new();
+        let rows = stmt
+            .query_map(rusqlite::params![&tenant_id, &workspace_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, String>(9)?,
+                    r.get::<_, String>(10)?,
+                    r.get::<_, Option<String>>(11)?,
+                    r.get::<_, String>(12)?,
+                    r.get::<_, i64>(13)?,
+                ))
+            })
+            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+
+        for row in rows {
+            let (
+                id,
+                tid,
+                wsid,
+                plugin_id,
+                source_kind,
+                enabled,
+                quarantined,
+                quarantine_reason,
+                min_license_tier,
+                min_workspace_role,
+                allowed_commands_json,
+                pinned_commit_sha,
+                updated_by,
+                updated_at,
+            ) = row.map_err(|e| {
+                err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string())
+            })?;
+            seen_plugins.insert(plugin_id.clone());
+            let allowed_commands: Vec<String> =
+                serde_json::from_str(&allowed_commands_json).unwrap_or_default();
+            let auth_res = enforcer.authorize(&cap_ctx, &plugin_id);
+            let (authorized, denied_gate, denied_required, denied_actual) = match auth_res {
+                Ok(_) => (true, None, None, None),
+                Err(den) => (
+                    false,
+                    Some(den.gate.as_str().to_string()),
+                    Some(den.required),
+                    Some(den.actual),
+                ),
+            };
+            plugins.push(EffectivePluginStateRowDto {
+                id,
+                tenant_id: tid,
+                workspace_id: wsid,
+                plugin_id,
+                source_kind,
+                enabled: enabled != 0,
+                quarantined: quarantined != 0,
+                quarantine_reason,
+                min_license_tier,
+                min_workspace_role,
+                allowed_commands,
+                pinned_commit_sha,
+                updated_by,
+                updated_at,
+                authorized,
+                denied_gate,
+                denied_required,
+                denied_actual,
+            });
+        }
+
+        // Surface canonical baseline peers if not overridden in SQLite
+        for baseline_id in ["design-craft", "rea-upstream", "hyperframes-peer"] {
+            if seen_plugins.contains(baseline_id) {
+                continue;
+            }
+            let policy: EffectivePluginPolicy = CapabilityEnforcer::default_policy_for(baseline_id);
+            let auth_res = CapabilityEnforcer::authorize_with_policy(&cap_ctx, &policy);
+            let (authorized, denied_gate, denied_required, denied_actual) = match auth_res {
+                Ok(_) => (true, None, None, None),
+                Err(den) => (
+                    false,
+                    Some(den.gate.as_str().to_string()),
+                    Some(den.required),
+                    Some(den.actual),
+                ),
+            };
+            plugins.push(EffectivePluginStateRowDto {
+                id: format!("baseline:{baseline_id}"),
+                tenant_id: tenant_id.clone(),
+                workspace_id: workspace_id.clone(),
+                plugin_id: policy.plugin_id,
+                source_kind: policy.source_kind,
+                enabled: policy.enabled,
+                quarantined: policy.quarantined,
+                quarantine_reason: policy.quarantine_reason,
+                min_license_tier: policy.min_license_tier.as_str().to_string(),
+                min_workspace_role: policy.min_workspace_role.as_str().to_string(),
+                allowed_commands: policy.allowed_commands,
+                pinned_commit_sha: policy.pinned_commit_sha,
+                updated_by: "system:baseline".to_string(),
+                updated_at: 0,
+                authorized,
+                denied_gate,
+                denied_required,
+                denied_actual,
+            });
+        }
+
+        Ok(EffectivePluginStateResponseDto {
+            tenant_id,
+            workspace_id,
+            license_tier: license_tier.as_str().to_string(),
+            workspace_role: workspace_role.as_str().to_string(),
+            plugins,
+        })
+    })
+    .await?;
+
+    Ok(Json(response))
+}
+
+/// `PUT /api/v1/plugins/rbac-policy`:
+/// Updates workspace RBAC & license-tier policy for a plugin/capability inside
+/// `TransactionBehavior::Immediate`. Strictly guarded by `HumanWorkbenchSession` AND
+/// server-derived `OWNER` or `DESIGN_LEAD` workspace role (fail-closed `403 CAPABILITY_FORBIDDEN` otherwise).
+pub async fn handle_put_plugin_rbac_policy(
+    State(state): State<DaemonAppState>,
+    Extension(principal): Extension<FlowPrincipal>,
+    Extension(actor): Extension<VerifiedActorContext>,
+    headers: HeaderMap,
+    Json(req): Json<PutPluginRbacPolicyRequest>,
+) -> Result<Json<EffectivePluginStateRowDto>, Response> {
+    require_human_workbench_actor(&actor)?;
+
+    let actor_role = principal_to_workspace_role(&principal.role);
+    if let Some(claimed_hdr) = header_str(&headers, "x-cowok-workspace-role") {
+        let claimed = WorkspaceRole::parse_strict(claimed_hdr).ok_or_else(|| {
+            err_resp(
+                StatusCode::BAD_REQUEST,
+                "VALIDATION_ERROR",
+                format!("Invalid x-cowok-workspace-role '{claimed_hdr}'"),
+            )
+        })?;
+        if claimed > actor_role {
+            let denied = plugin_host::CapabilityDenied::new(
+                plugin_host::CapabilityGate::WorkspaceRbac,
+                req.plugin_id.trim(),
+                format!("<={}", actor_role.as_str()),
+                claimed.as_str(),
+            );
+            return Err(capability_forbidden_response(&denied));
+        }
+    }
+    if let Some(ref claimed_body) = req.actor_role {
+        if let Some(claimed) = WorkspaceRole::parse_strict(claimed_body) {
+            if claimed > actor_role {
+                let denied = plugin_host::CapabilityDenied::new(
+                    plugin_host::CapabilityGate::WorkspaceRbac,
+                    req.plugin_id.trim(),
+                    format!("<={}", actor_role.as_str()),
+                    claimed.as_str(),
+                );
+                return Err(capability_forbidden_response(&denied));
+            }
+        }
+    }
+    if !actor_role.can_manage_rbac_policy() {
+        let denied = plugin_host::CapabilityDenied::new(
+            plugin_host::CapabilityGate::WorkspaceRbac,
+            req.plugin_id.trim(),
+            "DESIGN_LEAD|OWNER",
+            actor_role.as_str(),
+        );
+        return Err(capability_forbidden_response(&denied));
+    }
+
+    let plugin_id = req.plugin_id.trim().to_string();
+    if plugin_id.is_empty()
+        || plugin_id.len() > 128
+        || !plugin_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+    {
+        return Err(err_resp(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            "pluginId must be 1..=128 safe identifier characters",
+        ));
+    }
+
+    let source_kind = req.source_kind.trim().to_ascii_uppercase();
+    if !matches!(
+        source_kind.as_str(),
+        "DEFAULT_BUILTIN"
+            | "LOCAL_JIT_PACK"
+            | "UPSTREAM_MCP"
+            | "EXTERNAL_CLI_PEER"
+            | "RECOMMENDED_GITHUB"
+            | "USER_CUSTOM"
+    ) {
+        return Err(err_resp(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            format!("Unsupported sourceKind '{source_kind}'"),
+        ));
+    }
+
+    let min_license_tier = LicenseTier::parse_strict(&req.min_license_tier).ok_or_else(|| {
+        err_resp(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            format!("Invalid minLicenseTier '{}'", req.min_license_tier),
+        )
+    })?;
+    let min_workspace_role =
+        WorkspaceRole::parse_strict(&req.min_workspace_role).ok_or_else(|| {
+            err_resp(
+                StatusCode::BAD_REQUEST,
+                "VALIDATION_ERROR",
+                format!("Invalid minWorkspaceRole '{}'", req.min_workspace_role),
+            )
+        })?;
+
+    let pinned_commit_sha = req
+        .pinned_commit_sha
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if source_kind == "RECOMMENDED_GITHUB" {
+        if !pinned_commit_sha
+            .as_deref()
+            .is_some_and(is_valid_lowercase_git_sha40)
+        {
+            return Err(err_resp(
+                StatusCode::BAD_REQUEST,
+                "INVALID_COMMIT_SHA",
+                "RECOMMENDED_GITHUB plugins strictly require a lowercase 40-char hex pinnedCommitSha (^[0-9a-f]{40}$)",
+            ));
+        }
+    } else if let Some(ref sha) = pinned_commit_sha {
+        if !is_valid_lowercase_git_sha40(sha) {
+            return Err(err_resp(
+                StatusCode::BAD_REQUEST,
+                "INVALID_COMMIT_SHA",
+                "pinnedCommitSha must match lowercase 40-char hex ^[0-9a-f]{40}$",
+            ));
+        }
+    }
+
+    let workspace_id = req
+        .workspace_id
+        .as_deref()
+        .or_else(|| header_str(&headers, "x-cowok-workspace-id"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 128)
+        .unwrap_or("default")
+        .to_string();
+
+    let allowed_commands_json = serde_json::to_string(&req.allowed_commands).map_err(|e| {
+        err_resp(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            format!("allowedCommands serialization failed: {e}"),
+        )
+    })?;
+    let allowed_commands = req.allowed_commands;
+    let enabled = req.enabled;
+    let quarantined = req.quarantined;
+    let quarantine_reason = req
+        .quarantine_reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let updated_by = format!("{}:{}", actor_role.as_str(), principal.tenant_id);
+    let tenant_id = principal.tenant_id.clone();
+    let principal_for_eval = principal;
+    let is_human_session = actor.kind == HttpActorKind::HumanWorkbenchSession;
+    let pool = state.registry.pool().clone();
+
+    let dto = run_blocking_resp(move || {
+        let mut conn = pool
+            .connection()
+            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+        let now_ms = Utc::now().timestamp_millis();
+        let row_id = format!("eps_{}", Uuid::new_v4().simple());
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+        tx.execute(
+            "INSERT INTO effective_plugin_states (
+                id, tenant_id, workspace_id, plugin_id, source_kind, enabled, quarantined,
+                quarantine_reason, min_license_tier, min_workspace_role,
+                allowed_commands_json, pinned_commit_sha, updated_by, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+             ON CONFLICT(tenant_id, workspace_id, plugin_id) DO UPDATE SET
+                source_kind = excluded.source_kind,
+                enabled = excluded.enabled,
+                quarantined = excluded.quarantined,
+                quarantine_reason = excluded.quarantine_reason,
+                min_license_tier = excluded.min_license_tier,
+                min_workspace_role = excluded.min_workspace_role,
+                allowed_commands_json = excluded.allowed_commands_json,
+                pinned_commit_sha = excluded.pinned_commit_sha,
+                updated_by = excluded.updated_by,
+                updated_at = excluded.updated_at",
+            rusqlite::params![
+                row_id,
+                tenant_id,
+                workspace_id,
+                plugin_id,
+                source_kind,
+                if enabled { 1i64 } else { 0i64 },
+                if quarantined { 1i64 } else { 0i64 },
+                quarantine_reason,
+                min_license_tier.as_str(),
+                min_workspace_role.as_str(),
+                allowed_commands_json,
+                pinned_commit_sha,
+                updated_by,
+                now_ms,
+            ],
+        )
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+        let persisted_id: String = tx
+            .query_row(
+                "SELECT id FROM effective_plugin_states
+                 WHERE tenant_id = ?1 AND workspace_id = ?2 AND plugin_id = ?3",
+                rusqlite::params![&tenant_id, &workspace_id, &plugin_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+        tx.commit()
+            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+
+        let server_ctx = build_server_capability_context(
+            &conn,
+            &principal_for_eval,
+            &workspace_id,
+            is_human_session,
+        );
+        let upserted_policy = EffectivePluginPolicy {
+            plugin_id: plugin_id.clone(),
+            source_kind: source_kind.clone(),
+            enabled,
+            quarantined,
+            quarantine_reason: quarantine_reason.clone(),
+            min_license_tier,
+            min_workspace_role,
+            allowed_commands: allowed_commands.clone(),
+            requires_lease: CapabilityEnforcer::capability_requires_lease(&plugin_id, &source_kind),
+            pinned_commit_sha: pinned_commit_sha.clone(),
+        };
+        let (authorized, denied_gate, denied_required, denied_actual) =
+            match CapabilityEnforcer::authorize_with_policy(&server_ctx, &upserted_policy) {
+                Ok(_) => (true, None, None, None),
+                Err(den) => (
+                    false,
+                    Some(den.gate.as_str().to_string()),
+                    Some(den.required),
+                    Some(den.actual),
+                ),
+            };
+
+        Ok(EffectivePluginStateRowDto {
+            id: persisted_id,
+            tenant_id,
+            workspace_id,
+            plugin_id,
+            source_kind,
+            enabled,
+            quarantined,
+            quarantine_reason,
+            min_license_tier: min_license_tier.as_str().to_string(),
+            min_workspace_role: min_workspace_role.as_str().to_string(),
+            allowed_commands,
+            pinned_commit_sha,
+            updated_by,
+            updated_at: now_ms,
+            authorized,
+            denied_gate,
+            denied_required,
+            denied_actual,
+        })
+    })
+    .await?;
+
+    Ok(Json(dto))
 }
 
 #[cfg(test)]

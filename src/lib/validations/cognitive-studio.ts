@@ -2,6 +2,20 @@
 // @implements AC-01, AC-02, AC-03, AC-04, AC-05, AC-06
 import { z } from "zod";
 
+type JsonPrimitive = string | number | boolean | null;
+type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
+
+const JsonValueSchema: z.ZodType<JsonValue, z.ZodTypeDef, unknown> = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.array(JsonValueSchema),
+    z.record(z.string(), JsonValueSchema),
+  ])
+);
+
 export const ThemeModeIdSchema = z
   .string()
   .trim()
@@ -77,7 +91,7 @@ export const GenerateBrandProposalsRequestSchema = z.object({
   projectId: z.string().uuid(),
   referenceApps: z.array(z.string().min(1).max(120)).max(6).optional(),
   themeModes: z.array(ThemeModeIdSchema).min(1).max(6),
-  locale: z.enum(["vi", "en"]).optional(),
+  locale: z.string().min(2).max(16).optional(),
   activeModeId: ThemeModeIdSchema.optional(),
   selectedProposalId: z.string().min(1).max(64).optional(),
   sketchPages: z.array(SketchPageInputSchema).max(64).optional(),
@@ -304,9 +318,9 @@ export const CreateHeritagePackRequestSchema = z.object({
   sourceProjectId: z.string().uuid(),
   name: z.string().trim().min(1).max(80),
   entryMode: AdaptiveEntryModeSchema.default("GREENFIELD"),
-  brandIdentity: z.record(z.unknown()).default({}),
-  componentRegistry: z.record(z.unknown()).default({}),
-  presentationTheme: z.record(z.unknown()).default({}),
+  brandIdentity: z.record(z.string(), JsonValueSchema).default({}),
+  componentRegistry: z.record(z.string(), JsonValueSchema).default({}),
+  presentationTheme: z.record(z.string(), JsonValueSchema).default({}),
   themeModes: z.array(ThemeModeIdSchema).min(1).max(6),
 });
 
@@ -362,7 +376,7 @@ export type PutHiddenSpecResponse = z.infer<typeof PutHiddenSpecResponseSchema>;
 export type AdaptiveEntryMode = z.infer<typeof AdaptiveEntryModeSchema>;
 export type HeritageDesignPack = z.infer<typeof HeritageDesignPackSchema>;
 export type HeritagePacksListResponse = z.infer<typeof HeritagePacksListResponseSchema>;
-export type CreateHeritagePackRequest = z.infer<typeof CreateHeritagePackRequestSchema>;
+export type CreateHeritagePackRequest = z.input<typeof CreateHeritagePackRequestSchema>;
 export type CreateHeritagePackResponse = z.infer<typeof CreateHeritagePackResponseSchema>;
 export type UxPatternItem = z.infer<typeof UxPatternItemSchema>;
 export type UxPatternsState = z.infer<typeof UxPatternsStateSchema>;

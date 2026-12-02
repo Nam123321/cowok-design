@@ -112,8 +112,7 @@ fn canvas_tag_regex() -> &'static Regex {
 fn get_context_2d_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r#"(?i)\bgetContext\s*\(\s*['"`]2d['"`]"#)
-            .expect("valid getContext('2d') regex")
+        Regex::new(r#"(?i)\bgetContext\s*\(\s*['"`]2d['"`]"#).expect("valid getContext('2d') regex")
     })
 }
 
@@ -132,7 +131,28 @@ fn suspense_tag_regex() -> &'static Regex {
 fn use_effect_call_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?:\bReact\s*\.\s*)?\buseEffect\s*\(").expect("valid useEffect regex")
+        Regex::new(r"(?:\bReact\s*\.\s*)?\buse(?:Layout)?Effect\s*\(")
+            .expect("valid useEffect/useLayoutEffect regex")
+    })
+}
+
+fn ssr_guard_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?:\btypeof\s+(?:globalThis\s*\.\s*)?window\s*(?:!==|===|!=|==)\s*'undefined'|'undefined'\s*(?:!==|===|!=|==)\s*typeof\s+(?:globalThis\s*\.\s*)?window\b)",
+        )
+        .expect("valid ssr guard regex")
+    })
+}
+
+fn webgl_in_window_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r#"(?:['"`]WebGL2?RenderingContext['"`]\s+in\s+(?:globalThis\s*\.\s*)?window\b)"#,
+        )
+        .expect("valid webgl in window regex")
     })
 }
 
@@ -236,10 +256,8 @@ fn smoothing_regex() -> &'static Regex {
 fn scale_fn_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(
-            r"(?i)\b(scale|scaleX|scaleY|scale3d|matrix|setTransform)\s*\(\s*([^)]*)\)",
-        )
-        .expect("valid scale/matrix fn regex")
+        Regex::new(r"(?i)\b(scale|scaleX|scaleY|scale3d|matrix|setTransform)\s*\(\s*([^)]*)\)")
+            .expect("valid scale/matrix fn regex")
     })
 }
 
@@ -248,35 +266,309 @@ fn signed_float_regex() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"-?(?:\d+\.\d+|\.\d+|\d+)").expect("valid signed float regex"))
 }
 
-fn svg_block_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?is)<\s*svg\b([^>]*)>(.*?)</\s*svg\s*>").expect("valid svg block regex"))
+fn strip_js_string_literals_for_code_checks(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\'' || b == b'"' {
+            let quote = b;
+            let start = i + 1;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == quote {
+                    break;
+                }
+                i += 1;
+            }
+            let inner = &input[start..i.min(bytes.len())];
+            if inner == "undefined" {
+                out.push_str("'undefined'");
+            } else {
+                out.push_str("''");
+            }
+            if i < bytes.len() {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'`' {
+            i += 1;
+            let mut seg_start = i;
+            let mut has_expr = false;
+            out.push('\'');
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+                    has_expr = true;
+                    out.push_str("' ");
+                    if let Some((close_idx, inner_expr)) =
+                        extract_balanced_delim(input, i + 1, b'{', b'}')
+                    {
+                        out.push_str(&strip_js_string_literals_for_code_checks(inner_expr));
+                        out.push_str(" '");
+                        i = close_idx + 1;
+                        seg_start = i;
+                        continue;
+                    }
+                }
+                if bytes[i] == b'`' {
+                    if !has_expr && &input[seg_start..i] == "undefined" {
+                        out.push_str("undefined");
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push('\'');
+            continue;
+        }
+        let ch = input[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    out
 }
 
-fn svg_open_tag_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?is)<\s*svg\b([^>]*)>").expect("valid svg tag regex"))
+#[derive(Debug, Clone)]
+struct ScannedCreativeTag {
+    tag_lower: String,
+    is_closing: bool,
+    self_closing: bool,
+    attrs: Vec<(String, String)>,
 }
 
-fn svg_child_tag_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?is)<\s*[a-z][a-z0-9:-]*\b([^>]*)>").expect("valid svg child tag regex"))
+fn find_tag_end_quote_aware(input: &str, lt_pos: usize) -> Option<usize> {
+    let bytes = input.as_bytes();
+    let mut i = lt_pos + 1;
+    let mut in_quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = in_quote {
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                in_quote = None;
+            }
+        } else if b == b'"' || b == b'\'' {
+            in_quote = Some(b);
+        } else if b == b'>' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
 }
 
-fn svg_coord_attr_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r#"(?i)(?:^|\s)(x|y|width|height)\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
-            .expect("valid svg coord attr regex")
-    })
+fn parse_tag_attrs_quote_aware(attr_slice: &str) -> Vec<(String, String)> {
+    let bytes = attr_slice.as_bytes();
+    let mut attrs = Vec::new();
+    let mut p = 0usize;
+
+    while p < bytes.len() {
+        while p < bytes.len() && (bytes[p].is_ascii_whitespace() || bytes[p] == b'/') {
+            p += 1;
+        }
+        if p >= bytes.len() {
+            break;
+        }
+        let name_start = p;
+        while p < bytes.len()
+            && !bytes[p].is_ascii_whitespace()
+            && bytes[p] != b'='
+            && bytes[p] != b'/'
+        {
+            p += 1;
+        }
+        if p == name_start {
+            p += 1;
+            continue;
+        }
+        let name_lower = attr_slice[name_start..p].to_ascii_lowercase();
+
+        let mut scan = p;
+        while scan < bytes.len() && bytes[scan].is_ascii_whitespace() {
+            scan += 1;
+        }
+        if scan < bytes.len() && bytes[scan] == b'=' {
+            scan += 1;
+            while scan < bytes.len() && bytes[scan].is_ascii_whitespace() {
+                scan += 1;
+            }
+            let (val, next_pos) =
+                if scan < bytes.len() && (bytes[scan] == b'"' || bytes[scan] == b'\'') {
+                    let q = bytes[scan];
+                    let v_start = scan + 1;
+                    scan += 1;
+                    while scan < bytes.len() {
+                        if bytes[scan] == b'\\' && scan + 1 < bytes.len() {
+                            scan += 2;
+                            continue;
+                        }
+                        if bytes[scan] == q {
+                            break;
+                        }
+                        scan += 1;
+                    }
+                    let val = &attr_slice[v_start..scan.min(bytes.len())];
+                    if scan < bytes.len() {
+                        scan += 1;
+                    }
+                    (val, scan)
+                } else if scan < bytes.len() && bytes[scan] == b'{' {
+                    if let Some((close_idx, inner)) =
+                        extract_balanced_delim(attr_slice, scan, b'{', b'}')
+                    {
+                        (inner.trim(), close_idx + 1)
+                    } else {
+                        ("", bytes.len())
+                    }
+                } else {
+                    let v_start = scan;
+                    while scan < bytes.len()
+                        && !bytes[scan].is_ascii_whitespace()
+                        && bytes[scan] != b'/'
+                    {
+                        scan += 1;
+                    }
+                    (&attr_slice[v_start..scan], scan)
+                };
+            attrs.push((name_lower, val.to_string()));
+            p = next_pos;
+        } else {
+            p = scan;
+        }
+    }
+
+    attrs
 }
 
-fn viewbox_attr_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r#"(?i)\bviewbox\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
-            .expect("valid viewBox attr regex")
-    })
+fn scan_markup_tags_quote_aware(input: &str) -> Vec<ScannedCreativeTag> {
+    let bytes = input.as_bytes();
+    let lower = input.to_ascii_lowercase();
+    let mut tags = Vec::new();
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        let Some(rel_lt) = input[i..].find('<') else {
+            break;
+        };
+        let pos = i + rel_lt;
+        let mut cursor = pos + 1;
+        let is_closing = bytes.get(cursor).copied() == Some(b'/');
+        if is_closing {
+            cursor += 1;
+        }
+        if !matches!(bytes.get(cursor).copied(), Some(b) if b.is_ascii_alphabetic()) {
+            i = pos + 1;
+            continue;
+        }
+
+        let Some(tag_end) = find_tag_end_quote_aware(input, pos) else {
+            i = pos + 1;
+            continue;
+        };
+        let mut name_end = cursor;
+        while name_end < tag_end
+            && (bytes[name_end].is_ascii_alphanumeric() || matches!(bytes[name_end], b'-' | b':'))
+        {
+            name_end += 1;
+        }
+        let tag_lower = lower[cursor..name_end].to_string();
+        let raw_attr_slice = if name_end < tag_end {
+            &input[name_end..tag_end]
+        } else {
+            ""
+        };
+        let self_closing = !is_closing && raw_attr_slice.trim_end().ends_with('/');
+        let attrs = if is_closing {
+            Vec::new()
+        } else {
+            parse_tag_attrs_quote_aware(raw_attr_slice)
+        };
+
+        tags.push(ScannedCreativeTag {
+            tag_lower: tag_lower.clone(),
+            is_closing,
+            self_closing,
+            attrs,
+        });
+
+        if !is_closing && tag_lower == "style" && tag_end < bytes.len() {
+            if let Some(close_rel) = lower[tag_end + 1..].find("</style") {
+                i = tag_end + 1 + close_rel;
+                continue;
+            }
+        }
+
+        i = tag_end + 1;
+    }
+
+    tags
+}
+
+fn parse_css_rule_blocks(body: &str) -> Vec<(String, String)> {
+    let bytes = body.as_bytes();
+    let mut rules = Vec::new();
+    let mut i = 0usize;
+    let mut sel_start = 0usize;
+    let mut quote: Option<u8> = None;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'\'' || b == b'"' {
+            quote = Some(b);
+            i += 1;
+            continue;
+        }
+        if b == b';' {
+            sel_start = i + 1;
+            i += 1;
+            continue;
+        }
+        if b == b'{' {
+            let selector = body[sel_start..i].trim().to_string();
+            if let Some((close_idx, inner)) = extract_balanced_delim(body, i, b'{', b'}') {
+                if !selector.is_empty() {
+                    if selector.starts_with('@') {
+                        rules.extend(parse_css_rule_blocks(inner));
+                    } else {
+                        rules.push((selector, inner.to_string()));
+                    }
+                }
+                i = close_idx + 1;
+                sel_start = i;
+                continue;
+            }
+        }
+        i += 1;
+    }
+
+    rules
 }
 
 fn steps_end_regex() -> &'static Regex {
@@ -310,7 +602,8 @@ fn css_transition_decl_regex() -> &'static Regex {
 fn web_anim_easing_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r#"(?i)\beasing\s*:\s*['"`]([^'"`]+)['"`]"#).expect("valid web anim easing regex")
+        Regex::new(r#"(?i)\beasing\s*:\s*['"`]([^'"`]+)['"`]"#)
+            .expect("valid web anim easing regex")
     })
 }
 
@@ -356,7 +649,11 @@ fn strip_js_and_css_comments(input: &str) -> String {
             while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
                 i += 1;
             }
-            i = if i + 1 < bytes.len() { i + 2 } else { bytes.len() };
+            i = if i + 1 < bytes.len() {
+                i + 2
+            } else {
+                bytes.len()
+            };
             last_copied = i;
             continue;
         }
@@ -596,8 +893,13 @@ fn extract_all_media_blocks(input: &str) -> Vec<(String, String)> {
                 j += 1;
             }
             if let Some(brace_idx) = open_brace {
-                if let Some((close_idx, body)) = extract_balanced_delim(input, brace_idx, b'{', b'}') {
-                    blocks.push((input[prelude_start..brace_idx].to_string(), body.to_string()));
+                if let Some((close_idx, body)) =
+                    extract_balanced_delim(input, brace_idx, b'{', b'}')
+                {
+                    blocks.push((
+                        input[prelude_start..brace_idx].to_string(),
+                        body.to_string(),
+                    ));
                     i = close_idx + 1;
                     continue;
                 }
@@ -962,7 +1264,9 @@ fn check_scoped_context_lost_handler(clean_source: &str) -> bool {
                                             }
                                         }
                                     }
-                                    (_, Some(s_idx)) if tail[..s_idx].contains("preventDefault()") => {
+                                    (_, Some(s_idx))
+                                        if tail[..s_idx].contains("preventDefault()") =>
+                                    {
                                         return true;
                                     }
                                     _ => {}
@@ -997,8 +1301,7 @@ fn extract_use_effect_cleanup_bodies(clean_source: &str) -> Vec<String> {
     let mut cleanups = Vec::new();
     for m in use_effect_call_regex().find_iter(clean_source) {
         let open_paren = m.end() - 1;
-        if let Some((_, effect_args)) =
-            extract_balanced_delim(clean_source, open_paren, b'(', b')')
+        if let Some((_, effect_args)) = extract_balanced_delim(clean_source, open_paren, b'(', b')')
         {
             for rm in cleanup_return_header_regex().find_iter(effect_args) {
                 let open_brace = rm.end() - 1;
@@ -1014,40 +1317,79 @@ fn extract_use_effect_cleanup_bodies(clean_source: &str) -> Vec<String> {
 }
 
 fn check_print_fallback_in_media_blocks(clean_source: &str) -> bool {
-    let mut print_bodies = Vec::new();
+    let mut canvas_hidden = false;
+    let mut canvas_explicitly_shown = false;
+    let mut fallback_revealed = false;
+    let mut fallback_explicitly_hidden = false;
+
     for (prelude, body) in extract_all_media_blocks(clean_source) {
         let (is_print, _) = classify_media_prelude(&prelude);
-        if is_print {
-            print_bodies.push(compact_lowercase_ws_stripped(&body));
+        if !is_print {
+            continue;
+        }
+        for (selector_list, decl_block) in parse_css_rule_blocks(&body) {
+            let decl_compact = compact_lowercase_ws_stripped(&decl_block);
+            let hides_display = contains_css_decl(&decl_compact, "display:none")
+                || contains_css_decl(&decl_compact, "display:none!important");
+            let shows_display = contains_css_decl(&decl_compact, "display:block")
+                || contains_css_decl(&decl_compact, "display:block!important")
+                || contains_css_decl(&decl_compact, "display:flex")
+                || contains_css_decl(&decl_compact, "display:flex!important")
+                || contains_css_decl(&decl_compact, "display:grid")
+                || contains_css_decl(&decl_compact, "display:grid!important")
+                || contains_css_decl(&decl_compact, "display:inline-block")
+                || contains_css_decl(&decl_compact, "display:inline-block!important");
+            let reveals_fallback = shows_display
+                || contains_css_decl(&decl_compact, "visibility:visible")
+                || contains_css_decl(&decl_compact, "visibility:visible!important")
+                || contains_css_decl(&decl_compact, "opacity:1")
+                || contains_css_decl(&decl_compact, "opacity:1!important");
+
+            for sel in split_top_level_commas(&selector_list) {
+                let sel_lower = sel.trim().to_ascii_lowercase();
+                if sel_lower.is_empty() {
+                    continue;
+                }
+                let is_fallback_sel = sel_lower.contains("fallback")
+                    || sel_lower.contains("poster")
+                    || sel_lower.contains("svg");
+                let is_canvas_sel = !is_fallback_sel
+                    && (sel_lower.contains("canvas")
+                        || sel_lower.contains("webgl")
+                        || sel_lower.contains("r3f")
+                        || sel_lower.contains("three"));
+
+                if is_canvas_sel {
+                    if hides_display && !shows_display {
+                        canvas_hidden = true;
+                    }
+                    if shows_display {
+                        canvas_explicitly_shown = true;
+                    }
+                }
+                if is_fallback_sel {
+                    if reveals_fallback && !hides_display {
+                        fallback_revealed = true;
+                    }
+                    if hides_display {
+                        fallback_explicitly_hidden = true;
+                    }
+                }
+            }
         }
     }
-    if print_bodies.is_empty() {
-        return false;
-    }
-    let joined = print_bodies.join(";");
-    let hides_canvas = joined.contains("display:none");
-    let mentions_fallback =
-        joined.contains("fallback") || joined.contains("poster") || joined.contains("svg");
-    let reveals_fallback = joined.contains("display:block")
-        || joined.contains("display:flex")
-        || joined.contains("display:grid")
-        || joined.contains("display:inline-block")
-        || joined.contains("visibility:visible")
-        || joined.contains("opacity:1");
-    hides_canvas && mentions_fallback && reveals_fallback
+
+    canvas_hidden && !canvas_explicitly_shown && fallback_revealed && !fallback_explicitly_hidden
 }
 
 /// Validates R3F / Three.js / GLSL source against `AC-01` and `AC-04` (`EC-E15-01`, `EC-E15-09`, `BS-05`).
 pub fn validate_3d_shader_source(source: &str) -> ThreeDShaderQcReport {
     let clean_source = strip_js_and_css_comments(source);
-    let lower = clean_source.to_ascii_lowercase();
+    let code_only = strip_js_string_literals_for_code_checks(&clean_source);
     let mut violations = Vec::new();
 
-    // 1. SSR guard (`typeof window !== 'undefined'` or `typeof window === 'undefined'`)
-    let has_ssr_guard = lower.contains("typeof window !== 'undefined'")
-        || lower.contains("typeof window !== \"undefined\"")
-        || lower.contains("typeof window === 'undefined'")
-        || lower.contains("typeof window === \"undefined\"");
+    // 1. SSR guard (`typeof window !== 'undefined'`, `typeof globalThis.window !== 'undefined'`, etc.)
+    let has_ssr_guard = ssr_guard_regex().is_match(&code_only);
     if !has_ssr_guard {
         violations.push(CreativeQcViolation {
             code: "R3F_MISSING_SSR_GUARD".to_string(),
@@ -1058,8 +1400,8 @@ pub fn validate_3d_shader_source(source: &str) -> ThreeDShaderQcReport {
     }
 
     // 2. React.lazy / lazy + <Suspense> / <React.Suspense>
-    let has_lazy = lazy_call_regex().is_match(&clean_source);
-    let has_suspense = suspense_tag_regex().is_match(&clean_source);
+    let has_lazy = lazy_call_regex().is_match(&code_only);
+    let has_suspense = suspense_tag_regex().is_match(&code_only);
     let has_lazy_suspense = has_lazy && has_suspense;
     if !has_lazy_suspense {
         violations.push(CreativeQcViolation {
@@ -1071,8 +1413,9 @@ pub fn validate_3d_shader_source(source: &str) -> ThreeDShaderQcReport {
     }
 
     // 3. WebGLRenderingContext availability guard
-    let has_webgl_availability_guard = clean_source.contains("WebGLRenderingContext")
-        || clean_source.contains("WebGL2RenderingContext");
+    let has_webgl_availability_guard = code_only.contains("WebGLRenderingContext")
+        || code_only.contains("WebGL2RenderingContext")
+        || webgl_in_window_regex().is_match(&clean_source);
     if !has_webgl_availability_guard {
         violations.push(CreativeQcViolation {
             code: "WEBGL_MISSING_AVAILABILITY_GUARD".to_string(),
@@ -1091,16 +1434,21 @@ pub fn validate_3d_shader_source(source: &str) -> ThreeDShaderQcReport {
         });
     }
 
-    // 5. StrictMode-safe deep `.dispose()` cleanup inside `useEffect` `return () => { ... }` (`EC-E15-09`)
-    let any_dispose_in_source = clean_source.contains(".dispose(") || clean_source.contains(".dispose?.(");
-    let cleanup_bodies = extract_use_effect_cleanup_bodies(&clean_source);
+    // 5. StrictMode-safe deep `.dispose()` cleanup inside `useEffect`/`useLayoutEffect` `return () => { ... }` (`EC-E15-09`)
+    let any_dispose_in_source =
+        code_only.contains(".dispose(") || code_only.contains(".dispose?.(");
+    let cleanup_bodies = extract_use_effect_cleanup_bodies(&code_only);
     let cleanup_joined = cleanup_bodies.join("\n");
     let cleanup_lower = cleanup_joined.to_ascii_lowercase();
-    let dispose_in_cleanup = cleanup_joined.contains(".dispose(") || cleanup_joined.contains(".dispose?.(");
+    let dispose_in_cleanup =
+        cleanup_joined.contains(".dispose(") || cleanup_joined.contains(".dispose?.(");
 
-    let has_geom = cleanup_lower.contains("geometry") && cleanup_geom_dispose_regex().is_match(&cleanup_joined);
-    let has_mat = cleanup_lower.contains("material") && cleanup_mat_dispose_regex().is_match(&cleanup_joined);
-    let has_tex_or_traverse = cleanup_lower.contains("traverse(") || cleanup_tex_dispose_regex().is_match(&cleanup_joined);
+    let has_geom = cleanup_lower.contains("geometry")
+        && cleanup_geom_dispose_regex().is_match(&cleanup_joined);
+    let has_mat =
+        cleanup_lower.contains("material") && cleanup_mat_dispose_regex().is_match(&cleanup_joined);
+    let has_tex_or_traverse = cleanup_lower.contains("traverse(")
+        || cleanup_tex_dispose_regex().is_match(&cleanup_joined);
     let has_target_or_renderer = cleanup_renderer_dispose_regex().is_match(&cleanup_joined);
     let has_deep_dispose =
         dispose_in_cleanup && has_geom && has_mat && has_tex_or_traverse && has_target_or_renderer;
@@ -1290,57 +1638,57 @@ fn check_sprite_scale_and_grid(
         }
     }
 
-    for cap in svg_open_tag_regex().captures_iter(clean_source) {
-        let attrs = &cap[1];
-        if let Some(vb) = viewbox_attr_regex()
-            .captures(attrs)
-            .and_then(|c| c.get(1).or_else(|| c.get(2)))
-            .map(|m| m.as_str().trim())
-        {
-            let tokens: Vec<&str> = vb
-                .split(|c: char| c.is_whitespace() || c == ',')
-                .filter(|s| !s.is_empty())
-                .collect();
-            let parsed: Vec<f64> = tokens
-                .iter()
-                .filter_map(|s| s.parse::<f64>().ok())
-                .collect();
-            let valid_int_grid = tokens.len() == 4
-                && parsed.len() == 4
-                && parsed[2] > 0.0
-                && parsed[3] > 0.0
-                && parsed.iter().all(|&n| is_integer_value(n));
-            if !valid_int_grid {
-                has_integer_scale = false;
-                violations.push(CreativeQcViolation {
-                    code: "SPRITE_NON_INTEGER_PIXEL_GRID".to_string(),
-                    message: format!(
-                        "Pixel SVG viewBox=\"{vb}\" must use positive integer pixel grid dimensions"
-                    ),
-                    severity: CreativeQcSeverity::Error,
-                });
+    let scanned_tags = scan_markup_tags_quote_aware(clean_source);
+    let mut svg_depth = 0usize;
+    for tag in &scanned_tags {
+        if tag.tag_lower == "svg" {
+            if tag.is_closing {
+                svg_depth = svg_depth.saturating_sub(1);
+                continue;
             }
+            for (attr_name, attr_val) in &tag.attrs {
+                if attr_name == "viewbox" {
+                    let vb = attr_val.trim();
+                    let tokens: Vec<&str> = vb
+                        .split(|c: char| c.is_whitespace() || c == ',')
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    let parsed: Vec<f64> = tokens
+                        .iter()
+                        .filter_map(|s| s.parse::<f64>().ok())
+                        .collect();
+                    let valid_int_grid = tokens.len() == 4
+                        && parsed.len() == 4
+                        && parsed[2] > 0.0
+                        && parsed[3] > 0.0
+                        && parsed.iter().all(|&n| is_integer_value(n));
+                    if !valid_int_grid {
+                        has_integer_scale = false;
+                        violations.push(CreativeQcViolation {
+                            code: "SPRITE_NON_INTEGER_PIXEL_GRID".to_string(),
+                            message: format!(
+                                "Pixel SVG viewBox=\"{vb}\" must use positive integer pixel grid dimensions"
+                            ),
+                            severity: CreativeQcSeverity::Error,
+                        });
+                    }
+                }
+            }
+            if !tag.self_closing {
+                svg_depth += 1;
+            }
+            continue;
         }
-    }
 
-    for svg_cap in svg_block_regex().captures_iter(clean_source) {
-        let inner = &svg_cap[2];
-        for child_cap in svg_child_tag_regex().captures_iter(inner) {
-            let attrs = &child_cap[1];
-            for attr_cap in svg_coord_attr_regex().captures_iter(attrs) {
-                let attr_name = &attr_cap[1];
-                let raw_val = attr_cap
-                    .get(2)
-                    .or_else(|| attr_cap.get(3))
-                    .map(|m| m.as_str().trim())
-                    .unwrap_or("");
-                let numeric_str = raw_val
-                    .strip_suffix("px")
-                    .map(str::trim)
-                    .unwrap_or(raw_val);
+        if !tag.is_closing && svg_depth > 0 {
+            for (attr_name, attr_val) in &tag.attrs {
+                if !matches!(attr_name.as_str(), "x" | "y" | "width" | "height") {
+                    continue;
+                }
+                let raw_val = attr_val.trim();
+                let numeric_str = raw_val.strip_suffix("px").map(str::trim).unwrap_or(raw_val);
                 if let Ok(num) = numeric_str.parse::<f64>() {
-                    let is_size = attr_name.eq_ignore_ascii_case("width")
-                        || attr_name.eq_ignore_ascii_case("height");
+                    let is_size = attr_name == "width" || attr_name == "height";
                     if !is_integer_value(num) || (is_size && num < 0.0) {
                         has_integer_scale = false;
                         violations.push(CreativeQcViolation {
@@ -1527,9 +1875,11 @@ pub fn validate_sprite_pixel_source(source: &str) -> SpritePixelQcReport {
     let lower = clean_source.to_ascii_lowercase();
     let mut violations = Vec::new();
 
-    let uses_canvas =
-        canvas_tag_regex().is_match(&clean_source) || get_context_2d_regex().is_match(&clean_source);
-    let uses_svg = svg_open_tag_regex().is_match(&clean_source);
+    let uses_canvas = canvas_tag_regex().is_match(&clean_source)
+        || get_context_2d_regex().is_match(&clean_source);
+    let uses_svg = scan_markup_tags_quote_aware(&clean_source)
+        .iter()
+        .any(|t| !t.is_closing && t.tag_lower == "svg");
 
     // 1. Crisp pixelated rendering
     let has_css_pixelated = lower.contains("image-rendering: pixelated")
@@ -1617,5 +1967,69 @@ pub fn validate_sprite_pixel_source(source: &str) -> SpritePixelQcReport {
         has_print_and_reduced_motion_frame0_freeze,
         has_remote_https_asset,
         violations,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unit_catches_quote_wrapped_svg_child_coords_and_inverted_print_fallback_and_string_spoofs() {
+        // 1. Quote-aware SVG child tag scan catches fractional x after `title="a>b"`
+        let svg_sprite = r#"
+        <style>
+          .sprite { image-rendering: pixelated; animation: walk 400ms steps(4, end) infinite; }
+          @media print { .sprite { animation: none !important; background-position: 0 0; } }
+          @media (prefers-reduced-motion: reduce) { .sprite { animation: none !important; background-position: 0 0; } }
+        </style>
+        <svg viewBox="0 0 16 16" shape-rendering="crispEdges">
+          <rect title="a>b" x="1.5" y="0" width="8" height="8" />
+        </svg>
+        "#;
+        let sp = validate_sprite_pixel_source(svg_sprite);
+        assert!(!sp.passed);
+        assert!(sp
+            .violations
+            .iter()
+            .any(|v| v.code == "SPRITE_NON_INTEGER_PIXEL_GRID"));
+
+        // 2. Inverted print fallback (.poster hidden, canvas shown) must fail
+        let inverted_print = r#"
+        const Lazy = React.lazy(() => import('./S'));
+        const ok = typeof globalThis.window !== 'undefined' && typeof WebGLRenderingContext !== 'undefined';
+        useLayoutEffect(() => {
+          canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); });
+          return () => {
+            geometry.dispose();
+            material.dispose();
+            texture.dispose();
+            renderer.dispose();
+          };
+        }, []);
+        const css = `@media print { .poster { display: none; } canvas { display: block; } }`;
+        export const C = () => <Suspense fallback={<div/>}><Canvas dpr={[1, 2]} /></Suspense>;
+        "#;
+        let inv = validate_3d_shader_source(inverted_print);
+        assert!(inv.has_ssr_guard, "globalThis.window SSR guard must pass");
+        assert!(
+            inv.has_deep_dispose,
+            "useLayoutEffect deep dispose must pass"
+        );
+        assert!(!inv.has_print_fallback, "inverted print fallback must fail");
+        assert!(inv
+            .violations
+            .iter()
+            .any(|v| v.code == "WEBGL_MISSING_PRINT_FALLBACK"));
+
+        // 3. String-literal spoofs for SSR, WebGL, and dispose must fail
+        let spoof = r#"
+        const fake = "typeof window !== 'undefined' WebGLRenderingContext useEffect(() => { return () => { geometry.dispose(); material.dispose(); texture.dispose(); renderer.dispose(); }; });";
+        export const C = () => <Canvas dpr={[1, 2]} />;
+        "#;
+        let sp3 = validate_3d_shader_source(spoof);
+        assert!(!sp3.has_ssr_guard);
+        assert!(!sp3.has_webgl_availability_guard);
+        assert!(!sp3.has_deep_dispose);
     }
 }

@@ -1,6 +1,6 @@
 // @story 04.1, 07.1, 10.3, 13.1
 // @implements PA-3 2-Tier Scope Separation — Tab-Local Contextual Stage Toolbar
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { SsotToolbarStrip } from "../../../features/ssot-registry";
 import { DEFAULT_TABS } from "../../../features/flow/components/companion-canvas-data";
@@ -8,11 +8,13 @@ import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
 
 export type StageTabKind = "html" | "slide" | "md" | "code";
+export type StageToolbarVariant = "standalone" | "inline";
 
 export interface ContextualStageToolbarProps {
   projectId?: string;
   activeTabId: string;
   activeFormatTab?: "dag" | "slide-cms" | "md" | "assets" | "code";
+  variant?: StageToolbarVariant;
   onOpenVisualQc?: () => void;
   onOpenTournament?: () => void;
   onOpenCertification?: () => void;
@@ -20,9 +22,14 @@ export interface ContextualStageToolbarProps {
 }
 
 const ICON_SIZE_SM = 11;
+const ICON_SIZE_MD = 12;
 const ICON_STROKE = 1.85;
 const FONT_WEIGHT_MEDIUM = 500;
 const FONT_WEIGHT_SEMIBOLD = 600;
+const POPOVER_OFFSET_PX = 6;
+const POPOVER_MARGIN_PX = 8;
+const POPOVER_Z_INDEX = 90;
+const INLINE_MENU_MIN_WIDTH_PX = 188;
 
 export function resolveStageTabKind(
   activeTabId: string,
@@ -170,17 +177,18 @@ const VisualQcTriggerButton: React.FC<{ label: string; onClick: () => void }> = 
   </button>
 );
 
-const CertificationLauncherButton: React.FC<{ label: string; onClick: () => void }> = ({
-  label,
-  onClick,
-}) => (
+const CertificationLauncherButton: React.FC<{
+  label: string;
+  onClick: () => void;
+  fullWidth?: boolean;
+}> = ({ label, onClick, fullWidth = false }) => (
   <button
     type="button"
     data-testid="nav-certification-btn"
     aria-label={label}
     title={label}
     onClick={onClick}
-    style={ACTION_BTN_STYLE}
+    style={fullWidth ? { ...ACTION_BTN_STYLE, width: "100%", justifyContent: "flex-start" } : ACTION_BTN_STYLE}
   >
     <BrandIcon
       name="shield-check"
@@ -196,7 +204,8 @@ const TournamentLauncherButton: React.FC<{
   label: string;
   activeRunCount: number;
   onClick: () => void;
-}> = ({ label, activeRunCount, onClick }) => {
+  fullWidth?: boolean;
+}> = ({ label, activeRunCount, onClick, fullWidth = false }) => {
   const { t, locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
   const hasActiveRuns = activeRunCount > 0;
@@ -217,6 +226,7 @@ const TournamentLauncherButton: React.FC<{
       onClick={onClick}
       style={{
         ...ACTION_BTN_STYLE,
+        ...(fullWidth ? { width: "100%", justifyContent: "flex-start" } : {}),
         color: hasActiveRuns ? "var(--action-primary)" : "var(--text-secondary)",
         backgroundColor: hasActiveRuns ? "var(--bg-selected)" : "var(--bg-workspace)",
         border: hasActiveRuns
@@ -235,11 +245,133 @@ const TournamentLauncherButton: React.FC<{
   );
 };
 
+const StageMoreToolsMenu: React.FC<{
+  activeTournamentRunCount: number;
+  onOpenTournament?: () => void;
+  onOpenCertification?: () => void;
+}> = ({ activeTournamentRunCount, onOpenTournament, onOpenCertification }) => {
+  const { t, locale } = useTranslation();
+  const { formatNumber } = useFormatter({ locale });
+  const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState({ top: 42, right: 16 });
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open || typeof window === "undefined") return;
+    const onPointerDown = (ev: MouseEvent) => {
+      const target = ev.target as Node | null;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  if (!onOpenTournament && !onOpenCertification) return null;
+
+  const label = t("workbench.moreStageTools", "Thêm công cụ");
+  const handleToggle = () => {
+    if (!open && triggerRef.current && typeof window !== "undefined") {
+      const rect = triggerRef.current.getBoundingClientRect();
+      setCoords({
+        top: Math.round(rect.bottom + POPOVER_OFFSET_PX),
+        right: Math.max(POPOVER_MARGIN_PX, Math.round(window.innerWidth - rect.right)),
+      });
+    }
+    setOpen((prev) => !prev);
+  };
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        data-testid="nav-stage-more-btn"
+        aria-label={label}
+        title={label}
+        aria-expanded={open}
+        onClick={handleToggle}
+        style={{
+          ...ACTION_BTN_STYLE,
+          padding: "0 7px",
+          borderColor: open ? "var(--action-primary)" : "var(--border-subtle)",
+          backgroundColor: open ? "var(--bg-selected)" : "var(--bg-workspace)",
+          color: open ? "var(--action-primary)" : "var(--text-secondary)",
+        }}
+      >
+        <BrandIcon name="more-horizontal" size={ICON_SIZE_MD} strokeWidth={ICON_STROKE} color="currentColor" />
+        {activeTournamentRunCount > 0 && (
+          <span data-testid="tournament-active-run-badge" style={RUN_COUNT_PILL_STYLE}>
+            {formatNumber(activeTournamentRunCount)}
+          </span>
+        )}
+      </button>
+      {open && (
+        <div
+          ref={menuRef}
+          role="menu"
+          data-testid="nav-stage-more-menu"
+          style={{
+            position: "fixed",
+            top: `${coords.top}px`,
+            right: `${coords.right}px`,
+            zIndex: POPOVER_Z_INDEX,
+            minWidth: `${INLINE_MENU_MIN_WIDTH_PX}px`,
+            padding: "4px",
+            borderRadius: "var(--radius-sm)",
+            border: "1px solid var(--border-default)",
+            backgroundColor: "var(--bg-surface)",
+            boxShadow: "var(--shadow-md)",
+            display: "flex",
+            flexDirection: "column",
+            gap: "4px",
+          }}
+        >
+          {onOpenTournament && (
+            <TournamentLauncherButton
+              fullWidth
+              label={t("tournament.navButton", "Đấu trường Thiết kế")}
+              activeRunCount={activeTournamentRunCount}
+              onClick={() => { setOpen(false); onOpenTournament(); }}
+            />
+          )}
+          {onOpenCertification && (
+            <CertificationLauncherButton
+              fullWidth
+              label={t("evalCertification.navButton", "Chứng nhận Phát hành")}
+              onClick={() => { setOpen(false); onOpenCertification(); }}
+            />
+          )}
+        </div>
+      )}
+    </>
+  );
+};
+
+const INLINE_TOOLBAR_ROOT_STYLE: React.CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "6px",
+  minWidth: 0,
+  height: "100%",
+  whiteSpace: "nowrap",
+  userSelect: "none",
+};
+
 const StageToolbarFrame: React.FC<{
   tabKind: StageTabKind;
+  variant: StageToolbarVariant;
   leftSlot: React.ReactNode;
   rightSlot: React.ReactNode;
-}> = ({ tabKind, leftSlot, rightSlot }) => {
+}> = ({ tabKind, variant, leftSlot, rightSlot }) => {
   const { t } = useTranslation();
   return (
     <div
@@ -247,7 +379,8 @@ const StageToolbarFrame: React.FC<{
       aria-label={t("workbench.contextualStageToolbar", "Thanh công cụ theo tab")}
       data-testid="contextual-stage-toolbar"
       data-tab-kind={tabKind}
-      style={TOOLBAR_ROOT_STYLE}
+      data-toolbar-variant={variant}
+      style={variant === "inline" ? INLINE_TOOLBAR_ROOT_STYLE : TOOLBAR_ROOT_STYLE}
     >
       <div style={ACTION_GROUP_STYLE}>{leftSlot}</div>
       <div style={ACTION_GROUP_STYLE}>{rightSlot}</div>
@@ -259,6 +392,7 @@ export const ContextualStageToolbar: React.FC<ContextualStageToolbarProps> = ({
   projectId,
   activeTabId,
   activeFormatTab,
+  variant = "standalone",
   onOpenVisualQc,
   onOpenTournament,
   onOpenCertification,
@@ -277,6 +411,7 @@ export const ContextualStageToolbar: React.FC<ContextualStageToolbarProps> = ({
     return (
       <StageToolbarFrame
         tabKind={tabKind}
+        variant={variant}
         leftSlot={<StageContextBadge iconName="wiki" label={t("workbench.stageContextMd", "Ngữ cảnh Đặc tả · Markdown")} />}
         rightSlot={
           <>
@@ -292,6 +427,7 @@ export const ContextualStageToolbar: React.FC<ContextualStageToolbarProps> = ({
     return (
       <StageToolbarFrame
         tabKind={tabKind}
+        variant={variant}
         leftSlot={<StageContextBadge iconName="code" label={t("workbench.stageContextCode", "Ngữ cảnh Mã nguồn · TSX")} />}
         rightSlot={
           <>
@@ -306,12 +442,23 @@ export const ContextualStageToolbar: React.FC<ContextualStageToolbarProps> = ({
   return (
     <StageToolbarFrame
       tabKind={tabKind}
+      variant={variant}
       leftSlot={<SsotToolbarStrip projectId={projectId} />}
       rightSlot={
         <>
           {onOpenVisualQc && <VisualQcTriggerButton label={t("visualQc.navReadinessPill", "Kiểm định QC")} onClick={onOpenVisualQc} />}
-          {onOpenTournament && <TournamentLauncherButton label={t("tournament.navButton", "Đấu trường Thiết kế")} activeRunCount={activeTournamentRunCount} onClick={onOpenTournament} />}
-          {certBtn}
+          {variant === "inline" ? (
+            <StageMoreToolsMenu
+              activeTournamentRunCount={activeTournamentRunCount}
+              onOpenTournament={onOpenTournament}
+              onOpenCertification={onOpenCertification}
+            />
+          ) : (
+            <>
+              {onOpenTournament && <TournamentLauncherButton label={t("tournament.navButton", "Đấu trường Thiết kế")} activeRunCount={activeTournamentRunCount} onClick={onOpenTournament} />}
+              {certBtn}
+            </>
+          )}
         </>
       }
     />

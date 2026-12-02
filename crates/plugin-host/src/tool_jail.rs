@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::capability_enforcer::{CapabilityContext, CapabilityDenied, CapabilityEnforcer};
 use crate::lifecycle::ActorKind;
 use crate::repackager::scan_external_script_security;
 
@@ -38,6 +39,8 @@ const FORBIDDEN_STAGED_EXTENSIONS: &[&str] = &[
 pub enum ToolJailError {
     #[error("HUMAN_APPROVAL_REQUIRED: ephemeral tool execution strictly requires HumanWorkbenchSession (got {actor:?})")]
     HumanApprovalRequired { actor: ActorKind },
+    #[error("{0}")]
+    CapabilityForbidden(#[from] CapabilityDenied),
     #[error("AST_CAPABILITY_BLOCKED [{rule_id}]: {reason}")]
     CapabilityBlocked { rule_id: String, reason: String },
     #[error("JAIL_SYMLINK_OR_HARDLINK_REJECTED: {path}")]
@@ -444,6 +447,23 @@ fn reap_process_group(pgid: i32) {
     }
     #[cfg(not(unix))]
     let _ = pgid;
+}
+
+/// Executes an ephemeral script after enforcing both `HUMAN_ONLY` and the 4-Gate
+/// `CapabilityEnforcer` (`NotQuarantined ∩ LicenseTier ∩ WorkspaceRBAC ∩ CapabilityLease`).
+pub fn execute_in_ephemeral_tool_jail_authorized(
+    actor_kind: ActorKind,
+    enforcer: &CapabilityEnforcer,
+    capability_ctx: &CapabilityContext,
+    capability_id: &str,
+    jail_parent_dir: &Path,
+    request: &EphemeralToolRequest,
+) -> Result<ToolJailAuditReceipt, ToolJailError> {
+    let ctx_with_cmd = capability_ctx
+        .clone()
+        .with_command(request.tool_name.clone());
+    enforcer.authorize(&ctx_with_cmd, capability_id)?;
+    execute_in_ephemeral_tool_jail(actor_kind, jail_parent_dir, request)
 }
 
 /// Executes an ephemeral script strictly under `HUMAN_ONLY` (`ActorKind::HumanWorkbenchSession`),

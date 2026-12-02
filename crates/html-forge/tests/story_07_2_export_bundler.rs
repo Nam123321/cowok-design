@@ -482,8 +482,12 @@ fn ut_07_2_10_declarative_motion_runtime_respects_sha256_csp() {
     })
     .expect("offline bundle with declarative motion must succeed");
 
-    assert!(bundle.html_content.contains("data-cowok-motion-style=\"true\""));
-    assert!(bundle.html_content.contains("data-cowok-motion-runtime=\"true\""));
+    assert!(bundle
+        .html_content
+        .contains("data-cowok-motion-style=\"true\""));
+    assert!(bundle
+        .html_content
+        .contains("data-cowok-motion-runtime=\"true\""));
     assert!(!bundle.csp_header.contains("script-src 'unsafe-inline'"));
     assert!(bundle.csp_header.contains("script-src 'sha256-"));
     assert_eq!(count_external_cdn_refs(&bundle.html_content), 0);
@@ -499,11 +503,17 @@ fn ut_07_2_10_declarative_motion_runtime_respects_sha256_csp() {
         max_bytes: None,
     })
     .expect("offline bundle without presenter must succeed");
-    assert!(css_only.html_content.contains("data-cowok-motion-style=\"true\""));
-    assert!(css_only.html_content.contains("html[data-cowok-motion-js='1']"));
+    assert!(css_only
+        .html_content
+        .contains("data-cowok-motion-style=\"true\""));
+    assert!(css_only
+        .html_content
+        .contains("html[data-cowok-motion-js='1']"));
     assert!(css_only.html_content.contains("<meta charset=\"utf-8\">"));
     assert!(css_only.html_content.contains("name=\"viewport\""));
-    assert!(!css_only.html_content.contains("data-cowok-motion-runtime=\"true\""));
+    assert!(!css_only
+        .html_content
+        .contains("data-cowok-motion-runtime=\"true\""));
     assert!(css_only.csp_header.contains("script-src 'none'"));
 
     // Standalone website export with enable_presenter: false + enable_motion_runtime: Some(true)
@@ -517,9 +527,15 @@ fn ut_07_2_10_declarative_motion_runtime_respects_sha256_csp() {
         max_bytes: None,
     })
     .expect("standalone web bundle with motion runtime must succeed");
-    assert!(web_motion.html_content.contains("data-cowok-motion-style=\"true\""));
-    assert!(web_motion.html_content.contains("data-cowok-motion-runtime=\"true\""));
-    assert!(!web_motion.html_content.contains("data-stageshow-runtime=\"true\""));
+    assert!(web_motion
+        .html_content
+        .contains("data-cowok-motion-style=\"true\""));
+    assert!(web_motion
+        .html_content
+        .contains("data-cowok-motion-runtime=\"true\""));
+    assert!(!web_motion
+        .html_content
+        .contains("data-stageshow-runtime=\"true\""));
     assert!(web_motion.csp_header.contains("script-src 'sha256-"));
     assert!(!web_motion.csp_header.contains("script-src 'none'"));
     assert_eq!(count_external_cdn_refs(&web_motion.html_content), 0);

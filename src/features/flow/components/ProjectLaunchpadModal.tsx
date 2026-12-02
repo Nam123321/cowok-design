@@ -20,11 +20,14 @@ export interface LaunchpadMaterialContext {
   projectId: string;
   projectName: string;
   entryKind: "fe-dag" | "presentation";
+  declaredModes?: string[];
 }
 
 export interface ProjectLaunchpadModalProps {
   isOpen: boolean;
   onClose: () => void;
+  projectId?: string;
+  declaredModes?: string[];
   materialContext?: LaunchpadMaterialContext | null;
   onLaunchPath?: (pathType: LaunchpadEntryPath, payload: Record<string, unknown>) => void;
 }
@@ -53,7 +56,7 @@ const DIALOG_STYLE: React.CSSProperties = {
 };
 
 const tabButtonStyle = (isActive: boolean): React.CSSProperties => ({
-  padding: "9px 12px", fontSize: "12px", fontWeight: isActive ? FONT_WEIGHT_SEMIBOLD : FONT_WEIGHT_MEDIUM, backgroundColor: isActive ? "var(--bg-selected)" : "transparent", color: isActive ? "var(--action-primary)" : "var(--text-secondary)", border: "none", borderBottom: isActive ? "2px solid var(--action-primary)" : "2px solid transparent", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "6px", whiteSpace: "nowrap",
+  padding: "9px 12px", fontSize: "12px", fontWeight: isActive ? FONT_WEIGHT_SEMIBOLD : FONT_WEIGHT_MEDIUM, backgroundColor: isActive ? "var(--bg-selected)" : "transparent", color: isActive ? "var(--action-primary)" : "var(--text-secondary)", borderTop: "none", borderLeft: "none", borderRight: "none", borderBottom: isActive ? "2px solid var(--action-primary)" : "2px solid transparent", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "6px", whiteSpace: "nowrap",
 });
 
 const LaunchpadHeader: React.FC<{
@@ -158,10 +161,24 @@ function useLaunchpadFormState(isOpen: boolean, materialContext?: LaunchpadMater
   };
 }
 
-const LaunchpadActiveBody: React.FC<{ s: ReturnType<typeof useLaunchpadFormState> }> = ({ s }) => (
+const LaunchpadActiveBody: React.FC<{
+  s: ReturnType<typeof useLaunchpadFormState>;
+  projectId?: string;
+  declaredModes?: string[];
+}> = ({ s, projectId, declaredModes }) => (
   <div style={{ padding: "16px 18px", minHeight: "120px", maxHeight: "400px", overflowY: "auto" }}>
     {s.activePath === "prd" && (
-      <LaunchpadPrdPanel localFolderPath={s.localFolderPath} onChangeFolderPath={s.setLocalFolderPath} prdFileName={s.prdFileName} onSelectFile={(name, content) => { s.setPrdFileName(name); s.setPrdText(content); }} />
+      <LaunchpadPrdPanel
+        projectId={projectId}
+        declaredModes={declaredModes}
+        localFolderPath={s.localFolderPath}
+        onChangeFolderPath={s.setLocalFolderPath}
+        prdFileName={s.prdFileName}
+        onSelectFile={(name, content) => {
+          s.setPrdFileName(name);
+          s.setPrdText(content);
+        }}
+      />
     )}
     {s.activePath === "templates" && (
       <LaunchpadTemplatesPanel selectedTemplateId={s.selectedTemplateId} onSelectTemplate={s.setSelectedTemplateId} onSelectReaReference={(hit) => { s.setSelectedReaRef(hit); s.setSelectedCatalogApp(null); }} onSelectCatalogApp={(app) => { s.setSelectedCatalogApp(app); s.setSelectedReaRef(null); }} />
@@ -173,10 +190,12 @@ const LaunchpadActiveBody: React.FC<{ s: ReturnType<typeof useLaunchpadFormState
   </div>
 );
 
-export const ProjectLaunchpadModal: React.FC<ProjectLaunchpadModalProps> = ({ isOpen, onClose, materialContext, onLaunchPath }) => {
+export const ProjectLaunchpadModal: React.FC<ProjectLaunchpadModalProps> = ({ isOpen, onClose, projectId, declaredModes, materialContext, onLaunchPath }) => {
   const { t } = useTranslation();
   const s = useLaunchpadFormState(isOpen, materialContext);
   if (!isOpen) return null;
+  const activeProjectId = materialContext?.projectId?.trim() || projectId?.trim() || undefined;
+  const activeDeclaredModes = declaredModes ?? materialContext?.declaredModes;
 
   const handleLaunch = async () => {
     if (s.activePath === "design" && s.designUrl.trim() && !s.ingestedReaOutcome) {
@@ -210,7 +229,7 @@ export const ProjectLaunchpadModal: React.FC<ProjectLaunchpadModalProps> = ({ is
             </button>
           ))}
         </div>
-        <LaunchpadActiveBody s={s} />
+        <LaunchpadActiveBody s={s} projectId={activeProjectId} declaredModes={activeDeclaredModes} />
         <LaunchpadFooter hasMaterialContext={Boolean(materialContext)} submitting={s.submitting} onClose={onClose} onLaunch={() => void handleLaunch()} />
       </div>
     </div>

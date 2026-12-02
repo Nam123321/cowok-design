@@ -62,21 +62,11 @@ fn optional_3d_and_sprite_packs_preserve_tier1_index_sha256_and_enforce_vi_en_ne
         &workspace_root().join("packages/design-craft"),
         &tmp_with_packs.path().join("packages/design-craft"),
     );
-    copy_dir_all(
-        &workspace_root().join("packages/builtin-skills/skills"),
-        &tmp_with_packs.path().join("packages/builtin-skills/skills"),
-    );
 
     let tmp_without_packs = tempfile::tempdir().expect("tempdir without packs");
     copy_dir_all(
         &workspace_root().join("packages/design-craft"),
         &tmp_without_packs.path().join("packages/design-craft"),
-    );
-    copy_dir_all(
-        &workspace_root().join("packages/builtin-skills/skills"),
-        &tmp_without_packs
-            .path()
-            .join("packages/builtin-skills/skills"),
     );
     std::fs::remove_dir_all(
         tmp_without_packs
@@ -142,12 +132,18 @@ fn optional_3d_and_sprite_packs_preserve_tier1_index_sha256_and_enforce_vi_en_ne
             .iter()
             .find(|e| e.pack_id == "3d-shader")
             .expect("3d-shader pack must be evaluated");
-        assert!(eval_3d.active && eval_3d.jit_injected, "expected 3d-shader active for '{prompt}'");
+        assert!(
+            eval_3d.active && eval_3d.jit_injected,
+            "expected 3d-shader active for '{prompt}'"
+        );
         let eval_sprite = evals
             .iter()
             .find(|e| e.pack_id == "sprite-pixel")
             .expect("sprite-pixel pack must be evaluated");
-        assert!(!eval_sprite.active, "sprite-pixel should stay inactive for '{prompt}'");
+        assert!(
+            !eval_sprite.active,
+            "sprite-pixel should stay inactive for '{prompt}'"
+        );
     }
 
     // EC-E15-10: EN/VI Pixel trigger activates sprite-pixel only
@@ -168,7 +164,10 @@ fn optional_3d_and_sprite_packs_preserve_tier1_index_sha256_and_enforce_vi_en_ne
             .iter()
             .find(|e| e.pack_id == "3d-shader")
             .expect("3d-shader pack must be evaluated");
-        assert!(!eval_3d.active, "3d-shader should stay inactive for '{prompt}'");
+        assert!(
+            !eval_3d.active,
+            "3d-shader should stay inactive for '{prompt}'"
+        );
     }
 
     // Negative keyword guards block BOTH packs on CRUD/SaaS prompts
@@ -179,7 +178,10 @@ fn optional_3d_and_sprite_packs_preserve_tier1_index_sha256_and_enforce_vi_en_ne
         let evals = cat_with.evaluate_jit_optional_packs(crud_prompt, &[]);
         for id in ["3d-shader", "sprite-pixel"] {
             let ev = evals.iter().find(|e| e.pack_id == id).unwrap();
-            assert!(!ev.active && !ev.jit_injected, "{id} must stay inactive on '{crud_prompt}'");
+            assert!(
+                !ev.active && !ev.jit_injected,
+                "{id} must stay inactive on '{crud_prompt}'"
+            );
             assert!(
                 !ev.blocked_by_negative_keywords.is_empty(),
                 "{id} must report negative keyword block on '{crud_prompt}'"
@@ -230,7 +232,11 @@ fn r3f_preflight_dependency_check_validates_required_packages() {
       }
     }"#;
     let ok = check_r3f_package_json_preflight(valid_pkg);
-    assert!(ok.passed, "expected valid preflight, got {:?}", ok.violations);
+    assert!(
+        ok.passed,
+        "expected valid preflight, got {:?}",
+        ok.violations
+    );
     assert!(ok.missing_dependencies.is_empty());
 
     let missing_pkg = r#"{
@@ -244,7 +250,10 @@ fn r3f_preflight_dependency_check_validates_required_packages() {
     let err = check_r3f_package_json_preflight(missing_pkg);
     assert!(!err.passed);
     assert_eq!(err.missing_dependencies, vec!["@react-three/drei"]);
-    assert!(err.violations.iter().any(|v| v.code == "R3F_MISSING_DEPENDENCY"));
+    assert!(err
+        .violations
+        .iter()
+        .any(|v| v.code == "R3F_MISSING_DEPENDENCY"));
 
     let bad_json = check_r3f_package_json_preflight("{not valid json");
     assert!(!bad_json.passed);
@@ -300,7 +309,11 @@ export function Hero3D() {
 }
 "#;
     let ok = validate_3d_shader_source(clean_r3f_source);
-    assert!(ok.passed, "expected clean 3D source to pass, got {:?}", ok.violations);
+    assert!(
+        ok.passed,
+        "expected clean 3D source to pass, got {:?}",
+        ok.violations
+    );
     assert!(ok.has_ssr_guard);
     assert!(ok.has_lazy_suspense);
     assert!(ok.has_webgl_availability_guard);
@@ -458,7 +471,11 @@ ctx.scale(2, 2);
 </script>
 "#;
     let ok = validate_sprite_pixel_source(clean_sprite);
-    assert!(ok.passed, "expected clean pixel sprite to pass, got {:?}", ok.violations);
+    assert!(
+        ok.passed,
+        "expected clean pixel sprite to pass, got {:?}",
+        ok.violations
+    );
     assert!(ok.uses_canvas);
     assert!(ok.uses_svg);
     assert!(ok.has_pixelated_rendering);
@@ -505,7 +522,6 @@ ctx.imageSmoothingEnabled = true;
     }
 }
 
-
 #[test]
 fn creative_3d_and_sprite_qc_close_strictmode_dpr_semver_scale_interpolation_and_freeze_bypasses() {
     // 1. HIGH-04: Semver/workspace validation, peerDependencies, missing react, and combined helper
@@ -540,7 +556,10 @@ fn creative_3d_and_sprite_qc_close_strictmode_dpr_semver_scale_interpolation_and
         r#"{"dependencies":{"react":"^18.3.0","three":"file:../evil","@react-three/fiber":"^8.0.0","@react-three/drei":"^9.0.0"}}"#,
     ] {
         let rep = check_r3f_package_json_preflight(bad_ver_pkg);
-        assert!(!rep.passed, "expected invalid version rejection for {bad_ver_pkg}");
+        assert!(
+            !rep.passed,
+            "expected invalid version rejection for {bad_ver_pkg}"
+        );
         assert!(rep
             .violations
             .iter()
@@ -581,7 +600,8 @@ export function Hero() {
   );
 }
 "#;
-    let full_report = validate_3d_shader_with_package_json(peer_and_workspace_pkg, math_min_2_first);
+    let full_report =
+        validate_3d_shader_with_package_json(peer_and_workspace_pkg, math_min_2_first);
     assert!(
         full_report.passed,
         "expected Math.min(2, dpr) + React.Suspense + StrictMode cleanup to pass, got {:?}",
@@ -694,10 +714,6 @@ el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: 'ease-in-o
         &workspace_root().join("packages/design-craft"),
         &tmp.path().join("packages/design-craft"),
     );
-    copy_dir_all(
-        &workspace_root().join("packages/builtin-skills/skills"),
-        &tmp.path().join("packages/builtin-skills/skills"),
-    );
     let cat = UnifiedSkillCatalog::discover(tmp.path(), None, "tenant-15-4", None);
 
     let eval_steps = cat.evaluate_jit_optional_packs("Animate sprite with steps(4, end)", &[]);
@@ -705,7 +721,10 @@ el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: 'ease-in-o
         .iter()
         .find(|e| e.pack_id == "sprite-pixel")
         .expect("sprite-pixel present");
-    assert!(sp.active, "expected 'steps' trigger to match 'steps(4, end)'");
+    assert!(
+        sp.active,
+        "expected 'steps' trigger to match 'steps(4, end)'"
+    );
 
     for blocked_prompt in [
         "Build a registration form and user profile",

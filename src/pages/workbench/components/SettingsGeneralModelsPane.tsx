@@ -1,30 +1,22 @@
 // @story 04.1, 04.2
-// @implements AC-04 (Settings Models Pane with Live BYOK Verifier, Storage Mode & Permissions)
-import React, { useEffect, useMemo, useState } from "react";
-import { CowokSelect } from "../../../components/ui/CowokSelect";
+// @implements AC-04 (Settings General & Models Pane Facade)
+import React, { useEffect, useState } from "react";
+import { apiSupport } from "../../../api/support";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
-import { ModelVisibilitySelector } from "../../../components/workbench/ModelVisibilitySelector";
+import { CowokSelect } from "../../../components/ui/CowokSelect";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
-import {
-  collectSelectableModels,
-  splitProviderAndModelId,
-  useDoctorProvidersUsage,
-  type SelectableChatModel,
-} from "../../../hooks/useDoctorProvidersUsage";
-import { apiSupport } from "../../../api/support";
-import { apiWorkbenchSettings } from "../../../api/workbench-settings";
 import type { TelemetryPreferences } from "../../../lib/validations/support";
-import type { CliDiagnosticItem } from "../../../lib/validations/workbench-settings";
-import { SettingsDetectedProvidersPanel } from "./SettingsDetectedProvidersPanel";
-import {
-  SettingsApiBentoPanel,
-  type ApiBentoProviderId,
-  type ApiVerifyStatus,
-} from "./SettingsApiBentoPanel";
-import { SettingsProviderQuotaPanel } from "./SettingsProviderQuotaPanel";
-import { SettingsRuntimeSummaryBento } from "./SettingsRuntimeSummaryBento";
+import { ModelsByosSection, type ModelsByosSectionProps } from "./SettingsModelsByosSection";
 import type { ThemeMode } from "./WorkbenchTopNav";
+
+export { ModelsByosSection, type ModelsByosSectionProps };
+
+const WEIGHT_SEMIBOLD = 600;
+const WEIGHT_NORMAL = 400;
+const LINE_HEIGHT_COMPACT = 1.4;
+const DISABLED_OPACITY = 0.6;
+const WARN_ICON_SIZE = 12;
 
 export const SUPPORTED_LOCALES = [
   { code: "vi-VN", label: "Tiếng Việt (vi-VN)" },
@@ -45,7 +37,7 @@ export const FONT_SIZES = [
   { value: "15px", labelKey: "settings.sizeLarge", fallback: "Lớn" },
 ];
 
-const THEME_OPTIONS: { id: ThemeMode; labelKey: string; defaultLabel: string }[] = [
+export const THEME_OPTIONS: { id: ThemeMode; labelKey: string; defaultLabel: string }[] = [
   { id: "warm", labelKey: "settings.themeWarm", defaultLabel: "Warm Paper (Mặc định)" },
   { id: "dim", labelKey: "settings.themeDim", defaultLabel: "Focus Dim (Chống lóa)" },
   { id: "night", labelKey: "settings.themeNight", defaultLabel: "Night Workspace" },
@@ -81,23 +73,10 @@ export interface SettingsGeneralModelsPaneProps {
   onAgentPrefsChange?: (vaultMode: string, permissionMode: string) => void;
 }
 
-const INPUT_STYLE: React.CSSProperties = {
-  width: "100%",
-  height: "30px",
-  padding: "0 10px",
-  fontSize: "11px",
-  fontFamily: "var(--font-mono)",
-  borderRadius: "var(--radius-xs)",
-  backgroundColor: "var(--bg-workspace)",
-  color: "var(--text-primary)",
-  border: "1px solid var(--border-default)",
-  boxSizing: "border-box",
-};
-
 const choiceBtnStyle = (active: boolean): React.CSSProperties => ({
   padding: "8px 10px",
   fontSize: "11px",
-  fontWeight: active ? 600 : 400,
+  fontWeight: active ? WEIGHT_SEMIBOLD : WEIGHT_NORMAL,
   borderRadius: "var(--radius-xs)",
   border: "1px solid var(--border-subtle)",
   borderBottom: active ? "2px solid var(--action-primary)" : "1px solid var(--border-subtle)",
@@ -106,9 +85,8 @@ const choiceBtnStyle = (active: boolean): React.CSSProperties => ({
   cursor: "pointer",
 });
 
-const TelemetryPrivacyCard: React.FC<{ locale: string }> = ({ locale }) => {
+function useTelemetryPrivacyState(locale: string) {
   const { t } = useTranslation(locale);
-  const fmt = useFormatter({ locale });
   const [prefs, setPrefs] = useState<TelemetryPreferences | null>(null);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "offline">("loading");
   const [saving, setSaving] = useState(false);
@@ -117,20 +95,11 @@ const TelemetryPrivacyCard: React.FC<{ locale: string }> = ({ locale }) => {
   useEffect(() => {
     let active = true;
     setLoadState("loading");
-    void apiSupport
+    apiSupport
       .getTelemetryPreferences()
-      .then((res) => {
-        if (!active) return;
-        setPrefs(res.data);
-        setLoadState("ready");
-      })
-      .catch(() => {
-        if (!active) return;
-        setLoadState("offline");
-      });
-    return () => {
-      active = false;
-    };
+      .then((res) => { if (active) { setPrefs(res.data); setLoadState("ready"); } })
+      .catch(() => { if (active) setLoadState("offline"); });
+    return () => { active = false; };
   }, []);
 
   const isReady = loadState === "ready" && prefs !== null;
@@ -140,11 +109,10 @@ const TelemetryPrivacyCard: React.FC<{ locale: string }> = ({ locale }) => {
 
   const handleToggle = async () => {
     if (isDisabled || !prefs) return;
-    const nextEnabled = !prefs.telemetryEnabled;
     setSaving(true);
     setStatusNotice(null);
     try {
-      const res = await apiSupport.updateTelemetryPreferences({ telemetryEnabled: nextEnabled });
+      const res = await apiSupport.updateTelemetryPreferences({ telemetryEnabled: !prefs.telemetryEnabled });
       setPrefs(res.data);
       setStatusNotice(
         res.data.effectiveEnabled
@@ -162,6 +130,68 @@ const TelemetryPrivacyCard: React.FC<{ locale: string }> = ({ locale }) => {
     }
   };
 
+  return { prefs, loadState, statusNotice, isEnabled, isLocked, isDisabled, handleToggle };
+}
+
+const TelemetryStatusDetails: React.FC<{
+  locale: string;
+  loadState: "loading" | "ready" | "offline";
+  prefs: TelemetryPreferences | null;
+  isLocked: boolean;
+  statusNotice: string | null;
+}> = ({ locale, loadState, prefs, isLocked, statusNotice }) => {
+  const { t } = useTranslation(locale);
+  const fmt = useFormatter({ locale });
+  return (
+    <>
+      {loadState === "loading" && (
+        <div data-testid="settings-telemetry-loading" style={{ fontSize: "10.5px", color: "var(--text-muted)" }}>
+          {t("support.telemetryLoading", "Đang tải trạng thái quyền riêng tư từ daemon...")}
+        </div>
+      )}
+      {loadState === "offline" && (
+        <div data-testid="settings-telemetry-offline" style={{ fontSize: "10.5px", color: "var(--state-warning)" }}>
+          {t("support.telemetryOffline", "Daemon đang ngoại tuyến — không thể đọc hoặc thay đổi thiết lập telemetry.")}
+        </div>
+      )}
+      {isLocked && (
+        <div
+          data-testid="settings-telemetry-env-locked-badge"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "6px",
+            padding: "4px 8px",
+            borderRadius: "var(--radius-xs)",
+            backgroundColor: "var(--state-warning-soft)",
+            color: "var(--state-warning)",
+            fontSize: "10.5px",
+            fontWeight: WEIGHT_SEMIBOLD,
+          }}
+        >
+          <BrandIcon name="warning" size={WARN_ICON_SIZE} color="currentColor" />
+          <span>{`${t("support.telemetryEnvLocked", "Bị khóa tắt bởi biến môi trường")}: ${prefs?.lockedReason ?? "COWOK_TELEMETRY=0"}`}</span>
+        </div>
+      )}
+      {prefs && (
+        <div style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "10px", color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>
+          <span>{`${t("support.installIdLabel", "Install ID")}: ${prefs.installId}`}</span>
+          <span>•</span>
+          <span>{`${t("support.outboxPendingLabel", "Hàng đợi chờ gửi")}: ${fmt.formatNumber(prefs.pendingOutboxCount)}`}</span>
+        </div>
+      )}
+      {statusNotice && (
+        <div role="status" data-testid="settings-telemetry-status" style={{ fontSize: "10.5px", color: "var(--text-secondary)" }}>
+          {statusNotice}
+        </div>
+      )}
+    </>
+  );
+};
+
+export const TelemetryPrivacyCard: React.FC<{ locale: string }> = ({ locale }) => {
+  const { t } = useTranslation(locale);
+  const st = useTelemetryPrivacyState(locale);
   return (
     <div
       data-testid="settings-telemetry-privacy-card"
@@ -177,26 +207,22 @@ const TelemetryPrivacyCard: React.FC<{ locale: string }> = ({ locale }) => {
     >
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
         <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
-          <span style={{ fontSize: "11.5px", fontWeight: 600, color: "var(--text-primary)" }}>
+          <span style={{ fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>
             {t("support.privacySectionTitle", "Quyền riêng tư & Telemetry")}
           </span>
-          <span style={{ fontSize: "10.5px", color: "var(--text-muted)", lineHeight: 1.4 }}>
-            {t(
-              "support.privacySectionDesc",
-              "Chia sẻ sự kiện kích hoạt ẩn danh giúp cải thiện cowok-design. Tự động xóa API key, mật khẩu và đường dẫn cá nhân."
-            )}
+          <span style={{ fontSize: "10.5px", color: "var(--text-muted)", lineHeight: LINE_HEIGHT_COMPACT }}>
+            {t("support.privacySectionDesc", "Chia sẻ sự kiện kích hoạt ẩn danh giúp cải thiện cowok-design. Tự động xóa API key, mật khẩu và đường dẫn cá nhân.")}
           </span>
         </div>
-
         <button
           type="button"
           role="switch"
-          aria-checked={isEnabled}
-          aria-busy={loadState === "loading"}
+          aria-checked={st.isEnabled}
+          aria-busy={st.loadState === "loading"}
           aria-label={t("support.privacyToggleAria", "Bật hoặc tắt gửi telemetry ẩn danh")}
           data-testid="settings-telemetry-optin-toggle"
-          disabled={isDisabled}
-          onClick={() => void handleToggle()}
+          disabled={st.isDisabled}
+          onClick={() => { st.handleToggle().catch(() => undefined); }}
           style={{
             flexShrink: 0,
             minWidth: "42px",
@@ -204,73 +230,18 @@ const TelemetryPrivacyCard: React.FC<{ locale: string }> = ({ locale }) => {
             padding: "2px",
             borderRadius: "var(--radius-pill)",
             border: "1px solid var(--border-default)",
-            backgroundColor: isEnabled ? "var(--action-primary)" : "var(--bg-subtle)",
+            backgroundColor: st.isEnabled ? "var(--action-primary)" : "var(--bg-subtle)",
             display: "inline-flex",
             alignItems: "center",
-            justifyContent: isEnabled ? "flex-end" : "flex-start",
-            cursor: isDisabled ? "not-allowed" : "pointer",
-            opacity: isDisabled ? 0.6 : 1,
+            justifyContent: st.isEnabled ? "flex-end" : "flex-start",
+            cursor: st.isDisabled ? "not-allowed" : "pointer",
+            opacity: st.isDisabled ? DISABLED_OPACITY : 1,
           }}
         >
-          <span
-            style={{
-              width: "18px",
-              height: "18px",
-              borderRadius: "50%",
-              backgroundColor: isEnabled ? "var(--action-primary-fg)" : "var(--text-muted)",
-              display: "inline-block",
-            }}
-          />
+          <span style={{ width: "18px", height: "18px", borderRadius: "50%", backgroundColor: st.isEnabled ? "var(--action-primary-fg)" : "var(--text-muted)", display: "inline-block" }} />
         </button>
       </div>
-
-      {loadState === "loading" && (
-        <div data-testid="settings-telemetry-loading" style={{ fontSize: "10.5px", color: "var(--text-muted)" }}>
-          {t("support.telemetryLoading", "Đang tải trạng thái quyền riêng tư từ daemon...")}
-        </div>
-      )}
-
-      {loadState === "offline" && (
-        <div data-testid="settings-telemetry-offline" style={{ fontSize: "10.5px", color: "var(--state-warning)" }}>
-          {t("support.telemetryOffline", "Daemon đang ngoại tuyến — không thể đọc hoặc thay đổi thiết lập telemetry.")}
-        </div>
-      )}
-
-      {isLocked && (
-        <div
-          data-testid="settings-telemetry-env-locked-badge"
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "6px",
-            padding: "4px 8px",
-            borderRadius: "var(--radius-xs)",
-            backgroundColor: "var(--state-warning-soft)",
-            color: "var(--state-warning)",
-            fontSize: "10.5px",
-            fontWeight: 600,
-          }}
-        >
-          <BrandIcon name="warning" size={12} color="currentColor" />
-          <span>
-            {`${t("support.telemetryEnvLocked", "Bị khóa tắt bởi biến môi trường")}: ${prefs?.lockedReason ?? "COWOK_TELEMETRY=0"}`}
-          </span>
-        </div>
-      )}
-
-      {prefs && (
-        <div style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "10px", color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>
-          <span>{`${t("support.installIdLabel", "Install ID")}: ${prefs.installId}`}</span>
-          <span>•</span>
-          <span>{`${t("support.outboxPendingLabel", "Hàng đợi chờ gửi")}: ${fmt.formatNumber(prefs.pendingOutboxCount)}`}</span>
-        </div>
-      )}
-
-      {statusNotice && (
-        <div role="status" data-testid="settings-telemetry-status" style={{ fontSize: "10.5px", color: "var(--text-secondary)" }}>
-          {statusNotice}
-        </div>
-      )}
+      <TelemetryStatusDetails locale={locale} loadState={st.loadState} prefs={st.prefs} isLocked={st.isLocked} statusNotice={st.statusNotice} />
     </div>
   );
 };
@@ -285,347 +256,36 @@ const GeneralAppearanceSection: React.FC<
   return (
     <>
       <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-        <label style={{ fontSize: "11.5px", fontWeight: 600, color: "var(--text-secondary)" }}>
+        <label style={{ fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-secondary)" }}>
           {t("settings.themeLabel", "Giao diện")}
         </label>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: "8px" }}>
           {THEME_OPTIONS.map((th) => (
-            <button
-              key={th.id}
-              type="button"
-              onClick={() => p.onThemeChange(th.id)}
-              style={{ ...choiceBtnStyle(p.currentTheme === th.id), textAlign: "left" }}
-            >
+            <button key={th.id} type="button" onClick={() => p.onThemeChange(th.id)} style={{ ...choiceBtnStyle(p.currentTheme === th.id), textAlign: "left" }}>
               {t(th.labelKey, th.defaultLabel)}
             </button>
           ))}
         </div>
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-        <label htmlFor="settings-locale-select" style={{ fontSize: "11.5px", fontWeight: 600, color: "var(--text-secondary)" }}>
+        <label htmlFor="settings-locale-select" style={{ fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-secondary)" }}>
           {t("settings.localeLabel", "Ngôn ngữ")}
         </label>
-        <CowokSelect
-          id="settings-locale-select"
-          testId="settings-locale-select"
-          ariaLabel={t("settings.localeLabel", "Ngôn ngữ")}
-          value={p.currentLocale}
-          onChange={p.onLocaleChange}
-          options={SUPPORTED_LOCALES.map((loc) => ({ value: loc.code, label: loc.label }))}
-        />
+        <CowokSelect id="settings-locale-select" testId="settings-locale-select" ariaLabel={t("settings.localeLabel", "Ngôn ngữ")} value={p.currentLocale} onChange={p.onLocaleChange} options={SUPPORTED_LOCALES.map((loc) => ({ value: loc.code, label: loc.label }))} />
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-        <label style={{ fontSize: "11.5px", fontWeight: 600, color: "var(--text-secondary)" }}>
+        <label style={{ fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-secondary)" }}>
           {t("settings.fontSizeLabel", "Cỡ chữ toàn cục")}
         </label>
         <div style={{ display: "flex", gap: "6px" }}>
           {FONT_SIZES.map((sz) => (
-            <button
-              key={sz.value}
-              type="button"
-              aria-label={`${sz.value} — ${t(sz.labelKey, sz.fallback)}`}
-              onClick={() => p.onFontSizeChange(sz.value)}
-              style={{ ...choiceBtnStyle(p.currentFontSize === sz.value), flex: 1, padding: "6px 8px" }}
-            >
+            <button key={sz.value} type="button" aria-label={`${sz.value} — ${t(sz.labelKey, sz.fallback)}`} onClick={() => p.onFontSizeChange(sz.value)} style={{ ...choiceBtnStyle(p.currentFontSize === sz.value), flex: 1, padding: "6px 8px" }}>
               {sz.value}
             </button>
           ))}
         </div>
       </div>
       <TelemetryPrivacyCard locale={p.currentLocale} />
-    </>
-  );
-};
-
-const ModelsByosSection: React.FC<
-  Omit<
-    SettingsGeneralModelsPaneProps,
-    "selectedTab" | "currentTheme" | "onThemeChange" | "currentLocale" | "onLocaleChange" | "currentFontSize" | "onFontSizeChange"
-  >
-> = (p) => {
-  const { t } = useTranslation();
-  const [storageMode, setStorageMode] = useState<string>("vault_0600");
-  const [permissionLevel, setPermissionLevel] = useState<string>("auto_sandbox");
-  const [verifyStates, setVerifyStates] = useState<Record<string, ApiVerifyStatus>>({});
-  const [daemonNotice, setDaemonNotice] = useState<string | null>(null);
-  const [disconnectedIds, setDisconnectedIds] = useState<string[]>([]);
-  const doctor = useDoctorProvidersUsage(true);
-  const connectedIds = doctor.readyTools
-    .map((tool) => tool.id)
-    .filter((id) => !disconnectedIds.includes(id));
-
-  useEffect(() => {
-    let active = true;
-    void apiWorkbenchSettings
-      .listAgentSettings()
-      .then((rows) => {
-        if (!active || rows.length === 0) return;
-        setDaemonNotice(null);
-        const def = rows.find((r) => r.isDefault) || rows[0];
-        const vMode = def.vaultMode || def.credentialRef;
-        if (vMode === "keychain" || vMode === "vault_0600" || vMode === "ram_only") {
-          setStorageMode(vMode);
-        }
-        const pMode = def.permissionMode || def.status;
-        if (pMode === "auto_sandbox" || pMode === "ask_risky" || pMode === "ask_all" || pMode === "accept_edits" || pMode === "ask-every-time") {
-          setPermissionLevel(pMode);
-        }
-      })
-      .catch((err) => {
-        if (!active) return;
-        const detail = err instanceof Error ? `: ${err.message}` : "";
-        setDaemonNotice(
-          `${t("settings.daemonSyncWarning", "Daemon offline — chỉ dùng trạng thái trong phiên")}${detail}`
-        );
-      });
-    return () => {
-      active = false;
-    };
-  }, [t]);
-
-  const persistAgentPrefs = async (opts: {
-    nextStorage: string;
-    nextPerm: string;
-    prevStorage?: string;
-    prevPerm?: string;
-    modelId: string;
-    endpoint: string;
-  }) => {
-    const { nextStorage, nextPerm, prevStorage, prevPerm, modelId, endpoint } = opts;
-    const vaultMap: Record<string, "ram_only" | "keychain" | "vault_0600"> = { ram_only: "ram_only", keychain: "keychain", vault_0600: "vault_0600" };
-    const resolvedVault = vaultMap[nextStorage] ?? "vault_0600";
-    const resolvedPerm = nextPerm === "ask_risky" || nextPerm === "ask_all" || nextPerm === "accept_edits" || nextPerm === "ask-every-time"
-      ? nextPerm
-      : "auto_sandbox";
-    try {
-      await apiWorkbenchSettings.updateVaultConfig({ vaultMode: resolvedVault });
-      const cleanModel = modelId && modelId !== "cowok-swarm" ? modelId : "auto";
-      const providerPrefix = cleanModel.includes(":") ? cleanModel.split(":")[0] : cleanModel;
-      await apiWorkbenchSettings.upsertAgentSetting({
-        providerId: providerPrefix || "auto",
-        modelId: cleanModel,
-        endpointUrl: endpoint || "",
-        credentialRef: `vault://${resolvedVault}/${providerPrefix || "auto"}`,
-        status: resolvedPerm,
-        permissionMode: resolvedPerm,
-        vaultMode: resolvedVault,
-        isDefault: true,
-      });
-      setDaemonNotice(null);
-      p.onAgentPrefsChange?.(resolvedVault, resolvedPerm);
-    } catch (err) {
-      if (prevStorage !== undefined) setStorageMode(prevStorage);
-      if (prevPerm !== undefined) setPermissionLevel(prevPerm);
-      const detail = err instanceof Error ? `: ${err.message}` : "";
-      setDaemonNotice(
-        `${t("settings.saveDaemonWarning", "Không thể lưu cấu hình lên daemon SQLite V7")}${detail}`
-      );
-    }
-  };
-
-  const handleStorageModeChange = (mode: string) => {
-    const prevStorage = storageMode;
-    setStorageMode(mode);
-    void persistAgentPrefs({ nextStorage: mode, nextPerm: permissionLevel, prevStorage, modelId: p.defaultModel, endpoint: p.byosEndpoint });
-  };
-
-  const handlePermissionLevelChange = (level: string) => {
-    const prevPerm = permissionLevel;
-    setPermissionLevel(level);
-    void persistAgentPrefs({ nextStorage: storageMode, nextPerm: level, prevPerm, modelId: p.defaultModel, endpoint: p.byosEndpoint });
-  };
-
-  const verifyEndpoint = async (
-    provider: ApiBentoProviderId,
-    endpointOrKey: string,
-    optionalToken?: string
-  ) => {
-    if (!endpointOrKey.trim()) {
-      setVerifyStates((prev) => ({
-        ...prev,
-        [provider]: { status: "error", message: t("settings.enterKeyOrEndpoint", "Vui lòng nhập Key hoặc Endpoint") },
-      }));
-      return;
-    }
-
-    setVerifyStates((prev) => ({
-      ...prev,
-      [provider]: { status: "verifying" },
-    }));
-
-    try {
-      const result = await apiWorkbenchSettings.verifyProviderKey({
-        providerId: provider,
-        apiKey: provider === "byos" ? (optionalToken ?? "").trim() : endpointOrKey.trim(),
-        endpointUrl: provider === "byos" ? endpointOrKey.trim() : "",
-      });
-      setVerifyStates((prev) => ({
-        ...prev,
-        [provider]: {
-          status: result.valid ? "success" : "error",
-          message: result.message || (result.valid ? `OK (${result.status})` : "Verification failed"),
-        },
-      }));
-      if (result.valid) {
-        void doctor.refresh({ active: false, refreshUsage: true });
-      }
-    } catch (err) {
-      setVerifyStates((prev) => ({
-        ...prev,
-        [provider]: {
-          status: "error",
-          message: err instanceof Error ? err.message : t("settings.verifyTimeout", "Không thể kết nối tới Gateway"),
-        },
-      }));
-    }
-  };
-
-  const handleToggleConnectTool = (tool: CliDiagnosticItem) => {
-    const isCurrentlyConnected = connectedIds.includes(tool.id);
-    setDisconnectedIds((prev) =>
-      isCurrentlyConnected ? [...prev, tool.id] : prev.filter((id) => id !== tool.id)
-    );
-    const primaryModel = tool.models?.[0]?.id;
-    if (!isCurrentlyConnected && primaryModel) {
-      p.onDefaultModelChange(primaryModel);
-    }
-  };
-
-  const allConnectedModels = useMemo(
-    () =>
-      collectSelectableModels(
-        doctor.readyTools,
-        doctor.usageProviders,
-        doctor.allRegistryModels,
-        doctor.disabledModelIds,
-        { includeDisabled: true }
-      ),
-    [doctor.readyTools, doctor.usageProviders, doctor.allRegistryModels, doctor.disabledModelIds]
-  );
-
-  const handleToggleModelVisibility = (model: SelectableChatModel, enabled: boolean) => {
-    const split = splitProviderAndModelId(model.id, model.providerId);
-    void doctor.updateModelVisibility([
-      {
-        providerId: split.providerId,
-        modelId: split.modelId,
-        displayName: model.label,
-        enabled,
-      },
-    ]);
-  };
-
-  const handleBatchToggleModels = (models: SelectableChatModel[], enabled: boolean) => {
-    const updates = models.slice(0, 256).map((m) => {
-      const split = splitProviderAndModelId(m.id, m.providerId);
-      return {
-        providerId: split.providerId,
-        modelId: split.modelId,
-        displayName: m.label,
-        enabled,
-      };
-    });
-    void doctor.updateModelVisibility(updates);
-  };
-
-  return (
-    <>
-      <div>
-        <div style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-primary)", marginBottom: "2px" }}>
-          {t("settings.modelsTitle", "Kết nối Mô hình AI & Quyền Runtime")}
-        </div>
-        <div style={{ fontSize: "11px", color: "var(--text-muted)", marginBottom: "4px", lineHeight: "1.4" }}>
-          {t("settings.modelsDesc", "Tự động phát hiện công cụ AI trên máy, khóa API nhà cung cấp và chính sách Runtime. Chọn mô hình theo từng tác vụ ngay tại khung Chat.")}
-        </div>
-        {daemonNotice && (
-          <div
-            role="status"
-            data-testid="settings-models-daemon-notice"
-            style={{
-              padding: "6px 10px",
-              marginTop: "6px",
-              borderRadius: "var(--radius-xs)",
-              backgroundColor: "var(--bg-subtle)",
-              border: "1px solid var(--state-warning)",
-              color: "var(--state-warning)",
-              fontSize: "11px",
-            }}
-          >
-            {daemonNotice}
-          </div>
-        )}
-      </div>
-
-      <SettingsProviderQuotaPanel
-        usageProviders={doctor.usageProviders}
-        checkedAtMs={doctor.checkedAtEpochMs}
-        loading={doctor.loading}
-        onRefresh={() => { void doctor.refresh({ active: false, refreshUsage: true }); }}
-      />
-
-      <div
-        data-testid="settings-model-visibility-section"
-        style={{
-          padding: "12px",
-          borderRadius: "var(--radius-sm)",
-          border: "1px solid var(--border-subtle)",
-          backgroundColor: "var(--bg-workspace)",
-          display: "flex",
-          flexDirection: "column",
-          gap: "8px",
-        }}
-      >
-        <div>
-          <div style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-primary)" }}>
-            {t("settings.modelVisibilityTitle", "Mô hình hiển thị trên khung Chat")}
-          </div>
-          <div style={{ fontSize: "10.5px", color: "var(--text-muted)", marginTop: "2px" }}>
-            {t(
-              "settings.modelVisibilityDesc",
-              "Tick bật hoặc bỏ chọn các mô hình bạn muốn hiển thị trong menu chọn mô hình tại khung Chat Input (lưu bền vững trên SQLite)."
-            )}
-          </div>
-        </div>
-        <ModelVisibilitySelector
-          models={allConnectedModels}
-          disabledIds={doctor.disabledModelIds}
-          onToggleModel={handleToggleModelVisibility}
-          onBatchToggle={handleBatchToggleModels}
-          saving={doctor.savingVisibility}
-          compact
-          testIdPrefix="settings-models"
-        />
-      </div>
-
-      <SettingsDetectedProvidersPanel
-        readyTools={doctor.readyTools}
-        setupTools={doctor.setupTools}
-        moreTools={doctor.moreTools}
-        connectedIds={connectedIds}
-        loading={doctor.loading}
-        probingId={doctor.probingId}
-        onToggleConnect={handleToggleConnectTool}
-        onRecheckAll={() => { void doctor.refresh({ active: true, refreshUsage: true }); }}
-        onProbeTool={(cliId) => { void doctor.probeTool(cliId); }}
-      />
-
-      <SettingsApiBentoPanel
-        ephemeralApiKeys={p.ephemeralApiKeys}
-        onEphemeralKeyChange={p.onEphemeralKeyChange}
-        byosEndpoint={p.byosEndpoint}
-        onByosEndpointChange={p.onByosEndpointChange}
-        showKeys={p.showKeys}
-        onToggleShowKeys={p.onToggleShowKeys}
-        verifyStates={verifyStates}
-        onVerifyProvider={(provider, val, tok) => { void verifyEndpoint(provider, val, tok); }}
-      />
-
-      <SettingsRuntimeSummaryBento
-        storageMode={storageMode}
-        permissionLevel={permissionLevel}
-        onChangeStorageMode={handleStorageModeChange}
-        onChangePermissionLevel={handlePermissionLevelChange}
-      />
     </>
   );
 };

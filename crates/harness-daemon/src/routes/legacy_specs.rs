@@ -176,8 +176,11 @@ fn map_project_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectDto> {
     let project_code: Option<String> = row.get(8)?;
     let provenance: Option<String> = row.get(9)?;
     let trash_ms: Option<i64> = row.get(10)?;
+    let parsed_id = Uuid::parse_str(&id_str).map_err(|err| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(err))
+    })?;
     Ok(ProjectDto {
-        id: Uuid::parse_str(&id_str).unwrap_or_else(|_| Uuid::new_v4()),
+        id: parsed_id,
         slug,
         name,
         product_brief: brief,
@@ -392,8 +395,9 @@ pub(super) async fn handle_create_project(
                     );
                 }
             } else if entry == "starter_template" {
-                let spec_path = ws_path.join("specs").join("01-product-overview.md");
-                let _ = std::fs::create_dir_all(ws_path.join("specs"));
+                let specs_dir = ws_path.join(".cowok-design").join("specs");
+                let spec_path = specs_dir.join(CanonicalSpecKey::PRODUCT_BRIEF.as_str());
+                let _ = std::fs::create_dir_all(&specs_dir);
                 if !spec_path.exists() {
                     let _ = std::fs::write(
                         &spec_path,
@@ -430,6 +434,7 @@ type ProjectUpdateRow = (
 fn update_project_blocking(
     registry: &SpecRegistry,
     project_id: Uuid,
+    tenant_id: &str,
     req: &UpdateProjectRequest,
 ) -> Result<ProjectDto, HarnessError> {
     let now_ms = Utc::now().timestamp_millis();
@@ -438,8 +443,8 @@ fn update_project_blocking(
         .query_row(
             "SELECT slug, name, product_brief, workspace_root, inherit_brand_from_project_id,
                     created_at, project_code, provenance
-             FROM projects WHERE id = ?1 AND trash_deleted_at IS NULL",
-            params![project_id.to_string()],
+             FROM projects WHERE id = ?1 AND tenant_id = ?2 AND trash_deleted_at IS NULL",
+            params![project_id.to_string(), tenant_id],
             |r| {
                 Ok((
                     r.get(0)?,
@@ -486,8 +491,8 @@ fn update_project_blocking(
     retry_on_busy("update_project_tx", || {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
-            "UPDATE projects SET name = ?1, product_brief = ?2, updated_at = ?3 WHERE id = ?4 AND trash_deleted_at IS NULL",
-            params![next_name, next_brief, now_ms, project_id.to_string()],
+            "UPDATE projects SET name = ?1, product_brief = ?2, updated_at = ?3 WHERE id = ?4 AND tenant_id = ?5 AND trash_deleted_at IS NULL",
+            params![next_name, next_brief, now_ms, project_id.to_string(), tenant_id],
         )?;
         tx.commit()
     })?;
@@ -506,6 +511,33 @@ fn update_project_blocking(
     })
 }
 
+fn resolve_caller_project_tenant_for_mutation(
+    registry: &SpecRegistry,
+    project_id: Uuid,
+    caller: Option<&crate::daemon_auth::VerifiedLegacyIngress>,
+) -> Result<String, HarnessError> {
+    if let Some(verified) = caller {
+        if matches!(
+            verified.kind,
+            crate::daemon_auth::LegacyAuthKind::HmacV2
+                | crate::daemon_auth::LegacyAuthKind::SessionToken
+        ) {
+            return Ok(verified.principal.tenant_id.trim().to_string());
+        }
+    }
+    let conn = registry.pool().connection()?;
+    conn.query_row(
+        "SELECT tenant_id FROM projects WHERE id = ?1",
+        params![project_id.to_string()],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()
+    .map_err(|e| map_sqlite_error(e, "resolve_project_tenant_for_mutation"))?
+    .ok_or(HarnessError::ProjectNotFound {
+        project_id: project_id.to_string(),
+    })
+}
+
 pub(super) async fn handle_update_project(
     State(state): State<DaemonAppState>,
     caller: Option<Extension<crate::daemon_auth::VerifiedLegacyIngress>>,
@@ -516,22 +548,27 @@ pub(super) async fn handle_update_project(
     let project_id = parse_project_uuid(&id_raw).map_err(map_error_to_response)?;
     verify_anti_idor_with_caller(&state.registry, project_id, &headers, caller.as_deref())
         .map_err(map_error_to_response)?;
-    let registry = state.registry.clone();
-    let updated =
-        tokio::task::spawn_blocking(move || update_project_blocking(&registry, project_id, &req))
-            .await
-            .map_err(|e| {
-                map_error_to_response(HarnessError::ValidationFailed {
-                    reason: format!("BLOCKING_TASK_FAILED: {e}"),
-                })
-            })?
+    let tenant_id =
+        resolve_caller_project_tenant_for_mutation(&state.registry, project_id, caller.as_deref())
             .map_err(map_error_to_response)?;
+    let registry = state.registry.clone();
+    let updated = tokio::task::spawn_blocking(move || {
+        update_project_blocking(&registry, project_id, &tenant_id, &req)
+    })
+    .await
+    .map_err(|e| {
+        map_error_to_response(HarnessError::ValidationFailed {
+            reason: format!("BLOCKING_TASK_FAILED: {e}"),
+        })
+    })?
+    .map_err(map_error_to_response)?;
     Ok(Json(updated))
 }
 
 fn soft_delete_project_blocking(
     registry: &SpecRegistry,
     project_id: Uuid,
+    tenant_id: &str,
 ) -> Result<(bool, i64), HarnessError> {
     let now_ms = Utc::now().timestamp_millis();
     let mut conn = registry.pool().connection()?;
@@ -539,15 +576,15 @@ fn soft_delete_project_blocking(
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let changed = tx.execute(
             "UPDATE projects SET trash_deleted_at = ?1, updated_at = ?1, status = 'DELETED'
-             WHERE id = ?2 AND trash_deleted_at IS NULL",
-            params![now_ms, project_id.to_string()],
+             WHERE id = ?2 AND tenant_id = ?3 AND trash_deleted_at IS NULL",
+            params![now_ms, project_id.to_string(), tenant_id],
         )?;
         let effective_ts: i64 = if changed > 0 {
             now_ms
         } else {
             tx.query_row(
-                "SELECT COALESCE(trash_deleted_at, ?1) FROM projects WHERE id = ?2",
-                params![now_ms, project_id.to_string()],
+                "SELECT COALESCE(trash_deleted_at, ?1) FROM projects WHERE id = ?2 AND tenant_id = ?3",
+                params![now_ms, project_id.to_string(), tenant_id],
                 |r| r.get(0),
             )
             .optional()?
@@ -572,16 +609,20 @@ pub(super) async fn handle_delete_project(
         caller.as_deref(),
     )
     .map_err(map_error_to_response)?;
-    let registry = state.registry.clone();
-    let (deleted, trash_deleted_at) =
-        tokio::task::spawn_blocking(move || soft_delete_project_blocking(&registry, project_id))
-            .await
-            .map_err(|e| {
-                map_error_to_response(HarnessError::ValidationFailed {
-                    reason: format!("BLOCKING_TASK_FAILED: {e}"),
-                })
-            })?
+    let tenant_id =
+        resolve_caller_project_tenant_for_mutation(&state.registry, project_id, caller.as_deref())
             .map_err(map_error_to_response)?;
+    let registry = state.registry.clone();
+    let (deleted, trash_deleted_at) = tokio::task::spawn_blocking(move || {
+        soft_delete_project_blocking(&registry, project_id, &tenant_id)
+    })
+    .await
+    .map_err(|e| {
+        map_error_to_response(HarnessError::ValidationFailed {
+            reason: format!("BLOCKING_TASK_FAILED: {e}"),
+        })
+    })?
+    .map_err(map_error_to_response)?;
     let safe_trash = SafeJsInteger::new(trash_deleted_at).unwrap_or(SafeJsInteger::ZERO);
     Ok(Json(DeleteProjectResponse {
         deleted,
@@ -774,10 +815,15 @@ pub(crate) fn create_project_isolated_with_options(
             now_ms,
         )
     }) {
-        let _ = conn.execute(
-            "DELETE FROM projects WHERE id = ?1",
-            params![project_id.to_string()],
-        );
+        if let Err(rollback_err) = conn.execute(
+            "DELETE FROM projects WHERE id = ?1 AND tenant_id = ?2",
+            params![project_id.to_string(), clean_tenant],
+        ) {
+            eprintln!(
+                "[legacy_specs] rollback delete failed for project {} (tenant {}): {}",
+                project_id, clean_tenant, rollback_err
+            );
+        }
         return Err(err);
     }
     Ok(ProjectDto {
@@ -1292,8 +1338,13 @@ fn check_upstream_drift(registry: &SpecRegistry, rec: &SpecRecord) -> Result<boo
     let upstream_sha_opt: Option<String> = conn
         .query_row(
             "SELECT content_sha256 FROM project_specs
-             WHERE project_id = ?1 AND spec_key = ?2 AND content_sha256 != ''",
-            params![src_proj.to_string(), rec.spec_key.as_str()],
+             WHERE project_id = ?1 AND spec_key IN (?2, ?3) AND content_sha256 != ''
+             ORDER BY updated_at DESC LIMIT 1",
+            params![
+                src_proj.to_string(),
+                rec.spec_key.as_str(),
+                rec.spec_key.legacy_alias()
+            ],
             |r| r.get(0),
         )
         .optional()

@@ -103,7 +103,8 @@ pub fn infer_model_efforts(
 
     match provider.as_str() {
         "gemini" => {
-            if lower.contains("gemini-3") || lower.contains("gemini-4") || lower.contains("gemma-4") {
+            if lower.contains("gemini-3") || lower.contains("gemini-4") || lower.contains("gemma-4")
+            {
                 return (
                     true,
                     vec![
@@ -137,12 +138,7 @@ pub fn infer_model_efforts(
             {
                 return (
                     true,
-                    vec![
-                        "low".into(),
-                        "medium".into(),
-                        "high".into(),
-                        "max".into(),
-                    ],
+                    vec!["low".into(), "medium".into(), "high".into(), "max".into()],
                     Some("medium".into()),
                 );
             }
@@ -298,8 +294,8 @@ const DEFAULT_MODEL_REGISTRY_SEED_JSON: &str = r#"[
   {
     "id": "seed-gemini-flash",
     "providerId": "gemini",
-    "modelId": "gemini-2.5-flash",
-    "displayName": "Gemini 2.5 Flash",
+    "modelId": "gemini-3.5-flash",
+    "displayName": "Gemini 3.5 Flash",
     "tier": "tier2_fast",
     "contextWindow": 1000000,
     "supportsPromptCache": true,

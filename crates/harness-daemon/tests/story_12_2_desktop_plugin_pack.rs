@@ -446,11 +446,9 @@ fn ut_12_2_06_universal_pack_emits_all_five_hosts_from_canonical_manifest() {
     // 1. Cowok.ai
     assert!(install_root.join("plugin.json").is_file());
     assert!(install_root.join(".cowok-ai/mcp.json").is_file());
+    assert!(install_root.join("skills/frame-intent/SKILL.md").is_file());
     assert!(install_root
-        .join("skills/phase-0-intent-framing/SKILL.md")
-        .is_file());
-    assert!(install_root
-        .join("skills/craft/impeccable-polish/SKILL.md")
+        .join("skills/impeccable-polish/SKILL.md")
         .is_file());
 
     // 2. Claude Code / Desktop
@@ -461,7 +459,7 @@ fn ut_12_2_06_universal_pack_emits_all_five_hosts_from_canonical_manifest() {
     // 3. OpenAI Codex CLI
     assert!(install_root.join(".codex/config.toml").is_file());
     assert!(install_root
-        .join(".codex/skills/phase-2-brand-visual-studio/SKILL.md")
+        .join(".codex/skills/direct-brand-style/SKILL.md")
         .is_file());
     assert!(install_root.join("AGENTS.md").is_file());
 
@@ -471,7 +469,7 @@ fn ut_12_2_06_universal_pack_emits_all_five_hosts_from_canonical_manifest() {
         .is_file());
     assert!(install_root.join("antigravity-plugin/.mcp.json").is_file());
     assert!(install_root
-        .join("antigravity-plugin/skills/phase-4-verify-handoff/SKILL.md")
+        .join("antigravity-plugin/skills/verify-handoff/SKILL.md")
         .is_file());
     assert!(install_root
         .join("antigravity-plugin/agents/design-auditor.md")

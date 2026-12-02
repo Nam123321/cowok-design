@@ -280,6 +280,11 @@ async function tryExecuteProjectBotFleet(params: SendSdiCompileParams): Promise<
           timestamp: params.formatTime(ts),
           nodeId: params.primaryNodeId,
           text: replyText,
+          executionId: res.data.executionId,
+          modelId: res.data.modelId ?? null,
+          adapterId: res.data.adapterId ?? null,
+          reactTrace: res.data.reactTrace ?? [],
+          skillTrace: res.data.skillTrace ?? null,
         },
         params.projectId
       )
@@ -293,6 +298,24 @@ async function tryExecuteProjectBotFleet(params: SendSdiCompileParams): Promise<
     if (typeof console !== "undefined") {
       console.warn("[agent-chat-actions] Bot-fleet project execution skipped/failed:", err);
     }
+    const ts = Date.now();
+    await sharedChatStore
+      .persistAndAppend(
+        params.targetKey,
+        activeSid,
+        {
+          id: `msg-fleet-err-${ts}`,
+          sender: "agent",
+          createdAtMs: ts,
+          timestamp: params.formatTime(ts),
+          nodeId: params.primaryNodeId,
+          text: formatBotFleetErrorMessage(err, params.t),
+        },
+        params.projectId
+      )
+      .catch(() => {
+        /* ignore persistence failure when vault is offline */
+      });
   }
 }
 

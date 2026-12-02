@@ -133,7 +133,7 @@ pub fn render_branded_slide(req: &RenderSlideRequest) -> RenderedSlideOutput {
 
     let body_fragment: &'static str = match req.layout_kind {
         SlideLayoutKind::HeroCover => {
-            "<div class=\"deck-hero\"><div class=\"deck-card\" data-ff-id=\"ff-hero-card\">Metric SLA &lt;16ms</div></div>"
+            "<div class=\"deck-hero\"><div class=\"deck-card\" data-ff-id=\"ff-hero-card\">Key Performance Metric</div></div>"
         }
         SlideLayoutKind::ProblemSolution => {
             "<div class=\"deck-grid-2\"><div class=\"deck-card\" data-ff-id=\"ff-problem-box\">Problem Boundary</div><div class=\"deck-card\" data-ff-id=\"ff-solution-box\">Deterministic Solution</div></div>"
@@ -142,7 +142,7 @@ pub fn render_branded_slide(req: &RenderSlideRequest) -> RenderedSlideOutput {
             "<div class=\"deck-grid-3\"><div class=\"deck-card\" data-ff-id=\"ff-kpi-1\">99.9% Gate</div><div class=\"deck-card\" data-ff-id=\"ff-kpi-2\">&lt;16ms Sync</div><div class=\"deck-card\" data-ff-id=\"ff-kpi-3\">0 Leaks</div></div>"
         }
         SlideLayoutKind::SplitComparison => {
-            "<div class=\"deck-grid-2\"><div class=\"deck-card\" data-ff-id=\"ff-cmp-before\">Legacy</div><div class=\"deck-card\" data-ff-id=\"ff-cmp-after\">Canonical §9.1</div></div>"
+            "<div class=\"deck-grid-2\"><div class=\"deck-card\" data-ff-id=\"ff-cmp-before\">Current State</div><div class=\"deck-card\" data-ff-id=\"ff-cmp-after\">Target State</div></div>"
         }
         SlideLayoutKind::ArchitectureFlow => {
             "<div class=\"deck-flow\" data-ff-id=\"ff-arch-flow\">Rust Core -> SQLite V12 -> Sandboxed Stage</div>"
@@ -247,7 +247,7 @@ html, body {{
         SlideLayoutKind::HeroCover => extracted_slots.push((
             "ff-hero-card".into(),
             "Hero Metric".into(),
-            "Metric SLA <16ms".into(),
+            "Key Performance Metric".into(),
         )),
         SlideLayoutKind::ProblemSolution => {
             extracted_slots.push((
@@ -267,12 +267,12 @@ html, body {{
             extracted_slots.push(("ff-kpi-3".into(), "KPI 3".into(), "0 Leaks".into()));
         }
         SlideLayoutKind::SplitComparison => {
-            extracted_slots.push(("ff-cmp-before".into(), "Before".into(), "Legacy".into()));
             extracted_slots.push((
-                "ff-cmp-after".into(),
-                "After".into(),
-                "Canonical §9.1".into(),
+                "ff-cmp-before".into(),
+                "Before".into(),
+                "Current State".into(),
             ));
+            extracted_slots.push(("ff-cmp-after".into(), "After".into(), "Target State".into()));
         }
         SlideLayoutKind::ArchitectureFlow => extracted_slots.push((
             "ff-arch-flow".into(),

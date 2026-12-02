@@ -37,7 +37,8 @@ export interface UseEvalCertificationOptions {
   isOpen: boolean;
   projectId?: string;
   t: TranslateFn;
-  client?: Pick<EvalCertificationApiClient, "runEval" | "getEvalHistory">;
+  client?: Pick<EvalCertificationApiClient, "runEval" | "getEvalHistory"> &
+    Partial<Pick<EvalCertificationApiClient, "sealFixtures">>;
 }
 
 const DEFAULT_HISTORY_LIMIT = 20;
@@ -74,6 +75,7 @@ export function useEvalCertification(opts: UseEvalCertificationOptions) {
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [isLoadingHistory, setIsLoadingHistory] = useState<boolean>(false);
   const [isRunning, setIsRunning] = useState<boolean>(false);
+  const [isSealing, setIsSealing] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [conflictActive, setConflictActive] = useState<boolean>(false);
   const [tamperOverride, setTamperOverride] = useState<{ active: boolean; reason: string | null }>({
@@ -244,6 +246,43 @@ export function useEvalCertification(opts: UseEvalCertificationOptions) {
     ? (tamperOverride.reason ?? history?.tamperReason ?? selectedRun?.tamperReason ?? null)
     : (selectedRun?.tamperReason ?? null);
 
+  const handleSealFixtures = useCallback(async () => {
+    const sealFn = client.sealFixtures?.bind(client);
+    if (!sealFn || isSealing) return;
+    setIsSealing(true);
+    try {
+      const resp = await sealFn();
+      const snap = resp.data;
+      setTamperOverride({ active: !snap.sealedIntegrityOk, reason: snap.tamperReason });
+      setHistory((prev) =>
+        prev
+          ? {
+              ...prev,
+              sealedIntegrityOk: snap.sealedIntegrityOk,
+              sealedManifestSha256: snap.sealedManifestSha256,
+              manifestPinSource: snap.manifestPinSource,
+              tamperReason: snap.tamperReason,
+            }
+          : prev
+      );
+      setToast({
+        tone: "success",
+        message: tRef.current(
+          "evalCertification.sealSuccessToast",
+          "Đã khởi tạo và niêm phong bộ tiêu chuẩn (0444)."
+        ),
+      });
+      await loadHistory({ selectLatest: false });
+    } catch (err) {
+      setToast({
+        tone: "danger",
+        message: formatEvalErrorMessage(err, tRef.current),
+      });
+    } finally {
+      setIsSealing(false);
+    }
+  }, [client, isSealing, loadHistory]);
+
   return {
     history,
     selectedRun,
@@ -264,6 +303,7 @@ export function useEvalCertification(opts: UseEvalCertificationOptions) {
     filteredSimCases,
     isLoadingHistory,
     isRunning,
+    isSealing,
     loadError,
     conflictActive,
     liveTamperActive,
@@ -274,6 +314,7 @@ export function useEvalCertification(opts: UseEvalCertificationOptions) {
     dismissToast: () => setToast(null),
     loadHistory,
     handleRunEval,
+    handleSealFixtures,
     selectHistoryRun,
   };
 }

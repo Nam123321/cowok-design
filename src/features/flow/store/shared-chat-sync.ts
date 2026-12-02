@@ -2,7 +2,7 @@
 // @implements AC-01, AC-02, AC-04 (Dual-Surface SQLite-Backed Chat Store Replacing sessionStorage History)
 import { apiChatVault } from "@/api/chat-vault";
 import type { SdiClarificationCardData } from "@/components/workbench/ChatStreamPrimitives";
-import type { VaultReceiptDto } from "@/lib/validations/chat-vault";
+import type { ReactTraceStep, SkillTraceSummary, VaultReceiptDto } from "@/lib/validations/chat-vault";
 
 export interface SharedChatMessage {
   id: string;
@@ -15,6 +15,11 @@ export interface SharedChatMessage {
   projectSeq?: number;
   fencingToken?: number;
   vaultReceipt?: VaultReceiptDto | null;
+  executionId?: string | null;
+  modelId?: string | null;
+  adapterId?: string | null;
+  reactTrace?: ReactTraceStep[] | null;
+  skillTrace?: SkillTraceSummary | null;
   sdiClarification?: SdiClarificationCardData;
 }
 
@@ -85,6 +90,11 @@ class SharedChatSyncStore {
       createdAtMs: m.createdAt,
       projectSeq: m.seqNo,
       vaultReceipt: m.vaultReceipt ?? null,
+      ...(m.executionId ? { executionId: m.executionId } : {}),
+      ...(m.modelId ? { modelId: m.modelId } : {}),
+      ...(m.adapterId ? { adapterId: m.adapterId } : {}),
+      ...(m.reactTrace ? { reactTrace: m.reactTrace } : {}),
+      ...(m.skillTrace ? { skillTrace: m.skillTrace } : {}),
     }));
     this.messagesByScope.set(scopeKey, loaded);
     this.emit(false);
@@ -103,6 +113,11 @@ class SharedChatSyncStore {
       proseMarkdown: msg.text,
       projectId: projectId ?? null,
       vaultReceipt: msg.vaultReceipt ?? undefined,
+      ...(msg.executionId ? { executionId: msg.executionId } : {}),
+      ...(msg.modelId ? { modelId: msg.modelId } : {}),
+      ...(msg.adapterId ? { adapterId: msg.adapterId } : {}),
+      ...(msg.reactTrace ? { reactTrace: msg.reactTrace } : {}),
+      ...(msg.skillTrace ? { skillTrace: msg.skillTrace } : {}),
     });
     const list = this.messagesByScope.get(scopeKey);
     if (!list) return;

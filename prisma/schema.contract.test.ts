@@ -355,6 +355,47 @@ function openMigratedMemoryDb(): InstanceType<typeof DatabaseSync> {
       "utf-8"
     )
   );
+  db.exec(
+    fs.readFileSync(
+      path.join(migrationsDir, "V36__story_15_2_canva_import_jobs.sql"),
+      "utf-8"
+    )
+  );
+  db.exec(
+    fs.readFileSync(
+      path.join(migrationsDir, "V37__story_16_2_unified_decision_provider_prefs.sql"),
+      "utf-8"
+    )
+  );
+  db.exec(
+    fs.readFileSync(
+      path.join(migrationsDir, "V38__story_16_2_byos_profile_isolation.sql"),
+      "utf-8"
+    )
+  );
+  db.exec(
+    fs.readFileSync(
+      path.join(migrationsDir, "V39__story_16_3_harness_observability_telemetry.sql"),
+      "utf-8"
+    )
+  );
+  db.exec(
+    fs.readFileSync(
+      path.join(migrationsDir, "V40__story_16_5_superadmin_executive_analytics.sql"),
+      "utf-8"
+    )
+  );
+  for (const migFile of [
+    "V41__story_17_1_effective_plugin_rbac_state.sql",
+    "V42__story_17_2_composable_fx_and_material_vaults.sql",
+    "V43__story_17_3_brand_asset_matrix_and_compiled_spec_rules.sql",
+    "V44__cas_blobs_allow_md.sql",
+    "V45__qc_gate_runs_tenant_id.sql",
+    "V46__runtime_ddl_ssot.sql",
+    "V47__prisma_pk_not_null_parity.sql",
+  ]) {
+    db.exec(fs.readFileSync(path.join(migrationsDir, migFile), "utf-8"));
+  }
   db.exec("PRAGMA foreign_keys = ON;");
   return db;
 }
@@ -463,7 +504,13 @@ describe("P1 Persistence Contract & SQLite WAL V1-V15 Mirror Verification (ADR-0
     expect(mappedTables).toContain("dashboard_chart_drafts");
     expect(mappedTables).toContain("mcp_idempotency_records");
     expect(mappedTables).toContain("project_ux_patterns");
-    expect(mappedTables).toHaveLength(98);
+    expect(mappedTables).toContain("effective_plugin_states");
+    expect(mappedTables).toContain("project_custom_materials");
+    expect(mappedTables).toContain("user_global_materials");
+    expect(mappedTables).toContain("project_brand_assets");
+    expect(mappedTables).toContain("compiled_spec_constraints");
+    expect(mappedTables).toContain("design_exception_waivers");
+    expect(mappedTables).toHaveLength(111);
   });
 
   it("UT-DB-02: executes V1-V34 Rust migrations cleanly and matches 1:1 with schema.prisma @@map tables and columns", () => {

@@ -50,7 +50,7 @@ export const SettingsRuntimeSummaryBento: React.FC<SettingsRuntimeSummaryBentoPr
     <div data-testid="runtime-bento-summary" style={{ padding: "10px 12px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-subtle)", border: "1px solid var(--border-subtle)", display: "flex", flexDirection: "column", gap: "8px" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
         <div style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-primary)" }}>
-          {t("settings.runtimeBentoTitle", "3. Cài đặt Runtime (Lưu trữ & Phê duyệt)")}
+          {t("settings.runtimeBentoTitle", "4. Cài đặt Runtime (Lưu trữ & Phê duyệt)")}
           {isDefaultRuntime && (
             <span style={{ marginLeft: "6px", fontSize: "10px", fontWeight: 500, color: "var(--text-muted)" }}>
               · {t("settings.runtimeDefaultTag", "Mặc định")}

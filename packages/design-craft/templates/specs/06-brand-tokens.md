@@ -1,5 +1,4 @@
-# 06 — Brand Tokens & Custom Theme Modes
-- **Requested `themeModes`:** `{{themeModes}}`
-- **OKLCH Surface / Text / Accent Tokens:**
-- **Typography Scale & Tabular Numerals:**
-- **WCAG AA Contrast Verification (>= 4.5:1):**
+<!-- @deprecated Alias stub: use canonical `04_DESIGN_TOKENS.md` -->
+# 06 — Brand Tokens (Deprecated Alias: `06-brand-tokens.md`)
+
+> Canonical template: `./04_DESIGN_TOKENS.md` (`cowok://projects/{project}/specs/04_DESIGN_TOKENS.md`).

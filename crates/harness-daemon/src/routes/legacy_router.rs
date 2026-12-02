@@ -8,6 +8,7 @@ use axum::{
 
 use crate::daemon_auth::legacy_project_auth_middleware;
 use crate::routes::bot_fleet::build_bot_fleet_router;
+use crate::routes::brand_assets_ingest::brand_assets_and_waivers_router;
 use crate::routes::chat_cas_vault::chat_cas_vault_routes;
 use crate::routes::cognitive_studio::build_cognitive_studio_router;
 use crate::routes::context_assemble::{handle_context_assemble, handle_get_context_telemetry};
@@ -46,6 +47,7 @@ use crate::routes::legacy_specs::{
     handle_list_projects, handle_list_specs, handle_put_spec, handle_synthesize_specs,
     handle_update_project,
 };
+use crate::routes::materials::materials_router;
 use crate::routes::mcp_gateway::mcp_gateway_router;
 use crate::routes::models_registry::build_models_registry_router;
 use crate::routes::multi_tool_export::multi_tool_export_router;
@@ -298,6 +300,8 @@ pub(crate) fn build_protected_legacy_router(state: DaemonAppState) -> Router<Dae
         .merge(multi_tool_export_router())
         .merge(fleet_swarm_router())
         .merge(design_tournament_router())
+        .merge(materials_router())
+        .merge(brand_assets_and_waivers_router())
         .merge(eval_certification_router())
         .merge(mcp_gateway_router())
         .merge(workbench_persistence_routes())

@@ -10,7 +10,9 @@ use axum::{
 };
 use chrono::Utc;
 use harness_daemon::daemon_auth::FlowPrincipal;
+#[cfg(feature = "cloud-control-plane")]
 use harness_daemon::routes::cloud_admin::cloud_admin_router_with_limiter;
+#[cfg(feature = "cloud-control-plane")]
 use harness_daemon::routes::cloud_admin_auth::{
     issue_admin_session_token, sign_oidc_assertion, AdminSessionClaims, CloudAdminRole,
     IngestRateLimiter, OidcAssertionClaims, DEFAULT_DEV_MFA_CODE,
@@ -24,6 +26,7 @@ use tower::ServiceExt;
 
 struct TestHarness {
     _tmp: TempDir,
+    #[allow(dead_code)]
     state: Arc<DaemonAppState>,
     router: Router,
     tok_alpha: String,
@@ -116,6 +119,7 @@ async fn send_req(
     (status, resp_headers, parsed)
 }
 
+#[cfg(feature = "cloud-control-plane")]
 fn make_superadmin_token() -> String {
     let now = Utc::now().timestamp();
     issue_admin_session_token(&AdminSessionClaims {
@@ -131,6 +135,7 @@ fn make_superadmin_token() -> String {
     .expect("issue superadmin token")
 }
 
+#[cfg(feature = "cloud-control-plane")]
 #[tokio::test]
 async fn cloud_admin_api_v1_aliases_parity_cors_and_shared_rate_limiter() {
     let h = setup_harness();
@@ -352,6 +357,7 @@ async fn cloud_admin_api_v1_aliases_parity_cors_and_shared_rate_limiter() {
     );
 }
 
+#[cfg(feature = "cloud-control-plane")]
 #[tokio::test]
 async fn distribution_ops_api_v1_aliases_all_18_zero_404_parity() {
     let h = setup_harness();
@@ -379,7 +385,11 @@ async fn distribution_ops_api_v1_aliases_all_18_zero_404_parity() {
         )
         .await;
         assert_ne!(st, StatusCode::NOT_FOUND, "404 on GET {path}: {body}");
-        assert_eq!(st, StatusCode::OK, "unexpected status on GET {path}: {body}");
+        assert_eq!(
+            st,
+            StatusCode::OK,
+            "unexpected status on GET {path}: {body}"
+        );
     }
 
     // All 8 POST routes must resolve to handlers (zero 404s)

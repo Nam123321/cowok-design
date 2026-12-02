@@ -10,25 +10,35 @@ use axum::{
     Json, Router,
 };
 use chrono::Utc;
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+#[cfg(feature = "cloud-control-plane")]
+use rusqlite::TransactionBehavior;
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use spec_registry::{retry_on_busy, SqlitePool};
+#[cfg(feature = "cloud-control-plane")]
+use spec_registry::retry_on_busy;
+use spec_registry::SqlitePool;
 use uuid::Uuid;
 
+#[cfg(feature = "cloud-control-plane")]
 use crate::routes::cloud_admin_auth::{
-    ensure_v29_tables, require_admin_role, scrub_json_server_pii, scrub_server_pii,
-    verify_admin_session_from_headers, AdminSessionClaims, CloudAdminRole, CloudAuthError,
+    ensure_v29_tables, require_admin_role, verify_admin_session_from_headers, AdminSessionClaims,
+    CloudAdminRole, CloudAuthError,
 };
 use crate::routes::distribution_ops_crypto::{
-    assign_ab_bucket, default_features_for_tier, is_valid_ascii_identifier,
-    is_valid_lifecycle_status, load_or_create_workspace_signing_key,
-    resolve_effective_plugin_states, select_ab_variant, sign_manifest, sign_offline_license,
+    assign_ab_bucket, is_valid_lowercase_commit_sha40, load_or_create_workspace_signing_key,
+    resolve_effective_plugin_states, select_ab_variant, sign_manifest,
     validate_experiment_security_guard, verify_manifest_fail_closed, verify_offline_license,
-    verifying_key_base64, AbVariantWeight, CatalogPluginRecord, EffectivePluginState,
-    LocalPluginOverride, OfflineLicensePayload, SignedManifestEnvelope, SkillAdvisoryRecord,
-    VerifiedOfflineLicense, DEFAULT_MANIFEST_TTL_SECS,
+    AbVariantWeight, CatalogPluginRecord, EffectivePluginState, LocalPluginOverride,
+    SignedManifestEnvelope, SkillAdvisoryRecord, VerifiedOfflineLicense, DEFAULT_MANIFEST_TTL_SECS,
 };
+#[cfg(feature = "cloud-control-plane")]
+use crate::routes::distribution_ops_crypto::{
+    default_features_for_tier, is_valid_ascii_identifier, is_valid_lifecycle_status,
+    sign_offline_license, verifying_key_base64, OfflineLicensePayload,
+};
+#[cfg(feature = "cloud-control-plane")]
+use crate::routes::telemetry_pii::{scrub_json_server_pii, scrub_server_pii};
 use crate::routes::DaemonAppState;
 
 const ENSURE_V32_SQL: &str = include_str!(
@@ -41,13 +51,20 @@ const FORBIDDEN_MUTABLE_REFS: [&str; 8] = [
 ];
 
 const VALID_CHANNELS: [&str; 4] = ["cli", "desktop", "plugin", "docker"];
+#[cfg(feature = "cloud-control-plane")]
 const VALID_SOURCE_KINDS: [&str; 2] = ["DEFAULT_BUILTIN", "RECOMMENDED_GITHUB"];
+#[cfg(feature = "cloud-control-plane")]
 const VALID_TARGET_SURFACES: [&str; 3] =
     ["ONBOARDING_DEFAULTS", "PLUGIN_RANKING", "UX_COPY_LAYOUT"];
+#[cfg(feature = "cloud-control-plane")]
 const VALID_EXPERIMENT_STATUSES: [&str; 5] = ["DRAFT", "RUNNING", "PAUSED", "KILLED", "COMPLETED"];
+#[cfg(feature = "cloud-control-plane")]
 const VALID_SEVERITIES: [&str; 3] = ["CRITICAL", "HIGH", "MEDIUM"];
+#[cfg(feature = "cloud-control-plane")]
 const VALID_ADVISORY_ACTIONS: [&str; 3] = ["QUARANTINE", "WARN", "REVOKE_QUARANTINE"];
+#[cfg(feature = "cloud-control-plane")]
 const VALID_LICENSE_TIERS: [&str; 4] = ["FREE", "PRO", "TEAM", "ENTERPRISE"];
+#[cfg(feature = "cloud-control-plane")]
 const ALL_ADMIN_ROLES: [CloudAdminRole; 4] = [
     CloudAdminRole::SuperAdmin,
     CloudAdminRole::SupportAgent,
@@ -121,6 +138,7 @@ fn json_err(
         .into_response()
 }
 
+#[cfg(feature = "cloud-control-plane")]
 fn map_auth_err(err: CloudAuthError, request_id: String) -> Response {
     json_err(err.status, err.code, err.message, None, request_id)
 }
@@ -180,8 +198,9 @@ fn ensure_catalog_async_lifecycle_constraint(conn: &Connection) -> Result<(), St
     })
 }
 
-/// Ensures V29 + V32 tables exist and idempotently seeds the canonical built-in & recommended GitHub catalog entries.
+/// Ensures V29 (when `cloud-control-plane` enabled) + V32 tables exist and idempotently seeds the canonical built-in & recommended GitHub catalog entries.
 pub fn ensure_v32_tables_and_seed(conn: &Connection) -> Result<(), String> {
+    #[cfg(feature = "cloud-control-plane")]
     ensure_v29_tables(conn)?;
     conn.execute_batch(ENSURE_V32_SQL)
         .map_err(|e| format!("ensure V32 distribution ops tables failed: {e}"))?;
@@ -208,9 +227,9 @@ pub fn ensure_v32_tables_and_seed(conn: &Connection) -> Result<(), String> {
         ),
         (
             "design-craft-core",
-            r#"{"en":"Design Craft Cognitive Pack (12 Lessons + 5 Recipes)","vi":"Bộ Kỹ năng Design Craft (12 Bài học + 5 Công thức Motion)"}"#,
-            r#"{"en":"Progressive 20-skill UX craft suite, 12 design lessons, and declarative landing motion patterns","vi":"Bộ 20 kỹ năng thiết kế luồng, 12 bài học kiến trúc app & 5 công thức landing motion"}"#,
-            r#"{"lessonCount":12,"recipeCount":5,"skillCount":20}"#,
+            r#"{"en":"Design Craft Cognitive Pack (16 Lessons + 6 Recipes)","vi":"Bộ Kỹ năng Design Craft (16 Bài học + 6 Công thức Motion)"}"#,
+            r#"{"en":"Progressive 22-skill UX craft suite, 16 design lessons, and 6 declarative landing motion patterns","vi":"Bộ 22 kỹ năng thiết kế luồng, 16 bài học kiến trúc app & 6 công thức landing motion"}"#,
+            r#"{"lessonCount":16,"recipeCount":6,"skillCount":22}"#,
         ),
         (
             "motion-craft-runtime",
@@ -236,10 +255,11 @@ pub fn ensure_v32_tables_and_seed(conn: &Connection) -> Result<(), String> {
         );
     }
 
-    let github_seeds: [(&str, &str, &str, &str, &str); 6] = [
+    let github_seeds: [(&str, &str, &str, &str, &str, &str); 7] = [
         (
             "motion-react-kit",
             "https://github.com/motiondivision/motion",
+            "c8d3f2a14b6e9075d2a4c8e1f3b5a7d90e2c4f61",
             r#"{"en":"Motion for React (MIT Export Handoff)","vi":"Motion cho React (Xuất mã Handoff MIT)"}"#,
             r#"{"en":"Spring physics, layout animations & ScrollTimeline for exported React handoff code","vi":"Thư viện vật lý spring & scroll-timeline khi xuất mã nguồn React Handoff"}"#,
             r#"{"license":"MIT","optionalSetup":true,"target":"handoff-react"}"#,
@@ -247,6 +267,7 @@ pub fn ensure_v32_tables_and_seed(conn: &Connection) -> Result<(), String> {
         (
             "lenis-smooth-scroll",
             "https://github.com/darkroomengineering/lenis",
+            "b7e4a9d20c5f8136e1b9a4d7c2f508e3a6c1d942",
             r#"{"en":"Lenis Smooth Scroll (MIT)","vi":"Cuộn Mượt Quán tính Lenis (MIT)"}"#,
             r#"{"en":"Inertial smooth scrolling companion for exported storytelling landing pages","vi":"Cuộn quán tính mượt mà cho landing page storytelling khi xuất React"}"#,
             r#"{"license":"MIT","optionalSetup":true,"target":"handoff-react"}"#,
@@ -254,6 +275,7 @@ pub fn ensure_v32_tables_and_seed(conn: &Connection) -> Result<(), String> {
         (
             "motion-primitives-ui",
             "https://github.com/ibelick/motion-primitives",
+            "9a14e6b83c7d20f5b8e1a3c64d9f20e7b1a85c42",
             r#"{"en":"Motion Primitives Recipe Kit (MIT)","vi":"Bộ Mẫu Chuyển động Motion Primitives (MIT)"}"#,
             r#"{"en":"Cursor spotlights, glow borders & micro-interaction primitives for design handoff","vi":"Mẫu hiệu ứng spotlight con trỏ, viền sáng và tương tác vi mô sạch MIT"}"#,
             r#"{"license":"MIT","optionalSetup":true,"target":"recipes"}"#,
@@ -261,6 +283,7 @@ pub fn ensure_v32_tables_and_seed(conn: &Connection) -> Result<(), String> {
         (
             "magicui-components",
             "https://github.com/magicuidesign/magicui",
+            "d4f8b2c61a9e3075f1c4b8e2a6d905c3e7b1f483",
             r#"{"en":"Magic UI Showcase Patterns (MIT)","vi":"Thành phần Showcase Magic UI (MIT)"}"#,
             r#"{"en":"Animated SVG beams, Bento spotlight grids, marquees & particle backdrops","vi":"Bento spotlight, tia sáng SVG truyền dữ liệu, marquee & hạt nền chuẩn MIT"}"#,
             r#"{"license":"MIT","optionalSetup":true,"target":"recipes"}"#,
@@ -268,6 +291,7 @@ pub fn ensure_v32_tables_and_seed(conn: &Connection) -> Result<(), String> {
         (
             "react-three-fiber-3d",
             "https://github.com/pmndrs/react-three-fiber",
+            "e9a5c3d72b1f4086a2e5c9d1b4f703a8e6c2d594",
             r#"{"en":"React Three Fiber WebGL Stage (MIT)","vi":"Sân khấu WebGL 3D React Three Fiber (MIT)"}"#,
             r#"{"en":"Optional 3D canvas product showcase renderer for exported React bundles","vi":"Sân khấu 3D WebGL tùy chọn khi dự án cần trưng bày sản phẩm 3D trong gói React"}"#,
             r#"{"license":"MIT","optionalSetup":true,"target":"3d-handoff"}"#,
@@ -275,24 +299,43 @@ pub fn ensure_v32_tables_and_seed(conn: &Connection) -> Result<(), String> {
         (
             "awesome-reverse-engineered",
             "https://github.com/alexgaoth/awesome-reverse-engineered",
+            "80f551625282c47c2984bde35280c32d0aa4be58",
             r#"{"en":"Awesome Reverse Engineered Upstream Index","vi":"Kho Gốc Awesome Reverse Engineered (GitHub)"}"#,
             r#"{"en":"Opt-in upstream sync source for refreshing the 301 clean-room architectural catalog","vi":"Kho GitHub gốc để đồng bộ cập nhật danh mục 301 ứng dụng tham chiếu sạch"}"#,
             r#"{"license":"MIT/Apache-2.0","optionalSetup":true,"target":"catalog-sync"}"#,
         ),
+        (
+            "microinteractions-dev",
+            "https://github.com/juandinella/microinteractions.dev",
+            "5d82a7c41e9b30f6a2d5c8e14b7a90c3f6e21d85",
+            r#"{"en":"Microinteractions.dev Tactile Physics (MIT)","vi":"Vật lý Tương tác Vi mô Microinteractions.dev (MIT)"}"#,
+            r#"{"en":"Clean-room press detents, segmented indicator springs & tactile button choreography","vi":"Tham số phản hồi xúc giác nút bấm, thanh trượt phân đoạn và micro-interactions sạch MIT"}"#,
+            r#"{"license":"MIT","optionalSetup":true,"target":"recipes"}"#,
+        ),
     ];
-    for (plugin_id, repo_url, title_i18n, summary_i18n, default_config) in github_seeds {
+    for (plugin_id, repo_url, commit_sha, title_i18n, summary_i18n, default_config) in github_seeds
+    {
         let _ = conn.execute(
             "INSERT OR IGNORE INTO cloud_plugin_catalog_entries (
                 plugin_id, source_kind, lifecycle_status, repo_url, pinned_commit_sha,
                 min_app_version, default_enabled, default_config_json, title_i18n_json,
                 summary_i18n_json, manifest_seq, updated_by, updated_at
-            ) VALUES (?1, 'RECOMMENDED_GITHUB', 'ACTIVE', ?2, 'v1.0.0', '0.1.0', 0, ?3, ?4, ?5, 1, 'system:seed', ?6)",
-            params![plugin_id, repo_url, default_config, title_i18n, summary_i18n, now_ms],
+            ) VALUES (?1, 'RECOMMENDED_GITHUB', 'ACTIVE', ?2, ?3, '0.1.0', 0, ?4, ?5, ?6, 1, 'system:seed', ?7)",
+            params![
+                plugin_id,
+                repo_url,
+                commit_sha,
+                default_config,
+                title_i18n,
+                summary_i18n,
+                now_ms
+            ],
         );
     }
     Ok(())
 }
 
+#[cfg(feature = "cloud-control-plane")]
 fn insert_audit_in_tx(
     tx: &rusqlite::Transaction<'_>,
     claims: &AdminSessionClaims,
@@ -323,6 +366,7 @@ fn insert_audit_in_tx(
     Ok(audit_id)
 }
 
+#[cfg(feature = "cloud-control-plane")]
 fn is_valid_github_repo_url(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
@@ -348,6 +392,8 @@ fn is_valid_github_repo_url(raw: &str) -> bool {
     })
 }
 
+#[cfg(feature = "cloud-control-plane")]
+#[allow(dead_code)]
 fn is_valid_semver_release_tag(trimmed: &str) -> bool {
     let rest = trimmed.strip_prefix('v').unwrap_or(trimmed);
     let (core, prerelease) = match rest.split_once('-') {
@@ -381,7 +427,9 @@ fn is_valid_semver_release_tag(trimmed: &str) -> bool {
     true
 }
 
-fn is_valid_pinned_commit_or_tag(raw: &str) -> bool {
+/// Strictly enforces lowercase 40-char Git commit SHAs (`^[0-9a-f]{40}$`) for `RECOMMENDED_GITHUB`
+/// entries, rejecting mutable refs (`main`, `latest`), semver tags (`v1.0.0`), and uppercase hex.
+pub fn is_valid_pinned_commit_or_tag(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 64 {
         return false;
@@ -390,12 +438,10 @@ fn is_valid_pinned_commit_or_tag(raw: &str) -> bool {
     if FORBIDDEN_MUTABLE_REFS.contains(&lower.as_str()) {
         return false;
     }
-    if trimmed.len() == 40 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return true;
-    }
-    is_valid_semver_release_tag(trimmed)
+    is_valid_lowercase_commit_sha40(trimmed)
 }
 
+#[cfg(feature = "cloud-control-plane")]
 fn is_valid_https_download_url(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.len() > 512 || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
@@ -430,6 +476,7 @@ fn is_valid_https_download_url(raw: &str) -> bool {
     true
 }
 
+#[cfg(feature = "cloud-control-plane")]
 fn is_valid_sha256_hex(raw: &str) -> bool {
     let trimmed = raw.trim();
     trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit())
@@ -1390,6 +1437,7 @@ pub async fn handle_get_experiments_manifest(
 // ---------- Admin RBAC Endpoints ----------
 
 /// `GET /v1/admin/releases/rollout`
+#[cfg(feature = "cloud-control-plane")]
 pub async fn handle_list_rollouts(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
@@ -1434,6 +1482,7 @@ pub async fn handle_list_rollouts(
 }
 
 /// `POST /v1/admin/releases/rollout` (`SUPER_ADMIN` only)
+#[cfg(feature = "cloud-control-plane")]
 pub async fn handle_publish_rollout(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
@@ -1622,6 +1671,7 @@ pub async fn handle_publish_rollout(
 }
 
 /// `GET /v1/admin/skills/catalog`
+#[cfg(feature = "cloud-control-plane")]
 pub async fn handle_list_admin_catalog(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
@@ -1663,6 +1713,7 @@ pub async fn handle_list_admin_catalog(
 }
 
 /// `POST /v1/admin/skills/catalog` (`SUPER_ADMIN`, `SKILL_CURATOR`)
+#[cfg(feature = "cloud-control-plane")]
 pub async fn handle_upsert_admin_catalog(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
@@ -1777,7 +1828,7 @@ pub async fn handle_upsert_admin_catalog(
             return json_err(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "PINNED_COMMIT_REQUIRED",
-                "RECOMMENDED_GITHUB plugins require a pinned 40-char hex commit SHA or strict semver release tag (mutable branches are forbidden)",
+                "RECOMMENDED_GITHUB plugins strictly require a pinned lowercase 40-char hex commit SHA (^[0-9a-f]{40}$; tags and mutable branches are forbidden)",
                 Some("pinnedCommitSha"),
                 request_id,
             );
@@ -1928,6 +1979,7 @@ pub async fn handle_upsert_admin_catalog(
 /// `POST /v1/admin/skills/catalog/bulk` (`SUPER_ADMIN`, `SKILL_CURATOR`)
 /// Atomically updates `lifecycle_status` for multiple plugins in a single `TransactionBehavior::Immediate`
 /// transaction and writes an immutable `CATALOG_BULK_STATUS_UPDATE` audit log entry.
+#[cfg(feature = "cloud-control-plane")]
 pub async fn handle_bulk_update_admin_catalog(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
@@ -2106,6 +2158,7 @@ pub async fn handle_bulk_update_admin_catalog(
 }
 
 /// `GET /v1/admin/experiments`
+#[cfg(feature = "cloud-control-plane")]
 pub async fn handle_list_admin_experiments(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
@@ -2147,6 +2200,7 @@ pub async fn handle_list_admin_experiments(
 }
 
 /// `POST /v1/admin/experiments` (`SUPER_ADMIN`, `SKILL_CURATOR`)
+#[cfg(feature = "cloud-control-plane")]
 pub async fn handle_upsert_admin_experiment(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
@@ -2403,6 +2457,7 @@ pub async fn handle_upsert_admin_experiment(
 }
 
 /// `GET /v1/admin/skills/quarantine-global`
+#[cfg(feature = "cloud-control-plane")]
 pub async fn handle_list_quarantines(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
@@ -2444,6 +2499,7 @@ pub async fn handle_list_quarantines(
 }
 
 /// `POST /v1/admin/skills/quarantine-global` (`SUPER_ADMIN`, `SKILL_CURATOR`)
+#[cfg(feature = "cloud-control-plane")]
 pub async fn handle_issue_global_quarantine(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
@@ -2631,6 +2687,7 @@ pub async fn handle_issue_global_quarantine(
 }
 
 /// `GET /v1/admin/licenses/issue` (`SUPER_ADMIN` only — protects signed offline license tokens)
+#[cfg(feature = "cloud-control-plane")]
 pub async fn handle_list_licenses(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
@@ -2713,6 +2770,7 @@ pub async fn handle_list_licenses(
 }
 
 /// `POST /v1/admin/licenses/issue` (`SUPER_ADMIN` only)
+#[cfg(feature = "cloud-control-plane")]
 pub async fn handle_issue_license(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
@@ -2885,6 +2943,7 @@ pub async fn handle_issue_license(
 }
 
 /// `GET /v1/admin/audit-logs` (and `/v1/admin/distribution/audit-logs`) — strictly `SUPER_ADMIN` only
+#[cfg(feature = "cloud-control-plane")]
 pub async fn handle_list_distribution_audit_logs(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
@@ -3271,8 +3330,9 @@ pub async fn handle_cowok_org_federation(
     }
 }
 
-/// Core Distribution Ops routes without `/v1/admin/audit-logs` (for collision-free mounting alongside `cloud_admin_router` if `cloud_admin_router` already owns `/v1/admin/audit-logs`).
-pub fn distribution_ops_mount_router() -> Router<DaemonAppState> {
+/// Always-compiled read-only client manifests, client-edge sync & Cowok.ai federation routes.
+/// Contains ZERO SuperAdmin / control-plane mutation route strings or handlers.
+pub fn distribution_ops_client_router() -> Router<DaemonAppState> {
     Router::new()
         .route(
             "/v1/releases/latest.json",
@@ -3303,6 +3363,25 @@ pub fn distribution_ops_mount_router() -> Router<DaemonAppState> {
             "/api/v1/distribution-ops/experiments-manifest",
             get(handle_get_experiments_manifest),
         )
+        .route("/v1/client/edge/sync", post(handle_client_edge_sync))
+        .route(
+            "/api/v1/distribution-ops/edge/sync",
+            post(handle_client_edge_sync),
+        )
+        .route(
+            "/v1/federation/cowok-org",
+            post(handle_cowok_org_federation),
+        )
+        .route(
+            "/api/v1/distribution-ops/federation/cowok-org",
+            post(handle_cowok_org_federation),
+        )
+}
+
+/// SuperAdmin Distribution Ops mutation & listing router (strictly compiled ONLY with `--features cloud-control-plane`).
+#[cfg(feature = "cloud-control-plane")]
+pub fn distribution_ops_admin_router() -> Router<DaemonAppState> {
+    Router::new()
         .route(
             "/v1/admin/releases/rollout",
             get(handle_list_rollouts).post(handle_publish_rollout),
@@ -3359,22 +3438,16 @@ pub fn distribution_ops_mount_router() -> Router<DaemonAppState> {
             "/api/v1/distribution-ops/audit-logs",
             get(handle_list_distribution_audit_logs),
         )
-        .route("/v1/client/edge/sync", post(handle_client_edge_sync))
-        .route(
-            "/api/v1/distribution-ops/edge/sync",
-            post(handle_client_edge_sync),
-        )
-        .route(
-            "/v1/federation/cowok-org",
-            post(handle_cowok_org_federation),
-        )
-        .route(
-            "/api/v1/distribution-ops/federation/cowok-org",
-            post(handle_cowok_org_federation),
-        )
+}
+
+/// Core Distribution Ops routes without `/v1/admin/audit-logs` (for collision-free mounting alongside `cloud_admin_router`).
+#[cfg(feature = "cloud-control-plane")]
+pub fn distribution_ops_mount_router() -> Router<DaemonAppState> {
+    distribution_ops_client_router().merge(distribution_ops_admin_router())
 }
 
 /// Complete Story 14.3 Distribution Ops router including `/v1/admin/audit-logs`.
+#[cfg(feature = "cloud-control-plane")]
 pub fn distribution_ops_router() -> Router<DaemonAppState> {
     distribution_ops_mount_router().route(
         "/v1/admin/audit-logs",

@@ -25,6 +25,41 @@ import {
 
 export { handleBootstrapSession, issueBootCapToken, revokeBootCapToken } from "./vite-bff-bootstrap.ts";
 
+const MAX_EXPORT_UPLOAD_BODY_BYTES = 28_311_552; // 27 MiB
+const MAX_DECK_DATA_UPLOAD_BODY_BYTES = 7_500_000;
+const MAX_SUPPORT_TICKET_UPLOAD_BODY_BYTES = 8_388_608;
+const MAX_EPIC17_UPLOAD_BODY_BYTES = 12_582_912; // 12 MiB for .xlsx tabular intake & brand binary ingest
+const EXPORT_UPLOAD_PATH_RE =
+  /^\/api\/(?:v1\/)?export\/(?:figma-scene|canva-ready|html-bundle|vector-pdf|pptx|developer-handoff)$/;
+const EPIC17_UPLOAD_PATH_RE =
+  /^\/api\/(?:v1\/)?(?:materials\/tabular-intake|projects\/[^/]+\/assets\/ingest)$/;
+
+function resolveMaxAllowedBodyBytes(method: string, pathname: string): { isCasUpload: boolean; maxBytes: number } {
+  const isCasUpload = method === "POST" && pathname === "/api/v1/cas/upload";
+  if (isCasUpload) return { isCasUpload: true, maxBytes: MAX_CAS_UPLOAD_BODY_BYTES };
+  if (method === "POST" && EXPORT_UPLOAD_PATH_RE.test(pathname)) {
+    return { isCasUpload: false, maxBytes: MAX_EXPORT_UPLOAD_BODY_BYTES };
+  }
+  if (method === "POST" && EPIC17_UPLOAD_PATH_RE.test(pathname)) {
+    return { isCasUpload: false, maxBytes: MAX_EPIC17_UPLOAD_BODY_BYTES };
+  }
+  const isDeckDataUpload =
+    method === "POST" &&
+    (pathname === "/api/v1/decks/generate" ||
+      pathname === "/api/decks/generate" ||
+      pathname === "/api/v1/decks/normalize-chart-source" ||
+      pathname === "/api/decks/normalize-chart-source");
+  if (isDeckDataUpload) return { isCasUpload: false, maxBytes: MAX_DECK_DATA_UPLOAD_BODY_BYTES };
+  const isSupportTicketUpload =
+    method === "POST" &&
+    (pathname === "/api/v1/support/tickets" ||
+      pathname === "/api/support/tickets" ||
+      pathname === "/api/v1/cloud-admin/ingest/tickets" ||
+      pathname === "/api/cloud-admin/ingest/tickets");
+  if (isSupportTicketUpload) return { isCasUpload: false, maxBytes: MAX_SUPPORT_TICKET_UPLOAD_BODY_BYTES };
+  return { isCasUpload: false, maxBytes: MAX_BODY_BYTES };
+}
+
 type RouteFn = (req: Request, ctx: { params?: Record<string, string> }) => Promise<Response>;
 type RouteMatcher = (
   method: string,
@@ -172,26 +207,7 @@ async function dispatchMiddlewareRequest(
     next();
     return;
   }
-  const isCasUpload = method === "POST" && parsedUrl.pathname === "/api/v1/cas/upload";
-  const isDeckDataUpload =
-    method === "POST" &&
-    (parsedUrl.pathname === "/api/v1/decks/generate" ||
-      parsedUrl.pathname === "/api/decks/generate" ||
-      parsedUrl.pathname === "/api/v1/decks/normalize-chart-source" ||
-      parsedUrl.pathname === "/api/decks/normalize-chart-source");
-  const isSupportTicketUpload =
-    method === "POST" &&
-    (parsedUrl.pathname === "/api/v1/support/tickets" ||
-      parsedUrl.pathname === "/api/support/tickets" ||
-      parsedUrl.pathname === "/api/v1/cloud-admin/ingest/tickets" ||
-      parsedUrl.pathname === "/api/cloud-admin/ingest/tickets");
-  const maxAllowedBodyBytes = isCasUpload
-    ? MAX_CAS_UPLOAD_BODY_BYTES
-    : isDeckDataUpload
-      ? 7_500_000
-      : isSupportTicketUpload
-        ? 8_388_608
-        : MAX_BODY_BYTES;
+  const { isCasUpload, maxBytes: maxAllowedBodyBytes } = resolveMaxAllowedBodyBytes(method, parsedUrl.pathname);
   const rawBuf = await readRawBody(req, maxAllowedBodyBytes);
   if (rawBuf === "TOO_LARGE") {
     if (isCasUpload) {

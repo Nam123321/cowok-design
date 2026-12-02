@@ -147,7 +147,7 @@ async function seedReferenceUiUxSpec(projectId: string, data: Record<string, unk
   const markdown = buildReferenceSpecMarkdown(data);
   if (!markdown) return;
   try {
-    await apiHarnessDaemon.putSpec(projectId, "03-ui-ux-spec.md", {
+    await apiHarnessDaemon.putSpec(projectId, "05_SCREEN_SPECS.md", {
       markdown_content: markdown,
       change_summary: "Seeded UI/UX Reference Contract from Launchpad awesome-re / rea library",
     });

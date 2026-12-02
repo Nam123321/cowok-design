@@ -1,3 +1,12 @@
+---
+name: 08-web-motion-choreography-and-scroll
+version: 1.0.0
+description: GPU-composited 60fps web motion curves, spring physics, and purposeful scroll choreography.
+stage_affinity: phase-3
+token_cost_estimate: 480
+user_guide_visible: true
+---
+
 # Lesson 08 — Chuyển động Web, Spring Physics & Scrollytelling Mượt 60fps
 
 ## 1. Triết lý Chuyển động ("Every Motion Must Have a Cause" — MIT Motion Craft)
@@ -17,3 +26,5 @@
      - `data-cowok-motion="pricing-toggle"`, `"tabs"`, `"marquee"`, `"beam"`.
    - Khi xuất mã nguồn **Developer Handoff (`Screen.tsx` / React)**, Agent chuyển tương ứng sang **`motion` (MIT)** + **`lenis` (MIT)** mượt chuẩn production.
 - **Bắt buộc Accessibility:** Luôn kèm `@media (prefers-reduced-motion: reduce)` tắt chuyển động lớn cho người nhạy cảm tiền đình.
+## Guardrail Bố cục Khi Kết hợp Hiệu ứng Chuyển động (`R39`)
+- Khi bọc hiệu ứng `reveal-up` / `reveal-left` / hover tilt, KHÔNG gắn `overflow: hidden` lên container chứa thanh điều hướng hoặc thẻ có badge nổi (dễ gây cắt chữ theo rule **R39**). Luôn kèm `@media (prefers-reduced-motion: reduce)` và kiểm tra khả năng kết hợp đa hiệu ứng hợp lệ theo từng nhóm.

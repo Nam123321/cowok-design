@@ -13,7 +13,7 @@ use base64::Engine as _;
 use chrono::Utc;
 use rand::rngs::OsRng;
 use rand::RngCore;
-use rusqlite::{params, Connection, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -361,35 +361,45 @@ pub fn verify_oidc_shared_secret_header(daemon_nonce: &str, headers: &HeaderMap)
     constant_time_eq(provided.as_bytes(), expected.as_bytes())
 }
 
-/// Resolves an operator's server-provisioned RBAC role from `COWOK_CLOUD_ADMIN_OPERATORS`
-/// (`email=ROLE,...`) or the built-in local Workbench operator allowlist.
+/// Resolves an operator's server-provisioned RBAC role from `COWOK_CLOUD_ADMIN_ROLE_ALLOWLIST`
+/// or `COWOK_CLOUD_ADMIN_OPERATORS` (`email=ROLE,...`).
+/// In release builds (`not(any(test, debug_assertions))`), fails closed (`None`) unless explicitly configured.
 pub fn resolve_operator_bound_role(email: &str) -> Option<CloudAdminRole> {
     let normalized = email.trim().to_ascii_lowercase();
     if normalized.is_empty() {
         return None;
     }
-    if let Ok(raw) = std::env::var("COWOK_CLOUD_ADMIN_OPERATORS") {
-        for entry in raw.split(',') {
-            let trimmed = entry.trim();
-            if let Some((addr, role_str)) = trimmed.split_once('=') {
-                if addr.trim().eq_ignore_ascii_case(&normalized) {
-                    return CloudAdminRole::parse_strict(role_str);
+    for env_key in [
+        "COWOK_CLOUD_ADMIN_ROLE_ALLOWLIST",
+        "COWOK_CLOUD_ADMIN_OPERATORS",
+    ] {
+        if let Ok(raw) = std::env::var(env_key) {
+            for entry in raw.split(',') {
+                let trimmed = entry.trim();
+                if let Some((addr, role_str)) = trimmed.split_once('=') {
+                    if addr.trim().eq_ignore_ascii_case(&normalized) {
+                        return CloudAdminRole::parse_strict(role_str);
+                    }
                 }
             }
         }
     }
-    match normalized.as_str() {
-        "ops-admin@cowok.design" | "sup@cowok.design" | "admin@cowok.design" => {
-            Some(CloudAdminRole::SuperAdmin)
+    if cfg!(any(test, debug_assertions)) {
+        match normalized.as_str() {
+            "ops-admin@cowok.design" | "sup@cowok.design" | "admin@cowok.design" => {
+                Some(CloudAdminRole::SuperAdmin)
+            }
+            "desk@cowok.design" | "agt@cowok.design" | "support@cowok.design" => {
+                Some(CloudAdminRole::SupportAgent)
+            }
+            "cur@cowok.design" | "curator@cowok.design" => Some(CloudAdminRole::SkillCurator),
+            "ana@cowok.design" | "ana2@cowok.design" | "analyst@cowok.design" => {
+                Some(CloudAdminRole::AnalystReadonly)
+            }
+            _ => None,
         }
-        "desk@cowok.design" | "agt@cowok.design" | "support@cowok.design" => {
-            Some(CloudAdminRole::SupportAgent)
-        }
-        "cur@cowok.design" | "curator@cowok.design" => Some(CloudAdminRole::SkillCurator),
-        "ana@cowok.design" | "ana2@cowok.design" | "analyst@cowok.design" => {
-            Some(CloudAdminRole::AnalystReadonly)
-        }
-        _ => None,
+    } else {
+        None
     }
 }
 
@@ -462,16 +472,35 @@ pub fn verify_server_mfa_code(code: Option<&str>) -> Result<(), CloudAuthError> 
             ));
         }
     }
-    if constant_time_eq(trimmed.as_bytes(), DEFAULT_DEV_MFA_CODE.as_bytes()) {
-        return Ok(());
+    if cfg!(any(test, debug_assertions)) {
+        if constant_time_eq(trimmed.as_bytes(), DEFAULT_DEV_MFA_CODE.as_bytes()) {
+            return Ok(());
+        }
+        Err(CloudAuthError::mfa_required(
+            "Invalid MFA verification code",
+        ))
+    } else {
+        Err(CloudAuthError::mfa_required(
+            "Server MFA verifier is not configured (set COWOK_CLOUD_ADMIN_TOTP_SECRET or COWOK_CLOUD_ADMIN_MFA_CODE)",
+        ))
     }
-    Err(CloudAuthError::mfa_required(
-        "Invalid MFA verification code",
-    ))
 }
 
-/// Ensures V29 Cloud Control Plane tables exist (idempotent additive DDL).
+/// Verifies V29 Cloud Control Plane tables exist (provisioned by `pool.rs` V29 migration),
+/// applying fallback DDL only on unmigrated raw SQLite connections.
 pub fn ensure_v29_tables(conn: &Connection) -> Result<(), String> {
+    let exists = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'admin_audit_logs'",
+            [],
+            |_| Ok(true),
+        )
+        .optional()
+        .map_err(|e| format!("check V29 cloud control plane tables failed: {e}"))?
+        .unwrap_or(false);
+    if exists {
+        return Ok(());
+    }
     conn.execute_batch(ENSURE_V29_SQL)
         .map_err(|e| format!("ensure V29 cloud control plane tables failed: {e}"))
 }
@@ -497,7 +526,7 @@ pub fn append_admin_audit_log(
 
     retry_on_busy("cloud_admin_append_audit_log", || -> Result<(), rusqlite::Error> {
         let mut conn = pool.connection().map_err(|_| rusqlite::Error::InvalidQuery)?;
-        let _ = ensure_v29_tables(&conn);
+        ensure_v29_tables(&conn).map_err(|_| rusqlite::Error::InvalidQuery)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
             "INSERT INTO admin_audit_logs (

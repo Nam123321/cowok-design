@@ -176,7 +176,7 @@ impl<'a> ContextSlicer<'a> {
                             let disk_sha = crate::sync::compute_sha256_hex(&bytes);
                             if disk_sha != record.content_sha256 {
                                 return Err(HarnessError::StaleFile {
-                                    path: format!("product/specs/{}", key.as_str()),
+                                    path: format!(".cowok-design/specs/{}", key.as_str()),
                                     expected_hash: record.content_sha256.clone(),
                                     actual_hash: disk_sha,
                                 });

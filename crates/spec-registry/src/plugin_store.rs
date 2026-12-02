@@ -65,6 +65,8 @@ pub struct KnowledgeCardRow {
     pub decision_reason: Option<String>,
     pub created_at: i64,
     pub accepted_at: Option<i64>,
+    #[serde(default)]
+    pub applied_count: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -756,6 +758,7 @@ pub fn update_plugin_cas(
 
 fn map_learn_card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<KnowledgeCardRow> {
     let rev_i64: i64 = r.get(10)?;
+    let applied_i64: i64 = r.get(15)?;
     Ok(KnowledgeCardRow {
         id: r.get(0)?,
         tenant_id: r.get(1)?,
@@ -772,13 +775,14 @@ fn map_learn_card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<KnowledgeCardRo
         decision_reason: r.get(12)?,
         created_at: r.get(13)?,
         accepted_at: r.get(14)?,
+        applied_count: applied_i64.max(0),
     })
 }
 
 const SELECT_LEARN_CARD_COLS: &str =
     "id, tenant_id, project_id, idempotency_key, category, title, \
     content, content_sha256, source_evidence, status, revision, reviewed_by, decision_reason, \
-    created_at, accepted_at";
+    created_at, accepted_at, applied_count";
 
 pub fn list_learn_cards_scoped(
     conn: &Connection,
@@ -886,8 +890,8 @@ pub fn insert_learn_card_tx(
             "INSERT INTO knowledge_cards (
                 id, tenant_id, project_id, idempotency_key, category, title, content,
                 content_sha256, source_evidence, status, revision, reviewed_by,
-                decision_reason, created_at, accepted_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                decision_reason, created_at, accepted_at, applied_count
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 card.id,
                 card.tenant_id,
@@ -904,6 +908,7 @@ pub fn insert_learn_card_tx(
                 card.decision_reason,
                 card.created_at,
                 card.accepted_at,
+                card.applied_count.max(0),
             ],
         )
         .map_err(|e| map_sqlite_error(e, "insert_knowledge_card"))?;
@@ -1022,12 +1027,24 @@ pub fn commit_learn_card_decision_with_evidence(
         )
         .map_err(|e| map_sqlite_error(e, "insert_consumed_nonce"))?;
 
+        let persisted_sql = format!(
+            "SELECT {SELECT_LEARN_CARD_COLS} FROM knowledge_cards
+             WHERE tenant_id = ?1 AND project_id = ?2 AND id = ?3"
+        );
+        let persisted_row = tx
+            .query_row(
+                &persisted_sql,
+                params![updated.tenant_id, updated.project_id, updated.id],
+                map_learn_card_row,
+            )
+            .map_err(|e| map_sqlite_error(e, "reload_committed_knowledge_card"))?;
+
         let evidence_hash = if let Some(a) = audit {
             Some(record_gate_report_tx(tx, a)?)
         } else {
             None
         };
-        Ok(Ok((updated.clone(), evidence_hash)))
+        Ok(Ok((persisted_row, evidence_hash)))
     })
 }
 

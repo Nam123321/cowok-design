@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "track": "app-fe-be",
+  "track": "app-fe-ui",
   "components": [
     {
       "id": "kpi-metric-line",

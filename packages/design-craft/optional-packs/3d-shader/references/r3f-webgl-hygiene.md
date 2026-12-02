@@ -34,7 +34,15 @@ useEffect(() => {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
+  const canvas = renderer.domElement;
+  const handleContextLost = (event: Event) => {
+    event.preventDefault();
+    setContextLostFallback(true);
+  };
+  canvas.addEventListener('webglcontextlost', handleContextLost, false);
+
   return () => {
+    canvas.removeEventListener('webglcontextlost', handleContextLost, false);
     scene.traverse((obj) => {
       if ((obj as THREE.Mesh).geometry) {
         (obj as THREE.Mesh).geometry.dispose();
@@ -54,6 +62,8 @@ useEffect(() => {
     });
     renderTarget.dispose();
     renderer.dispose();
+    renderer.forceContextLoss();
+    renderer.domElement.remove();
   };
 }, []);
 ```

@@ -47,6 +47,7 @@ ts-rs = { workspace = true, optional = true }
 
 [features]
 default = []
+cloud-control-plane = []
 ts = ["dep:ts-rs"]
 
 [dev-dependencies]

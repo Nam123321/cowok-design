@@ -41,8 +41,8 @@ use crate::vault::VaultStore;
 const MAX_EXECUTE_BODY_BYTES: usize = 262_144;
 const MAX_PROMPT_LEN: usize = 120_000;
 const MIN_TIMEOUT_MS: u64 = 500;
-const MAX_TIMEOUT_MS: u64 = 180_000;
-const DEFAULT_TIMEOUT_MS: u64 = 180_000;
+const MAX_TIMEOUT_MS: u64 = 300_000;
+const DEFAULT_TIMEOUT_MS: u64 = 240_000;
 const MAX_CONCURRENT_BYOS_EXECUTIONS: usize = 8;
 
 fn gateway_cooldowns() -> CooldownTracker {
@@ -472,8 +472,151 @@ fn ensure_standalone_project_access(
     Ok((tenant_id.to_string(), def_project_id))
 }
 
+fn credential_storage_key(raw: &str) -> String {
+    let low = raw.trim().to_ascii_lowercase();
+    if matches!(
+        low.as_str(),
+        "gemini_decision_1" | "gemini-decision-1" | "google_ai_studio"
+    ) {
+        "gemini_decision_1".to_string()
+    } else {
+        canonical_provider_id(&low)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ActiveByosAccountBinding {
+    id: String,
+    account_label: String,
+    profile_key: String,
+    profile_isolation_mode: String,
+    credential_ref: String,
+    cooldown_until: Option<i64>,
+}
+
+fn load_active_byos_account_for_adapter(
+    state: &DaemonAppState,
+    tenant_id: &str,
+    adapter_id: &str,
+) -> Option<ActiveByosAccountBinding> {
+    let canon = bot_fleet::canonical_byos_flagship_provider_id(adapter_id);
+    let conn = state.registry.pool().connection().ok()?;
+    conn.query_row(
+        "SELECT id, account_label, profile_key, profile_isolation_mode, credential_ref, cooldown_until
+         FROM byos_accounts
+         WHERE tenant_id = ?1 AND (provider_id = ?2 OR provider_id = ?3) AND is_active = 1
+         LIMIT 1",
+        params![tenant_id, adapter_id, canon],
+        |r| {
+            Ok(ActiveByosAccountBinding {
+                id: r.get(0)?,
+                account_label: r.get(1)?,
+                profile_key: r.get(2)?,
+                profile_isolation_mode: r.get(3)?,
+                credential_ref: r.get(4)?,
+                cooldown_until: r.get(5)?,
+            })
+        },
+    )
+    .optional()
+    .ok()
+    .flatten()
+}
+
+fn persist_byos_account_rate_limit(
+    state: &DaemonAppState,
+    tenant_id: &str,
+    provider_id: &str,
+    cooldown_secs: u64,
+    error_code: &str,
+) -> i64 {
+    let now_ms = Utc::now().timestamp_millis();
+    let until_ms = now_ms + (cooldown_secs.max(1) as i64) * 1000;
+    let canon = bot_fleet::canonical_byos_flagship_provider_id(provider_id);
+    match state.registry.pool().connection() {
+        Ok(conn) => {
+            if let Err(err) = conn.execute(
+                "UPDATE byos_accounts
+                 SET cooldown_until = ?1, last_error_code = ?2, updated_at = ?3
+                 WHERE tenant_id = ?4 AND (provider_id = ?5 OR provider_id = ?6) AND is_active = 1",
+                params![until_ms, error_code, now_ms, tenant_id, provider_id, canon],
+            ) {
+                eprintln!(
+                    "[bot-fleet] WARN persist_byos_account_rate_limit update failed for tenant={tenant_id} provider={provider_id} canonical={canon}: {err}"
+                );
+            }
+        }
+        Err(err) => {
+            eprintln!(
+                "[bot-fleet] WARN persist_byos_account_rate_limit pool error for tenant={tenant_id} provider={provider_id} canonical={canon}: {err}"
+            );
+        }
+    }
+    let cd_tracker = gateway_cooldowns();
+    cd_tracker.record_rate_limit(
+        tenant_id,
+        &canon,
+        Some(cooldown_secs.max(1)),
+        Some(format!("BYOS {error_code} rate limited")),
+    );
+    if canon != provider_id {
+        cd_tracker.record_rate_limit(
+            tenant_id,
+            provider_id,
+            Some(cooldown_secs.max(1)),
+            Some(format!("BYOS {error_code} rate limited")),
+        );
+    }
+    until_ms
+}
+
+fn persist_live_gateway_cooldowns_for_tenant(state: &DaemonAppState, tenant_id: &str) {
+    let records: Vec<bot_fleet::byok_gateway::PersistedCooldownRecord> = gateway_cooldowns()
+        .export_live_records()
+        .into_iter()
+        .filter(|r| r.tenant_id == tenant_id)
+        .collect();
+    if records.is_empty() {
+        return;
+    }
+    let Ok(conn) = state.registry.pool().connection() else {
+        return;
+    };
+    let now_ms = Utc::now().timestamp_millis();
+    for rec in records {
+        let canon = bot_fleet::canonical_byos_flagship_provider_id(&rec.provider_id);
+        let storage_key = credential_storage_key(&rec.provider_id);
+        let _ = conn.execute(
+            "UPDATE byos_accounts
+             SET cooldown_until = MAX(COALESCE(cooldown_until, 0), ?1),
+                 last_error_code = COALESCE(?2, last_error_code),
+                 updated_at = ?3
+             WHERE tenant_id = ?4 AND (provider_id = ?5 OR provider_id = ?6 OR provider_id = ?7) AND is_active = 1",
+            params![
+                rec.until_epoch_ms,
+                rec.last_error.as_deref(),
+                now_ms,
+                tenant_id,
+                rec.provider_id,
+                canon,
+                storage_key,
+            ],
+        );
+    }
+}
+
+fn is_rate_limit_error_text(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    low.contains("429")
+        || low.contains("rate limit")
+        || low.contains("rate_limit")
+        || low.contains("too many requests")
+        || low.contains("quota exceeded")
+}
+
 /// Loads tenant-scoped BYOK credentials strictly allowlisted to `CANONICAL_BYOK_PROVIDERS`
-/// from both encrypted `VaultStore` (`0o600`) and in-memory `RamVaultStore` (`ram_only`).
+/// (plus distinct `gemini_decision_1` Decision Engine slot) from encrypted `VaultStore`,
+/// in-memory `RamVaultStore`, and active `byos_accounts` rows (`is_active = 1`).
 pub(crate) fn load_tenant_byok_credentials(
     state: &DaemonAppState,
     tenant_id: &str,
@@ -482,6 +625,8 @@ pub(crate) fn load_tenant_byok_credentials(
     let store = VaultStore::from_workspace_root(ws_root);
     let mut endpoints: BTreeMap<String, (Option<String>, Option<String>)> = BTreeMap::new();
     let mut configured_names: Vec<String> = Vec::new();
+    let mut active_byos_labels: BTreeMap<String, String> = BTreeMap::new();
+    let now_ms = Utc::now().timestamp_millis();
 
     if let Ok(conn) = state.registry.pool().connection() {
         if let Ok(mut stmt) = conn.prepare(
@@ -499,16 +644,47 @@ pub(crate) fn load_tenant_byok_credentials(
             }) {
                 for row in rows.flatten() {
                     let (pid, ep, model, cred_ref) = row;
-                    let canon = canonical_provider_id(&pid);
+                    let storage_key = credential_storage_key(&pid);
+                    let canon = canonical_provider_id(&storage_key);
                     if !CANONICAL_BYOK_PROVIDERS.contains(&canon.as_str()) {
                         continue;
                     }
                     let ep_opt = (!ep.trim().is_empty()).then(|| ep.trim().to_string());
                     let model_opt = (!model.trim().is_empty()).then(|| model.trim().to_string());
                     if !cred_ref.trim().is_empty() || (canon == "byos" && ep_opt.is_some()) {
-                        configured_names.push(canon.clone());
+                        configured_names.push(storage_key.clone());
                     }
-                    endpoints.insert(canon, (ep_opt, model_opt));
+                    endpoints.insert(storage_key, (ep_opt, model_opt));
+                }
+            }
+        }
+
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT provider_id, account_label, cooldown_until, last_error_code
+             FROM byos_accounts
+             WHERE tenant_id = ?1 AND is_active = 1",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![tenant_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            }) {
+                for row in rows.flatten() {
+                    let (pid, label, cooldown_until, last_err) = row;
+                    let storage_key = credential_storage_key(&pid);
+                    active_byos_labels.insert(storage_key.clone(), label);
+                    if let Some(until_ms) = cooldown_until.filter(|u| *u > now_ms) {
+                        gateway_cooldowns().hydrate_if_absent_or_later(
+                            tenant_id,
+                            &storage_key,
+                            until_ms,
+                            1,
+                            last_err,
+                        );
+                    }
                 }
             }
         }
@@ -516,6 +692,18 @@ pub(crate) fn load_tenant_byok_credentials(
 
     let mut dedup_creds: BTreeMap<String, ByokCredential> = BTreeMap::new();
     let scoped_prefix = format!("tenant::{}::", tenant_id.trim());
+
+    let resolve_vault_entry_key = |raw_provider: &str| -> Option<(String, bool)> {
+        if let Some((base, acct)) = raw_provider.split_once("::") {
+            let storage_key = credential_storage_key(base);
+            let active_lbl = active_byos_labels.get(&storage_key)?;
+            if active_lbl.eq_ignore_ascii_case(acct.trim()) {
+                return Some((storage_key, true));
+            }
+            return None;
+        }
+        Some((credential_storage_key(raw_provider), false))
+    };
 
     // 1. Load encrypted 0o600 VaultStore secrets (strict allowlist only; zero internal ring/PAT leakage)
     if let Ok(secrets) = store.unseal_secrets(None) {
@@ -534,45 +722,59 @@ pub(crate) fn load_tenant_byok_credentials(
             let Some(raw_provider) = provider_opt else {
                 continue;
             };
-            let canon = canonical_provider_id(&raw_provider);
+            let Some((storage_key, is_active_account_specific)) =
+                resolve_vault_entry_key(&raw_provider)
+            else {
+                continue;
+            };
+            let canon = canonical_provider_id(&storage_key);
             if !CANONICAL_BYOK_PROVIDERS.contains(&canon.as_str()) {
                 continue;
             }
-            let (ep_opt, model_opt) = endpoints.get(&canon).cloned().unwrap_or((None, None));
-            configured_names.push(canon.clone());
+            let (ep_opt, model_opt) = endpoints.get(&storage_key).cloned().unwrap_or((None, None));
+            configured_names.push(storage_key.clone());
+            if is_active_account_specific || !dedup_creds.contains_key(&storage_key) {
+                dedup_creds.insert(
+                    storage_key.clone(),
+                    ByokCredential {
+                        provider_id: storage_key,
+                        api_key: Zeroizing::new(trimmed_secret.to_string()),
+                        endpoint_url: ep_opt,
+                        model_id: model_opt,
+                    },
+                );
+            }
+        }
+    }
+
+    // 2. Merge RAM-only vault secrets (`ram_only` vault mode) with same strict allowlist & key isolation
+    for (raw_provider, secret_val) in state.ram_vault.list_tenant_secrets(tenant_id) {
+        let trimmed_secret = secret_val.trim();
+        if trimmed_secret.is_empty() {
+            continue;
+        }
+        let Some((storage_key, is_active_account_specific)) =
+            resolve_vault_entry_key(&raw_provider)
+        else {
+            continue;
+        };
+        let canon = canonical_provider_id(&storage_key);
+        if !CANONICAL_BYOK_PROVIDERS.contains(&canon.as_str()) {
+            continue;
+        }
+        let (ep_opt, model_opt) = endpoints.get(&storage_key).cloned().unwrap_or((None, None));
+        configured_names.push(storage_key.clone());
+        if is_active_account_specific || !dedup_creds.contains_key(&storage_key) {
             dedup_creds.insert(
-                canon.clone(),
+                storage_key.clone(),
                 ByokCredential {
-                    provider_id: canon,
+                    provider_id: storage_key,
                     api_key: Zeroizing::new(trimmed_secret.to_string()),
                     endpoint_url: ep_opt,
                     model_id: model_opt,
                 },
             );
         }
-    }
-
-    // 2. Merge RAM-only vault secrets (`ram_only` vault mode) with same strict allowlist & canonicalization
-    for (raw_provider, secret_val) in state.ram_vault.list_tenant_secrets(tenant_id) {
-        let trimmed_secret = secret_val.trim();
-        if trimmed_secret.is_empty() {
-            continue;
-        }
-        let canon = canonical_provider_id(&raw_provider);
-        if !CANONICAL_BYOK_PROVIDERS.contains(&canon.as_str()) {
-            continue;
-        }
-        let (ep_opt, model_opt) = endpoints.get(&canon).cloned().unwrap_or((None, None));
-        configured_names.push(canon.clone());
-        dedup_creds.insert(
-            canon.clone(),
-            ByokCredential {
-                provider_id: canon,
-                api_key: Zeroizing::new(trimmed_secret.to_string()),
-                endpoint_url: ep_opt,
-                model_id: model_opt,
-            },
-        );
     }
 
     // 3. Include BYOS custom gateway when configured with explicit endpointUrl (even without bearer token)
@@ -830,20 +1032,30 @@ fn execute_react_tool(
     tool_name: &str,
     args: &serde_json::Value,
 ) -> (String, Vec<serde_json::Value>) {
-    use mcp_gateway::McpWorkspaceBackend;
     use super::mcp_sqlite_backend::SqliteMcpWorkspaceBackend;
+    use mcp_gateway::McpWorkspaceBackend;
 
     let backend = SqliteMcpWorkspaceBackend::new(
         std::sync::Arc::clone(&state.registry),
         state.registry.pool().workspace_root(),
         tenant_id,
         (project_id != "standalone").then(|| project_id.to_string()),
+        "editor",
+        false,
     );
+    if let Err(err) = backend.authorize_capability(tool_name, args) {
+        return (
+            serde_json::to_string(&err)
+                .unwrap_or_else(|_| "{\"error\":\"CAPABILITY_FORBIDDEN\"}".to_string()),
+            Vec::new(),
+        );
+    }
     if backend.handles_tool(tool_name) {
         return match backend.call_tool(tool_name, args, None) {
             Ok((payload, _summary, ui_events)) => (payload.to_string(), ui_events),
             Err(err) => (
-                serde_json::to_string(&err).unwrap_or_else(|_| "{\"error\":\"mcp_tool_failed\"}".to_string()),
+                serde_json::to_string(&err)
+                    .unwrap_or_else(|_| "{\"error\":\"mcp_tool_failed\"}".to_string()),
                 Vec::new(),
             ),
         };
@@ -904,9 +1116,14 @@ fn build_autonomous_react_contract() -> &'static str {
      ```tool_call\n{\"tool\":\"...\",\"args\":{...}}\n```\n\
      CREATIVE MOTION, PRIOR-ART & HTML5 CRAFT RULES:\n\
      1. Write crisp natural prose for humans first; put each `- ` bullet or `1.` numbered step on its own line (`\\n`). Never expose SSOT/OKLCH/WCAG/BYOS jargon in user-facing copy.\n\
-     2. For flagship showcases, landing pages, or new app architectures, proactively invoke `cowok_discover` for BOTH design lessons/recipes (`08-web-motion-choreography-and-scroll`, `09-visual-signatures-svg-canvas-3d`) AND `awesome-re` / `references` prior-art inspirations before sketching or rendering.\n\
-     3. Keep complete HTML5 prototypes concise (`<= 28 KiB`, ~450-600 lines max, single-line CSS rules, concise inline SVGs) inside one ```html ... ``` fenced block that MUST finish cleanly with `</html>` and closing ```` ``` ```` without truncation, zero `<script>`, zero inline `on*`.\n\
-     4. Build expressive kinetic craft using `<div data-cowok-motion=\"scroll-progress\">`, hero `<canvas data-cowok-motion=\"constellation|aurora\">`, SVG animated data-flow `<svg data-cowok-motion=\"beam\">` (`<marker>` arrows + `stroke-dasharray`), `<section data-cowok-motion=\"tilt-3d\">` flagship stage, `<article data-cowok-motion=\"spotlight|glow-border\">` Bento cards, `reveal-up` / `stagger`, animated `counter` (`data-cowok-target`), `parallax`, seamless `marquee`, `tabs`, and `pricing-toggle` inside Warm Paper Light Mode (`--bg-canvas:#F7F5F0; --bg-surface:#FFFDFC; --text-primary:#081E3A; --text-secondary:#475569; --border-default:#E2DDD3; --action-primary:#0057FF; --action-agent:#E89A35`) unless Dark/Night requested, with `@media (max-width: 900px)` zero horizontal overflow."
+     2. For flagship showcases, landing pages, or new app architectures, proactively invoke `cowok_discover` for BOTH design lessons/recipes (`08-web-motion-choreography-and-scroll`, `09-visual-signatures-svg-canvas-3d`, `14-creative-direction-and-anti-template-craft`, `15-combinatorial-brainstorming-and-kinetic-choreography`) AND `awesome-re` / `references` prior-art inspirations before sketching or rendering.\n\
+     3. Keep complete HTML5 prototypes concise (`<= 28 KiB`, ~450-600 lines max, single-line CSS rules, concise inline SVGs) inside one ```html ... ``` fenced block that MUST finish cleanly with `</html>` and closing ```` ``` ```` without truncation, zero `<script>`, zero inline `on*`. For multi-slide Presentations / Pitch Decks, wrap EVERY slide in its own `<section class=\"slide\" data-slide-id=\"slide-N\"><h2>...</h2>...</section>` element inside the HTML document so all slides render cleanly across HTML/PDF/PPTX exports.\n\
+     4. INTERACTIVE PAIRING & MOBILE NAV CONTRACTS (ENFORCED BY QC LINTER):\n\
+        - Every `[data-cowok-tab=\"id\"]` MUST have a matching `[data-cowok-tab-panel=\"id\"]` inside the same `[data-cowok-motion=\"tabs\"]` container.\n\
+        - Every `[data-cowok-modal-open=\"id\"]` MUST have a matching `<div data-cowok-modal=\"id\" hidden>` with a `[data-cowok-modal-close]` button.\n\
+        - `button[data-cowok-motion=\"hyperframes-play\"]` MUST be paired with `<input type=\"range\" data-cowok-motion=\"hyperframes-scrubber\" role=\"slider\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"0\">` and >= 2 `[data-cowok-frame]` panels.\n\
+        - Topbar `.nav-links` MUST wrap cleanly (`flex-wrap: wrap`) or collapse cleanly under `@media (max-width: 900px)` so mobile `390px` has `scrollWidth <= clientWidth` (`0px` horizontal overflow).\n\
+     5. Build expressive kinetic craft using `<div data-cowok-motion=\"scroll-progress\">`, hero `<canvas data-cowok-motion=\"constellation|aurora\">`, SVG animated data-flow `<svg data-cowok-motion=\"beam\">` (`<marker>` arrows + `stroke-dasharray`), `<section data-cowok-motion=\"tilt-3d\">` flagship stage, `<article data-cowok-motion=\"spotlight|glow-border\">` Bento cards, `reveal-up` / `stagger`, animated `counter` (`data-cowok-target`), `parallax`, seamless `marquee`, `tabs`, and `pricing-toggle` inside Warm Paper Light Mode (`--bg-canvas:#F7F5F0; --bg-surface:#FFFDFC; --text-primary:#081E3A; --text-secondary:#475569; --border-default:#E2DDD3; --action-primary:#0057FF; --action-agent:#0EA5E9`) unless Dark/Night requested, with `@media (max-width: 900px)` zero horizontal overflow."
 }
 
 fn is_unclosed_html_fence(raw: &str) -> bool {
@@ -925,7 +1142,10 @@ fn sanitize_raw_tool_call_only_reply(raw: &str, react_trace: &[ReactTraceStep]) 
     }
     let steps_note = react_trace
         .iter()
-        .filter(|s| s.phase == "observation" && s.tool_name.as_deref() != Some("get_app_state+read_hidden_specs"))
+        .filter(|s| {
+            s.phase == "observation"
+                && s.tool_name.as_deref() != Some("get_app_state+read_hidden_specs")
+        })
         .map(|s| {
             format!(
                 "- **{}**: {}",
@@ -1011,6 +1231,45 @@ async fn execute_byos_adapter(
         }
     };
 
+    let st_acct = state.clone();
+    let tid_acct = tenant_id.to_string();
+    let adapter_acct = chosen_adapter.clone();
+    let active_byos_account = tokio::task::spawn_blocking(move || {
+        load_active_byos_account_for_adapter(&st_acct, &tid_acct, &adapter_acct)
+    })
+    .await
+    .ok()
+    .flatten();
+
+    if let Some(ref acc) = active_byos_account {
+        let now_ms = Utc::now().timestamp_millis();
+        if let Some(until_ms) = acc.cooldown_until.filter(|u| *u > now_ms) {
+            let retry_secs = ((until_ms - now_ms) / 1000).max(1);
+            let mut resp = error_response(
+                StatusCode::TOO_MANY_REQUESTS,
+                "RATE_LIMIT",
+                &format!(
+                    "Active BYOS account '{}' ({}) is in 429 cooldown (ManualOnly); switch account manually or retry in {retry_secs}s",
+                    acc.account_label, chosen_adapter
+                ),
+                Some("adapterId".to_string()),
+                Some(serde_json::json!({
+                    "reason": "BYOS_ACCOUNT_COOLDOWN",
+                    "adapterId": chosen_adapter,
+                    "accountId": acc.id,
+                    "accountLabel": acc.account_label,
+                    "cooldownUntil": until_ms,
+                    "retryAfterSecs": retry_secs,
+                })),
+                request_id,
+            );
+            if let Ok(hv) = retry_secs.to_string().parse() {
+                resp.headers_mut().insert("retry-after", hv);
+            }
+            return resp;
+        }
+    }
+
     let mut react_trace: Vec<ReactTraceStep> = Vec::new();
     let mut collected_ui_events: Vec<serde_json::Value> = Vec::new();
     let mut active_prompt = prompt;
@@ -1033,6 +1292,133 @@ async fn execute_byos_adapter(
         }
         active_prompt.push_str(build_autonomous_react_contract());
     }
+
+    let resolved_model_id: Option<String> = if chosen_adapter == "echo-test" {
+        model_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|m| m.split_once(':').map(|(_, r)| r).unwrap_or(m).to_string())
+    } else {
+        let adapter_for_models = chosen_adapter.clone();
+        let tid_for_models = tenant_id.to_string();
+        let pk_for_models = active_byos_account.as_ref().map(|a| a.profile_key.clone());
+        let discovery = tokio::task::spawn_blocking(move || {
+            super::doctor_usage::discover_live_models_for_cli_with_profile(
+                &adapter_for_models,
+                Some(&tid_for_models),
+                pk_for_models.as_deref(),
+            )
+        })
+        .await;
+        let live_models = match discovery {
+            Ok(Ok(list)) if !list.is_empty() => list,
+            Ok(Ok(_)) => {
+                let reason = format!(
+                    "LIVE_MODEL_DISCOVERY_FAILED({chosen_adapter}): CLI returned 0 live models"
+                );
+                return error_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "NO_LIVE_MODELS_DISCOVERED",
+                    &reason,
+                    Some("modelId".to_string()),
+                    Some(serde_json::json!({
+                        "reason": "NO_LIVE_MODELS_DISCOVERED",
+                        "adapterId": chosen_adapter,
+                        "detail": reason,
+                    })),
+                    request_id,
+                );
+            }
+            Ok(Err(reason)) => {
+                return error_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "NO_LIVE_MODELS_DISCOVERED",
+                    &reason,
+                    Some("modelId".to_string()),
+                    Some(serde_json::json!({
+                        "reason": "NO_LIVE_MODELS_DISCOVERED",
+                        "adapterId": chosen_adapter,
+                        "detail": reason,
+                    })),
+                    request_id,
+                );
+            }
+            Err(join_err) => {
+                let reason = format!("LIVE_MODEL_DISCOVERY_FAILED({chosen_adapter}): worker task panicked: {join_err}");
+                return error_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "NO_LIVE_MODELS_DISCOVERED",
+                    &reason,
+                    Some("modelId".to_string()),
+                    Some(serde_json::json!({
+                        "reason": "NO_LIVE_MODELS_DISCOVERED",
+                        "adapterId": chosen_adapter,
+                        "detail": reason,
+                    })),
+                    request_id,
+                );
+            }
+        };
+        let live_stripped: Vec<String> = live_models
+            .iter()
+            .map(|m| {
+                m.id.split_once(':')
+                    .map(|(_, r)| r)
+                    .unwrap_or(&m.id)
+                    .to_string()
+            })
+            .collect();
+        if let Some(req_m) = model_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let needle = req_m
+                .split_once(':')
+                .map(|(_, r)| r)
+                .unwrap_or(req_m)
+                .trim();
+            let matched = live_models.iter().find(|m| {
+                let stripped = m.id.split_once(':').map(|(_, r)| r).unwrap_or(&m.id);
+                stripped.eq_ignore_ascii_case(needle) || m.id.eq_ignore_ascii_case(req_m)
+            });
+            let Some(m_dto) = matched else {
+                return error_response(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "MODEL_NOT_AVAILABLE_IN_CLI",
+                    &format!(
+                        "Requested model '{req_m}' is not available in live BYOS CLI '{chosen_adapter}'. Live available models: [{}]",
+                        live_stripped.join(", ")
+                    ),
+                    Some("modelId".to_string()),
+                    Some(serde_json::json!({
+                        "reason": "MODEL_NOT_AVAILABLE_IN_CLI",
+                        "adapterId": chosen_adapter,
+                        "requestedModel": req_m,
+                        "availableModels": live_stripped,
+                    })),
+                    request_id,
+                );
+            };
+            Some(
+                m_dto
+                    .id
+                    .split_once(':')
+                    .map(|(_, r)| r)
+                    .unwrap_or(&m_dto.id)
+                    .to_string(),
+            )
+        } else {
+            let rec = live_models
+                .iter()
+                .find(|m| m.recommended)
+                .unwrap_or(&live_models[0]);
+            Some(
+                rec.id
+                    .split_once(':')
+                    .map(|(_, r)| r)
+                    .unwrap_or(&rec.id)
+                    .to_string(),
+            )
+        }
+    };
 
     let total_budget_ms = if chosen_adapter == "agy" {
         timeout_ms.max(240_000)
@@ -1066,7 +1452,7 @@ async fn execute_byos_adapter(
         let mut spec = match CliAdapterRegistry::build_sandbox_spec(
             &chosen_adapter,
             transport_prompt,
-            model_id.as_deref(),
+            resolved_model_id.as_deref(),
             round_timeout,
             None,
         ) {
@@ -1102,14 +1488,24 @@ async fn execute_byos_adapter(
             .filter(|s| !s.is_empty() && s != "auto" && s != "default")
         {
             match chosen_adapter.as_str() {
-                "claude" if matches!(eff_raw.as_str(), "low" | "medium" | "high" | "xhigh" | "max") => {
+                "claude"
+                    if matches!(
+                        eff_raw.as_str(),
+                        "low" | "medium" | "high" | "xhigh" | "max"
+                    ) =>
+                {
                     spec.args.push("--effort".to_string());
                     spec.args.push(eff_raw);
                 }
-                "agy" if matches!(eff_raw.as_str(), "low" | "medium" | "high" | "xhigh" | "max") => {
-                    let model_lower = model_id
+                "agy"
+                    if matches!(
+                        eff_raw.as_str(),
+                        "low" | "medium" | "high" | "xhigh" | "max"
+                    ) =>
+                {
+                    let model_lower = resolved_model_id
                         .as_deref()
-                        .unwrap_or("gemini-4-neon-high")
+                        .unwrap_or("")
                         .to_ascii_lowercase();
                     let already_has_effort = model_lower.ends_with("-low")
                         || model_lower.ends_with("-medium")
@@ -1135,11 +1531,65 @@ async fn execute_byos_adapter(
             }
         }
 
+        if let Some(ref acc) = active_byos_account {
+            spec.extra_env.push((
+                "COWOK_BYOS_ACCOUNT_ID".to_string(),
+                Zeroizing::new(acc.id.clone()),
+            ));
+            spec.extra_env.push((
+                "COWOK_BYOS_ACCOUNT_LABEL".to_string(),
+                Zeroizing::new(acc.account_label.clone()),
+            ));
+            spec.extra_env.push((
+                "COWOK_BYOS_PROFILE_KEY".to_string(),
+                Zeroizing::new(acc.profile_key.clone()),
+            ));
+            spec.extra_env.push((
+                "COWOK_BYOS_ISOLATION_MODE".to_string(),
+                Zeroizing::new(acc.profile_isolation_mode.clone()),
+            ));
+            spec.extra_env.push((
+                "COWOK_BYOS_CREDENTIAL_REF".to_string(),
+                Zeroizing::new(acc.credential_ref.clone()),
+            ));
+            if let Some(home_dir) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
+                if let Ok(Some((env_k, env_v))) = bot_fleet::runtime_profile_env_override_for_tenant(
+                    &home_dir,
+                    tenant_id,
+                    &chosen_adapter,
+                    &acc.profile_key,
+                ) {
+                    spec.extra_env
+                        .push((env_k.to_string(), Zeroizing::new(env_v)));
+                }
+            }
+        } else if let Some(home_dir) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
+            if let Ok(Some((env_k, env_v))) = bot_fleet::runtime_profile_env_override_for_tenant(
+                &home_dir,
+                tenant_id,
+                &chosen_adapter,
+                "default",
+            ) {
+                spec.extra_env
+                    .push((env_k.to_string(), Zeroizing::new(env_v)));
+            }
+        }
+
         let round_session_id = if round == 0 {
             session_id.clone()
         } else {
             format!("{session_id}-r{round}")
         };
+        struct ByosInferenceGuard(Arc<std::sync::atomic::AtomicUsize>);
+        impl Drop for ByosInferenceGuard {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        state
+            .byos_active_inferences
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let _byos_inf_guard = ByosInferenceGuard(Arc::clone(&state.byos_active_inferences));
         let output = match PgidProcessSupervisor::execute_ephemeral(round_session_id, spec).await {
             Ok(out) => out,
             Err(e) => {
@@ -1164,12 +1614,43 @@ async fn execute_byos_adapter(
         };
         if let Some(err_detail) = agy_err {
             if parsed_agy_response.is_none() {
+                if is_rate_limit_error_text(&err_detail) {
+                    let st_cd = state.clone();
+                    let tid_cd = tenant_id.to_string();
+                    let pid_cd = chosen_adapter.clone();
+                    let until_ms = tokio::task::spawn_blocking(move || {
+                        persist_byos_account_rate_limit(&st_cd, &tid_cd, &pid_cd, 60, "HTTP_429")
+                    })
+                    .await
+                    .unwrap_or_else(|_| Utc::now().timestamp_millis() + 60_000);
+                    let mut resp = error_response(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "RATE_LIMIT",
+                        &err_detail,
+                        Some("adapterId".to_string()),
+                        Some(serde_json::json!({
+                            "reason": "BYOS_CLI_429_COOLDOWN",
+                            "adapterId": chosen_adapter,
+                            "cooldownUntil": until_ms,
+                            "retryAfterSecs": 60,
+                            "switchPolicy": "manual_only",
+                        })),
+                        request_id,
+                    );
+                    resp.headers_mut()
+                        .insert("retry-after", "60".parse().expect("valid retry-after"));
+                    return resp;
+                }
                 if round > 0 && !raw_text_owned.is_empty() {
                     react_trace.push(ReactTraceStep {
                         step: (react_trace.len() as u8).saturating_add(1),
                         phase: "verify".to_string(),
                         tool_name: Some("byos_agy".to_string()),
-                        summary: format!("Round {} errored: {}", round + 1, err_detail.chars().take(180).collect::<String>()),
+                        summary: format!(
+                            "Round {} errored: {}",
+                            round + 1,
+                            err_detail.chars().take(180).collect::<String>()
+                        ),
                         duration_ms: output.duration_ms,
                     });
                     break;
@@ -1199,7 +1680,43 @@ async fn execute_byos_adapter(
             }
         });
         let norm_round = PostExecutionNormalizer::normalize(&round_text);
-        if !output.timed_out && output.exit_code.is_some_and(|code| code != 0) && output.stdout.trim().is_empty() {
+        if !output.timed_out
+            && output.exit_code.is_some_and(|code| code != 0)
+            && output.stdout.trim().is_empty()
+        {
+            if is_rate_limit_error_text(&norm_round.normalized_content)
+                || is_rate_limit_error_text(&output.stderr)
+            {
+                let st_cd = state.clone();
+                let tid_cd = tenant_id.to_string();
+                let pid_cd = chosen_adapter.clone();
+                let until_ms = tokio::task::spawn_blocking(move || {
+                    persist_byos_account_rate_limit(&st_cd, &tid_cd, &pid_cd, 60, "HTTP_429")
+                })
+                .await
+                .unwrap_or_else(|_| Utc::now().timestamp_millis() + 60_000);
+                let mut resp = error_response(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "RATE_LIMIT",
+                    &norm_round
+                        .normalized_content
+                        .chars()
+                        .take(480)
+                        .collect::<String>(),
+                    Some("adapterId".to_string()),
+                    Some(serde_json::json!({
+                        "reason": "BYOS_CLI_429_COOLDOWN",
+                        "adapterId": chosen_adapter,
+                        "cooldownUntil": until_ms,
+                        "retryAfterSecs": 60,
+                        "switchPolicy": "manual_only",
+                    })),
+                    request_id,
+                );
+                resp.headers_mut()
+                    .insert("retry-after", "60".parse().expect("valid retry-after"));
+                return resp;
+            }
             if round > 0 && !raw_text_owned.is_empty() {
                 react_trace.push(ReactTraceStep {
                     step: (react_trace.len() as u8).saturating_add(1),
@@ -1220,7 +1737,11 @@ async fn execute_byos_adapter(
                     output.exit_code.unwrap_or(-1)
                 )
             } else {
-                norm_round.normalized_content.chars().take(480).collect::<String>()
+                norm_round
+                    .normalized_content
+                    .chars()
+                    .take(480)
+                    .collect::<String>()
             };
             return error_response(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -1286,7 +1807,8 @@ async fn execute_byos_adapter(
         }
 
         let verify_step_num = (react_trace.len() as u8).saturating_add(1);
-        let (preview_opt, verify_step) = extract_and_verify_preview_html(&raw_text_owned, verify_step_num);
+        let (preview_opt, verify_step) =
+            extract_and_verify_preview_html(&raw_text_owned, verify_step_num);
         if preview_opt.is_none()
             && is_unclosed_html_fence(&raw_text_owned)
             && enable_react
@@ -1472,46 +1994,46 @@ pub async fn handle_bot_fleet_execute(
             );
         }
     };
-    let (inferred_prefix, cleaned_model_id): (Option<String>, Option<String>) =
-        match req.model_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(raw) => {
-                if let Some((pfx, rest)) = raw.split_once(':') {
-                    let pfx_low = pfx.trim().to_ascii_lowercase();
-                    let rest_trim = rest.trim();
-                    if matches!(
-                        pfx_low.as_str(),
-                        "gemini"
-                            | "google"
-                            | "claude"
-                            | "anthropic"
-                            | "openai"
-                            | "codex"
-                            | "deepseek"
-                            | "openrouter"
-                            | "byos"
-                            | "ollama"
-                            | "agy"
-                            | "opencode"
-                            | "qwen"
-                            | "pi"
-                            | "copilot"
-                            | "cursor"
-                    ) && !rest_trim.is_empty()
-                    {
-                        if pfx_low == "ollama" {
-                            (Some(pfx_low), Some(rest_trim.to_string()))
-                        } else {
-                            (Some(pfx_low), Some(rest_trim.to_string()))
-                        }
-                    } else {
-                        (None, Some(raw.to_string()))
-                    }
+    let (inferred_prefix, cleaned_model_id): (Option<String>, Option<String>) = match req
+        .model_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => {
+            if let Some((pfx, rest)) = raw.split_once(':') {
+                let pfx_low = pfx.trim().to_ascii_lowercase();
+                let rest_trim = rest.trim();
+                if matches!(
+                    pfx_low.as_str(),
+                    "gemini"
+                        | "google"
+                        | "claude"
+                        | "anthropic"
+                        | "openai"
+                        | "codex"
+                        | "deepseek"
+                        | "openrouter"
+                        | "byos"
+                        | "ollama"
+                        | "agy"
+                        | "opencode"
+                        | "qwen"
+                        | "pi"
+                        | "copilot"
+                        | "cursor"
+                ) && !rest_trim.is_empty()
+                {
+                    (Some(pfx_low), Some(rest_trim.to_string()))
                 } else {
                     (None, Some(raw.to_string()))
                 }
+            } else {
+                (None, Some(raw.to_string()))
             }
-            None => (None, None),
-        };
+        }
+        None => (None, None),
+    };
 
     let effective_provider_id = req
         .provider_id
@@ -1594,41 +2116,58 @@ pub async fn handle_bot_fleet_execute(
     let pid_meta = resolved_project_id.clone();
     let sid_meta = safe_session_id.clone();
     let prompt_meta = prompt.to_string();
-    let (model_registry, cache_hints, compiled_zone2_dynamic, compiled_byos_prompt, skill_trace) =
-        tokio::task::spawn_blocking(move || {
-            let models = load_tenant_model_registry(&state_meta, &tid_meta);
-            let history = load_session_conversation_history(&state_meta, &tid_meta, &pid_meta, &sid_meta);
-            let (catalog_sha, compiled, trace) = compile_orchestrator_turn_prompt_with_trace(
-                &state_meta,
-                &tid_meta,
-                &pid_meta,
-                &prompt_meta,
-                history,
-            );
-            let zone2_dynamic = compiled.zone2_dynamic_tail.clone();
-            let byos_full = format!(
-                "{}\n\n{}",
-                compiled.zone1_static_prefix, compiled.zone2_turn_tail
-            );
-            let hints = PromptCacheHints {
-                project_id: pid_meta,
-                catalog_sha256: catalog_sha,
-                zone1_static_prefix: Some(compiled.zone1_static_prefix),
-                cached_content_name: None,
-                history_breakpoint_block: compiled.history_breakpoint_block,
-            };
-            (models, hints, zone2_dynamic, byos_full, Some(trace))
-        })
-        .await
-        .unwrap_or_else(|_| {
-            (
-                Vec::new(),
-                PromptCacheHints::default(),
-                prompt.to_string(),
-                prompt.to_string(),
-                None,
-            )
-        });
+    let (
+        model_registry,
+        cache_hints,
+        compiled_zone2_dynamic,
+        compiled_byos_prompt,
+        skill_trace,
+        allow_cross_provider_failover,
+    ) = tokio::task::spawn_blocking(move || {
+        let models = load_tenant_model_registry(&state_meta, &tid_meta);
+        let history =
+            load_session_conversation_history(&state_meta, &tid_meta, &pid_meta, &sid_meta);
+        let allow_cross =
+            super::decision::load_cross_provider_failover_pref(&state_meta, &tid_meta, &pid_meta);
+        let (catalog_sha, compiled, trace) = compile_orchestrator_turn_prompt_with_trace(
+            &state_meta,
+            &tid_meta,
+            &pid_meta,
+            &prompt_meta,
+            history,
+        );
+        let zone2_dynamic = compiled.zone2_dynamic_tail.clone();
+        let byos_full = format!(
+            "{}\n\n{}",
+            compiled.zone1_static_prefix, compiled.zone2_turn_tail
+        );
+        let hints = PromptCacheHints {
+            project_id: pid_meta,
+            catalog_sha256: catalog_sha,
+            zone1_static_prefix: Some(compiled.zone1_static_prefix),
+            cached_content_name: None,
+            history_breakpoint_block: compiled.history_breakpoint_block,
+        };
+        (
+            models,
+            hints,
+            zone2_dynamic,
+            byos_full,
+            Some(trace),
+            allow_cross,
+        )
+    })
+    .await
+    .unwrap_or_else(|_| {
+        (
+            Vec::new(),
+            PromptCacheHints::default(),
+            prompt.to_string(),
+            prompt.to_string(),
+            None,
+            false,
+        )
+    });
 
     let explicit_byos = mode == "byos" || (mode == "auto" && req.adapter_id.is_some());
 
@@ -1665,7 +2204,7 @@ pub async fn handle_bot_fleet_execute(
             compiled_byos_prompt
         };
         let effective_byos_timeout = if chosen_adapter == "agy" {
-            timeout_ms.max(180_000).min(MAX_TIMEOUT_MS)
+            timeout_ms.clamp(180_000, MAX_TIMEOUT_MS)
         } else {
             timeout_ms
         };
@@ -1698,13 +2237,14 @@ pub async fn handle_bot_fleet_execute(
     // credential exists for that provider in `auto` mode, dispatch directly to the matching BYOS CLI adapter.
     if mode == "auto" {
         if let Some(ref pfx) = inferred_prefix {
-            let has_matching_byok = creds.iter().any(|c| {
-                canonical_provider_id(&c.provider_id) == canonical_provider_id(pfx)
-            });
+            let has_matching_byok = creds
+                .iter()
+                .any(|c| canonical_provider_id(&c.provider_id) == canonical_provider_id(pfx));
             let is_cli_only_prefix = matches!(
                 pfx.as_str(),
                 "codex" | "opencode" | "qwen" | "pi" | "copilot" | "cursor" | "agy"
-            ) || (!has_matching_byok && matches!(pfx.as_str(), "claude" | "gemini"));
+            ) || (!has_matching_byok
+                && matches!(pfx.as_str(), "claude" | "gemini"));
             if is_cli_only_prefix {
                 let target_adapter = pfx.clone();
                 let ready_match = tokio::task::spawn_blocking(move || {
@@ -1725,7 +2265,7 @@ pub async fn handle_bot_fleet_execute(
                         compiled_byos_prompt
                     };
                     let effective_byos_timeout = if chosen_adapter == "agy" {
-                        timeout_ms.max(180_000).min(MAX_TIMEOUT_MS)
+                        timeout_ms.clamp(180_000, MAX_TIMEOUT_MS)
                     } else {
                         timeout_ms
                     };
@@ -1749,14 +2289,71 @@ pub async fn handle_bot_fleet_execute(
         }
     }
 
-    // In mode == "auto", if no BYOK creds exist, automatically fall back to first ready BYOS CLI adapter (M-04)
+    // In mode == "auto", if no BYOK creds exist, fall back to a ready BYOS CLI adapter while
+    // respecting active `byos_accounts` rows and cooldowns (preferring active non-cooling accounts).
     if creds.is_empty() {
         if mode == "auto" {
-            let ready_adapter = tokio::task::spawn_blocking(|| {
-                CliAdapterRegistry::probe_all()
+            let state_fb = state.clone();
+            let tid_fb = tenant_id.clone();
+            let ready_adapter = tokio::task::spawn_blocking(move || {
+                let now_ms = Utc::now().timestamp_millis();
+                let cd_tracker = gateway_cooldowns();
+                let ready_list: Vec<_> = CliAdapterRegistry::probe_all()
                     .into_iter()
-                    .find(|a| a.sandbox_ready)
-                    .map(|a| a.id)
+                    .filter(|a| a.sandbox_ready)
+                    .collect();
+
+                let is_cooling = |adapter_id: &str, active: Option<&ActiveByosAccountBinding>| -> bool {
+                    let canon = bot_fleet::canonical_byos_flagship_provider_id(adapter_id);
+                    let gw_cool = cd_tracker
+                        .remaining_cooldown_secs(&tid_fb, adapter_id)
+                        .is_some()
+                        || (canon != adapter_id
+                            && cd_tracker
+                                .remaining_cooldown_secs(&tid_fb, &canon)
+                                .is_some());
+                    let db_cool = active
+                        .and_then(|acc| acc.cooldown_until)
+                        .is_some_and(|until| until > now_ms);
+                    gw_cool || db_cool
+                };
+
+                // First preference: an adapter with an active `byos_accounts` row that is not cooling down.
+                for adapter in &ready_list {
+                    let active = load_active_byos_account_for_adapter(&state_fb, &tid_fb, &adapter.id);
+                    if active.is_some() && !is_cooling(&adapter.id, active.as_ref()) {
+                        return Some(adapter.id.clone());
+                    }
+                }
+                // Second preference: any ready adapter not cooling down (and not explicitly left with
+                // only inactive accounts after ManualOnly delete).
+                let conn_opt = state_fb.registry.pool().connection().ok();
+                for adapter in &ready_list {
+                    let canon = bot_fleet::canonical_byos_flagship_provider_id(&adapter.id);
+                    let has_only_inactive_rows = conn_opt.as_ref().is_some_and(|conn| {
+                        let total: i64 = conn
+                            .query_row(
+                                "SELECT COUNT(*) FROM byos_accounts
+                                 WHERE tenant_id = ?1 AND (provider_id = ?2 OR provider_id = ?3)",
+                                params![tid_fb, adapter.id, canon],
+                                |r| r.get(0),
+                            )
+                            .unwrap_or(0);
+                        let active_cnt: i64 = conn
+                            .query_row(
+                                "SELECT COUNT(*) FROM byos_accounts
+                                 WHERE tenant_id = ?1 AND (provider_id = ?2 OR provider_id = ?3) AND is_active = 1",
+                                params![tid_fb, adapter.id, canon],
+                                |r| r.get(0),
+                            )
+                            .unwrap_or(0);
+                        total > 0 && active_cnt == 0
+                    });
+                    if !has_only_inactive_rows && !is_cooling(&adapter.id, None) {
+                        return Some(adapter.id.clone());
+                    }
+                }
+                None
             })
             .await
             .ok()
@@ -1764,8 +2361,15 @@ pub async fn handle_bot_fleet_execute(
             if let Some(chosen_adapter) = ready_adapter {
                 let byos_payload = if chosen_adapter == "echo-test" {
                     prompt.to_string()
+                } else if chosen_adapter == "agy" {
+                    compiled_zone2_dynamic.clone()
                 } else {
                     compiled_byos_prompt
+                };
+                let effective_byos_timeout = if chosen_adapter == "agy" {
+                    timeout_ms.clamp(180_000, MAX_TIMEOUT_MS)
+                } else {
+                    timeout_ms
                 };
                 return execute_byos_adapter(
                     &state,
@@ -1777,7 +2381,7 @@ pub async fn handle_bot_fleet_execute(
                     cleaned_model_id,
                     req.reasoning_effort,
                     byos_payload,
-                    timeout_ms,
+                    effective_byos_timeout,
                     skill_trace,
                     request_id,
                 )
@@ -1794,7 +2398,9 @@ pub async fn handle_bot_fleet_execute(
         );
     }
 
-    let router = ByokGatewayRouter::new(gateway_cooldowns()).with_model_registry(model_registry);
+    let router = ByokGatewayRouter::new(gateway_cooldowns())
+        .with_cross_provider_failover(allow_cross_provider_failover)
+        .with_model_registry(model_registry);
     let mut react_trace: Vec<ReactTraceStep> = Vec::new();
     let mut collected_ui_events: Vec<serde_json::Value> = Vec::new();
     let mut active_zone2 = compiled_zone2_dynamic;
@@ -1826,9 +2432,24 @@ pub async fn handle_bot_fleet_execute(
     for round in 0..MAX_REACT_ROUNDS {
         let remaining_ms = timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64);
         if round > 0 && remaining_ms < 8_000 {
+            let step_num = (react_trace.len() as u8).saturating_add(1);
+            react_trace.push(ReactTraceStep {
+                step: step_num,
+                phase: "error".to_string(),
+                tool_name: None,
+                summary: format!(
+                    "Remaining budget ({remaining_ms}ms) below 8000ms threshold before round {}",
+                    round + 1
+                ),
+                duration_ms: loop_start.elapsed().as_millis() as u64,
+            });
             break;
         }
-        let turn_timeout = if round == 0 { timeout_ms } else { remaining_ms };
+        let turn_timeout = if timeout_ms <= 30_000 {
+            remaining_ms
+        } else {
+            remaining_ms.min(120_000)
+        };
         match router
             .execute_with_failover_and_options(
                 &tenant_id,
@@ -1845,7 +2466,8 @@ pub async fn handle_bot_fleet_execute(
             Ok(res) => {
                 total_duration_ms = total_duration_ms.saturating_add(res.duration_ms);
                 if round + 1 < MAX_REACT_ROUNDS {
-                    if let Some((tool_name, tool_args)) = extract_react_tool_call(&res.raw_content) {
+                    if let Some((tool_name, tool_args)) = extract_react_tool_call(&res.raw_content)
+                    {
                         let step_idx = (react_trace.len() as u8).saturating_add(1);
                         react_trace.push(ReactTraceStep {
                             step: step_idx,
@@ -1860,10 +2482,18 @@ pub async fn handle_bot_fleet_execute(
                         let tname_clone = tool_name.clone();
                         let t0_tool = std::time::Instant::now();
                         let (tool_out, mut new_evts) = tokio::task::spawn_blocking(move || {
-                            execute_react_tool(&st_tool, &tid_tool, &pid_tool, &tname_clone, &tool_args)
+                            execute_react_tool(
+                                &st_tool,
+                                &tid_tool,
+                                &pid_tool,
+                                &tname_clone,
+                                &tool_args,
+                            )
                         })
                         .await
-                        .unwrap_or_else(|_| ("{\"error\":\"tool_worker_failed\"}".to_string(), Vec::new()));
+                        .unwrap_or_else(|_| {
+                            ("{\"error\":\"tool_worker_failed\"}".to_string(), Vec::new())
+                        });
                         collected_ui_events.append(&mut new_evts);
                         react_trace.push(ReactTraceStep {
                             step: step_idx.saturating_add(1),
@@ -1899,7 +2529,8 @@ pub async fn handle_bot_fleet_execute(
                     react_trace.push(vs.clone());
                     if sanitizer_failed
                         && round + 1 < MAX_REACT_ROUNDS
-                        && timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64) > 20_000
+                        && timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64)
+                            > 20_000
                     {
                         active_zone2.push_str(&format!(
                             "\n\n[PREVIEW_SANITIZER_FEEDBACK]\nYour HTML prototype failed Live Preview sanitization: {}.\nFix the disallowed construct (no `<script>`, no `on*`, valid semantic SVG/CSS) and emit your complete fixed response now.",
@@ -1908,10 +2539,61 @@ pub async fn handle_bot_fleet_execute(
                         continue;
                     }
                 }
+                if let Some(ref clean_html) = preview_opt {
+                    let contract_defects =
+                        html_forge::export_bundler::check_export_interactive_contracts(clean_html);
+                    if !contract_defects.is_empty()
+                        && round + 1 < MAX_REACT_ROUNDS
+                        && timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64)
+                            > 20_000
+                    {
+                        let t0_ic = std::time::Instant::now();
+                        let defects_summary: Vec<String> = contract_defects
+                            .iter()
+                            .take(6)
+                            .map(|d| format!("{} ({}): {}", d.selector, d.control_kind, d.message))
+                            .collect();
+                        react_trace.push(ReactTraceStep {
+                            step: (react_trace.len() as u8).saturating_add(1),
+                            phase: "verify".to_string(),
+                            tool_name: Some("check_export_interactive_contracts".to_string()),
+                            summary: format!(
+                                "Found {} interactive pairing defect(s): {}",
+                                contract_defects.len(),
+                                defects_summary
+                                    .join(" | ")
+                                    .chars()
+                                    .take(200)
+                                    .collect::<String>()
+                            ),
+                            duration_ms: t0_ic.elapsed().as_millis() as u64,
+                        });
+                        verified_preview_html = Some(clean_html.clone());
+                        active_zone2.push_str(&format!(
+                            "\n\n[PREVIEW_INTERACTIVE_CONTRACT_FEEDBACK]\n\
+                             Your HTML prototype failed interactive control pairing & mobile 390px readiness checks ({} defect(s)):\n- {}\n\
+                             Also verify mobile `@media (max-width: 900px)` sets `flex-wrap: wrap` on `.nav-links`/header so 390px viewport has 0px horizontal overflow.\n\
+                             Repair every missing `[data-cowok-tab-panel]`, `[data-cowok-modal]`, or `hyperframes-scrubber` + `[data-cowok-frame]` target and emit your complete updated ```html ... ``` prototype now.",
+                            contract_defects.len(),
+                            defects_summary.join("\n- ")
+                        ));
+                        continue;
+                    }
+                }
                 verified_preview_html = preview_opt;
                 break;
             }
             Err(e) => {
+                if round > 0 {
+                    let step_num = (react_trace.len() as u8).saturating_add(1);
+                    react_trace.push(ReactTraceStep {
+                        step: step_num,
+                        phase: "error".to_string(),
+                        tool_name: None,
+                        summary: format!("LLM round {} failed: {e}", round + 1),
+                        duration_ms: loop_start.elapsed().as_millis() as u64,
+                    });
+                }
                 last_err = Some(e);
                 break;
             }
@@ -1920,7 +2602,15 @@ pub async fn handle_bot_fleet_execute(
 
     match final_res {
         Some(res) => {
-            let norm = PostExecutionNormalizer::normalize(&res.raw_content);
+            if res.cooldown_applied {
+                persist_live_gateway_cooldowns_for_tenant(&state, &tenant_id);
+            }
+            let safe_content = if res.raw_content.trim().starts_with("```tool_call") {
+                sanitize_raw_tool_call_only_reply(&res.raw_content, &react_trace)
+            } else {
+                res.raw_content
+            };
+            let norm = PostExecutionNormalizer::normalize(&safe_content);
             ok_response(
                 BotFleetExecuteData {
                     execution_id,
@@ -1950,43 +2640,46 @@ pub async fn handle_bot_fleet_execute(
         None => match last_err.unwrap_or_else(|| {
             BotFleetError::NoConfiguredProvider("BYOK execution returned no result".into())
         }) {
-        BotFleetError::RateLimitedOrUnavailable {
-            message,
-            cooldown_applied,
-            failover_providers,
-            retry_after_secs,
-        } => {
-            let err_code = if cooldown_applied {
-                "STORAGE_BUSY"
-            } else {
-                "UPSTREAM_PROVIDER_ERROR"
-            };
-            let retry_hdr = retry_after_secs.unwrap_or(5).max(1).to_string();
-            let mut resp = error_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                err_code,
-                &message,
-                Some("providerId".to_string()),
-                Some(serde_json::json!({
-                    "reason": if cooldown_applied { "RATE_LIMITED_OR_UNAVAILABLE" } else { "UPSTREAM_PROVIDER_ERROR" },
-                    "cooldownApplied": cooldown_applied,
-                    "failoverProviders": failover_providers,
-                })),
-                request_id,
-            );
-            if let Ok(hv) = retry_hdr.parse() {
-                resp.headers_mut().insert("retry-after", hv);
+            BotFleetError::RateLimitedOrUnavailable {
+                message,
+                cooldown_applied,
+                failover_providers,
+                retry_after_secs,
+            } => {
+                if cooldown_applied {
+                    persist_live_gateway_cooldowns_for_tenant(&state, &tenant_id);
+                }
+                let err_code = if cooldown_applied {
+                    "STORAGE_BUSY"
+                } else {
+                    "UPSTREAM_PROVIDER_ERROR"
+                };
+                let retry_hdr = retry_after_secs.unwrap_or(5).max(1).to_string();
+                let mut resp = error_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    err_code,
+                    &message,
+                    Some("providerId".to_string()),
+                    Some(serde_json::json!({
+                        "reason": if cooldown_applied { "RATE_LIMITED_OR_UNAVAILABLE" } else { "UPSTREAM_PROVIDER_ERROR" },
+                        "cooldownApplied": cooldown_applied,
+                        "failoverProviders": failover_providers,
+                    })),
+                    request_id,
+                );
+                if let Ok(hv) = retry_hdr.parse() {
+                    resp.headers_mut().insert("retry-after", hv);
+                }
+                resp
             }
-            resp
-        }
-        e => error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "INTERNAL_ERROR",
-            &e.to_string(),
-            None,
-            None,
-            request_id,
-        ),
+            e => error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                &e.to_string(),
+                None,
+                None,
+                request_id,
+            ),
         },
     }
 }
@@ -2000,4 +2693,19 @@ pub fn build_bot_fleet_router() -> Router<DaemonAppState> {
             "/api/v1/bot-fleet/providers/status",
             get(handle_get_bot_fleet_providers_status),
         )
+}
+
+#[cfg(test)]
+mod t7_and_cooldown_tests {
+    use super::*;
+
+    #[test]
+    fn t7_autonomous_react_contract_has_no_hardcoded_amber_e89a35() {
+        let contract = build_autonomous_react_contract();
+        assert!(
+            !contract.contains("#E89A35") && !contract.contains("#e89a35"),
+            "bot_fleet autonomous contract must not hardcode amber #E89A35"
+        );
+        assert!(contract.contains("--action-agent:#0EA5E9"));
+    }
 }

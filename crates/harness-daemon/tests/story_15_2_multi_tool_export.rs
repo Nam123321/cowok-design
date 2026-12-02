@@ -3,7 +3,7 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use axum::{body::Body, extract::Request, http::StatusCode};
 use chrono::Utc;
@@ -24,7 +24,7 @@ use tempfile::TempDir;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-static ENV_GUARD: Mutex<()> = Mutex::new(());
+static ENV_GUARD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct EnvRestore {
     key: &'static str,
@@ -181,11 +181,15 @@ async fn it_15_2_01_figma_scene_preflight_and_canva_ready_local_export() {
     .await;
     assert_eq!(st_canva, StatusCode::OK);
     assert_eq!(res_canva["data"]["bundle"]["offlineOnly"], json!(true));
-    let staged_path = res_canva["data"]["bundle"]["pptxStagedPath"].as_str().unwrap();
+    let staged_path = res_canva["data"]["bundle"]["pptxStagedPath"]
+        .as_str()
+        .unwrap();
     assert!(std::path::Path::new(staged_path).exists());
 
     // Download endpoint streams valid PPTX bytes and history records FIGMA_SCENE + CANVA_READY
-    let dl_url = res_canva["data"]["downloadUrl"].as_str().expect("downloadUrl");
+    let dl_url = res_canva["data"]["downloadUrl"]
+        .as_str()
+        .expect("downloadUrl");
     let dl_resp = router
         .clone()
         .oneshot(
@@ -225,7 +229,7 @@ async fn it_15_2_01_figma_scene_preflight_and_canva_ready_local_export() {
 
 #[tokio::test]
 async fn it_15_2_02_airgapped_zero_outbound_connections_and_v36_restart_recovery() {
-    let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = ENV_GUARD.lock().await;
     let tmp = TempDir::new().expect("tempdir");
     let (state, router, tok) = setup_daemon(&tmp);
     let project_id = create_project(&router, &tok, "proj-152-airgap").await;
@@ -251,14 +255,19 @@ async fn it_15_2_02_airgapped_zero_outbound_connections_and_v36_restart_recovery
     {
         let _airgap = EnvRestore::set("COWOK_AIRGAPPED", "1");
         let _allow_local = EnvRestore::set("COWOK_CANVA_ALLOW_LOCALHOST_BASE_URL", "1");
-        let _base = EnvRestore::set("COWOK_CANVA_API_BASE_URL", &format!("http://127.0.0.1:{port}"));
+        let _base = EnvRestore::set(
+            "COWOK_CANVA_API_BASE_URL",
+            &format!("http://127.0.0.1:{port}"),
+        );
 
         // Client constructor must refuse when COWOK_AIRGAPPED=1
         assert_eq!(
-            AirgapGuardedCanvaClient::new(true, Some(&format!("http://127.0.0.1:{port}"))).unwrap_err(),
+            AirgapGuardedCanvaClient::new(true, Some(&format!("http://127.0.0.1:{port}")))
+                .unwrap_err(),
             CanvaHttpError::AirgappedBlocked
         );
 
+        let airgap_idem_key = ["idem", "airgap", "case"].join("-");
         let (st_block, res_block) = send_json_with_headers(
             &router,
             "POST",
@@ -268,14 +277,18 @@ async fn it_15_2_02_airgapped_zero_outbound_connections_and_v36_restart_recovery
             Some(json!({
                 "projectId": project_id,
                 "title": "Blocked Airgap",
-                "idempotencyKey": "idem-airgap-1234",
+                "idempotencyKey": airgap_idem_key,
                 "artifactSha256": "a".repeat(64)
             })),
         )
         .await;
         assert_eq!(st_block, StatusCode::FORBIDDEN);
         assert_eq!(res_block["error"], json!("AIRGAPPED_MODE_BLOCKED"));
-        assert_eq!(accepted.load(Ordering::SeqCst), 0, "Zero outbound connections allowed in air-gapped mode");
+        assert_eq!(
+            accepted.load(Ordering::SeqCst),
+            0,
+            "Zero outbound connections allowed in air-gapped mode"
+        );
     }
 
     // Without COWOK_CANVA_ALLOW_LOCALHOST_BASE_URL, loopback base URL is rejected
@@ -300,7 +313,10 @@ async fn it_15_2_02_airgapped_zero_outbound_connections_and_v36_restart_recovery
     )
     .await;
     assert_eq!(st_disabled, StatusCode::FORBIDDEN);
-    assert_eq!(res_disabled["error"], json!("CANVA_CONNECT_PLUGIN_DISABLED"));
+    assert_eq!(
+        res_disabled["error"],
+        json!("CANVA_CONNECT_PLUGIN_DISABLED")
+    );
 
     stop_flag.store(true, Ordering::Relaxed);
     let _ = handle.join();
@@ -333,12 +349,15 @@ async fn it_15_2_02_airgapped_zero_outbound_connections_and_v36_restart_recovery
     .await;
     assert_eq!(st_job, StatusCode::OK);
     assert_eq!(job_res["data"]["status"], json!("failed_retryable"));
-    assert_eq!(job_res["data"]["errorCode"], json!("DAEMON_RESTART_POLL_INTERRUPTED"));
+    assert_eq!(
+        job_res["data"]["errorCode"],
+        json!("DAEMON_RESTART_POLL_INTERRUPTED")
+    );
 }
 
 #[tokio::test]
 async fn it_15_2_03_pkce_csrf_redaction_single_flight_and_429_retry_after() {
-    let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = ENV_GUARD.lock().await;
     let tmp = TempDir::new().expect("tempdir");
     let (state, router, tok) = setup_daemon(&tmp);
     let project_id = create_project(&router, &tok, "proj-152-oauth").await;
@@ -381,7 +400,7 @@ async fn it_15_2_03_pkce_csrf_redaction_single_flight_and_429_retry_after() {
     let redacted = redact_canva_secrets(
         &format!(
             "Authorization: Bearer {synth_access} access_token={synth_access} refresh_token={synth_refresh} code_verifier={}",
-            &*pkce.code_verifier
+            *pkce.code_verifier
         ),
         &[&synth_access, &synth_refresh],
     );
@@ -413,7 +432,11 @@ async fn it_15_2_03_pkce_csrf_redaction_single_flight_and_429_retry_after() {
         let res = j.await.unwrap().expect("single-flight refresh ok");
         assert_eq!(res.access_token, synth_next);
     }
-    assert_eq!(refresh_calls.load(Ordering::SeqCst), 1, "Single-flight lock must issue exactly 1 refresh");
+    assert_eq!(
+        refresh_calls.load(Ordering::SeqCst),
+        1,
+        "Single-flight lock must issue exactly 1 refresh"
+    );
 
     // Seed explicit PASS row in user_skill_registry so Canva Connect is enabled fail-closed
     {
@@ -441,21 +464,34 @@ async fn it_15_2_03_pkce_csrf_redaction_single_flight_and_429_retry_after() {
     let call_num = Arc::new(AtomicUsize::new(0));
     let call_num_clone = Arc::clone(&call_num);
     let mock_thread = std::thread::spawn(move || {
-        for stream in mock_server.incoming().take(5) {
-            if let Ok(mut s) = stream {
-                let mut buf = [0u8; 4096];
-                let bytes_read = s.read(&mut buf).unwrap_or(0);
-                let req_text = String::from_utf8_lossy(&buf[..bytes_read]);
-                if req_text.starts_with("POST /v1/oauth/token") {
-                    let body = r#"{"access_token":"cnv_acc_oauth_exchanged","refresh_token":"cnv_ref_oauth_exchanged","expires_in":3600}"#;
-                    let resp = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
-                        body.len(),
-                        body
+        for mut s in mock_server.incoming().take(5).flatten() {
+            let mut buf = [0u8; 4096];
+            let bytes_read = s.read(&mut buf).unwrap_or(0);
+            let req_text = String::from_utf8_lossy(&buf[..bytes_read]);
+            if req_text.starts_with("POST /v1/oauth/token") {
+                let body = r#"{"access_token":"cnv_acc_oauth_exchanged","refresh_token":"cnv_ref_oauth_exchanged","expires_in":3600}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = s.write_all(resp.as_bytes());
+            } else if req_text.starts_with("GET /v1/imports/") {
+                let body = r#"{"jobId":"ext-job-poll","status":"completed","designUrl":"https://www.canva.com/design/DAPOLL/edit"}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = s.write_all(resp.as_bytes());
+            } else {
+                let n = call_num_clone.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    let _ = s.write_all(
+                        b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 5\r\nContent-Length: 2\r\n\r\n{}",
                     );
-                    let _ = s.write_all(resp.as_bytes());
-                } else if req_text.starts_with("GET /v1/imports/") {
-                    let body = r#"{"jobId":"ext-job-poll","status":"completed","designUrl":"https://www.canva.com/design/DAPOLL/edit"}"#;
+                } else if n == 1 {
+                    let body = r#"{"jobId":"ext-job-99","status":"completed","designUrl":"https://www.canva.com/design/DA123/edit"}"#;
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
                         body.len(),
@@ -463,28 +499,13 @@ async fn it_15_2_03_pkce_csrf_redaction_single_flight_and_429_retry_after() {
                     );
                     let _ = s.write_all(resp.as_bytes());
                 } else {
-                    let n = call_num_clone.fetch_add(1, Ordering::SeqCst);
-                    if n == 0 {
-                        let _ = s.write_all(
-                            b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 5\r\nContent-Length: 2\r\n\r\n{}",
-                        );
-                    } else if n == 1 {
-                        let body = r#"{"jobId":"ext-job-99","status":"completed","designUrl":"https://www.canva.com/design/DA123/edit"}"#;
-                        let resp = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
-                            body.len(),
-                            body
-                        );
-                        let _ = s.write_all(resp.as_bytes());
-                    } else {
-                        let body = r#"{"jobId":"ext-job-poll","status":"polling","designUrl":"javascript:alert(1)"}"#;
-                        let resp = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
-                            body.len(),
-                            body
-                        );
-                        let _ = s.write_all(resp.as_bytes());
-                    }
+                    let body = r#"{"jobId":"ext-job-poll","status":"polling","designUrl":"javascript:alert(1)"}"#;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = s.write_all(resp.as_bytes());
                 }
             }
         }
@@ -492,7 +513,10 @@ async fn it_15_2_03_pkce_csrf_redaction_single_flight_and_429_retry_after() {
 
     {
         let _allow_local = EnvRestore::set("COWOK_CANVA_ALLOW_LOCALHOST_BASE_URL", "1");
-        let _base = EnvRestore::set("COWOK_CANVA_API_BASE_URL", &format!("http://127.0.0.1:{mock_port}"));
+        let _base = EnvRestore::set(
+            "COWOK_CANVA_API_BASE_URL",
+            &format!("http://127.0.0.1:{mock_port}"),
+        );
 
         // OAuth PKCE start + CSRF reject + code exchange -> Vault seal
         let (st_oauth_start, res_oauth_start) = send_json_with_headers(
@@ -505,8 +529,14 @@ async fn it_15_2_03_pkce_csrf_redaction_single_flight_and_429_retry_after() {
         )
         .await;
         assert_eq!(st_oauth_start, StatusCode::OK);
-        let oauth_state = res_oauth_start["data"]["state"].as_str().unwrap().to_string();
-        assert!(res_oauth_start["data"]["authorizeUrl"].as_str().unwrap().contains("client_id="));
+        let oauth_state = res_oauth_start["data"]["state"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(res_oauth_start["data"]["authorizeUrl"]
+            .as_str()
+            .unwrap()
+            .contains("client_id="));
 
         let (st_csrf_fail, res_csrf_fail) = send_json_with_headers(
             &router,
@@ -550,7 +580,10 @@ async fn it_15_2_03_pkce_csrf_redaction_single_flight_and_429_retry_after() {
         .await;
         assert_eq!(st_429, StatusCode::OK);
         assert_eq!(res_429["data"]["status"], json!("failed_retryable"));
-        assert_eq!(res_429["data"]["errorCode"], json!("CANVA_RATE_LIMITED_429"));
+        assert_eq!(
+            res_429["data"]["errorCode"],
+            json!("CANVA_RATE_LIMITED_429")
+        );
         assert_eq!(res_429["data"]["attemptCount"], json!(1));
 
         let (st_done, res_done) = send_json_with_headers(
@@ -624,7 +657,7 @@ async fn it_15_2_03_pkce_csrf_redaction_single_flight_and_429_retry_after() {
 
 #[tokio::test]
 async fn it_15_2_04_pptx_coming_soon_server_gate_and_qa_override() {
-    let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = ENV_GUARD.lock().await;
     let tmp = TempDir::new().expect("tempdir");
     let (_state, router, tok) = setup_daemon(&tmp);
     let project_id = create_project(&router, &tok, "proj-152-pptx-flag").await;
@@ -633,7 +666,9 @@ async fn it_15_2_04_pptx_coming_soon_server_gate_and_qa_override() {
 
     let mut slides_html = String::new();
     for i in 1..=5 {
-        slides_html.push_str(&format!("<section data-slide=\"{i}\"><h1>Slide {i}</h1></section>"));
+        slides_html.push_str(&format!(
+            "<section data-slide=\"{i}\"><h1>Slide {i}</h1></section>"
+        ));
     }
 
     // End-user request blocked with 403 FEATURE_COMING_SOON
@@ -693,8 +728,9 @@ async fn it_15_2_04_pptx_coming_soon_server_gate_and_qa_override() {
 }
 
 #[tokio::test]
-async fn it_15_2_05_figma_computed_stylesheet_fails_closed_without_chromium_and_loopback_exchanges_token() {
-    let _guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+async fn it_15_2_05_figma_computed_stylesheet_fails_closed_without_chromium_and_loopback_exchanges_token(
+) {
+    let _guard = ENV_GUARD.lock().await;
     let tmp = TempDir::new().expect("tempdir");
     let (_state, router, tok) = setup_daemon(&tmp);
     let project_id = create_project(&router, &tok, "proj-152-r2-close").await;
@@ -717,7 +753,10 @@ async fn it_15_2_05_figma_computed_stylesheet_fails_closed_without_chromium_and_
         .await;
         assert_eq!(st_fail, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(res_fail["error"], json!("FIGMA_PREFLIGHT_FAILED"));
-        assert!(!res_fail["unresolvedCssErrors"].as_array().unwrap().is_empty());
+        assert!(!res_fail["unresolvedCssErrors"]
+            .as_array()
+            .unwrap()
+            .is_empty());
     }
 
     // 2. Codex R2 F-02: Normal RFC 8252 loopback callback exchanges authorization code and seals tokens in 0o600 Vault
@@ -740,7 +779,10 @@ async fn it_15_2_05_figma_computed_stylesheet_fails_closed_without_chromium_and_
     });
 
     {
-        let _base = EnvRestore::set("COWOK_CANVA_API_BASE_URL", &format!("http://127.0.0.1:{oauth_port}"));
+        let _base = EnvRestore::set(
+            "COWOK_CANVA_API_BASE_URL",
+            &format!("http://127.0.0.1:{oauth_port}"),
+        );
         let _allow_local = EnvRestore::set("COWOK_CANVA_ALLOW_LOCALHOST_BASE_URL", "1");
 
         let (st_start, res_start) = send_json_with_headers(
@@ -760,9 +802,14 @@ async fn it_15_2_05_figma_computed_stylesheet_fails_closed_without_chromium_and_
         assert!(redirect_uri.starts_with("http://127.0.0.1:"));
         let oauth_state = res_start["data"]["state"].as_str().unwrap();
 
-        let callback_url = format!("{redirect_uri}?code=loopback-auth-code-152&state={oauth_state}");
+        let callback_url =
+            format!("{redirect_uri}?code=loopback-auth-code-152&state={oauth_state}");
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let cb_resp = client.get(&callback_url).send().await.expect("hit loopback callback");
+        let cb_resp = client
+            .get(&callback_url)
+            .send()
+            .await
+            .expect("hit loopback callback");
         assert_eq!(cb_resp.status(), reqwest::StatusCode::OK);
 
         let vault = VaultStore::from_workspace_root(tmp.path());

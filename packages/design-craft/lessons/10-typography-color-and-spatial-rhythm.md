@@ -1,3 +1,12 @@
+---
+name: 10-typography-color-and-spatial-rhythm
+version: 1.0.0
+description: Expressive multi-role typography pairings, OKLCH color contrast, and balanced spatial rhythm.
+stage_affinity: phase-2
+token_cost_estimate: 380
+user_guide_visible: true
+---
+
 # Lesson 10 — Nhịp điệu Chữ, Hệ màu OKLCH & Không gian Cân bằng
 
 ## 1. Typography: Ngừng Dùng Một Font Đơn Điệu Cho Mọi Thứ
@@ -13,3 +22,6 @@
 
 ## 3. Lưới Khoảng cách 4px/8px & Bo góc Đồng tâm (`Concentric Radii`)
 - Card lồng nhau phải tuân theo công thức `R_trong = max(4, R_ngoai - Padding / 2)` và giới hạn **tối đa 2 lớp card lồng nhau** để giao diện thoáng, sạch, không "đóng hộp" ngột ngạt.
+## 4. Guardrails KPI Unit, Dấu Tiếng Việt & Anchor Contrast (`R40, R41`)
+- **R41 Số liệu + Đơn vị luôn đứng cùng dòng:** Nhóm giá trị KPI và đơn vị tiền tệ (`3,120,000,000 đ`, `+18.4B`, `99.9%`) phải dùng `white-space: nowrap`, `font-variant-numeric: tabular-nums` và cỡ chữ `clamp()` co giãn để ký hiệu `đ` / `%` không bị rớt xuống dòng lẻ loi.
+- **R40 Chủ động định nghĩa CSS cho `a`:** Định nghĩa màu rõ ràng cho thẻ `<a>` trên cả nền sáng và nền tối để không rò rỉ màu xanh/tím mặc định của trình duyệt.

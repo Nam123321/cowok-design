@@ -23,15 +23,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::export_bundler::{ExportBundlerError, MAX_BUNDLE_BYTES};
 use crate::pptx_ir::{
-    apply_text_width_buffer, border_radius_to_geom, encode_solid_png, font_size_px_to_ooxml,
-    is_valid_jpeg_magic, is_valid_png_magic, parse_css_box_shadow, parse_css_color,
-    parse_css_linear_gradient, parse_css_px_token, px_rect_to_emu, sanitize_xml_text, sha256_bytes,
-    PptxColor, PptxDeckIr, PptxExportMode, PptxFidelityWarning, PptxFidelityWarningCode,
-    PptxFidelityWarningSeverity, PptxFill, PptxMediaAsset, PptxMediaFormat, PptxNode,
-    PptxPaddingEmu, PptxParagraph, PptxRectEmu, PptxShapeGeom, PptxSlideIr, PptxSlideTransition,
-    PptxTableGrid, PptxTableRawCell, PptxTextAlign, PptxTextRun, DEFAULT_CS_FONT, DEFAULT_EA_FONT,
-    DEFAULT_LATIN_FONT, EMU_PER_PX, MAX_SHAPES_PER_SLIDE, MAX_SLIDES_PER_DECK, MAX_SVG_NODES,
-    SLIDE_H_EMU, SLIDE_H_PX, SLIDE_W_EMU,
+    apply_text_width_buffer, border_radius_to_geom, encode_solid_png,
+    font_size_px_to_ooxml_with_floor, is_valid_jpeg_magic, is_valid_png_magic,
+    parse_css_box_shadow, parse_css_color, parse_css_linear_gradient, parse_css_px_token,
+    px_rect_to_emu, sanitize_xml_text, sha256_bytes, PptxColor, PptxDeckIr, PptxExportMode,
+    PptxFidelityWarning, PptxFidelityWarningCode, PptxFidelityWarningSeverity, PptxFill,
+    PptxMediaAsset, PptxMediaFormat, PptxNode, PptxPaddingEmu, PptxParagraph, PptxRectEmu,
+    PptxShapeGeom, PptxSlideIr, PptxSlideTransition, PptxTableGrid, PptxTableRawCell,
+    PptxTextAlign, PptxTextRun, DEFAULT_CS_FONT, DEFAULT_EA_FONT, DEFAULT_LATIN_FONT, EMU_PER_PX,
+    MAX_SHAPES_PER_SLIDE, MAX_SLIDES_PER_DECK, MAX_SVG_NODES, MIN_BODY_FONT_PT,
+    MIN_CAPTION_FONT_PT, SLIDE_H_EMU, SLIDE_H_PX, SLIDE_W_EMU, SLIDE_W_PX,
 };
 use crate::visual_qc::PooledCdpEvaluator;
 
@@ -383,7 +384,73 @@ canvas[data-cowok-motion], .hero-canvas, .scroll-progress { display: none !impor
         return;
       }
       var INLINE_TAGS = { SPAN:1, STRONG:1, EM:1, B:1, I:1, U:1, SMALL:1, CODE:1, MARK:1, A:1, BR:1, SUB:1, SUP:1 };
-      var pptxFontScale = (2.0 / 3.0) * 0.92;
+      var CAPTION_TAGS = { SMALL:1, FIGCAPTION:1, FOOTER:1, TIME:1, SUB:1, SUP:1, TH:1, TD:1 };
+      // In 1920x1080 space, 1px = 6350 EMU = 0.5pt, while font_size_px_to_ooxml maps 1px -> 0.75pt.
+      // Exact coordinate-space calibration ratio is 0.5 / 0.75 = 2/3 (no arbitrary 0.92 shrink).
+      var pptxFontScale = 2.0 / 3.0;
+      function isCaptionElement(el, rawCssPx) {
+        if (!el) return rawCssPx < 13.0;
+        if (CAPTION_TAGS[el.tagName]) return true;
+        var cls = (typeof el.className === 'string' ? el.className : '').toLowerCase();
+        var role = (el.getAttribute && (el.getAttribute('role') || '')).toLowerCase();
+        if (/(caption|badge|tag|pill|footer|meta|label|footnote)/.test(cls) || role === 'footer-rail') return true;
+        return rawCssPx < 13.0;
+      }
+      function clampPptxFontPx(scaledPx, el, rawCssPx) {
+        // 13.34px * 0.75 = 10.005pt (1000 OOXML); 16.0px * 0.75 = 12.0pt (1200 OOXML)
+        var floorPx = isCaptionElement(el, rawCssPx) ? 13.34 : 16.0;
+        return Math.max(floorPx, scaledPx);
+      }
+      var svgRasterTasks = [];
+      var docStylesText = Array.prototype.slice.call(document.querySelectorAll('style'))
+        .map(function(s){ return s.textContent || ''; })
+        .join('\n');
+      function queueSvgRaster(svgEl, targetEntry, boxW, boxH) {
+        try {
+          var clone = svgEl.cloneNode(true);
+          var cs = getComputedStyle(svgEl);
+          var wPx = Math.max(24, Math.min(1920, Math.round(boxW)));
+          var hPx = Math.max(24, Math.min(1080, Math.round(boxH)));
+          clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+          clone.setAttribute('width', String(wPx));
+          clone.setAttribute('height', String(hPx));
+          if (!clone.style.color) clone.style.color = cs.color || '#0F172A';
+          if (!clone.style.fontFamily) clone.style.fontFamily = cs.fontFamily || 'Inter, sans-serif';
+          if (docStylesText && !clone.querySelector('style')) {
+            var styleNode = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+            styleNode.textContent = docStylesText;
+            clone.insertBefore(styleNode, clone.firstChild);
+          }
+          var markup = new XMLSerializer().serializeToString(clone);
+          var svgUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
+          var p = new Promise(function(resolve){
+            var done = false;
+            var finish = function(){ if (!done) { done = true; resolve(); } };
+            var timer = setTimeout(finish, 260);
+            var img = new Image();
+            img.onload = function(){
+              try {
+                var cw = Math.max(48, Math.min(1920, wPx * 2));
+                var ch = Math.max(48, Math.min(1080, hPx * 2));
+                var canvas = document.createElement('canvas');
+                canvas.width = cw;
+                canvas.height = ch;
+                var ctx = canvas.getContext('2d');
+                if (ctx) {
+                  ctx.drawImage(img, 0, 0, cw, ch);
+                  var b64 = (canvas.toDataURL('image/png').split(',')[1]) || '';
+                  if (b64) targetEntry.rasterPngBase64 = b64;
+                }
+              } catch (e) {}
+              clearTimeout(timer);
+              finish();
+            };
+            img.onerror = function(){ clearTimeout(timer); finish(); };
+            img.src = svgUrl;
+          });
+          svgRasterTasks.push(p);
+        } catch (e) {}
+      }
       function hasOwnBox(node, nCss) {
         var bg = nCss.backgroundColor && nCss.backgroundColor !== 'rgba(0, 0, 0, 0)' && nCss.backgroundColor !== 'transparent';
         var bw = parseFloat(nCss.borderTopWidth) || 0;
@@ -440,11 +507,12 @@ canvas[data-cowok-motion], .hero-canvas, .scroll-progress { display: none !impor
           }
           prevOwner = ownerEl;
           if (curTop !== null) prevTop = curTop;
+          var rawFs = parseFloat(styleCss.fontSize) || 16;
           rawRuns.push({
             text: txt,
             color: styleCss.color,
             fontFamily: styleCss.fontFamily,
-            fontSizePx: Math.max(7.5, (parseFloat(styleCss.fontSize) || 14) * scale * pptxFontScale),
+            fontSizePx: clampPptxFontPx(rawFs * scale * pptxFontScale, ownerEl || root, rawFs),
             fontWeight: parseInt(styleCss.fontWeight, 10) || 400,
             italic: styleCss.fontStyle === 'italic'
           });
@@ -458,11 +526,12 @@ canvas[data-cowok-motion], .hero-canvas, .scroll-progress { display: none !impor
           }
           if (node.nodeType !== 1) return;
           if (node.tagName === 'BR') {
+            var brFs = parseFloat(styleCss.fontSize) || 16;
             rawRuns.push({
               text: '\n',
               color: styleCss.color,
               fontFamily: styleCss.fontFamily,
-              fontSizePx: Math.max(7.5, (parseFloat(styleCss.fontSize) || 14) * scale * pptxFontScale),
+              fontSizePx: clampPptxFontPx(brFs * scale * pptxFontScale, node.parentNode || root, brFs),
               fontWeight: parseInt(styleCss.fontWeight, 10) || 400,
               italic: styleCss.fontStyle === 'italic'
             });
@@ -491,7 +560,7 @@ canvas[data-cowok-motion], .hero-canvas, .scroll-progress { display: none !impor
         if (!slideBg || slideBg === 'rgba(0, 0, 0, 0)' || slideBg === 'transparent') slideBg = bodyBg;
         var sw = Math.max(1, sr.width || 1440);
         var sh = Math.max(1, sr.height || 810);
-        var scale = Math.min(1820 / sw, 1000 / sh, 1.0);
+        var scale = Math.min(1820 / sw, 1000 / sh, 2.0);
         var offX = (1920 - sw * scale) * 0.5;
         var offY = Math.max(24, (1080 - sh * scale) * 0.5);
         var els = [];
@@ -556,6 +625,8 @@ canvas[data-cowok-motion], .hero-canvas, .scroll-progress { display: none !impor
           if (tag === 'svg') {
             base.svgMarkup = el.outerHTML;
             base.svgNodeCount = el.querySelectorAll('path,rect,circle,line,polygon,polyline,ellipse,text').length;
+            base.svgHasFilter = Boolean(el.querySelector('filter, feGaussianBlur, foreignObject'));
+            queueSvgRaster(el, base, pw, ph);
             els.push(base);
             return;
           }
@@ -579,7 +650,8 @@ canvas[data-cowok-motion], .hero-canvas, .scroll-progress { display: none !impor
             if (hasShadow) base.boxShadow = cs.boxShadow;
             base.color = cs.color;
             base.fontFamily = cs.fontFamily;
-            base.fontSizePx = Math.max(7.5, (parseFloat(cs.fontSize) || 14) * scale * pptxFontScale);
+            var elRawFs = parseFloat(cs.fontSize) || 16;
+            base.fontSizePx = clampPptxFontPx(elRawFs * scale * pptxFontScale, el, elRawFs);
             base.fontWeight = parseInt(cs.fontWeight, 10) || 400;
             base.textAlign = cs.textAlign || 'left';
             var hasBoxedChrome = hasBg || hasGrad || hasBorder;
@@ -604,11 +676,22 @@ canvas[data-cowok-motion], .hero-canvas, .scroll-progress { display: none !impor
           elements: els
         };
       });
-      var holder = document.createElement('script');
-      holder.id = 'cowok-cdp-pptx-snapshot';
-      holder.type = 'application/json';
-      holder.textContent = JSON.stringify({ slides: outSlides });
-      document.body.appendChild(holder);
+      var emitSnapshot = function(){
+        if (document.getElementById('cowok-cdp-pptx-snapshot')) return;
+        var holder = document.createElement('script');
+        holder.id = 'cowok-cdp-pptx-snapshot';
+        holder.type = 'application/json';
+        holder.textContent = JSON.stringify({ slides: outSlides });
+        document.body.appendChild(holder);
+      };
+      if (svgRasterTasks.length > 0) {
+        Promise.race([
+          Promise.all(svgRasterTasks),
+          new Promise(function(resolve){ setTimeout(resolve, 450); })
+        ]).then(emitSnapshot, emitSnapshot);
+      } else {
+        emitSnapshot();
+      }
     } catch (err) {
       var errEl = document.createElement('script');
       errEl.id = 'cowok-cdp-pptx-snapshot';
@@ -616,7 +699,7 @@ canvas[data-cowok-motion], .hero-canvas, .scroll-progress { display: none !impor
       errEl.textContent = JSON.stringify({ error: String(err), slides: [] });
       document.body.appendChild(errEl);
     }
-  }, 180);
+  }, 140);
 })();
 </script>"#;
 
@@ -1905,9 +1988,27 @@ fn extract_from_cdp_snapshot(
                         ),
                     );
                 }
+                let has_live_raster = el
+                    .raster_png_base64
+                    .as_deref()
+                    .is_some_and(|b| !b.trim().is_empty());
+                let (native_nodes, native_text_count) = if !has_live_raster {
+                    extract_svg_native_shapes_and_text(&sanitized.bytes, rect, locale, &mut next_id)
+                } else {
+                    (Vec::new(), 0)
+                };
+                if native_text_count > 0 && !native_nodes.is_empty() {
+                    for node in native_nodes {
+                        if nodes.len() >= MAX_SHAPES_PER_SLIDE {
+                            break;
+                        }
+                        nodes.push(node);
+                    }
+                    continue;
+                }
                 let png_fallback_idx = media_pool.intern_validated_png_b64(
                     el.raster_png_base64.as_deref(),
-                    PptxColor::opaque("3B82F6"),
+                    PptxColor::with_alpha("94A3B8", 0.08),
                     (24, 24),
                 )?;
                 let too_complex =
@@ -2127,6 +2228,7 @@ fn extract_from_cdp_snapshot(
                     .as_deref()
                     .map(PptxTextAlign::from_css)
                     .unwrap_or(PptxTextAlign::Left);
+                let min_pt = element_min_font_pt(&el.tag, el.label.as_deref(), el.font_size_px);
                 let mut ooxml_runs = Vec::new();
                 if el.runs.is_empty() {
                     ooxml_runs.push(PptxTextRun {
@@ -2134,7 +2236,10 @@ fn extract_from_cdp_snapshot(
                         font_latin,
                         font_ea: DEFAULT_EA_FONT.to_string(),
                         font_cs: DEFAULT_CS_FONT.to_string(),
-                        font_size_hundredths_pt: font_size_px_to_ooxml(el.font_size_px),
+                        font_size_hundredths_pt: font_size_px_to_ooxml_with_floor(
+                            el.font_size_px,
+                            min_pt,
+                        ),
                         bold: el.font_weight >= 600,
                         italic: el.italic,
                         underline: false,
@@ -2160,13 +2265,16 @@ fn extract_from_cdp_snapshot(
                             .filter(|c| !c.is_transparent())
                             .unwrap_or_else(|| text_color.clone());
                         let r_size = snap_run.font_size_px.unwrap_or(el.font_size_px);
+                        let r_min_pt = element_min_font_pt(&el.tag, el.label.as_deref(), r_size);
                         let r_weight = snap_run.font_weight.unwrap_or(el.font_weight);
                         ooxml_runs.push(PptxTextRun {
                             text: clean_run,
                             font_latin: r_font,
                             font_ea: DEFAULT_EA_FONT.to_string(),
                             font_cs: DEFAULT_CS_FONT.to_string(),
-                            font_size_hundredths_pt: font_size_px_to_ooxml(r_size),
+                            font_size_hundredths_pt: font_size_px_to_ooxml_with_floor(
+                                r_size, r_min_pt,
+                            ),
                             bold: r_weight >= 600,
                             italic: snap_run.italic,
                             underline: false,
@@ -2181,7 +2289,10 @@ fn extract_from_cdp_snapshot(
                             font_latin,
                             font_ea: DEFAULT_EA_FONT.to_string(),
                             font_cs: DEFAULT_CS_FONT.to_string(),
-                            font_size_hundredths_pt: font_size_px_to_ooxml(el.font_size_px),
+                            font_size_hundredths_pt: font_size_px_to_ooxml_with_floor(
+                                el.font_size_px,
+                                min_pt,
+                            ),
                             bold: el.font_weight >= 600,
                             italic: el.italic,
                             underline: false,
@@ -2729,61 +2840,84 @@ fn walk_static_slide_nodes(
                 }
                 let dom_node_count = count_descendant_elements(child);
                 let is_complex = sanitized.is_complex || dom_node_count > MAX_SVG_NODES;
-                let w_px = attrs
+                let (vb_w, vb_h) = parse_svg_viewbox_dims_from_attrs(&attrs);
+                let w_attr = attrs
                     .get("width")
                     .and_then(|v| v.trim_end_matches("px").parse::<f64>().ok())
-                    .filter(|v| v.is_finite() && *v > 0.0)
-                    .unwrap_or(280.0)
-                    .clamp(32.0, 1200.0);
-                let h_px = attrs
+                    .filter(|v| v.is_finite() && *v > 0.0);
+                let h_attr = attrs
                     .get("height")
                     .and_then(|v| v.trim_end_matches("px").parse::<f64>().ok())
-                    .filter(|v| v.is_finite() && *v > 0.0)
-                    .unwrap_or(180.0)
-                    .clamp(32.0, 600.0);
-                let y = (*cursor_y).min(SLIDE_H_PX - h_px - 24.0).max(40.0);
-                if let Some(rect) = px_rect_to_emu(120.0, y, w_px, h_px) {
-                    let png_fallback_idx = media_pool.intern(
-                        encode_solid_png(32, 32, &PptxColor::opaque("3B82F6")),
-                        PptxMediaFormat::Png,
-                    )?;
-                    if is_complex {
-                        push_warning_once(
-                            warnings,
-                            seen_warnings,
-                            slide_idx,
-                            PptxFidelityWarningCode::ComplexSvgRasterized,
-                            "complex_svg",
-                            PptxFidelityWarningSeverity::Warning,
-                            Some("svg".to_string()),
-                            "raster_svg_png",
-                            format!("Slide {slide_idx}: Complex SVG rasterized to high-res PNG."),
-                        );
-                        nodes.push(PptxNode::Image {
-                            id: *next_id,
-                            name: format!("SVG Raster {}", *next_id),
-                            rect,
-                            geom: PptxShapeGeom::Rect,
-                            shadow: None,
-                            media_index: png_fallback_idx,
-                            alt_text: "Vector graphic".to_string(),
-                        });
-                    } else {
-                        let svg_media_index =
-                            media_pool.intern(sanitized.bytes, PptxMediaFormat::Svg)?;
-                        nodes.push(PptxNode::DualSvg {
-                            id: *next_id,
-                            name: format!("Vector SVG {}", *next_id),
-                            rect,
-                            geom: PptxShapeGeom::Rect,
-                            shadow: None,
-                            svg_media_index,
-                            png_fallback_media_index: png_fallback_idx,
-                            alt_text: "Vector graphic".to_string(),
-                        });
+                    .filter(|v| v.is_finite() && *v > 0.0);
+                let (w_px, h_px) = match (w_attr, h_attr) {
+                    (Some(w), Some(h)) => (w.clamp(32.0, 1680.0), h.clamp(32.0, 720.0)),
+                    _ => {
+                        let scale_fit =
+                            (1680.0 / vb_w.max(1.0)).min(520.0 / vb_h.max(1.0)).min(2.0);
+                        (
+                            (vb_w * scale_fit).clamp(240.0, 1680.0),
+                            (vb_h * scale_fit).clamp(120.0, 600.0),
+                        )
                     }
-                    *next_id += 1;
-                    *cursor_y = (y + h_px + 24.0).min(SLIDE_H_PX - 80.0);
+                };
+                let x_px = ((SLIDE_W_PX - w_px) * 0.5).clamp(40.0, 120.0);
+                let y = (*cursor_y).min(SLIDE_H_PX - h_px - 24.0).max(40.0);
+                if let Some(rect) = px_rect_to_emu(x_px, y, w_px, h_px) {
+                    let (native_nodes, native_text_count) =
+                        extract_svg_native_shapes_and_text(&sanitized.bytes, rect, locale, next_id);
+                    if native_text_count > 0 && !native_nodes.is_empty() {
+                        for node in native_nodes {
+                            if nodes.len() >= MAX_SHAPES_PER_SLIDE {
+                                break;
+                            }
+                            nodes.push(node);
+                        }
+                        *cursor_y = (y + h_px + 24.0).min(SLIDE_H_PX - 80.0);
+                    } else {
+                        let png_fallback_idx = media_pool.intern(
+                            encode_solid_png(32, 32, &PptxColor::with_alpha("94A3B8", 0.08)),
+                            PptxMediaFormat::Png,
+                        )?;
+                        if is_complex {
+                            push_warning_once(
+                                warnings,
+                                seen_warnings,
+                                slide_idx,
+                                PptxFidelityWarningCode::ComplexSvgRasterized,
+                                "complex_svg",
+                                PptxFidelityWarningSeverity::Warning,
+                                Some("svg".to_string()),
+                                "raster_svg_png",
+                                format!(
+                                    "Slide {slide_idx}: Complex SVG rasterized to high-res PNG."
+                                ),
+                            );
+                            nodes.push(PptxNode::Image {
+                                id: *next_id,
+                                name: format!("SVG Raster {}", *next_id),
+                                rect,
+                                geom: PptxShapeGeom::Rect,
+                                shadow: None,
+                                media_index: png_fallback_idx,
+                                alt_text: "Vector graphic".to_string(),
+                            });
+                        } else {
+                            let svg_media_index =
+                                media_pool.intern(sanitized.bytes, PptxMediaFormat::Svg)?;
+                            nodes.push(PptxNode::DualSvg {
+                                id: *next_id,
+                                name: format!("Vector SVG {}", *next_id),
+                                rect,
+                                geom: PptxShapeGeom::Rect,
+                                shadow: None,
+                                svg_media_index,
+                                png_fallback_media_index: png_fallback_idx,
+                                alt_text: "Vector graphic".to_string(),
+                            });
+                        }
+                        *next_id += 1;
+                        *cursor_y = (y + h_px + 24.0).min(SLIDE_H_PX - 80.0);
+                    }
                 }
             }
             "img" => {
@@ -3119,6 +3253,459 @@ fn walk_static_slide_nodes(
     Ok(())
 }
 
+fn element_min_font_pt(tag: &str, label: Option<&str>, font_px: f64) -> f64 {
+    let low_tag = tag.trim().to_ascii_lowercase();
+    if matches!(
+        low_tag.as_str(),
+        "small" | "figcaption" | "footer" | "time" | "sub" | "sup" | "th" | "td"
+    ) {
+        return MIN_CAPTION_FONT_PT;
+    }
+    if label.is_some_and(|l| {
+        let low = l.to_ascii_lowercase();
+        low.contains("caption")
+            || low.contains("badge")
+            || low.contains("tag")
+            || low.contains("footer")
+            || low.contains("meta")
+    }) {
+        return MIN_CAPTION_FONT_PT;
+    }
+    if font_px.is_finite() && font_px < 13.0 && low_tag == "span" {
+        return MIN_CAPTION_FONT_PT;
+    }
+    MIN_BODY_FONT_PT
+}
+
+fn parse_svg_viewbox_dims_from_attrs(attrs: &BTreeMap<String, String>) -> (f64, f64) {
+    if let Some(vb) = attrs.get("viewbox") {
+        let nums: Vec<f64> = vb
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| s.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+            .collect();
+        if nums.len() >= 4 && nums[2] > 0.0 && nums[3] > 0.0 {
+            return (nums[2], nums[3]);
+        }
+    }
+    let w = attrs
+        .get("width")
+        .and_then(|v| v.trim_end_matches("px").parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(960.0);
+    let h = attrs
+        .get("height")
+        .and_then(|v| v.trim_end_matches("px").parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(250.0);
+    (w, h)
+}
+
+fn parse_svg_num(raw: Option<&str>) -> Option<f64> {
+    let s = raw?.trim();
+    let trimmed = s.strip_suffix("px").unwrap_or(s).trim();
+    trimmed.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+fn parse_svg_translate(transform: &str) -> (f64, f64) {
+    let low = transform.to_ascii_lowercase();
+    let Some(pos) = low.find("translate(") else {
+        return (0.0, 0.0);
+    };
+    let rest = &transform[pos + "translate(".len()..];
+    let Some(end) = rest.find(')') else {
+        return (0.0, 0.0);
+    };
+    let nums: Vec<f64> = rest[..end]
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| s.parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .collect();
+    match nums.as_slice() {
+        [tx] => (*tx, 0.0),
+        [tx, ty, ..] => (*tx, *ty),
+        _ => (0.0, 0.0),
+    }
+}
+
+fn collect_svg_attrs_map(e: &BytesStart<'_>) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for attr in e.attributes().flatten() {
+        let key = String::from_utf8_lossy(attr.key.as_ref()).to_ascii_lowercase();
+        let decoded_val = String::from_utf8_lossy(&attr.value);
+        let val = quick_xml::escape::unescape(&decoded_val)
+            .map(|v| v.into_owned())
+            .unwrap_or_else(|_| decoded_val.into_owned());
+        map.insert(key, val);
+    }
+    map
+}
+
+/// Extracts native OOXML `Shape` (`<rect>`) and `TextBox` (`<text>`/`<tspan>`) nodes from a
+/// sanitized SVG diagram when raster PNG fallback is absent, preserving diagram text & boxes.
+fn extract_svg_native_shapes_and_text(
+    svg_bytes: &[u8],
+    svg_rect: PptxRectEmu,
+    locale: &str,
+    next_id: &mut u32,
+) -> (Vec<PptxNode>, usize) {
+    let Ok(svg_str) = std::str::from_utf8(svg_bytes) else {
+        return (Vec::new(), 0);
+    };
+    let mut reader = Reader::from_str(svg_str);
+    let mut buf = Vec::new();
+    let mut vb = (0.0_f64, 0.0_f64, 960.0_f64, 250.0_f64);
+    let mut translate_stack: Vec<(f64, f64)> = vec![(0.0, 0.0)];
+    let mut cur_tx = 0.0_f64;
+    let mut cur_ty = 0.0_f64;
+
+    struct PendingSvgText {
+        x: f64,
+        y: f64,
+        font_px: f64,
+        bold: bool,
+        font_family: String,
+        color: PptxColor,
+        align: PptxTextAlign,
+        text: String,
+    }
+
+    let mut pending_text: Option<PendingSvgText> = None;
+    let mut rect_boxes: Vec<(f64, f64, f64, f64)> = Vec::new();
+    let mut nodes: Vec<PptxNode> = Vec::new();
+    let mut text_count = 0usize;
+
+    let svg_x_px = (svg_rect.x as f64) / (EMU_PER_PX as f64);
+    let svg_y_px = (svg_rect.y as f64) / (EMU_PER_PX as f64);
+    let svg_w_px = (svg_rect.cx as f64) / (EMU_PER_PX as f64);
+    let svg_h_px = (svg_rect.cy as f64) / (EMU_PER_PX as f64);
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) => {
+                let name = String::from_utf8_lossy(e.name().as_ref()).to_ascii_lowercase();
+                let local = name.rsplit(':').next().unwrap_or(&name);
+                let attrs = collect_svg_attrs_map(&e);
+                match local {
+                    "svg" => {
+                        if let Some(vb_raw) = attrs.get("viewbox") {
+                            let nums: Vec<f64> = vb_raw
+                                .split(|c: char| c.is_whitespace() || c == ',')
+                                .filter(|s| !s.is_empty())
+                                .filter_map(|s| s.parse::<f64>().ok())
+                                .filter(|v| v.is_finite())
+                                .collect();
+                            if nums.len() >= 4 && nums[2] > 0.0 && nums[3] > 0.0 {
+                                vb = (nums[0], nums[1], nums[2], nums[3]);
+                            }
+                        } else if let (Some(w), Some(h)) = (
+                            parse_svg_num(attrs.get("width").map(String::as_str)),
+                            parse_svg_num(attrs.get("height").map(String::as_str)),
+                        ) {
+                            if w > 0.0 && h > 0.0 {
+                                vb = (0.0, 0.0, w, h);
+                            }
+                        }
+                    }
+                    "g" => {
+                        let (dx, dy) = attrs
+                            .get("transform")
+                            .map(|t| parse_svg_translate(t))
+                            .unwrap_or((0.0, 0.0));
+                        translate_stack.push((dx, dy));
+                        cur_tx += dx;
+                        cur_ty += dy;
+                    }
+                    "rect" => {
+                        if let (Some(x), Some(y), Some(w), Some(h)) = (
+                            parse_svg_num(attrs.get("x").map(String::as_str)).or(Some(0.0)),
+                            parse_svg_num(attrs.get("y").map(String::as_str)).or(Some(0.0)),
+                            parse_svg_num(attrs.get("width").map(String::as_str)),
+                            parse_svg_num(attrs.get("height").map(String::as_str)),
+                        ) {
+                            if w > 1.0 && h > 1.0 {
+                                let abs_x = x + cur_tx;
+                                let abs_y = y + cur_ty;
+                                rect_boxes.push((abs_x, abs_y, w, h));
+                                let sx = svg_w_px / vb.2.max(1.0);
+                                let sy = svg_h_px / vb.3.max(1.0);
+                                let px = svg_x_px + (abs_x - vb.0) * sx;
+                                let py = svg_y_px + (abs_y - vb.1) * sy;
+                                let pw = w * sx;
+                                let ph = h * sy;
+                                if let Some(rect) = px_rect_to_emu(px, py, pw, ph) {
+                                    let fill = attrs
+                                        .get("fill")
+                                        .and_then(|c| parse_css_color(c))
+                                        .filter(|c| !c.is_transparent())
+                                        .map(PptxFill::Solid)
+                                        .unwrap_or(PptxFill::None);
+                                    let border_color = attrs
+                                        .get("stroke")
+                                        .and_then(|c| parse_css_color(c))
+                                        .filter(|c| !c.is_transparent());
+                                    let border_w = parse_svg_num(
+                                        attrs.get("stroke-width").map(String::as_str),
+                                    )
+                                    .unwrap_or(1.5);
+                                    let border_width_emu = if border_color.is_some() {
+                                        (border_w.clamp(0.5, 16.0)
+                                            * sx.max(0.5)
+                                            * (EMU_PER_PX as f64))
+                                            .round() as i64
+                                    } else {
+                                        0
+                                    };
+                                    let rx = parse_svg_num(attrs.get("rx").map(String::as_str))
+                                        .unwrap_or(0.0)
+                                        * sx;
+                                    nodes.push(PptxNode::Shape {
+                                        id: *next_id,
+                                        name: format!("SVG Box {}", *next_id),
+                                        rect,
+                                        fill,
+                                        border_color,
+                                        border_width_emu,
+                                        geom: border_radius_to_geom(rx, pw, ph, false),
+                                        shadow: None,
+                                    });
+                                    *next_id += 1;
+                                }
+                            }
+                        }
+                    }
+                    "text" => {
+                        let x = parse_svg_num(attrs.get("x").map(String::as_str)).unwrap_or(0.0)
+                            + cur_tx;
+                        let y = parse_svg_num(attrs.get("y").map(String::as_str)).unwrap_or(0.0)
+                            + cur_ty;
+                        let font_px = parse_svg_num(attrs.get("font-size").map(String::as_str))
+                            .unwrap_or(14.0);
+                        let bold = attrs.get("font-weight").is_some_and(|w| {
+                            w.eq_ignore_ascii_case("bold") || w.parse::<u16>().unwrap_or(400) >= 600
+                        });
+                        let font_family =
+                            primary_font_name(attrs.get("font-family").map(String::as_str));
+                        let color = attrs
+                            .get("fill")
+                            .and_then(|c| parse_css_color(c))
+                            .filter(|c| !c.is_transparent())
+                            .unwrap_or_else(|| PptxColor::opaque("0F172A"));
+                        let align = match attrs
+                            .get("text-anchor")
+                            .map(|s| s.trim().to_ascii_lowercase())
+                            .as_deref()
+                        {
+                            Some("middle") => PptxTextAlign::Center,
+                            Some("end") => PptxTextAlign::Right,
+                            _ => PptxTextAlign::Left,
+                        };
+                        pending_text = Some(PendingSvgText {
+                            x,
+                            y,
+                            font_px,
+                            bold,
+                            font_family,
+                            color,
+                            align,
+                            text: String::new(),
+                        });
+                    }
+                    "tspan" => {
+                        if let Some(ref mut pt) = pending_text {
+                            if !pt.text.is_empty()
+                                && !pt.text.ends_with('\n')
+                                && !pt.text.ends_with(' ')
+                            {
+                                if attrs.contains_key("dy") || attrs.contains_key("y") {
+                                    pt.text.push('\n');
+                                } else {
+                                    pt.text.push(' ');
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::Empty(e)) => {
+                let name = String::from_utf8_lossy(e.name().as_ref()).to_ascii_lowercase();
+                let local = name.rsplit(':').next().unwrap_or(&name);
+                if local == "rect" {
+                    let attrs = collect_svg_attrs_map(&e);
+                    if let (Some(x), Some(y), Some(w), Some(h)) = (
+                        parse_svg_num(attrs.get("x").map(String::as_str)).or(Some(0.0)),
+                        parse_svg_num(attrs.get("y").map(String::as_str)).or(Some(0.0)),
+                        parse_svg_num(attrs.get("width").map(String::as_str)),
+                        parse_svg_num(attrs.get("height").map(String::as_str)),
+                    ) {
+                        if w > 1.0 && h > 1.0 {
+                            let abs_x = x + cur_tx;
+                            let abs_y = y + cur_ty;
+                            rect_boxes.push((abs_x, abs_y, w, h));
+                            let sx = svg_w_px / vb.2.max(1.0);
+                            let sy = svg_h_px / vb.3.max(1.0);
+                            let px = svg_x_px + (abs_x - vb.0) * sx;
+                            let py = svg_y_px + (abs_y - vb.1) * sy;
+                            let pw = w * sx;
+                            let ph = h * sy;
+                            if let Some(rect) = px_rect_to_emu(px, py, pw, ph) {
+                                let fill = attrs
+                                    .get("fill")
+                                    .and_then(|c| parse_css_color(c))
+                                    .filter(|c| !c.is_transparent())
+                                    .map(PptxFill::Solid)
+                                    .unwrap_or(PptxFill::None);
+                                let border_color = attrs
+                                    .get("stroke")
+                                    .and_then(|c| parse_css_color(c))
+                                    .filter(|c| !c.is_transparent());
+                                let border_w =
+                                    parse_svg_num(attrs.get("stroke-width").map(String::as_str))
+                                        .unwrap_or(1.5);
+                                let border_width_emu = if border_color.is_some() {
+                                    (border_w.clamp(0.5, 16.0) * sx.max(0.5) * (EMU_PER_PX as f64))
+                                        .round() as i64
+                                } else {
+                                    0
+                                };
+                                let rx = parse_svg_num(attrs.get("rx").map(String::as_str))
+                                    .unwrap_or(0.0)
+                                    * sx;
+                                nodes.push(PptxNode::Shape {
+                                    id: *next_id,
+                                    name: format!("SVG Box {}", *next_id),
+                                    rect,
+                                    fill,
+                                    border_color,
+                                    border_width_emu,
+                                    geom: border_radius_to_geom(rx, pw, ph, false),
+                                    shadow: None,
+                                });
+                                *next_id += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(Event::Text(t)) => {
+                if let Some(ref mut pt) = pending_text {
+                    let decoded_txt = String::from_utf8_lossy(t.as_ref());
+                    let raw_txt = quick_xml::escape::unescape(&decoded_txt)
+                        .map(|c| c.into_owned())
+                        .unwrap_or_else(|_| decoded_txt.into_owned());
+                    pt.text.push_str(&raw_txt);
+                }
+            }
+            Ok(Event::GeneralRef(g)) => {
+                if let Some(ref mut pt) = pending_text {
+                    if let Ok(Some(ch)) = g.resolve_char_ref() {
+                        pt.text.push(ch);
+                    } else {
+                        let ref_bytes: &[u8] = g.as_ref();
+                        match ref_bytes {
+                            b"amp" => pt.text.push('&'),
+                            b"lt" => pt.text.push('<'),
+                            b"gt" => pt.text.push('>'),
+                            b"quot" => pt.text.push('"'),
+                            b"apos" => pt.text.push('\''),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            Ok(Event::End(e)) => {
+                let name = String::from_utf8_lossy(e.name().as_ref()).to_ascii_lowercase();
+                let local = name.rsplit(':').next().unwrap_or(&name);
+                if local == "g" {
+                    if let Some((dx, dy)) = translate_stack.pop() {
+                        cur_tx -= dx;
+                        cur_ty -= dy;
+                    }
+                } else if local == "text" {
+                    if let Some(pt) = pending_text.take() {
+                        let clean = sanitize_xml_text(&pt.text).trim().to_string();
+                        if !clean.is_empty() {
+                            let sx = svg_w_px / vb.2.max(1.0);
+                            let sy = svg_h_px / vb.3.max(1.0);
+                            // If text sits inside an extracted <rect>, size width to that box cleanly
+                            let enclosing = rect_boxes.iter().rev().find(|&&(rx, ry, rw, rh)| {
+                                pt.x >= rx - 8.0
+                                    && pt.x <= rx + rw + 8.0
+                                    && pt.y >= ry - 8.0
+                                    && pt.y <= ry + rh + 8.0
+                            });
+                            let scaled_font_px = (pt.font_px * sy * (2.0 / 3.0)).max(13.34);
+                            let est_w_vb =
+                                ((clean.chars().count() as f64) * pt.font_px * 0.65).max(80.0);
+                            let (box_x_vb, box_w_vb) = match (pt.align, enclosing) {
+                                (PptxTextAlign::Center, Some(&(rx, _, rw, _))) => (rx, rw),
+                                (PptxTextAlign::Center, None) => (pt.x - est_w_vb * 0.5, est_w_vb),
+                                (PptxTextAlign::Right, Some(&(rx, _, rw, _))) => (rx, rw),
+                                (PptxTextAlign::Right, None) => (pt.x - est_w_vb, est_w_vb),
+                                (_, Some(&(rx, _, rw, _))) => {
+                                    let avail = (rx + rw - pt.x).max(est_w_vb * 0.6);
+                                    (pt.x, avail)
+                                }
+                                (_, None) => (pt.x, est_w_vb),
+                            };
+                            let px = svg_x_px + (box_x_vb - vb.0) * sx;
+                            let py = svg_y_px + (pt.y - pt.font_px - vb.1) * sy;
+                            let pw = (box_w_vb * sx).clamp(48.0, svg_w_px);
+                            let line_count = clean.lines().count().max(1) as f64;
+                            let ph = (line_count * pt.font_px * 1.45 * sy + 12.0).max(28.0);
+                            if let Some(rect) = px_rect_to_emu(px, py, pw, ph) {
+                                nodes.push(PptxNode::TextBox {
+                                    id: *next_id,
+                                    name: format!("SVG Text {}", *next_id),
+                                    rect,
+                                    fill: PptxFill::None,
+                                    border_color: None,
+                                    border_width_emu: 0,
+                                    geom: PptxShapeGeom::Rect,
+                                    shadow: None,
+                                    padding: PptxPaddingEmu::from_px(4.0, 4.0, 2.0, 2.0),
+                                    paragraphs: vec![PptxParagraph {
+                                        align: pt.align,
+                                        line_spacing_pct: Some(112_000),
+                                        runs: vec![PptxTextRun {
+                                            text: clean,
+                                            font_latin: pt.font_family,
+                                            font_ea: DEFAULT_EA_FONT.to_string(),
+                                            font_cs: DEFAULT_CS_FONT.to_string(),
+                                            font_size_hundredths_pt:
+                                                font_size_px_to_ooxml_with_floor(
+                                                    scaled_font_px,
+                                                    MIN_CAPTION_FONT_PT,
+                                                ),
+                                            bold: pt.bold,
+                                            italic: false,
+                                            underline: false,
+                                            color: pt.color,
+                                            lang: locale.to_string(),
+                                            hyperlink: None,
+                                        }],
+                                    }],
+                                    auto_fit: true,
+                                });
+                                *next_id += 1;
+                                text_count += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    (nodes, text_count)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn make_text_box(
     id: u32,
@@ -3134,6 +3721,7 @@ fn make_text_box(
     font_latin: &str,
     align: PptxTextAlign,
 ) -> PptxNode {
+    let min_pt = element_min_font_pt(name, Some(name), font_px);
     PptxNode::TextBox {
         id,
         name: name.to_string(),
@@ -3152,7 +3740,7 @@ fn make_text_box(
                 font_latin: font_latin.to_string(),
                 font_ea: DEFAULT_EA_FONT.to_string(),
                 font_cs: DEFAULT_CS_FONT.to_string(),
-                font_size_hundredths_pt: font_size_px_to_ooxml(font_px),
+                font_size_hundredths_pt: font_size_px_to_ooxml_with_floor(font_px, min_pt),
                 bold,
                 italic: false,
                 underline: false,
@@ -3450,5 +4038,157 @@ fn write_dom_node_xml(handle: &Handle, writer: &mut Writer<Cursor<Vec<u8>>>, is_
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod t4_pptx_remediation_tests {
+    use super::*;
+    use crate::pptx_ir::font_size_px_to_ooxml;
+
+    #[test]
+    fn t4_font_floor_prevents_5_63pt_collapse_for_cdp_and_static_slides() {
+        assert_eq!(font_size_px_to_ooxml(16.0), 1200);
+        assert_eq!(
+            font_size_px_to_ooxml_with_floor(7.5, MIN_CAPTION_FONT_PT),
+            1000
+        );
+        assert_eq!(
+            font_size_px_to_ooxml_with_floor(7.5, MIN_BODY_FONT_PT),
+            1200
+        );
+        assert_eq!(
+            font_size_px_to_ooxml_with_floor(24.0, MIN_BODY_FONT_PT),
+            1800
+        );
+
+        let snap: CdpDeckSnapshot = serde_json::from_value(serde_json::json!({
+            "slides": [{
+                "index": 1,
+                "elements": [
+                    {
+                        "tag": "p",
+                        "x": 80.0,
+                        "y": 120.0,
+                        "width": 600.0,
+                        "height": 48.0,
+                        "text": "Body text must stay readable",
+                        "fontSizePx": 7.5
+                    },
+                    {
+                        "tag": "small",
+                        "label": "caption",
+                        "x": 80.0,
+                        "y": 200.0,
+                        "width": 400.0,
+                        "height": 32.0,
+                        "text": "Caption text floor",
+                        "fontSizePx": 7.5
+                    }
+                ]
+            }]
+        }))
+        .expect("valid snapshot JSON");
+
+        let deck = PptxLayoutExtractor::extract_deck(
+            &PptxExportInput {
+                title: "Font Floor Test".into(),
+                html: String::new(),
+                inline_css: None,
+                cas_assets: BTreeMap::new(),
+                export_mode: PptxExportMode::Editable,
+                locale: Some("vi-VN".into()),
+                slide_count_hint: Some(1),
+                cdp_snapshot: Some(snap),
+                max_bytes: None,
+            },
+            None,
+        )
+        .expect("extract deck");
+
+        let mut body_sz = None;
+        let mut cap_sz = None;
+        for node in &deck.slides[0].nodes {
+            if let PptxNode::TextBox { paragraphs, .. } = node {
+                for p in paragraphs {
+                    for run in &p.runs {
+                        if run.text.contains("Body text") {
+                            body_sz = Some(run.font_size_hundredths_pt);
+                        }
+                        if run.text.contains("Caption text") {
+                            cap_sz = Some(run.font_size_hundredths_pt);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(body_sz.is_some_and(|sz| sz >= 1200), "body_sz={body_sz:?}");
+        assert!(cap_sz.is_some_and(|sz| sz >= 1000), "cap_sz={cap_sz:?}");
+    }
+
+    #[test]
+    fn t4_svg_diagram_with_text_and_rect_extracts_native_ooxml_shapes_and_text() {
+        let html = r##"<!DOCTYPE html><html><body>
+            <section data-slide="1">
+                <h2>Architecture Diagram</h2>
+                <svg viewBox="0 0 960 250" xmlns="http://www.w3.org/2000/svg">
+                    <rect x="40" y="40" width="260" height="120" rx="12" fill="#101623" stroke="#2563EB" stroke-width="2" />
+                    <text x="170" y="105" text-anchor="middle" font-size="16" fill="#FFFFFF">KV-Cache Router</text>
+                    <rect x="350" y="40" width="260" height="120" rx="12" fill="#101623" stroke="#0EA5E9" stroke-width="2" />
+                    <text x="480" y="105" text-anchor="middle" font-size="16" fill="#FFFFFF">Tensor Engine</text>
+                </svg>
+            </section>
+        </body></html>"##;
+
+        let deck = PptxLayoutExtractor::extract_deck(
+            &PptxExportInput {
+                title: "Diagram Deck".into(),
+                html: html.into(),
+                inline_css: None,
+                cas_assets: BTreeMap::new(),
+                export_mode: PptxExportMode::Editable,
+                locale: Some("en-US".into()),
+                slide_count_hint: Some(1),
+                cdp_snapshot: None,
+                max_bytes: None,
+            },
+            None,
+        )
+        .expect("static deck extraction");
+
+        let shape_count = deck.slides[0]
+            .nodes
+            .iter()
+            .filter(|n| matches!(n, PptxNode::Shape { .. }))
+            .count();
+        let mut extracted_texts = Vec::new();
+        for n in &deck.slides[0].nodes {
+            if let PptxNode::TextBox { paragraphs, .. } = n {
+                for p in paragraphs {
+                    for r in &p.runs {
+                        extracted_texts.push(r.text.clone());
+                        assert!(
+                            r.font_size_hundredths_pt >= 1000,
+                            "SVG text run must stay >= 10.0pt: {:?}",
+                            r
+                        );
+                    }
+                }
+            }
+        }
+        assert!(
+            shape_count >= 2,
+            "expected native <rect> shapes, got {shape_count}"
+        );
+        assert!(
+            extracted_texts
+                .iter()
+                .any(|t| t.contains("KV-Cache Router")),
+            "missing SVG diagram label 1: {extracted_texts:?}"
+        );
+        assert!(
+            extracted_texts.iter().any(|t| t.contains("Tensor Engine")),
+            "missing SVG diagram label 2: {extracted_texts:?}"
+        );
     }
 }

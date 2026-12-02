@@ -39,6 +39,11 @@ import {
   HarnessDaemonTransport,
 } from "./harness-daemon-transport";
 
+const HTTP_BAD_REQUEST = 400;
+const MIN_TOURNAMENT_RUNS_LIMIT = 1;
+const DEFAULT_TOURNAMENT_RUNS_LIMIT = 20;
+const MAX_TOURNAMENT_RUNS_LIMIT = 50;
+
 export class TournamentApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -169,7 +174,7 @@ export class TournamentApiClient extends HarnessDaemonTransport {
     const trimmedProjectId = projectId.trim();
     if (!trimmedProjectId) {
       throw new TournamentApiError({
-        status: 400,
+        status: HTTP_BAD_REQUEST,
         code: "VALIDATION_ERROR",
         message: "projectId must not be empty",
         field: "projectId",
@@ -201,10 +206,10 @@ export class TournamentApiClient extends HarnessDaemonTransport {
     );
   }
 
-  listRuns(projectId: string, limit = 20): Promise<ListTournamentRunsResponse> {
+  listRuns(projectId: string, limit = DEFAULT_TOURNAMENT_RUNS_LIMIT): Promise<ListTournamentRunsResponse> {
     const qs = new URLSearchParams({
       projectId: projectId.trim(),
-      limit: String(Math.max(1, Math.min(50, Math.trunc(limit)))),
+      limit: String(Math.max(MIN_TOURNAMENT_RUNS_LIMIT, Math.min(MAX_TOURNAMENT_RUNS_LIMIT, Math.trunc(limit)))),
     });
     return this.getJson(`/api/v1/tournament/runs?${qs.toString()}`, ListTournamentRunsResponseSchema);
   }

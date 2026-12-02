@@ -239,6 +239,9 @@ pub async fn probe_upstream_with_ssrf_redirects(
     last_etag: Option<&str>,
     github_token: Option<&str>,
 ) -> UpstreamCheckResult {
+    if let Err(err) = plugin_host::check_external_lookup_allowed(initial_url, false) {
+        return UpstreamCheckResult::SsrfBlocked(err.to_string());
+    }
     let mut current_url = match validate_ssrf_safe_url(initial_url, false) {
         Ok(u) => u,
         Err(reason) => return UpstreamCheckResult::SsrfBlocked(reason),
@@ -515,6 +518,7 @@ pub async fn ls_remote_head_hardened(
     repo_url: &str,
     github_token: Option<&str>,
 ) -> Result<Option<String>, String> {
+    plugin_host::check_external_lookup_allowed(repo_url, false).map_err(|e| e.to_string())?;
     let safe_url = validate_ssrf_safe_url(repo_url, false)?;
     if !safe_url.starts_with("https://") {
         return Err("SSRF_BLOCKED: upstream git repository URL must use https://".to_string());
@@ -561,6 +565,7 @@ pub async fn clone_repo_hardened(
     dest_dir: &Path,
     github_token: Option<&str>,
 ) -> Result<String, String> {
+    plugin_host::check_external_lookup_allowed(repo_url, false).map_err(|e| e.to_string())?;
     let safe_url = validate_ssrf_safe_url(repo_url, false)?;
     if !safe_url.starts_with("https://") {
         return Err("SSRF_BLOCKED: upstream git repository URL must use https://".to_string());
@@ -1118,6 +1123,41 @@ pub async fn run_plugin_sync_cycle(
     plugin_id: &str,
     force_manual: bool,
 ) -> Result<PluginCronScheduleRow, String> {
+    if plugin_host::is_airgapped_env() {
+        let conn = pool.connection().map_err(|e| e.to_string())?;
+        if let Some(mut row) = spec_registry::plugin_store::get_cron_schedule_scoped(
+            &conn, tenant_id, project_id, plugin_id,
+        )
+        .map_err(|e| e.to_string())?
+        {
+            row.last_error_code = Some("AIRGAPPED_SKIPPED".to_string());
+            row.last_error_message =
+                Some("Skipped outbound plugin sync while COWOK_AIRGAPPED=1".to_string());
+            return Ok(row);
+        }
+        return Ok(PluginCronScheduleRow {
+            id: format!("airgap-skipped-{plugin_id}"),
+            tenant_id: tenant_id.to_string(),
+            project_id: project_id.to_string(),
+            plugin_id: plugin_id.to_string(),
+            cron_expression: String::new(),
+            upstream_repo_url: String::new(),
+            last_etag: None,
+            last_commit_sha: None,
+            lease_owner: None,
+            fencing_token: 0,
+            stale_after_timestamp: None,
+            consecutive_failures: 0,
+            next_retry_at: None,
+            sync_status: "IDLE".to_string(),
+            last_error_code: Some("AIRGAPPED_SKIPPED".to_string()),
+            last_error_message: Some(
+                "Skipped outbound plugin sync while COWOK_AIRGAPPED=1".to_string(),
+            ),
+            updated_at: Utc::now().timestamp_millis(),
+        });
+    }
+
     let Some(_flight_guard) = SingleFlightGuard::try_acquire(tenant_id, project_id, plugin_id)
     else {
         return Err("SYNC_ALREADY_IN_FLIGHT".to_string());
@@ -1235,6 +1275,36 @@ pub async fn run_plugin_sync_cycle(
     }
 
     // Connection dropped before external network/git I/O.
+    if plugin_host::is_airgapped_env() {
+        let done_ms = Utc::now().timestamp_millis();
+        let _ = hb_cancel_tx.send(true);
+        let _ = hb_handle.await;
+        let _ = commit_cron_and_plugin_fenced(
+            pool,
+            &FencedCronCommit {
+                tenant_id,
+                project_id,
+                plugin_id,
+                fencing_token: claimed.fencing_token,
+                sync_status: "IDLE",
+                last_etag: claimed.last_etag.as_deref(),
+                last_commit_sha: claimed.last_commit_sha.as_deref(),
+                consecutive_failures: claimed.consecutive_failures,
+                next_retry_at: None,
+                last_error_code: Some("AIRGAPPED_SKIPPED"),
+                last_error_message: Some("Skipped outbound plugin sync while COWOK_AIRGAPPED=1"),
+                updated_at: done_ms,
+            },
+            None,
+        );
+        let conn = pool.connection().map_err(|e| e.to_string())?;
+        return spec_registry::plugin_store::get_cron_schedule_scoped(
+            &conn, tenant_id, project_id, plugin_id,
+        )
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Schedule missing after airgap skip".to_string());
+    }
+
     let vault = VaultStore::from_workspace_root(workspace_root);
     let github_tok = vault.get_github_sync_token_scoped(tenant_id).ok().flatten();
     let mut probe = probe_upstream_with_ssrf_redirects(

@@ -1,7 +1,8 @@
 // @story 04.2, 04.3, 08.7
 // @implements Gate H6 (4-Step Onboarding: BYOS CLI + Multi-Provider BYOK -> Model Visibility -> Workspace/Vault -> Permissions)
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { updateModelsVisibility } from "../../../api/ai-harness";
+import { apiDecision } from "../../../api/decision";
 import { apiWorkbenchSettings } from "../../../api/workbench-settings";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import {
@@ -12,6 +13,11 @@ import {
   type SelectableChatModel,
 } from "../../../hooks/useDoctorProvidersUsage";
 import { useTranslation } from "../../../hooks/useTranslation";
+import type {
+  ByosAccountDto,
+  DecisionConfigDto,
+  DecisionModelId,
+} from "../../../lib/validations/decision";
 import type {
   CliDiagnosticItem,
   ProviderUsageDto,
@@ -85,11 +91,21 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
 
   // Step 2 Model Visibility selection (disabled model IDs)
   const [disabledModelIds, setDisabledModelIds] = useState<Set<string>>(() => new Set());
-  // Step 4 Optional Ecosystem & Motion Repo setup selection
-  const [selectedOptionalPacks, setSelectedOptionalPacks] = useState<string[]>([
-    "motion-lenis-react",
-    "magicui-motion-primitives",
-  ]);
+  // Step 4 Optional Ecosystem & Motion Repo setup selection (clean empty defaults; built-ins already active)
+  const [selectedOptionalPacks, setSelectedOptionalPacks] = useState<string[]>([]);
+  // Step 1 Decision Engine + Rust 1-Click BYOS ManualOnly state
+  const [decisionConfig, setDecisionConfig] = useState<DecisionConfigDto>({
+    decisionMode: "local_only",
+    selectedDecisionModel: "typesafe_jev",
+    activeStatus: "local_only_offline",
+    hasConfiguredKey: false,
+    allowCrossProviderFailover: false,
+  });
+  const decisionConfigRef = useRef(decisionConfig);
+  decisionConfigRef.current = decisionConfig;
+  const [byosAccounts, setByosAccounts] = useState<ByosAccountDto[]>([]);
+  const [settingUpByosId, setSettingUpByosId] = useState<string | null>(null);
+  const [byosSetupNotice, setByosSetupNotice] = useState<string | null>(null);
   const handleToggleOptionalPack = (packId: string) => {
     setSelectedOptionalPacks((prev) =>
       prev.includes(packId) ? prev.filter((id) => id !== packId) : [...prev, packId]
@@ -100,14 +116,22 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
     setLoadingDoctor(true);
     setDoctorError(null);
     try {
-      const [data, usageRes] = await Promise.all([
+      const [data, usageRes, decCfgRes, accountsRes] = await Promise.all([
         apiWorkbenchSettings.scanDoctor(),
         apiWorkbenchSettings.getDoctorUsage(false).catch(() => null),
+        apiDecision.getDecisionConfig().catch(() => null),
+        apiDecision.listByosAccounts().catch(() => null),
       ]);
-      const items = data.clis || data.tools || [];
+      const items = (data.clis || data.tools || []).filter((c) => c.id !== "gemini");
       setCliItems(items);
       if (usageRes?.providers) {
         setUsageProviders(usageRes.providers);
+      }
+      if (decCfgRes?.data) {
+        setDecisionConfig(decCfgRes.data);
+      }
+      if (accountsRes?.data?.accounts) {
+        setByosAccounts(accountsRes.data.accounts);
       }
 
       // Auto-detect & auto-connect ready local BYOS subscriptions (Zero-Click UX Pattern)
@@ -209,9 +233,100 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
     });
   };
 
+  const handleOneClickByosSetup = async (
+    providerId: "agy" | "claude" | "codex",
+    action: "detect" | "install" | "login" = "install"
+  ) => {
+    setSettingUpByosId(providerId);
+    setByosSetupNotice(null);
+    try {
+      const res = await apiDecision.setupByosCli({ providerId, action });
+      setByosSetupNotice(res.data.message);
+      const acctRes = await apiDecision.listByosAccounts().catch(() => null);
+      if (acctRes?.data?.accounts) {
+        setByosAccounts(acctRes.data.accounts);
+      }
+      if (res.data.authenticated) {
+        setAutoConnectedCliIds((prev) => Array.from(new Set([...prev, providerId])));
+      }
+    } catch (err) {
+      setByosSetupNotice(
+        err instanceof Error ? err.message : t("onboarding.byosSetupErr", "Không thể thiết lập BYOS CLI")
+      );
+    } finally {
+      setSettingUpByosId(null);
+    }
+  };
+
+  const handleSwitchByosAccount = async (providerId: string, accountId: string) => {
+    try {
+      const res = await apiDecision.switchByosAccount({
+        providerId: providerId as ByosAccountDto["providerId"],
+        accountId,
+      });
+      setByosSetupNotice(res.data.message);
+      const acctRes = await apiDecision.listByosAccounts().catch(() => null);
+      if (acctRes?.data?.accounts) {
+        setByosAccounts(acctRes.data.accounts);
+      }
+    } catch (err) {
+      setByosSetupNotice(
+        err instanceof Error ? err.message : t("onboarding.byosSwitchErr", "Không thể chuyển tài khoản thủ công")
+      );
+    }
+  };
+
+  const handleToggleDecisionLocalOnly = (nextLocalOnly: boolean) => {
+    const nextMode = nextLocalOnly ? "local_only" : "third_party_allowed";
+    const cur = decisionConfigRef.current;
+    let nextActiveStatus: DecisionConfigDto["activeStatus"] = "not_configured";
+    if (nextLocalOnly) {
+      nextActiveStatus = "local_only_offline";
+    } else if (cur.hasConfiguredKey) {
+      nextActiveStatus = "active";
+    }
+    const optimistic: DecisionConfigDto = {
+      ...cur,
+      decisionMode: nextMode,
+      activeStatus: nextActiveStatus,
+    };
+    decisionConfigRef.current = optimistic;
+    setDecisionConfig(optimistic);
+    void apiDecision
+      .updateDecisionConfig({
+        decisionMode: nextMode,
+        selectedDecisionModel: cur.selectedDecisionModel,
+      })
+      .then((res) => {
+        decisionConfigRef.current = res.data;
+        setDecisionConfig(res.data);
+      })
+      .catch(() => null);
+  };
+
+  const handleSelectDecisionModel = (model: DecisionModelId) => {
+    const cur = decisionConfigRef.current;
+    const optimistic: DecisionConfigDto = {
+      ...cur,
+      selectedDecisionModel: model,
+    };
+    decisionConfigRef.current = optimistic;
+    setDecisionConfig(optimistic);
+    void apiDecision
+      .updateDecisionConfig({
+        decisionMode: cur.decisionMode,
+        selectedDecisionModel: model,
+      })
+      .then((res) => {
+        decisionConfigRef.current = res.data;
+        setDecisionConfig(res.data);
+      })
+      .catch(() => null);
+  };
+
   useEffect(() => {
     if (isOpen) {
-      void runDoctorScan();
+      runDoctorScan().catch(() => undefined);
     }
   }, [isOpen]);
 
@@ -503,7 +618,9 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
             cliItems={cliItems}
             selectedCli={selectedCli}
             onSelectCli={setSelectedCli}
-            onRefreshDoctor={() => void runDoctorScan()}
+            onRefreshDoctor={() => {
+              runDoctorScan().catch(() => undefined);
+            }}
             workspaceMode={workspaceMode}
             onChangeWorkspaceMode={setWorkspaceMode}
             storageMode={storageMode}
@@ -528,6 +645,19 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
             onBatchToggleModels={handleBatchToggleModels}
             selectedOptionalPacks={selectedOptionalPacks}
             onToggleOptionalPack={handleToggleOptionalPack}
+            byosAccounts={byosAccounts}
+            settingUpByosId={settingUpByosId}
+            byosSetupNotice={byosSetupNotice}
+            onOneClickByosSetup={(pid, action) => void handleOneClickByosSetup(pid, action)}
+            onSwitchByosAccount={(pid, aid) => void handleSwitchByosAccount(pid, aid)}
+            onRefreshByosAccounts={async () => {
+              const acctRes = await apiDecision.listByosAccounts().catch(() => null);
+              if (acctRes?.data?.accounts) setByosAccounts(acctRes.data.accounts);
+            }}
+            decisionConfig={decisionConfig}
+            onToggleDecisionLocalOnly={handleToggleDecisionLocalOnly}
+            onSelectDecisionModel={handleSelectDecisionModel}
+            onDecisionConfigUpdated={setDecisionConfig}
           />
         </div>
 

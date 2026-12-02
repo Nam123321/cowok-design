@@ -270,6 +270,17 @@ export function useSnapshotWorkspaceController(
     if (isDrawerOpen) void lists.refreshData();
   }, [isDrawerOpen, lists.refreshData]);
 
+  useEffect(() => {
+    if (typeof window === "undefined" || !projectId) return;
+    const onInvalidated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ projectId?: string }>).detail;
+      if (detail?.projectId && detail.projectId !== projectId) return;
+      void lists.refreshData();
+    };
+    window.addEventListener("cowok:project-state-invalidated", onInvalidated);
+    return () => window.removeEventListener("cowok:project-state-invalidated", onInvalidated);
+  }, [lists.refreshData, projectId]);
+
   const createManualCheckpoint = useCallback(async () => {
     if (!projectId) return;
     try {

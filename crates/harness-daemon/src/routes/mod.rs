@@ -1,11 +1,18 @@
 // @story 04.1, 04.6
 // @implements AC-01, AC-03, AC-04, AC-06
 pub mod bot_fleet;
+pub mod brand_assets_ingest;
+pub mod byos_quota_collector;
+pub mod byos_setup;
 pub mod chat_cas_archive;
 pub mod chat_cas_storage;
 pub mod chat_cas_upload_handler;
 pub mod chat_cas_vault;
+#[cfg(feature = "cloud-control-plane")]
 pub mod cloud_admin;
+#[cfg(feature = "cloud-control-plane")]
+pub mod cloud_admin_analytics;
+#[cfg(feature = "cloud-control-plane")]
 pub mod cloud_admin_auth;
 pub mod cognitive_studio;
 pub mod context_assemble;
@@ -36,6 +43,7 @@ pub mod legacy_sdi;
 pub mod legacy_sessions;
 pub mod legacy_specs;
 pub mod legacy_workbench_v6;
+pub mod materials;
 pub mod mcp_gateway;
 pub mod mcp_sqlite_backend;
 pub mod models_registry;
@@ -55,6 +63,7 @@ pub mod skills_catalog;
 pub mod split_export;
 pub mod ssot_registry;
 pub mod support_telemetry;
+pub mod telemetry_pii;
 pub mod visual_qc;
 pub mod workbench_persistence;
 
@@ -76,6 +85,7 @@ use crate::daemon_auth::{
 use crate::flow_routes::build_flow_subrouter;
 use crate::lockfile::CURRENT_SCHEMA_VERSION;
 
+pub use byos_setup::*;
 pub use doctor_usage::*;
 pub use doctor_vault::*;
 pub use fs_jail::{FsBrowseEntry, FsBrowseQuery, FsBrowseResponse};
@@ -97,6 +107,13 @@ pub struct DaemonAppState {
     pub sse_tx: tokio::sync::broadcast::Sender<String>,
     pub cas_sha_locks:
         Arc<tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    pub byos_active_inferences: Arc<std::sync::atomic::AtomicUsize>,
+    pub byos_switch_in_progress: Arc<std::sync::atomic::AtomicBool>,
+    pub byos_switch_epoch: Arc<std::sync::atomic::AtomicU64>,
+    pub byos_login_cooldowns:
+        Arc<tokio::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>>,
+    pub byos_install_jobs:
+        Arc<tokio::sync::RwLock<std::collections::HashMap<String, byos_setup::ByosInstallJobDto>>>,
 }
 
 impl DaemonAppState {
@@ -115,6 +132,13 @@ impl DaemonAppState {
             active_workers: execution_reaper::ActiveWorkerRegistry::new(),
             sse_tx,
             cas_sha_locks: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+            byos_active_inferences: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            byos_switch_in_progress: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            byos_switch_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            byos_login_cooldowns: Arc::new(tokio::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
+            byos_install_jobs: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
         }
     }
 
@@ -134,6 +158,13 @@ impl DaemonAppState {
             active_workers: execution_reaper::ActiveWorkerRegistry::new(),
             sse_tx,
             cas_sha_locks: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+            byos_active_inferences: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            byos_switch_in_progress: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            byos_switch_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            byos_login_cooldowns: Arc::new(tokio::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
+            byos_install_jobs: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
         }
     }
 
@@ -179,9 +210,13 @@ async fn handle_health(State(state): State<DaemonAppState>) -> Json<HealthRespon
 /// Builds the canonical Axum Router combining legacy routes (`Bearer <project.token>`),
 /// `/api/v1/auth/local-session`, and the scoped Dual-Ingress `/api/v1/projects/:id/flow/*` router.
 pub fn build_router(state: DaemonAppState) -> Router {
-    let _ = ensure_ac06_tables(&state.registry);
+    if let Err(err) = ensure_ac06_tables(&state.registry) {
+        eprintln!("[harness-daemon] failed to ensure AC-06 tables: {err}");
+    }
     if let Ok(mut conn) = state.registry.pool().connection() {
-        let _ = multi_tool_export::reconcile_stalled_canva_import_jobs(&mut conn);
+        if let Err(err) = multi_tool_export::reconcile_stalled_canva_import_jobs(&mut conn) {
+            eprintln!("[harness-daemon] failed to reconcile stalled canva import jobs: {err}");
+        }
     }
     let active_paths_opt = state.registry.pool().connection().ok().and_then(|conn| {
         spec_registry::presentation_repo::list_active_slide_html_paths(&conn).ok()
@@ -204,13 +239,19 @@ pub fn build_router(state: DaemonAppState) -> Router {
         }
     }
     for root in &sweep_roots {
-        let _ =
+        let swept =
             presentation::sweep_orphan_slide_artifacts(root, &active_paths, 60, sweep_unreferenced);
+        if swept > 0 {
+            eprintln!(
+                "[harness-daemon] swept {swept} orphan slide artifact(s) in {}",
+                root.display()
+            );
+        }
     }
     let flow_router = build_flow_subrouter(state.clone());
     let protected_legacy_router = legacy_router::build_protected_legacy_router(state.clone());
     let cors_state = state.clone();
-    Router::new()
+    let router = Router::new()
         .route("/api/v1/health", get(handle_health))
         .route(
             "/api/v1/auth/local-session",
@@ -222,8 +263,12 @@ pub fn build_router(state: DaemonAppState) -> Router {
         )
         .merge(protected_legacy_router)
         .merge(flow_router)
+        .merge(distribution_ops::distribution_ops_client_router());
+    #[cfg(feature = "cloud-control-plane")]
+    let router = router
         .merge(cloud_admin::cloud_admin_router())
-        .merge(distribution_ops::distribution_ops_mount_router())
+        .merge(distribution_ops::distribution_ops_admin_router());
+    router
         .layer(middleware::from_fn_with_state(
             cors_state,
             cors_and_loopback_middleware,

@@ -698,7 +698,10 @@ async fn it_05_6_04_brand_studio_uses_real_project_metadata_and_flow_nodes_inste
     assert_eq!(flow_pages.len(), 1);
     assert_eq!(flow_pages[0]["screenId"], "liquidity-ledger");
     let flow_html = flow_pages[0]["renderedHtml"].as_str().unwrap();
-    assert!(flow_html.contains("Liquidity Ledger"), "flow_html={flow_html}");
+    assert!(
+        flow_html.contains("Liquidity Ledger"),
+        "flow_html={flow_html}"
+    );
     assert!(
         flow_html.contains("/treasury/ledger"),
         "flow_html={flow_html}"

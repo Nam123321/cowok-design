@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cowok Design — Figma Dev Importer</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    body {
+      margin: 0;
+      padding: 14px;
+      font-size: 12px;
+      line-height: 1.45;
+      color: #1f2937;
+      background: #ffffff;
+    }
+    @media (prefers-color-scheme: dark) {
+      body {
+        color: #f3f4f6;
+        background: #1e1e1e;
+      }
+      textarea, input[type="file"], .status {
+        background: #2c2c2c;
+        color: #f3f4f6;
+        border-color: #444444;
+      }
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    p {
+      margin: 0 0 10px;
+      opacity: 0.8;
+    }
+    .row {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    textarea {
+      width: 100%;
+      min-height: 112px;
+      box-sizing: border-box;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      padding: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      resize: vertical;
+    }
+    button {
+      width: 100%;
+      padding: 8px 12px;
+      border: 0;
+      border-radius: 6px;
+      background: #2563eb;
+      color: #ffffff;
+      font-weight: 600;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .status {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid #d1d5db;
+      background: #f9fafb;
+      font-size: 11.5px;
+      min-height: 18px;
+    }
+  </style>
+</head>
+<body>
+  <h1>Cowok Design — Figma Dev Importer</h1>
+  <p>Select a <code>.cowok-figma.json</code> v2 file or paste scene JSON below (100% offline).</p>
+
+  <div class="row">
+    <input id="sceneFile" type="file" accept=".json,.cowok-figma.json,application/json" />
+    <textarea id="sceneJson" placeholder='{"schemaVersion":"2.0","title":"...","nodes":[]}'></textarea>
+    <button id="importBtn" type="button">Import to Figma</button>
+  </div>
+
+  <div id="statusBox" class="status" role="status" aria-live="polite">Ready to import.</div>
+
+  <script>
+    const fileInput = document.getElementById("sceneFile");
+    const jsonInput = document.getElementById("sceneJson");
+    const importBtn = document.getElementById("importBtn");
+    const statusBox = document.getElementById("statusBox");
+
+    function setStatus(text) {
+      statusBox.textContent = text;
+    }
+
+    fileInput.addEventListener("change", () => {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        jsonInput.value = typeof reader.result === "string" ? reader.result : "";
+        setStatus("Loaded " + file.name + ". Click Import to Figma.");
+      };
+      reader.onerror = () => {
+        setStatus("Failed to read selected file.");
+      };
+      reader.readAsText(file);
+    });
+
+    importBtn.addEventListener("click", () => {
+      const raw = jsonInput.value.trim();
+      if (!raw) {
+        setStatus("Please choose a .cowok-figma.json file or paste JSON first.");
+        return;
+      }
+      try {
+        const scene = JSON.parse(raw);
+        importBtn.disabled = true;
+        setStatus("Importing scene graph into Figma...");
+        parent.postMessage({ pluginMessage: { type: "import-cowok-scene", scene } }, "*");
+      } catch (err) {
+        setStatus("Invalid JSON: " + (err && err.message ? err.message : String(err)));
+      }
+    });
+
+    window.onmessage = (event) => {
+      const msg = event.data && event.data.pluginMessage;
+      if (!msg) return;
+      importBtn.disabled = false;
+      if (msg.type === "import-complete") {
+        setStatus("Imported " + String(msg.nodeCount || 0) + " top-level nodes (" + String(msg.state || "verified-editable") + ").");
+      } else if (msg.type === "import-failed") {
+        setStatus("Import failed: " + String(msg.error || "Unknown error"));
+      }
+    };
+  </script>
+</body>
+</html>

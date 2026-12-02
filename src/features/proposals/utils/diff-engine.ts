@@ -269,20 +269,19 @@ export function resolveDesignerTalkHotkeyAction(key: string): DesignerTalkHotkey
   return null;
 }
 
-export const sandboxedFilesStore = new Map<string, string>();
-
 export function applyProposalFiles(files: FileDiffItem[]): Map<string, string> {
+  const applied = new Map<string, string>();
   for (const file of files) {
     if (file.status === "deleted") {
-      sandboxedFilesStore.delete(file.path);
+      applied.delete(file.path);
     } else {
       const content = file.patch
         .split("\n")
         .filter((l) => l.startsWith("+") || l.startsWith(" "))
         .map((l) => (l.startsWith("+") ? l.slice(1) : l.slice(1)))
         .join("\n");
-      sandboxedFilesStore.set(file.path, content);
+      applied.set(file.path, content);
     }
   }
-  return sandboxedFilesStore;
+  return applied;
 }

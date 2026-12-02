@@ -400,7 +400,7 @@ describe("Story 07.1 Visual QC Overlay, Project Readiness & 1-Click Auto-Fix", (
     expect(details.tagName).toBe("DETAILS");
     expect(details.querySelector("summary")?.textContent).toContain("Xem chi tiết kỹ thuật");
     expect(details.textContent).toContain("R26_UNVERIFIED_NO_BROWSER_CDP");
-    expect(details.textContent).toContain("1440px");
+    expect(details.textContent).toMatch(/1[.,]?440px/);
     expect(details.textContent).toContain("CDP binary missing on host");
   });
 

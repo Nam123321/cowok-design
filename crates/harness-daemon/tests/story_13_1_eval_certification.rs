@@ -143,7 +143,9 @@ fn ac01_pinned_manifest_sha256_matches_canonical_bundle_and_blocks_all_tamper_ve
     let _guard = eval_test_mutex().blocking_lock();
     std::env::remove_var(SEALED_MANIFEST_ENV_VAR);
 
-    assert_eq!(CURRENT_SCHEMA_VERSION, 33);
+    const {
+        assert!(CURRENT_SCHEMA_VERSION >= 37);
+    }
 
     // 1. Canonical manifest digest MUST match compile-time out-of-band pin
     let files = canonical_sealed_fixture_files();

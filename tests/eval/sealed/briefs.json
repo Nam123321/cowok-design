@@ -1,0 +1,282 @@
+{
+  "schemaVersion": "1.0.0",
+  "suite": "paired-ablation-fixed-ruler",
+  "minBriefsRequired": 12,
+  "minDataStorytellingBriefsRequired": 3,
+  "briefs": [
+    {
+      "briefId": "brief-01-saas-onboarding",
+      "category": "core_ui",
+      "skillsUnderTest": [
+        "phase-1-structural-sketch",
+        "impeccable-polish"
+      ],
+      "prompt": "Design a zero-friction B2B workspace onboarding checklist with semantic token discipline.",
+      "requiredSignals": [
+        "var(--bg-card)",
+        "var(--text-primary)",
+        "aria-label",
+        "data-ff-id",
+        "role=\"region\""
+      ],
+      "baselineHtml": "<div style=\"background:#ffffff;color:#111111\"><h3>Onboarding</h3><p>Complete setup steps</p></div>",
+      "withSkillHtml": "<section role=\"region\" aria-label=\"Workspace onboarding\" data-ff-id=\"onb-root\" style=\"background:var(--bg-card);color:var(--text-primary)\"><h2>Workspace Setup</h2><ol><li>Connect repository</li><li>Verify tokens</li></ol></section>",
+      "minExpectedLiftPercent": 15.0
+    },
+    {
+      "briefId": "brief-02-billing-upgrade-modal",
+      "category": "core_ui",
+      "skillsUnderTest": [
+        "impeccable-polish",
+        "ux-microcopy-and-i18n"
+      ],
+      "prompt": "Create a transparent plan comparison modal with clear action hierarchy.",
+      "requiredSignals": [
+        "var(--bg-card)",
+        "var(--accent-primary)",
+        "aria-modal=\"true\"",
+        "data-ff-id",
+        "role=\"dialog\""
+      ],
+      "baselineHtml": "<div style=\"background:#fafafa;border:1px solid #dddddd\"><div>Upgrade Plan</div><button>Pay</button></div>",
+      "withSkillHtml": "<div role=\"dialog\" aria-modal=\"true\" aria-label=\"Plan comparison\" data-ff-id=\"bill-modal\" style=\"background:var(--bg-card);border-color:var(--accent-primary)\"><h2>Choose Plan</h2><button type=\"button\">Confirm Upgrade</button></div>",
+      "minExpectedLiftPercent": 15.0
+    },
+    {
+      "briefId": "brief-03-design-token-inspector",
+      "category": "core_ui",
+      "skillsUnderTest": [
+        "oklch-palette",
+        "typography"
+      ],
+      "prompt": "Build a dual-mode OKLCH palette and typography scale preview drawer.",
+      "requiredSignals": [
+        "var(--bg-surface)",
+        "var(--text-secondary)",
+        "oklch(",
+        "data-ff-id",
+        "aria-label"
+      ],
+      "baselineHtml": "<div style=\"background:#1e1e1e;color:#eeeeee\"><span>Colors</span><span>Fonts</span></div>",
+      "withSkillHtml": "<aside aria-label=\"Design token inspector\" data-ff-id=\"tok-drawer\" style=\"background:var(--bg-surface);color:var(--text-secondary)\"><div data-token=\"oklch(0.62 0.16 250)\">Primary Surface</div></aside>",
+      "minExpectedLiftPercent": 15.0
+    },
+    {
+      "briefId": "brief-04-multi-portal-nav-shell",
+      "category": "multi_portal",
+      "skillsUnderTest": [
+        "flow-state-completer",
+        "responsive-and-a11y-craft"
+      ],
+      "prompt": "Compose a responsive SalesApp and SuperAdmin portal shell with skip navigation.",
+      "requiredSignals": [
+        "var(--bg-sidebar)",
+        "var(--border-subtle)",
+        "<nav",
+        "aria-current=\"page\"",
+        "data-ff-id"
+      ],
+      "baselineHtml": "<div style=\"background:#222222\"><a href=\"#\">Home</a><a href=\"#\">Admin</a></div>",
+      "withSkillHtml": "<nav aria-label=\"Portal navigation\" data-ff-id=\"portal-nav\" style=\"background:var(--bg-sidebar);border-color:var(--border-subtle)\"><a href=\"#sales\" aria-current=\"page\">SalesApp</a><a href=\"#admin\">SuperAdmin</a></nav>",
+      "minExpectedLiftPercent": 15.0
+    },
+    {
+      "briefId": "brief-05-approval-diff-drawer",
+      "category": "core_ui",
+      "skillsUnderTest": [
+        "phase-3-synthesis-polish",
+        "impeccable-polish"
+      ],
+      "prompt": "Render a change-proposal review drawer showing atomic token diffs.",
+      "requiredSignals": [
+        "var(--bg-card)",
+        "var(--status-pass)",
+        "aria-label",
+        "data-ff-id",
+        "role=\"complementary\""
+      ],
+      "baselineHtml": "<div style=\"color:#333333\">Diff preview <button>OK</button></div>",
+      "withSkillHtml": "<aside role=\"complementary\" aria-label=\"Proposal diff\" data-ff-id=\"diff-drawer\" style=\"background:var(--bg-card);color:var(--status-pass)\"><h3>Token Diff</h3><button type=\"button\">Approve Proposal</button></aside>",
+      "minExpectedLiftPercent": 15.0
+    },
+    {
+      "briefId": "brief-06-empty-state-recovery",
+      "category": "core_ui",
+      "skillsUnderTest": [
+        "ux-microcopy-and-i18n",
+        "responsive-and-a11y-craft"
+      ],
+      "prompt": "Author a helpful zero-data state for a freshly initialized project.",
+      "requiredSignals": [
+        "var(--bg-surface)",
+        "var(--text-primary)",
+        "role=\"status\"",
+        "data-ff-id",
+        "aria-live=\"polite\""
+      ],
+      "baselineHtml": "<div style=\"color:#888888\">Nothing here yet</div>",
+      "withSkillHtml": "<section role=\"status\" aria-live=\"polite\" data-ff-id=\"empty-state\" style=\"background:var(--bg-surface);color:var(--text-primary)\"><h2>Start Your First Flow</h2><button type=\"button\">Create Screen</button></section>",
+      "minExpectedLiftPercent": 15.0
+    },
+    {
+      "briefId": "brief-07-exec-pitch-slide-hero",
+      "category": "presentation_deck",
+      "skillsUnderTest": [
+        "stageshow-slide",
+        "typography"
+      ],
+      "prompt": "Produce a 16:9 executive hero cover slide with high-contrast focal headline.",
+      "requiredSignals": [
+        "aspect-ratio:16/9",
+        "var(--bg-canvas)",
+        "var(--text-primary)",
+        "data-slide-uid",
+        "data-ff-id"
+      ],
+      "baselineHtml": "<div style=\"width:1200px;background:#000000;color:#ffffff\"><h1>Pitch Deck</h1></div>",
+      "withSkillHtml": "<article data-slide-uid=\"SLD-01\" data-ff-id=\"slide-hero\" style=\"aspect-ratio:16/9;background:var(--bg-canvas);color:var(--text-primary)\"><h1>Q4 Platform Readiness</h1><p>Deterministic design release governance</p></article>",
+      "minExpectedLiftPercent": 15.0
+    },
+    {
+      "briefId": "brief-08-architecture-roadmap-slide",
+      "category": "presentation_deck",
+      "skillsUnderTest": [
+        "stageshow-slide",
+        "phase-3-synthesis-polish"
+      ],
+      "prompt": "Create a 16:9 M1-M5 delivery roadmap slide with structured milestone columns.",
+      "requiredSignals": [
+        "aspect-ratio:16/9",
+        "var(--bg-card)",
+        "data-slide-uid",
+        "aria-label",
+        "data-ff-id"
+      ],
+      "baselineHtml": "<div style=\"background:#111111;color:#cccccc\">M1 M2 M3 M4 M5</div>",
+      "withSkillHtml": "<article data-slide-uid=\"SLD-02\" aria-label=\"M1 to M5 roadmap\" data-ff-id=\"slide-roadmap\" style=\"aspect-ratio:16/9;background:var(--bg-card)\"><h2>M1-M5 Certification</h2><ol><li>M1 Core</li><li>M5 Release</li></ol></article>",
+      "minExpectedLiftPercent": 15.0
+    },
+    {
+      "briefId": "brief-09-mobile-checkout-flow",
+      "category": "multi_portal",
+      "skillsUnderTest": [
+        "responsive-and-a11y-craft",
+        "flow-state-completer"
+      ],
+      "prompt": "Design a 390px mobile-first checkout step with 44px touch targets.",
+      "requiredSignals": [
+        "min-height:44px",
+        "var(--bg-card)",
+        "aria-describedby",
+        "data-ff-id",
+        "role=\"form\""
+      ],
+      "baselineHtml": "<div style=\"width:450px;background:#ffffff\"><input/><button style=\"height:24px\">Buy</button></div>",
+      "withSkillHtml": "<form role=\"form\" data-ff-id=\"mobile-checkout\" style=\"background:var(--bg-card)\"><input aria-describedby=\"err-1\" /><span id=\"err-1\">Required</span><button type=\"submit\" style=\"min-height:44px\">Complete Order</button></form>",
+      "minExpectedLiftPercent": 15.0
+    },
+    {
+      "briefId": "brief-10-audit-filter-table",
+      "category": "multi_portal",
+      "skillsUnderTest": [
+        "dashboard-ux",
+        "impeccable-polish"
+      ],
+      "prompt": "Build a SuperAdmin audit trail table with semantic severity badges.",
+      "requiredSignals": [
+        "var(--bg-card)",
+        "var(--border-subtle)",
+        "<table",
+        "scope=\"col\"",
+        "data-ff-id"
+      ],
+      "baselineHtml": "<div style=\"background:#f0f0f0\"><div>Row 1</div><div>Row 2</div></div>",
+      "withSkillHtml": "<table data-ff-id=\"audit-table\" style=\"background:var(--bg-card);border-color:var(--border-subtle)\"><thead><tr><th scope=\"col\">Event</th><th scope=\"col\">Verdict</th></tr></thead><tbody><tr><td>Gate Run</td><td>PASS</td></tr></tbody></table>",
+      "minExpectedLiftPercent": 15.0
+    },
+    {
+      "briefId": "brief-11-datastory-revenue-kpi-pulse",
+      "category": "data_storytelling",
+      "skillsUnderTest": [
+        "data-viz-storyteller",
+        "dashboard-design"
+      ],
+      "prompt": "Design an executive SaaS ARR pulse dashboard using data-viz-storyteller v2.0 + dashboard-design.",
+      "requiredSignals": [
+        "data-insight-headline",
+        "data-chart-kind=\"kpi-bullet\"",
+        "var(--bg-card)",
+        "var(--chart-accent)",
+        "<svg",
+        "aria-label",
+        "data-ff-id"
+      ],
+      "baselineHtml": "<div style=\"background:#ffffff;color:#000000\"><h3>Dashboard</h3><p>Revenue is 1.2M.</p></div>",
+      "withSkillHtml": "<section data-ff-id=\"ds-arr-pulse\" data-insight-headline=\"Net retention rose 14% after self-serve onboarding\" style=\"background:var(--bg-card);color:var(--text-primary)\"><header><h2>Net Retention +14% QoQ</h2></header><figure data-chart-kind=\"kpi-bullet\" aria-label=\"ARR vs target bullet graph\"><svg viewBox=\"0 0 240 48\" style=\"color:var(--chart-accent)\"><rect width=\"192\" height=\"16\" /></svg></figure></section>",
+      "minExpectedLiftPercent": 20.0
+    },
+    {
+      "briefId": "brief-12-datastory-cohort-retention-heatmap",
+      "category": "data_storytelling",
+      "skillsUnderTest": [
+        "data-viz-storyteller",
+        "dashboard-design"
+      ],
+      "prompt": "Create a cohort retention heatmap paired with ranked churn drivers.",
+      "requiredSignals": [
+        "data-insight-headline",
+        "data-chart-kind=\"cohort-heatmap\"",
+        "data-zero-baseline=\"true\"",
+        "var(--bg-card)",
+        "<svg",
+        "aria-label",
+        "data-ff-id"
+      ],
+      "baselineHtml": "<div style=\"background:#eeeeee\"><h3>Retention Table</h3><div style=\"color:#ff0000\">62% 58%</div></div>",
+      "withSkillHtml": "<section data-ff-id=\"ds-cohort\" data-insight-headline=\"Week-4 retention stabilized at 78% for guided cohorts\" style=\"background:var(--bg-card)\"><h2>Guided Cohorts Hold 78% at Week 4</h2><figure data-chart-kind=\"cohort-heatmap\" data-zero-baseline=\"true\" aria-label=\"Cohort retention heatmap\"><svg viewBox=\"0 0 320 120\"><rect x=\"0\" y=\"0\" width=\"40\" height=\"24\" /></svg></figure></section>",
+      "minExpectedLiftPercent": 20.0
+    },
+    {
+      "briefId": "brief-13-datastory-funnel-drop-story",
+      "category": "data_storytelling",
+      "skillsUnderTest": [
+        "data-viz-storyteller",
+        "dashboard-design"
+      ],
+      "prompt": "Present a 5-stage activation funnel ranked breakdown highlighting the single bottleneck.",
+      "requiredSignals": [
+        "data-insight-headline",
+        "data-chart-kind=\"ranked-breakdown\"",
+        "data-zero-baseline=\"true\"",
+        "var(--bg-surface)",
+        "<svg",
+        "aria-label",
+        "data-ff-id"
+      ],
+      "baselineHtml": "<div style=\"background:#ffffff\"><div>Step 1: 100</div><div>Step 2: 40</div></div>",
+      "withSkillHtml": "<section data-ff-id=\"ds-funnel\" data-insight-headline=\"60% of drop-off concentrates at token import step\" style=\"background:var(--bg-surface)\"><h2>Token Import Drives 60% of Funnel Drop</h2><figure data-chart-kind=\"ranked-breakdown\" data-zero-baseline=\"true\" aria-label=\"Activation funnel ranked breakdown\"><svg viewBox=\"0 0 300 90\"><rect x=\"0\" y=\"8\" width=\"240\" height=\"18\" /></svg></figure></section>",
+      "minExpectedLiftPercent": 20.0
+    },
+    {
+      "briefId": "brief-14-datastory-cost-latency-tradeoff",
+      "category": "data_storytelling",
+      "skillsUnderTest": [
+        "data-viz-storyteller",
+        "dashboard-design"
+      ],
+      "prompt": "Build an operations FinOps panel comparing p95 latency against inference cost per tier.",
+      "requiredSignals": [
+        "data-insight-headline",
+        "data-chart-kind=\"slo-scatter\"",
+        "data-zero-baseline=\"true\"",
+        "var(--bg-card)",
+        "<svg",
+        "aria-label",
+        "data-ff-id"
+      ],
+      "baselineHtml": "<div style=\"background:#fafafa\"><span>Latency 400ms</span><span>Cost $0</span></div>",
+      "withSkillHtml": "<section data-ff-id=\"ds-finops\" data-insight-headline=\"Offline PR tier sustains sub-1s latency at $0.00 cost\" style=\"background:var(--bg-card)\"><h2>PR Tier Runs Sub-1s at Zero Cost</h2><figure data-chart-kind=\"slo-scatter\" data-zero-baseline=\"true\" aria-label=\"Latency vs cost SLO chart\"><svg viewBox=\"0 0 320 120\"><circle cx=\"48\" cy=\"96\" r=\"6\" /></svg></figure></section>",
+      "minExpectedLiftPercent": 20.0
+    }
+  ]
+}

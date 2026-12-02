@@ -1,12 +1,22 @@
 id: cognitive-progressive
-version: "1.0.0"
+version: "2.0.0"
 name: Cognitive Progressive Design & Presentation Workflow
-description: 5-phase adaptive workflow with Async HITL phase gates, disjoint multi-agent ownership, and sub-millisecond MICRO_POLISH fast-path.
+description: Readiness-level adaptive workflow (L0..L4) with verb-first skills, non-overlapping quality triad, Async HITL gates, disjoint multi-agent ownership, and sub-millisecond MICRO_POLISH fast-path.
+
+logical_uris:
+  project_specs: "cowok://projects/{project}/specs/{specKey}"
+  craft_lessons: "cowok://design-craft/lessons/{slug}"
+  skills: "cowok://skills/{slug}"
+  workspace_specs_dir: ".cowok-design/specs/"
 
 governance:
   disjoint_file_ownership: true
   auditor_read_only: true
   builder_auditor_separation: strict
+  craft_precedence:
+    - "Confirmed Project Spec SSOT"
+    - "User Locked Receipt"
+    - "creative-direction Anti-Template Baseline"
   hitl_bypass_policy:
     default: forbid_unconfirmed_gate_advance
     auto_pilot_flag: "--auto-pilot"
@@ -56,76 +66,88 @@ entry_modes:
 
 hitl_gates:
   GATE_1_SKETCH:
-    after_phase: 1
+    after_readiness: L1
     mode: async_suspend_resume
-    prompt: "Review monochrome structural sketch, user flows, and microcopy before brand styling."
+    prompt: "Review monochrome structural sketch, E2E user flows, early simulate-user findings, and microcopy before brand styling."
     skippable_only_with: "--auto-pilot + heritagePackId"
   GATE_2_BRAND:
-    after_phase: 2
+    after_readiness: L2
     mode: async_suspend_resume
-    prompt: "Review custom themeModes OKLCH palette, typography, and reference design contract."
+    prompt: "Review custom themeModes OKLCH palette, typography, locked UX patterns, and reference design contract."
     skippable_only_with: "--auto-pilot + heritagePackId"
   GATE_3_APPROVE_V1:
-    after_phase: 4
+    after_readiness: L4
     mode: async_suspend_resume
-    prompt: "Review 6-tool QC audit report, 8D user simulation, and final handoff package."
+    prompt: "Review 6-tool QC audit report, nonlinear user simulation, E1..E6 edge-case checks, and final handoff package."
     skippable_only_with: "--auto-pilot + heritagePackId"
 
-phases:
-  - id: phase-0
+readiness_levels:
+  - id: L0
     index: 0
-    title: Intent Framing & Business Requirements
+    title: Frame Intent & Surface Unknowns
     owner_agent: flow-architect
     skills:
-      - phase-0-intent-framing
+      - frame-intent
+      - surface-unknowns
       - business-requirements-distiller
     tools:
       - de-phase-router
       - de-intake
     write_scope:
-      - specs/01-intent/**
+      - "cowok://projects/{project}/specs/01_PRODUCT_BRIEF.md"
+      - ".cowok-design/specs/01_PRODUCT_BRIEF.md"
     hitl_gate_after: NONE
 
-  - id: phase-1
+  - id: L1
     index: 1
-    title: Structural Sketch, States & Microcopy
+    title: Map Userflow, Simulate Users & Guard Edge Cases
     owner_agent: flow-architect
     skills:
-      - phase-1-structural-sketch
+      - map-userflow
+      - surface-unknowns
+      - simulate-user
+      - guard-edge-cases
       - sketch-monochrome
-      - flow-state-completer
       - ux-microcopy-and-i18n
     tools:
       - de-scan-sketch
     write_scope:
-      - specs/02-flows/**
-      - sketches/**
+      - "cowok://projects/{project}/specs/03_UX_FLOW.md"
+      - ".cowok-design/specs/03_UX_FLOW.md"
+      - "sketches/**"
     hitl_gate_after: GATE_1_SKETCH
 
-  - id: phase-2
+  - id: L2
     index: 2
-    title: Brand & Visual Studio
+    title: Direct Brand Style & Lock UX Patterns
     owner_agent: brand-stylist
     skills:
-      - phase-2-brand-visual-studio
+      - direct-brand-style
+      - surface-unknowns
       - oklch-palette
       - typography
       - reference-design-contract
+      - creative-direction
     tools:
       - de-tokens-oklch
       - de-brand-preview
       - de-extract-contract
     write_scope:
-      - tokens/**
-      - brand/**
+      - "cowok://projects/{project}/specs/02_BRAND_IDENTITY.md"
+      - "cowok://projects/{project}/specs/04_DESIGN_TOKENS.md"
+      - ".cowok-design/specs/02_BRAND_IDENTITY.md"
+      - ".cowok-design/specs/04_DESIGN_TOKENS.md"
+      - ".cowok-design/tokens/**"
     hitl_gate_after: GATE_2_BRAND
 
-  - id: phase-3
+  - id: L3
     index: 3
-    title: Synthesis, Polish & Responsive Craft
+    title: Craft Screen, Tactile Polish & Responsive Proof
     owner_agent: ui-crafter
     skills:
-      - phase-3-synthesis-polish
+      - craft-screen
+      - creative-direction
+      - guard-edge-cases
       - impeccable-polish
       - dashboard-ux
       - stageshow-slide
@@ -134,19 +156,28 @@ phases:
     tools:
       - de-patch-dom
     write_scope:
-      - screens/**
-      - slides/**
-      - components/**
+      - "cowok://projects/{project}/specs/05_SCREEN_SPECS.md"
+      - "cowok://projects/{project}/specs/06_DATA_CONTRACT.md"
+      - "cowok://projects/{project}/specs/07_COMPONENT_REGISTRY.md"
+      - "cowok://projects/{project}/specs/08_INTERACTION_STATES.md"
+      - ".cowok-design/specs/05_SCREEN_SPECS.md"
+      - ".cowok-design/specs/06_DATA_CONTRACT.md"
+      - ".cowok-design/specs/07_COMPONENT_REGISTRY.md"
+      - ".cowok-design/specs/08_INTERACTION_STATES.md"
+      - "screens/**"
+      - "slides/**"
+      - "components/**"
     hitl_gate_after: NONE
 
-  - id: phase-4
+  - id: L4
     index: 4
-    title: Independent Verify, Audit & Handoff
+    title: Verify Handoff & Independent Audit
     owner_agent: design-auditor
     read_only: true
     skills:
-      - phase-4-verify-handoff
-      - user-simulation-8d
+      - verify-handoff
+      - simulate-user
+      - guard-edge-cases
       - self-healing-eval-gate
     tools:
       - qc-a11y-contrast

@@ -1,3 +1,12 @@
+---
+name: 03-distribution-and-platform-shells
+version: 1.0.0
+description: Platform shell, onboarding, and navigation architecture shaped by web, desktop, mobile, or CLI distribution.
+stage_affinity: phase-0
+token_cost_estimate: 490
+user_guide_visible: true
+---
+
 # Lesson 03 — Cơ chế Phân phối & Kiến trúc Khung Vỏ Theo Nền tảng
 
 ## 1. Tại sao Cơ chế Phân phối Quyết định Thiết kế Giao diện?

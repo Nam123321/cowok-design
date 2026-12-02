@@ -20,6 +20,7 @@ import { useWorkbenchSplitter } from "./useWorkbenchSplitter";
 
 export { useWorkbenchProjectsAndSessions, useWorkbenchSettings };
 
+// @transient-algorithm singleflight in-flight GET promise deduplication map
 const inFlightSnapshotRequests = new Map<string, ReturnType<typeof apiFlowWorkbench.getSnapshot>>();
 
 function fetchSnapshotSingleflight(projectId: string) {

@@ -1,6 +1,7 @@
 // @story 07.1
 // @implements AC-01, AC-02, AC-03, AC-04
 import { z } from "zod";
+import { InteractiveQcSummarySchema } from "./tournament";
 
 export const MAX_AUTOFIX_ATTEMPTS = 3;
 const MAX_FF_ID_LEN = 128;
@@ -18,6 +19,9 @@ const MAX_FLOW_NODES = 200;
 const MAX_FLOW_EDGES = 500;
 const MAX_RGBA_CHANNEL = 255;
 const LAYOUT_SHA1_HEX_LEN = 40;
+const MAX_PROBE_SELECTOR_LEN = 180;
+const MAX_CONTROL_KIND_LEN = 48;
+const MAX_PROBE_OBSERVATIONS = 64;
 
 export const QcTargetKindSchema = z.enum([
   "APP_SCREEN",
@@ -27,9 +31,31 @@ export const QcTargetKindSchema = z.enum([
 
 export const QcVerdictSchema = z.enum([
   "PASS",
+  "PASS_WITH_USER_WAIVER",
   "FAIL",
   "UNVERIFIED_NO_BROWSER",
 ]);
+
+export const DynamicRuleStatusSchema = z.enum([
+  "PASS",
+  "PASS_WITH_USER_WAIVER",
+  "BLOCKER",
+  "WARN",
+  "INFO",
+  "FAIL",
+]);
+
+export const DynamicRuleVerdictSchema = z.object({
+  ruleCode: z.string().min(1),
+  displayModeId: z.string().nullable().optional(),
+  provenanceStatus: z.string().min(1),
+  status: DynamicRuleStatusSchema,
+  waiverId: z.string().nullable().optional(),
+  elementFfId: z.string().nullable().optional(),
+  sourceSpecKey: z.string().nullable().optional(),
+  auditTrailPath: z.string().nullable().optional(),
+  message: z.string().min(1),
+});
 
 export const QcSeveritySchema = z.enum(["P0", "P1", "P2"]);
 
@@ -115,6 +141,16 @@ export const CdpBreakerStatusSchema = z.object({
   lastCrashReason: z.string().nullable().optional(),
 });
 
+export const DomProbeControlObservationSchema = z.object({
+  selector: z.string().min(1).max(MAX_PROBE_SELECTOR_LEN),
+  controlKind: z.string().min(1).max(MAX_CONTROL_KIND_LEN),
+  transitioned: z.boolean().default(false),
+  ariaOrDomChanged: z.boolean().default(false),
+  visualStyleChanged: z.boolean().default(false),
+  reducedMotionActive: z.boolean().default(false),
+  navigationIntercepted: z.boolean().default(false),
+});
+
 export const QcRunRequestSchema = z.object({
   projectId: z.string().min(1),
   targetKind: QcTargetKindSchema.default("APP_SCREEN"),
@@ -133,6 +169,8 @@ export const QcRunRequestSchema = z.object({
   ssimThreshold: z.number().min(0).max(1).optional(),
   forceRefresh: z.boolean().optional(),
   forceNoBrowser: z.boolean().optional(),
+  probeReducedMotion: z.boolean().optional(),
+  probeObservations: z.array(DomProbeControlObservationSchema).max(MAX_PROBE_OBSERVATIONS).optional(),
 });
 
 export const QcRunResponseDataSchema = z.object({
@@ -143,6 +181,9 @@ export const QcRunResponseDataSchema = z.object({
   layoutSha1: z.string().length(LAYOUT_SHA1_HEX_LEN),
   viewports: z.array(z.number().int().positive()),
   verdict: QcVerdictSchema,
+  effectiveVerdict: QcVerdictSchema.optional(),
+  waivedRuleCount: z.number().int().nonnegative().optional(),
+  dynamicRuleVerdicts: z.array(DynamicRuleVerdictSchema).optional(),
   p0Count: z.number().int().nonnegative(),
   p1Count: z.number().int().nonnegative(),
   ssimScore: z.number().min(0).max(1).nullable(),
@@ -155,6 +196,7 @@ export const QcRunResponseDataSchema = z.object({
   flowCompleteness: FlowCompletenessReportSchema.nullable().optional(),
   rulesEvaluated: z.number().int().nonnegative(),
   breakerStatus: CdpBreakerStatusSchema,
+  interactiveQc: InteractiveQcSummarySchema.nullable().optional(),
   createdAt: z.number().int(),
 });
 
@@ -225,6 +267,8 @@ export const VisualQcErrorResponseSchema = z.object({
 
 export type QcTargetKind = z.infer<typeof QcTargetKindSchema>;
 export type QcVerdict = z.infer<typeof QcVerdictSchema>;
+export type DynamicRuleStatus = z.infer<typeof DynamicRuleStatusSchema>;
+export type DynamicRuleVerdict = z.infer<typeof DynamicRuleVerdictSchema>;
 export type QcSeverity = z.infer<typeof QcSeveritySchema>;
 export type QcBoundingBox = z.infer<typeof QcBoundingBoxSchema>;
 export type DomGeometryNode = z.infer<typeof DomGeometryNodeSchema>;

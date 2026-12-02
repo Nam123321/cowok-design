@@ -1,6 +1,7 @@
 // @story 05.4
 // @implements AC-01, AC-02, AC-03, AC-04, AC-05
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use axum::{
     body::Bytes,
@@ -25,6 +26,7 @@ use uuid::Uuid;
 use super::execution_reaper::{discard_shadow_dir, terminate_pgid_checked};
 use super::legacy_specs::verify_anti_idor_with_caller;
 use super::orchestrator::{map_actor_error_to_response, shared_write_actor_for_pool};
+use super::telemetry_pii::{record_activity_rollup_nonblocking, resolve_telemetry_host_client};
 use super::DaemonAppState;
 use crate::daemon_auth::{LegacyAuthKind, VerifiedLegacyIngress};
 
@@ -1281,7 +1283,9 @@ pub async fn handle_apply_sketch_patch(
     caller: Option<Extension<VerifiedLegacyIngress>>,
     body: Bytes,
 ) -> Response {
+    let started = Instant::now();
     let request_id = extract_request_id(&headers);
+    let telemetry_host = resolve_telemetry_host_client(&headers, "workbench");
     let verified = match require_caller(caller.as_ref().map(|e| &e.0), &request_id) {
         Ok(v) => v,
         Err(resp) => return resp,
@@ -1713,32 +1717,83 @@ pub async fn handle_apply_sketch_patch(
         Err(err) => return map_actor_error_to_response(err, request_id),
     };
 
+    let elapsed_ms = started.elapsed().as_millis() as i64;
     match tokio::task::spawn_blocking(move || receipt.wait()).await {
-        Ok(Ok(PatchWriteOutcome::Committed(data))) => ok_response(*data, request_id),
-        Ok(Ok(PatchWriteOutcome::HtmlError(err))) => map_html_forge_error(err, request_id),
+        Ok(Ok(PatchWriteOutcome::Committed(data))) => {
+            record_activity_rollup_nonblocking(
+                state.registry.pool(),
+                "patch_edit",
+                0,
+                elapsed_ms,
+                false,
+                &telemetry_host,
+            );
+            ok_response(*data, request_id)
+        }
+        Ok(Ok(PatchWriteOutcome::HtmlError(err))) => {
+            record_activity_rollup_nonblocking(
+                state.registry.pool(),
+                "patch_edit",
+                0,
+                elapsed_ms,
+                true,
+                &telemetry_host,
+            );
+            map_html_forge_error(err, request_id)
+        }
         Ok(Ok(PatchWriteOutcome::ApiError {
             status,
             code,
             message,
             field,
             details,
-        })) => error_response(
-            status,
-            code,
-            &message,
-            field.map(str::to_string),
-            details,
-            request_id,
-        ),
-        Ok(Err(err)) => map_actor_error_to_response(err, request_id),
-        Err(_) => error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "INTERNAL_ERROR",
-            "Surgical patch write actor worker failed unexpectedly",
-            None,
-            None,
-            request_id,
-        ),
+        })) => {
+            record_activity_rollup_nonblocking(
+                state.registry.pool(),
+                "patch_edit",
+                0,
+                elapsed_ms,
+                true,
+                &telemetry_host,
+            );
+            error_response(
+                status,
+                code,
+                &message,
+                field.map(str::to_string),
+                details,
+                request_id,
+            )
+        }
+        Ok(Err(err)) => {
+            record_activity_rollup_nonblocking(
+                state.registry.pool(),
+                "patch_edit",
+                0,
+                elapsed_ms,
+                true,
+                &telemetry_host,
+            );
+            map_actor_error_to_response(err, request_id)
+        }
+        Err(_) => {
+            record_activity_rollup_nonblocking(
+                state.registry.pool(),
+                "patch_edit",
+                0,
+                elapsed_ms,
+                true,
+                &telemetry_host,
+            );
+            error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                "Surgical patch write actor worker failed unexpectedly",
+                None,
+                None,
+                request_id,
+            )
+        }
     }
 }
 

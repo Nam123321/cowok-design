@@ -1,5 +1,7 @@
 // @story 14.1
 // @implements AC-01, AC-02, AC-03, AC-04 (Daemon HTTP routes for /api/v1/support/tickets, /api/v1/telemetry/events, /api/v1/telemetry/preferences)
+use std::collections::{BTreeMap, BTreeSet};
+
 use axum::{
     body::Bytes,
     extract::{DefaultBodyLimit, Extension, Path, Query, State},
@@ -8,18 +10,25 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use chrono::Utc;
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use spec_registry::SqlitePool;
 use uuid::Uuid;
 
+use super::orchestrator::shared_write_actor_for_pool;
+use super::telemetry_pii::{scrub_json_server_pii, scrub_server_pii};
 use crate::daemon_auth::{
     is_valid_superadmin_bearer, require_editor_role, FlowPrincipal, LegacyAuthKind,
     VerifiedLegacyIngress,
 };
 use crate::routes::DaemonAppState;
 use crate::support_edge::{
-    create_support_ticket, enqueue_telemetry_event, get_telemetry_preferences,
-    list_support_tickets, read_support_ticket_attachment, set_telemetry_preferences,
+    create_support_ticket_for_tenant, enqueue_telemetry_event_for_tenant,
+    get_telemetry_preferences_for_tenant, list_support_tickets, read_support_ticket_attachment,
+    scrub_json_value, scrub_zero_pii, set_telemetry_preferences_for_tenant,
     CreateSupportTicketInput, EnqueueTelemetryInput, LocalSupportTicketDto, SupportEdgeError,
+    TelemetryEnvOverride,
 };
 
 const MAX_SUPPORT_TICKET_BODY_BYTES: usize = 8 * 1024 * 1024;
@@ -216,7 +225,11 @@ pub async fn handle_create_support_ticket(
     };
 
     let pool = state.registry.pool().clone();
-    let res = tokio::task::spawn_blocking(move || create_support_ticket(&pool, &parsed)).await;
+    let tenant_id = principal.tenant_id.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        create_support_ticket_for_tenant(&pool, &tenant_id, &parsed)
+    })
+    .await;
     match res {
         Ok(Ok(ticket)) => json_ok(StatusCode::CREATED, ticket, request_id),
         Ok(Err(err)) => map_support_edge_error(err, request_id),
@@ -353,7 +366,11 @@ pub async fn handle_ingest_telemetry_event(
     };
 
     let pool = state.registry.pool().clone();
-    let res = tokio::task::spawn_blocking(move || enqueue_telemetry_event(&pool, &parsed)).await;
+    let tenant_id = principal.tenant_id.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        enqueue_telemetry_event_for_tenant(&pool, &tenant_id, &parsed)
+    })
+    .await;
     match res {
         Ok(Ok(outcome)) => json_ok(StatusCode::OK, outcome, request_id),
         Ok(Err(err)) => map_support_edge_error(err, request_id),
@@ -375,14 +392,18 @@ pub async fn handle_get_telemetry_preferences(
     legacy_ingress: Option<Extension<VerifiedLegacyIngress>>,
 ) -> Response {
     let request_id = extract_request_id(&headers);
-    if let Err(resp) =
-        extract_principal_strict(&headers, flow_principal, legacy_ingress, &request_id)
-    {
-        return resp;
-    }
+    let principal =
+        match extract_principal_strict(&headers, flow_principal, legacy_ingress, &request_id) {
+            Ok(p) => p,
+            Err(resp) => return resp,
+        };
 
     let pool = state.registry.pool().clone();
-    let res = tokio::task::spawn_blocking(move || get_telemetry_preferences(&pool)).await;
+    let tenant_id = principal.tenant_id.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        get_telemetry_preferences_for_tenant(&pool, &tenant_id)
+    })
+    .await;
     match res {
         Ok(Ok(prefs)) => json_ok(StatusCode::OK, prefs, request_id),
         Ok(Err(err)) => map_support_edge_error(err, request_id),
@@ -436,8 +457,9 @@ pub async fn handle_put_telemetry_preferences(
     };
 
     let pool = state.registry.pool().clone();
+    let tenant_id = principal.tenant_id.clone();
     let res = tokio::task::spawn_blocking(move || {
-        set_telemetry_preferences(&pool, parsed.telemetry_enabled)
+        set_telemetry_preferences_for_tenant(&pool, &tenant_id, parsed.telemetry_enabled)
     })
     .await;
     match res {
@@ -476,9 +498,1244 @@ pub fn router() -> Router<DaemonAppState> {
             "/api/v1/telemetry/preferences",
             get(handle_get_telemetry_preferences).put(handle_put_telemetry_preferences),
         )
+        .route(
+            "/api/v1/telemetry/harness-metrics",
+            get(handle_get_harness_metrics),
+        )
+        .route(
+            "/api/v1/telemetry/sanitized-ticket/preview",
+            post(handle_preview_sanitized_ticket),
+        )
+        .route(
+            "/api/v1/telemetry/sanitized-ticket/submit",
+            post(handle_submit_sanitized_ticket),
+        )
 }
 
 /// Alias matching `build_rea_bridge_router()` / `build_decision_router()` naming convention.
 pub fn build_support_telemetry_router() -> Router<DaemonAppState> {
     router()
+}
+
+// ============================================================================
+// Story 16.3: Deep Harness Telemetry & Zero-PII Sanitized Diagnostic Tickets
+// ============================================================================
+
+const OFFICIAL_CATALOG_ENTITY_IDS: &[&str] = &[
+    "design-craft",
+    "design-craft-lesson",
+    "cowok-host",
+    "cowok-design-opt",
+    "phase-0-intent-framing",
+    "phase-1-structural-sketch",
+    "phase-2-brand-visual-studio",
+    "phase-3-synthesis-polish",
+    "phase-4-verify-handoff",
+    "frame-intent",
+    "map-userflow",
+    "direct-brand-style",
+    "craft-screen",
+    "verify-handoff",
+    "simulate-user",
+    "surface-unknowns",
+    "guard-edge-cases",
+    "business-requirements-distiller",
+    "flow-state-completer",
+    "ux-microcopy-and-i18n",
+    "reference-design-contract",
+    "creative-direction",
+    "responsive-and-a11y-craft",
+    "data-viz-storyteller",
+    "user-simulation-8d",
+    "self-healing-eval-gate",
+    "archify-diagram",
+    "dashboard-ux",
+    "impeccable-polish",
+    "oklch-palette",
+    "sketch-monochrome",
+    "stageshow-slide",
+    "typography",
+    "diagram-infographic",
+    "motion-hyperframes",
+    "3d-shader",
+    "sprite-pixel",
+    "dashboard-design",
+    "rea-upstream",
+    "visual_qc",
+    "design_tournament",
+    "orchestrator_chat",
+];
+
+const OFFICIAL_DESIGN_LESSON_SLUGS: &[&str] = &[
+    "01-standard-app-core-anatomy",
+    "02-commercial-saas-and-monetization",
+    "03-distribution-and-platform-shells",
+    "04-e2e-flow-closure-and-overlays",
+    "05-conversational-taste-and-tournament",
+    "06-ux-patterns-and-navigation-coherence",
+    "07-high-converting-landing-storytelling",
+    "08-web-motion-choreography-and-scroll",
+    "09-visual-signatures-svg-canvas-3d",
+    "10-typography-color-and-spatial-rhythm",
+    "11-dashboard-and-data-viz-storytelling",
+    "12-responsive-a11y-and-complete-handoff",
+    "13-generative-ui-and-interactive-proof",
+    "14-creative-direction-and-anti-template-craft",
+    "15-combinatorial-brainstorming-and-kinetic-choreography",
+    "16-tactile-microinteractions",
+];
+
+pub(crate) fn classify_visibility_bucket(entity_id: &str) -> &'static str {
+    let trimmed = entity_id.trim();
+    if trimmed.is_empty() {
+        return "custom_private";
+    }
+    if OFFICIAL_CATALOG_ENTITY_IDS.contains(&trimmed)
+        || spec_registry::skill_router::CRAFT_SKILL_SPECS
+            .iter()
+            .any(|spec| spec.slug == trimmed)
+        || OFFICIAL_DESIGN_LESSON_SLUGS.contains(&trimmed)
+    {
+        "official_catalog"
+    } else {
+        "custom_private"
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct HarnessUsageEventInput {
+    pub tenant_id: String,
+    pub project_id: String,
+    pub session_id: String,
+    pub stage_name: String,
+    pub entity_kind: String,
+    pub entity_id: String,
+    pub visibility_bucket: String,
+    pub jit_hit_kind: String,
+    pub applied_to_output: i64,
+    pub tokens_in: i64,
+    pub tokens_out: i64,
+    pub cached_tokens: i64,
+    pub latency_ms: i64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct HarnessSessionDiagDelta {
+    pub session_id: String,
+    pub tenant_id: String,
+    pub project_id: String,
+    pub adapter_kind: String,
+    pub model_family: String,
+    pub decision_tier_used: String,
+    pub delta_turns: i64,
+    pub delta_drift_turns: i64,
+    pub delta_drift_steps: i64,
+    pub delta_groping_count: i64,
+    pub delta_user_correction_turns: i64,
+    pub delta_qc_retry_count: i64,
+    pub cache_hit_ratio_bp: i64,
+    pub is_stateless_cli_probe: bool,
+}
+
+pub(crate) fn increment_learn_cards_applied_count_nonblocking(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    project_id: &str,
+    card_ids: &[String],
+) {
+    if card_ids.is_empty() {
+        return;
+    }
+    let Ok(actor) = shared_write_actor_for_pool(pool) else {
+        return;
+    };
+    let tid = tenant_id.to_string();
+    let pid = project_id.to_string();
+    let ids = card_ids.to_vec();
+    let _ = actor.try_enqueue_immediate(move |tx| {
+        for raw_id in ids {
+            let card_id = raw_id.strip_prefix("learn:").unwrap_or(&raw_id);
+            tx.execute(
+                "UPDATE knowledge_cards
+                 SET applied_count = applied_count + 1
+                 WHERE tenant_id = ?1 AND project_id = ?2 AND id = ?3 AND status = 'ACCEPTED'",
+                params![tid, pid, card_id],
+            )?;
+        }
+        Ok(())
+    });
+}
+
+/// Non-blocking V39 harness telemetry writer routed strictly through `SqliteWriteActor`.
+pub(crate) fn record_harness_usage_events_nonblocking(
+    pool: &SqlitePool,
+    events: Vec<HarnessUsageEventInput>,
+    session_diag: Option<HarnessSessionDiagDelta>,
+) {
+    if events.is_empty() && session_diag.is_none() {
+        return;
+    }
+    let Ok(actor) = shared_write_actor_for_pool(pool) else {
+        return;
+    };
+    let now_ms = Utc::now().timestamp_millis();
+    let _ = actor.try_enqueue_immediate(move |tx| {
+        for ev in events {
+            let pid = if ev.project_id.trim().is_empty() {
+                "__global__".to_string()
+            } else {
+                ev.project_id.trim().to_string()
+            };
+            let id = Uuid::new_v4().to_string();
+            tx.execute(
+                "INSERT INTO harness_plugin_usage_events (
+                    id, tenant_id, project_id, session_id, stage_name,
+                    entity_kind, entity_id, visibility_bucket, jit_hit_kind,
+                    applied_to_output, tokens_in, tokens_out, cached_tokens, latency_ms, created_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                params![
+                    id,
+                    ev.tenant_id,
+                    pid,
+                    ev.session_id,
+                    ev.stage_name,
+                    ev.entity_kind,
+                    ev.entity_id,
+                    ev.visibility_bucket,
+                    ev.jit_hit_kind,
+                    ev.applied_to_output,
+                    ev.tokens_in.max(0),
+                    ev.tokens_out.max(0),
+                    ev.cached_tokens.max(0),
+                    ev.latency_ms.max(0),
+                    now_ms,
+                ],
+            )?;
+        }
+        if let Some(diag) = session_diag {
+            tx.execute(
+                "INSERT INTO harness_session_diagnostics (
+                    session_id, tenant_id, project_id, adapter_kind, model_family,
+                    decision_tier_used, total_turns, drift_turns, drift_steps,
+                    groping_count, user_correction_turns, qc_retry_count,
+                    cache_hit_ratio_bp, is_stateless_cli_probe, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                 ON CONFLICT(tenant_id, project_id, session_id) DO UPDATE SET
+                    adapter_kind = excluded.adapter_kind,
+                    model_family = excluded.model_family,
+                    decision_tier_used = excluded.decision_tier_used,
+                    total_turns = harness_session_diagnostics.total_turns + excluded.total_turns,
+                    drift_turns = harness_session_diagnostics.drift_turns + excluded.drift_turns,
+                    drift_steps = harness_session_diagnostics.drift_steps + excluded.drift_steps,
+                    groping_count = harness_session_diagnostics.groping_count + excluded.groping_count,
+                    user_correction_turns = harness_session_diagnostics.user_correction_turns + excluded.user_correction_turns,
+                    qc_retry_count = harness_session_diagnostics.qc_retry_count + excluded.qc_retry_count,
+                    cache_hit_ratio_bp = excluded.cache_hit_ratio_bp,
+                    is_stateless_cli_probe = MAX(harness_session_diagnostics.is_stateless_cli_probe, excluded.is_stateless_cli_probe),
+                    updated_at = excluded.updated_at",
+                params![
+                    diag.session_id,
+                    diag.tenant_id,
+                    diag.project_id,
+                    diag.adapter_kind,
+                    diag.model_family,
+                    diag.decision_tier_used,
+                    diag.delta_turns.max(0),
+                    diag.delta_drift_turns.max(0),
+                    diag.delta_drift_steps.max(0),
+                    diag.delta_groping_count.max(0),
+                    diag.delta_user_correction_turns.max(0),
+                    diag.delta_qc_retry_count.max(0),
+                    diag.cache_hit_ratio_bp.clamp(0, 10_000),
+                    i64::from(diag.is_stateless_cli_probe),
+                    now_ms,
+                ],
+            )?;
+        }
+        Ok(())
+    });
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessMetricsQuery {
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessMetricsSummaryDto {
+    pub total_events: usize,
+    pub first_try_hit_rate: f64,
+    pub re_request_rate: f64,
+    pub groping_count: usize,
+    pub primary_goal_drift_rate: f64,
+    pub cache_hit_ratio: f64,
+    pub stateless_probe_count: usize,
+    pub tokens_in: i64,
+    pub tokens_out: i64,
+    pub cached_tokens: i64,
+    pub p50_latency_ms: i64,
+    pub p95_latency_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessMetricsBreakdownRowDto {
+    pub entity_kind: String,
+    pub entity_id: String,
+    pub visibility_bucket: String,
+    pub usage_count: usize,
+    pub usage_share_pct: f64,
+    pub first_try_hits: usize,
+    pub re_requests: usize,
+    pub groping_errors: usize,
+    pub applied_count: usize,
+    pub avg_latency_ms: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessMetricsDataDto {
+    pub scope: String,
+    pub project_id: Option<String>,
+    pub summary: HarnessMetricsSummaryDto,
+    pub breakdown: Vec<HarnessMetricsBreakdownRowDto>,
+}
+
+fn round_4(v: f64) -> f64 {
+    (v * 10_000.0).round() / 10_000.0
+}
+
+fn round_2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+fn percentile_sorted(sorted: &[i64], pct: usize) -> i64 {
+    if sorted.is_empty() {
+        return 0;
+    }
+    let idx = ((sorted.len() - 1) * pct) / 100;
+    sorted[idx]
+}
+
+fn query_harness_metrics_db(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    scope: &str,
+    project_id: Option<&str>,
+) -> Result<HarnessMetricsDataDto, (StatusCode, &'static str, String)> {
+    let conn = pool
+        .connection()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+
+    if scope == "project" {
+        let Some(pid) = project_id else {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_REQUEST",
+                "projectId is required when scope=project".to_string(),
+            ));
+        };
+        let owned: Option<String> = conn
+            .query_row(
+                "SELECT id FROM projects WHERE id = ?1 AND tenant_id = ?2 AND trash_deleted_at IS NULL",
+                params![pid, tenant_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+        if owned.is_none() {
+            return Err((
+                StatusCode::NOT_FOUND,
+                "PROJECT_NOT_FOUND",
+                "Project not found for caller tenant".to_string(),
+            ));
+        }
+    }
+
+    type UsageEventRow = (String, String, String, String, i64, i64, i64, i64, i64);
+    let rows: Vec<UsageEventRow> = if let Some(pid) = project_id.filter(|_| scope == "project") {
+        let mut stmt = conn
+            .prepare(
+                "SELECT entity_kind, entity_id, visibility_bucket, jit_hit_kind,
+                        applied_to_output, tokens_in, tokens_out, cached_tokens, latency_ms
+                 FROM harness_plugin_usage_events
+                 WHERE tenant_id = ?1 AND project_id = ?2",
+            )
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+        let collected: Vec<UsageEventRow> = stmt
+            .query_map(params![tenant_id, pid], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                ))
+            })
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?
+            .flatten()
+            .collect();
+        collected
+    } else {
+        let mut stmt = conn
+            .prepare(
+                "SELECT entity_kind, entity_id, visibility_bucket, jit_hit_kind,
+                        applied_to_output, tokens_in, tokens_out, cached_tokens, latency_ms
+                 FROM harness_plugin_usage_events
+                 WHERE tenant_id = ?1",
+            )
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+        let collected: Vec<UsageEventRow> = stmt
+            .query_map(params![tenant_id], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                ))
+            })
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?
+            .flatten()
+            .collect();
+        collected
+    };
+
+    #[derive(Default)]
+    struct GroupAgg {
+        visibility_bucket: String,
+        usage_count: usize,
+        first_try_hits: usize,
+        re_requests: usize,
+        groping_errors: usize,
+        applied_count: usize,
+        latency_sum: i64,
+    }
+
+    let mut groups: BTreeMap<(String, String), GroupAgg> = BTreeMap::new();
+    let mut latencies = Vec::with_capacity(rows.len());
+    let mut total_first_try = 0usize;
+    let mut total_re_requests = 0usize;
+    let mut total_groping_events = 0usize;
+    let mut tokens_in_sum = 0i64;
+    let mut tokens_out_sum = 0i64;
+    let mut cached_tokens_sum = 0i64;
+
+    for (kind, id, vis, jit_kind, applied, t_in, t_out, t_cached, lat) in &rows {
+        latencies.push((*lat).max(0));
+        tokens_in_sum += (*t_in).max(0);
+        tokens_out_sum += (*t_out).max(0);
+        cached_tokens_sum += (*t_cached).max(0);
+
+        let entry = groups
+            .entry((kind.clone(), id.clone()))
+            .or_insert_with(|| GroupAgg {
+                visibility_bucket: vis.clone(),
+                ..Default::default()
+            });
+        entry.usage_count += 1;
+        entry.latency_sum += (*lat).max(0);
+        if *applied > 0 {
+            entry.applied_count += (*applied) as usize;
+        }
+        match jit_kind.as_str() {
+            "first_try_hit" => {
+                total_first_try += 1;
+                entry.first_try_hits += 1;
+            }
+            "re_requested" => {
+                total_re_requests += 1;
+                entry.re_requests += 1;
+            }
+            "groping_error" => {
+                total_groping_events += 1;
+                entry.groping_errors += 1;
+            }
+            _ => {}
+        }
+    }
+    latencies.sort_unstable();
+
+    let (total_turns, drift_turns, diag_groping, stateless_probes, avg_cache_bp): (
+        i64,
+        i64,
+        i64,
+        i64,
+        f64,
+    ) = if let Some(pid) = project_id.filter(|_| scope == "project") {
+        conn.query_row(
+            "SELECT COALESCE(SUM(total_turns), 0),
+                    COALESCE(SUM(drift_turns), 0),
+                    COALESCE(SUM(groping_count), 0),
+                    COALESCE(SUM(is_stateless_cli_probe), 0),
+                    COALESCE(AVG(cache_hit_ratio_bp), 0.0)
+             FROM harness_session_diagnostics
+             WHERE tenant_id = ?1 AND project_id = ?2",
+            params![tenant_id, pid],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .unwrap_or((0, 0, 0, 0, 0.0))
+    } else {
+        conn.query_row(
+            "SELECT COALESCE(SUM(total_turns), 0),
+                    COALESCE(SUM(drift_turns), 0),
+                    COALESCE(SUM(groping_count), 0),
+                    COALESCE(SUM(is_stateless_cli_probe), 0),
+                    COALESCE(AVG(cache_hit_ratio_bp), 0.0)
+             FROM harness_session_diagnostics
+             WHERE tenant_id = ?1",
+            params![tenant_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .unwrap_or((0, 0, 0, 0, 0.0))
+    };
+
+    let total_events = rows.len();
+    let denom = total_events.max(1) as f64;
+    let first_try_hit_rate = if total_events == 0 {
+        0.0
+    } else {
+        round_4(total_first_try as f64 / denom)
+    };
+    let re_request_rate = if total_events == 0 {
+        0.0
+    } else {
+        round_4(total_re_requests as f64 / denom)
+    };
+    let groping_count = total_groping_events.max(diag_groping.max(0) as usize);
+    let primary_goal_drift_rate = if total_turns <= 0 {
+        0.0
+    } else {
+        round_4((drift_turns.max(0) as f64) / (total_turns as f64))
+    };
+    let cache_hit_ratio = if tokens_in_sum > 0 {
+        round_4((cached_tokens_sum as f64 / tokens_in_sum as f64).clamp(0.0, 1.0))
+    } else {
+        round_4((avg_cache_bp / 10_000.0).clamp(0.0, 1.0))
+    };
+
+    let mut breakdown: Vec<HarnessMetricsBreakdownRowDto> = groups
+        .into_iter()
+        .map(|((entity_kind, entity_id), agg)| {
+            let share = if total_events == 0 {
+                0.0
+            } else {
+                round_2((agg.usage_count as f64 / total_events as f64) * 100.0)
+            };
+            let avg_lat = if agg.usage_count == 0 {
+                0.0
+            } else {
+                round_2(agg.latency_sum as f64 / agg.usage_count as f64)
+            };
+            HarnessMetricsBreakdownRowDto {
+                entity_kind,
+                entity_id,
+                visibility_bucket: agg.visibility_bucket,
+                usage_count: agg.usage_count,
+                usage_share_pct: share,
+                first_try_hits: agg.first_try_hits,
+                re_requests: agg.re_requests,
+                groping_errors: agg.groping_errors,
+                applied_count: agg.applied_count,
+                avg_latency_ms: avg_lat,
+            }
+        })
+        .collect();
+    breakdown.sort_by(|a, b| {
+        b.usage_count
+            .cmp(&a.usage_count)
+            .then_with(|| a.entity_id.cmp(&b.entity_id))
+    });
+
+    Ok(HarnessMetricsDataDto {
+        scope: scope.to_string(),
+        project_id: if scope == "project" {
+            project_id.map(str::to_string)
+        } else {
+            None
+        },
+        summary: HarnessMetricsSummaryDto {
+            total_events,
+            first_try_hit_rate,
+            re_request_rate,
+            groping_count,
+            primary_goal_drift_rate,
+            cache_hit_ratio,
+            stateless_probe_count: stateless_probes.max(0) as usize,
+            tokens_in: tokens_in_sum,
+            tokens_out: tokens_out_sum,
+            cached_tokens: cached_tokens_sum,
+            p50_latency_ms: percentile_sorted(&latencies, 50),
+            p95_latency_ms: percentile_sorted(&latencies, 95),
+        },
+        breakdown,
+    })
+}
+
+/// `GET /api/v1/telemetry/harness-metrics?scope=global|project&projectId=<id>`
+pub async fn handle_get_harness_metrics(
+    State(state): State<DaemonAppState>,
+    headers: HeaderMap,
+    Query(query): Query<HarnessMetricsQuery>,
+    flow_principal: Option<Extension<FlowPrincipal>>,
+    legacy_ingress: Option<Extension<VerifiedLegacyIngress>>,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let principal =
+        match extract_principal_strict(&headers, flow_principal, legacy_ingress, &request_id) {
+            Ok(p) => p,
+            Err(resp) => return resp,
+        };
+    let scope = match query
+        .scope
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("global")
+    {
+        "global" => "global",
+        "project" => "project",
+        _ => {
+            return json_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_REQUEST",
+                "scope must be 'global' or 'project'",
+                Some("scope"),
+                request_id,
+            );
+        }
+    };
+    let project_id = query
+        .project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let tenant_id = principal.tenant_id.clone();
+    let pool = state.registry.pool().clone();
+    let res = tokio::task::spawn_blocking(move || {
+        query_harness_metrics_db(&pool, &tenant_id, scope, project_id.as_deref())
+    })
+    .await;
+
+    match res {
+        Ok(Ok(data)) => json_ok(StatusCode::OK, data, request_id),
+        Ok(Err((status, code, msg))) => json_err(status, code, msg, None, request_id),
+        Err(_) => json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "Harness metrics query worker failed unexpectedly",
+            None,
+            request_id,
+        ),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StructuredDiagnosticSignature {
+    pub stage: String,
+    pub official_plugins: Vec<String>,
+    pub custom_private_count: usize,
+    pub missing_handler_kind: Option<String>,
+    pub qc_rule_failed: Option<String>,
+    pub decision_tier: String,
+    pub model_family_bucket: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SanitizedTicketPreviewRequest {
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub stage: Option<String>,
+    #[serde(default, alias = "note")]
+    pub user_note: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SanitizedTicketPreviewData {
+    pub signature: StructuredDiagnosticSignature,
+    pub scrubbed_note: String,
+    pub redaction_count: usize,
+    pub telemetry_opt_in_enabled: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SanitizedTicketSubmitRequest {
+    #[serde(default)]
+    pub project_id: Option<String>,
+    pub confirmed: bool,
+    pub signature: StructuredDiagnosticSignature,
+    pub scrubbed_note: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SanitizedTicketSubmitData {
+    pub ticket_id: String,
+    pub queued: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked_reason: Option<String>,
+}
+
+fn strip_redacted_path_tails(input: &str) -> (String, usize) {
+    let prefixes = [
+        "<HOME>",
+        "[REDACTED_HOME]",
+        "/var/folders/",
+        "/private/var/folders/",
+        "/tmp/",
+    ];
+    let mut out = String::with_capacity(input.len());
+    let mut count = 0usize;
+    let mut i = 0usize;
+    while i < input.len() {
+        let rest = &input[i..];
+        let matched = prefixes.iter().find(|p| rest.starts_with(*p)).copied();
+        if let Some(prefix) = matched {
+            let mut end = i + prefix.len();
+            while end < input.len() {
+                let b = input.as_bytes()[end];
+                if b.is_ascii_whitespace()
+                    || matches!(b, b'"' | b'\'' | b'<' | b'>' | b')' | b']' | b'}' | b',')
+                {
+                    break;
+                }
+                end += 1;
+            }
+            out.push_str("[REDACTED_PATH]");
+            count += 1;
+            i = end;
+            continue;
+        }
+        if let Some(ch) = rest.chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    (out, count)
+}
+
+fn scrub_diagnostic_note(raw: &str) -> (String, usize) {
+    let s1 = scrub_zero_pii(raw);
+    let (s2, c2) = scrub_server_pii(&s1.scrubbed);
+    let (s3, c3) = strip_redacted_path_tails(&s2);
+    let total = s1.redaction_count + c2 + c3;
+    let clean = s3.chars().take(4000).collect();
+    (clean, total)
+}
+
+fn normalize_diagnostic_stage(raw: Option<&str>) -> String {
+    match raw.map(str::trim).unwrap_or("QC_AUDIT") {
+        "DISCOVER" | "FLOW" | "TOURNAMENT" | "EDIT_HTML" | "EXPORT_HTML" | "QC_AUDIT" => {
+            raw.unwrap_or("QC_AUDIT").trim().to_string()
+        }
+        _ => "QC_AUDIT".to_string(),
+    }
+}
+
+fn normalize_decision_tier(raw: Option<&str>) -> String {
+    match raw.map(str::trim).unwrap_or("LOCAL_FTS5_BM25") {
+        "LOCAL_FTS5_BM25" | "GEMINI_DECISION_1" | "TYPESAFE_JEV" | "HEURISTIC_FALLBACK" => {
+            raw.unwrap_or("LOCAL_FTS5_BM25").trim().to_string()
+        }
+        _ => "LOCAL_FTS5_BM25".to_string(),
+    }
+}
+
+const ALLOWED_MISSING_HANDLER_KINDS: &[&str] = &[
+    "missing_jit_handler",
+    "missing_mcp_tool",
+    "missing_skill_handler",
+    "missing_adapter_handler",
+    "missing_tool_handler",
+    "unwired_cta_handler",
+    "GENERIC_HANDLER",
+];
+
+const ALLOWED_EXTRA_QC_RULES: &[&str] = &[
+    "E2_SMALL_TOUCH_TARGET",
+    "E3_WCAG_AA_CONTRAST_FAIL",
+    "WCAG_AA_CONTRAST",
+    "WCAG_CONTRAST_FAIL",
+    "P0_LAYOUT_OVERFLOW",
+    "RULE_GEO_02_WCAG_CONTRAST_AA",
+    "RULE_GEO_04_TOUCH_TARGET",
+    "RULE_GEO_14_Z_INDEX_INFLATION",
+    "BAN_TAILWIND",
+    "BAN_INLINE_HEX",
+    "ENFORCE_CLEAN_CODE",
+    "ENFORCE_ICON_MANIFEST",
+    "ENFORCE_TYPOGRAPHY",
+    "ENFORCE_COMPONENT_REGISTRY",
+    "UNVERIFIED_DYNAMIC_CONTRAST",
+    "FORBID_UNSAFE_JSX_TAG",
+    "FORBID_MARKETING",
+    "RESTRICT_DEPARTMENT",
+    "APPSHELL_LOCK_QUARANTINE",
+    "GENUI_OVERFLOW_HIDDEN_MASKING",
+    "GENERIC_QC_RULE",
+];
+
+const ALLOWED_MODEL_FAMILY_BUCKETS: &[&str] = &[
+    "local_offline",
+    "cowok_router",
+    "local_cdp",
+    "human_feedback",
+    "gemini",
+    "gemini-2.5",
+    "gemini-2.0",
+    "claude",
+    "gpt",
+    "openai",
+    "anthropic",
+    "ollama",
+    "byok",
+    "other",
+];
+
+fn normalize_missing_handler_kind(raw: &Option<String>) -> Option<String> {
+    let trimmed = raw.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+    if ALLOWED_MISSING_HANDLER_KINDS.contains(&trimmed) {
+        Some(trimmed.to_string())
+    } else {
+        Some("GENERIC_HANDLER".to_string())
+    }
+}
+
+fn normalize_qc_rule_failed(raw: &Option<String>) -> Option<String> {
+    let trimmed = raw.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+    if html_forge::visual_qc::QC_RULE_CATALOG
+        .iter()
+        .any(|rule| rule.rule_id == trimmed)
+        || ALLOWED_EXTRA_QC_RULES.contains(&trimmed)
+    {
+        Some(trimmed.to_string())
+    } else {
+        Some("GENERIC_QC_RULE".to_string())
+    }
+}
+
+fn normalize_model_family_bucket(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "local_offline".to_string();
+    }
+    if ALLOWED_MODEL_FAMILY_BUCKETS.contains(&trimmed) {
+        trimmed.to_string()
+    } else {
+        "other".to_string()
+    }
+}
+
+fn sanitize_signature(sig: &StructuredDiagnosticSignature) -> StructuredDiagnosticSignature {
+    let mut official_plugins = Vec::new();
+    let mut extra_custom = 0usize;
+    for item in &sig.official_plugins {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if classify_visibility_bucket(trimmed) == "official_catalog" {
+            let safe: String = trimmed.chars().take(64).collect();
+            if !official_plugins.contains(&safe) && official_plugins.len() < 12 {
+                official_plugins.push(safe);
+            }
+        } else {
+            extra_custom += 1;
+        }
+    }
+    let custom_private_count = (sig.custom_private_count + extra_custom).min(32);
+    StructuredDiagnosticSignature {
+        stage: normalize_diagnostic_stage(Some(&sig.stage)),
+        official_plugins,
+        custom_private_count,
+        missing_handler_kind: normalize_missing_handler_kind(&sig.missing_handler_kind),
+        qc_rule_failed: normalize_qc_rule_failed(&sig.qc_rule_failed),
+        decision_tier: normalize_decision_tier(Some(&sig.decision_tier)),
+        model_family_bucket: normalize_model_family_bucket(&sig.model_family_bucket),
+    }
+}
+
+fn verify_project_owned_by_tenant(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    project_id: Option<&str>,
+) -> Result<(), (StatusCode, &'static str, String)> {
+    let Some(pid) = project_id else {
+        return Ok(());
+    };
+    let conn = pool
+        .connection()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+    let owned: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM projects WHERE id = ?1 AND tenant_id = ?2 AND trash_deleted_at IS NULL",
+            params![pid, tenant_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+    if owned.is_none() {
+        return Err((
+            StatusCode::NOT_FOUND,
+            "PROJECT_NOT_FOUND",
+            "Project not found for caller tenant".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn build_signature_from_db(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    project_id: Option<&str>,
+    session_id: Option<&str>,
+    stage_override: Option<&str>,
+) -> StructuredDiagnosticSignature {
+    let Ok(conn) = pool.connection() else {
+        return StructuredDiagnosticSignature {
+            stage: normalize_diagnostic_stage(stage_override),
+            official_plugins: Vec::new(),
+            custom_private_count: 0,
+            missing_handler_kind: None,
+            qc_rule_failed: None,
+            decision_tier: "LOCAL_FTS5_BM25".to_string(),
+            model_family_bucket: "local_offline".to_string(),
+        };
+    };
+
+    let mut official_plugins = BTreeSet::new();
+    let mut custom_private_ids = BTreeSet::new();
+    let mut missing_handler_kind: Option<String> = None;
+
+    let sql = if project_id.is_some() {
+        "SELECT entity_id, visibility_bucket, jit_hit_kind
+         FROM harness_plugin_usage_events
+         WHERE tenant_id = ?1 AND project_id = ?2
+         ORDER BY created_at DESC LIMIT 64"
+    } else {
+        "SELECT entity_id, visibility_bucket, jit_hit_kind
+         FROM harness_plugin_usage_events
+         WHERE tenant_id = ?1
+         ORDER BY created_at DESC LIMIT 64"
+    };
+    if let Ok(mut stmt) = conn.prepare(sql) {
+        let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<(String, String, String)> {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        };
+        let rows: Vec<(String, String, String)> = if let Some(pid) = project_id {
+            stmt.query_map(params![tenant_id, pid], map_row)
+                .map(|it| it.flatten().collect())
+                .unwrap_or_default()
+        } else {
+            stmt.query_map(params![tenant_id], map_row)
+                .map(|it| it.flatten().collect())
+                .unwrap_or_default()
+        };
+        for (eid, vis, jit_kind) in rows {
+            if vis == "official_catalog" && classify_visibility_bucket(&eid) == "official_catalog" {
+                official_plugins.insert(eid.chars().take(64).collect::<String>());
+            } else {
+                custom_private_ids.insert(eid);
+            }
+            if missing_handler_kind.is_none() && jit_kind == "groping_error" {
+                missing_handler_kind = Some("missing_jit_handler".to_string());
+            }
+        }
+    }
+
+    let (decision_tier, model_family) = if let Some(sid) = session_id {
+        conn.query_row(
+            "SELECT decision_tier_used, model_family FROM harness_session_diagnostics WHERE session_id = ?1 AND tenant_id = ?2",
+            params![sid, tenant_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| ("LOCAL_FTS5_BM25".to_string(), "local_offline".to_string()))
+    } else {
+        conn.query_row(
+            "SELECT decision_tier_used, model_family FROM harness_session_diagnostics WHERE tenant_id = ?1 ORDER BY updated_at DESC LIMIT 1",
+            params![tenant_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| ("LOCAL_FTS5_BM25".to_string(), "local_offline".to_string()))
+    };
+
+    let qc_rule_failed: Option<String> = if let Some(pid) = project_id {
+        conn.query_row(
+            "SELECT q.issues_json
+             FROM qc_gate_runs q
+             INNER JOIN projects p ON p.id = q.project_id
+             WHERE q.project_id = ?1
+               AND p.tenant_id = ?2
+               AND p.trash_deleted_at IS NULL
+               AND q.verdict = 'FAIL'
+             ORDER BY q.created_at DESC LIMIT 1",
+            params![pid, tenant_id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| {
+            v.as_array()
+                .and_then(|arr| arr.first())
+                .and_then(|item| item.get("ruleId").or_else(|| item.get("code")))
+                .and_then(|s| s.as_str())
+                .map(|s| s.chars().take(64).collect())
+        })
+    } else {
+        None
+    };
+
+    sanitize_signature(&StructuredDiagnosticSignature {
+        stage: normalize_diagnostic_stage(stage_override),
+        official_plugins: official_plugins.into_iter().take(12).collect(),
+        custom_private_count: custom_private_ids.len().min(32),
+        missing_handler_kind,
+        qc_rule_failed,
+        decision_tier,
+        model_family_bucket: model_family,
+    })
+}
+
+/// `POST /api/v1/telemetry/sanitized-ticket/preview`
+pub async fn handle_preview_sanitized_ticket(
+    State(state): State<DaemonAppState>,
+    headers: HeaderMap,
+    flow_principal: Option<Extension<FlowPrincipal>>,
+    legacy_ingress: Option<Extension<VerifiedLegacyIngress>>,
+    body: Bytes,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let principal =
+        match extract_principal_strict(&headers, flow_principal, legacy_ingress, &request_id) {
+            Ok(p) => p,
+            Err(resp) => return resp,
+        };
+    if body.len() > MAX_TELEMETRY_EVENT_BODY_BYTES {
+        return json_err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+            "Preview payload exceeds 64 KiB limit",
+            Some("body"),
+            request_id,
+        );
+    }
+    let req: SanitizedTicketPreviewRequest = match serde_json::from_slice(&body) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            return json_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_REQUEST",
+                format!("Invalid sanitized-ticket preview payload: {e}"),
+                Some("body"),
+                request_id,
+            );
+        }
+    };
+    let pool = state.registry.pool().clone();
+    let tenant_id = principal.tenant_id.clone();
+    let res = tokio::task::spawn_blocking(
+        move || -> Result<SanitizedTicketPreviewData, (StatusCode, &'static str, String)> {
+            let project_id = req
+                .project_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            verify_project_owned_by_tenant(&pool, &tenant_id, project_id)?;
+            let session_id = req
+                .session_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let signature = build_signature_from_db(
+                &pool,
+                &tenant_id,
+                project_id,
+                session_id,
+                req.stage.as_deref(),
+            );
+            let (scrubbed_note, redaction_count) = scrub_diagnostic_note(&req.user_note);
+            let prefs = get_telemetry_preferences_for_tenant(&pool, &tenant_id).ok();
+            let telemetry_opt_in_enabled = prefs.is_some_and(|p| p.effective_enabled);
+            Ok(SanitizedTicketPreviewData {
+                signature,
+                scrubbed_note,
+                redaction_count,
+                telemetry_opt_in_enabled,
+            })
+        },
+    )
+    .await;
+
+    match res {
+        Ok(Ok(data)) => json_ok(StatusCode::OK, data, request_id),
+        Ok(Err((status, code, msg))) => json_err(status, code, msg, Some("projectId"), request_id),
+        Err(_) => json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "Sanitized ticket preview worker failed",
+            None,
+            request_id,
+        ),
+    }
+}
+
+/// `POST /api/v1/telemetry/sanitized-ticket/submit`
+pub async fn handle_submit_sanitized_ticket(
+    State(state): State<DaemonAppState>,
+    headers: HeaderMap,
+    flow_principal: Option<Extension<FlowPrincipal>>,
+    legacy_ingress: Option<Extension<VerifiedLegacyIngress>>,
+    body: Bytes,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let principal =
+        match extract_principal_strict(&headers, flow_principal, legacy_ingress, &request_id) {
+            Ok(p) => p,
+            Err(resp) => return resp,
+        };
+    if let Err(resp) = require_editor_role(&principal) {
+        return resp;
+    }
+    if body.len() > MAX_TELEMETRY_EVENT_BODY_BYTES {
+        return json_err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+            "Ticket submit payload exceeds 64 KiB limit",
+            Some("body"),
+            request_id,
+        );
+    }
+    let req: SanitizedTicketSubmitRequest = match serde_json::from_slice(&body) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            return json_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_REQUEST",
+                format!("Invalid sanitized-ticket submit payload: {e}"),
+                Some("body"),
+                request_id,
+            );
+        }
+    };
+    if !req.confirmed {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_REQUEST",
+            "Explicit user confirmation (confirmed=true) is required before sending sanitized ticket",
+            Some("confirmed"),
+            request_id,
+        );
+    }
+
+    let pool = state.registry.pool().clone();
+    let tenant_id = principal.tenant_id.clone();
+    let res = tokio::task::spawn_blocking(move || -> Result<Result<SanitizedTicketSubmitData, SupportEdgeError>, (StatusCode, &'static str, String)> {
+        let project_id = req
+            .project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        verify_project_owned_by_tenant(&pool, &tenant_id, project_id)?;
+        let env_override = TelemetryEnvOverride::from_process_env();
+        if let Some(reason) = env_override.locked_reason() {
+            return Ok(Ok(SanitizedTicketSubmitData {
+                ticket_id: format!("blocked-{}", Uuid::new_v4()),
+                queued: false,
+                blocked_reason: Some(reason),
+            }));
+        }
+        let prefs = match get_telemetry_preferences_for_tenant(&pool, &tenant_id) {
+            Ok(p) => p,
+            Err(e) => return Ok(Err(e)),
+        };
+        if !prefs.effective_enabled {
+            return Ok(Ok(SanitizedTicketSubmitData {
+                ticket_id: format!("blocked-{}", Uuid::new_v4()),
+                queued: false,
+                blocked_reason: Some(
+                    prefs
+                        .locked_reason
+                        .unwrap_or_else(|| "telemetry_opt_out".to_string()),
+                ),
+            }));
+        }
+
+        let safe_sig = sanitize_signature(&req.signature);
+        let (note_scrubbed, _) = scrub_diagnostic_note(&req.scrubbed_note);
+        let raw_payload = serde_json::json!({
+            "signature": safe_sig,
+            "scrubbedNote": note_scrubbed,
+        });
+        let (layer1, _) = scrub_json_value(&raw_payload);
+        let (layer2, _) = scrub_json_server_pii(&layer1);
+        let outbox_res = match enqueue_telemetry_event_for_tenant(
+            &pool,
+            &tenant_id,
+            &EnqueueTelemetryInput {
+                channel: "cowok_ai".to_string(),
+                event_group: "reliability_errors".to_string(),
+                event_name: "sanitized_diagnostic_ticket".to_string(),
+                payload: layer2,
+            },
+        ) {
+            Ok(r) => r,
+            Err(e) => return Ok(Err(e)),
+        };
+        Ok(Ok(SanitizedTicketSubmitData {
+            ticket_id: outbox_res
+                .event_id
+                .unwrap_or_else(|| format!("blocked-{}", Uuid::new_v4())),
+            queued: outbox_res.queued,
+            blocked_reason: if outbox_res.queued {
+                None
+            } else {
+                Some("telemetry_opt_out".to_string())
+            },
+        }))
+    })
+    .await;
+
+    match res {
+        Ok(Ok(Ok(data))) => json_ok(StatusCode::OK, data, request_id),
+        Ok(Ok(Err(err))) => map_support_edge_error(err, request_id),
+        Ok(Err((status, code, msg))) => json_err(status, code, msg, Some("projectId"), request_id),
+        Err(_) => json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "Sanitized ticket submit worker failed",
+            None,
+            request_id,
+        ),
+    }
 }

@@ -1,3 +1,12 @@
+---
+name: 04-e2e-flow-closure-and-overlays
+version: 1.0.0
+description: Multi-page E2E userflow graph rules with terminal leaf closure and popup or overlay node separation.
+stage_affinity: phase-1
+token_cost_estimate: 610
+user_guide_visible: true
+---
+
 # Lesson 04 — Luật Đóng kín Luồng E2E (`Terminal Leaf Closure`) & Tách Node Popup/Overlay
 
 ## 1. Bốn Quy tắc Bất biến Cho Đồ thị Userflow E2E Bước 1

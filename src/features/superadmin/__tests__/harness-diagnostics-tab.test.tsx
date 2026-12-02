@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+// @story 16.3
+import React from "react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { HarnessDiagnosticsTab } from "../HarnessDiagnosticsTab";
+import {
+  SuperadminHarnessDiagnosticsDataSchema,
+  type SuperadminHarnessDiagnosticsData,
+} from "../../../lib/validations/cloud-admin-harness";
+
+const SAMPLE_DIAGNOSTICS: SuperadminHarnessDiagnosticsData = {
+  kAnonymityMin: 5,
+  suppressedBelowKCount: 2,
+  summary: {
+    totalQualifiedCohorts: 2,
+    suppressedBelowKCount: 2,
+    weightedFirstTryHitRate: 0.88,
+    weightedGropingRate: 0.04,
+    avgLatencyMs: 124,
+    officialSharePct: 75,
+    customPrivateSharePct: 25,
+    activeCanaryCount: 1,
+    rolledBackCanaryCount: 0,
+  },
+  cohorts: [
+    {
+      stage: "phase-2-brand-visual-studio",
+      entityKind: "plugin",
+      entityBucket: "design-craft",
+      visibilityBucket: "official_catalog",
+      sampleCount: 11,
+      firstTryHitRate: 0.91,
+      gropingRate: 0.02,
+      avgLatencyMs: 110,
+    },
+    {
+      stage: "phase-3-synthesis-polish",
+      entityKind: "plugin",
+      entityBucket: "custom_private",
+      visibilityBucket: "custom_private",
+      sampleCount: 6,
+      firstTryHitRate: 0.8,
+      gropingRate: 0.08,
+      avgLatencyMs: 155,
+    },
+  ],
+  sessionSignatures: [
+    {
+      adapterKind: "agy",
+      modelFamily: "claude_sonnet",
+      decisionTierUsed: "LOCAL_FTS5_BM25",
+      sessionCount: 9,
+      avgDriftRate: 0.03,
+      avgGropingPerSession: 0.22,
+      avgCorrectionRate: 0.05,
+      avgCacheHitRatio: 0.82,
+      statelessProbeSessions: 1,
+    },
+  ],
+  canaryExperiments: [
+    {
+      experimentKey: "exp-163-jit",
+      treatmentVersion: "v2.1-jit",
+      controlVersion: "v2.0-base",
+      canaryPercent: 25,
+      cohortSampleCount: 12,
+      status: "active",
+      rollbackReason: null,
+      updatedAt: 1700000000000,
+    },
+  ],
+};
+
+describe("Story 16.3 SuperAdmin HarnessDiagnosticsTab", () => {
+  afterEach(() => {
+    cleanup();
+  });
+  it("validates SuperadminHarnessDiagnosticsDataSchema and renders KPI strip, cohorts, session signatures & canary controls for SUPER_ADMIN", async () => {
+    expect(() => SuperadminHarnessDiagnosticsDataSchema.parse(SAMPLE_DIAGNOSTICS)).not.toThrow();
+    const onUpsert = vi.fn().mockResolvedValue(true);
+    const onEval = vi.fn().mockResolvedValue(true);
+
+    render(
+      <HarnessDiagnosticsTab
+        diagnostics={SAMPLE_DIAGNOSTICS}
+        operatorRole="SUPER_ADMIN"
+        loading={false}
+        submitting={false}
+        error={null}
+        onRefresh={vi.fn()}
+        onUpsertCanary={onUpsert}
+        onEvaluateCanary={onEval}
+      />
+    );
+
+    expect(screen.getByTestId("superadmin-harness-privacy-banner")).toBeTruthy();
+    expect(screen.getByTestId("superadmin-harness-kpi-strip")).toBeTruthy();
+    expect(screen.getByTestId("superadmin-harness-cohorts-table").textContent).toContain("design-craft");
+    expect(screen.getByTestId("superadmin-harness-cohorts-table").textContent).toContain("custom_private");
+    expect(screen.getByTestId("superadmin-harness-signatures-table").textContent).toContain("LOCAL_FTS5_BM25");
+
+    fireEvent.click(screen.getByTestId("superadmin-canary-eval-exp-163-jit"));
+    await waitFor(() => expect(onEval).toHaveBeenCalledWith(expect.objectContaining({ experimentKey: "exp-163-jit", action: "evaluate" })));
+
+    fireEvent.click(screen.getByTestId("superadmin-canary-upsert-btn"));
+    await waitFor(() => expect(onUpsert).toHaveBeenCalled());
+  });
+
+  it("blocks diagnostics & canary mutations behind RBAC notice when operatorRole is not SUPER_ADMIN", () => {
+    render(
+      <HarnessDiagnosticsTab
+        diagnostics={SAMPLE_DIAGNOSTICS}
+        operatorRole="SUPPORT_AGENT"
+        loading={false}
+        submitting={false}
+        error={null}
+        onRefresh={vi.fn()}
+        onUpsertCanary={vi.fn()}
+        onEvaluateCanary={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId("superadmin-harness-rbac-notice")).toBeTruthy();
+    expect(screen.queryByTestId("superadmin-canary-table")).toBeNull();
+  });
+});

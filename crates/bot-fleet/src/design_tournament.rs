@@ -18,8 +18,8 @@ use crate::decision_cascade::DecisionCascadeClient;
 use crate::design_jury::{evaluate_e1_e4_evidence, QcRunInput};
 use crate::swarm_leases::validate_disjoint_write_sets;
 
-/// Hard wall-clock budget for 4-axis parallel live LLM tournament fan-out (`<= 180s`).
-pub const MAX_TOURNAMENT_BUDGET_MS: u64 = 180_000;
+/// Hard wall-clock budget for 4-axis parallel live LLM tournament fan-out (`<= 300s`).
+pub const MAX_TOURNAMENT_BUDGET_MS: u64 = 300_000;
 
 /// Minimum surviving variants required to proceed gracefully if slow branches time out.
 pub const MIN_TOURNAMENT_VARIANTS: usize = 2;
@@ -132,6 +132,356 @@ impl DesignAxis {
     }
 }
 
+/// 4 Contrasting Creative Lanes (`Story 16.1`) mapped orthogonally onto `DesignAxis`
+/// so `V31` SQLite serialization stays 100% backward compatible while prompting
+/// Combinatorial Ideation instead of homogeneous SaaS templates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum CreativeLane {
+    #[serde(rename = "MONUMENTAL_CLARITY")]
+    MonumentalClarity,
+    #[serde(rename = "LIVING_GENUI")]
+    LivingGenui,
+    #[serde(rename = "KINETIC_CHOREOGRAPHY")]
+    KineticChoreography,
+    #[serde(rename = "WILDCARD_MOONSHOT")]
+    WildcardMoonshot,
+}
+
+impl CreativeLane {
+    pub const ALL: [CreativeLane; 4] = [
+        Self::MonumentalClarity,
+        Self::LivingGenui,
+        Self::KineticChoreography,
+        Self::WildcardMoonshot,
+    ];
+
+    pub fn for_axis(axis: DesignAxis) -> Self {
+        match axis {
+            DesignAxis::InformationDensity => Self::MonumentalClarity,
+            DesignAxis::NavigationTopology => Self::LivingGenui,
+            DesignAxis::VisualMetaphor => Self::KineticChoreography,
+            DesignAxis::InteractionRhythm => Self::WildcardMoonshot,
+        }
+    }
+
+    pub fn to_axis(self) -> DesignAxis {
+        match self {
+            Self::MonumentalClarity => DesignAxis::InformationDensity,
+            Self::LivingGenui => DesignAxis::NavigationTopology,
+            Self::KineticChoreography => DesignAxis::VisualMetaphor,
+            Self::WildcardMoonshot => DesignAxis::InteractionRhythm,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::MonumentalClarity => "MONUMENTAL_CLARITY",
+            Self::LivingGenui => "LIVING_GENUI",
+            Self::KineticChoreography => "KINETIC_CHOREOGRAPHY",
+            Self::WildcardMoonshot => "WILDCARD_MOONSHOT",
+        }
+    }
+
+    pub fn display_title(self) -> &'static str {
+        match self {
+            Self::MonumentalClarity => "Monumental Clarity",
+            Self::LivingGenui => "Living GenUI",
+            Self::KineticChoreography => "Kinetic Choreography",
+            Self::WildcardMoonshot => "Wildcard Moonshot",
+        }
+    }
+
+    pub fn combinatorial_directive(self) -> &'static str {
+        match self {
+            Self::MonumentalClarity => {
+                "Monumental Clarity: Break 50/50 split templates. Lead with full-width architectural display scale, strict 3-size body discipline, zero eyebrow/badge clutter, and a surface-driven editorial palette."
+            }
+            Self::LivingGenui => {
+                "Living GenUI: Open directly into an interactive on-canvas workbench with selectable states, live SVG diagrams, and real DOM controls rather than passive text walls."
+            }
+            Self::KineticChoreography => {
+                "Kinetic Choreography: Pure CSS/Canvas 60fps narrative with SVG data-beam flow, scroll-driven reveals, and keyboard-accessible HyperFrames scrubber/play controls (zero GSAP or external CDNs)."
+            }
+            Self::WildcardMoonshot => {
+                "Wildcard Moonshot: Synthesize a bold cross-domain layout mashup (layered depth, poster typography, or non-standard spatial staging) while strictly satisfying every entity in BriefAnchorContract."
+            }
+        }
+    }
+}
+
+/// Deterministic Brief-Anchor Guard evaluated prior to `RubricShield` so high-contrast
+/// creative exploration (especially `Wildcard Moonshot`) cannot drift away from the user's brief.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BriefAnchorContract {
+    pub primary_goal: String,
+    #[serde(default)]
+    pub required_entities: Vec<String>,
+    #[serde(default)]
+    pub forbidden_drift_tokens: Vec<String>,
+}
+
+/// Outcome of validating a variant's rendered HTML against `BriefAnchorContract`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BriefAnchorValidationResult {
+    pub passed: bool,
+    pub missing_entities: Vec<String>,
+    pub detected_drift_tokens: Vec<String>,
+    pub primary_goal_anchored: bool,
+}
+
+fn decode_common_html_entities(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp_idx) = rest.find('&') {
+        out.push_str(&rest[..amp_idx]);
+        let after = &rest[amp_idx..];
+        if let Some((entity, ch)) = [
+            ("&amp;", '&'),
+            ("&lt;", '<'),
+            ("&gt;", '>'),
+            ("&quot;", '"'),
+            ("&#39;", '\''),
+            ("&#x27;", '\''),
+            ("&#X27;", '\''),
+            ("&apos;", '\''),
+            ("&nbsp;", ' '),
+        ]
+        .into_iter()
+        .find(|(pat, _)| {
+            after
+                .get(..pat.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(pat))
+        }) {
+            out.push(ch);
+            rest = &after[entity.len()..];
+        } else {
+            out.push('&');
+            rest = &after[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn starts_with_tag_ci(lower: &str, tag_prefix: &str) -> bool {
+    if !lower.starts_with(tag_prefix) {
+        return false;
+    }
+    match lower.as_bytes().get(tag_prefix.len()) {
+        None => true,
+        Some(b) => b.is_ascii_whitespace() || *b == b'>' || *b == b'/',
+    }
+}
+
+fn find_closing_raw_tag_len(lower: &str, close_prefix: &str) -> Option<usize> {
+    if !lower.starts_with(close_prefix) {
+        return None;
+    }
+    let bytes = lower.as_bytes();
+    let mut k = close_prefix.len();
+    while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+        k += 1;
+    }
+    if bytes.get(k) == Some(&b'>') {
+        Some(k + 1)
+    } else {
+        None
+    }
+}
+
+fn contains_word_bounded(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let mut search_from = 0usize;
+    while let Some(rel) = haystack[search_from..].find(needle) {
+        let start = search_from + rel;
+        let end = start + needle.len();
+        let left_ok = haystack[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric());
+        let right_ok = haystack[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric());
+        if left_ok && right_ok {
+            return true;
+        }
+        let step = haystack[start..]
+            .chars()
+            .next()
+            .map(char::len_utf8)
+            .unwrap_or(1);
+        search_from = start + step;
+    }
+    false
+}
+
+fn extract_visible_html_text_lower(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let lower = html.to_ascii_lowercase();
+    let bytes = html.as_bytes();
+    let mut in_tag = false;
+    let mut tag_quote: Option<u8> = None;
+    let mut raw_text_close_prefix: Option<&'static str> = None;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if let Some(close_prefix) = raw_text_close_prefix {
+            if let Some(close_len) = find_closing_raw_tag_len(&lower[i..], close_prefix) {
+                raw_text_close_prefix = None;
+                out.push(' ');
+                i += close_len;
+                continue;
+            }
+            let ch = html[i..].chars().next().unwrap_or(' ');
+            i += ch.len_utf8();
+            continue;
+        }
+
+        if !in_tag && lower[i..].starts_with("<!--") {
+            if let Some(end_rel) = lower[i + 4..].find("-->") {
+                i += 4 + end_rel + 3;
+                out.push(' ');
+                continue;
+            } else {
+                break;
+            }
+        }
+
+        if !in_tag && starts_with_tag_ci(&lower[i..], "<style") {
+            let mut j = i + "<style".len();
+            let mut q: Option<u8> = None;
+            while j < bytes.len() {
+                let b = bytes[j];
+                if let Some(qc) = q {
+                    if b == qc {
+                        q = None;
+                    }
+                } else if b == b'"' || b == b'\'' {
+                    q = Some(b);
+                } else if b == b'>' {
+                    j += 1;
+                    break;
+                }
+                j += 1;
+            }
+            let self_closing = html[i..j].trim_end().ends_with("/>");
+            if !self_closing {
+                raw_text_close_prefix = Some("</style");
+            }
+            out.push(' ');
+            i = j;
+            continue;
+        }
+
+        if !in_tag && starts_with_tag_ci(&lower[i..], "<script") {
+            let mut j = i + "<script".len();
+            let mut q: Option<u8> = None;
+            while j < bytes.len() {
+                let b = bytes[j];
+                if let Some(qc) = q {
+                    if b == qc {
+                        q = None;
+                    }
+                } else if b == b'"' || b == b'\'' {
+                    q = Some(b);
+                } else if b == b'>' {
+                    j += 1;
+                    break;
+                }
+                j += 1;
+            }
+            let self_closing = html[i..j].trim_end().ends_with("/>");
+            if !self_closing {
+                raw_text_close_prefix = Some("</script");
+            }
+            out.push(' ');
+            i = j;
+            continue;
+        }
+
+        let ch = html[i..].chars().next().unwrap_or(' ');
+        let len = ch.len_utf8();
+        if in_tag {
+            if let Some(qc) = tag_quote {
+                if len == 1 && bytes[i] == qc {
+                    tag_quote = None;
+                }
+            } else if ch == '"' || ch == '\'' {
+                tag_quote = Some(ch as u8);
+            } else if ch == '>' {
+                in_tag = false;
+            }
+        } else if ch == '<' {
+            in_tag = true;
+            tag_quote = None;
+            out.push(' ');
+        } else {
+            out.push(ch);
+        }
+        i += len;
+    }
+    decode_common_html_entities(&out)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+}
+
+/// Validates a generated variant against `BriefAnchorContract` (`primaryGoal`, `requiredEntities`,
+/// `forbiddenDriftTokens`) deterministically before `RubricShield` scoring.
+pub fn validate_brief_anchor_contract(
+    html: &str,
+    contract: &BriefAnchorContract,
+) -> BriefAnchorValidationResult {
+    let visible = extract_visible_html_text_lower(html);
+    let mut missing_entities = Vec::new();
+    for entity in &contract.required_entities {
+        let needle = entity.trim().to_ascii_lowercase();
+        if !needle.is_empty() && !visible.contains(&needle) {
+            missing_entities.push(entity.clone());
+        }
+    }
+
+    let mut detected_drift_tokens = Vec::new();
+    for drift in &contract.forbidden_drift_tokens {
+        let needle = drift.trim().to_ascii_lowercase();
+        if !needle.is_empty() && visible.contains(&needle) {
+            detected_drift_tokens.push(drift.clone());
+        }
+    }
+
+    let goal_trimmed = contract.primary_goal.trim().to_ascii_lowercase();
+    let primary_goal_anchored =
+        if goal_trimmed.is_empty() || contains_word_bounded(&visible, &goal_trimmed) {
+            true
+        } else {
+            let goal_keywords: Vec<&str> = goal_trimmed
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| w.chars().count() >= 3)
+                .collect();
+            if goal_keywords.is_empty() {
+                true
+            } else {
+                goal_keywords
+                    .iter()
+                    .any(|kw| contains_word_bounded(&visible, kw))
+            }
+        };
+
+    let passed =
+        missing_entities.is_empty() && detected_drift_tokens.is_empty() && primary_goal_anchored;
+    BriefAnchorValidationResult {
+        passed,
+        missing_entities,
+        detected_drift_tokens,
+        primary_goal_anchored,
+    }
+}
+
 /// Optional per-branch override (supports custom HTML generators and timeout/clone tests).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -146,22 +496,17 @@ pub struct VariantBranchOverride {
 }
 
 /// GenUI Interactivity Spectrum (`Story 15.1`: Level 0 Static Proof -> Level 3 Adaptive Workbench).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GenuiInteractivityLevel {
     #[serde(rename = "level_0_static_visual_proof")]
     Level0StaticVisualProof,
     #[serde(rename = "level_1_controlled_micro_demo")]
     Level1ControlledMicroDemo,
+    #[default]
     #[serde(rename = "level_2_interactive_sandbox")]
     Level2InteractiveSandbox,
     #[serde(rename = "level_3_adaptive_workbench")]
     Level3AdaptiveWorkbench,
-}
-
-impl Default for GenuiInteractivityLevel {
-    fn default() -> Self {
-        Self::Level2InteractiveSandbox
-    }
 }
 
 impl GenuiInteractivityLevel {
@@ -271,6 +616,12 @@ pub struct GeneratedVariant {
     pub archived: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qc_audit: Option<VariantQcAudit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creative_lane: Option<CreativeLane>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief_anchor_passed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation_source: Option<String>,
 }
 
 /// Position-swapped `(A, B) / (B, A)` pairwise record from `RubricShield`.
@@ -721,7 +1072,10 @@ pub fn resolve_axis_genui_directive(
     let mut parts = vec![base.to_string()];
     if let Some(cfg) = genui {
         if let Some(level) = cfg.genui_level_target {
-            parts.push(format!("Target GenUI Spectrum: {}.", level.prompt_summary()));
+            parts.push(format!(
+                "Target GenUI Spectrum: {}.",
+                level.prompt_summary()
+            ));
         }
         if cfg.include_diagram_pack {
             parts.push(
@@ -742,27 +1096,67 @@ pub fn resolve_axis_genui_directive(
     parts.join(" ")
 }
 
-/// Builds the canonical LLM prompt for a Design Tournament axis (`Story 15.1` + `Story 10.3`).
+/// Builds the canonical LLM prompt for a Design Tournament axis (`Story 15.1` + `Story 10.3` + `Story 16.1`).
 pub fn build_axis_llm_prompt(
     user_prompt: &str,
     axis: DesignAxis,
     craft_context: &str,
     genui: Option<&TournamentGenuiConfig>,
 ) -> String {
+    build_axis_llm_prompt_with_anchor(user_prompt, axis, craft_context, genui, None)
+}
+
+/// Builds a Combinatorial Ideation prompt binding `CreativeLane` and an optional `BriefAnchorContract`.
+pub fn build_axis_llm_prompt_with_anchor(
+    user_prompt: &str,
+    axis: DesignAxis,
+    craft_context: &str,
+    genui: Option<&TournamentGenuiConfig>,
+    brief_anchor: Option<&BriefAnchorContract>,
+) -> String {
     let craft_section = if craft_context.trim().is_empty() {
         String::new()
     } else {
         format!("\nDesign Craft & Skill Guidance (Tier-2 JIT):\n{craft_context}\n")
     };
+    let lane = CreativeLane::for_axis(axis);
     let axis_genui_directive = resolve_axis_genui_directive(axis, genui);
+    let anchor_section = match brief_anchor {
+        Some(contract) => {
+            let entities = if contract.required_entities.is_empty() {
+                "none".to_string()
+            } else {
+                contract.required_entities.join(", ")
+            };
+            let forbidden = if contract.forbidden_drift_tokens.is_empty() {
+                "none".to_string()
+            } else {
+                contract.forbidden_drift_tokens.join(", ")
+            };
+            format!(
+                "\nBriefAnchorContract (Mandatory Pre-Scoring Guard):\n\
+                 - Primary Goal: {}\n\
+                 - Required Entities: {}\n\
+                 - Forbidden Drift Tokens: {}\n",
+                contract.primary_goal, entities, forbidden
+            )
+        }
+        None => String::new(),
+    };
     format!(
         "Target Design Axis: {} ({})\n\
+         Combinatorial Ideation Lane: {} ({})\n\
+         Lane Creative Directive: {}\n\
+         Anti-Template Craft Rules: Break generic 50/50 split hero templates, enforce strict 3-size body discipline, eliminate decorative eyebrow/badge/pill clutter, and use pure CSS/Canvas 60fps choreography.\n\
          Structural Profile: {}\n\
          GenUI & Creativity Directive: {axis_genui_directive}\n\
          Brief: {user_prompt}\n\
-         {craft_section}",
+         {anchor_section}{craft_section}",
         axis.as_str(),
         axis.display_title(),
+        lane.as_str(),
+        lane.display_title(),
+        lane.combinatorial_directive(),
         axis.structural_profile(),
     )
 }
@@ -773,6 +1167,50 @@ pub fn generate_axis_html(prompt: &str, axis: DesignAxis, reroll_attempt: u8) ->
     generate_axis_html_with_genui(prompt, axis, reroll_attempt, None)
 }
 
+/// Extracts a concise, clean heading (`<= 96` chars) from a potentially multi-paragraph
+/// Markdown brief so fallback templates never echo raw prompts verbatim into `<h1>`.
+pub fn extract_concise_brief_heading(prompt: &str) -> String {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return "Workspace Experience".to_string();
+    }
+    if trimmed.chars().count() <= 96
+        && !trimmed.contains('\n')
+        && !trimmed.contains("##")
+        && !trimmed.contains("**")
+    {
+        return escape_html_text(trimmed);
+    }
+    let first_line = trimmed
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or(trimmed);
+    let cleaned = first_line
+        .trim_start_matches(['#', '-', '*', '>', ' ', '\t'])
+        .replace("**", "")
+        .replace("__", "")
+        .replace('`', "");
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let concise = if collapsed.is_empty() {
+        "Workspace Experience".to_string()
+    } else if collapsed.chars().count() <= 88 {
+        collapsed
+    } else {
+        let mut s: String = collapsed.chars().take(87).collect();
+        if let Some(last_space) = s.rfind(' ') {
+            if last_space >= 40 {
+                s.truncate(last_space);
+            }
+        }
+        format!(
+            "{}…",
+            s.trim_end_matches(|c: char| c.is_whitespace() || c == ',' || c == '-' || c == '—')
+        )
+    };
+    escape_html_text(&concise)
+}
+
 /// GenUI-enriched deterministic fallback HTML generator for `Story 15.1` (`include_diagram_pack` / `genui_level_target` / `axis_genui_directive`).
 pub fn generate_axis_html_with_genui(
     prompt: &str,
@@ -780,12 +1218,7 @@ pub fn generate_axis_html_with_genui(
     reroll_attempt: u8,
     genui: Option<&TournamentGenuiConfig>,
 ) -> String {
-    let safe_prompt = escape_html_text(prompt.trim());
-    let title = if safe_prompt.is_empty() {
-        "Workspace Experience".to_string()
-    } else {
-        safe_prompt
-    };
+    let title = extract_concise_brief_heading(prompt);
 
     let genui_active = genui.is_some_and(|g| {
         g.include_diagram_pack
@@ -878,7 +1311,6 @@ pub fn generate_axis_html_with_genui(
 }
 
 fn generate_axis_html_base(title: &str, axis: DesignAxis, reroll_attempt: u8) -> String {
-
     let reroll_extra = match reroll_attempt {
         0 => String::new(),
         1 => format!(
@@ -902,10 +1334,14 @@ fn generate_axis_html_base(title: &str, axis: DesignAxis, reroll_attempt: u8) ->
   --axis-density-accent: var(--action-primary, #1f5eff);
   --axis-density-border: var(--border-default, #e2e4ea);
 }}
-.editorial-shell {{ display: grid; grid-template-columns: 1fr; gap: 28px; padding: 32px; background: var(--axis-density-bg); }}
+html, body {{ margin: 0; padding: 0; max-width: 100%; overflow-x: hidden; font-family: system-ui, -apple-system, sans-serif; }}
+.editorial-shell {{ display: grid; grid-template-columns: 1fr; gap: 28px; padding: 32px; background: var(--axis-density-bg); box-sizing: border-box; max-width: 100%; }}
 .editorial-hero {{ display: flex; flex-direction: column; gap: 12px; border-bottom: 1px solid var(--axis-density-border); padding-bottom: 20px; }}
 .kpi-strip {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }}
 .kpi-card {{ border: 1px solid var(--axis-density-border); border-radius: 12px; padding: 16px; }}
+[data-cowok-modal][hidden] {{ display: none; }}
+.brief-modal {{ margin-top: 12px; padding: 16px; border: 1px solid var(--axis-density-border); border-radius: 12px; background: var(--axis-density-bg); }}
+@media print {{ [data-cowok-modal] {{ display: none !important; }} }}
 </style>
 </head>
 <body>
@@ -913,7 +1349,11 @@ fn generate_axis_html_base(title: &str, axis: DesignAxis, reroll_attempt: u8) ->
   <header class="editorial-hero" data-ff-id="ff-hero-banner">
     <h1 data-ff-id="ff-primary-heading">{title}</h1>
     <p class="lead-copy" data-ff-id="ff-hero-summary">Executive overview structured for fast visual scanning and spacious rhythm.</p>
-    <button type="button" class="primary-cta" data-ff-id="ff-primary-cta">Review Executive Brief</button>
+    <button type="button" class="primary-cta" data-ff-id="ff-primary-cta" data-cowok-modal-open="brief-modal">Review Executive Brief</button>
+    <div class="brief-modal" data-ff-id="ff-brief-modal" data-cowok-modal="brief-modal" hidden role="dialog" aria-modal="true">
+      <p>Executive brief summary ready for review.</p>
+      <button type="button" data-ff-id="ff-brief-modal-close" data-cowok-modal-close>Close</button>
+    </div>
   </header>
   <section class="kpi-strip" data-ff-id="ff-kpi-summary">
     <article class="kpi-card" data-ff-id="ff-kpi-velocity"><dl><dt>Completion Velocity</dt><dd>94%</dd></dl></article>
@@ -936,7 +1376,8 @@ fn generate_axis_html_base(title: &str, axis: DesignAxis, reroll_attempt: u8) ->
   --axis-nav-ink: var(--text-primary, #141821);
   --axis-nav-highlight: var(--action-primary, #0f766e);
 }}
-.split-workspace {{ display: grid; grid-template-columns: 240px 1fr; gap: 0; min-height: 520px; }}
+html, body {{ margin: 0; padding: 0; max-width: 100%; overflow-x: hidden; font-family: system-ui, -apple-system, sans-serif; }}
+.split-workspace {{ display: grid; grid-template-columns: 240px 1fr; gap: 0; min-height: 520px; box-sizing: border-box; max-width: 100%; }}
 .rail-nav {{ display: flex; flex-direction: column; gap: 10px; background: var(--axis-nav-rail); padding: 20px; }}
 .ledger-pane {{ display: flex; flex-direction: column; gap: 16px; padding: 24px; }}
 .data-ledger {{ width: 100%; border-collapse: collapse; border-radius: 6px; }}
@@ -976,7 +1417,8 @@ fn generate_axis_html_base(title: &str, axis: DesignAxis, reroll_attempt: u8) ->
   --axis-metaphor-glow: var(--agent-accent, #7c3aed);
   --axis-metaphor-radius: 20px;
 }}
-.bento-stage {{ display: grid; grid-template-columns: repeat(12, 1fr); gap: 14px; padding: 20px; }}
+html, body {{ margin: 0; padding: 0; max-width: 100%; overflow-x: hidden; font-family: system-ui, -apple-system, sans-serif; }}
+.bento-stage {{ display: grid; grid-template-columns: repeat(12, 1fr); gap: 14px; padding: 20px; box-sizing: border-box; max-width: 100%; }}
 .spotlight-stage {{ position: relative; border-radius: var(--axis-metaphor-radius); padding: 24px; background: var(--axis-metaphor-tile); }}
 .quote-callout {{ border-radius: 16px; padding: 18px; display: block; }}
 </style>
@@ -1004,10 +1446,11 @@ fn generate_axis_html_base(title: &str, axis: DesignAxis, reroll_attempt: u8) ->
 <head>
 <style>
 :root {{
-  --axis-rhythm-step: var(--action-primary, #d97706);
-  --axis-rhythm-surface: var(--bg-surface, #fffdf7);
+  --axis-rhythm-step: var(--action-primary, #4f46e5);
+  --axis-rhythm-surface: var(--bg-surface, #f8fafc);
 }}
-.guided-flow {{ display: flex; flex-direction: column; gap: 20px; padding: 24px; background: var(--axis-rhythm-surface); }}
+html, body {{ margin: 0; padding: 0; max-width: 100%; overflow-x: hidden; font-family: system-ui, -apple-system, sans-serif; }}
+.guided-flow {{ display: flex; flex-direction: column; gap: 20px; padding: 24px; background: var(--axis-rhythm-surface); box-sizing: border-box; max-width: 100%; }}
 .stepper-track {{ display: flex; flex-direction: row; gap: 12px; list-style: none; padding: 0; }}
 .interactive-workbench {{ display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }}
 </style>
@@ -1095,6 +1538,24 @@ pub fn run_design_tournament_with_candidates_and_genui(
     llm_candidates: &BTreeMap<DesignAxis, String>,
     genui: Option<&TournamentGenuiConfig>,
 ) -> Result<TournamentRunOutput, TournamentError> {
+    run_design_tournament_with_combinatorial_anchor(
+        workspace_root,
+        config,
+        llm_candidates,
+        genui,
+        None,
+    )
+}
+
+/// Story 16.1 Combinatorial Ideation tournament runner binding `CreativeLane` and
+/// deterministic `BriefAnchorContract` validation prior to `RubricShield`.
+pub fn run_design_tournament_with_combinatorial_anchor(
+    workspace_root: Option<&Path>,
+    config: &TournamentStartConfig,
+    llm_candidates: &BTreeMap<DesignAxis, String>,
+    genui: Option<&TournamentGenuiConfig>,
+    brief_anchor: Option<&BriefAnchorContract>,
+) -> Result<TournamentRunOutput, TournamentError> {
     let started = Instant::now();
     let project_id = config.project_id.trim();
     if project_id.is_empty() || project_id.len() > 128 {
@@ -1170,10 +1631,12 @@ pub fn run_design_tournament_with_candidates_and_genui(
         }
 
         let mut used_llm = false;
+        let mut used_override = false;
         let mut html = if let Some(override_html) = override_cfg
             .and_then(|o| o.initial_html.clone())
             .filter(|s| !s.trim().is_empty())
         {
+            used_override = true;
             override_html
         } else if let Some(llm_html) = llm_candidates
             .get(&axis)
@@ -1199,6 +1662,7 @@ pub fn run_design_tournament_with_candidates_and_genui(
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| {
                     used_llm = false;
+                    used_override = false;
                     generate_axis_html_with_genui(prompt, axis, next_attempt, genui)
                 });
             reroll_attempts = next_attempt;
@@ -1208,9 +1672,14 @@ pub fn run_design_tournament_with_candidates_and_genui(
                 .fold(0.0_f64, f64::max);
         }
 
-        if used_llm {
+        let generation_source = if used_llm {
             llm_used_count += 1;
-        }
+            "live_llm"
+        } else if used_override {
+            "branch_override"
+        } else {
+            "deterministic_fallback"
+        };
 
         let display_label = BLIND_OPTION_LABELS
             .get(variants.len())
@@ -1238,6 +1707,9 @@ pub fn run_design_tournament_with_candidates_and_genui(
             elapsed_ms,
             archived: false,
             qc_audit: None,
+            creative_lane: Some(CreativeLane::for_axis(axis)),
+            brief_anchor_passed: None,
+            generation_source: Some(generation_source.to_string()),
         });
     }
 
@@ -1276,7 +1748,18 @@ pub fn run_design_tournament_with_candidates_and_genui(
         v.ast_similarity = sym_sim;
         v.clone_distance_passed = clone_distance_passed;
         v.low_diversity_warning = low_diversity_warning;
-        v.de_score_bps = score_variant_de_bps(&v.html, sym_sim, clone_distance_passed);
+        let base_score = score_variant_de_bps(&v.html, sym_sim, clone_distance_passed);
+        if let Some(contract) = brief_anchor {
+            let anchor_res = validate_brief_anchor_contract(&v.html, contract);
+            v.brief_anchor_passed = Some(anchor_res.passed);
+            v.de_score_bps = if anchor_res.passed {
+                base_score
+            } else {
+                base_score.saturating_sub(2_500)
+            };
+        } else {
+            v.de_score_bps = base_score;
+        }
     }
 
     let rubric_criteria = if config.rubric_criteria.is_empty() {
@@ -1342,8 +1825,10 @@ pub fn run_design_tournament_with_candidates_and_genui(
         .iter()
         .enumerate()
         .max_by(|(_, a), (_, b)| {
-            a.rubric_wins
-                .cmp(&b.rubric_wins)
+            a.brief_anchor_passed
+                .unwrap_or(true)
+                .cmp(&b.brief_anchor_passed.unwrap_or(true))
+                .then_with(|| a.rubric_wins.cmp(&b.rubric_wins))
                 .then_with(|| a.clone_distance_passed.cmp(&b.clone_distance_passed))
                 .then_with(|| a.de_score_bps.cmp(&b.de_score_bps))
                 .then_with(|| b.id.cmp(&a.id))
@@ -2513,7 +2998,10 @@ mod tests {
 
         // 1. Offline when no LLM candidates are supplied
         let offline = run_design_tournament_in_workspace(None, &base_cfg).expect("offline run");
-        assert_eq!(offline.generation_mode.as_deref(), Some("offline_structural"));
+        assert_eq!(
+            offline.generation_mode.as_deref(),
+            Some("offline_structural")
+        );
 
         // 2. Hybrid when only 1 of 2 axes has a sanitized LLM candidate
         let mut partial = BTreeMap::new();
@@ -2521,8 +3009,8 @@ mod tests {
             DesignAxis::InformationDensity,
             "<!DOCTYPE html><html><head><style>.llm-editorial{display:grid;gap:24px}</style></head><body><main class=\"llm-editorial\" data-ff-id=\"llm-main\"><h1 data-ff-id=\"llm-h1\">FinPulse Live</h1><section data-ff-id=\"llm-kpi\"><article><dl><dt>AUM</dt><dd>14.2M</dd></dl></article></section></main></body></html>".to_string(),
         );
-        let hybrid = run_design_tournament_with_candidates(None, &base_cfg, &partial)
-            .expect("hybrid run");
+        let hybrid =
+            run_design_tournament_with_candidates(None, &base_cfg, &partial).expect("hybrid run");
         assert_eq!(hybrid.generation_mode.as_deref(), Some("hybrid"));
         assert!(hybrid.variants[0].html.contains("FinPulse Live"));
 
@@ -2532,8 +3020,195 @@ mod tests {
             DesignAxis::NavigationTopology,
             "<!DOCTYPE html><html><head><style>.llm-rail{display:flex;flex-direction:row;gap:12px}</style></head><body><div class=\"llm-rail\" data-ff-id=\"llm-nav-shell\"><nav data-ff-id=\"llm-nav\"><ul><li>Accounts</li><li>Transfers</li></ul></nav><section data-ff-id=\"llm-table\"><table><thead><tr><th>Asset</th><th>Yield</th></tr></thead><tbody><tr><td>Treasury</td><td>5.1%</td></tr></tbody></table></section></div></body></html>".to_string(),
         );
-        let live = run_design_tournament_with_candidates(None, &base_cfg, &full)
-            .expect("live run");
+        let live = run_design_tournament_with_candidates(None, &base_cfg, &full).expect("live run");
         assert_eq!(live.generation_mode.as_deref(), Some("live_llm"));
+    }
+
+    #[test]
+    fn story_16_1_creative_lane_combinatorial_prompt_and_brief_anchor_guard() {
+        assert_eq!(
+            CreativeLane::for_axis(DesignAxis::InformationDensity),
+            CreativeLane::MonumentalClarity
+        );
+        assert_eq!(
+            CreativeLane::for_axis(DesignAxis::NavigationTopology),
+            CreativeLane::LivingGenui
+        );
+        assert_eq!(
+            CreativeLane::for_axis(DesignAxis::VisualMetaphor),
+            CreativeLane::KineticChoreography
+        );
+        assert_eq!(
+            CreativeLane::for_axis(DesignAxis::InteractionRhythm),
+            CreativeLane::WildcardMoonshot
+        );
+        for lane in CreativeLane::ALL {
+            assert_eq!(CreativeLane::for_axis(lane.to_axis()), lane);
+        }
+
+        let contract = BriefAnchorContract {
+            primary_goal: "AI Workflow Studio".to_string(),
+            required_entities: vec!["Flow Studio".to_string(), "Deploy".to_string()],
+            forbidden_drift_tokens: vec!["Crypto Casino".to_string()],
+        };
+
+        let prompt = build_axis_llm_prompt_with_anchor(
+            "Build AI Workflow Studio showcase",
+            DesignAxis::InteractionRhythm,
+            "",
+            None,
+            Some(&contract),
+        );
+        assert!(prompt.contains("Combinatorial Ideation Lane: WILDCARD_MOONSHOT"));
+        assert!(prompt.contains("Break generic 50/50 split hero templates"));
+        assert!(prompt.contains("BriefAnchorContract"));
+        assert!(prompt.contains("Flow Studio"));
+
+        let mut candidates = BTreeMap::new();
+        candidates.insert(
+            DesignAxis::InformationDensity,
+            "<!DOCTYPE html><html><body><main data-ff-id='ff-a'><h1>AI Workflow Studio</h1><p>Flow Studio orchestration</p><button>Deploy</button></main></body></html>".to_string(),
+        );
+        candidates.insert(
+            DesignAxis::InteractionRhythm,
+            "<!DOCTYPE html><html><body><section data-ff-id='ff-b'><h1>Crypto Casino</h1><p>Unrelated moonshot</p></section></body></html>".to_string(),
+        );
+
+        let cfg = TournamentStartConfig {
+            project_id: "proj-16-1".to_string(),
+            prompt: "AI Workflow Studio".to_string(),
+            axes: vec![
+                DesignAxis::InformationDensity,
+                DesignAxis::InteractionRhythm,
+            ],
+            budget_ms: MAX_TOURNAMENT_BUDGET_MS,
+            branch_overrides: Vec::new(),
+            rubric_criteria: Vec::new(),
+        };
+
+        let out = run_design_tournament_with_combinatorial_anchor(
+            None,
+            &cfg,
+            &candidates,
+            None,
+            Some(&contract),
+        )
+        .expect("combinatorial tournament run");
+
+        let v_anchored = out
+            .variants
+            .iter()
+            .find(|v| v.axis == DesignAxis::InformationDensity)
+            .unwrap();
+        let v_drifted = out
+            .variants
+            .iter()
+            .find(|v| v.axis == DesignAxis::InteractionRhythm)
+            .unwrap();
+
+        assert_eq!(
+            v_anchored.creative_lane,
+            Some(CreativeLane::MonumentalClarity)
+        );
+        assert_eq!(v_anchored.brief_anchor_passed, Some(true));
+        assert_eq!(
+            v_drifted.creative_lane,
+            Some(CreativeLane::WildcardMoonshot)
+        );
+        assert_eq!(v_drifted.brief_anchor_passed, Some(false));
+        assert_eq!(out.rubric_summary.recommended_variant_id, v_anchored.id);
+
+        // LOW-11: HTML entities decoded in visible text extraction for BriefAnchorContract
+        let entity_contract = BriefAnchorContract {
+            primary_goal: "R&D Studio's \"Alpha\" <v2>".to_string(),
+            required_entities: vec!["Flow & Deploy".to_string(), "Owner's Hub".to_string()],
+            forbidden_drift_tokens: vec!["\"Forbidden\" Slot".to_string()],
+        };
+        let entity_ok = validate_brief_anchor_contract(
+            "<h1>R&amp;D Studio&#39;s &quot;Alpha&quot; &lt;v2&gt;</h1><p>Flow &amp; Deploy inside Owner&#39;s Hub</p>",
+            &entity_contract,
+        );
+        assert!(
+            entity_ok.passed,
+            "expected entity-decoded brief anchor to pass: {entity_ok:?}"
+        );
+        let entity_drift = validate_brief_anchor_contract(
+            "<h1>R&amp;D Studio&#39;s &quot;Alpha&quot; &lt;v2&gt;</h1><p>Flow &amp; Deploy inside Owner&#39;s Hub &quot;Forbidden&quot; Slot</p>",
+            &entity_contract,
+        );
+        assert!(!entity_drift.passed);
+    }
+
+    #[test]
+    fn visible_html_text_strips_comments_script_style_and_enforces_word_boundaries() {
+        let html = r#"
+            <html>
+              <head>
+                <style>.x::after { content: "</script> secret_style"; }</style>
+                <script>const s = "</style> secret_script";</script>
+              </head>
+              <body>
+                <!-- pay secret_comment -->
+                <div data-note="a > b">Display Chart Overview</div>
+              </body>
+            </html>
+        "#;
+        let visible = extract_visible_html_text_lower(html);
+        assert!(!visible.contains("secret_style"), "style leaked: {visible}");
+        assert!(
+            !visible.contains("secret_script"),
+            "script leaked: {visible}"
+        );
+        assert!(
+            !visible.contains("secret_comment"),
+            "comment leaked: {visible}"
+        );
+        assert!(
+            visible.contains("display chart overview"),
+            "visible text missing: {visible}"
+        );
+
+        // Keyword "pay" must NOT match substring inside "display"; "art" must NOT match "chart"
+        let contract = BriefAnchorContract {
+            primary_goal: "pay art".to_string(),
+            required_entities: Vec::new(),
+            forbidden_drift_tokens: Vec::new(),
+        };
+        let res = validate_brief_anchor_contract(html, &contract);
+        assert!(
+            !res.primary_goal_anchored,
+            "substring inside display/chart must not satisfy word-bounded primary_goal: {res:?}"
+        );
+
+        let anchored_contract = BriefAnchorContract {
+            primary_goal: "chart review".to_string(),
+            required_entities: Vec::new(),
+            forbidden_drift_tokens: Vec::new(),
+        };
+        let res_ok = validate_brief_anchor_contract(html, &anchored_contract);
+        assert!(res_ok.primary_goal_anchored);
+    }
+
+    #[test]
+    fn dogfood_v8_p0_a2_concise_heading_strips_markdown_and_caps_len() {
+        let short = "B2B Finance Portal";
+        assert_eq!(extract_concise_brief_heading(short), "B2B Finance Portal");
+
+        let long_md = format!(
+            "## Thiết kế lại Landing Page chính thức cho **Cowok.ai** — Hệ điều hành Cộng tác Human-AI\n\n{}",
+            "Nội dung chi tiết quy trình 6 bước ".repeat(80)
+        );
+        let heading = extract_concise_brief_heading(&long_md);
+        assert!(heading.chars().count() <= 96, "heading too long: {heading}");
+        assert!(
+            !heading.contains("##"),
+            "markdown heading leaked: {heading}"
+        );
+        assert!(!heading.contains("**"), "markdown bold leaked: {heading}");
+
+        let fallback_html = generate_axis_html(&long_md, DesignAxis::InformationDensity, 0);
+        assert!(fallback_html.contains("overflow-x: hidden"));
+        assert!(fallback_html.contains("margin: 0"));
+        assert!(!fallback_html.contains("## Thiết kế"));
     }
 }

@@ -33,7 +33,7 @@ export interface AgentChatComposerProps {
   compact?: boolean;
 }
 
-const COMPOSER_MIN_HEIGHT_PX = 38;
+const COMPOSER_MIN_HEIGHT_PX = 22;
 const COMPOSER_MAX_HEIGHT_PX = 144;
 const ICON_PLUS_SIZE = 13;
 const ICON_SEND_SIZE = 12;
@@ -50,7 +50,7 @@ const TEXTAREA_STYLE: React.CSSProperties = {
   fontSize: "12.5px",
   fontFamily: "var(--font-sans)",
   color: "var(--text-primary)",
-  lineHeight: "24px",
+  lineHeight: "22px",
   boxSizing: "border-box",
 };
 
@@ -270,7 +270,7 @@ export const AgentChatComposer: React.FC<AgentChatComposerProps> = (props) => {
   const isComposingRef = useRef(false);
   const lastSendAtRef = useRef(0);
   const isSendDisabled = !props.inputValue.trim() && props.attachmentChips.length === 0;
-  const placeholder = props.placeholder || t("chat.composerPlaceholder", "Hỏi cowok Agent hoặc gõ lệnh... (Shift+Enter để xuống dòng, bôi đen chữ để Quote)");
+  const placeholder = props.placeholder || t("chat.composerPlaceholder", "Mô tả màn hình hoặc yêu cầu sửa...");
   const prefix = props.testIdPrefix || "chat-composer";
 
   const handleSend = () => {

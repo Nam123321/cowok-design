@@ -1,10 +1,15 @@
-// @story 08.7
+// @story 08.7, 16.4
 // @implements AC-01, AC-03, AC-04 (Boundary Zod Contracts for UnifiedSkillCatalog, Dynamic Model Registry & Bridge 1 Studio Corrections)
 import { z } from "zod";
+import { ExternalPeerHealthSchema, GovernanceTierSchema } from "./plugin-center";
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const SIGNATURE_KEY_RE = /^[a-z0-9:_-]+$/;
 const SAFE_ZERO_PII_TOKEN_RE = /^[a-z0-9:_-]+$/;
+const MAX_CLI_BINARY_LEN = 64;
+const MAX_VERSION_PIN_LEN = 32;
+const MAX_PEER_PURPOSE_LEN = 1024;
+const MAX_PEER_FALLBACK_LEN = 512;
 
 export const SkillSourceBucketSchema = z.enum([
   "design_craft",
@@ -12,6 +17,8 @@ export const SkillSourceBucketSchema = z.enum([
   "upstream_verbatim",
   "sqlite_plugin",
   "learn_card",
+  "user_skill",
+  "user_material",
 ]);
 export type SkillSourceBucket = z.infer<typeof SkillSourceBucketSchema>;
 
@@ -20,13 +27,38 @@ export const UnifiedSkillEntrySchema = z.object({
   name: z.string().min(1).max(128),
   version: z.string().min(1).max(32),
   bucket: SkillSourceBucketSchema,
-  description: z.string().min(1).max(600),
-  tags: z.array(z.string().min(1).max(48)).max(24),
-  referencePaths: z.array(z.string().min(1).max(256)).max(32),
-  tier1TokenEstimate: z.number().int().min(1).max(100),
+  category: z.string().max(128).nullable().optional(),
+  namespace: z.string().max(128).nullable().optional(),
+  hostCssVars: z.array(z.string().max(128)).optional(),
+  description: z.string().min(1).max(1024),
+  tags: z.array(z.string().min(1).max(64)).max(32),
+  referencePaths: z.array(z.string().min(1).max(512)).max(64),
+  tier1TokenEstimate: z.number().int().min(0).max(500),
   contentSha256: z.string().regex(SHA256_HEX_RE),
 });
 export type UnifiedSkillEntry = z.infer<typeof UnifiedSkillEntrySchema>;
+
+export const OptionalPeerCatalogMetaSchema = z.object({
+  packId: z.string().min(1).max(128),
+  kind: z.string().min(1).max(64),
+  governanceTier: GovernanceTierSchema.optional().default("CORE_FORGE_ABSORBED"),
+  active: z.boolean(),
+  jitInjected: z.boolean(),
+  defaultOptIn: z.boolean().optional().default(false),
+  optInEnabled: z.boolean().optional().default(false),
+  localPath: z.string().nullable().optional(),
+  cliBinary: z.string().min(1).max(MAX_CLI_BINARY_LEN).nullable().optional(),
+  versionPin: z.string().max(MAX_VERSION_PIN_LEN).nullable().optional(),
+  peerStatus: ExternalPeerHealthSchema.nullable().optional(),
+  purpose: z.string().max(MAX_PEER_PURPOSE_LEN).nullable().optional(),
+  fallback: z.string().max(MAX_PEER_FALLBACK_LEN).nullable().optional(),
+  triggers: z.array(z.string()).optional().default([]),
+  negativeKeywords: z.array(z.string()).optional().default([]),
+  skillSha256: z.string().nullable().optional(),
+  jitTokenEstimate: z.number().int().nonnegative().nullable().optional(),
+  hostCssVars: z.array(z.string().max(128)).optional(),
+});
+export type OptionalPeerCatalogMeta = z.infer<typeof OptionalPeerCatalogMetaSchema>;
 
 export const SkillCatalogResponseSchema = z.object({
   catalogSha256: z.string().regex(SHA256_HEX_RE),
@@ -35,6 +67,7 @@ export const SkillCatalogResponseSchema = z.object({
   bucketCounts: z.record(SkillSourceBucketSchema, z.number().int().min(0)),
   skills: z.array(UnifiedSkillEntrySchema),
   warnings: z.array(z.string()).default([]),
+  optionalPeers: z.array(OptionalPeerCatalogMetaSchema).optional().default([]),
 });
 export type SkillCatalogResponse = z.infer<typeof SkillCatalogResponseSchema>;
 

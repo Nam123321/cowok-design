@@ -2,13 +2,20 @@
 //! SQLite-backed `McpWorkspaceBackend` shared cleanly by `harness-daemon` HTTP `/mcp` &
 //! `/api/v1/mcp/rpc`, `bot_fleet.rs` ReAct loops, and CLI `cowok-design mcp serve`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use bot_fleet::{
+    ByokCredential, DecisionCascadeClient, DecisionMode, DecisionModelId, DecisionPolicy,
+};
 use chrono::Utc;
+use domain::decision::{CascadeStage, DecisionCandidate, DecisionRouteInput};
+use html_forge::export_bundler::{bundle_offline_html, OfflineHtmlInput, MAX_BUNDLE_BYTES};
 use html_forge::{compute_sha256_hex, extract_fe_data_contract, render_fe_data_contract_ts};
-use mcp_gateway::{default_tool_policies, McpWorkspaceBackend, PermissionTier, SelfHealingToolError};
+use mcp_gateway::{
+    default_tool_policies, McpWorkspaceBackend, PermissionTier, SelfHealingToolError,
+};
 use plugin_host::{discover_design_lessons, read_design_lesson_by_slug};
 use rea_bridge::catalog::{ensure_awesome_re_catalog_schema_and_seed, query_awesome_re_catalog};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -16,6 +23,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use spec_registry::SpecRegistry;
 use uuid::Uuid;
+
+use crate::vault::VaultStore;
 
 fn deterministic_node_uuid(project_id: &str, screen_key: &str) -> String {
     let mut hasher = Sha256::new();
@@ -43,6 +52,8 @@ pub struct SqliteMcpWorkspaceBackend {
     workspace_root: PathBuf,
     tenant_id: String,
     default_project: Option<String>,
+    principal_role: String,
+    is_human_session: bool,
 }
 
 impl SqliteMcpWorkspaceBackend {
@@ -51,12 +62,23 @@ impl SqliteMcpWorkspaceBackend {
         workspace_root: impl Into<PathBuf>,
         tenant_id: impl Into<String>,
         default_project: Option<String>,
+        principal_role: impl Into<String>,
+        is_human_session: bool,
     ) -> Self {
+        let raw_role = principal_role.into();
+        let trimmed_role = raw_role.trim();
+        let principal_role = if trimmed_role.is_empty() {
+            "viewer".to_string()
+        } else {
+            trimmed_role.to_string()
+        };
         Self {
             registry,
             workspace_root: workspace_root.into(),
             tenant_id: tenant_id.into(),
             default_project,
+            principal_role,
+            is_human_session,
         }
     }
 
@@ -75,10 +97,6 @@ impl SqliteMcpWorkspaceBackend {
             candidates.push(root.to_path_buf());
         }
         for base in candidates {
-            let direct = base.join("packages/builtin-skills/design-craft");
-            if direct.is_dir() {
-                return Some(direct);
-            }
             let alt = base.join("packages/design-craft");
             if alt.join("lessons").is_dir() {
                 return Some(alt);
@@ -93,13 +111,6 @@ impl SqliteMcpWorkspaceBackend {
 
     fn resolve_lessons_repo_root(&self) -> Option<PathBuf> {
         let craft_root = self.resolve_craft_root()?;
-        if craft_root.ends_with("packages/builtin-skills/design-craft") {
-            return craft_root
-                .parent()
-                .and_then(Path::parent)
-                .and_then(Path::parent)
-                .map(Path::to_path_buf);
-        }
         if craft_root.ends_with("packages/design-craft") {
             return craft_root
                 .parent()
@@ -118,10 +129,9 @@ impl SqliteMcpWorkspaceBackend {
             .map(str::trim)
             .filter(|s| !s.is_empty() && *s != "default-workbench" && *s != "cowok-design-cli")
             .or_else(|| {
-                self.default_project
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty() && *s != "default-workbench" && *s != "cowok-design-cli")
+                self.default_project.as_deref().map(str::trim).filter(|s| {
+                    !s.is_empty() && *s != "default-workbench" && *s != "cowok-design-cli"
+                })
             });
 
         if let Some(key) = candidate {
@@ -129,9 +139,9 @@ impl SqliteMcpWorkspaceBackend {
                 .query_row(
                     "SELECT id, tenant_id, slug, name, product_brief, status
                      FROM projects
-                     WHERE (id = ?1 OR slug = ?1) AND trash_deleted_at IS NULL
+                     WHERE tenant_id = ?1 AND (id = ?2 OR slug = ?2) AND trash_deleted_at IS NULL
                      LIMIT 1",
-                    params![key],
+                    params![self.tenant_id, key],
                     |r| {
                         Ok(ResolvedProjectRow {
                             id: r.get(0)?,
@@ -146,12 +156,6 @@ impl SqliteMcpWorkspaceBackend {
                 .optional()
                 .map_err(|e| self_err("DB_ERROR", &format!("Failed resolving project: {e}")))?;
             if let Some(p) = row {
-                if p.tenant_id != self.tenant_id {
-                    return Err(self_err(
-                        "PROJECT_NOT_FOUND",
-                        "Project not found for caller tenant (Anti-IDOR).",
-                    ));
-                }
                 return Ok(p);
             }
             return Err(self_err(
@@ -242,7 +246,11 @@ impl SqliteMcpWorkspaceBackend {
         }
     }
 
-    fn exec_discover(&self, conn: &mut Connection, args: &Value) -> Result<(Value, String, Vec<Value>), SelfHealingToolError> {
+    fn exec_discover(
+        &self,
+        conn: &mut Connection,
+        args: &Value,
+    ) -> Result<(Value, String, Vec<Value>), SelfHealingToolError> {
         let query = args
             .get("query")
             .and_then(Value::as_str)
@@ -308,7 +316,10 @@ impl SqliteMcpWorkspaceBackend {
                 let ref_path = craft_root.join("catalogs/reference-archetypes.json");
                 if let Ok(raw) = std::fs::read_to_string(&ref_path) {
                     if let Ok(val) = serde_json::from_str::<Value>(&raw) {
-                        let arr_opt = val.as_array().or_else(|| val.get("archetypes").and_then(Value::as_array)).or_else(|| val.get("items").and_then(Value::as_array));
+                        let arr_opt = val
+                            .as_array()
+                            .or_else(|| val.get("archetypes").and_then(Value::as_array))
+                            .or_else(|| val.get("items").and_then(Value::as_array));
                         if let Some(arr) = arr_opt {
                             if let Some(found) = arr.iter().find(|item| {
                                 item.get("slug").and_then(Value::as_str) == Some(slug)
@@ -372,7 +383,9 @@ impl SqliteMcpWorkspaceBackend {
             }
             return Err(self_err(
                 "DISCOVER_SLUG_NOT_FOUND",
-                &format!("No lesson, recipe, reference, or awesome-re entry matched slug '{slug}'."),
+                &format!(
+                    "No lesson, recipe, reference, or awesome-re entry matched slug '{slug}'."
+                ),
             ));
         }
 
@@ -396,10 +409,11 @@ impl SqliteMcpWorkspaceBackend {
                 }
             }
             for p in default_tool_policies() {
-                let (tier, en, mc) = db_tools
-                    .get(&p.tool_name)
-                    .cloned()
-                    .unwrap_or((p.permission_tier.as_str().to_string(), p.enabled, p.mcp_callable));
+                let (tier, en, mc) = db_tools.get(&p.tool_name).cloned().unwrap_or((
+                    p.permission_tier.as_str().to_string(),
+                    p.enabled,
+                    p.mcp_callable,
+                ));
                 if tier == PermissionTier::HumanOnly.as_str() || !en || !mc {
                     continue;
                 }
@@ -452,7 +466,10 @@ impl SqliteMcpWorkspaceBackend {
                 let ref_path = craft_root.join("catalogs/reference-archetypes.json");
                 if let Ok(raw) = std::fs::read_to_string(&ref_path) {
                     if let Ok(val) = serde_json::from_str::<Value>(&raw) {
-                        let arr_opt = val.as_array().or_else(|| val.get("archetypes").and_then(Value::as_array)).or_else(|| val.get("items").and_then(Value::as_array));
+                        let arr_opt = val
+                            .as_array()
+                            .or_else(|| val.get("archetypes").and_then(Value::as_array))
+                            .or_else(|| val.get("items").and_then(Value::as_array));
                         if let Some(arr) = arr_opt {
                             for item in arr.iter().take(12) {
                                 if matches_query(&item.to_string()) {
@@ -489,24 +506,24 @@ impl SqliteMcpWorkspaceBackend {
                     }
                 }
             }
-            if re_items.is_empty() {
+            if re_items.is_empty() && query.trim().is_empty() {
                 if let Ok(r) = query_awesome_re_catalog(conn, "", re_limit) {
                     re_items = r.items;
                 }
             }
             for item in re_items.into_iter().take(re_limit) {
-                    matches.push(json!({
-                        "kind": "awesome-re",
-                        "slug": item.slug,
-                        "name": item.name,
-                        "category": item.category,
-                        "subcategory": item.subcategory,
-                        "layoutArchetype": item.layout_archetype,
-                        "stars": item.stars,
-                        "licenseSpdx": item.license_spdx,
-                        "repoUrl": item.repo_url,
-                        "description": item.description,
-                    }));
+                matches.push(json!({
+                    "kind": "awesome-re",
+                    "slug": item.slug,
+                    "name": item.name,
+                    "category": item.category,
+                    "subcategory": item.subcategory,
+                    "layoutArchetype": item.layout_archetype,
+                    "stars": item.stars,
+                    "licenseSpdx": item.license_spdx,
+                    "repoUrl": item.repo_url,
+                    "description": item.description,
+                }));
             }
         }
 
@@ -617,7 +634,10 @@ impl SqliteMcpWorkspaceBackend {
         });
         Ok((
             payload,
-            format!("cowok_project_context {} ({} nodes)", proj.slug, nodes_count),
+            format!(
+                "cowok_project_context {} ({} nodes)",
+                proj.slug, nodes_count
+            ),
             Vec::new(),
         ))
     }
@@ -641,8 +661,14 @@ impl SqliteMcpWorkspaceBackend {
                 .get("idempotencyKey")
                 .and_then(Value::as_str)
                 .or(idempotency_key);
-            if let Some(cached) = self.read_cached_idempotency(conn, "cowok_userflow_graph", eff_key) {
-                return Ok((cached, "cowok_userflow_graph replay".to_string(), Vec::new()));
+            if let Some(cached) =
+                self.read_cached_idempotency(conn, "cowok_userflow_graph", eff_key)
+            {
+                return Ok((
+                    cached,
+                    "cowok_userflow_graph replay".to_string(),
+                    Vec::new(),
+                ));
             }
             let now = Utc::now().timestamp_millis();
             let tx = conn
@@ -670,21 +696,50 @@ impl SqliteMcpWorkspaceBackend {
             let mut upserted_nodes = 0usize;
             let mut key_to_id: std::collections::HashMap<String, String> =
                 std::collections::HashMap::new();
+            if let Ok(mut existing_stmt) = tx.prepare(
+                "SELECT id, screen_key FROM flow_nodes WHERE tenant_id = ?1 AND project_id = ?2",
+            ) {
+                if let Ok(rows) = existing_stmt.query_map(params![proj.tenant_id, proj.id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                }) {
+                    for (eid, eskey) in rows.flatten() {
+                        key_to_id.insert(eskey, eid.clone());
+                        key_to_id.insert(eid.clone(), eid);
+                    }
+                }
+            }
             if let Some(nodes_arr) = args.get("nodes").and_then(Value::as_array) {
                 for (idx, n) in nodes_arr.iter().enumerate() {
+                    let raw_id_alias = n
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    let raw_node_id_alias = n
+                        .get("nodeId")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    let explicit_uuid = raw_id_alias
+                        .as_deref()
+                        .filter(|s| Uuid::parse_str(s).is_ok())
+                        .map(str::to_string);
                     let skey = n
                         .get("screenKey")
                         .and_then(Value::as_str)
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(str::to_string)
+                        .or_else(|| raw_node_id_alias.clone())
+                        .or_else(|| {
+                            raw_id_alias
+                                .as_deref()
+                                .filter(|s| Uuid::parse_str(s).is_err())
+                                .map(str::to_string)
+                        })
                         .unwrap_or_else(|| format!("screen-{}", idx + 1));
-                    let explicit_uuid = n
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| Uuid::parse_str(s).is_ok())
-                        .map(str::to_string);
                     let existing_uuid: Option<String> = tx
                         .query_row(
                             "SELECT id FROM flow_nodes
@@ -702,6 +757,7 @@ impl SqliteMcpWorkspaceBackend {
                     let title = n.get("title").and_then(Value::as_str).unwrap_or("Screen");
                     let raw_ntype = n
                         .get("nodeType")
+                        .or_else(|| n.get("kind"))
                         .and_then(Value::as_str)
                         .unwrap_or("screen")
                         .trim()
@@ -713,7 +769,10 @@ impl SqliteMcpWorkspaceBackend {
                         _ => "screen",
                     };
                     let route = n.get("routePath").and_then(Value::as_str).unwrap_or("/");
-                    let px = n.get("posX").and_then(Value::as_f64).unwrap_or((idx as f64) * 320.0);
+                    let px = n
+                        .get("posX")
+                        .and_then(Value::as_f64)
+                        .unwrap_or((idx as f64) * 320.0);
                     let py = n.get("posY").and_then(Value::as_f64).unwrap_or(80.0);
                     tx.execute(
                         "INSERT OR REPLACE INTO flow_nodes
@@ -723,6 +782,12 @@ impl SqliteMcpWorkspaceBackend {
                     )
                     .map_err(|e| self_err("DB_ERROR", &format!("upsert flow_node: {e}")))?;
                     key_to_id.insert(skey, nid.clone());
+                    if let Some(alias) = raw_id_alias {
+                        key_to_id.insert(alias, nid.clone());
+                    }
+                    if let Some(alias) = raw_node_id_alias {
+                        key_to_id.insert(alias, nid.clone());
+                    }
                     key_to_id.insert(nid.clone(), nid);
                     upserted_nodes += 1;
                 }
@@ -735,19 +800,39 @@ impl SqliteMcpWorkspaceBackend {
                         .or_else(|| e.get("source"))
                         .or_else(|| e.get("from"))
                         .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
                     else {
-                        continue;
+                        return Err(self_err(
+                            "INVALID_EDGE",
+                            "Each edge must specify a non-empty `source` (or `sourceNodeId`/`from`).",
+                        ));
                     };
                     let Some(dst_raw) = e
                         .get("targetNodeId")
                         .or_else(|| e.get("target"))
                         .or_else(|| e.get("to"))
                         .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
                     else {
-                        continue;
+                        return Err(self_err(
+                            "INVALID_EDGE",
+                            "Each edge must specify a non-empty `target` (or `targetNodeId`/`to`).",
+                        ));
                     };
-                    let src = key_to_id.get(src_raw).map(String::as_str).unwrap_or(src_raw);
-                    let dst = key_to_id.get(dst_raw).map(String::as_str).unwrap_or(dst_raw);
+                    let Some(src) = key_to_id.get(src_raw).map(String::as_str) else {
+                        return Err(self_err(
+                            "UNKNOWN_EDGE_NODE",
+                            &format!("Edge source '{src_raw}' does not match any upserted or existing flow node screenKey/id."),
+                        ));
+                    };
+                    let Some(dst) = key_to_id.get(dst_raw).map(String::as_str) else {
+                        return Err(self_err(
+                            "UNKNOWN_EDGE_NODE",
+                            &format!("Edge target '{dst_raw}' does not match any upserted or existing flow node screenKey/id."),
+                        ));
+                    };
                     let eid = Uuid::new_v4().to_string();
                     let raw_trig = e
                         .get("triggerEvent")
@@ -755,13 +840,25 @@ impl SqliteMcpWorkspaceBackend {
                         .unwrap_or("onClick")
                         .trim();
                     let raw_trig_low = raw_trig.to_ascii_lowercase();
-                    let trig = if raw_trig_low == "onsubmit" || raw_trig_low.starts_with("onsubmit") || raw_trig_low.contains("submit") {
+                    let trig = if raw_trig_low == "onsubmit"
+                        || raw_trig_low.starts_with("onsubmit")
+                        || raw_trig_low.contains("submit")
+                    {
                         "onSubmit"
-                    } else if raw_trig_low == "onnavigate" || raw_trig_low.starts_with("onnavigate") || raw_trig_low.contains("navigate") {
+                    } else if raw_trig_low == "onnavigate"
+                        || raw_trig_low.starts_with("onnavigate")
+                        || raw_trig_low.contains("navigate")
+                    {
                         "onNavigate"
-                    } else if raw_trig_low == "ontimeout" || raw_trig_low.starts_with("ontimeout") || raw_trig_low.contains("timeout") {
+                    } else if raw_trig_low == "ontimeout"
+                        || raw_trig_low.starts_with("ontimeout")
+                        || raw_trig_low.contains("timeout")
+                    {
                         "onTimeout"
-                    } else if raw_trig_low == "onclick" || raw_trig_low.starts_with("onclick") || raw_trig_low.contains("click") {
+                    } else if raw_trig_low == "onclick"
+                        || raw_trig_low.starts_with("onclick")
+                        || raw_trig_low.contains("click")
+                    {
                         "onClick"
                     } else {
                         "custom"
@@ -780,26 +877,32 @@ impl SqliteMcpWorkspaceBackend {
                     };
                     let guard_cond = e
                         .get("guardCondition")
+                        .or_else(|| e.get("label"))
                         .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
                         .map(str::to_string)
                         .or_else(|| {
                             if raw_trig.len() > trig.len() && raw_trig.contains(':') {
-                                Some(raw_trig.split_once(':').map(|(_, rhs)| rhs.trim()).unwrap_or(raw_trig).to_string())
+                                Some(
+                                    raw_trig
+                                        .split_once(':')
+                                        .map(|(_, rhs)| rhs.trim())
+                                        .unwrap_or(raw_trig)
+                                        .to_string(),
+                                )
                             } else {
                                 None
                             }
                         });
-                    if tx
-                        .execute(
-                            "INSERT OR REPLACE INTO flow_edges
-                                (id, graph_id, tenant_id, project_id, source_node_id, target_node_id, flow_type, trigger_event, guard_condition, version, revision, created_at, updated_at)
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, 1, ?10, ?10)",
-                            params![eid, graph_id, proj.tenant_id, proj.id, src, dst, ftype, trig, guard_cond, now],
-                        )
-                        .is_ok()
-                    {
-                        upserted_edges += 1;
-                    }
+                    tx.execute(
+                        "INSERT OR REPLACE INTO flow_edges
+                            (id, graph_id, tenant_id, project_id, source_node_id, target_node_id, flow_type, trigger_event, guard_condition, version, revision, created_at, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, 1, ?10, ?10)",
+                        params![eid, graph_id, proj.tenant_id, proj.id, src, dst, ftype, trig, guard_cond, now],
+                    )
+                    .map_err(|err| self_err("DB_ERROR", &format!("upsert flow_edge ({src_raw} -> {dst_raw}): {err}")))?;
+                    upserted_edges += 1;
                 }
             }
 
@@ -811,7 +914,8 @@ impl SqliteMcpWorkspaceBackend {
                 "idempotentReplay": false,
             });
             self.write_cached_idempotency(&tx, "cowok_userflow_graph", eff_key, &receipt);
-            tx.commit().map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+            tx.commit()
+                .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
             let evt = json!({
                 "kind": "dag-updated",
                 "type": "DAG_SYNC",
@@ -853,6 +957,7 @@ impl SqliteMcpWorkspaceBackend {
 
         let mut edges = Vec::new();
         let mut out_sources = HashSet::new();
+        let mut connected_nodes = HashSet::new();
         let mut stmt_e = conn
             .prepare(
                 "SELECT source_node_id, target_node_id, flow_type, trigger_event
@@ -871,6 +976,8 @@ impl SqliteMcpWorkspaceBackend {
             .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
         for (src, dst, ftype, trig) in e_rows.flatten() {
             out_sources.insert(src.clone());
+            connected_nodes.insert(src.clone());
+            connected_nodes.insert(dst.clone());
             edges.push(json!({
                 "sourceNodeId": src,
                 "targetNodeId": dst,
@@ -889,6 +996,15 @@ impl SqliteMcpWorkspaceBackend {
             .filter(|n| !out_sources.contains(&n.0))
             .map(|n| n.0.clone())
             .collect();
+        let isolated_nodes: Vec<String> = if nodes.len() > 1 {
+            nodes
+                .iter()
+                .filter(|n| !connected_nodes.contains(&n.0))
+                .map(|n| n.0.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         let node_dtos: Vec<Value> = nodes
             .into_iter()
@@ -905,17 +1021,25 @@ impl SqliteMcpWorkspaceBackend {
             })
             .collect();
 
+        let closure_valid = !node_dtos.is_empty()
+            && (node_dtos.len() == 1 || (!edges.is_empty() && isolated_nodes.is_empty()));
         let payload = json!({
             "resolvedProject": { "id": proj.id, "slug": proj.slug },
             "nodes": node_dtos,
             "edges": edges,
             "popupNodeIds": popup_nodes,
             "terminalLeafNodeIds": terminal_leaves,
-            "closureValid": !node_dtos.is_empty(),
+            "isolatedNodeIds": isolated_nodes,
+            "closureValid": closure_valid,
         });
         Ok((
             payload,
-            format!("Userflow DAG {} ({} nodes, {} edges)", proj.slug, node_dtos.len(), edges.len()),
+            format!(
+                "Userflow DAG {} ({} nodes, {} edges)",
+                proj.slug,
+                node_dtos.len(),
+                edges.len()
+            ),
             Vec::new(),
         ))
     }
@@ -939,7 +1063,8 @@ impl SqliteMcpWorkspaceBackend {
                 .get("idempotencyKey")
                 .and_then(Value::as_str)
                 .or(idempotency_key);
-            if let Some(cached) = self.read_cached_idempotency(conn, "cowok_screen_studio", eff_key) {
+            if let Some(cached) = self.read_cached_idempotency(conn, "cowok_screen_studio", eff_key)
+            {
                 return Ok((cached, "cowok_screen_studio replay".to_string(), Vec::new()));
             }
             let node_id = args
@@ -947,13 +1072,20 @@ impl SqliteMcpWorkspaceBackend {
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .ok_or_else(|| self_err("MISSING_NODE_ID", "upsert_screen requires non-empty `nodeId`."))?;
+                .ok_or_else(|| {
+                    self_err(
+                        "MISSING_NODE_ID",
+                        "upsert_screen requires non-empty `nodeId`.",
+                    )
+                })?;
             let raw_html = args
                 .get("html")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .ok_or_else(|| self_err("MISSING_HTML", "upsert_screen requires non-empty `html`."))?;
+                .ok_or_else(|| {
+                    self_err("MISSING_HTML", "upsert_screen requires non-empty `html`.")
+                })?;
             let clean_html = super::design_tournament::sanitize_llm_tournament_html(raw_html)
                 .map_err(|reason| self_err("SANDBOX_POLICY_VIOLATION", &reason.to_string()))?;
             let sha = compute_sha256_hex(clean_html.as_bytes());
@@ -972,7 +1104,7 @@ impl SqliteMcpWorkspaceBackend {
             tx.execute(
                 "INSERT INTO screen_artifact_patches
                     (id, tenant_id, project_id, screen_id, ast_revision, base_artifact_sha, result_artifact_sha, ff_id, op_kind, apply_tier, reconciled_ff_ids, html_snapshot, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 'mcp-screen', 'TEXT_EDIT', 'REVISE_PROPOSE', 0, ?7, ?8)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 'mcp-screen', 'TEXT_EDIT', 'INSTANT_UNDO', 0, ?7, ?8)",
                 params![Uuid::new_v4().to_string(), proj.tenant_id, proj.id, node_id, next_rev, sha, clean_html, now],
             )
             .map_err(|e| self_err("DB_ERROR", &format!("insert screen patch: {e}")))?;
@@ -986,7 +1118,8 @@ impl SqliteMcpWorkspaceBackend {
                 "idempotentReplay": false,
             });
             self.write_cached_idempotency(&tx, "cowok_screen_studio", eff_key, &payload);
-            tx.commit().map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+            tx.commit()
+                .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
             let evt = json!({
                 "kind": "screen-updated",
                 "type": "SCREEN_UPDATED",
@@ -1002,7 +1135,10 @@ impl SqliteMcpWorkspaceBackend {
         }
 
         if action == "get" {
-            let sid = args.get("nodeId").and_then(Value::as_str).unwrap_or("default");
+            let sid = args
+                .get("nodeId")
+                .and_then(Value::as_str)
+                .unwrap_or("default");
             let row: Option<(i64, String)> = conn
                 .query_row(
                     "SELECT ast_revision, html_snapshot FROM screen_artifact_patches
@@ -1014,7 +1150,10 @@ impl SqliteMcpWorkspaceBackend {
                 .optional()
                 .unwrap_or(None);
             let Some((rev, html)) = row else {
-                return Err(self_err("SCREEN_NOT_FOUND", &format!("No saved HTML found for screen '{sid}'.")));
+                return Err(self_err(
+                    "SCREEN_NOT_FOUND",
+                    &format!("No saved HTML found for screen '{sid}'."),
+                ));
             };
             return Ok((
                 json!({
@@ -1079,14 +1218,19 @@ impl SqliteMcpWorkspaceBackend {
             if let Some(cached) =
                 self.read_cached_idempotency(conn, "cowok_brand_and_patterns", eff_key)
             {
-                return Ok((cached, "cowok_brand_and_patterns replay".to_string(), Vec::new()));
+                return Ok((
+                    cached,
+                    "cowok_brand_and_patterns replay".to_string(),
+                    Vec::new(),
+                ));
             }
             let nav = args
                 .get("selectedNavigation")
                 .and_then(Value::as_str)
                 .unwrap_or("Sidebar + Contextual Topbar");
             let patterns = args.get("patterns").cloned().unwrap_or_else(|| json!([]));
-            let patterns_json = serde_json::to_string(&patterns).unwrap_or_else(|_| "[]".to_string());
+            let patterns_json =
+                serde_json::to_string(&patterns).unwrap_or_else(|_| "[]".to_string());
             let now = Utc::now().timestamp_millis();
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -1122,7 +1266,8 @@ impl SqliteMcpWorkspaceBackend {
                 "idempotentReplay": false,
             });
             self.write_cached_idempotency(&tx, "cowok_brand_and_patterns", eff_key, &receipt);
-            tx.commit().map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+            tx.commit()
+                .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
             let evt = json!({
                 "kind": "ux-patterns-locked",
                 "type": "UX_PATTERNS_UPDATED",
@@ -1133,6 +1278,82 @@ impl SqliteMcpWorkspaceBackend {
             return Ok((
                 receipt,
                 format!("Locked Stage 3 UX patterns (rev {rev})"),
+                vec![evt],
+            ));
+        }
+
+        if action == "set_brand" {
+            let eff_key = args
+                .get("idempotencyKey")
+                .and_then(Value::as_str)
+                .or(idempotency_key);
+            if let Some(cached) =
+                self.read_cached_idempotency(conn, "cowok_brand_and_patterns", eff_key)
+            {
+                return Ok((
+                    cached,
+                    "cowok_brand_and_patterns replay".to_string(),
+                    Vec::new(),
+                ));
+            }
+            let brand_md = args
+                .get("prompt")
+                .or_else(|| args.get("brandMarkdown"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    self_err(
+                        "MISSING_BRAND_PROMPT",
+                        "set_brand requires non-empty `prompt` (or `brandMarkdown`).",
+                    )
+                })?;
+            let sha = compute_sha256_hex(brand_md.as_bytes());
+            let now = Utc::now().timestamp_millis();
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|e| self_err("STORAGE_BUSY", &e.to_string()))?;
+            tx.execute(
+                "INSERT INTO hidden_spec_documents
+                    (id, tenant_id, project_id, spec_key, revision, content_sha256, content_markdown, updated_at)
+                 VALUES (?1, ?2, ?3, '02_BRAND_IDENTITY', 1, ?4, ?5, ?6)
+                 ON CONFLICT(tenant_id, project_id, spec_key) DO UPDATE SET
+                    revision = hidden_spec_documents.revision + 1,
+                    content_sha256 = excluded.content_sha256,
+                    content_markdown = excluded.content_markdown,
+                    updated_at = excluded.updated_at",
+                params![Uuid::new_v4().to_string(), proj.tenant_id, proj.id, sha, brand_md, now],
+            )
+            .map_err(|e| self_err("DB_ERROR", &format!("upsert 02_BRAND_IDENTITY: {e}")))?;
+            let rev: i64 = tx
+                .query_row(
+                    "SELECT revision FROM hidden_spec_documents
+                     WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '02_BRAND_IDENTITY'",
+                    params![proj.tenant_id, proj.id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(1);
+            let receipt = json!({
+                "resolvedProject": { "id": proj.id, "slug": proj.slug },
+                "brandUpdated": true,
+                "specKey": "02_BRAND_IDENTITY",
+                "revision": rev,
+                "sha256": sha,
+                "brandExcerpt": brand_md.chars().take(240).collect::<String>(),
+                "idempotentReplay": false,
+            });
+            self.write_cached_idempotency(&tx, "cowok_brand_and_patterns", eff_key, &receipt);
+            tx.commit()
+                .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+            let evt = json!({
+                "kind": "brand-updated",
+                "type": "BRAND_IDENTITY_UPDATED",
+                "projectId": proj.id,
+                "revision": rev,
+            });
+            return Ok((
+                receipt,
+                format!("Persisted Brand Identity (rev {rev})"),
                 vec![evt],
             ));
         }
@@ -1148,7 +1369,7 @@ impl SqliteMcpWorkspaceBackend {
                 json!({
                     "resolvedProject": { "id": proj.id, "slug": proj.slug },
                     "tournamentTriggered": true,
-                    "recommendedEndpoint": "/api/v1/tournament/run",
+                    "recommendedEndpoint": "/api/v1/tournament/start",
                 }),
                 "Triggered Design Tournament launch event".to_string(),
                 vec![evt],
@@ -1201,8 +1422,12 @@ impl SqliteMcpWorkspaceBackend {
         let html = match html_arg {
             Some(h) => h,
             None => {
-                let proj = self.resolve_project(conn, args.get("project").and_then(Value::as_str))?;
-                let sid = args.get("nodeId").and_then(Value::as_str).unwrap_or("default");
+                let proj =
+                    self.resolve_project(conn, args.get("project").and_then(Value::as_str))?;
+                let sid = args
+                    .get("nodeId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("default");
                 conn.query_row(
                     "SELECT html_snapshot FROM screen_artifact_patches
                      WHERE tenant_id = ?1 AND project_id = ?2 AND (?3 = 'default' OR screen_id = ?3)
@@ -1212,7 +1437,9 @@ impl SqliteMcpWorkspaceBackend {
                 )
                 .optional()
                 .unwrap_or(None)
-                .unwrap_or_else(|| "<html><body><main><h1>Empty Screen</h1></main></body></html>".to_string())
+                .unwrap_or_else(|| {
+                    "<html><body><main><h1>Empty Screen</h1></main></body></html>".to_string()
+                })
             }
         };
 
@@ -1222,8 +1449,15 @@ impl SqliteMcpWorkspaceBackend {
             Err(err) => (false, json!(err.to_string()), html),
         };
         let qc = super::design_tournament::audit_variant_html_qc(&audited_html, 1, false);
+        let verdict =
+            if safe && qc.contrast_passed && qc.responsive_passed && qc.semantic_tokens_passed {
+                "PASS"
+            } else {
+                "FAIL"
+            };
         Ok((
             json!({
+                "verdict": verdict,
                 "sandboxSafe": safe,
                 "sanitizerError": sanitizer_error,
                 "qcScore": qc.score,
@@ -1232,7 +1466,7 @@ impl SqliteMcpWorkspaceBackend {
                 "responsivePassed": qc.responsive_passed,
                 "semanticTokensPassed": qc.semantic_tokens_passed,
             }),
-            format!("QC Audit score {}/100 (safe={safe})", qc.score),
+            format!("QC Audit {verdict} score {}/100 (safe={safe})", qc.score),
             Vec::new(),
         ))
     }
@@ -1246,21 +1480,61 @@ impl SqliteMcpWorkspaceBackend {
         let (pages, _) =
             super::cognitive_studio::load_project_sketch_pages(conn, &proj.tenant_id, &proj.id);
         let screen_ids: Vec<String> = pages.iter().map(|p| p.screen_id.clone()).collect();
-        let combined_html =
-            super::cognitive_studio::combine_project_pages_for_fe_contract(&pages);
+        let combined_html = super::cognitive_studio::combine_project_pages_for_fe_contract(&pages);
         let fe_draft = extract_fe_data_contract(&proj.id, "all-screens", &combined_html);
         let fe_ts = render_fe_data_contract_ts(&fe_draft);
+
+        let mut living_specs =
+            Vec::with_capacity(super::cognitive_studio::CANONICAL_HIDDEN_SPECS.len());
+        for (spec_key, spec_title) in super::cognitive_studio::CANONICAL_HIDDEN_SPECS {
+            let stored: Option<(i64, String)> = conn
+                .query_row(
+                    "SELECT revision, content_markdown
+                     FROM hidden_spec_documents
+                     WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = ?3",
+                    params![&proj.tenant_id, &proj.id, spec_key],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(|e| self_err("DB_ERROR", &format!("load living spec {spec_key}: {e}")))?;
+            let (revision, source, content_markdown) = match stored {
+                Some((rev, md)) if !md.trim().is_empty() => (rev, "persisted", md),
+                _ => {
+                    let synthesized = super::cognitive_studio::synthesize_project_hidden_spec(
+                        conn,
+                        &proj.tenant_id,
+                        &proj.id,
+                        spec_key,
+                        spec_title,
+                    );
+                    (0, "synthesized", synthesized)
+                }
+            };
+            living_specs.push(json!({
+                "specKey": spec_key,
+                "title": spec_title,
+                "path": format!(".cowok-design/specs/{spec_key}.md"),
+                "revision": revision,
+                "source": source,
+                "contentSha256": compute_sha256_hex(content_markdown.as_bytes()),
+                "contentMarkdown": content_markdown,
+            }));
+        }
+
         Ok((
             json!({
                 "resolvedProject": { "id": proj.id, "slug": proj.slug },
                 "screenIds": screen_ids,
+                "livingSpecCount": living_specs.len(),
+                "livingSpecs": living_specs,
                 "feContractFieldCount": fe_draft.view_model_fields.len(),
                 "feContractActionCount": fe_draft.action_inputs.len(),
                 "feContractPreview": fe_ts.chars().take(1800).collect::<String>(),
-                "stageNote": "Final Step 6 artifact ready for export_bundler.",
+                "stageNote": "Final Step 6 artifact + 01..09 Living Specs ready for export_bundler.",
             }),
             format!(
-                "Synthesized FE contract ({} fields, {} screens)",
+                "Synthesized {} living specs and FE contract ({} fields, {} screens)",
+                super::cognitive_studio::CANONICAL_HIDDEN_SPECS.len(),
                 fe_draft.view_model_fields.len(),
                 screen_ids.len()
             ),
@@ -1278,15 +1552,25 @@ impl SqliteMcpWorkspaceBackend {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| self_err("MISSING_MESSAGE", "cowok_submit_feedback requires non-empty `message`."))?;
-        let proj = self.resolve_project(conn, args.get("project").and_then(Value::as_str)).ok();
+            .ok_or_else(|| {
+                self_err(
+                    "MISSING_MESSAGE",
+                    "cowok_submit_feedback requires non-empty `message`.",
+                )
+            })?;
+        let proj = self
+            .resolve_project(conn, args.get("project").and_then(Value::as_str))
+            .ok();
         let category = args
             .get("category")
             .and_then(Value::as_str)
             .unwrap_or("design_critique");
         let now = Utc::now().timestamp_millis();
         let fb_id = Uuid::new_v4().to_string();
-        let summary = format!("[{category}] {}", message.chars().take(180).collect::<String>());
+        let summary = format!(
+            "[{category}] {}",
+            message.chars().take(180).collect::<String>()
+        );
         let _ = conn.execute(
             "INSERT INTO mcp_external_activity_logs
                 (id, tenant_id, project_id, actor_kind, host_client, method_name, tool_name, permission_tier, status, latency_ms, summary, created_at)
@@ -1312,6 +1596,430 @@ impl SqliteMcpWorkspaceBackend {
             vec![evt],
         ))
     }
+
+    fn exec_create_project(
+        &self,
+        conn: &mut Connection,
+        args: &Value,
+        idempotency_key: Option<&str>,
+    ) -> Result<(Value, String, Vec<Value>), SelfHealingToolError> {
+        let eff_key = args
+            .get("idempotencyKey")
+            .and_then(Value::as_str)
+            .or(idempotency_key);
+        if let Some(cached) = self.read_cached_idempotency(conn, "cowok_create_project", eff_key) {
+            return Ok((
+                cached,
+                "cowok_create_project replay".to_string(),
+                Vec::new(),
+            ));
+        }
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                self_err(
+                    "MISSING_NAME",
+                    "cowok_create_project requires non-empty `name`.",
+                )
+            })?;
+        let pid = Uuid::new_v4().to_string();
+        let slug = args
+            .get("slug")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                let base: String = name
+                    .to_ascii_lowercase()
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                    .collect();
+                let compact = base.trim_matches('-');
+                let prefix = if compact.is_empty() {
+                    "project"
+                } else {
+                    compact
+                };
+                format!(
+                    "{}-{}",
+                    prefix.chars().take(36).collect::<String>(),
+                    &pid[..8]
+                )
+            });
+        let brief = args
+            .get("productBrief")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let now = Utc::now().timestamp_millis();
+        let proj_ws = self
+            .workspace_root
+            .join(".cowok-design")
+            .join("projects")
+            .join(&pid)
+            .to_string_lossy()
+            .into_owned();
+        let code = format!("CWK-{}", pid[..6].to_ascii_uppercase());
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| self_err("STORAGE_BUSY", &e.to_string()))?;
+        tx.execute(
+            "INSERT INTO projects (
+                id, tenant_id, slug, name, workspace_root, product_brief,
+                inherit_brand_from_project_id, project_code, provenance, status, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7, 'scratch', 'ACTIVE', ?8, ?8)",
+            params![pid, self.tenant_id, slug, name, proj_ws, brief, code, now],
+        )
+        .map_err(|e| self_err("DB_ERROR", &format!("create project: {e}")))?;
+        let receipt = json!({
+            "projectId": pid,
+            "resolvedProject": { "id": pid, "slug": slug, "name": name },
+            "slug": slug,
+            "name": name,
+            "projectCode": code,
+            "status": "ACTIVE",
+            "idempotentReplay": false,
+        });
+        self.write_cached_idempotency(&tx, "cowok_create_project", eff_key, &receipt);
+        tx.commit()
+            .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+        Ok((
+            receipt,
+            format!("Created project {slug} ({pid})"),
+            Vec::new(),
+        ))
+    }
+
+    fn load_decision_policy_and_creds(
+        &self,
+        conn: &Connection,
+        project_id: &str,
+    ) -> (DecisionPolicy, Vec<ByokCredential>) {
+        let row: Option<(String, String, Option<String>)> = conn
+            .query_row(
+                "SELECT decision_mode, selected_decision_model, endpoint_override
+                 FROM decision_engine_prefs
+                 WHERE tenant_id = ?1 AND project_id IN (?2, '__global__')
+                 ORDER BY CASE WHEN project_id = ?2 THEN 0 ELSE 1 END
+                 LIMIT 1",
+                params![self.tenant_id, project_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .unwrap_or(None);
+        let policy = match row {
+            Some((m, md, ep)) => DecisionPolicy {
+                decision_mode: DecisionMode::from_db_str(&m).unwrap_or(DecisionMode::LocalOnly),
+                selected_model: DecisionModelId::from_db_str(&md)
+                    .unwrap_or(DecisionModelId::TypesafeJev),
+                endpoint_override: ep.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+            },
+            None => DecisionPolicy::default(),
+        };
+        if policy.decision_mode == DecisionMode::LocalOnly {
+            return (policy, Vec::new());
+        }
+        let store = VaultStore::from_workspace_root(self.registry.pool().workspace_root());
+        let scoped_prefix = format!("tenant::{}::", self.tenant_id.trim());
+        let mut creds = Vec::new();
+        if let Ok(secrets) = store.unseal_secrets(None) {
+            for (raw_key, secret_val) in secrets {
+                let raw = secret_val.trim();
+                if raw.is_empty() {
+                    continue;
+                }
+                let prov_opt = if let Some(rest) = raw_key.strip_prefix(&scoped_prefix) {
+                    Some(rest)
+                } else if self.tenant_id.trim() == "local-default"
+                    && !raw_key.starts_with("tenant::")
+                {
+                    Some(raw_key.as_str())
+                } else {
+                    None
+                };
+                let Some(pid) = prov_opt else {
+                    continue;
+                };
+                if matches!(
+                    pid.to_ascii_lowercase().as_str(),
+                    "gemini_decision_1"
+                        | "gemini-decision-1"
+                        | "google_ai_studio"
+                        | "typesafe"
+                        | "typesafe_jev"
+                ) {
+                    creds.push(ByokCredential {
+                        provider_id: pid.to_string(),
+                        api_key: zeroize::Zeroizing::new(raw.to_string()),
+                        endpoint_url: None,
+                        model_id: None,
+                    });
+                }
+            }
+        }
+        (policy, creds)
+    }
+
+    fn exec_decision_route(
+        &self,
+        conn: &mut Connection,
+        args: &Value,
+    ) -> Result<(Value, String, Vec<Value>), SelfHealingToolError> {
+        let proj = self.resolve_project(conn, args.get("project").and_then(Value::as_str))?;
+        let stage_raw = args
+            .get("stage")
+            .and_then(Value::as_str)
+            .unwrap_or("DECISION_1")
+            .trim()
+            .to_ascii_uppercase();
+        let stage = match stage_raw.as_str() {
+            "DECISION_1" => CascadeStage::Decision1,
+            "DECISION_2" => CascadeStage::Decision2,
+            "RUBRIC_SHIELD" => CascadeStage::RubricShield,
+            other => {
+                return Err(self_err(
+                    "INVALID_STAGE",
+                    &format!("Unknown stage '{other}'; expected DECISION_1, DECISION_2, or RUBRIC_SHIELD."),
+                ));
+            }
+        };
+        let prompt = args
+            .get("prompt")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                self_err(
+                    "MISSING_PROMPT",
+                    "cowok_decision_route requires non-empty `prompt`.",
+                )
+            })?;
+        let context = args.get("context").and_then(Value::as_str).unwrap_or("");
+        let mut candidates = Vec::new();
+        if let Some(arr) = args.get("candidates").and_then(Value::as_array) {
+            for (idx, c) in arr.iter().enumerate() {
+                let id = c.get("id").and_then(Value::as_str).unwrap_or("").trim();
+                let label = c.get("label").and_then(Value::as_str).unwrap_or(id).trim();
+                let text = c
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or(label)
+                    .trim();
+                if id.is_empty() || label.is_empty() {
+                    continue;
+                }
+                let bps = c
+                    .get("deScoreBps")
+                    .and_then(Value::as_u64)
+                    .map(|v| v.min(10_000) as u32)
+                    .unwrap_or_else(|| 9_000u32.saturating_sub((idx as u32) * 500));
+                candidates.push(DecisionCandidate {
+                    id: id.to_string(),
+                    label: label.to_string(),
+                    text: text.to_string(),
+                    de_score_bps: bps,
+                });
+            }
+        }
+        if candidates.is_empty() {
+            return Err(self_err(
+                "MISSING_CANDIDATES",
+                "cowok_decision_route requires at least 1 candidate with `id`, `label`, and `text`.",
+            ));
+        }
+
+        let (policy, creds) = self.load_decision_policy_and_creds(conn, &proj.id);
+        let prefer_ext = args
+            .get("preferExternalTier")
+            .and_then(Value::as_bool)
+            .unwrap_or(policy.decision_mode == DecisionMode::ThirdPartyAllowed);
+        let sha = compute_sha256_hex(format!("{}|{}|{}", proj.id, prompt, context).as_bytes());
+        let input = DecisionRouteInput {
+            project_id: proj.id.clone(),
+            stage,
+            prompt: prompt.chars().take(600).collect(),
+            context: context.chars().take(600).collect(),
+            untrusted_artifact_sha256: sha,
+            attempt_number: 1,
+            prior_verdicts: Vec::new(),
+            stale_file_sha256: None,
+            current_file_sha256: None,
+            candidates,
+            rubric_pair: None,
+            prefer_external_tier: prefer_ext,
+        };
+        let tid = self.tenant_id.clone();
+        let output = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())?;
+            let creds_arc = Arc::new(creds);
+            let mut client =
+                DecisionCascadeClient::from_policy(policy.clone()).with_external_timeout_ms(4_500);
+            if policy.decision_mode != DecisionMode::LocalOnly {
+                client = client.with_vault_lookup(Arc::new(move |_t: &str| (*creds_arc).clone()));
+            }
+            rt.block_on(client.route(&tid, &input))
+                .map_err(|e| e.to_string())
+        })
+        .join()
+        .map_err(|_| self_err("DECISION_WORKER_PANIC", "Decision cascade thread failed"))?
+        .map_err(|e| self_err("DECISION_ROUTE_FAILED", &e))?;
+
+        let audit_id = Uuid::new_v4().to_string();
+        let now = Utc::now().timestamp_millis();
+        let _ = conn.execute(
+            "INSERT INTO decision_audit_log (
+                id, tenant_id, project_id, cascade_stage, tier_used, confidence_kind,
+                verdict_label, rubric_swap_consistent, attempt_number, breaker_tripped,
+                stale_file_sha256, latency_ms, created_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, NULL, ?10, ?11)",
+            params![
+                audit_id,
+                proj.tenant_id,
+                proj.id,
+                output.cascade_stage.as_db_str(),
+                output.tier_used.as_db_str(),
+                output.confidence_kind.as_db_str(),
+                output.verdict_label,
+                i64::from(output.attempt_number.clamp(1, 3)),
+                i64::from(output.breaker_tripped),
+                output.latency_ms as i64,
+                now
+            ],
+        );
+        let payload = json!({
+            "resolvedProject": { "id": proj.id, "slug": proj.slug },
+            "auditId": audit_id,
+            "cascadeStage": output.cascade_stage.as_db_str(),
+            "tierUsed": output.tier_used.as_db_str(),
+            "confidenceKind": output.confidence_kind.as_db_str(),
+            "verdictLabel": output.verdict_label,
+            "egressGuarded": output.egress_guarded,
+            "latencyMs": output.latency_ms,
+        });
+        Ok((
+            payload,
+            format!(
+                "Decision {} -> {} ({})",
+                stage_raw,
+                output.verdict_label,
+                output.tier_used.as_db_str()
+            ),
+            Vec::new(),
+        ))
+    }
+
+    fn exec_export_html_bundle(
+        &self,
+        conn: &mut Connection,
+        args: &Value,
+    ) -> Result<(Value, String, Vec<Value>), SelfHealingToolError> {
+        let proj = self.resolve_project(conn, args.get("project").and_then(Value::as_str))?;
+        let html = match args
+            .get("html")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(h) => h.to_string(),
+            None => {
+                let sid = args
+                    .get("nodeId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("default");
+                conn.query_row(
+                    "SELECT html_snapshot FROM screen_artifact_patches
+                     WHERE tenant_id = ?1 AND project_id = ?2 AND (?3 = 'default' OR screen_id = ?3)
+                     ORDER BY ast_revision DESC LIMIT 1",
+                    params![proj.tenant_id, proj.id, sid],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .unwrap_or(None)
+                .ok_or_else(|| {
+                    self_err(
+                        "MISSING_HTML",
+                        "Provide `html` or save a screen first with `cowok_screen_studio` (`upsert_screen`).",
+                    )
+                })?
+            }
+        };
+        let title = args
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&proj.name)
+            .to_string();
+        let enable_presenter = args
+            .get("enablePresenter")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let enable_motion = args
+            .get("enableMotionRuntime")
+            .and_then(Value::as_bool)
+            .or(Some(true));
+
+        let bundled = bundle_offline_html(&OfflineHtmlInput {
+            title,
+            html,
+            inline_css: None,
+            cas_assets: BTreeMap::new(),
+            enable_presenter,
+            enable_motion_runtime: enable_motion,
+            max_bytes: Some(MAX_BUNDLE_BYTES),
+        })
+        .map_err(|e| self_err("EXPORT_FAILED", &e.to_string()))?;
+
+        let export_id = Uuid::new_v4().to_string();
+        let now = Utc::now().timestamp_millis();
+        let _ = super::split_export::persist_export_audit_run(
+            conn,
+            &super::split_export::ExportAuditRecord {
+                id: &export_id,
+                tenant_id: &proj.tenant_id,
+                project_id: &proj.id,
+                audience_mode: "SHARE_PRESENT",
+                format: "OFFLINE_HTML",
+                file_name: &bundled.file_name,
+                artifact_sha256: &bundled.sha256,
+                byte_size: bundled.byte_size,
+                external_cdn_refs_count: bundled.external_cdn_refs_count,
+                qc_gate_status: "UNSCANNED",
+                qc_override_acknowledged: false,
+                plugin_status: "NOT_APPLICABLE",
+                created_at: now,
+            },
+        );
+        let payload = json!({
+            "resolvedProject": { "id": proj.id, "slug": proj.slug },
+            "exportId": export_id,
+            "layoutMode": if bundled.presenter_enabled { "STAGESHOW_16_9" } else { "LIVE_WEB" },
+            "presenterEnabled": bundled.presenter_enabled,
+            "fileName": bundled.file_name,
+            "sha256": bundled.sha256,
+            "byteSize": bundled.byte_size,
+            "svgCount": bundled.svg_count,
+            "brokenSvgCount": bundled.broken_svg_count,
+            "cspHeader": bundled.csp_header,
+            "htmlContent": bundled.html_content,
+        });
+        Ok((
+            payload,
+            format!(
+                "Exported {} ({} bytes, presenter={})",
+                bundled.file_name, bundled.byte_size, bundled.presenter_enabled
+            ),
+            Vec::new(),
+        ))
+    }
 }
 
 impl McpWorkspaceBackend for SqliteMcpWorkspaceBackend {
@@ -1326,7 +2034,88 @@ impl McpWorkspaceBackend for SqliteMcpWorkspaceBackend {
                 | "cowok_qc_audit"
                 | "cowok_export_and_specs"
                 | "cowok_submit_feedback"
+                | "cowok_create_project"
+                | "cowok_decision_route"
+                | "cowok_export_html_bundle"
         )
+    }
+
+    fn authorize_capability(
+        &self,
+        tool_name: &str,
+        args: &Value,
+    ) -> Result<(), SelfHealingToolError> {
+        let mut required_caps: Vec<String> = Vec::new();
+        if let Some(cap_id) = mcp_gateway::catalog::required_capability_for_mcp_tool(tool_name) {
+            required_caps.push(cap_id);
+        }
+        if args
+            .get("mode")
+            .and_then(Value::as_str)
+            .is_some_and(|m| m.trim().eq_ignore_ascii_case("rea"))
+            && !required_caps.iter().any(|c| c == "rea-upstream")
+        {
+            required_caps.push("rea-upstream".to_string());
+        }
+        if required_caps.is_empty() {
+            return Ok(());
+        }
+        let conn = self
+            .registry
+            .pool()
+            .connection()
+            .map_err(|e| self_err("STORAGE_BUSY", &format!("SQLite pool busy: {e}")))?;
+        // Strictly ignore untrusted args (`workspaceId`, `licenseTier`, `workspaceRole`, `leaseIds`).
+        // Derive workspace strictly from server-verified tenant project ownership (or tenant "default"),
+        // never allowing an unverified caller header/arg to select another workspace's policy.
+        let raw_workspace = self
+            .default_project
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "default-workbench" && *s != "cowok-design-cli");
+        let verified_workspace_id: String = match raw_workspace {
+            Some(candidate) => conn
+                .query_row(
+                    "SELECT id FROM projects WHERE (id = ?1 OR slug = ?1) AND tenant_id = ?2 LIMIT 1",
+                    params![candidate, &self.tenant_id],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|e| self_err("STORAGE_ERROR", &format!("project scope check: {e}")))?
+                .unwrap_or_else(|| "default".to_string()),
+            None => "default".to_string(),
+        };
+        let workspace_id = verified_workspace_id.as_str();
+        let role = super::plugins::principal_to_workspace_role(&self.principal_role);
+        let tier = super::plugins::resolve_server_license_tier(&conn, &self.tenant_id);
+        let leases = super::plugins::resolve_server_active_leases(
+            &conn,
+            &self.tenant_id,
+            workspace_id,
+            role,
+            tier,
+            self.is_human_session,
+        );
+        let enforcer = plugin_host::CapabilityEnforcer::load_with_default_fallback(
+            &conn,
+            &self.tenant_id,
+            workspace_id,
+        )
+        .map_err(|e| self_err("STORAGE_ERROR", &format!("capability policy load: {e}")))?;
+        let ctx = plugin_host::CapabilityContext::new(
+            self.tenant_id.clone(),
+            workspace_id.to_string(),
+            tier,
+            role,
+            leases,
+        )
+        .with_command(tool_name);
+        for cap_id in &required_caps {
+            enforcer
+                .authorize(&ctx, cap_id)
+                .map_err(|denied| self_err("CAPABILITY_FORBIDDEN", &denied.to_string()))?;
+        }
+        Ok(())
     }
 
     fn call_tool(
@@ -1351,6 +2140,9 @@ impl McpWorkspaceBackend for SqliteMcpWorkspaceBackend {
             "cowok_qc_audit" => self.exec_qc_audit(&conn, args),
             "cowok_export_and_specs" => self.exec_export_and_specs(&conn, args),
             "cowok_submit_feedback" => self.exec_submit_feedback(&mut conn, args),
+            "cowok_create_project" => self.exec_create_project(&mut conn, args, idempotency_key),
+            "cowok_decision_route" => self.exec_decision_route(&mut conn, args),
+            "cowok_export_html_bundle" => self.exec_export_html_bundle(&mut conn, args),
             other => Err(self_err(
                 "UNSUPPORTED_BACKEND_TOOL",
                 &format!("Backend does not handle tool '{other}'"),

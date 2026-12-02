@@ -728,7 +728,11 @@ fn parse_px_literal(val: &str) -> Option<f64> {
 }
 
 fn parse_font_size_px(raw: &str) -> Option<f64> {
-    let cleaned = raw.trim().trim_end_matches("!important").trim().to_ascii_lowercase();
+    let cleaned = raw
+        .trim()
+        .trim_end_matches("!important")
+        .trim()
+        .to_ascii_lowercase();
     if let Some(px) = cleaned.strip_suffix("px") {
         return px.trim().parse::<f64>().ok().filter(|v| v.is_finite());
     }
@@ -764,7 +768,12 @@ fn collect_css_font_sizes(html: &str) -> HashMap<String, f64> {
     let (stylesheets, _) = extract_css_sources(html);
     for css in stylesheets {
         for block in parse_css_blocks(&css) {
-            if block.prelude.trim_start().to_ascii_lowercase().starts_with('@') {
+            if block
+                .prelude
+                .trim_start()
+                .to_ascii_lowercase()
+                .starts_with('@')
+            {
                 continue;
             }
             let decls = parse_css_declarations(&block.body);

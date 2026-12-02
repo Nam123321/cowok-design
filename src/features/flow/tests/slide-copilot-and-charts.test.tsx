@@ -208,7 +208,9 @@ describe("Story 06.3 — Offline 2D SVG Charts & Contextual Slide Copilot", () =
     await act(async () => { await ctrl.submitPrompt("Tighten headline"); });
     expect(dispatchSpy).toHaveBeenCalledTimes(2);
     expect(screen.getByTestId("slide-copilot-lease-badge")).toBeTruthy();
-    expect(screen.getByTestId("cms-input-headline")).toHaveProperty("disabled", true);
+    expect(screen.getByTestId("uep-direct-canvas-text-hint")).toBeTruthy();
+    expect(screen.getByTestId("cms-input-speaker-notes")).toHaveProperty("disabled", true);
+    expect(screen.getByTestId("uep-block-add-btn")).toHaveProperty("disabled", true);
     expect(screen.getByTestId("copilot-countdown-badge").textContent).toContain("60s");
 
     await act(async () => {
@@ -235,7 +237,8 @@ describe("Story 06.3 — Offline 2D SVG Charts & Contextual Slide Copilot", () =
 
     expect(applyCopilotBatchCommit).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("copilot-commit-toast").textContent).toContain("3");
-    expect(screen.getByTestId("cms-input-headline")).toHaveProperty("disabled", false);
+    expect(screen.getByTestId("cms-input-speaker-notes")).toHaveProperty("disabled", false);
+    expect(screen.getByTestId("uep-block-add-btn")).toHaveProperty("disabled", false);
 
     rerender(<Harness isReadOnly={true} />);
     expect(screen.getByTestId("slide-copilot-readonly-guard")).toBeTruthy();

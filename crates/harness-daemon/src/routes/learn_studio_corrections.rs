@@ -14,11 +14,17 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use super::support_telemetry::{
+    classify_visibility_bucket, record_harness_usage_events_nonblocking, HarnessSessionDiagDelta,
+    HarnessUsageEventInput,
+};
 use crate::daemon_auth::{
     is_valid_superadmin_bearer, require_editor_role, require_human_workbench_actor, FlowPrincipal,
     LegacyAuthKind, VerifiedActorContext, VerifiedLegacyIngress,
 };
 use crate::routes::DaemonAppState;
+use plugin_host::learn_filter::{check_learn_smuggling_safety, compute_jev_noul_fingerprint};
+use spec_registry::plugin_store::{insert_learn_card_tx, AuditReceiptInput, KnowledgeCardRow};
 
 pub const BRIDGE1_ESCALATION_THRESHOLD: i64 = 3;
 const MAX_CORRECTION_BODY_BYTES: usize = 8 * 1024;
@@ -230,15 +236,9 @@ pub fn record_studio_correction_in_db(
         ));
     }
 
-    if is_telemetry_opted_out(&tx) {
-        return Ok(RecordStudioCorrectionResponse {
-            signature_key: req.signature_key.clone(),
-            hit_count: 0,
-            escalated_to_ledger: false,
-            ledger_entry_id: None,
-            opt_out_skipped: true,
-        });
-    }
+    // Story 16.3 AC-03: Local `/learn` persistence (`studio_correction_signals` + `gate_failure_ledger`)
+    // MUST ALWAYS run even when `telemetry_enabled = 0`. Opt-out ONLY gates outbound cloud outbox!
+    let cloud_opt_out_skipped = is_telemetry_opted_out(&tx);
 
     let signal_id = Uuid::new_v4().to_string();
     let kind_str = req.correction_kind.as_str();
@@ -338,7 +338,7 @@ pub fn record_studio_correction_in_db(
         hit_count,
         escalated_to_ledger,
         ledger_entry_id,
-        opt_out_skipped: false,
+        opt_out_skipped: cloud_opt_out_skipped,
     })
 }
 
@@ -558,12 +558,335 @@ pub async fn handle_record_studio_correction(
 }
 
 pub fn router() -> Router<DaemonAppState> {
-    Router::new().route(
-        "/api/v1/learn/studio-corrections",
-        post(handle_record_studio_correction),
-    )
+    Router::new()
+        .route(
+            "/api/v1/learn/studio-corrections",
+            post(handle_record_studio_correction),
+        )
+        .route(
+            "/api/v1/learn/propose-from-chat",
+            post(handle_propose_learn_from_chat),
+        )
 }
 
 pub fn build_learn_studio_corrections_router() -> Router<DaemonAppState> {
     router()
+}
+
+// ============================================================================
+// Story 16.3 AC-03: POST /api/v1/learn/propose-from-chat
+// ============================================================================
+
+const LEARN_PROPOSE_COOLDOWN_SECS: i64 = 86_400;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposeLearnFromChatRequest {
+    pub project_id: String,
+    #[serde(alias = "insight")]
+    pub content: String,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub source_trigger: Option<String>,
+    #[serde(default)]
+    pub source_evidence: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposeLearnFromChatData {
+    pub card_id: String,
+    pub status: String,
+    pub deduplicated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+fn normalize_learn_category(raw: Option<&str>) -> Result<&'static str, StudioCorrectionError> {
+    let val = raw.unwrap_or("LESSON").trim().to_ascii_uppercase();
+    match val.as_str() {
+        "RULE" => Ok("RULE"),
+        "ANTI_PATTERN" => Ok("ANTI_PATTERN"),
+        "PATTERN" => Ok("PATTERN"),
+        "LESSON" => Ok("LESSON"),
+        "FLOW" => Ok("FLOW"),
+        _ => Err(StudioCorrectionError::Validation {
+            field: "category",
+            message: "category must be RULE | ANTI_PATTERN | PATTERN | LESSON | FLOW".to_string(),
+        }),
+    }
+}
+
+/// `POST /api/v1/learn/propose-from-chat`
+/// Runs `learn_filter.rs` (`check_learn_smuggling_safety` + `compute_jev_noul_fingerprint`)
+/// + 24h cooldown dedupe -> inserts `PROPOSED` card into `knowledge_cards` (`HUMAN_ONLY` review).
+pub async fn handle_propose_learn_from_chat(
+    State(state): State<DaemonAppState>,
+    headers: HeaderMap,
+    flow_principal: Option<Extension<FlowPrincipal>>,
+    legacy_ingress: Option<Extension<VerifiedLegacyIngress>>,
+    body: Bytes,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let principal =
+        match extract_principal_strict(&headers, flow_principal, legacy_ingress, &request_id) {
+            Ok(p) => p,
+            Err(resp) => return resp,
+        };
+    if let Err(resp) = require_editor_role(&principal) {
+        return resp;
+    }
+    if body.len() > MAX_CORRECTION_BODY_BYTES {
+        return json_err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+            "/learn payload exceeds 8 KiB ceiling",
+            Some("body"),
+            request_id,
+        );
+    }
+    let req: ProposeLearnFromChatRequest = match serde_json::from_slice(&body) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            return json_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_REQUEST",
+                format!("Invalid /learn/propose-from-chat JSON payload: {e}"),
+                Some("body"),
+                request_id,
+            );
+        }
+    };
+    let project_id = req.project_id.trim().to_string();
+    let content = req.content.trim().to_string();
+    if project_id.is_empty() || project_id.len() > 128 {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_REQUEST",
+            "projectId must be 1..=128 characters",
+            Some("projectId"),
+            request_id,
+        );
+    }
+    if content.chars().count() < 3 || content.chars().count() > 4096 {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_REQUEST",
+            "content/insight must be 3..=4096 characters",
+            Some("content"),
+            request_id,
+        );
+    }
+    let category = match normalize_learn_category(req.category.as_deref()) {
+        Ok(c) => c.to_string(),
+        Err(StudioCorrectionError::Validation { field, message }) => {
+            return json_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_REQUEST",
+                message,
+                Some(field),
+                request_id,
+            );
+        }
+        Err(_) => "LESSON".to_string(),
+    };
+    let source_trigger = req
+        .source_trigger
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("chat_slash_learn")
+        .to_string();
+    let raw_evidence = req
+        .source_evidence
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&source_trigger)
+        .to_string();
+
+    if let Err(err) = check_learn_smuggling_safety(&content)
+        .and_then(|()| check_learn_smuggling_safety(&raw_evidence))
+        .and_then(|()| check_learn_smuggling_safety(&source_trigger))
+    {
+        return json_err(
+            StatusCode::BAD_REQUEST,
+            "PROMPT_INJECTION_BLOCKED",
+            err.to_string(),
+            Some("content"),
+            request_id,
+        );
+    }
+
+    let (_normalized_noul, fp_sha256) = compute_jev_noul_fingerprint(&category, &content);
+    let title_preview: String = content
+        .lines()
+        .next()
+        .unwrap_or(&content)
+        .chars()
+        .take(96)
+        .collect::<String>()
+        .trim()
+        .to_string();
+    let content_sha256 = plugin_host::compute_card_content_sha256(&title_preview, &content);
+    let short_fp: String = fp_sha256.chars().take(16).collect();
+    let fp_marker = format!("[fp:{short_fp}]");
+    let source_evidence = format!("{raw_evidence} trigger={source_trigger} {fp_marker}")
+        .chars()
+        .take(512)
+        .collect::<String>();
+
+    let pool = state.registry.pool().clone();
+    let tenant_id = principal.tenant_id.clone();
+    let requested_session_id = req
+        .session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let cid_corr = request_id.clone();
+    let checker_id = principal.user_id.clone();
+
+    let res = tokio::task::spawn_blocking(move || -> Result<ProposeLearnFromChatData, (StatusCode, &'static str, String)> {
+        let now_s = Utc::now().timestamp();
+        let cooldown_cutoff = now_s - LEARN_PROPOSE_COOLDOWN_SECS;
+        {
+            let conn = pool
+                .connection()
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+            let owned: Option<String> = conn
+                .query_row(
+                    "SELECT id FROM projects WHERE id = ?1 AND tenant_id = ?2 AND trash_deleted_at IS NULL",
+                    params![project_id, tenant_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+            if owned.is_none() {
+                return Err((
+                    StatusCode::NOT_FOUND,
+                    "PROJECT_NOT_FOUND",
+                    "Project not found for caller tenant".to_string(),
+                ));
+            }
+
+            let like_fp = format!("%{fp_marker}%");
+            let existing: Option<String> = conn
+                .query_row(
+                    "SELECT id FROM knowledge_cards
+                     WHERE tenant_id = ?1 AND project_id = ?2
+                       AND status != 'REJECTED'
+                       AND created_at >= ?3
+                       AND (content_sha256 = ?4 OR source_evidence LIKE ?5)
+                     ORDER BY created_at DESC LIMIT 1",
+                    params![tenant_id, project_id, cooldown_cutoff, content_sha256, like_fp],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+            if let Some(existing_id) = existing {
+                return Ok(ProposeLearnFromChatData {
+                    card_id: existing_id,
+                    status: "PROPOSED".to_string(),
+                    deduplicated: true,
+                    reason: Some("24h_cooldown_deduplicated".to_string()),
+                });
+            }
+        }
+
+        let card_id = format!("card-{}", Uuid::new_v4());
+        let session_id = requested_session_id
+            .unwrap_or_else(|| format!("chat-learn:{card_id}"));
+        let row = KnowledgeCardRow {
+            id: card_id.clone(),
+            tenant_id: tenant_id.clone(),
+            project_id: project_id.clone(),
+            idempotency_key: Some(format!("chat-learn:{short_fp}:{}", now_s / LEARN_PROPOSE_COOLDOWN_SECS)),
+            category,
+            title: title_preview,
+            content,
+            content_sha256,
+            source_evidence,
+            status: "PROPOSED".to_string(),
+            revision: 1,
+            reviewed_by: None,
+            decision_reason: None,
+            created_at: now_s,
+            accepted_at: None,
+            applied_count: 0,
+        };
+        let audit = AuditReceiptInput {
+            tenant_id: &row.tenant_id,
+            project_id: &row.project_id,
+            correlation_id: &cid_corr,
+            gate_name: "learn_propose_from_chat",
+            passed: true,
+            checker_id: &checker_id,
+            target_id: &row.id,
+            action: "PROPOSE",
+            revision: 1,
+            fencing_token: 0,
+            reason_code: "PROPOSED",
+        };
+        let inserted = insert_learn_card_tx(&pool, &row, Some(&audit))
+            .map_err(|e| (StatusCode::CONFLICT, "LEARN_ERROR", e.to_string()))?;
+
+        record_harness_usage_events_nonblocking(
+            &pool,
+            vec![HarnessUsageEventInput {
+                tenant_id,
+                project_id,
+                session_id: session_id.clone(),
+                stage_name: "DISCOVER".to_string(),
+                entity_kind: "lesson".to_string(),
+                entity_id: format!("learn:{}", inserted.id),
+                visibility_bucket: classify_visibility_bucket(&format!("learn:{}", inserted.id)).to_string(),
+                jit_hit_kind: "first_try_hit".to_string(),
+                applied_to_output: 0,
+                tokens_in: 0,
+                tokens_out: 0,
+                cached_tokens: 0,
+                latency_ms: 0,
+            }],
+            Some(HarnessSessionDiagDelta {
+                session_id,
+                tenant_id: inserted.tenant_id.clone(),
+                project_id: inserted.project_id.clone(),
+                adapter_kind: "chat_learn".to_string(),
+                model_family: "human_feedback".to_string(),
+                decision_tier_used: "LOCAL_FTS5_BM25".to_string(),
+                delta_turns: 0,
+                delta_drift_turns: 0,
+                delta_drift_steps: 0,
+                delta_groping_count: 0,
+                delta_user_correction_turns: 1,
+                delta_qc_retry_count: 0,
+                cache_hit_ratio_bp: 0,
+                is_stateless_cli_probe: false,
+            }),
+        );
+
+        Ok(ProposeLearnFromChatData {
+            card_id: inserted.id,
+            status: "PROPOSED".to_string(),
+            deduplicated: false,
+            reason: None,
+        })
+    })
+    .await;
+
+    match res {
+        Ok(Ok(data)) => json_ok(data, request_id),
+        Ok(Err((status, code, msg))) => json_err(status, code, msg, None, request_id),
+        Err(_) => json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "Chat /learn worker failed unexpectedly",
+            None,
+            request_id,
+        ),
+    }
 }

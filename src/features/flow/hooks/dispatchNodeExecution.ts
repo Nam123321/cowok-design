@@ -31,6 +31,7 @@ const ISO_TIME_START = 11;
 const ISO_TIME_END = 16;
 const BOT_FLEET_DEFAULT_TIMEOUT_MS = 30_000;
 const BOT_FLEET_PREVIEW_MAX_CHARS = 600;
+// @transient-algorithm ephemeral SSE stream AbortController transport handles
 const activeStreams = new Map<string, ActiveSseListener>();
 
 function formatJsonSsePayload(

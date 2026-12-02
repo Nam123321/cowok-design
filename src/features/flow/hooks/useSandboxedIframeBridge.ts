@@ -19,17 +19,20 @@ import {
   enqueueOutboundFrame,
   evictOldestSlotIfFull,
   isSandboxFrameAllowedToBind,
+  normalizeLiveStateChips,
   processValidSlotMessage,
   type BridgeCallbackParams,
   type ElementInspectMetadata,
   type ElementRectBox,
+  type ExtendedFfPatchPayload,
   type IframeKeepAliveSlot,
+  type LiveStageStateChip,
   type ProtocolLifecycleStatus,
   type SpatialTargetSelection,
 } from "../utils/sandbox-bridge-protocol";
 
 export { POOL_MAX_SLOTS, MAX_OUTBOUND_QUEUE_FRAMES };
-export type { ElementInspectMetadata, ElementRectBox, IframeKeepAliveSlot, ProtocolLifecycleStatus, SpatialTargetSelection };
+export type { ElementInspectMetadata, ElementRectBox, ExtendedFfPatchPayload, IframeKeepAliveSlot, LiveStageStateChip, ProtocolLifecycleStatus, SpatialTargetSelection };
 export const PROTOCOL_RETRY_DELAY_MS = 500;
 export const MAX_PROTOCOL_RETRIES = 3;
 
@@ -47,6 +50,7 @@ export interface SandboxedBridgeParams extends BridgeCallbackParams {
   /** Priority slide IDs pinned inside `POOL_MAX_SLOTS = 5` (e.g., audience active, presenter active, presenter next) */
   pinnedSlideIds?: string[];
   subStateLabels?: SandboxSubStateLabels;
+  onLiveStateChipsChange?: (chips: LiveStageStateChip[]) => void;
 }
 
 function useKeepAlivePoolState(opts: {
@@ -160,6 +164,26 @@ function findMatchingPortReadySlot(ev: MessageEvent, slots: IframeKeepAliveSlot[
   return { slot: match, iframe };
 }
 
+function tryHandleLiveStateChipsFrame(opts: {
+  ev: MessageEvent;
+  slot: IframeKeepAliveSlot;
+  isActiveSlot: () => boolean;
+  onChips?: (chips: LiveStageStateChip[]) => void;
+  refreshSlots: () => void;
+}): boolean {
+  const { ev, slot, isActiveSlot, onChips, refreshSlots } = opts;
+  const raw = ev.data as Record<string, unknown> | null;
+  if (!raw || typeof raw !== "object" || raw.type !== "LIVE_STATE_CHIPS") return false;
+  const validAuth = slot.isPortVerified && raw.epoch === slot.epoch && raw.bootSecretAck === slot.bootSecret && raw.channelSecret === slot.channelSecret;
+  if (!validAuth || typeof raw.seq !== "number" || raw.seq <= slot.lastAcceptedSeq) return true;
+  slot.lastAcceptedSeq = raw.seq;
+  const chips = normalizeLiveStateChips(raw.chips);
+  slot.liveStateChips = chips;
+  refreshSlots();
+  if (isActiveSlot()) onChips?.(chips);
+  return true;
+}
+
 function useSlotBootstrapHandshake(opts: {
   nodeLabel: string;
   slotsRef: React.MutableRefObject<IframeKeepAliveSlot[]>;
@@ -179,16 +203,16 @@ function useSlotBootstrapHandshake(opts: {
     slot.initPortDispatched = true;
     slot.port1?.close();
     const channel = new MessageChannel();
-    channel.port1.onmessage = (ev) => processValidSlotMessage(ev, {
-      slot, channel, nodeLabel, latestParamsRef, outboundQueueRef,
-      clearRetryTimer: () => clearSlotRetryTimer(slot.slotId),
-      isActiveSlot: () => activeSlotIdRef.current === slot.slotId,
-      setProtocolError, seqRef, refreshSlots: () => setSlots((p) => [...p]),
-    });
+    const isActiveSlot = () => activeSlotIdRef.current === slot.slotId;
+    const refreshSlots = () => setSlots((p) => [...p]);
+    channel.port1.onmessage = (ev) => {
+      if (tryHandleLiveStateChipsFrame({ ev, slot, isActiveSlot, onChips: latestParamsRef.current.onLiveStateChipsChange, refreshSlots })) return;
+      processValidSlotMessage(ev, { slot, channel, nodeLabel, latestParamsRef, outboundQueueRef, clearRetryTimer: () => clearSlotRetryTimer(slot.slotId), isActiveSlot, setProtocolError, seqRef, refreshSlots });
+    };
     iframeEl.contentWindow.postMessage({ type: "INIT_PORT", epoch: slot.epoch, bootSecret: slot.bootSecret, channelSecret: slot.channelSecret, artifactSha256: slot.artifactSha256, seq: ++seqRef.current }, "*", [channel.port2]);
     slot.port1 = channel.port1;
     setSlotRetryTimer(slot.slotId, () => advanceSlotBootstrapRetry(slot, setProtocolError, setSlots));
-    setSlots((p) => [...p]);
+    refreshSlots();
   }, [activeSlotIdRef, clearSlotRetryTimer, latestParamsRef, nodeLabel, outboundQueueRef, seqRef, setProtocolError, setSlotRetryTimer, setSlots]);
 
   useEffect(() => {
@@ -202,6 +226,25 @@ function useSlotBootstrapHandshake(opts: {
   }, [sendInitPortToSlot, slotsRef]);
 
   return sendInitPortToSlot;
+}
+
+function useBridgePatchAndStateActions(postToPort: (payload: Record<string, unknown>) => void) {
+  const postPatchByFfId = useCallback(
+    (ffId: string, patch: ExtendedFfPatchPayload) =>
+      postToPort({ type: "PATCH_BY_FF_ID", ffId, slotKind: patch.slotKind || "text", ...patch }),
+    [postToPort]
+  );
+  const postDensityScale = useCallback(
+    (densityScale: 1.25 | 1.0 | 0.8) =>
+      postToPort({ type: "SET_DENSITY_SCALE", densityScale }),
+    [postToPort]
+  );
+  const postActivateLiveState = useCallback(
+    (kind: "modal" | "tab" | "billing", targetId: string) =>
+      postToPort({ type: "ACTIVATE_LIVE_STATE", kind, targetId }),
+    [postToPort]
+  );
+  return { postPatchByFfId, postDensityScale, postActivateLiveState };
 }
 
 function useBridgePostActions(
@@ -222,29 +265,14 @@ function useBridgePostActions(
     },
     [activeSlot, postToPort]
   );
-  const postFixtureHydrate = useCallback(
-    (variant: FixtureVariant, fixtureJson?: string) => postToPort({ type: "FLOW_PREVIEW_HYDRATE", variant, artifactSha256, fixtureJson }),
-    [artifactSha256, postToPort]
-  );
+  const postFixtureHydrate = useCallback((variant: FixtureVariant, fixtureJson?: string) => postToPort({ type: "FLOW_PREVIEW_HYDRATE", variant, artifactSha256, fixtureJson }), [artifactSha256, postToPort]);
   const postCtaHoverSync = useCallback((ffId: string, hovered: boolean) => postToPort({ type: "CTA_HOVER_SYNC", ffId, hovered }), [postToPort]);
-  const postPatchByFfId = useCallback(
-    (ffId: string, patch: { textContent?: string; safeStyles?: Record<string, string>; bulletItems?: string[]; chartsJson?: string; slideUid?: string; slotKind?: string; revision?: number }) =>
-      postToPort({ type: "PATCH_BY_FF_ID", ffId, slotKind: patch.slotKind || "text", slideUid: patch.slideUid, revision: patch.revision, textContent: patch.textContent, bulletItems: patch.bulletItems, chartsJson: patch.chartsJson, safeStyles: patch.safeStyles }),
-    [postToPort]
-  );
+  const patchAndState = useBridgePatchAndStateActions(postToPort);
   const postDeckKeyNav = useCallback((direction: "prev" | "next" | "goto", targetIndex?: number) => postToPort({ type: "DECK_KEY_NAV", direction, targetIndex }), [postToPort]);
   const postDeckBlackout = useCallback((mode: "none" | "black" | "white") => postToPort({ type: "DECK_BLACKOUT_SET", mode }), [postToPort]);
-  const postRender2DChart = useCallback(
-    (opts: { slideUid: string; ffId: string; spec: ChartSpecV12; ariaLabel: string }) =>
-      postToPort({ type: "RENDER_2D_CHART", slideUid: opts.slideUid, ffId: opts.ffId, spec: opts.spec, ariaLabel: opts.ariaLabel }),
-    [postToPort]
-  );
-  const postStageSkinSwap = useCallback(
-    (skin: "sketch-paper" | "brand-color", cssVars?: Record<string, string>) =>
-      postToPort({ type: "STAGE_SKIN_SWAP", skin, cssVars }),
-    [postToPort]
-  );
-  return { postApplyHtml, postFixtureHydrate, postCtaHoverSync, postPatchByFfId, postDeckKeyNav, postDeckBlackout, postRender2DChart, postStageSkinSwap };
+  const postRender2DChart = useCallback((opts: { slideUid: string; ffId: string; spec: ChartSpecV12; ariaLabel: string }) => postToPort({ type: "RENDER_2D_CHART", ...opts }), [postToPort]);
+  const postStageSkinSwap = useCallback((skin: "sketch-paper" | "brand-color", cssVars?: Record<string, string>) => postToPort({ type: "STAGE_SKIN_SWAP", skin, cssVars }), [postToPort]);
+  return { postApplyHtml, postFixtureHydrate, postCtaHoverSync, ...patchAndState, postDeckKeyNav, postDeckBlackout, postRender2DChart, postStageSkinSwap };
 }
 
 export function useSandboxedIframeBridge(params: SandboxedBridgeParams) {

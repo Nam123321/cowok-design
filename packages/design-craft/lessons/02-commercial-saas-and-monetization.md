@@ -1,3 +1,12 @@
+---
+name: 02-commercial-saas-and-monetization
+version: 1.0.0
+description: Proactive SaaS, billing, tenant workspace, and marketplace surface discovery for commercial apps.
+stage_affinity: phase-0
+token_cost_estimate: 580
+user_guide_visible: true
+---
+
 # Lesson 02 — Giải phẫu App Thương mại, SaaS, Marketplace & Các Bề mặt Hay Bị Quên
 
 ## 1. Nguyên tắc "Ước lượng Trước Để Hỏi" (Proactive Commercial Surface Estimation)

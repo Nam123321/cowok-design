@@ -3,6 +3,7 @@
   "id": "cowok-design-figma-dev-importer",
   "api": "1.0.0",
   "main": "code.js",
+  "ui": "ui.html",
   "capabilities": [],
   "enableProposedApi": false,
   "documentAccess": "dynamic-page",

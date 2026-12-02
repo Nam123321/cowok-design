@@ -359,7 +359,11 @@ fn remediation_r1_fts5_nfc_homoglyph_void_html_inspect_only_and_priority_zero() 
     }];
     let out = assemble_and_record(&reg, &fts_cmd).expect("compile fts5 + void html + inspect_only");
     assert!(out.dynamic_tail.contains("caf\u{00e9}"));
-    assert!(out.dynamic_tail.contains("03-ui-ux-spec.md"));
+    assert!(
+        out.dynamic_tail.contains("03_UX_FLOW.md")
+            || out.dynamic_tail.contains("04_DESIGN_TOKENS.md")
+            || out.dynamic_tail.contains("03-ui-ux-spec.md")
+    );
     assert!(!out.dynamic_tail.contains("08-security-tenancy.md"));
 
     // inspect_only must not insert telemetry rows
@@ -650,7 +654,7 @@ fn round8_source_ids_read_real_content_dedup_and_scan_cross_portal() {
     assert_eq!(
         dedup_out
             .dynamic_tail
-            .matches("01-product-overview.md@")
+            .matches("01_PRODUCT_BRIEF.md@")
             .count(),
         1
     );

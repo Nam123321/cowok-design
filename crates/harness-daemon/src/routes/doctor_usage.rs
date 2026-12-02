@@ -13,6 +13,10 @@ use serde_json::Value;
 
 use crate::daemon_auth::FlowPrincipal;
 use crate::routes::bot_fleet::load_tenant_byok_credentials;
+use crate::routes::byos_quota_collector::{
+    get_agy_quota_cached_or_trigger, AgyQuotaCollectionResult, QuotaGroupBucketDto,
+};
+use crate::routes::byos_setup::check_passive_auth_in_home;
 use crate::routes::doctor_vault::{
     probe_provider_and_discover_models, resolve_cli_binary_path_pub, CliDoctorToolDto,
     SUPPORTED_CLI_DEFINITIONS_PUB,
@@ -39,7 +43,7 @@ pub struct DoctorModelOptionDto {
     pub source: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuotaWindowDto {
     pub available: bool,
@@ -82,6 +86,20 @@ pub struct ProviderUsageDto {
     pub compliance_note: Option<String>,
     #[serde(default)]
     pub models: Vec<DoctorModelOptionDto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quota_groups: Vec<QuotaGroupBucketDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_age_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch_epoch: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,7 +121,7 @@ pub fn provider_group_for_cli(id: &str) -> &'static str {
     match id {
         "codex" => "openai",
         "claude" => "anthropic",
-        "gemini" | "agy" => "google",
+        "agy" => "google",
         "qwen" => "qwen",
         "copilot" => "github",
         "opencode" => "opencode",
@@ -200,7 +218,14 @@ fn parse_models_dev_catalog(raw_json: &str) -> HashMap<(String, String), ModelsD
                             let kl = k.trim().to_ascii_lowercase();
                             if matches!(
                                 kl.as_str(),
-                                "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
+                                "none"
+                                    | "minimal"
+                                    | "low"
+                                    | "medium"
+                                    | "high"
+                                    | "xhigh"
+                                    | "max"
+                                    | "ultra"
                             ) {
                                 efforts.push(kl);
                             }
@@ -246,7 +271,11 @@ async fn load_models_dev_catalog() -> Option<HashMap<(String, String), ModelsDev
         .user_agent("cowok-design-daemon")
         .build()
         .ok()?;
-    let resp = client.get("https://models.dev/api.json").send().await.ok()?;
+    let resp = client
+        .get("https://models.dev/api.json")
+        .send()
+        .await
+        .ok()?;
     if !resp.status().is_success() {
         return None;
     }
@@ -281,13 +310,12 @@ pub(crate) async fn enrich_models_with_models_dev(
     };
     let canon_prov = canonical_models_dev_provider(provider);
     for m in models.iter_mut() {
-        let stripped = m
-            .id
-            .split_once(':')
-            .map(|(_, rest)| rest)
-            .unwrap_or(&m.id)
-            .trim()
-            .to_ascii_lowercase();
+        let stripped =
+            m.id.split_once(':')
+                .map(|(_, rest)| rest)
+                .unwrap_or(&m.id)
+                .trim()
+                .to_ascii_lowercase();
         let Some(meta) = catalog.get(&(canon_prov.clone(), stripped)) else {
             continue;
         };
@@ -297,13 +325,11 @@ pub(crate) async fn enrich_models_with_models_dev(
         if !meta.supported_efforts.is_empty() {
             m.supported_efforts = meta.supported_efforts.clone();
             if m.default_effort.is_none() {
-                m.default_effort = Some(
-                    if meta.supported_efforts.iter().any(|e| e == "medium") {
-                        "medium".to_string()
-                    } else {
-                        meta.supported_efforts[0].clone()
-                    },
-                );
+                m.default_effort = Some(if meta.supported_efforts.iter().any(|e| e == "medium") {
+                    "medium".to_string()
+                } else {
+                    meta.supported_efforts[0].clone()
+                });
             }
         } else if meta.supports_reasoning && m.supported_efforts.is_empty() {
             m.supported_efforts = vec!["low".into(), "medium".into(), "high".into()];
@@ -448,20 +474,22 @@ pub fn parse_codex_models_cache_json(
     out
 }
 
-fn read_codex_live_models() -> Option<Vec<DoctorModelOptionDto>> {
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    let config_raw = std::fs::read_to_string(home.join(".codex/config.toml")).ok();
-    if let Ok(cache_raw) = std::fs::read_to_string(home.join(".codex/models_cache.json")) {
+fn read_codex_live_models_for_paths(
+    cache_path: &Path,
+    config_path: &Path,
+) -> Result<Vec<DoctorModelOptionDto>, String> {
+    let config_raw = std::fs::read_to_string(config_path).ok();
+    if let Ok(cache_raw) = std::fs::read_to_string(cache_path) {
         let parsed = parse_codex_models_cache_json(&cache_raw, config_raw.as_deref());
         if !parsed.is_empty() {
-            return Some(parsed);
+            return Ok(parsed);
         }
     }
     if let Some(ref cfg) = config_raw {
         if let Some(model) = parse_toml_string_field(cfg, "model") {
             let (_, efforts, default_eff) = bot_fleet::infer_model_efforts("codex", &model, None);
             let cfg_eff = parse_toml_string_field(cfg, "model_reasoning_effort");
-            return Some(vec![DoctorModelOptionDto {
+            return Ok(vec![DoctorModelOptionDto {
                 id: format!("codex:{model}"),
                 label: model,
                 provider_id: "codex".to_string(),
@@ -473,11 +501,61 @@ fn read_codex_live_models() -> Option<Vec<DoctorModelOptionDto>> {
             }]);
         }
     }
-    None
+    Err(format!(
+        "LIVE_MODEL_DISCOVERY_FAILED(codex): no visible models in '{}' and no model configured in '{}'",
+        cache_path.display(),
+        config_path.display()
+    ))
 }
 
-fn read_claude_live_models() -> Option<Vec<DoctorModelOptionDto>> {
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+fn read_codex_live_models_with_profile(
+    tenant_id: Option<&str>,
+    profile_key: Option<&str>,
+) -> Result<Vec<DoctorModelOptionDto>, String> {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return Err(
+            "LIVE_MODEL_DISCOVERY_FAILED(codex): HOME environment variable is not set".to_string(),
+        );
+    };
+    let global_dir = home.join(".codex");
+    let mut cache_path = global_dir.join("models_cache.json");
+    let mut config_path = global_dir.join("config.toml");
+
+    if let (Some(tid), Some(pk)) = (tenant_id, profile_key) {
+        if pk != "default" {
+            if let Ok(Some(iso_dir)) =
+                bot_fleet::resolve_provider_profile_dir_for_tenant(&home, tid, "codex", pk)
+            {
+                for cand in [
+                    iso_dir.join(".codex/models_cache.json"),
+                    iso_dir.join("models_cache.json"),
+                ] {
+                    if cand.is_file() {
+                        cache_path = cand;
+                        break;
+                    }
+                }
+                for cand in [
+                    iso_dir.join(".codex/config.toml"),
+                    iso_dir.join("config.toml"),
+                ] {
+                    if cand.is_file() {
+                        config_path = cand;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    read_codex_live_models_for_paths(&cache_path, &config_path)
+}
+
+fn read_claude_live_models() -> Result<Vec<DoctorModelOptionDto>, String> {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return Err(
+            "LIVE_MODEL_DISCOVERY_FAILED(claude): HOME environment variable is not set".to_string(),
+        );
+    };
     let mut configured_model: Option<String> = None;
     let mut configured_effort: Option<String> = None;
     for rel in [".claude/settings.json", ".claude.json"] {
@@ -502,9 +580,14 @@ fn read_claude_live_models() -> Option<Vec<DoctorModelOptionDto>> {
             }
         }
     }
-    let model = configured_model?;
+    let Some(model) = configured_model else {
+        return Err(
+            "LIVE_MODEL_DISCOVERY_FAILED(claude): no model configured in ~/.claude/settings.json or ~/.claude.json"
+                .to_string(),
+        );
+    };
     let (_, efforts, def_eff) = bot_fleet::infer_model_efforts("claude", &model, None);
-    Some(vec![DoctorModelOptionDto {
+    Ok(vec![DoctorModelOptionDto {
         id: format!("claude:{model}"),
         label: model,
         provider_id: "claude".to_string(),
@@ -516,68 +599,364 @@ fn read_claude_live_models() -> Option<Vec<DoctorModelOptionDto>> {
     }])
 }
 
-pub fn default_models_for_cli(id: &str) -> Vec<DoctorModelOptionDto> {
-    if id == "codex" {
-        if let Some(live) = read_codex_live_models() {
-            return live;
+pub fn parse_agy_models_stdout(stdout: &str) -> Vec<DoctorModelOptionDto> {
+    let mut out = Vec::new();
+    for raw in stdout.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (m_id, label) = line
+            .split_once('\t')
+            .map(|(a, b)| (a.trim(), b.trim()))
+            .unwrap_or((line, line));
+        if m_id.is_empty() || m_id.contains(' ') {
+            continue;
+        }
+        if out
+            .iter()
+            .any(|m: &DoctorModelOptionDto| m.id == format!("agy:{m_id}"))
+        {
+            continue;
+        }
+        let (_, supported_efforts, default_effort) =
+            bot_fleet::infer_model_efforts("agy", m_id, None);
+        out.push(DoctorModelOptionDto {
+            id: format!("agy:{m_id}"),
+            label: if label.is_empty() {
+                m_id.to_string()
+            } else {
+                label.to_string()
+            },
+            provider_id: "agy".to_string(),
+            recommended: out.is_empty(),
+            context_window: None,
+            supported_efforts,
+            default_effort,
+            source: Some("live_cli".to_string()),
+        });
+    }
+    out
+}
+
+pub fn parse_gemini_cli_models_stdout(stdout: &str) -> Vec<DoctorModelOptionDto> {
+    let mut auto_preferred: Vec<String> = Vec::new();
+    for raw in stdout.lines() {
+        let line = raw.trim();
+        if let Some(idx) = line.find("Let Gemini CLI decide the best model for the task:") {
+            let tail = &line[idx + "Let Gemini CLI decide the best model for the task:".len()..];
+            auto_preferred = tail
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            break;
         }
     }
-    if id == "claude" {
-        if let Some(live) = read_claude_live_models() {
-            return live;
+    let mut out = Vec::new();
+    for raw in stdout.lines() {
+        let line = raw.trim();
+        let Some((m_id, _)) = line.split_once(" (") else {
+            continue;
+        };
+        let clean_id = m_id.trim();
+        if clean_id.is_empty() || clean_id.eq_ignore_ascii_case("auto") || clean_id.contains(' ') {
+            continue;
+        }
+        if out
+            .iter()
+            .any(|m: &DoctorModelOptionDto| m.id == format!("gemini:{clean_id}"))
+        {
+            continue;
+        }
+        let (_, supported_efforts, default_effort) =
+            bot_fleet::infer_model_efforts("gemini", clean_id, None);
+        out.push(DoctorModelOptionDto {
+            id: format!("gemini:{clean_id}"),
+            label: clean_id.to_string(),
+            provider_id: "gemini".to_string(),
+            recommended: auto_preferred
+                .first()
+                .is_some_and(|pref| pref.eq_ignore_ascii_case(clean_id)),
+            context_window: Some(1_048_576),
+            supported_efforts,
+            default_effort,
+            source: Some("live_cli".to_string()),
+        });
+    }
+    if !out.is_empty() && !out.iter().any(|m| m.recommended) {
+        out[0].recommended = true;
+    }
+    out
+}
+
+fn run_cli_list_models_cached(
+    cache: &'static OnceLock<RwLock<(Instant, Vec<DoctorModelOptionDto>)>>,
+    cli_name: &str,
+    args: &[&str],
+) -> Result<Vec<DoctorModelOptionDto>, String> {
+    let lock =
+        cache.get_or_init(|| RwLock::new((Instant::now() - Duration::from_secs(120), Vec::new())));
+    if let Ok(guard) = lock.read() {
+        if !guard.1.is_empty() && guard.0.elapsed() < Duration::from_secs(60) {
+            return Ok(guard.1.clone());
         }
     }
-    let items: &[(&str, &str, bool)] = match id {
-        "codex" => &[("codex:gpt-5.4", "GPT-5.4", true)],
-        "claude" => &[
-            ("claude:claude-sonnet-4-6", "Claude Sonnet 4.6", true),
-            ("claude:claude-opus-4-6", "Claude Opus 4.6", false),
-        ],
-        "agy" => &[
-            ("agy:gemini-4-neon-high", "Gemini 4 Neon (High)", true),
-            ("agy:gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)", false),
-            ("agy:gemini-4-neon-medium", "Gemini 4 Neon (Medium)", false),
-            ("agy:gemini-4-neon-low", "Gemini 4 Neon (Low)", false),
-            ("agy:gemini-pro-orchestrator-neon", "Orchestrator (Neon)", false),
-            ("agy:gemini-pro-orchestrator", "Orchestrator (Carbon)", false),
-            ("agy:gemini-pro-orchestrator-argon", "Orchestrator (Argon)", false),
-            ("agy:gemini-4-carbon-high", "Gemini 4 Carbon (High)", false),
-            ("agy:gemini-4-argon-high", "Gemini 4 Argon (High)", false),
-            ("agy:gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)", false),
-            ("agy:gemini-3.8-flash-high", "Gemini 3.8 Flash (High)", false),
-            ("agy:claude-sonnet-4-6", "Claude Sonnet 4.6 (Thinking)", false),
-            ("agy:claude-opus-4-6-thinking", "Claude Opus 4.6 (Thinking)", false),
-        ],
-        "gemini" => &[
-            ("gemini:gemini-4-neon", "Gemini 4 Neon", true),
-            ("gemini:gemini-3.8-flash", "Gemini 3.8 Flash", false),
-        ],
-        "opencode" => &[("opencode:auto", "OpenCode Multi-Model", true)],
-        "qwen" => &[("qwen:qwen3-coder", "Qwen3 Coder", true)],
-        "pi" => &[("pi:agent-default", "Pi Coding Agent", true)],
-        "copilot" => &[("copilot:auto", "GitHub Copilot Agent", true)],
-        "ollama" => &[],
-        "cursor" => &[("cursor:agent", "Cursor Agent CLI", true)],
-        _ => &[],
+    let Some(exe) = resolve_cli_binary_path_pub(cli_name) else {
+        return Err(format!(
+            "LIVE_MODEL_DISCOVERY_FAILED({cli_name}): CLI binary '{cli_name}' not found in PATH"
+        ));
     };
-    items
-        .iter()
-        .map(|(m_id, label, rec)| {
-            let stripped = m_id.split_once(':').map(|(_, r)| r).unwrap_or(m_id);
-            let (_, supported_efforts, default_effort) =
-                bot_fleet::infer_model_efforts(id, stripped, None);
-            DoctorModelOptionDto {
-                id: (*m_id).to_string(),
-                label: (*label).to_string(),
-                provider_id: id.to_string(),
-                recommended: *rec,
-                context_window: None,
-                supported_efforts,
-                default_effort,
-                source: Some("fallback".to_string()),
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| {
+        format!("LIVE_MODEL_DISCOVERY_FAILED({cli_name}): failed to spawn CLI: {e}")
+    })?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(40)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "LIVE_MODEL_DISCOVERY_FAILED({cli_name}): timed out after 10s running `{} {}`",
+                    cli_name,
+                    args.join(" ")
+                ));
             }
-        })
-        .collect()
+        }
+    }
+    let output = child.wait_with_output().map_err(|e| {
+        format!("LIVE_MODEL_DISCOVERY_FAILED({cli_name}): failed reading CLI output: {e}")
+    })?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        let err_snippet: String = stderr.trim().chars().take(240).collect();
+        return Err(format!(
+            "LIVE_MODEL_DISCOVERY_FAILED({cli_name}): CLI exited with {:?}: {}",
+            output.status.code(),
+            err_snippet
+        ));
+    }
+    let out = match cli_name {
+        "agy" => parse_agy_models_stdout(&stdout),
+        "gemini" => parse_gemini_cli_models_stdout(&stdout),
+        "opencode" => parse_opencode_models_stdout(&stdout),
+        "pi" => parse_pi_models_stdout(&stdout),
+        "ollama" => parse_ollama_list_stdout(&stdout),
+        _ => Vec::new(),
+    };
+    if out.is_empty() {
+        let err_snippet: String = stderr.trim().chars().take(200).collect();
+        return Err(format!(
+            "LIVE_MODEL_DISCOVERY_FAILED({cli_name}): CLI returned 0 parseable models (stderr: {err_snippet})"
+        ));
+    }
+    if let Ok(mut guard) = lock.write() {
+        *guard = (Instant::now(), out.clone());
+    }
+    Ok(out)
+}
+
+pub fn parse_opencode_models_stdout(stdout: &str) -> Vec<DoctorModelOptionDto> {
+    let mut out = Vec::new();
+    for raw in stdout.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("NAME") || line.contains(' ') {
+            continue;
+        }
+        let id = format!("opencode:{line}");
+        if out.iter().any(|m: &DoctorModelOptionDto| m.id == id) {
+            continue;
+        }
+        let label = line.split('/').next_back().unwrap_or(line).to_string();
+        let (_, supported_efforts, default_effort) =
+            bot_fleet::infer_model_efforts("opencode", line, None);
+        out.push(DoctorModelOptionDto {
+            id,
+            label,
+            provider_id: "opencode".to_string(),
+            recommended: out.is_empty(),
+            context_window: None,
+            supported_efforts,
+            default_effort,
+            source: Some("live_cli".to_string()),
+        });
+    }
+    out
+}
+
+pub fn parse_pi_models_stdout(stdout: &str) -> Vec<DoctorModelOptionDto> {
+    let mut out = Vec::new();
+    for raw in stdout.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.to_ascii_lowercase().starts_with("no models") {
+            continue;
+        }
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 2
+            || cols[0].starts_with('-')
+            || cols[0].starts_with('=')
+            || matches!(
+                cols[0].to_ascii_lowercase().as_str(),
+                "no" | "none" | "error" | "provider"
+            )
+            || matches!(
+                cols[1].to_ascii_lowercase().as_str(),
+                "model" | "models" | "found" | "available"
+            )
+        {
+            continue;
+        }
+        let provider = cols[0].trim();
+        let model = cols[1].trim();
+        if provider.is_empty() || model.is_empty() {
+            continue;
+        }
+        let combined = if model.contains('/') {
+            model.to_string()
+        } else {
+            format!("{provider}/{model}")
+        };
+        let id = format!("pi:{combined}");
+        if out.iter().any(|m: &DoctorModelOptionDto| m.id == id) {
+            continue;
+        }
+        let (_, supported_efforts, default_effort) =
+            bot_fleet::infer_model_efforts("pi", &combined, None);
+        out.push(DoctorModelOptionDto {
+            id,
+            label: combined,
+            provider_id: "pi".to_string(),
+            recommended: out.is_empty(),
+            context_window: None,
+            supported_efforts,
+            default_effort,
+            source: Some("live_cli".to_string()),
+        });
+    }
+    out
+}
+
+pub fn parse_ollama_list_stdout(stdout: &str) -> Vec<DoctorModelOptionDto> {
+    let mut out = Vec::new();
+    for raw in stdout.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("NAME") {
+            continue;
+        }
+        let Some(name) = line.split_whitespace().next() else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
+        }
+        let id = format!("ollama:{name}");
+        if out.iter().any(|m: &DoctorModelOptionDto| m.id == id) {
+            continue;
+        }
+        let (_, supported_efforts, default_effort) =
+            bot_fleet::infer_model_efforts("ollama", name, None);
+        out.push(DoctorModelOptionDto {
+            id,
+            label: name.to_string(),
+            provider_id: "ollama".to_string(),
+            recommended: out.is_empty(),
+            context_window: None,
+            supported_efforts,
+            default_effort,
+            source: Some("local_cli".to_string()),
+        });
+    }
+    out
+}
+
+fn read_opencode_live_models() -> Result<Vec<DoctorModelOptionDto>, String> {
+    static OPENCODE_LIVE_CACHE: OnceLock<RwLock<(Instant, Vec<DoctorModelOptionDto>)>> =
+        OnceLock::new();
+    run_cli_list_models_cached(&OPENCODE_LIVE_CACHE, "opencode", &["models"])
+}
+
+fn read_pi_live_models() -> Result<Vec<DoctorModelOptionDto>, String> {
+    static PI_LIVE_CACHE: OnceLock<RwLock<(Instant, Vec<DoctorModelOptionDto>)>> = OnceLock::new();
+    run_cli_list_models_cached(&PI_LIVE_CACHE, "pi", &["--list-models"])
+}
+
+fn read_ollama_cli_live_models() -> Result<Vec<DoctorModelOptionDto>, String> {
+    static OLLAMA_LIVE_CACHE: OnceLock<RwLock<(Instant, Vec<DoctorModelOptionDto>)>> =
+        OnceLock::new();
+    run_cli_list_models_cached(&OLLAMA_LIVE_CACHE, "ollama", &["list"])
+}
+
+fn read_copilot_live_models() -> Result<Vec<DoctorModelOptionDto>, String> {
+    if let Ok(home) = std::env::var("HOME") {
+        let cfg_path = PathBuf::from(home).join(".copilot/config.json");
+        if let Ok(raw) = std::fs::read_to_string(&cfg_path) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(m) = val
+                    .get("model")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+                {
+                    let (_, supported_efforts, default_effort) =
+                        bot_fleet::infer_model_efforts("copilot", m, None);
+                    return Ok(vec![DoctorModelOptionDto {
+                        id: format!("copilot:{m}"),
+                        label: m.to_string(),
+                        provider_id: "copilot".to_string(),
+                        recommended: true,
+                        context_window: None,
+                        supported_efforts,
+                        default_effort,
+                        source: Some("cli_config".to_string()),
+                    }]);
+                }
+            }
+        }
+    }
+    Err("LIVE_MODEL_DISCOVERY_FAILED(copilot): no explicit model configured in ~/.copilot/config.json and copilot CLI exposes no model-list subcommand".to_string())
+}
+
+fn read_agy_live_models() -> Result<Vec<DoctorModelOptionDto>, String> {
+    static AGY_LIVE_CACHE: OnceLock<RwLock<(Instant, Vec<DoctorModelOptionDto>)>> = OnceLock::new();
+    run_cli_list_models_cached(&AGY_LIVE_CACHE, "agy", &["models"])
+}
+
+fn read_gemini_cli_live_models() -> Result<Vec<DoctorModelOptionDto>, String> {
+    static GEMINI_LIVE_CACHE: OnceLock<RwLock<(Instant, Vec<DoctorModelOptionDto>)>> =
+        OnceLock::new();
+    run_cli_list_models_cached(&GEMINI_LIVE_CACHE, "gemini", &["models", "list"])
+}
+
+pub fn discover_live_models_for_cli_with_profile(
+    id: &str,
+    tenant_id: Option<&str>,
+    profile_key: Option<&str>,
+) -> Result<Vec<DoctorModelOptionDto>, String> {
+    match id.trim().to_ascii_lowercase().as_str() {
+        "codex" => read_codex_live_models_with_profile(tenant_id, profile_key),
+        "claude" => read_claude_live_models(),
+        "agy" => read_agy_live_models(),
+        "gemini" => read_gemini_cli_live_models(),
+        "opencode" => read_opencode_live_models(),
+        "pi" => read_pi_live_models(),
+        "ollama" => read_ollama_cli_live_models(),
+        "copilot" => read_copilot_live_models(),
+        other => Err(format!(
+            "LIVE_MODEL_DISCOVERY_FAILED({other}): CLI '{other}' has no live model catalog command or cache configured"
+        )),
+    }
+}
+
+pub fn discover_live_models_for_cli(id: &str) -> Result<Vec<DoctorModelOptionDto>, String> {
+    discover_live_models_for_cli_with_profile(id, None, None)
 }
 
 fn decode_b64_url_segment(seg: &str) -> Option<Vec<u8>> {
@@ -616,25 +995,53 @@ fn email_from_jwt_payload(jwt: &str) -> Option<String> {
     }
 }
 
+pub(crate) fn extract_cli_account_label_for_profile_and_tenant(
+    id: &str,
+    home: &Path,
+    tenant_id: &str,
+    profile_key: &str,
+) -> Option<String> {
+    if profile_key == "default" {
+        return extract_cli_account_label_in_home(id, home);
+    }
+    let profile_dir =
+        bot_fleet::resolve_provider_profile_dir_for_tenant(home, tenant_id, id, profile_key)
+            .ok()
+            .flatten()?;
+    if !profile_dir.is_dir() {
+        return None;
+    }
+    match id {
+        "codex" => extract_codex_label_at(&profile_dir.join("auth.json")),
+        "claude" => extract_claude_label_at(&profile_dir.join(".claude.json")),
+        "agy" => extract_gemini_label(&profile_dir),
+        _ => None,
+    }
+}
+
 pub fn extract_cli_account_label(id: &str) -> Option<String> {
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    extract_cli_account_label_in_home(id, &home)
+}
+
+fn extract_cli_account_label_in_home(id: &str, home: &Path) -> Option<String> {
     match id {
-        "codex" => extract_codex_label(&home),
-        "claude" => extract_claude_label(&home),
-        "gemini" | "agy" => extract_gemini_label(&home),
+        "codex" => extract_codex_label(home),
+        "claude" => extract_claude_label(home),
+        "agy" => extract_gemini_label(home),
         "opencode" => has_any_nonempty(
-            &home,
+            home,
             &[
                 ".config/opencode/opencode.jsonc",
                 ".local/share/opencode/auth.json",
             ],
         )
         .then(|| "Local OpenCode config".to_string()),
-        "qwen" => has_any_nonempty(&home, &[".qwen/oauth_creds.json", ".qwen/settings.json"])
+        "qwen" => has_any_nonempty(home, &[".qwen/oauth_creds.json", ".qwen/settings.json"])
             .then(|| "Qwen local profile".to_string()),
-        "pi" => has_any_nonempty(&home, &[".pi/agent/auth.json", ".pi/agent/settings.json"])
+        "pi" => has_any_nonempty(home, &[".pi/agent/auth.json", ".pi/agent/settings.json"])
             .then(|| "Pi local agent".to_string()),
-        "copilot" => extract_gh_label(&home),
+        "copilot" => extract_gh_label(home),
         _ => None,
     }
 }
@@ -647,7 +1054,11 @@ fn has_any_nonempty(home: &Path, subpaths: &[&str]) -> bool {
 }
 
 fn extract_codex_label(home: &Path) -> Option<String> {
-    let raw = std::fs::read_to_string(home.join(".codex/auth.json")).ok()?;
+    extract_codex_label_at(&home.join(".codex/auth.json"))
+}
+
+fn extract_codex_label_at(auth_path: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(auth_path).ok()?;
     let json: Value = serde_json::from_str(&raw).ok()?;
     if let Some(tok) = json
         .get("tokens")
@@ -664,7 +1075,11 @@ fn extract_codex_label(home: &Path) -> Option<String> {
 }
 
 fn extract_claude_label(home: &Path) -> Option<String> {
-    let raw = std::fs::read_to_string(home.join(".claude.json")).ok()?;
+    extract_claude_label_at(&home.join(".claude.json"))
+}
+
+fn extract_claude_label_at(cfg_path: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(cfg_path).ok()?;
     let json: Value = serde_json::from_str(&raw).ok()?;
     json.get("oauthAccount")
         .and_then(|o| o.get("emailAddress"))
@@ -751,7 +1166,11 @@ struct CodexQuotaSnapshot {
     note: Option<String>,
 }
 
-fn read_latest_codex_quota(now_ms: i64) -> CodexQuotaSnapshot {
+fn read_latest_codex_quota_for_profile(
+    now_ms: i64,
+    tenant_id: &str,
+    profile_key: &str,
+) -> CodexQuotaSnapshot {
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
         return CodexQuotaSnapshot {
             plan: None,
@@ -760,7 +1179,15 @@ fn read_latest_codex_quota(now_ms: i64) -> CodexQuotaSnapshot {
             note: None,
         };
     };
-    let sessions_dir = home.join(".codex/sessions");
+    let sessions_dir = if profile_key != "default" {
+        bot_fleet::resolve_provider_profile_dir_for_tenant(&home, tenant_id, "codex", profile_key)
+            .ok()
+            .flatten()
+            .map(|p| p.join("sessions"))
+            .unwrap_or_else(|| home.join(".codex/sessions"))
+    } else {
+        home.join(".codex/sessions")
+    };
     let mut files = Vec::new();
     collect_recent_codex_logs(&sessions_dir, &mut files, 0);
     files.sort_by_key(|a| std::cmp::Reverse(a.0));
@@ -811,16 +1238,17 @@ fn read_latest_codex_quota(now_ms: i64) -> CodexQuotaSnapshot {
     }
 }
 
-async fn fetch_ollama_models() -> Option<Vec<DoctorModelOptionDto>> {
+async fn fetch_ollama_models(
+    configured_endpoint: Option<&str>,
+) -> Option<Vec<DoctorModelOptionDto>> {
+    let tags_url =
+        crate::routes::doctor_vault::resolve_explicit_ollama_tags_url(configured_endpoint)?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_millis(350))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .ok()?;
-    let resp = client
-        .get("http://127.0.0.1:11434/api/tags")
-        .send()
-        .await
-        .ok()?;
+    let resp = client.get(&tags_url).send().await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
@@ -858,12 +1286,25 @@ pub async fn enrich_cli_tool_dto(mut dto: CliDoctorToolDto) -> CliDoctorToolDto 
     if dto.installed {
         dto.account_label = extract_cli_account_label(&dto.id).or(dto.account_label);
     }
-    let mut models = default_models_for_cli(&dto.id);
-    if dto.id == "ollama" && dto.authenticated {
-        if let Some(live) = fetch_ollama_models().await {
-            models = live;
+    let models = if !dto.installed {
+        Vec::new()
+    } else if dto.id == "ollama" {
+        if dto.authenticated {
+            fetch_ollama_models(None).await.unwrap_or_default()
+        } else {
+            Vec::new()
         }
-    }
+    } else {
+        match discover_live_models_for_cli(&dto.id) {
+            Ok(live) => live,
+            Err(err) => {
+                if dto.authenticated && dto.auth_reason.is_none() {
+                    dto.auth_reason = Some(err);
+                }
+                Vec::new()
+            }
+        }
+    };
     dto.models = models;
     dto
 }
@@ -911,6 +1352,29 @@ fn registry_models_for_provider(
         .collect()
 }
 
+fn lookup_active_profile_sync(
+    state: &DaemonAppState,
+    tenant_id: &str,
+    provider_id: &str,
+) -> (String, Option<String>, bool) {
+    let Ok(conn) = state.registry.pool().connection() else {
+        return ("default".to_string(), None, true);
+    };
+    let res: Result<Option<(String, String, String)>, rusqlite::Error> =
+        rusqlite::OptionalExtension::optional(conn.query_row(
+            "SELECT profile_key, account_label, auth_method
+             FROM byos_accounts
+             WHERE tenant_id = ?1 AND provider_id = ?2 AND is_active = 1
+             LIMIT 1",
+            rusqlite::params![tenant_id, provider_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ));
+    match res {
+        Ok(Some((pk, lbl, auth_m))) => (pk, Some(lbl), auth_m != "cli_oauth_pending"),
+        _ => ("default".to_string(), None, true),
+    }
+}
+
 pub async fn handle_get_doctor_usage(
     State(state): State<DaemonAppState>,
     Extension(principal): Extension<FlowPrincipal>,
@@ -928,7 +1392,30 @@ pub async fn handle_get_doctor_usage(
     let state_scan = state.clone();
     let tid_scan = tenant_id.clone();
     let blocking_scan = tokio::task::spawn_blocking(move || {
+        // Capture `byos_switch_epoch` cleanly relative to DB profile reads (seqlock retry)
+        // so a concurrent account switch never pairs a stale profile with a post-switch epoch.
+        let (codex_pk, codex_db_lbl, agy_pk, agy_db_lbl, captured_epoch) = {
+            let mut attempt = 0u8;
+            loop {
+                let epoch_before = state_scan
+                    .byos_switch_epoch
+                    .load(std::sync::atomic::Ordering::SeqCst);
+                let (c_pk, c_lbl, _) = lookup_active_profile_sync(&state_scan, &tid_scan, "codex");
+                let (a_pk, a_lbl, _) = lookup_active_profile_sync(&state_scan, &tid_scan, "agy");
+                let epoch_after = state_scan
+                    .byos_switch_epoch
+                    .load(std::sync::atomic::Ordering::SeqCst);
+                if epoch_before == epoch_after || attempt >= 2 {
+                    break (c_pk, c_lbl, a_pk, a_lbl, epoch_before);
+                }
+                attempt += 1;
+            }
+        };
+        let home_dir = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/tmp"));
         let mut codex_snapshot: Option<CodexQuotaSnapshot> = None;
+        let mut agy_installed = false;
         let mut discovered = Vec::new();
         for def in SUPPORTED_CLI_DEFINITIONS_PUB.iter().copied() {
             let installed = resolve_cli_binary_path_pub(def.command).is_some();
@@ -936,24 +1423,113 @@ pub async fn handle_get_doctor_usage(
                 continue;
             }
             if def.id == "codex" && installed {
-                codex_snapshot = Some(read_latest_codex_quota(now_ms));
+                codex_snapshot = Some(read_latest_codex_quota_for_profile(
+                    now_ms, &tid_scan, &codex_pk,
+                ));
             }
-            let account_label = extract_cli_account_label(def.id);
+            if def.id == "agy" && installed {
+                agy_installed = true;
+            }
+            let account_label = match def.id {
+                "codex" => codex_db_lbl.clone().or_else(|| {
+                    extract_cli_account_label_for_profile_and_tenant(
+                        "codex", &home_dir, &tid_scan, &codex_pk,
+                    )
+                }),
+                "agy" => {
+                    if agy_pk == "default" {
+                        agy_db_lbl
+                            .clone()
+                            .or_else(|| extract_cli_account_label("agy"))
+                    } else {
+                        let iso_authed = bot_fleet::resolve_provider_profile_dir_for_tenant(
+                            &home_dir, &tid_scan, "agy", &agy_pk,
+                        )
+                        .ok()
+                        .flatten()
+                        .is_some_and(|d| {
+                            d.is_dir() && check_passive_auth_in_home("agy", &d, false)
+                        });
+                        if iso_authed {
+                            agy_db_lbl
+                                .clone()
+                                .or_else(|| Some(format!("agy ({agy_pk})")))
+                        } else {
+                            None
+                        }
+                    }
+                }
+                _ => extract_cli_account_label(def.id),
+            };
             discovered.push((def, installed, account_label));
         }
         let (byok_creds, _) = load_tenant_byok_credentials(&state_scan, &tid_scan);
         let registry_entries = load_tenant_model_registry(&state_scan, &tid_scan);
-        (discovered, codex_snapshot, byok_creds, registry_entries)
+        (
+            discovered,
+            codex_snapshot,
+            codex_pk,
+            agy_installed,
+            agy_pk,
+            captured_epoch,
+            byok_creds,
+            registry_entries,
+        )
     })
     .await
-    .unwrap_or_else(|_| (Vec::new(), None, Vec::new(), Vec::new()));
+    .unwrap_or_else(|_| {
+        (
+            Vec::new(),
+            None,
+            "default".to_string(),
+            false,
+            "default".to_string(),
+            state
+                .byos_switch_epoch
+                .load(std::sync::atomic::Ordering::SeqCst),
+            Vec::new(),
+            Vec::new(),
+        )
+    });
 
-    let (discovered, codex_snapshot, byok_creds, registry_entries) = blocking_scan;
+    let (
+        discovered,
+        codex_snapshot,
+        codex_pk,
+        agy_installed,
+        agy_pk,
+        captured_epoch,
+        byok_creds,
+        registry_entries,
+    ) = blocking_scan;
+    let agy_quota_snap: Option<AgyQuotaCollectionResult> = if agy_installed {
+        Some(
+            get_agy_quota_cached_or_trigger(
+                &tenant_id,
+                &agy_pk,
+                captured_epoch,
+                Some(std::sync::Arc::clone(&state.byos_switch_epoch)),
+                force_refresh,
+            )
+            .await,
+        )
+    } else {
+        None
+    };
     let ollama_installed = discovered
         .iter()
         .any(|(def, installed, _)| def.id == "ollama" && *installed);
+    let configured_ollama_endpoint = byok_creds
+        .iter()
+        .find(|c| {
+            matches!(
+                c.provider_id.trim().to_ascii_lowercase().as_str(),
+                "ollama" | "byos"
+            )
+        })
+        .and_then(|c| c.endpoint_url.as_deref());
     let ollama_live = if ollama_installed {
-        fetch_ollama_models().await
+        fetch_ollama_models(configured_ollama_endpoint).await
     } else {
         None
     };
@@ -1006,24 +1582,103 @@ pub async fn handle_get_doctor_usage(
             five_hour: None,
             weekly: None,
             compliance_lane: Some("byok_api".to_string()),
-            compliance_note: Some("Official API Key · 100% ToS Compliant (Parallel OK)".to_string()),
+            compliance_note: Some(
+                "Official API Key · 100% ToS Compliant (Parallel OK)".to_string(),
+            ),
             models,
+            quota_groups: Vec::new(),
+            quota_source: None,
+            quota_status: None,
+            profile_key: None,
+            cache_age_seconds: None,
+            ttl_seconds: None,
+            switch_epoch: None,
         });
     }
 
     for (def, installed, account_label) in discovered {
         let is_ollama_ready = def.id == "ollama" && ollama_live.is_some();
-        let (five_hour, weekly, plan, note) = match def.id {
-            "codex" => codex_snapshot
-                .as_ref()
-                .map_or((None, None, None, None), |snap| {
+        let (
+            five_hour,
+            weekly,
+            plan,
+            note,
+            quota_groups,
+            quota_source,
+            quota_status,
+            profile_key,
+            cache_age_seconds,
+            ttl_seconds,
+            switch_epoch,
+        ) = match def.id {
+            "codex" => codex_snapshot.as_ref().map_or(
+                (
+                    None,
+                    None,
+                    None,
+                    None,
+                    Vec::new(),
+                    None,
+                    None,
+                    Some(codex_pk.clone()),
+                    None,
+                    Some(15),
+                    Some(captured_epoch),
+                ),
+                |snap| {
+                    let has_win = snap.five_hour.is_some() || snap.weekly.is_some();
                     (
                         snap.five_hour.clone(),
                         snap.weekly.clone(),
                         snap.plan.clone(),
                         snap.note.clone(),
+                        Vec::new(),
+                        Some(
+                            if has_win {
+                                "codex_session_jsonl"
+                            } else {
+                                "unavailable"
+                            }
+                            .to_string(),
+                        ),
+                        Some(if has_win { "LIVE" } else { "UNAVAILABLE" }.to_string()),
+                        Some(codex_pk.clone()),
+                        Some(0),
+                        Some(15),
+                        Some(captured_epoch),
                     )
-                }),
+                },
+            ),
+            "agy" => agy_quota_snap.as_ref().map_or(
+                (
+                    None,
+                    None,
+                    None,
+                    None,
+                    Vec::new(),
+                    None,
+                    None,
+                    Some(agy_pk.clone()),
+                    None,
+                    Some(300),
+                    Some(captured_epoch),
+                ),
+                |snap| {
+                    (
+                        snap.five_hour.clone(),
+                        snap.weekly.clone(),
+                        None,
+                        snap.note.clone(),
+                        snap.quota_groups.clone(),
+                        Some(snap.quota_source.clone()),
+                        Some(snap.quota_status.clone()),
+                        Some(snap.profile_key.clone()),
+                        Some(snap.cache_age_seconds),
+                        Some(snap.ttl_seconds),
+                        Some(snap.switch_epoch),
+                    )
+                },
+            ),
             "ollama" => (
                 None,
                 None,
@@ -1033,30 +1688,64 @@ pub async fn handle_get_doctor_usage(
                 } else {
                     Some("Ollama daemon offline".to_string())
                 },
+                Vec::new(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
             ),
-            _ => (None, None, None, None),
+            _ => (
+                None,
+                None,
+                None,
+                None,
+                Vec::new(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
         };
-        let models = if def.id == "ollama" {
+        let mut note = note;
+        let models = if !installed {
+            Vec::new()
+        } else if def.id == "ollama" {
             ollama_live.clone().unwrap_or_default()
-        } else if def.id == "gemini" {
-            if let Some(live_gem) = live_byok_models.get("gemini") {
-                live_gem.clone()
-            } else {
-                let from_reg = registry_models_for_provider(&registry_entries, "gemini");
-                if !from_reg.is_empty() {
-                    from_reg
-                } else {
-                    default_models_for_cli(def.id)
-                }
-            }
         } else if def.id == "claude" {
             if let Some(live_cl) = live_byok_models.get("claude") {
                 live_cl.clone()
             } else {
-                default_models_for_cli("claude")
+                match discover_live_models_for_cli("claude") {
+                    Ok(live) => live,
+                    Err(err) => {
+                        note = Some(match note {
+                            Some(prev) if !prev.trim().is_empty() => format!("{prev} · {err}"),
+                            _ => err,
+                        });
+                        Vec::new()
+                    }
+                }
             }
         } else {
-            default_models_for_cli(def.id)
+            let pk_opt = match def.id {
+                "codex" => Some(codex_pk.as_str()),
+                "agy" => Some(agy_pk.as_str()),
+                _ => None,
+            };
+            match discover_live_models_for_cli_with_profile(def.id, Some(&tenant_id), pk_opt) {
+                Ok(live) => live,
+                Err(err) => {
+                    note = Some(match note {
+                        Some(prev) if !prev.trim().is_empty() => format!("{prev} · {err}"),
+                        _ => err,
+                    });
+                    Vec::new()
+                }
+            }
         };
         let ok = if def.id == "ollama" {
             is_ollama_ready
@@ -1099,6 +1788,13 @@ pub async fn handle_get_doctor_usage(
             compliance_lane,
             compliance_note,
             models,
+            quota_groups,
+            quota_source,
+            quota_status,
+            profile_key,
+            cache_age_seconds,
+            ttl_seconds,
+            switch_epoch,
         });
     }
 
@@ -1183,8 +1879,14 @@ mod tests {
         assert_eq!(parsed[0].id, "codex:gpt-5.6-luna");
         assert!(parsed[0].recommended);
         assert_eq!(parsed[0].default_effort.as_deref(), Some("high"));
-        assert_eq!(parsed[0].supported_efforts, vec!["low", "medium", "high", "xhigh", "max"]);
-        assert_eq!(parsed[1].supported_efforts, vec!["low", "medium", "high", "xhigh", "max", "ultra"]);
+        assert_eq!(
+            parsed[0].supported_efforts,
+            vec!["low", "medium", "high", "xhigh", "max"]
+        );
+        assert_eq!(
+            parsed[1].supported_efforts,
+            vec!["low", "medium", "high", "xhigh", "max", "ultra"]
+        );
     }
 
     #[tokio::test]
@@ -1211,5 +1913,77 @@ mod tests {
         .await;
         assert!(resp.checked_at_epoch_ms > 0);
         assert!(resp.providers.iter().any(|p| p.id == "ollama"));
+    }
+
+    #[test]
+    fn codex_live_discovery_fails_closed_when_dir_empty() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let err = read_codex_live_models_for_paths(
+            &tmp.path().join("models_cache.json"),
+            &tmp.path().join("config.toml"),
+        )
+        .expect_err("must fail closed without hardcoded fallback models");
+        assert!(err.contains("LIVE_MODEL_DISCOVERY_FAILED(codex)"));
+    }
+
+    #[test]
+    fn agy_live_parser_marks_first_model_without_hardcoded_names() {
+        let stdout = "live-alpha-1\tAlpha One\nlive-beta-2\tBeta Two\n";
+        let parsed = parse_agy_models_stdout(stdout);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].id, "agy:live-alpha-1");
+        assert!(parsed[0].recommended);
+        assert!(!parsed[1].recommended);
+        assert_eq!(parsed[0].source.as_deref(), Some("live_cli"));
+    }
+
+    #[test]
+    fn gemini_cli_live_parser_marks_recommended_without_hardcoded_names() {
+        let stdout = "\
+Available Gemini Models:\n\
+\n\
+auto (Auto)\n\
+  Description:   Let Gemini CLI decide the best model for the task: live-pro-x, live-flash-y\n\
+\n\
+live-flash-y (live-flash-y)\n\
+  Context limit: 1,048,576 input tokens\n\
+\n\
+live-pro-x (live-pro-x)\n";
+        let parsed = parse_gemini_cli_models_stdout(stdout);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].id, "gemini:live-flash-y");
+        assert!(!parsed[0].recommended);
+        assert_eq!(parsed[1].id, "gemini:live-pro-x");
+        assert!(parsed[1].recommended);
+    }
+
+    #[test]
+    fn opencode_live_parser_works_without_hardcoded_names() {
+        let stdout = "opencode/alpha-free\nopencode/beta-pro\n";
+        let parsed = parse_opencode_models_stdout(stdout);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].id, "opencode:opencode/alpha-free");
+        assert!(parsed[0].recommended);
+        assert_eq!(parsed[1].id, "opencode:opencode/beta-pro");
+        assert!(!parsed[1].recommended);
+    }
+
+    #[test]
+    fn pi_live_parser_skips_header_and_extracts_provider_model() {
+        let stdout = "provider  model       context\ndeepseek  alpha-chat  1M\n";
+        let parsed = parse_pi_models_stdout(stdout);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].id, "pi:deepseek/alpha-chat");
+        assert!(parsed[0].recommended);
+        assert!(parse_pi_models_stdout("No models available\nNo models found\n").is_empty());
+    }
+
+    #[test]
+    fn ollama_live_parser_skips_header_and_parses_tags() {
+        let stdout = "NAME                ID       SIZE\nlocal-model:latest  abc123   4.2 GB\n";
+        let parsed = parse_ollama_list_stdout(stdout);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].id, "ollama:local-model:latest");
+        assert_eq!(parsed[0].source.as_deref(), Some("local_cli"));
     }
 }

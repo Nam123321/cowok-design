@@ -11,6 +11,8 @@ import {
   EvalRunRequestSchema,
   type EvalRunResponse,
   EvalRunResponseSchema,
+  type EvalSealResponse,
+  EvalSealResponseSchema,
 } from "@/lib/validations/eval-certification";
 import {
   type HarnessDaemonClientConfig,
@@ -128,6 +130,19 @@ export class EvalCertificationApiClient extends HarnessDaemonTransport {
         signal,
       },
       EvalHistoryResponseSchema
+    );
+  }
+
+  sealFixtures(signal?: AbortSignal): Promise<EvalSealResponse> {
+    return this.requestValidated(
+      "/api/v1/eval/seal",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: "{}",
+        signal,
+      },
+      EvalSealResponseSchema
     );
   }
 }

@@ -330,6 +330,8 @@ describe("Story 05.6 — Brand Visual Studio, Dynamic themeModes, Gallery, Hidde
     render(<StudioHarness initialModes={["warm"]} autoOpenDrawer />);
 
     await waitFor(() => expect(screen.getByTestId("hidden-spec-drawer")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("hidden-spec-friendly-view")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("hidden-spec-mode-markdown"));
     await waitFor(() => expect(screen.getByTestId("hidden-spec-markdown-editor")).toBeTruthy());
 
     fireEvent.click(screen.getByTestId("save-hidden-spec-btn"));

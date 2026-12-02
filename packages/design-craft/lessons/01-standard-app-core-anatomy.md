@@ -1,3 +1,12 @@
+---
+name: 01-standard-app-core-anatomy
+version: 1.0.0
+description: Baseline lifecycle screens (onboarding, auth, lists, detail, settings, 4 states) before detailed sketching.
+stage_affinity: phase-0
+token_cost_estimate: 520
+user_guide_visible: true
+---
+
 # Lesson 01 — Giải phẫu Bắt buộc của Một Ứng dụng Thông thường (Standard App Core Anatomy)
 
 ## 1. Mục tiêu Nhận thức (Minimum Floor — Không bao giờ là Trần Cứng)

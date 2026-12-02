@@ -247,11 +247,11 @@ describe("Epic 01 Hardening: Logger, BFF Routing & Typed HarnessDaemon SDK", () 
 
     const specsList = await client.listSpecs(projectId);
     expect(specsList.specs).toHaveLength(9);
-    const overview = specsList.specs.find((s) => s.spec_key === "01-product-overview.md")!;
+    const overview = specsList.specs.find((s) => s.spec_key === "01_PRODUCT_BRIEF.md")!;
     expect(overview.version).toBeGreaterThanOrEqual(1);
 
-    const updated = await client.putSpec(projectId, "01-product-overview.md", {
-      markdown_content: "# 01-product-overview\n- [CONFIRMED] Updated via typed SDK\n",
+    const updated = await client.putSpec(projectId, "01_PRODUCT_BRIEF.md", {
+      markdown_content: "# 01_PRODUCT_BRIEF\n- [CONFIRMED] Updated via typed SDK\n",
       expected_sha256: overview.content_sha256,
       status: "CONFIRMED",
     });
@@ -259,14 +259,14 @@ describe("Epic 01 Hardening: Logger, BFF Routing & Typed HarnessDaemon SDK", () 
 
     // OCC stale SHA rejection -> HarnessDaemonApiError(409)
     await expect(
-      client.putSpec(projectId, "01-product-overview.md", {
+      client.putSpec(projectId, "01_PRODUCT_BRIEF.md", {
         markdown_content: "# Stale write",
         expected_sha256: overview.content_sha256,
       })
     ).rejects.toBeInstanceOf(HarnessDaemonApiError);
 
-    const delRes = await client.deleteSpec(projectId, "09-data-and-copy.md");
-    expect(delRes).toEqual({ deleted: true, spec_key: "09-data-and-copy.md" });
+    const delRes = await client.deleteSpec(projectId, "09_QA_ACCEPTANCE.md");
+    expect(delRes).toEqual({ deleted: true, spec_key: "09_QA_ACCEPTANCE.md" });
 
     // Real PKZIP export via BFF strict-loopback forwarder
     const exportMatched = matchBffRoute("GET", `/api/projects/${projectId}/snapshots/export/download`);

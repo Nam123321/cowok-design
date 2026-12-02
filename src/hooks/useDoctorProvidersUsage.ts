@@ -9,6 +9,25 @@ import type {
   DoctorModelOption,
   ProviderUsageDto,
 } from "../lib/validations/workbench-settings";
+import {
+  canonicalModelVisibilityKey,
+  collectSelectableModels,
+  isModelVisibilityDisabled,
+  normalizeProviderKey,
+  splitProviderAndModelId,
+  splitRegistryRows,
+  type SelectableChatModel,
+} from "./doctor-model-utils";
+import { useHybridByosQuotaRefresh } from "./useHybridByosQuotaRefresh";
+
+export {
+  canonicalModelVisibilityKey,
+  collectSelectableModels,
+  isModelVisibilityDisabled,
+  normalizeProviderKey,
+  splitProviderAndModelId,
+  type SelectableChatModel,
+};
 
 export interface DetectedProviderCatalogState {
   tools: CliDiagnosticItem[];
@@ -29,213 +48,137 @@ export interface DetectedProviderCatalogState {
   updateModelVisibility: (updates: ModelVisibilityUpdateItem[]) => Promise<void>;
 }
 
-export type SelectableChatModel = DoctorModelOption & {
-  providerName: string;
-  ready: boolean;
-  accountLabel?: string | null;
-  complianceLane?: string | null;
-  complianceNote?: string | null;
-};
-
-export function normalizeProviderKey(raw?: string | null): string {
-  const s = (raw || "").trim().toLowerCase().replace(/^byok-/, "");
-  if (s === "anthropic" || s === "claude-code") return "claude";
-  if (s === "google" || s === "google-gemini" || s === "gemini-cli") return "gemini";
-  if (s === "codex-cli") return "codex";
-  return s;
+interface CatalogSetters {
+  setTools: React.Dispatch<React.SetStateAction<CliDiagnosticItem[]>>;
+  setUsageProviders: React.Dispatch<React.SetStateAction<ProviderUsageDto[]>>;
+  setRegistryModels: React.Dispatch<React.SetStateAction<DoctorModelOption[]>>;
+  setAllRegistryModels: React.Dispatch<React.SetStateAction<DoctorModelOption[]>>;
+  setDisabledModelIds: React.Dispatch<React.SetStateAction<Set<string>>>;
+  setCheckedAtEpochMs: React.Dispatch<React.SetStateAction<number | null>>;
+  setLoading: React.Dispatch<React.SetStateAction<boolean>>;
+  setError: React.Dispatch<React.SetStateAction<string | null>>;
+  setProbingId: React.Dispatch<React.SetStateAction<string | null>>;
+  setSavingVisibility: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
-export function canonicalModelVisibilityKey(modelId: string, providerId?: string | null): string {
-  const trimmed = modelId.trim();
-  const colonIdx = trimmed.indexOf(":");
-  if (colonIdx > 0) {
-    const prefix = normalizeProviderKey(trimmed.slice(0, colonIdx));
-    const bare = trimmed.slice(colonIdx + 1).trim();
-    if (prefix && bare) return `${prefix}:${bare}`;
+async function fetchDoctorCatalogSnapshot(
+  opts: { active?: boolean; refreshUsage?: boolean } | undefined,
+  setters: CatalogSetters
+): Promise<void> {
+  const [matrixRes, usageRes, registryRes] = await Promise.all([
+    apiWorkbenchSettings.getDoctorCliMatrix(opts?.active ? "active" : "passive"),
+    apiWorkbenchSettings.getDoctorUsage(Boolean(opts?.refreshUsage)).catch(() => null),
+    getModelsRegistry(undefined, { includeDisabled: true }).catch(() => null),
+  ]);
+  setters.setTools(matrixRes.clis || matrixRes.tools || []);
+  if (usageRes) {
+    setters.setUsageProviders(usageRes.providers || []);
+    setters.setCheckedAtEpochMs(usageRes.checkedAtEpochMs);
+  } else {
+    setters.setCheckedAtEpochMs(Date.now());
   }
-  const prov = normalizeProviderKey(providerId);
-  return prov ? `${prov}:${trimmed}` : trimmed;
+  if (registryRes?.models) {
+    const parsed = splitRegistryRows(registryRes.models);
+    setters.setRegistryModels(parsed.enabledModels);
+    setters.setAllRegistryModels(parsed.allModels);
+    setters.setDisabledModelIds(parsed.disabledSet);
+  }
 }
 
-export function splitProviderAndModelId(
-  modelId: string,
-  fallbackProvider?: string | null
-): { providerId: string; modelId: string } {
-  const trimmed = modelId.trim();
-  const colonIdx = trimmed.indexOf(":");
-  if (colonIdx > 0) {
-    const prefix = normalizeProviderKey(trimmed.slice(0, colonIdx));
-    const bare = trimmed.slice(colonIdx + 1).trim();
-    if (prefix && bare) {
-      return { providerId: prefix, modelId: bare };
-    }
-  }
-  return {
-    providerId: normalizeProviderKey(fallbackProvider) || "custom",
-    modelId: trimmed,
-  };
+function useDoctorRefreshAction(setters: CatalogSetters) {
+  return useCallback(
+    async (opts?: { active?: boolean; refreshUsage?: boolean }) => {
+      setters.setLoading(true);
+      setters.setError(null);
+      try {
+        await fetchDoctorCatalogSnapshot(opts, setters);
+      } catch (err) {
+        setters.setError(err instanceof Error ? err.message : "provider_scan_failed");
+      } finally {
+        setters.setLoading(false);
+      }
+    },
+    [setters]
+  );
 }
 
-export function isModelVisibilityDisabled(
-  model: Pick<DoctorModelOption, "id" | "providerId">,
-  disabledIds?: Set<string>
-): boolean {
-  if (!disabledIds || disabledIds.size === 0) return false;
-  if (disabledIds.has(model.id)) return true;
-  const canon = canonicalModelVisibilityKey(model.id, model.providerId);
-  return disabledIds.has(canon);
+function useDoctorProbeAction(setters: CatalogSetters) {
+  return useCallback(
+    async (cliId: string) => {
+      setters.setProbingId(cliId);
+      try {
+        const updated = await apiWorkbenchSettings.probeCliTool(cliId);
+        setters.setTools((prev) => prev.map((t) => (t.id === cliId ? { ...t, ...updated } : t)));
+        const usageRes = await apiWorkbenchSettings.getDoctorUsage(true).catch(() => null);
+        if (usageRes) {
+          setters.setUsageProviders(usageRes.providers || []);
+          setters.setCheckedAtEpochMs(usageRes.checkedAtEpochMs);
+        }
+      } catch (err) {
+        setters.setError(err instanceof Error ? err.message : "cli_probe_failed");
+      } finally {
+        setters.setProbingId(null);
+      }
+    },
+    [setters]
+  );
 }
 
-export function collectSelectableModels(
-  readyTools: CliDiagnosticItem[],
-  usageProviders: ProviderUsageDto[],
-  registryModels: DoctorModelOption[] = [],
-  disabledModelIds?: Set<string>,
-  opts?: { includeDisabled?: boolean }
-): SelectableChatModel[] {
-  const byId = new Map<string, SelectableChatModel>();
-  const connectedProviders = new Set<string>();
-  const usageById = new Map(usageProviders.map((u) => [u.id, u]));
-
-  const upsertModel = (item: SelectableChatModel) => {
-    if (!item.id || item.id === "cowok-swarm") return;
-    const prev = byId.get(item.id);
-    if (!prev) {
-      byId.set(item.id, item);
-      return;
-    }
-    byId.set(item.id, {
-      ...prev,
-      label: prev.label || item.label,
-      contextWindow: prev.contextWindow ?? item.contextWindow ?? null,
-      supportedEfforts:
-        prev.supportedEfforts && prev.supportedEfforts.length > 0
-          ? prev.supportedEfforts
-          : item.supportedEfforts ?? [],
-      defaultEffort: prev.defaultEffort ?? item.defaultEffort ?? null,
-      source:
-        prev.source === "live_api" || prev.source === "cli_cache"
-          ? prev.source
-          : item.source ?? prev.source,
-      recommended: prev.recommended || item.recommended,
-      complianceLane: prev.complianceLane ?? item.complianceLane ?? null,
-      complianceNote: prev.complianceNote ?? item.complianceNote ?? null,
-    });
-  };
-
-  // 1. Live-connected BYOK Vault API providers first (e.g. Google Gemini API, OpenAI API, Anthropic API)
-  for (const usage of usageProviders) {
-    if (!usage.ok || usage.status !== "ready") continue;
-    if (!usage.id.startsWith("byok-")) continue;
-    connectedProviders.add(normalizeProviderKey(usage.id));
-    for (const m of usage.models ?? []) {
-      connectedProviders.add(normalizeProviderKey(m.providerId));
-      upsertModel({
-        ...m,
-        providerName: usage.name,
-        ready: true,
-        accountLabel: usage.accountLabel ?? null,
-        complianceLane: usage.complianceLane ?? "byok_api",
-        complianceNote: usage.complianceNote ?? null,
-      });
-    }
-  }
-
-  // 2. Live-detected & authenticated Local BYOS CLIs (Codex, Claude Code, Gemini CLI, Ollama, etc.)
-  for (const tool of readyTools) {
-    const usage = usageById.get(tool.id);
-    connectedProviders.add(normalizeProviderKey(tool.id));
-    const list = usage?.models?.length ? usage.models : tool.models ?? [];
-    for (const m of list) {
-      connectedProviders.add(normalizeProviderKey(m.providerId));
-      upsertModel({
-        ...m,
-        providerName: tool.name,
-        ready: true,
-        accountLabel: tool.accountLabel ?? usage?.accountLabel ?? null,
-        complianceLane: usage?.complianceLane ?? (tool.id === "ollama" ? "local_runtime" : "byos_local_cli"),
-        complianceNote: usage?.complianceNote ?? null,
-      });
-    }
-  }
-
-  // 3. Also include any other ready usage providers
-  for (const usage of usageProviders) {
-    if (!usage.ok || usage.status !== "ready" || usage.id.startsWith("byok-")) continue;
-    connectedProviders.add(normalizeProviderKey(usage.id));
-    for (const m of usage.models ?? []) {
-      connectedProviders.add(normalizeProviderKey(m.providerId));
-      upsertModel({
-        ...m,
-        providerName: usage.name,
-        ready: true,
-        accountLabel: usage.accountLabel ?? null,
-        complianceLane: usage.complianceLane ?? "byos_local_cli",
-        complianceNote: usage.complianceNote ?? null,
-      });
-    }
-  }
-
-  // 4. Enrich / include persisted SQLite registry models ONLY for actually connected providers
-  for (const reg of registryModels) {
-    const canon = normalizeProviderKey(reg.providerId);
-    if (!connectedProviders.has(canon)) continue;
-    upsertModel({
-      ...reg,
-      providerName: reg.providerId || "API",
-      ready: true,
-      accountLabel: null,
-    });
-  }
-
-  const all = Array.from(byId.values());
-  if (opts?.includeDisabled || !disabledModelIds || disabledModelIds.size === 0) {
-    return all;
-  }
-  return all.filter((m) => !isModelVisibilityDisabled(m, disabledModelIds));
+function useDoctorVisibilityAction(setters: CatalogSetters) {
+  return useCallback(
+    async (updates: ModelVisibilityUpdateItem[]) => {
+      if (updates.length === 0) return;
+      setters.setSavingVisibility(true);
+      setters.setError(null);
+      try {
+        const res = await updateModelsVisibility(updates);
+        const parsed = splitRegistryRows(res.models || []);
+        setters.setRegistryModels(parsed.enabledModels);
+        setters.setAllRegistryModels(parsed.allModels);
+        setters.setDisabledModelIds(parsed.disabledSet);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("cowok:settings-changed"));
+        }
+      } catch (err) {
+        setters.setError(err instanceof Error ? err.message : "visibility_update_failed");
+        throw err;
+      } finally {
+        setters.setSavingVisibility(false);
+      }
+    },
+    [setters]
+  );
 }
 
-function splitRegistryRows(
-  rows: Array<{
-    providerId: string;
-    modelId: string;
-    displayName?: string;
-    isDefaultForProvider?: boolean;
-    contextWindow?: number | null;
-    supportedEfforts?: string[];
-    defaultEffort?: string | null;
-    enabled: boolean;
-  }>
-): {
-  enabledModels: DoctorModelOption[];
-  allModels: DoctorModelOption[];
-  disabledSet: Set<string>;
-} {
-  const enabledModels: DoctorModelOption[] = [];
-  const allModels: DoctorModelOption[] = [];
-  const disabledSet = new Set<string>();
+function useDoctorLifecycleEffects(
+  autoLoad: boolean,
+  refresh: (opts?: { active?: boolean; refreshUsage?: boolean }) => Promise<void>,
+  setLoading: React.Dispatch<React.SetStateAction<boolean>>
+): void {
+  useEffect(() => {
+    if (autoLoad) {
+      refresh({ active: false, refreshUsage: false }).catch(() => undefined);
+    }
+  }, [autoLoad, refresh]);
 
-  for (const m of rows) {
-    const compositeId = `${m.providerId}:${m.modelId}`;
-    const item: DoctorModelOption = {
-      id: compositeId,
-      label: m.displayName || m.modelId,
-      providerId: m.providerId,
-      recommended: Boolean(m.isDefaultForProvider),
-      contextWindow: m.contextWindow ?? null,
-      supportedEfforts: m.supportedEfforts ?? [],
-      defaultEffort: m.defaultEffort ?? null,
-      source: "registry",
+  useEffect(() => {
+    if (!autoLoad || typeof window === "undefined") return;
+    const onSettingsChanged = () => {
+      setLoading(true);
+      refresh({ active: false, refreshUsage: false }).catch(() => undefined);
     };
-    allModels.push(item);
-    if (m.enabled) {
-      enabledModels.push(item);
-    } else {
-      disabledSet.add(compositeId);
-      disabledSet.add(canonicalModelVisibilityKey(compositeId, m.providerId));
-    }
-  }
-  return { enabledModels, allModels, disabledSet };
+    window.addEventListener("cowok:settings-changed", onSettingsChanged);
+    return () => {
+      window.removeEventListener("cowok:settings-changed", onSettingsChanged);
+    };
+  }, [autoLoad, refresh, setLoading]);
+}
+
+function classifyCliTools(tools: CliDiagnosticItem[]) {
+  const readyTools = tools.filter((t) => t.status === "ready" || (t.installed && t.authenticated));
+  const setupTools = tools.filter((t) => t.installed && t.status !== "ready" && !t.authenticated);
+  const moreTools = tools.filter((t) => !t.installed);
+  return { readyTools, setupTools, moreTools };
 }
 
 export function useDoctorProvidersUsage(autoLoad = true): DetectedProviderCatalogState {
@@ -250,116 +193,21 @@ export function useDoctorProvidersUsage(autoLoad = true): DetectedProviderCatalo
   const [error, setError] = useState<string | null>(null);
   const [probingId, setProbingId] = useState<string | null>(null);
 
-  const refresh = useCallback(async (opts?: { active?: boolean; refreshUsage?: boolean }) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [matrixRes, usageRes, registryRes] = await Promise.all([
-        apiWorkbenchSettings.getDoctorCliMatrix(opts?.active ? "active" : "passive"),
-        apiWorkbenchSettings.getDoctorUsage(Boolean(opts?.refreshUsage)).catch(() => null),
-        getModelsRegistry(undefined, { includeDisabled: true }).catch(() => null),
-      ]);
-      setTools(matrixRes.clis || matrixRes.tools || []);
-      if (usageRes) {
-        setUsageProviders(usageRes.providers || []);
-        setCheckedAtEpochMs(usageRes.checkedAtEpochMs);
-      } else {
-        setCheckedAtEpochMs(Date.now());
-      }
-      if (registryRes?.models) {
-        const parsed = splitRegistryRows(registryRes.models);
-        setRegistryModels(parsed.enabledModels);
-        setAllRegistryModels(parsed.allModels);
-        setDisabledModelIds(parsed.disabledSet);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "provider_scan_failed");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (autoLoad) void refresh({ active: false, refreshUsage: false });
-  }, [autoLoad, refresh]);
-
-  useEffect(() => {
-    if (!autoLoad || typeof window === "undefined") return;
-    const onSettingsChanged = () => {
-      setLoading(true);
-      void refresh({ active: false, refreshUsage: false });
-    };
-    window.addEventListener("cowok:settings-changed", onSettingsChanged);
-    return () => {
-      window.removeEventListener("cowok:settings-changed", onSettingsChanged);
-    };
-  }, [autoLoad, refresh]);
-
-  const probeTool = useCallback(async (cliId: string) => {
-    setProbingId(cliId);
-    try {
-      const updated = await apiWorkbenchSettings.probeCliTool(cliId);
-      setTools((prev) => prev.map((t) => (t.id === cliId ? { ...t, ...updated } : t)));
-      const usageRes = await apiWorkbenchSettings.getDoctorUsage(true).catch(() => null);
-      if (usageRes) {
-        setUsageProviders(usageRes.providers || []);
-        setCheckedAtEpochMs(usageRes.checkedAtEpochMs);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "cli_probe_failed");
-    } finally {
-      setProbingId(null);
-    }
-  }, []);
-
-  const handleUpdateModelVisibility = useCallback(async (updates: ModelVisibilityUpdateItem[]) => {
-    if (updates.length === 0) return;
-    setSavingVisibility(true);
-    setError(null);
-    try {
-      const res = await updateModelsVisibility(updates);
-      const parsed = splitRegistryRows(res.models || []);
-      setRegistryModels(parsed.enabledModels);
-      setAllRegistryModels(parsed.allModels);
-      setDisabledModelIds(parsed.disabledSet);
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("cowok:settings-changed"));
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "visibility_update_failed");
-      throw err;
-    } finally {
-      setSavingVisibility(false);
-    }
-  }, []);
-
-  const readyTools = useMemo(
-    () => tools.filter((t) => t.status === "ready" || (t.installed && t.authenticated)),
-    [tools]
+  const setters = useMemo<CatalogSetters>(
+    () => ({ setTools, setUsageProviders, setRegistryModels, setAllRegistryModels, setDisabledModelIds, setCheckedAtEpochMs, setLoading, setError, setProbingId, setSavingVisibility }),
+    []
   );
-  const setupTools = useMemo(
-    () => tools.filter((t) => t.installed && t.status !== "ready" && !t.authenticated),
-    [tools]
-  );
-  const moreTools = useMemo(() => tools.filter((t) => !t.installed), [tools]);
+  const refresh = useDoctorRefreshAction(setters);
+  const probeTool = useDoctorProbeAction(setters);
+  const updateModelVisibility = useDoctorVisibilityAction(setters);
+  useDoctorLifecycleEffects(autoLoad, refresh, setLoading);
+  useHybridByosQuotaRefresh({ autoLoad, usageProviders, setUsageProviders, setCheckedAtEpochMs });
+  const { readyTools, setupTools, moreTools } = useMemo(() => classifyCliTools(tools), [tools]);
 
   return {
-    tools,
-    readyTools,
-    setupTools,
-    moreTools,
-    usageProviders,
-    registryModels,
-    allRegistryModels,
-    disabledModelIds,
-    savingVisibility,
-    checkedAtEpochMs,
-    loading,
-    error,
-    probingId,
-    refresh,
-    probeTool,
-    updateModelVisibility: handleUpdateModelVisibility,
+    tools, readyTools, setupTools, moreTools, usageProviders, registryModels, allRegistryModels,
+    disabledModelIds, savingVisibility, checkedAtEpochMs, loading, error, probingId,
+    refresh, probeTool, updateModelVisibility,
   };
 }
 

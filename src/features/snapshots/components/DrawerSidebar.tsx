@@ -1,5 +1,6 @@
 // @story 05.3
 import React, { useMemo, useState } from "react";
+import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
 import {
@@ -7,6 +8,7 @@ import {
   type SnapshotTrigger,
   type VersionSnapshotResponse,
 } from "../../../lib/validations/version-snapshot";
+import { SnapshotSyncWaiverBadges } from "./SnapshotSyncWaiverBadges";
 import { TurnSnapshotReceiptCard } from "./TurnSnapshotReceiptCard";
 
 export type SnapshotFilterTab = "all" | SnapshotTrigger;
@@ -31,6 +33,8 @@ export interface DrawerSidebarProps {
 
 function getTriggerBadgeClass(trigger: SnapshotTrigger): string {
   if (trigger === "auto_proposal_apply") return "snap-badge snap-badge-auto";
+  if (trigger === "project_sync") return "snap-badge snap-badge-auto";
+  if (trigger === "edit_studio") return "snap-badge snap-badge-manual";
   if (trigger === "pre_revert_safety" || trigger === "pre_apply_safety") {
     return "snap-badge snap-badge-safety";
   }
@@ -39,6 +43,8 @@ function getTriggerBadgeClass(trigger: SnapshotTrigger): string {
 
 function getTriggerLabel(trigger: SnapshotTrigger, t: (k: string, fb?: string) => string): string {
   if (trigger === "auto_proposal_apply") return t("snapshots.tabAutoApply", "Auto-Apply");
+  if (trigger === "project_sync") return t("editPlane.history.badgeProjectSync", "Đồng bộ dự án");
+  if (trigger === "edit_studio") return t("editPlane.history.badgeEditStudio", "Biên tập trực quan");
   if (trigger === "pre_revert_safety" || trigger === "pre_apply_safety") {
     return t("snapshots.tabSafetyGuards", "Safety Guards");
   }
@@ -72,6 +78,7 @@ const SnapshotItem: React.FC<{
         </span>
       </div>
       <p className="snap-item-label">{snapshot.label}</p>
+      <SnapshotSyncWaiverBadges snapshot={snapshot} variant="compact" />
       <div className="snap-item-meta">
         <span>{formatNumber(snapshot.files.length)} {t("snapshots.filesUnit", "files")}</span>
         <button
@@ -97,6 +104,8 @@ const SnapshotTabsBar: React.FC<{
   const { t } = useTranslation();
   const tabs: ReadonlyArray<{ id: SnapshotFilterTab; label: string }> = [
     { id: "all", label: t("snapshots.tabAll", "All") },
+    { id: "edit_studio", label: t("editPlane.history.badgeEditStudio", "Biên tập trực quan") },
+    { id: "project_sync", label: t("editPlane.history.badgeProjectSync", "Đồng bộ dự án") },
     { id: "manual", label: t("snapshots.tabManual", "Manual") },
     { id: "auto_proposal_apply", label: t("snapshots.tabAutoApply", "Auto-Apply") },
     { id: "pre_revert_safety", label: t("snapshots.tabSafetyGuards", "Safety Guards") },
@@ -203,7 +212,7 @@ const DrawerHeader: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         data-testid="version-drawer-close-btn"
         className="snap-drawer-close-btn"
       >
-        {"✕"}
+        <BrandIcon name="close" size={14} strokeWidth={1.85} color="currentColor" />
       </button>
     </div>
   );

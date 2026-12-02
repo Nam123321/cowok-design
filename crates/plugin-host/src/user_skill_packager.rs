@@ -17,6 +17,11 @@ use crate::validator::estimate_token_count;
 
 pub const USER_SKILL_MAX_HEADER_TOKENS: usize = 100;
 
+/// Official first-party integration slugs reserved from unprivileged `/import-repo` self-registration
+/// so editors cannot self-enable privileged connectors without host/admin lifecycle activation.
+pub const RESERVED_FIRST_PARTY_SKILL_SLUGS: &[&str] =
+    &["canva-connect-push-plugin", "pptx-export-plugin"];
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum UserSkillPackagerError {
     #[error("SSRF_URL_BLOCKED: {0}")]
@@ -316,6 +321,11 @@ pub fn package_and_register_user_skill(
     let slug = req.skill_slug.trim().to_ascii_lowercase();
     validate_safe_segment("skill_slug", &slug)
         .map_err(|e| UserSkillPackagerError::InvalidSlug(e.to_string()))?;
+    if RESERVED_FIRST_PARTY_SKILL_SLUGS.contains(&slug.as_str()) {
+        return Err(UserSkillPackagerError::InvalidSlug(format!(
+            "Skill slug '{slug}' is reserved for first-party host integrations and cannot be self-registered via /import-repo"
+        )));
+    }
 
     validate_import_repo_ssrf(&req.repo_source_url)?;
 

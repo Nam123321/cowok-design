@@ -8,8 +8,8 @@ const MAX_PROVIDER_ID_LEN = 64;
 const MAX_MODEL_ID_LEN = 128;
 const MAX_PROMPT_LEN = 120_000;
 const MIN_TIMEOUT_MS = 500;
-const MAX_TIMEOUT_MS = 180_000;
-const DEFAULT_TIMEOUT_MS = 180_000;
+const MAX_TIMEOUT_MS = 300_000;
+const DEFAULT_TIMEOUT_MS = 240_000;
 const SAFE_SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
 const SAFE_MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/;
 
@@ -137,7 +137,7 @@ export const CliAdapterStatusSchema = z
     authenticated: z.boolean(),
     sandboxReady: z.boolean(),
     supportsMcpConfig: z.boolean(),
-    defaultModel: z.string().min(1),
+    defaultModel: z.string(),
     status: z.string().min(1),
     authReason: z.string().optional(),
   })

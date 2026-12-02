@@ -39,9 +39,15 @@ use spec_registry::{
 use uuid::Uuid;
 
 use super::bot_fleet::{load_tenant_byok_credentials, shared_cooldown_tracker};
+use super::decision::execute_workflow_decision_cascade_and_audit;
 use super::legacy_specs::verify_anti_idor_with_caller;
 use super::models_registry::load_tenant_model_registry;
 use super::skills_catalog::load_or_discover_catalog;
+use super::support_telemetry::{
+    classify_visibility_bucket, increment_learn_cards_applied_count_nonblocking,
+    record_harness_usage_events_nonblocking, HarnessSessionDiagDelta, HarnessUsageEventInput,
+};
+use super::telemetry_pii::{record_activity_rollup_nonblocking, resolve_telemetry_host_client};
 use super::DaemonAppState;
 use crate::daemon_auth::{
     is_valid_superadmin_bearer, FlowPrincipal, LegacyAuthKind, VerifiedLegacyIngress,
@@ -726,11 +732,7 @@ async fn fetch_project_screen_title_async(
     .flatten()
 }
 
-fn default_live_canvas_html(
-    screen_id: &str,
-    ff_id: &str,
-    title_override: Option<&str>,
-) -> String {
+fn default_live_canvas_html(screen_id: &str, ff_id: &str, title_override: Option<&str>) -> String {
     let safe_screen = escape_html_attr(screen_id);
     let safe_ff = escape_html_attr(ff_id);
     let title_raw = title_override
@@ -848,9 +850,9 @@ fn map_live_op_kind_to_v19(op_kind: &str) -> &'static str {
 
 pub const COWOK_HOST_CAPABILITY_MAP: &str = "\
 [COWOK_HOST_ENVIRONMENT]
-You operate inside the `cowok-design` Visual Harness Workbench (2D Multi-Page Userflow DAG, Live Interactive Sandbox Preview, Multi-Agent Design Tournament, UX Pattern Lock, Visual QC Audit, 12-Lesson Library & Landing Motion Recipes, and Final Multi-Page Handoff Compiler).
+You operate inside the `cowok-design` Visual Harness Workbench (2D Multi-Page Userflow DAG, Live Interactive Sandbox Preview, Multi-Agent Design Tournament, UX Pattern Lock, Visual QC Audit, 15-Lesson Library & Landing Motion Recipes, and Final Multi-Page Handoff Compiler).
 Rules:
-1. Autonomous JIT Tools (NEVER ask the user to mention 'MCP' or tool names): Proactively call `cowok_project_context` when grounding on product brief/brand, `cowok_discover` to search deferred tools (`cowok_qc_audit`, `cowok_export_and_specs`, `cowok_submit_feedback`) or any of the 12 craft lessons & landing-motion recipes, and call `cowok_userflow_graph` / `cowok_screen_studio` / `cowok_brand_and_patterns` directly when the user wants to create or modify userflows, screens, patterns, or brand directions.
+1. Autonomous JIT Tools (NEVER ask the user to mention 'MCP' or tool names): Proactively call `cowok_project_context` when grounding on product brief/brand, `cowok_discover` to search deferred tools (`cowok_qc_audit`, `cowok_export_and_specs`, `cowok_submit_feedback`) or any of the 15 craft lessons & landing-motion recipes, and call `cowok_userflow_graph` / `cowok_screen_studio` / `cowok_brand_and_patterns` directly when the user wants to create or modify userflows, screens, patterns, or brand directions.
 2. Natural Product Strategy & Clean Formatting: Lead with conversational clarity and Socratic discovery (zero internal jargon like SSOT/OKLCH/BYOS in user-facing copy). Put each bullet (`- `) or numbered point (`1. `) on its own line. Put complete HTML5 prototypes strictly inside one fenced ```html ... ``` code block (never dump raw markup/CSS inline in prose).
 3. Phase 1 E2E Closure: Architect complete multi-page flows with separate modal/popup nodes and clickable links (`data-cowok-nav=\"<screenId>\"`, flowing only to end states with 0 forward CTAs).";
 
@@ -992,6 +994,141 @@ pub struct SkillTraceSummary {
     pub prompt_mode: String,
 }
 
+fn select_and_load_jit_lessons(
+    state: &DaemonAppState,
+    project_workspace_root: Option<&Path>,
+    user_turn: &str,
+    jit_tier3: &mut Vec<(String, String, String)>,
+) -> Vec<String> {
+    let mut candidate_roots = vec![super::skills_catalog::resolve_catalog_repo_root(state)];
+    if let Some(ws) = project_workspace_root {
+        if !candidate_roots.iter().any(|r| r == ws) {
+            candidate_roots.push(ws.to_path_buf());
+        }
+    }
+    if let Some(manifest_root) = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+    {
+        if !candidate_roots.iter().any(|r| r == &manifest_root) {
+            candidate_roots.push(manifest_root);
+        }
+    }
+
+    let mut chosen_root: Option<PathBuf> = None;
+    let mut all_lessons = Vec::new();
+    for root in candidate_roots {
+        let discovered = plugin_host::discover_design_lessons(&root);
+        if !discovered.is_empty() {
+            chosen_root = Some(root);
+            all_lessons = discovered;
+            break;
+        }
+    }
+    let Some(lessons_root) = chosen_root else {
+        return Vec::new();
+    };
+
+    let turn_lower = user_turn.to_ascii_lowercase();
+    let mut scored: Vec<(i32, plugin_host::DesignLessonSummary)> = all_lessons
+        .into_iter()
+        .map(|lesson| {
+            let mut score = 0i32;
+            let hay = format!(
+                "{} {} {} {} {}",
+                lesson.slug,
+                lesson.title,
+                lesson.description,
+                lesson.stage_affinity,
+                lesson.rel_path
+            )
+            .to_ascii_lowercase();
+            for token in turn_lower
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| w.len() >= 3)
+            {
+                if hay.contains(token) {
+                    score += 3;
+                }
+            }
+            if (turn_lower.contains("sketch")
+                || turn_lower.contains("wireframe")
+                || turn_lower.contains("userflow")
+                || turn_lower.contains("luồng")
+                || turn_lower.contains("phác thảo"))
+                && (lesson.slug.starts_with("01-") || lesson.slug.starts_with("04-"))
+            {
+                score += 8;
+            }
+            if (turn_lower.contains("taste")
+                || turn_lower.contains("style")
+                || turn_lower.contains("tournament")
+                || turn_lower.contains("creative")
+                || turn_lower.contains("sáng tạo")
+                || turn_lower.contains("phong cách")
+                || turn_lower.contains("gu"))
+                && (lesson.slug.starts_with("05-")
+                    || lesson.slug.starts_with("06-")
+                    || lesson.slug.starts_with("14-")
+                    || lesson.slug.starts_with("15-"))
+            {
+                score += 8;
+            }
+            if (turn_lower.contains("landing")
+                || turn_lower.contains("hero")
+                || turn_lower.contains("saas")
+                || turn_lower.contains("commerce")
+                || turn_lower.contains("thương mại")
+                || turn_lower.contains("website")
+                || turn_lower.contains("giới thiệu")
+                || turn_lower.contains("motion"))
+                && (lesson.slug.starts_with("02-")
+                    || lesson.slug.starts_with("07-")
+                    || lesson.slug.starts_with("08-")
+                    || lesson.slug.starts_with("14-")
+                    || lesson.slug.starts_with("15-"))
+            {
+                score += 8;
+            }
+            if (turn_lower.contains("dashboard")
+                || turn_lower.contains("chart")
+                || turn_lower.contains("kpi")
+                || turn_lower.contains("telemetry")
+                || turn_lower.contains("qc")
+                || turn_lower.contains("a11y"))
+                && (lesson.slug.starts_with("11-") || lesson.slug.starts_with("12-"))
+            {
+                score += 8;
+            }
+            if lesson.slug.starts_with("01-")
+                || lesson.slug.starts_with("04-")
+                || lesson.slug.starts_with("05-")
+            {
+                score += 1;
+            }
+            (score, lesson)
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.slug.cmp(&b.1.slug)));
+
+    let mut lessons_loaded = Vec::new();
+    for (_, lesson) in scored.into_iter().take(3) {
+        if let Ok((_meta, body)) =
+            plugin_host::read_design_lesson_by_slug(&lessons_root, &lesson.slug)
+        {
+            let clipped: String = body.chars().take(2800).collect();
+            lessons_loaded.push(lesson.slug.clone());
+            jit_tier3.push((
+                "design-craft-lesson".to_string(),
+                format!("lessons/{}.md", lesson.slug),
+                clipped,
+            ));
+        }
+    }
+    lessons_loaded
+}
+
 /// Compiles a 2-Breakpoint Cache-Safe prompt (`Story 08.7 AC-02`) backed by the cached
 /// `UnifiedSkillCatalog`, real `DESIGN.md`/`tokens.css` hash, canonical tool schemas,
 /// and the active model's `context_window` from the tenant's dynamic `ModelRegistry`,
@@ -1019,12 +1156,16 @@ pub fn compile_orchestrator_turn_prompt_with_trace(
     let mut jit_tier2 = Vec::with_capacity(matched.len());
     let mut jit_tier3 = Vec::new();
     let mut activated_skills = Vec::with_capacity(matched.len());
+    let mut applied_learn_cards = Vec::new();
     for m in &matched {
         let mut tier2_loaded = false;
         let mut tier3_refs_loaded = 0usize;
         if let Ok(body) = catalog.load_tier2_skill_body(&m.skill_id) {
             jit_tier2.push((m.skill_id.clone(), body));
             tier2_loaded = true;
+            if m.skill_id.starts_with("learn:") {
+                applied_learn_cards.push(m.skill_id.clone());
+            }
         }
         if let Some(entry) = catalog.get(&m.skill_id) {
             for ref_path in entry.reference_paths.iter().take(2) {
@@ -1050,80 +1191,13 @@ pub fn compile_orchestrator_turn_prompt_with_trace(
         "host-capability-map.md".to_string(),
         COWOK_HOST_CAPABILITY_MAP.to_string(),
     ));
-    let mut lessons_loaded = Vec::new();
-    let repo_root = super::skills_catalog::resolve_catalog_repo_root(state);
-    let lessons_dir = repo_root.join("packages/builtin-skills/design-craft/lessons");
-    if lessons_dir.is_dir() {
-        let turn_lower = user_turn.to_ascii_lowercase();
-        let all_lessons = plugin_host::discover_design_lessons(&lessons_dir);
-        let mut scored: Vec<(i32, plugin_host::DesignLessonSummary)> = all_lessons
-            .into_iter()
-            .map(|lesson| {
-                let mut score = 0i32;
-                let hay = format!("{} {} {}", lesson.slug, lesson.title, lesson.rel_path)
-                    .to_ascii_lowercase();
-                for token in turn_lower
-                    .split(|c: char| !c.is_alphanumeric())
-                    .filter(|w| w.len() >= 3)
-                {
-                    if hay.contains(token) {
-                        score += 3;
-                    }
-                }
-                if (turn_lower.contains("sketch")
-                    || turn_lower.contains("wireframe")
-                    || turn_lower.contains("userflow")
-                    || turn_lower.contains("luồng")
-                    || turn_lower.contains("phác thảo"))
-                    && (lesson.slug.starts_with("01-") || lesson.slug.starts_with("04-"))
-                {
-                    score += 8;
-                }
-                if (turn_lower.contains("taste")
-                    || turn_lower.contains("style")
-                    || turn_lower.contains("tournament")
-                    || turn_lower.contains("phong cách")
-                    || turn_lower.contains("gu"))
-                    && (lesson.slug.starts_with("05-") || lesson.slug.starts_with("06-"))
-                {
-                    score += 8;
-                }
-                if (turn_lower.contains("landing")
-                    || turn_lower.contains("hero")
-                    || turn_lower.contains("saas")
-                    || turn_lower.contains("commerce")
-                    || turn_lower.contains("thương mại")
-                    || turn_lower.contains("website")
-                    || turn_lower.contains("giới thiệu")
-                    || turn_lower.contains("motion"))
-                    && (lesson.slug.starts_with("02-")
-                        || lesson.slug.starts_with("07-")
-                        || lesson.slug.starts_with("08-"))
-                {
-                    score += 8;
-                }
-                if lesson.slug.starts_with("01-")
-                    || lesson.slug.starts_with("04-")
-                    || lesson.slug.starts_with("05-")
-                {
-                    score += 1;
-                }
-                (score, lesson)
-            })
-            .collect();
-        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.slug.cmp(&b.1.slug)));
-        for (_, lesson) in scored.into_iter().take(2) {
-            if let Ok((_meta, body)) = plugin_host::read_design_lesson_by_slug(&lessons_dir, &lesson.slug) {
-                let clipped: String = body.chars().take(2800).collect();
-                lessons_loaded.push(lesson.slug.clone());
-                jit_tier3.push((
-                    "design-craft-lesson".to_string(),
-                    format!("lessons/{}.md", lesson.slug),
-                    clipped,
-                ));
-            }
-        }
-    }
+    let lessons_loaded = select_and_load_jit_lessons(state, Some(ws), user_turn, &mut jit_tier3);
+    increment_learn_cards_applied_count_nonblocking(
+        state.registry.pool(),
+        tenant_id,
+        project_id,
+        &applied_learn_cards,
+    );
     let tier2_loaded_count = jit_tier2.len();
     let tier3_ref_count = jit_tier3.len();
     let design_tokens_hash = compute_workspace_design_tokens_sha256(ws);
@@ -1162,8 +1236,9 @@ pub fn compile_orchestrator_turn_prompt(
     user_turn: &str,
     history: Vec<ConversationTurn>,
 ) -> (String, CompiledTwoBreakpointPrompt) {
-    let (sha, compiled, _) =
-        compile_orchestrator_turn_prompt_with_trace(state, tenant_id, project_id, user_turn, history);
+    let (sha, compiled, _) = compile_orchestrator_turn_prompt_with_trace(
+        state, tenant_id, project_id, user_turn, history,
+    );
     (sha, compiled)
 }
 
@@ -1175,15 +1250,19 @@ fn compile_orchestrator_turn_prompt_with_context(
     user_turn: &str,
     history: Vec<ConversationTurn>,
     context_window_tokens: usize,
-) -> (String, CompiledTwoBreakpointPrompt) {
+) -> (String, CompiledTwoBreakpointPrompt, Vec<String>) {
     let catalog = load_or_discover_catalog(state, tenant_id, Some(project_id), false);
     let catalog_sha = catalog.catalog_sha256().to_string();
     let matched = catalog.route_skills_multilingual(user_turn, 3);
     let mut jit_tier2 = Vec::with_capacity(matched.len());
     let mut jit_tier3 = Vec::new();
+    let mut applied_learn_cards = Vec::new();
     for m in &matched {
         if let Ok(body) = catalog.load_tier2_skill_body(&m.skill_id) {
             jit_tier2.push((m.skill_id.clone(), body));
+            if m.skill_id.starts_with("learn:") {
+                applied_learn_cards.push(m.skill_id.clone());
+            }
         }
         if let Some(entry) = catalog.get(&m.skill_id) {
             for ref_path in entry.reference_paths.iter().take(2) {
@@ -1193,6 +1272,23 @@ fn compile_orchestrator_turn_prompt_with_context(
             }
         }
     }
+    increment_learn_cards_applied_count_nonblocking(
+        state.registry.pool(),
+        tenant_id,
+        project_id,
+        &applied_learn_cards,
+    );
+    jit_tier3.push((
+        "cowok-host".to_string(),
+        "host-capability-map.md".to_string(),
+        COWOK_HOST_CAPABILITY_MAP.to_string(),
+    ));
+    let lessons_loaded = select_and_load_jit_lessons(
+        state,
+        Some(project_workspace_root),
+        user_turn,
+        &mut jit_tier3,
+    );
     let design_tokens_hash = compute_workspace_design_tokens_sha256(project_workspace_root);
     let compiled = compile_two_breakpoint_prompt(&TwoBreakpointPromptInput {
         system_identity: "cowok-host-spine (Zero-Hardcode 2-Breakpoint AI Harness)".to_string(),
@@ -1206,7 +1302,7 @@ fn compile_orchestrator_turn_prompt_with_context(
         user_turn: user_turn.to_string(),
         context_window_tokens,
     });
-    (catalog_sha, compiled)
+    (catalog_sha, compiled, lessons_loaded)
 }
 
 /// `POST /api/v1/orchestrator/chat`
@@ -1325,7 +1421,7 @@ pub async fn handle_orchestrator_chat(
 
     // Compile the 2-breakpoint prompt BEFORE `route_three_lane(...)` using cached UnifiedSkillCatalog,
     // real SQLite session message history, real DESIGN.md/tokens.css hash, and tenant ModelRegistry.
-    let (catalog_sha256, compiled_prompt, tenant_model_registry) = {
+    let (catalog_sha256, compiled_prompt, lessons_loaded, tenant_model_registry) = {
         let st = state.clone();
         let tid = tenant_id.clone();
         let pid = normalized_project_id.clone();
@@ -1341,31 +1437,73 @@ pub async fn handle_orchestrator_chat(
                 .map(|m| m.context_window)
                 .unwrap_or(200_000);
             let history = load_session_conversation_history(&st, &tid, &pid, &sid);
-            let (csha, compiled) = compile_orchestrator_turn_prompt_with_context(
+            let (csha, compiled, lessons) = compile_orchestrator_turn_prompt_with_context(
                 &st, &tid, &pid, &ws, &msg, history, ctx_win,
             );
-            (csha, compiled, models)
+            (csha, compiled, lessons, models)
         })
         .await
         {
-            Ok((csha, compiled, models)) => (Some(csha), Some(compiled), models),
-            Err(_) => (None, None, Vec::new()),
+            Ok((csha, compiled, lessons, models)) => (Some(csha), Some(compiled), lessons, models),
+            Err(_) => (None, None, Vec::new(), Vec::new()),
         }
     };
+
+    // Story 16.3 Point 1: JIT Capability Arbitration via DecisionCascadeClient (respects local_only, <= 2.5s, writes V21 decision_audit_log)
+    let jit_candidates: Vec<domain::decision::DecisionCandidate> = compiled_prompt
+        .as_ref()
+        .map(|cp| {
+            cp.activated_skills
+                .iter()
+                .enumerate()
+                .map(|(idx, sid)| domain::decision::DecisionCandidate {
+                    id: sid.clone(),
+                    label: sid.clone(),
+                    text: format!("JIT skill capability {sid}"),
+                    de_score_bps: (9_000u32).saturating_sub((idx as u32) * 500),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let jit_verdict = execute_workflow_decision_cascade_and_audit(
+        &state,
+        &tenant_id,
+        &normalized_project_id,
+        CascadeStage::Decision1,
+        message,
+        &format!(
+            "jit_capability_arbitration lessons={} skills={}",
+            lessons_loaded.join(","),
+            compiled_prompt
+                .as_ref()
+                .map(|c| c.activated_skills.join(","))
+                .unwrap_or_default()
+        ),
+        catalog_sha256.as_deref().unwrap_or(""),
+        jit_candidates,
+        1,
+    )
+    .await;
 
     let orchestrator = match lane_preview {
         OrchestratorLane::Lane1DecisionCascade => {
             let vault_state = state.clone();
             let tid_vault = tenant_id.clone();
-            let creds = tokio::task::spawn_blocking(move || {
+            let pid_vault = normalized_project_id.clone();
+            let (creds, policy) = tokio::task::spawn_blocking(move || {
                 let (c, _) = load_tenant_byok_credentials(&vault_state, &tid_vault);
-                c
+                let p = super::decision::load_persisted_decision_policy(
+                    &vault_state,
+                    &tid_vault,
+                    &pid_vault,
+                );
+                (c, p)
             })
             .await
             .unwrap_or_default();
             let creds_arc = Arc::new(creds);
             CowokOrchestrator::with_decision_client(
-                DecisionCascadeClient::new()
+                DecisionCascadeClient::from_policy(policy)
                     .with_vault_lookup(Arc::new(move |_tid: &str| (*creds_arc).clone())),
             )
             .with_model_registry(tenant_model_registry)
@@ -1704,6 +1842,107 @@ pub async fn handle_orchestrator_chat(
         route_out
     };
 
+    let mut telemetry_events = Vec::new();
+    let lat_ms = route_out.latency_ms as i64;
+    let tok_in = compiled_prompt
+        .as_ref()
+        .map(|c| c.estimated_total_tokens as i64)
+        .unwrap_or(0);
+    let cached_tok = compiled_prompt
+        .as_ref()
+        .map(|c| c.zone1_tokens as i64)
+        .unwrap_or(0);
+    if let Some(ref compiled) = compiled_prompt {
+        for (idx, sid) in compiled.activated_skills.iter().enumerate() {
+            let emit_turn_tokens = idx == 0;
+            telemetry_events.push(HarnessUsageEventInput {
+                tenant_id: tenant_id.clone(),
+                project_id: normalized_project_id.clone(),
+                session_id: safe_session_id.clone(),
+                stage_name: "DISCOVER".to_string(),
+                entity_kind: if sid.starts_with("learn:") {
+                    "lesson".to_string()
+                } else {
+                    "skill".to_string()
+                },
+                entity_id: sid.clone(),
+                visibility_bucket: classify_visibility_bucket(sid).to_string(),
+                jit_hit_kind: "first_try_hit".to_string(),
+                applied_to_output: 1,
+                tokens_in: if emit_turn_tokens { tok_in } else { 0 },
+                tokens_out: if emit_turn_tokens {
+                    route_out.token_cost as i64
+                } else {
+                    0
+                },
+                cached_tokens: if emit_turn_tokens { cached_tok } else { 0 },
+                latency_ms: lat_ms,
+            });
+        }
+    }
+    for lesson_slug in &lessons_loaded {
+        telemetry_events.push(HarnessUsageEventInput {
+            tenant_id: tenant_id.clone(),
+            project_id: normalized_project_id.clone(),
+            session_id: safe_session_id.clone(),
+            stage_name: "DISCOVER".to_string(),
+            entity_kind: "lesson".to_string(),
+            entity_id: lesson_slug.clone(),
+            visibility_bucket: classify_visibility_bucket(lesson_slug).to_string(),
+            jit_hit_kind: "first_try_hit".to_string(),
+            applied_to_output: 1,
+            tokens_in: 0,
+            tokens_out: 0,
+            cached_tokens: 0,
+            latency_ms: lat_ms,
+        });
+    }
+    let tier_used_str = jit_verdict
+        .as_ref()
+        .map(|v| v.tier_used.as_db_str().to_string())
+        .unwrap_or_else(|| "LOCAL_FTS5_BM25".to_string());
+    let cache_bp = if tok_in > 0 {
+        ((cached_tok.saturating_mul(10_000)) / tok_in).clamp(0, 10_000)
+    } else {
+        0
+    };
+    record_harness_usage_events_nonblocking(
+        state.registry.pool(),
+        telemetry_events,
+        Some(HarnessSessionDiagDelta {
+            session_id: safe_session_id.clone(),
+            tenant_id: tenant_id.clone(),
+            project_id: normalized_project_id.clone(),
+            adapter_kind: "orchestrator_chat".to_string(),
+            model_family: "cowok_router".to_string(),
+            decision_tier_used: tier_used_str,
+            delta_turns: 1,
+            delta_drift_turns: 0,
+            delta_drift_steps: 0,
+            delta_groping_count: 0,
+            delta_user_correction_turns: 0,
+            delta_qc_retry_count: 0,
+            cache_hit_ratio_bp: cache_bp,
+            is_stateless_cli_probe: false,
+        }),
+    );
+    let tx_type = if route_out.lane == OrchestratorLane::Lane2OpcFleet
+        || req.command_kind == OrchestratorCommandKind::ApplyLiveSpec
+    {
+        "ui_generate"
+    } else {
+        "chat_turn"
+    };
+    let telemetry_host = resolve_telemetry_host_client(&headers, "workbench");
+    record_activity_rollup_nonblocking(
+        state.registry.pool(),
+        tx_type,
+        1,
+        lat_ms,
+        false,
+        &telemetry_host,
+    );
+
     let mut resp = ok_response(
         OrchestratorChatData {
             lane: route_out.lane,
@@ -1733,6 +1972,11 @@ pub async fn handle_orchestrator_chat(
             if let Ok(val) = HeaderValue::from_str(&skills_hdr) {
                 resp.headers_mut().insert("x-cowok-activated-skills", val);
             }
+        }
+    }
+    if !lessons_loaded.is_empty() {
+        if let Ok(val) = HeaderValue::from_str(&lessons_loaded.join(",")) {
+            resp.headers_mut().insert("x-cowok-lessons-loaded", val);
         }
     }
     resp
@@ -1931,10 +2175,7 @@ pub async fn handle_orchestrator_live_patch(
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .unwrap_or_else(|| undo.screen_id.clone());
-        let prev_html_raw = match undo
-            .restored_html_snapshot
-            .filter(|s| !s.trim().is_empty())
-        {
+        let prev_html_raw = match undo.restored_html_snapshot.filter(|s| !s.trim().is_empty()) {
             Some(snap) => snap,
             None => {
                 let screen_title = fetch_project_screen_title_async(
@@ -1944,11 +2185,7 @@ pub async fn handle_orchestrator_live_patch(
                     resolved_screen_id.clone(),
                 )
                 .await;
-                default_live_canvas_html(
-                    &resolved_screen_id,
-                    "stage-root",
-                    screen_title.as_deref(),
-                )
+                default_live_canvas_html(&resolved_screen_id, "stage-root", screen_title.as_deref())
             }
         };
         let prev_html =
@@ -2367,7 +2604,8 @@ async fn fetch_latest_or_default_canvas_html_async(
         {
             return snap;
         }
-        let title = resolve_project_screen_title_on_conn(&conn, &tenant_id, &project_id, &screen_id);
+        let title =
+            resolve_project_screen_title_on_conn(&conn, &tenant_id, &project_id, &screen_id);
         default_live_canvas_html(&screen_id, &ff_id, title.as_deref())
     })
     .await

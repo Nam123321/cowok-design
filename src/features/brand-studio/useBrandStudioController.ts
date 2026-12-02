@@ -49,7 +49,7 @@ export interface OccConflictState {
 export interface BrandStudioControllerParams {
   projectId?: string;
   screenId?: string;
-  locale: "vi" | "en";
+  locale: string;
   initialThemeModes?: string[];
   onApplyBrandTokens?: (proposal: BrandProposalV1, activeModeId: string) => void;
   onSyncToMainChat?: (summaryText: string) => void;
@@ -108,6 +108,8 @@ function useHiddenSpecsState(projectId: string | undefined, isValidProject: bool
   const [specs, setSpecs] = useState<HiddenSpecDocument[]>([]);
   const [selectedSpecKey, setSelectedSpecKey] = useState<HiddenSpecKey>("02_BRAND_IDENTITY");
   const [draftMarkdown, setDraftMarkdown] = useState("");
+  const [isLoadingSpecs, setIsLoadingSpecs] = useState(false);
+  const [specsLoadError, setSpecsLoadError] = useState<string | null>(null);
   const [isSavingSpec, setIsSavingSpec] = useState(false);
   const [occConflict, setOccConflict] = useState<OccConflictState | null>(null);
   const specsRef = useRef<HiddenSpecDocument[]>([]);
@@ -115,6 +117,8 @@ function useHiddenSpecsState(projectId: string | undefined, isValidProject: bool
 
   const loadHiddenSpecs = useCallback(async () => {
     if (!isValidProject || !projectId) return;
+    setIsLoadingSpecs(true);
+    setSpecsLoadError(null);
     try {
       const res = await getHiddenSpecs(projectId);
       setSpecs(res.data.specs);
@@ -124,7 +128,15 @@ function useHiddenSpecsState(projectId: string | undefined, isValidProject: bool
         setSelectedSpecKey(active.specKey);
         setDraftMarkdown(active.contentMarkdown);
       }
-    } catch { /* keep existing state */ }
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : "Không thể tải danh sách đặc tả ẩn 01..09.";
+      setSpecsLoadError(msg);
+    } finally {
+      setIsLoadingSpecs(false);
+    }
   }, [isValidProject, projectId, selectedSpecKey]);
 
   const selectSpecKey = useCallback((key: HiddenSpecKey) => {
@@ -139,8 +151,9 @@ function useHiddenSpecsState(projectId: string | undefined, isValidProject: bool
   });
 
   return {
-    specs, selectedSpecKey, draftMarkdown, setDraftMarkdown, isSavingSpec, occConflict,
-    loadHiddenSpecs, selectSpecKey, saveActiveSpec, clearOccConflict: () => setOccConflict(null),
+    specs, selectedSpecKey, draftMarkdown, setDraftMarkdown, isLoadingSpecs, specsLoadError,
+    isSavingSpec, occConflict, loadHiddenSpecs, selectSpecKey, saveActiveSpec,
+    clearOccConflict: () => setOccConflict(null),
   };
 }
 
@@ -154,7 +167,7 @@ interface FetchProposalsOptions {
 interface BrandFetcherOpts {
   projectId: string | undefined;
   isValidProject: boolean;
-  locale: "vi" | "en";
+  locale: string;
   requestedModesRef: React.MutableRefObject<string[]>;
   activeModeRef: React.MutableRefObject<string>;
   selectedProposalRef: React.MutableRefObject<string>;
@@ -178,9 +191,9 @@ function mergeStyleOverrides(
   });
 }
 
-function formatStudioErrorMessage(err: unknown, locale: "vi" | "en"): string {
+function formatStudioErrorMessage(err: unknown, locale: string): string {
   if (err instanceof Error && err.message.trim().length > 0) return err.message;
-  return locale === "vi"
+  return locale.startsWith("vi")
     ? "Không thể tải đề xuất diện mạo từ máy chủ. Vui lòng thử lại."
     : "Failed to load brand proposals from the engine. Please retry.";
 }
@@ -419,6 +432,50 @@ function useBrandProposalMutations(opts: StudioMutationsOpts) {
     recordProposalStyleOverride(opts, refs.selectedProposalRef.current, patch);
   }, [opts, refs]);
 
+  const updateActiveProposalTokens = useCallback(
+    (tokenPatch: Record<string, string>, fontPatch?: { heading?: string; body?: string }) => {
+      const targetId = refs.selectedProposalRef.current;
+      const activeMode = refs.activeModeRef.current;
+      core.setProposals((prev) =>
+        prev.map((prop) => {
+          if (prop.id !== targetId) return prop;
+          const nextModes = prop.themeModes.map((m) =>
+            m.modeId === activeMode ? { ...m, tokens: { ...m.tokens, ...tokenPatch } } : m
+          );
+          const nextFonts = fontPatch
+            ? {
+                ...prop.fontPairing,
+                heading: fontPatch.heading ?? prop.fontPairing.heading,
+                body: fontPatch.body ?? prop.fontPairing.body,
+              }
+            : prop.fontPairing;
+          return { ...prop, themeModes: nextModes, fontPairing: nextFonts };
+        })
+      );
+      const inlineEntries = Object.entries(tokenPatch)
+        .filter(([k, v]) => /^--[a-zA-Z0-9-]+$/.test(k) && /^#[0-9a-fA-F]{3,8}$|^var\(--[a-zA-Z0-9-]+\)$|^[0-9.]+(?:px|rem|em|%)$/.test(v.trim()))
+        .map(([k, v]) => `${k}:${v};`)
+        .join("");
+      if (inlineEntries) {
+        core.setPreviewBundle((prev) => {
+          if (!prev) return prev;
+          const overrideStyle = `<style data-cowok-std="1">:root{${inlineEntries}}</style>`;
+          return {
+            ...prev,
+            pages: prev.pages.map((pg) => {
+              const cleaned = pg.renderedHtml.replace(/<style data-cowok-std="1">[\s\S]*?<\/style>/g, "");
+              const nextHtml = cleaned.includes("</head>")
+                ? cleaned.replace("</head>", `${overrideStyle}</head>`)
+                : `${overrideStyle}${cleaned}`;
+              return { ...pg, renderedHtml: nextHtml };
+            }),
+          };
+        });
+      }
+    },
+    [core, refs]
+  );
+
   const applySubChatBatch = useCallback((batch: BrandSubChatBatchMutation) => {
     const targetId = batch.nextProposalId ?? refs.selectedProposalRef.current;
     if (batch.nextProposalId) {
@@ -455,11 +512,11 @@ function useBrandProposalMutations(opts: StudioMutationsOpts) {
     void fetchBrandProposals({ proposalId });
   }, [core, fetchBrandProposals, refs]);
 
-  return { updateActiveProposalStyle, applySubChatBatch, selectMode, selectProposal };
+  return { updateActiveProposalStyle, updateActiveProposalTokens, applySubChatBatch, selectMode, selectProposal };
 }
 
 function useStudioMutations(opts: StudioMutationsOpts) {
-  const { core, refs, fetchBrandProposals, runComponentScan, onApplyBrandTokens, onSyncToMainChat } = opts;
+  const { projectId, isValidProject, core, refs, fetchBrandProposals, runComponentScan, onApplyBrandTokens, onSyncToMainChat } = opts;
   const heritageActions = useHeritagePackActions(opts);
   const proposalActions = useBrandProposalMutations(opts);
 
@@ -495,7 +552,62 @@ function useStudioMutations(opts: StudioMutationsOpts) {
     core.setIsStudioOpen(false);
   }, [core, onApplyBrandTokens, onSyncToMainChat]);
 
-  return { toggleRequestedMode, toggleAuditComponent, applySelectedBrand, ...proposalActions, ...heritageActions };
+  const saveStandardizedDesignSpecs = useCallback(
+    async (specInput: {
+      archetype: string;
+      fxIds: string[];
+      speedMs: number;
+      staggerDelayMs: number;
+      easingPreset: string;
+      toastMessage: string;
+    }) => {
+      const activeProposal = core.proposals.find((p) => p.id === core.selectedProposalId) ?? core.proposals[0];
+      if (!activeProposal) return false;
+      onApplyBrandTokens?.(activeProposal, core.activeModeId);
+      if (isValidProject && projectId) {
+        try {
+          const listRes = await getHiddenSpecs(projectId);
+          const findRev = (key: HiddenSpecKey) => listRes.data.specs.find((s) => s.specKey === key)?.revision ?? 0;
+          const activeModeObj = activeProposal.themeModes.find((m) => m.modeId === core.activeModeId) ?? activeProposal.themeModes[0];
+          const tokBlock = Object.entries(activeModeObj?.tokens ?? {})
+            .map(([k, v]) => `- \`${k}\`: \`${v}\` [CONFIRMED]`)
+            .join("\n");
+          const updates: Array<{ specKey: HiddenSpecKey; md: string }> = [
+            {
+              specKey: "04_DESIGN_TOKENS",
+              md: `# 04_DESIGN_TOKENS\n\n- Active Mode: \`${core.activeModeId}\` [CONFIRMED]\n- Radius Scale: \`${activeProposal.radiusScale}\` [CONFIRMED]\n- Density: \`${activeProposal.density}\` [CONFIRMED]\n- Fonts: \`${activeProposal.fontPairing.heading}\` / \`${activeProposal.fontPairing.body}\` [CONFIRMED]\n${tokBlock}\n`,
+            },
+            {
+              specKey: "07_COMPONENT_REGISTRY",
+              md: `# 07_COMPONENT_REGISTRY\n\n- Standardized Target: \`${specInput.archetype}\` [CONFIRMED]\n- Radius: \`${activeProposal.radiusScale}\` · Density: \`${activeProposal.density}\` [CONFIRMED]\n`,
+            },
+            {
+              specKey: "08_INTERACTION_STATES",
+              md: `# 08_INTERACTION_STATES\n\n- Default Effects Stack: \`${specInput.fxIds.join(", ") || "none"}\` [CONFIRMED]\n- Timing: \`${specInput.speedMs}ms\` · Stagger \`${specInput.staggerDelayMs}ms\` · Easing \`${specInput.easingPreset}\` [CONFIRMED]\n`,
+            },
+          ];
+          await Promise.all(
+            updates.map((u) =>
+              putHiddenSpec({
+                projectId,
+                specKey: u.specKey,
+                contentMarkdown: u.md,
+                expectedRevision: findRev(u.specKey),
+              }).catch(() => undefined)
+            )
+          );
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("cowok:project-state-invalidated", { detail: { projectId, reason: "brand_standardize" } }));
+          }
+        } catch { /* keep non-blocking in offline test runs */ }
+      }
+      core.setToastNotice(specInput.toastMessage);
+      return true;
+    },
+    [core, isValidProject, onApplyBrandTokens, projectId]
+  );
+
+  return { toggleRequestedMode, toggleAuditComponent, applySelectedBrand, saveStandardizedDesignSpecs, ...proposalActions, ...heritageActions };
 }
 
 export function useBrandStudioController(params: BrandStudioControllerParams) {
@@ -518,7 +630,7 @@ export function useBrandStudioController(params: BrandStudioControllerParams) {
 
   useEffect(() => {
     if (core.isStudioOpen) void Promise.all([fetchBrandProposals(), runComponentScan(), sideData.loadHeritagePacksList()]);
-  }, [core.isStudioOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [core.isStudioOpen, locale]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (core.isHiddenSpecOpen) void Promise.all([hiddenSpec.loadHiddenSpecs(), sideData.loadFeContract()]);

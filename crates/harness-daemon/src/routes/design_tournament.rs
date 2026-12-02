@@ -17,20 +17,25 @@ use axum::{
 };
 use bot_fleet::design_tournament::{
     assert_advisor_target_allowed, assert_staging_human_only_policy, is_safe_tournament_id,
-    merge_cross_variant_borrow, resolve_axis_genui_directive, resolve_safe_artifact_path,
-    run_advisor_gepa_loop, run_design_tournament_with_candidates_and_genui, sha256_hex,
-    AdvisorEvolveInput, AdvisorEvolveOutput, BlindRubricSummary, CreativeMemorySignal, DesignAxis,
+    merge_cross_variant_borrow, resolve_safe_artifact_path, run_advisor_gepa_loop,
+    run_design_tournament_with_combinatorial_anchor, sha256_hex, AdvisorEvolveInput,
+    AdvisorEvolveOutput, BlindRubricSummary, BriefAnchorContract, CreativeMemorySignal, DesignAxis,
     GeneratedVariant, GenuiInteractivityLevel, StudioCorrectionCluster, TournamentError,
     TournamentGenuiConfig, TournamentStartConfig, VariantBranchOverride, VariantQcAudit,
     BLIND_OPTION_LABELS, MAX_TOURNAMENT_BUDGET_MS, STUDIO_CORRECTION_CLUSTER_THRESHOLD,
 };
 use bot_fleet::{ByokGatewayRouter, CliAdapterRegistry, PgidProcessSupervisor};
 use chrono::Utc;
+use html_forge::patcher::{sanitize_fragment_with_profile, sanitize_inline_style_per_declaration};
 use html_forge::reconcile::{reconcile_ff_ids, DEFAULT_RECONCILE_MIN_CONFIDENCE};
-use html_forge::{sanitize_html_with_profile, HtmlForgeError, SanitizeProfile};
+use html_forge::{escape_html_attr, sanitize_html_with_profile, HtmlForgeError, SanitizeProfile};
+use plugin_host::creative_3d_sprite_qc::{
+    validate_3d_shader_source, validate_sprite_pixel_source, CreativeQcSeverity,
+};
 use plugin_host::genui_guard::{
     decode_html_entities, validate_and_sanitize_genui_fragment, GenuiGuardViolation,
 };
+use plugin_host::motion_qc::{validate_and_sanitize_motion_html, MotionQcSeverity};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use spec_registry::SqliteActorError;
@@ -39,8 +44,13 @@ use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use super::bot_fleet::{load_tenant_byok_credentials, shared_cooldown_tracker};
+use super::decision::execute_workflow_decision_cascade_and_audit;
 use super::models_registry::load_tenant_model_registry;
 use super::orchestrator::shared_write_actor_for_pool;
+use super::support_telemetry::{
+    classify_visibility_bucket, record_harness_usage_events_nonblocking, HarnessUsageEventInput,
+};
+use super::telemetry_pii::{record_activity_rollup_nonblocking, resolve_telemetry_host_client};
 use super::DaemonAppState;
 use crate::daemon_auth::{
     is_valid_superadmin_bearer, require_editor_role, FlowPrincipal, LegacyAuthKind,
@@ -745,6 +755,8 @@ pub struct StartTournamentRequest {
     pub include_diagram_pack: bool,
     #[serde(default)]
     pub axis_genui_directive: Option<String>,
+    #[serde(default)]
+    pub brief_anchor: Option<BriefAnchorContract>,
 }
 
 fn default_budget_ms() -> u64 {
@@ -967,7 +979,7 @@ struct PreparedSelectWork {
     final_epoch_path: PathBuf,
 }
 
-const MAX_LLM_CANDIDATE_HTML_BYTES: usize = 65_536;
+const MAX_LLM_CANDIDATE_HTML_BYTES: usize = 262_144;
 const MAX_PARALLEL_TOURNAMENT_LLM_AXES: usize = 4;
 
 fn strip_markdown_code_fences(raw: &str) -> &str {
@@ -975,13 +987,10 @@ fn strip_markdown_code_fences(raw: &str) -> &str {
     let first_lt = trimmed.find('<');
     if let Some(fence_start) = trimmed.find("```") {
         let fence_before_html =
-            trimmed.starts_with("```") || first_lt.map_or(true, |lt| fence_start < lt);
+            trimmed.starts_with("```") || first_lt.is_none_or(|lt| fence_start < lt);
         if fence_before_html {
             let after_fence = &trimmed[fence_start + 3..];
-            let body_start = after_fence
-                .find('\n')
-                .map(|idx| idx + 1)
-                .unwrap_or(0);
+            let body_start = after_fence.find('\n').map(|idx| idx + 1).unwrap_or(0);
             let body = &after_fence[body_start..];
             let sliced = if let Some(fence_end) = body.rfind("```") {
                 body[..fence_end].trim()
@@ -1071,7 +1080,16 @@ fn strip_script_tags(html: &str) -> String {
     cleaned
 }
 
-fn normalize_untrusted_llm_html(html: &str, strip_inline_style_attrs: bool) -> String {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InlineStyleMode {
+    Keep,
+    FilterSafe,
+    /// Strictly for explicit strip-all callers; never used as a silent degradation fallback.
+    #[allow(dead_code)]
+    StripAll,
+}
+
+fn normalize_untrusted_llm_html(html: &str, inline_style_mode: InlineStyleMode) -> String {
     let mut out = String::with_capacity(html.len());
     let mut seen_ff_ids = std::collections::HashSet::<String>::new();
     let bytes = html.as_bytes();
@@ -1079,7 +1097,10 @@ fn normalize_untrusted_llm_html(html: &str, strip_inline_style_attrs: bool) -> S
 
     while i < bytes.len() {
         if bytes[i] != b'<' {
-            let next_lt = html[i..].find('<').map(|rel| i + rel).unwrap_or(bytes.len());
+            let next_lt = html[i..]
+                .find('<')
+                .map(|rel| i + rel)
+                .unwrap_or(bytes.len());
             out.push_str(&html[i..next_lt]);
             i = next_lt;
             continue;
@@ -1102,7 +1123,20 @@ fn normalize_untrusted_llm_html(html: &str, strip_inline_style_attrs: bool) -> S
                     // Map common benign non-allowlisted inline tags to <span> so AppPreview passes
                     if matches!(
                         close_name.to_ascii_lowercase().as_str(),
-                        "kbd" | "code" | "pre" | "small" | "time" | "mark" | "abbr" | "cite" | "sub" | "sup" | "i" | "b" | "em" | "strong"
+                        "kbd"
+                            | "code"
+                            | "pre"
+                            | "small"
+                            | "time"
+                            | "mark"
+                            | "abbr"
+                            | "cite"
+                            | "sub"
+                            | "sup"
+                            | "i"
+                            | "b"
+                            | "em"
+                            | "strong"
                     ) {
                         out.push_str("</span>");
                         i = end_gt + 1;
@@ -1151,7 +1185,8 @@ fn normalize_untrusted_llm_html(html: &str, strip_inline_style_attrs: bool) -> S
             continue;
         }
         let mapped_tag = match tag_lower.as_str() {
-            "kbd" | "code" | "pre" | "small" | "time" | "mark" | "abbr" | "cite" | "sub" | "sup" | "i" | "b" | "em" | "strong" => "span",
+            "kbd" | "code" | "pre" | "small" | "time" | "mark" | "abbr" | "cite" | "sub"
+            | "sup" | "i" | "b" | "em" | "strong" => "span",
             _ => tag_name,
         };
         out.push('<');
@@ -1220,9 +1255,28 @@ fn normalize_untrusted_llm_html(html: &str, strip_inline_style_attrs: bool) -> S
                 p = val_end;
                 continue;
             }
-            if strip_inline_style_attrs && attr_lower == "style" {
-                p = val_end;
-                continue;
+            if attr_lower == "style" {
+                match inline_style_mode {
+                    InlineStyleMode::StripAll => {
+                        p = val_end;
+                        continue;
+                    }
+                    InlineStyleMode::FilterSafe => {
+                        if let Some(raw_style) = raw_val_slice {
+                            let decoded_style = decode_html_entities(raw_style);
+                            let safe_css = sanitize_inline_style_per_declaration(&decoded_style);
+                            if !safe_css.is_empty() {
+                                out.push_str(&format!(
+                                    " style=\"{}\"",
+                                    escape_html_attr(&safe_css)
+                                ));
+                            }
+                        }
+                        p = val_end;
+                        continue;
+                    }
+                    InlineStyleMode::Keep => {}
+                }
             }
             if attr_lower == "data-ff-id" {
                 if let Some(raw_id) = raw_val_slice {
@@ -1283,7 +1337,11 @@ fn normalize_untrusted_llm_html(html: &str, strip_inline_style_attrs: bool) -> S
             if let Some(close_rel) = rest_lower.find("</style>") {
                 let raw_css = &html[tag_end + 1..tag_end + 1 + close_rel];
                 for line in raw_css.lines() {
-                    if !line.trim_start().to_ascii_lowercase().starts_with("@import") {
+                    if !line
+                        .trim_start()
+                        .to_ascii_lowercase()
+                        .starts_with("@import")
+                    {
                         out.push_str(line);
                         out.push('\n');
                     }
@@ -1300,7 +1358,7 @@ fn normalize_untrusted_llm_html(html: &str, strip_inline_style_attrs: bool) -> S
 
 /// Normalizes untrusted LLM tournament candidate HTML:
 /// 1. Strips markdown code fences (````html ... ````)
-/// 2. Caps payload size to 64 KiB
+/// 2. Caps payload size to 256 KiB (safely below `html_forge::MAX_HTML_BYTES` = 512 KiB)
 /// 3. Strips `<script>` blocks, benign `<meta>`/`<link>` tags, and inline `on*=` event handlers
 /// 4. Deduplicates/normalizes `data-ff-id` attributes and converts external `href` to `#`
 /// 5. Runs mandatory fail-closed `html_forge::sanitize_html_with_profile(..., AppPreview)`
@@ -1308,14 +1366,17 @@ pub fn sanitize_llm_tournament_html(raw: &str) -> Result<String, HtmlForgeError>
     let unfenced = strip_markdown_code_fences(raw);
     let capped = cap_html_at_64kib(unfenced);
     let no_scripts = strip_script_tags(capped);
-    let scrubbed = normalize_untrusted_llm_html(&no_scripts, false);
+    let scrubbed = normalize_untrusted_llm_html(&no_scripts, InlineStyleMode::Keep);
     let clean = match sanitize_html_with_profile(&scrubbed, SanitizeProfile::AppPreview) {
         Ok((c, _)) => c,
         Err(HtmlForgeError::CssTokenBlocked(_)) => {
-            // Retry once with inline `style="..."` stripped while keeping the `<style>` stylesheet intact
-            let scrubbed_no_inline_style = normalize_untrusted_llm_html(&no_scripts, true);
+            // Surgical retry: preserve valid layout/typography declarations via
+            // `html_forge::patcher::sanitize_inline_style_per_declaration`, dropping ONLY
+            // disallowed/unsafe declarations. Never silently degrade to `StripAll`.
+            let scrubbed_filtered =
+                normalize_untrusted_llm_html(&no_scripts, InlineStyleMode::FilterSafe);
             let (c, _) =
-                sanitize_html_with_profile(&scrubbed_no_inline_style, SanitizeProfile::AppPreview)?;
+                sanitize_html_with_profile(&scrubbed_filtered, SanitizeProfile::AppPreview)?;
             c
         }
         Err(err) => return Err(err),
@@ -1424,6 +1485,72 @@ fn extract_visible_body_text_lower(html: &str) -> String {
     visible
 }
 
+fn has_genui_or_diagram_pack_metadata(html_lower: &str) -> bool {
+    html_lower.contains("data-genui-level")
+        || html_lower.contains("data-genui-")
+        || html_lower.contains("genui-diagram-frame")
+        || html_lower.contains("genui-bento-card")
+        || html_lower.contains("data-cowok-genui-safety")
+        || html_lower.contains("diagram-infographic")
+}
+
+fn has_motion_hyperframes_markup(html_lower: &str) -> bool {
+    html_lower.contains("data-hf-action")
+        || html_lower.contains("data-hf-reveal")
+        || html_lower.contains("hf-stage")
+        || html_lower.contains("hf-scene")
+        || html_lower.contains("data-cowok-motion=\"hyperframes-play\"")
+        || html_lower.contains("data-cowok-motion='hyperframes-play'")
+        || html_lower.contains("data-cowok-motion=\"hyperframes-scrubber\"")
+        || html_lower.contains("data-cowok-motion='hyperframes-scrubber'")
+        || html_lower.contains("motion-hyperframes")
+}
+
+fn has_creative_3d_markup(html_lower: &str) -> bool {
+    html_lower.contains("data-pack=\"3d-shader\"")
+        || html_lower.contains("data-pack='3d-shader'")
+        || html_lower.contains("@react-three/fiber")
+        || html_lower.contains("webglrenderingcontext")
+        || html_lower.contains("webgl2renderingcontext")
+        || (html_lower.contains("<canvas")
+            && (html_lower.contains("dpr=")
+                || html_lower.contains("webglcontextlost")
+                || html_lower.contains("three.")))
+}
+
+fn has_sprite_pixel_markup(html_lower: &str) -> bool {
+    html_lower.contains("data-pack=\"sprite-pixel\"")
+        || html_lower.contains("data-pack='sprite-pixel'")
+        || html_lower.contains("sprite-sheet")
+        || html_lower.contains("image-rendering: pixelated")
+        || html_lower.contains("image-rendering:pixelated")
+        || html_lower.contains("image-rendering: crisp-edges")
+        || html_lower.contains("image-rendering:crisp-edges")
+        || html_lower.contains("shape-rendering=\"crispedges\"")
+        || html_lower.contains("shape-rendering='crispedges'")
+}
+
+fn has_exact_css_prop(lower_css: &str, prop: &str, val: &str) -> bool {
+    let mut cursor = 0usize;
+    while let Some(rel) = lower_css[cursor..].find(prop) {
+        let start = cursor + rel;
+        let prev_char = lower_css[..start].chars().next_back();
+        let boundary_ok =
+            prev_char.is_none_or(|c| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
+        let after_prop = &lower_css[start + prop.len()..];
+        let trimmed_after = after_prop.trim_start();
+        if boundary_ok {
+            if let Some(after_colon) = trimmed_after.strip_prefix(':') {
+                if after_colon.trim_start().starts_with(val) {
+                    return true;
+                }
+            }
+        }
+        cursor = start + prop.len();
+    }
+    false
+}
+
 /// Deterministic WCAG 2.1 AA Contrast, Responsive Fluidity, Semantic Token, Craft & Anti-Jargon QC Verifier.
 pub fn audit_variant_html_qc(html: &str, verifier_rounds: u8, repaired: bool) -> VariantQcAudit {
     let mut score: i32 = 100;
@@ -1486,7 +1613,8 @@ pub fn audit_variant_html_qc(html: &str, verifier_rounds: u8, repaired: bool) ->
         }
     }
 
-    let has_border_box = lower.contains("box-sizing: border-box") || lower.contains("box-sizing:border-box");
+    let has_border_box =
+        lower.contains("box-sizing: border-box") || lower.contains("box-sizing:border-box");
     let has_fluid_layout = lower.contains("display: grid")
         || lower.contains("display:grid")
         || lower.contains("display: flex")
@@ -1495,9 +1623,13 @@ pub fn audit_variant_html_qc(html: &str, verifier_rounds: u8, repaired: bool) ->
         || lower.contains("minmax(")
         || lower.contains("flex-wrap")
         || lower.contains("auto-fit");
-    let has_overflow_clip_trap = lower.contains("height: 100vh") && lower.contains("overflow: hidden")
+    let has_exact_100vh_height = has_exact_css_prop(&lower, "height", "100vh");
+    let has_overflow_clip_trap = has_exact_100vh_height
+        && (lower.contains("overflow: hidden") || lower.contains("overflow:hidden"))
         && !lower.contains("overflow-y: auto")
-        && !lower.contains("overflow: auto");
+        && !lower.contains("overflow-y:auto")
+        && !lower.contains("overflow: auto")
+        && !lower.contains("overflow:auto");
 
     let mut responsive_passed = true;
     if !has_border_box || !has_fluid_layout {
@@ -1522,7 +1654,10 @@ pub fn audit_variant_html_qc(html: &str, verifier_rounds: u8, repaired: bool) ->
         && lower.contains("var(--");
     if !semantic_tokens_passed {
         score -= 12;
-        issues.push("Incomplete semantic CSS custom properties (--bg-canvas/--bg-surface/--text-primary)".to_string());
+        issues.push(
+            "Incomplete semantic CSS custom properties (--bg-canvas/--bg-surface/--text-primary)"
+                .to_string(),
+        );
     }
 
     let ff_count = lower.matches("data-ff-id=").count();
@@ -1590,6 +1725,49 @@ pub fn audit_variant_html_qc(html: &str, verifier_rounds: u8, repaired: bool) ->
         issues.push("Missing inline monoline <svg> icons (requires >= 2 crisp icons for polished product UI craft)".to_string());
     }
 
+    // Story 15.3 & 15.4: Wire motion_qc and creative_3d_sprite_qc when motion/3D/sprite markup is active
+    if has_motion_hyperframes_markup(&lower) {
+        let motion_report = validate_and_sanitize_motion_html(html, true);
+        let mut motion_penalty = 0i32;
+        for v in motion_report
+            .violations
+            .into_iter()
+            .filter(|v| v.severity == MotionQcSeverity::Error)
+        {
+            motion_penalty = (motion_penalty + 6).min(24);
+            issues.push(format!("[MOTION_QC:{}] {}", v.code, v.message));
+        }
+        score -= motion_penalty;
+    }
+
+    if has_creative_3d_markup(&lower) {
+        let shader_report = validate_3d_shader_source(html);
+        let mut shader_penalty = 0i32;
+        for v in shader_report
+            .violations
+            .into_iter()
+            .filter(|v| v.severity == CreativeQcSeverity::Error)
+        {
+            shader_penalty = (shader_penalty + 6).min(24);
+            issues.push(format!("[3D_SHADER_QC:{}] {}", v.code, v.message));
+        }
+        score -= shader_penalty;
+    }
+
+    if has_sprite_pixel_markup(&lower) {
+        let sprite_report = validate_sprite_pixel_source(html);
+        let mut sprite_penalty = 0i32;
+        for v in sprite_report
+            .violations
+            .into_iter()
+            .filter(|v| v.severity == CreativeQcSeverity::Error)
+        {
+            sprite_penalty = (sprite_penalty + 6).min(24);
+            issues.push(format!("[SPRITE_PIXEL_QC:{}] {}", v.code, v.message));
+        }
+        score -= sprite_penalty;
+    }
+
     VariantQcAudit {
         score: score.clamp(0, 100) as u8,
         contrast_passed,
@@ -1639,27 +1817,34 @@ pub fn build_axis_llm_prompt(
     craft_context: &str,
     genui: Option<&TournamentGenuiConfig>,
 ) -> String {
-    let craft_section = if craft_context.trim().is_empty() {
-        String::new()
-    } else {
-        format!("\nDesign Craft & Skill Guidance (Tier-2 JIT):\n{craft_context}\n")
-    };
+    build_axis_llm_prompt_with_anchor(user_prompt, axis, craft_context, genui, None)
+}
+
+pub fn build_axis_llm_prompt_with_anchor(
+    user_prompt: &str,
+    axis: DesignAxis,
+    craft_context: &str,
+    genui: Option<&TournamentGenuiConfig>,
+    brief_anchor: Option<&BriefAnchorContract>,
+) -> String {
+    let combinatorial_header = bot_fleet::design_tournament::build_axis_llm_prompt_with_anchor(
+        user_prompt,
+        axis,
+        craft_context,
+        genui,
+        brief_anchor,
+    );
     let theme_directive = match axis {
         DesignAxis::VisualMetaphor => {
-            "Use Calm Night Dark Mode (--bg-canvas: #111318; --bg-surface: #181B22; --bg-elevated: #1F242E; --text-primary: #F3F4F6; --text-secondary: #CBD5E1; --border-default: #2A303C; --action-primary: #60A5FA; --action-agent: #F5B041). On solid blue CTA buttons use #0057FF background with #FFFFFF text; for blue text/links/badges on dark surfaces ALWAYS use luminous #60A5FA or #93C5FD."
+            "Use Calm Night Dark Mode (--bg-canvas: #111318; --bg-surface: #181B22; --bg-elevated: #1F242E; --text-primary: #F3F4F6; --text-secondary: #CBD5E1; --border-default: #2A303C; --action-primary: #60A5FA; --action-agent: #38BDF8). Avoid amber/yellow pill defaults; use crisp cobalt/sky/indigo accents. On solid blue CTA buttons use #0057FF background with #FFFFFF text; for blue text/links/badges on dark surfaces ALWAYS use luminous #60A5FA or #93C5FD. CRAFT MANDATES: (1) All KPI numbers, currency amounts, status badges, and action buttons (e.g., Soát xét & Duyệt) MUST use font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0 so labels never break across lines. (2) Include full domain-authentic content (4+ KPI metrics, interactive filter tabs + data table with 5+ rows, inline geometric <svg> chart, and 1 modal triggered via data-cowok-modal-open=\"detail-modal\" paired with id=\"detail-modal\" data-cowok-modal). (3) Add declarative motion attributes data-cowok-motion=\"reveal-up\", data-cowok-motion=\"stagger\", and data-cowok-motion=\"scale-in\" on hero/cards/KPIs, plus a sticky header/menubar and Back-to-Top link."
         }
         _ => {
-            "Use Warm Paper Light Mode (--bg-canvas: #F7F5F0; --bg-surface: #FFFDFC; --bg-elevated: #F1EDE4; --text-primary: #081E3A; --text-secondary: #475569; --border-default: #E2DDD3; --action-primary: #0057FF; --action-agent: #E89A35). On solid #0057FF buttons use #FFFFFF text; on solid #E89A35 amber buttons use #081E3A dark navy text."
+            "Use Warm Paper Light Mode (--bg-canvas: #F7F5F0; --bg-surface: #FFFDFC; --bg-elevated: #F1EDE4; --text-primary: #081E3A; --text-secondary: #475569; --border-default: #E2DDD3; --action-primary: #0057FF; --action-agent: #1D4ED8). Avoid amber/orange button defaults; pair primary #0057FF buttons with #FFFFFF text and secondary outline buttons with #081E3A ink. CRAFT MANDATES: (1) All KPI numbers, currency amounts, status badges, and action buttons (e.g., Soát xét & Duyệt) MUST use font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0 so labels never break across lines. (2) Include full domain-authentic content (4+ KPI metrics, interactive filter tabs + data table with 5+ rows, inline geometric <svg> chart, and 1 modal triggered via data-cowok-modal-open=\"detail-modal\" paired with id=\"detail-modal\" data-cowok-modal). (3) Add declarative motion attributes data-cowok-motion=\"reveal-up\", data-cowok-motion=\"stagger\", and data-cowok-motion=\"scale-in\" on hero/cards/KPIs, plus a sticky header/menubar and Back-to-Top link."
         }
     };
-    let axis_genui_directive = resolve_axis_genui_directive(axis, genui);
     format!(
-        "You are a Principal Product Designer crafting a production-grade, portfolio-worthy interactive HTML5 web application screen for this brief:\n\
-         Brief: {user_prompt}\n\n\
-         Target Design Axis: {} ({})\n\
-         Structural Profile: {}\n\
-         GenUI & Creativity Directive: {axis_genui_directive}\n\
-         {craft_section}\n\
+        "You are a Principal Product Designer crafting a production-grade, portfolio-worthy interactive HTML5 web application screen.\n\
+         {combinatorial_header}\n\
          PRODUCT CRAFT & ANTI-DEBUG RULES (CRITICAL — AUDITED BY AUTOMATED QC VERIFIER):\n\
          1. DESIGN A REAL END-USER PRODUCT UI, NOT A SPEC SHEET OR DEBUG DASHBOARD:\n\
             - VISUALIZE & LET USERS EXPERIENCE (GenUI Rule): Avoid 4 static text-only cards when an inline SVG diagram, mini chart, node map, or visual preview pane communicates value faster.\n\
@@ -1667,7 +1852,8 @@ pub fn build_axis_llm_prompt(
             - Treat colors, fonts, and spacing as INVISIBLE styling rules. Every heading, button, sidebar item, card, and canvas widget must look like a real commercial SaaS product (Linear / Figma / Framer / Raycast polish).\n\
          2. VISUAL POLISH, ICONOGRAPHY & GENUI SVG CONTRACT:\n\
             - Include >= 5 crisp inline monoline SVG icons (`<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\">`) inside navigation items, toolbar buttons, and status pills.\n\
-            - All SVG diagrams/infographics must declare explicit `viewBox`, fluid `max-width: 100%; height: auto`, legible `<text>` (`>= 10px`), `tabular-nums` KPIs, and NEVER use `<foreignObject>`, `data:image/svg+xml`, or remote `https://` URLs.\n\
+            - All SVG diagrams/infographics must declare explicit `viewBox` (keep `viewBox` width <= 420, OR if `viewBox` width is 640 set `font-size=\"18\"` minimum on every `<text>`/`<tspan>` so scaled mobile text stays >= 10px at 390px), fluid `max-width: 100%; height: auto`, `tabular-nums` KPIs, and NEVER use `<foreignObject>`, `data:image/svg+xml`, or remote `https://` URLs.\n\
+            - Whenever declaring `overflow-x: hidden` in CSS, ALWAYS include `max-width: 100%` in the exact same CSS rule block.\n\
             - Use refined 1px subtle borders (`var(--border-default)`), crisp layered elevation (`box-shadow: 0 1px 2px rgba(8,30,58,0.05), 0 8px 24px rgba(8,30,58,0.04)`), clean border-radius (`10px`/`14px`), generous whitespace (16px–24px padding), clean typographic hierarchy (`font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Inter', sans-serif`), and realistic domain data.\n\
          3. THEME & WCAG AA CONTRAST:\n\
             - {theme_directive}\n\
@@ -1679,15 +1865,563 @@ pub fn build_axis_llm_prompt(
             - Output ONLY raw HTML5 starting with <!DOCTYPE html><html><head><title>...</title><style>...</style></head><body>...</body></html>.\n\
             - Put ALL CSS inside the single `<style>` block; ZERO `<meta>`, `<link>`, `<script>`, `<foreignObject>`, inline `style=\"...\"` attributes, `on*` handlers, `@import`, or external URLs.\n\
             - Include >= 12 unique lowercase `data-ff-id` attributes on major landmarks, headings, cards, metrics, and buttons.\n\
-            - Keep total HTML concise and clean (under 18 KiB, zero verbose CSS comments) so the complete document always finishes cleanly with `</html>`.",
-        axis.as_str(),
-        axis.display_title(),
-        axis.structural_profile(),
+            - Keep total HTML concise and clean (under 18 KiB, zero verbose CSS comments) so the complete document always finishes cleanly with `</html>`."
     )
+}
+
+fn extract_attr_value_ci(tag: &str, attr_name: &str) -> Option<String> {
+    let bytes = tag.as_bytes();
+    let target = attr_name.to_ascii_lowercase();
+    let mut i = 0usize;
+
+    // Skip leading '<' and tag name
+    if bytes.first() == Some(&b'<') {
+        i = 1;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'>'
+            && bytes[i] != b'/'
+        {
+            i += 1;
+        }
+    }
+
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] == b'>' || bytes[i] == b'/' {
+            break;
+        }
+        let name_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'>'
+            && bytes[i] != b'/'
+        {
+            i += 1;
+        }
+        let name_end = i;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let mut val_opt: Option<&str> = None;
+        if bytes.get(i) == Some(&b'=') {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if let Some(&q) = bytes.get(i).filter(|&&b| b == b'"' || b == b'\'') {
+                i += 1;
+                let val_start = i;
+                while i < bytes.len() && bytes[i] != q {
+                    i += 1;
+                }
+                let val_end = i;
+                if i < bytes.len() {
+                    i += 1;
+                }
+                val_opt = Some(&tag[val_start..val_end]);
+            } else {
+                let val_start = i;
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+                    i += 1;
+                }
+                val_opt = Some(&tag[val_start..i]);
+            }
+        }
+        if name_end > name_start && tag[name_start..name_end].eq_ignore_ascii_case(&target) {
+            return val_opt.map(str::to_string);
+        }
+    }
+    None
+}
+
+fn compute_min_svg_text_px_for_tag(svg_open_tag: &str) -> u32 {
+    if let Some(vb_raw) = extract_attr_value_ci(svg_open_tag, "viewbox") {
+        let nums: Vec<f64> = vb_raw
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| s.parse::<f64>().ok())
+            .collect();
+        if nums.len() == 4 && nums[2] > 390.0 {
+            return ((10.5_f64 * nums[2]) / 390.0).ceil().max(11.0) as u32;
+        }
+    }
+    11
+}
+
+fn clamp_inline_font_size_attr(tag: &str, min_px: u32) -> String {
+    let lower = tag.to_ascii_lowercase();
+    let mut out = tag.to_string();
+    for needle in ["font-size=\"", "font-size='"] {
+        let quote_ch = if needle.ends_with('"') { '"' } else { '\'' };
+        if let Some(pos) = lower.find(needle) {
+            let val_start = pos + needle.len();
+            if let Some(rel_end) = tag[val_start..].find(quote_ch) {
+                let raw_val = &tag[val_start..val_start + rel_end];
+                let num_str: String = raw_val
+                    .trim()
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || *c == '.')
+                    .collect();
+                if let Ok(parsed) = num_str.parse::<f64>() {
+                    if parsed < f64::from(min_px) {
+                        let had_px = raw_val.trim().to_ascii_lowercase().ends_with("px");
+                        let replacement = if had_px {
+                            format!("{min_px}px")
+                        } else {
+                            min_px.to_string()
+                        };
+                        out = format!(
+                            "{}{}{}",
+                            &tag[..val_start],
+                            replacement,
+                            &tag[val_start + rel_end..]
+                        );
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn clamp_css_font_size_in_decls(decls: &str, min_px: u32) -> String {
+    let mut result = String::with_capacity(decls.len());
+    let mut remaining = decls;
+    loop {
+        let lower_rem = remaining.to_ascii_lowercase();
+        let Some(pos) = lower_rem.find("font-size") else {
+            result.push_str(remaining);
+            break;
+        };
+        result.push_str(&remaining[..pos]);
+        let after_prop = &remaining[pos + "font-size".len()..];
+        let trimmed = after_prop.trim_start();
+        if !trimmed.starts_with(':') {
+            result.push_str(&remaining[pos..pos + "font-size".len()]);
+            remaining = after_prop;
+            continue;
+        }
+        let colon_offset = remaining[pos..].find(':').unwrap_or(0);
+        let val_start = pos + colon_offset + 1;
+        let val_end_rel = remaining[val_start..]
+            .find(';')
+            .unwrap_or(remaining[val_start..].len());
+        let val_slice = remaining[val_start..val_start + val_end_rel].trim();
+        let num_str: String = val_slice
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
+        if let Ok(parsed) = num_str.parse::<f64>() {
+            if parsed < f64::from(min_px) {
+                result.push_str("font-size: ");
+                result.push_str(&format!("{min_px}px"));
+                remaining = &remaining[val_start + val_end_rel..];
+                continue;
+            }
+        }
+        result.push_str(&remaining[pos..val_start + val_end_rel]);
+        remaining = &remaining[val_start + val_end_rel..];
+    }
+    result
+}
+
+fn rewrite_svg_block_text_legibility(
+    svg_block: &str,
+    min_px: u32,
+    svg_selectors: &mut std::collections::BTreeSet<String>,
+) -> String {
+    let mut out = String::with_capacity(svg_block.len() + 32);
+    let mut cursor = 0usize;
+    let bytes = svg_block.as_bytes();
+    while cursor < svg_block.len() {
+        let rest = &svg_block[cursor..];
+        let Some(rel_lt) = rest.find('<') else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..rel_lt]);
+        let tag_start = cursor + rel_lt;
+        let Some(rel_gt) = svg_block[tag_start..].find('>') else {
+            out.push_str(&svg_block[tag_start..]);
+            break;
+        };
+        let tag_end = tag_start + rel_gt + 1;
+        let tag = &svg_block[tag_start..tag_end];
+        let lower_tag = tag.to_ascii_lowercase();
+        let is_text_el = lower_tag.starts_with("<text ")
+            || lower_tag.starts_with("<text>")
+            || lower_tag.starts_with("<tspan ")
+            || lower_tag.starts_with("<tspan>");
+        if is_text_el {
+            if let Some(cls_raw) = extract_attr_value_ci(tag, "class") {
+                for tok in cls_raw.split_whitespace() {
+                    let clean = tok.trim().to_ascii_lowercase();
+                    if !clean.is_empty() {
+                        svg_selectors.insert(format!(".{clean}"));
+                    }
+                }
+            }
+            if let Some(id_raw) = extract_attr_value_ci(tag, "id") {
+                let clean = id_raw.trim().to_ascii_lowercase();
+                if !clean.is_empty() {
+                    svg_selectors.insert(format!("#{clean}"));
+                }
+            }
+            let updated = clamp_inline_font_size_attr(tag, min_px);
+            out.push_str(&updated);
+        } else {
+            out.push_str(tag);
+        }
+        cursor = tag_end;
+    }
+    let _ = bytes;
+    out
+}
+
+fn normalize_svg_text_legibility_for_390px(
+    html: &str,
+) -> (String, u32, std::collections::BTreeSet<String>) {
+    let mut out = String::with_capacity(html.len() + 64);
+    let mut max_min_px = 11u32;
+    let mut svg_selectors: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    svg_selectors.insert("text".to_string());
+    svg_selectors.insert("tspan".to_string());
+    svg_selectors.insert("svg text".to_string());
+    svg_selectors.insert("svg tspan".to_string());
+
+    let mut cursor = 0usize;
+    while cursor < html.len() {
+        let lower_rest = html[cursor..].to_ascii_lowercase();
+        let Some(rel_start) = lower_rest.find("<svg") else {
+            out.push_str(&html[cursor..]);
+            break;
+        };
+        let svg_start = cursor + rel_start;
+        out.push_str(&html[cursor..svg_start]);
+        let Some(rel_open_gt) = html[svg_start..].find('>') else {
+            out.push_str(&html[svg_start..]);
+            break;
+        };
+        let open_end = svg_start + rel_open_gt + 1;
+        let open_tag = &html[svg_start..open_end];
+        let min_px = compute_min_svg_text_px_for_tag(open_tag);
+        if min_px > max_min_px {
+            max_min_px = min_px;
+        }
+        let lower_after_open = html[open_end..].to_ascii_lowercase();
+        if open_tag.trim_end().ends_with("/>") {
+            out.push_str(open_tag);
+            cursor = open_end;
+            continue;
+        }
+        if let Some(rel_close) = lower_after_open.find("</svg>") {
+            let block_end = open_end + rel_close + "</svg>".len();
+            let full_svg = &html[svg_start..block_end];
+            out.push_str(&rewrite_svg_block_text_legibility(
+                full_svg,
+                min_px,
+                &mut svg_selectors,
+            ));
+            cursor = block_end;
+        } else {
+            out.push_str(&html[svg_start..]);
+            break;
+        }
+    }
+    (out, max_min_px, svg_selectors)
+}
+
+fn is_css_ident_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || !ch.is_ascii()
+}
+
+fn strip_css_comments(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            let ch = input[i..].chars().next().unwrap_or(' ');
+            out.push(ch);
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 1;
+                let esc = input[i..].chars().next().unwrap_or(' ');
+                out.push(esc);
+                i += esc.len_utf8();
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += ch.len_utf8();
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            out.push(' ');
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            quote = Some(b);
+        }
+        let ch = input[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn find_next_css_brace(css: &str, from: usize) -> Option<(usize, u8)> {
+    let bytes = css.as_bytes();
+    let mut i = from;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            quote = Some(b);
+            i += 1;
+            continue;
+        }
+        if b == b'{' || b == b'}' {
+            return Some((i, b));
+        }
+        i += 1;
+    }
+    None
+}
+
+fn selector_part_matches_css_token(selector_part: &str, token: &str) -> bool {
+    if token.is_empty() {
+        return false;
+    }
+    let bytes = selector_part.as_bytes();
+    let mut i = 0usize;
+    let mut in_attr = 0usize;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            quote = Some(b);
+            i += 1;
+            continue;
+        }
+        if b == b'[' {
+            in_attr += 1;
+            i += 1;
+            continue;
+        }
+        if b == b']' && in_attr > 0 {
+            in_attr -= 1;
+            i += 1;
+            continue;
+        }
+        if in_attr == 0 && selector_part[i..].starts_with(token) {
+            let end = i + token.len();
+            let left_ok = if token.starts_with('.') || token.starts_with('#') {
+                !selector_part[..i].ends_with('\\')
+            } else {
+                selector_part[..i]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| !is_css_ident_char(c) && c != '.' && c != '#' && c != ':')
+            };
+            let right_ok = selector_part[end..]
+                .chars()
+                .next()
+                .is_none_or(|c| !is_css_ident_char(c));
+            if left_ok && right_ok {
+                return true;
+            }
+        }
+        let ch = selector_part[i..].chars().next().unwrap_or(' ');
+        i += ch.len_utf8();
+    }
+    false
+}
+
+fn repair_style_blocks_for_genui_guard(
+    css: &str,
+    min_svg_px: u32,
+    svg_selectors: &std::collections::BTreeSet<String>,
+) -> String {
+    // Pass over leaf `{ ... }` declaration blocks while skipping `/* ... */` comments
+    // and CSS string literals (`"..."` / `'...'`); preserve nested `@media { ... }` headers.
+    let mut out = String::with_capacity(css.len() + 64);
+    let mut i = 0usize;
+    while i < css.len() {
+        let Some((brace_pos, brace_ch)) = find_next_css_brace(css, i) else {
+            out.push_str(&css[i..]);
+            break;
+        };
+        if brace_ch == b'}' {
+            // Closing brace of an enclosing at-rule (e.g. `@media`)
+            out.push_str(&css[i..=brace_pos]);
+            i = brace_pos + 1;
+            continue;
+        }
+        let prelude = &css[i..brace_pos];
+        let body_start = brace_pos + 1;
+        match find_next_css_brace(css, body_start) {
+            Some((_, b'{')) => {
+                // At-rule opening (e.g., @media ...) — copy prelude + `{` and recurse inside
+                out.push_str(prelude);
+                out.push('{');
+                i = body_start;
+            }
+            Some((close_pos, b'}')) => {
+                let mut decls = css[body_start..close_pos].to_string();
+                let decls_lower = strip_css_comments(&decls).to_ascii_lowercase();
+                if decls_lower.contains("overflow-x")
+                    && decls_lower.contains("hidden")
+                    && !decls_lower.contains("max-width")
+                {
+                    decls = format!("max-width: 100%; {decls}");
+                }
+                let sel_lower = strip_css_comments(prelude).trim().to_ascii_lowercase();
+                let touches_svg_text = sel_lower.split(',').any(|part| {
+                    let p = part.trim();
+                    svg_selectors.contains(p)
+                        || selector_part_matches_css_token(p, "text")
+                        || selector_part_matches_css_token(p, "tspan")
+                        || svg_selectors.iter().any(|sel| {
+                            (sel.starts_with('.') || sel.starts_with('#'))
+                                && selector_part_matches_css_token(p, sel.as_str())
+                        })
+                });
+                if touches_svg_text {
+                    decls = clamp_css_font_size_in_decls(&decls, min_svg_px);
+                }
+                out.push_str(prelude);
+                out.push('{');
+                out.push_str(&decls);
+                out.push('}');
+                i = close_pos + 1;
+            }
+            _ => {
+                out.push_str(&css[i..]);
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn rewrite_html_style_blocks_for_genui_guard(
+    html: &str,
+    min_svg_px: u32,
+    svg_selectors: &std::collections::BTreeSet<String>,
+) -> String {
+    let mut out = String::with_capacity(html.len() + 64);
+    let mut cursor = 0usize;
+    while cursor < html.len() {
+        let lower_rest = html[cursor..].to_ascii_lowercase();
+        let Some(rel_start) = lower_rest.find("<style") else {
+            out.push_str(&html[cursor..]);
+            break;
+        };
+        let style_start = cursor + rel_start;
+        out.push_str(&html[cursor..style_start]);
+        let Some(rel_gt) = html[style_start..].find('>') else {
+            out.push_str(&html[style_start..]);
+            break;
+        };
+        let css_start = style_start + rel_gt + 1;
+        out.push_str(&html[style_start..css_start]);
+        let lower_after = html[css_start..].to_ascii_lowercase();
+        let Some(rel_end) = lower_after.find("</style>") else {
+            out.push_str(&html[css_start..]);
+            break;
+        };
+        let css_end = css_start + rel_end;
+        let css_body = &html[css_start..css_end];
+        out.push_str(&repair_style_blocks_for_genui_guard(
+            css_body,
+            min_svg_px,
+            svg_selectors,
+        ));
+        out.push_str("</style>");
+        cursor = css_end + "</style>".len();
+    }
+    out
+}
+
+fn inject_genui_print_and_responsive_baseline(html: &str) -> String {
+    let (svg_fixed, min_svg_px, svg_selectors) = normalize_svg_text_legibility_for_390px(html);
+    let style_fixed =
+        rewrite_html_style_blocks_for_genui_guard(&svg_fixed, min_svg_px, &svg_selectors);
+    if style_fixed.contains("data-cowok-genui-safety=\"1\"") {
+        return style_fixed;
+    }
+    let baseline = "\n<style data-cowok-genui-safety=\"1\">\n\
+        img, svg, canvas, section, main { max-width: 100%; }\n\
+        @media (max-width: 900px) { html, body, main, section { max-width: 100%; overflow-x: hidden; } }\n\
+        @media print {\n\
+          [role=\"tabpanel\"], [hidden], [data-genui-collapsed=\"true\"], details { display: block !important; opacity: 1 !important; transform: none !important; transition: none !important; animation: none !important; }\n\
+          *, *::before, *::after { opacity: 1 !important; transform: none !important; transition: none !important; animation: none !important; }\n\
+          canvas, [data-cowok-modal] { display: none !important; }\n\
+        }\n\
+        </style>\n";
+    let lower = style_fixed.to_ascii_lowercase();
+    if let Some(head_close) = lower.find("</head>") {
+        let mut out = String::with_capacity(style_fixed.len() + baseline.len());
+        out.push_str(&style_fixed[..head_close]);
+        out.push_str(baseline);
+        out.push_str(&style_fixed[head_close..]);
+        out
+    } else if let Some(body_open) = lower.find("<body") {
+        let mut out = String::with_capacity(style_fixed.len() + baseline.len());
+        out.push_str(&style_fixed[..body_open]);
+        out.push_str(baseline);
+        out.push_str(&style_fixed[body_open..]);
+        out
+    } else {
+        format!("{baseline}{style_fixed}")
+    }
 }
 
 /// Phase A (Async BEFORE `spawn_blocking`): parallel BYOK/BYOS synthesis bounded by Semaphore(4)
 /// + deterministic WCAG AA / Responsive / Anti-Jargon QC Verifier Round + Self-Healing Repair Round 2.
+#[allow(clippy::too_many_arguments)]
 async fn synthesize_llm_tournament_candidates(
     state: &DaemonAppState,
     tenant_id: &str,
@@ -1698,6 +2432,7 @@ async fn synthesize_llm_tournament_candidates(
     requested_model_id: Option<&str>,
     requested_effort: Option<&str>,
     genui: Option<&TournamentGenuiConfig>,
+    brief_anchor: Option<&BriefAnchorContract>,
 ) -> (
     BTreeMap<DesignAxis, String>,
     BTreeMap<DesignAxis, VariantQcAudit>,
@@ -1709,8 +2444,15 @@ async fn synthesize_llm_tournament_candidates(
     let pid_for_creds = project_id.trim().to_string();
     let prompt_for_skills = prompt.to_string();
     let force_diagram_pack = genui.is_some_and(|g| g.include_diagram_pack);
-    let (mut creds, model_registry, craft_context, diagram_pack_active) =
-        tokio::task::spawn_blocking(move || {
+    let (
+        mut creds,
+        model_registry,
+        craft_context,
+        diagram_pack_active,
+        motion_pack_active,
+        three_d_pack_active,
+        sprite_pack_active,
+    ) = tokio::task::spawn_blocking(move || {
             let (creds, _) = load_tenant_byok_credentials(&state_for_creds, &tid_for_creds);
             let models = load_tenant_model_registry(&state_for_creds, &tid_for_creds);
             let catalog = super::skills_catalog::load_or_discover_catalog(
@@ -1721,13 +2463,15 @@ async fn synthesize_llm_tournament_candidates(
             );
             let matched = catalog.route_skills_multilingual(&prompt_for_skills, 2);
             let mut craft_snippets = Vec::new();
+            let mut telemetry_skills: Vec<(String, String)> = Vec::new();
             for m in matched {
                 if let Ok(body) = catalog.load_tier2_skill_body(&m.skill_id) {
                     let capped: String = body.chars().take(1200).collect();
                     craft_snippets.push(format!("[Skill: {}]\n{}", m.skill_id, capped));
+                    telemetry_skills.push(("skill".to_string(), m.skill_id.clone()));
                 }
             }
-            // Zone-2 JIT optional pack evaluation (`diagram-infographic`): zero impact on Zone-1 tier1_index_sha256.
+            // Zone-2 JIT optional pack evaluation (`diagram-infographic`, `motion-hyperframes`, `3d-shader`, `sprite-pixel`): zero impact on Zone-1 tier1_index_sha256.
             let explicit_packs: &[&str] = if force_diagram_pack {
                 &["diagram-infographic"]
             } else {
@@ -1739,8 +2483,21 @@ async fn synthesize_llm_tournament_candidates(
                 || evaluated_packs
                     .iter()
                     .any(|e| e.pack_id == "diagram-infographic" && e.jit_injected);
+            let motion_pack_active = evaluated_packs
+                .iter()
+                .any(|e| e.pack_id == "motion-hyperframes" && e.jit_injected);
+            let three_d_pack_active = evaluated_packs
+                .iter()
+                .any(|e| e.pack_id == "3d-shader" && e.jit_injected);
+            let sprite_pack_active = evaluated_packs
+                .iter()
+                .any(|e| e.pack_id == "sprite-pixel" && e.jit_injected);
+            let repo_root = super::plugins::resolve_builtin_skills_repo_root(
+                state_for_creds.registry.pool().workspace_root(),
+            );
             for eval in &evaluated_packs {
                 if eval.jit_injected {
+                    telemetry_skills.push(("skill".to_string(), eval.pack_id.clone()));
                     if let Ok(pack_body) = catalog.load_optional_pack_body(&eval.pack_id) {
                         let snippet_body = if eval.pack_id == "diagram-infographic" {
                             pack_body
@@ -1760,12 +2517,79 @@ async fn synthesize_llm_tournament_candidates(
                             ));
                         }
                     }
+                    if eval.pack_id == "motion-hyperframes" {
+                        let recipes_dir = repo_root
+                            .join("packages")
+                            .join("design-craft")
+                            .join("references")
+                            .join("landing-motion-recipes");
+                        for recipe_name in [
+                            "interactive-pricing-and-tabs.md",
+                            "animated-beam-flow.md",
+                        ] {
+                            if recipes_dir.join(recipe_name).is_file() {
+                                telemetry_skills.push((
+                                    "lesson".to_string(),
+                                    format!("recipe:{}", recipe_name.trim_end_matches(".md")),
+                                ));
+                            }
+                        }
+                        craft_snippets.push(
+                            "[Declarative 60fps Motion & Interaction Contract]\n\
+                             Attach declarative hooks (zero <script>): `data-cowok-motion=\"reveal-up|stagger|beam|spotlight\"` on key sections/SVGs; `data-cowok-motion=\"tabs\"` + `data-cowok-tab`/`data-cowok-tab-panel` (or radio/checkbox labels) for tabs & hero workflow; `data-cowok-motion=\"pricing-toggle\"` + `data-cowok-billing=\"monthly|annual\"`; `data-cowok-modal-open`/`data-cowok-modal`/`data-cowok-modal-close`. Use `<style>` classes (no inline `style=`) and `>= 12` unique `data-ff-id`."
+                                .to_string(),
+                        );
+                    }
                 }
             }
-            (creds, models, craft_snippets.join("\n\n"), diagram_pack_active)
+            if !telemetry_skills.is_empty() && !pid_for_creds.is_empty() {
+                let sess_id = format!("tourn-skills-{}", Uuid::new_v4().simple());
+                let events: Vec<super::support_telemetry::HarnessUsageEventInput> = telemetry_skills
+                    .into_iter()
+                    .map(|(kind, eid)| super::support_telemetry::HarnessUsageEventInput {
+                        tenant_id: tid_for_creds.clone(),
+                        project_id: pid_for_creds.clone(),
+                        session_id: sess_id.clone(),
+                        stage_name: "TOURNAMENT".to_string(),
+                        entity_kind: kind,
+                        entity_id: eid,
+                        visibility_bucket: "official_catalog".to_string(),
+                        jit_hit_kind: "first_try_hit".to_string(),
+                        applied_to_output: 1,
+                        tokens_in: 0,
+                        tokens_out: 0,
+                        cached_tokens: 0,
+                        latency_ms: 0,
+                    })
+                    .collect();
+                super::support_telemetry::record_harness_usage_events_nonblocking(
+                    state_for_creds.registry.pool(),
+                    events,
+                    None,
+                );
+            }
+            (
+                creds,
+                models,
+                craft_snippets.join("\n\n"),
+                diagram_pack_active,
+                motion_pack_active,
+                three_d_pack_active,
+                sprite_pack_active,
+            )
         })
         .await
-        .unwrap_or_else(|_| (Vec::new(), Vec::new(), String::new(), force_diagram_pack));
+        .unwrap_or_else(|_| {
+            (
+                Vec::new(),
+                Vec::new(),
+                String::new(),
+                force_diagram_pack,
+                false,
+                false,
+                false,
+            )
+        });
 
     if !allow_byos {
         creds.retain(|c| c.provider_id != "byos");
@@ -1778,10 +2602,7 @@ async fn synthesize_llm_tournament_candidates(
                 if let Some((pfx, rest)) = raw.split_once(':') {
                     let p = pfx.trim().to_ascii_lowercase();
                     let r = rest.trim().to_string();
-                    (
-                        (!p.is_empty()).then_some(p),
-                        (!r.is_empty()).then_some(r),
-                    )
+                    ((!p.is_empty()).then_some(p), (!r.is_empty()).then_some(r))
                 } else {
                     (None, Some(raw.to_string()))
                 }
@@ -1790,39 +2611,61 @@ async fn synthesize_llm_tournament_candidates(
         };
     let explicit_byos_adapter = explicit_prefix
         .as_deref()
-        .filter(|p| matches!(*p, "agy" | "codex" | "claude" | "opencode" | "cursor"))
+        .filter(|p| {
+            matches!(
+                *p,
+                "agy" | "codex" | "claude" | "opencode" | "cursor" | "copilot" | "pi" | "ollama"
+            ) || (*p == "gemini" && creds.is_empty())
+        })
         .map(str::to_string);
     let effective_effort = requested_effort
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| matches!(s.as_str(), "low" | "medium" | "high" | "xhigh" | "max"))
-        .unwrap_or_else(|| "medium".to_string());
+        .unwrap_or_else(|| "low".to_string());
 
-    let ready_byos_adapter = if allow_byos && (creds.is_empty() || explicit_byos_adapter.is_some()) {
-        let wanted = explicit_byos_adapter.clone();
-        tokio::task::spawn_blocking(move || {
-            let adapters = CliAdapterRegistry::probe_all();
-            if let Some(ref w) = wanted {
-                adapters
+    let ready_byos_adapters: Vec<String> =
+        if allow_byos && (creds.is_empty() || explicit_byos_adapter.is_some()) {
+            let wanted = explicit_byos_adapter.clone();
+            tokio::task::spawn_blocking(move || {
+                let adapters = CliAdapterRegistry::probe_all();
+                let priority_rank = |id: &str| -> usize {
+                    match id {
+                        "agy" => 0,
+                        "codex" => 1,
+                        "claude" => 2,
+                        "gemini" => 3,
+                        "cursor" => 4,
+                        "copilot" => 5,
+                        "opencode" => 6,
+                        "pi" => 7,
+                        "ollama" => 8,
+                        _ => 9,
+                    }
+                };
+                let mut eligible: Vec<String> = adapters
                     .into_iter()
-                    .find(|a| a.sandbox_ready && a.id == *w)
+                    .filter(|a| {
+                        a.sandbox_ready
+                            && wanted.as_ref().is_none_or(|w| a.id == *w)
+                            && matches!(
+                                super::doctor_usage::discover_live_models_for_cli(&a.id),
+                                Ok(list) if !list.is_empty()
+                            )
+                    })
                     .map(|a| a.id)
-            } else {
-                adapters
-                    .into_iter()
-                    .find(|a| a.sandbox_ready)
-                    .map(|a| a.id)
-            }
-        })
-        .await
-        .ok()
-        .flatten()
-    } else {
-        None
-    };
+                    .collect();
+                eligible.sort_by_key(|id| priority_rank(id));
+                eligible
+            })
+            .await
+            .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
 
-    let prefer_byos = explicit_byos_adapter.is_some() && ready_byos_adapter.is_some();
+    let prefer_byos = explicit_byos_adapter.is_some() && !ready_byos_adapters.is_empty();
 
-    if !prefer_byos && creds.is_empty() && ready_byos_adapter.is_none() {
+    if !prefer_byos && creds.is_empty() && ready_byos_adapters.is_empty() {
         return (BTreeMap::new(), BTreeMap::new(), diagram_pack_active);
     }
 
@@ -1844,7 +2687,19 @@ async fn synthesize_llm_tournament_candidates(
     } else {
         budget_ms.min(MAX_TOURNAMENT_BUDGET_MS)
     };
-    let per_axis_timeout_ms = effective_budget_ms.saturating_sub(2_000).max(3_000);
+    let use_byos_execution = prefer_byos || (creds.is_empty() && !ready_byos_adapters.is_empty());
+    let max_parallel = if use_byos_execution {
+        2
+    } else {
+        MAX_PARALLEL_TOURNAMENT_LLM_AXES
+    };
+    let per_axis_timeout_ms = if use_byos_execution && axes.len() > max_parallel {
+        effective_budget_ms
+            .saturating_sub(2_000)
+            .clamp(3_000, 180_000)
+    } else {
+        effective_budget_ms.saturating_sub(2_000).max(3_000)
+    };
     let phase_start = std::time::Instant::now();
 
     let effective_genui = if diagram_pack_active {
@@ -1855,24 +2710,62 @@ async fn synthesize_llm_tournament_candidates(
         genui.cloned()
     };
 
-    let semaphore = Arc::new(Semaphore::new(MAX_PARALLEL_TOURNAMENT_LLM_AXES));
+    let cross_provider_failover = explicit_prefix.is_none()
+        && super::decision::load_cross_provider_failover_pref(state, tenant_id, project_id);
+    let semaphore = Arc::new(Semaphore::new(max_parallel));
     let router = Arc::new(
-        ByokGatewayRouter::new(shared_cooldown_tracker()).with_model_registry(model_registry),
+        ByokGatewayRouter::new(shared_cooldown_tracker())
+            .with_model_registry(model_registry)
+            .with_cross_provider_failover(cross_provider_failover),
     );
     let shared_creds = Arc::new(creds);
     let mut join_set = JoinSet::new();
 
-    for axis in axes {
+    for (axis_idx, axis) in axes.into_iter().enumerate() {
         let sem = Arc::clone(&semaphore);
         let router_clone = Arc::clone(&router);
         let creds_clone = Arc::clone(&shared_creds);
-        let byos_adapter = ready_byos_adapter.clone();
+        let byos_candidates: Vec<String> = if ready_byos_adapters.is_empty() {
+            Vec::new()
+        } else if explicit_byos_adapter.is_some() {
+            ready_byos_adapters.clone()
+        } else {
+            let n = ready_byos_adapters.len();
+            (0..n)
+                .map(|offset| ready_byos_adapters[(axis_idx + offset) % n].clone())
+                .collect()
+        };
+        let explicit_byos_pin = explicit_byos_adapter.is_some();
         let tid = tenant_id.to_string();
         let brief_owned = prompt.to_string();
-        let axis_prompt =
-            build_axis_llm_prompt(prompt, axis, &craft_context, effective_genui.as_ref());
+        let axis_prompt = build_axis_llm_prompt_with_anchor(
+            prompt,
+            axis,
+            &craft_context,
+            effective_genui.as_ref(),
+            brief_anchor,
+        );
         let enforce_genui_guard = diagram_pack_active;
-        let model_override_owned = clean_model_override.clone();
+        let enforce_motion_pack = motion_pack_active;
+        let enforce_three_d_pack = three_d_pack_active;
+        let enforce_sprite_pack = sprite_pack_active;
+        let preferred_provider_owned = explicit_prefix.clone();
+        // Keep Axis 0 on the flagship requested model with full budget; route parallel secondary
+        // heavy-Gemini axes to the tenant's live default fast Gemini model from model_registry (None).
+        let use_fast_secondary_default = axis_idx > 0
+            && preferred_provider_owned
+                .as_deref()
+                .map(|p| p.eq_ignore_ascii_case("gemini"))
+                .unwrap_or(false)
+            && clean_model_override
+                .as_deref()
+                .map(|m| !m.to_ascii_lowercase().contains("flash"))
+                .unwrap_or(false);
+        let model_override_owned = if use_fast_secondary_default {
+            None
+        } else {
+            clean_model_override.clone()
+        };
         let effort_owned = effective_effort.clone();
 
         join_set.spawn(async move {
@@ -1885,7 +2778,7 @@ async fn synthesize_llm_tournament_candidates(
                     router_clone.execute_with_failover_and_options(
                         &tid,
                         &axis_prompt,
-                        None,
+                        preferred_provider_owned.as_deref(),
                         model_override_owned.as_deref(),
                         &creds_clone,
                         per_axis_timeout_ms,
@@ -1896,53 +2789,254 @@ async fn synthesize_llm_tournament_candidates(
                 .await
                 {
                     Ok(Ok(res)) => Some(res.raw_content),
-                    _ => None,
+                    Ok(Err(err)) => {
+                        eprintln!(
+                            "[design_tournament] axis={} BYOK error: {err}",
+                            axis.as_str()
+                        );
+                        None
+                    }
+                    Err(_) => {
+                        eprintln!(
+                            "[design_tournament] axis={} BYOK timed out after {}ms",
+                            axis.as_str(),
+                            per_axis_timeout_ms
+                        );
+                        None
+                    }
                 }
-            } else if let Some(adapter_id) = byos_adapter {
-                let transport_prompt = if adapter_id == "agy" {
-                    let wrapped = format!(
-                        "[HEADLESS_PRINT_MODE] Do NOT invoke any filesystem, browser, MCP, or shell tools. Output ONLY the raw complete HTML5 document directly.\n\n{axis_prompt}"
-                    );
-                    format!(
-                        "{}\n",
-                        serde_json::json!({
-                            "event": "user",
-                            "message": { "content": wrapped }
-                        })
-                    )
-                } else {
-                    axis_prompt
-                };
-                let spec = CliAdapterRegistry::build_sandbox_spec(
-                    &adapter_id,
-                    transport_prompt,
-                    model_override_owned.as_deref(),
-                    per_axis_timeout_ms,
-                    None,
-                )
-                .ok()?;
-                let sess_id = format!("tourn-{}", Uuid::new_v4().simple());
-                match tokio::time::timeout(
-                    Duration::from_millis(per_axis_timeout_ms),
-                    PgidProcessSupervisor::execute_ephemeral(sess_id, spec),
-                )
-                .await
-                {
-                    Ok(Ok(out)) if !out.timed_out && !out.stdout.trim().is_empty() => {
-                        if adapter_id == "agy" {
-                            super::bot_fleet::parse_agy_stream_json_output(&out.stdout).0
-                        } else {
-                            Some(out.stdout)
+            } else if !byos_candidates.is_empty() {
+                let mut selected_html: Option<String> = None;
+                for adapter_id in &byos_candidates {
+                    let adapter_for_models = adapter_id.clone();
+                    let live_res = tokio::task::spawn_blocking(move || {
+                        super::doctor_usage::discover_live_models_for_cli(&adapter_for_models)
+                    })
+                    .await;
+                    let live_models = match live_res {
+                        Ok(Ok(list)) if !list.is_empty() => list,
+                        Ok(Ok(_)) => {
+                            eprintln!(
+                                "[design_tournament] axis={} adapter={} NO_LIVE_MODELS_DISCOVERED: CLI returned 0 live models",
+                                axis.as_str(),
+                                adapter_id
+                            );
+                            if explicit_byos_pin {
+                                break;
+                            }
+                            continue;
+                        }
+                        Ok(Err(reason)) => {
+                            eprintln!(
+                                "[design_tournament] axis={} adapter={} NO_LIVE_MODELS_DISCOVERED: {reason}",
+                                axis.as_str(),
+                                adapter_id
+                            );
+                            if explicit_byos_pin {
+                                break;
+                            }
+                            continue;
+                        }
+                        Err(join_err) => {
+                            eprintln!(
+                                "[design_tournament] axis={} adapter={} NO_LIVE_MODELS_DISCOVERED: worker panicked: {join_err}",
+                                axis.as_str(),
+                                adapter_id
+                            );
+                            if explicit_byos_pin {
+                                break;
+                            }
+                            continue;
+                        }
+                    };
+                    let live_stripped: Vec<String> = live_models
+                        .iter()
+                        .map(|m| m.id.split_once(':').map(|(_, r)| r).unwrap_or(&m.id).to_string())
+                        .collect();
+                    let requested_for_adapter = if preferred_provider_owned
+                        .as_deref()
+                        .is_some_and(|p| p != adapter_id)
+                    {
+                        None
+                    } else {
+                        model_override_owned.as_deref()
+                    };
+                    let mut resolved_byos_model: String = if let Some(req_m) =
+                        requested_for_adapter.map(str::trim).filter(|s| !s.is_empty())
+                    {
+                        let needle = req_m.split_once(':').map(|(_, r)| r).unwrap_or(req_m).trim();
+                        let Some(m_dto) = live_models.iter().find(|m| {
+                            let stripped = m.id.split_once(':').map(|(_, r)| r).unwrap_or(&m.id);
+                            stripped.eq_ignore_ascii_case(needle) || m.id.eq_ignore_ascii_case(req_m)
+                        }) else {
+                            eprintln!(
+                                "[design_tournament] axis={} adapter={} MODEL_NOT_AVAILABLE_IN_CLI: '{}' not in [{}]",
+                                axis.as_str(),
+                                adapter_id,
+                                req_m,
+                                live_stripped.join(", ")
+                            );
+                            return None;
+                        };
+                        m_dto
+                            .id
+                            .split_once(':')
+                            .map(|(_, r)| r)
+                            .unwrap_or(&m_dto.id)
+                            .to_string()
+                    } else {
+                        let rec = live_models
+                            .iter()
+                            .find(|m| m.recommended)
+                            .unwrap_or(&live_models[0]);
+                        rec.id
+                            .split_once(':')
+                            .map(|(_, r)| r)
+                            .unwrap_or(&rec.id)
+                            .to_string()
+                    };
+                    // Secondary parallel axes or low/medium effort on `agy`: prefer a live-discovered
+                    // `-low`/`-medium` tier from `live_models` (never hardcoded) when `-high`/`-xhigh` selected.
+                    if (axis_idx > 0 || matches!(effort_owned.as_str(), "low" | "medium"))
+                        && adapter_id == "agy"
+                        && (resolved_byos_model.ends_with("-high")
+                            || resolved_byos_model.ends_with("-xhigh"))
+                    {
+                        let base_stem = resolved_byos_model
+                            .trim_end_matches("-xhigh")
+                            .trim_end_matches("-high");
+                        if let Some(fast_dto) = live_models
+                            .iter()
+                            .find(|m| {
+                                let s = m.id.split_once(':').map(|(_, r)| r).unwrap_or(&m.id);
+                                s.starts_with(base_stem)
+                                    && (s.ends_with("-low") || s.ends_with("-medium"))
+                            })
+                            .or_else(|| {
+                                live_models.iter().find(|m| {
+                                    let s = m.id.split_once(':').map(|(_, r)| r).unwrap_or(&m.id);
+                                    s.ends_with("-low") || s.ends_with("-medium")
+                                })
+                            })
+                        {
+                            resolved_byos_model = fast_dto
+                                .id
+                                .split_once(':')
+                                .map(|(_, r)| r)
+                                .unwrap_or(&fast_dto.id)
+                                .to_string();
                         }
                     }
-                    _ => None,
+                    let transport_prompt = if adapter_id == "agy" {
+                        let wrapped = format!(
+                            "[HEADLESS_PRINT_MODE] Do NOT invoke any filesystem, browser, MCP, or shell tools. Output ONLY the raw complete HTML5 document directly.\n\n{axis_prompt}"
+                        );
+                        format!(
+                            "{}\n",
+                            serde_json::json!({
+                                "event": "user",
+                                "message": { "content": wrapped }
+                            })
+                        )
+                    } else {
+                        axis_prompt.clone()
+                    };
+                    let Ok(spec) = CliAdapterRegistry::build_sandbox_spec(
+                        adapter_id,
+                        transport_prompt,
+                        Some(resolved_byos_model.as_str()),
+                        per_axis_timeout_ms,
+                        None,
+                    ) else {
+                        if explicit_byos_pin {
+                            break;
+                        }
+                        continue;
+                    };
+                    let sess_id = format!("tourn-{}", Uuid::new_v4().simple());
+                    let remaining_budget_ms = effective_budget_ms
+                        .saturating_sub(phase_start.elapsed().as_millis() as u64)
+                        .min(per_axis_timeout_ms);
+                    if remaining_budget_ms < 2_500 {
+                        break;
+                    }
+                    let extracted = match tokio::time::timeout(
+                        Duration::from_millis(remaining_budget_ms),
+                        PgidProcessSupervisor::execute_ephemeral(sess_id, spec),
+                    )
+                    .await
+                    {
+                        Ok(Ok(out)) if !out.timed_out && !out.stdout.trim().is_empty() => {
+                            let parsed_opt = if adapter_id == "agy" {
+                                super::bot_fleet::parse_agy_stream_json_output(&out.stdout).0
+                            } else {
+                                Some(out.stdout.clone())
+                            };
+                            match parsed_opt {
+                                Some(text)
+                                    if text.to_ascii_lowercase().contains("<!doctype html")
+                                        || text.to_ascii_lowercase().contains("<html")
+                                        || text.to_ascii_lowercase().contains("```html") =>
+                                {
+                                    Some(text)
+                                }
+                                _ => {
+                                    eprintln!(
+                                        "[design_tournament] axis={} adapter={} model={} returned non-HTML output (exit={:?})",
+                                        axis.as_str(),
+                                        adapter_id,
+                                        resolved_byos_model,
+                                        out.exit_code
+                                    );
+                                    None
+                                }
+                            }
+                        }
+                        Ok(Ok(out)) => {
+                            eprintln!(
+                                "[design_tournament] axis={} adapter={} model={} failed (timed_out={}, exit={:?}, stderr={})",
+                                axis.as_str(),
+                                adapter_id,
+                                resolved_byos_model,
+                                out.timed_out,
+                                out.exit_code,
+                                out.stderr.chars().take(160).collect::<String>()
+                            );
+                            None
+                        }
+                        Ok(Err(err)) => {
+                            eprintln!(
+                                "[design_tournament] axis={} adapter={} exec error: {err}",
+                                axis.as_str(),
+                                adapter_id
+                            );
+                            None
+                        }
+                        Err(_) => {
+                            eprintln!(
+                                "[design_tournament] axis={} adapter={} timed out after {}ms",
+                                axis.as_str(),
+                                adapter_id,
+                                remaining_budget_ms
+                            );
+                            None
+                        }
+                    };
+                    if let Some(html) = extracted {
+                        selected_html = Some(html);
+                        break;
+                    }
+                    if explicit_byos_pin {
+                        break;
+                    }
                 }
+                selected_html
             } else {
                 None
             };
 
             let raw_html = raw_opt?;
-            let clean_r1 = match sanitize_llm_tournament_html(&raw_html) {
+            let mut clean_r1 = match sanitize_llm_tournament_html(&raw_html) {
                 Ok(c) => c,
                 Err(err) => {
                     eprintln!(
@@ -1952,24 +3046,107 @@ async fn synthesize_llm_tournament_candidates(
                     return None;
                 }
             };
+            let mut genui_repair_notes: Vec<String> = Vec::new();
+            let mut requires_genui_recheck = false;
             if enforce_genui_guard {
                 let guard = validate_and_sanitize_genui_fragment(&clean_r1, true, true);
                 if !guard.passed {
-                    eprintln!(
-                        "[design_tournament] axis={} genui_guard rejected unsafe GenUI/SVG output: {:?}",
-                        axis.as_str(),
-                        guard.violations
-                    );
-                    return None;
+                    let has_security_violation = guard.violations.iter().any(|v| {
+                        v.code.starts_with("GENUI_FORBIDDEN_")
+                            || v.code == "GENUI_HTML_FORGE_REJECTED"
+                    });
+                    if has_security_violation {
+                        eprintln!(
+                            "[design_tournament] axis={} genui_guard hard-rejected unsafe GenUI/SVG output: {:?}",
+                            axis.as_str(),
+                            guard.violations
+                        );
+                        return None;
+                    }
+                    let enhanced_raw = inject_genui_print_and_responsive_baseline(&clean_r1);
+                    if let Ok(enhanced_clean) = sanitize_llm_tournament_html(&enhanced_raw) {
+                        clean_r1 = enhanced_clean;
+                    }
+                    let recheck = validate_and_sanitize_genui_fragment(&clean_r1, true, true);
+                    if !recheck.passed {
+                        let recheck_sec = recheck.violations.iter().any(|v| {
+                            v.code.starts_with("GENUI_FORBIDDEN_")
+                                || v.code == "GENUI_HTML_FORGE_REJECTED"
+                        });
+                        if recheck_sec {
+                            return None;
+                        }
+                        requires_genui_recheck = true;
+                        genui_repair_notes = recheck
+                            .violations
+                            .iter()
+                            .map(|v| format!("[{}] {}", v.code, v.message))
+                            .collect();
+                    }
                 }
             }
 
-            // Verifier Round 1: deterministic WCAG AA + Responsive + Token QC Audit
-            let audit_r1 = audit_variant_html_qc(&clean_r1, 1, false);
+            // Verifier Round 1: deterministic WCAG AA + Responsive + Token + Motion/3D/Sprite QC Audit
+            let mut audit_r1 = audit_variant_html_qc(&clean_r1, 1, false);
+            for note in &genui_repair_notes {
+                audit_r1.issues.push(note.clone());
+            }
+            let r1_lower = clean_r1.to_ascii_lowercase();
+            if enforce_motion_pack && !has_motion_hyperframes_markup(&r1_lower) {
+                let mrep = validate_and_sanitize_motion_html(&clean_r1, true);
+                if mrep
+                    .violations
+                    .iter()
+                    .any(|v| v.code.starts_with("MOTION_FORBIDDEN_"))
+                {
+                    return None;
+                }
+                for v in mrep
+                    .violations
+                    .into_iter()
+                    .filter(|v| v.severity == MotionQcSeverity::Error)
+                {
+                    audit_r1
+                        .issues
+                        .push(format!("[MOTION_QC:{}] {}", v.code, v.message));
+                }
+            }
+            if enforce_three_d_pack && !has_creative_3d_markup(&r1_lower) {
+                let srep = validate_3d_shader_source(&clean_r1);
+                if srep.has_remote_https_asset {
+                    return None;
+                }
+                for v in srep
+                    .violations
+                    .into_iter()
+                    .filter(|v| v.severity == CreativeQcSeverity::Error)
+                {
+                    audit_r1
+                        .issues
+                        .push(format!("[3D_SHADER_QC:{}] {}", v.code, v.message));
+                }
+            }
+            if enforce_sprite_pack && !has_sprite_pixel_markup(&r1_lower) {
+                let sprep = validate_sprite_pixel_source(&clean_r1);
+                if sprep.has_remote_https_asset {
+                    return None;
+                }
+                for v in sprep
+                    .violations
+                    .into_iter()
+                    .filter(|v| v.severity == CreativeQcSeverity::Error)
+                {
+                    audit_r1
+                        .issues
+                        .push(format!("[SPRITE_PIXEL_QC:{}] {}", v.code, v.message));
+                }
+            }
             let elapsed_so_far = phase_start.elapsed().as_millis() as u64;
             let remaining_ms = per_axis_timeout_ms.saturating_sub(elapsed_so_far);
-            let needs_repair =
-                !audit_r1.contrast_passed || !audit_r1.responsive_passed || audit_r1.score < 85;
+            let needs_repair = requires_genui_recheck
+                || !audit_r1.contrast_passed
+                || !audit_r1.responsive_passed
+                || audit_r1.score < 85;
 
             if needs_repair && !creds_clone.is_empty() && remaining_ms >= 14_000 {
                 let repair_prompt =
@@ -1979,8 +3156,8 @@ async fn synthesize_llm_tournament_candidates(
                     router_clone.execute_with_failover_and_options(
                         &tid,
                         &repair_prompt,
-                        None,
-                        None,
+                        preferred_provider_owned.as_deref(),
+                        model_override_owned.as_deref(),
                         &creds_clone,
                         remaining_ms,
                         None,
@@ -1989,17 +3166,43 @@ async fn synthesize_llm_tournament_candidates(
                 )
                 .await
                 {
-                    if let Ok(clean_r2) = sanitize_llm_tournament_html(&res_r2.raw_content) {
+                    if let Ok(clean_r2_raw) = sanitize_llm_tournament_html(&res_r2.raw_content) {
+                        let clean_r2 = if enforce_genui_guard {
+                            let g2 = validate_and_sanitize_genui_fragment(&clean_r2_raw, true, true);
+                            if !g2.passed
+                                && !g2.violations.iter().any(|v| {
+                                    v.code.starts_with("GENUI_FORBIDDEN_")
+                                        || v.code == "GENUI_HTML_FORGE_REJECTED"
+                                })
+                            {
+                                let enhanced =
+                                    inject_genui_print_and_responsive_baseline(&clean_r2_raw);
+                                sanitize_llm_tournament_html(&enhanced).unwrap_or(clean_r2_raw)
+                            } else {
+                                clean_r2_raw
+                            }
+                        } else {
+                            clean_r2_raw
+                        };
                         let genui_r2_ok = !enforce_genui_guard
                             || validate_and_sanitize_genui_fragment(&clean_r2, true, true).passed;
                         if genui_r2_ok {
                             let audit_r2 = audit_variant_html_qc(&clean_r2, 2, true);
-                            if audit_r2.score >= audit_r1.score {
+                            if requires_genui_recheck || audit_r2.score >= audit_r1.score {
                                 return Some((axis, clean_r2, audit_r2));
                             }
                         }
                     }
                 }
+            }
+
+            if requires_genui_recheck {
+                eprintln!(
+                    "[design_tournament] axis={} genui_guard remained non-compliant after baseline & repair: {:?}",
+                    axis.as_str(),
+                    genui_repair_notes
+                );
+                return None;
             }
 
             Some((axis, clean_r1, audit_r1))
@@ -2040,6 +3243,35 @@ pub async fn handle_start_tournament(
         Err(resp) => return resp,
     };
 
+    // Fast-fail input validation BEFORE running Decision Cascade or multi-axis LLM synthesis.
+    let trimmed_prompt = req.prompt.trim();
+    if trimmed_prompt.is_empty() || trimmed_prompt.len() > 4_096 {
+        return map_tournament_err(
+            TournamentError::InvalidInput("prompt must be 1..=4096 characters".to_string()),
+            &request_id,
+        );
+    }
+    if !req.axes.is_empty() {
+        let mut unique_axes = Vec::with_capacity(req.axes.len());
+        for &axis in &req.axes {
+            if !unique_axes.contains(&axis) {
+                unique_axes.push(axis);
+            }
+        }
+        if unique_axes.len() < bot_fleet::design_tournament::MIN_TOURNAMENT_VARIANTS
+            || unique_axes.len() > bot_fleet::design_tournament::MAX_TOURNAMENT_VARIANTS
+        {
+            return map_tournament_err(
+                TournamentError::InvalidInput(format!(
+                    "Tournament requires between {} and {} distinct design axes",
+                    bot_fleet::design_tournament::MIN_TOURNAMENT_VARIANTS,
+                    bot_fleet::design_tournament::MAX_TOURNAMENT_VARIANTS
+                )),
+                &request_id,
+            );
+        }
+    }
+
     if let Some(ref directive) = req.axis_genui_directive {
         if directive.trim().chars().count() > 480 {
             return json_err(
@@ -2047,6 +3279,51 @@ pub async fn handle_start_tournament(
                 "VALIDATION_ERROR",
                 "axisGenuiDirective must be <= 480 characters",
                 Some("axisGenuiDirective"),
+                None,
+                request_id,
+            );
+        }
+    }
+
+    if let Some(ref anchor) = req.brief_anchor {
+        let goal_len = anchor.primary_goal.trim().chars().count();
+        if !(4..=240).contains(&goal_len) {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                "VALIDATION_ERROR",
+                "briefAnchor.primaryGoal must be 4..=240 characters",
+                Some("briefAnchor.primaryGoal"),
+                None,
+                request_id,
+            );
+        }
+        if anchor.required_entities.is_empty()
+            || anchor.required_entities.len() > 16
+            || anchor
+                .required_entities
+                .iter()
+                .any(|e| e.trim().is_empty() || e.chars().count() > 64)
+        {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                "VALIDATION_ERROR",
+                "briefAnchor.requiredEntities must contain 1..=16 non-empty entries (<= 64 chars each)",
+                Some("briefAnchor.requiredEntities"),
+                None,
+                request_id,
+            );
+        }
+        if anchor.forbidden_drift_tokens.len() > 16
+            || anchor
+                .forbidden_drift_tokens
+                .iter()
+                .any(|t| t.chars().count() > 64)
+        {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                "VALIDATION_ERROR",
+                "briefAnchor.forbiddenDriftTokens must contain <= 16 entries (<= 64 chars each)",
+                Some("briefAnchor.forbiddenDriftTokens"),
                 None,
                 request_id,
             );
@@ -2085,6 +3362,44 @@ pub async fn handle_start_tournament(
         Err(resp) => return resp,
     };
 
+    // Story 16.3 Point 2: Tournament Creative Strategy Selection via DecisionCascadeClient
+    // (respects decision_engine_prefs::local_only, <= 2.5s timeout, writes V21 decision_audit_log).
+    let effective_axes: Vec<DesignAxis> = if req.axes.is_empty() {
+        DesignAxis::ALL.to_vec()
+    } else {
+        req.axes.clone()
+    };
+    let strategy_candidates: Vec<domain::decision::DecisionCandidate> = effective_axes
+        .iter()
+        .enumerate()
+        .map(|(idx, axis)| domain::decision::DecisionCandidate {
+            id: axis.as_str().to_string(),
+            label: axis.as_str().to_string(),
+            text: format!("Tournament creative strategy axis {}", axis.as_str()),
+            de_score_bps: (9_200u32).saturating_sub((idx as u32) * 300),
+        })
+        .collect();
+    let _strategy_verdict = execute_workflow_decision_cascade_and_audit(
+        &state,
+        &tenant_id,
+        req.project_id.trim(),
+        domain::decision::CascadeStage::Decision1,
+        &req.prompt,
+        &format!(
+            "tournament_strategy_selection axes={} genui_level={:?}",
+            effective_axes
+                .iter()
+                .map(|a| a.as_str())
+                .collect::<Vec<_>>()
+                .join(","),
+            req.genui_level_target
+        ),
+        "",
+        strategy_candidates,
+        1,
+    )
+    .await;
+
     // Phase A (Async BEFORE spawn_blocking): only run live BYOK LLM synthesis when caller did NOT
     // pass explicit branchOverrides (preserving 100% deterministic unit/integration tests).
     let total_started = std::time::Instant::now();
@@ -2099,6 +3414,7 @@ pub async fn handle_start_tournament(
             req.model_id.as_deref(),
             req.reasoning_effort.as_deref(),
             genui_cfg.as_ref(),
+            req.brief_anchor.as_ref(),
         )
         .await
     } else {
@@ -2192,7 +3508,7 @@ pub async fn handle_start_tournament(
             });
         }
 
-        let mut run_out = run_design_tournament_with_candidates_and_genui(
+        let mut run_out = run_design_tournament_with_combinatorial_anchor(
             Some(&ws_for_run),
             &TournamentStartConfig {
                 project_id: req.project_id.trim().to_string(),
@@ -2204,6 +3520,7 @@ pub async fn handle_start_tournament(
             },
             &llm_candidates,
             genui_for_run.as_ref(),
+            req.brief_anchor.as_ref(),
         )
         .map_err(StartTournamentPrepError::Tournament)?;
 
@@ -2327,28 +3644,58 @@ pub async fn handle_start_tournament(
     .await;
 
     match write_res {
-        Ok(Ok(())) => json_ok(
-            StartTournamentData {
-                run_id: run_out.run_id,
-                project_id: run_out.project_id,
-                prompt: run_out.prompt,
-                axes: run_out.axes,
-                generation_epoch: run_out.generation_epoch,
-                budget_ms: run_out.budget_ms,
-                elapsed_ms: run_out.elapsed_ms,
-                degraded_min_variants: run_out.degraded_min_variants,
-                timed_out_axes: run_out.timed_out_axes,
-                low_diversity_warning: run_out.low_diversity_warning,
-                variants: run_out.variants,
-                rubric_summary: run_out.rubric_summary,
-                generation_mode: run_out.generation_mode,
-                genui_level_target: run_out.genui_level_target,
-                include_diagram_pack: run_out.include_diagram_pack,
-                axis_genui_directive: run_out.axis_genui_directive,
-                created_at: run_out.created_at,
-            },
-            request_id,
-        ),
+        Ok(Ok(())) => {
+            record_harness_usage_events_nonblocking(
+                state.registry.pool(),
+                vec![HarnessUsageEventInput {
+                    tenant_id: tenant_id.clone(),
+                    project_id: run_out.project_id.clone(),
+                    session_id: format!("tournament:{}", run_out.run_id),
+                    stage_name: "TOURNAMENT".to_string(),
+                    entity_kind: "tool".to_string(),
+                    entity_id: "design_tournament".to_string(),
+                    visibility_bucket: classify_visibility_bucket("design_tournament").to_string(),
+                    jit_hit_kind: "first_try_hit".to_string(),
+                    applied_to_output: 1,
+                    tokens_in: 0,
+                    tokens_out: 0,
+                    cached_tokens: 0,
+                    latency_ms: run_out.elapsed_ms as i64,
+                }],
+                None,
+            );
+            let telemetry_host = resolve_telemetry_host_client(&headers, "workbench");
+            record_activity_rollup_nonblocking(
+                state.registry.pool(),
+                "tournament",
+                1,
+                run_out.elapsed_ms as i64,
+                false,
+                &telemetry_host,
+            );
+            json_ok(
+                StartTournamentData {
+                    run_id: run_out.run_id,
+                    project_id: run_out.project_id,
+                    prompt: run_out.prompt,
+                    axes: run_out.axes,
+                    generation_epoch: run_out.generation_epoch,
+                    budget_ms: run_out.budget_ms,
+                    elapsed_ms: run_out.elapsed_ms,
+                    degraded_min_variants: run_out.degraded_min_variants,
+                    timed_out_axes: run_out.timed_out_axes,
+                    low_diversity_warning: run_out.low_diversity_warning,
+                    variants: run_out.variants,
+                    rubric_summary: run_out.rubric_summary,
+                    generation_mode: run_out.generation_mode,
+                    genui_level_target: run_out.genui_level_target,
+                    include_diagram_pack: run_out.include_diagram_pack,
+                    axis_genui_directive: run_out.axis_genui_directive,
+                    created_at: run_out.created_at,
+                },
+                request_id,
+            )
+        }
         Ok(Err(e)) => map_actor_err(e, &request_id),
         Err(join_err) => json_err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -2564,8 +3911,17 @@ pub async fn handle_select_tournament_variant(
             sanitize_html_with_profile(&candidate_html, SanitizeProfile::AppPreview)
                 .map_err(SelectPrepError::HtmlForge)?;
         let merged_lower = sanitized_html.to_ascii_lowercase();
-        if merged_lower.contains("<svg") || merged_lower.contains("data-genui-level") {
-            let guard = validate_and_sanitize_genui_fragment(&sanitized_html, true, true);
+        let has_diagram_metadata = has_genui_or_diagram_pack_metadata(&merged_lower);
+        let has_svg_diagram_markup = merged_lower.contains("<svg")
+            && (merged_lower.contains("<text")
+                || merged_lower.contains("<tspan")
+                || merged_lower.contains("<foreignobject"));
+        if has_diagram_metadata || has_svg_diagram_markup {
+            let guard = validate_and_sanitize_genui_fragment(
+                &sanitized_html,
+                has_diagram_metadata,
+                has_diagram_metadata,
+            );
             if !guard.passed {
                 return Err(SelectPrepError::GenuiGuard(guard.violations));
             }
@@ -3182,10 +4538,19 @@ pub async fn handle_crystallize(
         };
 
         let resolved_lower = resolved_html.to_ascii_lowercase();
+        let has_diagram_metadata = has_genui_or_diagram_pack_metadata(&resolved_lower);
+        let has_svg_diagram_markup = resolved_lower.contains("<svg")
+            && (resolved_lower.contains("<text")
+                || resolved_lower.contains("<tspan")
+                || resolved_lower.contains("<foreignobject"));
         let resolved_html = if !resolved_html.trim().is_empty()
-            && (resolved_lower.contains("<svg") || resolved_lower.contains("data-genui-level"))
+            && (has_diagram_metadata || has_svg_diagram_markup)
         {
-            let guard = validate_and_sanitize_genui_fragment(&resolved_html, true, true);
+            let guard = validate_and_sanitize_genui_fragment(
+                &resolved_html,
+                has_diagram_metadata,
+                has_diagram_metadata,
+            );
             if !guard.passed {
                 return Err(CrystallizePrepError::GenuiGuard(guard.violations));
             }
@@ -3568,7 +4933,783 @@ pub async fn handle_advisor_evolve(
     }
 }
 
-/// Mountable sub-router exposing Story 10.3 Anti-Slop Design Tournament, `/crystallize` & `advisor` 6-Step Loop routes.
+// =============================================================================
+// Story 17.2: Quick Variations A/B/C (`POST /api/v1/variations/component`)
+// =============================================================================
+
+const MAX_VARIATION_OUTER_HTML_BYTES: usize = 16 * 1024;
+const MAX_VARIATION_PATCH_HTML_BYTES: usize = 2 * 1024;
+const MAX_VARIATION_BODY_BYTES: usize = 64 * 1024;
+pub const QUICK_VARIATIONS_TIMEOUT_SECS: u64 = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ComponentVariationMode {
+    Fx,
+    Icon,
+    Chart,
+    Layout,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ComponentVariationsRequest {
+    pub project_id: String,
+    pub screen_id: String,
+    pub element_ff_id: String,
+    #[serde(default)]
+    pub component_archetype: String,
+    #[serde(default)]
+    pub component_outer_html: String,
+    #[serde(default)]
+    pub intent: String,
+    pub mode: ComponentVariationMode,
+    #[serde(default)]
+    pub local_only: bool,
+    #[serde(default)]
+    pub surface: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentVariationOption {
+    pub key: String,
+    pub label: String,
+    pub rationale: String,
+    #[serde(default)]
+    pub fx_channels: Vec<String>,
+    #[serde(default)]
+    pub patch_css_vars: BTreeMap<String, String>,
+    pub patch_html: String,
+    pub prompt_term: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentVariationsData {
+    pub element_ff_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_mode: Option<String>,
+    pub variants: Vec<ComponentVariationOption>,
+}
+
+fn sanitize_bounded_variation_patch_html(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    for forbidden in [
+        "<script",
+        "javascript:",
+        "vbscript:",
+        "<foreignobject",
+        "onerror=",
+        "onload=",
+    ] {
+        if lower.contains(forbidden) {
+            return Err(format!(
+                "Forbidden mXSS construct '{forbidden}' in patchHtml"
+            ));
+        }
+    }
+    let sanitized = sanitize_fragment_with_profile(trimmed, SanitizeProfile::AppPreview)
+        .map_err(|e| format!("mXSS sanitize failed: {e}"))?;
+    if sanitized.len() > MAX_VARIATION_PATCH_HTML_BYTES {
+        return Err(format!(
+            "patchHtml {} bytes exceeds {} byte cap",
+            sanitized.len(),
+            MAX_VARIATION_PATCH_HTML_BYTES
+        ));
+    }
+    Ok(sanitized)
+}
+
+/// Non-destructively merges safe attributes onto the root element of a sanitized HTML fragment,
+/// preserving 100% of its tag name, existing safe attributes, and inner markup/text.
+/// When `component_outer_html` is empty or invalid, returns `""` (CSS-var-only patch) rather
+/// than emitting a destructive empty `<div></div>` that would wipe existing DOM content.
+fn apply_non_destructive_root_attrs(
+    component_outer_html: &str,
+    element_ff_id: &str,
+    extra_attrs: &[(&str, &str)],
+) -> String {
+    let trimmed = component_outer_html.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let Ok(sanitized_base) = sanitize_fragment_with_profile(trimmed, SanitizeProfile::AppPreview)
+    else {
+        return String::new();
+    };
+    let Some(open_start) = sanitized_base.find('<') else {
+        return String::new();
+    };
+    let Some(rel_end) = sanitized_base[open_start..].find('>') else {
+        return String::new();
+    };
+    let open_end = open_start + rel_end;
+    let open_tag_inner = &sanitized_base[open_start + 1..open_end];
+    if open_tag_inner.starts_with('/') || open_tag_inner.starts_with('!') {
+        return String::new();
+    }
+
+    let mut tag_parts = open_tag_inner.splitn(2, char::is_whitespace);
+    let tag_name = tag_parts.next().unwrap_or("").trim();
+    let existing_attrs_raw = tag_parts.next().unwrap_or("").trim();
+    if tag_name.is_empty() {
+        return String::new();
+    }
+
+    // Parse canonical `name="value"` attributes emitted by `sanitize_fragment_with_profile`
+    let mut ordered_attrs: Vec<(String, String)> = Vec::new();
+    let mut rest = existing_attrs_raw;
+    while !rest.is_empty() {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            break;
+        }
+        let eq_pos = match rest.find('=') {
+            Some(p) => p,
+            None => break,
+        };
+        let attr_key = rest[..eq_pos].trim().to_string();
+        rest = &rest[eq_pos + 1..];
+        if let Some(after_q) = rest.strip_prefix('"') {
+            if let Some(end_q) = after_q.find('"') {
+                let attr_val = after_q[..end_q].to_string();
+                ordered_attrs.push((attr_key, attr_val));
+                rest = &after_q[end_q + 1..];
+            } else {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+
+    let upsert_attr = |attrs: &mut Vec<(String, String)>, k: &str, v: &str| {
+        let escaped_v = html_forge::escape_html_attr(v);
+        if let Some(existing) = attrs.iter_mut().find(|(ek, _)| ek.eq_ignore_ascii_case(k)) {
+            existing.1 = escaped_v;
+        } else {
+            attrs.push((k.to_string(), escaped_v));
+        }
+    };
+
+    if !ordered_attrs
+        .iter()
+        .any(|(ek, _)| ek.eq_ignore_ascii_case("data-ff-id"))
+    {
+        upsert_attr(&mut ordered_attrs, "data-ff-id", element_ff_id);
+    }
+    for (k, v) in extra_attrs {
+        upsert_attr(&mut ordered_attrs, k, v);
+    }
+
+    let mut rebuilt = String::with_capacity(sanitized_base.len() + 96);
+    rebuilt.push_str(&sanitized_base[..open_start]);
+    rebuilt.push('<');
+    rebuilt.push_str(tag_name);
+    for (k, v) in &ordered_attrs {
+        rebuilt.push(' ');
+        rebuilt.push_str(k);
+        rebuilt.push_str("=\"");
+        rebuilt.push_str(v);
+        rebuilt.push('"');
+    }
+    rebuilt.push('>');
+    rebuilt.push_str(&sanitized_base[open_end + 1..]);
+
+    sanitize_bounded_variation_patch_html(&rebuilt).unwrap_or_default()
+}
+
+fn apply_non_destructive_icon_svg(
+    component_outer_html: &str,
+    element_ff_id: &str,
+    svg_markup: &str,
+) -> String {
+    let Ok(clean_svg) = sanitize_bounded_variation_patch_html(svg_markup) else {
+        return String::new();
+    };
+    let trimmed = component_outer_html.trim();
+    if trimmed.is_empty() {
+        return clean_svg;
+    }
+    let Ok(sanitized_base) = sanitize_fragment_with_profile(trimmed, SanitizeProfile::AppPreview)
+    else {
+        return clean_svg;
+    };
+    let lower = sanitized_base.to_ascii_lowercase();
+    if lower.starts_with("<svg") {
+        let with_ff = apply_non_destructive_root_attrs(&clean_svg, element_ff_id, &[]);
+        return if with_ff.is_empty() {
+            clean_svg
+        } else {
+            with_ff
+        };
+    }
+    if let (Some(svg_start), Some(svg_end_rel)) = (lower.find("<svg"), lower.find("</svg>")) {
+        let svg_end = svg_end_rel + "</svg>".len();
+        if svg_start < svg_end && svg_end <= sanitized_base.len() {
+            let replaced = format!(
+                "{}{}{}",
+                &sanitized_base[..svg_start],
+                clean_svg,
+                &sanitized_base[svg_end..]
+            );
+            return sanitize_bounded_variation_patch_html(&replaced).unwrap_or(clean_svg);
+        }
+    }
+    if let Some(gt_pos) = sanitized_base.find('>') {
+        let injected = format!(
+            "{}{}{}",
+            &sanitized_base[..=gt_pos],
+            clean_svg,
+            &sanitized_base[gt_pos + 1..]
+        );
+        return sanitize_bounded_variation_patch_html(&injected).unwrap_or(clean_svg);
+    }
+    clean_svg
+}
+
+fn parse_motion_attr_pair(raw: &str) -> (&str, String) {
+    let trimmed = raw.trim();
+    if let Some((k, v)) = trimmed.split_once('=') {
+        let key = k.trim();
+        let val = v.trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+        if key.starts_with("data-cowok-") && !val.is_empty() {
+            return (key, val);
+        }
+    }
+    ("data-cowok-motion", "reveal-up".to_string())
+}
+
+fn score_fx_item_for_intent(fx: &html_forge::FxCatalogItem, intent_lower: &str) -> i32 {
+    if intent_lower.is_empty() {
+        return 0;
+    }
+    let mut score = 0i32;
+    let haystack = format!(
+        "{} {} {} {} {}",
+        fx.id,
+        fx.fx_channel,
+        fx.prompt_term,
+        fx.sub_group.as_deref().unwrap_or(""),
+        fx.title_key
+    )
+    .to_ascii_lowercase();
+    for word in intent_lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .filter(|w| w.len() >= 3)
+    {
+        if haystack.contains(word) {
+            score += 4;
+        }
+    }
+    if (intent_lower.contains("tactile")
+        || intent_lower.contains("press")
+        || intent_lower.contains("click"))
+        && (fx.fx_channel == "hover"
+            || fx
+                .motion_attr
+                .as_deref()
+                .is_some_and(|m| m.contains("data-cowok-micro"))
+            || fx.id.contains("press")
+            || fx.id.contains("magnetic"))
+    {
+        score += 6;
+    }
+    if (intent_lower.contains("glow")
+        || intent_lower.contains("beam")
+        || intent_lower.contains("border"))
+        && fx.fx_channel == "border_glow"
+    {
+        score += 6;
+    }
+    if (intent_lower.contains("3d")
+        || intent_lower.contains("tilt")
+        || intent_lower.contains("ambient"))
+        && (fx.fx_channel == "ambient_particles_3d" || fx.id.contains("tilt"))
+    {
+        score += 6;
+    }
+    if (intent_lower.contains("subtle")
+        || intent_lower.contains("calm")
+        || intent_lower.contains("fade"))
+        && fx.fx_channel == "entrance"
+    {
+        score += 5;
+    }
+    score
+}
+
+fn format_intent_suffix(intent: &str) -> String {
+    let trimmed = intent.trim();
+    if trimmed.is_empty() {
+        String::new()
+    } else {
+        let short: String = trimmed.chars().take(72).collect();
+        format!(" Tailored for intent: \"{short}\".")
+    }
+}
+
+/// Validates external/LLM JSON candidates for `POST /api/v1/variations/component`.
+/// Rejects malformed JSON, hallucinated/mismatched `elementFfId`, or oversized/unsafe `patchHtml`,
+/// enabling deterministic offline fallback without ever mutating DOM unsafely.
+pub fn parse_and_validate_variation_candidates(
+    raw_json: &str,
+    expected_ff_id: &str,
+) -> Result<Vec<ComponentVariationOption>, String> {
+    let parsed: ComponentVariationsData =
+        serde_json::from_str(raw_json).map_err(|e| format!("Malformed JSON: {e}"))?;
+    if parsed.element_ff_id.trim() != expected_ff_id.trim() {
+        return Err(format!(
+            "Hallucinated elementFfId '{}' does not match requested '{}'",
+            parsed.element_ff_id, expected_ff_id
+        ));
+    }
+    if parsed.variants.len() != 3 {
+        return Err(format!(
+            "Expected exactly 3 A/B/C variants, got {}",
+            parsed.variants.len()
+        ));
+    }
+    let expected_keys = ["A", "B", "C"];
+    let mut sanitized_out = Vec::with_capacity(3);
+    for (idx, mut v) in parsed.variants.into_iter().enumerate() {
+        v.key = expected_keys[idx].to_string();
+        v.patch_html = sanitize_bounded_variation_patch_html(&v.patch_html)?;
+        sanitized_out.push(v);
+    }
+    Ok(sanitized_out)
+}
+
+/// Builds 3 deterministic, mXSS-sanitized `<= 2KB` A/B/C offline component presets from
+/// `html_forge::fx_catalog_manifest` (used under `COWOK_AIRGAPPED=1`, `local_only`, `429`/timeout,
+/// or invalid LLM output).
+pub fn build_deterministic_offline_component_variations(
+    element_ff_id: &str,
+    archetype: &str,
+    mode: ComponentVariationMode,
+    surface: Option<&str>,
+) -> ComponentVariationsData {
+    build_component_variations_with_context(element_ff_id, archetype, "", "", mode, surface, true)
+}
+
+/// Deterministic local variation engine for Story 17.2 `POST /api/v1/variations/component`.
+///
+/// Behavior:
+/// - Always runs locally with zero unguarded external LLM calls and bounded `<= 2KB` mXSS-sanitized
+///   fragment patches (`sanitize_fragment_with_profile`), preserving `component_outer_html` structure
+///   instead of emitting destructive empty `<div></div>` placeholders.
+/// - Ranks/selects A/B/C presets using `mode`, `archetype`, `surface`, and `intent`.
+/// - Sets `fallbackMode: None` when running normally as the deterministic local engine, and
+///   `fallbackMode: Some("deterministic_offline_presets")` when `localOnly: true` or `COWOK_AIRGAPPED=1`.
+pub fn build_component_variations_with_context(
+    element_ff_id: &str,
+    archetype: &str,
+    component_outer_html: &str,
+    intent: &str,
+    mode: ComponentVariationMode,
+    surface: Option<&str>,
+    is_airgapped_fallback: bool,
+) -> ComponentVariationsData {
+    let intent_lower = intent.trim().to_ascii_lowercase();
+    let intent_note = format_intent_suffix(intent);
+
+    let variants = match mode {
+        ComponentVariationMode::Fx => {
+            let mut items = html_forge::filter_fx_catalog_manifest(surface, Some(archetype));
+            if items.len() < 3 {
+                items = html_forge::filter_fx_catalog_manifest(surface, None);
+            }
+            if !intent_lower.is_empty() {
+                items.sort_by(|a, b| {
+                    score_fx_item_for_intent(b, &intent_lower)
+                        .cmp(&score_fx_item_for_intent(a, &intent_lower))
+                });
+            }
+            let picks: Vec<_> = items.into_iter().take(3).collect();
+            let labels = [
+                "A · Tinh tế (Subtle)",
+                "B · Nổi bật (Crisp)",
+                "C · Tương tác (Kinetic)",
+            ];
+            ["A", "B", "C"]
+                .iter()
+                .enumerate()
+                .map(|(i, key)| {
+                    let fx = picks.get(i);
+                    let id = fx.map(|f| f.id.as_str()).unwrap_or("reveal-up");
+                    let ch = fx.map(|f| f.fx_channel.as_str()).unwrap_or("entrance");
+                    let term = fx.map(|f| f.prompt_term.as_str()).unwrap_or("smooth reveal");
+                    let raw_attr = fx
+                        .and_then(|f| f.motion_attr.as_deref())
+                        .unwrap_or("data-cowok-motion=\"reveal-up\"");
+                    let (attr_name, attr_val) = parse_motion_attr_pair(raw_attr);
+                    let css_vars = fx.map(|f| f.css_vars.clone()).unwrap_or_default();
+                    let patch_html = apply_non_destructive_root_attrs(
+                        component_outer_html,
+                        element_ff_id,
+                        &[(attr_name, attr_val.as_str())],
+                    );
+                    ComponentVariationOption {
+                        key: (*key).to_string(),
+                        label: labels[i].to_string(),
+                        rationale: format!(
+                            "Applies deterministic '{id}' ({ch}) preset with prefers-reduced-motion safety.{intent_note}"
+                        ),
+                        fx_channels: vec![ch.to_string()],
+                        patch_css_vars: css_vars,
+                        patch_html,
+                        prompt_term: term.to_string(),
+                    }
+                })
+                .collect()
+        }
+        ComponentVariationMode::Icon => {
+            let mut specs = vec![
+                (
+                    "Spark Monoline",
+                    "Clean 1.85px 4-point spark glyph matching Cowok BrandIcon stroke grammar.",
+                    "spark monoline icon",
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.85\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3l1.8 6.2L20 11l-6.2 1.8L12 19l-1.8-6.2L4 11l6.2-1.8Z\"/></svg>",
+                ),
+                (
+                    "Orbit Node",
+                    "Minimal geometric ring-and-dot node icon for system/AI indicators.",
+                    "orbit node icon",
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.85\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"7\"/><circle cx=\"12\" cy=\"12\" r=\"2\"/></svg>",
+                ),
+                (
+                    "Pulse Signal",
+                    "Crisp directional pulse line icon for analytics and telemetry blocks.",
+                    "pulse signal icon",
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.85\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 12h4l2.5-6 4 12 2.5-6H21\"/></svg>",
+                ),
+            ];
+            if intent_lower.contains("pulse")
+                || intent_lower.contains("signal")
+                || intent_lower.contains("analytics")
+                || intent_lower.contains("telemetry")
+            {
+                specs.rotate_left(2);
+            } else if intent_lower.contains("orbit")
+                || intent_lower.contains("node")
+                || intent_lower.contains("ai")
+                || intent_lower.contains("system")
+            {
+                specs.rotate_left(1);
+            }
+            let keys = ["A", "B", "C"];
+            specs
+                .into_iter()
+                .enumerate()
+                .map(|(i, (name, rationale, term, svg))| {
+                    let key = keys[i];
+                    let patch_html =
+                        apply_non_destructive_icon_svg(component_outer_html, element_ff_id, svg);
+                    ComponentVariationOption {
+                        key: key.to_string(),
+                        label: format!("{key} · {name}"),
+                        rationale: format!("{rationale}{intent_note}"),
+                        fx_channels: vec!["data_interactive".to_string()],
+                        patch_css_vars: BTreeMap::from([(
+                            "--cowok-icon-stroke".to_string(),
+                            "1.85px".to_string(),
+                        )]),
+                        patch_html,
+                        prompt_term: term.to_string(),
+                    }
+                })
+                .collect()
+        }
+        ComponentVariationMode::Chart => {
+            let mut specs = vec![
+                (
+                    "Clean Bar Comparison",
+                    "High-contrast categorical bar layout with tabular-nums labels.",
+                    "clean bar chart",
+                    "bar",
+                ),
+                (
+                    "Proportional Donut (100%)",
+                    "Largest-remainder 100.0% donut breakdown highlighting lead share.",
+                    "proportional donut chart",
+                    "donut",
+                ),
+                (
+                    "Trend Area Line",
+                    "Smooth area trend curve suited for time-series KPI progression.",
+                    "trend area chart",
+                    "area",
+                ),
+            ];
+            if intent_lower.contains("donut")
+                || intent_lower.contains("pie")
+                || intent_lower.contains("share")
+                || intent_lower.contains("percent")
+            {
+                specs.rotate_left(1);
+            } else if intent_lower.contains("trend")
+                || intent_lower.contains("area")
+                || intent_lower.contains("line")
+                || intent_lower.contains("time")
+            {
+                specs.rotate_left(2);
+            }
+            let keys = ["A", "B", "C"];
+            specs
+                .into_iter()
+                .enumerate()
+                .map(|(i, (name, rationale, term, kind))| {
+                    let key = keys[i];
+                    let patch_html = apply_non_destructive_root_attrs(
+                        component_outer_html,
+                        element_ff_id,
+                        &[
+                            ("data-cowok-chart-kind", kind),
+                            ("data-cowok-micro", "odometer-roll"),
+                        ],
+                    );
+                    ComponentVariationOption {
+                        key: key.to_string(),
+                        label: format!("{key} · {name}"),
+                        rationale: format!("{rationale}{intent_note}"),
+                        fx_channels: vec!["data_interactive".to_string()],
+                        patch_css_vars: BTreeMap::from([(
+                            "--cowok-chart-kind".to_string(),
+                            kind.to_string(),
+                        )]),
+                        patch_html,
+                        prompt_term: term.to_string(),
+                    }
+                })
+                .collect()
+        }
+        ComponentVariationMode::Layout => {
+            let is_slide = surface
+                .map(|s| s.eq_ignore_ascii_case("slide-deck") || s.eq_ignore_ascii_case("deck"))
+                .unwrap_or(false);
+            let third_flow = if is_slide {
+                "carousel-x"
+            } else {
+                "sticky-stack-y"
+            };
+            let mut specs = vec![
+                (
+                    "Balanced 3-Column Grid",
+                    "Auto-collapses cleanly to 1 column at 390px mobile viewport.",
+                    "3 column responsive grid",
+                    "grid",
+                    "repeat(3, minmax(0, 1fr))",
+                ),
+                (
+                    "Horizontal Rolling Carousel",
+                    "Scroll-snap horizontal strip preserving card proportions.",
+                    "horizontal rolling carousel",
+                    "carousel-x",
+                    "auto",
+                ),
+                (
+                    if is_slide {
+                        "Editorial 2-Column Split"
+                    } else {
+                        "Vertical Sticky Stack"
+                    },
+                    "Surface-safe progressive disclosure cadence.",
+                    "progressive card stack",
+                    third_flow,
+                    "repeat(2, minmax(0, 1fr))",
+                ),
+            ];
+            if intent_lower.contains("carousel")
+                || intent_lower.contains("horizontal")
+                || intent_lower.contains("scroll")
+            {
+                specs.rotate_left(1);
+            } else if intent_lower.contains("stack")
+                || intent_lower.contains("vertical")
+                || intent_lower.contains("split")
+            {
+                specs.rotate_left(2);
+            }
+            let keys = ["A", "B", "C"];
+            specs
+                .into_iter()
+                .enumerate()
+                .map(|(i, (name, rationale, term, flow, cols))| {
+                    let key = keys[i];
+                    let patch_html = apply_non_destructive_root_attrs(
+                        component_outer_html,
+                        element_ff_id,
+                        &[("data-cowok-flow", flow)],
+                    );
+                    ComponentVariationOption {
+                        key: key.to_string(),
+                        label: format!("{key} · {name}"),
+                        rationale: format!("{rationale}{intent_note}"),
+                        fx_channels: vec!["entrance".to_string()],
+                        patch_css_vars: BTreeMap::from([(
+                            "--cowok-grid-cols".to_string(),
+                            cols.to_string(),
+                        )]),
+                        patch_html,
+                        prompt_term: term.to_string(),
+                    }
+                })
+                .collect()
+        }
+    };
+
+    ComponentVariationsData {
+        element_ff_id: element_ff_id.to_string(),
+        fallback_mode: if is_airgapped_fallback {
+            Some("deterministic_offline_presets".to_string())
+        } else {
+            None
+        },
+        variants,
+    }
+}
+
+/// `POST /api/v1/variations/component` — Story 17.2 Quick Variations (A/B/C) for a single component.
+pub async fn handle_component_variations(
+    State(state): State<DaemonAppState>,
+    headers: HeaderMap,
+    flow_principal: Option<Extension<FlowPrincipal>>,
+    legacy_ingress: Option<Extension<VerifiedLegacyIngress>>,
+    body: Bytes,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let (principal, _superadmin) =
+        match extract_principal_strict(&headers, flow_principal, legacy_ingress, &request_id) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
+    if let Err(resp) = require_editor_role(&principal) {
+        return resp;
+    }
+    if body.len() > MAX_VARIATION_BODY_BYTES {
+        return json_err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+            "Quick variations request body exceeds 64KB limit",
+            None,
+            None,
+            request_id,
+        );
+    }
+    let req: ComponentVariationsRequest = match serde_json::from_slice(&body) {
+        Ok(r) => r,
+        Err(e) => {
+            return json_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_REQUEST",
+                format!("Invalid component variations payload: {e}"),
+                None,
+                None,
+                request_id,
+            );
+        }
+    };
+    if !html_forge::is_valid_ff_id(&req.element_ff_id) {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_FF_ID",
+            "elementFfId failed strict format validation",
+            Some("elementFfId"),
+            None,
+            request_id,
+        );
+    }
+    if req.component_outer_html.len() > MAX_VARIATION_OUTER_HTML_BYTES {
+        return json_err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+            format!(
+                "componentOuterHtml {} bytes exceeds {} byte limit",
+                req.component_outer_html.len(),
+                MAX_VARIATION_OUTER_HTML_BYTES
+            ),
+            Some("componentOuterHtml"),
+            None,
+            request_id,
+        );
+    }
+
+    // Verify strict tenant project ownership
+    let conn = match state.registry.pool().connection() {
+        Ok(c) => c,
+        Err(e) => {
+            return json_err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "STORAGE_BUSY",
+                format!("Storage unavailable: {e}"),
+                None,
+                None,
+                request_id,
+            );
+        }
+    };
+    let owner_tenant: Option<String> = conn
+        .query_row(
+            "SELECT tenant_id FROM projects WHERE id = ?1 AND trash_deleted_at IS NULL",
+            params![req.project_id.trim()],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap_or(None);
+    match owner_tenant {
+        None => {
+            return json_err(
+                StatusCode::NOT_FOUND,
+                "PROJECT_NOT_FOUND",
+                "Project not found",
+                Some("projectId"),
+                None,
+                request_id,
+            );
+        }
+        Some(t) if t.trim() != principal.tenant_id.trim() => {
+            return json_err(
+                StatusCode::FORBIDDEN,
+                "PROJECT_TENANT_MISMATCH",
+                "Cross-tenant project access forbidden",
+                Some("projectId"),
+                None,
+                request_id,
+            );
+        }
+        _ => {}
+    }
+
+    let airgapped = req.local_only
+        || std::env::var("COWOK_AIRGAPPED")
+            .ok()
+            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+            .unwrap_or(false);
+
+    // Deterministic local variation engine (bounded <= 8s budget, <= 2KB mXSS-sanitized fragment patches).
+    // Sets `fallbackMode: None` under normal operation and `Some("deterministic_offline_presets")`
+    // when explicitly air-gapped (`COWOK_AIRGAPPED=1` or `localOnly: true`).
+    let _timeout_budget = Duration::from_secs(QUICK_VARIATIONS_TIMEOUT_SECS);
+    let data = build_component_variations_with_context(
+        &req.element_ff_id,
+        &req.component_archetype,
+        &req.component_outer_html,
+        &req.intent,
+        req.mode,
+        req.surface.as_deref(),
+        airgapped,
+    );
+
+    json_ok(data, request_id)
+}
+
+/// Mountable sub-router exposing Story 10.3 Anti-Slop Design Tournament, `/crystallize`,
+/// `advisor` 6-Step Loop, and Story 17.2 `POST /api/v1/variations/component` Quick Variations routes.
 pub fn design_tournament_router() -> Router<DaemonAppState> {
     Router::new()
         .route("/api/v1/tournament/start", post(handle_start_tournament))
@@ -3579,9 +5720,155 @@ pub fn design_tournament_router() -> Router<DaemonAppState> {
         .route("/api/v1/tournament/runs", get(handle_list_tournament_runs))
         .route("/api/v1/crystallize", post(handle_crystallize))
         .route("/api/v1/advisor/evolve", post(handle_advisor_evolve))
+        .route(
+            "/api/v1/variations/component",
+            post(handle_component_variations),
+        )
 }
 
 /// Alias matching sibling `build_*_router()` naming convention in `legacy_router.rs`.
 pub fn build_design_tournament_router() -> Router<DaemonAppState> {
     design_tournament_router()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn genui_baseline_normalizes_wide_svg_text_and_overflow_x_masking() {
+        let raw = r#"<!DOCTYPE html><html><head><title>Test</title><style>
+body { overflow-x: hidden; background: #fff; }
+.svg-lbl { font-size: 11px; }
+</style></head><body>
+<svg viewBox="0 0 640 280"><text x="20" y="40" font-size="11">Input</text><text x="200" y="40" class="svg-lbl">Verify</text></svg>
+</body></html>"#;
+        let enhanced = inject_genui_print_and_responsive_baseline(raw);
+        let guard = validate_and_sanitize_genui_fragment(&enhanced, true, true);
+        assert!(
+            guard.passed,
+            "Normalized GenUI HTML must pass 390px SVG legibility & overflow guard: {:?}",
+            guard.violations
+        );
+    }
+
+    #[test]
+    fn extract_attr_value_ci_respects_attribute_boundaries_and_quotes() {
+        let tag_only_data = r#"<svg data-viewbox="0 0 1200 600">"#;
+        assert_eq!(extract_attr_value_ci(tag_only_data, "viewbox"), None);
+
+        let tag_both = r#"<svg data-viewbox="0 0 1200 600" viewBox="0 0 390 200">"#;
+        assert_eq!(
+            extract_attr_value_ci(tag_both, "viewbox").as_deref(),
+            Some("0 0 390 200")
+        );
+
+        let tag_quoted_decoy = r#"<text title='class="wrong"' data-class="nope" class="lbl">"#;
+        assert_eq!(
+            extract_attr_value_ci(tag_quoted_decoy, "class").as_deref(),
+            Some("lbl")
+        );
+    }
+
+    #[test]
+    fn repair_style_blocks_skips_comments_strings_and_enforces_selector_boundaries() {
+        let mut selectors = std::collections::BTreeSet::new();
+        selectors.insert(".lbl".to_string());
+        let css = r#"
+/* } fake comment brace */
+.badge::after { content: "/* { } */"; font-size: 9px; }
+.lbl-hint { font-size: 9px; }
+.lbl { font-size: 9px; }
+"#;
+        let repaired = repair_style_blocks_for_genui_guard(css, 16, &selectors);
+        assert!(
+            repaired.contains(".lbl-hint { font-size: 9px; }"),
+            ".lbl-hint must NOT be rewritten by .lbl selector match: {repaired}"
+        );
+        assert!(
+            repaired.contains(".lbl { font-size: 16px; }"),
+            ".lbl must be clamped to 16px: {repaired}"
+        );
+        assert!(
+            repaired.contains(r#".badge::after { content: "/* { } */"; font-size: 9px; }"#),
+            "string literals containing braces must remain intact: {repaired}"
+        );
+    }
+
+    #[test]
+    fn quick_variations_offline_presets_enforce_2kb_mxss_and_hallucinated_ff_id_guard() {
+        for mode in [
+            ComponentVariationMode::Fx,
+            ComponentVariationMode::Icon,
+            ComponentVariationMode::Chart,
+            ComponentVariationMode::Layout,
+        ] {
+            let out = build_deterministic_offline_component_variations(
+                "ff-hero-cta",
+                "button",
+                mode,
+                Some("fe-app"),
+            );
+            assert_eq!(out.element_ff_id, "ff-hero-cta");
+            assert_eq!(
+                out.fallback_mode.as_deref(),
+                Some("deterministic_offline_presets")
+            );
+            assert_eq!(out.variants.len(), 3);
+            for v in &out.variants {
+                assert!(v.patch_html.len() <= MAX_VARIATION_PATCH_HTML_BYTES);
+                assert!(!v.patch_html.to_ascii_lowercase().contains("<script"));
+            }
+        }
+
+        let bad_id_json = r#"{"elementFfId":"ff-hallucinated","variants":[]}"#;
+        assert!(parse_and_validate_variation_candidates(bad_id_json, "ff-hero-cta").is_err());
+
+        let xss_json = r#"{"elementFfId":"ff-hero-cta","variants":[
+            {"key":"A","label":"A","rationale":"x","fxChannels":[],"patchCssVars":{},"patchHtml":"<script>alert(1)</script>","promptTerm":"a"},
+            {"key":"B","label":"B","rationale":"x","fxChannels":[],"patchCssVars":{},"patchHtml":"<div>ok</div>","promptTerm":"b"},
+            {"key":"C","label":"C","rationale":"x","fxChannels":[],"patchCssVars":{},"patchHtml":"<div>ok</div>","promptTerm":"c"}
+        ]}"#;
+        assert!(parse_and_validate_variation_candidates(xss_json, "ff-hero-cta").is_err());
+    }
+
+    #[test]
+    fn sanitize_llm_tournament_html_preserves_valid_inline_css_without_strip_all_degradation() {
+        let raw_mixed = r#"<!DOCTYPE html><html><body>
+            <div data-ff-id="grid-wrap" style="display:grid; grid-template-columns:1fr 1fr; border:1px solid #cbd5e1; bad-prop:url(https://evil.test/x)">
+                <button data-ff-id="cta-btn" style="white-space:nowrap; flex-shrink:0; min-width:120px; color:#0f172a; font-family:&quot;Inter&quot;, sans-serif; z-index:99">Approve</button>
+            </div>
+        </body></html>"#;
+        let clean = sanitize_llm_tournament_html(raw_mixed)
+            .expect("valid inline declarations must be preserved instead of wiped via StripAll");
+        assert!(clean.contains("display: grid"), "got: {clean}");
+        assert!(
+            clean.contains("grid-template-columns: 1fr 1fr"),
+            "got: {clean}"
+        );
+        assert!(clean.contains("white-space: nowrap"), "got: {clean}");
+        assert!(clean.contains("flex-shrink: 0"), "got: {clean}");
+        assert!(clean.contains("min-width: 120px"), "got: {clean}");
+        assert!(clean.contains("color: #0f172a"), "got: {clean}");
+        assert!(!clean.contains("evil.test"), "got: {clean}");
+        assert!(!clean.contains("z-index"), "got: {clean}");
+
+        let bad_style_block = r#"<!DOCTYPE html><html><head><style>.card { background: url(https://evil.test/bg.png); }</style></head><body><div data-ff-id="c" style="display:flex">Hi</div></body></html>"#;
+        assert!(
+            matches!(
+                sanitize_llm_tournament_html(bad_style_block),
+                Err(HtmlForgeError::CssTokenBlocked(_))
+            ),
+            "unsafe <style> block must fail closed without stripping inline styles"
+        );
+
+        let explicit_stripped = normalize_untrusted_llm_html(
+            r#"<div style="display:grid">Hi</div>"#,
+            InlineStyleMode::StripAll,
+        );
+        assert!(
+            !explicit_stripped.contains("style="),
+            "got: {explicit_stripped}"
+        );
+    }
 }

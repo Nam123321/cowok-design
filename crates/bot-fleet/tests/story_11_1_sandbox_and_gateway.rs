@@ -393,7 +393,8 @@ async fn test_11_1_06_byok_ssrf_c03_tenant_scoped_429_h04_and_failover() {
     });
 
     let tracker = CooldownTracker::new();
-    let router = ByokGatewayRouter::with_loopback_test_endpoints(tracker.clone());
+    let router = ByokGatewayRouter::with_loopback_test_endpoints(tracker.clone())
+        .with_cross_provider_failover(true);
 
     let creds = vec![
         ByokCredential {

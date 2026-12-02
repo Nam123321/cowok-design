@@ -46,6 +46,81 @@ pub const SIMULATE_USER_8D: [&str; 8] = [
     "accessibility-and-empty-states",
 ];
 
+/// Story 17.3: 8 REAL-USER behavioral simulation dimensions (`simulate-user`).
+pub const REAL_USER_8D: [&str; 8] = [
+    "jump-non-linear",
+    "abandon-mid-flow",
+    "copy-paste-dirty-input",
+    "repeat-batch-power-user",
+    "over-the-shoulder-privacy",
+    "multi-tab-stale-state",
+    "slow-or-offline-network",
+    "keyboard-and-a11y-first",
+];
+
+/// Story 17.3: 6 UX/Data edge-case classes (`guard-edge-cases` E1..E6).
+pub const FMEA_EDGE_CASE_CLASSES: [(&str, &str, &str); 6] = [
+    (
+        "E1",
+        "fmea-empty-onboarding-fallback",
+        "Empty State & First-Run Recovery",
+    ),
+    (
+        "E2",
+        "fmea-dirty-paste-validation",
+        "Dirty Copy-Paste & Input Validation Guard",
+    ),
+    (
+        "E3",
+        "fmea-network-error-recovery",
+        "Network Timeout & Offline Retry Fallback",
+    ),
+    (
+        "E4",
+        "fmea-privacy-permission-guard",
+        "Over-the-Shoulder Privacy & Role Guard",
+    ),
+    (
+        "E5",
+        "fmea-concurrent-stale-conflict",
+        "Multi-Tab Stale State & OCC Conflict",
+    ),
+    (
+        "E6",
+        "fmea-critical-abort-fallback",
+        "Critical Transaction Abort & Recovery",
+    ),
+];
+
+pub const MAX_TARGET_PERSONAS_INPUT: usize = 16;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TargetPersonaSeed {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    #[serde(default)]
+    pub primary_goal: String,
+    #[serde(default = "default_inferred_provenance")]
+    pub provenance: String,
+    #[serde(default)]
+    pub behavioral_dimensions: Vec<String>,
+}
+
+fn default_inferred_provenance() -> String {
+    "INFERRED".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SurfaceUnknownItem {
+    pub id: String,
+    pub topic: String,
+    pub provenance: String,
+    pub prompt: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FlowTier {
     #[serde(rename = "PRIMARY")]
@@ -181,6 +256,12 @@ pub struct FlowSynthesizeRequest {
     pub screens: Vec<ScreenSeedInput>,
     #[serde(default)]
     pub candidate_edges: Vec<RawEdgeCandidate>,
+    #[serde(default)]
+    pub target_personas: Vec<TargetPersonaSeed>,
+    #[serde(default)]
+    pub spec_provenance_gaps: Vec<String>,
+    #[serde(default)]
+    pub local_only: bool,
 }
 
 fn default_max_cluster_nodes() -> u8 {
@@ -206,6 +287,10 @@ pub struct SynthesizedNode {
     pub pos_x: i32,
     pub pos_y: i32,
     pub default_fixture_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona_dimension: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge_case_class: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,6 +333,16 @@ pub struct SynthesizedFlowSummary {
     pub decision_kind: ConfidenceKind,
     pub highest_severity: SeverityBand,
     pub simulated_dimensions: Vec<String>,
+    #[serde(default)]
+    pub active_personas: Vec<TargetPersonaSeed>,
+    #[serde(default)]
+    pub real_user_dimensions: Vec<String>,
+    #[serde(default)]
+    pub surfaced_unknowns: Vec<SurfaceUnknownItem>,
+    #[serde(default)]
+    pub edge_case_classes_covered: Vec<String>,
+    #[serde(default)]
+    pub offline_fallback_used: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -359,10 +454,292 @@ fn classify_fmea_severity(text: &str) -> SeverityBand {
     SeverityBand::Low
 }
 
+/// Parses target customer personas from `01_PRODUCT_BRIEF.md` markdown (Story 17.3 AC-01).
+/// Recognizes lines under persona headings (`## Target Personas`, `## Personas`, `## Target Users`)
+/// or lines tagged with `Persona:` / `[@persona:...]`. When none are explicitly declared, returns
+/// deterministic domain-grounded `[AGENT_INFERRED]` personas (`provenance = "INFERRED"`).
+pub fn parse_target_personas_from_brief_markdown(brief_md: &str) -> Vec<TargetPersonaSeed> {
+    let mut parsed: Vec<TargetPersonaSeed> = Vec::new();
+    let mut in_persona_section = false;
+
+    for raw_line in brief_md.lines() {
+        let trimmed = raw_line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if trimmed.starts_with('#') {
+            in_persona_section = lower.contains("persona")
+                || lower.contains("target customer")
+                || lower.contains("target user")
+                || lower.contains("audience");
+            continue;
+        }
+        let is_persona_line = (in_persona_section
+            && (trimmed.starts_with('-') || trimmed.starts_with('*') || trimmed.starts_with("1.")))
+            || lower.contains("persona:")
+            || lower.contains("[@persona:");
+
+        if !is_persona_line {
+            continue;
+        }
+        let cleaned = trimmed
+            .trim_start_matches(|c: char| c == '-' || c == '*' || c.is_ascii_digit() || c == '.')
+            .trim();
+        if cleaned.is_empty() {
+            continue;
+        }
+
+        let provenance = if cleaned.contains("[CONFIRMED]") {
+            "CONFIRMED"
+        } else if cleaned.contains("[MISSING]") {
+            "MISSING"
+        } else {
+            "INFERRED"
+        };
+
+        let stripped = cleaned
+            .replace("[CONFIRMED]", "")
+            .replace("[INFERRED]", "")
+            .replace("[AGENT_INFERRED]", "")
+            .replace("[MISSING]", "")
+            .replace("**", "");
+        let mut stripped = stripped.trim();
+        for prefix in ["Persona:", "persona:", "Target Persona:", "target persona:"] {
+            if let Some(rest) = stripped.strip_prefix(prefix) {
+                stripped = rest.trim();
+                break;
+            }
+        }
+        if stripped.is_empty() {
+            continue;
+        }
+
+        let (role_part, goal_part) = if let Some((lhs, rhs)) = stripped.split_once(':') {
+            (lhs.trim(), rhs.trim())
+        } else if let Some((lhs, rhs)) = stripped.split_once('—') {
+            (lhs.trim(), rhs.trim())
+        } else if let Some((lhs, rhs)) = stripped.split_once(" - ") {
+            (lhs.trim(), rhs.trim())
+        } else if let Some((lhs, rhs)) = stripped.split_once('(') {
+            (lhs.trim(), rhs.trim_end_matches(')').trim())
+        } else {
+            (stripped, "Complete primary domain workflow reliably")
+        };
+
+        let clean_role = role_part
+            .trim_start_matches("Persona")
+            .trim_start_matches("persona")
+            .trim_start_matches(':')
+            .trim();
+        if clean_role.is_empty() {
+            continue;
+        }
+        let idx = parsed.len();
+        let slug = sanitize_screen_key(clean_role, idx);
+        let dims = vec![
+            REAL_USER_8D[idx % REAL_USER_8D.len()].to_string(),
+            REAL_USER_8D[(idx + 2) % REAL_USER_8D.len()].to_string(),
+        ];
+        parsed.push(TargetPersonaSeed {
+            id: format!("persona-{slug}"),
+            name: truncate_title(clean_role),
+            role: truncate_title(clean_role),
+            primary_goal: goal_part.chars().take(180).collect(),
+            provenance: provenance.to_string(),
+            behavioral_dimensions: dims,
+        });
+        if parsed.len() >= MAX_TARGET_PERSONAS_INPUT {
+            break;
+        }
+    }
+
+    if !parsed.is_empty() {
+        return parsed;
+    }
+
+    synthesize_agent_inferred_personas(brief_md)
+}
+
+fn synthesize_agent_inferred_personas(brief: &str) -> Vec<TargetPersonaSeed> {
+    let lower = brief.to_ascii_lowercase();
+    if lower.contains("fintech")
+        || lower.contains("payment")
+        || lower.contains("checkout")
+        || lower.contains("billing")
+        || lower.contains("bank")
+    {
+        return vec![
+            TargetPersonaSeed {
+                id: "persona-inferred-payer".to_string(),
+                name: "[AGENT_INFERRED] First-Time Payer".to_string(),
+                role: "End-Customer Checkout User".to_string(),
+                primary_goal: "Complete payment without duplicate charges or timeout loss"
+                    .to_string(),
+                provenance: "INFERRED".to_string(),
+                behavioral_dimensions: vec![
+                    REAL_USER_8D[1].to_string(),
+                    REAL_USER_8D[2].to_string(),
+                    REAL_USER_8D[6].to_string(),
+                ],
+            },
+            TargetPersonaSeed {
+                id: "persona-inferred-ops".to_string(),
+                name: "[AGENT_INFERRED] Finance Ops Reviewer".to_string(),
+                role: "Operations & Reconciliation Lead".to_string(),
+                primary_goal: "Audit transactions quickly with over-the-shoulder privacy"
+                    .to_string(),
+                provenance: "INFERRED".to_string(),
+                behavioral_dimensions: vec![
+                    REAL_USER_8D[3].to_string(),
+                    REAL_USER_8D[4].to_string(),
+                    REAL_USER_8D[5].to_string(),
+                ],
+            },
+        ];
+    }
+    if lower.contains("cowok")
+        || lower.contains("design")
+        || lower.contains("workbench")
+        || lower.contains("studio")
+    {
+        return vec![
+            TargetPersonaSeed {
+                id: "persona-inferred-designer".to_string(),
+                name: "[AGENT_INFERRED] Product Designer".to_string(),
+                role: "Lead UI/UX & Brand Designer".to_string(),
+                primary_goal:
+                    "Iterate multi-mode brand tokens and interactive flows deterministically"
+                        .to_string(),
+                provenance: "INFERRED".to_string(),
+                behavioral_dimensions: vec![
+                    REAL_USER_8D[0].to_string(),
+                    REAL_USER_8D[3].to_string(),
+                    REAL_USER_8D[7].to_string(),
+                ],
+            },
+            TargetPersonaSeed {
+                id: "persona-inferred-fe-lead".to_string(),
+                name: "[AGENT_INFERRED] Frontend Architect".to_string(),
+                role: "FE Engineer & Handoff Reviewer".to_string(),
+                primary_goal: "Export verified FE contracts and zero-regression responsive screens"
+                    .to_string(),
+                provenance: "INFERRED".to_string(),
+                behavioral_dimensions: vec![
+                    REAL_USER_8D[2].to_string(),
+                    REAL_USER_8D[5].to_string(),
+                    REAL_USER_8D[6].to_string(),
+                ],
+            },
+        ];
+    }
+    vec![
+        TargetPersonaSeed {
+            id: "persona-inferred-primary".to_string(),
+            name: "[AGENT_INFERRED] Primary Operator".to_string(),
+            role: "Daily End-User".to_string(),
+            primary_goal: "Finish core tasks quickly with keyboard shortcuts and safe recovery"
+                .to_string(),
+            provenance: "INFERRED".to_string(),
+            behavioral_dimensions: vec![
+                REAL_USER_8D[0].to_string(),
+                REAL_USER_8D[2].to_string(),
+                REAL_USER_8D[7].to_string(),
+            ],
+        },
+        TargetPersonaSeed {
+            id: "persona-inferred-admin".to_string(),
+            name: "[AGENT_INFERRED] Workspace Owner".to_string(),
+            role: "Team Lead / Approver".to_string(),
+            primary_goal: "Review handoffs, enforce permissions, and recover from concurrent edits"
+                .to_string(),
+            provenance: "INFERRED".to_string(),
+            behavioral_dimensions: vec![
+                REAL_USER_8D[3].to_string(),
+                REAL_USER_8D[4].to_string(),
+                REAL_USER_8D[5].to_string(),
+            ],
+        },
+    ]
+}
+
+/// Extracts `surface-unknowns` discovery markers (`ProvenanceStatus::Missing` / inferred gaps)
+/// from `01_PRODUCT_BRIEF.md` and explicit provenance gaps.
+pub fn extract_provenance_unknowns_from_brief(
+    brief_md: &str,
+    personas: &[TargetPersonaSeed],
+    explicit_gaps: &[String],
+) -> Vec<SurfaceUnknownItem> {
+    let mut out = Vec::new();
+    let mut seq = 1usize;
+
+    for gap in explicit_gaps {
+        let trimmed = gap.trim();
+        if !trimmed.is_empty() {
+            out.push(SurfaceUnknownItem {
+                id: format!("unk-{seq:02}"),
+                topic: "spec-provenance-gap".to_string(),
+                provenance: "MISSING".to_string(),
+                prompt: trimmed.chars().take(240).collect(),
+            });
+            seq += 1;
+        }
+    }
+
+    for line in brief_md.lines() {
+        let trimmed = line.trim();
+        if trimmed.contains("[MISSING]") {
+            let prompt = trimmed
+                .replace("[MISSING]", "")
+                .trim_start_matches(|c: char| c == '-' || c == '*' || c.is_whitespace())
+                .trim()
+                .to_string();
+            if !prompt.is_empty() {
+                out.push(SurfaceUnknownItem {
+                    id: format!("unk-{seq:02}"),
+                    topic: "product-brief-missing".to_string(),
+                    provenance: "MISSING".to_string(),
+                    prompt: prompt.chars().take(240).collect(),
+                });
+                seq += 1;
+            }
+        }
+    }
+
+    if personas.iter().all(|p| p.provenance != "CONFIRMED") {
+        out.push(SurfaceUnknownItem {
+            id: format!("unk-{seq:02}"),
+            topic: "target-personas-unconfirmed".to_string(),
+            provenance: "MISSING".to_string(),
+            prompt: "Confirm target customer personas in 01_PRODUCT_BRIEF.md to replace [AGENT_INFERRED] personas."
+                .to_string(),
+        });
+    }
+
+    out
+}
+
+fn derive_default_screens_from_brief_with_personas(
+    brief: &str,
+    personas: &[TargetPersonaSeed],
+) -> Vec<ScreenSeedInput> {
+    let mut seeds = derive_default_screens_from_brief(brief);
+    if !personas.is_empty() {
+        for (idx, seed) in seeds.iter_mut().enumerate() {
+            let persona = &personas[idx % personas.len()];
+            let real_dim = persona
+                .behavioral_dimensions
+                .get(idx % persona.behavioral_dimensions.len().max(1))
+                .map(String::as_str)
+                .unwrap_or(REAL_USER_8D[idx % REAL_USER_8D.len()]);
+            seed.persona_dimension = Some(format!("{}:{real_dim}", persona.id));
+        }
+    }
+    seeds
+}
+
 fn derive_default_screens_from_brief(brief: &str) -> Vec<ScreenSeedInput> {
     let lower = brief.to_ascii_lowercase();
     if lower.contains("cowok")
-        || (lower.contains("workbench") && (lower.contains("dag") || lower.contains("brand") || lower.contains("design")))
+        || (lower.contains("workbench")
+            && (lower.contains("dag") || lower.contains("brand") || lower.contains("design")))
     {
         return vec![
             ScreenSeedInput {
@@ -370,7 +747,9 @@ fn derive_default_screens_from_brief(brief: &str) -> Vec<ScreenSeedInput> {
                 title: "Day-0 Onboarding & AI Setup".to_string(),
                 route_path: Some("/onboarding".to_string()),
                 persona_dimension: Some(SIMULATE_USER_8D[0].to_string()),
-                fmea_failure_mode: Some("BYOS OAuth or BYOK API key verification failure".to_string()),
+                fmea_failure_mode: Some(
+                    "BYOS OAuth or BYOK API key verification failure".to_string(),
+                ),
                 severity_band: Some(SeverityBand::Medium),
             },
             ScreenSeedInput {
@@ -378,7 +757,9 @@ fn derive_default_screens_from_brief(brief: &str) -> Vec<ScreenSeedInput> {
                 title: "3-Column Design Workbench".to_string(),
                 route_path: Some("/workbench".to_string()),
                 persona_dimension: Some(SIMULATE_USER_8D[1].to_string()),
-                fmea_failure_mode: Some("Empty canvas before first agent synthesis turn".to_string()),
+                fmea_failure_mode: Some(
+                    "Empty canvas before first agent synthesis turn".to_string(),
+                ),
                 severity_band: Some(SeverityBand::Medium),
             },
             ScreenSeedInput {
@@ -386,7 +767,9 @@ fn derive_default_screens_from_brief(brief: &str) -> Vec<ScreenSeedInput> {
                 title: "2D DAG Userflow & FMEA Canvas".to_string(),
                 route_path: Some("/flow-dag".to_string()),
                 persona_dimension: Some(SIMULATE_USER_8D[2].to_string()),
-                fmea_failure_mode: Some("Orphan screen node or cyclic transition detected".to_string()),
+                fmea_failure_mode: Some(
+                    "Orphan screen node or cyclic transition detected".to_string(),
+                ),
                 severity_band: Some(SeverityBand::High),
             },
             ScreenSeedInput {
@@ -394,7 +777,9 @@ fn derive_default_screens_from_brief(brief: &str) -> Vec<ScreenSeedInput> {
                 title: "Brand Visual Studio & OKLCH Tokens".to_string(),
                 route_path: Some("/brand-studio".to_string()),
                 persona_dimension: Some(SIMULATE_USER_8D[3].to_string()),
-                fmea_failure_mode: Some("WCAG AA contrast violation across Light/Night themes".to_string()),
+                fmea_failure_mode: Some(
+                    "WCAG AA contrast violation across Light/Night themes".to_string(),
+                ),
                 severity_band: Some(SeverityBand::High),
             },
             ScreenSeedInput {
@@ -402,7 +787,9 @@ fn derive_default_screens_from_brief(brief: &str) -> Vec<ScreenSeedInput> {
                 title: "4-Axis Design Tournament & Verifier".to_string(),
                 route_path: Some("/tournament".to_string()),
                 persona_dimension: Some(SIMULATE_USER_8D[4].to_string()),
-                fmea_failure_mode: Some("Variant clone similarity > 78% or QC contrast failure".to_string()),
+                fmea_failure_mode: Some(
+                    "Variant clone similarity > 78% or QC contrast failure".to_string(),
+                ),
                 severity_band: Some(SeverityBand::Critical),
             },
             ScreenSeedInput {
@@ -410,7 +797,9 @@ fn derive_default_screens_from_brief(brief: &str) -> Vec<ScreenSeedInput> {
                 title: "QC Certification & Export Handoff".to_string(),
                 route_path: Some("/export".to_string()),
                 persona_dimension: Some(SIMULATE_USER_8D[5].to_string()),
-                fmea_failure_mode: Some("Offline HTML/ZIP bundle export verification mismatch".to_string()),
+                fmea_failure_mode: Some(
+                    "Offline HTML/ZIP bundle export verification mismatch".to_string(),
+                ),
                 severity_band: Some(SeverityBand::Low),
             },
         ];
@@ -591,6 +980,11 @@ fn build_primary_nodes(
             pos_x: PRIMARY_BASE_X + (idx as i32) * PRIMARY_STEP_X,
             pos_y: PRIMARY_BASE_Y,
             default_fixture_id,
+            persona_dimension: lead
+                .persona_dimension
+                .clone()
+                .or_else(|| Some(REAL_USER_8D[idx % REAL_USER_8D.len()].to_string())),
+            edge_case_class: None,
         });
     }
     (nodes, key_to_node_id)
@@ -599,6 +993,7 @@ fn build_primary_nodes(
 fn build_edge_case_nodes_and_edges(
     project_id: &str,
     primary_nodes: &[SynthesizedNode],
+    active_personas: &[TargetPersonaSeed],
 ) -> (Vec<SynthesizedNode>, Vec<SynthesizedEdge>) {
     if primary_nodes.is_empty() {
         return (Vec::new(), Vec::new());
@@ -606,42 +1001,77 @@ fn build_edge_case_nodes_and_edges(
     let mut edge_nodes = Vec::new();
     let mut edge_links = Vec::new();
 
-    // Anchor up to 3 high-priority FMEA recovery branches: EMPTY onboarding, ERROR network/retry, FALLBACK checkout/guard.
-    let targets: Vec<(&SynthesizedNode, &str, &str, &str, SeverityBand)> = {
-        let mut list = Vec::new();
-        let first = &primary_nodes[0];
-        list.push((
+    // Anchor 6 guard-edge-cases classes (E1..E6) across the primary journey, preserving
+    // legacy FMEA keys (`fmea-empty-onboarding-fallback`, `fmea-network-error-recovery`,
+    // `fmea-critical-abort-fallback`) for backward compatibility with Story 05.5.
+    let first = &primary_nodes[0];
+    let mid = &primary_nodes[primary_nodes.len() / 2];
+    let last = &primary_nodes[primary_nodes.len() - 1];
+    let second = &primary_nodes[1.min(primary_nodes.len() - 1)];
+
+    let mut targets: Vec<(&SynthesizedNode, &str, &str, &str, &str, SeverityBand)> = vec![
+        (
             first,
+            "E1",
             "fmea-empty-onboarding-fallback",
             "Empty State Recovery Guide",
             "onEmptyDataset",
             SeverityBand::Medium,
-        ));
-        let mid = &primary_nodes[primary_nodes.len() / 2];
-        list.push((
+        ),
+        (
+            second,
+            "E2",
+            "fmea-dirty-paste-validation",
+            "Dirty Copy-Paste & Validation Guard",
+            "onValidationError",
+            SeverityBand::Medium,
+        ),
+        (
             mid,
+            "E3",
             "fmea-network-error-recovery",
             "Network Timeout & Retry Fallback",
             "onRequestError",
             SeverityBand::High,
+        ),
+        (
+            mid,
+            "E4",
+            "fmea-privacy-permission-guard",
+            "Over-the-Shoulder Privacy & Permission Guard",
+            "onPrivacyOrRoleGuard",
+            SeverityBand::High,
+        ),
+        (
+            last,
+            "E5",
+            "fmea-concurrent-stale-conflict",
+            "Multi-Tab Stale State & OCC Conflict",
+            "onStaleConflict",
+            SeverityBand::High,
+        ),
+    ];
+    if primary_nodes.len() >= 2 {
+        targets.push((
+            last,
+            "E6",
+            "fmea-critical-abort-fallback",
+            "Critical Transaction Fallback",
+            "onFmeaGuardTrip",
+            last.severity_band.max(SeverityBand::Critical),
         ));
-        if primary_nodes.len() >= 2 {
-            let last = &primary_nodes[primary_nodes.len() - 1];
-            list.push((
-                last,
-                "fmea-critical-abort-fallback",
-                "Critical Transaction Fallback",
-                "onFmeaGuardTrip",
-                last.severity_band.max(SeverityBand::Critical),
-            ));
-        }
-        list
-    };
+    }
 
-    for (idx, (anchor, key, title, trigger, severity)) in targets.into_iter().enumerate() {
+    for (idx, (anchor, class_code, key, title, trigger, severity)) in
+        targets.into_iter().enumerate()
+    {
         let node_id = deterministic_uuid("flow-node", &format!("{project_id}:{key}"));
         let default_fixture_id =
             deterministic_uuid("flow-fixture", &format!("{project_id}:{node_id}:DEFAULT"));
+        let persona_dim = active_personas
+            .get(idx % active_personas.len().max(1))
+            .map(|p| format!("{}:{}", p.id, REAL_USER_8D[idx % REAL_USER_8D.len()]))
+            .or_else(|| Some(REAL_USER_8D[idx % REAL_USER_8D.len()].to_string()));
         edge_nodes.push(SynthesizedNode {
             id: node_id.clone(),
             screen_key: key.to_string(),
@@ -652,9 +1082,11 @@ fn build_edge_case_nodes_and_edges(
             cluster_id: anchor.cluster_id.clone(),
             severity_band: severity,
             merged_screen_keys: vec![key.to_string()],
-            pos_x: anchor.pos_x,
-            pos_y: EDGE_CASE_BASE_Y + ((idx % 2) as i32) * 32,
+            pos_x: anchor.pos_x + ((idx % 2) as i32) * 40,
+            pos_y: EDGE_CASE_BASE_Y + ((idx % 3) as i32) * 32,
             default_fixture_id,
+            persona_dimension: persona_dim,
+            edge_case_class: Some(class_code.to_string()),
         });
 
         // Primary -> EdgeCase fallback branch (`if_not`)
@@ -667,7 +1099,10 @@ fn build_edge_case_nodes_and_edges(
             target_node_id: node_id.clone(),
             flow_type: "if_not".to_string(),
             trigger_event: trigger.to_string(),
-            guard_condition: Some(format!("fmea_severity >= {}", severity.as_db_str())),
+            guard_condition: Some(format!(
+                "edge_class == {class_code} && fmea_severity >= {}",
+                severity.as_db_str()
+            )),
             flow_tier: FlowTier::EdgeCase,
             severity_band: severity,
         });
@@ -1008,10 +1443,41 @@ pub fn synthesize_3tier_flow_plan_with_decision(
         req.max_default_cluster_nodes
             .clamp(MIN_HAPPY_PATH_CLUSTER_NODES, MAX_HAPPY_PATH_CLUSTER_NODES) as usize;
 
-    let screen_seeds = if req.screens.is_empty() {
-        derive_default_screens_from_brief(&req.brief_summary)
+    let active_personas = if req.target_personas.is_empty() {
+        parse_target_personas_from_brief_markdown(&req.brief_summary)
     } else {
-        req.screens.clone()
+        req.target_personas
+            .iter()
+            .take(MAX_TARGET_PERSONAS_INPUT)
+            .cloned()
+            .collect()
+    };
+
+    let surfaced_unknowns = extract_provenance_unknowns_from_brief(
+        &req.brief_summary,
+        &active_personas,
+        &req.spec_provenance_gaps,
+    );
+
+    let screen_seeds = if req.screens.is_empty() {
+        derive_default_screens_from_brief_with_personas(&req.brief_summary, &active_personas)
+    } else {
+        req.screens
+            .iter()
+            .enumerate()
+            .map(|(idx, s)| {
+                let mut cloned = s.clone();
+                if cloned.persona_dimension.is_none() && !active_personas.is_empty() {
+                    let p = &active_personas[idx % active_personas.len()];
+                    cloned.persona_dimension = Some(format!(
+                        "{}:{}",
+                        p.id,
+                        REAL_USER_8D[idx % REAL_USER_8D.len()]
+                    ));
+                }
+                cloned
+            })
+            .collect()
     };
 
     let (primary_nodes, mut key_to_node_id) =
@@ -1039,7 +1505,8 @@ pub fn synthesize_3tier_flow_plan_with_decision(
 
     let mut all_nodes = primary_nodes.clone();
     if req.include_fmea_branches {
-        let (fmea_nodes, fmea_edges) = build_edge_case_nodes_and_edges(project_id, &primary_nodes);
+        let (fmea_nodes, fmea_edges) =
+            build_edge_case_nodes_and_edges(project_id, &primary_nodes, &active_personas);
         for fnode in &fmea_nodes {
             key_to_node_id.insert(fnode.screen_key.clone(), fnode.id.clone());
         }
@@ -1103,6 +1570,16 @@ pub fn synthesize_3tier_flow_plan_with_decision(
         .filter(|n| n.flow_tier == FlowTier::EdgeCase)
         .count() as u32;
 
+    let edge_case_classes_covered: Vec<String> = all_nodes
+        .iter()
+        .filter_map(|n| n.edge_case_class.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+
+    let offline_fallback_used =
+        req.local_only || decision_kind == ConfidenceKind::DeterministicFallback;
+
     let mut plan = SynthesizedFlowPlan {
         project_id: project_id.to_string(),
         summary: SynthesizedFlowSummary {
@@ -1116,6 +1593,11 @@ pub fn synthesize_3tier_flow_plan_with_decision(
             decision_kind,
             highest_severity,
             simulated_dimensions: SIMULATE_USER_8D.iter().map(|s| (*s).to_string()).collect(),
+            active_personas,
+            real_user_dimensions: REAL_USER_8D.iter().map(|s| (*s).to_string()).collect(),
+            surfaced_unknowns,
+            edge_case_classes_covered,
+            offline_fallback_used,
         },
         nodes: all_nodes,
         edges,
@@ -1127,6 +1609,17 @@ pub fn synthesize_3tier_flow_plan_with_decision(
         plan.summary.float_leak_count = count_json_floats(&json_val);
     }
 
+    Ok(plan)
+}
+
+/// Deterministic offline Persona-DAG fallback invoked under `COWOK_AIRGAPPED=1`,
+/// `local_only`, external timeout, HTTP 429, or malformed provider JSON.
+pub fn synthesize_offline_deterministic_fallback(
+    req: &FlowSynthesizeRequest,
+) -> Result<SynthesizedFlowPlan, FlowServiceError> {
+    let mut plan =
+        synthesize_3tier_flow_plan_with_decision(req, ConfidenceKind::DeterministicFallback)?;
+    plan.summary.offline_fallback_used = true;
     Ok(plan)
 }
 
@@ -1600,6 +2093,9 @@ mod tests {
             include_fmea_branches: true,
             screens: sample_12_screens(),
             candidate_edges: Vec::new(),
+            target_personas: Vec::new(),
+            spec_provenance_gaps: Vec::new(),
+            local_only: false,
         };
 
         let plan = synthesize_3tier_flow_plan(&req).expect("synthesize");
@@ -1609,6 +2105,7 @@ mod tests {
         assert_eq!(plan.summary.substate_coverage_percent, 100);
         assert_eq!(plan.substates.len(), plan.nodes.len() * 4);
         assert_eq!(plan.summary.decision_kind, ConfidenceKind::ExactMatch);
+        assert_eq!(plan.summary.edge_case_classes_covered.len(), 6);
     }
 
     #[test]
@@ -1620,6 +2117,9 @@ mod tests {
             include_fmea_branches: true,
             screens: Vec::new(),
             candidate_edges: Vec::new(),
+            target_personas: Vec::new(),
+            spec_provenance_gaps: Vec::new(),
+            local_only: false,
         };
 
         let plan =
@@ -1698,6 +2198,9 @@ mod tests {
                     flow_tier: Some(FlowTier::EdgeCase),
                 },
             ],
+            target_personas: Vec::new(),
+            spec_provenance_gaps: Vec::new(),
+            local_only: false,
         };
 
         let plan = synthesize_3tier_flow_plan(&req).expect("synthesize");
@@ -1748,6 +2251,9 @@ mod tests {
                 guard_condition: Some("offline == true".to_string()),
                 flow_tier: Some(FlowTier::EdgeCase),
             }],
+            target_personas: Vec::new(),
+            spec_provenance_gaps: Vec::new(),
+            local_only: false,
         };
 
         let plan = synthesize_3tier_flow_plan(&req_fmea).expect("synthesize");
@@ -1775,6 +2281,9 @@ mod tests {
             include_fmea_branches: false,
             screens: too_many_screens,
             candidate_edges: Vec::new(),
+            target_personas: Vec::new(),
+            spec_provenance_gaps: Vec::new(),
+            local_only: false,
         };
         assert!(validate_synthesize_request(&req_dos).is_err());
 
@@ -1786,7 +2295,76 @@ mod tests {
             include_fmea_branches: false,
             screens: Vec::new(),
             candidate_edges: Vec::new(),
+            target_personas: Vec::new(),
+            spec_provenance_gaps: Vec::new(),
+            local_only: false,
         };
         assert!(validate_synthesize_request(&req_long_brief).is_err());
+    }
+
+    #[test]
+    fn ut_17_3_01_persona_grounded_dag_parses_confirmed_brief_personas_and_e1_to_e6_zero_floats() {
+        let brief_md = "# 01_PRODUCT_BRIEF.md\n\n\
+            ## Target Personas\n\
+            - [CONFIRMED] **Enterprise Treasury Officer**: Reconcile multi-currency payouts rapidly\n\
+            - [CONFIRMED] **Compliance Auditor**: Verify export audit trail with zero data leak\n\
+            ## Open Gaps\n\
+            - [MISSING] Confirm maximum batch upload row limit\n";
+
+        let personas = parse_target_personas_from_brief_markdown(brief_md);
+        assert_eq!(personas.len(), 2);
+        assert_eq!(personas[0].provenance, "CONFIRMED");
+        assert!(personas[0].name.contains("Enterprise Treasury Officer"));
+
+        let req = FlowSynthesizeRequest {
+            project_id: "22222222-2222-4222-8222-222222222222".to_string(),
+            brief_summary: brief_md.to_string(),
+            max_default_cluster_nodes: 8,
+            include_fmea_branches: true,
+            screens: Vec::new(),
+            candidate_edges: Vec::new(),
+            target_personas: personas,
+            spec_provenance_gaps: vec!["Confirm SSO fallback policy".to_string()],
+            local_only: true,
+        };
+
+        let plan = synthesize_offline_deterministic_fallback(&req).expect("offline synth");
+        assert!(plan.summary.offline_fallback_used);
+        assert_eq!(
+            plan.summary.decision_kind,
+            ConfidenceKind::DeterministicFallback
+        );
+        assert_eq!(plan.summary.active_personas.len(), 2);
+        assert_eq!(plan.summary.real_user_dimensions.len(), 8);
+        assert_eq!(
+            plan.summary.edge_case_classes_covered,
+            vec!["E1", "E2", "E3", "E4", "E5", "E6"]
+        );
+        assert!(plan.summary.surfaced_unknowns.len() >= 2);
+        assert!(plan
+            .nodes
+            .iter()
+            .filter(|n| n.flow_tier == FlowTier::Primary)
+            .all(|n| n
+                .persona_dimension
+                .as_deref()
+                .is_some_and(|d| d.starts_with("persona-"))));
+        assert_eq!(plan.summary.float_leak_count, 0);
+        let val = serde_json::to_value(&plan).expect("to_value");
+        assert_eq!(count_json_floats(&val), 0);
+    }
+
+    #[test]
+    fn ut_17_3_02_empty_personas_synthesize_agent_inferred_personas_and_unknown_marker() {
+        let inferred = parse_target_personas_from_brief_markdown("SaaS billing workbench");
+        assert!(!inferred.is_empty());
+        assert!(inferred.iter().all(|p| p.provenance == "INFERRED"));
+        assert!(inferred.iter().all(|p| p.name.contains("[AGENT_INFERRED]")));
+
+        let unknowns =
+            extract_provenance_unknowns_from_brief("SaaS billing workbench", &inferred, &[]);
+        assert!(unknowns
+            .iter()
+            .any(|u| u.topic == "target-personas-unconfirmed" && u.provenance == "MISSING"));
     }
 }

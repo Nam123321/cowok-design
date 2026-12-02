@@ -94,6 +94,7 @@ const SAMPLE_LEARN_CARD: KnowledgeCardDto = {
   decisionReason: null,
   createdAt: 1700000000,
   acceptedAt: null,
+  appliedCount: 0,
 };
 
 const SAMPLE_SCHEDULE: CronScheduleStatusDto = {

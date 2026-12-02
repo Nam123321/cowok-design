@@ -41,8 +41,12 @@ export class BuiltinSkillsRegistry {
   }
 
   private discoverSkillsAxis(): void {
-    const skillsDir = path.join(this.baseDir, "skills");
-    const dirStat = lstatSafe(skillsDir);
+    let skillsDir = path.join(this.baseDir, "skills");
+    let dirStat = lstatSafe(skillsDir);
+    if ((!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) && path.basename(this.baseDir) === "builtin-skills") {
+      skillsDir = path.resolve(this.baseDir, "..", "design-craft", "skills");
+      dirStat = lstatSafe(skillsDir);
+    }
     if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return;
     const entries = fs.readdirSync(skillsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {

@@ -74,7 +74,7 @@ pub const VALID_CATEGORIES: [&str; 4] = [
 ];
 
 /// Normalized lowercase alphanumeric-only keys (underscores/hyphens stripped) that are stripped from telemetry payloads.
-const FORBIDDEN_NORMALIZED_KEYS: [&str; 19] = [
+const FORBIDDEN_NORMALIZED_KEYS: [&str; 28] = [
     "sourcecode",
     "prompt",
     "userprompt",
@@ -82,6 +82,15 @@ const FORBIDDEN_NORMALIZED_KEYS: [&str; 19] = [
     "chatprompt",
     "chathistory",
     "rawhtml",
+    "rawhtmlsnippet",
+    "brief",
+    "designbrief",
+    "productbrief",
+    "brand",
+    "brandname",
+    "filepath",
+    "localpath",
+    "workspaceroot",
     "dotenv",
     "env",
     "apikey",
@@ -1300,6 +1309,45 @@ fn ensure_default_preference_in_tx(
     Ok((row.0, row.1 != 0, row.2))
 }
 
+fn normalize_preference_row_id(tenant_id: Option<&str>) -> String {
+    match tenant_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(tid) => tid.chars().take(128).collect(),
+        None => DEFAULT_PREFERENCE_ROW_ID.to_string(),
+    }
+}
+
+fn read_preference_row_by_id(
+    conn: &rusqlite::Connection,
+    row_id: &str,
+) -> Result<Option<(String, bool, i64)>, SupportEdgeError> {
+    conn.query_row(
+        "SELECT install_id, telemetry_enabled, updated_at FROM telemetry_preferences WHERE id = ?1",
+        params![row_id],
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)? != 0,
+                r.get::<_, i64>(2)?,
+            ))
+        },
+    )
+    .optional()
+    .map_err(|e| storage_err("telemetry_pref_read", e))
+}
+
+fn ensure_preference_row_for_tenant(
+    conn: &mut rusqlite::Connection,
+    tenant_id: Option<&str>,
+) -> Result<(String, bool, i64), SupportEdgeError> {
+    let row_id = normalize_preference_row_id(tenant_id);
+    if let Some(found) = read_preference_row_by_id(conn, &row_id)? {
+        return Ok(found);
+    }
+    // Fall back to the `'default'` row when a tenant-specific row has not been written yet so
+    // existing single-tenant DBs and tests keep working while Tenant B cannot overwrite Tenant A.
+    ensure_default_preference_row(conn)
+}
+
 fn ensure_default_preference_row(
     conn: &mut rusqlite::Connection,
 ) -> Result<(String, bool, i64), SupportEdgeError> {
@@ -1342,14 +1390,42 @@ pub fn get_telemetry_preferences(
     get_telemetry_preferences_with_env(pool, &TelemetryEnvOverride::from_process_env())
 }
 
+pub fn get_telemetry_preferences_for_tenant(
+    pool: &SqlitePool,
+    tenant_id: &str,
+) -> Result<TelemetryPreferencesDto, SupportEdgeError> {
+    get_telemetry_preferences_for_tenant_with_env(
+        pool,
+        tenant_id,
+        &TelemetryEnvOverride::from_process_env(),
+    )
+}
+
 pub fn get_telemetry_preferences_with_env(
     pool: &SqlitePool,
+    env_override: &TelemetryEnvOverride,
+) -> Result<TelemetryPreferencesDto, SupportEdgeError> {
+    get_telemetry_preferences_scoped_with_env(pool, None, env_override)
+}
+
+pub fn get_telemetry_preferences_for_tenant_with_env(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    env_override: &TelemetryEnvOverride,
+) -> Result<TelemetryPreferencesDto, SupportEdgeError> {
+    get_telemetry_preferences_scoped_with_env(pool, Some(tenant_id), env_override)
+}
+
+fn get_telemetry_preferences_scoped_with_env(
+    pool: &SqlitePool,
+    tenant_id: Option<&str>,
     env_override: &TelemetryEnvOverride,
 ) -> Result<TelemetryPreferencesDto, SupportEdgeError> {
     let mut conn = pool
         .connection()
         .map_err(|e| storage_err("telemetry_prefs_connect", e))?;
-    let (install_id, telemetry_enabled, updated_at) = ensure_default_preference_row(&mut conn)?;
+    let (install_id, telemetry_enabled, updated_at) =
+        ensure_preference_row_for_tenant(&mut conn, tenant_id)?;
     let pending_outbox_count = count_pending_outbox(&conn)?;
     let env_locked = env_override.is_outbound_blocked();
     let effective_enabled = telemetry_enabled && !env_locked;
@@ -1373,23 +1449,59 @@ pub fn set_telemetry_preferences(
     set_telemetry_preferences_with_env(pool, enabled, &TelemetryEnvOverride::from_process_env())
 }
 
+pub fn set_telemetry_preferences_for_tenant(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    enabled: bool,
+) -> Result<TelemetryPreferencesDto, SupportEdgeError> {
+    set_telemetry_preferences_for_tenant_with_env(
+        pool,
+        tenant_id,
+        enabled,
+        &TelemetryEnvOverride::from_process_env(),
+    )
+}
+
 pub fn set_telemetry_preferences_with_env(
     pool: &SqlitePool,
+    enabled: bool,
+    env_override: &TelemetryEnvOverride,
+) -> Result<TelemetryPreferencesDto, SupportEdgeError> {
+    set_telemetry_preferences_scoped_with_env(pool, None, enabled, env_override)
+}
+
+pub fn set_telemetry_preferences_for_tenant_with_env(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    enabled: bool,
+    env_override: &TelemetryEnvOverride,
+) -> Result<TelemetryPreferencesDto, SupportEdgeError> {
+    set_telemetry_preferences_scoped_with_env(pool, Some(tenant_id), enabled, env_override)
+}
+
+fn set_telemetry_preferences_scoped_with_env(
+    pool: &SqlitePool,
+    tenant_id: Option<&str>,
     enabled: bool,
     env_override: &TelemetryEnvOverride,
 ) -> Result<TelemetryPreferencesDto, SupportEdgeError> {
     let mut conn = pool
         .connection()
         .map_err(|e| storage_err("telemetry_prefs_update_connect", e))?;
-    let (install_id, _, _) = ensure_default_preference_row(&mut conn)?;
+    let row_id = normalize_preference_row_id(tenant_id);
+    let (install_id, _, _) = ensure_preference_row_for_tenant(&mut conn, tenant_id)?;
     let now_ms = Utc::now().timestamp_millis();
     let enabled_int: i64 = if enabled { 1 } else { 0 };
 
     retry_on_busy("update_telemetry_preferences", || {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
-            "UPDATE telemetry_preferences SET telemetry_enabled = ?1, updated_at = ?2 WHERE id = ?3",
-            params![enabled_int, now_ms, DEFAULT_PREFERENCE_ROW_ID],
+            "INSERT INTO telemetry_preferences (id, install_id, telemetry_enabled, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(id) DO UPDATE SET
+                 telemetry_enabled = excluded.telemetry_enabled,
+                 updated_at = excluded.updated_at",
+            params![row_id, install_id, enabled_int, now_ms],
         )?;
         tx.commit()
     })
@@ -1418,8 +1530,39 @@ pub fn enqueue_telemetry_event(
     enqueue_telemetry_event_with_env(pool, input, &TelemetryEnvOverride::from_process_env())
 }
 
+pub fn enqueue_telemetry_event_for_tenant(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    input: &EnqueueTelemetryInput,
+) -> Result<EnqueueTelemetryResult, SupportEdgeError> {
+    enqueue_telemetry_event_for_tenant_with_env(
+        pool,
+        tenant_id,
+        input,
+        &TelemetryEnvOverride::from_process_env(),
+    )
+}
+
 pub fn enqueue_telemetry_event_with_env(
     pool: &SqlitePool,
+    input: &EnqueueTelemetryInput,
+    env_override: &TelemetryEnvOverride,
+) -> Result<EnqueueTelemetryResult, SupportEdgeError> {
+    enqueue_telemetry_event_scoped_with_env(pool, None, input, env_override)
+}
+
+pub fn enqueue_telemetry_event_for_tenant_with_env(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    input: &EnqueueTelemetryInput,
+    env_override: &TelemetryEnvOverride,
+) -> Result<EnqueueTelemetryResult, SupportEdgeError> {
+    enqueue_telemetry_event_scoped_with_env(pool, Some(tenant_id), input, env_override)
+}
+
+fn enqueue_telemetry_event_scoped_with_env(
+    pool: &SqlitePool,
+    tenant_id: Option<&str>,
     input: &EnqueueTelemetryInput,
     env_override: &TelemetryEnvOverride,
 ) -> Result<EnqueueTelemetryResult, SupportEdgeError> {
@@ -1436,7 +1579,7 @@ pub fn enqueue_telemetry_event_with_env(
     let mut conn = pool
         .connection()
         .map_err(|e| storage_err("enqueue_telemetry_connect", e))?;
-    let (install_id, db_enabled, _) = ensure_default_preference_row(&mut conn)?;
+    let (install_id, db_enabled, _) = ensure_preference_row_for_tenant(&mut conn, tenant_id)?;
     let effective_enabled = db_enabled && !env_override.is_outbound_blocked();
 
     if !effective_enabled {
@@ -1902,8 +2045,30 @@ pub fn create_support_ticket(
     create_support_ticket_with_env(pool, input, &TelemetryEnvOverride::from_process_env())
 }
 
+pub fn create_support_ticket_for_tenant(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    input: &CreateSupportTicketInput,
+) -> Result<LocalSupportTicketDto, SupportEdgeError> {
+    create_support_ticket_scoped_with_env(
+        pool,
+        Some(tenant_id),
+        input,
+        &TelemetryEnvOverride::from_process_env(),
+    )
+}
+
 pub fn create_support_ticket_with_env(
     pool: &SqlitePool,
+    input: &CreateSupportTicketInput,
+    env_override: &TelemetryEnvOverride,
+) -> Result<LocalSupportTicketDto, SupportEdgeError> {
+    create_support_ticket_scoped_with_env(pool, None, input, env_override)
+}
+
+fn create_support_ticket_scoped_with_env(
+    pool: &SqlitePool,
+    tenant_id: Option<&str>,
     input: &CreateSupportTicketInput,
     env_override: &TelemetryEnvOverride,
 ) -> Result<LocalSupportTicketDto, SupportEdgeError> {
@@ -1957,12 +2122,12 @@ pub fn create_support_ticket_with_env(
     let mut conn = pool
         .connection()
         .map_err(|e| storage_err("create_support_ticket_connect", e))?;
-    let (install_id, _, _) = ensure_default_preference_row(&mut conn)?;
+    let (install_id, db_enabled, _) = ensure_preference_row_for_tenant(&mut conn, tenant_id)?;
 
     let id = Uuid::new_v4().to_string();
     let now_ms = Utc::now().timestamp_millis();
     let diagnostics_json = serde_json::to_string(&diagnostics).unwrap_or_else(|_| "{}".to_string());
-    let sync_status = if env_override.airgapped {
+    let sync_status = if !db_enabled || env_override.airgapped {
         "local_only"
     } else {
         "queued"
@@ -2007,8 +2172,9 @@ pub fn create_support_ticket_with_env(
     drop(conn);
 
     // Emit anonymized feature_usage telemetry event (automatically no-ops if opted out or air-gapped).
-    let _ = enqueue_telemetry_event_with_env(
+    let _ = enqueue_telemetry_event_scoped_with_env(
         pool,
+        tenant_id,
         &EnqueueTelemetryInput {
             channel: channel.to_string(),
             event_group: "feature_usage".to_string(),
@@ -2163,5 +2329,33 @@ mod tests {
         assert_eq!(compute_backoff_secs(4), 300);
         assert_eq!(compute_backoff_secs(5), 900);
         assert_eq!(compute_backoff_secs(9), 900);
+    }
+
+    #[test]
+    fn unit_telemetry_preferences_isolate_tenants_with_default_fallback() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join(".cowok-design").join("prefs-tenant.db");
+        let pool = SqlitePool::open_wal(spec_registry::SqliteWalConfig::new(&db_path, dir.path()))
+            .expect("wal");
+        let env = TelemetryEnvOverride::default();
+
+        // Tenant A opts out; Tenant B opts in -> Tenant A MUST remain opted out!
+        let a_off = set_telemetry_preferences_for_tenant_with_env(&pool, "tenant-a", false, &env)
+            .expect("tenant-a opt out");
+        assert!(!a_off.telemetry_enabled);
+
+        let b_on = set_telemetry_preferences_for_tenant_with_env(&pool, "tenant-b", true, &env)
+            .expect("tenant-b opt in");
+        assert!(b_on.telemetry_enabled);
+
+        let a_check = get_telemetry_preferences_for_tenant_with_env(&pool, "tenant-a", &env)
+            .expect("tenant-a read");
+        assert!(!a_check.telemetry_enabled);
+        assert!(!a_check.effective_enabled);
+
+        // Unwritten Tenant C falls back cleanly to `'default'` (enabled by default).
+        let c_check = get_telemetry_preferences_for_tenant_with_env(&pool, "tenant-c", &env)
+            .expect("tenant-c fallback");
+        assert!(c_check.telemetry_enabled);
     }
 }

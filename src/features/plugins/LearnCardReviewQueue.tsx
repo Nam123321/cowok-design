@@ -15,10 +15,25 @@ const CHARS_PER_TOKEN = 4;
 const XML_CARD_OVERHEAD_TOKENS = 24;
 const SHA_PREFIX_LEN = 12;
 
+const KNOWN_SOURCE_TRIGGERS = [
+  "chat_slash_learn",
+  "chat_cta",
+  "tournament",
+  "qc_fail",
+  "canvas_edit",
+] as const;
+
+export type LearnCardItemDto = KnowledgeCardDto & {
+  appliedCount?: number;
+  applied_count?: number;
+  sourceTrigger?: string;
+  source_trigger?: string;
+};
+
 type CardFilter = "ALL" | "PROPOSED" | "ACCEPTED" | "REJECTED";
 
 export interface LearnCardReviewQueueProps {
-  cards: KnowledgeCardDto[];
+  cards: LearnCardItemDto[];
   loading: boolean;
   error: string | null;
   pendingActionId: string | null;
@@ -27,6 +42,17 @@ export interface LearnCardReviewQueueProps {
   onRefresh: () => void;
   onApprove: (card: KnowledgeCardDto, reason: string) => void;
   onReject: (card: KnowledgeCardDto, reason: string) => void;
+}
+
+function resolveAppliedCount(card: LearnCardItemDto): number {
+  return card.appliedCount ?? card.applied_count ?? 0;
+}
+
+function resolveSourceTrigger(card: LearnCardItemDto): string | null {
+  const explicit = card.sourceTrigger ?? card.source_trigger;
+  if (explicit) return explicit;
+  const ev = card.sourceEvidence || "";
+  return KNOWN_SOURCE_TRIGGERS.find((tr) => ev.includes(tr)) ?? null;
 }
 
 function statusBadgeClass(status: KnowledgeCardDto["status"]): string {
@@ -94,13 +120,15 @@ const LearnCardRationaleBar: React.FC<{
 };
 
 const LearnCardItem: React.FC<{
-  card: KnowledgeCardDto;
+  card: LearnCardItemDto;
   busy: boolean;
   onApprove: (card: KnowledgeCardDto, reason: string) => void;
   onReject: (card: KnowledgeCardDto, reason: string) => void;
 }> = ({ card, busy, onApprove, onReject }) => {
   const { t } = useTranslation();
   const { formatNumber } = useFormatter();
+  const appliedCount = resolveAppliedCount(card);
+  const sourceTrigger = resolveSourceTrigger(card);
   return (
     <div className="plugin-eco-chip-card" data-testid={`learn-card-${card.id}`}>
       <div className="plugin-eco-card-row">
@@ -112,9 +140,27 @@ const LearnCardItem: React.FC<{
             {t("learn.revLabel", "Revision")} {formatNumber(card.revision)} • {card.contentSha256.slice(0, SHA_PREFIX_LEN)} • {card.sourceEvidence}
           </div>
         </div>
-        <span className={statusBadgeClass(card.status)} data-testid={`learn-card-status-${card.id}`}>
-          {card.status}
-        </span>
+        <div className="plugin-eco-actions">
+          {sourceTrigger && (
+            <span
+              className="plugin-eco-badge"
+              data-testid={`learn-card-trigger-${card.id}`}
+              data-source-trigger={sourceTrigger}
+            >
+              {sourceTrigger}
+            </span>
+          )}
+          <span
+            className="plugin-eco-badge"
+            data-testid={`learn-card-applied-${card.id}`}
+            style={{ fontVariantNumeric: "tabular-nums" }}
+          >
+            {t("learn.appliedCountLabel", "Applied")}: {formatNumber(appliedCount)}
+          </span>
+          <span className={statusBadgeClass(card.status)} data-testid={`learn-card-status-${card.id}`}>
+            {card.status}
+          </span>
+        </div>
       </div>
       <div className="plugin-eco-markdown-preview" data-testid={`learn-card-preview-${card.id}`}>
         {sanitizeLearnMarkdownPreview(card.content)}
@@ -222,7 +268,7 @@ export const LearnCardReviewQueue: React.FC<LearnCardReviewQueueProps> = ({
   const usedTokens = estimateAcceptedTokens(cards);
 
   return (
-    <section className="plugin-eco-section" data-ff-id="learn-card-review-queue" data-testid="learn-card-queue">
+    <section className="plugin-eco-section" data-ff-id="learn-card-review-queue" data-testid="learn-card-review-queue">
       <LearnQueueHeader usedTokens={usedTokens} />
       <LearnFilterTabs filter={filter} onChange={setFilter} />
       {actionFeedback && (

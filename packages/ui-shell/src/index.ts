@@ -1,5 +1,4 @@
 import {
-  CANONICAL_SPEC_KEYS,
   PortalSchema,
   type CanonicalSpecKey,
   type Portal,
@@ -25,16 +24,28 @@ export const PORTAL_SHELL_DESCRIPTORS: Record<Portal, PortalShellDescriptor> = {
   presentation_studio: { portal: "presentation_studio", label: "Presentation Studio", requiresDarkChrome: true },
 };
 
+export const ORDERED_CANONICAL_SPEC_KEYS: readonly CanonicalSpecKey[] = [
+  "01_PRODUCT_BRIEF.md",
+  "02_BRAND_IDENTITY.md",
+  "03_UX_FLOW.md",
+  "04_DESIGN_TOKENS.md",
+  "05_SCREEN_SPECS.md",
+  "06_DATA_CONTRACT.md",
+  "07_COMPONENT_REGISTRY.md",
+  "08_INTERACTION_STATES.md",
+  "09_QA_ACCEPTANCE.md",
+] as const;
+
 export const SPEC_KEY_TITLES: Record<CanonicalSpecKey, string> = {
-  "01-product-overview.md": "Product Overview",
-  "02-database-spec.md": "Database Spec",
-  "03-ui-ux-spec.md": "UI/UX Spec",
-  "04-architecture.md": "Architecture",
-  "05-epics-and-stories.md": "Epics & Stories",
-  "06-cross-dependencies.md": "Cross-Dependencies",
-  "07-api-guidelines.md": "API Guidelines",
-  "08-security-tenancy.md": "Security & Tenancy",
-  "09-data-and-copy.md": "Data & Copy",
+  "01_PRODUCT_BRIEF.md": "Product Brief",
+  "02_BRAND_IDENTITY.md": "Brand Identity",
+  "03_UX_FLOW.md": "UX Flow",
+  "04_DESIGN_TOKENS.md": "Design Tokens",
+  "05_SCREEN_SPECS.md": "Screen Specs",
+  "06_DATA_CONTRACT.md": "Data Contract",
+  "07_COMPONENT_REGISTRY.md": "Component Registry",
+  "08_INTERACTION_STATES.md": "Interaction States",
+  "09_QA_ACCEPTANCE.md": "QA Acceptance",
 };
 
 export const DEFAULT_SHELL_TYPOGRAPHY_CONTRACT: TypographyContract = {
@@ -50,7 +61,7 @@ export function resolvePortalShellDescriptor(portal: unknown): PortalShellDescri
 }
 
 export function listOrderedSpecKeys(): readonly CanonicalSpecKey[] {
-  return CANONICAL_SPEC_KEYS;
+  return ORDERED_CANONICAL_SPEC_KEYS;
 }
 
 export const SSOT_PORTAL_IDS = [

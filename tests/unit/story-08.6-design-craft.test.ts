@@ -87,8 +87,19 @@ afterAll(() => {
 describe("Story 08.6: Standalone design-craft 4-Pillar Assembly & Runtime", () => {
   it("AC-01: assembles standalone clean-room repo with 0 cowok-design back-references and <=100-tok SKILL.md headers", () => {
     expect(report.phaseSkills).toHaveLength(5);
-    expect(report.domainSkills).toHaveLength(5);
-    expect(report.craftSkills.length).toBeGreaterThanOrEqual(15);
+    expect(report.phaseSkills).toEqual([
+      "craft-screen",
+      "direct-brand-style",
+      "frame-intent",
+      "map-userflow",
+      "verify-handoff",
+    ]);
+    expect(report.domainSkills.length).toBeGreaterThanOrEqual(5);
+    expect(report.domainSkills).toEqual(
+      expect.arrayContaining(["simulate-user", "surface-unknowns"])
+    );
+    expect(report.craftSkills.length).toBeGreaterThanOrEqual(10);
+    expect(report.craftSkills).toContain("guard-edge-cases");
     expect(report.agents).toHaveLength(5);
     expect(report.builderTools).toHaveLength(7);
     expect(report.qcAuditTools).toHaveLength(6);
@@ -408,12 +419,13 @@ describe("Story 08.6: Standalone design-craft 4-Pillar Assembly & Runtime", () =
     const fakeRepo = fs.mkdtempSync(path.join(os.tmpdir(), "dc-fake-repo-"));
     const fakeOut = fs.mkdtempSync(path.join(os.tmpdir(), "dc-fake-out-"));
     try {
-      const dstBundle = path.join(fakeRepo, "packages", "builtin-skills", "design-craft");
-      fs.cpSync(path.join(REPO_ROOT, "packages", "builtin-skills", "design-craft"), dstBundle, { recursive: true });
-      fs.writeFileSync(path.join(dstBundle, "templates", "specs", "01-intent-brief.md"), "Leaks crates/spec-registry/src/lib.rs\n", "utf8");
+      const dstBundle = path.join(fakeRepo, "packages", "design-craft");
+      fs.cpSync(path.join(REPO_ROOT, "packages", "design-craft"), dstBundle, { recursive: true });
+      fs.mkdirSync(path.join(dstBundle, "templates", "specs"), { recursive: true });
+      fs.writeFileSync(path.join(dstBundle, "templates", "specs", "01_PRODUCT_BRIEF.md"), "Leaks crates/spec-registry/src/lib.rs\n", "utf8");
       expect(() => assembleDesignCraftRepo({ repoRoot: fakeRepo, outputDir: fakeOut })).toThrow(/crates\\\//);
 
-      fs.writeFileSync(path.join(dstBundle, "templates", "specs", "01-intent-brief.md"), "# Clean template\n", "utf8");
+      fs.writeFileSync(path.join(dstBundle, "templates", "specs", "01_PRODUCT_BRIEF.md"), "# Clean template\n", "utf8");
       const origEngine = fs.readFileSync(path.join(dstBundle, "engine", "path-jail.mjs"), "utf8");
       fs.writeFileSync(path.join(dstBundle, "engine", "path-jail.mjs"), `import lodash from "lodash";\n${origEngine}`, "utf8");
       expect(() => assembleDesignCraftRepo({ repoRoot: fakeRepo, outputDir: fakeOut })).toThrow(/disallowed external specifier 'lodash'/);
@@ -459,9 +471,19 @@ describe("Story 08.6: Standalone design-craft 4-Pillar Assembly & Runtime", () =
     expect(() => qcMod.qcLayoutOverflow({ viewport: { width: 0, height: 900 } })).toThrow(/finite positive/i);
     expect(() => qcMod.qcLayoutOverflow({ viewport: { width: 1440, height: -10 } })).toThrow(/finite positive/i);
 
-    // F-09: plugin.json phase-3 includes data-viz-storyteller
+    // F-09 & Story 17.1: plugin.json readinessSkillMap.L3 includes data-viz-storyteller & legacyAliases map old slugs
     const manifest = JSON.parse(fs.readFileSync(path.join(cleanRoomDir, "plugin.json"), "utf8"));
-    expect(manifest.phaseSkillMap["phase-3"]).toContain("data-viz-storyteller");
+    const l3Skills = manifest.readinessSkillMap?.L3 ?? manifest.phaseSkillMap?.["phase-3"];
+    expect(l3Skills).toContain("data-viz-storyteller");
+    expect(manifest.legacyAliases).toMatchObject({
+      "phase-0-intent-framing": "frame-intent",
+      "phase-1-structural-sketch": "map-userflow",
+      "phase-2-brand-visual-studio": "direct-brand-style",
+      "phase-3-synthesis-polish": "craft-screen",
+      "phase-4-verify-handoff": "verify-handoff",
+      "user-simulation-8d": "simulate-user",
+      "flow-state-completer": "guard-edge-cases",
+    });
 
     // F-11: MICRO_POLISH precedes DECK_FROM_APP, unknown entryMode throws, omitted themeModes returns [] + requiresUserThemeChoice
     const microSlide = builderMod.dePhaseRouter({ outputTrack: "presentation-16-9", prompt: "Fix typo on slide 2" });

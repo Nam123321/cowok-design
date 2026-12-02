@@ -10,14 +10,13 @@ use domain::decision::{
     VerdictShieldOutput, MAX_DECISION_ATTEMPTS, VERDICT_ESCALATE_HUMAN_ADVISOR,
 };
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use thiserror::Error;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::byok_gateway::{
-    canonical_provider_id, resolve_and_pin_provider_endpoint, ByokCredential,
-};
+use crate::byok_gateway::{resolve_and_pin_provider_endpoint, ByokCredential};
 use crate::normalizer::extract_fenced_or_raw_json;
 use crate::posix_sandbox::redact_secrets_from_text;
 
@@ -444,12 +443,108 @@ fn default_order_invariant_judge(
     }
 }
 
+/// Hard fail-closed Decision Engine network egress mode (`Story 16.2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionMode {
+    #[default]
+    LocalOnly,
+    ThirdPartyAllowed,
+}
+
+impl DecisionMode {
+    pub fn as_db_str(self) -> &'static str {
+        match self {
+            Self::LocalOnly => "local_only",
+            Self::ThirdPartyAllowed => "third_party_allowed",
+        }
+    }
+
+    pub fn from_db_str(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "local_only" => Some(Self::LocalOnly),
+            "third_party_allowed" => Some(Self::ThirdPartyAllowed),
+            _ => None,
+        }
+    }
+}
+
+/// Selected external Decision Engine model (`Story 16.2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionModelId {
+    #[default]
+    TypesafeJev,
+    GeminiDecision1,
+}
+
+impl DecisionModelId {
+    pub fn as_db_str(self) -> &'static str {
+        match self {
+            Self::TypesafeJev => "typesafe_jev",
+            Self::GeminiDecision1 => "gemini_decision_1",
+        }
+    }
+
+    pub fn from_db_str(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "typesafe_jev" | "typesafe" | "typesafe-jev" => Some(Self::TypesafeJev),
+            "gemini_decision_1" | "gemini-decision-1" | "google_ai_studio" | "gemini" => {
+                Some(Self::GeminiDecision1)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Persisted Decision Engine policy controlling Tier-2 external calls (`Story 16.2`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionPolicy {
+    pub decision_mode: DecisionMode,
+    pub selected_model: DecisionModelId,
+    #[serde(default)]
+    pub endpoint_override: Option<String>,
+}
+
+impl Default for DecisionPolicy {
+    fn default() -> Self {
+        Self {
+            decision_mode: DecisionMode::LocalOnly,
+            selected_model: DecisionModelId::TypesafeJev,
+            endpoint_override: None,
+        }
+    }
+}
+
+impl DecisionPolicy {
+    pub fn local_only() -> Self {
+        Self::default()
+    }
+
+    pub fn third_party(selected_model: DecisionModelId) -> Self {
+        Self {
+            decision_mode: DecisionMode::ThirdPartyAllowed,
+            selected_model,
+            endpoint_override: None,
+        }
+    }
+
+    pub fn with_endpoint_override(mut self, endpoint: Option<String>) -> Self {
+        self.endpoint_override = endpoint
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        self
+    }
+}
+
 /// ADR-006 System-1 Decision Cascade Client (~450 LOC, replaces legacy `crates/jev-engine`).
 pub struct DecisionCascadeClient {
     vault_lookup: Option<VaultLookupFn>,
     dr_de_hook: DrDeHookFn,
     external_timeout_ms: u64,
     allow_loopback_for_test: bool,
+    policy: DecisionPolicy,
 }
 
 impl Default for DecisionCascadeClient {
@@ -459,6 +554,10 @@ impl Default for DecisionCascadeClient {
 }
 
 impl DecisionCascadeClient {
+    pub fn policy(&self) -> &DecisionPolicy {
+        &self.policy
+    }
+
     pub fn new() -> Self {
         Self {
             vault_lookup: None,
@@ -473,7 +572,21 @@ impl DecisionCascadeClient {
             }),
             external_timeout_ms: DEFAULT_EXTERNAL_TIMEOUT_MS,
             allow_loopback_for_test: false,
+            policy: DecisionPolicy::default(),
         }
+    }
+
+    pub fn from_policy(policy: DecisionPolicy) -> Self {
+        Self::new().with_decision_policy(policy)
+    }
+
+    pub fn with_decision_policy(mut self, policy: DecisionPolicy) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    pub fn decision_policy(&self) -> &DecisionPolicy {
+        &self.policy
     }
 
     pub fn with_vault_lookup(mut self, lookup: VaultLookupFn) -> Self {
@@ -552,7 +665,7 @@ impl DecisionCascadeClient {
         // --- Stage 2: Decision #1 (or RubricShield) via 3-Tier Cascade ---
         let s2 = Instant::now();
         let mut rubric_outcome: Option<RubricPairwiseOutcome> = None;
-        let (d1_verdict, mut confidence_kind, mut tier_used) =
+        let (d1_verdict, mut confidence_kind, mut tier_used, ext_note) =
             if input.stage == CascadeStage::RubricShield {
                 let pair = input.rubric_pair.as_ref().ok_or_else(|| {
                     DecisionCascadeError::InvalidInput(
@@ -567,10 +680,19 @@ impl DecisionCascadeClient {
                     ConfidenceKind::DeterministicFallback
                 };
                 rubric_outcome = Some(outcome);
-                (label, conf, DecisionTier::LocalFts5Bm25)
+                (label, conf, DecisionTier::LocalFts5Bm25, None)
             } else {
                 self.resolve_three_tier(tenant_id, input, &guarded).await
             };
+        let trace_summary = match ext_note {
+            Some(ref reason) => format!(
+                "verdict={} tier={} fallback_note={}",
+                d1_verdict,
+                tier_used.as_db_str(),
+                reason
+            ),
+            None => format!("verdict={} tier={}", d1_verdict, tier_used.as_db_str()),
+        };
         trace.push(StageTraceEntry {
             stage: if input.stage == CascadeStage::RubricShield {
                 PipelineStageName::RubricShield
@@ -578,7 +700,7 @@ impl DecisionCascadeClient {
                 PipelineStageName::Decision1
             },
             passed: true,
-            summary: format!("verdict={} tier={}", d1_verdict, tier_used.as_db_str()),
+            summary: trace_summary,
             duration_ms: s2.elapsed().as_millis() as u64,
         });
 
@@ -677,7 +799,7 @@ impl DecisionCascadeClient {
         tenant_id: &str,
         input: &DecisionRouteInput,
         guarded: &EgressGuardedPayload,
-    ) -> (String, ConfidenceKind, DecisionTier) {
+    ) -> (String, ConfidenceKind, DecisionTier, Option<String>) {
         let corpus = if input.candidates.is_empty() {
             default_routing_corpus()
         } else {
@@ -687,7 +809,7 @@ impl DecisionCascadeClient {
         let bm25_hit = rank_local_bm25(&combined_query, &corpus);
 
         // Tier 1: Local FTS5 BM25 exact lexical hit (<5ms offline, zero network).
-        if !input.prefer_external_tier {
+        if !input.prefer_external_tier || self.policy.decision_mode == DecisionMode::LocalOnly {
             if let Some(ref hit) = bm25_hit {
                 let clear_margin = hit.runner_up_score <= f64::EPSILON
                     || (hit.score / hit.runner_up_score) >= BM25_EXACT_MARGIN_RATIO;
@@ -696,17 +818,26 @@ impl DecisionCascadeClient {
                         hit.label.clone(),
                         ConfidenceKind::ExactMatch,
                         DecisionTier::LocalFts5Bm25,
+                        None,
                     );
                 }
             }
         }
 
         // Tier 2: Gemini Decision-1 / TypeSafe JEV via VaultStore credentials + SSRF pin.
-        if let Some((verdict, tier)) = self
+        let mut ext_fallback_note: Option<String> = None;
+        match self
             .try_external_decision_tier(tenant_id, &corpus, guarded)
             .await
         {
-            return (verdict, ConfidenceKind::ModelVerdict, tier);
+            Ok((verdict, tier)) => {
+                return (verdict, ConfidenceKind::ModelVerdict, tier, None);
+            }
+            Err(reason) => {
+                if self.policy.decision_mode == DecisionMode::ThirdPartyAllowed {
+                    ext_fallback_note = Some(reason);
+                }
+            }
         }
 
         // Tier 3: Offline / Graceful Fallback (best local BM25 hit or deterministic DE-score top).
@@ -716,6 +847,7 @@ impl DecisionCascadeClient {
                     hit.label,
                     ConfidenceKind::DeterministicFallback,
                     DecisionTier::LocalFts5Bm25,
+                    ext_fallback_note,
                 );
             }
         }
@@ -732,6 +864,7 @@ impl DecisionCascadeClient {
             fallback_label,
             ConfidenceKind::DeterministicFallback,
             DecisionTier::HeuristicFallback,
+            ext_fallback_note,
         )
     }
 
@@ -740,11 +873,17 @@ impl DecisionCascadeClient {
         tenant_id: &str,
         corpus: &[DecisionCandidate],
         guarded: &EgressGuardedPayload,
-    ) -> Option<(String, DecisionTier)> {
-        let lookup = self.vault_lookup.as_ref()?;
+    ) -> Result<(String, DecisionTier), String> {
+        // Hard fail-closed lock: 0 HTTP requests and 0 outbound bytes when LocalOnly.
+        if self.policy.decision_mode == DecisionMode::LocalOnly {
+            return Err("local_only_lock".to_string());
+        }
+        let Some(lookup) = self.vault_lookup.as_ref() else {
+            return Err("missing_vault_lookup".to_string());
+        };
         let creds = lookup(tenant_id);
         if creds.is_empty() {
-            return None;
+            return Err("no_vault_credentials".to_string());
         }
         let allowed_labels: Vec<&str> = corpus.iter().map(|c| c.label.as_str()).collect();
         let vault_secrets: Vec<Zeroizing<String>> = creds
@@ -752,51 +891,110 @@ impl DecisionCascadeClient {
             .filter(|c| !c.api_key.trim().is_empty())
             .map(|c| c.api_key.clone())
             .collect();
-        let safe_labels_for_prompt: Vec<String> = corpus
-            .iter()
-            .map(|c| {
-                let (scrubbed, _) = scrub_secrets_and_pii_with_vault(&c.label, &vault_secrets);
-                escape_untrusted_artifact_tags(&scrubbed)
-            })
-            .collect();
-        // Prefer Gemini (`gemini-decision-1`), then any other canonical BYOK provider (`TYPESAFE_JEV`).
-        let chosen = creds
-            .iter()
-            .find(|c| canonical_provider_id(&c.provider_id) == "gemini")
-            .or_else(|| creds.first())?;
+        let mut criteria_map = serde_json::Map::new();
+        for c in corpus {
+            let (scrubbed_label, _) = scrub_secrets_and_pii_with_vault(&c.label, &vault_secrets);
+            let safe_label = escape_untrusted_artifact_tags(&scrubbed_label);
+            let (scrubbed_text, _) = scrub_secrets_and_pii_with_vault(&c.text, &vault_secrets);
+            let safe_desc = escape_untrusted_artifact_tags(&scrubbed_text);
+            let desc = if safe_desc.trim().is_empty() {
+                safe_label.clone()
+            } else {
+                safe_desc.chars().take(240).collect()
+            };
+            criteria_map.insert(safe_label, serde_json::Value::String(desc));
+        }
+        if criteria_map.len() < 2 {
+            criteria_map
+                .entry("ACCEPT_ARTIFACT".to_string())
+                .or_insert_with(|| {
+                    serde_json::Value::String("Proceed with current option".to_string())
+                });
+            criteria_map
+                .entry("ESCALATE_ADVISOR".to_string())
+                .or_insert_with(|| {
+                    serde_json::Value::String("Escalate ambiguous case".to_string())
+                });
+        }
+        // Strictly require dedicated Decision Engine credential matching policy.selected_model.
+        // NEVER borrow chat BYOK keys (`openai`/`claude`/`gemini`) via `creds.first()` or alias.
+        let chosen = match self.policy.selected_model {
+            DecisionModelId::TypesafeJev => creds.iter().find(|c| {
+                let raw = c.provider_id.trim().to_ascii_lowercase();
+                matches!(raw.as_str(), "typesafe" | "typesafe_jev" | "typesafe-jev")
+            }),
+            DecisionModelId::GeminiDecision1 => creds.iter().find(|c| {
+                let raw = c.provider_id.trim().to_ascii_lowercase();
+                matches!(
+                    raw.as_str(),
+                    "gemini_decision_1" | "gemini-decision-1" | "google_ai_studio"
+                )
+            }),
+        }
+        .ok_or_else(|| {
+            format!(
+                "missing_decision_key_{}",
+                self.policy.selected_model.as_db_str()
+            )
+        })?;
 
-        let provider = canonical_provider_id(&chosen.provider_id);
-        let tier = if provider == "gemini" {
-            DecisionTier::GeminiDecision1
-        } else {
-            DecisionTier::TypesafeJev
+        let (provider, tier) = match self.policy.selected_model {
+            DecisionModelId::GeminiDecision1 => ("gemini", DecisionTier::GeminiDecision1),
+            DecisionModelId::TypesafeJev => ("typesafe", DecisionTier::TypesafeJev),
         };
-        let url = resolve_decision_endpoint_url(chosen, &provider)?;
+        let url = self
+            .policy
+            .endpoint_override
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| resolve_decision_endpoint_url(chosen, provider))
+            .ok_or_else(|| "missing_endpoint_url".to_string())?;
+        if let Some(ref ep_override) = self.policy.endpoint_override {
+            let trimmed_ep = ep_override.trim();
+            if !trimmed_ep.is_empty()
+                && !is_allowed_decision_endpoint_override(
+                    trimmed_ep,
+                    self.policy.selected_model,
+                    self.allow_loopback_for_test,
+                )
+            {
+                return Err("endpoint_override_rejected".to_string());
+            }
+        }
         let (host, pinned_addr) =
-            resolve_and_pin_provider_endpoint(&url, &provider, self.allow_loopback_for_test)
+            resolve_and_pin_provider_endpoint(&url, provider, self.allow_loopback_for_test)
                 .await
-                .ok()?;
+                .map_err(|_| "ssrf_or_dns_rejected".to_string())?;
 
         let client = reqwest::Client::builder()
             .timeout(Duration::from_millis(self.external_timeout_ms))
             .redirect(reqwest::redirect::Policy::none())
             .resolve_to_addrs(&host, &[pinned_addr])
             .build()
-            .ok()?;
+            .map_err(|_| "http_client_build_failed".to_string())?;
 
-        let raw_prompt_body = format!(
-            "Classify into one discrete verdict_label from {:?}. Return strict JSON {{\"verdict_label\":\"...\"}} with zero floats.\nPrompt: {}\nContext: {}",
-            safe_labels_for_prompt, guarded.sanitized_prompt, guarded.wrapped_context
+        let raw_input_body = format!(
+            "Prompt: {}\nContext: {}",
+            guarded.sanitized_prompt, guarded.wrapped_context
         );
-        let prompt_body = redact_secrets_from_text(&raw_prompt_body, &vault_secrets);
+        let redacted_input = redact_secrets_from_text(&raw_input_body, &vault_secrets);
 
         let req_builder = if provider == "gemini" {
             let mut b = client
                 .post(&url)
                 .header("content-type", "application/json")
                 .json(&json!({
-                    "contents": [{ "role": "user", "parts": [{ "text": prompt_body }] }],
-                    "generationConfig": { "temperature": 0, "responseMimeType": "application/json" }
+                    "model": "gemini-decision-1",
+                    "input": redacted_input,
+                    "questions": {
+                        "verdict": {
+                            "type": "choice",
+                            "instructions": "Select the single best verdict_label from criteria.",
+                            "criteria": criteria_map
+                        }
+                    }
                 }));
             if !chosen.api_key.is_empty() {
                 b = b.header("x-goog-api-key", chosen.api_key.as_str());
@@ -807,14 +1005,20 @@ impl DecisionCascadeClient {
                 .model_id
                 .as_deref()
                 .filter(|m| !m.trim().is_empty())
-                .unwrap_or("typesafe-jev-v1");
+                .unwrap_or("jev-latest");
             let mut b = client
                 .post(&url)
                 .header("content-type", "application/json")
                 .json(&json!({
                     "model": model,
-                    "temperature": 0,
-                    "messages": [{ "role": "user", "content": prompt_body }]
+                    "state": redacted_input,
+                    "questions": {
+                        "verdict": {
+                            "type": "choice",
+                            "instructions": "Select the single best verdict_label from criteria.",
+                            "criteria": criteria_map
+                        }
+                    }
                 }));
             if !chosen.api_key.is_empty() {
                 b = b.header(
@@ -825,13 +1029,22 @@ impl DecisionCascadeClient {
             b
         };
 
-        let resp = req_builder.send().await.ok()?;
+        let resp = req_builder.send().await.map_err(|e| {
+            if e.is_timeout() {
+                "upstream_timeout".to_string()
+            } else {
+                "upstream_transport_error".to_string()
+            }
+        })?;
         if !resp.status().is_success() {
-            return None;
+            return Err(format!("upstream_http_{}", resp.status().as_u16()));
         }
-        let body_text = read_bounded_response_text(resp, MAX_EXTERNAL_RESPONSE_BYTES).await?;
-        let parsed_label = extract_discrete_verdict_label(&body_text, &allowed_labels)?;
-        Some((parsed_label, tier))
+        let body_text = read_bounded_response_text(resp, MAX_EXTERNAL_RESPONSE_BYTES)
+            .await
+            .ok_or_else(|| "upstream_body_too_large_or_invalid".to_string())?;
+        let parsed_label = extract_discrete_verdict_label(&body_text, &allowed_labels)
+            .ok_or_else(|| "unrecognized_decision_verdict".to_string())?;
+        Ok((parsed_label, tier))
     }
 }
 
@@ -933,7 +1146,42 @@ async fn read_bounded_response_text(
     String::from_utf8(buf).ok()
 }
 
-fn resolve_decision_endpoint_url(cred: &ByokCredential, provider: &str) -> Option<String> {
+pub fn is_allowed_decision_endpoint_override(
+    url_str: &str,
+    model: DecisionModelId,
+    allow_loopback_for_test: bool,
+) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url_str.trim()) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str().map(|h| {
+        h.trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_ascii_lowercase()
+    }) else {
+        return false;
+    };
+    if allow_loopback_for_test
+        && (host == "localhost"
+            || host.ends_with(".localhost")
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback()))
+    {
+        return matches!(parsed.scheme(), "http" | "https");
+    }
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    match model {
+        DecisionModelId::TypesafeJev => host == "api.typesafe.ai" || host.ends_with(".typesafe.ai"),
+        DecisionModelId::GeminiDecision1 => {
+            host == "generativelanguage.googleapis.com" || host.ends_with(".googleapis.com")
+        }
+    }
+}
+
+pub fn resolve_decision_endpoint_url(cred: &ByokCredential, provider: &str) -> Option<String> {
     if let Some(ref ep) = cred.endpoint_url {
         let trimmed = ep.trim();
         if !trimmed.is_empty() {
@@ -941,10 +1189,10 @@ fn resolve_decision_endpoint_url(cred: &ByokCredential, provider: &str) -> Optio
         }
     }
     match provider {
-        "gemini" => Some(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-decision-1:generateContent"
-                .to_string(),
-        ),
+        "typesafe" | "typesafe_jev" => Some("https://api.typesafe.ai/v1/systemone".to_string()),
+        "gemini" | "gemini_decision_1" => {
+            Some("https://generativelanguage.googleapis.com/v1beta/decisions".to_string())
+        }
         "openai" => Some("https://api.openai.com/v1/chat/completions".to_string()),
         "claude" => Some("https://api.anthropic.com/v1/messages".to_string()),
         "openrouter" => Some("https://openrouter.ai/api/v1/chat/completions".to_string()),
@@ -957,11 +1205,17 @@ fn resolve_decision_endpoint_url(cred: &ByokCredential, provider: &str) -> Optio
 /// All probability/float/logprob fields in the upstream payload are physically discarded.
 fn extract_discrete_verdict_label(body: &str, allowed: &[&str]) -> Option<String> {
     let val: serde_json::Value = serde_json::from_str(body).ok()?;
-    let direct = val
-        .get("verdict_label")
-        .or_else(|| val.get("verdictLabel"))
+    let decision_choice = val
+        .pointer("/answers/verdict/choice")
+        .or_else(|| val.pointer("/answers/verdict/label"))
         .and_then(|v| v.as_str())
         .map(str::to_string);
+    let direct = decision_choice.or_else(|| {
+        val.get("verdict_label")
+            .or_else(|| val.get("verdictLabel"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+    });
     let nested_text = val
         .pointer("/candidates/0/content/parts/0/text")
         .or_else(|| val.pointer("/choices/0/message/content"))

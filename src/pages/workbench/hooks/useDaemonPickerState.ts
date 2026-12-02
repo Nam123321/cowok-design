@@ -125,6 +125,7 @@ export function useDaemonPickerState(props: UseDaemonPickerStateProps) {
   const autoDedupedRef = useRef(false);
   const userEditedSlugRef = useRef(false);
   const dir = useDirectoryLoader(tRef);
+  const { setErrorMsg: setDirErrorMsg, setNewSubfolderName, loadDirectory } = dir;
 
   const setSlugInput = useCallback((nextVal: string) => {
     userEditedSlugRef.current = true;
@@ -138,19 +139,18 @@ export function useDaemonPickerState(props: UseDaemonPickerStateProps) {
       userEditedSlugRef.current = false;
       return;
     }
-    dir.setErrorMsg(null);
+    setDirErrorMsg(null);
     if (!userEditedSlugRef.current) {
       setSlugInputState(toManagedSlug(props.initialSlug || "cowok-project"));
     }
     setActiveTab(resolvedDefaultTab);
-    dir.setNewSubfolderName("");
+    setNewSubfolderName("");
     if (!loadedForOpenRef.current) {
       loadedForOpenRef.current = true;
       const init = resolveInitialBrowseTarget(resolvedDefaultTab, props.initialPath);
-      void dir.loadDirectory(init.targetPath, init.fallbackToHome);
+      void loadDirectory(init.targetPath, init.fallbackToHome);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.isOpen, props.initialSlug, props.initialPath, props.mode, resolvedDefaultTab, dir.loadDirectory]);
+  }, [props.isOpen, props.initialSlug, props.initialPath, props.mode, resolvedDefaultTab, loadDirectory, setDirErrorMsg, setNewSubfolderName]);
 
   useEffect(() => {
     if (!props.isOpen || props.mode !== "create" || autoDedupedRef.current || !dir.browseData) return;

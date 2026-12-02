@@ -18,7 +18,7 @@ import { clearBffSessionHumanToken, setBffSessionHumanToken } from "./api-guard-
 
 export { buildCanonicalHmacHeaders, stripSpoofedHeaders };
 
-const DAEMON_MIN_SCHEMA_VERSION = 25;
+const DAEMON_MIN_SCHEMA_VERSION = 43;
 const DAEMON_STARTUP_TIMEOUT_MS = 8_000;
 const DAEMON_POLL_INTERVAL_MS = 40;
 const HTTP_UNAUTHORIZED = 401;
@@ -49,18 +49,11 @@ export function resolveChromeCdpBin(
  * Optional local workspace bootstrap IDs (env-configured only; zero hardcoded demo UUIDs).
  */
 const LOCAL_BOOTSTRAP_DEFAULTS = {
-  flowProjectId:
-    (typeof process !== "undefined" && process.env?.COWOK_DEFAULT_PROJECT_ID?.trim()) || "",
-  cowokAiProjectId:
-    (typeof process !== "undefined" && process.env?.COWOK_DEFAULT_COWOK_AI_PROJECT_ID?.trim()) || "",
-  markopsProjectId:
-    (typeof process !== "undefined" && process.env?.COWOK_DEFAULT_MARKOPS_PROJECT_ID?.trim()) || "",
-  orgId:
-    (typeof process !== "undefined" && process.env?.COWOK_DEFAULT_ORG_ID?.trim()) ||
-    "00000000-0000-4000-8000-000000000001",
-  tenantId:
-    (typeof process !== "undefined" && process.env?.COWOK_DEFAULT_TENANT_ID?.trim()) ||
-    "local-default",
+  flowProjectId: process.env.COWOK_DEFAULT_PROJECT_ID?.trim() || "",
+  cowokAiProjectId: process.env.COWOK_DEFAULT_COWOK_AI_PROJECT_ID?.trim() || "",
+  markopsProjectId: process.env.COWOK_DEFAULT_MARKOPS_PROJECT_ID?.trim() || "",
+  orgId: process.env.COWOK_DEFAULT_ORG_ID?.trim() || "00000000-0000-4000-8000-000000000001",
+  tenantId: process.env.COWOK_DEFAULT_TENANT_ID?.trim() || "local-default",
 } as const;
 
 export const DEFAULT_FLOW_PROJECT_ID = LOCAL_BOOTSTRAP_DEFAULTS.flowProjectId;
@@ -123,34 +116,15 @@ function resolveDaemonBinaryPath(): string {
 }
 
 function buildSeedProjects() {
-  const projects: Array<{ id: string; slug: string; name: string; product_brief: string }> = [];
-  if (LOCAL_BOOTSTRAP_DEFAULTS.flowProjectId) {
-    projects.push({
-      id: LOCAL_BOOTSTRAP_DEFAULTS.flowProjectId,
-      slug: "cowok-design-default",
-      name: "cowok-design",
-      product_brief: "Configured bootstrap Flow-First 2D DAG Studio project.",
-    });
-  }
-  if (process.env.COWOK_DEMO_SEED === "1") {
-    if (LOCAL_BOOTSTRAP_DEFAULTS.cowokAiProjectId) {
-      projects.push({
-        id: LOCAL_BOOTSTRAP_DEFAULTS.cowokAiProjectId,
-        slug: "cowok-ai-workbench",
-        name: "Cowok.ai",
-        product_brief: "Seeded Cowok.ai multi-agent OS workbench project.",
-      });
-    }
-    if (LOCAL_BOOTSTRAP_DEFAULTS.markopsProjectId) {
-      projects.push({
-        id: LOCAL_BOOTSTRAP_DEFAULTS.markopsProjectId,
-        slug: "markops-platform",
-        name: "Markops_platform",
-        product_brief: "Seeded Markops scratch workbench project.",
-      });
-    }
-  }
-  return projects;
+  const demoSeed = process.env.COWOK_DEMO_SEED === "1";
+  const candidates = [
+    { id: LOCAL_BOOTSTRAP_DEFAULTS.flowProjectId, slug: "cowok-design-default", name: "cowok-design", product_brief: "Configured bootstrap Flow-First 2D DAG Studio project.", enabled: true },
+    { id: LOCAL_BOOTSTRAP_DEFAULTS.cowokAiProjectId, slug: "cowok-ai-workbench", name: "Cowok.ai", product_brief: "Seeded Cowok.ai multi-agent OS workbench project.", enabled: demoSeed },
+    { id: LOCAL_BOOTSTRAP_DEFAULTS.markopsProjectId, slug: "markops-platform", name: "Markops_platform", product_brief: "Seeded Markops scratch workbench project.", enabled: demoSeed },
+  ];
+  return candidates
+    .filter((c) => c.enabled && Boolean(c.id))
+    .map(({ id, slug, name, product_brief }) => ({ id, slug, name, product_brief }));
 }
 
 async function seedDefaultProjects(lock: DaemonLockRecord): Promise<void> {
@@ -247,7 +221,7 @@ async function resolveHumanSessionHeader(
     body: JSON.stringify({
       tenantId: opts.principal.tenantId,
       userId: opts.principal.userId,
-      role: "editor",
+      role: opts.principal.role,
     }),
   });
   if (!res.ok) {
@@ -301,7 +275,7 @@ async function fetchDaemonOnce(params: {
     principal: opts.principal, rawBody, contentType: opts.contentType, correlationId,
   });
   const extraHeaders = resolvedHumanTok
-    ? { ...(opts.extraHeaders || {}), "X-Cowok-Human-Session": resolvedHumanTok }
+    ? { ...opts.extraHeaders, "X-Cowok-Human-Session": resolvedHumanTok }
     : opts.extraHeaders;
   const headers = assembleForwardHeaders(safeInbound, signedHeaders, extraHeaders);
   headers["X-Cowok-Role"] = opts.principal.role;
@@ -310,10 +284,11 @@ async function fetchDaemonOnce(params: {
   // Only propagate AbortSignal in Node server runtimes (jsdom swaps global AbortSignal across realms).
   const serverSignal = typeof window === "undefined" ? opts.signal : undefined;
   const emptyBody = typeof rawBody === "string" ? rawBody === "" : rawBody.byteLength === 0;
+  const hasBody = !["GET", "HEAD"].includes(opts.method) && !emptyBody;
   return fetch(targetUrl, {
     method: opts.method,
     headers,
-    body: opts.method === "GET" || opts.method === "HEAD" || emptyBody ? undefined : (rawBody as BodyInit),
+    body: hasBody ? (rawBody as BodyInit) : undefined,
     ...(serverSignal ? { signal: serverSignal } : {}),
   });
 }
@@ -336,7 +311,7 @@ export async function forwardToDaemonFlow(opts: DaemonForwardOpts): Promise<Resp
   const correlationId = opts.correlationId || crypto.randomUUID();
   let upstream = await fetchDaemonOnce({ lock, opts, safeInbound, rawQuery, rawBody, correlationId });
   if (
-    (upstream.status === HTTP_UNAUTHORIZED || upstream.status === HTTP_FORBIDDEN) &&
+    [HTTP_UNAUTHORIZED, HTTP_FORBIDDEN].includes(upstream.status) &&
     opts.isHumanWorkbench &&
     opts.humanSessionToken &&
     opts.bffSessionToken

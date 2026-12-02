@@ -23,9 +23,10 @@ export interface WorkbenchTopNavProps {
   metrics?: Record<string, unknown>;
   onThemeChange?: (theme: ThemeMode) => void;
   onOpenSupportDrawer?: () => void;
-  /** @deprecated Moved to tab-local ContextualStageToolbar (PA 3). Kept optional for backward compatibility. */
+  stageToolbarSlot?: React.ReactNode;
+  /** @deprecated Moved to ContextualStageToolbar (PA 1 inline top-bar slot). Kept optional for backward compatibility. */
   onOpenVisualQc?: () => void;
-  /** @deprecated Moved to tab-local ContextualStageToolbar (PA 3). Kept optional for backward compatibility. */
+  /** @deprecated Moved to ContextualStageToolbar (PA 1 inline top-bar slot). Kept optional for backward compatibility. */
   onOpenTournament?: () => void;
 }
 
@@ -35,9 +36,11 @@ export const WorkbenchTopNav: React.FC<WorkbenchTopNavProps> = ({
   activeSessionTitle,
   isStandaloneConversation = false,
   onOpenSupportDrawer,
+  stageToolbarSlot,
 }) => {
   const { t } = useTranslation();
-  const pluginCenterHref = projectId ? `/plugins?projectId=${encodeURIComponent(projectId)}` : "/plugins";
+  const useCompactProjectBreadcrumb = Boolean(stageToolbarSlot) && !isStandaloneConversation;
+  const fullProjectPathTitle = activeSessionTitle ? `${projectName} / ${activeSessionTitle}` : projectName;
 
   return (
     <header
@@ -118,7 +121,7 @@ export const WorkbenchTopNav: React.FC<WorkbenchTopNavProps> = ({
           />
         </div>
 
-        {/* Canonical Context Path: cowok-design / projects / <project_name> OR cowok-design / conversation */}
+        {/* Canonical Context Path: compact single-segment title when inline stageToolbarSlot is active */}
         <nav
           aria-label={t("workbench.breadcrumbNav", "Đường dẫn ngữ cảnh")}
           data-testid="workbench-breadcrumb-nav"
@@ -129,67 +132,28 @@ export const WorkbenchTopNav: React.FC<WorkbenchTopNavProps> = ({
             fontSize: "12px",
             fontFamily: "var(--font-sans)",
             minWidth: 0,
-            flex: "1 1 auto",
+            flex: useCompactProjectBreadcrumb ? "0 1 auto" : "1 1 auto",
             overflow: "hidden",
             whiteSpace: "nowrap",
             textOverflow: "ellipsis",
           }}
         >
-          <span
-            style={{
-              color: "var(--text-muted)",
-              fontWeight: 500,
-              fontFamily: "var(--font-mono)",
-              fontSize: "11.5px",
-              minWidth: 0,
-              flexShrink: 1,
-              overflow: "hidden",
-              whiteSpace: "nowrap",
-              textOverflow: "ellipsis",
-            }}
-          >
-            {t("workbench.appName", "cowok-design")}
-          </span>
-          <span style={{ color: "var(--border-strong)", fontSize: "11px", flexShrink: 0 }}>/</span>
-
-          {isStandaloneConversation ? (
-            <>
-              <span
-                style={{
-                  color: "var(--text-secondary)",
-                  fontWeight: 500,
-                  fontFamily: "var(--font-mono)",
-                  fontSize: "11.5px",
-                  minWidth: 0,
-                  flexShrink: 1,
-                  overflow: "hidden",
-                  whiteSpace: "nowrap",
-                  textOverflow: "ellipsis",
-                }}
-              >
-                {t("workbench.conversationSegment", "conversation")}
-              </span>
-              {activeSessionTitle && (
-                <>
-                  <span style={{ color: "var(--border-strong)", fontSize: "11px", flexShrink: 0 }}>/</span>
-                  <span
-                    title={activeSessionTitle}
-                    style={{
-                      fontWeight: 600,
-                      color: "var(--text-primary)",
-                      fontSize: "12px",
-                      minWidth: 0,
-                      flexShrink: 2,
-                      overflow: "hidden",
-                      whiteSpace: "nowrap",
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {activeSessionTitle}
-                  </span>
-                </>
-              )}
-            </>
+          {useCompactProjectBreadcrumb ? (
+            <span
+              title={fullProjectPathTitle}
+              style={{
+                fontWeight: 600,
+                color: "var(--text-primary)",
+                fontSize: "12px",
+                minWidth: "56px",
+                maxWidth: "180px",
+                overflow: "hidden",
+                whiteSpace: "nowrap",
+                textOverflow: "ellipsis",
+              }}
+            >
+              {projectName}
+            </span>
           ) : (
             <>
               <span
@@ -197,50 +161,111 @@ export const WorkbenchTopNav: React.FC<WorkbenchTopNavProps> = ({
                   color: "var(--text-muted)",
                   fontWeight: 500,
                   fontFamily: "var(--font-mono)",
-                  fontSize: "11.5px",
+                  fontSize: "11px",
                   minWidth: 0,
-                  flexShrink: 1,
+                  maxWidth: "88px",
+                  flexShrink: 3,
                   overflow: "hidden",
                   whiteSpace: "nowrap",
                   textOverflow: "ellipsis",
                 }}
               >
-                {t("workbench.projectsSegment", "projects")}
+                {t("workbench.appName", "cowok-design")}
               </span>
               <span style={{ color: "var(--border-strong)", fontSize: "11px", flexShrink: 0 }}>/</span>
-              <span
-                title={projectName}
-                style={{
-                  fontWeight: 600,
-                  color: "var(--text-primary)",
-                  fontSize: "12px",
-                  minWidth: 0,
-                  flexShrink: 1,
-                  overflow: "hidden",
-                  whiteSpace: "nowrap",
-                  textOverflow: "ellipsis",
-                }}
-              >
-                {projectName}
-              </span>
-              {activeSessionTitle && (
+
+              {isStandaloneConversation ? (
                 <>
-                  <span style={{ color: "var(--border-strong)", fontSize: "11px", flexShrink: 0 }}>/</span>
                   <span
-                    title={activeSessionTitle}
                     style={{
-                      fontWeight: 500,
                       color: "var(--text-secondary)",
-                      fontSize: "12px",
+                      fontWeight: 500,
+                      fontFamily: "var(--font-mono)",
+                      fontSize: "11.5px",
                       minWidth: 0,
-                      flexShrink: 2,
+                      flexShrink: 1,
                       overflow: "hidden",
                       whiteSpace: "nowrap",
                       textOverflow: "ellipsis",
                     }}
                   >
-                    {activeSessionTitle}
+                    {t("workbench.conversationSegment", "conversation")}
                   </span>
+                  {activeSessionTitle && (
+                    <>
+                      <span style={{ color: "var(--border-strong)", fontSize: "11px", flexShrink: 0 }}>/</span>
+                      <span
+                        title={activeSessionTitle}
+                        style={{
+                          fontWeight: 600,
+                          color: "var(--text-primary)",
+                          fontSize: "12px",
+                          minWidth: 0,
+                          flexShrink: 2,
+                          overflow: "hidden",
+                          whiteSpace: "nowrap",
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {activeSessionTitle}
+                      </span>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span
+                    style={{
+                      color: "var(--text-muted)",
+                      fontWeight: 500,
+                      fontFamily: "var(--font-mono)",
+                      fontSize: "11.5px",
+                      minWidth: 0,
+                      flexShrink: 1,
+                      overflow: "hidden",
+                      whiteSpace: "nowrap",
+                      textOverflow: "ellipsis",
+                    }}
+                  >
+                    {t("workbench.projectsSegment", "projects")}
+                  </span>
+                  <span style={{ color: "var(--border-strong)", fontSize: "11px", flexShrink: 0 }}>/</span>
+                  <span
+                    title={projectName}
+                    style={{
+                      fontWeight: 600,
+                      color: "var(--text-primary)",
+                      fontSize: "12px",
+                      minWidth: "68px",
+                      flexShrink: 0,
+                      maxWidth: "42vw",
+                      overflow: "hidden",
+                      whiteSpace: "nowrap",
+                      textOverflow: "ellipsis",
+                    }}
+                  >
+                    {projectName}
+                  </span>
+                  {activeSessionTitle && (
+                    <>
+                      <span style={{ color: "var(--border-strong)", fontSize: "11px", flexShrink: 0 }}>/</span>
+                      <span
+                        title={activeSessionTitle}
+                        style={{
+                          fontWeight: 500,
+                          color: "var(--text-secondary)",
+                          fontSize: "12px",
+                          minWidth: 0,
+                          flexShrink: 2,
+                          overflow: "hidden",
+                          whiteSpace: "nowrap",
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {activeSessionTitle}
+                      </span>
+                    </>
+                  )}
                 </>
               )}
             </>
@@ -248,29 +273,17 @@ export const WorkbenchTopNav: React.FC<WorkbenchTopNavProps> = ({
         </nav>
       </div>
 
-      {/* Right Zone: Slim 3-Item Global Window Controls (Tab-local tools live in ContextualStageToolbar) */}
-      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0, whiteSpace: "nowrap" }}>
+      {/* Right Zone: Inline Contextual Stage Tools + Global Window Controls */}
+      <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0, flexShrink: 1, whiteSpace: "nowrap" }}>
+        {stageToolbarSlot && (
+          <>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0, overflowX: "auto", scrollbarWidth: "none", flexShrink: 1 }}>
+              {stageToolbarSlot}
+            </div>
+            <span aria-hidden="true" style={{ width: "1px", height: "16px", backgroundColor: "var(--border-subtle)", flexShrink: 0 }} />
+          </>
+        )}
         <ContextMeterWidget projectId={projectId} />
-        <a
-          href={pluginCenterHref}
-          data-testid="nav-plugin-center"
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "5px",
-            padding: "3px 8px",
-            fontSize: "11px",
-            fontWeight: 500,
-            color: "var(--text-secondary)",
-            textDecoration: "none",
-            borderRadius: "var(--radius-xs)",
-            border: "1px solid var(--border-subtle)",
-            backgroundColor: "var(--bg-workspace)",
-          }}
-        >
-          <BrandIcon name="plugin" size={11} color="currentColor" />
-          <span>{t("plugins.navLink", "Tiện ích")}</span>
-        </a>
         <button
           type="button"
           data-testid="nav-support-drawer-btn"
@@ -287,9 +300,10 @@ export const WorkbenchTopNav: React.FC<WorkbenchTopNavProps> = ({
             border: "1px solid var(--border-subtle)",
             backgroundColor: "var(--bg-workspace)",
             cursor: "pointer",
+            flexShrink: 0,
           }}
         >
-          <BrandIcon name="help" size={11} color="currentColor" />
+          <BrandIcon name="help" size={11} strokeWidth={1.85} color="currentColor" />
           <span>{t("support.navButton", "Trợ giúp & Góp ý")}</span>
         </button>
       </div>

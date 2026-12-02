@@ -1,19 +1,16 @@
-// @story 06.4, 14.2
-// @implements AC-01, ADR-008 (Lazy-loaded SuperAdmin Plane 2 entry for tree-shaking in client builds)
+// @story 06.4, 14.2, 17.1
+// @implements AC-01, AC-04, ADR-008 (Compile-time stripped SuperAdmin Plane 2 entry via VITE_ENABLE_CLOUD_ADMIN)
 import React, { Suspense } from "react";
 import { PluginCenterPage } from "./pages/plugins/PluginCenterPage";
+import { SettingsWorkspacePage } from "./pages/settings/SettingsWorkspacePage";
 import { PresenterConsoleWindow } from "./features/flow/components/PresenterConsoleWindow";
 import { WorkbenchShell } from "./pages/workbench/WorkbenchShell";
 import "./styles/tokens.css";
 
-const ADMIN_PORTAL_ENABLED =
-  typeof import.meta === "undefined" ||
-  !import.meta.env ||
-  import.meta.env.VITE_ENABLE_ADMIN_PORTAL !== "false";
-
-const LazySuperAdminPortalPage = ADMIN_PORTAL_ENABLED
-  ? React.lazy(() => import("./portals/superadmin"))
-  : null;
+const LazySuperAdminPortalPage =
+  import.meta.env.VITE_ENABLE_CLOUD_ADMIN === "true"
+    ? React.lazy(() => import("./portals/superadmin"))
+    : null;
 
 function resolvePresenterDeckIdFromLocation() {
   if (typeof window === "undefined") return null;
@@ -26,6 +23,31 @@ function resolvePresenterDeckIdFromLocation() {
   }
 }
 
+function renderActiveView({
+  presenterDeckId,
+  isSuperAdminRoute,
+  isPluginCenterRoute,
+  isSettingsRoute,
+}) {
+  if (presenterDeckId) {
+    return <PresenterConsoleWindow deckId={presenterDeckId} />;
+  }
+  if (import.meta.env.VITE_ENABLE_CLOUD_ADMIN === "true" && isSuperAdminRoute && LazySuperAdminPortalPage) {
+    return (
+      <Suspense fallback={<div role="status" aria-busy="true" style={{ padding: "24px", color: "var(--text-secondary)" }} />}>
+        <LazySuperAdminPortalPage />
+      </Suspense>
+    );
+  }
+  if (isPluginCenterRoute) {
+    return <PluginCenterPage />;
+  }
+  if (isSettingsRoute) {
+    return <SettingsWorkspacePage />;
+  }
+  return <WorkbenchShell />;
+}
+
 export default function App() {
   const nonce =
     (typeof import.meta !== "undefined" &&
@@ -36,7 +58,10 @@ export default function App() {
     "";
   const pathname = typeof window !== "undefined" ? window.location.pathname : "";
   const isPluginCenterRoute = pathname === "/plugins" || pathname === "/plugins/";
-  const isSuperAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
+  const isSettingsRoute = pathname === "/settings" || pathname === "/settings/";
+  const isSuperAdminRoute =
+    import.meta.env.VITE_ENABLE_CLOUD_ADMIN === "true" &&
+    (pathname === "/admin" || pathname.startsWith("/admin/"));
   const presenterDeckId = resolvePresenterDeckIdFromLocation();
 
   return (
@@ -48,17 +73,12 @@ export default function App() {
       >
         {nonce}
       </div>
-      {presenterDeckId ? (
-        <PresenterConsoleWindow deckId={presenterDeckId} />
-      ) : isSuperAdminRoute && LazySuperAdminPortalPage ? (
-        <Suspense fallback={<div style={{ padding: "24px", color: "var(--text-secondary)" }}>Loading Cloud Admin…</div>}>
-          <LazySuperAdminPortalPage />
-        </Suspense>
-      ) : isPluginCenterRoute ? (
-        <PluginCenterPage />
-      ) : (
-        <WorkbenchShell />
-      )}
+      {renderActiveView({
+        presenterDeckId,
+        isSuperAdminRoute,
+        isPluginCenterRoute,
+        isSettingsRoute,
+      })}
     </div>
   );
 }

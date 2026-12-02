@@ -35,6 +35,13 @@ export const QcGateSummarySchema = z.object({
   latestRunId: z.string().nullable().optional(),
 });
 
+export const ExportLayoutModeSchema = z.enum([
+  "LIVE_WEB",
+  "SCROLLABLE_WEB",
+  "STAGESHOW_16_9",
+  "PRESENTATION",
+]);
+
 export const HtmlBundleExportRequestSchema = z.object({
   projectId: z.string().min(1),
   title: z.string().min(1).max(160).default("Presentation"),
@@ -42,6 +49,8 @@ export const HtmlBundleExportRequestSchema = z.object({
   inlineCss: z.string().optional(),
   casAssets: z.record(z.string(), z.string()).optional(),
   enablePresenter: z.boolean().default(true),
+  layoutMode: ExportLayoutModeSchema.optional(),
+  enableMotionRuntime: z.boolean().optional(),
   overrideQcWarning: z.boolean().default(false),
 });
 
@@ -293,6 +302,7 @@ export const SplitExportErrorEnvelopeSchema = z.object({
 });
 
 export type ExportAudienceMode = z.infer<typeof ExportAudienceModeSchema>;
+export type ExportLayoutMode = z.infer<typeof ExportLayoutModeSchema>;
 export type ExportFormat = z.infer<typeof ExportFormatSchema>;
 export type QcGateSummary = z.infer<typeof QcGateSummarySchema>;
 export type HtmlBundleExportRequest = z.input<typeof HtmlBundleExportRequestSchema>;
