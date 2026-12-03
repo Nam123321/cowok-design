@@ -505,87 +505,97 @@ test.describe("Story 17.3 Exhaustive Live Browser QA", () => {
           }
         );
 
-        await clickAndLog(
-          clicks,
-          "Re-run 2-Layer Visual QC Audit",
-          "[data-testid='readiness-rerun-button']",
-          page.getByTestId("readiness-rerun-button"),
-          "Refreshed Layer 1 (R01..R38) & Layer 2 spec-compiled QC",
-          { timeoutMs: 12000 }
-        );
-        await expect(page.getByTestId("readiness-rerun-button")).toBeEnabled({ timeout: 15000 });
-        await expect(page.getByTestId("readiness-metric-verdict")).toBeVisible();
-        await expect(page.getByTestId("readiness-metric-verdict")).not.toHaveAttribute(
-          "data-verdict",
-          "UNVERIFIED_NO_BROWSER"
-        );
-        const layer1Text = await page.getByTestId("qc-layer1-section").textContent().catch(() => "");
-        if (layer1Text) expect(layer1Text).not.toContain("R01–R30");
+        try {
+          // handleOpenVisualQc auto-triggers initial runQc(); wait until initial CDP pass finishes before rerunning
+          await expect(page.getByTestId("readiness-rerun-button")).toBeEnabled({ timeout: 45_000 });
+          await clickAndLog(
+            clicks,
+            "Re-run 2-Layer Visual QC Audit",
+            "[data-testid='readiness-rerun-button']",
+            page.getByTestId("readiness-rerun-button"),
+            "Refreshed Layer 1 (R01..R38) & Layer 2 spec-compiled QC",
+            { timeoutMs: 30_000 }
+          );
+          await expect(page.getByTestId("readiness-rerun-button")).toBeEnabled({ timeout: 45_000 });
+          await expect(page.getByTestId("readiness-metric-verdict")).toBeVisible();
+          await expect(page.getByTestId("readiness-metric-verdict")).not.toHaveAttribute(
+            "data-verdict",
+            "UNVERIFIED_NO_BROWSER"
+          );
+          const layer1Text = await page.getByTestId("qc-layer1-section").textContent().catch(() => "");
+          if (layer1Text) expect(layer1Text).not.toContain("R01–R30");
 
-        const r33Card = page.locator("[data-testid^='spec-rule-eval-R33-']").first();
-        if (await r33Card.isVisible().catch(() => false)) {
-          const r33Text = await r33Card.textContent();
-          expect(r33Text || "").not.toContain("Phông chữ");
-        }
-
-        const issueDetails = page.locator("[data-testid^='readiness-issue-details-']");
-        const dCount = Math.min(await issueDetails.count(), 4);
-        for (let i = 0; i < dCount; i++) {
-          const btn = issueDetails.nth(i);
-          if (await btn.isVisible().catch(() => false)) {
-            await btn.click();
-            clicks.push({
-              action: `Expand QC Issue Detail #${i}`,
-              selector: `[data-testid^='readiness-issue-details-']:nth(${i})`,
-              destination: "Expanded heuristic/waiver hint",
-              ok: true,
-            });
+          const r33Card = page.locator("[data-testid^='spec-rule-eval-R33-']").first();
+          if (await r33Card.isVisible().catch(() => false)) {
+            const r33Text = await r33Card.textContent();
+            expect(r33Text || "").not.toContain("Phông chữ");
           }
-        }
 
-        const addCommentBtn = page
-          .locator("[data-testid^='spec-rule-add-comment-'], [data-testid^='readiness-issue-add-comment-']")
-          .first();
-        let addedQcComment = false;
-        if (await addCommentBtn.isVisible().catch(() => false)) {
-          await expect(addCommentBtn).toContainText(/Yêu cầu Agent xử lý|Ask Agent/i);
-          await expect(page.getByTestId("project-readiness-panel").locator("[data-icon-fallback='true']")).toHaveCount(0);
-          await clickAndLog(
-            clicks,
-            "Add Visual QC Issue/Rule to Agent Chat Comment",
-            "[data-testid^='spec-rule-add-comment-'], [data-testid^='readiness-issue-add-comment-']",
-            addCommentBtn,
-            "Button confirmed added state and dispatched cowok:structured-comment",
-            {
-              verify: async () => {
-                await expect(addCommentBtn).toContainText(/Đã thêm|Added/i);
-              },
+          const issueDetails = page.locator("[data-testid^='readiness-issue-details-']");
+          const dCount = Math.min(await issueDetails.count(), 4);
+          for (let i = 0; i < dCount; i++) {
+            const btn = issueDetails.nth(i);
+            if (await btn.isVisible().catch(() => false)) {
+              await btn.click();
+              clicks.push({
+                action: `Expand QC Issue Detail #${i}`,
+                selector: `[data-testid^='readiness-issue-details-']:nth(${i})`,
+                destination: "Expanded heuristic/waiver hint",
+                ok: true,
+              });
             }
-          );
-          addedQcComment = true;
-        }
+          }
 
-        const autofixBtn = page.getByTestId("readiness-autofix-button");
-        if ((await autofixBtn.isVisible().catch(() => false)) && (await autofixBtn.isEnabled().catch(() => false))) {
+          const addCommentBtn = page
+            .locator("[data-testid^='spec-rule-add-comment-'], [data-testid^='readiness-issue-add-comment-']")
+            .first();
+          let addedQcComment = false;
+          if (await addCommentBtn.isVisible().catch(() => false)) {
+            await expect(addCommentBtn).toContainText(/Yêu cầu Agent xử lý|Ask Agent/i);
+            await expect(page.getByTestId("project-readiness-panel").locator("[data-icon-fallback='true']")).toHaveCount(0);
+            await clickAndLog(
+              clicks,
+              "Add Visual QC Issue/Rule to Agent Chat Comment",
+              "[data-testid^='spec-rule-add-comment-'], [data-testid^='readiness-issue-add-comment-']",
+              addCommentBtn,
+              "Button confirmed added state and dispatched cowok:structured-comment",
+              {
+                verify: async () => {
+                  await expect(addCommentBtn).toContainText(/Đã thêm|Added/i);
+                },
+              }
+            );
+            addedQcComment = true;
+          }
+
+          const autofixBtn = page.getByTestId("readiness-autofix-button");
+          if ((await autofixBtn.isVisible().catch(() => false)) && (await autofixBtn.isEnabled().catch(() => false))) {
+            await clickAndLog(
+              clicks,
+              "Click Visual QC Safe Auto-Fix",
+              "[data-testid='readiness-autofix-button']",
+              autofixBtn,
+              "Executed deterministic safe auto-fix"
+            );
+          }
+
+          await safeScreenshot(page, shots, "s17.3-03-visual-qc-modal.png");
           await clickAndLog(
             clicks,
-            "Click Visual QC Safe Auto-Fix",
-            "[data-testid='readiness-autofix-button']",
-            autofixBtn,
-            "Executed deterministic safe auto-fix"
+            "Close Visual QC Readiness Modal",
+            "[data-testid='close-readiness-modal-button']",
+            page.getByTestId("close-readiness-modal-button"),
+            "Closed readiness modal cleanly"
           );
-        }
-
-        await safeScreenshot(page, shots, "s17.3-03-visual-qc-modal.png");
-        await clickAndLog(
-          clicks,
-          "Close Visual QC Readiness Modal",
-          "[data-testid='close-readiness-modal-button']",
-          page.getByTestId("close-readiness-modal-button"),
-          "Closed readiness modal cleanly"
-        );
-        if (addedQcComment) {
-          await expect(page.locator("[data-testid^='attachment-chip-']").first()).toBeVisible({ timeout: 5000 });
+          if (addedQcComment) {
+            await expect(page.locator("[data-testid^='attachment-chip-']").first()).toBeVisible({ timeout: 5000 });
+          }
+        } finally {
+          const closeBtn = page.getByTestId("close-readiness-modal-button");
+          if (await closeBtn.isVisible().catch(() => false)) {
+            await closeBtn.click().catch(() => {});
+          }
+          await expect(page.getByTestId("project-readiness-backdrop")).toBeHidden({ timeout: 5000 }).catch(() => {});
         }
       }
     );

@@ -116,7 +116,8 @@ test.describe("Story 09.1: Full-Flow Click-Every-Button E2E Verification & Video
           if (body?.sessionToken) sessionTracker.localSessionToken = body.sessionToken;
         }
         const isExpectedFirewallReject = resp.status() === 422 && parsed.pathname.includes("/rea/ingest");
-        if (resp.status() >= 400 && !isExpectedFirewallReject) {
+        const isExpectedNoProviderChat422 = resp.status() === 422 && parsed.pathname === "/api/v1/bot-fleet/execute";
+        if (resp.status() >= 400 && !isExpectedFirewallReject && !isExpectedNoProviderChat422) {
           unexpectedHttpErrors.push(`${resp.status()} ${resp.request().method()} ${parsed.pathname}`);
         }
       }

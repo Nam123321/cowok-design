@@ -976,7 +976,19 @@
     "viewDashboardLink": "查看配额 ↗",
     "unlimitedLocal": "本地 · 无限制",
     "providerManagedQuota": "由提供商管理配额",
-    "syncingLiveQuota": "正在同步实时配额..."
+    "syncingLiveQuota": "正在同步实时配额...",
+    "byokReadyStatus": "就绪 · 0 次 429 冷却",
+    "cooldownActive": "429 冷却中",
+    "effortAuto": "自动",
+    "effortNone": "关闭",
+    "lastUpdated": "已更新",
+    "monthlyWindow": "每月",
+    "noConnectedModel": "未连接模型",
+    "noConnectedModelsHint": "尚未连接任何 AI 模型。请在设置中添加 API 密钥或通过 CLI 登录。",
+    "noSearchMatchCustom": "未匹配内置列表 — 可直接使用自定义模型 ID：",
+    "refreshQuota": "刷新配额",
+    "syncingModels": "正在同步模型...",
+    "useCustomModelId": "使用模型"
   },
   "launchpad": {
     "title": "快速创建项目",

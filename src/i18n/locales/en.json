@@ -976,7 +976,19 @@
     "viewDashboardLink": "View quota ↗",
     "unlimitedLocal": "Local · Unlimited",
     "providerManagedQuota": "Provider-managed quota",
-    "syncingLiveQuota": "Syncing live quota..."
+    "syncingLiveQuota": "Syncing live quota...",
+    "byokReadyStatus": "Ready · 0 cooldown 429",
+    "cooldownActive": "429 cooldown",
+    "effortAuto": "Auto",
+    "effortNone": "Off",
+    "lastUpdated": "Updated",
+    "monthlyWindow": "Monthly",
+    "noConnectedModel": "No model connected",
+    "noConnectedModelsHint": "No AI models connected yet. Please add an API key or sign in via CLI in Settings.",
+    "noSearchMatchCustom": "No catalog match — you can use a custom model ID directly:",
+    "refreshQuota": "Refresh quota",
+    "syncingModels": "Syncing models...",
+    "useCustomModelId": "Use model"
   },
   "launchpad": {
     "title": "Quick-Start Project",

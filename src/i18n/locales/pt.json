@@ -976,7 +976,19 @@
     "viewDashboardLink": "Ver cota ↗",
     "unlimitedLocal": "Local · Ilimitado",
     "providerManagedQuota": "Cota gerenciada pelo provedor",
-    "syncingLiveQuota": "Sincronizando cota em tempo real..."
+    "syncingLiveQuota": "Sincronizando cota em tempo real...",
+    "byokReadyStatus": "Pronto · 0 pausa 429",
+    "cooldownActive": "Pausa 429",
+    "effortAuto": "Automático",
+    "effortNone": "Desativado",
+    "lastUpdated": "Atualizado",
+    "monthlyWindow": "Mensal",
+    "noConnectedModel": "Nenhum modelo conectado",
+    "noConnectedModelsHint": "Nenhum modelo de IA conectado ainda. Adicione uma chave de API ou faça login via CLI nas Configurações.",
+    "noSearchMatchCustom": "Sem correspondência — você pode usar diretamente um ID de modelo personalizado:",
+    "refreshQuota": "Atualizar cota",
+    "syncingModels": "Sincronizando modelos...",
+    "useCustomModelId": "Usar modelo"
   },
   "launchpad": {
     "title": "Início rápido do projeto",

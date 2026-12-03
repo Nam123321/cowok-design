@@ -976,7 +976,19 @@
     "viewDashboardLink": "Xem hạn mức ↗",
     "unlimitedLocal": "Cục bộ · Không giới hạn",
     "providerManagedQuota": "Hạn mức theo nhà cung cấp",
-    "syncingLiveQuota": "Đang đồng bộ hạn mức..."
+    "syncingLiveQuota": "Đang đồng bộ hạn mức...",
+    "byokReadyStatus": "Sẵn sàng · 0 cooldown 429",
+    "cooldownActive": "Tạm nghỉ 429",
+    "effortAuto": "Tự động",
+    "effortNone": "Tắt",
+    "lastUpdated": "Cập nhật",
+    "monthlyWindow": "Tháng",
+    "noConnectedModel": "Chưa kết nối model",
+    "noConnectedModelsHint": "Chưa có mô hình AI nào được kết nối. Vui lòng thêm API Key hoặc đăng nhập CLI trong Cài đặt.",
+    "noSearchMatchCustom": "Không khớp danh sách sẵn có — có thể dùng trực tiếp mã model tùy chỉnh:",
+    "refreshQuota": "Làm mới hạn mức",
+    "syncingModels": "Đang đồng bộ model...",
+    "useCustomModelId": "Dùng model"
   },
   "launchpad": {
     "title": "Khởi tạo nhanh dự án",

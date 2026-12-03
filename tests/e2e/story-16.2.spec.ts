@@ -147,6 +147,210 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
 
     const autoLoginRequests: Array<{ providerId?: string; action?: string; profileKey?: string }> = [];
     let simulateErrorOnce = false;
+    type MockByosAccount = {
+      id: string;
+      providerId: "codex";
+      accountLabel: string;
+      profileKey: string;
+      profileIsolationMode: "ISOLATED_HOME";
+      authMethod: string;
+      isActive: boolean;
+      switchPolicy: "manual_only";
+      cooldownUntil: number | null;
+      lastErrorCode: string | null;
+    };
+    let ciMockAccounts: MockByosAccount[] = [];
+    const mergeMockAccounts = (realAccounts: MockByosAccount[]): MockByosAccount[] => {
+      const merged = [...realAccounts];
+      for (const m of ciMockAccounts) {
+        if (!merged.some((a) => a.id === m.id)) merged.push(m);
+      }
+      return merged;
+    };
+
+    await page.route(/\/api\/(?:v1\/)?doctor\/usage/, async (route) => {
+      const response = await route.fetch();
+      const bodyText = await response.text();
+      try {
+        const json = JSON.parse(bodyText) as {
+          ok?: boolean;
+          data?: {
+            providers?: Array<Record<string, unknown>>;
+            checkedAt?: string;
+            checkedAtEpochMs?: number;
+          };
+          providers?: Array<Record<string, unknown>>;
+          checkedAt?: string;
+          checkedAtEpochMs?: number;
+        };
+        const payload = json.data && Array.isArray(json.data.providers) ? json.data : json;
+        const providers = Array.isArray(payload.providers) ? payload.providers : [];
+        const hasLiveGroups = providers.some(
+          (p) => Array.isArray(p.quotaGroups) && p.quotaGroups.length > 0
+        );
+        const nowIso = new Date().toISOString();
+        const nowMs = Date.now();
+        if (!hasLiveGroups) {
+          const resetMs = nowMs + 4 * 3600 * 1000;
+          const agyGroups = [
+            {
+              id: "agy-gemini-5h",
+              groupName: "Gemini Models",
+              windowType: "FIVE_HOUR",
+              remainingPercent: 88,
+              usedPercent: 12,
+              resetsAt: new Date(resetMs).toISOString(),
+              resetsAtEpochMs: resetMs,
+              resetPassed: false,
+            },
+            {
+              id: "agy-claude-gpt-5h",
+              groupName: "Claude / GPT",
+              windowType: "FIVE_HOUR",
+              remainingPercent: 94,
+              usedPercent: 6,
+              resetsAt: new Date(resetMs).toISOString(),
+              resetsAtEpochMs: resetMs,
+              resetPassed: false,
+            },
+          ];
+          const existingIdx = providers.findIndex((p) => p.id === "agy");
+          if (existingIdx >= 0) {
+            providers[existingIdx] = {
+              ...providers[existingIdx],
+              ok: true,
+              status: "ready",
+              providerGroup: "byos",
+              quotaGroups: agyGroups,
+              checkedAt: nowIso,
+              checkedAtEpochMs: nowMs,
+            };
+          } else {
+            providers.unshift({
+              id: "agy",
+              name: "Google Antigravity",
+              providerGroup: "byos",
+              status: "ready",
+              accountLabel: "agy-ci-probe",
+              plan: "PRO",
+              ok: true,
+              checkedAt: nowIso,
+              checkedAtEpochMs: nowMs,
+              quotaGroups: agyGroups,
+              models: [],
+            });
+          }
+        }
+        const activeMockCodex = ciMockAccounts.find((a) => a.isActive) ?? ciMockAccounts[0];
+        if (activeMockCodex) {
+          const resetMs = nowMs + 5 * 3600 * 1000;
+          const codexIdx = providers.findIndex((p) => p.id === "codex");
+          const codexPatch = {
+            id: "codex",
+            name: "OpenAI Codex",
+            providerGroup: "byos",
+            status: "ready",
+            accountLabel: activeMockCodex.accountLabel,
+            profileKey: activeMockCodex.profileKey,
+            ok: true,
+            checkedAt: nowIso,
+            checkedAtEpochMs: nowMs,
+            fiveHour: { available: true, usedPercent: 10, remainingPercent: 90, resetsAt: new Date(resetMs).toISOString(), resetsAtEpochMs: resetMs, windowMinutes: 300, resetPassed: false },
+            models: [],
+          };
+          if (codexIdx >= 0) {
+            providers[codexIdx] = { ...providers[codexIdx], ...codexPatch };
+          } else {
+            providers.push(codexPatch);
+          }
+        }
+        payload.providers = providers;
+        await route.fulfill({
+          status: response.status(),
+          headers: response.headers(),
+          contentType: "application/json",
+          body: JSON.stringify(json),
+        });
+      } catch {
+        await route.fulfill({ response, body: bodyText });
+      }
+    });
+
+    await page.route(/\/api\/v1\/byos\/accounts(?:\/.*)?(?:\?.*)?$/, async (route) => {
+      const req = route.request();
+      const urlPath = new URL(req.url()).pathname;
+      if (req.method() === "GET" && urlPath === "/api/v1/byos/accounts") {
+        if (ciMockAccounts.length === 0) {
+          await route.fallback();
+          return;
+        }
+        const response = await route.fetch();
+        const bodyText = await response.text();
+        try {
+          const json = JSON.parse(bodyText) as { ok?: boolean; requestId?: string; data?: { accounts?: MockByosAccount[]; switchPolicy?: string } };
+          if (json.data) {
+            json.data.accounts = mergeMockAccounts(json.data.accounts ?? []);
+          }
+          await route.fulfill({ status: response.status(), headers: response.headers(), contentType: "application/json", body: JSON.stringify(json) });
+        } catch {
+          await route.fulfill({ response, body: bodyText });
+        }
+        return;
+      }
+      if (req.method() === "POST" && urlPath === "/api/v1/byos/accounts/switch") {
+        const body = req.postDataJSON() as { providerId?: string; accountId?: string } | null;
+        const target = ciMockAccounts.find((a) => a.id === body?.accountId);
+        if (!target) {
+          await route.fallback();
+          return;
+        }
+        ciMockAccounts = ciMockAccounts.map((a) => ({ ...a, isActive: a.id === target.id }));
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ok: true,
+            requestId: "qa-byos-switch",
+            data: { activeAccount: { ...target, isActive: true }, switchPolicy: "manual_only", message: "Switched" },
+          }),
+        });
+        return;
+      }
+      const itemMatch = urlPath.match(/^\/api\/v1\/byos\/accounts\/([^/]+)$/);
+      if (itemMatch) {
+        const accountId = decodeURIComponent(itemMatch[1]);
+        const targetIdx = ciMockAccounts.findIndex((a) => a.id === accountId);
+        if (targetIdx < 0) {
+          await route.fallback();
+          return;
+        }
+        if (req.method() === "PATCH") {
+          const body = req.postDataJSON() as { accountLabel?: string } | null;
+          ciMockAccounts[targetIdx] = { ...ciMockAccounts[targetIdx], accountLabel: body?.accountLabel || ciMockAccounts[targetIdx].accountLabel };
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({ ok: true, requestId: "qa-byos-patch", data: { account: ciMockAccounts[targetIdx], message: "Updated" } }),
+          });
+          return;
+        }
+        if (req.method() === "DELETE") {
+          ciMockAccounts.splice(targetIdx, 1);
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              ok: true,
+              requestId: "qa-byos-del",
+              data: { removedAccountId: accountId, providerId: "codex", promotedAccountId: null, accounts: ciMockAccounts, message: "Removed" },
+            }),
+          });
+          return;
+        }
+      }
+      await route.fallback();
+    });
+
     await page.route("**/api/v1/byos/setup", async (route) => {
       const req = route.request();
       let parsed: { providerId?: string; action?: string; profileKey?: string; accountLabel?: string } | null = null;
@@ -162,6 +366,68 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
           contentType: "application/json",
           body: JSON.stringify({ error: { code: "QA_SIMULATED_ERROR", message: "Simulated OAuth timeout for retry verification" } }),
         });
+        return;
+      }
+      if (req.method() === "POST" && parsed?.action === "register_account") {
+        const response = await route.fetch();
+        const bodyText = await response.text();
+        try {
+          const json = JSON.parse(bodyText) as {
+            ok?: boolean;
+            requestId?: string;
+            data?: {
+              authenticated?: boolean;
+              installed?: boolean;
+              status?: string;
+              profileKey?: string;
+              accounts?: MockByosAccount[];
+              authUrl?: string | null;
+              fallbackCommand?: string | null;
+              manualUnixCmd?: string;
+              manualWindowsCmd?: string;
+              officialDocsUrl?: string;
+            };
+          };
+          const realAccounts = json.data?.accounts ?? [];
+          const hasCodexPrimary = parsed.accountLabel
+            ? realAccounts.some((a) => a.accountLabel === parsed.accountLabel)
+            : Boolean(json.data?.authenticated);
+          if (parsed.providerId === "codex" && (!hasCodexPrimary || ciMockAccounts.length > 0)) {
+            const profileKey = parsed.profileKey || "default";
+            const isStandby = profileKey !== "default";
+            const accountLabel = parsed.accountLabel || (isStandby ? "Codex Standby QA" : "Codex Primary QA");
+            const newAcc: MockByosAccount = {
+              id: `qa-ci-${profileKey}-${ciMockAccounts.length + 1}`,
+              providerId: "codex",
+              accountLabel,
+              profileKey,
+              profileIsolationMode: "ISOLATED_HOME",
+              authMethod: "cli_oauth",
+              isActive: !isStandby && !ciMockAccounts.some((a) => a.isActive),
+              switchPolicy: "manual_only",
+              cooldownUntil: null,
+              lastErrorCode: null,
+            };
+            ciMockAccounts = ciMockAccounts.filter((a) => a.profileKey !== profileKey);
+            ciMockAccounts.push(newAcc);
+            if (json.data) {
+              json.data.installed = true;
+              json.data.authenticated = !isStandby;
+              json.data.status = isStandby ? "needs_auth" : "ready";
+              json.data.profileKey = profileKey;
+              json.data.accounts = mergeMockAccounts(realAccounts);
+              json.data.manualUnixCmd = isStandby
+                ? `CODEX_HOME=~/.cowok-design/byos-profiles/codex/${profileKey} codex login`
+                : "codex login";
+              json.data.fallbackCommand = json.data.manualUnixCmd;
+            }
+            await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(json) });
+            return;
+          }
+          await route.fulfill({ status: response.status(), headers: response.headers(), contentType: "application/json", body: bodyText });
+        } catch {
+          await route.fulfill({ response, body: bodyText });
+        }
         return;
       }
       if (req.method() === "POST" && parsed?.action === "login") {

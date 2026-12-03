@@ -976,7 +976,19 @@
     "viewDashboardLink": "Ver cuota ↗",
     "unlimitedLocal": "Local · Sin límite",
     "providerManagedQuota": "Cuota gestionada por el proveedor",
-    "syncingLiveQuota": "Sincronizando cuota en vivo..."
+    "syncingLiveQuota": "Sincronizando cuota en vivo...",
+    "byokReadyStatus": "Listo · 0 enfriamiento 429",
+    "cooldownActive": "Enfriamiento 429",
+    "effortAuto": "Automático",
+    "effortNone": "Desactivado",
+    "lastUpdated": "Actualizado",
+    "monthlyWindow": "Mensual",
+    "noConnectedModel": "Sin modelo conectado",
+    "noConnectedModelsHint": "Aún no hay modelos de IA conectados. Agrega una clave API o inicia sesión por CLI en Ajustes.",
+    "noSearchMatchCustom": "Sin coincidencias — puedes usar directamente un ID de modelo personalizado:",
+    "refreshQuota": "Actualizar cuota",
+    "syncingModels": "Sincronizando modelos...",
+    "useCustomModelId": "Usar modelo"
   },
   "launchpad": {
     "title": "Inicio rápido de proyecto",

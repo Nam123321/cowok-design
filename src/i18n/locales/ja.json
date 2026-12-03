@@ -976,7 +976,19 @@
     "viewDashboardLink": "クォータを確認 ↗",
     "unlimitedLocal": "ローカル・無制限",
     "providerManagedQuota": "プロバイダー管理のクォータ",
-    "syncingLiveQuota": "リアルタイムクォータを同期中..."
+    "syncingLiveQuota": "リアルタイムクォータを同期中...",
+    "byokReadyStatus": "準備完了 · 429クールダウンなし",
+    "cooldownActive": "429 クールダウン中",
+    "effortAuto": "自動",
+    "effortNone": "オフ",
+    "lastUpdated": "更新",
+    "monthlyWindow": "月間",
+    "noConnectedModel": "モデル未接続",
+    "noConnectedModelsHint": "AI モデルが未接続です。設定で API キーを追加するか CLI でサインインしてください。",
+    "noSearchMatchCustom": "カタログに一致しません — カスタムモデル ID を直接指定できます:",
+    "refreshQuota": "クォータを更新",
+    "syncingModels": "モデルを同期中...",
+    "useCustomModelId": "モデルを使用"
   },
   "launchpad": {
     "title": "プロジェクトをクイック開始",

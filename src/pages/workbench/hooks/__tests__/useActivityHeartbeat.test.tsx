@@ -42,6 +42,14 @@ async function flushAsyncWork(): Promise<void> {
   });
 }
 
+async function waitForImmediate(condition: () => boolean, maxTicks = 120): Promise<void> {
+  for (let i = 0; i < maxTicks && !condition(); i += 1) {
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+  }
+}
+
 function createHeartbeatFetchMock() {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const url = String(input);
@@ -113,14 +121,17 @@ describe("useActivityHeartbeat (Story 16.5 real foreground collector)", () => {
     });
 
     const fetchSpy = createHeartbeatFetchMock();
+    const docAddSpy = vi.spyOn(document, "addEventListener");
 
     render(<HeartbeatHarness />);
-    await flushAsyncWork();
+    await waitForImmediate(() => docAddSpy.mock.calls.some(([ev]) => ev === "visibilitychange"));
 
     // User interacts and remains active for 60s flush window
     window.dispatchEvent(new Event("pointerdown"));
     await vi.advanceTimersByTimeAsync(HEARTBEAT_FLUSH_INTERVAL_MS);
-    await flushAsyncWork();
+    await waitForImmediate(() =>
+      fetchSpy.mock.calls.some(([url]) => String(url).includes("/api/telemetry/activity-heartbeat"))
+    );
 
     const heartbeatCalls = fetchSpy.mock.calls.filter(([url]) =>
       String(url).includes("/api/telemetry/activity-heartbeat")
@@ -188,15 +199,18 @@ describe("useActivityHeartbeat (Story 16.5 real foreground collector)", () => {
     });
 
     const fetchSpy = createHeartbeatFetchMock();
+    const docAddSpy = vi.spyOn(document, "addEventListener");
 
     render(<HeartbeatHarness />);
-    await flushAsyncWork();
+    await waitForImmediate(() => docAddSpy.mock.calls.some(([ev]) => ev === "visibilitychange"));
 
     window.dispatchEvent(new Event("keydown"));
     await vi.advanceTimersByTimeAsync(SHORT_ACTIVE_WINDOW_MS);
     setDocumentVisibility("hidden");
     document.dispatchEvent(new Event("visibilitychange"));
-    await flushAsyncWork();
+    await waitForImmediate(() =>
+      fetchSpy.mock.calls.some(([url]) => String(url).includes("/api/telemetry/activity-heartbeat"))
+    );
 
     const heartbeatCalls = fetchSpy.mock.calls.filter(([url]) =>
       String(url).includes("/api/telemetry/activity-heartbeat")

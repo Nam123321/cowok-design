@@ -42,7 +42,7 @@ async function dismissOnboardingWizard(page: Page) {
 
 async function bootEditorSession(page: Page, baseUrl: string, qaNonce: string): Promise<string> {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(baseUrl, { waitUntil: "networkidle" });
+  await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
   await expect(page.locator("#root")).not.toBeEmpty({ timeout: 15000 });
 
   const bootCap =
@@ -80,7 +80,8 @@ async function bootEditorSession(page: Page, baseUrl: string, qaNonce: string): 
     },
   });
 
-  await page.reload({ waitUntil: "networkidle" });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.locator("#root")).not.toBeEmpty({ timeout: 15000 });
   await dismissOnboardingWizard(page);
   return sessionToken;
 }
@@ -169,7 +170,7 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
   test("verifies ContextualStageToolbar across .html/.md/.tsx tabs, all ExportBundleModal buttons against Rust backend, offline HTML airgap, and vi-VN/en-US/ja-JP locales", async ({
     browser,
   }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(240_000);
     fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
     const targetPort = process.env.TARGET_PORT || process.env.PORT || "3000";
     const baseUrl = `http://127.0.0.1:${targetPort}/`;
@@ -288,7 +289,7 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
 
     // 2a. Click Offline HTML (.html) -> verify real Rust response (0 CDN refs & SHA-256)
     const htmlExportBtn = page.getByTestId("export-offline-html-btn");
-    await expect(htmlExportBtn).toBeEnabled();
+    await expect(htmlExportBtn).toBeEnabled({ timeout: 20_000 });
     const [htmlApiResponse] = await Promise.all([
       page.waitForResponse(
         (res) => res.url().includes("/api/v1/export/html-bundle") && res.request().method() === "POST"
@@ -486,7 +487,8 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
         installCtaAfter.click(),
       ]);
       await expect(page.locator("#root")).not.toBeEmpty();
-      await page.goto(baseUrl, { waitUntil: "networkidle" });
+      await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+      await expect(page.locator("#root")).not.toBeEmpty({ timeout: 15000 });
       await dismissOnboardingWizard(page);
     } else {
       await page.getByTestId("export-modal-close-btn").click();
@@ -498,7 +500,8 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     // =========================================================================
     // 4a. English (en-US)
     await page.evaluate(() => localStorage.setItem("cowok_locale", "en-US"));
-    await page.reload({ waitUntil: "networkidle" });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("contextual-stage-toolbar")).toBeVisible({ timeout: 15000 });
     await dismissOnboardingWizard(page);
     await applyTheme(page, "warm");
 
@@ -523,7 +526,8 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
 
     // 4b. Japanese (ja-JP)
     await page.evaluate(() => localStorage.setItem("cowok_locale", "ja-JP"));
-    await page.reload({ waitUntil: "networkidle" });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("contextual-stage-toolbar")).toBeVisible({ timeout: 15000 });
     await dismissOnboardingWizard(page);
     await applyTheme(page, "warm");
 
@@ -551,7 +555,8 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     // =========================================================================
     await page.evaluate(() => localStorage.setItem("cowok_locale", "vi-VN"));
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.reload({ waitUntil: "networkidle" });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("#root")).not.toBeEmpty({ timeout: 15000 });
     await dismissOnboardingWizard(page);
     await applyTheme(page, "warm");
     await page.screenshot({

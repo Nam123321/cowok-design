@@ -976,7 +976,19 @@
     "viewDashboardLink": "Vedi quota ↗",
     "unlimitedLocal": "Locale · Illimitato",
     "providerManagedQuota": "Quota gestita dal provider",
-    "syncingLiveQuota": "Sincronizzazione quota live..."
+    "syncingLiveQuota": "Sincronizzazione quota live...",
+    "byokReadyStatus": "Pronto · 0 attesa 429",
+    "cooldownActive": "Attesa 429",
+    "effortAuto": "Automatico",
+    "effortNone": "Disattivato",
+    "lastUpdated": "Aggiornato",
+    "monthlyWindow": "Mensile",
+    "noConnectedModel": "Nessun modello connesso",
+    "noConnectedModelsHint": "Nessun modello AI connesso. Aggiungi una chiave API o accedi tramite CLI nelle Impostazioni.",
+    "noSearchMatchCustom": "Nessuna corrispondenza — puoi usare direttamente un ID modello personalizzato:",
+    "refreshQuota": "Aggiorna quota",
+    "syncingModels": "Sincronizzazione modelli...",
+    "useCustomModelId": "Usa modello"
   },
   "launchpad": {
     "title": "Avvio rapido progetto",
