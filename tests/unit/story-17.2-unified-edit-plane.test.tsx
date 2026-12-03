@@ -444,10 +444,15 @@ describe("Story 17.2 — Non-Duplicate Unified Left Edit Plane, Multi-FX, Sync, 
     const catalog = await client.getMaterialsCatalog({ projectId: "proj-1", surface: "fe-app", archetype: "card" });
     expect(catalog.ok).toBe(true);
 
-    // Verify 9-locale i18n-17.2.json 100% key parity & non-empty translations
-    const i18nPath = path.resolve(process.cwd(), "_iwish-output/adhoc-workspace/scratch/i18n-17.2.json");
-    const i18nBundle = JSON.parse(fs.readFileSync(i18nPath, "utf8")) as Record<string, Record<string, unknown>>;
+    // Verify canonical 9-locale bundles in src/i18n/locales/ maintain 100% key parity & non-empty translations
+    const localesDir = path.resolve(process.cwd(), "src/i18n/locales");
     const locales = ["vi", "en", "zh", "ja", "ko", "fr", "es", "pt", "it"];
+    const i18nBundle = Object.fromEntries(
+      locales.map((loc) => [
+        loc,
+        JSON.parse(fs.readFileSync(path.join(localesDir, `${loc}.json`), "utf8")) as Record<string, unknown>,
+      ])
+    );
     expect(Object.keys(i18nBundle).sort()).toEqual([...locales].sort());
 
     const flattenKeys = (obj: Record<string, unknown>, prefix = ""): string[] =>

@@ -240,11 +240,12 @@ fn hyperframes_missing_cli_fallback_airgapped_guard_and_zero_clone_check() {
     );
 
     // Silent binary returning exit 0 with empty stdout/stderr must NOT be marked available
+    // Pass an explicit non-version arg so GNU coreutils `true` does not print `--version` banner on Linux CI.
     let silent_probe = probe_external_cli_peer_with_airgapped(
         "silent-peer",
-        "true",
+        "echo",
         Some("1.0.0"),
-        &[],
+        &["-n".to_string()],
         None,
         true,
     );

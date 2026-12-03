@@ -463,11 +463,14 @@ describe("Story 17.3: Brand Binary Ingest, Persona DAG Lens Bar, 2-Layer R31..R3
     expect(instructions).toContain("R01..R36");
     expect(instructions).toContain("PASS_WITH_USER_WAIVER");
 
-    const i18nBundlePath = path.join(REPO_ROOT, "_iwish-output/adhoc-workspace/scratch/i18n-17.3.json");
-    const i18nBundle = JSON.parse(fs.readFileSync(i18nBundlePath, "utf8")) as Record<
-      string,
-      { specQc: Record<string, string> }
-    >;
+    const i18nBundle = Object.fromEntries(
+      LOCALES.map((loc) => [
+        loc,
+        JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "src/i18n/locales", `${loc}.json`), "utf8")) as {
+          specQc: Record<string, string>;
+        },
+      ])
+    ) as Record<string, { specQc: Record<string, string> }>;
     const enKeys = Object.keys(i18nBundle.en.specQc).sort();
     expect(enKeys.length).toBeGreaterThanOrEqual(20);
     for (const loc of LOCALES) {
