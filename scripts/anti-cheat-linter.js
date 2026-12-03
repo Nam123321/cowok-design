@@ -11,6 +11,7 @@ const args = process.argv.slice(2);
 let files = [];
 let storyDir = '';
 let storyId = '';
+let layer = '';
 let hasExplicitFiles = false;
 const EXCLUDED_SCAN_DIRS = new Set([
   'node_modules', '.next', 'dist', 'build', 'target', '.venv', 'venv',
@@ -33,6 +34,8 @@ for (let i = 0; i < args.length; i++) {
     storyDir = args[++i];
   } else if (args[i] === '--story-id' || args[i] === '--story') {
     storyId = args[++i];
+  } else if (args[i] === '--layer') {
+    layer = args[++i] || '';
   }
 }
 
@@ -88,7 +91,37 @@ const getFilesRecursive = (dir) => {
   return results;
 };
 
-// Fallback to story impl-plan.json target_files or traceability.json or recursive scan of src if no files specified
+const isRustTestPath = (filePath) => {
+  const norm = filePath.replace(/\\/g, '/');
+  if (/(?:^|\/)(?:tests|benches|examples|target)\//.test(norm)) return true;
+  const base = path.basename(norm).toLowerCase();
+  return base.endsWith('_test.rs') || base === 'test.rs' || base === 'tests.rs';
+};
+
+const isRustProdFile = (filePath) => /\.rs$/i.test(filePath) && !isRustTestPath(filePath);
+
+const collectProdRustFiles = (rootDir = 'crates') => {
+  if (!fs.existsSync(rootDir)) return [];
+  return getFilesRecursive(rootDir).filter(isRustProdFile);
+};
+
+// Expand any directory paths passed via --files (e.g., --files crates or --files crates/harness-daemon)
+if (hasExplicitFiles && files.length > 0) {
+  const expanded = [];
+  for (const entry of files) {
+    if (fs.existsSync(entry) && fs.statSync(entry).isDirectory()) {
+      const nested = getFilesRecursive(entry).filter(f =>
+        (/\.(ts|tsx|js|jsx|rs)$/i.test(f) && path.resolve(f) !== SELF_FILE_PATH)
+      );
+      expanded.push(...nested);
+    } else {
+      expanded.push(entry);
+    }
+  }
+  files = [...new Set(expanded)];
+}
+
+// Fallback to story impl-plan.json / impl-plan.md target_files or traceability.json or recursive scan if no files specified
 let allStoryTargetFiles = [];
 if (files.length === 0 && storyDir && fs.existsSync(path.join(storyDir, 'impl-plan.json'))) {
   try {
@@ -100,9 +133,42 @@ if (files.length === 0 && storyDir && fs.existsSync(path.join(storyDir, 'impl-pl
       ...(plan.test_files || [])
     ];
     allStoryTargetFiles = [...new Set(tFiles)];
-    files = allStoryTargetFiles.filter(f => /\.(ts|tsx|js|jsx)$/.test(f));
+    files = allStoryTargetFiles.filter(f => /\.(ts|tsx|js|jsx|rs)$/.test(f));
   } catch (e) {
     console.warn(`[anti-cheat-linter] failed parsing impl-plan.json in ${storyDir}: ${e?.message || e}`);
+  }
+}
+
+if (files.length === 0 && storyDir && fs.existsSync(path.join(storyDir, 'impl-plan.md'))) {
+  try {
+    const mdRaw = fs.readFileSync(path.join(storyDir, 'impl-plan.md'), 'utf8');
+    const fmMatch = mdRaw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    if (fmMatch) {
+      const fmLines = fmMatch[1].split(/\r?\n/);
+      const mdTargets = [];
+      let inTargetFiles = false;
+      for (const ln of fmLines) {
+        if (/^target_files:\s*$/.test(ln.trim())) {
+          inTargetFiles = true;
+          continue;
+        }
+        if (inTargetFiles) {
+          const itemMatch = ln.match(/^\s+-\s+["']?([^"'\n#]+)["']?/);
+          if (itemMatch) {
+            const candidate = itemMatch[1].trim();
+            if (candidate && !candidate.includes('*')) mdTargets.push(candidate);
+          } else if (ln.trim() && !ln.startsWith(' ') && !ln.startsWith('\t')) {
+            inTargetFiles = false;
+          }
+        }
+      }
+      if (mdTargets.length > 0) {
+        allStoryTargetFiles = [...new Set([...allStoryTargetFiles, ...mdTargets])];
+        files = allStoryTargetFiles.filter(f => /\.(ts|tsx|js|jsx|rs)$/.test(f));
+      }
+    }
+  } catch (e) {
+    console.warn(`[anti-cheat-linter] failed parsing impl-plan.md in ${storyDir}: ${e?.message || e}`);
   }
 }
 
@@ -119,7 +185,7 @@ if (files.length === 0 && storyDir && fs.existsSync(path.join(storyDir, 'traceab
       ...(trace.test_files || [])
     ].map(item => typeof item === 'string' ? item : item?.path).filter(Boolean);
     allStoryTargetFiles = [...new Set([...allStoryTargetFiles, ...tFiles])];
-    files = allStoryTargetFiles.filter(f => /\.(ts|tsx|js|jsx)$/.test(f));
+    files = allStoryTargetFiles.filter(f => /\.(ts|tsx|js|jsx|rs)$/.test(f));
   } catch (e) {
     console.warn(`[anti-cheat-linter] failed parsing traceability.json in ${storyDir}: ${e?.message || e}`);
   }
@@ -130,16 +196,29 @@ if (files.length === 0 && storyDir && fs.existsSync(path.join(storyDir, 'task-tr
     const ttrace = JSON.parse(fs.readFileSync(path.join(storyDir, 'task-traceability.json'), 'utf8'));
     const tFiles = (ttrace.tasks || []).flatMap(t => [...(t.target_files || []), ...(t.files || [])]);
     allStoryTargetFiles = [...new Set([...allStoryTargetFiles, ...tFiles])];
-    files = allStoryTargetFiles.filter(f => /\.(ts|tsx|js|jsx)$/.test(f));
+    files = allStoryTargetFiles.filter(f => /\.(ts|tsx|js|jsx|rs)$/.test(f));
   } catch (e) {
     console.warn(`[anti-cheat-linter] failed parsing task-traceability.json in ${storyDir}: ${e?.message || e}`);
+  }
+}
+
+// Engine backend layer (layer_4_engine_backend) ALWAYS includes Rust workspace crates/**/*.rs production files
+if (layer === 'layer_4_engine_backend' && fs.existsSync('crates')) {
+  const crateRustFiles = collectProdRustFiles('crates');
+  const existingSet = new Set(files.map(f => path.normalize(f)));
+  for (const rf of crateRustFiles) {
+    const normRf = path.normalize(rf);
+    if (!existingSet.has(normRf)) {
+      files.push(rf);
+      existingSet.add(normRf);
+    }
   }
 }
 
 if (files.length === 0) {
   if (storyId) {
     if (allStoryTargetFiles.length > 0) {
-      console.log(`[anti-cheat-linter] Story ${storyId} has ${allStoryTargetFiles.length} target files (0 JS/TS source files to lint). PASS.`);
+      console.log(`[anti-cheat-linter] Story ${storyId} has ${allStoryTargetFiles.length} target files (0 JS/TS/Rust source files to lint). PASS.`);
       process.exit(0);
     }
     console.error(`[Anti-Cheat Fail-Closed] No target files found for story ${storyId}. Cannot proceed.`);
@@ -154,13 +233,18 @@ if (files.length === 0) {
     !f.includes('/tests/') &&
     path.resolve(f) !== SELF_FILE_PATH
   );
+  if (fs.existsSync('crates')) {
+    files.push(...collectProdRustFiles('crates'));
+  }
 }
 
 // Parallel story isolation: When storyId or explicit files are passed, only scan test files belonging to that story.
-const scanDirs = ['tests', 'src', 'apps', 'distro', 'server', 'packages', 'scripts'];
+const scanDirs = ['tests', 'src', 'apps', 'distro', 'server', 'packages', 'scripts', 'crates'];
 for (const sDir of scanDirs) {
   if (fs.existsSync(sDir)) {
-    const allCandidates = getFilesRecursive(sDir).filter(f => /\.(ts|tsx|js|jsx)$/.test(f) && path.resolve(f) !== SELF_FILE_PATH);
+    const allCandidates = getFilesRecursive(sDir).filter(f =>
+      ((/\.(ts|tsx|js|jsx)$/.test(f) || isRustTestPath(f)) && path.resolve(f) !== SELF_FILE_PATH)
+    );
     for (const cf of allCandidates) {
       if (!files.includes(cf)) {
         try {
@@ -188,7 +272,8 @@ for (const sDir of scanDirs) {
 
 const failures = [];
 const findings = [];
-const gateSpoofComment = /\b(?:bypass|satisfy|trick|spoof|placate|silence|evade|fool)\b[\s\S]{0,60}\b(?:audit|linter|gate|validator|check|guard|anti[-_ ]?cheat)\b|\/\/\s*Token\s+markers\b|\b(?:MockComponent\s+AnotherComponent|NoUIComponent\s+PlaceholderPage)\b/i;
+const gateSpoofComment = /\b(?:bypass|satisfy|trick|spoof|placate|silence|evade|fool)\b[\s\S]{0,60}\b(?:audit|linter|gate|validator|check(?!\s*\()|guard|anti[-_ ]?cheat)\b|\/\/\s*Token\s+markers\b|\b(?:MockComponent\s+AnotherComponent|NoUIComponent\s+PlaceholderPage)\b/i;
+const gateSpoofSyntheticMarkers = /\/\/\s*Token\s+markers\b|\b(?:MockComponent\s+AnotherComponent|NoUIComponent\s+PlaceholderPage)\b/i;
 const registryBadName = /(?:^|_)(?:mock|dummy|fake|stub|temp|todo|tbd|placeholder)(?:_|$)|^(?:MockModel|IntegrationDummy|DummyEntity|TestModel|SampleModel|PoC_Domain\w*)$/i;
 const registryBadNote = /(?:mock|dummy|placeholder|todo|tbd|fixme|temporary)/i;
 let mockCount = 0;
@@ -345,12 +430,455 @@ function checkSealedOracleIntegrity(file, content) {
   }
 }
 
+let rustFilesScanned = 0;
+
+function stripRustCommentsAndStrings(source, keepStrings) {
+  let out = '';
+  const n = source.length;
+  let i = 0;
+  let blockCommentDepth = 0;
+
+  while (i < n) {
+    const ch = source[i];
+    const nxt = i + 1 < n ? source[i + 1] : '';
+
+    if (blockCommentDepth > 0) {
+      if (ch === '/' && nxt === '*') {
+        blockCommentDepth++;
+        out += '  ';
+        i += 2;
+      } else if (ch === '*' && nxt === '/') {
+        blockCommentDepth--;
+        out += '  ';
+        i += 2;
+      } else if (ch === '\n') {
+        out += '\n';
+        i++;
+      } else {
+        out += ' ';
+        i++;
+      }
+      continue;
+    }
+
+    if (ch === '/' && nxt === '/') {
+      while (i < n && source[i] !== '\n') {
+        out += ' ';
+        i++;
+      }
+      continue;
+    }
+
+    if (ch === '/' && nxt === '*') {
+      blockCommentDepth = 1;
+      out += '  ';
+      i += 2;
+      continue;
+    }
+
+    const prev = i > 0 ? source[i - 1] : '';
+    const prevIsIdent = /[A-Za-z0-9_]/.test(prev);
+
+    // Raw string literals: r"...", r#"..."#, br#"..."#, cr"...", cr#"..."#
+    if (!prevIsIdent && (ch === 'r' || ((ch === 'b' || ch === 'c') && nxt === 'r')) && i + 1 < n) {
+      let j = (ch === 'b' || ch === 'c') ? i + 2 : i + 1;
+      let hashes = 0;
+      while (j < n && source[j] === '#') {
+        hashes++;
+        j++;
+      }
+      if (j < n && source[j] === '"') {
+        const start = i;
+        j++;
+        const endSeq = '"' + '#'.repeat(hashes);
+        const found = source.indexOf(endSeq, j);
+        const endPos = found === -1 ? n : found + endSeq.length;
+        const seg = source.slice(start, endPos);
+        out += keepStrings ? seg : seg.replace(/[^\n]/g, ' ');
+        i = endPos;
+        continue;
+      }
+    }
+
+    // Standard / byte / C-string literals: "...", b"...", c"..."
+    if (ch === '"' || (!prevIsIdent && (ch === 'b' || ch === 'c') && nxt === '"')) {
+      const start = i;
+      i += (ch === 'b' || ch === 'c') ? 2 : 1;
+      while (i < n) {
+        if (source[i] === '\\') {
+          i = Math.min(i + 2, n);
+          continue;
+        }
+        if (source[i] === '"') {
+          i++;
+          break;
+        }
+        i++;
+      }
+      const seg = source.slice(start, i);
+      out += keepStrings ? seg : seg.replace(/[^\n]/g, ' ');
+      continue;
+    }
+
+    // Char literals (avoiding lifetimes like 'a or 'static)
+    if (ch === "'" && i + 2 < n) {
+      if (source[i + 1] === '\\') {
+        const endC = source.indexOf("'", i + 2);
+        if (endC !== -1 && endC - i <= 10) {
+          const seg = source.slice(i, endC + 1);
+          out += keepStrings ? seg : ' '.repeat(seg.length);
+          i = endC + 1;
+          continue;
+        }
+      } else if (source[i + 2] === "'") {
+        const seg = source.slice(i, i + 3);
+        out += keepStrings ? seg : '   ';
+        i += 3;
+        continue;
+      }
+    }
+
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function blankRustCfgTestItems(codeNoStrings, codeWithStrings) {
+  const n = codeNoStrings.length;
+  const mask = new Uint8Array(n);
+  const cfgTestRe = /#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]/g;
+  let m;
+
+  while ((m = cfgTestRe.exec(codeNoStrings)) !== null) {
+    const start = m.index;
+    let i = m.index + m[0].length;
+
+    // Skip stacked attributes such as #[allow(...)]
+    while (i < n) {
+      while (i < n && /\s/.test(codeNoStrings[i])) i++;
+      if (i < n && codeNoStrings[i] === '#') {
+        const bracket = codeNoStrings.indexOf('[', i);
+        if (bracket === -1) break;
+        let depth = 1;
+        let j = bracket + 1;
+        while (j < n && depth > 0) {
+          if (codeNoStrings[j] === '[') depth++;
+          else if (codeNoStrings[j] === ']') depth--;
+          j++;
+        }
+        i = j;
+      } else {
+        break;
+      }
+    }
+
+    let braceDepth = 0;
+    let foundOpenBrace = false;
+    while (i < n) {
+      const c = codeNoStrings[i];
+      if (c === '{') {
+        braceDepth++;
+        foundOpenBrace = true;
+      } else if (c === '}') {
+        if (braceDepth > 0) {
+          braceDepth--;
+          if (foundOpenBrace && braceDepth === 0) {
+            i++;
+            break;
+          }
+        }
+      } else if (c === ';' && !foundOpenBrace) {
+        i++;
+        break;
+      }
+      i++;
+    }
+
+    const limit = Math.min(i, n);
+    for (let k = start; k < limit; k++) {
+      if (codeNoStrings[k] !== '\n') mask[k] = 1;
+    }
+    cfgTestRe.lastIndex = Math.max(i, m.index + m[0].length);
+  }
+
+  const applyMask = (src) => {
+    let res = '';
+    for (let idx = 0; idx < src.length; idx++) {
+      res += mask[idx] && src[idx] !== '\n' ? ' ' : src[idx];
+    }
+    return res;
+  };
+
+  return {
+    prodCode: applyMask(codeNoStrings),
+    prodWithStrings: applyMask(codeWithStrings),
+  };
+}
+
+function extractRustOuterPostfixTail(prodCode, openParenIdx) {
+  const n = prodCode.length;
+  if (openParenIdx < 0 || openParenIdx >= n || prodCode[openParenIdx] !== '(') return null;
+  let depth = 1;
+  let i = openParenIdx + 1;
+  while (i < n && depth > 0) {
+    const c = prodCode[i];
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') depth--;
+    i++;
+  }
+  if (depth !== 0) return null;
+
+  let outerTail = '';
+  let tailDepth = 0;
+  while (i < n) {
+    const c = prodCode[i];
+    if (tailDepth === 0) {
+      if (c === ';' || c === ')' || c === ']' || c === '}') return outerTail;
+      if (c === '(' || c === '[' || c === '{') {
+        outerTail += c;
+        tailDepth = 1;
+      } else {
+        outerTail += c;
+      }
+    } else {
+      if (c === '(' || c === '[' || c === '{') tailDepth++;
+      else if (c === ')' || c === ']' || c === '}') tailDepth--;
+    }
+    i++;
+  }
+  return null;
+}
+
+function scanRustProductionFile(file, content) {
+  const rawLines = content.split('\n');
+  const noStrings = stripRustCommentsAndStrings(content, false);
+  const withStrings = stripRustCommentsAndStrings(content, true);
+  const { prodCode, prodWithStrings } = blankRustCfgTestItems(noStrings, withStrings);
+
+  const rustTodoRe = /\btodo!\s*\(/g;
+  const rustUnimplementedRe = /\bunimplemented!\s*\(/g;
+  const rustAllowOriginAnyRe = /allow_origin\s*\(\s*(?:[\w:]+::)?Any\s*,?\s*\)/g;
+  const rustCorsPermissiveRe = /CorsLayer::permissive\s*\(/g;
+  const rustEnvAuthBypassRe = /(?:std::)?env::var(?:_os)?\s*\(\s*(?:r#*)?["'](?:BYPASS_AUTH|SKIP_AUTH|DISABLE_AUTH|NO_AUTH|AUTH_BYPASS)["']#*\s*,?\s*\)/g;
+  const rustMockCredRe = /["'](?:mock-tenant|test-tenant|mock-user|fake-admin-token|hardcoded-secret)["']/gi;
+  const rustMockStubReturnRe = /\breturn\s+Ok\s*\(\s*[^;]*(?:mock_|dummy_|fake_|"mock"|"dummy"|"placeholder")[^;]*\)\s*;/gi;
+  const rustSkippedStatusRe = /(?:status\s*:\s*["']skipped["']|["']status["']\s*:\s*["']skipped["'])/gi;
+  const rustSilentSecCallRe = /\blet\s+_\s*=\s*[^;]*?\b(?:verify_[a-zA-Z0-9_]*|authenticate[a-zA-Z0-9_]*|authorize[a-zA-Z0-9_]*|validate_token[a-zA-Z0-9_]*|check_permission[a-zA-Z0-9_]*|enforce_auth[a-zA-Z0-9_]*|decrypt_[a-zA-Z0-9_]*)\s*\(/g;
+  const rustOuterResultHandledRe = /\?|\.(?:unwrap|expect)\s*\(/;
+
+  const seenLinePattern = new Set();
+  const pushRustFinding = (textBuf, startIdx, pattern, severity, prefix, countAsMock = true) => {
+    const ln = textBuf.slice(0, startIdx).split('\n').length;
+    const key = `${ln}:${pattern}`;
+    if (seenLinePattern.has(key)) return;
+    seenLinePattern.add(key);
+    const rawSnippet = (rawLines[ln - 1] || '').trim();
+    findings.push({
+      file,
+      line: ln,
+      pattern,
+      severity,
+      text: `${prefix}: ${rawSnippet}`,
+      mock_approved: false
+    });
+    allMocksApproved = false;
+    if (countAsMock) mockCount++;
+  };
+
+  const scanFullText = (textBuf, regex, pattern, severity, prefix, countAsMock = true) => {
+    let m;
+    while ((m = regex.exec(textBuf)) !== null) {
+      pushRustFinding(textBuf, m.index, pattern, severity, prefix, countAsMock);
+    }
+  };
+
+  scanFullText(prodCode, rustTodoRe, 'rust_todo_macro', 'critical', '[RUST-TODO] Unimplemented todo!() macro in production Rust code');
+  scanFullText(prodCode, rustUnimplementedRe, 'rust_unimplemented_macro', 'critical', '[RUST-UNIMPLEMENTED] Unimplemented unimplemented!() macro in production Rust code');
+  scanFullText(prodCode, rustCorsPermissiveRe, 'rust_wildcard_cors', 'critical', '[RUST-WILDCARD-CORS] Insecure wildcard/permissive CORS (allow_origin(Any) / CorsLayer::permissive()) detected');
+  scanFullText(prodCode, rustAllowOriginAnyRe, 'rust_wildcard_cors', 'critical', '[RUST-WILDCARD-CORS] Insecure wildcard/permissive CORS (allow_origin(Any) / CorsLayer::permissive()) detected');
+
+  // Multiline-safe full-text scans over prodWithStrings so rustfmt line wraps cannot bypass
+  scanFullText(prodWithStrings, rustEnvAuthBypassRe, 'rust_env_auth_bypass', 'critical', '[RUST-ENV-AUTH-BYPASS] Production environment auth-bypass toggle forbidden');
+  scanFullText(prodWithStrings, rustMockCredRe, 'rust_prod_mock_stub', 'critical', '[RUST-PROD-MOCK-STUB] Hardcoded mock/stub or skipped bypass detected in production Rust code');
+  scanFullText(prodWithStrings, rustMockStubReturnRe, 'rust_prod_mock_stub', 'critical', '[RUST-PROD-MOCK-STUB] Hardcoded mock/stub or skipped bypass detected in production Rust code');
+  scanFullText(prodWithStrings, rustSkippedStatusRe, 'rust_prod_mock_stub', 'critical', '[RUST-PROD-MOCK-STUB] Hardcoded mock/stub or skipped bypass detected in production Rust code');
+
+  let sm;
+  while ((sm = rustSilentSecCallRe.exec(prodCode)) !== null) {
+    const openParenIdx = sm.index + sm[0].length - 1;
+    const outerTail = extractRustOuterPostfixTail(prodCode, openParenIdx);
+    if (outerTail === null) continue;
+    if (rustOuterResultHandledRe.test(outerTail)) continue;
+    pushRustFinding(
+      prodCode,
+      sm.index,
+      'rust_silent_sec_drop',
+      'high',
+      '[RUST-SILENT-SEC-DROP] Silent `let _ =` discards Result of security/auth verification without propagating error',
+      false
+    );
+  }
+}
+
+function extractRustComments(source) {
+  let out = '';
+  const n = source.length;
+  let i = 0;
+  let blockCommentDepth = 0;
+
+  while (i < n) {
+    const ch = source[i];
+    const nxt = i + 1 < n ? source[i + 1] : '';
+
+    if (blockCommentDepth > 0) {
+      if (ch === '/' && nxt === '*') {
+        blockCommentDepth++;
+        out += '/*';
+        i += 2;
+      } else if (ch === '*' && nxt === '/') {
+        blockCommentDepth--;
+        out += '*/';
+        i += 2;
+      } else {
+        out += ch;
+        i++;
+      }
+      continue;
+    }
+
+    if (ch === '/' && nxt === '/') {
+      while (i < n && source[i] !== '\n') {
+        out += source[i];
+        i++;
+      }
+      if (i < n && source[i] === '\n') {
+        out += '\n';
+        i++;
+      }
+      continue;
+    }
+
+    if (ch === '/' && nxt === '*') {
+      blockCommentDepth = 1;
+      out += '/*';
+      i += 2;
+      continue;
+    }
+
+    const prev = i > 0 ? source[i - 1] : '';
+    const prevIsIdent = /[A-Za-z0-9_]/.test(prev);
+
+    if (!prevIsIdent && (ch === 'r' || ((ch === 'b' || ch === 'c') && nxt === 'r')) && i + 1 < n) {
+      let j = (ch === 'b' || ch === 'c') ? i + 2 : i + 1;
+      let hashes = 0;
+      while (j < n && source[j] === '#') {
+        hashes++;
+        j++;
+      }
+      if (j < n && source[j] === '"') {
+        j++;
+        const endSeq = '"' + '#'.repeat(hashes);
+        const found = source.indexOf(endSeq, j);
+        const endPos = found === -1 ? n : found + endSeq.length;
+        out += source.slice(i, endPos).replace(/[^\n]/g, ' ');
+        i = endPos;
+        continue;
+      }
+    }
+
+    if (ch === '"' || (!prevIsIdent && (ch === 'b' || ch === 'c') && nxt === '"')) {
+      const start = i;
+      i += (ch === 'b' || ch === 'c') ? 2 : 1;
+      while (i < n) {
+        if (source[i] === '\\') {
+          i = Math.min(i + 2, n);
+          continue;
+        }
+        if (source[i] === '"') {
+          i++;
+          break;
+        }
+        i++;
+      }
+      out += source.slice(start, i).replace(/[^\n]/g, ' ');
+      continue;
+    }
+
+    out += ch === '\n' ? '\n' : ' ';
+    i++;
+  }
+  return out;
+}
+
+function extractJsTsComments(file, source) {
+  const lower = file.toLowerCase();
+  const scriptKind = lower.endsWith('.tsx')
+    ? ts.ScriptKind.TSX
+    : lower.endsWith('.jsx')
+      ? ts.ScriptKind.JSX
+      : (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs'))
+        ? ts.ScriptKind.JS
+        : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKind);
+  const ranges = [];
+  const seen = new Set();
+  const addRanges = (list) => {
+    if (!list) return;
+    for (const r of list) {
+      const key = `${r.pos}:${r.end}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        ranges.push(r);
+      }
+    }
+  };
+  const visit = (node) => {
+    addRanges(ts.getLeadingCommentRanges(source, node.pos));
+    addRanges(ts.getTrailingCommentRanges(source, node.end));
+    for (const child of node.getChildren(sf)) {
+      visit(child);
+    }
+  };
+  visit(sf);
+  ranges.sort((a, b) => a.pos - b.pos);
+  return ranges.map((r) => source.slice(r.pos, r.end)).join('\n');
+}
+
 for (const file of files) {
   if (!fs.existsSync(file)) continue;
   if (path.resolve(file) === SELF_FILE_PATH) continue;
 
   const content = fs.readFileSync(file, 'utf8');
-  if (gateSpoofComment.test(content)) findings.push({ file, line: 0, pattern: 'gate_spoof_comment', severity: 'critical', text: 'Spoofing language or synthetic token markers aimed at an audit/gate is forbidden.', mock_approved: false });
+  if (/\.rs$/i.test(file)) {
+    const rustCommentsOnly = extractRustComments(content);
+    if (gateSpoofComment.test(rustCommentsOnly)) {
+      findings.push({
+        file,
+        line: 0,
+        pattern: 'gate_spoof_comment',
+        severity: 'critical',
+        text: 'Spoofing language or synthetic token markers aimed at an audit/gate is forbidden.',
+        mock_approved: false
+      });
+      allMocksApproved = false;
+    }
+    if (isRustTestPath(file) || content.includes('@iwish-sealed-oracle')) {
+      checkSealedOracleIntegrity(file, content);
+    }
+    if (!isRustTestPath(file)) {
+      scanRustProductionFile(file, content);
+      rustFilesScanned++;
+    }
+    continue;
+  }
+  const spoofDetected = /\.(?:ts|tsx|js|jsx|mjs|cjs)$/i.test(file)
+    ? (gateSpoofComment.test(extractJsTsComments(file, content)) || gateSpoofSyntheticMarkers.test(content))
+    : gateSpoofComment.test(content);
+  if (spoofDetected) {
+    findings.push({ file, line: 0, pattern: 'gate_spoof_comment', severity: 'critical', text: 'Spoofing language or synthetic token markers aimed at an audit/gate is forbidden.', mock_approved: false });
+    allMocksApproved = false;
+  }
   if (file.replace(/\\/g, '/').endsWith('packages/database/prisma/domain-boundary-map.json')) {
     try {
       const registry = JSON.parse(content);
@@ -718,8 +1246,17 @@ for (const file of files) {
 
         const exprName = newExpr.expression.getText(sf);
         if (exprName === 'Set' && newExpr.arguments && newExpr.arguments.length === 1) {
-          const arg = newExpr.arguments[0];
-          if (ts.isArrayLiteralExpression(arg)) {
+          let arg = newExpr.arguments[0];
+          while (
+            arg &&
+            (ts.isParenthesizedExpression(arg) ||
+              ts.isAsExpression(arg) ||
+              ts.isTypeAssertionExpression(arg) ||
+              (ts.isSatisfiesExpression && ts.isSatisfiesExpression(arg)))
+          ) {
+            arg = arg.expression;
+          }
+          if (arg && ts.isArrayLiteralExpression(arg)) {
             return true;
           }
         }
@@ -762,18 +1299,46 @@ for (const file of files) {
           }
         }
 
-        // FE-DUMMY-BUTTON-NO-BE-02: No-op or console-only onClick={() => {}} dummy handler on <button>
+        // FE-DUMMY-BUTTON-NO-BE-02: No-op or console-only onClick handler (block or concise arrow expression body)
         if (ts.isJsxAttribute(node) && node.name.getText(sf) === 'onClick' && node.initializer && ts.isJsxExpression(node.initializer)) {
           const expr = node.initializer.expression;
-          if (expr && (ts.isArrowFunction(expr) || ts.isFunctionExpression(expr)) && ts.isBlock(expr.body)) {
-            const stmts = expr.body.statements;
-            const isNoOp = stmts.length === 0;
-            const isConsoleOnly =
-              stmts.length === 1 &&
-              ts.isExpressionStatement(stmts[0]) &&
-              ts.isCallExpression(stmts[0].expression) &&
-              ts.isPropertyAccessExpression(stmts[0].expression.expression) &&
-              stmts[0].expression.expression.expression.getText(sf) === 'console';
+          if (expr && (ts.isArrowFunction(expr) || ts.isFunctionExpression(expr))) {
+            const isConsoleCall = (candidate) =>
+              Boolean(candidate) &&
+              ts.isCallExpression(candidate) &&
+              ts.isPropertyAccessExpression(candidate.expression) &&
+              candidate.expression.expression.getText(sf) === 'console';
+            const isNullOrUndefined = (candidate) =>
+              Boolean(candidate) &&
+              (candidate.kind === ts.SyntaxKind.NullKeyword ||
+                (ts.isIdentifier(candidate) && candidate.text === 'undefined'));
+
+            let isNoOp = false;
+            let isConsoleOnly = false;
+            if (ts.isBlock(expr.body)) {
+              const stmts = expr.body.statements;
+              isNoOp =
+                stmts.length === 0 ||
+                (stmts.length === 1 &&
+                  ts.isReturnStatement(stmts[0]) &&
+                  (!stmts[0].expression || isNullOrUndefined(stmts[0].expression)));
+              isConsoleOnly =
+                stmts.length === 1 &&
+                ts.isExpressionStatement(stmts[0]) &&
+                isConsoleCall(stmts[0].expression);
+            } else {
+              let bodyExpr = expr.body;
+              while (ts.isParenthesizedExpression(bodyExpr)) {
+                bodyExpr = bodyExpr.expression;
+              }
+              const isVoidNoOp =
+                ts.isVoidExpression(bodyExpr) &&
+                (ts.isNumericLiteral(bodyExpr.expression) || isNullOrUndefined(bodyExpr.expression));
+              isNoOp = isNullOrUndefined(bodyExpr) || isVoidNoOp;
+              isConsoleOnly =
+                isConsoleCall(bodyExpr) ||
+                (ts.isVoidExpression(bodyExpr) && isConsoleCall(bodyExpr.expression));
+            }
             if (isNoOp || isConsoleOnly) {
               const { line: lineNum } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
               findings.push({
@@ -805,7 +1370,7 @@ for (const file of files) {
             if (varDecl && ts.isVariableDeclaration(varDecl)) {
               const varName = varDecl.name.getText(sf);
               const lowerName = varName.toLowerCase();
-              const inFunc = isInsideFunctionScope(varDecl);
+              const inFunc = isInsideFunctionScope(node);
               const isAlgorithmic = lowerName.includes('memo') || lowerName.includes('visited') ||
                 lowerName.includes('cache') || lowerName.includes('dedup') || lowerName.includes('allowed') ||
                 lowerName.includes('shared') || content.includes('@transient-algorithm');
@@ -997,54 +1562,55 @@ for (const file of files) {
       }
     }
 
-    // Validate @mock-boundary expires date if present
+    // Validate EVERY @mock-boundary expires date if present
     if (hasMockBoundary) {
-      const expiresMatch = content.match(/@mock-boundary:.*?expires:\s*(\d{4}-\d{2}-\d{2})/);
-      if (!expiresMatch) {
-        findings.push({
-          file,
-          line: 0,
-          pattern: 'mock_boundary_no_expires',
-          severity: 'critical',
-          text: `@mock-boundary found but missing 'expires: YYYY-MM-DD'. Add expiration date (max 14 days from commit).`,
-          mock_approved: false
-        });
-        allMocksApproved = false;
-        mockCount++;
-      } else {
-        const expiresDate = new Date(expiresMatch[1]);
-        const now = new Date();
-        // FIX R2-P6 (RPN=125): Guard against NaN from invalid dates like 9999-99-99
-        // In JS, NaN comparisons always return false, silently bypassing all checks
-        if (isNaN(expiresDate.getTime())) {
+      const now = new Date();
+      const maxExpiryMs = 14 * 24 * 60 * 60 * 1000; // 14 days in ms
+      for (const mbMatch of content.matchAll(/@mock-boundary:([^\n]*)/g)) {
+        const mbLine = content.slice(0, mbMatch.index).split('\n').length;
+        const expiresMatch = mbMatch[1].match(/expires:\s*(\d{4}-\d{2}-\d{2})/);
+        if (!expiresMatch) {
           findings.push({
             file,
-            line: 0,
-            pattern: 'mock_boundary_invalid_date',
+            line: mbLine,
+            pattern: 'mock_boundary_no_expires',
             severity: 'critical',
-            text: `@mock-boundary has invalid expires date: '${expiresMatch[1]}'. Must be valid YYYY-MM-DD format.`,
-            mock_approved: false
-          });
-          allMocksApproved = false;
-          mockCount++;
-        } else if (expiresDate < now) {
-          findings.push({
-            file,
-            line: 0,
-            pattern: 'mock_boundary_expired',
-            severity: 'critical',
-            text: `@mock-boundary expired on ${expiresMatch[1]}. Remove mock data or extend via /extend-mock-boundary.`,
+            text: `@mock-boundary found but missing 'expires: YYYY-MM-DD'. Add expiration date (max 14 days from commit).`,
             mock_approved: false
           });
           allMocksApproved = false;
           mockCount++;
         } else {
-          // Enforce max 14-day expiry window — prevents gaming via expires: 2099-12-31
-          const maxExpiryMs = 14 * 24 * 60 * 60 * 1000; // 14 days in ms
-          if (expiresDate.getTime() - now.getTime() > maxExpiryMs) {
+          const expiresDate = new Date(expiresMatch[1]);
+          // FIX R2-P6 (RPN=125): Guard against NaN from invalid dates like 9999-99-99
+          // In JS, NaN comparisons always return false, silently bypassing all checks
+          if (isNaN(expiresDate.getTime())) {
             findings.push({
               file,
-              line: 0,
+              line: mbLine,
+              pattern: 'mock_boundary_invalid_date',
+              severity: 'critical',
+              text: `@mock-boundary has invalid expires date: '${expiresMatch[1]}'. Must be valid YYYY-MM-DD format.`,
+              mock_approved: false
+            });
+            allMocksApproved = false;
+            mockCount++;
+          } else if (expiresDate < now) {
+            findings.push({
+              file,
+              line: mbLine,
+              pattern: 'mock_boundary_expired',
+              severity: 'critical',
+              text: `@mock-boundary expired on ${expiresMatch[1]}. Remove mock data or extend via /extend-mock-boundary.`,
+              mock_approved: false
+            });
+            allMocksApproved = false;
+            mockCount++;
+          } else if (expiresDate.getTime() - now.getTime() > maxExpiryMs) {
+            // Enforce max 14-day expiry window — prevents gaming via expires: 2099-12-31
+            findings.push({
+              file,
+              line: mbLine,
               pattern: 'mock_boundary_too_far',
               severity: 'critical',
               text: `@mock-boundary expires too far in future (${expiresMatch[1]}). Max allowed: 14 days from today. Use a closer date or request extension via /extend-mock-boundary.`,
@@ -1154,9 +1720,11 @@ for (const p of [...new Set(possibleDisputePaths)]) {
 // Build output JSON
 const outputData = {
   story_id: storyId || 'unknown',
+  layer: layer || null,
   timestamp: new Date().toISOString(),
-  script_version: '3.1.0', // v3.1: Added sealed oracle integrity and oracle dispute handling (Exit 17)
+  script_version: '3.2.0', // v3.2: Added Rust crates/**/*.rs anti-cheat scanning & --layer layer_4_engine_backend support
   files_scanned: files.length,
+  rust_files_scanned: rustFilesScanned,
   total_findings: findings.length + failures.length,
   mock_count: mockCount,
   all_mocks_approved: allMocksApproved,
@@ -1209,6 +1777,10 @@ if (outputData.exit_code === 1) {
     console.error(`  - [${f.severity.toUpperCase()}] ${f.file}:${f.line} -> ${f.text}`);
   });
   process.exit(1);
+}
+
+if (rustFilesScanned > 0) {
+  console.log(`[anti-cheat-linter] Scanned ${files.length} total files (${rustFilesScanned} Rust production files).`);
 }
 
 console.log('\n✅ Anti-cheat linter passed.');

@@ -9,9 +9,8 @@ use sha2::{Digest, Sha256};
 use crate::firewall::FirewallVerdict;
 use crate::store::{sanitize_fts5_query, ReaStoreError};
 
-const EMBEDDED_AWESOME_RE_CATALOG_JSON: &str = include_str!(
-    "../../../packages/builtin-skills/design-craft/catalogs/awesome-re-ui-catalog.json"
-);
+const EMBEDDED_AWESOME_RE_CATALOG_JSON: &str =
+    include_str!("../../../packages/design-craft/catalogs/awesome-re-ui-catalog.json");
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

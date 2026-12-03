@@ -126,7 +126,8 @@ where
                         ));
                     }
                 }
-                Err(ChatCasTxError::Sqlite(_)) => {
+                Err(ChatCasTxError::Sqlite(e)) => {
+                    eprintln!("[chat_cas_storage] Persistence transaction failed: {e}");
                     return Err(safe_api_error_response(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         "INTERNAL_ERROR",

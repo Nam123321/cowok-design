@@ -16,10 +16,10 @@ use chrono::Utc;
 use domain::HarnessError;
 use html_forge::{
     compute_sha256_hex, default_popular_deck_catalog, default_popular_fe_catalog,
-    extract_fe_data_contract, generate_default_brand_proposals, is_valid_theme_mode_id,
-    render_fe_data_contract_ts, render_tokenized_brand_preview, scan_sketch_components,
-    BrandPreviewBundle, BrandProposalV1, FeDataContractDraft, HtmlForgeError,
-    PopularComponentAuditItem, SketchPageInput, MAX_THEME_MODES,
+    extract_fe_data_contract, is_valid_theme_mode_id, render_fe_data_contract_ts,
+    render_tokenized_brand_preview, scan_sketch_components, BrandPreviewBundle, BrandProposalV1,
+    FeDataContractDraft, HtmlForgeError, PopularComponentAuditItem, SketchPageInput,
+    MAX_THEME_MODES,
 };
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -40,7 +40,7 @@ const ALLOWED_ENTRY_MODES: &[&str] = &[
     "DECK_FROM_APP",
 ];
 
-const CANONICAL_HIDDEN_SPECS: &[(&str, &str)] = &[
+pub(crate) const CANONICAL_HIDDEN_SPECS: &[(&str, &str)] = &[
     ("01_PRODUCT_BRIEF", "01 · Product Brief & Goals"),
     ("02_BRAND_IDENTITY", "02 · Brand Identity & Theme Modes"),
     ("03_UX_FLOW", "03 · UX Flow & Navigation"),
@@ -100,13 +100,22 @@ struct GenerateBrandProposalsRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BrandPreviewBundleResponse {
+    #[serde(flatten)]
+    pub bundle: BrandPreviewBundle,
+    #[serde(default)]
+    pub needs_first_screen: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BrandProposalsResponseData {
     pub project_id: String,
     pub requested_modes: Vec<String>,
     pub active_mode_id: String,
     pub selected_proposal_id: String,
     pub proposals: Vec<BrandProposalV1>,
-    pub preview_bundle: BrandPreviewBundle,
+    pub preview_bundle: BrandPreviewBundleResponse,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -215,6 +224,42 @@ pub struct HeritageDesignPackDto {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UxPatternItemDto {
+    pub pattern_id: String,
+    pub name: String,
+    pub category: String,
+    #[serde(default)]
+    pub rationale: String,
+    #[serde(default = "default_true")]
+    pub locked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UxPatternsStateDto {
+    pub project_id: String,
+    pub selected_navigation: String,
+    pub patterns: Vec<UxPatternItemDto>,
+    pub revision: i64,
+    pub locked_at: Option<i64>,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PutUxPatternsRequest {
+    project_id: String,
+    selected_navigation: String,
+    #[serde(default)]
+    patterns: Vec<UxPatternItemDto>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 fn default_locale() -> String {
     "vi".to_string()
 }
@@ -249,8 +294,20 @@ fn parse_json_object_or_empty(raw: &str) -> serde_json::Value {
         .unwrap_or_else(|_| serde_json::json!({}))
 }
 
-/// Ensures V25 tables exist idempotently on SQLite connections.
+/// Verifies V25 tables exist (provisioned by `pool.rs` V25 migration), applying fallback DDL
+/// only on unmigrated raw SQLite connections.
 pub fn ensure_v25_tables(conn: &rusqlite::Connection) -> Result<(), rusqlite::Error> {
+    let exists = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'hidden_spec_documents'",
+            [],
+            |_| Ok(true),
+        )
+        .optional()?
+        .unwrap_or(false);
+    if exists {
+        return Ok(());
+    }
     conn.execute_batch(V25_FALLBACK_DDL)
 }
 
@@ -531,35 +588,151 @@ fn resolve_tenant_for_project(
     }
 }
 
-fn default_representative_sketch_pages() -> Vec<SketchPageInput> {
-    vec![
-        SketchPageInput {
-            screen_id: "sketch-hero".into(),
-            title: "Hero Overview".into(),
-            page_role: "hero".into(),
-            html: "<!DOCTYPE html><html><head></head><body><main data-ff-id=\"stage-root\"><section class=\"card\" data-component-kind=\"kpi-metric\"><h1 data-ff-id=\"ff-hero-title\">Workspace Overview</h1><p data-ff-id=\"ff-hero-sub\">Visual-first flow architecture</p><span data-ff-id=\"ff-kpi-mrr\">$24,800</span></section></main></body></html>".into(),
-        },
-        SketchPageInput {
-            screen_id: "sketch-list".into(),
-            title: "List & Detail".into(),
-            page_role: "list_detail".into(),
-            html: "<!DOCTYPE html><html><head></head><body><main><section class=\"card\"><table data-ff-id=\"ff-records-table\" data-component-kind=\"data-table\"><thead><tr><th>Record</th><th>Status</th></tr></thead><tbody><tr><td>Deal Alpha</td><td>Active</td></tr></tbody></table></section></main></body></html>".into(),
-        },
-        SketchPageInput {
-            screen_id: "sketch-form".into(),
-            title: "Action Form".into(),
-            page_role: "action_form".into(),
-            html: "<!DOCTYPE html><html><head></head><body><main><section class=\"card\"><form data-ff-id=\"ff-action-form\"><input name=\"title\" placeholder=\"New item\" /><button type=\"submit\" data-ff-id=\"ff-submit-btn\">Confirm</button></form></section></main></body></html>".into(),
-        },
-    ]
+fn escape_html_text(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
-fn load_project_sketch_pages(
+fn sanitize_ff_slug(raw: &str, fallback: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(40));
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+        if out.len() >= 40 {
+            break;
+        }
+    }
+    let trimmed = out.trim_matches('-');
+    if trimmed.is_empty() || !trimmed.as_bytes()[0].is_ascii_alphanumeric() {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn synthesize_project_flow_node_pages(
+    project_name: &str,
+    nodes: &[(String, String, String, String)],
+) -> Vec<SketchPageInput> {
+    let safe_project = escape_html_text(project_name.trim());
+    nodes
+        .iter()
+        .enumerate()
+        .map(|(idx, (screen_key, title, route_path, note))| {
+            let clean_title = if title.trim().is_empty() {
+                screen_key.trim()
+            } else {
+                title.trim()
+            };
+            let safe_title = escape_html_text(clean_title);
+            let safe_route = escape_html_text(if route_path.trim().is_empty() {
+                "/"
+            } else {
+                route_path.trim()
+            });
+            let trimmed_note = note.trim();
+            let friendly_note = if trimmed_note.is_empty()
+                || trimmed_note.starts_with("tier:")
+                || trimmed_note.contains("severity:")
+            {
+                match idx % 3 {
+                    0 => "Interactive workspace screen synchronized with active brand tokens and live flow transitions.",
+                    1 => "Structured detail surface with contextual actions, live state indicators, and clean hierarchy.",
+                    _ => "Focused user action flow optimized for clear visual scanning and keyboard efficiency.",
+                }
+            } else {
+                trimmed_note
+            };
+            let safe_note = escape_html_text(friendly_note);
+            let slug = sanitize_ff_slug(screen_key, &format!("screen-{idx}"));
+            let page_role = match idx {
+                0 => "hero",
+                1 => "list_detail",
+                2 => "action_form",
+                _ => "screen",
+            };
+            let html = format!(
+                "<!DOCTYPE html><html><head><style>\
+                 *{{box-sizing:border-box;}}\
+                 body{{margin:0;padding:12px;font-size:12px;line-height:1.45;}}\
+                 .mini-shell{{display:flex;flex-direction:column;gap:10px;}}\
+                 .mini-topbar{{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:var(--brand-radius,8px);border:1px solid var(--border-default,#E2DDD3);background:var(--bg-surface,#FFFDFC);}}\
+                 .mini-brand{{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;letter-spacing:0.02em;color:var(--text-primary,#081E3A);}}\
+                 .mini-dot{{width:8px;height:8px;border-radius:999px;background:var(--action-primary,#0057FF);display:inline-block;}}\
+                 .mini-route{{font-size:10px;padding:2px 6px;border-radius:999px;border:1px solid var(--border-default,#E2DDD3);color:var(--text-secondary,#475569);background:var(--bg-canvas,#F7F5F0);}}\
+                 .mini-hero{{padding:12px;border-radius:var(--brand-radius,8px);border:1px solid var(--border-default,#E2DDD3);background:var(--bg-surface,#FFFDFC);display:flex;flex-direction:column;gap:6px;}}\
+                 .mini-hero h1{{margin:0;font-size:15px;font-weight:700;letter-spacing:-0.01em;color:var(--text-primary,#081E3A);}}\
+                 .mini-hero p{{margin:0;font-size:11.5px;color:var(--text-secondary,#475569);}}\
+                 .mini-kpis{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}}\
+                 .mini-kpi{{padding:8px 10px;border-radius:var(--brand-radius,8px);border:1px solid var(--border-default,#E2DDD3);background:var(--bg-surface,#FFFDFC);}}\
+                 .mini-kpi-label{{font-size:10px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-secondary,#475569);}}\
+                 .mini-kpi-val{{font-size:14px;font-weight:700;color:var(--text-primary,#081E3A);margin-top:2px;}}\
+                 .mini-form{{display:flex;gap:6px;align-items:center;}}\
+                 .mini-form input{{flex:1;min-width:0;height:30px;padding:0 10px;font-size:11.5px;border-radius:var(--brand-radius,8px);border:1px solid var(--border-default,#E2DDD3);background:var(--bg-canvas,#F7F5F0);color:var(--text-primary,#081E3A);}}\
+                 .mini-form button{{height:30px;padding:0 12px;font-size:11.5px;white-space:nowrap;}}\
+                 </style></head><body><main class=\"mini-shell\" data-ff-id=\"stage-root-{slug}\">\
+                 <div class=\"mini-topbar\" data-component-kind=\"app-topbar\"><span class=\"mini-brand\" data-ff-id=\"ff-project-eyebrow-{slug}\"><span class=\"mini-dot\"></span>{safe_project}</span><code class=\"mini-route\" data-ff-id=\"ff-screen-route-{slug}\">{safe_route}</code></div>\
+                 <header class=\"mini-hero card\" data-component-kind=\"hero-header\"><h1 data-ff-id=\"ff-screen-title-{slug}\">{safe_title}</h1><p data-ff-id=\"ff-screen-note-{slug}\">{safe_note}</p></header>\
+                 <div class=\"mini-kpis\"><div class=\"mini-kpi\"><div class=\"mini-kpi-label\">Status</div><div class=\"mini-kpi-val\">Active · Synced</div></div><div class=\"mini-kpi\"><div class=\"mini-kpi-label\">Surface Role</div><div class=\"mini-kpi-val\">{page_role}</div></div></div>\
+                 <form class=\"mini-form\" data-ff-id=\"ff-screen-form-{slug}\"><input name=\"query\" placeholder=\"Search {safe_title}...\" /><button type=\"submit\" data-ff-id=\"ff-screen-cta-{slug}\">Open Screen</button></form>\
+                 </main></body></html>"
+            );
+            SketchPageInput {
+                screen_id: screen_key.clone(),
+                title: clean_title.to_string(),
+                page_role: page_role.to_string(),
+                html,
+            }
+        })
+        .collect()
+}
+
+fn synthesize_project_starter_page(project_name: &str, product_brief: &str) -> SketchPageInput {
+    let resolved_name = if project_name.trim().is_empty() {
+        "Untitled Project"
+    } else {
+        project_name.trim()
+    };
+    let resolved_brief = if product_brief.trim().is_empty() {
+        "Create your first screen in the Flow or Sketch workspace to preview live project screens."
+    } else {
+        product_brief.trim()
+    };
+    let safe_name = escape_html_text(resolved_name);
+    let safe_brief = escape_html_text(resolved_brief);
+    let html = format!(
+        "<!DOCTYPE html><html><head></head><body><main data-ff-id=\"stage-root\"><section class=\"card\" data-component-kind=\"project-starter\"><h1 data-ff-id=\"ff-project-title\">{safe_name}</h1><p data-ff-id=\"ff-project-brief\">{safe_brief}</p><form data-ff-id=\"ff-starter-action-form\"><input name=\"screenTitle\" placeholder=\"First screen name\" /><button type=\"submit\" data-ff-id=\"ff-starter-primary-btn\">Create First Screen</button></form></section></main></body></html>"
+    );
+    SketchPageInput {
+        screen_id: "project-starter".into(),
+        title: resolved_name.to_string(),
+        page_role: "hero".into(),
+        html,
+    }
+}
+
+/// Loads saved project sketch pages from `screen_artifact_patches`, falling back to authentic
+/// project `flow_nodes`, or a project-contextual starter preview (`needs_first_screen = true`)
+/// when the project has neither saved screens nor flow nodes yet.
+pub(crate) fn load_project_sketch_pages(
     conn: &rusqlite::Connection,
     tenant_id: &str,
     project_id: &str,
-) -> Vec<SketchPageInput> {
-    let Ok(mut stmt) = conn.prepare(
+) -> (Vec<SketchPageInput>, bool) {
+    if let Ok(mut stmt) = conn.prepare(
         "SELECT screen_id, html_snapshot
          FROM screen_artifact_patches
          WHERE tenant_id = ?1 AND project_id = ?2
@@ -567,32 +740,80 @@ fn load_project_sketch_pages(
          HAVING ast_revision = MAX(ast_revision)
          ORDER BY created_at DESC
          LIMIT 32",
-    ) else {
-        return default_representative_sketch_pages();
-    };
-    let rows = stmt
-        .query_map(params![tenant_id, project_id], |r| {
-            let sid: String = r.get(0)?;
-            let html: String = r.get(1)?;
-            Ok(SketchPageInput {
-                title: sid.clone(),
-                screen_id: sid,
-                page_role: String::new(),
-                html,
+    ) {
+        let rows: Vec<SketchPageInput> = stmt
+            .query_map(params![tenant_id, project_id], |r| {
+                let sid: String = r.get(0)?;
+                let html: String = r.get(1)?;
+                Ok(SketchPageInput {
+                    title: sid.clone(),
+                    screen_id: sid,
+                    page_role: String::new(),
+                    html,
+                })
             })
-        })
+            .ok()
+            .map(|it| {
+                it.flatten()
+                    .filter(|p| !p.html.trim().is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if !rows.is_empty() {
+            return (rows, false);
+        }
+    }
+
+    let (project_name, product_brief) = conn
+        .query_row(
+            "SELECT name, product_brief
+             FROM projects
+             WHERE id = ?1 AND tenant_id = ?2 AND trash_deleted_at IS NULL",
+            params![project_id, tenant_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()
         .ok()
-        .map(|it| {
-            it.flatten()
-                .filter(|p| !p.html.trim().is_empty())
-                .collect::<Vec<_>>()
+        .flatten()
+        .unwrap_or_else(|| ("Untitled Project".to_string(), String::new()));
+
+    let flow_nodes: Vec<(String, String, String, String)> = conn
+        .prepare(
+            "SELECT screen_key, title, route_path, COALESCE(note, '')
+             FROM flow_nodes
+             WHERE tenant_id = ?1 AND project_id = ?2
+             ORDER BY updated_at DESC
+             LIMIT 32",
+        )
+        .ok()
+        .and_then(|mut stmt| {
+            stmt.query_map(params![tenant_id, project_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })
+            .ok()
+            .map(|it| it.flatten().collect())
         })
         .unwrap_or_default();
-    if rows.is_empty() {
-        default_representative_sketch_pages()
-    } else {
-        rows
+
+    if !flow_nodes.is_empty() {
+        return (
+            synthesize_project_flow_node_pages(&project_name, &flow_nodes),
+            false,
+        );
     }
+
+    (
+        vec![synthesize_project_starter_page(
+            &project_name,
+            &product_brief,
+        )],
+        true,
+    )
 }
 
 fn extract_body_inner(html: &str) -> &str {
@@ -609,9 +830,9 @@ fn extract_body_inner(html: &str) -> &str {
     html
 }
 
-fn default_representative_fe_contract_html() -> String {
+pub(crate) fn combine_project_pages_for_fe_contract(pages: &[SketchPageInput]) -> String {
     let mut combined = String::from("<!DOCTYPE html><html><head></head><body>");
-    for page in default_representative_sketch_pages() {
+    for page in pages {
         combined.push_str(extract_body_inner(&page.html));
         combined.push('\n');
     }
@@ -630,6 +851,76 @@ fn validate_jailed_abs_dir(dir: &Path) -> Result<(), HarnessError> {
         return Err(HarnessError::PathTraversalDenied {
             path: raw.into_owned(),
         });
+    }
+    Ok(())
+}
+
+fn sync_project_specs_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    project_id: &str,
+    hidden_spec_key: &str,
+    content_markdown: &str,
+    now_ms: i64,
+) -> Result<(), rusqlite::Error> {
+    let Ok(canonical_key) = domain::CanonicalSpecKey::parse_hidden_key(hidden_spec_key) else {
+        return Ok(());
+    };
+    let canonical_spec_key = canonical_key.as_str();
+    let file_path = format!(".cowok-design/specs/{canonical_spec_key}");
+    let sha = compute_sha256_hex(content_markdown.as_bytes());
+    let summary_digest = spec_registry::compute_summary_digest(
+        canonical_key,
+        &sha,
+        "cognitive_studio",
+        "hidden_spec_sync",
+        None,
+        None,
+    );
+    let existing: Option<(String, i64, String)> = tx
+        .query_row(
+            "SELECT id, version, status FROM project_specs WHERE project_id = ?1 AND spec_key = ?2",
+            params![project_id, canonical_spec_key],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    match existing {
+        Some((id, ver, status)) => {
+            tx.execute(
+                "UPDATE project_specs
+                 SET file_path = ?1,
+                     status = ?2,
+                     version = ?3,
+                     content_sha256 = ?4,
+                     summary_digest = ?5,
+                     updated_at = ?6
+                 WHERE id = ?7",
+                params![file_path, status, ver + 1, sha, summary_digest, now_ms, id],
+            )?;
+        }
+        None => {
+            let prov_json = serde_json::json!({
+                "origin": "cognitive_studio",
+                "actor": "cognitive_studio",
+            })
+            .to_string();
+            tx.execute(
+                "INSERT INTO project_specs (
+                    id, project_id, spec_key, file_path, status, version,
+                    content_sha256, summary_digest, provenance_summary_json,
+                    source_project_id, source_revision_sha256, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, 'CONFIRMED', 1, ?5, ?6, ?7, NULL, NULL, ?8, ?8)",
+                params![
+                    Uuid::new_v4().to_string(),
+                    project_id,
+                    canonical_spec_key,
+                    file_path,
+                    sha,
+                    summary_digest,
+                    prov_json,
+                    now_ms,
+                ],
+            )?;
+        }
     }
     Ok(())
 }
@@ -671,6 +962,7 @@ fn upsert_hidden_spec_in_tx(
             now_ms
         ],
     )?;
+    sync_project_specs_in_tx(tx, project_id, spec_key, content_markdown, now_ms)?;
     Ok(next_rev)
 }
 
@@ -711,15 +1003,22 @@ fn mirror_hidden_spec_to_workspace(
         return;
     }
     let Some((_, specs_fd)) = ensure_project_specs_dir_fd(conn, tenant_id, project_id) else {
+        eprintln!(
+            "[cognitive_studio] skipped workspace mirror for {spec_key} (project={project_id}): jailed specs dir unavailable"
+        );
         return;
     };
     let file_name = format!("{spec_key}.md");
-    let _ = fs_jail::write_file_in_dir_fd(
+    if let Err(err) = fs_jail::write_file_in_dir_fd(
         &specs_fd,
         OsStr::new(&file_name),
         markdown.as_bytes(),
         0o600,
-    );
+    ) {
+        eprintln!(
+            "[cognitive_studio] failed mirroring {file_name} to workspace for project={project_id}: {err}"
+        );
+    }
 }
 
 fn mirror_fe_contract_to_workspace(
@@ -799,6 +1098,209 @@ fn render_component_registry_markdown(
     out
 }
 
+fn extract_first_hex_color(line: &str) -> Option<String> {
+    let mut rest = line;
+    while let Some(pos) = rest.find('#') {
+        let cand: String = rest[pos..]
+            .chars()
+            .take_while(|ch| *ch == '#' || ch.is_ascii_hexdigit())
+            .collect();
+        if cand.len() == 7 || cand.len() == 4 {
+            return Some(cand);
+        }
+        rest = &rest[pos + 1..];
+    }
+    None
+}
+
+fn extract_backtick_after(line: &str, marker: &str) -> Option<String> {
+    let idx = line.find(marker)?;
+    let rest = &line[idx + marker.len()..];
+    let end = rest.find('`')?;
+    let val = rest[..end].trim();
+    if val.is_empty() {
+        None
+    } else {
+        Some(val.to_string())
+    }
+}
+
+fn extract_markdown_h2_section(md: &str, heading: &str) -> Option<String> {
+    let start = md.find(heading)?;
+    let after_heading = start + heading.len();
+    let end = md[after_heading..]
+        .find("\n## ")
+        .map(|rel| after_heading + rel)
+        .unwrap_or(md.len());
+    let section = md[start..end].trim();
+    if section.is_empty() {
+        None
+    } else {
+        Some(section.to_string())
+    }
+}
+
+fn remove_markdown_h2_section(md: &str, heading: &str) -> String {
+    let Some(start) = md.find(heading) else {
+        return md.to_string();
+    };
+    let after_heading = start + heading.len();
+    let end = md[after_heading..]
+        .find("\n## ")
+        .map(|rel| after_heading + rel + 1)
+        .unwrap_or(md.len());
+    let mut out = String::with_capacity(md.len());
+    out.push_str(md[..start].trim_end());
+    let tail = md[end..].trim_start();
+    if !tail.is_empty() {
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(tail);
+    }
+    out
+}
+
+fn seed_brand_studio_from_project_specs_and_assets(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+) -> html_forge::brand_studio::SpecBrandSeed {
+    let mut brand_seed = html_forge::brand_studio::SpecBrandSeed::default();
+
+    if let Ok(name) = conn.query_row(
+        "SELECT name FROM projects WHERE id = ?1 AND tenant_id = ?2 AND trash_deleted_at IS NULL",
+        params![project_id, tenant_id],
+        |r| r.get::<_, String>(0),
+    ) {
+        brand_seed.project_name = name;
+    }
+
+    // 1. Seed from 04_DESIGN_TOKENS (accent/surface hex + per-mode token overrides)
+    if let Ok(tokens_md) = conn.query_row(
+        "SELECT content_markdown FROM hidden_spec_documents
+         WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '04_DESIGN_TOKENS'",
+        params![tenant_id, project_id],
+        |r| r.get::<_, String>(0),
+    ) {
+        let mut active_mode_id: Option<String> = None;
+        for line in tokens_md.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("## Mode `") {
+                active_mode_id =
+                    extract_backtick_after(trimmed, "## Mode `").map(|m| m.to_ascii_lowercase());
+                continue;
+            }
+            if trimmed.starts_with("## ") {
+                active_mode_id = None;
+            }
+            if line.contains("--action-primary") && brand_seed.confirmed_accent_hex.is_none() {
+                brand_seed.confirmed_accent_hex = extract_first_hex_color(line);
+            }
+            if line.contains("--bg-surface") && brand_seed.confirmed_surface_hex.is_none() {
+                brand_seed.confirmed_surface_hex = extract_first_hex_color(line);
+            }
+            if let Some(ref mode_id) = active_mode_id {
+                if let Some(tok_name) = extract_backtick_after(trimmed, "- `") {
+                    if tok_name.starts_with("--") {
+                        let sep = format!("`{tok_name}`: `");
+                        if let Some(tok_val) = extract_backtick_after(trimmed, &sep) {
+                            if tok_val.starts_with('#') {
+                                brand_seed
+                                    .mode_token_overrides
+                                    .entry(mode_id.clone())
+                                    .or_default()
+                                    .insert(tok_name, tok_val);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Seed from 02_BRAND_IDENTITY (font pairings, confirmed accent/surface hints)
+    if let Ok(brand_md) = conn.query_row(
+        "SELECT content_markdown FROM hidden_spec_documents
+         WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '02_BRAND_IDENTITY'",
+        params![tenant_id, project_id],
+        |r| r.get::<_, String>(0),
+    ) {
+        for line in brand_md.lines() {
+            let lower = line.to_ascii_lowercase();
+            if brand_seed.font_heading.is_none() {
+                brand_seed.font_heading = extract_backtick_after(line, "heading=`");
+            }
+            if brand_seed.font_body.is_none() {
+                brand_seed.font_body = extract_backtick_after(line, "body=`");
+            }
+            if brand_seed.font_mono.is_none() {
+                brand_seed.font_mono = extract_backtick_after(line, "mono=`");
+            }
+            if brand_seed.confirmed_accent_hex.is_none()
+                && (lower.contains("accent") || lower.contains("primary"))
+            {
+                brand_seed.confirmed_accent_hex = extract_first_hex_color(line);
+            }
+            if brand_seed.confirmed_surface_hex.is_none()
+                && (lower.contains("surface") || lower.contains("background"))
+            {
+                brand_seed.confirmed_surface_hex = extract_first_hex_color(line);
+            }
+        }
+    }
+
+    // 3. Seed from V43 project_brand_assets (scoped strictly by tenant_id + project_id)
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT display_mode_id, constraints_json
+         FROM project_brand_assets
+         WHERE tenant_id = ?1 AND project_id = ?2
+         ORDER BY updated_at DESC",
+    ) {
+        if let Ok(rows) = stmt.query_map(params![tenant_id, project_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        }) {
+            for (mode_id, cfg_raw) in rows.flatten() {
+                if let Ok(cfg) = serde_json::from_str::<serde_json::Value>(&cfg_raw) {
+                    if brand_seed.confirmed_accent_hex.is_none() {
+                        if let Some(hex) = cfg
+                            .get("accentHex")
+                            .or_else(|| cfg.get("primaryHex"))
+                            .and_then(|v| v.as_str())
+                            .and_then(extract_first_hex_color)
+                        {
+                            brand_seed.confirmed_accent_hex = Some(hex);
+                        }
+                    }
+                    if brand_seed.confirmed_surface_hex.is_none() {
+                        if let Some(hex) = cfg
+                            .get("surfaceHex")
+                            .and_then(|v| v.as_str())
+                            .and_then(extract_first_hex_color)
+                        {
+                            brand_seed.confirmed_surface_hex = Some(hex);
+                        }
+                    }
+                    if let Some(mode_hex) = cfg
+                        .get("accentHex")
+                        .and_then(|v| v.as_str())
+                        .and_then(extract_first_hex_color)
+                    {
+                        brand_seed
+                            .mode_token_overrides
+                            .entry(mode_id.to_ascii_lowercase())
+                            .or_default()
+                            .entry("--action-primary".to_string())
+                            .or_insert(mode_hex);
+                    }
+                }
+            }
+        }
+    }
+
+    brand_seed
+}
+
 /// `POST /api/v1/cognitive/brand-proposals`
 pub async fn handle_post_brand_proposals(
     State(state): State<DaemonAppState>,
@@ -840,7 +1342,14 @@ pub async fn handle_post_brand_proposals(
         Ok(t) => t,
         Err(resp) => return resp,
     };
-    let proposals = match generate_default_brand_proposals(
+    let conn_seed = state.registry.pool().connection().ok();
+    let brand_seed = if let Some(ref c) = conn_seed {
+        seed_brand_studio_from_project_specs_and_assets(c, &tenant_id, &req.project_id)
+    } else {
+        html_forge::brand_studio::SpecBrandSeed::default()
+    };
+    let proposals = match html_forge::brand_studio::generate_spec_driven_brand_proposals(
+        &brand_seed,
         &req.reference_apps,
         &req.theme_modes,
         &req.locale,
@@ -873,79 +1382,131 @@ pub async fn handle_post_brand_proposals(
             );
         }
     };
-    let _ = ensure_v25_tables(&conn);
-    let pages = if req.sketch_pages.is_empty() {
+    if let Err(err) = ensure_v25_tables(&conn) {
+        return err_resp(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "SCHEMA_NOT_MIGRATED",
+            &format!("Missing V25 hidden_spec_documents table: {err}"),
+            None,
+            None,
+            request_id,
+        );
+    }
+    let (pages, needs_first_screen) = if req.sketch_pages.is_empty() {
         load_project_sketch_pages(&conn, &tenant_id, &req.project_id)
     } else {
-        req.sketch_pages.clone()
+        (req.sketch_pages.clone(), false)
     };
     let preview_bundle = match render_tokenized_brand_preview(&pages, selected, &active_mode) {
-        Ok(b) => b,
+        Ok(b) => BrandPreviewBundleResponse {
+            bundle: b,
+            needs_first_screen,
+        },
         Err(e) => return map_html_forge_error(e, "activeModeId", request_id),
     };
 
     let now_ms = Utc::now().timestamp_millis();
     let modes_json = serde_json::to_string(&req.theme_modes).unwrap_or_else(|_| "[]".into());
-    let brand_md = render_brand_identity_markdown(selected, &req.theme_modes, &active_mode);
+    let mut brand_md = render_brand_identity_markdown(selected, &req.theme_modes, &active_mode);
+    let existing_02: Option<String> = conn
+        .query_row(
+            "SELECT content_markdown FROM hidden_spec_documents
+             WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '02_BRAND_IDENTITY'",
+            params![tenant_id, req.project_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap_or(None);
+    if let Some(prev_02) = existing_02 {
+        let matrix_heading = super::brand_assets_ingest::BRAND_ASSET_MATRIX_HEADING;
+        let preserved_matrix = extract_markdown_h2_section(&prev_02, matrix_heading);
+        let without_matrix = remove_markdown_h2_section(&prev_02, matrix_heading);
+        let trimmed_prev = without_matrix.trim();
+        let preserved_marker = "## Preserved Brand Guideline";
+        let preserved_body = if let Some(idx) = trimmed_prev.find(preserved_marker) {
+            Some(
+                trimmed_prev[idx + preserved_marker.len()..]
+                    .trim()
+                    .to_string(),
+            )
+        } else if !trimmed_prev.is_empty()
+            && !trimmed_prev.starts_with("# 02 · Brand Identity & Theme Modes")
+        {
+            Some(trimmed_prev.to_string())
+        } else {
+            None
+        };
+        if let Some(matrix) = preserved_matrix {
+            brand_md.push_str(&format!("\n\n{matrix}\n"));
+        }
+        if let Some(body) = preserved_body.filter(|s| !s.is_empty()) {
+            brand_md.push_str(&format!("\n\n{preserved_marker}\n{body}\n"));
+        }
+    }
     let tokens_md = render_design_tokens_markdown(selected, &active_mode);
-    let brand_committed = if let Ok(tx) =
-        conn.transaction_with_behavior(TransactionBehavior::Immediate)
-    {
+    let tx_res: Result<(), rusqlite::Error> = (|| {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         for prop in &proposals {
             let prop_json = serde_json::to_string(prop).unwrap_or_else(|_| "{}".into());
             let is_sel = if prop.id == selected.id { 1 } else { 0 };
-            let _ = tx.execute(
-                    "INSERT INTO brand_proposal_snapshots (
-                        id, tenant_id, project_id, proposal_id, proposal_json, theme_modes_json, is_selected, created_at
-                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                    params![
-                        Uuid::new_v4().to_string(),
-                        tenant_id,
-                        req.project_id,
-                        prop.id,
-                        prop_json,
-                        modes_json,
-                        is_sel,
-                        now_ms
-                    ],
-                );
+            tx.execute(
+                "INSERT INTO brand_proposal_snapshots (
+                    id, tenant_id, project_id, proposal_id, proposal_json, theme_modes_json, is_selected, created_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    Uuid::new_v4().to_string(),
+                    tenant_id,
+                    req.project_id,
+                    prop.id,
+                    prop_json,
+                    modes_json,
+                    is_sel,
+                    now_ms
+                ],
+            )?;
         }
-        let _ = upsert_hidden_spec_in_tx(
+        upsert_hidden_spec_in_tx(
             &tx,
             &tenant_id,
             &req.project_id,
             "02_BRAND_IDENTITY",
             &brand_md,
             now_ms,
-        );
-        let _ = upsert_hidden_spec_in_tx(
+        )?;
+        upsert_hidden_spec_in_tx(
             &tx,
             &tenant_id,
             &req.project_id,
             "04_DESIGN_TOKENS",
             &tokens_md,
             now_ms,
-        );
-        tx.commit().is_ok()
-    } else {
-        false
-    };
-    if brand_committed {
-        mirror_hidden_spec_to_workspace(
-            &conn,
-            &tenant_id,
-            &req.project_id,
-            "02_BRAND_IDENTITY",
-            &brand_md,
-        );
-        mirror_hidden_spec_to_workspace(
-            &conn,
-            &tenant_id,
-            &req.project_id,
-            "04_DESIGN_TOKENS",
-            &tokens_md,
+        )?;
+        tx.commit()
+    })();
+    if let Err(err) = tx_res {
+        return err_resp(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            &format!("Failed persisting brand proposals and design tokens: {err}"),
+            None,
+            None,
+            request_id,
         );
     }
+    mirror_hidden_spec_to_workspace(
+        &conn,
+        &tenant_id,
+        &req.project_id,
+        "02_BRAND_IDENTITY",
+        &brand_md,
+    );
+    mirror_hidden_spec_to_workspace(
+        &conn,
+        &tenant_id,
+        &req.project_id,
+        "04_DESIGN_TOKENS",
+        &tokens_md,
+    );
 
     ok_resp(
         BrandProposalsResponseData {
@@ -1024,9 +1585,19 @@ pub async fn handle_post_scan_components(
             );
         }
     };
-    let _ = ensure_v25_tables(&conn);
+    if let Err(err) = ensure_v25_tables(&conn) {
+        return err_resp(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "SCHEMA_NOT_MIGRATED",
+            &format!("Missing V25 hidden_spec_documents table: {err}"),
+            None,
+            None,
+            request_id,
+        );
+    }
     let html_sources: Vec<String> = if req.sketch_htmls.is_empty() {
         load_project_sketch_pages(&conn, &tenant_id, &req.project_id)
+            .0
             .into_iter()
             .map(|p| p.html)
             .collect()
@@ -1054,32 +1625,45 @@ pub async fn handle_post_scan_components(
         .filter(|i| i.selected)
         .map(|i| format!("studio-{}", i.component_kind))
         .collect();
-    let registry_md = render_component_registry_markdown(&req.portal_id, &scan.audit_items);
-    let scan_committed = if let Ok(tx) =
-        conn.transaction_with_behavior(TransactionBehavior::Immediate)
-    {
-        let existing_slugs: Vec<String> = tx
-            .prepare(
+    let mut registry_md = render_component_registry_markdown(&req.portal_id, &scan.audit_items);
+    let existing_07: Option<String> = conn
+        .query_row(
+            "SELECT content_markdown FROM hidden_spec_documents
+             WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '07_COMPONENT_REGISTRY'",
+            params![tenant_id, req.project_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap_or(None);
+    if let Some(prev_07) = existing_07 {
+        let lock_header = "## Stage 3 UX Pattern Lock";
+        if let Some(idx) = prev_07.find(lock_header) {
+            let lock_block = prev_07[idx..].trim();
+            if !lock_block.is_empty() {
+                registry_md.push_str(&format!("\n\n{lock_block}\n"));
+            }
+        }
+    }
+    let tx_res: Result<(), rusqlite::Error> = (|| {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing_slugs: Vec<String> = {
+            let mut stmt = tx.prepare(
                 "SELECT pattern_slug FROM component_patterns
-                     WHERE tenant_id = ?1 AND project_id = ?2 AND portal_id = ?3
-                       AND pattern_slug LIKE 'studio-%'",
-            )
-            .ok()
-            .and_then(|mut stmt| {
-                stmt.query_map(params![tenant_id, req.project_id, req.portal_id], |r| {
-                    r.get::<_, String>(0)
-                })
-                .ok()
-                .map(|rows| rows.flatten().collect())
-            })
-            .unwrap_or_default();
+                 WHERE tenant_id = ?1 AND project_id = ?2 AND portal_id = ?3
+                   AND pattern_slug LIKE 'studio-%'",
+            )?;
+            let rows = stmt.query_map(params![tenant_id, req.project_id, req.portal_id], |r| {
+                r.get::<_, String>(0)
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
         for old_slug in existing_slugs {
             if !selected_slugs.contains(&old_slug) {
-                let _ = tx.execute(
-                        "DELETE FROM component_patterns
-                         WHERE tenant_id = ?1 AND project_id = ?2 AND portal_id = ?3 AND pattern_slug = ?4",
-                        params![tenant_id, req.project_id, req.portal_id, old_slug],
-                    );
+                tx.execute(
+                    "DELETE FROM component_patterns
+                     WHERE tenant_id = ?1 AND project_id = ?2 AND portal_id = ?3 AND pattern_slug = ?4",
+                    params![tenant_id, req.project_id, req.portal_id, old_slug],
+                )?;
             }
         }
         for item in scan.audit_items.iter().filter(|i| i.selected) {
@@ -1089,54 +1673,56 @@ pub async fn handle_post_scan_components(
                 .reason
                 .as_deref()
                 .unwrap_or("Extracted from Phase 1 Sketch");
-            if tx
-                    .execute(
-                        "INSERT INTO component_patterns (
-                            id, tenant_id, project_id, portal_id, pattern_slug, component_name,
-                            source_path, ast_signature_sha256, dedup_marker_sha256, source_revision,
-                            last_sync_source, tokens_snapshot_json, doc_markdown, drift_status,
-                            quarantined_diff_json, revision, created_at, updated_at
-                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'sketch-phase-1', ?7, ?7, 1, 'manual', '{}', ?8, 'synced', '{}', 1, ?9, ?9)
-                        ON CONFLICT(tenant_id, project_id, portal_id, pattern_slug)
-                        DO UPDATE SET doc_markdown = excluded.doc_markdown, revision = revision + 1, updated_at = excluded.updated_at",
-                        params![
-                            Uuid::new_v4().to_string(),
-                            tenant_id,
-                            req.project_id,
-                            req.portal_id,
-                            slug,
-                            item.component_kind,
-                            sig,
-                            doc,
-                            now_ms
-                        ],
-                    )
-                    .is_ok()
-                {
-                    synced_count += 1;
-                }
+            tx.execute(
+                "INSERT INTO component_patterns (
+                    id, tenant_id, project_id, portal_id, pattern_slug, component_name,
+                    source_path, ast_signature_sha256, dedup_marker_sha256, source_revision,
+                    last_sync_source, tokens_snapshot_json, doc_markdown, drift_status,
+                    quarantined_diff_json, revision, created_at, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'sketch-phase-1', ?7, ?7, 1, 'manual', '{}', ?8, 'synced', '{}', 1, ?9, ?9)
+                ON CONFLICT(tenant_id, project_id, portal_id, pattern_slug)
+                DO UPDATE SET doc_markdown = excluded.doc_markdown, revision = revision + 1, updated_at = excluded.updated_at",
+                params![
+                    Uuid::new_v4().to_string(),
+                    tenant_id,
+                    req.project_id,
+                    req.portal_id,
+                    slug,
+                    item.component_kind,
+                    sig,
+                    doc,
+                    now_ms
+                ],
+            )?;
+            synced_count += 1;
         }
-        let _ = upsert_hidden_spec_in_tx(
+        upsert_hidden_spec_in_tx(
             &tx,
             &tenant_id,
             &req.project_id,
             "07_COMPONENT_REGISTRY",
             &registry_md,
             now_ms,
-        );
-        tx.commit().is_ok()
-    } else {
-        false
-    };
-    if scan_committed {
-        mirror_hidden_spec_to_workspace(
-            &conn,
-            &tenant_id,
-            &req.project_id,
-            "07_COMPONENT_REGISTRY",
-            &registry_md,
+        )?;
+        tx.commit()
+    })();
+    if let Err(err) = tx_res {
+        return err_resp(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            &format!("Failed persisting scanned component patterns: {err}"),
+            None,
+            None,
+            request_id,
         );
     }
+    mirror_hidden_spec_to_workspace(
+        &conn,
+        &tenant_id,
+        &req.project_id,
+        "07_COMPONENT_REGISTRY",
+        &registry_md,
+    );
 
     ok_resp(
         ScanComponentsResponseData {
@@ -1202,7 +1788,10 @@ pub async fn handle_get_fe_data_contract(
         .unwrap_or(None);
     let html = html_opt
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(default_representative_fe_contract_html);
+        .unwrap_or_else(|| {
+            let (pages, _) = load_project_sketch_pages(&conn, &tenant_id, &project_id);
+            combine_project_pages_for_fe_contract(&pages)
+        });
     let draft = extract_fe_data_contract(&project_id, &screen_id, &html);
     let draft_ts_source = render_fe_data_contract_ts(&draft);
     let disk_path = if verified.principal.role != "viewer" {
@@ -1412,11 +2001,344 @@ pub async fn handle_post_reveal_specs_folder(
     )
 }
 
+fn normalize_hidden_spec_key(key: &str) -> Option<&'static str> {
+    if let Some((canonical, _)) = CANONICAL_HIDDEN_SPECS.iter().find(|(k, _)| *k == key) {
+        return Some(*canonical);
+    }
+    domain::CanonicalSpecKey::parse_hidden_key(key.trim())
+        .ok()
+        .map(|k| k.hidden_spec_key())
+}
+
 fn spec_title_for_key(key: &str) -> Option<&'static str> {
+    let norm = normalize_hidden_spec_key(key)?;
     CANONICAL_HIDDEN_SPECS
         .iter()
-        .find(|(k, _)| *k == key)
+        .find(|(k, _)| *k == norm)
         .map(|(_, title)| *title)
+}
+
+fn verify_v46_ux_patterns_table(conn: &rusqlite::Connection) -> Result<(), String> {
+    let exists = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_ux_patterns'",
+            [],
+            |_| Ok(true),
+        )
+        .optional()
+        .map_err(|e| format!("Failed verifying project_ux_patterns table: {e}"))?
+        .unwrap_or(false);
+    if !exists {
+        return Err("Missing project_ux_patterns table (requires V46 migration)".to_string());
+    }
+    Ok(())
+}
+
+/// Synthesizes live SQLite-grounded Markdown specifications (`01..09`) instead of static placeholders.
+pub(crate) fn synthesize_project_hidden_spec(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    spec_key: &str,
+    title: &str,
+) -> String {
+    let (project_name, product_brief, project_status) = conn
+        .query_row(
+            "SELECT name, product_brief, status
+             FROM projects
+             WHERE id = ?1 AND tenant_id = ?2 AND trash_deleted_at IS NULL",
+            params![project_id, tenant_id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| {
+            (
+                "Untitled Project".to_string(),
+                "No product brief captured yet.".to_string(),
+                "ACTIVE".to_string(),
+            )
+        });
+
+    // (id, screen_key, title, route_path, node_type, note)
+    let flow_nodes: Vec<(String, String, String, String, String, String)> = conn
+        .prepare(
+            "SELECT id, screen_key, title, route_path, node_type, COALESCE(note, '')
+             FROM flow_nodes
+             WHERE tenant_id = ?1 AND project_id = ?2
+             ORDER BY updated_at ASC
+             LIMIT 64",
+        )
+        .ok()
+        .and_then(|mut stmt| {
+            stmt.query_map(params![tenant_id, project_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                ))
+            })
+            .ok()
+            .map(|it| it.flatten().collect())
+        })
+        .unwrap_or_default();
+
+    // (source_node_id, target_node_id, trigger_event, flow_type)
+    let flow_edges: Vec<(String, String, String, String)> = conn
+        .prepare(
+            "SELECT source_node_id, target_node_id, trigger_event, flow_type
+             FROM flow_edges
+             WHERE tenant_id = ?1 AND project_id = ?2
+             ORDER BY updated_at ASC
+             LIMIT 128",
+        )
+        .ok()
+        .and_then(|mut stmt| {
+            stmt.query_map(params![tenant_id, project_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })
+            .ok()
+            .map(|it| it.flatten().collect())
+        })
+        .unwrap_or_default();
+
+    let mut outgoing_counts: BTreeMap<String, usize> = BTreeMap::new();
+    for (src, _, _, _) in &flow_edges {
+        *outgoing_counts.entry(src.clone()).or_insert(0) += 1;
+    }
+    let popup_nodes: Vec<&(String, String, String, String, String, String)> = flow_nodes
+        .iter()
+        .filter(|(_, _, _, _, ntype, _)| ntype == "modal" || ntype == "action")
+        .collect();
+    let terminal_leaf_nodes: Vec<&(String, String, String, String, String, String)> = flow_nodes
+        .iter()
+        .filter(|(id, _, _, _, _, _)| outgoing_counts.get(id).copied().unwrap_or(0) == 0)
+        .collect();
+
+    let ux_state: Option<(String, String, i64, Option<i64>)> = conn
+        .query_row(
+            "SELECT selected_navigation, patterns_json, revision, locked_at
+             FROM project_ux_patterns
+             WHERE tenant_id = ?1 AND project_id = ?2",
+            params![tenant_id, project_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()
+        .unwrap_or(None);
+
+    let patch_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM screen_artifact_patches WHERE tenant_id = ?1 AND project_id = ?2",
+            params![tenant_id, project_id],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+
+    let components: Vec<(String, String, String)> = conn
+        .prepare(
+            "SELECT component_name, pattern_slug, portal_id
+             FROM component_patterns
+             WHERE tenant_id = ?1 AND project_id = ?2
+             ORDER BY component_name ASC
+             LIMIT 64",
+        )
+        .ok()
+        .and_then(|mut stmt| {
+            stmt.query_map(params![tenant_id, project_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .ok()
+            .map(|it| it.flatten().collect())
+        })
+        .unwrap_or_default();
+
+    let tournament_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM tournament_runs WHERE project_id = ?1",
+            params![project_id],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+
+    let (pages, is_starter) = load_project_sketch_pages(conn, tenant_id, project_id);
+
+    match spec_key {
+        "01_PRODUCT_BRIEF" => format!(
+            "# {title}\n\n- **Project:** {project_name} (`{project_id}`)\n- **Status:** `{project_status}`\n- **Total Screens / Nodes:** {} ({} modal/action popup nodes)\n- **HTML Patch Revisions:** {}\n\n## Product Brief & Problem Statement\n{}\n",
+            flow_nodes.len(),
+            popup_nodes.len(),
+            patch_count,
+            if product_brief.trim().is_empty() {
+                "Derived dynamically from Cognitive Progressive discovery session."
+            } else {
+                product_brief.trim()
+            }
+        ),
+        "02_BRAND_IDENTITY" => {
+            let heritage_count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM heritage_design_packs WHERE tenant_id = ?1",
+                    params![tenant_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            format!(
+                "# {title}\n\n- **Project:** {project_name}\n- **Tournament Explorations Recorded:** {tournament_count}\n- **Heritage Packs in Tenant:** {heritage_count}\n- **Active Page Sketches Analyzed:** {} (starter_fallback={is_starter})\n\n## Aesthetic Direction & Theme Modes\nSemantic CSS tokens govern `light`, `warm`, `dark`, and `dim` surfaces without hardcoded palette drift. Run Stage 2 Taste Discovery + Tournament and Stage 4 Brand Studio to refine contrast-checked token presets.\n",
+                pages.len()
+            )
+        }
+        "03_UX_FLOW" => {
+            let mut out = format!(
+                "# {title}\n\n- **Screens & Popups:** {} total nodes ({} popup/modal nodes)\n- **Transitions:** {} directed E2E edges\n- **Terminal Leaf Nodes (0 outgoing edges):** {}\n\n## Screen Inventory\n",
+                flow_nodes.len(),
+                popup_nodes.len(),
+                flow_edges.len(),
+                terminal_leaf_nodes.len()
+            );
+            if flow_nodes.is_empty() {
+                out.push_str("- Default entry screen `/` awaiting E2E userflow nodes.\n");
+            } else {
+                for (id, key, ntitle, route, ntype, note) in &flow_nodes {
+                    let deg = outgoing_counts.get(id).copied().unwrap_or(0);
+                    out.push_str(&format!(
+                        "- `{key}` **{}** (`{route}`, `{ntype}`, outgoing={deg}){}\n",
+                        ntitle,
+                        if note.trim().is_empty() {
+                            String::new()
+                        } else {
+                            format!(" — {}", note.trim())
+                        }
+                    ));
+                }
+            }
+            out.push_str("\n## E2E Edge Transitions\n");
+            for (src, dst, trig, ftype) in &flow_edges {
+                out.push_str(&format!("- `{src}` --[{trig} / {ftype}]--> `{dst}`\n"));
+            }
+            out
+        }
+        "04_DESIGN_TOKENS" => format!(
+            "# {title}\n\n- **Project:** {project_name}\n- **Token Contrast Target:** WCAG AA (>= 4.5:1 body, >= 3:1 UI controls)\n- **Semantic Tokens:** `--bg-canvas`, `--bg-surface`, `--bg-elevated`, `--text-primary`, `--text-secondary`, `--border-default`, `--action-primary`, `--action-primary-fg`\n\n## Sandboxed Interactive Motion Policy\nDeclarative `data-cowok-motion` attributes (`reveal`, `stagger`, `tilt`, `spotlight`, `beam`, `marquee`, `counter`, `tabs`, `accordion`, `pricing-toggle`, `modal-open`) and `<canvas>` elements operate cleanly under zero inline `<script>` / `on*=` stripping.\n"
+        ),
+        "05_SCREEN_SPECS" => {
+            let mut out = format!("# {title}\n\nSynthesized from {} project sketch/live pages:\n\n", pages.len());
+            for page in &pages {
+                let role = if page.page_role.trim().is_empty() {
+                    "screen"
+                } else {
+                    page.page_role.trim()
+                };
+                out.push_str(&format!(
+                    "### {} (`{}`)\n- **Role:** `{role}`\n- **Rendered Payload:** {} bytes\n\n",
+                    page.title,
+                    page.screen_id,
+                    page.html.len()
+                ));
+            }
+            out
+        }
+        "06_DATA_CONTRACT" => {
+            let combined = combine_project_pages_for_fe_contract(&pages);
+            let draft = extract_fe_data_contract(project_id, "default", &combined);
+            let ts_source = render_fe_data_contract_ts(&draft);
+            format!(
+                "# {title}\n\n- **Boundary Policy:** `{}`\n- **ViewModel Fields Extracted:** {}\n- **User Action Triggers:** {}\n\n```ts\n{}\n```\n",
+                draft.boundary_notice,
+                draft.view_model_fields.len(),
+                draft.action_inputs.len(),
+                ts_source.trim()
+            )
+        }
+        "07_COMPONENT_REGISTRY" => {
+            let (nav_shell, ux_patterns_md) = match &ux_state {
+                Some((nav, json_str, rev, locked_at)) => {
+                    let parsed: Vec<UxPatternItemDto> =
+                        serde_json::from_str(json_str).unwrap_or_default();
+                    let list = if parsed.is_empty() {
+                        "- No custom UX patterns locked yet.".to_string()
+                    } else {
+                        parsed
+                            .iter()
+                            .map(|p| {
+                                format!(
+                                    "- [{}] **{}** (`{}` / `{}`){}",
+                                    if p.locked { "x" } else { " " },
+                                    p.name,
+                                    p.pattern_id,
+                                    p.category,
+                                    if p.rationale.trim().is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!(" — {}", p.rationale.trim())
+                                    }
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    };
+                    (
+                        format!(
+                            "`{nav}` (rev {rev}, {})",
+                            if locked_at.is_some() { "LOCKED" } else { "DRAFT" }
+                        ),
+                        list,
+                    )
+                }
+                None => (
+                    "`Sidebar + Contextual Topbar` (default, unlocked)".to_string(),
+                    "- Run Stage 3 **UX Pattern Lock** to confirm navigation shell & reusable overlay/list patterns.".to_string(),
+                ),
+            };
+            let comp_lines = if components.is_empty() {
+                "- No scanned component patterns persisted yet.".to_string()
+            } else {
+                components
+                    .iter()
+                    .map(|(name, slug, portal)| format!("- **{name}** (`{slug}`, portal `{portal}`)"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            format!(
+                "# {title}\n\n- **Locked Navigation Shell:** {nav_shell}\n\n## Stage 3 UX Pattern Lock\n{ux_patterns_md}\n\n## Component Patterns ({})\n{comp_lines}\n",
+                components.len()
+            )
+        }
+        "08_INTERACTION_STATES" => format!(
+            "# {title}\n\n- **Required Sub-States per Screen:** `DEFAULT`, `EMPTY`, `LOADING`, `ERROR`\n- **Graph Screen Count:** {}\n- **Popup / Modal Nodes Tracked:** {}\n- **Interactive Sandbox Navigation:** `data-cowok-nav=\"<screen_id_or_route>\"` dispatches `NAVIGATE_SCREEN` safely across sandbox boundaries.\n",
+            flow_nodes.len(),
+            popup_nodes.len()
+        ),
+        _ => format!(
+            "# {title}\n\n- **Project:** {project_name} (`{project_id}`)\n- **E2E Nodes Verified:** {} screens/popups, {} transitions\n- **Terminal Leaf Closure:** {} node(s) terminate the flow without dangling dead-ends\n- **Tournament Runs:** {tournament_count}\n- **UX Pattern Lock:** {}\n",
+            flow_nodes.len(),
+            flow_edges.len(),
+            terminal_leaf_nodes.len(),
+            if ux_state.as_ref().and_then(|s| s.3).is_some() {
+                "Locked"
+            } else {
+                "Pending Stage 3 confirmation"
+            }
+        ),
+    }
 }
 
 /// `GET /api/v1/cognitive/hidden-specs?projectId=...`
@@ -1451,7 +2373,16 @@ pub async fn handle_get_hidden_specs(
             );
         }
     };
-    let _ = ensure_v25_tables(&conn);
+    if let Err(err) = ensure_v25_tables(&conn) {
+        return err_resp(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "SCHEMA_NOT_MIGRATED",
+            &format!("Missing V25 hidden_spec_documents table: {err}"),
+            None,
+            None,
+            request_id,
+        );
+    }
 
     let mut stored: BTreeMap<String, (i64, String, String, i64)> = BTreeMap::new();
     if let Ok(mut stmt) = conn.prepare(
@@ -1487,7 +2418,8 @@ pub async fn handle_get_hidden_specs(
                     updated_at: *ts,
                 }
             } else {
-                let default_md = format!("# {title}\n\nAuto-synced hidden specification.\n");
+                let default_md =
+                    synthesize_project_hidden_spec(&conn, &tenant_id, &project_id, key, title);
                 HiddenSpecDocumentDto {
                     spec_key: (*key).to_string(),
                     title: (*title).to_string(),
@@ -1524,7 +2456,7 @@ pub async fn handle_put_hidden_spec(
     if let Err(resp) = enforce_max_body_bytes(&body, &request_id) {
         return resp;
     }
-    let req: PutHiddenSpecRequest = match serde_json::from_slice(&body) {
+    let mut req: PutHiddenSpecRequest = match serde_json::from_slice(&body) {
         Ok(r) => r,
         Err(e) => {
             return err_resp(
@@ -1537,6 +2469,17 @@ pub async fn handle_put_hidden_spec(
             );
         }
     };
+    let Some(canonical_hidden_key) = normalize_hidden_spec_key(&req.spec_key) else {
+        return err_resp(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_REQUEST",
+            "specKey must be a canonical 01..09 specification key",
+            Some("specKey"),
+            None,
+            request_id,
+        );
+    };
+    req.spec_key = canonical_hidden_key.to_string();
     let Some(title) = spec_title_for_key(&req.spec_key) else {
         return err_resp(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -1570,8 +2513,16 @@ pub async fn handle_put_hidden_spec(
             );
         }
     };
-    let _ = ensure_v25_tables(&conn);
-
+    if let Err(err) = ensure_v25_tables(&conn) {
+        return err_resp(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "SCHEMA_NOT_MIGRATED",
+            &format!("Missing V25 hidden_spec_documents table: {err}"),
+            None,
+            None,
+            request_id,
+        );
+    }
     let now_ms = Utc::now().timestamp_millis();
     let sha = compute_sha256_hex(req.content_markdown.as_bytes());
     let tx = match conn.transaction_with_behavior(TransactionBehavior::Immediate) {
@@ -1635,7 +2586,16 @@ pub async fn handle_put_hidden_spec(
             now_ms
         ],
     );
-    if exec_res.is_err() || tx.commit().is_err() {
+    let sync_res = exec_res.and_then(|_| {
+        sync_project_specs_in_tx(
+            &tx,
+            &req.project_id,
+            &req.spec_key,
+            &req.content_markdown,
+            now_ms,
+        )
+    });
+    if sync_res.is_err() || tx.commit().is_err() {
         return err_resp(
             StatusCode::INTERNAL_SERVER_ERROR,
             "INTERNAL_ERROR",
@@ -1661,6 +2621,321 @@ pub async fn handle_put_hidden_spec(
             revision: next_rev,
             content_sha256: sha,
             content_markdown: req.content_markdown,
+            updated_at: now_ms,
+        },
+        request_id,
+    )
+}
+
+/// `GET /api/v1/cognitive/ux-patterns?projectId=...`
+pub async fn handle_get_ux_patterns(
+    State(state): State<DaemonAppState>,
+    headers: HeaderMap,
+    caller: Option<Extension<VerifiedLegacyIngress>>,
+    RawQuery(raw_query): RawQuery,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let verified = match require_caller(caller.as_ref().map(|e| &e.0), &headers, &request_id) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let qp = parse_query_map(raw_query.as_deref());
+    let project_id = qp.get("projectId").cloned().unwrap_or_default();
+    let tenant_id =
+        match resolve_tenant_for_project(&state, &project_id, &headers, verified, &request_id) {
+            Ok(t) => t,
+            Err(resp) => return resp,
+        };
+    let conn = match state.registry.pool().connection() {
+        Ok(c) => c,
+        Err(_) => {
+            return err_resp(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "STORAGE_BUSY",
+                "Storage connection unavailable",
+                None,
+                None,
+                request_id,
+            );
+        }
+    };
+    if let Err(err) = verify_v46_ux_patterns_table(&conn) {
+        return err_resp(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "SCHEMA_NOT_MIGRATED",
+            &err,
+            None,
+            None,
+            request_id,
+        );
+    }
+
+    let row: Option<(String, String, i64, Option<i64>, i64)> = conn
+        .query_row(
+            "SELECT selected_navigation, patterns_json, revision, locked_at, updated_at
+             FROM project_ux_patterns
+             WHERE tenant_id = ?1 AND project_id = ?2",
+            params![tenant_id, project_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()
+        .unwrap_or(None);
+
+    let dto = match row {
+        Some((selected_navigation, patterns_json, revision, locked_at, updated_at)) => {
+            let patterns: Vec<UxPatternItemDto> =
+                serde_json::from_str(&patterns_json).unwrap_or_default();
+            UxPatternsStateDto {
+                project_id,
+                selected_navigation: if selected_navigation.trim().is_empty() {
+                    "Sidebar + Contextual Topbar".to_string()
+                } else {
+                    selected_navigation
+                },
+                patterns,
+                revision,
+                locked_at,
+                updated_at,
+            }
+        }
+        None => UxPatternsStateDto {
+            project_id,
+            selected_navigation: "Sidebar + Contextual Topbar".to_string(),
+            patterns: Vec::new(),
+            revision: 0,
+            locked_at: None,
+            updated_at: 0,
+        },
+    };
+    ok_resp(dto, request_id)
+}
+
+/// `PUT /api/v1/cognitive/ux-patterns` — persists Stage 3 UX pattern lock to V35 SQLite table.
+pub async fn handle_put_ux_patterns(
+    State(state): State<DaemonAppState>,
+    headers: HeaderMap,
+    caller: Option<Extension<VerifiedLegacyIngress>>,
+    body: Bytes,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let verified = match require_caller(caller.as_ref().map(|e| &e.0), &headers, &request_id) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = require_write_role(verified, &request_id) {
+        return resp;
+    }
+    if let Err(resp) = enforce_max_body_bytes(&body, &request_id) {
+        return resp;
+    }
+    let req: PutUxPatternsRequest = match serde_json::from_slice(&body) {
+        Ok(r) => r,
+        Err(e) => {
+            return err_resp(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_REQUEST",
+                &format!("Invalid UX patterns payload: {e}"),
+                Some("body"),
+                None,
+                request_id,
+            );
+        }
+    };
+    let selected_navigation = req.selected_navigation.trim().to_string();
+    if selected_navigation.is_empty() || selected_navigation.len() > 160 {
+        return err_resp(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_REQUEST",
+            "selectedNavigation must be between 1 and 160 characters",
+            Some("selectedNavigation"),
+            None,
+            request_id,
+        );
+    }
+    let tenant_id = match resolve_tenant_for_project(
+        &state,
+        &req.project_id,
+        &headers,
+        verified,
+        &request_id,
+    ) {
+        Ok(t) => t,
+        Err(resp) => return resp,
+    };
+    let mut conn = match state.registry.pool().connection() {
+        Ok(c) => c,
+        Err(_) => {
+            return err_resp(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "STORAGE_BUSY",
+                "Storage connection unavailable",
+                None,
+                None,
+                request_id,
+            );
+        }
+    };
+    if let Err(err) = verify_v46_ux_patterns_table(&conn) {
+        return err_resp(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "SCHEMA_NOT_MIGRATED",
+            &err,
+            None,
+            None,
+            request_id,
+        );
+    }
+
+    if let Err(err) = ensure_v25_tables(&conn) {
+        return err_resp(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "SCHEMA_NOT_MIGRATED",
+            &format!("Missing V25 hidden_spec_documents table: {err}"),
+            None,
+            None,
+            request_id,
+        );
+    }
+
+    let now_ms = Utc::now().timestamp_millis();
+    let patterns_json = serde_json::to_string(&req.patterns).unwrap_or_else(|_| "[]".into());
+    let has_locked = req.patterns.iter().any(|p| p.locked);
+    let locked_at = if has_locked { Some(now_ms) } else { None };
+    let lock_section_header = "## Stage 3 UX Pattern Lock";
+    let locked_list = if req.patterns.is_empty() {
+        "- No custom UX patterns configured.".to_string()
+    } else {
+        req.patterns
+            .iter()
+            .map(|p| {
+                format!(
+                    "- [{}] **{}** (`{}` / `{}`){}",
+                    if p.locked { "x" } else { " " },
+                    p.name,
+                    p.pattern_id,
+                    p.category,
+                    if p.rationale.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!(" — {}", p.rationale.trim())
+                    }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let tx_outcome: Result<(i64, String), rusqlite::Error> = (|| {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current_rev: i64 = tx
+            .query_row(
+                "SELECT revision FROM project_ux_patterns WHERE tenant_id = ?1 AND project_id = ?2",
+                params![tenant_id, req.project_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        let next_rev = current_rev + 1;
+        tx.execute(
+            "INSERT INTO project_ux_patterns (
+                tenant_id, project_id, patterns_json, selected_navigation, revision, locked_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            ON CONFLICT(tenant_id, project_id)
+            DO UPDATE SET patterns_json = excluded.patterns_json,
+                          selected_navigation = excluded.selected_navigation,
+                          revision = excluded.revision,
+                          locked_at = excluded.locked_at,
+                          updated_at = excluded.updated_at",
+            params![
+                tenant_id,
+                req.project_id,
+                patterns_json,
+                selected_navigation,
+                next_rev,
+                locked_at,
+                now_ms
+            ],
+        )?;
+
+        let stage3_block = format!(
+            "{lock_section_header}\n- **Locked Navigation Shell:** `{selected_navigation}` (rev {next_rev}, {})\n{locked_list}\n",
+            if locked_at.is_some() { "LOCKED" } else { "DRAFT" }
+        );
+        let existing_07: Option<(String, i64)> = tx
+            .query_row(
+                "SELECT content_markdown, revision FROM hidden_spec_documents
+                 WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '07_COMPONENT_REGISTRY'",
+                params![tenant_id, req.project_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let synced_07_md = match existing_07 {
+            Some((prev_md, _)) => {
+                let base = if let Some(idx) = prev_md.find(lock_section_header) {
+                    prev_md[..idx].trim_end().to_string()
+                } else {
+                    prev_md.trim_end().to_string()
+                };
+                format!("{base}\n\n{stage3_block}")
+            }
+            None => {
+                let synth = synthesize_project_hidden_spec(
+                    &tx,
+                    &tenant_id,
+                    &req.project_id,
+                    "07_COMPONENT_REGISTRY",
+                    "07 · Component Registry",
+                );
+                let base = if let Some(idx) = synth.find(lock_section_header) {
+                    synth[..idx].trim_end().to_string()
+                } else {
+                    synth.trim_end().to_string()
+                };
+                format!("{base}\n\n{stage3_block}")
+            }
+        };
+        upsert_hidden_spec_in_tx(
+            &tx,
+            &tenant_id,
+            &req.project_id,
+            "07_COMPONENT_REGISTRY",
+            &synced_07_md,
+            now_ms,
+        )?;
+        tx.commit()?;
+        Ok((next_rev, synced_07_md))
+    })();
+
+    let (next_rev, synced_07_md) = match tx_outcome {
+        Ok(v) => v,
+        Err(err) => {
+            return err_resp(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                &format!(
+                    "Failed to persist UX patterns and 07_COMPONENT_REGISTRY atomically: {err}"
+                ),
+                None,
+                None,
+                request_id,
+            );
+        }
+    };
+    mirror_hidden_spec_to_workspace(
+        &conn,
+        &tenant_id,
+        &req.project_id,
+        "07_COMPONENT_REGISTRY",
+        &synced_07_md,
+    );
+
+    ok_resp(
+        UxPatternsStateDto {
+            project_id: req.project_id,
+            selected_navigation,
+            patterns: req.patterns,
+            revision: next_rev,
+            locked_at,
             updated_at: now_ms,
         },
         request_id,
@@ -1818,7 +3093,16 @@ pub async fn handle_get_heritage_packs(
             );
         }
     };
-    let _ = ensure_v25_tables(&conn);
+    if let Err(err) = ensure_v25_tables(&conn) {
+        return err_resp(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "SCHEMA_NOT_MIGRATED",
+            &format!("Missing V25 hidden_spec_documents table: {err}"),
+            None,
+            None,
+            request_id,
+        );
+    }
     let tenant_id = verified.principal.tenant_id.trim().to_string();
     let mut packs = Vec::new();
     let mut seen_ids = HashSet::new();
@@ -1983,7 +3267,16 @@ pub async fn handle_post_heritage_pack(
             );
         }
     };
-    let _ = ensure_v25_tables(&conn);
+    if let Err(err) = ensure_v25_tables(&conn) {
+        return err_resp(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "SCHEMA_NOT_MIGRATED",
+            &format!("Missing V25 hidden_spec_documents table: {err}"),
+            None,
+            None,
+            request_id,
+        );
+    }
     let tx = match conn.transaction_with_behavior(TransactionBehavior::Immediate) {
         Ok(t) => t,
         Err(_) => {
@@ -2081,6 +3374,10 @@ pub fn build_cognitive_studio_router() -> Router<DaemonAppState> {
         .route(
             "/api/v1/cognitive/hidden-specs",
             get(handle_get_hidden_specs).put(handle_put_hidden_spec),
+        )
+        .route(
+            "/api/v1/cognitive/ux-patterns",
+            get(handle_get_ux_patterns).put(handle_put_ux_patterns),
         )
         .route(
             "/api/v1/cognitive/heritage-packs",

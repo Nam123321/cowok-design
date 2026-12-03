@@ -1,0 +1,43 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "name": "io.cowok/design-craft",
+  "title": "Design Craft Operating Kit MCP Server",
+  "description": "Standalone Cognitive Progressive Design & Presentation Operating Kit MCP Server (22 flat verb-first agentskills.io skills, 16 MIT Craft Lessons, 5 Agents, and 14 typed Builder/QC tools).",
+  "version": "1.0.0",
+  "repository": {
+    "url": "https://github.com/cowok-ai/design-craft",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "design-craft",
+      "version": "1.0.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "runtimeHint": "npx",
+      "packageArguments": [
+        { "type": "positional", "value": "design-craft-mcp" }
+      ],
+      "environmentVariables": [
+        {
+          "name": "DESIGN_CRAFT_ROOT",
+          "description": "Optional workspace root directory enforced by the Zero-Trust Path Jail",
+          "isRequired": false
+        },
+        {
+          "name": "COWOK_PLUGIN_HOST",
+          "description": "Host attribution channel (claude_code, cursor, codex, antigravity, cowok_ai, cli)",
+          "isRequired": false
+        }
+      ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "http://127.0.0.1:4170/mcp"
+    }
+  ]
+}

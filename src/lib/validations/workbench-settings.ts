@@ -66,6 +66,10 @@ export const DoctorModelOptionSchema = z.object({
   label: z.string(),
   providerId: z.string().optional(),
   recommended: z.boolean().optional().default(false),
+  contextWindow: z.number().int().positive().nullable().optional(),
+  supportedEfforts: z.array(z.string()).optional().default([]),
+  defaultEffort: z.string().nullable().optional(),
+  source: z.string().nullable().optional(),
 });
 
 export const QuotaWindowSchema = z.object({
@@ -77,6 +81,18 @@ export const QuotaWindowSchema = z.object({
   windowMinutes: z.number().nullable().optional(),
   resetPassed: z.boolean().optional().default(false),
 });
+
+export const QuotaGroupBucketSchema = z.object({
+  id: z.string(),
+  groupName: z.string(),
+  windowType: z.enum(["FIVE_HOUR", "WEEKLY", "MONTHLY"]),
+  remainingPercent: z.number(),
+  usedPercent: z.number(),
+  resetsAt: z.string().nullable().optional(),
+  resetsAtEpochMs: z.number().nullable().optional(),
+  resetPassed: z.boolean().optional().default(false),
+});
+export type QuotaGroupBucketDto = z.infer<typeof QuotaGroupBucketSchema>;
 
 export const ProviderUsageDtoSchema = z.object({
   id: z.string(),
@@ -91,7 +107,16 @@ export const ProviderUsageDtoSchema = z.object({
   checkedAtEpochMs: z.number(),
   fiveHour: QuotaWindowSchema.nullable().optional(),
   weekly: QuotaWindowSchema.nullable().optional(),
+  complianceLane: z.string().nullable().optional(),
+  complianceNote: z.string().nullable().optional(),
   models: z.array(DoctorModelOptionSchema).optional().default([]),
+  quotaGroups: z.array(QuotaGroupBucketSchema).optional(),
+  quotaSource: z.string().nullable().optional(),
+  quotaStatus: z.string().nullable().optional(),
+  profileKey: z.string().nullable().optional(),
+  cacheAgeSeconds: z.number().int().nonnegative().nullable().optional(),
+  ttlSeconds: z.number().int().positive().nullable().optional(),
+  switchEpoch: z.number().int().nonnegative().nullable().optional(),
 });
 
 export const DoctorUsageResponseSchema = z.object({
@@ -169,6 +194,7 @@ export const VerifyProviderKeyResponseSchema = z.object({
   credentialRef: z.string(),
   liveProbed: z.boolean().optional(),
   httpStatus: z.number().optional(),
+  discoveredModels: z.array(DoctorModelOptionSchema).optional().default([]),
 });
 
 export const VaultKeyDtoSchema = z.object({

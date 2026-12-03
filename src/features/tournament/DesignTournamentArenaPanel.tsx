@@ -94,8 +94,29 @@ export const VariantOptionTabs: React.FC<{
   );
 };
 
-export const RubricSummaryBar: React.FC<{ summary: BlindRubricSummary }> = ({ summary }) => {
+export const RubricSummaryBar: React.FC<{
+  summary: BlindRubricSummary;
+  generationMode?: "live_llm" | "offline_structural" | "hybrid";
+  variants?: ReadonlyArray<GeneratedVariant>;
+}> = ({ summary, generationMode, variants }) => {
   const { t } = useTranslation();
+  const modeLabel =
+    generationMode === "live_llm"
+      ? t("tournament.modeLiveLlm", "Live AI · 4 phương án thật")
+      : generationMode === "hybrid"
+        ? t("tournament.modeHybrid", "AI + Khung cấu trúc")
+        : generationMode === "offline_structural"
+          ? t("tournament.modeOffline", "Khung cấu trúc ngoại tuyến")
+          : null;
+  const audited = (variants ?? []).map((v) => v.qcAudit).filter((a): a is NonNullable<typeof a> => Boolean(a));
+  const qcAvg = audited.length > 0 ? Math.round(audited.reduce((acc, a) => acc + a.score, 0) / audited.length) : null;
+  const qcContrastOk = audited.filter((a) => a.contrastPassed).length;
+  const qcRepairedCount = audited.filter((a) => a.repaired).length;
+  const qcSummaryText =
+    qcAvg !== null
+      ? `QC Verifier: ${qcAvg}/100 · WCAG AA ${qcContrastOk}/${audited.length}${qcRepairedCount > 0 ? ` · R2 tự sửa ${qcRepairedCount}` : ""}`
+      : null;
+  const qcAllPassed = audited.length > 0 && qcContrastOk === audited.length && qcAvg !== null && qcAvg >= 80;
   return (
     <div
       data-testid="tournament-rubric-summary"
@@ -105,10 +126,54 @@ export const RubricSummaryBar: React.FC<{ summary: BlindRubricSummary }> = ({ su
         border: "1px solid var(--border-default)", fontSize: "12px",
       }}
     >
-      <span style={{ color: "var(--text-primary)", fontWeight: FONT_MEDIUM }}>
-        {t("tournament.blindJudgeSummary", "Đánh giá mù hai chiều gợi ý")}:{" "}
-        <strong>{summary.recommendedDisplayLabel}</strong>
-      </span>
+      <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+        <span style={{ color: "var(--text-primary)", fontWeight: FONT_MEDIUM }}>
+          {t("tournament.blindJudgeSummary", "Đánh giá mù hai chiều gợi ý")}:{" "}
+          <strong>{summary.recommendedDisplayLabel}</strong>
+        </span>
+        {modeLabel && (
+          <span
+            data-testid="tournament-generation-mode-badge"
+            style={{
+              padding: "2px 8px",
+              borderRadius: "var(--radius-pill)",
+              fontSize: "10.5px",
+              fontWeight: FONT_SEMIBOLD,
+              backgroundColor:
+                generationMode === "live_llm"
+                  ? "var(--state-success-soft)"
+                  : generationMode === "hybrid"
+                    ? "var(--state-info-soft)"
+                    : "var(--state-warning-soft)",
+              color:
+                generationMode === "live_llm"
+                  ? "var(--state-success)"
+                  : generationMode === "hybrid"
+                    ? "var(--state-info)"
+                    : "var(--state-warning)",
+            }}
+          >
+            {modeLabel}
+          </span>
+        )}
+        {qcSummaryText && (
+          <span
+            data-testid="tournament-qc-verifier-badge"
+            title={audited.flatMap((a) => a.issues).slice(0, 6).join(" | ") || "Đã vượt qua kiểm định tương phản WCAG AA & Responsive"}
+            style={{
+              padding: "2px 8px",
+              borderRadius: "var(--radius-pill)",
+              fontSize: "10.5px",
+              fontWeight: FONT_SEMIBOLD,
+              backgroundColor: qcAllPassed ? "var(--state-success-soft)" : "var(--state-warning-soft)",
+              color: qcAllPassed ? "var(--state-success)" : "var(--state-warning)",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {qcSummaryText}
+          </span>
+        )}
+      </div>
       <span style={{ color: "var(--text-muted)", fontSize: "11.5px" }}>
         {summary.allPairsSwapConsistent
           ? t("tournament.swapConsistent", "Kết quả nhất quán khi đảo vị trí so sánh")
@@ -199,7 +264,7 @@ export const DesignTournamentArenaPanel: React.FC<DesignTournamentArenaPanelProp
       {state.run && state.activeVariant && state.compareVariant && (
         <>
           <VariantOptionTabs variants={state.run.variants} selectedId={state.selectedVariantId} recommendedId={state.run.rubricSummary.recommendedVariantId} onSelect={state.switchActiveVariant} />
-          <RubricSummaryBar summary={state.run.rubricSummary} />
+          <RubricSummaryBar summary={state.run.rubricSummary} generationMode={state.run.generationMode} variants={state.run.variants} />
           <BlindWipeSliderBar leftVariant={state.activeVariant} rightVariant={state.compareVariant} viewportMode={state.viewportMode} onViewportModeChange={state.setViewportMode} allVariants={state.run.variants} onCompareVariantChange={state.setCompareVariantId} onSelectVariant={state.switchActiveVariant} />
           <CrossVariantBorrowForm activeVariant={state.activeVariant} donorVariants={donorVariants} isCommitting={state.isCommitting} onConfirm={(payload) => void state.confirmSelection(payload)} onFocusSubChat={props.onFocusSubChat} />
           <CrystallizeActionButton key={state.run.runId} defaultName={state.prompt.slice(0, MAX_PACKAGE_NAME_LEN) || t("tournament.defaultPackageName", "Mẫu giao diện mới")} isCrystallizing={state.isCrystallizing} onCrystallize={(kind, name) => void state.crystallizeWinner(kind, name)} />

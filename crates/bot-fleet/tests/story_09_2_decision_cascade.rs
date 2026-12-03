@@ -6,8 +6,8 @@ use std::time::Instant;
 use axum::{routing::post, Json, Router};
 use bot_fleet::{
     detect_verdict_oscillation, egress_guard, evaluate_rubric_pairwise_with_judge, ByokCredential,
-    DecisionCascadeClient, DecisionCascadeError, DrDeHookResult, EGRESS_MAX_CONTEXT_BYTES,
-    EGRESS_MAX_PROMPT_BYTES,
+    DecisionCascadeClient, DecisionCascadeError, DecisionModelId, DecisionPolicy, DrDeHookResult,
+    EGRESS_MAX_CONTEXT_BYTES, EGRESS_MAX_PROMPT_BYTES,
 };
 use domain::decision::{
     CascadeStage, ConfidenceKind, DecisionCandidate, DecisionRouteInput, DecisionTier,
@@ -130,10 +130,13 @@ async fn ac01_external_gemini_and_typesafe_jev_read_vault_and_strip_raw_logprobs
         addr.port()
     );
     let client = DecisionCascadeClient::new()
+        .with_decision_policy(DecisionPolicy::third_party(
+            DecisionModelId::GeminiDecision1,
+        ))
         .with_allow_loopback_for_test(true)
         .with_vault_lookup(Arc::new(move |_tenant| {
             vec![ByokCredential {
-                provider_id: "gemini".to_string(),
+                provider_id: "gemini_decision_1".to_string(),
                 api_key: Zeroizing::new(["AIza", "SyFakeTestKey12345678901234567890"].concat()),
                 endpoint_url: Some(endpoint.clone()),
                 model_id: Some("gemini-decision-1".to_string()),
@@ -163,6 +166,65 @@ async fn ac01_external_gemini_and_typesafe_jev_read_vault_and_strip_raw_logprobs
     assert_eq!(out.tier_used, DecisionTier::GeminiDecision1);
     assert_eq!(out.confidence_kind, ConfidenceKind::ModelVerdict);
     assert_zero_floats_in_json(&serde_json::to_value(&out).unwrap());
+
+    // Verify native Gemini Decisions API /answers/verdict/choice format strips calibrated floats cleanly
+    let decisions_app = Router::new().route(
+        "/v1beta/decisions",
+        post(|| async {
+            Json(json!({
+                "answers": {
+                    "verdict": {
+                        "type": "choice",
+                        "choice": "ROUTE_MOTION_SKILL",
+                        "confidence": 0.9986,
+                        "probabilities": { "ROUTE_MOTION_SKILL": 0.9986, "ROUTE_CRAFT_SKILL": 0.0014 }
+                    }
+                },
+                "usage": { "total_tokens": 140, "total_output_tokens": 0 }
+            }))
+        }),
+    );
+    let d_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let d_addr = d_listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(d_listener, decisions_app).await;
+    });
+    let d_endpoint = format!("http://127.0.0.1:{}/v1beta/decisions", d_addr.port());
+    let d_client = DecisionCascadeClient::new()
+        .with_decision_policy(DecisionPolicy::third_party(
+            DecisionModelId::GeminiDecision1,
+        ))
+        .with_allow_loopback_for_test(true)
+        .with_vault_lookup(Arc::new(move |_| {
+            vec![ByokCredential {
+                provider_id: "gemini_decision_1".to_string(),
+                api_key: Zeroizing::new(["AIza", "SyFakeDecisionsKey1234567890123"].concat()),
+                endpoint_url: Some(d_endpoint.clone()),
+                model_id: Some("gemini-decision-1".to_string()),
+            }]
+        }));
+    let mut d_in = input.clone();
+    d_in.candidates = vec![
+        DecisionCandidate {
+            id: "c1".into(),
+            label: "ROUTE_MOTION_SKILL".into(),
+            text: "Kinetic motion recipe".into(),
+            de_score_bps: 7_500,
+        },
+        DecisionCandidate {
+            id: "c2".into(),
+            label: "ROUTE_CRAFT_SKILL".into(),
+            text: "Standard CRUD screen".into(),
+            de_score_bps: 7_400,
+        },
+    ];
+    let d_out = d_client
+        .route("tenant-alpha", &d_in)
+        .await
+        .expect("decisions API payload must resolve cleanly");
+    assert_eq!(d_out.verdict_label, "ROUTE_MOTION_SKILL");
+    assert_eq!(d_out.tier_used, DecisionTier::GeminiDecision1);
+    assert_zero_floats_in_json(&serde_json::to_value(&d_out).unwrap());
 }
 
 #[tokio::test]
@@ -679,10 +741,13 @@ async fn f04_egress_guard_4kib_cap_expanded_secret_regexes_vault_redaction_and_c
         addr.port()
     );
     let client = DecisionCascadeClient::new()
+        .with_decision_policy(DecisionPolicy::third_party(
+            DecisionModelId::GeminiDecision1,
+        ))
         .with_allow_loopback_for_test(true)
         .with_vault_lookup(Arc::new(move |_| {
             vec![ByokCredential {
-                provider_id: "gemini".to_string(),
+                provider_id: "gemini_decision_1".to_string(),
                 api_key: Zeroizing::new(vault_key_for_lookup.clone()),
                 endpoint_url: Some(endpoint.clone()),
                 model_id: Some("gemini-decision-1".to_string()),
@@ -791,10 +856,13 @@ async fn f05_oversized_external_response_exceeding_256kib_falls_back_to_tier3() 
         addr.port()
     );
     let client = DecisionCascadeClient::new()
+        .with_decision_policy(DecisionPolicy::third_party(
+            DecisionModelId::GeminiDecision1,
+        ))
         .with_allow_loopback_for_test(true)
         .with_vault_lookup(Arc::new(move |_| {
             vec![ByokCredential {
-                provider_id: "gemini".to_string(),
+                provider_id: "gemini_decision_1".to_string(),
                 api_key: Zeroizing::new(["AIza", "SyOversizedTestKey12345678901234"].concat()),
                 endpoint_url: Some(endpoint.clone()),
                 model_id: Some("gemini-decision-1".to_string()),

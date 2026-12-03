@@ -152,13 +152,20 @@ export class SsotRegistryApiClient extends HarnessDaemonTransport {
     input: SkillRouteRequest
   ): Promise<SsotSdkOutcome<SkillRouteResponse>> {
     const validated = SkillRouteRequestSchema.parse(input);
+    const effectivePortalId =
+      validated.portalId ??
+      (validated.surface === "landing"
+        ? "MarketingWeb"
+        : validated.surface === "presentation"
+          ? "Presentation"
+          : "DeveloperPortal");
     return this.executeValidated(
       "/api/v1/skills/route",
       {
         method: "POST",
         body: JSON.stringify(validated),
       },
-      validated.portalId,
+      effectivePortalId,
       SkillRouteResponseSchema
     );
   }

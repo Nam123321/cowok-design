@@ -16,8 +16,9 @@ export const NODE_HEIGHT = 140;
 const ZOOM_BUTTON_STEP = 0.2;
 const ZOOM_MIN = 0.2;
 const ZOOM_MAX = 2.0;
-const FIT_VIEW_ZOOM = 0.85;
-const FIT_VIEW_PAN = 40;
+const FIT_VIEW_ZOOM = 0.78;
+const FIT_VIEW_PAN_X = 24;
+const FIT_VIEW_PAN_Y = 58;
 const WHEEL_ZOOM_SENSITIVITY = 0.005;
 const PORT_SNAP_RADIUS = 18;
 
@@ -185,6 +186,6 @@ export function useDagCanvasInteractions(p: UseDagCanvasInteractionsParams) {
     handleZoomIn: () => p.handleUpdateVp({ zoom: Math.min(p.state.viewport.zoom + ZOOM_BUTTON_STEP, ZOOM_MAX) }),
     handleZoomOut: () => p.handleUpdateVp({ zoom: Math.max(p.state.viewport.zoom - ZOOM_BUTTON_STEP, ZOOM_MIN) }),
     handleResetZoom: () => p.handleUpdateVp({ zoom: 1.0, panX: 0, panY: 0 }),
-    handleFitView: () => p.handleUpdateVp({ zoom: FIT_VIEW_ZOOM, panX: FIT_VIEW_PAN, panY: FIT_VIEW_PAN }),
+    handleFitView: () => p.handleUpdateVp({ zoom: FIT_VIEW_ZOOM, panX: FIT_VIEW_PAN_X, panY: FIT_VIEW_PAN_Y }),
   };
 }

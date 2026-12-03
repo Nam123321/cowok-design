@@ -24,10 +24,16 @@ export const POST = guardedRoute(
     );
     if (!parsed.ok) return parsed.response;
 
+    const { projectId, ...rest } = parsed.data;
+    const forwardBody =
+      typeof projectId === "string" && projectId.trim().length > 0
+        ? { ...rest, projectId }
+        : rest;
+
     return proxyAndValidateSsotDaemon({
       method: "POST",
       daemonPath: "/api/v1/bot-fleet/execute",
-      body: parsed.data,
+      body: forwardBody,
       req,
       ctx,
       requestId,

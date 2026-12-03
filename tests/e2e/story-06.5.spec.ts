@@ -239,8 +239,7 @@ test.describe("Story 06.5: Button-Exhaustive AI Multi-Slide Deck Gen & ChartSpec
       await expect(page.getByTestId("normalized-chart-preview")).toBeVisible({ timeout: ACTION_TIMEOUT_MS });
     }
 
-    // 8. Click Embed into Active Slide & Primary CTA -> real POST /api/v1/decks/generate + Main Chat sync
-    await page.getByTestId("studio-embed-slide-btn").click();
+    // 8. Click Primary CTA -> real POST /api/v1/decks/generate + Main Chat sync, capture screenshots, then Embed into Active Slide
     const genPromise = page.waitForResponse(
       (res) => res.url().includes("/api/v1/decks/generate") && res.request().method() === "POST",
       { timeout: ACTION_TIMEOUT_MS }
@@ -263,12 +262,16 @@ test.describe("Story 06.5: Button-Exhaustive AI Multi-Slide Deck Gen & ChartSpec
     await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(evidenceDir, "desktop-dark.png") });
 
-    // 10. Capture Mobile Option D 2-tab view & close cleanly
+    // 10. Capture Mobile Option D 2-tab view, embed into active slide & close cleanly
     await setWorkspaceTheme(page, "warm");
     await page.setViewportSize({ width: MOBILE_WIDTH, height: MOBILE_HEIGHT });
     await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(evidenceDir, "mobile-light.png") });
-    await page.getByTestId("deck-gen-close-btn").click();
+    await page.setViewportSize({ width: DESKTOP_WIDTH, height: DESKTOP_HEIGHT });
+    await page.getByTestId("studio-embed-slide-btn").click();
+    if (await modal.isVisible().catch(() => false)) {
+      await page.getByTestId("deck-gen-close-btn").click();
+    }
     await expect(modal).toBeHidden({ timeout: ACTION_TIMEOUT_MS });
 
     const video = page.video();

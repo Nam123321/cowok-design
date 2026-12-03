@@ -17,6 +17,20 @@ const MAX_EMAIL_LEN = 160;
 const MAX_MFA_CODE_LEN = 12;
 const MAX_SUMMARY_LEN = 2000;
 
+type JsonPrimitive = string | number | boolean | null;
+type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
+
+const JsonValueSchema: z.ZodType<JsonValue, z.ZodTypeDef, unknown> = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.array(JsonValueSchema),
+    z.record(z.string(), JsonValueSchema),
+  ])
+);
+
 export const CloudAdminRoleSchema = z.enum([
   "SUPER_ADMIN",
   "SUPPORT_AGENT",
@@ -122,7 +136,7 @@ export const IngestTicketRequestSchema = z.object({
   priority: CloudTicketPrioritySchema.optional(),
   title: z.string().trim().min(MIN_CLOUD_TITLE_LEN).max(MAX_CLOUD_TITLE_LEN),
   description: z.string().trim().min(MIN_CLOUD_DESC_LEN).max(MAX_CLOUD_DESC_LEN),
-  diagnosticBundle: z.record(z.unknown()).optional(),
+  diagnosticBundle: z.record(z.string(), JsonValueSchema).optional(),
   attachmentDataUrl: z.string().max(MAX_CLOUD_ATTACHMENT_DATA_URL_LEN).optional(),
   channel: z.string().trim().min(1).max(MAX_CHANNEL_LEN).default("cli"),
   hostClient: z.string().trim().min(1).max(MAX_CHANNEL_LEN).default("standalone"),
@@ -151,7 +165,7 @@ export const IngestTelemetryRequestSchema = z.object({
   channel: z.string().trim().min(1).max(MAX_CHANNEL_LEN).default("cli"),
   hostClient: z.string().trim().min(1).max(MAX_CHANNEL_LEN).default("standalone"),
   appVersion: z.string().trim().min(1).max(MAX_VERSION_LEN).default("0.1.0"),
-  properties: z.record(z.unknown()).optional(),
+  properties: z.record(z.string(), JsonValueSchema).optional(),
   occurredAt: z.number().int().positive().optional(),
 });
 export type IngestTelemetryRequest = z.input<typeof IngestTelemetryRequestSchema>;

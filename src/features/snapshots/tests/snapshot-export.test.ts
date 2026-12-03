@@ -266,9 +266,11 @@ describe("Story 05.3: Pure CSS Snapshot, Turn Receipt & IDE Handoff Components",
       })
     );
 
+    fireEvent.click(screen.getByTestId("dev-method-zip"));
     expect(screen.getByTestId("checklist-item-handoff").className).toContain(
       "snap-checklist-item--ok"
     );
+    fireEvent.click(screen.getByTestId("dev-method-pr"));
     expect(screen.getByTestId("pr-501-fallback-card")).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("pr-501-zip-fallback-btn"));

@@ -12,6 +12,10 @@ import { LicenseFederationTab } from "../../features/superadmin/distribution/Lic
 import { PluginCatalogManagerTab } from "../../features/superadmin/distribution/PluginCatalogManagerTab";
 import { SkillQuarantineTab } from "../../features/superadmin/distribution/SkillQuarantineTab";
 import { useDistributionOps } from "../../features/superadmin/distribution/useDistributionOps";
+import { HarnessDiagnosticsTab } from "../../features/superadmin/HarnessDiagnosticsTab";
+import { useHarnessDiagnostics, type HarnessDiagnosticsPort } from "../../features/superadmin/useHarnessDiagnostics";
+import { ExecutiveOverviewTab } from "../../features/superadmin/ExecutiveOverviewTab";
+import { useExecutiveAnalytics, type ExecutiveAnalyticsPort } from "../../features/superadmin/useExecutiveAnalytics";
 import { FeatureClustersTab } from "../../features/superadmin/FeatureClustersTab";
 import { HelpdeskInboxTab } from "../../features/superadmin/HelpdeskInboxTab";
 import { SuperAdminKpiStrip } from "../../features/superadmin/SuperAdminKpiStrip";
@@ -33,6 +37,8 @@ import {
 export interface SuperAdminPortalPageProps {
   client?: SuperAdminApiPort;
   distributionClient?: DistributionOpsApiPort;
+  diagnosticsClient?: HarnessDiagnosticsPort;
+  analyticsClient?: ExecutiveAnalyticsPort;
 }
 
 const ROOT_STYLE: React.CSSProperties = {
@@ -45,8 +51,30 @@ const ROOT_STYLE: React.CSSProperties = {
 
 type SuperAdminCtrl = ReturnType<typeof useSuperAdminController>;
 type DistributionOpsCtrl = ReturnType<typeof useDistributionOps>;
+type HarnessDiagCtrl = ReturnType<typeof useHarnessDiagnostics>;
+type ExecAnalyticsCtrl = ReturnType<typeof useExecutiveAnalytics>;
 
-function LiveActiveTabView({ activeTab, ctrl }: { activeTab: SuperAdminLiveSectionId; ctrl: SuperAdminCtrl }) {
+function LiveActiveTabView({
+  activeTab,
+  ctrl,
+  execAnalytics,
+}: {
+  activeTab: SuperAdminLiveSectionId;
+  ctrl: SuperAdminCtrl;
+  execAnalytics: ExecAnalyticsCtrl;
+}) {
+  if (activeTab === "executive-overview") {
+    return (
+      <ExecutiveOverviewTab
+        analytics={execAnalytics.data}
+        windowRange={execAnalytics.windowRange}
+        loading={execAnalytics.loading}
+        error={execAnalytics.error}
+        onWindowChange={execAnalytics.setWindowRange}
+        onRefresh={() => void execAnalytics.refresh()}
+      />
+    );
+  }
   if (activeTab === "helpdesk") {
     return (
       <HelpdeskInboxTab
@@ -77,11 +105,13 @@ function LiveActiveTabView({ activeTab, ctrl }: { activeTab: SuperAdminLiveSecti
 function LiveOperationsWorkspace({
   activeTab,
   ctrl,
+  execAnalytics,
   openTicketCount,
   p0TicketCount,
 }: {
   activeTab: SuperAdminLiveSectionId;
   ctrl: SuperAdminCtrl;
+  execAnalytics: ExecAnalyticsCtrl;
   openTicketCount: number;
   p0TicketCount: number;
 }) {
@@ -89,11 +119,12 @@ function LiveOperationsWorkspace({
     <>
       <SuperAdminKpiStrip
         funnel={ctrl.funnel}
+        executive={execAnalytics.data}
         openTicketFallback={openTicketCount}
         p0Fallback={p0TicketCount}
         crashFallback={ctrl.crashes.length}
       />
-      <LiveActiveTabView activeTab={activeTab} ctrl={ctrl} />
+      <LiveActiveTabView activeTab={activeTab} ctrl={ctrl} execAnalytics={execAnalytics} />
       <TicketDetailDrawer
         ticket={ctrl.selectedTicket}
         operatorRole={ctrl.operator?.role}
@@ -106,78 +137,67 @@ function LiveOperationsWorkspace({
   );
 }
 
+type ModuleViewCtx = {
+  operatorRole: NonNullable<SuperAdminCtrl["operator"]>["role"];
+  distOps: DistributionOpsCtrl;
+  harnessDiag: HarnessDiagCtrl;
+};
+
+const MODULE_VIEW_RENDERERS: Record<
+  SuperAdminPlannedSectionId | "harness-diagnostics",
+  (ctx: ModuleViewCtx) => React.ReactElement
+> = {
+  "harness-diagnostics": ({ operatorRole, harnessDiag }) => (
+    <HarnessDiagnosticsTab
+      diagnostics={harnessDiag.data}
+      operatorRole={operatorRole}
+      loading={harnessDiag.loading}
+      submitting={harnessDiag.submitting}
+      error={harnessDiag.error}
+      onRefresh={() => void harnessDiag.refresh()}
+      onUpsertCanary={harnessDiag.upsertCanary}
+      onEvaluateCanary={harnessDiag.evaluateCanary}
+    />
+  ),
+  "plugin-catalog": ({ operatorRole, distOps }) => (
+    <PluginCatalogManagerTab plugins={distOps.plugins} signedManifest={distOps.catalogManifest} operatorRole={operatorRole} submitting={distOps.submitting} onUpsertPlugin={distOps.upsertCatalogPlugin} onBulkUpdateCatalog={distOps.bulkUpdateCatalog} />
+  ),
+  "ab-experiments": ({ operatorRole, distOps }) => (
+    <AbExperimentsTab experiments={distOps.experiments} signedManifest={distOps.experimentsManifest} operatorRole={operatorRole} submitting={distOps.submitting} onUpsertExperiment={distOps.upsertExperiment} />
+  ),
+  distribution: ({ operatorRole, distOps }) => (
+    <CanaryRolloutTab rollouts={distOps.rollouts} latestManifest={distOps.latestManifest} operatorRole={operatorRole} submitting={distOps.submitting} onPublishRollout={distOps.publishRollout} />
+  ),
+  quarantine: ({ operatorRole, distOps }) => (
+    <SkillQuarantineTab advisories={distOps.advisories} signedManifest={distOps.advisoriesManifest} operatorRole={operatorRole} submitting={distOps.submitting} onIssueQuarantine={distOps.issueQuarantine} />
+  ),
+  licensing: ({ operatorRole, distOps }) => (
+    <LicenseFederationTab licenses={distOps.licenses} keyId={distOps.licenseKeyId} publicKeyBase64={distOps.licensePublicKey} operatorRole={operatorRole} submitting={distOps.submitting} onIssueLicense={distOps.issueLicense} />
+  ),
+  governance: ({ operatorRole, distOps }) => (
+    <GovernanceAuditTab logs={distOps.auditLogs} operatorRole={operatorRole} />
+  ),
+};
+
 function DistributionModuleView({
   sectionId,
   operatorRole,
   distOps,
+  harnessDiag,
 }: {
-  sectionId: SuperAdminPlannedSectionId;
+  sectionId: SuperAdminPlannedSectionId | "harness-diagnostics";
   operatorRole: NonNullable<SuperAdminCtrl["operator"]>["role"];
   distOps: DistributionOpsCtrl;
+  harnessDiag: HarnessDiagCtrl;
 }) {
-  if (sectionId === "plugin-catalog") {
-    return (
-      <PluginCatalogManagerTab
-        plugins={distOps.plugins}
-        signedManifest={distOps.catalogManifest}
-        operatorRole={operatorRole}
-        submitting={distOps.submitting}
-        onUpsertPlugin={distOps.upsertCatalogPlugin}
-        onBulkUpdateCatalog={distOps.bulkUpdateCatalog}
-      />
-    );
-  }
-  if (sectionId === "ab-experiments") {
-    return (
-      <AbExperimentsTab
-        experiments={distOps.experiments}
-        signedManifest={distOps.experimentsManifest}
-        operatorRole={operatorRole}
-        submitting={distOps.submitting}
-        onUpsertExperiment={distOps.upsertExperiment}
-      />
-    );
-  }
-  if (sectionId === "distribution") {
-    return (
-      <CanaryRolloutTab
-        rollouts={distOps.rollouts}
-        latestManifest={distOps.latestManifest}
-        operatorRole={operatorRole}
-        submitting={distOps.submitting}
-        onPublishRollout={distOps.publishRollout}
-      />
-    );
-  }
-  if (sectionId === "quarantine") {
-    return (
-      <SkillQuarantineTab
-        advisories={distOps.advisories}
-        signedManifest={distOps.advisoriesManifest}
-        operatorRole={operatorRole}
-        submitting={distOps.submitting}
-        onIssueQuarantine={distOps.issueQuarantine}
-      />
-    );
-  }
-  if (sectionId === "licensing") {
-    return (
-      <LicenseFederationTab
-        licenses={distOps.licenses}
-        keyId={distOps.licenseKeyId}
-        publicKeyBase64={distOps.licensePublicKey}
-        operatorRole={operatorRole}
-        submitting={distOps.submitting}
-        onIssueLicense={distOps.issueLicense}
-      />
-    );
-  }
-  return <GovernanceAuditTab logs={distOps.auditLogs} operatorRole={operatorRole} />;
+  return MODULE_VIEW_RENDERERS[sectionId]({ operatorRole, distOps, harnessDiag });
 }
 
 function PortalAuthenticatedBody({
   ctrl,
   distOps,
+  harnessDiag,
+  execAnalytics,
   activeSection,
   onSelectSection,
   onRefreshAll,
@@ -185,73 +205,60 @@ function PortalAuthenticatedBody({
 }: {
   ctrl: SuperAdminCtrl;
   distOps: DistributionOpsCtrl;
+  harnessDiag: HarnessDiagCtrl;
+  execAnalytics: ExecAnalyticsCtrl;
   activeSection: SuperAdminSectionId;
   onSelectSection: (section: SuperAdminSectionId) => void;
   onRefreshAll: () => void;
   onSignOut: () => void;
 }) {
-  const operator = ctrl.operator;
-  if (!operator) return null;
+  if (!ctrl.operator) return null;
   const openTicketCount = ctrl.tickets.filter((tk) => tk.status !== "resolved" && tk.status !== "closed").length;
   const p0TicketCount = ctrl.tickets.filter((tk) => tk.priority === "P0" && tk.status !== "closed").length;
-  const activeCrashCount = ctrl.funnel?.activeCrashGroups ?? ctrl.crashes.length;
 
   return (
     <SuperAdminShell
-      operator={operator}
+      operator={ctrl.operator}
       activeSection={activeSection}
-      loading={ctrl.loading || distOps.loading}
+      loading={ctrl.loading || distOps.loading || harnessDiag.loading || execAnalytics.loading}
       openTicketCount={ctrl.funnel?.openTickets ?? openTicketCount}
-      activeCrashCount={activeCrashCount}
+      activeCrashCount={ctrl.funnel?.activeCrashGroups ?? ctrl.crashes.length}
       onSelectSection={onSelectSection}
       onRefresh={onRefreshAll}
       onPreviewRole={ctrl.previewRole}
       onSignOut={onSignOut}
     >
       {isLiveSection(activeSection) ? (
-        <LiveOperationsWorkspace
-          activeTab={activeSection}
-          ctrl={ctrl}
-          openTicketCount={openTicketCount}
-          p0TicketCount={p0TicketCount}
-        />
+        <LiveOperationsWorkspace activeTab={activeSection} ctrl={ctrl} execAnalytics={execAnalytics} openTicketCount={openTicketCount} p0TicketCount={p0TicketCount} />
       ) : (
-        <DistributionModuleView sectionId={activeSection} operatorRole={operator.role} distOps={distOps} />
+        <DistributionModuleView sectionId={activeSection} operatorRole={ctrl.operator.role} distOps={distOps} harnessDiag={harnessDiag} />
       )}
     </SuperAdminShell>
   );
 }
 
-export const SuperAdminPortalApp: React.FC<SuperAdminPortalPageProps> = ({
-  client,
-  distributionClient,
-}) => {
-  const ctrl = useSuperAdminController(client);
-  const [activeSection, setActiveSection] = useState<SuperAdminSectionId>("helpdesk");
+function useSuperAdminPortalState(props: SuperAdminPortalPageProps) {
+  const ctrl = useSuperAdminController(props.client);
+  const [activeSection, setActiveSection] = useState<SuperAdminSectionId>("executive-overview");
   const [distToast, setDistToast] = useState<SuperAdminToastState | null>(null);
+  const distOps = useDistributionOps({ sessionToken: ctrl.sessionToken, operatorRole: ctrl.operator?.role, client: props.distributionClient, onNotify: setDistToast });
+  const harnessDiag = useHarnessDiagnostics({ sessionToken: ctrl.sessionToken, operatorRole: ctrl.operator?.role, enabled: activeSection === "harness-diagnostics", client: props.diagnosticsClient, onNotify: setDistToast });
+  const execAnalytics = useExecutiveAnalytics({ sessionToken: ctrl.sessionToken, enabled: Boolean(ctrl.sessionToken), client: props.analyticsClient });
 
-  const distOps = useDistributionOps({
-    sessionToken: ctrl.sessionToken,
-    operatorRole: ctrl.operator?.role,
-    client: distributionClient,
-    onNotify: setDistToast,
-  });
-
-  const handleSelectSection = useCallback(
-    (section: SuperAdminSectionId) => {
-      setActiveSection(section);
-      if (isLiveSection(section)) ctrl.setActiveTab(section);
-    },
-    [ctrl]
-  );
+  const handleSelectSection = useCallback((section: SuperAdminSectionId) => {
+    setActiveSection(section);
+    if (isLiveSection(section) && section !== "executive-overview") ctrl.setActiveTab(section);
+  }, [ctrl]);
 
   const handleRefreshAll = useCallback(() => {
     ctrl.refreshAll();
     void distOps.refreshDistributionOps();
-  }, [ctrl, distOps]);
+    void execAnalytics.refresh();
+    if (activeSection === "harness-diagnostics") void harnessDiag.refresh();
+  }, [activeSection, ctrl, distOps, execAnalytics, harnessDiag]);
 
   const handleSignOut = useCallback(() => {
-    setActiveSection("helpdesk");
+    setActiveSection("executive-overview");
     setDistToast(null);
     ctrl.signOut();
   }, [ctrl]);
@@ -262,33 +269,19 @@ export const SuperAdminPortalApp: React.FC<SuperAdminPortalPageProps> = ({
     else ctrl.dismissToast();
   }, [ctrl, distToast]);
 
+  return { ctrl, distOps, harnessDiag, execAnalytics, activeSection, activeToast, handleSelectSection, handleRefreshAll, handleSignOut, dismissActiveToast };
+}
+
+export const SuperAdminPortalApp: React.FC<SuperAdminPortalPageProps> = (props) => {
+  const s = useSuperAdminPortalState(props);
   return (
     <main style={ROOT_STYLE} data-ff-id="superadmin-portal-root" data-testid="superadmin-portal-root">
-      {!ctrl.operator ? (
-        <AdminLoginGate
-          form={ctrl.authForm}
-          pending={ctrl.authPending}
-          onChange={ctrl.setAuthForm}
-          onSignIn={() => void ctrl.signInOidcMfa()}
-        />
+      {!s.ctrl.operator ? (
+        <AdminLoginGate form={s.ctrl.authForm} pending={s.ctrl.authPending} onChange={s.ctrl.setAuthForm} onSignIn={() => void s.ctrl.signInOidcMfa()} />
       ) : (
-        <PortalAuthenticatedBody
-          ctrl={ctrl}
-          distOps={distOps}
-          activeSection={activeSection}
-          onSelectSection={handleSelectSection}
-          onRefreshAll={handleRefreshAll}
-          onSignOut={handleSignOut}
-        />
+        <PortalAuthenticatedBody ctrl={s.ctrl} distOps={s.distOps} harnessDiag={s.harnessDiag} execAnalytics={s.execAnalytics} activeSection={s.activeSection} onSelectSection={s.handleSelectSection} onRefreshAll={s.handleRefreshAll} onSignOut={s.handleSignOut} />
       )}
-      {activeToast && (
-        <CowokToast
-          tone={activeToast.tone}
-          message={activeToast.message}
-          onDismiss={dismissActiveToast}
-          testId="superadmin-toast"
-        />
-      )}
+      {s.activeToast && <CowokToast tone={s.activeToast.tone} message={s.activeToast.message} onDismiss={s.dismissActiveToast} testId="superadmin-toast" />}
     </main>
   );
 };

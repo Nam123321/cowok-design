@@ -57,6 +57,12 @@
   --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+@keyframes cowok-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* Tactile Press & Hover Ergonomics for Interactive Elements (Impeccable & Hallmark Standard) */
 button,
 .btn,
@@ -88,8 +94,11 @@ button:active,
    -------------------------------------------------------------------------- */
 :root,
 html[data-theme="warm"],
+html[data-theme="light"],
 .workbench-shell[data-theme="warm"],
-.workbench-shell.theme-warm {
+.workbench-shell[data-theme="light"],
+.workbench-shell.theme-warm,
+.workbench-shell.theme-light {
   --bg-canvas: #F7F5F0;
   --bg-workspace: #FFFDFC;
   --bg-surface: #FFFFFF;
@@ -4461,8 +4470,11 @@ body {
    -------------------------------------------------------------------------- */
 :root,
 html[data-theme="warm"],
+html[data-theme="light"],
 .workbench-shell[data-theme="warm"],
-.workbench-shell.theme-warm {
+.workbench-shell[data-theme="light"],
+.workbench-shell.theme-warm,
+.workbench-shell.theme-light {
   --stage-sketch-bg: #FAF6EC;
   --stage-sketch-card: #FFFDF8;
   --stage-sketch-ink: #2C2A26;
@@ -4508,11 +4520,15 @@ html[data-theme="dark"],
 
 [data-stage-skin="sketch-paper"] iframe {
   background-color: var(--stage-sketch-bg);
-  transition: background-color var(--skin-swap-duration) linear;
+  filter: grayscale(1) contrast(1.06) sepia(0.08);
+  transition: background-color var(--skin-swap-duration) linear,
+    filter var(--skin-swap-duration) linear;
 }
 
 [data-stage-skin="brand-color"] iframe {
-  transition: background-color var(--skin-swap-duration) linear;
+  filter: none;
+  transition: background-color var(--skin-swap-duration) linear,
+    filter var(--skin-swap-duration) linear;
 }
 
 .sp-toolbar-strip {

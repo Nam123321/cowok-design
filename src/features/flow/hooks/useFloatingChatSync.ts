@@ -226,6 +226,7 @@ export function useFloatingSharedMessages(projectId: string, sessionId: string, 
   const snap = useSyncExternalStore(sharedChatStore.subscribe, sharedChatStore.getSnapshot, sharedChatStore.getSnapshot);
   const scopeKey = toSessionChatKey(projectId, sessionId);
   return useMemo(() => {
+    void snap.version;
     return sharedChatStore.getMessages(scopeKey)
       .map((m) => ({
         id: m.id,
@@ -237,7 +238,6 @@ export function useFloatingSharedMessages(projectId: string, sessionId: string, 
         fencingToken: m.fencingToken,
         sdiClarification: m.sdiClarification,
       }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snap.version, scopeKey]);
 }
 

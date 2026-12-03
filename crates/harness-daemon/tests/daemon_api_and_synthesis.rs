@@ -300,27 +300,27 @@ async fn api_01_to_05_and_syn_01_to_04_rest_endpoints_provenance_and_idempotency
     assert_eq!(status, StatusCode::OK);
     let child_syn: SynthesizeSpecsResponse =
         serde_json::from_value(child_syn_val).expect("parse child syn");
-    let inherited_ux = child_syn
+    let inherited_tokens = child_syn
         .specs
         .iter()
-        .find(|s| s.spec_key == CanonicalSpecKey::UiUxSpec)
-        .expect("03-ui-ux-spec.md");
-    assert_eq!(inherited_ux.source_project_id, Some(upstream_proj.id));
-    assert!(inherited_ux.source_revision_sha256.is_some());
+        .find(|s| s.spec_key == CanonicalSpecKey::DESIGN_TOKENS)
+        .expect("04_DESIGN_TOKENS.md");
+    assert_eq!(inherited_tokens.source_project_id, Some(upstream_proj.id));
+    assert!(inherited_tokens.source_revision_sha256.is_some());
 
-    // Brand reuse must NEVER leak Architecture or SecurityTenancy across projects
-    let non_inherited_arch = child_syn
+    // Brand reuse must NEVER leak UX Flow or QA Acceptance across projects
+    let non_inherited_flow = child_syn
         .specs
         .iter()
-        .find(|s| s.spec_key == CanonicalSpecKey::Architecture)
-        .expect("07-architecture.md");
-    assert_eq!(non_inherited_arch.source_project_id, None);
-    let non_inherited_sec = child_syn
+        .find(|s| s.spec_key == CanonicalSpecKey::UX_FLOW)
+        .expect("03_UX_FLOW.md");
+    assert_eq!(non_inherited_flow.source_project_id, None);
+    let non_inherited_qa = child_syn
         .specs
         .iter()
-        .find(|s| s.spec_key == CanonicalSpecKey::SecurityTenancy)
-        .expect("08-security-tenancy.md");
-    assert_eq!(non_inherited_sec.source_project_id, None);
+        .find(|s| s.spec_key == CanonicalSpecKey::QA_ACCEPTANCE)
+        .expect("09_QA_ACCEPTANCE.md");
+    assert_eq!(non_inherited_qa.source_project_id, None);
 
     // API-03: GET /api/v1/projects/:id/specs before upstream change -> upstream_brand_drift_detected == false
     let (status, list_before_val) = send_json_request(
@@ -337,16 +337,16 @@ async fn api_01_to_05_and_syn_01_to_04_rest_endpoints_provenance_and_idempotency
     assert!(!list_before.upstream_brand_drift_detected);
     assert_eq!(list_before.specs.len(), 9);
 
-    // API-04: PUT /api/v1/projects/:id/specs/:spec_key on upstream UI/UX spec to trigger brand drift
+    // API-04: PUT /api/v1/projects/:id/specs/:spec_key on upstream Design Tokens spec to trigger brand drift
     let (upstream_reg, _) =
         resolve_project_scoped_registry(&registry, upstream_proj.id).expect("upstream reg");
-    let upstream_ux = upstream_reg
-        .get_spec(upstream_proj.id, CanonicalSpecKey::UiUxSpec)
-        .expect("get upstream ux")
-        .expect("upstream ux exists");
+    let upstream_tokens = upstream_reg
+        .get_spec(upstream_proj.id, CanonicalSpecKey::DESIGN_TOKENS)
+        .expect("get upstream design tokens")
+        .expect("upstream design tokens exist");
     let put_upstream_req = serde_json::json!({
-        "markdown_content": "# 03-ui-ux-spec.md\n\n- [CONFIRMED] Updated v2 Brand Visual Palette & Typography Tokens.\n",
-        "expected_sha256": upstream_ux.content_sha256,
+        "markdown_content": "# 04_DESIGN_TOKENS.md\n\n- [CONFIRMED] Updated v2 Brand Visual Palette & Typography Tokens.\n",
+        "expected_sha256": upstream_tokens.content_sha256,
         "status": "CONFIRMED",
         "change_summary": "Upgrade brand visual tokens to v2",
         "source_project_id": null,
@@ -356,7 +356,7 @@ async fn api_01_to_05_and_syn_01_to_04_rest_endpoints_provenance_and_idempotency
         &router,
         "PUT",
         &format!(
-            "/api/v1/projects/{}/specs/03-ui-ux-spec.md",
+            "/api/v1/projects/{}/specs/04_DESIGN_TOKENS.md",
             upstream_proj.id
         ),
         &[("x-cowok-actor-id", "brand-admin")],

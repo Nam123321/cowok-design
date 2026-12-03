@@ -1,6 +1,7 @@
 // @story 02.4
 // @implements AC-03, AC-05
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use domain::token_budget::count_exact_bpe_tokens;
@@ -83,8 +84,183 @@ pub const CRAFT_SKILL_SPECS: [CraftSkillSpec; 7] = [
     },
 ];
 
+/// Canonical 1-release compatibility aliases mapping legacy skill slugs to verb-first slugs.
+pub const LEGACY_SKILL_SLUG_ALIASES: &[(&str, &str)] = &[
+    ("phase-0-intent-framing", "frame-intent"),
+    ("phase-1-structural-sketch", "map-userflow"),
+    ("phase-2-brand-visual-studio", "direct-brand-style"),
+    ("phase-3-synthesis-polish", "craft-screen"),
+    ("phase-4-verify-handoff", "verify-handoff"),
+    ("user-simulation-8d", "simulate-user"),
+    ("flow-state-completer", "guard-edge-cases"),
+];
+
+pub fn resolve_legacy_skill_slug(slug: &str) -> (&str, bool) {
+    let trimmed = slug.trim();
+    for &(legacy, canonical) in LEGACY_SKILL_SLUG_ALIASES {
+        if trimmed == legacy {
+            return (canonical, true);
+        }
+    }
+    (trimmed, false)
+}
+
 pub fn lookup_craft_skill(slug: &str) -> Option<&'static CraftSkillSpec> {
-    CRAFT_SKILL_SPECS.iter().find(|spec| spec.slug == slug)
+    let (resolved, _) = resolve_legacy_skill_slug(slug);
+    CRAFT_SKILL_SPECS
+        .iter()
+        .find(|spec| spec.slug == slug.trim() || spec.slug == resolved)
+}
+
+fn locate_design_craft_skills_dir() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(env_root) = std::env::var("COWOK_REPO_ROOT") {
+        candidates.push(PathBuf::from(env_root));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd);
+    }
+    if let Some(root) = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+    {
+        candidates.push(root.to_path_buf());
+    }
+    for base in candidates {
+        let dir = base.join("packages").join("design-craft").join("skills");
+        if dir.is_dir() {
+            return Some(dir);
+        }
+    }
+    None
+}
+
+fn parse_skill_md_frontmatter_summary(raw: &str, fallback_slug: &str) -> (String, String) {
+    let normalized = raw.replace("\r\n", "\n");
+    if let Some(rest) = normalized.strip_prefix("---\n") {
+        if let Some(end_idx) = rest.find("\n---") {
+            let fm = &rest[..end_idx];
+            let body = rest[end_idx + 4..].trim_start_matches('\n').trim();
+            let mut desc = None;
+            for line in fm.lines() {
+                let trimmed = line.trim();
+                if let Some(val) = trimmed.strip_prefix("description:") {
+                    let clean = val.trim().trim_matches('"').trim_matches('\'').trim();
+                    if !clean.is_empty() {
+                        desc = Some(clean.to_string());
+                        break;
+                    }
+                }
+            }
+            let summary = desc.unwrap_or_else(|| format!("Design craft skill {fallback_slug}"));
+            let tier2 = if body.is_empty() {
+                summary.clone()
+            } else {
+                body.to_string()
+            };
+            return (summary, tier2);
+        }
+    }
+    let summary = format!("Design craft skill {fallback_slug}");
+    (summary, normalized.trim().to_string())
+}
+
+/// Discovers canonical flat `packages/design-craft/skills/*/SKILL.md` entries dynamically
+/// without requiring a pre-hydrated `UnifiedSkillCatalog` slice.
+pub fn discover_design_craft_dynamic_entries() -> Vec<DynamicSkillEntry> {
+    let Some(skills_dir) = locate_design_craft_skills_dir() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&skills_dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if !ft.is_dir() || ft.is_symlink() {
+            continue;
+        }
+        let slug = entry.file_name().to_string_lossy().to_string();
+        if slug.is_empty() || slug.starts_with('.') {
+            continue;
+        }
+        let skill_md = entry.path().join("SKILL.md");
+        let Ok(meta) = std::fs::symlink_metadata(&skill_md) else {
+            continue;
+        };
+        if !meta.file_type().is_file() || meta.file_type().is_symlink() {
+            continue;
+        }
+        if let Ok(raw) = std::fs::read_to_string(&skill_md) {
+            let (tier1_summary, tier2_body) = parse_skill_md_frontmatter_summary(&raw, &slug);
+            out.push(DynamicSkillEntry {
+                slug,
+                tier1_summary,
+                tier2_body,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.slug.cmp(&b.slug));
+    out
+}
+
+/// Converged skill resolution preferring dynamic `UnifiedSkillCatalog` entries (with 1-release
+/// legacy alias resolution) and auto-discovering `packages/design-craft/skills/*/SKILL.md`
+/// when `dynamic_entries` is empty, falling back to legacy `CRAFT_SKILL_SPECS` only if absent.
+pub fn resolve_craft_skill_with_dynamic(
+    slug: &str,
+    dynamic_entries: &[DynamicSkillEntry],
+) -> Option<(String, String)> {
+    let trimmed = slug.trim();
+    let discovered: Vec<DynamicSkillEntry> = if dynamic_entries.is_empty() {
+        discover_design_craft_dynamic_entries()
+    } else {
+        Vec::new()
+    };
+    let entries: &[DynamicSkillEntry] = if dynamic_entries.is_empty() {
+        &discovered
+    } else {
+        dynamic_entries
+    };
+    if let Some(dyn_entry) = entries.iter().find(|e| e.slug == trimmed) {
+        return Some((
+            dyn_entry.tier1_summary.clone(),
+            dyn_entry.tier2_body.clone(),
+        ));
+    }
+    let (canonical, is_legacy) = resolve_legacy_skill_slug(trimmed);
+    if is_legacy {
+        if let Some(dyn_entry) = entries.iter().find(|e| e.slug == canonical) {
+            eprintln!(
+                "[spec-registry] warning: legacy skill slug '{trimmed}' resolved to canonical '{canonical}'"
+            );
+            return Some((
+                dyn_entry.tier1_summary.clone(),
+                dyn_entry.tier2_body.clone(),
+            ));
+        }
+    }
+    lookup_craft_skill(trimmed)
+        .map(|spec| (spec.tier1_rule.to_string(), spec.tier2_guide.to_string()))
+}
+
+/// Lists sorted converged skill slugs from `dynamic_entries` (when supplied), dynamically
+/// discovered `packages/design-craft/skills/*/SKILL.md` entries, or legacy slugs as fallback.
+pub fn list_converged_skill_slugs(dynamic_entries: &[DynamicSkillEntry]) -> Vec<String> {
+    let mut slugs: BTreeSet<String> = dynamic_entries.iter().map(|e| e.slug.clone()).collect();
+    if slugs.is_empty() {
+        for entry in discover_design_craft_dynamic_entries() {
+            slugs.insert(entry.slug);
+        }
+    }
+    if slugs.is_empty() {
+        for slug in CRAFT_SKILL_SLUGS {
+            slugs.insert(slug.to_string());
+        }
+    }
+    slugs.into_iter().collect()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -255,22 +431,30 @@ impl CachePreservingSkillRouter {
         let mut sorted_set = BTreeSet::new();
         for slug in &candidate_slugs {
             let trimmed = slug.trim();
-            let in_dynamic = dynamic_entries.iter().any(|e| e.slug == trimmed);
-            let in_legacy = lookup_craft_skill(trimmed).is_some();
-            if !in_dynamic && !in_legacy {
+            let (canonical, is_legacy) = resolve_legacy_skill_slug(trimmed);
+            let matched_slug = if dynamic_entries.iter().any(|e| e.slug == trimmed) {
+                trimmed
+            } else if is_legacy && dynamic_entries.iter().any(|e| e.slug == canonical) {
+                eprintln!(
+                    "[spec-registry] warning: legacy skill slug '{trimmed}' routed to canonical '{canonical}'"
+                );
+                canonical
+            } else if lookup_craft_skill(trimmed).is_some() {
+                trimmed
+            } else {
                 return Err(SsotLockError::Validation {
                     code: "INVALID_REQUEST",
                     message: format!("Unknown skill slug: {slug}"),
                 });
-            }
-            sorted_set.insert(trimmed.to_string());
+            };
+            sorted_set.insert(matched_slug.to_string());
         }
 
         let selected_slugs: Vec<String> = sorted_set.into_iter().collect();
         let mut zone2_sections = Vec::with_capacity(selected_slugs.len());
         for slug in &selected_slugs {
             if let Some(dyn_entry) = dynamic_entries.iter().find(|e| e.slug == *slug) {
-                let body_excerpt: String = dyn_entry.tier2_body.trim().chars().take(1200).collect();
+                let body_excerpt: String = dyn_entry.tier2_body.trim().chars().take(6000).collect();
                 zone2_sections.push(format!(
                     "Rule[{}]: {}\n{}",
                     dyn_entry.slug,
@@ -638,5 +822,32 @@ mod two_breakpoint_tests {
         assert!(compiled.compaction_applied);
         assert!(compiled.zone2_turn_tail.contains("Initial project charter"));
         assert!(compiled.zone2_turn_tail.contains("CACHE_SAFE_COMPACTION"));
+    }
+
+    #[test]
+    fn discovers_canonical_design_craft_skills_when_dynamic_entries_empty() {
+        let slugs = list_converged_skill_slugs(&[]);
+        for expected in [
+            "frame-intent",
+            "map-userflow",
+            "direct-brand-style",
+            "craft-screen",
+            "verify-handoff",
+            "simulate-user",
+            "surface-unknowns",
+            "guard-edge-cases",
+        ] {
+            assert!(
+                slugs.iter().any(|s| s == expected),
+                "expected canonical skill '{expected}' in converged list: {slugs:?}"
+            );
+            assert!(
+                resolve_craft_skill_with_dynamic(expected, &[]).is_some(),
+                "expected resolve_craft_skill_with_dynamic('{expected}', &[]) to resolve"
+            );
+        }
+        assert!(resolve_craft_skill_with_dynamic("phase-0-intent-framing", &[]).is_some());
+        assert!(resolve_craft_skill_with_dynamic("user-simulation-8d", &[]).is_some());
+        assert!(resolve_craft_skill_with_dynamic("flow-state-completer", &[]).is_some());
     }
 }

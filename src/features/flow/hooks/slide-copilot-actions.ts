@@ -1,5 +1,6 @@
 // @story 06.3
 // @implements AC-01, AC-02, AC-03, AC-04 (Slide Copilot Dispatch & Chart Validation Actions)
+import { apiPresentation } from "../../../api/presentation";
 import { apiPresentationCharts } from "../../../api/presentation-charts";
 import type { StructuredCommentEnvelope } from "../../../lib/validations/element-comment";
 import { CANONICAL_SLIDE_UID_REGEX, type WordingSlotDto } from "../../../lib/validations/presentation";
@@ -57,11 +58,19 @@ export async function runCopilotDispatch(opts: {
       opts.setLeases((prev) => restoreErrorLease(prev, { code: "E_FLUSH_FAILED", message: tr("presentation.copilot.errors.flushFailed", "Pending CMS buffer failed to flush."), targetFfId: opts.target }));
       return false;
     }
-    const snap = opts.p.getSlideCommitSnapshot(opts.uid);
+    let snap = opts.p.getSlideCommitSnapshot(opts.uid);
     if (!opts.p.projectId || !opts.p.deckId || opts.p.deckId === "local-deck") {
       opts.setLeases((prev) => ({ ...prev, [opts.uid]: createEmptyCopilotLease(opts.uid) }));
       opts.setMessages((m) => appendUniqueCopilotMessage(m, opts.uid, { id: `local-${now}`, role: "system", content: tr("presentation.copilot.errors.serverDeckRequired", "Copilot requires persisted server deck."), timestampMs: now }));
       return false;
+    }
+    if (!snap.contentSha256 && CANONICAL_SLIDE_UID_REGEX.test(opts.uid)) {
+      try {
+        const fresh = await apiPresentation.listSlideSlots({ projectId: opts.p.projectId, deckId: opts.p.deckId, slideUid: opts.uid });
+        snap = { revision: fresh.revision, contentSha256: fresh.contentSha256 };
+      } catch {
+        // Keep current snapshot fallback; dispatch endpoint validates authoritative server revision.
+      }
     }
     const dto = await apiPresentationCharts.dispatchSlideCopilot(
       { projectId: opts.p.projectId, deckId: opts.p.deckId, slideUid: opts.uid },

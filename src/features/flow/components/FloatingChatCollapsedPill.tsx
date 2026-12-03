@@ -192,6 +192,11 @@ export const FloatingChatCollapsedPill: React.FC<FloatingChatCollapsedPillProps>
   onClearSelection,
 }) => {
   const { t } = useTranslation();
+  const sidebarBounds = typeof document !== "undefined"
+    ? document.querySelector(".workbench-main-sidebar, .workbench-main-sidebar-rail")?.getBoundingClientRect()
+    : null;
+  const minClearLeft = sidebarBounds && sidebarBounds.width > 0 ? Math.round(sidebarBounds.right + 16) : pillX;
+  const resolvedLeft = pillX <= 24 ? Math.max(pillX, minClearLeft) : pillX;
   return (
     <div
       ref={containerRef}
@@ -199,7 +204,7 @@ export const FloatingChatCollapsedPill: React.FC<FloatingChatCollapsedPillProps>
       data-testid="fc-compact-pill"
       style={{
         ...PILL_CONTAINER_STYLE,
-        left: `${pillX}px`,
+        left: `${resolvedLeft}px`,
         ...(pillY !== undefined ? { top: `${pillY}px` } : { bottom: `${pillBottom}px` }),
         cursor: isDragging ? "grabbing" : "grab",
       }}

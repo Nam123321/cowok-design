@@ -14,14 +14,20 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use lol_html::{element, rewrite_str, text, RewriteStrSettings};
+use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use quick_xml::{Reader as XmlReader, Writer as XmlWriter};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::export_bundler::{check_export_interactive_contracts, COWOK_MOTION_RUNTIME_JS};
 use crate::oklch::{contrast_ratio_hex, evaluate_oklch_contrast_guard, WCAG_AA_MIN_CONTRAST};
 
 pub const MAX_AUTOFIX_ATTEMPTS: u8 = 3;
 pub const MAX_CDP_CONCURRENCY: usize = 1;
 pub const MAX_CDP_RSS_MB: u64 = 250;
+pub const MAX_PROBE_CONTROLS: usize = 12;
+pub const PROBE_TIMEOUT_MS: u64 = 1_500;
+pub const SETTLE_WAIT_MS: u64 = 150;
 pub const SLIDE_WIDTH_PX: f64 = 1920.0;
 pub const SLIDE_HEIGHT_PX: f64 = 1080.0;
 pub const SLIDE_CONTENT_MAX_Y: f64 = 960.0;
@@ -66,6 +72,8 @@ impl QcTargetKind {
 pub enum QcVerdict {
     #[serde(rename = "PASS")]
     Pass,
+    #[serde(rename = "PASS_WITH_USER_WAIVER")]
+    PassWithUserWaiver,
     #[serde(rename = "FAIL")]
     Fail,
     #[serde(rename = "UNVERIFIED_NO_BROWSER")]
@@ -75,7 +83,9 @@ pub enum QcVerdict {
 impl QcVerdict {
     pub fn as_db_str(self) -> &'static str {
         match self {
-            Self::Pass => "PASS",
+            // V26 `qc_gate_runs` CHECK constraint allows ('PASS','FAIL','UNVERIFIED_NO_BROWSER');
+            // `PASS_WITH_USER_WAIVER` persists as 'PASS' while full waiver metadata lives in JSON + V43.
+            Self::Pass | Self::PassWithUserWaiver => "PASS",
             Self::Fail => "FAIL",
             Self::UnverifiedNoBrowser => "UNVERIFIED_NO_BROWSER",
         }
@@ -84,6 +94,7 @@ impl QcVerdict {
     pub fn from_db_str(raw: &str) -> Option<Self> {
         match raw.trim() {
             "PASS" => Some(Self::Pass),
+            "PASS_WITH_USER_WAIVER" => Some(Self::PassWithUserWaiver),
             "FAIL" => Some(Self::Fail),
             "UNVERIFIED_NO_BROWSER" => Some(Self::UnverifiedNoBrowser),
             _ => None,
@@ -415,6 +426,139 @@ pub const QC_RULE_CATALOG: &[QcRuleDefinition] = &[
         default_severity: QcSeverity::P1,
         deterministic_fixable: false,
     },
+    QcRuleDefinition {
+        rule_id: "R27_DEAD_INTERACTIVE_CONTROL",
+        title: "Interactive Control Produced Zero DOM/ARIA/Style Transition",
+        category: "interactive",
+        default_severity: QcSeverity::P0,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R28_UNPAIRED_INTERACTIVE_TARGET",
+        title: "Unpaired Declarative Interactive Control or Unknown Motion Kind",
+        category: "interactive",
+        default_severity: QcSeverity::P0,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R29_MISSING_REDUCED_MOTION_A11Y",
+        title: "Interactive Control Missing Reduced-Motion or Keyboard Slider A11y",
+        category: "interactive",
+        default_severity: QcSeverity::P0,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R30_RAW_PROMPT_ECHO_IN_HEADING",
+        title: "Primary H1 Heading Echoes Raw Multi-Sentence or Markdown Prompt",
+        category: "content",
+        default_severity: QcSeverity::P0,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R31_BRAND_ASSET_MATRIX_PARITY",
+        title: "Spec-Compiled N-Mode Brand Asset Matrix Parity (02_BRAND_IDENTITY.md)",
+        category: "spec-compiled",
+        default_severity: QcSeverity::P0,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R32_SEMANTIC_TOKEN_AND_MODE_CONTRAST",
+        title: "Spec-Compiled N-Mode Semantic Tokens & Contrast (04_DESIGN_TOKENS.md)",
+        category: "spec-compiled",
+        default_severity: QcSeverity::P0,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R33_TYPOGRAPHY_AND_COMPONENT_REGISTRY",
+        title: "Spec-Compiled Typography & Component Registry Parity (04/07 Specs)",
+        category: "spec-compiled",
+        default_severity: QcSeverity::P1,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R34_LOCKED_RECEIPT_AND_FLOW_PARITY",
+        title: "Spec-Compiled Locked [data-ff-id] Receipt & Flow Parity (03/09 Specs)",
+        category: "spec-compiled",
+        default_severity: QcSeverity::P0,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R35_INTERACTION_STATE_AND_MOTION_CONTRACT",
+        title: "Spec-Compiled Interaction & Multi-FX Contract (08_INTERACTION_STATES.md)",
+        category: "spec-compiled",
+        default_severity: QcSeverity::P1,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R36_VIEW_STATE_AND_DATA_CONTRACT_PARITY",
+        title: "Spec-Compiled View-States & FE Data Contract Parity (06/08 Specs)",
+        category: "spec-compiled",
+        default_severity: QcSeverity::P1,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R37_FITTS_MOBILE_TOUCH_TARGET",
+        title: "Mobile Interactive Touch Target Below 44x44px (Fitts's Law)",
+        category: "ux-heuristics",
+        default_severity: QcSeverity::P1,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R38_HICK_MILLER_ACTION_OVERLOAD",
+        title: "Ungrouped Peer Navigation/Toolbar Actions Exceed 7 Choices (Hick/Miller Law)",
+        category: "ux-heuristics",
+        default_severity: QcSeverity::P1,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R39_HIDDEN_OVERFLOW_CLIP_TRAP",
+        title: "Hidden overflow:hidden 390px Container Clip Trap (child.scrollWidth > clientWidth)",
+        category: "layout",
+        default_severity: QcSeverity::P0,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R40_UNSTYLED_DEFAULT_LINK",
+        title: "Unstyled Default Browser Link (#0000EE) or Low-Contrast Link",
+        category: "wcag",
+        default_severity: QcSeverity::P0,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R41_TEXT_MUTED_CONTRAST_FAIL",
+        title: "Muted or Secondary Text Contrast Below 4.5:1 WCAG AA",
+        category: "wcag",
+        default_severity: QcSeverity::P0,
+        deterministic_fixable: true,
+    },
+    QcRuleDefinition {
+        rule_id: "R42_WRAPPED_COMPACT_CONTROL_OR_HEADER_CLIP",
+        title: "Short Button/Badge/Currency Wrapped Across Lines or Header Clipped",
+        category: "layout",
+        default_severity: QcSeverity::P1,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R43_PRESENTATION_FONT_FLOOR",
+        title: "Presentation Slide Font Below Projection Floor (Body < 16px or H1 < 36px)",
+        category: "slide",
+        default_severity: QcSeverity::P0,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R44_SVG_TEXT_OVERFLOW_RECT",
+        title: "Inline SVG <text> Overflows Enclosing <rect> Bounds",
+        category: "layout",
+        default_severity: QcSeverity::P1,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R45_LONG_LANDING_ERGONOMICS",
+        title: "Long Landing Page (> 2000px) Missing Sticky Header/Nav or Back-to-Top Control",
+        category: "ux-heuristics",
+        default_severity: QcSeverity::P1,
+        deterministic_fixable: false,
+    },
 ];
 
 pub fn registered_qc_rules() -> &'static [QcRuleDefinition] {
@@ -554,6 +698,19 @@ pub fn compute_rgba_ssim(
     Ok((total_ssim / (windows.max(1) as f64)).clamp(0.0, 1.0))
 }
 
+fn is_synthetic_craft_probe_node(node: &DomGeometryNode) -> bool {
+    let Some(role) = node.role.as_deref() else {
+        return false;
+    };
+    role.starts_with("r39-")
+        || role.starts_with("r40-")
+        || role.starts_with("r41-")
+        || role.starts_with("r42-")
+        || role.starts_with("r43-")
+        || role.starts_with("r44-")
+        || role.starts_with("r45-")
+}
+
 /// Evaluates `document.elementsFromPoint(cx, cy)` occlusion for interactive controls.
 pub fn elements_from_point_occlusion(
     nodes: &[DomGeometryNode],
@@ -563,7 +720,12 @@ pub fn elements_from_point_occlusion(
     let visible: Vec<(usize, &DomGeometryNode)> = nodes
         .iter()
         .enumerate()
-        .filter(|(_, n)| n.is_visible && !n.pointer_events_none && n.bbox.area() > 0.0)
+        .filter(|(_, n)| {
+            n.is_visible
+                && !n.pointer_events_none
+                && n.bbox.area() > 0.0
+                && !is_synthetic_craft_probe_node(n)
+        })
         .collect();
 
     for &(idx, target) in &visible {
@@ -613,7 +775,7 @@ pub fn detect_rtree_overlaps(nodes: &[DomGeometryNode], viewport_width: u32) -> 
     const CELL_PX: f64 = 128.0;
     let mut buckets: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
     for (idx, n) in nodes.iter().enumerate() {
-        if !n.is_visible || n.bbox.area() <= 0.0 {
+        if !n.is_visible || n.bbox.area() <= 0.0 || is_synthetic_craft_probe_node(n) {
             continue;
         }
         let min_cx = (n.bbox.x / CELL_PX).floor() as i32;
@@ -1364,7 +1526,9 @@ pub fn apply_deterministic_lint_fix(html: &str, issues: &[QcIssue]) -> Determini
                 let (h, c) = fix_cross_origin_canvas_guard(&current);
                 (h, c, "Added data-cowok-isolated=\"true\" guard on <canvas>")
             }
-            "R07_WCAG_AA_TEXT_CONTRAST" | "R08_WCAG_AA_LARGE_TEXT_CONTRAST" => {
+            "R07_WCAG_AA_TEXT_CONTRAST"
+            | "R08_WCAG_AA_LARGE_TEXT_CONTRAST"
+            | "R41_TEXT_MUTED_CONTRAST_FAIL" => {
                 let (h, c) = fix_inline_hex_contrast(&current);
                 (
                     h,
@@ -1824,6 +1988,50 @@ pub fn scan_html_static_rules(
         });
     }
 
+    if let Some((h1_len, has_md)) = detect_raw_prompt_echo_in_h1(html) {
+        let reason = if has_md {
+            format!("Primary <h1> contains raw Markdown prompt syntax ({h1_len} chars)")
+        } else {
+            format!("Primary <h1> echoes overly long raw prompt text ({h1_len} chars > 220)")
+        };
+        issues.push(QcIssue {
+            id: format!("content-h1-echo-{viewport_width}"),
+            rule_id: "R30_RAW_PROMPT_ECHO_IN_HEADING".into(),
+            category: "content".into(),
+            severity: QcSeverity::P0,
+            message: reason,
+            viewport_width,
+            ff_id: None,
+            bbox: None,
+            deterministic_fixable: false,
+            suggested_fix: Some(
+                "Replace raw brief echo in <h1> with a concise product headline (<= 96 chars)"
+                    .into(),
+            ),
+            target_node_id: None,
+        });
+    }
+
+    if let Some((container_tag, peer_count)) = detect_hick_miller_action_overload(&lower) {
+        issues.push(QcIssue {
+            id: format!("ux-hick-overload-{viewport_width}"),
+            rule_id: "R38_HICK_MILLER_ACTION_OVERLOAD".into(),
+            category: "ux-heuristics".into(),
+            severity: QcSeverity::P1,
+            message: format!(
+                "Container <{container_tag}> exposes {peer_count} ungrouped peer actions (> 7 Hick/Miller ceiling)"
+            ),
+            viewport_width,
+            ff_id: None,
+            bbox: None,
+            deterministic_fixable: false,
+            suggested_fix: Some(
+                "Group peer actions into <= 7 visible items or move secondary actions into an overflow menu (Hick/Miller Law)".into(),
+            ),
+            target_node_id: None,
+        });
+    }
+
     if target_kind == QcTargetKind::PresentationSlide {
         let stripped_len = strip_html_tags_len(html);
         if stripped_len > 900 {
@@ -1845,7 +2053,706 @@ pub fn scan_html_static_rules(
         }
     }
 
+    // R39: Hidden overflow:hidden 390px clip trap (e.g. .app-shell / .table-container clipping table)
+    if viewport_width <= 480
+        && lower.contains("<table")
+        && (lower.contains(".app-shell") || lower.contains(".table-container"))
+    {
+        let compact_css = lower.replace(": ", ":");
+        if (compact_css.contains("overflow:hidden") || compact_css.contains("overflow-x:hidden"))
+            && !compact_css.contains("overflow-x:auto")
+        {
+            issues.push(QcIssue {
+                id: format!("layout-clip-trap-{viewport_width}"),
+                rule_id: "R39_HIDDEN_OVERFLOW_CLIP_TRAP".into(),
+                category: "layout".into(),
+                severity: QcSeverity::P0,
+                message: "Mobile container uses overflow: hidden around wide table without overflow-x: auto scroll wrapper (390px clip trap)".into(),
+                viewport_width,
+                ff_id: None,
+                bbox: None,
+                deterministic_fixable: false,
+                suggested_fix: Some("Replace overflow: hidden on table wrapper with overflow-x: auto; max-width: 100%; and add min-width: 0 on grid/flex children".into()),
+                target_node_id: None,
+            });
+        }
+    }
+
+    // R40: Unstyled default browser link (#0000EE) or unscoped footer link on dark/light surface
+    if lower.contains("#0000ee")
+        || lower.contains("rgb(0, 0, 238)")
+        || has_unstyled_footer_bottom_links(&lower)
+    {
+        issues.push(QcIssue {
+            id: format!("wcag-unstyled-link-{viewport_width}"),
+            rule_id: "R40_UNSTYLED_DEFAULT_LINK".into(),
+            category: "wcag".into(),
+            severity: QcSeverity::P0,
+            message: "Anchor link falls back to unstyled browser default (#0000EE) or lacks contrast styling in .footer-bottom".into(),
+            viewport_width,
+            ff_id: None,
+            bbox: None,
+            deterministic_fixable: false,
+            suggested_fix: Some("Define base `a { color: inherit; }` and explicit WCAG AA >= 4.5:1 link styling for `.footer-bottom a`".into()),
+            target_node_id: None,
+        });
+    }
+
+    // R41: --text-muted / --text-secondary WCAG AA contrast check (< 4.5:1) against --bg-surface / --bg-canvas
+    if let Some((token_name, fg_hex, bg_hex, ratio)) = detect_muted_token_contrast_failure(html) {
+        issues.push(QcIssue {
+            id: format!("wcag-muted-contrast-{viewport_width}"),
+            rule_id: "R41_TEXT_MUTED_CONTRAST_FAIL".into(),
+            category: "wcag".into(),
+            severity: QcSeverity::P0,
+            message: format!(
+                "Token {token_name} ({fg_hex}) on {bg_hex} has contrast {ratio:.2}:1 (< 4.5:1 WCAG AA)"
+            ),
+            viewport_width,
+            ff_id: None,
+            bbox: None,
+            deterministic_fixable: true,
+            suggested_fix: Some("Adjust --text-muted / --text-secondary via OKLCH to reach >= 4.5:1 contrast".into()),
+            target_node_id: None,
+        });
+    }
+
+    // R42: Explicit line break inside compact button/badge or unguarded .status-tag inside table
+    if has_compact_control_wrap_risk(&lower) {
+        issues.push(QcIssue {
+            id: format!("layout-control-wrap-{viewport_width}"),
+            rule_id: "R42_WRAPPED_COMPACT_CONTROL_OR_HEADER_CLIP".into(),
+            category: "layout".into(),
+            severity: QcSeverity::P1,
+            message: "Compact button or .status-tag risks multi-line wrapping without white-space: nowrap".into(),
+            viewport_width,
+            ff_id: None,
+            bbox: None,
+            deterministic_fixable: false,
+            suggested_fix: Some("Apply `white-space: nowrap; flex-shrink: 0;` to compact buttons, currency units, and `.status-tag` badges".into()),
+            target_node_id: None,
+        });
+    }
+
+    // R43: Presentation font floor (Body < 16px or H1 < 36px)
+    if target_kind == QcTargetKind::PresentationSlide {
+        if let Some((selector_desc, px_val, floor_px)) = detect_presentation_font_floor_breach(html)
+        {
+            issues.push(QcIssue {
+                id: format!("slide-font-floor-{viewport_width}"),
+                rule_id: "R43_PRESENTATION_FONT_FLOOR".into(),
+                category: "slide".into(),
+                severity: QcSeverity::P0,
+                message: format!(
+                    "Presentation text '{selector_desc}' at {px_val:.1}px is below {floor_px:.0}px projection readability floor"
+                ),
+                viewport_width,
+                ff_id: None,
+                bbox: None,
+                deterministic_fixable: false,
+                suggested_fix: Some("Raise slide body/bullet/caption font-size to >= 16px and primary H1 to >= 36px".into()),
+                target_node_id: None,
+            });
+        }
+    }
+
+    // R44: Inline SVG <text> overflowing enclosing <rect> bounds
+    if let Some((text_excerpt, text_right, rect_right)) = detect_svg_text_rect_overflow(html) {
+        issues.push(QcIssue {
+            id: format!("svg-text-overflow-{viewport_width}"),
+            rule_id: "R44_SVG_TEXT_OVERFLOW_RECT".into(),
+            category: "layout".into(),
+            severity: QcSeverity::P1,
+            message: format!(
+                "SVG <text> '{text_excerpt}' overflows enclosing <rect> bounds (est. right {text_right:.0} > box right {rect_right:.0})"
+            ),
+            viewport_width,
+            ff_id: None,
+            bbox: None,
+            deterministic_fixable: false,
+            suggested_fix: Some("Shorten SVG node text, split across <tspan> lines, or widen enclosing <rect>".into()),
+            target_node_id: None,
+        });
+    }
+
+    // R45: Long landing ergonomics (sticky nav mismatch or missing Back-to-top)
+    if target_kind != QcTargetKind::PresentationSlide {
+        if let Some(reason) = detect_landing_ergonomics_gap(&lower) {
+            issues.push(QcIssue {
+                id: format!("ux-landing-ergonomics-{viewport_width}"),
+                rule_id: "R45_LONG_LANDING_ERGONOMICS".into(),
+                category: "ux-heuristics".into(),
+                severity: QcSeverity::P1,
+                message: reason,
+                viewport_width,
+                ff_id: None,
+                bbox: None,
+                deterministic_fixable: false,
+                suggested_fix: Some("Wrap top navigation in `<header class=\"topbar\">` with `position: sticky; top: 0;` and include a Back-to-top control on long landing pages".into()),
+                target_node_id: None,
+            });
+        }
+    }
+
     issues
+}
+
+fn extract_style_blocks_text(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::new();
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("<style") {
+        let start = cursor + rel;
+        let Some(open_end) = lower[start..].find('>') else {
+            break;
+        };
+        let body_start = start + open_end + 1;
+        let Some(close_rel) = lower[body_start..].find("</style>") else {
+            break;
+        };
+        out.push_str(&html[body_start..body_start + close_rel]);
+        out.push('\n');
+        cursor = body_start + close_rel + "</style>".len();
+    }
+    out
+}
+
+fn has_unstyled_footer_bottom_links(lower_html: &str) -> bool {
+    if !lower_html.contains(".footer-bottom") && !lower_html.contains("class=\"footer-bottom") {
+        return false;
+    }
+    let Some(fb_idx) = lower_html.find("footer-bottom") else {
+        return false;
+    };
+    let has_anchor_in_footer_bottom = lower_html[fb_idx..].contains("<a ");
+    if !has_anchor_in_footer_bottom {
+        return false;
+    }
+    let css_lower = extract_style_blocks_text(lower_html).to_ascii_lowercase();
+    if css_lower.trim().is_empty() {
+        return false;
+    }
+    let has_footer_bottom_a = css_lower.contains(".footer-bottom a");
+    let has_base_a = css_lower.split('}').any(|block| {
+        let Some((sel_part, _)) = block.split_once('{') else {
+            return false;
+        };
+        sel_part.split(',').any(|sel| {
+            let trimmed = sel.trim();
+            matches!(trimmed, "a" | "a:link" | "a:visited" | "a, a:visited")
+        })
+    });
+    !has_footer_bottom_a && !has_base_a
+}
+
+fn extract_css_var_hex_value(css_lower: &str, var_name: &str) -> Option<String> {
+    let pat = format!("{var_name}:");
+    let pos = css_lower.find(&pat)?;
+    let rest = &css_lower[pos + pat.len()..];
+    let end = rest.find([';', '}', '\n']).unwrap_or(rest.len());
+    let slice = rest[..end].trim();
+    let hash_pos = slice.find('#')?;
+    let hex_digits: String = slice[hash_pos + 1..]
+        .chars()
+        .take_while(|c| c.is_ascii_hexdigit())
+        .collect();
+    match hex_digits.len() {
+        3 => {
+            let cs: Vec<char> = hex_digits.chars().collect();
+            Some(
+                format!("#{}{}{}{}{}{}", cs[0], cs[0], cs[1], cs[1], cs[2], cs[2])
+                    .to_ascii_uppercase(),
+            )
+        }
+        6 => Some(format!("#{}", hex_digits.to_ascii_uppercase())),
+        _ => None,
+    }
+}
+
+fn detect_muted_token_contrast_failure(html: &str) -> Option<(&'static str, String, String, f64)> {
+    let css = extract_style_blocks_text(html);
+    if css.trim().is_empty() {
+        return None;
+    }
+    let css_lower = css.to_ascii_lowercase();
+    let bg_hex = extract_css_var_hex_value(&css_lower, "--bg-surface")
+        .or_else(|| extract_css_var_hex_value(&css_lower, "--bg-card"))
+        .or_else(|| extract_css_var_hex_value(&css_lower, "--bg-canvas"))?;
+    for var_name in [
+        "--text-muted",
+        "--text-secondary",
+        "--text-tertiary",
+        "--text-subtle",
+    ] {
+        if let Some(fg_hex) = extract_css_var_hex_value(&css_lower, var_name) {
+            if let Ok(ratio) = contrast_ratio_hex(&fg_hex, &bg_hex) {
+                if ratio < WCAG_AA_MIN_CONTRAST {
+                    return Some((var_name, fg_hex, bg_hex, ratio));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn has_compact_control_wrap_risk(lower_html: &str) -> bool {
+    if lower_html.contains("class=\"status-tag\"") || lower_html.contains("class='status-tag'") {
+        let css_lower = extract_style_blocks_text(lower_html).to_ascii_lowercase();
+        let mut saw_status_tag_rule = false;
+        let mut has_nowrap_rule = false;
+        let mut pos_cursor = 0usize;
+        while let Some(rel) = css_lower[pos_cursor..].find(".status-tag") {
+            let pos = pos_cursor + rel;
+            if let Some(end_rel) = css_lower[pos..].find('}') {
+                saw_status_tag_rule = true;
+                let block = &css_lower[pos..pos + end_rel];
+                if block.contains("white-space: nowrap") || block.contains("white-space:nowrap") {
+                    has_nowrap_rule = true;
+                    break;
+                }
+                pos_cursor = pos + end_rel + 1;
+            } else {
+                break;
+            }
+        }
+        if saw_status_tag_rule && !has_nowrap_rule {
+            return true;
+        }
+    }
+    let mut cursor = 0usize;
+    while let Some(rel) = lower_html[cursor..].find("<button") {
+        let start = cursor + rel;
+        let Some(gt) = lower_html[start..].find('>') else {
+            break;
+        };
+        let body_start = start + gt + 1;
+        let Some(close_rel) = lower_html[body_start..].find("</button>") else {
+            break;
+        };
+        let inner = &lower_html[body_start..body_start + close_rel];
+        let text_only = strip_html_tags_text(inner);
+        if inner.contains("<br") && text_only.trim().chars().count() <= 30 {
+            return true;
+        }
+        cursor = body_start + close_rel + "</button>".len();
+    }
+    false
+}
+
+fn parse_first_px_in_block(block: &str) -> Option<f64> {
+    let lower = block.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("font-size:") {
+        let pos = cursor + rel + "font-size:".len();
+        let rest = lower[pos..].trim_start();
+        let num_str: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
+        let after = &rest[num_str.len()..];
+        if after.trim_start().starts_with("px") {
+            if let Ok(v) = num_str.parse::<f64>() {
+                if v.is_finite() && v > 0.0 {
+                    return Some(v);
+                }
+            }
+        }
+        cursor = pos;
+    }
+    None
+}
+
+fn detect_presentation_font_floor_breach(html: &str) -> Option<(String, f64, f64)> {
+    let css = extract_style_blocks_text(html);
+    for raw_rule in css.split('}') {
+        let Some((sel_raw, body)) = raw_rule.split_once('{') else {
+            continue;
+        };
+        let sel = sel_raw.trim().to_ascii_lowercase();
+        let Some(px) = parse_first_px_in_block(body) else {
+            continue;
+        };
+        if sel == "h1" || sel.ends_with(" h1") || sel.contains(".slide-title") {
+            if px < 36.0 {
+                return Some((sel, px, 36.0));
+            }
+        } else if (sel == "body"
+            || sel == "p"
+            || sel == "li"
+            || sel == ".slide"
+            || sel.contains(".bullet")
+            || sel.contains(".body")
+            || sel.contains(".card p"))
+            && px < 16.0
+        {
+            return Some((sel, px, 16.0));
+        }
+    }
+    let lower = html.to_ascii_lowercase();
+    for tag in ["<p ", "<li ", "<h1 "] {
+        let mut cursor = 0usize;
+        while let Some(rel) = lower[cursor..].find(tag) {
+            let start = cursor + rel;
+            let Some(end_rel) = lower[start..].find('>') else {
+                break;
+            };
+            let open_tag = &lower[start..start + end_rel + 1];
+            if let Some(px) = parse_first_px_in_block(open_tag) {
+                let floor = if tag.starts_with("<h1") { 36.0 } else { 16.0 };
+                if px < floor {
+                    return Some((tag.trim().to_string(), px, floor));
+                }
+            }
+            cursor = start + end_rel + 1;
+        }
+    }
+    None
+}
+
+fn detect_svg_text_rect_overflow(html: &str) -> Option<(String, f64, f64)> {
+    let lower = html.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("<svg") {
+        let start = cursor + rel;
+        let Some(end_rel) = lower[start..].find("</svg>") else {
+            break;
+        };
+        let svg_slice = &html[start..start + end_rel + "</svg>".len()];
+        cursor = start + end_rel + "</svg>".len();
+
+        let mut reader = XmlReader::from_str(svg_slice);
+        let mut buf = Vec::new();
+        let mut rects: Vec<(f64, f64, f64, f64)> = Vec::new();
+        let mut translate_stack: Vec<(f64, f64)> = vec![(0.0, 0.0)];
+        let mut tx = 0.0_f64;
+        let mut ty = 0.0_f64;
+
+        #[derive(Clone)]
+        struct SvgTxt {
+            x: f64,
+            y: f64,
+            fs: f64,
+            anchor: String,
+            body: String,
+        }
+        let mut cur_txt: Option<SvgTxt> = None;
+        let mut cur_tspan: Option<SvgTxt> = None;
+        let mut texts: Vec<SvgTxt> = Vec::new();
+
+        let parse_attr_f64 = |e: &quick_xml::events::BytesStart<'_>, target: &str| -> Option<f64> {
+            for a in e.attributes().flatten() {
+                if String::from_utf8_lossy(a.key.as_ref()).eq_ignore_ascii_case(target) {
+                    let decoded = String::from_utf8_lossy(&a.value);
+                    let v = quick_xml::escape::unescape(&decoded)
+                        .map(|c| c.into_owned())
+                        .unwrap_or_else(|_| decoded.into_owned());
+                    let n = v.trim().trim_end_matches("px").parse::<f64>().ok()?;
+                    if n.is_finite() {
+                        return Some(n);
+                    }
+                }
+            }
+            None
+        };
+        let parse_attr_str =
+            |e: &quick_xml::events::BytesStart<'_>, target: &str| -> Option<String> {
+                for a in e.attributes().flatten() {
+                    if String::from_utf8_lossy(a.key.as_ref()).eq_ignore_ascii_case(target) {
+                        let decoded = String::from_utf8_lossy(&a.value);
+                        return Some(
+                            quick_xml::escape::unescape(&decoded)
+                                .map(|c| c.into_owned())
+                                .unwrap_or_else(|_| decoded.into_owned()),
+                        );
+                    }
+                }
+                None
+            };
+
+        loop {
+            match reader.read_event_into(&mut buf) {
+                Ok(Event::Start(e)) => {
+                    let name = String::from_utf8_lossy(e.name().as_ref()).to_ascii_lowercase();
+                    let local = name.rsplit(':').next().unwrap_or(&name);
+                    match local {
+                        "g" => {
+                            let (dx, dy) = parse_attr_str(&e, "transform")
+                                .map(|tr| {
+                                    let low = tr.to_ascii_lowercase();
+                                    if let Some(p) = low.find("translate(") {
+                                        let rest = &tr[p + 10..];
+                                        if let Some(endp) = rest.find(')') {
+                                            let nums: Vec<f64> = rest[..endp]
+                                                .split(|c: char| c == ',' || c.is_whitespace())
+                                                .filter(|s| !s.is_empty())
+                                                .filter_map(|s| s.parse::<f64>().ok())
+                                                .collect();
+                                            return match nums.as_slice() {
+                                                [a] => (*a, 0.0),
+                                                [a, b, ..] => (*a, *b),
+                                                _ => (0.0, 0.0),
+                                            };
+                                        }
+                                    }
+                                    (0.0, 0.0)
+                                })
+                                .unwrap_or((0.0, 0.0));
+                            translate_stack.push((dx, dy));
+                            tx += dx;
+                            ty += dy;
+                        }
+                        "rect" => {
+                            if let (Some(w), Some(h)) =
+                                (parse_attr_f64(&e, "width"), parse_attr_f64(&e, "height"))
+                            {
+                                let x = parse_attr_f64(&e, "x").unwrap_or(0.0) + tx;
+                                let y = parse_attr_f64(&e, "y").unwrap_or(0.0) + ty;
+                                rects.push((x, y, w, h));
+                            }
+                        }
+                        "text" => {
+                            let x = parse_attr_f64(&e, "x").unwrap_or(0.0) + tx;
+                            let y = parse_attr_f64(&e, "y").unwrap_or(0.0) + ty;
+                            let fs = parse_attr_f64(&e, "font-size").unwrap_or(12.0);
+                            let anchor = parse_attr_str(&e, "text-anchor")
+                                .unwrap_or_else(|| "start".to_string())
+                                .to_ascii_lowercase();
+                            cur_txt = Some(SvgTxt {
+                                x,
+                                y,
+                                fs,
+                                anchor,
+                                body: String::new(),
+                            });
+                        }
+                        "tspan" => {
+                            if let Some(ref parent) = cur_txt {
+                                let x = parse_attr_f64(&e, "x").map(|v| v + tx).unwrap_or(parent.x);
+                                let y = parse_attr_f64(&e, "y")
+                                    .map(|v| v + ty)
+                                    .unwrap_or(parent.y + parse_attr_f64(&e, "dy").unwrap_or(0.0));
+                                let fs = parse_attr_f64(&e, "font-size").unwrap_or(parent.fs);
+                                let anchor = parse_attr_str(&e, "text-anchor")
+                                    .map(|s| s.to_ascii_lowercase())
+                                    .unwrap_or_else(|| parent.anchor.clone());
+                                cur_tspan = Some(SvgTxt {
+                                    x,
+                                    y,
+                                    fs,
+                                    anchor,
+                                    body: String::new(),
+                                });
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(Event::Empty(e)) => {
+                    let name = String::from_utf8_lossy(e.name().as_ref()).to_ascii_lowercase();
+                    let local = name.rsplit(':').next().unwrap_or(&name);
+                    if local == "rect" {
+                        if let (Some(w), Some(h)) =
+                            (parse_attr_f64(&e, "width"), parse_attr_f64(&e, "height"))
+                        {
+                            let x = parse_attr_f64(&e, "x").unwrap_or(0.0) + tx;
+                            let y = parse_attr_f64(&e, "y").unwrap_or(0.0) + ty;
+                            rects.push((x, y, w, h));
+                        }
+                    }
+                }
+                Ok(Event::Text(t)) => {
+                    let target = cur_tspan.as_mut().or(cur_txt.as_mut());
+                    if let Some(st) = target {
+                        let decoded_txt = String::from_utf8_lossy(t.as_ref());
+                        let raw_txt = quick_xml::escape::unescape(&decoded_txt)
+                            .map(|c| c.into_owned())
+                            .unwrap_or_else(|_| decoded_txt.into_owned());
+                        st.body.push_str(&raw_txt);
+                    }
+                }
+                Ok(Event::GeneralRef(g)) => {
+                    let target = cur_tspan.as_mut().or(cur_txt.as_mut());
+                    if let Some(st) = target {
+                        if let Ok(Some(ch)) = g.resolve_char_ref() {
+                            st.body.push(ch);
+                        } else {
+                            let ref_bytes: &[u8] = g.as_ref();
+                            match ref_bytes {
+                                b"amp" => st.body.push('&'),
+                                b"lt" => st.body.push('<'),
+                                b"gt" => st.body.push('>'),
+                                b"quot" => st.body.push('"'),
+                                b"apos" => st.body.push('\''),
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                Ok(Event::End(e)) => {
+                    let name = String::from_utf8_lossy(e.name().as_ref()).to_ascii_lowercase();
+                    let local = name.rsplit(':').next().unwrap_or(&name);
+                    if local == "g" {
+                        if let Some((dx, dy)) = translate_stack.pop() {
+                            tx -= dx;
+                            ty -= dy;
+                        }
+                    } else if local == "tspan" {
+                        if let Some(st) = cur_tspan.take() {
+                            if !st.body.trim().is_empty() {
+                                texts.push(st);
+                            }
+                        }
+                    } else if local == "text" {
+                        if let Some(st) = cur_txt.take() {
+                            if !st.body.trim().is_empty() {
+                                texts.push(st);
+                            }
+                        }
+                    }
+                }
+                Ok(Event::Eof) | Err(_) => break,
+                _ => {}
+            }
+            buf.clear();
+        }
+
+        for t in texts {
+            let trimmed = t.body.trim();
+            let char_count = trimmed.chars().count() as f64;
+            let est_w = char_count * t.fs * 0.56;
+            let (t_left, t_right) = match t.anchor.as_str() {
+                "middle" => (t.x - est_w * 0.5, t.x + est_w * 0.5),
+                "end" => (t.x - est_w, t.x),
+                _ => (t.x, t.x + est_w),
+            };
+            if let Some(&(rx, _ry, rw, _rh)) = rects.iter().rev().find(|&&(rx, ry, rw, rh)| {
+                t.x >= rx - 4.0 && t.x <= rx + rw + 4.0 && t.y >= ry - 4.0 && t.y <= ry + rh + 12.0
+            }) {
+                let rect_right = rx + rw;
+                if t_right > rect_right - 2.0 || t_left < rx + 2.0 {
+                    let excerpt: String = trimmed.chars().take(36).collect();
+                    return Some((excerpt, t_right, rect_right));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn detect_landing_ergonomics_gap(lower_html: &str) -> Option<String> {
+    let css_lower = extract_style_blocks_text(lower_html).to_ascii_lowercase();
+    if css_lower.contains(".topbar")
+        && (css_lower.contains("position: sticky") || css_lower.contains("position:sticky"))
+        && !lower_html.contains("class=\"topbar\"")
+        && !lower_html.contains("class='topbar'")
+        && !lower_html.contains("<header")
+    {
+        return Some(
+            "CSS defines `.topbar { position: sticky }` but markup omits `<header class=\"topbar\">`, leaving menubar non-sticky on scroll".to_string(),
+        );
+    }
+
+    let section_count = lower_html.matches("<section").count();
+    let is_long_landing = section_count >= 4 && lower_html.contains("<footer");
+    if is_long_landing {
+        let has_sticky_header = (lower_html.contains("<header") || lower_html.contains("<nav"))
+            && (css_lower.contains("position: sticky")
+                || css_lower.contains("position:sticky")
+                || css_lower.contains("position: fixed")
+                || css_lower.contains("position:fixed"));
+        if !has_sticky_header {
+            return Some(
+                "Long multi-section landing page lacks a sticky `<header>`/`<nav>` navigation bar"
+                    .to_string(),
+            );
+        }
+        let has_back_to_top = lower_html.contains("back-to-top")
+            || lower_html.contains("back to top")
+            || lower_html.contains("scrolltotop")
+            || lower_html.contains("href=\"#top\"")
+            || lower_html.contains("href='#top'")
+            || lower_html.contains("lên đầu");
+        if !has_back_to_top {
+            return Some(
+                "Long multi-section landing page lacks a Back-to-top navigation button".to_string(),
+            );
+        }
+    }
+    None
+}
+
+fn count_peer_controls(fragment: &str) -> usize {
+    fragment.match_indices("<button").count() + fragment.match_indices("<a ").count()
+}
+
+fn detect_hick_miller_action_overload(lower_html: &str) -> Option<(&'static str, usize)> {
+    for tag in ["nav", "menu"] {
+        let open_pat = format!("<{tag}");
+        let close_pat = format!("</{tag}>");
+        let mut cursor = 0usize;
+        while let Some(rel) = lower_html[cursor..].find(&open_pat) {
+            let start = cursor + rel;
+            let after_tag = start + open_pat.len();
+            let boundary_ok = lower_html[after_tag..]
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_whitespace() || ch == '>');
+            if !boundary_ok {
+                cursor = after_tag;
+                continue;
+            }
+            let Some(end_rel) = lower_html[start..].find(&close_pat) else {
+                break;
+            };
+            let segment = &lower_html[start..start + end_rel + close_pat.len()];
+            let peers = count_peer_controls(segment);
+            if peers > 7 {
+                return Some((tag, peers));
+            }
+            cursor = start + end_rel + close_pat.len();
+        }
+    }
+
+    for role in [
+        "role=\"toolbar\"",
+        "role='toolbar'",
+        "role=\"tablist\"",
+        "role='tablist'",
+    ] {
+        let mut cursor = 0usize;
+        while let Some(rel) = lower_html[cursor..].find(role) {
+            let role_pos = cursor + rel;
+            let Some(tag_start) = lower_html[..role_pos].rfind('<') else {
+                cursor = role_pos + role.len();
+                continue;
+            };
+            let tag_name_slice = &lower_html[tag_start + 1..role_pos];
+            let container_name = tag_name_slice
+                .split_whitespace()
+                .next()
+                .unwrap_or("div")
+                .trim_end_matches('>');
+            let close_pat = format!("</{container_name}>");
+            if let Some(end_rel) = lower_html[role_pos..].find(&close_pat) {
+                let segment = &lower_html[tag_start..role_pos + end_rel + close_pat.len()];
+                let peers = count_peer_controls(segment);
+                if peers > 7 {
+                    return Some((
+                        if role.contains("tablist") {
+                            "tablist"
+                        } else {
+                            "toolbar"
+                        },
+                        peers,
+                    ));
+                }
+                cursor = role_pos + end_rel + close_pat.len();
+            } else {
+                cursor = role_pos + role.len();
+            }
+        }
+    }
+    None
 }
 
 fn strip_html_tags_len(html: &str) -> usize {
@@ -1862,6 +2769,55 @@ fn strip_html_tags_len(html: &str) -> usize {
     count
 }
 
+fn strip_html_tags_text(fragment: &str) -> String {
+    let mut in_tag = false;
+    let mut out = String::with_capacity(fragment.len());
+    for ch in fragment.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Detects when an `<h1>` element echoes a raw multi-sentence prompt (`> 220` chars)
+/// or raw Markdown heading/bold syntax (`## `, `**`).
+fn detect_raw_prompt_echo_in_h1(html: &str) -> Option<(usize, bool)> {
+    let lower = html.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("<h1") {
+        let start = cursor + rel;
+        let next_b = lower.as_bytes().get(start + 3).copied();
+        if !matches!(
+            next_b,
+            Some(b'>') | Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r')
+        ) {
+            cursor = start + 3;
+            continue;
+        }
+        let Some(open_end_rel) = lower[start..].find('>') else {
+            break;
+        };
+        let body_start = start + open_end_rel + 1;
+        let Some(close_rel) = lower[body_start..].find("</h1>") else {
+            break;
+        };
+        let raw_inner = &html[body_start..body_start + close_rel];
+        let text = strip_html_tags_text(raw_inner);
+        let trimmed = text.trim();
+        let char_len = trimmed.chars().count();
+        let has_md = trimmed.contains("## ") || trimmed.contains("**");
+        if char_len > 220 || has_md {
+            return Some((char_len, has_md));
+        }
+        cursor = body_start + close_rel + "</h1>".len();
+    }
+    None
+}
+
 /// Evaluates geometry/WCAG/slide rules against measured DOM geometry nodes.
 pub fn evaluate_geometry_rules(
     nodes: &[DomGeometryNode],
@@ -1875,6 +2831,172 @@ pub fn evaluate_geometry_rules(
     for node in nodes {
         if !node.is_visible {
             continue;
+        }
+        if let Some(special_role) = node.role.as_deref() {
+            match special_role {
+                "r39-clip-trap" => {
+                    issues.push(QcIssue {
+                        id: format!("clip-trap-{viewport_width}-{}", node.ff_id),
+                        rule_id: "R39_HIDDEN_OVERFLOW_CLIP_TRAP".into(),
+                        category: "layout".into(),
+                        severity: QcSeverity::P0,
+                        message: format!(
+                            "Hidden clip trap on '{}': child scrollWidth {:.0}px > clientWidth {:.0}px under overflow:hidden",
+                            node.ff_id, node.scroll_width, node.client_width
+                        ),
+                        viewport_width,
+                        ff_id: Some(node.ff_id.clone()),
+                        bbox: Some(node.bbox),
+                        deterministic_fixable: false,
+                        suggested_fix: Some("Use overflow-x: auto on scroll containers and min-width: 0 on grid/flex children".into()),
+                        target_node_id: None,
+                    });
+                    continue;
+                }
+                "r40-unstyled-link" => {
+                    issues.push(QcIssue {
+                        id: format!("unstyled-link-{viewport_width}-{}", node.ff_id),
+                        rule_id: "R40_UNSTYLED_DEFAULT_LINK".into(),
+                        category: "wcag".into(),
+                        severity: QcSeverity::P0,
+                        message: format!(
+                            "Unstyled or low-contrast link '{}' (color {:?} on {:?})",
+                            node.ff_id, node.fg_hex, node.bg_hex
+                        ),
+                        viewport_width,
+                        ff_id: Some(node.ff_id.clone()),
+                        bbox: Some(node.bbox),
+                        deterministic_fixable: false,
+                        suggested_fix: Some(
+                            "Style anchor links with >= 4.5:1 contrast against parent surface"
+                                .into(),
+                        ),
+                        target_node_id: None,
+                    });
+                    continue;
+                }
+                "r41-muted-contrast" => {
+                    issues.push(QcIssue {
+                        id: format!("muted-contrast-{viewport_width}-{}", node.ff_id),
+                        rule_id: "R41_TEXT_MUTED_CONTRAST_FAIL".into(),
+                        category: "wcag".into(),
+                        severity: QcSeverity::P0,
+                        message: format!(
+                            "Muted text '{}' ({:?} on {:?}) fails WCAG AA 4.5:1 contrast",
+                            node.ff_id, node.fg_hex, node.bg_hex
+                        ),
+                        viewport_width,
+                        ff_id: Some(node.ff_id.clone()),
+                        bbox: Some(node.bbox),
+                        deterministic_fixable: true,
+                        suggested_fix: Some(
+                            "Darken/lighten muted text token to reach >= 4.5:1".into(),
+                        ),
+                        target_node_id: None,
+                    });
+                    continue;
+                }
+                "r42-wrapped-control" | "r42-header-clip" => {
+                    issues.push(QcIssue {
+                        id: format!("ctrl-wrap-{viewport_width}-{}", node.ff_id),
+                        rule_id: "R42_WRAPPED_COMPACT_CONTROL_OR_HEADER_CLIP".into(),
+                        category: "layout".into(),
+                        severity: QcSeverity::P1,
+                        message: format!(
+                            "Compact control or header item '{}' wrapped or clipped viewport ({}px)",
+                            node.ff_id, viewport_width
+                        ),
+                        viewport_width,
+                        ff_id: Some(node.ff_id.clone()),
+                        bbox: Some(node.bbox),
+                        deterministic_fixable: false,
+                        suggested_fix: Some("Add white-space: nowrap; flex-shrink: 0; or wrap header nav links cleanly".into()),
+                        target_node_id: None,
+                    });
+                    continue;
+                }
+                "r44-svg-text-overflow" => {
+                    issues.push(QcIssue {
+                        id: format!("svg-ovf-{viewport_width}-{}", node.ff_id),
+                        rule_id: "R44_SVG_TEXT_OVERFLOW_RECT".into(),
+                        category: "layout".into(),
+                        severity: QcSeverity::P1,
+                        message: format!("SVG <text> '{}' overflows enclosing <rect>", node.ff_id),
+                        viewport_width,
+                        ff_id: Some(node.ff_id.clone()),
+                        bbox: Some(node.bbox),
+                        deterministic_fixable: false,
+                        suggested_fix: Some(
+                            "Wrap or shorten SVG text label to fit enclosing <rect>".into(),
+                        ),
+                        target_node_id: None,
+                    });
+                    continue;
+                }
+                "r45-missing-sticky-nav" | "r45-missing-back-to-top" => {
+                    issues.push(QcIssue {
+                        id: format!("landing-ergo-{viewport_width}-{}", node.ff_id),
+                        rule_id: "R45_LONG_LANDING_ERGONOMICS".into(),
+                        category: "ux-heuristics".into(),
+                        severity: QcSeverity::P1,
+                        message: if special_role == "r45-missing-sticky-nav" {
+                            "Long landing page (> 2000px) is missing a sticky/fixed <header> or <nav>".into()
+                        } else {
+                            "Long landing page (> 2000px) is missing a Back-to-top control".into()
+                        },
+                        viewport_width,
+                        ff_id: Some(node.ff_id.clone()),
+                        bbox: Some(node.bbox),
+                        deterministic_fixable: false,
+                        suggested_fix: Some("Add sticky top navigation and Back-to-top button".into()),
+                        target_node_id: None,
+                    });
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if target_kind == QcTargetKind::PresentationSlide && node.text_len > 0 {
+            let lower_tag = node.tag.trim().to_ascii_lowercase();
+            if lower_tag == "h1" && node.font_size_px < 36.0 {
+                issues.push(QcIssue {
+                    id: format!("slide-h1-floor-{viewport_width}-{}", node.ff_id),
+                    rule_id: "R43_PRESENTATION_FONT_FLOOR".into(),
+                    category: "slide".into(),
+                    severity: QcSeverity::P0,
+                    message: format!(
+                        "Presentation H1 '{}' font-size {:.1}px is below 36px projection floor",
+                        node.ff_id, node.font_size_px
+                    ),
+                    viewport_width,
+                    ff_id: Some(node.ff_id.clone()),
+                    bbox: Some(node.bbox),
+                    deterministic_fixable: false,
+                    suggested_fix: Some("Set presentation H1 font-size >= 36px".into()),
+                    target_node_id: None,
+                });
+            } else if matches!(
+                lower_tag.as_str(),
+                "p" | "li" | "td" | "th" | "dd" | "dt" | "blockquote"
+            ) && node.font_size_px < 16.0
+            {
+                issues.push(QcIssue {
+                    id: format!("slide-body-floor-{viewport_width}-{}", node.ff_id),
+                    rule_id: "R43_PRESENTATION_FONT_FLOOR".into(),
+                    category: "slide".into(),
+                    severity: QcSeverity::P0,
+                    message: format!(
+                        "Presentation body '{}' font-size {:.1}px is below 16px projection floor",
+                        node.ff_id, node.font_size_px
+                    ),
+                    viewport_width,
+                    ff_id: Some(node.ff_id.clone()),
+                    bbox: Some(node.bbox),
+                    deterministic_fixable: false,
+                    suggested_fix: Some("Set presentation body font-size >= 16px".into()),
+                    target_node_id: None,
+                });
+            }
         }
         if node.client_height > 0.0 && node.scroll_height > node.client_height + 1.0 {
             issues.push(QcIssue {
@@ -2029,6 +3151,38 @@ pub fn evaluate_geometry_rules(
             }
         }
 
+        if viewport_width <= 480 {
+            let lower_tag = node.tag.trim().to_ascii_lowercase();
+            let is_fitts_control = matches!(
+                lower_tag.as_str(),
+                "button" | "a" | "input" | "select" | "summary"
+            );
+            if is_fitts_control
+                && node.bbox.width > 0.0
+                && node.bbox.height > 0.0
+                && (node.bbox.width < 44.0 || node.bbox.height < 44.0)
+            {
+                issues.push(QcIssue {
+                    id: format!("ux-fitts-mobile-{viewport_width}-{}", node.ff_id),
+                    rule_id: "R37_FITTS_MOBILE_TOUCH_TARGET".into(),
+                    category: "ux-heuristics".into(),
+                    severity: QcSeverity::P1,
+                    message: format!(
+                        "Mobile <{}> '{}' ({:.0}x{:.0}px) is smaller than 44x44px Fitts's Law touch target",
+                        lower_tag, node.ff_id, node.bbox.width, node.bbox.height
+                    ),
+                    viewport_width,
+                    ff_id: Some(node.ff_id.clone()),
+                    bbox: Some(node.bbox),
+                    deterministic_fixable: false,
+                    suggested_fix: Some(
+                        "Increase mobile touch target to at least 44x44px (Fitts's Law)".into(),
+                    ),
+                    target_node_id: None,
+                });
+            }
+        }
+
         if node.is_interactive {
             let min_dim = if viewport_width <= 768 { 44.0 } else { 24.0 };
             if node.bbox.width < min_dim || node.bbox.height < min_dim {
@@ -2168,6 +3322,645 @@ impl Drop for CdpPoolPermit {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InteractiveControlDefectCode {
+    #[serde(rename = "DEAD_INTERACTIVE_CONTROL")]
+    DeadInteractiveControl,
+    #[serde(rename = "UNPAIRED_TARGET")]
+    UnpairedTarget,
+    #[serde(rename = "MISSING_REDUCED_MOTION_A11Y")]
+    MissingReducedMotionA11y,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InteractiveControlDefect {
+    pub selector: String,
+    pub control_kind: String,
+    pub code: InteractiveControlDefectCode,
+    pub remediation_hint: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DomProbeStatus {
+    #[serde(rename = "PASSED")]
+    Passed,
+    #[serde(rename = "FAILED_DEAD_CONTROL")]
+    FailedDeadControl,
+    #[serde(rename = "UNVERIFIED_NO_BROWSER")]
+    UnverifiedNoBrowser,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DomProbeControlObservation {
+    pub selector: String,
+    pub control_kind: String,
+    #[serde(default)]
+    pub transitioned: bool,
+    #[serde(default)]
+    pub aria_or_dom_changed: bool,
+    #[serde(default)]
+    pub visual_style_changed: bool,
+    #[serde(default)]
+    pub reduced_motion_active: bool,
+    #[serde(default)]
+    pub navigation_intercepted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DomExecutionProbeResult {
+    pub linter_passed: bool,
+    pub probe_status: DomProbeStatus,
+    pub controls_probed: usize,
+    pub reduced_motion_checked: bool,
+    pub navigation_intercepted: bool,
+    pub timed_out: bool,
+    pub elapsed_ms: u64,
+    #[serde(default)]
+    pub defects: Vec<InteractiveControlDefect>,
+}
+
+fn has_interactive_cowok_motion_attr(lower_html: &str) -> bool {
+    const NEEDLE: &str = "data-cowok-motion";
+    let bytes = lower_html.as_bytes();
+    let mut offset = 0usize;
+    while let Some(rel) = lower_html[offset..].find(NEEDLE) {
+        let mut cursor = offset + rel + NEEDLE.len();
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if cursor < bytes.len() && bytes[cursor] == b'=' {
+            cursor += 1;
+            while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                cursor += 1;
+            }
+            let val = if cursor < bytes.len() && (bytes[cursor] == b'"' || bytes[cursor] == b'\'') {
+                let q = bytes[cursor];
+                let start = cursor + 1;
+                cursor += 1;
+                while cursor < bytes.len() && bytes[cursor] != q {
+                    cursor += 1;
+                }
+                &lower_html[start..cursor.min(bytes.len())]
+            } else {
+                let start = cursor;
+                while cursor < bytes.len()
+                    && !bytes[cursor].is_ascii_whitespace()
+                    && bytes[cursor] != b'>'
+                    && bytes[cursor] != b'/'
+                {
+                    cursor += 1;
+                }
+                &lower_html[start..cursor]
+            };
+            if matches!(
+                val.trim(),
+                "pricing-toggle" | "modal-open" | "hyperframes-play" | "hyperframes-scrubber"
+            ) {
+                return true;
+            }
+        }
+        offset = cursor.max(offset + rel + NEEDLE.len());
+    }
+    false
+}
+
+fn strip_csp_meta_tags_for_probe(html: &str) -> String {
+    let mut out = html.to_string();
+    loop {
+        let lower = out.to_ascii_lowercase();
+        let found = lower
+            .find("<meta http-equiv=\"content-security-policy\"")
+            .or_else(|| lower.find("<meta http-equiv='content-security-policy'"))
+            .or_else(|| {
+                // Also catch `<meta content="..." http-equiv="content-security-policy">`
+                let mut search_from = 0usize;
+                while let Some(rel) = lower[search_from..].find("<meta") {
+                    let abs = search_from + rel;
+                    if let Some(gt_rel) = lower[abs..].find('>') {
+                        let tag = &lower[abs..=abs + gt_rel];
+                        if tag.contains("http-equiv") && tag.contains("content-security-policy") {
+                            return Some(abs);
+                        }
+                        search_from = abs + gt_rel + 1;
+                    } else {
+                        break;
+                    }
+                }
+                None
+            });
+        let Some(csp_start) = found else {
+            break;
+        };
+        let Some(gt_rel) = lower[csp_start..].find('>') else {
+            break;
+        };
+        let mut stripped = String::with_capacity(out.len());
+        stripped.push_str(&out[..csp_start]);
+        stripped.push_str(&out[csp_start + gt_rel + 1..]);
+        out = stripped;
+    }
+    out
+}
+
+/// Returns true when the HTML contains interactive controls worth probing in a browser.
+pub fn has_interactive_controls_in_html(html: &str) -> bool {
+    let lower = html.to_ascii_lowercase();
+    let has_css_toggle_label = lower.contains("<label")
+        && lower.contains("for=")
+        && (lower.contains("type=\"checkbox\"")
+            || lower.contains("type='checkbox'")
+            || lower.contains("type=\"radio\"")
+            || lower.contains("type='radio'"));
+    has_interactive_cowok_motion_attr(&lower)
+        || lower.contains("data-cowok-tab")
+        || lower.contains("data-cowok-modal-open")
+        || lower.contains("data-cowok-accordion-trigger")
+        || lower.contains("data-cowok-billing")
+        || lower.contains("<button")
+        || lower.contains("role=\"slider\"")
+        || lower.contains("role='slider'")
+        || has_css_toggle_label
+}
+
+fn static_interactive_defects_for_probe(html: &str) -> Vec<InteractiveControlDefect> {
+    check_export_interactive_contracts(html)
+        .into_iter()
+        .map(|d| {
+            let code = match d.code.as_str() {
+                "MISSING_REDUCED_MOTION_A11Y" => {
+                    InteractiveControlDefectCode::MissingReducedMotionA11y
+                }
+                "DEAD_INTERACTIVE_CONTROL" => InteractiveControlDefectCode::DeadInteractiveControl,
+                _ => InteractiveControlDefectCode::UnpairedTarget,
+            };
+            InteractiveControlDefect {
+                selector: d.selector,
+                control_kind: d.control_kind,
+                code,
+                remediation_hint: d.message,
+            }
+        })
+        .collect()
+}
+
+/// Bounded Headless DOM Execution Probe (`Story 16.1`, `AC-04`):
+/// - Strictly capped at `MAX_PROBE_CONTROLS = 12`, `PROBE_TIMEOUT_MS = 1500`, `SETTLE_WAIT_MS = 150`
+///   inside `MAX_CDP_CONCURRENCY = 1` / `MAX_CDP_RSS_MB = 250`.
+/// - Intercepts `<a href>` navigation, `<form>` submission, and `window.open`.
+/// - Under `prefers-reduced-motion: reduce`, verifies ARIA/DOM/attribute state transitions without
+///   falsely failing frozen animations.
+pub struct BoundedDomExecutionProbe;
+
+impl BoundedDomExecutionProbe {
+    pub fn evaluate_observations(
+        html: &str,
+        observations: &[DomProbeControlObservation],
+        reduced_motion: bool,
+        timed_out: bool,
+        elapsed_ms: u64,
+    ) -> DomExecutionProbeResult {
+        let mut defects = static_interactive_defects_for_probe(html);
+        let linter_passed = defects.is_empty();
+        let bounded = &observations[..observations.len().min(MAX_PROBE_CONTROLS)];
+        let mut navigation_intercepted = false;
+        let mut dead_found = false;
+
+        for obs in bounded {
+            if obs.navigation_intercepted {
+                navigation_intercepted = true;
+            }
+            let effective_reduced = reduced_motion || obs.reduced_motion_active;
+            let alive = if effective_reduced {
+                obs.aria_or_dom_changed || obs.transitioned
+            } else {
+                obs.transitioned || obs.aria_or_dom_changed || obs.visual_style_changed
+            };
+            if !alive {
+                dead_found = true;
+                defects.push(InteractiveControlDefect {
+                    selector: obs.selector.clone(),
+                    control_kind: obs.control_kind.clone(),
+                    code: InteractiveControlDefectCode::DeadInteractiveControl,
+                    remediation_hint: format!(
+                        "Wire interactive control '{}' ({}) to a valid state handler or data-cowok-* target",
+                        obs.selector, obs.control_kind
+                    ),
+                });
+            }
+        }
+
+        if !timed_out && bounded.is_empty() && has_interactive_controls_in_html(html) {
+            dead_found = true;
+            defects.push(InteractiveControlDefect {
+                selector: "body".to_string(),
+                control_kind: "interactive".to_string(),
+                code: InteractiveControlDefectCode::DeadInteractiveControl,
+                remediation_hint:
+                    "Interactive controls were detected in HTML but 0 controls were executed by DOM probe"
+                        .to_string(),
+            });
+        }
+
+        let probe_status = if dead_found {
+            DomProbeStatus::FailedDeadControl
+        } else if timed_out || bounded.is_empty() {
+            DomProbeStatus::UnverifiedNoBrowser
+        } else {
+            DomProbeStatus::Passed
+        };
+
+        DomExecutionProbeResult {
+            linter_passed,
+            probe_status,
+            controls_probed: bounded.len(),
+            reduced_motion_checked: reduced_motion
+                || bounded.iter().any(|o| o.reduced_motion_active),
+            navigation_intercepted,
+            timed_out,
+            elapsed_ms: elapsed_ms.min(PROBE_TIMEOUT_MS),
+            defects,
+        }
+    }
+
+    pub fn unverified_no_browser(html: &str, reduced_motion: bool) -> DomExecutionProbeResult {
+        let defects = static_interactive_defects_for_probe(html);
+        let linter_passed = defects.is_empty();
+        DomExecutionProbeResult {
+            linter_passed,
+            probe_status: DomProbeStatus::UnverifiedNoBrowser,
+            controls_probed: 0,
+            reduced_motion_checked: reduced_motion,
+            navigation_intercepted: false,
+            timed_out: false,
+            elapsed_ms: 0,
+            defects,
+        }
+    }
+
+    /// Runs a bounded headless Chromium DOM probe inside the caller's `MAX_CDP_CONCURRENCY = 1`
+    /// semaphore permit, enforcing `MAX_PROBE_CONTROLS = 12`, `PROBE_TIMEOUT_MS = 1500`, and
+    /// `SETTLE_WAIT_MS = 150`.
+    pub fn run_with_chromium(
+        chrome_bin: &str,
+        html: &str,
+        reduced_motion: bool,
+    ) -> Result<DomExecutionProbeResult, String> {
+        if !Path::new(chrome_bin).exists() {
+            return Err("CHROMIUM_LAUNCH_FAILED: Chromium binary path does not exist".to_string());
+        }
+        let started = Instant::now();
+        let runtime_injection = if !html.contains("data-cowok-motion-runtime")
+            && (html.to_ascii_lowercase().contains("data-cowok-"))
+        {
+            format!("<script data-cowok-motion-runtime=\"true\">{COWOK_MOTION_RUNTIME_JS}</script>")
+        } else {
+            String::new()
+        };
+
+        let probe_script = format!(
+            r#"<script data-cowok-dom-probe="true">
+(function() {{
+  var MAX_CONTROLS = {MAX_PROBE_CONTROLS};
+  var navIntercepted = false;
+  try {{
+    window.open = function() {{ navIntercepted = true; return null; }};
+    window.addEventListener('submit', function(e) {{ navIntercepted = true; e.preventDefault(); e.stopImmediatePropagation(); }}, true);
+    window.addEventListener('click', function(e) {{
+      var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+      if (a) {{ navIntercepted = true; e.preventDefault(); }}
+    }}, true);
+  }} catch (_) {{}}
+  function linkedToggleInput(el) {{
+    if (!el || el.tagName !== 'LABEL') return null;
+    var fid = el.getAttribute('for');
+    if (!fid) return null;
+    var inp = document.getElementById(fid);
+    if (!inp || inp.tagName !== 'INPUT') return null;
+    var t = String(inp.type || '').toLowerCase();
+    return (t === 'checkbox' || t === 'radio') ? inp : null;
+  }}
+  function snapState(el) {{
+    var panels = [];
+    document.querySelectorAll('[data-cowok-tab-panel],[data-cowok-panel],[data-cowok-modal],[data-cowok-accordion-panel],[data-cowok-price],[data-cowok-price-annual],[data-cowok-billing-label],[data-cowok-frame],[data-hf-frame]').forEach(function(n) {{
+      panels.push([
+        n.getAttribute('data-cowok-tab-panel') || n.getAttribute('data-cowok-panel') || n.getAttribute('data-cowok-modal') || n.getAttribute('data-cowok-accordion-panel') || n.getAttribute('data-cowok-frame') || '',
+        n.hidden ? '1' : '0',
+        n.getAttribute('data-open') || '',
+        n.getAttribute('data-active') || '',
+        (n.textContent || '').trim().slice(0, 60)
+      ].join(':'));
+    }});
+    var li = linkedToggleInput(el);
+    var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+    return JSON.stringify({{
+      ariaSelected: el.getAttribute('aria-selected') || '',
+      ariaPressed: el.getAttribute('aria-pressed') || '',
+      ariaExpanded: el.getAttribute('aria-expanded') || '',
+      ariaNow: el.getAttribute('aria-valuenow') || '',
+      dataAnnual: el.getAttribute('data-annual') || '',
+      dataPlaying: el.getAttribute('data-playing') || '',
+      checked: li ? (li.checked ? '1' : '0') : '',
+      cls: String(el.className || ''),
+      val: 'value' in el ? String(el.value || '') : '',
+      styleAttr: el.getAttribute('style') || '',
+      panels: panels.join('|'),
+      tf: cs ? String(cs.transform || '') : '',
+      op: cs ? String(cs.opacity || '') : ''
+    }});
+  }}
+  function selectorFor(el, idx) {{
+    if (el.id) return '#' + el.id;
+    var ff = el.getAttribute('data-ff-id');
+    if (ff) return '[data-ff-id="' + ff + '"]';
+    var m = el.getAttribute('data-cowok-motion');
+    if (m) return el.tagName.toLowerCase() + '[data-cowok-motion="' + m + '"]';
+    var t = el.getAttribute('data-cowok-tab');
+    if (t) return '[data-cowok-tab="' + t + '"]';
+    var b = el.getAttribute('data-cowok-billing');
+    if (b) return '[data-cowok-billing="' + b + '"]';
+    var a = el.getAttribute('data-cowok-accordion-trigger');
+    if (a) return '[data-cowok-accordion-trigger="' + a + '"]';
+    var mo = el.getAttribute('data-cowok-modal-open');
+    if (mo) return '[data-cowok-modal-open="' + mo + '"]';
+    return el.tagName.toLowerCase() + ':nth-of-type(' + (idx + 1) + ')';
+  }}
+  function kindFor(el) {{
+    return el.getAttribute('data-cowok-motion')
+      || (el.hasAttribute('data-cowok-tab') ? 'tabs' : '')
+      || (el.hasAttribute('data-cowok-modal-open') ? 'modal-open' : '')
+      || (el.hasAttribute('data-cowok-modal-close') ? 'modal-close' : '')
+      || (el.hasAttribute('data-cowok-accordion-trigger') ? 'accordion' : '')
+      || (el.hasAttribute('data-cowok-billing') ? 'pricing-toggle' : '')
+      || el.getAttribute('role')
+      || el.tagName.toLowerCase();
+  }}
+  function isInitiallyActiveControl(el) {{
+    if (el.hasAttribute('data-cowok-billing') && el.getAttribute('aria-pressed') === 'true') return true;
+    if (el.hasAttribute('data-cowok-tab') && el.getAttribute('aria-selected') === 'true') return true;
+    var li = linkedToggleInput(el);
+    if (li && li.type === 'radio' && li.checked) return true;
+    return false;
+  }}
+  var inactiveCandidates = [];
+  var activeCandidates = [];
+  var seen = [];
+  var rawList = document.querySelectorAll('[data-cowok-tab],[data-cowok-accordion-trigger],[data-cowok-billing],[data-cowok-motion="pricing-toggle"],[data-cowok-modal-open],[data-cowok-motion="modal-open"],[data-cowok-motion="hyperframes-play"],[data-cowok-motion="hyperframes-scrubber"],[role="slider"],button:not([disabled]),label[for]');
+  for (var i = 0; i < rawList.length; i++) {{
+    var cand = rawList[i];
+    if (seen.indexOf(cand) !== -1) continue;
+    if (cand.tagName === 'LABEL' && !linkedToggleInput(cand)) continue;
+    if (cand.closest && cand.closest('[data-cowok-modal]:not([data-open="true"])')) continue;
+    var candMotion = (cand.getAttribute('data-cowok-motion') || '').trim().toLowerCase();
+    if (candMotion === 'pricing-toggle' && cand.querySelector('[data-cowok-billing]')) continue;
+    seen.push(cand);
+    if (isInitiallyActiveControl(cand)) activeCandidates.push(cand);
+    else inactiveCandidates.push(cand);
+  }}
+  var candidates = inactiveCandidates.concat(activeCandidates).slice(0, MAX_CONTROLS);
+  var reducedActive = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  var obs = [];
+  for (var j = 0; j < candidates.length; j++) {{
+    var el = candidates[j];
+    var initiallyActive = isInitiallyActiveControl(el);
+    var before = snapState(el);
+    var beforeObj = JSON.parse(before);
+    try {{
+      var k = kindFor(el);
+      if (k === 'hyperframes-scrubber' || el.getAttribute('role') === 'slider') {{
+        el.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'ArrowRight', bubbles: true, cancelable: true }}));
+      }} else {{
+        el.click();
+      }}
+    }} catch (_) {{}}
+    var after = snapState(el);
+    var afterObj = JSON.parse(after);
+    var ariaOrDomChanged =
+      beforeObj.ariaSelected !== afterObj.ariaSelected ||
+      beforeObj.ariaPressed !== afterObj.ariaPressed ||
+      beforeObj.ariaExpanded !== afterObj.ariaExpanded ||
+      beforeObj.ariaNow !== afterObj.ariaNow ||
+      beforeObj.dataAnnual !== afterObj.dataAnnual ||
+      beforeObj.dataPlaying !== afterObj.dataPlaying ||
+      beforeObj.checked !== afterObj.checked ||
+      beforeObj.cls !== afterObj.cls ||
+      beforeObj.val !== afterObj.val ||
+      beforeObj.panels !== afterObj.panels;
+    var visualStyleChanged =
+      beforeObj.styleAttr !== afterObj.styleAttr ||
+      beforeObj.tf !== afterObj.tf ||
+      beforeObj.op !== afterObj.op;
+    var transitioned = ariaOrDomChanged || (!reducedActive && visualStyleChanged);
+    if (!transitioned && initiallyActive) {{
+      var group = el.closest && (el.closest('[data-cowok-motion="tabs"]') || el.closest('[data-cowok-motion="pricing-toggle"]'));
+      var runtimeMounted = document.documentElement.getAttribute('data-cowok-motion-js') === '1';
+      if (group && runtimeMounted) {{
+        var siblingTransitioned = obs.some(function(prev) {{
+          return prev.transitioned && prev.groupEl === group;
+        }});
+        var siblingCount = group.querySelectorAll(el.hasAttribute('data-cowok-tab') ? '[data-cowok-tab]' : '[data-cowok-billing]').length;
+        if (siblingTransitioned || siblingCount <= 1) {{
+          ariaOrDomChanged = true;
+          transitioned = true;
+        }}
+      }}
+    }}
+    obs.push({{
+      selector: selectorFor(el, j),
+      controlKind: kindFor(el),
+      transitioned: transitioned,
+      ariaOrDomChanged: ariaOrDomChanged,
+      visualStyleChanged: visualStyleChanged,
+      reducedMotionActive: reducedActive,
+      navigationIntercepted: navIntercepted,
+      groupEl: (el.closest && (el.closest('[data-cowok-motion="tabs"]') || el.closest('[data-cowok-motion="pricing-toggle"]'))) || null
+    }});
+  }}
+  var serializedObs = obs.map(function(o) {{
+    return {{
+      selector: o.selector,
+      controlKind: o.controlKind,
+      transitioned: o.transitioned,
+      ariaOrDomChanged: o.ariaOrDomChanged,
+      visualStyleChanged: o.visualStyleChanged,
+      reducedMotionActive: o.reducedMotionActive,
+      navigationIntercepted: o.navigationIntercepted
+    }};
+  }});
+  var outEl = document.createElement('script');
+  outEl.id = 'cowok-probe-output';
+  outEl.type = 'application/json';
+  outEl.textContent = JSON.stringify(serializedObs).replace(/<\//g, '<\\/');
+  document.body.appendChild(outEl);
+}})();
+</script>"#
+        );
+
+        let probe_base_html = strip_csp_meta_tags_for_probe(html);
+        let html_lower = probe_base_html.to_ascii_lowercase();
+        let wrapped_html = if let Some(body_close_idx) = html_lower.rfind("</body>") {
+            format!(
+                "{}{runtime_injection}\n{probe_script}\n{}",
+                &probe_base_html[..body_close_idx],
+                &probe_base_html[body_close_idx..]
+            )
+        } else {
+            format!("<!DOCTYPE html><html><body>{probe_base_html}{runtime_injection}{probe_script}</body></html>")
+        };
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let pid = std::process::id();
+        let tmp_dir = std::env::temp_dir();
+        let html_path = tmp_dir.join(format!("cowok_dom_probe_{pid}_{nonce}.html"));
+        let prof_dir = tmp_dir.join(format!("cowok_dom_probe_prof_{pid}_{nonce}"));
+        std::fs::write(&html_path, wrapped_html.as_bytes())
+            .map_err(|e| format!("CHROMIUM_LAUNCH_FAILED: Failed to stage probe HTML: {e}"))?;
+
+        let file_url = format!("file://{}", html_path.to_string_lossy());
+        let prof_arg = format!("--user-data-dir={}", prof_dir.to_string_lossy());
+        let vtb_arg = format!("--virtual-time-budget={SETTLE_WAIT_MS}");
+        let mut cmd = std::process::Command::new(chrome_bin);
+        cmd.args([
+            "--headless=new",
+            "--disable-gpu",
+            "--no-sandbox",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
+            "--dump-dom",
+            &vtb_arg,
+            &prof_arg,
+        ]);
+        if reduced_motion {
+            cmd.arg("--force-prefers-reduced-motion");
+        }
+        cmd.arg(&file_url);
+        cmd.stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = std::fs::remove_file(&html_path);
+                let _ = std::fs::remove_dir_all(&prof_dir);
+                return Err(format!(
+                    "CHROMIUM_LAUNCH_FAILED: Failed to launch headless Chromium probe: {e}"
+                ));
+            }
+        };
+
+        let stdout_reader = child.stdout.take().map(|mut stdout| {
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let mut buf = String::new();
+                let _ = stdout.read_to_string(&mut buf);
+                buf
+            })
+        });
+
+        let deadline = Duration::from_millis(PROBE_TIMEOUT_MS);
+        let mut timed_out = false;
+        let mut exit_status: Option<std::process::ExitStatus> = None;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    exit_status = Some(status);
+                    break;
+                }
+                Ok(None) => {
+                    if started.elapsed() >= deadline {
+                        timed_out = true;
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_reader.map(|h| h.join());
+                    let _ = std::fs::remove_file(&html_path);
+                    let _ = std::fs::remove_dir_all(&prof_dir);
+                    return Err(format!(
+                        "CHROMIUM_PROBE_EXEC_FAILED: Chromium probe wait failed: {e}"
+                    ));
+                }
+            }
+        }
+
+        let output_dom = if timed_out {
+            let _ = stdout_reader.map(|h| h.join());
+            String::new()
+        } else {
+            stdout_reader
+                .and_then(|h| h.join().ok())
+                .unwrap_or_default()
+        };
+
+        let _ = std::fs::remove_file(&html_path);
+        let _ = std::fs::remove_dir_all(&prof_dir);
+
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        if timed_out {
+            let defects = static_interactive_defects_for_probe(html);
+            let linter_passed = defects.is_empty();
+            return Ok(DomExecutionProbeResult {
+                linter_passed,
+                probe_status: DomProbeStatus::UnverifiedNoBrowser,
+                controls_probed: 0,
+                reduced_motion_checked: reduced_motion,
+                navigation_intercepted: false,
+                timed_out: true,
+                elapsed_ms: elapsed_ms.min(PROBE_TIMEOUT_MS),
+                defects,
+            });
+        }
+
+        if !exit_status.is_some_and(|s| s.success()) {
+            return Err(format!(
+                "CHROMIUM_PROBE_EXEC_FAILED: Chromium DOM probe exited with non-zero status: {:?}",
+                exit_status.and_then(|s| s.code())
+            ));
+        }
+
+        let extracted_json = Rc::new(RefCell::new(String::new()));
+        let ext_ref = Rc::clone(&extracted_json);
+        let _ = rewrite_str(
+            &output_dom,
+            RewriteStrSettings::new().append_element_content_handler(text!(
+                "#cowok-probe-output",
+                move |chunk| {
+                    ext_ref.borrow_mut().push_str(chunk.as_str());
+                    Ok(())
+                }
+            )),
+        );
+
+        let raw_json = extracted_json.borrow();
+        let trimmed_json = raw_json.trim();
+        if trimmed_json.is_empty() {
+            return Err("CHROMIUM_PROBE_EXEC_FAILED: Chromium DOM probe produced missing or empty #cowok-probe-output".to_string());
+        }
+        let obs: Vec<DomProbeControlObservation> = serde_json::from_str(trimmed_json)
+            .map_err(|e| format!("CHROMIUM_PROBE_EXEC_FAILED: Chromium DOM probe produced unparseable #cowok-probe-output: {e}"))?;
+
+        Ok(Self::evaluate_observations(
+            html,
+            &obs,
+            reduced_motion,
+            false,
+            elapsed_ms,
+        ))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct VisualQcEvalInput {
     pub target_kind: QcTargetKind,
@@ -2209,6 +4002,1297 @@ impl Default for VisualQcEvalInput {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DynamicRuleStatus {
+    #[serde(rename = "PASS")]
+    Pass,
+    #[serde(rename = "PASS_WITH_USER_WAIVER")]
+    PassWithUserWaiver,
+    #[serde(rename = "BLOCKER")]
+    Blocker,
+    #[serde(rename = "WARN")]
+    Warn,
+    #[serde(rename = "INFO")]
+    Info,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DynamicRuleVerdict {
+    pub rule_code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_mode_id: Option<String>,
+    pub provenance_status: String,
+    pub status: DynamicRuleStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiver_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub element_ff_id: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QcDeclaredMode {
+    pub mode_id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default = "default_mode_contrast_bps")]
+    pub contrast_floor_bps: u32,
+    #[serde(default)]
+    pub surface_token: Option<String>,
+    #[serde(default)]
+    pub text_token: Option<String>,
+    #[serde(default = "default_inferred_str")]
+    pub provenance: String,
+}
+
+fn default_mode_contrast_bps() -> u32 {
+    450
+}
+
+fn default_inferred_str() -> String {
+    "INFERRED".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QcModeAssetRequirement {
+    pub asset_slot: String,
+    pub display_mode_id: String,
+    #[serde(default)]
+    pub sha256_hex: Option<String>,
+    #[serde(default)]
+    pub relative_path: Option<String>,
+    #[serde(default)]
+    pub min_clearspace_px: u32,
+    #[serde(default)]
+    pub min_width_px: u32,
+    #[serde(default = "default_inferred_str")]
+    pub provenance: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QcSemanticTokenContract {
+    #[serde(default)]
+    pub allowed_css_vars: Vec<String>,
+    #[serde(default)]
+    pub forbid_tailwind: bool,
+    #[serde(default)]
+    pub forbid_raw_hex: bool,
+    #[serde(default = "default_mode_contrast_bps")]
+    pub min_contrast_bps: u32,
+    #[serde(default)]
+    pub typography_fonts: Vec<String>,
+    #[serde(default)]
+    pub icon_library: Option<String>,
+    #[serde(default = "default_inferred_str")]
+    pub provenance: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QcLockedReceiptRule {
+    pub ff_id: String,
+    #[serde(default)]
+    pub locked_properties: Vec<String>,
+    #[serde(default)]
+    pub source_spec_key: String,
+    #[serde(default = "default_inferred_str")]
+    pub provenance: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QcInteractionContract {
+    #[serde(default)]
+    pub registered_fx_kinds: Vec<String>,
+    #[serde(default)]
+    pub required_view_states: Vec<String>,
+    #[serde(default)]
+    pub required_data_fields: Vec<String>,
+    #[serde(default = "default_inferred_str")]
+    pub provenance: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QcActiveDesignWaiver {
+    pub id: String,
+    pub screen_id: String,
+    pub element_ff_id: String,
+    #[serde(default)]
+    pub exempted_rule_codes: Vec<String>,
+    #[serde(default)]
+    pub conflict_summary: String,
+    #[serde(default)]
+    pub user_note: String,
+    pub patch_sha256: String,
+    #[serde(default)]
+    pub snapshot_id: Option<String>,
+    #[serde(default = "default_active_waiver_str")]
+    pub status: String,
+}
+
+fn default_active_waiver_str() -> String {
+    "ACTIVE".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QcCompiledRuleMeta {
+    pub rule_code: String,
+    #[serde(default)]
+    pub source_spec_key: String,
+    #[serde(default = "default_inferred_str")]
+    pub provenance_status: String,
+    #[serde(default)]
+    pub effective_severity: String,
+}
+
+/// Wire-compatible projection of `CompiledProjectSpecContract` deserialized from
+/// `VisualQcEvalInput.constraints_json` for Layer-2 Dynamic QC (`R31..R36`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpecCompiledQcContract {
+    #[serde(default)]
+    pub declared_modes: Vec<QcDeclaredMode>,
+    #[serde(default)]
+    pub asset_variant_matrix: BTreeMap<String, Vec<QcModeAssetRequirement>>,
+    #[serde(default)]
+    pub semantic_token_contract: QcSemanticTokenContract,
+    #[serde(default)]
+    pub locked_receipts: Vec<QcLockedReceiptRule>,
+    #[serde(default)]
+    pub required_view_states: Vec<String>,
+    #[serde(default)]
+    pub required_data_fields: Vec<String>,
+    #[serde(default)]
+    pub interaction_contract: QcInteractionContract,
+    #[serde(default)]
+    pub active_waivers: Vec<QcActiveDesignWaiver>,
+    #[serde(default)]
+    pub active_waivers_sha256: String,
+    #[serde(default)]
+    pub rules: Vec<QcCompiledRuleMeta>,
+    #[serde(default)]
+    pub screen_patch_sha256: Option<String>,
+}
+
+/// Returns `true` for Layer-1 universal technical/security/crash/overflow invariants (`R01..R30`),
+/// which MUST NEVER be waived by human design exception waivers (Story 17.3 AC-04).
+pub fn is_layer1_non_waivable_rule(rule_code: &str) -> bool {
+    let upper = rule_code.trim().to_ascii_uppercase();
+    if upper.is_empty() {
+        return true;
+    }
+    let prefix = upper.split('_').next().unwrap_or(upper.as_str());
+    !matches!(prefix, "R31" | "R32" | "R33" | "R34" | "R35" | "R36")
+}
+
+/// Embeds `declaredModes` and `activeWaiversSha256` canonically into `constraints_json`
+/// so `compute_layout_sha1` immediately invalidates cached QC verdicts when waivers or modes change.
+pub fn build_waiver_aware_constraints_json(
+    base_constraints_json: &str,
+    declared_modes: &[String],
+    active_waivers_sha256: &str,
+) -> String {
+    let mut obj = serde_json::from_str::<serde_json::Value>(base_constraints_json)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let mode_vals: Vec<serde_json::Value> = declared_modes
+        .iter()
+        .map(|m| serde_json::json!({ "modeId": m }))
+        .collect();
+    if !obj.contains_key("declaredModes") {
+        obj.insert(
+            "declaredModes".to_string(),
+            serde_json::Value::Array(mode_vals),
+        );
+    }
+    obj.insert(
+        "activeWaiversSha256".to_string(),
+        serde_json::Value::String(active_waivers_sha256.to_string()),
+    );
+    serde_json::Value::Object(obj).to_string()
+}
+
+fn sha256_hex_html(html: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(html.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+fn rule_provenance<'a>(contract: &'a SpecCompiledQcContract, short_code: &str) -> &'a str {
+    contract
+        .rules
+        .iter()
+        .find(|r| r.rule_code.eq_ignore_ascii_case(short_code))
+        .map(|r| r.provenance_status.as_str())
+        .unwrap_or("MISSING")
+}
+
+fn severity_and_status_for_provenance(prov: &str) -> (QcSeverity, DynamicRuleStatus) {
+    match prov.trim().to_ascii_uppercase().as_str() {
+        "CONFIRMED" => (QcSeverity::P0, DynamicRuleStatus::Blocker),
+        "INFERRED" => (QcSeverity::P1, DynamicRuleStatus::Warn),
+        _ => (QcSeverity::P2, DynamicRuleStatus::Info),
+    }
+}
+
+fn find_matching_active_waiver<'a>(
+    contract: &'a SpecCompiledQcContract,
+    screen_id: &str,
+    element_ff_id: &str,
+    short_rule_code: &str,
+    html_sha256: &str,
+) -> Option<&'a QcActiveDesignWaiver> {
+    if is_layer1_non_waivable_rule(short_rule_code) {
+        return None;
+    }
+    let expected_patch = contract
+        .screen_patch_sha256
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(html_sha256);
+
+    contract.active_waivers.iter().find(|w| {
+        if !w.status.eq_ignore_ascii_case("ACTIVE") {
+            return false;
+        }
+        let screen_match = w.screen_id == "*" || w.screen_id == screen_id;
+        let elem_match =
+            w.element_ff_id == "*" || element_ff_id == "*" || w.element_ff_id == element_ff_id;
+        let rule_match = w.exempted_rule_codes.iter().any(|c| {
+            let cu = c.trim().to_ascii_uppercase();
+            cu == short_rule_code || cu.starts_with(&format!("{short_rule_code}_"))
+        });
+        let patch_match = w.patch_sha256 == expected_patch || w.patch_sha256 == html_sha256;
+        screen_match && elem_match && rule_match && patch_match
+    })
+}
+
+fn html_contains_raw_inline_hex(html: &str) -> bool {
+    let lower = html.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("style=") {
+        let start = cursor + rel + 6;
+        let quote = bytes.get(start).copied().unwrap_or(b'"');
+        if quote == b'"' || quote == b'\'' {
+            if let Some(end_rel) = lower[start + 1..].find(quote as char) {
+                let style_body = &lower[start + 1..start + 1 + end_rel];
+                if let Some(hash_idx) = style_body.find('#') {
+                    let tail = &style_body[hash_idx + 1..];
+                    let hex_len = tail.bytes().take_while(|b| b.is_ascii_hexdigit()).count();
+                    if hex_len == 3 || hex_len == 6 || hex_len == 8 {
+                        return true;
+                    }
+                }
+                cursor = start + 1 + end_rel + 1;
+                continue;
+            }
+        }
+        cursor = start + 1;
+    }
+    false
+}
+
+fn html_contains_tailwind_utility_classes(html: &str) -> bool {
+    let lower = html.to_ascii_lowercase();
+    for pat in [
+        "class=\"bg-",
+        "class=\"text-",
+        "class=\"flex ",
+        " bg-slate-",
+        " text-gray-",
+        " px-4 ",
+        " py-2 ",
+        " dark:",
+    ] {
+        if lower.contains(pat) {
+            return true;
+        }
+    }
+    false
+}
+
+struct Layer2EvalCtx<'a> {
+    contract: &'a SpecCompiledQcContract,
+    screen_id: &'a str,
+    html_sha: &'a str,
+    viewport_width: u32,
+    issues: Vec<QcIssue>,
+    verdicts: Vec<DynamicRuleVerdict>,
+}
+
+impl<'a> Layer2EvalCtx<'a> {
+    #[allow(clippy::too_many_arguments)]
+    fn record_violation(
+        &mut self,
+        short_code: &str,
+        full_rule_id: &str,
+        mode_id: Option<&str>,
+        ff_id: Option<&str>,
+        prov: &str,
+        msg: String,
+        fix: &str,
+    ) {
+        let elem_key = ff_id.unwrap_or("*");
+        if let Some(waiver) = find_matching_active_waiver(
+            self.contract,
+            self.screen_id,
+            elem_key,
+            short_code,
+            self.html_sha,
+        ) {
+            self.verdicts.push(DynamicRuleVerdict {
+                rule_code: short_code.to_string(),
+                display_mode_id: mode_id.map(str::to_string),
+                provenance_status: prov.to_string(),
+                status: DynamicRuleStatus::PassWithUserWaiver,
+                waiver_id: Some(waiver.id.clone()),
+                element_ff_id: ff_id.map(str::to_string),
+                message: format!(
+                    "PASS_WITH_USER_WAIVER ({}): {} [waiver={}]",
+                    short_code, waiver.conflict_summary, waiver.id
+                ),
+            });
+            return;
+        }
+
+        let (sev, dyn_status) = severity_and_status_for_provenance(prov);
+        self.verdicts.push(DynamicRuleVerdict {
+            rule_code: short_code.to_string(),
+            display_mode_id: mode_id.map(str::to_string),
+            provenance_status: prov.to_string(),
+            status: dyn_status,
+            waiver_id: None,
+            element_ff_id: ff_id.map(str::to_string),
+            message: msg.clone(),
+        });
+
+        let mode_suffix = mode_id.unwrap_or("global");
+        self.issues.push(QcIssue {
+            id: format!(
+                "spec-{}-{}-{}-{}",
+                short_code.to_ascii_lowercase(),
+                mode_suffix,
+                elem_key,
+                self.viewport_width
+            ),
+            rule_id: full_rule_id.to_string(),
+            category: "spec-compiled".to_string(),
+            severity: sev,
+            message: msg,
+            viewport_width: self.viewport_width,
+            ff_id: ff_id.map(str::to_string),
+            bbox: None,
+            deterministic_fixable: false,
+            suggested_fix: Some(fix.to_string()),
+            target_node_id: Some(self.screen_id.to_string()),
+        });
+    }
+
+    fn record_pass(
+        &mut self,
+        short_code: &str,
+        mode_id: Option<&str>,
+        ff_id: Option<&str>,
+        prov: &str,
+        msg: String,
+    ) {
+        self.verdicts.push(DynamicRuleVerdict {
+            rule_code: short_code.to_string(),
+            display_mode_id: mode_id.map(str::to_string),
+            provenance_status: prov.to_string(),
+            status: DynamicRuleStatus::Pass,
+            waiver_id: None,
+            element_ff_id: ff_id.map(str::to_string),
+            message: msg,
+        });
+    }
+}
+
+/// Evaluates Layer-2 Spec-Compiled Dynamic Rules (`R31..R36`) iterating dynamically across
+/// all `1..N` `declared_modes[]` (zero hardcoded Light/Dark), enforcing `ProvenanceStatus` gating
+/// (`CONFIRMED -> BLOCKER`, `INFERRED -> WARN`, `MISSING -> INFO`), and honoring `ACTIVE`
+/// `design_exception_waivers` as `PASS_WITH_USER_WAIVER` (Story 17.3 AC-03 & AC-04).
+pub fn evaluate_layer2_spec_compiled_rules(
+    html: &str,
+    screen_id: &str,
+    contract: &SpecCompiledQcContract,
+    viewport_width: u32,
+) -> (Vec<QcIssue>, Vec<DynamicRuleVerdict>) {
+    let lower = html.to_ascii_lowercase();
+    let html_sha = sha256_hex_html(html);
+    let mut ctx = Layer2EvalCtx {
+        contract,
+        screen_id,
+        html_sha: &html_sha,
+        viewport_width,
+        issues: Vec::new(),
+        verdicts: Vec::new(),
+    };
+
+    // R31: Dynamic N-mode Brand Asset Matrix Parity (02_BRAND_IDENTITY.md)
+    let r31_prov = rule_provenance(contract, "R31");
+    if contract.declared_modes.is_empty() {
+        ctx.record_violation(
+            "R31",
+            "R31_BRAND_ASSET_MATRIX_PARITY",
+            None,
+            None,
+            "MISSING",
+            "No declared display modes found in 02_BRAND_IDENTITY.md; declare 1..N project modes."
+                .into(),
+            "Declare project display modes in 02_BRAND_IDENTITY.md and ingest brand assets.",
+        );
+    } else {
+        for mode in &contract.declared_modes {
+            let mode_assets = contract
+                .asset_variant_matrix
+                .get(&mode.mode_id)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let missing_logo = !mode_assets.iter().any(|a| {
+                a.asset_slot.eq_ignore_ascii_case("logo-primary") && a.sha256_hex.is_some()
+            });
+            if missing_logo {
+                let eff_prov = if mode.provenance.eq_ignore_ascii_case("CONFIRMED")
+                    && r31_prov.eq_ignore_ascii_case("CONFIRMED")
+                {
+                    "CONFIRMED"
+                } else if r31_prov.eq_ignore_ascii_case("MISSING") {
+                    "MISSING"
+                } else {
+                    "INFERRED"
+                };
+                ctx.record_violation(
+                    "R31",
+                    "R31_BRAND_ASSET_MATRIX_PARITY",
+                    Some(&mode.mode_id),
+                    Some("ff-brand-logo"),
+                    eff_prov,
+                    format!(
+                        "Mode '{}' is missing a verified 'logo-primary' SHA-256 asset in V43 project_brand_assets",
+                        mode.mode_id
+                    ),
+                    "Upload official brand logo for this display mode via POST /api/v1/projects/:id/assets/ingest",
+                );
+            } else {
+                ctx.record_pass(
+                    "R31",
+                    Some(&mode.mode_id),
+                    Some("ff-brand-logo"),
+                    r31_prov,
+                    format!("Mode '{}' brand asset matrix verified", mode.mode_id),
+                );
+            }
+        }
+    }
+
+    // R32: Dynamic N-mode Semantic Token & Contrast Contract (04_DESIGN_TOKENS.md)
+    let r32_prov = rule_provenance(contract, "R32");
+    let raw_hex_found =
+        contract.semantic_token_contract.forbid_raw_hex && html_contains_raw_inline_hex(html);
+    let tailwind_found = contract.semantic_token_contract.forbid_tailwind
+        && html_contains_tailwind_utility_classes(html);
+    for mode in &contract.declared_modes {
+        let mut mode_ok = true;
+        if let (Some(fg), Some(bg)) = (mode.text_token.as_deref(), mode.surface_token.as_deref()) {
+            let min_ratio = f64::from(mode.contrast_floor_bps.max(300)) / 100.0;
+            if let Ok(ratio) = contrast_ratio_hex(fg, bg) {
+                if ratio < min_ratio {
+                    mode_ok = false;
+                    ctx.record_violation(
+                        "R32",
+                        "R32_SEMANTIC_TOKEN_AND_MODE_CONTRAST",
+                        Some(&mode.mode_id),
+                        Some("ff-theme-surface"),
+                        r32_prov,
+                        format!(
+                            "Mode '{}' token contrast ({fg} on {bg} = {ratio:.2}:1) falls below declared floor {min_ratio:.2}:1",
+                            mode.mode_id
+                        ),
+                        "Adjust mode foreground/surface tokens in 04_DESIGN_TOKENS.md via OKLCH contrast guard",
+                    );
+                }
+            }
+        }
+        if raw_hex_found {
+            mode_ok = false;
+            ctx.record_violation(
+                "R32",
+                "R32_SEMANTIC_TOKEN_AND_MODE_CONTRAST",
+                Some(&mode.mode_id),
+                Some("ff-inline-style"),
+                r32_prov,
+                format!(
+                    "Mode '{}': raw inline hex color detected while forbidRawHex=true in 04_DESIGN_TOKENS.md",
+                    mode.mode_id
+                ),
+                "Replace raw inline hex values with semantic CSS variables var(--*)",
+            );
+        }
+        if tailwind_found {
+            mode_ok = false;
+            ctx.record_violation(
+                "R32",
+                "R32_SEMANTIC_TOKEN_AND_MODE_CONTRAST",
+                Some(&mode.mode_id),
+                Some("ff-tailwind-class"),
+                r32_prov,
+                format!(
+                    "Mode '{}': forbidden Tailwind utility classes detected while forbidTailwind=true",
+                    mode.mode_id
+                ),
+                "Replace Tailwind utility classes with semantic design token CSS rules",
+            );
+        }
+        if mode_ok {
+            ctx.record_pass(
+                "R32",
+                Some(&mode.mode_id),
+                None,
+                r32_prov,
+                format!(
+                    "Mode '{}' semantic tokens & contrast floor verified",
+                    mode.mode_id
+                ),
+            );
+        }
+    }
+
+    // R33: Typography & Component Registry Parity (04_DESIGN_TOKENS.md + 07_COMPONENT_REGISTRY.md)
+    let r33_prov = rule_provenance(contract, "R33");
+    if let Some(ref icon_lib) = contract.semantic_token_contract.icon_library {
+        if lower.contains("<svg")
+            && icon_lib.eq_ignore_ascii_case("BrandIcon")
+            && !lower.contains("cowok-ai-icon-sprite")
+            && !lower.contains("data-icon-verified")
+        {
+            ctx.record_violation(
+                "R33",
+                "R33_TYPOGRAPHY_AND_COMPONENT_REGISTRY",
+                None,
+                Some("ff-icon-registry"),
+                r33_prov,
+                "Inline <svg> bypasses declared BrandIcon sprite registry in 07_COMPONENT_REGISTRY.md".into(),
+                "Reference canonical icon sprite or mark verified brand mark with data-icon-verified=\"true\"",
+            );
+        } else {
+            ctx.record_pass(
+                "R33",
+                None,
+                None,
+                r33_prov,
+                "Typography & component registry contract verified".into(),
+            );
+        }
+    } else {
+        ctx.record_pass(
+            "R33",
+            None,
+            None,
+            r33_prov,
+            "Typography & component registry baseline verified".into(),
+        );
+    }
+
+    // R34: Locked [data-ff-id] Receipt & Flow Parity (09_QA_ACCEPTANCE.md + 03_UX_FLOW.md)
+    let r34_prov = rule_provenance(contract, "R34");
+    for receipt in &contract.locked_receipts {
+        let marker = format!("data-ff-id=\"{}\"", receipt.ff_id.to_ascii_lowercase());
+        let marker_sq = format!("data-ff-id='{}'", receipt.ff_id.to_ascii_lowercase());
+        if !lower.contains(&marker) && !lower.contains(&marker_sq) {
+            let eff_prov = if receipt.provenance.eq_ignore_ascii_case("CONFIRMED") {
+                "CONFIRMED"
+            } else {
+                r34_prov
+            };
+            ctx.record_violation(
+                "R34",
+                "R34_LOCKED_RECEIPT_AND_FLOW_PARITY",
+                None,
+                Some(&receipt.ff_id),
+                eff_prov,
+                format!(
+                    "Locked element [data-ff-id=\"{}\"] declared in {} is missing from rendered screen '{}'",
+                    receipt.ff_id, receipt.source_spec_key, screen_id
+                ),
+                "Restore locked [data-ff-id] element or record an explicit user design exception waiver",
+            );
+        } else {
+            ctx.record_pass(
+                "R34",
+                None,
+                Some(&receipt.ff_id),
+                &receipt.provenance,
+                format!(
+                    "Locked receipt [data-ff-id=\"{}\"] preserved",
+                    receipt.ff_id
+                ),
+            );
+        }
+    }
+
+    // R35: Interaction State & Multi-FX Contract (08_INTERACTION_STATES.md + V42)
+    let r35_prov = rule_provenance(contract, "R35");
+    let missing_fx: Vec<&String> = contract
+        .interaction_contract
+        .registered_fx_kinds
+        .iter()
+        .filter(|fx| !lower.contains(&fx.to_ascii_lowercase()))
+        .collect();
+    if !missing_fx.is_empty() && !contract.interaction_contract.registered_fx_kinds.is_empty() {
+        ctx.record_violation(
+            "R35",
+            "R35_INTERACTION_STATE_AND_MOTION_CONTRACT",
+            None,
+            Some("ff-interaction-fx"),
+            r35_prov,
+            format!(
+                "Registered Multi-FX interaction(s) not bound in screen '{}': {}",
+                screen_id,
+                missing_fx
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            "Bind declared Multi-FX data attributes or approve a screen-level waiver",
+        );
+    } else {
+        ctx.record_pass(
+            "R35",
+            None,
+            None,
+            r35_prov,
+            "Interaction & Multi-FX contract verified".into(),
+        );
+    }
+
+    // R36: View-State & FE Data Contract Parity (08_INTERACTION_STATES.md + 06_DATA_CONTRACT.md)
+    let r36_prov = rule_provenance(contract, "R36");
+    let mut required_states: Vec<String> = Vec::new();
+    let mut seen_states: HashSet<String> = HashSet::new();
+    for st in contract
+        .required_view_states
+        .iter()
+        .chain(contract.interaction_contract.required_view_states.iter())
+    {
+        let trimmed = st.trim();
+        if !trimmed.is_empty() && seen_states.insert(trimmed.to_ascii_lowercase()) {
+            required_states.push(trimmed.to_string());
+        }
+    }
+
+    let mut required_fields: Vec<String> = Vec::new();
+    let mut seen_fields: HashSet<String> = HashSet::new();
+    for field in contract
+        .required_data_fields
+        .iter()
+        .chain(contract.interaction_contract.required_data_fields.iter())
+    {
+        let trimmed = field.trim();
+        if !trimmed.is_empty() && seen_fields.insert(trimmed.to_ascii_lowercase()) {
+            required_fields.push(trimmed.to_string());
+        }
+    }
+
+    let missing_states: Vec<String> = required_states
+        .iter()
+        .filter(|st| !html_has_required_view_state(&lower, &st.to_ascii_lowercase()))
+        .cloned()
+        .collect();
+    let ff_id_values = extract_data_ff_id_values(&lower);
+    let missing_fields: Vec<String> = required_fields
+        .iter()
+        .filter(|f| !html_has_required_data_field(&lower, &f.to_ascii_lowercase(), &ff_id_values))
+        .cloned()
+        .collect();
+
+    if !missing_states.is_empty() || !missing_fields.is_empty() {
+        let mut details = Vec::new();
+        if !missing_states.is_empty() {
+            details.push(format!(
+                "missing view states: [{}]",
+                missing_states.join(", ")
+            ));
+        }
+        if !missing_fields.is_empty() {
+            details.push(format!(
+                "missing data-contract fields: [{}]",
+                missing_fields.join(", ")
+            ));
+        }
+        ctx.record_violation(
+            "R36",
+            "R36_VIEW_STATE_AND_DATA_CONTRACT_PARITY",
+            None,
+            Some("ff-view-states"),
+            r36_prov,
+            format!(
+                "Screen '{}' failed R36 view-state & data-contract parity ({})",
+                screen_id,
+                details.join("; ")
+            ),
+            "Bind explicit state markers (data-substate/data-view-state/data-state) for every required state and data-field/data-bind/name/{{field}} bindings for every required FE data-contract field",
+        );
+    } else {
+        ctx.record_pass(
+            "R36",
+            None,
+            None,
+            r36_prov,
+            "View-state & FE data contract anchors verified".into(),
+        );
+    }
+
+    (ctx.issues, ctx.verdicts)
+}
+
+fn html_has_required_view_state(lower: &str, state_lower: &str) -> bool {
+    if state_lower.is_empty() {
+        return true;
+    }
+    let explicit_markers = [
+        format!("data-substate=\"{state_lower}\""),
+        format!("data-substate='{state_lower}'"),
+        format!("data-view-state=\"{state_lower}\""),
+        format!("data-view-state='{state_lower}'"),
+        format!("data-state=\"{state_lower}\""),
+        format!("data-state='{state_lower}'"),
+    ];
+    if explicit_markers.iter().any(|m| lower.contains(m)) {
+        return true;
+    }
+    // Check `data-<state_lower>` attribute bounded by whitespace before and `=`, whitespace, `>`, or `/` after
+    let data_attr = format!("data-{state_lower}");
+    let bytes = lower.as_bytes();
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find(&data_attr) {
+        let pos = cursor + rel;
+        let before_ok = pos > 0 && bytes[pos - 1].is_ascii_whitespace();
+        let after_idx = pos + data_attr.len();
+        let after_ok = after_idx >= bytes.len()
+            || matches!(
+                bytes[after_idx],
+                b'=' | b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r'
+            );
+        if before_ok && after_ok {
+            return true;
+        }
+        cursor = pos + data_attr.len();
+    }
+    state_lower == "loading"
+        && (lower.contains("role=\"status\"")
+            || lower.contains("role='status'")
+            || lower.contains("aria-busy=\"true\"")
+            || lower.contains("aria-busy='true'"))
+}
+
+fn extract_data_ff_id_values(lower: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let bytes = lower.as_bytes();
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("data-ff-id=") {
+        let pos = cursor + rel + "data-ff-id=".len();
+        let Some(&quote) = bytes.get(pos) else {
+            break;
+        };
+        if quote == b'"' || quote == b'\'' {
+            if let Some(end_rel) = lower[pos + 1..].find(quote as char) {
+                out.push(lower[pos + 1..pos + 1 + end_rel].to_string());
+                cursor = pos + 1 + end_rel + 1;
+                continue;
+            }
+        }
+        cursor = pos + 1;
+    }
+    out
+}
+
+fn html_has_required_data_field(lower: &str, field_lower: &str, ff_id_values: &[String]) -> bool {
+    if field_lower.is_empty() {
+        return true;
+    }
+    let explicit_markers = [
+        format!("data-field=\"{field_lower}\""),
+        format!("data-field='{field_lower}'"),
+        format!("data-bind=\"{field_lower}\""),
+        format!("data-bind='{field_lower}'"),
+        format!("name=\"{field_lower}\""),
+        format!("name='{field_lower}'"),
+    ];
+    if explicit_markers.iter().any(|m| lower.contains(m)) {
+        return true;
+    }
+    // Check mustache template `{{field}}` / `{{ field }}`
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("{{") {
+        let start = cursor + rel + 2;
+        if let Some(end_rel) = lower[start..].find("}}") {
+            if lower[start..start + end_rel].trim() == field_lower {
+                return true;
+            }
+            cursor = start + end_rel + 2;
+        } else {
+            break;
+        }
+    }
+    ff_id_values.iter().any(|v| v.contains(field_lower))
+}
+
+fn decode_xml_entities_strict(raw: &str) -> String {
+    let mut current = raw.to_string();
+    for _ in 0..3 {
+        let unescaped = quick_xml::escape::unescape(&current)
+            .map(|c| c.into_owned())
+            .unwrap_or_else(|_| current.clone());
+        let decoded = decode_numeric_xml_entities(&unescaped);
+        if decoded == current {
+            break;
+        }
+        current = decoded;
+    }
+    current
+}
+
+fn decode_numeric_xml_entities(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let chars: Vec<char> = input.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '&' && i + 2 < chars.len() && chars[i + 1] == '#' {
+            let mut j = i + 2;
+            let is_hex = j < chars.len() && (chars[j] == 'x' || chars[j] == 'X');
+            if is_hex {
+                j += 1;
+            }
+            let num_start = j;
+            while j < chars.len()
+                && ((is_hex && chars[j].is_ascii_hexdigit())
+                    || (!is_hex && chars[j].is_ascii_digit()))
+                && j - num_start <= 8
+            {
+                j += 1;
+            }
+            if j > num_start {
+                let digits: String = chars[num_start..j].iter().collect();
+                let radix = if is_hex { 16 } else { 10 };
+                let consumed_semi = j < chars.len() && chars[j] == ';';
+                if let Ok(code) = u32::from_str_radix(&digits, radix) {
+                    if let Some(ch) = char::from_u32(code) {
+                        out.push(ch);
+                        i = if consumed_semi { j + 1 } else { j };
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+fn canonical_allowed_svg_tag(raw_tag: &str) -> Option<&'static str> {
+    if raw_tag.is_empty()
+        || raw_tag.contains('/')
+        || raw_tag.contains('\\')
+        || raw_tag
+            .bytes()
+            .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+    {
+        return None;
+    }
+    let local = match raw_tag.split_once(':') {
+        Some((prefix, name)) if prefix.eq_ignore_ascii_case("svg") => name,
+        Some(_) => return None,
+        None => raw_tag,
+    };
+    match local.to_ascii_lowercase().as_str() {
+        "svg" => Some("svg"),
+        "g" => Some("g"),
+        "path" => Some("path"),
+        "rect" => Some("rect"),
+        "circle" => Some("circle"),
+        "ellipse" => Some("ellipse"),
+        "line" => Some("line"),
+        "polyline" => Some("polyline"),
+        "polygon" => Some("polygon"),
+        "defs" => Some("defs"),
+        "lineargradient" => Some("linearGradient"),
+        "radialgradient" => Some("radialGradient"),
+        "stop" => Some("stop"),
+        "clippath" => Some("clipPath"),
+        "mask" => Some("mask"),
+        "title" => Some("title"),
+        "desc" => Some("desc"),
+        "symbol" => Some("symbol"),
+        "text" => Some("text"),
+        "tspan" => Some("tspan"),
+        "view" => Some("view"),
+        "use" => Some("use"),
+        _ => None,
+    }
+}
+
+fn canonical_allowed_svg_attr(raw_name: &str) -> Option<&'static str> {
+    match raw_name.to_ascii_lowercase().as_str() {
+        "xmlns" => Some("xmlns"),
+        "viewbox" => Some("viewBox"),
+        "width" => Some("width"),
+        "height" => Some("height"),
+        "d" => Some("d"),
+        "x" => Some("x"),
+        "y" => Some("y"),
+        "x1" => Some("x1"),
+        "y1" => Some("y1"),
+        "x2" => Some("x2"),
+        "y2" => Some("y2"),
+        "cx" => Some("cx"),
+        "cy" => Some("cy"),
+        "r" => Some("r"),
+        "rx" => Some("rx"),
+        "ry" => Some("ry"),
+        "points" => Some("points"),
+        "fill" => Some("fill"),
+        "stroke" => Some("stroke"),
+        "stroke-width" => Some("stroke-width"),
+        "stroke-linecap" => Some("stroke-linecap"),
+        "stroke-linejoin" => Some("stroke-linejoin"),
+        "stroke-dasharray" => Some("stroke-dasharray"),
+        "opacity" => Some("opacity"),
+        "fill-opacity" => Some("fill-opacity"),
+        "stroke-opacity" => Some("stroke-opacity"),
+        "transform" => Some("transform"),
+        "id" => Some("id"),
+        "class" => Some("class"),
+        "clip-path" => Some("clip-path"),
+        "mask" => Some("mask"),
+        "offset" => Some("offset"),
+        "stop-color" => Some("stop-color"),
+        "stop-opacity" => Some("stop-opacity"),
+        "preserveaspectratio" => Some("preserveAspectRatio"),
+        "role" => Some("role"),
+        "aria-label" => Some("aria-label"),
+        "aria-hidden" => Some("aria-hidden"),
+        "focusable" => Some("focusable"),
+        "font-size" => Some("font-size"),
+        "font-weight" => Some("font-weight"),
+        "text-anchor" => Some("text-anchor"),
+        _ => None,
+    }
+}
+
+fn is_safe_local_fragment_ref(val: &str) -> bool {
+    let trimmed = val.trim();
+    let Some(rest) = trimmed.strip_prefix('#') else {
+        return false;
+    };
+    !rest.is_empty()
+        && rest.len() <= 128
+        && rest
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn contains_dangerous_svg_uri_or_expr(decoded_val: &str) -> bool {
+    let collapsed: String = decoded_val
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control() && *c != '\0')
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if collapsed.contains("javascript:")
+        || collapsed.contains("vbscript:")
+        || collapsed.contains("data:text/html")
+        || collapsed.contains("data:image/svg+xml")
+        || collapsed.contains("data:application/")
+        || collapsed.contains("expression(")
+    {
+        return true;
+    }
+    if let Some(idx) = collapsed.find("url(") {
+        let rest = &collapsed[idx + 4..];
+        let trimmed = rest.trim_start_matches(['\'', '"']);
+        if !trimmed.starts_with('#') {
+            return true;
+        }
+    }
+    false
+}
+
+fn sanitize_svg_start_or_empty(
+    e: &BytesStart<'_>,
+    is_empty: bool,
+    saw_root_svg: &mut bool,
+    root_closed: &mut bool,
+    stack: &mut Vec<&'static str>,
+    writer: &mut XmlWriter<Vec<u8>>,
+) -> Result<(), String> {
+    if *root_closed {
+        return Err("SVG payload contains trailing element after </svg>".to_string());
+    }
+    let qname = e.name();
+    let raw_tag = std::str::from_utf8(qname.as_ref())
+        .map_err(|_| "SVG element name is not valid UTF-8".to_string())?;
+    let Some(canon_tag) = canonical_allowed_svg_tag(raw_tag) else {
+        return Err(format!(
+            "Disallowed SVG element '<{raw_tag}>' rejected by strict allowlist"
+        ));
+    };
+
+    if !*saw_root_svg {
+        if canon_tag != "svg" {
+            return Err(format!(
+                "SVG root element must be <svg>, found '<{canon_tag}>'"
+            ));
+        }
+        *saw_root_svg = true;
+    }
+
+    let mut clean_elem = BytesStart::new(canon_tag);
+    let mut saw_use_href = false;
+
+    for attr_res in e.attributes().with_checks(true) {
+        let attr =
+            attr_res.map_err(|err| format!("Malformed XML attribute in <{canon_tag}>: {err}"))?;
+        let raw_key = std::str::from_utf8(attr.key.as_ref())
+            .map_err(|_| format!("Non-UTF8 attribute name in <{canon_tag}>"))?;
+        let key_trimmed = raw_key.trim();
+        let key_lower = key_trimmed.to_ascii_lowercase();
+
+        // Explicitly reject `/` in attribute names (defeats `<rect x="1"/onload="alert(1)"/>`)
+        // and any `on*` inline event handlers.
+        if key_trimmed.is_empty()
+            || key_trimmed.contains('/')
+            || key_trimmed.contains('\\')
+            || key_trimmed
+                .bytes()
+                .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+            || key_lower.starts_with("on")
+        {
+            return Err(format!(
+                "Disallowed or malformed SVG attribute '{raw_key}' on <{canon_tag}>"
+            ));
+        }
+
+        let raw_val = std::str::from_utf8(attr.value.as_ref())
+            .map_err(|_| format!("Non-UTF8 attribute value for '{raw_key}' on <{canon_tag}>"))?;
+        let decoded_val = decode_xml_entities_strict(raw_val);
+
+        if contains_dangerous_svg_uri_or_expr(&decoded_val) {
+            return Err(format!(
+                "Dangerous URI or executable payload rejected in attribute '{raw_key}' on <{canon_tag}>"
+            ));
+        }
+
+        // Special handling for `<use href="#local-id">` / `<use xlink:href="#local-id">`
+        if canon_tag == "use" && (key_lower == "href" || key_lower == "xlink:href") {
+            if !is_safe_local_fragment_ref(&decoded_val) {
+                return Err(format!(
+                    "External or unsafe <use {raw_key}> URI rejected (only local #id fragments allowed)"
+                ));
+            }
+            saw_use_href = true;
+            clean_elem.push_attribute(("href", decoded_val.trim()));
+            continue;
+        }
+
+        // Reject href / xlink:href / src / style / action / formaction anywhere else
+        if matches!(
+            key_lower.as_str(),
+            "href"
+                | "xlink:href"
+                | "src"
+                | "style"
+                | "action"
+                | "formaction"
+                | "from"
+                | "to"
+                | "values"
+        ) {
+            return Err(format!(
+                "Disallowed attribute '{raw_key}' rejected on <{canon_tag}>"
+            ));
+        }
+
+        let Some(canon_attr) = canonical_allowed_svg_attr(&key_lower) else {
+            // Drop benign non-allowlisted editor metadata attributes (e.g. xml:space, version, xmlns:xlink)
+            // after confirming they passed dangerous-URI & `/` & `on*` checks above.
+            continue;
+        };
+
+        if canon_attr == "xmlns" && decoded_val.trim() != "http://www.w3.org/2000/svg" {
+            return Err(format!(
+                "Disallowed SVG xmlns '{}'; expected http://www.w3.org/2000/svg",
+                decoded_val.trim()
+            ));
+        }
+
+        clean_elem.push_attribute((canon_attr, decoded_val.as_str()));
+    }
+
+    if canon_tag == "use" && !saw_use_href {
+        return Err("<use> element must reference a safe local #id fragment".to_string());
+    }
+
+    if is_empty {
+        writer
+            .write_event(Event::Empty(clean_elem))
+            .map_err(|err| format!("SVG XML emit error: {err}"))?;
+        if stack.is_empty() {
+            *root_closed = true;
+        }
+    } else {
+        writer
+            .write_event(Event::Start(clean_elem))
+            .map_err(|err| format!("SVG XML emit error: {err}"))?;
+        stack.push(canon_tag);
+    }
+    Ok(())
+}
+
+/// Strict allowlist XML SVG sanitizer backed by `quick_xml::Reader` + `quick_xml::Writer`
+/// (Story 17.3 P0-2 Stored XSS Defense).
+/// Rejects malformed XML, XXE/DOCTYPE/PI/CDATA, all non-allowlisted executable/animation/embed
+/// elements, external `<use>` URIs, attributes containing `/` or starting with `on*`, and
+/// entity-encoded `javascript:` / `vbscript:` / `data:text/html` / `data:image/svg+xml` payloads.
+pub fn sanitize_svg_strict_xml(raw_svg: &str) -> Result<Vec<u8>, String> {
+    let trimmed = raw_svg.trim_start_matches('\u{feff}').trim();
+    if trimmed.is_empty() {
+        return Err("Empty SVG payload".to_string());
+    }
+    if trimmed.contains('\0') {
+        return Err("SVG payload contains NUL byte".to_string());
+    }
+
+    let mut reader = XmlReader::from_str(trimmed);
+    reader.config_mut().check_end_names = true;
+    reader.config_mut().check_comments = true;
+
+    let mut writer = XmlWriter::new(Vec::with_capacity(trimmed.len()));
+    let mut buf = Vec::new();
+    let mut stack: Vec<&'static str> = Vec::new();
+    let mut saw_root_svg = false;
+    let mut root_closed = false;
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Decl(_)) | Ok(Event::Comment(_)) => {
+                // Strip XML declarations and comments completely
+            }
+            Ok(Event::DocType(_)) => {
+                return Err(
+                    "SVG payload MUST NOT contain DOCTYPE / XML entity definitions".to_string(),
+                );
+            }
+            Ok(Event::PI(_)) => {
+                return Err("SVG payload MUST NOT contain XML processing instructions".to_string());
+            }
+            Ok(Event::CData(_)) => {
+                return Err("SVG payload MUST NOT contain CDATA sections".to_string());
+            }
+            Ok(Event::Start(e)) => {
+                sanitize_svg_start_or_empty(
+                    &e,
+                    false,
+                    &mut saw_root_svg,
+                    &mut root_closed,
+                    &mut stack,
+                    &mut writer,
+                )?;
+            }
+            Ok(Event::Empty(e)) => {
+                sanitize_svg_start_or_empty(
+                    &e,
+                    true,
+                    &mut saw_root_svg,
+                    &mut root_closed,
+                    &mut stack,
+                    &mut writer,
+                )?;
+            }
+            Ok(Event::End(e)) => {
+                let qname = e.name();
+                let raw_tag = std::str::from_utf8(qname.as_ref())
+                    .map_err(|_| "SVG closing tag is not valid UTF-8".to_string())?;
+                let Some(canon_tag) = canonical_allowed_svg_tag(raw_tag) else {
+                    return Err(format!("Disallowed closing SVG tag '</{raw_tag}>'"));
+                };
+                let Some(expected) = stack.pop() else {
+                    return Err(format!("Unexpected closing SVG tag '</{canon_tag}>'"));
+                };
+                if expected != canon_tag {
+                    return Err(format!(
+                        "Mismatched SVG closing tag '</{canon_tag}>', expected '</{expected}>'"
+                    ));
+                }
+                writer
+                    .write_event(Event::End(BytesEnd::new(canon_tag)))
+                    .map_err(|err| format!("SVG XML close emit error: {err}"))?;
+                if stack.is_empty() {
+                    root_closed = true;
+                }
+            }
+            Ok(Event::Text(t)) => {
+                let raw_txt = std::str::from_utf8(t.as_ref())
+                    .map_err(|_| "SVG text node is not valid UTF-8".to_string())?;
+                let decoded = decode_xml_entities_strict(raw_txt);
+                if !saw_root_svg || root_closed {
+                    if !decoded.trim().is_empty() {
+                        return Err("Unexpected text outside root <svg> element".to_string());
+                    }
+                } else {
+                    writer
+                        .write_event(Event::Text(BytesText::new(&decoded)))
+                        .map_err(|err| format!("SVG XML text emit error: {err}"))?;
+                }
+            }
+            Ok(Event::GeneralRef(g)) => {
+                let name = std::str::from_utf8(g.as_ref())
+                    .map_err(|_| "Invalid XML entity reference".to_string())?;
+                let entity = format!("&{name};");
+                let decoded = decode_xml_entities_strict(&entity);
+                if saw_root_svg && !root_closed {
+                    writer
+                        .write_event(Event::Text(BytesText::new(&decoded)))
+                        .map_err(|err| format!("SVG XML entity emit error: {err}"))?;
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(err) => {
+                return Err(format!("Malformed SVG XML rejected: {err}"));
+            }
+        }
+        buf.clear();
+    }
+
+    if !saw_root_svg || !root_closed || !stack.is_empty() {
+        return Err("SVG payload must contain balanced <svg>...</svg> XML".to_string());
+    }
+
+    let out = writer.into_inner();
+    let out_str = String::from_utf8(out.clone())
+        .map_err(|_| "Sanitized SVG is not valid UTF-8".to_string())?;
+    let out_lower = out_str.to_ascii_lowercase();
+    if out_lower.contains("<script")
+        || out_lower.contains("<foreignobject")
+        || out_lower.contains("javascript:")
+        || out_lower.contains("vbscript:")
+        || out_lower.contains("data:text/html")
+        || out_lower.contains("data:image/svg+xml")
+    {
+        return Err("SVG payload failed final security verification".to_string());
+    }
+    Ok(out)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VisualQcEvalResult {
@@ -2228,6 +5312,12 @@ pub struct VisualQcEvalResult {
     pub incognito_context_id: String,
     pub rules_evaluated: usize,
     pub breaker_status: CdpBreakerStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interactive_qc: Option<DomExecutionProbeResult>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dynamic_rule_verdicts: Vec<DynamicRuleVerdict>,
+    #[serde(default)]
+    pub waived_rule_count: usize,
 }
 
 /// Pooled `<= 1` Chromium CDP evaluator with semaphore concurrency enforcement,
@@ -2377,6 +5467,16 @@ impl PooledCdpEvaluator {
     }
 
     pub fn evaluate(&self, input: &VisualQcEvalInput) -> VisualQcEvalResult {
+        self.evaluate_with_dom_probe(input, true, false, &[])
+    }
+
+    pub fn evaluate_with_dom_probe(
+        &self,
+        input: &VisualQcEvalInput,
+        probe_interactive_controls: bool,
+        probe_reduced_motion: bool,
+        probe_observations: &[DomProbeControlObservation],
+    ) -> VisualQcEvalResult {
         let permit = self.acquire_permit();
         let viewports = normalize_viewports(input.target_kind, &input.viewports);
         let layout_sha1 = compute_layout_sha1(
@@ -2407,6 +5507,131 @@ impl PooledCdpEvaluator {
 
         let cdp_ready = !input.force_no_browser && self.can_attempt_cdp();
         let mut ssim_score: Option<f64> = None;
+
+        let mut browser_geometry_captured = false;
+        let chrome_bin_opt = self
+            .browser_binary
+            .lock()
+            .ok()
+            .and_then(|b| b.clone())
+            .filter(|p| Path::new(p.trim()).exists());
+
+        if cdp_ready && input.geometry_nodes.is_empty() && !input.html.trim().is_empty() {
+            if let Some(ref bin) = chrome_bin_opt {
+                let mut capture_vps = vec![*viewports.first().unwrap_or(&1440)];
+                if let Some(&mobile_vp) = viewports.iter().find(|&&v| v <= 480) {
+                    if !capture_vps.contains(&mobile_vp) {
+                        capture_vps.push(mobile_vp);
+                    }
+                }
+                for vp in capture_vps {
+                    if let Ok(captured) = capture_dom_geometry_with_chromium(bin, &input.html, vp) {
+                        if !captured.is_empty() {
+                            browser_geometry_captured = true;
+                            issues.extend(evaluate_geometry_rules(
+                                &captured,
+                                input.target_kind,
+                                vp,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Story 16.1: Always execute static InteractiveContractLinter + BoundedDomExecutionProbe
+        let mut interactive_probe_ran_live = false;
+        let interactive_qc = if !probe_observations.is_empty() && cdp_ready {
+            interactive_probe_ran_live = true;
+            BoundedDomExecutionProbe::evaluate_observations(
+                &input.html,
+                probe_observations,
+                probe_reduced_motion,
+                false,
+                0,
+            )
+        } else if probe_interactive_controls
+            && cdp_ready
+            && has_interactive_controls_in_html(&input.html)
+        {
+            if let Some(bin) = chrome_bin_opt {
+                match BoundedDomExecutionProbe::run_with_chromium(
+                    &bin,
+                    &input.html,
+                    probe_reduced_motion,
+                ) {
+                    Ok(res) => {
+                        interactive_probe_ran_live = res.probe_status
+                            != DomProbeStatus::UnverifiedNoBrowser
+                            && !res.timed_out;
+                        res
+                    }
+                    Err(err) if err.starts_with("CHROMIUM_LAUNCH_FAILED:") => {
+                        BoundedDomExecutionProbe::unverified_no_browser(
+                            &input.html,
+                            probe_reduced_motion,
+                        )
+                    }
+                    Err(err) => {
+                        self.record_worker_crash(&err);
+                        let mut defects = static_interactive_defects_for_probe(&input.html);
+                        let linter_passed = defects.is_empty();
+                        defects.push(InteractiveControlDefect {
+                            selector: "body".to_string(),
+                            control_kind: "chromium-probe".to_string(),
+                            code: InteractiveControlDefectCode::DeadInteractiveControl,
+                            remediation_hint: format!(
+                                "Headless Chromium DOM probe execution failed after launch: {err}"
+                            ),
+                        });
+                        interactive_probe_ran_live = true;
+                        DomExecutionProbeResult {
+                            linter_passed,
+                            probe_status: DomProbeStatus::FailedDeadControl,
+                            controls_probed: 0,
+                            reduced_motion_checked: probe_reduced_motion,
+                            navigation_intercepted: false,
+                            timed_out: false,
+                            elapsed_ms: 0,
+                            defects,
+                        }
+                    }
+                }
+            } else {
+                BoundedDomExecutionProbe::unverified_no_browser(&input.html, probe_reduced_motion)
+            }
+        } else {
+            BoundedDomExecutionProbe::unverified_no_browser(&input.html, probe_reduced_motion)
+        };
+
+        let primary_vp = *viewports.first().unwrap_or(&1440);
+        for (idx, defect) in interactive_qc.defects.iter().enumerate() {
+            let rule_id = match defect.code {
+                InteractiveControlDefectCode::DeadInteractiveControl => {
+                    "R27_DEAD_INTERACTIVE_CONTROL"
+                }
+                InteractiveControlDefectCode::UnpairedTarget => "R28_UNPAIRED_INTERACTIVE_TARGET",
+                InteractiveControlDefectCode::MissingReducedMotionA11y => {
+                    "R29_MISSING_REDUCED_MOTION_A11Y"
+                }
+            };
+            issues.push(QcIssue {
+                id: format!("iqc-{primary_vp}-{idx}"),
+                rule_id: rule_id.into(),
+                category: "interactive".into(),
+                severity: QcSeverity::P0,
+                message: format!(
+                    "{:?} on '{}' ({}): {}",
+                    defect.code, defect.selector, defect.control_kind, defect.remediation_hint
+                ),
+                viewport_width: primary_vp,
+                ff_id: None,
+                bbox: None,
+                deterministic_fixable: false,
+                suggested_fix: Some(defect.remediation_hint.clone()),
+                target_node_id: Some(defect.selector.clone()),
+            });
+        }
 
         if cdp_ready {
             if let (Some(ref_buf), Some(cand_buf)) = (
@@ -2449,10 +5674,51 @@ impl PooledCdpEvaluator {
             }
         }
 
-        let has_browser_frames = !input.geometry_nodes.is_empty() || ssim_score.is_some();
-        let browser_verified = cdp_ready && has_browser_frames;
+        // Story 17.3 Layer 2: Spec-Compiled Dynamic Project Rules (R31..R36) across 1..N declared modes.
+        // Only executes when `constraints_json` contains a compiled spec contract (`rules`, `declaredModes`,
+        // `assetVariantMatrix`, `lockedReceipts`, or `activeWaivers`), preserving 100% Layer-1 baseline parity.
+        let mut dynamic_rule_verdicts: Vec<DynamicRuleVerdict> = Vec::new();
+        if let Ok(parsed_val) = serde_json::from_str::<serde_json::Value>(&input.constraints_json) {
+            let has_spec_contract = parsed_val.get("declaredModes").is_some()
+                || parsed_val.get("rules").is_some()
+                || parsed_val.get("assetVariantMatrix").is_some()
+                || parsed_val.get("lockedReceipts").is_some()
+                || parsed_val.get("activeWaivers").is_some()
+                || parsed_val.get("requiredViewStates").is_some()
+                || parsed_val.get("requiredDataFields").is_some();
+            if has_spec_contract {
+                if let Ok(spec_contract) =
+                    serde_json::from_value::<SpecCompiledQcContract>(parsed_val)
+                {
+                    let primary_vp_for_l2 = *viewports.first().unwrap_or(&1440);
+                    let (l2_issues, l2_verdicts) = evaluate_layer2_spec_compiled_rules(
+                        &input.html,
+                        &input.target_id,
+                        &spec_contract,
+                        primary_vp_for_l2,
+                    );
+                    issues.extend(l2_issues);
+                    dynamic_rule_verdicts = l2_verdicts;
+                }
+            }
+        }
+        let waived_rule_count = dynamic_rule_verdicts
+            .iter()
+            .filter(|v| v.status == DynamicRuleStatus::PassWithUserWaiver)
+            .count();
 
-        let (verdict, used_fallback, fallback_mode) = if !browser_verified {
+        let has_browser_frames = !input.geometry_nodes.is_empty()
+            || browser_geometry_captured
+            || ssim_score.is_some()
+            || interactive_probe_ran_live;
+        let browser_verified = cdp_ready && has_browser_frames;
+        let interactive_fail_closed = !interactive_qc.linter_passed
+            || interactive_qc.probe_status == DomProbeStatus::FailedDeadControl;
+
+        let (verdict, used_fallback, fallback_mode) = if interactive_fail_closed {
+            self.record_worker_healthy();
+            (QcVerdict::Fail, false, None)
+        } else if !browser_verified {
             // Honest fail-closed fallback: NEVER report PASS when local Chromium CDP is
             // unavailable OR no actual browser-captured DOM geometry/RGBA frames were produced.
             ssim_score = None;
@@ -2486,7 +5752,11 @@ impl PooledCdpEvaluator {
                 .filter(|i| i.severity == QcSeverity::P0)
                 .count();
             let v = if p0_pre == 0 {
-                QcVerdict::Pass
+                if waived_rule_count > 0 {
+                    QcVerdict::PassWithUserWaiver
+                } else {
+                    QcVerdict::Pass
+                }
             } else {
                 QcVerdict::Fail
             };
@@ -2518,6 +5788,9 @@ impl PooledCdpEvaluator {
             incognito_context_id: permit.incognito_context_id.clone(),
             rules_evaluated: QC_RULE_CATALOG.len(),
             breaker_status: self.breaker_status(),
+            interactive_qc: Some(interactive_qc),
+            dynamic_rule_verdicts,
+            waived_rule_count,
         }
     }
 }
@@ -2539,28 +5812,1039 @@ fn normalize_viewports(target_kind: QcTargetKind, requested: &[u32]) -> Vec<u32>
     cleaned
 }
 
-/// Discovers a local Chromium binary if present, returning `None` cleanly when absent.
-pub fn discover_local_chromium_binary() -> Option<String> {
-    if let Ok(explicit) = std::env::var("COWOK_CDP_CHROME_BIN") {
-        let trimmed = explicit.trim();
-        if trimmed.eq_ignore_ascii_case("none") || trimmed.eq_ignore_ascii_case("disabled") {
-            return None;
-        }
-        if !trimmed.is_empty() && Path::new(trimmed).exists() {
-            return Some(trimmed.to_string());
-        }
-    }
-    let candidates = [
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        "/Applications/Chromium.app/Contents/MacOS/Chromium",
-        "/usr/bin/chromium",
-        "/usr/bin/chromium-browser",
-        "/usr/bin/google-chrome",
+fn scan_playwright_chromium_in_dir(cache_root: &Path) -> Option<String> {
+    let entries = std::fs::read_dir(cache_root).ok()?;
+    let mut dirs: Vec<std::path::PathBuf> = entries
+        .filter_map(|e| e.ok().map(|ent| ent.path()))
+        .filter(|p| {
+            p.is_dir()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("chromium-"))
+        })
+        .collect();
+    // Reverse lexical sort so newest chromium-* revision wins
+    dirs.sort_by(|a, b| b.cmp(a));
+    #[cfg(target_os = "macos")]
+    let rel_candidates: &[&str] = &[
+        "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+        "chrome-mac/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+        "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
     ];
-    for path in candidates {
-        if Path::new(path).exists() {
-            return Some(path.to_string());
+    #[cfg(target_os = "linux")]
+    let rel_candidates: &[&str] = &["chrome-linux/chrome", "chrome-linux64/chrome"];
+    #[cfg(target_os = "windows")]
+    let rel_candidates: &[&str] = &["chrome-win/chrome.exe", "chrome-win64/chrome.exe"];
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    let rel_candidates: &[&str] = &["chrome-linux/chrome", "chrome-linux64/chrome"];
+
+    for dir in dirs {
+        for rel in rel_candidates {
+            let full = dir.join(rel);
+            if full.exists() {
+                return Some(full.to_string_lossy().into_owned());
+            }
         }
     }
     None
+}
+
+fn find_binary_on_path(names: &[&str]) -> Option<String> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        for name in names {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Discovers a local Chromium binary if present (`COWOK_CHROMIUM_BIN`, `COWOK_CDP_CHROME_BIN`,
+/// `CHROME_PATH`, `PATH` lookup, OS-specific standard locations, or Playwright cache).
+pub fn discover_local_chromium_binary() -> Option<String> {
+    for env_key in ["COWOK_CHROMIUM_BIN", "COWOK_CDP_CHROME_BIN", "CHROME_PATH"] {
+        if let Ok(explicit) = std::env::var(env_key) {
+            let trimmed = explicit.trim();
+            if trimmed.eq_ignore_ascii_case("none") || trimmed.eq_ignore_ascii_case("disabled") {
+                return None;
+            }
+            if !trimmed.is_empty() && Path::new(trimmed).exists() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    let path_bins: &[&str] = &["chrome.exe", "msedge.exe", "chromium.exe", "brave.exe"];
+    #[cfg(not(target_os = "windows"))]
+    let path_bins: &[&str] = &[
+        "google-chrome",
+        "chromium",
+        "chromium-browser",
+        "microsoft-edge",
+        "brave-browser",
+    ];
+    if let Some(found) = find_binary_on_path(path_bins) {
+        return Some(found);
+    }
+
+    #[cfg(target_os = "macos")]
+    let os_candidates: &[&str] = &[
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+    ];
+    #[cfg(target_os = "linux")]
+    let os_candidates: &[&str] = &[
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+        "/snap/bin/chromium",
+        "/usr/bin/microsoft-edge",
+        "/usr/bin/brave-browser",
+    ];
+    #[cfg(target_os = "windows")]
+    let os_candidates: &[&str] = &[
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    ];
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    let os_candidates: &[&str] = &["/usr/bin/chromium", "/usr/bin/google-chrome"];
+
+    for path in os_candidates {
+        if Path::new(path).exists() {
+            return Some((*path).to_string());
+        }
+    }
+
+    if let Ok(home) = std::env::var("HOME") {
+        let home_path = Path::new(&home);
+        #[cfg(target_os = "macos")]
+        let cache_dirs = [
+            home_path.join("Library/Caches/ms-playwright"),
+            home_path.join(".cache/ms-playwright"),
+        ];
+        #[cfg(not(target_os = "macos"))]
+        let cache_dirs = [home_path.join(".cache/ms-playwright")];
+        for cache_dir in cache_dirs {
+            if let Some(found) = scan_playwright_chromium_in_dir(&cache_dir) {
+                return Some(found);
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+        if let Some(found) =
+            scan_playwright_chromium_in_dir(&Path::new(&local_app).join("ms-playwright"))
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Captures real DOM bounding-box and computed-style geometry via headless Chromium (`--dump-dom`).
+pub fn capture_dom_geometry_with_chromium(
+    chrome_bin: &str,
+    html: &str,
+    viewport_width: u32,
+) -> Result<Vec<DomGeometryNode>, String> {
+    if !Path::new(chrome_bin).exists() {
+        return Err(format!(
+            "CHROMIUM_LAUNCH_FAILED: Binary not found at {chrome_bin}"
+        ));
+    }
+    let measure_script = format!(
+        r##"<script>
+(function(){{
+  try {{
+    var targetVp = {vp};
+    if (document.documentElement && window.innerWidth > targetVp) {{
+      document.documentElement.style.width = targetVp + 'px';
+      document.documentElement.style.maxWidth = targetVp + 'px';
+    }}
+    function rgbToHex(val) {{
+      if (!val) return null;
+      var m = String(val).match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?/i);
+      if (!m) return null;
+      if (m[4] !== undefined && parseFloat(m[4]) === 0) return null;
+      var h = function(n){{ var s = Math.max(0, Math.min(255, parseInt(n, 10) || 0)).toString(16); return s.length < 2 ? '0' + s : s; }};
+      return ('#' + h(m[1]) + h(m[2]) + h(m[3])).toUpperCase();
+    }}
+    var els = document.querySelectorAll('[data-ff-id],header,nav,main,section,article,aside,footer,h1,h2,h3,p,a,button,input,select,textarea,table,.app-shell,.table-container');
+    var nodes = [];
+    function resolveEffectiveBgHex(el) {{
+      var cur = el;
+      while (cur && cur.nodeType === 1) {{
+        var bg = rgbToHex(window.getComputedStyle(cur).backgroundColor);
+        if (bg) return bg;
+        cur = cur.parentElement;
+      }}
+      return '#FFFFFF';
+    }}
+    var limit = Math.min(els.length, 140);
+    for (var i = 0; i < limit; i++) {{
+      var el = els[i];
+      var st = window.getComputedStyle(el);
+      var rect = el.getBoundingClientRect();
+      var visible = st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity || '1') > 0 && rect.width > 0 && rect.height > 0;
+      var tag = el.tagName.toLowerCase();
+      var ffId = el.getAttribute('data-ff-id') || el.id || (tag + '-' + i);
+      var z = parseInt(st.zIndex, 10);
+      var fs = parseFloat(st.fontSize || '16') || 16;
+      var lhRaw = parseFloat(st.lineHeight || '');
+      var lhRatio = isFinite(lhRaw) && fs > 0 ? Math.max(0.8, lhRaw / fs) : 1.5;
+      var br = parseFloat(st.borderRadius || '0');
+      var isInteractive = /^(a|button|input|select|textarea)$/i.test(tag) || el.getAttribute('role') === 'button' || el.hasAttribute('tabindex');
+      var txt = (el.textContent || '').trim();
+      var hasAria = Boolean(el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || txt.length > 0);
+      var effFg = rgbToHex(st.color);
+      var effBg = resolveEffectiveBgHex(el);
+      nodes.push({{
+        ffId: ffId,
+        tag: tag,
+        role: el.getAttribute('role'),
+        bbox: {{ x: rect.left, y: rect.top, width: rect.width, height: rect.height }},
+        zIndex: isFinite(z) ? z : 0,
+        scrollWidth: el.scrollWidth || rect.width,
+        clientWidth: el.clientWidth || rect.width,
+        scrollHeight: el.scrollHeight || rect.height,
+        clientHeight: el.clientHeight || rect.height,
+        fontSizePx: fs,
+        lineHeightRatio: lhRatio,
+        fgHex: effFg,
+        bgHex: effBg,
+        borderRadiusPx: isFinite(br) ? br : null,
+        parentRadiusPx: null,
+        parentPaddingPx: null,
+        isInteractive: isInteractive,
+        isVisible: visible,
+        pointerEventsNone: st.pointerEvents === 'none',
+        textLen: txt.length,
+        hasAriaLabel: hasAria,
+        hasFocusRing: st.outlineStyle !== 'none'
+      }});
+      if (visible && targetVp <= 480 && (st.overflowX === 'hidden' || st.overflow === 'hidden')) {{
+        var maxChildRight = rect.right;
+        var children = el.querySelectorAll('table,div,section,article,p,span,button,td,th');
+        for (var ci = 0; ci < Math.min(children.length, 48); ci++) {{
+          var cr = children[ci].getBoundingClientRect();
+          if (cr.right > maxChildRight + 2) maxChildRight = cr.right;
+        }}
+        if (maxChildRight > rect.right + 2 || (el.scrollWidth > (el.clientWidth || rect.width) + 2)) {{
+          nodes.push({{
+            ffId: ffId + '-clip-trap',
+            tag: tag,
+            role: 'r39-clip-trap',
+            bbox: {{ x: rect.left, y: rect.top, width: rect.width, height: rect.height }},
+            zIndex: 0,
+            scrollWidth: Math.max(el.scrollWidth || 0, maxChildRight - rect.left),
+            clientWidth: el.clientWidth || rect.width,
+            scrollHeight: rect.height,
+            clientHeight: rect.height,
+            fontSizePx: fs,
+            lineHeightRatio: lhRatio,
+            fgHex: null,
+            bgHex: null,
+            borderRadiusPx: null,
+            parentRadiusPx: null,
+            parentPaddingPx: null,
+            isInteractive: false,
+            isVisible: true,
+            pointerEventsNone: false,
+            textLen: 0,
+            hasAriaLabel: true,
+            hasFocusRing: true
+          }});
+        }}
+      }}
+      if (visible && tag === 'a' && effFg === '#0000EE') {{
+        nodes.push({{
+          ffId: ffId + '-unstyled-link',
+          tag: 'a',
+          role: 'r40-unstyled-link',
+          bbox: {{ x: rect.left, y: rect.top, width: rect.width, height: rect.height }},
+          zIndex: 0,
+          scrollWidth: rect.width,
+          clientWidth: rect.width,
+          scrollHeight: rect.height,
+          clientHeight: rect.height,
+          fontSizePx: fs,
+          lineHeightRatio: lhRatio,
+          fgHex: effFg,
+          bgHex: effBg,
+          borderRadiusPx: null,
+          parentRadiusPx: null,
+          parentPaddingPx: null,
+          isInteractive: true,
+          isVisible: true,
+          pointerEventsNone: false,
+          textLen: txt.length,
+          hasAriaLabel: hasAria,
+          hasFocusRing: true
+        }});
+      }}
+      if (visible && (tag === 'button' || el.classList.contains('btn') || el.classList.contains('status-tag')) && txt.length > 0 && txt.length <= 30) {{
+        var wrapped = false;
+        try {{
+          var rng = document.createRange();
+          rng.selectNodeContents(el);
+          if (rng.getClientRects().length > 1) wrapped = true;
+        }} catch (e) {{}}
+        var lhPx = isFinite(lhRaw) ? lhRaw : fs * 1.4;
+        if (rect.height > lhPx * 1.85) wrapped = true;
+        if (wrapped) {{
+          nodes.push({{
+            ffId: ffId + '-wrapped',
+            tag: tag,
+            role: 'r42-wrapped-control',
+            bbox: {{ x: rect.left, y: rect.top, width: rect.width, height: rect.height }},
+            zIndex: 0,
+            scrollWidth: rect.width,
+            clientWidth: rect.width,
+            scrollHeight: rect.height,
+            clientHeight: rect.height,
+            fontSizePx: fs,
+            lineHeightRatio: lhRatio,
+            fgHex: null,
+            bgHex: null,
+            borderRadiusPx: null,
+            parentRadiusPx: null,
+            parentPaddingPx: null,
+            isInteractive: true,
+            isVisible: true,
+            pointerEventsNone: false,
+            textLen: txt.length,
+            hasAriaLabel: hasAria,
+            hasFocusRing: true
+          }});
+        }}
+      }}
+      if (visible && (tag === 'a' || tag === 'button') && el.closest('header,nav') && rect.right > targetVp + 1) {{
+        nodes.push({{
+          ffId: ffId + '-hdr-clip',
+          tag: tag,
+          role: 'r42-header-clip',
+          bbox: {{ x: rect.left, y: rect.top, width: rect.width, height: rect.height }},
+          zIndex: 0,
+          scrollWidth: rect.width,
+          clientWidth: rect.width,
+          scrollHeight: rect.height,
+          clientHeight: rect.height,
+          fontSizePx: fs,
+          lineHeightRatio: lhRatio,
+          fgHex: null,
+          bgHex: null,
+          borderRadiusPx: null,
+          parentRadiusPx: null,
+          parentPaddingPx: null,
+          isInteractive: true,
+          isVisible: true,
+          pointerEventsNone: false,
+          textLen: txt.length,
+          hasAriaLabel: hasAria,
+          hasFocusRing: true
+        }});
+      }}
+    }}
+    document.querySelectorAll('svg').forEach(function(svgEl, si){{
+      var rects = Array.prototype.slice.call(svgEl.querySelectorAll('rect'));
+      svgEl.querySelectorAll('text').forEach(function(txtEl, ti){{
+        try {{
+          var tb = txtEl.getBBox();
+          for (var ri = rects.length - 1; ri >= 0; ri--) {{
+            var rb = rects[ri].getBBox();
+            if (tb.x >= rb.x - 4 && tb.x <= rb.x + rb.width + 4 && tb.y >= rb.y - 4 && tb.y <= rb.y + rb.height + 12) {{
+              if (tb.x + tb.width > rb.x + rb.width - 4 || tb.x < rb.x + 2) {{
+                nodes.push({{
+                  ffId: 'svg-' + si + '-text-' + ti,
+                  tag: 'svg',
+                  role: 'r44-svg-text-overflow',
+                  bbox: {{ x: tb.x, y: tb.y, width: tb.width, height: tb.height }},
+                  zIndex: 0, scrollWidth: tb.width, clientWidth: rb.width,
+                  scrollHeight: tb.height, clientHeight: rb.height,
+                  fontSizePx: 12, lineHeightRatio: 1.2,
+                  fgHex: null, bgHex: null, borderRadiusPx: null, parentRadiusPx: null, parentPaddingPx: null,
+                  isInteractive: false, isVisible: true, pointerEventsNone: false,
+                  textLen: (txtEl.textContent || '').trim().length, hasAriaLabel: true, hasFocusRing: true
+                }});
+              }}
+              break;
+            }}
+          }}
+        }} catch (e) {{}}
+      }});
+    }});
+    if (document.documentElement && document.documentElement.scrollHeight > 2000) {{
+      var hasSticky = Array.prototype.slice.call(document.querySelectorAll('header,nav')).some(function(h){{
+        var p = window.getComputedStyle(h).position;
+        return p === 'sticky' || p === 'fixed';
+      }});
+      if (!hasSticky) {{
+        nodes.push({{
+          ffId: 'landing-sticky-nav', tag: 'header', role: 'r45-missing-sticky-nav',
+          bbox: {{ x: 0, y: 0, width: targetVp, height: 48 }},
+          zIndex: 0, scrollWidth: targetVp, clientWidth: targetVp, scrollHeight: 48, clientHeight: 48,
+          fontSizePx: 16, lineHeightRatio: 1.5, fgHex: null, bgHex: null,
+          borderRadiusPx: null, parentRadiusPx: null, parentPaddingPx: null,
+          isInteractive: false, isVisible: true, pointerEventsNone: false, textLen: 0, hasAriaLabel: true, hasFocusRing: true
+        }});
+      }}
+      var hasBackTop = Boolean(document.querySelector('[href="#top"], .back-to-top, [data-back-to-top]')) ||
+        Array.prototype.slice.call(document.querySelectorAll('a,button')).some(function(b){{
+          var lbl = ((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')).toLowerCase();
+          return /back[- ]?to[- ]?top|lên đầu/.test(lbl);
+        }});
+      if (!hasBackTop) {{
+        nodes.push({{
+          ffId: 'landing-back-to-top', tag: 'button', role: 'r45-missing-back-to-top',
+          bbox: {{ x: 0, y: 0, width: 48, height: 48 }},
+          zIndex: 0, scrollWidth: 48, clientWidth: 48, scrollHeight: 48, clientHeight: 48,
+          fontSizePx: 16, lineHeightRatio: 1.5, fgHex: null, bgHex: null,
+          borderRadiusPx: null, parentRadiusPx: null, parentPaddingPx: null,
+          isInteractive: false, isVisible: true, pointerEventsNone: false, textLen: 0, hasAriaLabel: true, hasFocusRing: true
+        }});
+      }}
+    }}
+    var out = document.createElement('script');
+    out.id = 'cowok-geom-output';
+    out.type = 'application/json';
+    out.textContent = JSON.stringify(nodes).replace(/<\//g, '<\\/');
+    document.body.appendChild(out);
+  }} catch (e) {{}}
+}})();
+</script>"##,
+        vp = viewport_width.max(320)
+    );
+
+    let base_html = strip_csp_meta_tags_for_probe(html);
+    let html_lower = base_html.to_ascii_lowercase();
+    let wrapped_html = if let Some(idx) = html_lower.rfind("</body>") {
+        format!(
+            "{}\n{measure_script}\n{}",
+            &base_html[..idx],
+            &base_html[idx..]
+        )
+    } else {
+        format!("<!DOCTYPE html><html><body>{base_html}{measure_script}</body></html>")
+    };
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let tmp_dir = std::env::temp_dir();
+    let html_path = tmp_dir.join(format!("cowok_geom_probe_{pid}_{nonce}.html"));
+    let prof_dir = tmp_dir.join(format!("cowok_geom_probe_prof_{pid}_{nonce}"));
+    std::fs::write(&html_path, wrapped_html.as_bytes())
+        .map_err(|e| format!("CHROMIUM_LAUNCH_FAILED: Failed to stage geometry HTML: {e}"))?;
+
+    let file_url = format!("file://{}", html_path.to_string_lossy());
+    let prof_arg = format!("--user-data-dir={}", prof_dir.to_string_lossy());
+    let win_arg = format!("--window-size={},900", viewport_width.max(320));
+    let mut cmd = std::process::Command::new(chrome_bin);
+    cmd.args([
+        "--headless=new",
+        "--disable-gpu",
+        "--no-sandbox",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-background-networking",
+        "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
+        &win_arg,
+        "--virtual-time-budget=900",
+        "--dump-dom",
+        &prof_arg,
+        &file_url,
+    ]);
+    cmd.stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = std::fs::remove_file(&html_path);
+            let _ = std::fs::remove_dir_all(&prof_dir);
+            return Err(format!(
+                "CHROMIUM_LAUNCH_FAILED: Failed to launch Chromium geometry probe: {e}"
+            ));
+        }
+    };
+    let stdout_reader = child.stdout.take().map(|mut stdout| {
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let mut buf = String::new();
+            let _ = stdout.read_to_string(&mut buf);
+            buf
+        })
+    });
+
+    let started = std::time::Instant::now();
+    let deadline = std::time::Duration::from_millis(6000);
+    let mut timed_out = false;
+    let mut exit_status: Option<std::process::ExitStatus> = None;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                exit_status = Some(status);
+                break;
+            }
+            Ok(None) => {
+                if started.elapsed() >= deadline {
+                    timed_out = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_reader.map(|h| h.join());
+                let _ = std::fs::remove_file(&html_path);
+                let _ = std::fs::remove_dir_all(&prof_dir);
+                return Err(format!("CHROMIUM_GEOM_FAILED: wait failed: {e}"));
+            }
+        }
+    }
+
+    let output_dom = if timed_out {
+        let _ = stdout_reader.map(|h| h.join());
+        String::new()
+    } else {
+        stdout_reader
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default()
+    };
+    let _ = std::fs::remove_file(&html_path);
+    let _ = std::fs::remove_dir_all(&prof_dir);
+
+    if timed_out {
+        return Err(
+            "CHROMIUM_GEOM_TIMEOUT: Headless Chromium geometry probe timed out".to_string(),
+        );
+    }
+    if !exit_status.is_some_and(|s| s.success()) {
+        return Err(
+            "CHROMIUM_GEOM_FAILED: Headless Chromium geometry probe exited non-zero".to_string(),
+        );
+    }
+
+    let extracted_json = Rc::new(RefCell::new(String::new()));
+    let ext_ref = Rc::clone(&extracted_json);
+    let _ = rewrite_str(
+        &output_dom,
+        RewriteStrSettings::new().append_element_content_handler(text!(
+            "#cowok-geom-output",
+            move |chunk| {
+                ext_ref.borrow_mut().push_str(chunk.as_str());
+                Ok(())
+            }
+        )),
+    );
+    let raw_json = extracted_json.borrow();
+    let trimmed = raw_json.trim();
+    if trimmed.is_empty() {
+        return Err("CHROMIUM_GEOM_EMPTY: Missing #cowok-geom-output".to_string());
+    }
+    serde_json::from_str::<Vec<DomGeometryNode>>(trimmed)
+        .map_err(|e| format!("CHROMIUM_GEOM_PARSE: {e}"))
+}
+
+#[cfg(test)]
+mod story_17_3_layer2_tests {
+    use super::*;
+
+    fn sample_clean_node(ff_id: &str) -> DomGeometryNode {
+        DomGeometryNode {
+            ff_id: ff_id.to_string(),
+            tag: "div".to_string(),
+            role: None,
+            bbox: QcBoundingBox {
+                x: 0.0,
+                y: 0.0,
+                width: 320.0,
+                height: 80.0,
+            },
+            z_index: 1,
+            scroll_width: 320.0,
+            client_width: 320.0,
+            scroll_height: 80.0,
+            client_height: 80.0,
+            font_size_px: 16.0,
+            line_height_ratio: 1.5,
+            fg_hex: Some("#111827".into()),
+            bg_hex: Some("#FFFFFF".into()),
+            border_radius_px: None,
+            parent_radius_px: None,
+            parent_padding_px: None,
+            is_interactive: false,
+            is_visible: true,
+            pointer_events_none: false,
+            text_len: 16,
+            has_aria_label: true,
+            has_focus_ring: true,
+        }
+    }
+
+    #[test]
+    fn ut_17_3_layer2_dynamic_4mode_r31_to_r36_provenance_gating_and_waiver_pass() {
+        let html = "<main data-ff-id=\"stage-root\"><div style=\"color:#123456\">Hero</div></main>";
+        let html_sha = sha256_hex_html(html);
+
+        let four_modes: Vec<QcDeclaredMode> = ["warm", "dim", "night", "low-chroma"]
+            .into_iter()
+            .map(|m| QcDeclaredMode {
+                mode_id: m.to_string(),
+                label: m.to_string(),
+                contrast_floor_bps: 450,
+                surface_token: Some("#FFFFFF".into()),
+                text_token: Some("#111827".into()),
+                provenance: "CONFIRMED".into(),
+            })
+            .collect();
+
+        let mut asset_matrix = BTreeMap::new();
+        for m in ["warm", "dim", "night", "low-chroma"] {
+            asset_matrix.insert(
+                m.to_string(),
+                vec![QcModeAssetRequirement {
+                    asset_slot: "logo-primary".into(),
+                    display_mode_id: m.to_string(),
+                    sha256_hex: Some("a".repeat(64)),
+                    relative_path: Some(format!(".cowok-design/brand-assets/{m}-logo.svg")),
+                    min_clearspace_px: 8,
+                    min_width_px: 24,
+                    provenance: "CONFIRMED".into(),
+                }],
+            );
+        }
+
+        // 1. Without waiver: CONFIRMED R32 (forbidRawHex=true) fails across all 4 modes
+        let base_contract = SpecCompiledQcContract {
+            declared_modes: four_modes.clone(),
+            asset_variant_matrix: asset_matrix.clone(),
+            semantic_token_contract: QcSemanticTokenContract {
+                forbid_raw_hex: true,
+                forbid_tailwind: true,
+                provenance: "CONFIRMED".into(),
+                ..Default::default()
+            },
+            locked_receipts: vec![QcLockedReceiptRule {
+                ff_id: "stage-root".into(),
+                locked_properties: vec!["presence".into()],
+                source_spec_key: "09_QA_ACCEPTANCE.md".into(),
+                provenance: "CONFIRMED".into(),
+            }],
+            required_view_states: vec![
+                "DEFAULT".into(),
+                "LOADING".into(),
+                "EMPTY".into(),
+                "ERROR".into(),
+            ],
+            required_data_fields: Vec::new(),
+            interaction_contract: QcInteractionContract::default(),
+            active_waivers: Vec::new(),
+            active_waivers_sha256: "0".repeat(64),
+            rules: vec![
+                QcCompiledRuleMeta {
+                    rule_code: "R31".into(),
+                    source_spec_key: "02_BRAND_IDENTITY.md".into(),
+                    provenance_status: "CONFIRMED".into(),
+                    effective_severity: "BLOCKER".into(),
+                },
+                QcCompiledRuleMeta {
+                    rule_code: "R32".into(),
+                    source_spec_key: "04_DESIGN_TOKENS.md".into(),
+                    provenance_status: "CONFIRMED".into(),
+                    effective_severity: "BLOCKER".into(),
+                },
+                QcCompiledRuleMeta {
+                    rule_code: "R34".into(),
+                    source_spec_key: "09_QA_ACCEPTANCE.md".into(),
+                    provenance_status: "CONFIRMED".into(),
+                    effective_severity: "BLOCKER".into(),
+                },
+            ],
+            screen_patch_sha256: Some(html_sha.clone()),
+        };
+
+        let evaluator = PooledCdpEvaluator::new(Some("/mock/chromium".into()));
+        let res_blocked = evaluator.evaluate(&VisualQcEvalInput {
+            target_kind: QcTargetKind::AppScreen,
+            target_id: "scr-landing".into(),
+            html: html.into(),
+            constraints_json: serde_json::to_string(&base_contract).unwrap(),
+            viewports: vec![1440],
+            geometry_nodes: vec![sample_clean_node("stage-root")],
+            ..VisualQcEvalInput::default()
+        });
+        assert_eq!(res_blocked.verdict, QcVerdict::Fail);
+        assert_eq!(
+            res_blocked
+                .dynamic_rule_verdicts
+                .iter()
+                .filter(|v| v.rule_code == "R32" && v.status == DynamicRuleStatus::Blocker)
+                .count(),
+            4
+        );
+
+        // 2. With ACTIVE waiver for R32 -> PASS_WITH_USER_WAIVER and layout_sha1 MUST change!
+        let mut waived_contract = base_contract.clone();
+        waived_contract.active_waivers = vec![QcActiveDesignWaiver {
+            id: "waiver-r32-1".into(),
+            screen_id: "scr-landing".into(),
+            element_ff_id: "ff-inline-style".into(),
+            exempted_rule_codes: vec!["R32".into()],
+            conflict_summary: "Approved bespoke hero tint".into(),
+            user_note: "Brand director approved".into(),
+            patch_sha256: html_sha.clone(),
+            snapshot_id: Some("SNAP-SYNC-123".into()),
+            status: "ACTIVE".into(),
+        }];
+        waived_contract.active_waivers_sha256 = "f".repeat(64);
+
+        let res_waived = evaluator.evaluate(&VisualQcEvalInput {
+            target_kind: QcTargetKind::AppScreen,
+            target_id: "scr-landing".into(),
+            html: html.into(),
+            constraints_json: serde_json::to_string(&waived_contract).unwrap(),
+            viewports: vec![1440],
+            geometry_nodes: vec![sample_clean_node("stage-root")],
+            ..VisualQcEvalInput::default()
+        });
+        assert_eq!(res_waived.verdict, QcVerdict::PassWithUserWaiver);
+        assert_eq!(res_waived.p0_count, 0);
+        assert_eq!(res_waived.waived_rule_count, 4);
+        assert_ne!(
+            res_blocked.layout_sha1, res_waived.layout_sha1,
+            "waiver mutation MUST immediately invalidate compute_layout_sha1 cache even with identical HTML"
+        );
+
+        // 3. Layer-1 non-waivable invariant (R03 horizontal overflow & R11 unsafe iframe) MUST still FAIL even if listed in waiver!
+        let mut bad_overflow_node = sample_clean_node("stage-root");
+        bad_overflow_node.scroll_width = 1800.0;
+        bad_overflow_node.client_width = 1440.0;
+        let mut evil_waiver = waived_contract.clone();
+        evil_waiver.active_waivers[0]
+            .exempted_rule_codes
+            .extend(["R03".into(), "R11".into()]);
+        assert!(is_layer1_non_waivable_rule("R03"));
+        assert!(is_layer1_non_waivable_rule(
+            "R11_CROSS_ORIGIN_IFRAME_SANDBOX"
+        ));
+        assert!(!is_layer1_non_waivable_rule("R32"));
+
+        let res_l1_blocked = evaluator.evaluate(&VisualQcEvalInput {
+            target_kind: QcTargetKind::AppScreen,
+            target_id: "scr-landing".into(),
+            html: html.into(),
+            constraints_json: serde_json::to_string(&evil_waiver).unwrap(),
+            viewports: vec![1440],
+            geometry_nodes: vec![bad_overflow_node],
+            ..VisualQcEvalInput::default()
+        });
+        assert_eq!(res_l1_blocked.verdict, QcVerdict::Fail);
+        assert!(res_l1_blocked
+            .issues
+            .iter()
+            .any(|i| i.rule_id == "R03_HORIZONTAL_OVERFLOW"));
+    }
+
+    #[test]
+    fn ut_17_3_l0_inferred_and_missing_never_emit_false_positive_blocker() {
+        let html =
+            "<main data-ff-id=\"stage-root\"><div style=\"color:#123456\">Draft</div></main>";
+        let l0_contract = SpecCompiledQcContract {
+            declared_modes: vec![QcDeclaredMode {
+                mode_id: "light".into(),
+                label: "Light".into(),
+                contrast_floor_bps: 450,
+                surface_token: Some("#FFFFFF".into()),
+                text_token: Some("#111827".into()),
+                provenance: "INFERRED".into(),
+            }],
+            semantic_token_contract: QcSemanticTokenContract {
+                forbid_raw_hex: true,
+                provenance: "INFERRED".into(),
+                ..Default::default()
+            },
+            rules: vec![
+                QcCompiledRuleMeta {
+                    rule_code: "R31".into(),
+                    source_spec_key: "02_BRAND_IDENTITY.md".into(),
+                    provenance_status: "MISSING".into(),
+                    effective_severity: "INFO".into(),
+                },
+                QcCompiledRuleMeta {
+                    rule_code: "R32".into(),
+                    source_spec_key: "04_DESIGN_TOKENS.md".into(),
+                    provenance_status: "INFERRED".into(),
+                    effective_severity: "WARN".into(),
+                },
+            ],
+            ..Default::default()
+        };
+        let evaluator = PooledCdpEvaluator::new(Some("/mock/chromium".into()));
+        let res = evaluator.evaluate(&VisualQcEvalInput {
+            target_kind: QcTargetKind::AppScreen,
+            target_id: "scr-draft".into(),
+            html: html.into(),
+            constraints_json: serde_json::to_string(&l0_contract).unwrap(),
+            viewports: vec![1440],
+            geometry_nodes: vec![sample_clean_node("stage-root")],
+            ..VisualQcEvalInput::default()
+        });
+        assert_eq!(res.verdict, QcVerdict::Pass);
+        assert_eq!(res.p0_count, 0);
+        assert!(res
+            .dynamic_rule_verdicts
+            .iter()
+            .any(|v| v.rule_code == "R31" && v.status == DynamicRuleStatus::Info));
+        assert!(res
+            .dynamic_rule_verdicts
+            .iter()
+            .any(|v| v.rule_code == "R32" && v.status == DynamicRuleStatus::Warn));
+    }
+
+    #[test]
+    fn ut_17_3_codex_f02_strict_r36_states_and_data_fields() {
+        let contract = SpecCompiledQcContract {
+            required_view_states: vec![
+                "DEFAULT".into(),
+                "LOADING".into(),
+                "EMPTY".into(),
+                "ERROR".into(),
+            ],
+            required_data_fields: vec!["orderTotal".into(), "customerEmail".into()],
+            rules: vec![QcCompiledRuleMeta {
+                rule_code: "R36".into(),
+                source_spec_key: "06_DATA_CONTRACT.md".into(),
+                provenance_status: "CONFIRMED".into(),
+                effective_severity: "BLOCKER".into(),
+            }],
+            ..Default::default()
+        };
+
+        // Generic data-ff-id MUST fail R36
+        let (issues_1, _) = evaluate_layer2_spec_compiled_rules(
+            "<main data-ff-id=\"stage-root\">Only root</main>",
+            "checkout",
+            &contract,
+            1440,
+        );
+        let r36_1 = issues_1
+            .iter()
+            .find(|i| i.rule_id == "R36_VIEW_STATE_AND_DATA_CONTRACT_PARITY")
+            .expect("generic data-ff-id must fail R36");
+        assert!(r36_1.message.contains("LOADING"));
+        assert!(r36_1.message.contains("orderTotal"));
+
+        // 1 of 4 states MUST fail R36
+        let (issues_2, _) = evaluate_layer2_spec_compiled_rules(
+            "<main data-view-state=\"DEFAULT\"><span data-field=\"orderTotal\">1</span><input name=\"customerEmail\"/></main>",
+            "checkout",
+            &contract,
+            1440,
+        );
+        let r36_2 = issues_2
+            .iter()
+            .find(|i| i.rule_id == "R36_VIEW_STATE_AND_DATA_CONTRACT_PARITY")
+            .expect("partial states must fail R36");
+        assert!(r36_2.message.contains("LOADING"));
+        assert!(r36_2.message.contains("EMPTY"));
+        assert!(r36_2.message.contains("ERROR"));
+
+        // All 4 states + both fields MUST pass R36
+        let (issues_3, verdicts_3) = evaluate_layer2_spec_compiled_rules(
+            "<main data-view-state=\"DEFAULT\"><div role=\"status\">Loading</div><div data-substate=\"EMPTY\"></div><div data-state=\"ERROR\"></div><span>{{ orderTotal }}</span><input name=\"customerEmail\"/></main>",
+            "checkout",
+            &contract,
+            1440,
+        );
+        assert!(!issues_3
+            .iter()
+            .any(|i| i.rule_id == "R36_VIEW_STATE_AND_DATA_CONTRACT_PARITY"));
+        assert!(verdicts_3
+            .iter()
+            .any(|v| v.rule_code == "R36" && v.status == DynamicRuleStatus::Pass));
+    }
+
+    #[test]
+    fn ut_17_3_p0_2_strict_xml_svg_sanitizer_rejects_xss_and_allows_clean_brand_svg() {
+        for xss in [
+            r#"<svg><rect x="1"/onload="alert(1)"/><a xlink:href="&#106;avascript:alert(1)"/></svg>"#,
+            r#"<svg><script>alert(1)</script></svg>"#,
+            r#"<svg><animate onbegin="alert(1)"/></svg>"#,
+            r#"<svg><use href="https://evil.example/x.svg#a"/></svg>"#,
+            r#"<svg><rect x="1" fill="&#106;avascript:alert(1)"/></svg>"#,
+            r#"<!DOCTYPE svg [<!ENTITY a "x">]><svg>&a;</svg>"#,
+        ] {
+            assert!(
+                sanitize_svg_strict_xml(xss).is_err(),
+                "must reject XSS SVG: {xss}"
+            );
+        }
+
+        let clean = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z" fill="#1D4ED8"/></svg>"##;
+        let out = sanitize_svg_strict_xml(clean).expect("clean SVG passes");
+        let s = String::from_utf8(out).unwrap();
+        assert!(s.contains("<svg") && s.contains("<path"));
+    }
+
+    #[test]
+    fn ut_cognitive_r37_fitts_mobile_touch_target_triggers_only_on_mobile_sub_44() {
+        let mut small_mobile_btn = sample_clean_node("btn-tiny-mobile");
+        small_mobile_btn.tag = "button".into();
+        small_mobile_btn.bbox = QcBoundingBox {
+            x: 8.0,
+            y: 8.0,
+            width: 28.0,
+            height: 28.0,
+        };
+        small_mobile_btn.scroll_width = 28.0;
+        small_mobile_btn.client_width = 28.0;
+        small_mobile_btn.scroll_height = 28.0;
+        small_mobile_btn.client_height = 28.0;
+
+        let mobile_issues =
+            evaluate_geometry_rules(&[small_mobile_btn.clone()], QcTargetKind::AppScreen, 390);
+        assert!(mobile_issues
+            .iter()
+            .any(|i| i.rule_id == "R37_FITTS_MOBILE_TOUCH_TARGET" && i.severity == QcSeverity::P1));
+
+        // Desktop 1440px MUST NOT trigger R37 mobile rule
+        let desktop_issues =
+            evaluate_geometry_rules(&[small_mobile_btn], QcTargetKind::AppScreen, 1440);
+        assert!(!desktop_issues
+            .iter()
+            .any(|i| i.rule_id == "R37_FITTS_MOBILE_TOUCH_TARGET"));
+
+        // Compliant 44x44 button at 390px MUST NOT trigger R37
+        let mut ok_mobile_btn = sample_clean_node("btn-ok-mobile");
+        ok_mobile_btn.tag = "button".into();
+        ok_mobile_btn.bbox = QcBoundingBox {
+            x: 8.0,
+            y: 8.0,
+            width: 48.0,
+            height: 44.0,
+        };
+        ok_mobile_btn.scroll_width = 48.0;
+        ok_mobile_btn.client_width = 48.0;
+        ok_mobile_btn.scroll_height = 44.0;
+        ok_mobile_btn.client_height = 44.0;
+
+        let clean_issues = evaluate_geometry_rules(&[ok_mobile_btn], QcTargetKind::AppScreen, 390);
+        assert!(!clean_issues
+            .iter()
+            .any(|i| i.rule_id == "R37_FITTS_MOBILE_TOUCH_TARGET"));
+    }
+
+    #[test]
+    fn ut_cognitive_r38_hick_miller_overload_triggers_above_7_peers() {
+        let overloaded_nav = "<nav><button>1</button><button>2</button><button>3</button><button>4</button><button>5</button><button>6</button><button>7</button><button>8</button><button>9</button></nav>";
+        let issues = scan_html_static_rules(overloaded_nav, QcTargetKind::AppScreen, 1440);
+        assert!(issues.iter().any(
+            |i| i.rule_id == "R38_HICK_MILLER_ACTION_OVERLOAD" && i.severity == QcSeverity::P1
+        ));
+
+        let clean_nav = "<nav><button>1</button><button>2</button><button>3</button><button>4</button><button>5</button><button>6</button><button>7</button></nav>";
+        let clean_issues = scan_html_static_rules(clean_nav, QcTargetKind::AppScreen, 1440);
+        assert!(!clean_issues
+            .iter()
+            .any(|i| i.rule_id == "R38_HICK_MILLER_ACTION_OVERLOAD"));
+    }
+
+    #[test]
+    fn t6_rules_r39_through_r45_detect_dogfood_v10_defects() {
+        assert!(registered_qc_rules().len() >= 45);
+
+        // R39: 390px hidden clip trap
+        let clip_html = r#"<style>.app-shell{overflow:hidden}.table-container{overflow:hidden}</style><div class="app-shell"><div class="table-container"><table><tr><th>A</th><th>B</th></tr></table></div></div>"#;
+        let r39 = scan_html_static_rules(clip_html, QcTargetKind::AppScreen, 390);
+        assert!(r39
+            .iter()
+            .any(|i| i.rule_id == "R39_HIDDEN_OVERFLOW_CLIP_TRAP"));
+
+        // R40: unstyled footer-bottom link & #0000EE
+        let link_html = r#"<style>.footer-col a { color: #cbd5e1; }</style><div class="footer-bottom"><a href="/privacy">Privacy</a></div>"#;
+        let r40 = scan_html_static_rules(link_html, QcTargetKind::AppScreen, 1440);
+        assert!(r40.iter().any(|i| i.rule_id == "R40_UNSTYLED_DEFAULT_LINK"));
+
+        // R41: --text-muted < 4.5:1
+        let muted_html =
+            r#"<style>:root { --bg-surface: #ffffff; --text-muted: #9ca3af; }</style><p>Muted</p>"#;
+        let r41 = scan_html_static_rules(muted_html, QcTargetKind::AppScreen, 1440);
+        assert!(r41
+            .iter()
+            .any(|i| i.rule_id == "R41_TEXT_MUTED_CONTRAST_FAIL"));
+
+        // R42: wrapped compact button / status-tag without nowrap
+        let wrap_html = r#"<style>.status-tag { font-size: 10px; }</style><button>Soát xét &amp;<br>Duyệt →</button><span class="status-tag">Khớp PO</span>"#;
+        let r42 = scan_html_static_rules(wrap_html, QcTargetKind::AppScreen, 1440);
+        assert!(r42
+            .iter()
+            .any(|i| i.rule_id == "R42_WRAPPED_COMPACT_CONTROL_OR_HEADER_CLIP"));
+
+        // R43: presentation font floor < 16px body / < 36px h1
+        let slide_html = r#"<style>h1 { font-size: 28px; } p { font-size: 12px; }</style><section class="slide"><h1>Deck</h1><p>Too small</p></section>"#;
+        let r43 = scan_html_static_rules(slide_html, QcTargetKind::PresentationSlide, 1920);
+        assert!(r43
+            .iter()
+            .any(|i| i.rule_id == "R43_PRESENTATION_FONT_FLOOR"));
+
+        // R44: SVG <text> overflowing enclosing <rect>
+        let svg_html = r#"<svg viewBox="0 0 960 250"><rect x="350" y="60" width="260" height="65"/><text x="480" y="95" text-anchor="middle" font-size="11">Tái sử dụng KV-Cache đa người dùng, triệt tiêu phân mảnh VRAM</text></svg>"#;
+        let r44 = scan_html_static_rules(svg_html, QcTargetKind::PresentationSlide, 1920);
+        assert!(r44
+            .iter()
+            .any(|i| i.rule_id == "R44_SVG_TEXT_OVERFLOW_RECT"));
+
+        // R45: long landing missing sticky header / back-to-top
+        let landing_html = r##"<style>.topbar { position: sticky; top: 0; }</style><div class="nav-inner"><a href="#a">A</a></div><section>1</section><section>2</section><section>3</section><section>4</section><footer>End</footer>"##;
+        let r45 = scan_html_static_rules(landing_html, QcTargetKind::AppScreen, 1440);
+        assert!(r45
+            .iter()
+            .any(|i| i.rule_id == "R45_LONG_LANDING_ERGONOMICS"));
+    }
+
+    #[test]
+    fn synthetic_r45_probe_markers_never_trigger_false_r01_overlap_against_header_links() {
+        let mut link = sample_clean_node("a-1");
+        link.tag = "a".into();
+        link.is_interactive = true;
+        link.bbox = QcBoundingBox {
+            x: 130.0,
+            y: 12.0,
+            width: 96.0,
+            height: 24.0,
+        };
+        let mut marker = sample_clean_node("landing-sticky-nav");
+        marker.tag = "header".into();
+        marker.role = Some("r45-missing-sticky-nav".to_string());
+        marker.bbox = QcBoundingBox {
+            x: 0.0,
+            y: 0.0,
+            width: 1440.0,
+            height: 48.0,
+        };
+
+        let issues = evaluate_geometry_rules(&[link, marker], QcTargetKind::AppScreen, 1440);
+        assert!(
+            !issues
+                .iter()
+                .any(|i| i.rule_id == "R01_RTREE_ELEMENT_OVERLAP"),
+            "synthetic r45-missing-sticky-nav marker must not trigger R01 overlap"
+        );
+        assert!(issues
+            .iter()
+            .any(|i| i.rule_id == "R45_LONG_LANDING_ERGONOMICS"));
+    }
 }

@@ -47,25 +47,53 @@ const SLIDE_ASPECT_DIMENSIONS: Record<"auto" | "16-9" | "16-10", { w: string; h:
   auto: { w: "1440px", h: "900px" },
 };
 
+const LOGICAL_VIEWPORT_DIMS: Record<ViewportPreset, { w: number; h: number }> = {
+  "fold-outer-344": { w: 344, h: 882 },
+  "mobile-390": { w: 390, h: 844 },
+  "fold-inner-712": { w: 712, h: 960 },
+  "tablet-768": { w: 768, h: 1024 },
+  "desktop-1440": { w: 1440, h: 900 },
+};
+
 const PreviewIframeLayer: React.FC<{
   title: string;
   isSlideStage?: boolean;
+  scaledViewport?: { logicalWidth: number; logicalHeight: number; scale: number } | null;
   poolSlots?: IframeKeepAliveSlot[];
   activeSlotId?: string;
   wrappedSrcDoc: string;
   iframeRef: React.RefObject<HTMLIFrameElement | null>;
   onLoad: () => void;
   onSlotLoad?: (slotId: string, el: HTMLIFrameElement | null) => void;
-}> = ({ title, isSlideStage, poolSlots, activeSlotId, wrappedSrcDoc, iframeRef, onLoad, onSlotLoad }) => {
+}> = ({ title, isSlideStage, scaledViewport, poolSlots, activeSlotId, wrappedSrcDoc, iframeRef, onLoad, onSlotLoad }) => {
   const frameBg = isSlideStage ? "var(--deck-stage-mat-bg)" : "var(--bg-surface)";
   const frameMinHeight = isSlideStage ? `${SLIDE_STAGE_MIN_HEIGHT_PX}px` : `${DEFAULT_FRAME_MIN_HEIGHT_PX}px`;
+  const scaledStyle: React.CSSProperties = scaledViewport
+    ? {
+        position: "absolute",
+        top: 0,
+        left: 0,
+        width: `${scaledViewport.logicalWidth}px`,
+        height: `${scaledViewport.logicalHeight}px`,
+        transform: `scale(${scaledViewport.scale})`,
+        transformOrigin: "top left",
+        border: "none",
+        backgroundColor: frameBg,
+      }
+    : {
+        width: "100%",
+        height: "100%",
+        minHeight: frameMinHeight,
+        border: "none",
+        backgroundColor: frameBg,
+      };
   if (!poolSlots || poolSlots.length === 0) {
     return (
       <iframe
         ref={iframeRef} title={title} data-testid="sandboxed-html-iframe"
         sandbox={IFRAME_SANDBOX_PERMISSIONS} referrerPolicy="no-referrer"
         srcDoc={wrappedSrcDoc} onLoad={onLoad}
-        style={{ width: "100%", height: "100%", minHeight: frameMinHeight, border: "none", backgroundColor: frameBg }}
+        style={scaledStyle}
       />
     );
   }
@@ -80,9 +108,9 @@ const PreviewIframeLayer: React.FC<{
             sandbox={IFRAME_SANDBOX_PERMISSIONS} referrerPolicy="no-referrer"
             srcDoc={slot.wrappedSrcDoc} onLoad={(e) => onSlotLoad?.(slot.slotId, e.currentTarget)}
             style={{
-              width: "100%", height: "100%", minHeight: frameMinHeight, border: "none", backgroundColor: frameBg,
+              ...scaledStyle,
               visibility: isActive ? "visible" : "hidden", pointerEvents: isActive ? "auto" : "none",
-              position: isActive ? "relative" : "absolute", left: 0, top: 0,
+              position: scaledViewport ? "absolute" : (isActive ? "relative" : "absolute"), left: 0, top: 0,
             }}
           />
         );
@@ -185,9 +213,28 @@ export const PreviewDeviceFrame: React.FC<{
   const isSlideStage = p.structureLens === "slide-cms";
   const stageAreaRef = useRef<HTMLDivElement>(null);
   const stageAreaSize = useStageAreaMeasurement(stageAreaRef);
+  const normalizedPreset = normalizeViewportPreset(p.viewportPreset);
+  const logicalDims = LOGICAL_VIEWPORT_DIMS[normalizedPreset];
+  // Scale wider desktop/tablet viewports cleanly to fit narrow right-pane stage instead of clipping 70% off-screen
+  const scaledViewport =
+    !isSlideStage &&
+    p.zoomMode !== "pan-100" &&
+    stageAreaSize &&
+    stageAreaSize.width > 0 &&
+    stageAreaSize.width < logicalDims.w
+      ? {
+          logicalWidth: logicalDims.w,
+          logicalHeight: Math.max(logicalDims.h, Math.round(stageAreaSize.height / (stageAreaSize.width / logicalDims.w))),
+          scale: Math.max(0.22, stageAreaSize.width / logicalDims.w),
+        }
+      : null;
   const statusTag = p.isPortVerified ? "CSPRNG_VERIFIED" : "STRICT_OFFLINE";
-  const scalePct = Math.round(p.slideScale * SCALE_PCT_MULTIPLIER);
-  const pillLabel = isSlideStage ? `${p.aspectRatio.toUpperCase()} • ${formatNumber(scalePct)}% • ${statusTag}` : `${normalizeViewportPreset(p.viewportPreset).toUpperCase()} • ${p.activeSubState} • ${statusTag}`;
+  const scalePct = Math.round((scaledViewport ? scaledViewport.scale : p.slideScale) * SCALE_PCT_MULTIPLIER);
+  const pillLabel = isSlideStage
+    ? `${p.aspectRatio.toUpperCase()} • ${formatNumber(scalePct)}% • ${statusTag}`
+    : scaledViewport
+      ? `${normalizedPreset.toUpperCase()} • ${formatNumber(scalePct)}% • ${p.activeSubState} • ${statusTag}`
+      : `${normalizedPreset.toUpperCase()} • ${p.activeSubState} • ${statusTag}`;
   const frameStyle = buildPreviewFrameStyle({ isSlideStage, isPan100: isSlideStage && p.zoomMode === "pan-100", viewportPreset: p.viewportPreset, aspectRatio: p.aspectRatio, slideScale: p.slideScale });
 
   return (
@@ -197,8 +244,8 @@ export const PreviewDeviceFrame: React.FC<{
         <span data-testid="bridge-status-pill">{pillLabel}</span>
       </div>
       {p.protocolError && <div role="alert" data-testid="deck-protocol-error-banner" style={{ padding: "6px 12px", backgroundColor: "var(--state-danger)", color: "var(--text-on-action)", fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD }}>{p.protocolError}</div>}
-      <div ref={stageAreaRef} style={{ position: "relative", flex: 1, width: "100%", height: "100%", minHeight: isSlideStage ? `${SLIDE_STAGE_MIN_HEIGHT_PX}px` : `${DEFAULT_FRAME_MIN_HEIGHT_PX}px` }}>
-        <PreviewIframeLayer title={t("canvas.sandboxIframeTitle", "Sandboxed Live HTML Preview")} isSlideStage={isSlideStage} poolSlots={p.poolSlots} activeSlotId={p.activeSlotId} wrappedSrcDoc={p.wrappedSrcDoc} iframeRef={p.iframeRef} onLoad={p.onLoad} onSlotLoad={p.onSlotLoad} />
+      <div ref={stageAreaRef} style={{ position: "relative", flex: 1, width: "100%", height: "100%", overflow: "hidden", minHeight: isSlideStage ? `${SLIDE_STAGE_MIN_HEIGHT_PX}px` : `${DEFAULT_FRAME_MIN_HEIGHT_PX}px` }}>
+        <PreviewIframeLayer title={t("canvas.sandboxIframeTitle", "Sandboxed Live HTML Preview")} isSlideStage={isSlideStage} scaledViewport={scaledViewport} poolSlots={p.poolSlots} activeSlotId={p.activeSlotId} wrappedSrcDoc={p.wrappedSrcDoc} iframeRef={p.iframeRef} onLoad={p.onLoad} onSlotLoad={p.onSlotLoad} />
         <PreviewCommentPinsLayer visiblePins={p.visiblePins} elementRects={p.elementRects} onOpenComments={p.onOpenComments} />
         {(p.pointerMode === "click-dom" || p.pointerMode === "drag-box") && <MarqueeSelectionOverlay nodeLabel={p.routeBadge} elementRects={p.elementRects} onRegionClick={p.onRegionClick} onSpatialTargetSelect={p.onSpatialTargetSelect} />}
         {stageAreaSize && React.isValidElement<{ stageWidth?: number; stageHeight?: number }>(p.spatialOverlayNode) ? React.cloneElement(p.spatialOverlayNode, { stageWidth: stageAreaSize.width, stageHeight: stageAreaSize.height }) : p.spatialOverlayNode}

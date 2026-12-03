@@ -1,4 +1,4 @@
-# 08 — Independent QC Audit Report (`design-auditor`)
-- **Tool Results (`qc-a11y-contrast`, `qc-anti-slop-linter`, `qc-layout-overflow`, `qc-chart-and-data`, `qc-spec-parity`, `qc-popular-coverage`):**
-- **8D User Simulation Findings:**
-- **Composite Rubric Score (Floor >= 8.5):**
+<!-- @deprecated Alias stub: use canonical `09_QA_ACCEPTANCE.md` -->
+# 08 — Independent QC Audit Report (Deprecated Alias: `08-qc-audit-report.md`)
+
+> Canonical template: `./09_QA_ACCEPTANCE.md` (`cowok://projects/{project}/specs/09_QA_ACCEPTANCE.md`).

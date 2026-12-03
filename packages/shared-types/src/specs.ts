@@ -2,30 +2,45 @@ import { z } from "zod";
 import { SafeJsIntegerSchema, U32Schema } from "./primitives.js";
 
 export const CANONICAL_SPEC_KEYS = [
-  "01-product-overview.md",
-  "02-database-spec.md",
-  "03-ui-ux-spec.md",
-  "04-architecture.md",
-  "05-epics-and-stories.md",
-  "06-cross-dependencies.md",
-  "07-api-guidelines.md",
-  "08-security-tenancy.md",
-  "09-data-and-copy.md",
+  "01_PRODUCT_BRIEF.md",
+  "02_BRAND_IDENTITY.md",
+  "03_UX_FLOW.md",
+  "04_DESIGN_TOKENS.md",
+  "05_SCREEN_SPECS.md",
+  "06_DATA_CONTRACT.md",
+  "07_COMPONENT_REGISTRY.md",
+  "08_INTERACTION_STATES.md",
+  "09_QA_ACCEPTANCE.md",
 ] as const;
 
 export const CANONICAL_SPEC_KEYS_BY_NUMBER: Record<number, (typeof CANONICAL_SPEC_KEYS)[number]> = {
-  1: "01-product-overview.md",
-  2: "02-database-spec.md",
-  3: "03-ui-ux-spec.md",
-  4: "04-architecture.md",
-  5: "05-epics-and-stories.md",
-  6: "06-cross-dependencies.md",
-  7: "07-api-guidelines.md",
-  8: "08-security-tenancy.md",
-  9: "09-data-and-copy.md",
+  1: "01_PRODUCT_BRIEF.md",
+  2: "02_BRAND_IDENTITY.md",
+  3: "03_UX_FLOW.md",
+  4: "04_DESIGN_TOKENS.md",
+  5: "05_SCREEN_SPECS.md",
+  6: "06_DATA_CONTRACT.md",
+  7: "07_COMPONENT_REGISTRY.md",
+  8: "08_INTERACTION_STATES.md",
+  9: "09_QA_ACCEPTANCE.md",
 };
 
-export const CanonicalSpecKeySchema = z.enum(CANONICAL_SPEC_KEYS);
+const LEGACY_SPEC_KEY_ALIASES: Record<string, (typeof CANONICAL_SPEC_KEYS)[number]> = {
+  "01-product-overview.md": "01_PRODUCT_BRIEF.md",
+  "02-database-spec.md": "02_BRAND_IDENTITY.md",
+  "03-ui-ux-spec.md": "03_UX_FLOW.md",
+  "04-architecture.md": "04_DESIGN_TOKENS.md",
+  "05-epics-and-stories.md": "05_SCREEN_SPECS.md",
+  "06-cross-dependencies.md": "06_DATA_CONTRACT.md",
+  "07-api-guidelines.md": "07_COMPONENT_REGISTRY.md",
+  "08-security-tenancy.md": "08_INTERACTION_STATES.md",
+  "09-data-and-copy.md": "09_QA_ACCEPTANCE.md",
+};
+
+export const CanonicalSpecKeySchema = z.preprocess(
+  (val) => (typeof val === "string" && Object.hasOwn(LEGACY_SPEC_KEY_ALIASES, val) ? LEGACY_SPEC_KEY_ALIASES[val] : val),
+  z.enum(CANONICAL_SPEC_KEYS)
+);
 
 export const ProvenanceStatusSchema = z.enum(["CONFIRMED", "INFERRED", "MISSING"]);
 

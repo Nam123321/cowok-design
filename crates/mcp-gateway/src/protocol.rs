@@ -1,7 +1,7 @@
 // @story 11.2
 // @implements AC-01, AC-02, AC-03 (Bidirectional JSON-RPC 2.0 MCP Server: stdio/HTTP-SSE framing, 4-Tier Permissions, EC-LEARN-001 HUMAN_ONLY Block, get_app_state, atomic apply_batch, query_predicate, Self-Healing ToolError & Dynamic Resources)
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use chrono::Utc;
@@ -9,13 +9,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::catalog::{
+    builtin_discover, cohesive_tool_policies, format_tool_result_envelope, get_prompt_payload,
+    is_human_only_alias, negotiate_protocol_version, prompts_list, resource_templates_list,
+    tool_annotations, tool_defer_loading, tool_input_schema_full, tool_output_schema,
+    McpWorkspaceBackend, COWOK_MCP_INSTRUCTIONS,
+};
 use crate::solvers::{
     list_banner_presets, resolve_run_scoped_bundle, solve_banner_grid, solve_grounded_diagram,
     BannerSolveRequest, GroundedDiagramRequest, MAX_NODES,
 };
 
 pub const JSONRPC_VERSION: &str = "2.0";
-pub const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
+pub const MCP_PROTOCOL_VERSION: &str = "2025-11-25";
 
 pub const ERR_PARSE: i32 = -32700;
 pub const ERR_INVALID_REQUEST: i32 = -32600;
@@ -185,6 +191,35 @@ pub struct DispatchOutcome {
     pub latency_ms: u64,
     pub idempotency_key: Option<String>,
     pub summary: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ui_events: Vec<Value>,
+}
+
+impl DispatchOutcome {
+    #[allow(clippy::too_many_arguments)]
+    fn ok_simple(
+        id: Value,
+        result: Value,
+        method_name: &str,
+        tool_name: Option<String>,
+        tier: PermissionTier,
+        started: Instant,
+        idempotency_key: Option<String>,
+        summary: String,
+    ) -> Self {
+        Self {
+            response: JsonRpcResponse::ok(id, result),
+            method_name: method_name.to_string(),
+            tool_name,
+            permission_tier: tier,
+            status: ActivityStatus::Ok,
+            jsonrpc_code: None,
+            latency_ms: started.elapsed().as_millis() as u64,
+            idempotency_key,
+            summary,
+            ui_events: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -263,7 +298,7 @@ struct ApplyBatchArgs {
 /// Canonical default 4-tier tool policies seeded into SQLite V28 `mcp_tool_policies`.
 pub fn default_tool_policies() -> Vec<ToolPolicyRecord> {
     let now = Utc::now().timestamp_millis();
-    vec![
+    let mut out = vec![
         ToolPolicyRecord {
             tool_name: "get_app_state".to_string(),
             permission_tier: PermissionTier::ReadOnly,
@@ -344,22 +379,14 @@ pub fn default_tool_policies() -> Vec<ToolPolicyRecord> {
             description: "Reset the entire workspace state (requires direct in-app confirmation).".to_string(),
             updated_at: now,
         },
-    ]
+    ];
+    out.extend(cohesive_tool_policies(now));
+    out
 }
 
 fn is_inherently_human_only_name(tool_name: &str) -> bool {
     let lower = tool_name.trim().to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "ephemeral_tool_forge"
-            | "learn_card_promote"
-            | "staging_plugin_promote"
-            | "workspace_destructive_reset"
-    ) || lower.contains("ephemeral_tool")
-        || lower.contains("learn_promote")
-        || lower.contains("learn_card")
-        || lower.contains("staging_promote")
-        || lower.contains("human_only")
+    is_human_only_alias(&lower)
 }
 
 fn compute_node_problems(node: &CanvasNodeState) -> Vec<String> {
@@ -499,6 +526,7 @@ impl WorkspaceDocumentState {
 
 pub struct McpGatewayEngine {
     inner: Mutex<WorkspaceDocumentState>,
+    backend: Option<Arc<dyn McpWorkspaceBackend>>,
 }
 
 impl Default for McpGatewayEngine {
@@ -511,6 +539,18 @@ impl McpGatewayEngine {
     pub fn new(project_id: impl Into<String>) -> Self {
         Self {
             inner: Mutex::new(WorkspaceDocumentState::new(project_id)),
+            backend: None,
+        }
+    }
+
+    /// Attaches a real SQLite/Daemon `McpWorkspaceBackend` for production daemon & CLI calls.
+    pub fn with_backend(
+        project_id: impl Into<String>,
+        backend: Arc<dyn McpWorkspaceBackend>,
+    ) -> Self {
+        Self {
+            inner: Mutex::new(WorkspaceDocumentState::new(project_id)),
+            backend: Some(backend),
         }
     }
 
@@ -521,7 +561,8 @@ impl McpGatewayEngine {
     }
 
     /// Synchronizes persisted SQLite tool policies into the gateway engine while enforcing
-    /// immutable `HUMAN_ONLY` isolation (`mcp_callable = false`).
+    /// immutable `HUMAN_ONLY` isolation (`mcp_callable = false`) and preserving canonical
+    /// descriptions when persistence overrides omit them.
     pub fn sync_tool_policies(&self, overrides: &[ToolPolicyRecord]) {
         if let Ok(mut guard) = self.inner.lock() {
             for rec in overrides {
@@ -531,6 +572,16 @@ impl McpGatewayEngine {
                 {
                     clean.permission_tier = PermissionTier::HumanOnly;
                     clean.mcp_callable = false;
+                }
+                if clean.description.trim().is_empty() {
+                    if let Some(existing) = guard.policies.get(&clean.tool_name) {
+                        if !existing.description.trim().is_empty() {
+                            clean.description = existing.description.clone();
+                        }
+                    }
+                    if clean.description.trim().is_empty() {
+                        clean.description = format!("MCP tool {}", clean.tool_name);
+                    }
                 }
                 guard.policies.insert(clean.tool_name.clone(), clean);
             }
@@ -565,33 +616,74 @@ impl McpGatewayEngine {
                 latency_ms: started.elapsed().as_millis() as u64,
                 idempotency_key: None,
                 summary: "Invalid JSON-RPC version".to_string(),
+                ui_events: Vec::new(),
             };
         }
 
         match req.method.as_str() {
-            "initialize" => self.handle_initialize(req_id, started),
-            "ping" => DispatchOutcome {
-                response: JsonRpcResponse::ok(req_id, json!({ "pong": true })),
-                method_name: "ping".to_string(),
-                tool_name: None,
-                permission_tier: PermissionTier::ReadOnly,
-                status: ActivityStatus::Ok,
-                jsonrpc_code: None,
-                latency_ms: started.elapsed().as_millis() as u64,
-                idempotency_key: None,
-                summary: "ping ok".to_string(),
-            },
+            "initialize" => self.handle_initialize(req_id, req.params.as_ref(), started),
+            "notifications/initialized" => DispatchOutcome::ok_simple(
+                req_id,
+                json!({ "acknowledged": true }),
+                "notifications/initialized",
+                None,
+                PermissionTier::ReadOnly,
+                started,
+                None,
+                "MCP client initialized notification".to_string(),
+            ),
+            "ping" => DispatchOutcome::ok_simple(
+                req_id,
+                json!({ "pong": true }),
+                "ping",
+                None,
+                PermissionTier::ReadOnly,
+                started,
+                None,
+                "ping ok".to_string(),
+            ),
             "tools/list" => self.handle_tools_list(req_id, actor, started),
             "tools/call" => self.handle_tools_call(req_id, req.params, actor, started),
             "resources/list" => self.handle_resources_list(req_id, started),
+            "resources/templates/list" => DispatchOutcome::ok_simple(
+                req_id,
+                json!({ "resourceTemplates": resource_templates_list() }),
+                "resources/templates/list",
+                None,
+                PermissionTier::ReadOnly,
+                started,
+                None,
+                "Listed MCP resource templates".to_string(),
+            ),
             "resources/read" => self.handle_resources_read(req_id, req.params, started),
+            "prompts/list" => DispatchOutcome::ok_simple(
+                req_id,
+                json!({ "prompts": prompts_list() }),
+                "prompts/list",
+                None,
+                PermissionTier::ReadOnly,
+                started,
+                None,
+                "Listed MCP workflow prompts".to_string(),
+            ),
+            "prompts/get" => self.handle_prompts_get(req_id, req.params.as_ref(), started),
             other => DispatchOutcome {
                 response: JsonRpcResponse::err(
                     req_id,
                     ERR_METHOD_NOT_FOUND,
                     format!("Method '{other}' not found"),
                     Some(json!({
-                        "supportedMethods": ["initialize", "ping", "tools/list", "tools/call", "resources/list", "resources/read"]
+                        "supportedMethods": [
+                            "initialize",
+                            "ping",
+                            "tools/list",
+                            "tools/call",
+                            "resources/list",
+                            "resources/templates/list",
+                            "resources/read",
+                            "prompts/list",
+                            "prompts/get"
+                        ]
                     })),
                 ),
                 method_name: other.to_string(),
@@ -602,32 +694,70 @@ impl McpGatewayEngine {
                 latency_ms: started.elapsed().as_millis() as u64,
                 idempotency_key: None,
                 summary: format!("Unknown method {other}"),
+                ui_events: Vec::new(),
             },
         }
     }
 
-    fn handle_initialize(&self, id: Value, started: Instant) -> DispatchOutcome {
+    fn handle_initialize(
+        &self,
+        id: Value,
+        params: Option<&Value>,
+        started: Instant,
+    ) -> DispatchOutcome {
+        let version = negotiate_protocol_version(params);
         let result = json!({
-            "protocolVersion": MCP_PROTOCOL_VERSION,
+            "protocolVersion": version,
             "serverInfo": {
                 "name": "cowok-design-mcp-gateway",
+                "title": "Cowok Design Workbench",
                 "version": env!("CARGO_PKG_VERSION"),
             },
             "capabilities": {
                 "tools": { "listChanged": true },
-                "resources": { "subscribe": false, "listChanged": true }
-            }
+                "resources": { "subscribe": false, "listChanged": true },
+                "prompts": { "listChanged": true }
+            },
+            "instructions": COWOK_MCP_INSTRUCTIONS,
         });
-        DispatchOutcome {
-            response: JsonRpcResponse::ok(id, result),
-            method_name: "initialize".to_string(),
-            tool_name: None,
-            permission_tier: PermissionTier::ReadOnly,
-            status: ActivityStatus::Ok,
-            jsonrpc_code: None,
-            latency_ms: started.elapsed().as_millis() as u64,
-            idempotency_key: None,
-            summary: "MCP initialize handshake complete".to_string(),
+        DispatchOutcome::ok_simple(
+            id,
+            result,
+            "initialize",
+            None,
+            PermissionTier::ReadOnly,
+            started,
+            None,
+            format!("MCP initialize ({version}) handshake complete"),
+        )
+    }
+
+    fn handle_prompts_get(
+        &self,
+        id: Value,
+        params: Option<&Value>,
+        started: Instant,
+    ) -> DispatchOutcome {
+        let name = params
+            .and_then(|p| p.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let args = params.and_then(|p| p.get("arguments"));
+        match get_prompt_payload(name, args) {
+            Ok(payload) => DispatchOutcome::ok_simple(
+                id,
+                payload,
+                "prompts/get",
+                None,
+                PermissionTier::ReadOnly,
+                started,
+                None,
+                format!("prompts/get {name}"),
+            ),
+            Err(err) => {
+                self_healing_outcome(id, None, PermissionTier::ReadOnly, started, None, err)
+            }
         }
     }
 
@@ -645,6 +775,7 @@ impl McpGatewayEngine {
                     latency_ms: started.elapsed().as_millis() as u64,
                     idempotency_key: None,
                     summary: "Engine lock poisoned".to_string(),
+                    ui_events: Vec::new(),
                 };
             }
         };
@@ -667,23 +798,27 @@ impl McpGatewayEngine {
                     "name": policy.tool_name,
                     "description": policy.description,
                     "permissionTier": policy.permission_tier.as_str(),
-                    "inputSchema": tool_input_schema(&policy.tool_name),
+                    "annotations": tool_annotations(&policy.tool_name, policy.permission_tier),
+                    "inputSchema": tool_input_schema_full(&policy.tool_name),
+                    "outputSchema": tool_output_schema(&policy.tool_name),
+                    "_meta": {
+                        "deferLoading": tool_defer_loading(&policy.tool_name)
+                    }
                 })
             })
             .collect();
 
         let count = tools.len();
-        DispatchOutcome {
-            response: JsonRpcResponse::ok(id, json!({ "tools": tools })),
-            method_name: "tools/list".to_string(),
-            tool_name: None,
-            permission_tier: PermissionTier::ReadOnly,
-            status: ActivityStatus::Ok,
-            jsonrpc_code: None,
-            latency_ms: started.elapsed().as_millis() as u64,
-            idempotency_key: None,
-            summary: format!("Listed {count} tools for {}", actor.as_str()),
-        }
+        DispatchOutcome::ok_simple(
+            id,
+            json!({ "tools": tools }),
+            "tools/list",
+            None,
+            PermissionTier::ReadOnly,
+            started,
+            None,
+            format!("Listed {count} tools for {}", actor.as_str()),
+        )
     }
 
     fn handle_tools_call(
@@ -774,6 +909,7 @@ impl McpGatewayEngine {
                         latency_ms: started.elapsed().as_millis() as u64,
                         idempotency_key,
                         summary: "Engine lock poisoned".to_string(),
+                        ui_events: Vec::new(),
                     };
                 }
             };
@@ -815,6 +951,7 @@ impl McpGatewayEngine {
                 latency_ms: started.elapsed().as_millis() as u64,
                 idempotency_key,
                 summary: format!("Blocked HUMAN_ONLY tool '{tool_name}' for MCP_CLIENT"),
+                ui_events: Vec::new(),
             };
         }
 
@@ -844,11 +981,55 @@ impl McpGatewayEngine {
                     latency_ms: started.elapsed().as_millis() as u64,
                     idempotency_key,
                     summary: format!("Rejected disabled tool '{tool_name}'"),
+                    ui_events: Vec::new(),
+                };
+            }
+        }
+
+        let effective_tier = policy_snapshot
+            .as_ref()
+            .map(|p| p.permission_tier)
+            .unwrap_or(PermissionTier::ReadOnly);
+
+        if let Some(ref backend) = self.backend {
+            if let Err(err) = backend.authorize_capability(&tool_name, &arguments) {
+                return self_healing_outcome(
+                    id,
+                    Some(tool_name),
+                    effective_tier,
+                    started,
+                    idempotency_key,
+                    err,
+                );
+            }
+            if backend.handles_tool(&tool_name) {
+                return match backend.call_tool(&tool_name, &arguments, idempotency_key.as_deref()) {
+                    Ok((payload, summary, ui_events)) => DispatchOutcome {
+                        response: JsonRpcResponse::ok(id, format_tool_result_envelope(&payload)),
+                        method_name: "tools/call".to_string(),
+                        tool_name: Some(tool_name),
+                        permission_tier: effective_tier,
+                        status: ActivityStatus::Ok,
+                        jsonrpc_code: None,
+                        latency_ms: started.elapsed().as_millis() as u64,
+                        idempotency_key,
+                        summary,
+                        ui_events,
+                    },
+                    Err(err) => self_healing_outcome(
+                        id,
+                        Some(tool_name),
+                        effective_tier,
+                        started,
+                        idempotency_key,
+                        err,
+                    ),
                 };
             }
         }
 
         match tool_name.as_str() {
+            "cowok_discover" => self.exec_cowok_discover(id, &arguments, started),
             "get_app_state" => self.exec_get_app_state(id, started),
             "apply_batch" => self.exec_apply_batch(id, arguments, started, idempotency_key),
             "query_predicate" => self.exec_query_predicate(id, arguments, started),
@@ -878,6 +1059,26 @@ impl McpGatewayEngine {
         }
     }
 
+    fn exec_cowok_discover(
+        &self,
+        id: Value,
+        arguments: &Value,
+        started: Instant,
+    ) -> DispatchOutcome {
+        let policies = self.list_policies();
+        let payload = builtin_discover(arguments, &policies);
+        DispatchOutcome::ok_simple(
+            id,
+            format_tool_result_envelope(&payload),
+            "tools/call",
+            Some("cowok_discover".to_string()),
+            PermissionTier::ReadOnly,
+            started,
+            None,
+            format!("cowok_discover ({} matches)", payload["totalMatches"]),
+        )
+    }
+
     fn exec_get_app_state(&self, id: Value, started: Instant) -> DispatchOutcome {
         let guard = match self.inner.lock() {
             Ok(g) => g,
@@ -892,6 +1093,7 @@ impl McpGatewayEngine {
                     latency_ms: started.elapsed().as_millis() as u64,
                     idempotency_key: None,
                     summary: "Engine lock poisoned".to_string(),
+                    ui_events: Vec::new(),
                 };
             }
         };
@@ -906,23 +1108,16 @@ impl McpGatewayEngine {
             "nodes": nodes,
             "latencyMs": latency_ms,
         });
-        DispatchOutcome {
-            response: JsonRpcResponse::ok(
-                id,
-                json!({
-                    "content": [{ "type": "json", "json": payload }],
-                    "structuredContent": payload,
-                }),
-            ),
-            method_name: "tools/call".to_string(),
-            tool_name: Some("get_app_state".to_string()),
-            permission_tier: PermissionTier::ReadOnly,
-            status: ActivityStatus::Ok,
-            jsonrpc_code: None,
-            latency_ms,
-            idempotency_key: None,
-            summary: format!("get_app_state v{} ({} nodes)", guard.version, nodes.len()),
-        }
+        DispatchOutcome::ok_simple(
+            id,
+            format_tool_result_envelope(&payload),
+            "tools/call",
+            Some("get_app_state".to_string()),
+            PermissionTier::ReadOnly,
+            started,
+            None,
+            format!("get_app_state v{} ({} nodes)", guard.version, nodes.len()),
+        )
     }
 
     fn exec_apply_batch(
@@ -989,6 +1184,7 @@ impl McpGatewayEngine {
                     latency_ms: started.elapsed().as_millis() as u64,
                     idempotency_key: effective_key,
                     summary: "Engine lock poisoned".to_string(),
+                    ui_events: Vec::new(),
                 };
             }
         };
@@ -999,23 +1195,16 @@ impl McpGatewayEngine {
                     let mut replay = cached.clone();
                     replay.idempotent_replay = true;
                     let payload = serde_json::to_value(&replay).unwrap_or(Value::Null);
-                    return DispatchOutcome {
-                        response: JsonRpcResponse::ok(
-                            id,
-                            json!({
-                                "content": [{ "type": "json", "json": payload }],
-                                "structuredContent": payload,
-                            }),
-                        ),
-                        method_name: "tools/call".to_string(),
-                        tool_name: Some("apply_batch".to_string()),
-                        permission_tier: PermissionTier::RevisePropose,
-                        status: ActivityStatus::Ok,
-                        jsonrpc_code: None,
-                        latency_ms: started.elapsed().as_millis() as u64,
-                        idempotency_key: effective_key,
-                        summary: "apply_batch idempotent replay".to_string(),
-                    };
+                    return DispatchOutcome::ok_simple(
+                        id,
+                        format_tool_result_envelope(&payload),
+                        "tools/call",
+                        Some("apply_batch".to_string()),
+                        PermissionTier::RevisePropose,
+                        started,
+                        effective_key,
+                        "apply_batch idempotent replay".to_string(),
+                    );
                 }
             }
         }
@@ -1200,28 +1389,21 @@ impl McpGatewayEngine {
         }
 
         let payload = serde_json::to_value(&result).unwrap_or(Value::Null);
-        DispatchOutcome {
-            response: JsonRpcResponse::ok(
-                id,
-                json!({
-                    "content": [{ "type": "json", "json": payload }],
-                    "structuredContent": payload,
-                }),
-            ),
-            method_name: "tools/call".to_string(),
-            tool_name: Some("apply_batch".to_string()),
-            permission_tier: PermissionTier::RevisePropose,
-            status: ActivityStatus::Ok,
-            jsonrpc_code: None,
-            latency_ms: started.elapsed().as_millis() as u64,
-            idempotency_key: effective_key,
-            summary: format!(
+        DispatchOutcome::ok_simple(
+            id,
+            format_tool_result_envelope(&payload),
+            "tools/call",
+            Some("apply_batch".to_string()),
+            PermissionTier::RevisePropose,
+            started,
+            effective_key,
+            format!(
                 "apply_batch {} ({} ops, v{})",
                 if args.dry_run { "dry_run" } else { "committed" },
                 args.operations.len(),
                 next_version
             ),
-        }
+        )
     }
 
     fn exec_query_predicate(
@@ -1273,6 +1455,7 @@ impl McpGatewayEngine {
                     latency_ms: started.elapsed().as_millis() as u64,
                     idempotency_key: None,
                     summary: "Engine lock poisoned".to_string(),
+                    ui_events: Vec::new(),
                 };
             }
         };
@@ -1305,23 +1488,16 @@ impl McpGatewayEngine {
                     "matchCount": count,
                     "matches": nodes,
                 });
-                DispatchOutcome {
-                    response: JsonRpcResponse::ok(
-                        id,
-                        json!({
-                            "content": [{ "type": "json", "json": payload }],
-                            "structuredContent": payload,
-                        }),
-                    ),
-                    method_name: "tools/call".to_string(),
-                    tool_name: Some("query_predicate".to_string()),
-                    permission_tier: PermissionTier::Inspect,
-                    status: ActivityStatus::Ok,
-                    jsonrpc_code: None,
-                    latency_ms: started.elapsed().as_millis() as u64,
-                    idempotency_key: None,
-                    summary: format!("query_predicate({predicate}) -> {count} matches"),
-                }
+                DispatchOutcome::ok_simple(
+                    id,
+                    format_tool_result_envelope(&payload),
+                    "tools/call",
+                    Some("query_predicate".to_string()),
+                    PermissionTier::Inspect,
+                    started,
+                    None,
+                    format!("query_predicate({predicate}) -> {count} matches"),
+                )
             }
             Err(msg) => self_healing_outcome(
                 id,
@@ -1380,27 +1556,20 @@ impl McpGatewayEngine {
         match solve_banner_grid(&req) {
             Ok(solved) => {
                 let payload = serde_json::to_value(&solved).unwrap_or(Value::Null);
-                DispatchOutcome {
-                    response: JsonRpcResponse::ok(
-                        id,
-                        json!({
-                            "content": [{ "type": "json", "json": payload }],
-                            "structuredContent": payload,
-                        }),
-                    ),
-                    method_name: "tools/call".to_string(),
-                    tool_name: Some("banner_solver".to_string()),
-                    permission_tier: PermissionTier::Inspect,
-                    status: ActivityStatus::Ok,
-                    jsonrpc_code: None,
-                    latency_ms: started.elapsed().as_millis() as u64,
-                    idempotency_key: None,
-                    summary: format!(
+                DispatchOutcome::ok_simple(
+                    id,
+                    format_tool_result_envelope(&payload),
+                    "tools/call",
+                    Some("banner_solver".to_string()),
+                    PermissionTier::Inspect,
+                    started,
+                    None,
+                    format!(
                         "banner_solver {} ({} placements)",
                         solved.preset,
                         solved.placements.len()
                     ),
-                }
+                )
             }
             Err(err) => {
                 let presets: Vec<String> = list_banner_presets()
@@ -1469,26 +1638,19 @@ impl McpGatewayEngine {
         match solve_grounded_diagram(&req) {
             Ok(solved) => {
                 let payload = serde_json::to_value(&solved).unwrap_or(Value::Null);
-                DispatchOutcome {
-                    response: JsonRpcResponse::ok(
-                        id,
-                        json!({
-                            "content": [{ "type": "json", "json": payload }],
-                            "structuredContent": payload,
-                        }),
-                    ),
-                    method_name: "tools/call".to_string(),
-                    tool_name: Some("grounded_diagram_elk".to_string()),
-                    permission_tier: PermissionTier::Inspect,
-                    status: ActivityStatus::Ok,
-                    jsonrpc_code: None,
-                    latency_ms: started.elapsed().as_millis() as u64,
-                    idempotency_key: None,
-                    summary: format!(
+                DispatchOutcome::ok_simple(
+                    id,
+                    format_tool_result_envelope(&payload),
+                    "tools/call",
+                    Some("grounded_diagram_elk".to_string()),
+                    PermissionTier::Inspect,
+                    started,
+                    None,
+                    format!(
                         "grounded_diagram_elk {} nodes / {} layers",
                         solved.node_count, solved.layer_count
                     ),
-                }
+                )
             }
             Err(err) => self_healing_outcome(
                 id,
@@ -1528,23 +1690,16 @@ impl McpGatewayEngine {
             .unwrap_or("general");
         let bundle = resolve_run_scoped_bundle(task_kind);
         let payload = serde_json::to_value(&bundle).unwrap_or(Value::Null);
-        DispatchOutcome {
-            response: JsonRpcResponse::ok(
-                id,
-                json!({
-                    "content": [{ "type": "json", "json": payload }],
-                    "structuredContent": payload,
-                }),
-            ),
-            method_name: "tools/call".to_string(),
-            tool_name: Some("resolve_run_bundle".to_string()),
-            permission_tier: PermissionTier::ReadOnly,
-            status: ActivityStatus::Ok,
-            jsonrpc_code: None,
-            latency_ms: started.elapsed().as_millis() as u64,
-            idempotency_key: None,
-            summary: format!("resolve_run_bundle({})", bundle.task_kind),
-        }
+        DispatchOutcome::ok_simple(
+            id,
+            format_tool_result_envelope(&payload),
+            "tools/call",
+            Some("resolve_run_bundle".to_string()),
+            PermissionTier::ReadOnly,
+            started,
+            None,
+            format!("resolve_run_bundle({})", bundle.task_kind),
+        )
     }
 
     fn handle_resources_list(&self, id: Value, started: Instant) -> DispatchOutcome {
@@ -1561,6 +1716,7 @@ impl McpGatewayEngine {
                     latency_ms: started.elapsed().as_millis() as u64,
                     idempotency_key: None,
                     summary: "Engine lock poisoned".to_string(),
+                    ui_events: Vec::new(),
                 };
             }
         };
@@ -1584,19 +1740,21 @@ impl McpGatewayEngine {
                 "mimeType": "text/markdown",
             }));
         }
+        if let Some(ref backend) = self.backend {
+            resources.extend(backend.list_extra_resources());
+        }
 
         let count = resources.len();
-        DispatchOutcome {
-            response: JsonRpcResponse::ok(id, json!({ "resources": resources })),
-            method_name: "resources/list".to_string(),
-            tool_name: None,
-            permission_tier: PermissionTier::ReadOnly,
-            status: ActivityStatus::Ok,
-            jsonrpc_code: None,
-            latency_ms: started.elapsed().as_millis() as u64,
-            idempotency_key: None,
-            summary: format!("Listed {count} MCP resources"),
-        }
+        DispatchOutcome::ok_simple(
+            id,
+            json!({ "resources": resources }),
+            "resources/list",
+            None,
+            PermissionTier::ReadOnly,
+            started,
+            None,
+            format!("Listed {count} MCP resources"),
+        )
     }
 
     fn handle_resources_read(
@@ -1611,6 +1769,22 @@ impl McpGatewayEngine {
             .and_then(Value::as_str)
             .map(str::trim)
             .unwrap_or("");
+        if let Some(ref backend) = self.backend {
+            if let Some((mime, text)) = backend.read_extra_resource(uri) {
+                return DispatchOutcome::ok_simple(
+                    id,
+                    json!({
+                        "contents": [{ "uri": uri, "mimeType": mime, "text": text }]
+                    }),
+                    "resources/read",
+                    None,
+                    PermissionTier::ReadOnly,
+                    started,
+                    None,
+                    format!("Read {uri}"),
+                );
+            }
+        }
         let guard = match self.inner.lock() {
             Ok(g) => g,
             Err(_) => {
@@ -1624,6 +1798,7 @@ impl McpGatewayEngine {
                     latency_ms: started.elapsed().as_millis() as u64,
                     idempotency_key: None,
                     summary: "Engine lock poisoned".to_string(),
+                    ui_events: Vec::new(),
                 };
             }
         };
@@ -1633,23 +1808,19 @@ impl McpGatewayEngine {
                 1. **4-Tier Permission Model**: `READ_ONLY`, `INSPECT`, `REVISE_PROPOSE`, `HUMAN_ONLY`.\n\
                 2. **EC-LEARN-001**: `HUMAN_ONLY` tools are strictly hidden and unconditionally rejected for `ActorKind::McpClient`.\n\
                 3. **Atomic Batching**: Always pass `idempotencyKey` and preview with `dryRun: true` before committing mutations.\n\
-                4. **Visual Standards**: Semantic CSS variables only, `<BrandIcon>` monoline SVG sprite, zero Tailwind.\n";
-            return DispatchOutcome {
-                response: JsonRpcResponse::ok(
-                    id,
-                    json!({
-                        "contents": [{ "uri": uri, "mimeType": "text/markdown", "text": rules_md }]
-                    }),
-                ),
-                method_name: "resources/read".to_string(),
-                tool_name: None,
-                permission_tier: PermissionTier::ReadOnly,
-                status: ActivityStatus::Ok,
-                jsonrpc_code: None,
-                latency_ms: started.elapsed().as_millis() as u64,
-                idempotency_key: None,
-                summary: "Read cowok-design://rules".to_string(),
-            };
+                4. **Visual Standards**: Semantic CSS variables only, `<BrandIcon>` monoline SVG sprite, zero Tailwind, declarative `data-cowok-motion` / `data-cowok-nav`.\n";
+            return DispatchOutcome::ok_simple(
+                id,
+                json!({
+                    "contents": [{ "uri": uri, "mimeType": "text/markdown", "text": rules_md }]
+                }),
+                "resources/read",
+                None,
+                PermissionTier::ReadOnly,
+                started,
+                None,
+                "Read cowok-design://rules".to_string(),
+            );
         }
 
         if uri == "ui://cowok-design/brief-and-preview.html" {
@@ -1671,42 +1842,34 @@ impl McpGatewayEngine {
                 guard.version,
                 items
             );
-            return DispatchOutcome {
-                response: JsonRpcResponse::ok(
-                    id,
-                    json!({
-                        "contents": [{ "uri": uri, "mimeType": "text/html", "text": html }]
-                    }),
-                ),
-                method_name: "resources/read".to_string(),
-                tool_name: None,
-                permission_tier: PermissionTier::ReadOnly,
-                status: ActivityStatus::Ok,
-                jsonrpc_code: None,
-                latency_ms: started.elapsed().as_millis() as u64,
-                idempotency_key: None,
-                summary: "Read ui://cowok-design/brief-and-preview.html".to_string(),
-            };
+            return DispatchOutcome::ok_simple(
+                id,
+                json!({
+                    "contents": [{ "uri": uri, "mimeType": "text/html", "text": html }]
+                }),
+                "resources/read",
+                None,
+                PermissionTier::ReadOnly,
+                started,
+                None,
+                "Read ui://cowok-design/brief-and-preview.html".to_string(),
+            );
         }
 
         if let Some(slug) = uri.strip_prefix("cowok://skills/") {
             if let Some(md) = guard.skills.get(slug) {
-                return DispatchOutcome {
-                    response: JsonRpcResponse::ok(
-                        id,
-                        json!({
-                            "contents": [{ "uri": uri, "mimeType": "text/markdown", "text": md }]
-                        }),
-                    ),
-                    method_name: "resources/read".to_string(),
-                    tool_name: None,
-                    permission_tier: PermissionTier::ReadOnly,
-                    status: ActivityStatus::Ok,
-                    jsonrpc_code: None,
-                    latency_ms: started.elapsed().as_millis() as u64,
-                    idempotency_key: None,
-                    summary: format!("Read {uri}"),
-                };
+                return DispatchOutcome::ok_simple(
+                    id,
+                    json!({
+                        "contents": [{ "uri": uri, "mimeType": "text/markdown", "text": md }]
+                    }),
+                    "resources/read",
+                    None,
+                    PermissionTier::ReadOnly,
+                    started,
+                    None,
+                    format!("Read {uri}"),
+                );
             }
         }
 
@@ -1757,6 +1920,7 @@ fn self_healing_outcome(
         latency_ms: started.elapsed().as_millis() as u64,
         idempotency_key,
         summary,
+        ui_events: Vec::new(),
     }
 }
 
@@ -1805,52 +1969,6 @@ fn escape_html(raw: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
-}
-
-fn tool_input_schema(tool_name: &str) -> Value {
-    match tool_name {
-        "get_app_state" => {
-            json!({ "type": "object", "properties": {}, "additionalProperties": false })
-        }
-        "apply_batch" => json!({
-            "type": "object",
-            "required": ["operations"],
-            "properties": {
-                "dryRun": { "type": "boolean" },
-                "idempotencyKey": { "type": "string" },
-                "operations": { "type": "array" }
-            }
-        }),
-        "query_predicate" => json!({
-            "type": "object",
-            "required": ["predicate"],
-            "properties": { "predicate": { "type": "string" } }
-        }),
-        "banner_solver" => json!({
-            "type": "object",
-            "required": ["preset"],
-            "properties": {
-                "preset": { "type": "string", "description": "G1..G15" },
-                "width": { "type": "number" },
-                "height": { "type": "number" }
-            }
-        }),
-        "grounded_diagram_elk" => json!({
-            "type": "object",
-            "required": ["nodes"],
-            "properties": {
-                "direction": { "type": "string", "enum": ["RIGHT", "DOWN"] },
-                "nodes": { "type": "array", "maxItems": MAX_NODES },
-                "edges": { "type": "array" }
-            }
-        }),
-        "resolve_run_bundle" => json!({
-            "type": "object",
-            "required": ["taskKind"],
-            "properties": { "taskKind": { "type": "string" } }
-        }),
-        _ => json!({ "type": "object" }),
-    }
 }
 
 /// Parses an MCP `stdio` frame supporting both `Content-Length: N\r\n\r\n{...}` (with optional

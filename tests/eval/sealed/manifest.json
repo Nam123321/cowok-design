@@ -1,0 +1,10 @@
+{
+  "files": {
+    "briefs.json": "ac6e620e7e4a7a4c3b90499f6c77752a6665cf684f027820e932aa1f49a127d6",
+    "decision-calibration.json": "04304a4c6ae027a7a83aa86e8eece13241e66681d7cd6fc99549a13bc102047a",
+    "fault-injections.json": "acbfca683fee2e6c3a6f56a8d5f95966672f0f7120560e381e8495dcad502cdf",
+    "sim-user-25-cases.json": "8bef9ff4e6ef06d3685633411d90ebcffa938fa8be7ffc99d8d863d4e6287400"
+  },
+  "schemaVersion": "1.0.0",
+  "suite": "cowok-design-sealed-anti-goodhart-v1"
+}

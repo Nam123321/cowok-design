@@ -1,0 +1,165 @@
+// @story 16.3
+// @implements AC-03, AC-04, AC-05 (Shared Frontend Zod Schemas for Harness Observability, Chat /learn & Sanitized Ticket Preview)
+import { z } from "zod";
+import { LearnCardCategoryEnum } from "./plugins-learn-cron";
+
+const MAX_OFFICIAL_PLUGIN_LEN = 64;
+const MAX_OFFICIAL_PLUGINS = 12;
+const MAX_CUSTOM_PRIVATE_COUNT = 32;
+const MAX_HANDLER_KIND_LEN = 48;
+const MAX_QC_RULE_LEN = 64;
+const MAX_MODEL_BUCKET_LEN = 32;
+const MAX_PROJECT_ID_LEN = 128;
+const MIN_INSIGHT_LEN = 3;
+const MAX_INSIGHT_LEN = 4096;
+const MAX_SOURCE_EVIDENCE_LEN = 512;
+const MAX_TICKET_NOTE_LEN = 4000;
+
+export const DiagnosticStageEnum = z.enum([
+  "DISCOVER",
+  "FLOW",
+  "TOURNAMENT",
+  "EDIT_HTML",
+  "EXPORT_HTML",
+  "QC_AUDIT",
+]);
+
+export const DiagnosticDecisionTierEnum = z.enum([
+  "LOCAL_FTS5_BM25",
+  "GEMINI_DECISION_1",
+  "TYPESAFE_JEV",
+  "HEURISTIC_FALLBACK",
+]);
+
+export const StructuredDiagnosticSignatureSchema = z.object({
+  stage: DiagnosticStageEnum,
+  officialPlugins: z.array(z.string().max(MAX_OFFICIAL_PLUGIN_LEN)).max(MAX_OFFICIAL_PLUGINS),
+  customPrivateCount: z.number().int().min(0).max(MAX_CUSTOM_PRIVATE_COUNT),
+  missingHandlerKind: z.string().max(MAX_HANDLER_KIND_LEN).nullable(),
+  qcRuleFailed: z.string().max(MAX_QC_RULE_LEN).nullable(),
+  decisionTier: DiagnosticDecisionTierEnum,
+  modelFamilyBucket: z.string().max(MAX_MODEL_BUCKET_LEN),
+});
+
+export const LearnSourceTriggerEnum = z.enum([
+  "chat_slash_learn",
+  "chat_cta",
+  "tournament",
+  "qc_fail",
+  "canvas_edit",
+]);
+
+export const ProposeLearnFromChatRequestSchema = z.object({
+  projectId: z.string().trim().min(1).max(MAX_PROJECT_ID_LEN),
+  insight: z.string().trim().min(MIN_INSIGHT_LEN).max(MAX_INSIGHT_LEN),
+  sourceTrigger: LearnSourceTriggerEnum.default("chat_slash_learn"),
+  category: LearnCardCategoryEnum.optional(),
+  sourceEvidence: z.string().trim().max(MAX_SOURCE_EVIDENCE_LEN).optional(),
+});
+
+export const ProposeLearnFromChatResponseSchema = z.object({
+  ok: z.literal(true),
+  data: z.object({
+    cardId: z.string(),
+    status: z.literal("PROPOSED"),
+    deduplicated: z.boolean(),
+    reason: z.string().optional(),
+  }),
+});
+
+export const HarnessMetricsScopeEnum = z.enum(["global", "project"]);
+export const HarnessEntityKindEnum = z.enum(["plugin", "skill", "tool", "lesson", "reference"]);
+export const HarnessVisibilityBucketEnum = z.enum(["official_catalog", "custom_private"]);
+
+export const HarnessMetricsSummarySchema = z.object({
+  totalEvents: z.number(),
+  firstTryHitRate: z.number(),
+  reRequestRate: z.number(),
+  gropingCount: z.number(),
+  primaryGoalDriftRate: z.number(),
+  cacheHitRatio: z.number(),
+  statelessProbeCount: z.number(),
+  tokensIn: z.number(),
+  tokensOut: z.number(),
+  cachedTokens: z.number(),
+  p50LatencyMs: z.number(),
+  p95LatencyMs: z.number(),
+});
+
+export const HarnessMetricsBreakdownRowSchema = z.object({
+  entityKind: HarnessEntityKindEnum,
+  entityId: z.string(),
+  visibilityBucket: HarnessVisibilityBucketEnum,
+  usageCount: z.number(),
+  usageSharePct: z.number(),
+  firstTryHits: z.number(),
+  reRequests: z.number(),
+  gropingErrors: z.number(),
+  appliedCount: z.number(),
+  avgLatencyMs: z.number(),
+});
+
+export const HarnessMetricsDataSchema = z.object({
+  scope: HarnessMetricsScopeEnum,
+  projectId: z.string().nullable(),
+  summary: HarnessMetricsSummarySchema,
+  breakdown: z.array(HarnessMetricsBreakdownRowSchema),
+});
+
+export const HarnessMetricsResponseSchema = z.object({
+  ok: z.literal(true),
+  data: HarnessMetricsDataSchema,
+});
+
+export const SanitizedTicketPreviewRequestSchema = z.object({
+  projectId: z.string().trim().min(1).max(MAX_PROJECT_ID_LEN).optional(),
+  stage: DiagnosticStageEnum.optional(),
+  note: z.string().max(MAX_TICKET_NOTE_LEN).optional(),
+});
+
+export const SanitizedTicketPreviewDataSchema = z.object({
+  signature: StructuredDiagnosticSignatureSchema,
+  scrubbedNote: z.string(),
+  redactionCount: z.number(),
+  telemetryOptInEnabled: z.boolean(),
+});
+
+export const SanitizedTicketPreviewResponseSchema = z.object({
+  ok: z.literal(true),
+  data: SanitizedTicketPreviewDataSchema,
+});
+
+export const SanitizedTicketSubmitRequestSchema = z.object({
+  projectId: z.string().trim().min(1).max(MAX_PROJECT_ID_LEN).optional(),
+  signature: StructuredDiagnosticSignatureSchema,
+  scrubbedNote: z.string().trim().min(1).max(MAX_TICKET_NOTE_LEN),
+  confirmed: z.literal(true),
+});
+
+export const SanitizedTicketSubmitResponseSchema = z.object({
+  ok: z.literal(true),
+  data: z.object({
+    ticketId: z.string(),
+    queued: z.boolean(),
+    blockedReason: z.string().optional(),
+  }),
+});
+
+export type DiagnosticStage = z.infer<typeof DiagnosticStageEnum>;
+export type DiagnosticDecisionTier = z.infer<typeof DiagnosticDecisionTierEnum>;
+export type StructuredDiagnosticSignature = z.infer<typeof StructuredDiagnosticSignatureSchema>;
+export type LearnSourceTrigger = z.infer<typeof LearnSourceTriggerEnum>;
+export type ProposeLearnFromChatRequest = z.input<typeof ProposeLearnFromChatRequestSchema>;
+export type ProposeLearnFromChatResponse = z.infer<typeof ProposeLearnFromChatResponseSchema>;
+export type HarnessMetricsScope = z.infer<typeof HarnessMetricsScopeEnum>;
+export type HarnessEntityKind = z.infer<typeof HarnessEntityKindEnum>;
+export type HarnessVisibilityBucket = z.infer<typeof HarnessVisibilityBucketEnum>;
+export type HarnessMetricsSummary = z.infer<typeof HarnessMetricsSummarySchema>;
+export type HarnessMetricsBreakdownRow = z.infer<typeof HarnessMetricsBreakdownRowSchema>;
+export type HarnessMetricsData = z.infer<typeof HarnessMetricsDataSchema>;
+export type HarnessMetricsResponse = z.infer<typeof HarnessMetricsResponseSchema>;
+export type SanitizedTicketPreviewRequest = z.input<typeof SanitizedTicketPreviewRequestSchema>;
+export type SanitizedTicketPreviewData = z.infer<typeof SanitizedTicketPreviewDataSchema>;
+export type SanitizedTicketPreviewResponse = z.infer<typeof SanitizedTicketPreviewResponseSchema>;
+export type SanitizedTicketSubmitRequest = z.input<typeof SanitizedTicketSubmitRequestSchema>;
+export type SanitizedTicketSubmitResponse = z.infer<typeof SanitizedTicketSubmitResponseSchema>;

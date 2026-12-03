@@ -241,7 +241,7 @@ fn resolve_pinned_manifest_hash() -> Result<(String, ManifestPinSource), SealedI
     }
 }
 
-fn resolve_eval_workspace_root(workspace_root: &Path) -> PathBuf {
+pub fn resolve_eval_workspace_root(workspace_root: &Path) -> PathBuf {
     let direct = workspace_root.join(SEALED_EVAL_REL_DIR);
     if direct.exists() {
         return workspace_root.to_path_buf();

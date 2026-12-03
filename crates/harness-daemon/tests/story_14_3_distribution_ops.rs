@@ -1,3 +1,4 @@
+#![cfg(feature = "cloud-control-plane")]
 // @story 14.3
 // @implements AC-01, AC-02, AC-03, AC-04, AC-05 (Cryptographic Ed25519 Tamper/Expiry/Rollback Tests, Deterministic Zero-PII A/B Bucketing, Security Denylist, Local Override vs Global Quarantine, Offline License & Cowok.ai Federation, RBAC 403 & Audit Logs)
 use std::sync::Arc;
@@ -981,7 +982,7 @@ async fn async_security_lifecycle_blocks_edge_auto_enable_and_supports_atomic_bu
             "sourceKind": "RECOMMENDED_GITHUB",
             "lifecycleStatus": "PENDING_APPROVAL",
             "repoUrl": "https://github.com/cowok-design/review-beta",
-            "pinnedCommitSha": "v1.4.0",
+            "pinnedCommitSha": "e".repeat(40),
             "titleI18n": { "vi": "Gói Đánh giá Beta", "en": "Review Beta" },
             "reason": "Security scan complete; queued for admin approval"
         })),

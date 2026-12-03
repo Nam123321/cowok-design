@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use html5ever::tendril::TendrilSink;
-use html5ever::{parse_document, ParseOpts};
+use html5ever::{local_name, ns, parse_document, parse_fragment, ParseOpts, QualName};
 use lol_html::html_content::ContentType;
 use lol_html::{element, rewrite_str, RewriteStrSettings};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
@@ -23,13 +23,21 @@ const ALLOWED_INLINE_CSS_PROPS: &[&str] = &[
     "background-color",
     "font-size",
     "font-weight",
+    "font-style",
     "font-family",
+    "font-variant-numeric",
     "line-height",
     "letter-spacing",
     "text-align",
+    "text-decoration",
+    "text-transform",
+    "text-overflow",
+    "vertical-align",
+    "white-space",
     "opacity",
     "border-color",
     "border-radius",
+    "box-sizing",
     "padding",
     "padding-top",
     "padding-right",
@@ -41,15 +49,56 @@ const ALLOWED_INLINE_CSS_PROPS: &[&str] = &[
     "margin-bottom",
     "margin-left",
     "gap",
+    "row-gap",
+    "column-gap",
     "display",
     "align-items",
+    "align-self",
     "justify-content",
+    "justify-items",
+    "flex",
     "flex-direction",
     "flex-wrap",
+    "flex-shrink",
+    "flex-grow",
+    "grid-template-columns",
+    "grid-template-rows",
+    "grid-column",
+    "grid-row",
     "width",
-    "height",
+    "min-width",
     "max-width",
+    "height",
+    "min-height",
+    "max-height",
+    "overflow",
+    "overflow-x",
+    "overflow-y",
+    "cursor",
     "box-shadow",
+    "position",
+    "transform",
+    "perspective",
+    "clip-path",
+    "backdrop-filter",
+    "transform-style",
+    "transform-origin",
+    "mix-blend-mode",
+    "will-change",
+    "animation",
+    "animation-delay",
+    "animation-duration",
+    "animation-timing-function",
+    "animation-fill-mode",
+    "animation-iteration-count",
+    "transition",
+    "transition-delay",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "background-clip",
+    "-webkit-background-clip",
+    "mask-image",
+    "-webkit-mask-image",
 ];
 
 const ALLOWED_DISPLAY_VALUES: &[&str] = &[
@@ -73,11 +122,15 @@ const ALLOWED_ALIGN_ITEMS_VALUES: &[&str] = &[
 ];
 
 const ALLOWED_JUSTIFY_CONTENT_VALUES: &[&str] = &[
+    "normal",
     "flex-start",
     "flex-end",
     "start",
     "end",
+    "left",
+    "right",
     "center",
+    "stretch",
     "space-between",
     "space-around",
     "space-evenly",
@@ -164,7 +217,7 @@ const ALLOWED_HTML_ELEMENTS_COMMON: &[&str] = &[
 
 const ALLOWED_APP_PREVIEW_EXTRA_ELEMENTS: &[&str] = &[
     "button", "label", "form", "input", "textarea", "select", "option", "fieldset", "legend",
-    "dialog", "details", "summary", "dl", "dt", "dd",
+    "dialog", "details", "summary", "dl", "dt", "dd", "canvas",
 ];
 
 const ALLOWED_SVG_ELEMENTS: &[&str] = &[
@@ -178,10 +231,23 @@ const ALLOWED_SVG_ELEMENTS: &[&str] = &[
     "polygon",
     "g",
     "defs",
+    "marker",
+    "clippath",
+    "mask",
+    "text",
+    "tspan",
+    "title",
     "lineargradient",
     "radialgradient",
     "stop",
     "desc",
+    "filter",
+    "feturbulence",
+    "fedisplacementmap",
+    "fegaussianblur",
+    "fecolormatrix",
+    "feblend",
+    "fecomposite",
 ];
 
 const ALLOWED_VOID_ELEMENTS: &[&str] = &["br", "hr", "img", "input"];
@@ -218,11 +284,45 @@ const ALLOWED_SVG_ATTRS: &[&str] = &[
     "stop-opacity",
     "preserveaspectratio",
     "xmlns",
+    "result",
+    "in",
+    "in2",
+    "mode",
+    "basefrequency",
+    "numoctaves",
+    "seed",
+    "scale",
+    "stddeviation",
+    "values",
+    "type",
+    "operator",
+    "k2",
+    "k3",
+    "xchannelselector",
+    "ychannelselector",
+    "filter",
+    "marker-end",
+    "marker-start",
+    "marker-mid",
+    "markerwidth",
+    "markerheight",
+    "refx",
+    "refy",
+    "orient",
+    "markerunits",
+    "clip-path",
+    "text-anchor",
+    "dominant-baseline",
+    "font-size",
+    "font-weight",
+    "font-family",
+    "dx",
+    "dy",
 ];
 
 const ALLOWED_COMMON_ATTRS: &[&str] = &[
     "id", "class", "lang", "dir", "role", "style", "alt", "title", "src", "href", "width",
-    "height", "colspan", "rowspan", "scope",
+    "height", "colspan", "rowspan", "scope", "hidden",
 ];
 
 const ALLOWED_APP_PREVIEW_EXTRA_ATTRS: &[&str] = &[
@@ -389,11 +489,33 @@ pub fn strip_css_comments_fail_closed(input: &str) -> Result<String, HtmlForgeEr
     Ok(out)
 }
 
+fn contains_standalone_css_property(haystack: &str, prop_with_colon: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(prop_with_colon) {
+        let idx = start + rel;
+        let preceded_by_ident = idx > 0 && {
+            let prev = bytes[idx - 1];
+            prev.is_ascii_alphanumeric() || prev == b'-' || prev == b'_'
+        };
+        if !preceded_by_ident {
+            return true;
+        }
+        start = idx + prop_with_colon.len();
+    }
+    false
+}
+
 pub fn scan_forbidden_css_tokens(stripped: &str) -> Result<(), HtmlForgeError> {
     let lower = stripped.to_ascii_lowercase();
     let compact: String = lower.chars().filter(|c| !c.is_whitespace()).collect();
     if lower.contains('<') || compact.contains("</style") {
         return Err(HtmlForgeError::CssTokenBlocked("</style".to_string()));
+    }
+    if contains_standalone_css_property(&lower, "behavior:")
+        || contains_standalone_css_property(&compact, "behavior:")
+    {
+        return Err(HtmlForgeError::CssTokenBlocked("behavior:".to_string()));
     }
     for needle in [
         "@import",
@@ -403,7 +525,6 @@ pub fn scan_forbidden_css_tokens(stripped: &str) -> Result<(), HtmlForgeError> {
         "@-moz-",
         "expression(",
         "-moz-binding",
-        "behavior:",
         "unsafe-inline",
         "url(",
         "image-set(",
@@ -419,6 +540,14 @@ pub fn scan_forbidden_css_tokens(stripped: &str) -> Result<(), HtmlForgeError> {
         }
     }
     Ok(())
+}
+
+fn enclosing_is_print_or_reduced_motion(selector_stack: &[String]) -> bool {
+    selector_stack.iter().any(|enclosing| {
+        let lower = enclosing.trim_start().to_ascii_lowercase();
+        lower.starts_with("@media")
+            && (lower.contains("print") || lower.contains("prefers-reduced-motion"))
+    })
 }
 
 fn selector_targets_protected_root(selector: &str) -> bool {
@@ -529,12 +658,163 @@ fn is_valid_bounded_px_dimension(val: &str) -> bool {
         .is_ok_and(|px| (1..=4096).contains(&px))
 }
 
+fn is_valid_css_time_token(val: &str) -> bool {
+    let low = val.trim().to_ascii_lowercase();
+    if let Some(num) = low.strip_suffix("ms") {
+        return !num.is_empty()
+            && num
+                .parse::<f64>()
+                .is_ok_and(|v| v.is_finite() && (0.0..=60000.0).contains(&v));
+    }
+    if let Some(num) = low.strip_suffix('s') {
+        return !num.is_empty()
+            && num
+                .parse::<f64>()
+                .is_ok_and(|v| v.is_finite() && (0.0..=60.0).contains(&v));
+    }
+    false
+}
+
+fn is_valid_css_easing_token(val: &str) -> bool {
+    let low = val.trim().to_ascii_lowercase();
+    if matches!(
+        low.as_str(),
+        "linear" | "ease" | "ease-in" | "ease-out" | "ease-in-out"
+    ) {
+        return true;
+    }
+    let Some(inner) = low
+        .strip_prefix("cubic-bezier(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let args: Vec<&str> = inner.split(',').map(str::trim).collect();
+    args.len() == 4
+        && args
+            .iter()
+            .all(|arg| !arg.is_empty() && arg.parse::<f64>().is_ok_and(f64::is_finite))
+}
+
+fn has_balanced_parens_and_safe_layout_chars(val: &str, max_len: usize) -> bool {
+    if val.is_empty() || val.len() > max_len {
+        return false;
+    }
+    let low = val.to_ascii_lowercase();
+    let compact: String = low.chars().filter(|c| !c.is_whitespace()).collect();
+    for forbidden in [
+        "url(",
+        "expression(",
+        "javascript:",
+        "vbscript:",
+        "data:",
+        "@import",
+        "!important",
+        "behavior:",
+    ] {
+        if low.contains(forbidden) || compact.contains(forbidden) {
+            return false;
+        }
+    }
+    let mut depth = 0i32;
+    for b in val.bytes() {
+        if !(b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b' ' | b',' | b'-' | b'_' | b'.' | b'(' | b')' | b'%' | b'/'
+            ))
+        {
+            return false;
+        }
+        if b == b'(' {
+            depth += 1;
+            if depth > 4 {
+                return false;
+            }
+        } else if b == b')' {
+            depth -= 1;
+            if depth < 0 {
+                return false;
+            }
+        }
+    }
+    depth == 0
+}
+
+fn is_valid_extended_length_token(tok: &str) -> bool {
+    if is_valid_css_length_token(tok) {
+        return true;
+    }
+    let low = tok.to_ascii_lowercase();
+    if matches!(
+        low.as_str(),
+        "none" | "min-content" | "max-content" | "fit-content"
+    ) {
+        return true;
+    }
+    for suffix in ["vw", "vh", "vmin", "vmax", "ch", "ex"] {
+        if let Some(num) = low.strip_suffix(suffix) {
+            return !num.is_empty() && num.parse::<f64>().is_ok_and(f64::is_finite);
+        }
+    }
+    false
+}
+
+fn is_valid_layout_dimension_value(val: &str) -> bool {
+    if is_valid_css_var(val) || is_valid_extended_length_token(val) {
+        return true;
+    }
+    let low = val.to_ascii_lowercase();
+    let has_safe_fn = low.starts_with("min(")
+        || low.starts_with("max(")
+        || low.starts_with("clamp(")
+        || low.starts_with("calc(")
+        || low.starts_with("fit-content(");
+    has_safe_fn && has_balanced_parens_and_safe_layout_chars(val, 128)
+}
+
+fn is_valid_grid_track_list(val: &str) -> bool {
+    let low = val.to_ascii_lowercase();
+    if matches!(
+        low.as_str(),
+        "none" | "auto" | "subgrid" | "min-content" | "max-content"
+    ) {
+        return true;
+    }
+    has_balanced_parens_and_safe_layout_chars(val, 160)
+}
+
+fn is_valid_grid_placement(val: &str) -> bool {
+    let low = val.to_ascii_lowercase();
+    if low == "auto" {
+        return true;
+    }
+    !val.is_empty()
+        && val.len() <= 64
+        && val
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-' | b'/'))
+}
+
 fn is_valid_css_value(prop: &str, raw_val: &str) -> bool {
     let val = raw_val.trim();
     if val.is_empty() || val.len() > 256 {
         return false;
     }
-    if val.to_ascii_lowercase().contains("!important") {
+    let low_check = val.to_ascii_lowercase();
+    let compact_check: String = low_check.chars().filter(|c| !c.is_whitespace()).collect();
+    if low_check.contains("!important")
+        || low_check.contains("url(")
+        || compact_check.contains("url(")
+        || low_check.contains("expression(")
+        || compact_check.contains("expression(")
+        || low_check.contains("javascript:")
+        || compact_check.contains("javascript:")
+        || low_check.contains("vbscript:")
+        || compact_check.contains("vbscript:")
+        || low_check.contains("data:")
+        || compact_check.contains("data:")
+    {
         return false;
     }
     if matches!(prop, "width" | "height") {
@@ -549,6 +829,8 @@ fn is_valid_css_value(prop: &str, raw_val: &str) -> bool {
             || is_valid_hex_color(val)
             || is_valid_rgb_color(val)
             || is_valid_css_length_token(val)
+            || is_valid_css_time_token(val)
+            || is_valid_css_easing_token(val)
             || val.parse::<f64>().is_ok_and(f64::is_finite);
     }
     match prop {
@@ -559,13 +841,40 @@ fn is_valid_css_value(prop: &str, raw_val: &str) -> bool {
                 || is_valid_hex_color(val)
                 || is_valid_rgb_color(val)
         }
-        "font-size" | "letter-spacing" | "border-radius" | "gap" | "padding" | "padding-top"
-        | "padding-right" | "padding-bottom" | "padding-left" | "margin" | "margin-top"
-        | "margin-right" | "margin-bottom" | "margin-left" | "max-width" => {
+        "font-size" | "letter-spacing" | "border-radius" | "gap" | "row-gap" | "column-gap"
+        | "padding" | "padding-top" | "padding-right" | "padding-bottom" | "padding-left"
+        | "margin" | "margin-top" | "margin-right" | "margin-bottom" | "margin-left" => {
             val.split_whitespace().count() <= 4
                 && val
                     .split_whitespace()
                     .all(|t| is_valid_css_var(t) || is_valid_css_length_token(t))
+        }
+        "min-width" | "max-width" | "min-height" | "max-height" => {
+            is_valid_layout_dimension_value(val)
+        }
+        "grid-template-columns" | "grid-template-rows" => is_valid_grid_track_list(val),
+        "grid-column" | "grid-row" => is_valid_grid_placement(val),
+        "overflow" | "overflow-x" | "overflow-y" => matches!(
+            low_check.as_str(),
+            "visible" | "hidden" | "clip" | "scroll" | "auto"
+        ),
+        "white-space" => matches!(
+            low_check.as_str(),
+            "normal" | "nowrap" | "pre" | "pre-wrap" | "pre-line" | "break-spaces"
+        ),
+        "text-overflow" => matches!(low_check.as_str(), "clip" | "ellipsis"),
+        "flex-shrink" | "flex-grow" => val
+            .parse::<f64>()
+            .is_ok_and(|n| n.is_finite() && (0.0..=100.0).contains(&n)),
+        "flex" => {
+            matches!(low_check.as_str(), "none" | "auto" | "initial")
+                || (val.split_whitespace().count() <= 3
+                    && val.split_whitespace().all(|t| {
+                        is_valid_css_var(t)
+                            || is_valid_css_length_token(t)
+                            || t.parse::<f64>()
+                                .is_ok_and(|n| n.is_finite() && (0.0..=100.0).contains(&n))
+                    }))
         }
         "line-height" => {
             val == "normal"
@@ -573,17 +882,55 @@ fn is_valid_css_value(prop: &str, raw_val: &str) -> bool {
                 || val.parse::<f64>().is_ok_and(|n| (0.5..=4.0).contains(&n))
         }
         "opacity" => val.parse::<f64>().is_ok_and(|n| (0.0..=1.0).contains(&n)),
-        "font-weight" => ALLOWED_FONT_WEIGHT_VALUES.contains(&val.to_ascii_lowercase().as_str()),
-        "text-align" => ALLOWED_TEXT_ALIGN_VALUES.contains(&val.to_ascii_lowercase().as_str()),
-        "display" => ALLOWED_DISPLAY_VALUES.contains(&val.to_ascii_lowercase().as_str()),
-        "align-items" => ALLOWED_ALIGN_ITEMS_VALUES.contains(&val.to_ascii_lowercase().as_str()),
-        "justify-content" => {
-            ALLOWED_JUSTIFY_CONTENT_VALUES.contains(&val.to_ascii_lowercase().as_str())
-        }
-        "flex-direction" => {
-            ALLOWED_FLEX_DIRECTION_VALUES.contains(&val.to_ascii_lowercase().as_str())
-        }
-        "flex-wrap" => ALLOWED_FLEX_WRAP_VALUES.contains(&val.to_ascii_lowercase().as_str()),
+        "font-weight" => ALLOWED_FONT_WEIGHT_VALUES.contains(&low_check.as_str()),
+        "font-style" => matches!(low_check.as_str(), "normal" | "italic" | "oblique"),
+        "font-variant-numeric" => matches!(
+            low_check.as_str(),
+            "normal"
+                | "tabular-nums"
+                | "lining-nums"
+                | "oldstyle-nums"
+                | "proportional-nums"
+                | "slashed-zero"
+        ),
+        "text-align" => ALLOWED_TEXT_ALIGN_VALUES.contains(&low_check.as_str()),
+        "text-transform" => matches!(
+            low_check.as_str(),
+            "none" | "uppercase" | "lowercase" | "capitalize"
+        ),
+        "text-decoration" => matches!(
+            low_check.as_str(),
+            "none" | "underline" | "line-through" | "overline"
+        ),
+        "vertical-align" => matches!(
+            low_check.as_str(),
+            "baseline" | "top" | "middle" | "bottom" | "text-top" | "text-bottom" | "sub" | "super"
+        ),
+        "box-sizing" => matches!(low_check.as_str(), "content-box" | "border-box"),
+        "cursor" => matches!(
+            low_check.as_str(),
+            "auto" | "default" | "pointer" | "not-allowed" | "grab" | "text"
+        ),
+        "display" => ALLOWED_DISPLAY_VALUES.contains(&low_check.as_str()),
+        "align-items" => ALLOWED_ALIGN_ITEMS_VALUES.contains(&low_check.as_str()),
+        "align-self" => matches!(
+            low_check.as_str(),
+            "auto"
+                | "stretch"
+                | "center"
+                | "flex-start"
+                | "flex-end"
+                | "start"
+                | "end"
+                | "baseline"
+        ),
+        "justify-content" => ALLOWED_JUSTIFY_CONTENT_VALUES.contains(&low_check.as_str()),
+        "justify-items" => matches!(
+            low_check.as_str(),
+            "start" | "end" | "center" | "stretch" | "normal"
+        ),
+        "flex-direction" => ALLOWED_FLEX_DIRECTION_VALUES.contains(&low_check.as_str()),
+        "flex-wrap" => ALLOWED_FLEX_WRAP_VALUES.contains(&low_check.as_str()),
         "font-family" => {
             val.len() <= 128
                 && val.bytes().all(|b| {
@@ -599,8 +946,77 @@ fn is_valid_css_value(prop: &str, raw_val: &str) -> bool {
                             || matches!(b, b' ' | b',' | b'-' | b'.' | b'#' | b'(' | b')' | b'%')
                     }))
         }
+        "position" => matches!(low_check.as_str(), "relative" | "sticky" | "static"),
+        "transform-style" => matches!(low_check.as_str(), "preserve-3d" | "flat"),
+        "mix-blend-mode" => matches!(
+            low_check.as_str(),
+            "normal" | "multiply" | "screen" | "overlay" | "soft-light" | "plus-lighter"
+        ),
+        "perspective"
+        | "clip-path"
+        | "backdrop-filter"
+        | "animation"
+        | "animation-delay"
+        | "animation-duration"
+        | "animation-timing-function"
+        | "animation-fill-mode"
+        | "animation-iteration-count"
+        | "transition"
+        | "transition-delay"
+        | "transform"
+        | "transform-origin"
+        | "will-change"
+        | "stroke-dasharray"
+        | "stroke-dashoffset"
+        | "background-clip"
+        | "-webkit-background-clip"
+        | "mask-image"
+        | "-webkit-mask-image" => {
+            !low_check.contains("url(")
+                && !low_check.contains("expression(")
+                && val.len() <= 160
+                && val.bytes().all(|b| {
+                    b.is_ascii_alphanumeric()
+                        || matches!(
+                            b,
+                            b' ' | b',' | b'-' | b'_' | b'.' | b'#' | b'(' | b')' | b'%' | b'/'
+                        )
+                })
+        }
         _ => false,
     }
+}
+
+/// Sanitizes an inline `style="..."` string declaration-by-declaration, dropping ONLY invalid or
+/// unsafe declarations while preserving all valid layout/typography declarations instead of
+/// wiping the entire attribute.
+pub fn sanitize_inline_style_per_declaration(css: &str) -> String {
+    let Ok(stripped) = strip_css_comments_fail_closed(css) else {
+        return String::new();
+    };
+    let mut kept = Vec::new();
+    for decl in stripped.split(';') {
+        let trimmed = decl.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if scan_forbidden_css_tokens(trimmed).is_err() {
+            continue;
+        }
+        let Some((raw_prop, raw_val)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let prop = raw_prop.trim().to_ascii_lowercase();
+        let val = raw_val.trim();
+        if !is_valid_css_var_name(&prop) && !ALLOWED_INLINE_CSS_PROPS.contains(&prop.as_str()) {
+            continue;
+        }
+        if !is_valid_css_value(&prop, val) {
+            continue;
+        }
+        kept.push(format!("{prop}: {val}"));
+    }
+    kept.join("; ")
 }
 
 /// Fail-closed deterministic CSS sanitizer for both `style=""` inline attributes and `<style>` blocks.
@@ -675,8 +1091,14 @@ pub fn validate_and_scrub_css_tokens(
                 let block = body_stack.pop().unwrap_or_default();
                 let combined_block = format!("{block}{pending_prelude}");
                 pending_prelude.clear();
+                let sel_lower = sel.to_ascii_lowercase();
+                let allowed_print_or_reduced =
+                    enclosing_is_print_or_reduced_motion(&selector_stack)
+                        && !sel_lower.contains("live-html-frame")
+                        && !sel_lower.contains(":root");
                 if selector_targets_protected_root(&sel)
                     && combined_block.to_ascii_lowercase().contains("!important")
+                    && !allowed_print_or_reduced
                 {
                     return Err(HtmlForgeError::CssTokenBlocked(
                         "protected-selector-important".to_string(),
@@ -727,6 +1149,19 @@ pub fn parse_html5_dom(html: &str) -> RcDom {
         .from_utf8()
         .read_from(&mut html.as_bytes())
         .unwrap_or_default()
+}
+
+pub fn parse_html5_fragment(html_fragment: &str) -> RcDom {
+    parse_fragment(
+        RcDom::default(),
+        ParseOpts::default(),
+        QualName::new(None, ns!(html), local_name!("div")),
+        Vec::new(),
+        false,
+    )
+    .from_utf8()
+    .read_from(&mut html_fragment.as_bytes())
+    .unwrap_or_default()
 }
 
 fn is_forbidden_element(tag: &str, profile: SanitizeProfile) -> bool {
@@ -815,7 +1250,8 @@ fn sanitize_and_serialize_node(
 
             let mut safe_attrs: Vec<(String, String)> = Vec::new();
             for attr in attrs.borrow().iter() {
-                let attr_name: String = AsRef::<str>::as_ref(&attr.name.local).to_ascii_lowercase();
+                let raw_attr_name: &str = AsRef::<str>::as_ref(&attr.name.local);
+                let attr_name: String = raw_attr_name.to_ascii_lowercase();
                 let mut attr_val = attr.value.to_string();
                 if attr_name.starts_with("on") || attr_name == "srcdoc" || attr_name == "xlink:href"
                 {
@@ -845,7 +1281,12 @@ fn sanitize_and_serialize_node(
                         )));
                     }
                 }
-                safe_attrs.push((attr_name, attr_val));
+                let emit_name = if next_in_svg && ALLOWED_SVG_ATTRS.contains(&attr_name.as_str()) {
+                    raw_attr_name.to_string()
+                } else {
+                    attr_name
+                };
+                safe_attrs.push((emit_name, attr_val));
             }
 
             out.push('<');
@@ -979,6 +1420,53 @@ pub fn sanitize_html_with_profile(
     audit_dom_no_forbidden(&dom2.document, false, profile)?;
     let sha = compute_sha256_hex(sanitized.as_bytes());
     Ok((sanitized, sha))
+}
+
+/// Fail-closed two-pass `html5ever::parse_fragment` mXSS sanitizer for inline HTML/SVG
+/// fragments (`<svg>`, `<div data-ff-id="...">`, `<button>`) that MUST NOT be wrapped
+/// in `<html><head></head><body>...</body></html>`.
+pub fn sanitize_fragment_with_profile(
+    html_fragment: &str,
+    profile: SanitizeProfile,
+) -> Result<String, HtmlForgeError> {
+    if html_fragment.len() > MAX_HTML_BYTES {
+        return Err(HtmlForgeError::PayloadTooLarge {
+            actual: html_fragment.len(),
+            max: MAX_HTML_BYTES,
+        });
+    }
+    let dom1 = parse_html5_fragment(html_fragment);
+    let mut sanitized = String::with_capacity(html_fragment.len());
+    let mut seen_ff_ids = HashSet::new();
+    for child in dom1.document.children.borrow().iter() {
+        let is_synthetic_html_root = matches!(
+            &child.data,
+            NodeData::Element { name, .. }
+                if AsRef::<str>::as_ref(&name.local).eq_ignore_ascii_case("html")
+        );
+        if is_synthetic_html_root {
+            for inner in child.children.borrow().iter() {
+                sanitize_and_serialize_node(
+                    inner,
+                    &mut sanitized,
+                    false,
+                    profile,
+                    &mut seen_ff_ids,
+                )?;
+            }
+        } else {
+            sanitize_and_serialize_node(child, &mut sanitized, false, profile, &mut seen_ff_ids)?;
+        }
+    }
+    if sanitized.len() > MAX_HTML_BYTES {
+        return Err(HtmlForgeError::PayloadTooLarge {
+            actual: sanitized.len(),
+            max: MAX_HTML_BYTES,
+        });
+    }
+    let dom2 = parse_html5_fragment(&sanitized);
+    audit_dom_no_forbidden(&dom2.document, false, profile)?;
+    Ok(sanitized)
 }
 
 fn format_safe_styles_map(styles: &BTreeMap<String, String>) -> Result<String, HtmlForgeError> {
@@ -1151,4 +1639,163 @@ pub fn patch_html_element(
         content_sha256,
         execution_time_micros: start.elapsed().as_micros() as u64,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn print_and_reduced_motion_allow_universal_important_freeze_while_top_level_stays_blocked() {
+        let allowed_html = r#"<!DOCTYPE html><html><head><style>
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { opacity: 1 !important; transform: none !important; transition: none !important; animation: none !important; }
+}
+@media print {
+  *, *::before, *::after { opacity: 1 !important; transform: none !important; transition: none !important; animation: none !important; }
+}
+</style></head><body><section>Hello</section></body></html>"#;
+        let ok = sanitize_html_with_profile(allowed_html, SanitizeProfile::AppPreview);
+        assert!(
+            ok.is_ok(),
+            "expected print/reduced-motion freeze CSS to pass: {ok:?}"
+        );
+
+        let blocked_universal =
+            "<html><head><style>* { color: red !important; }</style></head><body>Hi</body></html>";
+        let err_u = sanitize_html_with_profile(blocked_universal, SanitizeProfile::AppPreview)
+            .expect_err("top-level universal !important must still be blocked");
+        assert!(
+            matches!(err_u, HtmlForgeError::CssTokenBlocked(ref m) if m == "protected-selector-important")
+        );
+
+        let blocked_root =
+            "<html><head><style>@media print { :root { --x: 1 !important; } }</style></head><body>Hi</body></html>";
+        let err_r = sanitize_html_with_profile(blocked_root, SanitizeProfile::AppPreview)
+            .expect_err(":root !important must remain blocked even inside @media print");
+        assert!(
+            matches!(err_r, HtmlForgeError::CssTokenBlocked(ref m) if m == "protected-selector-important")
+        );
+    }
+
+    #[test]
+    fn sanitize_fragment_preserves_svg_and_div_without_document_wrapper() {
+        let svg_in = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20"><path d="M12 2L20 20H4Z"/></svg>"#;
+        let svg_out = sanitize_fragment_with_profile(svg_in, SanitizeProfile::AppPreview)
+            .expect("safe svg fragment must pass");
+        assert!(svg_out.starts_with("<svg"), "got: {svg_out}");
+        assert!(
+            !svg_out.contains("<html"),
+            "fragment must not wrap in <html>: {svg_out}"
+        );
+        assert!(
+            !svg_out.contains("<body"),
+            "fragment must not wrap in <body>: {svg_out}"
+        );
+        assert!(svg_out.contains("viewBox=\"0 0 24 24\""), "got: {svg_out}");
+
+        let div_in = r#"<div data-ff-id="ff-card"><span>Safe Title</span></div>"#;
+        let div_out = sanitize_fragment_with_profile(div_in, SanitizeProfile::AppPreview)
+            .expect("safe div fragment must pass");
+        assert_eq!(div_out, div_in);
+
+        assert!(matches!(
+            sanitize_fragment_with_profile(
+                "<svg><script>alert(1)</script></svg>",
+                SanitizeProfile::AppPreview
+            ),
+            Err(HtmlForgeError::MxssBlocked(_))
+        ));
+        assert!(matches!(
+            sanitize_fragment_with_profile(
+                "<svg><foreignObject><div>x</div></foreignObject></svg>",
+                SanitizeProfile::AppPreview
+            ),
+            Err(HtmlForgeError::MxssBlocked(_))
+        ));
+        assert!(matches!(
+            sanitize_fragment_with_profile(
+                "<div onclick=\"evil()\">x</div>",
+                SanitizeProfile::AppPreview
+            ),
+            Err(HtmlForgeError::MxssBlocked(_))
+        ));
+    }
+
+    #[test]
+    fn css_var_fx_duration_and_easing_pass_while_unsafe_values_stay_blocked() {
+        let valid_inline = "--cowok-fx-dur: 480ms; --cowok-fx-delay: 1.8s; --cowok-fx-ease: cubic-bezier(.16,1,.3,1); --cowok-space-scale: 1";
+        let scrubbed = validate_and_scrub_css_tokens(valid_inline, true)
+            .expect("valid fx duration and easing custom properties must pass");
+        assert!(
+            scrubbed.contains("--cowok-fx-dur: 480ms"),
+            "got: {scrubbed}"
+        );
+        assert!(
+            scrubbed.contains("--cowok-fx-delay: 1.8s"),
+            "got: {scrubbed}"
+        );
+        assert!(
+            scrubbed.contains("--cowok-fx-ease: cubic-bezier(.16,1,.3,1)"),
+            "got: {scrubbed}"
+        );
+
+        for blocked in [
+            "--cowok-fx-dur: url(https://evil.test/x)",
+            "--cowok-fx-dur: expression(alert(1))",
+            "--cowok-fx-dur: 480ms !important",
+            "--cowok-fx-dur: 70000ms",
+            "--cowok-fx-dur: 61s",
+        ] {
+            assert!(
+                validate_and_scrub_css_tokens(blocked, true).is_err(),
+                "expected blocked token for: {blocked}"
+            );
+        }
+    }
+
+    #[test]
+    fn t3_safe_layout_inline_css_grid_flex_overflow_survives_sanitization() {
+        let html = r#"<!DOCTYPE html><html><body><div style="display:grid;grid-template-columns:1fr 1fr;overflow-x:auto"><button style="white-space:nowrap;flex-shrink:0;min-width:120px;max-width:100%;justify-content:space-between;align-items:center">Approve</button></div></body></html>"#;
+        let (clean, _) = sanitize_html_with_profile(html, SanitizeProfile::AppPreview)
+            .expect("safe layout inline CSS must survive sanitization");
+        assert!(clean.contains("display: grid"), "got: {clean}");
+        assert!(
+            clean.contains("grid-template-columns: 1fr 1fr"),
+            "got: {clean}"
+        );
+        assert!(clean.contains("overflow-x: auto"), "got: {clean}");
+        assert!(clean.contains("white-space: nowrap"), "got: {clean}");
+        assert!(clean.contains("flex-shrink: 0"), "got: {clean}");
+        assert!(clean.contains("min-width: 120px"), "got: {clean}");
+        assert!(clean.contains("max-width: 100%"), "got: {clean}");
+        assert!(
+            clean.contains("justify-content: space-between"),
+            "got: {clean}"
+        );
+        assert!(clean.contains("align-items: center"), "got: {clean}");
+
+        for unsafe_layout in [
+            "grid-template-columns: url(https://evil.test/x)",
+            "grid-template-columns: expression(alert(1))",
+            "min-width: javascript:alert(1)",
+            "overflow-x: url(x)",
+        ] {
+            assert!(
+                validate_and_scrub_css_tokens(unsafe_layout, true).is_err(),
+                "unsafe layout value must remain blocked: {unsafe_layout}"
+            );
+        }
+
+        let mixed = "display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow-y: auto; bad-prop: url(https://evil.test); white-space: nowrap";
+        let per_decl = sanitize_inline_style_per_declaration(mixed);
+        assert!(per_decl.contains("display: grid"), "got: {per_decl}");
+        assert!(
+            per_decl.contains("grid-template-columns: repeat(2, minmax(0, 1fr))"),
+            "got: {per_decl}"
+        );
+        assert!(per_decl.contains("overflow-y: auto"), "got: {per_decl}");
+        assert!(per_decl.contains("white-space: nowrap"), "got: {per_decl}");
+        assert!(!per_decl.contains("evil.test"), "got: {per_decl}");
+    }
 }

@@ -202,4 +202,18 @@ fn ut_html_forge_05_regression_identical_siblings_table_tbody_proto_keys_and_nan
         html_forge::validate_and_scrub_css_tokens("padding: NaNpx", true),
         Err(HtmlForgeError::CssTokenBlocked(_))
     ));
+
+    // Regression: Safe SVG diagram markers, text, and arrow attributes pass AppPreview while scripts remain blocked
+    let diagram_svg_doc = r##"<!DOCTYPE html><html><body><svg width="240" height="80" viewBox="0 0 240 80"><defs><marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z"/></marker></defs><path d="M16 40 L200 40" stroke="#0057FF" stroke-width="2" marker-end="url(#arr)"/><text x="20" y="24" font-size="12">Flow</text></svg></body></html>"##;
+    let (clean_svg, _) = sanitize_html_with_profile(diagram_svg_doc, SanitizeProfile::AppPreview)
+        .expect("SVG diagram marker & text must sanitize cleanly under AppPreview");
+    assert!(clean_svg.contains("<marker"));
+    assert!(clean_svg.contains("marker-end"));
+
+    // Regression: Safe inline motion & SVG stroke animation CSS props sanitize cleanly
+    let safe_motion_css = "animation-delay: 120ms; animation-duration: 600ms; animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1); will-change: transform, opacity; transform-origin: center center; stroke-dasharray: 8 6; stroke-dashoffset: 14";
+    let clean_motion_css = html_forge::validate_and_scrub_css_tokens(safe_motion_css, true)
+        .expect("safe inline motion CSS properties must be allowed");
+    assert!(clean_motion_css.contains("stroke-dashoffset"));
+    assert!(clean_motion_css.contains("will-change"));
 }

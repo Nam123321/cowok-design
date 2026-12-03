@@ -365,6 +365,14 @@ export const IframeToHostMessageSchema = z.discriminatedUnion("type", [
     rect: RectBoxSchema.optional(),
   }),
   z.object({
+    type: z.literal("NAVIGATE_SCREEN"),
+    epoch: z.number().int().min(1),
+    bootSecretAck: z.string().min(16).max(128).optional(),
+    channelSecret: z.string().min(16).max(128).optional(),
+    seq: z.number().int().nonnegative().optional(),
+    screenId: z.string().min(1).max(128),
+  }),
+  z.object({
     type: z.literal("HEIGHT_CHANGED"),
     epoch: z.number().int().min(1),
     bootSecretAck: z.string().min(16).max(128).optional(),

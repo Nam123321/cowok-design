@@ -41,7 +41,7 @@ async function verifyLiveProposalApiLifecycle(
   request: APIRequestContext,
   baseUrl: string,
   headers: { Origin: string; "X-Cowok-Session-Token": string }
-) {
+): Promise<string> {
   const projRes = await request.post(`${baseUrl}api/projects`, {
     headers,
     data: {
@@ -205,6 +205,7 @@ async function verifyLiveProposalApiLifecycle(
   expect(listRes.status()).toBe(200);
   const list = (await listRes.json()) as Array<{ id: string }>;
   expect(list.length).toBeGreaterThanOrEqual(2);
+  return project.id;
 }
 
 test.describe("Story 05.2 Live E2E Acceptance Suite", () => {
@@ -249,9 +250,13 @@ test.describe("Story 05.2 Live E2E Acceptance Suite", () => {
     const targetPort = process.env.TARGET_PORT || process.env.PORT || "4173";
     const baseUrl = `http://127.0.0.1:${targetPort}/`;
 
+    let scratchProjectId: string | null = null;
+    let sessionHeaders: { Origin: string; "X-Cowok-Session-Token": string } | null = null;
+
     try {
       await page.goto(baseUrl, { waitUntil: "networkidle" });
       const headers = await mintEditorHeaders(page, request, baseUrl);
+      sessionHeaders = headers;
       const onboardRes = await request.put(`${baseUrl}api/agent-settings`, {
         headers,
         data: {
@@ -264,7 +269,7 @@ test.describe("Story 05.2 Live E2E Acceptance Suite", () => {
       });
       expect(onboardRes.ok()).toBeTruthy();
 
-      await verifyLiveProposalApiLifecycle(request, baseUrl, headers);
+      scratchProjectId = await verifyLiveProposalApiLifecycle(request, baseUrl, headers);
       await page.reload({ waitUntil: "networkidle" });
 
       const saveShot = async (name: string) => {
@@ -308,6 +313,11 @@ test.describe("Story 05.2 Live E2E Acceptance Suite", () => {
       expect(pageErrors).toEqual([]);
       expect(http500s).toEqual([]);
     } finally {
+      if (scratchProjectId && sessionHeaders) {
+        await request
+          .delete(`${baseUrl}api/projects/${scratchProjectId}`, { headers: sessionHeaders })
+          .catch(() => {});
+      }
       const vid = page.video();
       await context.close();
       if (vid) {

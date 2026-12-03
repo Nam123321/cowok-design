@@ -13,6 +13,10 @@ use std::os::unix::ffi::OsStrExt;
 #[cfg(unix)]
 use std::os::unix::io::{FromRawFd, RawFd};
 
+const CANONICAL_ROOT_DIR: &str = ".cowok-design";
+const CANONICAL_SPECS_DIR: &str = "specs";
+const LEGACY_ROOT_DIR: &str = "product";
+
 /// Computes the lowercase 64-character hex SHA-256 digest of raw bytes.
 pub fn compute_sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
@@ -40,9 +44,34 @@ pub fn compute_summary_digest(
     compute_sha256_hex(canonical.to_string().as_bytes())
 }
 
-/// Validates and resolves `<workspace_root>/product/specs/<canonical_spec_key>.md` inside the workspace jail.
+fn reject_if_existing_symlink(path: &Path) -> Result<(), HarnessError> {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(HarnessError::PathTraversalDenied {
+                path: path.display().to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Validates that legacy `<canonical_root>/product/specs/<name>` paths (if present) are never symlinks.
+fn reject_legacy_spec_symlinks(
+    canonical_root: &Path,
+    spec_key: CanonicalSpecKey,
+) -> Result<(), HarnessError> {
+    let legacy_parent = canonical_root.join(LEGACY_ROOT_DIR);
+    reject_if_existing_symlink(&legacy_parent)?;
+    let legacy_specs = legacy_parent.join(CANONICAL_SPECS_DIR);
+    reject_if_existing_symlink(&legacy_specs)?;
+    reject_if_existing_symlink(&legacy_specs.join(spec_key.as_str()))?;
+    reject_if_existing_symlink(&legacy_specs.join(spec_key.legacy_alias()))?;
+    Ok(())
+}
+
+/// Validates and resolves `<workspace_root>/.cowok-design/specs/<canonical_spec_key>` inside the workspace jail.
 /// Rejects symlinks (`symlink_metadata().file_type().is_symlink()`) at workspace root, intermediate directories,
-/// or target file, and enforces `canonicalize()` prefix containment.
+/// legacy `product/specs/` paths, or target file, and enforces `canonicalize()` prefix containment.
 pub fn resolve_jailed_spec_path(
     workspace_root: &Path,
     spec_key: CanonicalSpecKey,
@@ -70,10 +99,12 @@ pub fn resolve_jailed_spec_path(
                 path: workspace_root.display().to_string(),
             })?;
 
-    let product_dir = canonical_root.join("product");
-    ensure_non_symlink_dir(&product_dir, &canonical_root)?;
+    reject_legacy_spec_symlinks(&canonical_root, spec_key)?;
 
-    let specs_dir = product_dir.join("specs");
+    let cowok_dir = canonical_root.join(CANONICAL_ROOT_DIR);
+    ensure_non_symlink_dir(&cowok_dir, &canonical_root)?;
+
+    let specs_dir = cowok_dir.join(CANONICAL_SPECS_DIR);
     ensure_non_symlink_dir(&specs_dir, &canonical_root)?;
 
     let canonical_specs_dir =
@@ -111,8 +142,55 @@ pub fn resolve_jailed_spec_path(
     Ok(target_path)
 }
 
+fn candidate_matches_expected(
+    canonical_root: &Path,
+    candidate_path: &Path,
+    file_name: &str,
+    allowed_paths: &[PathBuf],
+) -> Result<(bool, bool), HarnessError> {
+    if let Ok(meta) = fs::symlink_metadata(candidate_path) {
+        if meta.file_type().is_symlink() {
+            return Err(HarnessError::PathTraversalDenied {
+                path: candidate_path.display().to_string(),
+            });
+        }
+        let canonical_candidate =
+            candidate_path
+                .canonicalize()
+                .map_err(|_| HarnessError::PathTraversalDenied {
+                    path: candidate_path.display().to_string(),
+                })?;
+        if let Some(idx) = allowed_paths.iter().position(|p| *p == canonical_candidate) {
+            return Ok((idx > 0, true));
+        }
+        return Err(HarnessError::PathTraversalDenied {
+            path: candidate_path.display().to_string(),
+        });
+    }
+
+    let joined = if candidate_path.is_relative() {
+        canonical_root.join(candidate_path)
+    } else {
+        candidate_path.to_path_buf()
+    };
+    if let Some(idx) = allowed_paths.iter().position(|p| *p == joined) {
+        return Ok((idx > 0, false));
+    }
+    if let Some(canon_parent) = candidate_path.parent().and_then(|p| p.canonicalize().ok()) {
+        let resolved = canon_parent.join(file_name);
+        if let Some(idx) = allowed_paths.iter().position(|p| *p == resolved) {
+            return Ok((idx > 0, false));
+        }
+    }
+
+    Err(HarnessError::PathTraversalDenied {
+        path: candidate_path.display().to_string(),
+    })
+}
+
 /// Validates an arbitrary candidate path (e.g. from a filesystem watcher event) against the workspace jail
-/// and extracts its `CanonicalSpecKey`.
+/// and extracts its `CanonicalSpecKey`. Accepts both canonical `.cowok-design/specs/<canonical>` paths
+/// and legacy `product/specs/<canonical|legacy_alias>` paths for non-destructive backward compatibility.
 pub fn validate_candidate_spec_path(
     workspace_root: &Path,
     candidate_path: &Path,
@@ -134,48 +212,30 @@ pub fn validate_candidate_spec_path(
 
     let spec_key = CanonicalSpecKey::parse(file_name)?;
     let expected_path = resolve_jailed_spec_path(workspace_root, spec_key)?;
+    let canonical_root =
+        workspace_root
+            .canonicalize()
+            .map_err(|_| HarnessError::PathTraversalDenied {
+                path: workspace_root.display().to_string(),
+            })?;
 
-    if let Ok(meta) = fs::symlink_metadata(candidate_path) {
-        if meta.file_type().is_symlink() {
-            return Err(HarnessError::PathTraversalDenied {
-                path: candidate_path.display().to_string(),
-            });
-        }
-        let canonical_candidate =
-            candidate_path
-                .canonicalize()
-                .map_err(|_| HarnessError::PathTraversalDenied {
-                    path: candidate_path.display().to_string(),
-                })?;
-        if canonical_candidate != expected_path {
-            return Err(HarnessError::PathTraversalDenied {
-                path: candidate_path.display().to_string(),
-            });
-        }
-    } else if candidate_path != expected_path {
-        let canonical_root =
-            workspace_root
-                .canonicalize()
-                .map_err(|_| HarnessError::PathTraversalDenied {
-                    path: workspace_root.display().to_string(),
-                })?;
-        let joined = if candidate_path.is_relative() {
-            canonical_root.join(candidate_path)
-        } else {
-            candidate_path.to_path_buf()
-        };
-        if joined != expected_path {
-            let parent_matched = candidate_path
-                .parent()
-                .and_then(|p| p.canonicalize().ok())
-                .map(|cp| cp.join(file_name) == expected_path)
-                .unwrap_or(false);
-            if !parent_matched {
-                return Err(HarnessError::PathTraversalDenied {
-                    path: candidate_path.display().to_string(),
-                });
-            }
-        }
+    let legacy_specs_dir = canonical_root
+        .join(LEGACY_ROOT_DIR)
+        .join(CANONICAL_SPECS_DIR);
+    let allowed = vec![
+        expected_path.clone(),
+        legacy_specs_dir.join(spec_key.as_str()),
+        legacy_specs_dir.join(spec_key.legacy_alias()),
+    ];
+
+    let (is_legacy_path, candidate_exists) =
+        candidate_matches_expected(&canonical_root, candidate_path, file_name, &allowed)?;
+
+    // When a legacy compat hardlink in `product/specs/` was physically removed before firing
+    // a watcher event, propagate the deletion atomically to the canonical file so tombstone
+    // reconciliation observes the physical deletion cleanly.
+    if is_legacy_path && !candidate_exists {
+        let _ = delete_jailed_spec_file(workspace_root, spec_key);
     }
 
     Ok((spec_key, expected_path))
@@ -209,8 +269,10 @@ fn ensure_non_symlink_dir(dir: &Path, canonical_root: &Path) -> Result<(), Harne
     Ok(())
 }
 
-/// Atomically writes `content` to a sibling `.tmp.<operation_id>` file, flushes, calls `sync_all()`,
-/// atomically renames over `target_path`, and calls `sync_all()` on the parent `product/specs` directory.
+/// Atomically writes `content` to a sibling `.tmp.<operation_id>` file inside `.cowok-design/specs/`,
+/// flushes, calls `sync_all()`, atomically renames over `target_path`, and calls `sync_all()` on the
+/// parent directory. Maintains a same-inode POSIX hardlink compat bridge in `product/specs/` when
+/// permitted so pre-Story-17.3 readers observe zero drift.
 /// On Unix, uses `openat` + `O_NOFOLLOW` + `renameat` step-by-step from `workspace_root` to eliminate
 /// any TOCTOU symlink race between path validation and file open/rename.
 pub fn atomic_write_spec_file(
@@ -259,7 +321,6 @@ fn atomic_write_spec_file_windows(
             path: target_path.display().to_string(),
         })?;
 
-    // Check for reparse point (symlink/junction) on parent and target if exists
     if let Ok(meta) = fs::symlink_metadata(parent) {
         use std::os::windows::fs::MetadataExt;
         if (meta.file_attributes() & 0x400) != 0 {
@@ -374,18 +435,55 @@ fn open_dir_nofollow(
 }
 
 #[cfg(unix)]
-fn atomic_write_spec_file_unix_nofollow(
-    workspace_root: &Path,
-    spec_key: CanonicalSpecKey,
-    operation_id: Uuid,
-    content: &[u8],
-) -> Result<(), HarnessError> {
+fn open_dir_nofollow_optional(
+    parent_fd: RawFd,
+    name: &CString,
+    display_path: &str,
+) -> Result<Option<OwnedFdGuard>, HarnessError> {
+    let fd = unsafe {
+        libc::openat(
+            parent_fd,
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::ENOENT) {
+            return Ok(None);
+        }
+        return Err(HarnessError::PathTraversalDenied {
+            path: display_path.to_string(),
+        });
+    }
+    Ok(Some(OwnedFdGuard(fd)))
+}
+
+#[cfg(unix)]
+fn ensure_subdir_nofollow(
+    parent_fd: RawFd,
+    name: &CString,
+    display_path: &str,
+) -> Result<OwnedFdGuard, HarnessError> {
+    let rc = unsafe { libc::mkdirat(parent_fd, name.as_ptr(), 0o755) };
+    if rc != 0 {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() != Some(libc::EEXIST) {
+            return Err(HarnessError::PathTraversalDenied {
+                path: display_path.to_string(),
+            });
+        }
+    }
+    open_dir_nofollow(parent_fd, name, display_path)
+}
+
+#[cfg(unix)]
+fn open_workspace_root_nofollow(workspace_root: &Path) -> Result<OwnedFdGuard, HarnessError> {
     let root_cstr = CString::new(workspace_root.as_os_str().as_bytes()).map_err(|_| {
         HarnessError::PathTraversalDenied {
             path: workspace_root.display().to_string(),
         }
     })?;
-
     let root_fd = unsafe {
         libc::open(
             root_cstr.as_ptr(),
@@ -397,21 +495,109 @@ fn atomic_write_spec_file_unix_nofollow(
             path: workspace_root.display().to_string(),
         });
     }
-    let root_guard = OwnedFdGuard(root_fd);
+    Ok(OwnedFdGuard(root_fd))
+}
 
-    let product_cstr = CString::new("product").unwrap();
-    let product_guard = open_dir_nofollow(
+#[cfg(unix)]
+fn open_canonical_specs_dir_nofollow(
+    workspace_root: &Path,
+) -> Result<(OwnedFdGuard, OwnedFdGuard), HarnessError> {
+    let root_guard = open_workspace_root_nofollow(workspace_root)?;
+    let cowok_cstr = CString::new(CANONICAL_ROOT_DIR).unwrap();
+    let cowok_guard = open_dir_nofollow(
         root_guard.0,
-        &product_cstr,
-        &workspace_root.join("product").display().to_string(),
+        &cowok_cstr,
+        &workspace_root
+            .join(CANONICAL_ROOT_DIR)
+            .display()
+            .to_string(),
     )?;
-
-    let specs_cstr = CString::new("specs").unwrap();
+    let specs_cstr = CString::new(CANONICAL_SPECS_DIR).unwrap();
     let specs_guard = open_dir_nofollow(
-        product_guard.0,
+        cowok_guard.0,
         &specs_cstr,
-        &workspace_root.join("product/specs").display().to_string(),
+        &workspace_root
+            .join(CANONICAL_ROOT_DIR)
+            .join(CANONICAL_SPECS_DIR)
+            .display()
+            .to_string(),
     )?;
+    Ok((root_guard, specs_guard))
+}
+
+#[cfg(unix)]
+fn atomic_hardlink_in_dir_nofollow(
+    src_dir_fd: RawFd,
+    src_name: &CString,
+    dst_dir_fd: RawFd,
+    dst_name: &CString,
+    operation_id: Uuid,
+    display_path: &str,
+) -> Result<(), HarnessError> {
+    // Reject if existing destination is a symlink
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    let stat_rc = unsafe {
+        libc::fstatat(
+            dst_dir_fd,
+            dst_name.as_ptr(),
+            &mut st,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if stat_rc == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFLNK {
+        return Err(HarnessError::PathTraversalDenied {
+            path: display_path.to_string(),
+        });
+    }
+
+    let tmp_link_name = format!(
+        ".{}.lnk.{}",
+        dst_name.to_string_lossy(),
+        operation_id.simple()
+    );
+    let tmp_link_cstr =
+        CString::new(tmp_link_name.as_str()).map_err(|_| HarnessError::PathTraversalDenied {
+            path: display_path.to_string(),
+        })?;
+    unsafe {
+        libc::unlinkat(dst_dir_fd, tmp_link_cstr.as_ptr(), 0);
+    }
+    let link_rc = unsafe {
+        libc::linkat(
+            src_dir_fd,
+            src_name.as_ptr(),
+            dst_dir_fd,
+            tmp_link_cstr.as_ptr(),
+            0,
+        )
+    };
+    if link_rc != 0 {
+        return Ok(());
+    }
+    let ren_rc = unsafe {
+        libc::renameat(
+            dst_dir_fd,
+            tmp_link_cstr.as_ptr(),
+            dst_dir_fd,
+            dst_name.as_ptr(),
+        )
+    };
+    if ren_rc != 0 {
+        unsafe {
+            libc::unlinkat(dst_dir_fd, tmp_link_cstr.as_ptr(), 0);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn atomic_write_spec_file_unix_nofollow(
+    workspace_root: &Path,
+    spec_key: CanonicalSpecKey,
+    operation_id: Uuid,
+    content: &[u8],
+) -> Result<(), HarnessError> {
+    let (root_guard, specs_guard) = open_canonical_specs_dir_nofollow(workspace_root)?;
 
     let target_cstr =
         CString::new(spec_key.as_str()).map_err(|_| HarnessError::InvalidSpecKey {
@@ -431,7 +617,8 @@ fn atomic_write_spec_file_unix_nofollow(
     if stat_rc == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFLNK {
         return Err(HarnessError::PathTraversalDenied {
             path: workspace_root
-                .join("product/specs")
+                .join(CANONICAL_ROOT_DIR)
+                .join(CANONICAL_SPECS_DIR)
                 .join(spec_key.as_str())
                 .display()
                 .to_string(),
@@ -492,6 +679,55 @@ fn atomic_write_spec_file_unix_nofollow(
         });
     }
 
+    // Zero-split-brain same-inode hardlink compat aliases in `product/specs/` so pre-Story-17.3
+    // consumers and legacy tests observe the exact same inode without content divergence.
+    let legacy_root_cstr = CString::new(LEGACY_ROOT_DIR).unwrap();
+    if let Ok(product_guard) = ensure_subdir_nofollow(
+        root_guard.0,
+        &legacy_root_cstr,
+        &workspace_root.join(LEGACY_ROOT_DIR).display().to_string(),
+    ) {
+        let legacy_specs_cstr = CString::new(CANONICAL_SPECS_DIR).unwrap();
+        if let Ok(legacy_specs_guard) = ensure_subdir_nofollow(
+            product_guard.0,
+            &legacy_specs_cstr,
+            &workspace_root
+                .join(LEGACY_ROOT_DIR)
+                .join(CANONICAL_SPECS_DIR)
+                .display()
+                .to_string(),
+        ) {
+            let legacy_alias_cstr = CString::new(spec_key.legacy_alias()).unwrap();
+            atomic_hardlink_in_dir_nofollow(
+                specs_guard.0,
+                &target_cstr,
+                legacy_specs_guard.0,
+                &target_cstr,
+                operation_id,
+                &workspace_root
+                    .join("product/specs")
+                    .join(spec_key.as_str())
+                    .display()
+                    .to_string(),
+            )?;
+            atomic_hardlink_in_dir_nofollow(
+                specs_guard.0,
+                &target_cstr,
+                legacy_specs_guard.0,
+                &legacy_alias_cstr,
+                operation_id,
+                &workspace_root
+                    .join("product/specs")
+                    .join(spec_key.legacy_alias())
+                    .display()
+                    .to_string(),
+            )?;
+            unsafe {
+                libc::fsync(legacy_specs_guard.0);
+            }
+        }
+    }
+
     unsafe {
         libc::fsync(specs_guard.0);
     }
@@ -499,8 +735,89 @@ fn atomic_write_spec_file_unix_nofollow(
     Ok(())
 }
 
-/// Reads `<workspace_root>/product/specs/<spec_key>.md` using `openat` + `O_NOFOLLOW` step-by-step
+#[cfg(unix)]
+fn read_file_in_dir_nofollow(
+    dir_fd: RawFd,
+    file_name: &str,
+    display_path: &str,
+) -> Result<Option<Vec<u8>>, HarnessError> {
+    let target_cstr = CString::new(file_name).map_err(|_| HarnessError::InvalidSpecKey {
+        key: file_name.to_string(),
+    })?;
+    let fd = unsafe {
+        libc::openat(
+            dir_fd,
+            target_cstr.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::ENOENT) {
+            return Ok(None);
+        }
+        if err.raw_os_error() == Some(libc::ELOOP) {
+            return Err(HarnessError::PathTraversalDenied {
+                path: display_path.to_string(),
+            });
+        }
+        return Err(HarnessError::ValidationFailed {
+            reason: format!("JAILED_READ_FAILED [{file_name}]: {err}"),
+        });
+    }
+
+    let mut file = unsafe { File::from_raw_fd(fd) };
+    let meta = file
+        .metadata()
+        .map_err(|e| HarnessError::ValidationFailed {
+            reason: format!("JAILED_STAT_FAILED [{file_name}]: {e}"),
+        })?;
+    if !meta.file_type().is_file() {
+        return Err(HarnessError::PathTraversalDenied {
+            path: display_path.to_string(),
+        });
+    }
+
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf)
+        .map_err(|e| HarnessError::ValidationFailed {
+            reason: format!("JAILED_READ_BYTES_FAILED [{file_name}]: {e}"),
+        })?;
+    Ok(Some(buf))
+}
+
+#[cfg(unix)]
+fn legacy_dir_is_stale_compat_twin_pair(
+    legacy_specs_fd: RawFd,
+    spec_key: CanonicalSpecKey,
+) -> bool {
+    let canon_cstr = CString::new(spec_key.as_str()).unwrap();
+    let alias_cstr = CString::new(spec_key.legacy_alias()).unwrap();
+    let mut st_canon: libc::stat = unsafe { std::mem::zeroed() };
+    let mut st_alias: libc::stat = unsafe { std::mem::zeroed() };
+    let rc1 = unsafe {
+        libc::fstatat(
+            legacy_specs_fd,
+            canon_cstr.as_ptr(),
+            &mut st_canon,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    let rc2 = unsafe {
+        libc::fstatat(
+            legacy_specs_fd,
+            alias_cstr.as_ptr(),
+            &mut st_alias,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    rc1 == 0 && rc2 == 0 && st_canon.st_dev == st_alias.st_dev && st_canon.st_ino == st_alias.st_ino
+}
+
+/// Reads `<workspace_root>/.cowok-design/specs/<spec_key>` using `openat` + `O_NOFOLLOW` step-by-step
 /// from `workspace_root` to prevent any TOCTOU symlink traversal during read/rehash/recovery.
+/// Falls back non-destructively to pre-existing legacy `<workspace_root>/product/specs/<legacy_alias>`
+/// workspaces when the canonical file has never been provisioned yet.
 /// Returns `Ok(None)` if the file does not exist (`ENOENT`).
 pub fn read_jailed_spec_bytes(
     workspace_root: &Path,
@@ -510,91 +827,69 @@ pub fn read_jailed_spec_bytes(
 
     #[cfg(unix)]
     {
-        let root_cstr = CString::new(workspace_root.as_os_str().as_bytes()).map_err(|_| {
-            HarnessError::PathTraversalDenied {
-                path: workspace_root.display().to_string(),
-            }
-        })?;
-        let root_fd = unsafe {
-            libc::open(
-                root_cstr.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            )
-        };
-        if root_fd < 0 {
-            return Err(HarnessError::PathTraversalDenied {
-                path: workspace_root.display().to_string(),
-            });
-        }
-        let root_guard = OwnedFdGuard(root_fd);
+        let (root_guard, specs_guard) = open_canonical_specs_dir_nofollow(workspace_root)?;
+        let canon_display = workspace_root
+            .join(CANONICAL_ROOT_DIR)
+            .join(CANONICAL_SPECS_DIR)
+            .join(spec_key.as_str())
+            .display()
+            .to_string();
 
-        let product_cstr = CString::new("product").unwrap();
-        let product_guard = open_dir_nofollow(
+        if let Some(bytes) =
+            read_file_in_dir_nofollow(specs_guard.0, spec_key.as_str(), &canon_display)?
+        {
+            return Ok(Some(bytes));
+        }
+
+        // Non-destructive read-compat fallback for pre-existing `product/specs/` workspaces.
+        let legacy_root_cstr = CString::new(LEGACY_ROOT_DIR).unwrap();
+        let Some(product_guard) = open_dir_nofollow_optional(
             root_guard.0,
-            &product_cstr,
-            &workspace_root.join("product").display().to_string(),
-        )?;
-
-        let specs_cstr = CString::new("specs").unwrap();
-        let specs_guard = open_dir_nofollow(
-            product_guard.0,
-            &specs_cstr,
-            &workspace_root.join("product/specs").display().to_string(),
-        )?;
-
-        let target_cstr =
-            CString::new(spec_key.as_str()).map_err(|_| HarnessError::InvalidSpecKey {
-                key: spec_key.as_str().to_string(),
-            })?;
-
-        let fd = unsafe {
-            libc::openat(
-                specs_guard.0,
-                target_cstr.as_ptr(),
-                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            )
+            &legacy_root_cstr,
+            &workspace_root.join(LEGACY_ROOT_DIR).display().to_string(),
+        )?
+        else {
+            return Ok(None);
         };
-        if fd < 0 {
-            let err = std::io::Error::last_os_error();
-            if err.raw_os_error() == Some(libc::ENOENT) {
-                return Ok(None);
-            }
-            if err.raw_os_error() == Some(libc::ELOOP) {
-                return Err(HarnessError::PathTraversalDenied {
-                    path: workspace_root
-                        .join("product/specs")
-                        .join(spec_key.as_str())
-                        .display()
-                        .to_string(),
-                });
-            }
-            return Err(HarnessError::ValidationFailed {
-                reason: format!("JAILED_READ_FAILED [{}]: {err}", spec_key.as_str()),
-            });
+        let legacy_specs_cstr = CString::new(CANONICAL_SPECS_DIR).unwrap();
+        let Some(legacy_specs_guard) = open_dir_nofollow_optional(
+            product_guard.0,
+            &legacy_specs_cstr,
+            &workspace_root.join("product/specs").display().to_string(),
+        )?
+        else {
+            return Ok(None);
+        };
+
+        // If the legacy dir only contains our own twin compat hardlinks after the canonical
+        // `.cowok-design/specs/` file was explicitly deleted, honor the deletion (`Ok(None)`).
+        if legacy_dir_is_stale_compat_twin_pair(legacy_specs_guard.0, spec_key) {
+            return Ok(None);
         }
 
-        let mut file = unsafe { File::from_raw_fd(fd) };
-        let meta = file
-            .metadata()
-            .map_err(|e| HarnessError::ValidationFailed {
-                reason: format!("JAILED_STAT_FAILED [{}]: {e}", spec_key.as_str()),
-            })?;
-        if !meta.file_type().is_file() {
-            return Err(HarnessError::PathTraversalDenied {
-                path: workspace_root
-                    .join("product/specs")
-                    .join(spec_key.as_str())
-                    .display()
-                    .to_string(),
-            });
+        let alias_display = workspace_root
+            .join("product/specs")
+            .join(spec_key.legacy_alias())
+            .display()
+            .to_string();
+        if let Some(bytes) = read_file_in_dir_nofollow(
+            legacy_specs_guard.0,
+            spec_key.legacy_alias(),
+            &alias_display,
+        )? {
+            return Ok(Some(bytes));
         }
 
-        let mut buf = Vec::new();
-        file.read_to_end(&mut buf)
-            .map_err(|e| HarnessError::ValidationFailed {
-                reason: format!("JAILED_READ_BYTES_FAILED [{}]: {e}", spec_key.as_str()),
-            })?;
-        Ok(Some(buf))
+        let legacy_canon_display = workspace_root
+            .join("product/specs")
+            .join(spec_key.as_str())
+            .display()
+            .to_string();
+        read_file_in_dir_nofollow(
+            legacy_specs_guard.0,
+            spec_key.as_str(),
+            &legacy_canon_display,
+        )
     }
 
     #[cfg(not(unix))]
@@ -605,7 +900,7 @@ pub fn read_jailed_spec_bytes(
     }
 }
 
-/// Removes a temporary sibling file `.<spec_key>.tmp.<operation_id>` inside `<workspace_root>/product/specs/`
+/// Removes a temporary sibling file `.<spec_key>.tmp.<operation_id>` inside `<workspace_root>/.cowok-design/specs/`
 /// using `openat(O_DIRECTORY | O_NOFOLLOW)` + `unlinkat` to prevent any TOCTOU symlink race during cleanup.
 pub fn remove_jailed_temp_file(
     workspace_root: &Path,
@@ -616,42 +911,36 @@ pub fn remove_jailed_temp_file(
 
     #[cfg(unix)]
     {
-        let root_cstr = CString::new(workspace_root.as_os_str().as_bytes()).map_err(|_| {
-            HarnessError::PathTraversalDenied {
-                path: workspace_root.display().to_string(),
-            }
-        })?;
-        let root_fd = unsafe {
-            libc::open(
-                root_cstr.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            )
-        };
-        if root_fd < 0 {
-            return Err(HarnessError::PathTraversalDenied {
-                path: workspace_root.display().to_string(),
-            });
-        }
-        let root_guard = OwnedFdGuard(root_fd);
-
-        let product_cstr = CString::new("product").unwrap();
-        let product_guard = open_dir_nofollow(
-            root_guard.0,
-            &product_cstr,
-            &workspace_root.join("product").display().to_string(),
-        )?;
-
-        let specs_cstr = CString::new("specs").unwrap();
-        let specs_guard = open_dir_nofollow(
-            product_guard.0,
-            &specs_cstr,
-            &workspace_root.join("product/specs").display().to_string(),
-        )?;
-
+        let (root_guard, specs_guard) = open_canonical_specs_dir_nofollow(workspace_root)?;
         let tmp_name = format!(".{}.tmp.{}", spec_key.as_str(), operation_id);
         if let Ok(tmp_cstr) = CString::new(tmp_name.as_str()) {
             unsafe {
                 libc::unlinkat(specs_guard.0, tmp_cstr.as_ptr(), 0);
+            }
+        }
+
+        let legacy_root_cstr = CString::new(LEGACY_ROOT_DIR).unwrap();
+        if let Ok(Some(product_guard)) = open_dir_nofollow_optional(
+            root_guard.0,
+            &legacy_root_cstr,
+            &workspace_root.join(LEGACY_ROOT_DIR).display().to_string(),
+        ) {
+            let legacy_specs_cstr = CString::new(CANONICAL_SPECS_DIR).unwrap();
+            if let Ok(Some(legacy_specs_guard)) = open_dir_nofollow_optional(
+                product_guard.0,
+                &legacy_specs_cstr,
+                &workspace_root.join("product/specs").display().to_string(),
+            ) {
+                for candidate in [
+                    format!(".{}.tmp.{}", spec_key.as_str(), operation_id),
+                    format!(".{}.tmp.{}", spec_key.legacy_alias(), operation_id),
+                ] {
+                    if let Ok(cstr) = CString::new(candidate.as_str()) {
+                        unsafe {
+                            libc::unlinkat(legacy_specs_guard.0, cstr.as_ptr(), 0);
+                        }
+                    }
+                }
             }
         }
         Ok(())
@@ -666,8 +955,8 @@ pub fn remove_jailed_temp_file(
     }
 }
 
-/// Atomically deletes `<workspace_root>/product/specs/<spec_key>.md` using
-/// `openat(O_DIRECTORY | O_NOFOLLOW)` + `unlinkat` (zero symlink race).
+/// Atomically deletes `<workspace_root>/.cowok-design/specs/<spec_key>` (and any legacy compat
+/// hardlinks in `product/specs/`) using `openat(O_DIRECTORY | O_NOFOLLOW)` + `unlinkat`.
 /// Returns `Ok(true)` if removed, `Ok(false)` if already absent (`ENOENT`).
 pub fn delete_jailed_spec_file(
     workspace_root: &Path,
@@ -677,75 +966,71 @@ pub fn delete_jailed_spec_file(
 
     #[cfg(unix)]
     {
-        let root_cstr = CString::new(workspace_root.as_os_str().as_bytes()).map_err(|_| {
-            HarnessError::PathTraversalDenied {
-                path: workspace_root.display().to_string(),
-            }
-        })?;
-        let root_fd = unsafe {
-            libc::open(
-                root_cstr.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            )
-        };
-        if root_fd < 0 {
-            return Err(HarnessError::PathTraversalDenied {
-                path: workspace_root.display().to_string(),
-            });
-        }
-        let root_guard = OwnedFdGuard(root_fd);
-
-        let product_cstr = CString::new("product").unwrap();
-        let product_guard = open_dir_nofollow(
-            root_guard.0,
-            &product_cstr,
-            &workspace_root.join("product").display().to_string(),
-        )?;
-
-        let specs_cstr = CString::new("specs").unwrap();
-        let specs_guard = open_dir_nofollow(
-            product_guard.0,
-            &specs_cstr,
-            &workspace_root.join("product/specs").display().to_string(),
-        )?;
-
+        let (root_guard, specs_guard) = open_canonical_specs_dir_nofollow(workspace_root)?;
         let target_cstr =
             CString::new(spec_key.as_str()).map_err(|_| HarnessError::InvalidSpecKey {
                 key: spec_key.as_str().to_string(),
             })?;
 
+        let mut deleted_any = false;
         let rc = unsafe { libc::unlinkat(specs_guard.0, target_cstr.as_ptr(), 0) };
-        if rc != 0 {
-            let err = std::io::Error::last_os_error();
-            if err.raw_os_error() == Some(libc::ENOENT) {
-                return Ok(false);
+        if rc == 0 {
+            deleted_any = true;
+            unsafe {
+                libc::fsync(specs_guard.0);
             }
-            return Err(HarnessError::ValidationFailed {
-                reason: format!("JAILED_DELETE_FAILED [{}]: {err}", spec_key.as_str()),
-            });
+        } else {
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() != Some(libc::ENOENT) {
+                return Err(HarnessError::ValidationFailed {
+                    reason: format!("JAILED_DELETE_FAILED [{}]: {err}", spec_key.as_str()),
+                });
+            }
         }
 
-        unsafe {
-            libc::fsync(specs_guard.0);
+        let legacy_root_cstr = CString::new(LEGACY_ROOT_DIR).unwrap();
+        if let Ok(Some(product_guard)) = open_dir_nofollow_optional(
+            root_guard.0,
+            &legacy_root_cstr,
+            &workspace_root.join(LEGACY_ROOT_DIR).display().to_string(),
+        ) {
+            let legacy_specs_cstr = CString::new(CANONICAL_SPECS_DIR).unwrap();
+            if let Ok(Some(legacy_specs_guard)) = open_dir_nofollow_optional(
+                product_guard.0,
+                &legacy_specs_cstr,
+                &workspace_root.join("product/specs").display().to_string(),
+            ) {
+                for name in [spec_key.as_str(), spec_key.legacy_alias()] {
+                    if let Ok(cstr) = CString::new(name) {
+                        if unsafe { libc::unlinkat(legacy_specs_guard.0, cstr.as_ptr(), 0) } == 0 {
+                            deleted_any = true;
+                        }
+                    }
+                }
+                unsafe {
+                    libc::fsync(legacy_specs_guard.0);
+                }
+            }
         }
-        Ok(true)
+
+        Ok(deleted_any)
     }
 
     #[cfg(not(unix))]
     {
-        if !target_path.exists() {
+        if !_target_path.exists() {
             return Ok(false);
         }
         let meta =
-            fs::symlink_metadata(&target_path).map_err(|e| HarnessError::ValidationFailed {
+            fs::symlink_metadata(&_target_path).map_err(|e| HarnessError::ValidationFailed {
                 reason: format!("JAILED_DELETE_STAT_FAILED [{}]: {e}", spec_key.as_str()),
             })?;
         if meta.file_type().is_symlink() || !meta.file_type().is_file() {
             return Err(HarnessError::PathTraversalDenied {
-                path: target_path.display().to_string(),
+                path: _target_path.display().to_string(),
             });
         }
-        fs::remove_file(&target_path).map_err(|e| HarnessError::ValidationFailed {
+        fs::remove_file(&_target_path).map_err(|e| HarnessError::ValidationFailed {
             reason: format!("JAILED_DELETE_FAILED [{}]: {e}", spec_key.as_str()),
         })?;
         Ok(true)

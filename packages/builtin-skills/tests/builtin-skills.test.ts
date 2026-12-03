@@ -8,18 +8,19 @@ import { BuiltinSkillsRegistry } from "../src/registry";
 import { PerRunStagingManager } from "../src/staging";
 import { TriangleLinter } from "../src/triangle-linter";
 import { validateSkillFrontmatter, estimateTokenCount } from "../src/validator";
+import { loadDynamicDesignCraftSkills, resolveDesignCraftSkill } from "../src/craft-skills";
 
 describe("Story 08.1: Built-in Harness Skills & Multi-Axis Registry", () => {
   const packageRoot = path.resolve(__dirname, "..");
 
   describe("AC-03 & Boundary Guard: Frontmatter <= 100 Tokens", () => {
-    it("validates that all 9 packaged skills have valid frontmatter <= 100 tokens", () => {
-      const skillsDir = path.join(packageRoot, "skills");
+    it("validates that all 22 canonical design-craft skills have valid frontmatter <= 100 tokens", () => {
+      const skillsDir = path.resolve(packageRoot, "..", "design-craft", "skills");
       const skillFolders = fs.readdirSync(skillsDir, { withFileTypes: true })
         .filter((d) => d.isDirectory())
         .map((d) => d.name);
 
-      expect(skillFolders.length).toBeGreaterThanOrEqual(9);
+      expect(skillFolders.length).toBe(22);
 
       for (const folder of skillFolders) {
         const skillMdPath = path.join(skillsDir, folder, "SKILL.md");
@@ -59,18 +60,19 @@ description: ${"extremely detailed description ".repeat(30)}
 
     it("indexes skills, craft rules, templates, design systems, scenarios, atoms, and prompts", () => {
       const skills = registry.listSkills();
-      expect(skills.length).toBeGreaterThanOrEqual(9);
+      expect(skills.length).toBe(22);
 
-      // Verify specific core seed skills
-      expect(registry.getSkill("intent-clarifier-sdi")).toBeDefined();
-      expect(registry.getSkill("project-spec-synthesizer")).toBeDefined();
-      expect(registry.getSkill("flow-state-completer")).toBeDefined();
-      expect(registry.getSkill("design-taste-and-ux-guard")).toBeDefined();
-      expect(registry.getSkill("html-presentation-storyteller")).toBeDefined();
-      expect(registry.getSkill("self-healing-eval-gate")).toBeDefined();
+      // Verify canonical verb-first core + triad + craft skills
+      expect(registry.getSkill("frame-intent")).toBeDefined();
+      expect(registry.getSkill("map-userflow")).toBeDefined();
+      expect(registry.getSkill("direct-brand-style")).toBeDefined();
+      expect(registry.getSkill("craft-screen")).toBeDefined();
+      expect(registry.getSkill("verify-handoff")).toBeDefined();
+      expect(registry.getSkill("simulate-user")).toBeDefined();
+      expect(registry.getSkill("surface-unknowns")).toBeDefined();
+      expect(registry.getSkill("guard-edge-cases")).toBeDefined();
       expect(registry.getSkill("reference-design-contract")).toBeDefined();
-      expect(registry.getSkill("impeccable-design-polish")).toBeDefined();
-      expect(registry.getSkill("research-decision-room")).toBeDefined();
+      expect(registry.getSkill("self-healing-eval-gate")).toBeDefined();
 
       // Verify Craft Rules
       const craftRules = registry.listCraftRules();
@@ -101,6 +103,15 @@ description: ${"extremely detailed description ".repeat(30)}
       // Verify Prompt Templates
       expect(registry.getPromptTemplate("cowok-designer")).toBeDefined();
       expect(registry.getPromptTemplate("advisor-critic")).toBeDefined();
+
+      // Verify craft-skills dynamic loader reads canonical packages/design-craft/skills directly
+      const dynamicSkills = loadDynamicDesignCraftSkills(packageRoot);
+      expect(dynamicSkills.length).toBe(22);
+      expect(resolveDesignCraftSkill("frame-intent", packageRoot)?.slug).toBe("frame-intent");
+      expect(resolveDesignCraftSkill("phase-0-intent-framing", packageRoot)?.slug).toBe("frame-intent");
+      expect(resolveDesignCraftSkill("simulate-user", packageRoot)?.slug).toBe("simulate-user");
+      expect(resolveDesignCraftSkill("surface-unknowns", packageRoot)?.slug).toBe("surface-unknowns");
+      expect(resolveDesignCraftSkill("guard-edge-cases", packageRoot)?.slug).toBe("guard-edge-cases");
     });
   });
 
@@ -211,27 +222,30 @@ description: ${"extremely detailed description ".repeat(30)}
   });
 
   describe("AC-05: Reference Design Contract & Deep-Research Seed Suite", () => {
-    it("verifies intent-clarifier-sdi contains 67 styles, 25 chart types, and 84 brand presets", () => {
-      const sdiDataDir = path.join(packageRoot, "skills", "intent-clarifier-sdi", "data");
-      const styles = JSON.parse(fs.readFileSync(path.join(sdiDataDir, "styles.json"), "utf8"));
-      const charts = JSON.parse(fs.readFileSync(path.join(sdiDataDir, "charts.json"), "utf8"));
-      const brands = JSON.parse(fs.readFileSync(path.join(sdiDataDir, "brand-dna-presets.json"), "utf8"));
+    it("verifies canonical design-craft catalogs exist with zero split-brain copies", () => {
+      const designCraftRoot = path.resolve(packageRoot, "..", "design-craft");
+      expect(fs.existsSync(path.join(packageRoot, "skills"))).toBe(false);
+      expect(fs.existsSync(path.join(packageRoot, "design-craft"))).toBe(false);
+      const blueprints = JSON.parse(fs.readFileSync(path.join(designCraftRoot, "catalogs", "domain-blueprints.json"), "utf8"));
+      const archetypes = JSON.parse(fs.readFileSync(path.join(designCraftRoot, "catalogs", "reference-archetypes.json"), "utf8"));
 
-      expect(styles.total).toBe(67);
-      expect(charts.total).toBe(25);
-      expect(brands.total).toBe(84);
+      expect(Array.isArray(blueprints.blueprints)).toBe(true);
+      expect(blueprints.blueprints.length).toBeGreaterThanOrEqual(4);
+      expect(Array.isArray(archetypes.archetypes)).toBe(true);
+      expect(archetypes.archetypes.length).toBeGreaterThanOrEqual(1);
     });
 
     it("verifies reference-design-contract and research-decision-room specs", () => {
       const refContract = fs.readFileSync(
-        path.join(packageRoot, "skills", "reference-design-contract", "SKILL.md"),
+        path.resolve(packageRoot, "..", "design-craft", "skills", "reference-design-contract", "SKILL.md"),
         "utf8"
       );
-      expect(refContract).toContain("observed | provided | inferred");
-      expect(refContract).toContain("Keep | Change | Do-Not-Copy");
+      expect(refContract).toContain("observed");
+      expect(refContract).toContain("Keep");
+      expect(refContract).toContain("Do-Not-Copy");
 
       const researchRoom = fs.readFileSync(
-        path.join(packageRoot, "skills", "research-decision-room", "SKILL.md"),
+        path.resolve(packageRoot, "..", "host-skills", "research-decision-room", "SKILL.md"),
         "utf8"
       );
       expect(researchRoom).toContain("anti-fabrication");

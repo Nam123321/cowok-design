@@ -1,0 +1,36 @@
+{
+  "id": "hyperframes-peer",
+  "kind": "external-cli-peer",
+  "governanceTier": "EXTERNAL_CLI_PEER",
+  "version": "1.0.0",
+  "title": "HyperFrames External CLI Peer",
+  "description": "Unforked heygen-com/hyperframes CLI peer for HTML/video timeline rendering with deterministic CSS/DOM storyboard fallback.",
+  "skillEntry": "SKILL.md",
+  "cliBinary": "hyperframes",
+  "versionPin": "0.4.0",
+  "healthcheckArgs": ["--version"],
+  "fallbackLabel": "hyperframes CLI missing — using CSS/DOM storyboard fallback",
+  "triggers": [
+    "hyperframes render",
+    "mp4 export",
+    "video timeline render",
+    "xuat video mp4",
+    "render video"
+  ],
+  "negativeKeywords": [
+    "crud",
+    "simple table",
+    "data table",
+    "login form",
+    "signup form",
+    "registration form",
+    "settings form",
+    "settings page",
+    "admin table",
+    "invoice list",
+    "user management",
+    "user profile"
+  ],
+  "defaultOptIn": false,
+  "referencePaths": []
+}

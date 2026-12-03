@@ -37,6 +37,8 @@ export type SnapshotFileItem = z.infer<typeof SnapshotFileItemSchema>;
 export const SnapshotTriggerSchema = z.enum([
   "manual",
   "auto_proposal_apply",
+  "edit_studio",
+  "project_sync",
   "pre_revert_safety",
   "pre_apply_safety",
 ]);
@@ -54,6 +56,9 @@ export const CreateSnapshotSchema = z.object({
   chatArtifactSnapshotId: z.string().uuid().optional(),
   files: z.array(SnapshotFileItemSchema).default([]),
   metadata: z.record(z.string()).optional(),
+  waiverIds: z.array(z.string().min(1)).optional(),
+  refactoredScreenIds: z.array(z.string().min(1)).optional(),
+  updatedSpecKeys: z.array(z.string().min(1)).optional(),
 });
 
 export type CreateSnapshotInput = z.input<typeof CreateSnapshotSchema>;
@@ -63,6 +68,7 @@ export const VersionSnapshotDtoSchema = z.object({
   tenantId: z.string(),
   projectId: z.string(),
   versionTag: z.string(),
+  snapshotTag: z.string().nullable().optional(),
   label: z.string(),
   description: z.string(),
   trigger: SnapshotTriggerSchema,
@@ -72,6 +78,9 @@ export const VersionSnapshotDtoSchema = z.object({
   chatArtifactSnapshotId: z.string().nullable().optional(),
   files: z.array(SnapshotFileItemSchema),
   metadata: z.record(z.unknown()).nullable().optional(),
+  waiverIds: z.array(z.string().min(1)).optional(),
+  refactoredScreenIds: z.array(z.string().min(1)).optional(),
+  updatedSpecKeys: z.array(z.string().min(1)).optional(),
   createdAt: z.string(),
 });
 

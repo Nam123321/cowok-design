@@ -57,21 +57,23 @@ const formatConditionLabel = (label?: string): string | null => {
   return label.length > MAX_CONDITION_LABEL_LENGTH ? `${label.slice(0, TRUNCATED_LABEL_LENGTH)}…` : label;
 };
 
+const PORT_DOT_RADIUS_PX = 6;
+
 export const DagSvgDefs: React.FC = () => (
   <defs>
-    <marker id="arrow-main" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <marker id="arrow-main" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--action-primary)" />
     </marker>
-    <marker id="arrow-branch" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <marker id="arrow-branch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--human-accent)" />
     </marker>
-    <marker id="arrow-fallback" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <marker id="arrow-fallback" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--agent-accent)" />
     </marker>
-    <marker id="arrow-edge-case" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <marker id="arrow-edge-case" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--state-warning)" />
     </marker>
-    <marker id="arrow-loopback" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <marker id="arrow-loopback" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--agent-accent)" />
     </marker>
   </defs>
@@ -85,21 +87,29 @@ export const DagTransitionEdge: React.FC<{
   onSelectTransition: (transitionId: string) => void;
   nodeWidth: number;
   nodeHeight: number;
+  sourceSize?: { width: number; height: number };
+  targetSize?: { width: number; height: number };
   flowTier?: string;
-}> = ({ transition, source, target, isSelected, onSelectTransition, nodeWidth, nodeHeight, flowTier }) => {
+}> = ({ transition, source, target, isSelected, onSelectTransition, nodeWidth, nodeHeight, sourceSize, targetSize, flowTier }) => {
   const { t } = useTranslation();
   const isLoopback = transition.edgeType === "loopback";
   const resolvedTier = flowTier || (transition.edgeType === "fallback" || isLoopback ? "EDGE_CASE" : "PRIMARY");
   const sourcePortType: PortType = transition.edgeType === "fallback" || resolvedTier === "EDGE_CASE" ? "out-branch" : "out-main";
-  const p0 = getPortCoordinates(source, sourcePortType, nodeWidth, nodeHeight);
-  const p3 = getPortCoordinates(target, "in", nodeWidth, nodeHeight);
+  const srcW = sourceSize?.width ?? nodeWidth;
+  const srcH = sourceSize?.height ?? nodeHeight;
+  const dstW = targetSize?.width ?? nodeWidth;
+  const dstH = targetSize?.height ?? nodeHeight;
+  const p0 = getPortCoordinates(source, sourcePortType, srcW, srcH);
+  const rawP3 = getPortCoordinates(target, "in", dstW, dstH);
+  // Stop arrow tip cleanly on the outer rim of the target input port dot
+  const p3 = { x: rawP3.x - PORT_DOT_RADIUS_PX, y: rawP3.y };
   const curve = isLoopback ? buildLoopbackArc(p0, p3) : calculateCubicBezier(p0, p3, sourcePortType, "in");
   const edgeStyle = getEdgeStyle(transition.edgeType, transition.status === "draft", resolvedTier);
   const displayLabel = formatConditionLabel(transition.conditionLabel);
   const handleClick = (e: React.MouseEvent) => { e.stopPropagation(); onSelectTransition(transition.id); };
 
   return (
-    <g className="dag-edge-group" data-testid={`dag-edge-${transition.id}`} data-flow-tier={resolvedTier} data-edge-type={transition.edgeType} aria-label={t("flow.dagEdge", `Transition ${transition.triggerEvent}`)}>
+    <g className="dag-edge-group" data-testid={`dag-edge-${transition.id}`} data-source-id={source.id} data-target-id={target.id} data-source-port={sourcePortType} data-flow-tier={resolvedTier} data-edge-type={transition.edgeType} aria-label={t("flow.dagEdge", `Transition ${transition.triggerEvent}`)}>
       <path d={curve.d} fill="none" stroke="transparent" strokeWidth={HITBOX_STROKE_WIDTH} style={{ cursor: "pointer", pointerEvents: "stroke" }} onClick={handleClick} />
       <path d={curve.d} fill="none" stroke={isSelected ? "var(--action-primary)" : edgeStyle.strokeColor} strokeWidth={isSelected ? "2.5" : "1.8"} strokeDasharray={edgeStyle.strokeDasharray} markerEnd={edgeStyle.markerId} style={{ pointerEvents: "none" }} />
       {displayLabel && (

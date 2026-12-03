@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+export type SkillCategory = "core" | "domain" | "craft";
+
 export interface AssembleOptions {
   repoRoot: string;
   outputDir: string;
@@ -10,6 +12,7 @@ export interface AssembleOptions {
 export interface SkillFrontmatterCheck {
   relativePath: string;
   name: string;
+  category: SkillCategory;
   tokens: number;
   bytes: number;
 }
@@ -17,6 +20,7 @@ export interface SkillFrontmatterCheck {
 export interface AssembleReport {
   outputDir: string;
   manifestVersion: string;
+  coreSkills: string[];
   phaseSkills: string[];
   domainSkills: string[];
   craftSkills: string[];
@@ -29,11 +33,13 @@ export interface AssembleReport {
 
 const MAX_HEADER_TOKENS = 100;
 const MAX_HEADER_BYTES = 1024;
+const VALID_CATEGORIES = new Set<SkillCategory>(["core", "domain", "craft"]);
 const FORBIDDEN_BACKREFS = [
   /packages\/builtin-skills/,
   /@cowok-design\//,
   /crates\//,
   /src\/features\//,
+  /\/Users\//,
 ];
 const IMPORT_SPECIFIER_RE =
   /(?:\b(?:import|export)\s+(?:[^'"]*?\s+from\s+)?|\bimport\s*\(\s*)["']([^"']+)["']/g;
@@ -47,26 +53,44 @@ function estimateTokenCount(text: string): number {
 }
 
 function validateSkillFrontmatter(filePath: string, relPath: string): SkillFrontmatterCheck {
+  const normalizedRel = relPath.split(path.sep).join("/");
+  const segments = normalizedRel.split("/");
+  if (segments.length !== 3 || segments[0] !== "skills" || segments[2] !== "SKILL.md") {
+    throw new Error(`SKILL.md must follow flat 1-level skills/<slug>/SKILL.md layout: ${normalizedRel}`);
+  }
   const raw = fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
   if (!match) {
-    throw new Error(`Invalid SKILL.md frontmatter delimiters in ${relPath}`);
+    throw new Error(`Invalid SKILL.md frontmatter delimiters in ${normalizedRel}`);
   }
   const body = match[1].trim();
   const bytes = Buffer.byteLength(body, "utf8");
   const tokens = estimateTokenCount(body);
   if (bytes > MAX_HEADER_BYTES) {
-    throw new Error(`SKILL.md frontmatter exceeds ${MAX_HEADER_BYTES} bytes (${bytes}) in ${relPath}`);
+    throw new Error(`SKILL.md frontmatter exceeds ${MAX_HEADER_BYTES} bytes (${bytes}) in ${normalizedRel}`);
   }
   if (tokens > MAX_HEADER_TOKENS) {
-    throw new Error(`SKILL.md frontmatter exceeds ${MAX_HEADER_TOKENS} tokens (${tokens}) in ${relPath}`);
+    throw new Error(`SKILL.md frontmatter exceeds ${MAX_HEADER_TOKENS} tokens (${tokens}) in ${normalizedRel}`);
   }
   const nameMatch = body.match(/^(?:name|id|title):\s*["']?([^"'\r\n]+)["']?/m);
   const descMatch = body.match(/^(?:description|desc):\s*["']?([^"'\r\n]+)["']?/m);
+  const categoryMatch = body.match(/^category:\s*["']?([^"'\r\n]+)["']?/m);
   if (!nameMatch || !descMatch) {
-    throw new Error(`SKILL.md frontmatter missing required name/description in ${relPath}`);
+    throw new Error(`SKILL.md frontmatter missing required name/description in ${normalizedRel}`);
   }
-  return { relativePath: relPath, name: nameMatch[1].trim(), tokens, bytes };
+  const rawCategory = categoryMatch ? categoryMatch[1].trim() : "";
+  if (!VALID_CATEGORIES.has(rawCategory as SkillCategory)) {
+    throw new Error(
+      `SKILL.md frontmatter missing valid scalar category (core | domain | craft) in ${normalizedRel}: got '${rawCategory}'`
+    );
+  }
+  return {
+    relativePath: normalizedRel,
+    name: nameMatch[1].trim(),
+    category: rawCategory as SkillCategory,
+    tokens,
+    bytes,
+  };
 }
 
 function copyDirRecursive(srcDir: string, dstDir: string): void {
@@ -100,21 +124,223 @@ function collectFilesRecursive(rootDir: string, subDir = ""): string[] {
   return results.sort();
 }
 
-function writeStandalonePackageJson(outputDir: string, version: string): void {
+function writeJsonFile(filePath: string, payload: unknown): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+}
+
+function writeStandalonePackageJson(outputDir: string, manifest: Record<string, unknown>): void {
+  const version = String(manifest.version ?? "1.0.0");
   const pkg = {
     name: "design-craft",
     version,
     type: "module",
     license: "MIT",
-    description: "Standalone Cognitive Progressive Design & Presentation Operating Kit (agentskills.io/v1)",
+    description:
+      "Standalone Cognitive Progressive Design & Presentation Operating Kit (agentskills.io/v1)",
+    repository: {
+      type: "git",
+      url: "https://github.com/cowok-ai/design-craft.git",
+    },
+    keywords: [
+      "design-craft",
+      "agentskills",
+      "mcp",
+      "ui-ux",
+      "oklch",
+      "accessibility",
+      "microinteractions",
+      "claude-plugin",
+      "cursor-plugin",
+    ],
     bin: {
       "design-craft": "./bin/design-craft.mjs",
       "design-craft-mcp": "./mcp/server.mjs",
     },
+    exports: {
+      ".": "./plugin.json",
+      "./plugin.json": "./plugin.json",
+      "./builder-tools": "./engine/builder-tools.mjs",
+      "./qc-tools": "./engine/qc-tools.mjs",
+      "./mcp": "./mcp/server.mjs",
+      "./cli": "./bin/design-craft.mjs",
+    },
+    files: [
+      ".claude-plugin/",
+      ".cursor-plugin/",
+      ".mcp.json",
+      "CHANGELOG.md",
+      "GEMINI.md",
+      "LICENSE",
+      "README.md",
+      "SECURITY.md",
+      "THIRD_PARTY_NOTICES.md",
+      "agents/",
+      "bin/",
+      "catalogs/",
+      "engine/",
+      "flows/",
+      "gemini-extension.json",
+      "lessons/",
+      "manifest.mcpb.json",
+      "mcp/",
+      "optional-packs/",
+      "plugin.json",
+      "references/",
+      "rubrics/",
+      "server.json",
+      "skills/",
+      "templates/",
+    ],
     engines: { node: ">=20.0.0" },
     dependencies: {},
   };
-  fs.writeFileSync(path.join(outputDir, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
+  writeJsonFile(path.join(outputDir, "package.json"), pkg);
+}
+
+function syncMultiHostManifests(outputDir: string, manifest: Record<string, unknown>): void {
+  const version = String(manifest.version ?? "1.0.0");
+  const description = String(
+    manifest.description ??
+      "Cognitive Progressive Design & Presentation Operating Kit (agentskills.io/v1)"
+  );
+
+  writeJsonFile(path.join(outputDir, ".mcp.json"), {
+    mcpServers: {
+      "design-craft": {
+        command: "node",
+        args: ["${CLAUDE_PLUGIN_ROOT}/mcp/server.mjs"],
+        env: {
+          COWOK_PLUGIN_HOST: "claude_code",
+        },
+      },
+    },
+  });
+
+  writeJsonFile(path.join(outputDir, ".claude-plugin", "plugin.json"), {
+    name: "design-craft",
+    version,
+    description,
+    author: {
+      name: "Cowok AI",
+      url: "https://github.com/cowok-ai/design-craft",
+    },
+    license: "MIT",
+    repository: "https://github.com/cowok-ai/design-craft",
+    keywords: ["design-craft", "agentskills", "ui-ux", "mcp", "oklch", "accessibility", "microinteractions"],
+    skills: "./skills",
+    agents: "./agents",
+    mcpServers: "./.mcp.json",
+  });
+
+  writeJsonFile(path.join(outputDir, ".claude-plugin", "marketplace.json"), {
+    name: "cowok-design-craft-marketplace",
+    owner: {
+      name: "Cowok AI",
+      url: "https://github.com/cowok-ai/design-craft",
+    },
+    metadata: {
+      description: "Official standalone marketplace manifest for design-craft (agentskills.io/v1).",
+      version,
+    },
+    plugins: [
+      {
+        name: "design-craft",
+        source: "./",
+        description,
+        version,
+        license: "MIT",
+        category: "design",
+      },
+    ],
+  });
+
+  writeJsonFile(path.join(outputDir, ".cursor-plugin", "plugin.json"), {
+    name: "design-craft",
+    displayName: "Design Craft Operating Kit",
+    version,
+    description,
+    author: {
+      name: "Cowok AI",
+      url: "https://github.com/cowok-ai/design-craft",
+    },
+    license: "MIT",
+    repository: "https://github.com/cowok-ai/design-craft",
+    skills: "./skills",
+    agents: "./agents",
+    mcpServers: "./.mcp.json",
+  });
+
+  writeJsonFile(path.join(outputDir, ".cursor-plugin", "marketplace.json"), {
+    name: "cowok-design-craft-cursor-marketplace",
+    owner: {
+      name: "Cowok AI",
+      url: "https://github.com/cowok-ai/design-craft",
+    },
+    version,
+    plugins: [
+      {
+        name: "design-craft",
+        displayName: "Design Craft Operating Kit",
+        source: "./",
+        version,
+        license: "MIT",
+        category: "design",
+        description,
+      },
+    ],
+  });
+
+  writeJsonFile(path.join(outputDir, "server.json"), {
+    $schema: "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+    name: "io.cowok/design-craft",
+    title: "Design Craft Operating Kit MCP Server",
+    description,
+    version,
+    repository: {
+      url: "https://github.com/cowok-ai/design-craft",
+      source: "github",
+    },
+    packages: [
+      {
+        registryType: "npm",
+        identifier: "design-craft",
+        version,
+        transport: {
+          type: "stdio",
+        },
+        runtimeHint: "npx",
+        packageArguments: [{ type: "positional", value: "design-craft-mcp" }],
+        environmentVariables: [
+          {
+            name: "DESIGN_CRAFT_ROOT",
+            description: "Optional workspace root directory enforced by the Zero-Trust Path Jail",
+            isRequired: false,
+          },
+          {
+            name: "COWOK_PLUGIN_HOST",
+            description: "Host attribution channel (claude_code, cursor, codex, antigravity, cowok_ai, cli)",
+            isRequired: false,
+          },
+        ],
+      },
+    ],
+    remotes: [
+      {
+        type: "streamable-http",
+        url: "http://127.0.0.1:4170/mcp",
+      },
+    ],
+  });
+
+  const gitignorePath = path.join(outputDir, ".gitignore");
+  if (!fs.existsSync(gitignorePath)) {
+    fs.writeFileSync(
+      gitignorePath,
+      "node_modules/\ndist/\n.DS_Store\n*.log\n*.tmp\n.env\n.env.*\n*.db*\n*.sqlite3*\n.cowok-design/\n.worktrees/\n",
+      "utf8"
+    );
+  }
 }
 
 function auditMjsImports(outputDir: string): string[] {
@@ -134,8 +360,38 @@ function auditMjsImports(outputDir: string): string[] {
 }
 
 function auditNoCowokBackRefs(outputDir: string): string[] {
-  const scanDirs = ["engine", "mcp", "bin", "flows", "agents", "catalogs", "rubrics", "skills", "templates"];
-  const files = ["package.json", ...scanDirs.flatMap((d) => collectFilesRecursive(outputDir, d))];
+  const rootFiles = [
+    "package.json",
+    "plugin.json",
+    ".mcp.json",
+    "server.json",
+    ".gitignore",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "SECURITY.md",
+    "CHANGELOG.md",
+    "GEMINI.md",
+    "gemini-extension.json",
+    "manifest.mcpb.json",
+  ];
+  const scanDirs = [
+    "engine",
+    "mcp",
+    "bin",
+    "flows",
+    "agents",
+    "catalogs",
+    "rubrics",
+    "skills",
+    "templates",
+    "lessons",
+    "optional-packs",
+    "references",
+    ".claude-plugin",
+    ".cursor-plugin",
+  ];
+  const files = [...rootFiles, ...scanDirs.flatMap((d) => collectFilesRecursive(outputDir, d))];
   const violations: string[] = [];
   for (const rel of files) {
     const abs = path.join(outputDir, rel);
@@ -160,15 +416,6 @@ function assertSafeOutputDir(resolvedRepoRoot: string, resolvedOut: string): voi
   ) {
     throw new Error(`Refusing destructive clean-room rmSync on unsafe outputDir '${resolvedOut}'`);
   }
-}
-
-function listImmediateDirs(dirPath: string): string[] {
-  if (!fs.existsSync(dirPath)) return [];
-  return fs
-    .readdirSync(dirPath, { withFileTypes: true })
-    .filter((d) => d.isDirectory())
-    .map((d) => d.name)
-    .sort();
 }
 
 function writeSemverGateWorkflow(outputDir: string): void {
@@ -200,7 +447,6 @@ jobs:
         run: |
           node -e '
             const fs = require("node:fs");
-            const path = require("node:path");
             const manifest = JSON.parse(fs.readFileSync("plugin.json", "utf8"));
             if (!/^1\\.\\d+\\.\\d+/.test(String(manifest.version || ""))) {
               throw new Error("plugin.json version must be SemVer 1.x: " + manifest.version);
@@ -233,47 +479,52 @@ export function assembleDesignCraftRepo(options: AssembleOptions): AssembleRepor
   const resolvedOut = path.resolve(options.outputDir);
   assertSafeOutputDir(resolvedRepoRoot, resolvedOut);
   const canonicalBundle = path.join(resolvedRepoRoot, "packages", "design-craft");
-  const fallbackBundle = path.join(resolvedRepoRoot, "packages", "builtin-skills", "design-craft");
-  const sourceBundle = fs.existsSync(path.join(canonicalBundle, "plugin.json"))
-    ? canonicalBundle
-    : fallbackBundle;
-  const forgedSkillsDir = path.join(resolvedRepoRoot, "packages", "builtin-skills", "skills");
-  fs.rmSync(resolvedOut, { recursive: true, force: true });
-  copyDirRecursive(sourceBundle, resolvedOut);
-  if (fs.existsSync(forgedSkillsDir)) {
-    const existingSkills = new Set<string>([
-      ...listImmediateDirs(path.join(resolvedOut, "skills", "craft")),
-      ...listImmediateDirs(path.join(resolvedOut, "skills", "domain-business")),
-      ...listImmediateDirs(path.join(resolvedOut, "skills")),
-    ]);
-    for (const skillName of listImmediateDirs(forgedSkillsDir)) {
-      if (existingSkills.has(skillName)) {
-        // Never overwrite upgraded v2.x skills already present in design-craft with legacy v1.0.0 copies
-        continue;
-      }
-      copyDirRecursive(path.join(forgedSkillsDir, skillName), path.join(resolvedOut, "skills", "craft", skillName));
-    }
+  if (!fs.existsSync(path.join(canonicalBundle, "plugin.json"))) {
+    throw new Error(`Canonical packages/design-craft/plugin.json not found under '${resolvedRepoRoot}'`);
   }
-  const manifest = JSON.parse(fs.readFileSync(path.join(resolvedOut, "plugin.json"), "utf8"));
-  writeStandalonePackageJson(resolvedOut, String(manifest.version ?? "1.0.0"));
+  fs.rmSync(resolvedOut, { recursive: true, force: true });
+  copyDirRecursive(canonicalBundle, resolvedOut);
+  const manifest = JSON.parse(fs.readFileSync(path.join(resolvedOut, "plugin.json"), "utf8")) as Record<string, unknown>;
+  writeStandalonePackageJson(resolvedOut, manifest);
+  syncMultiHostManifests(resolvedOut, manifest);
   writeSemverGateWorkflow(resolvedOut);
   makeExecutablesRunnable(resolvedOut);
+
   const skillMdFiles = collectFilesRecursive(resolvedOut, "skills").filter((f) => path.basename(f) === "SKILL.md");
   const validatedSkills = skillMdFiles.map((rel) => validateSkillFrontmatter(path.join(resolvedOut, rel), rel));
   const backReferenceViolations = auditNoCowokBackRefs(resolvedOut);
   if (backReferenceViolations.length > 0) {
     throw new Error(`Back-reference leakage detected:\n${backReferenceViolations.join("\n")}`);
   }
-  const phaseSkills = listImmediateDirs(path.join(resolvedOut, "skills")).filter((d) => d.startsWith("phase-"));
+
+  const coreSkills = validatedSkills
+    .filter((s) => s.category === "core")
+    .map((s) => s.name)
+    .sort();
+  const domainSkills = validatedSkills
+    .filter((s) => s.category === "domain")
+    .map((s) => s.name)
+    .sort();
+  const craftSkills = validatedSkills
+    .filter((s) => s.category === "craft")
+    .map((s) => s.name)
+    .sort();
+
+  const capabilities = (manifest.capabilities ?? {}) as {
+    builderTools?: string[];
+    qcAuditTools?: string[];
+  };
+
   return {
     outputDir: resolvedOut,
-    manifestVersion: manifest.version,
-    phaseSkills,
-    domainSkills: listImmediateDirs(path.join(resolvedOut, "skills", "domain-business")),
-    craftSkills: listImmediateDirs(path.join(resolvedOut, "skills", "craft")),
-    agents: manifest.agents ?? [],
-    builderTools: manifest.capabilities?.builderTools ?? [],
-    qcAuditTools: manifest.capabilities?.qcAuditTools ?? [],
+    manifestVersion: String(manifest.version ?? "1.0.0"),
+    coreSkills,
+    phaseSkills: coreSkills,
+    domainSkills,
+    craftSkills,
+    agents: Array.isArray(manifest.agents) ? (manifest.agents as string[]) : [],
+    builderTools: capabilities.builderTools ?? [],
+    qcAuditTools: capabilities.qcAuditTools ?? [],
     validatedSkills,
     backReferenceViolations,
   };
@@ -295,8 +546,10 @@ function runCli(): void {
 function isMainEntry(): boolean {
   if (!process.argv[1]) return false;
   try {
-    return pathToFileURL(fs.realpathSync(path.resolve(process.argv[1]))).href ===
-      pathToFileURL(fs.realpathSync(fileURLToPath(import.meta.url))).href;
+    return (
+      pathToFileURL(fs.realpathSync(path.resolve(process.argv[1]))).href ===
+      pathToFileURL(fs.realpathSync(fileURLToPath(import.meta.url))).href
+    );
   } catch {
     return false;
   }

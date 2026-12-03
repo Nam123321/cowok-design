@@ -1,7 +1,11 @@
 // @story 04.1, 04.2
 // @implements AC-01, AC-02, AC-06
+import crypto from "node:crypto";
+import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
 import { issueBffLoopbackSession } from "./api-guard.ts";
+import { resolveWorkspaceRoot } from "./daemon-client.ts";
 import { LocalSessionBootstrapInputSchema } from "./validations/harness-daemon.ts";
 import {
   HTTP_BAD_REQUEST,
@@ -93,6 +97,31 @@ function authorizeBootstrapAccess(
   return { effectiveRole, requestedTenant };
 }
 
+function verifyDaemonSignedBootProof(suppliedQaNonce: string, suppliedCap: string): boolean {
+  if (!suppliedQaNonce || !suppliedCap) return false;
+  try {
+    const lockPath = path.join(resolveWorkspaceRoot(), ".cowok-design", "daemon.lock");
+    if (!fs.existsSync(lockPath) || fs.lstatSync(lockPath).isSymbolicLink()) return false;
+    const parsed = JSON.parse(fs.readFileSync(lockPath, "utf8")) as { daemon_nonce?: unknown };
+    const daemonNonce = typeof parsed.daemon_nonce === "string" ? parsed.daemon_nonce.trim() : "";
+    if (!daemonNonce) return false;
+    const expectedSig = crypto.createHmac("sha256", daemonNonce).update(suppliedCap).digest("hex");
+    return timingSafeMatch(suppliedQaNonce, expectedSig);
+  } catch {
+    return false;
+  }
+}
+
+function isValidQaCapabilityHeader(req: IncomingMessage, suppliedCap: string): boolean {
+  const suppliedQaNonce = singleHeader(req.headers["x-iwish-qa-nonce"]);
+  if (!suppliedQaNonce) return false;
+  const configuredQaNonce = process.env.COWOK_QA_NONCE?.trim() || "";
+  if (configuredQaNonce.length > 0 && timingSafeMatch(suppliedQaNonce, configuredQaNonce)) {
+    return true;
+  }
+  return verifyDaemonSignedBootProof(suppliedQaNonce, suppliedCap);
+}
+
 function checkHumanWorkbenchProof(req: IncomingMessage, effectiveRole: "viewer" | "editor" | "admin"): boolean {
   const hasDaemonNonceProof = req.headers["x-cowok-daemon-nonce"] !== undefined;
   if (hasDaemonNonceProof || isAuthorizedAdminBearer(req.headers.authorization) || effectiveRole === "viewer") {
@@ -100,11 +129,8 @@ function checkHumanWorkbenchProof(req: IncomingMessage, effectiveRole: "viewer" 
   }
   const suppliedCap = singleHeader(req.headers["x-cowok-boot-cap"]);
   const sfs = singleHeader(req.headers["sec-fetch-site"]);
-  const qaNonceAllowed = process.env.NODE_ENV === "test" || process.env.VITEST === "true";
-  const qaNonce = qaNonceAllowed ? process.env.COWOK_QA_NONCE?.trim() || "" : "";
-  const suppliedQaNonce = singleHeader(req.headers["x-iwish-qa-nonce"]);
   const hasCookieOrQa =
-    isValidWorkbenchCookie(req, suppliedCap) || (qaNonce.length > 0 && timingSafeMatch(suppliedQaNonce, qaNonce));
+    isValidWorkbenchCookie(req, suppliedCap) || isValidQaCapabilityHeader(req, suppliedCap);
   return isValidBootCapHeader(suppliedCap) && sfs === "same-origin" && hasCookieOrQa;
 }
 

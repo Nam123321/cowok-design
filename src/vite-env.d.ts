@@ -9,3 +9,9 @@ declare module "*.svg" {
   const src: string;
   export default src;
 }
+
+interface Window {
+  __COWOK_BOOTSTRAP__?: {
+    defaultProjectId?: string;
+  };
+}

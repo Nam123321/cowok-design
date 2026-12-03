@@ -177,6 +177,8 @@ pub struct ChatSessionDto {
     pub title: String,
     #[serde(default = "default_session_entry_kind")]
     pub entry_kind: String,
+    #[serde(default)]
+    pub is_pinned: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -871,10 +873,10 @@ pub(super) async fn handle_list_chat_sessions(
         .map_err(map_error_to_response)?;
     let mut stmt = conn
         .prepare(
-            "SELECT id, project_id, title, entry_kind, created_at, updated_at
+            "SELECT id, project_id, title, entry_kind, COALESCE(is_pinned, 0), created_at, updated_at
              FROM chat_sessions
              WHERE project_id = ?1 AND id NOT LIKE 'audit-sess-%' AND length(id) = 36
-             ORDER BY updated_at DESC",
+             ORDER BY COALESCE(is_pinned, 0) DESC, updated_at DESC",
         )
         .map_err(|e| {
             map_error_to_response(HarnessError::ValidationFailed {
@@ -888,8 +890,9 @@ pub(super) async fn handle_list_chat_sessions(
             let pid_str: String = row.get(1)?;
             let title: String = row.get(2)?;
             let entry_kind: String = row.get(3)?;
-            let cr: i64 = row.get(4)?;
-            let up: i64 = row.get(5)?;
+            let pinned_int: i64 = row.get(4)?;
+            let cr: i64 = row.get(5)?;
+            let up: i64 = row.get(6)?;
             let id = Uuid::parse_str(&id_str).map_err(|e| {
                 rusqlite::Error::FromSqlConversionFailure(
                     0,
@@ -909,6 +912,7 @@ pub(super) async fn handle_list_chat_sessions(
                 project_id: pid,
                 title,
                 entry_kind,
+                is_pinned: pinned_int != 0,
                 created_at: cr,
                 updated_at: up,
             })
@@ -982,6 +986,7 @@ pub(super) async fn handle_create_chat_session(
             project_id,
             title,
             entry_kind,
+            is_pinned: false,
             created_at: now_ms,
             updated_at: now_ms,
         }),
@@ -1013,7 +1018,7 @@ pub(super) async fn handle_get_chat_session(
 
     let session = conn
         .query_row(
-            "SELECT id, project_id, title, entry_kind, created_at, updated_at
+            "SELECT id, project_id, title, entry_kind, COALESCE(is_pinned, 0), created_at, updated_at
              FROM chat_sessions WHERE id = ?1 AND project_id = ?2",
             params![session_id.to_string(), project_id.to_string()],
             |row| {
@@ -1021,13 +1026,15 @@ pub(super) async fn handle_get_chat_session(
                 let pid_str: String = row.get(1)?;
                 let title: String = row.get(2)?;
                 let entry_kind: String = row.get(3)?;
-                let cr: i64 = row.get(4)?;
-                let up: i64 = row.get(5)?;
+                let pinned_int: i64 = row.get(4)?;
+                let cr: i64 = row.get(5)?;
+                let up: i64 = row.get(6)?;
                 Ok(ChatSessionDto {
                     id: Uuid::parse_str(&id_str).unwrap_or(session_id),
                     project_id: Uuid::parse_str(&pid_str).unwrap_or(project_id),
                     title,
                     entry_kind,
+                    is_pinned: pinned_int != 0,
                     created_at: cr,
                     updated_at: up,
                 })
@@ -1097,20 +1104,22 @@ pub(super) async fn handle_update_chat_session(
         }));
     }
 
-    let (created_at, entry_kind): (i64, String) = retry_on_busy("load_updated_session", || {
-        conn.query_row(
-            "SELECT created_at, entry_kind FROM chat_sessions WHERE id = ?1 AND project_id = ?2",
-            params![session_id.to_string(), project_id.to_string()],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-    })
-    .map_err(map_error_to_response)?;
+    let (created_at, entry_kind, pinned_int): (i64, String, i64) =
+        retry_on_busy("load_updated_session", || {
+            conn.query_row(
+                "SELECT created_at, entry_kind, COALESCE(is_pinned, 0) FROM chat_sessions WHERE id = ?1 AND project_id = ?2",
+                params![session_id.to_string(), project_id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+        })
+        .map_err(map_error_to_response)?;
 
     Ok(Json(ChatSessionDto {
         id: session_id,
         project_id,
         title,
         entry_kind,
+        is_pinned: pinned_int != 0,
         created_at,
         updated_at: now_ms,
     }))

@@ -22,9 +22,7 @@ use spec_registry::locks::{
 use spec_registry::reverse_sync::{
     list_component_patterns, ComponentPatternDto, SsotComponentsPage,
 };
-use spec_registry::skill_router::{
-    CachePreservingSkillRouter, DynamicSkillEntry, SkillRouteCommand, SkillRouteOutcome,
-};
+use spec_registry::skill_router::{SkillRouteCommand, SkillRouteOutcome};
 use uuid::Uuid;
 
 use super::legacy_specs::{constant_time_eq, verify_anti_idor_with_caller};
@@ -99,9 +97,16 @@ fn default_export_formats() -> Vec<String> {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct HttpSkillRouteRequest {
-    project_id: String,
-    intent_summary: String,
-    portal_id: String,
+    #[serde(default)]
+    project_id: Option<String>,
+    #[serde(default)]
+    intent_summary: Option<String>,
+    #[serde(default)]
+    query: Option<String>,
+    #[serde(default)]
+    portal_id: Option<String>,
+    #[serde(default)]
+    surface: Option<String>,
     #[serde(default)]
     requested_slugs: Option<Vec<String>>,
     #[serde(default = "default_max_spine")]
@@ -1039,64 +1044,82 @@ pub(crate) async fn handle_route_skills(
         }
     };
 
-    let scope =
-        match resolve_project_scope(&state, &req.project_id, &headers, verified, &request_id) {
-            Ok(s) => s,
-            Err(resp) => return resp,
-        };
+    let effective_intent = req
+        .intent_summary
+        .as_deref()
+        .or(req.query.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let Some(intent_summary) = effective_intent else {
+        return error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_REQUEST",
+            "intentSummary or query is required",
+            Some("intentSummary".to_string()),
+            None,
+            request_id,
+        );
+    };
+
+    let effective_portal = match req
+        .portal_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(p) => p.to_string(),
+        None => match req.surface.as_deref().map(str::trim) {
+            Some("landing") => "MarketingWeb".to_string(),
+            Some("presentation") => "Presentation".to_string(),
+            _ => "DeveloperPortal".to_string(),
+        },
+    };
+
+    let (tenant_id, is_superadmin, catalog_project_id, cmd_project_id) = match req.project_id {
+        Some(pid) => {
+            let scope = match resolve_project_scope(&state, &pid, &headers, verified, &request_id) {
+                Ok(s) => s,
+                Err(resp) => return resp,
+            };
+            (scope.tenant_id, scope.is_superadmin, Some(pid.clone()), pid)
+        }
+        None => {
+            let is_super = (matches!(verified.kind, LegacyAuthKind::Bearer)
+                && crate::daemon_auth::is_valid_superadmin_bearer(&headers))
+                || crate::daemon_auth::is_valid_superadmin_bearer(&headers);
+            let tid = if verified.principal.tenant_id.trim().is_empty() {
+                "local-default".to_string()
+            } else {
+                verified.principal.tenant_id.clone()
+            };
+            (tid, is_super, None, "global".to_string())
+        }
+    };
+
     if let Err(resp) =
-        enforce_portal_role_guard(&headers, &req.portal_id, scope.is_superadmin, &request_id)
+        enforce_portal_role_guard(&headers, &effective_portal, is_superadmin, &request_id)
     {
         return resp;
     }
 
     let cmd = SkillRouteCommand {
-        project_id: req.project_id.clone(),
-        intent_summary: req.intent_summary.clone(),
-        portal_id: req.portal_id,
+        project_id: cmd_project_id,
+        intent_summary,
+        portal_id: effective_portal,
         requested_slugs: req.requested_slugs,
         max_spine_tokens: req.max_spine_tokens,
     };
 
     let state_for_blocking = state.clone();
-    let tenant_id = scope.tenant_id;
-    let project_id = req.project_id;
     let blocking_res = tokio::task::spawn_blocking(move || {
-        let catalog =
-            load_or_discover_catalog(&state_for_blocking, &tenant_id, Some(&project_id), false);
-        let auto_selected: Vec<String> = if cmd.requested_slugs.is_none() {
-            catalog
-                .route_skills_multilingual(&cmd.intent_summary, 5)
-                .into_iter()
-                .map(|m| m.skill_id)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let target_slugs: Vec<String> = match &cmd.requested_slugs {
-            Some(list) => list.clone(),
-            None => auto_selected.clone(),
-        };
-        let mut dynamic_entries = Vec::with_capacity(catalog.entries().len());
-        for entry in catalog.entries() {
-            let tier2_body = if target_slugs.iter().any(|s| s.trim() == entry.skill_id) {
-                catalog
-                    .load_tier2_skill_body(&entry.skill_id)
-                    .unwrap_or_else(|_| entry.description.clone())
-            } else {
-                String::new()
-            };
-            dynamic_entries.push(DynamicSkillEntry {
-                slug: entry.skill_id.clone(),
-                tier1_summary: entry.description.clone(),
-                tier2_body,
-            });
-        }
-        CachePreservingSkillRouter::route_with_dynamic_catalog(
-            &cmd,
-            &dynamic_entries,
-            &auto_selected,
-        )
+        let catalog = load_or_discover_catalog(
+            &state_for_blocking,
+            &tenant_id,
+            catalog_project_id.as_deref(),
+            false,
+        );
+        catalog.route_via_skill_router(&cmd)
     })
     .await;
 

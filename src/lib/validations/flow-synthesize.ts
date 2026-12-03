@@ -104,6 +104,8 @@ export const SynthesizedNodeSchema = z
     posX: z.number().int(),
     posY: z.number().int(),
     defaultFixtureId: z.string().min(1),
+    personaDimension: z.string().nullable().optional(),
+    edgeCaseClass: z.string().nullable().optional(),
   })
   .strict();
 export type SynthesizedNode = z.infer<typeof SynthesizedNodeSchema>;
@@ -137,6 +139,26 @@ export const SynthesizedSubstateBindingSchema = z
   .strict();
 export type SynthesizedSubstateBinding = z.infer<typeof SynthesizedSubstateBindingSchema>;
 
+export const TargetPersonaSeedSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+    role: z.string(),
+    primaryGoal: z.string().optional().default(""),
+    provenance: z.string().optional().default("INFERRED"),
+    behavioralDimensions: z.array(z.string()).optional().default([]),
+  })
+  .strict();
+
+export const SurfaceUnknownItemSchema = z
+  .object({
+    id: z.string().min(1),
+    topic: z.string().min(1),
+    provenance: z.string().min(1),
+    prompt: z.string().min(1),
+  })
+  .strict();
+
 export const SynthesizedFlowSummarySchema = z
   .object({
     primaryClusterCount: z.number().int().min(0).max(MAX_CLUSTER_NODES),
@@ -149,6 +171,11 @@ export const SynthesizedFlowSummarySchema = z
     decisionKind: FlowConfidenceKindSchema,
     highestSeverity: FlowSeverityBandSchema,
     simulatedDimensions: z.array(z.string()),
+    activePersonas: z.array(TargetPersonaSeedSchema).optional(),
+    realUserDimensions: z.array(z.string()).optional(),
+    surfacedUnknowns: z.array(SurfaceUnknownItemSchema).optional(),
+    edgeCaseClassesCovered: z.array(z.string()).optional(),
+    offlineFallbackUsed: z.boolean().optional(),
   })
   .strict();
 export type SynthesizedFlowSummary = z.infer<typeof SynthesizedFlowSummarySchema>;

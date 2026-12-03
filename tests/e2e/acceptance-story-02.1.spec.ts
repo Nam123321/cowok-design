@@ -105,8 +105,10 @@ test.describe("Story 02.1 Live Browser Acceptance (HAR + Nonce + Screenshots)", 
       }
     });
 
+    let cleanupToken = "";
     try {
       const sessionToken = await bootEditorSession(page, baseUrl, qaNonce);
+      cleanupToken = sessionToken;
       await page.screenshot({ path: path.join(EVIDENCE_DIR, "screenshot-initial.png"), fullPage: false });
 
       const apiResults = await page.evaluate(
@@ -181,6 +183,7 @@ test.describe("Story 02.1 Live Browser Acceptance (HAR + Nonce + Screenshots)", 
           const histJson = await histResp.json();
 
           return {
+            projectId,
             projStatus: projResp.status,
             firstStatus: firstResp.status,
             firstJson,
@@ -194,6 +197,7 @@ test.describe("Story 02.1 Live Browser Acceptance (HAR + Nonce + Screenshots)", 
         },
         { tok: sessionToken, nonce: qaNonce }
       );
+      expect(apiResults.projectId).toBeTruthy();
 
       expect(apiResults.projStatus).toBe(201);
       expect(apiResults.firstStatus).toBe(200);
@@ -236,6 +240,25 @@ test.describe("Story 02.1 Live Browser Acceptance (HAR + Nonce + Screenshots)", 
       expect(consoleErrors).toEqual([]);
       expect(server500s).toEqual([]);
     } finally {
+      if (cleanupToken) {
+        await page
+          .evaluate(async ({ tok, nonce }) => {
+            const listRes = await fetch("/api/projects", {
+              headers: { Authorization: `Bearer ${tok}`, "X-Cowok-Session-Token": tok, "x-iwish-qa-nonce": nonce, "x-tenant-id": "local-default" },
+            });
+            if (!listRes.ok) return;
+            const projs = (await listRes.json()) as Array<{ id: string; name: string }>;
+            for (const p of projs) {
+              if (p.name === "QA Context Meter Project") {
+                await fetch(`/api/projects/${p.id}`, {
+                  method: "DELETE",
+                  headers: { Authorization: `Bearer ${tok}`, "X-Cowok-Session-Token": tok, "x-iwish-qa-nonce": nonce, "x-tenant-id": "local-default" },
+                }).catch(() => undefined);
+              }
+            }
+          }, { tok: cleanupToken, nonce: qaNonce })
+          .catch(() => undefined);
+      }
       await context.close();
     }
   });

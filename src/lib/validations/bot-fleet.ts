@@ -8,8 +8,8 @@ const MAX_PROVIDER_ID_LEN = 64;
 const MAX_MODEL_ID_LEN = 128;
 const MAX_PROMPT_LEN = 120_000;
 const MIN_TIMEOUT_MS = 500;
-const MAX_TIMEOUT_MS = 120_000;
-const DEFAULT_TIMEOUT_MS = 30_000;
+const MAX_TIMEOUT_MS = 300_000;
+const DEFAULT_TIMEOUT_MS = 240_000;
 const SAFE_SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
 const SAFE_MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/;
 
@@ -18,7 +18,7 @@ export type BotFleetMode = z.infer<typeof BotFleetModeSchema>;
 
 export const BotFleetExecuteRequestSchema = z
   .object({
-    projectId: z.string().uuid(),
+    projectId: z.union([z.string().uuid(), z.literal("")]).nullable().optional(),
     sessionId: z
       .string()
       .trim()
@@ -38,6 +38,9 @@ export const BotFleetExecuteRequestSchema = z
       .regex(SAFE_MODEL_ID_RE, "modelId contains unsupported characters")
       .refine((v) => !v.includes(".."), "modelId must not contain '..'")
       .optional(),
+    reasoningEffort: z
+      .enum(["auto", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"])
+      .optional(),
     prompt: z.string().trim().min(1).max(MAX_PROMPT_LEN),
     timeoutMs: z
       .number()
@@ -49,6 +52,42 @@ export const BotFleetExecuteRequestSchema = z
   .strict();
 
 export type BotFleetExecuteRequest = z.infer<typeof BotFleetExecuteRequestSchema>;
+
+export const ActivatedSkillTraceSchema = z
+  .object({
+    skillId: z.string().min(1),
+    bucket: z.string().min(1),
+    score: z.number(),
+    matchedTerms: z.array(z.string()),
+    tier2Loaded: z.boolean(),
+    tier3RefsLoaded: z.number().int().min(0),
+  })
+  .strict();
+
+export const SkillTraceSummarySchema = z
+  .object({
+    catalogSha256: z.string().min(1),
+    zone1PrefixSha256: z.string().min(1),
+    totalCatalogSkills: z.number().int().min(0),
+    activatedSkills: z.array(ActivatedSkillTraceSchema),
+    tier2LoadedCount: z.number().int().min(0),
+    tier3RefCount: z.number().int().min(0),
+    lessonsLoaded: z.array(z.string()).optional(),
+    historyTurns: z.number().int().min(0),
+    compactionApplied: z.boolean(),
+    promptMode: z.string().min(1),
+  })
+  .strict();
+
+export const ReactTraceStepSchema = z
+  .object({
+    step: z.number().int().min(1),
+    phase: z.enum(["thought", "action", "observation", "verify"]),
+    toolName: z.string().nullable().optional(),
+    summary: z.string(),
+    durationMs: z.number().int().min(0),
+  })
+  .strict();
 
 export const BotFleetExecuteDataSchema = z
   .object({
@@ -68,6 +107,10 @@ export const BotFleetExecuteDataSchema = z
     timedOut: z.boolean(),
     durationMs: z.number().int().min(0),
     executedAt: z.number().int().min(0),
+    skillTrace: SkillTraceSummarySchema.nullable().optional(),
+    reactTrace: z.array(ReactTraceStepSchema).optional(),
+    previewHtml: z.string().nullable().optional(),
+    uiEvents: z.array(z.record(z.unknown())).optional(),
   })
   .strict();
 
@@ -94,7 +137,7 @@ export const CliAdapterStatusSchema = z
     authenticated: z.boolean(),
     sandboxReady: z.boolean(),
     supportsMcpConfig: z.boolean(),
-    defaultModel: z.string().min(1),
+    defaultModel: z.string(),
     status: z.string().min(1),
     authReason: z.string().optional(),
   })

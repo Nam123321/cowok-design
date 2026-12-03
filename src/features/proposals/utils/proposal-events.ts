@@ -3,6 +3,7 @@ import { apiChangeProposal } from "../../../api/change-proposal";
 import type { CreateProposalInput } from "../../../lib/validations/change-proposal";
 
 type ProposalChangeListener = (projectId: string) => void;
+// @transient-algorithm browser UI event subscriber set
 const listeners = new Set<ProposalChangeListener>();
 
 /** Notifies mounted proposal controllers that a project's ChangeProposals changed. */
@@ -28,9 +29,35 @@ function resolveProposalNodeIds(nodeId?: string | null, nodeIds?: string[]): str
   return undefined;
 }
 
+function deriveProposalTargetPath(opts: {
+  targetPath?: string;
+  tabTitle?: string;
+  routePath?: string | null;
+  screenKey?: string | null;
+}): string {
+  const explicit = opts.targetPath?.trim();
+  if (explicit) return explicit;
+  const tabTitle = opts.tabTitle?.trim();
+  if (tabTitle) {
+    return tabTitle.includes("/") ? tabTitle : `src/pages/${tabTitle}`;
+  }
+  const route = opts.routePath?.trim().replace(/^\/+|\/+$/g, "");
+  if (route) {
+    const sanitized = route.replace(/[^a-zA-Z0-9/_-]+/g, "-");
+    return `src/pages/${sanitized}.html`;
+  }
+  const screenKey = opts.screenKey?.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
+  if (screenKey) {
+    return `src/pages/${screenKey}.html`;
+  }
+  return "src/pages/index.html";
+}
+
 export function buildUiChangeProposalInput(opts: {
   prompt: string;
   targetPath?: string;
+  tabTitle?: string;
+  routePath?: string | null;
   nodeId?: string | null;
   nodeIds?: string[];
   screenKey?: string | null;
@@ -41,7 +68,7 @@ export function buildUiChangeProposalInput(opts: {
   const scopeLabel = opts.screenKey?.trim() || opts.nodeId?.trim() || "Batch";
   const cleanPrompt = opts.prompt.trim().replace(/\s+/g, " ");
   const titleSuffix = cleanPrompt.length > MAX_TITLE_LEN ? `${cleanPrompt.slice(0, MAX_TITLE_LEN)}...` : cleanPrompt;
-  const targetPath = opts.targetPath || "src/pages/checkout-app.html";
+  const targetPath = deriveProposalTargetPath(opts);
   const nextHtml =
     opts.updatedHtml?.trim() ||
     [
@@ -84,6 +111,7 @@ export function buildUiChangeProposalInput(opts: {
 export function submitInlineHtmlProposal(opts: {
   projectId?: string;
   tabTitle?: string;
+  routePath?: string | null;
   nodeId?: string | null;
   screenKey?: string | null;
   updatedHtml: string;
@@ -91,13 +119,16 @@ export function submitInlineHtmlProposal(opts: {
 }): void {
   if (!opts.projectId || opts.updatedHtml === opts.previousHtml) return;
   const pid = opts.projectId;
-  const tabTitle = opts.tabTitle || "checkout-app.html";
+  const tabTitle = opts.tabTitle?.trim() || "index.html";
+  const targetPath = tabTitle.includes("/") ? tabTitle : `src/pages/${tabTitle}`;
   void apiChangeProposal
     .createProposal(
       pid,
       buildUiChangeProposalInput({
         prompt: `Inline HTML edit (${tabTitle})`,
-        targetPath: `src/pages/${tabTitle}`,
+        targetPath,
+        tabTitle,
+        routePath: opts.routePath,
         nodeId: opts.nodeId,
         screenKey: opts.screenKey || null,
         updatedHtml: opts.updatedHtml,

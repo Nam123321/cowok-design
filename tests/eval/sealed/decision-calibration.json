@@ -1,0 +1,140 @@
+{
+  "schemaVersion": "1.0.0",
+  "suite": "decision-cascade-3-provider-calibration",
+  "forbiddenFloatTokens": [
+    "logprob",
+    "logit",
+    "softmax",
+    "confidence_float",
+    "raw_score_float",
+    "probability"
+  ],
+  "cases": [
+    {
+      "caseId": "cal-fts5-01",
+      "providerId": "local_fts5",
+      "stage": "DECISION_1",
+      "promptSummary": "Calibrate LOCAL_FTS5_BM25 for DECISION_1",
+      "expectedVerdictLabel": "ACCEPT_ARTIFACT",
+      "expectedConfidenceKind": "ExactMatch",
+      "simulatedResponsePayload": {
+        "cascadeStage": "DECISION_1",
+        "confidenceKind": "ExactMatch",
+        "tierUsed": "LOCAL_FTS5_BM25",
+        "verdictLabel": "ACCEPT_ARTIFACT"
+      }
+    },
+    {
+      "caseId": "cal-fts5-02",
+      "providerId": "local_fts5",
+      "stage": "DECISION_1",
+      "promptSummary": "Calibrate LOCAL_FTS5_BM25 for DECISION_1",
+      "expectedVerdictLabel": "REJECT_ARTIFACT",
+      "expectedConfidenceKind": "ExactMatch",
+      "simulatedResponsePayload": {
+        "cascadeStage": "DECISION_1",
+        "confidenceKind": "ExactMatch",
+        "tierUsed": "LOCAL_FTS5_BM25",
+        "verdictLabel": "REJECT_ARTIFACT"
+      }
+    },
+    {
+      "caseId": "cal-fts5-03",
+      "providerId": "local_fts5",
+      "stage": "RUBRIC_SHIELD",
+      "promptSummary": "Calibrate LOCAL_FTS5_BM25 for RUBRIC_SHIELD",
+      "expectedVerdictLabel": "CANDIDATE_A",
+      "expectedConfidenceKind": "ExactMatch",
+      "simulatedResponsePayload": {
+        "cascadeStage": "RUBRIC_SHIELD",
+        "confidenceKind": "ExactMatch",
+        "tierUsed": "LOCAL_FTS5_BM25",
+        "verdictLabel": "CANDIDATE_A"
+      }
+    },
+    {
+      "caseId": "cal-jev-01",
+      "providerId": "gemini_decision_jev",
+      "stage": "DECISION_2",
+      "promptSummary": "Calibrate GEMINI_DECISION_JEV for DECISION_2",
+      "expectedVerdictLabel": "ESCALATE_HUMAN",
+      "expectedConfidenceKind": "SymbolicHigh",
+      "simulatedResponsePayload": {
+        "cascadeStage": "DECISION_2",
+        "confidenceKind": "SymbolicHigh",
+        "tierUsed": "GEMINI_DECISION_JEV",
+        "verdictLabel": "ESCALATE_HUMAN"
+      }
+    },
+    {
+      "caseId": "cal-jev-02",
+      "providerId": "gemini_decision_jev",
+      "stage": "RUBRIC_SHIELD",
+      "promptSummary": "Calibrate GEMINI_DECISION_JEV for RUBRIC_SHIELD",
+      "expectedVerdictLabel": "CANDIDATE_B",
+      "expectedConfidenceKind": "SymbolicHigh",
+      "simulatedResponsePayload": {
+        "cascadeStage": "RUBRIC_SHIELD",
+        "confidenceKind": "SymbolicHigh",
+        "tierUsed": "GEMINI_DECISION_JEV",
+        "verdictLabel": "CANDIDATE_B"
+      }
+    },
+    {
+      "caseId": "cal-jev-03",
+      "providerId": "gemini_decision_jev",
+      "stage": "DECISION_2",
+      "promptSummary": "Calibrate GEMINI_DECISION_JEV for DECISION_2",
+      "expectedVerdictLabel": "ACCEPT_ARTIFACT",
+      "expectedConfidenceKind": "SymbolicMedium",
+      "simulatedResponsePayload": {
+        "cascadeStage": "DECISION_2",
+        "confidenceKind": "SymbolicMedium",
+        "tierUsed": "GEMINI_DECISION_JEV",
+        "verdictLabel": "ACCEPT_ARTIFACT"
+      }
+    },
+    {
+      "caseId": "cal-mcda-01",
+      "providerId": "deterministic_mcda",
+      "stage": "DECISION_2",
+      "promptSummary": "Calibrate OFFLINE_DETERMINISTIC_MCDA for DECISION_2",
+      "expectedVerdictLabel": "ACCEPT_ARTIFACT",
+      "expectedConfidenceKind": "DeterministicMcda",
+      "simulatedResponsePayload": {
+        "cascadeStage": "DECISION_2",
+        "confidenceKind": "DeterministicMcda",
+        "tierUsed": "OFFLINE_DETERMINISTIC_MCDA",
+        "verdictLabel": "ACCEPT_ARTIFACT"
+      }
+    },
+    {
+      "caseId": "cal-mcda-02",
+      "providerId": "deterministic_mcda",
+      "stage": "RUBRIC_SHIELD",
+      "promptSummary": "Calibrate OFFLINE_DETERMINISTIC_MCDA for RUBRIC_SHIELD",
+      "expectedVerdictLabel": "CANDIDATE_A",
+      "expectedConfidenceKind": "DeterministicMcda",
+      "simulatedResponsePayload": {
+        "cascadeStage": "RUBRIC_SHIELD",
+        "confidenceKind": "DeterministicMcda",
+        "tierUsed": "OFFLINE_DETERMINISTIC_MCDA",
+        "verdictLabel": "CANDIDATE_A"
+      }
+    },
+    {
+      "caseId": "cal-mcda-03",
+      "providerId": "deterministic_mcda",
+      "stage": "DECISION_2",
+      "promptSummary": "Calibrate OFFLINE_DETERMINISTIC_MCDA for DECISION_2",
+      "expectedVerdictLabel": "REJECT_ARTIFACT",
+      "expectedConfidenceKind": "DeterministicMcda",
+      "simulatedResponsePayload": {
+        "cascadeStage": "DECISION_2",
+        "confidenceKind": "DeterministicMcda",
+        "tierUsed": "OFFLINE_DETERMINISTIC_MCDA",
+        "verdictLabel": "REJECT_ARTIFACT"
+      }
+    }
+  ]
+}

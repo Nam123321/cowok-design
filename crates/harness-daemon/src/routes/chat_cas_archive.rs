@@ -232,6 +232,9 @@ pub fn validate_cas_magic_and_ext(
             ("tsv", "text/tab-separated-values")
         }
         "txt" if !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok() => ("txt", "text/plain"),
+        "md" | "markdown" if !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok() => {
+            ("md", "text/markdown")
+        }
         _ => {
             return Err(safe_api_error_response(
                 StatusCode::UNPROCESSABLE_ENTITY,

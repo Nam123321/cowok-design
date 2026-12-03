@@ -332,6 +332,20 @@ fn legacy_epic08_v9_to_v11_slots_rekey_to_v12_to_v14_and_backfill_epic05() {
             (31, spec_registry::pool::V31_MIGRATION_NAME.to_string()),
             (32, spec_registry::pool::V32_MIGRATION_NAME.to_string()),
             (33, spec_registry::pool::V33_MIGRATION_NAME.to_string()),
+            (34, spec_registry::pool::V34_MIGRATION_NAME.to_string()),
+            (35, spec_registry::pool::V35_MIGRATION_NAME.to_string()),
+            (36, spec_registry::pool::V36_MIGRATION_NAME.to_string()),
+            (37, spec_registry::pool::V37_MIGRATION_NAME.to_string()),
+            (38, spec_registry::pool::V38_MIGRATION_NAME.to_string()),
+            (39, spec_registry::pool::V39_MIGRATION_NAME.to_string()),
+            (40, spec_registry::pool::V40_MIGRATION_NAME.to_string()),
+            (41, spec_registry::pool::V41_MIGRATION_NAME.to_string()),
+            (42, spec_registry::pool::V42_MIGRATION_NAME.to_string()),
+            (43, spec_registry::pool::V43_MIGRATION_NAME.to_string()),
+            (44, spec_registry::pool::V44_MIGRATION_NAME.to_string()),
+            (45, spec_registry::pool::V45_MIGRATION_NAME.to_string()),
+            (46, spec_registry::pool::V46_MIGRATION_NAME.to_string()),
+            (47, spec_registry::pool::V47_MIGRATION_NAME.to_string()),
         ]
     );
 }
@@ -478,6 +492,7 @@ fn store_enforces_cas_nonce_replay_and_fenced_cron_lease_reaper() {
         decision_reason: None,
         created_at: 1_000,
         accepted_at: None,
+        applied_count: 0,
     };
     insert_learn_card_tx(&pool, &card, None).expect("insert card");
     let mut accepted = card.clone();

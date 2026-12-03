@@ -85,9 +85,11 @@ export type SsotExportRequest = z.infer<typeof SsotExportRequestSchema>;
 
 export const SkillRouteRequestSchema = z
   .object({
-    projectId: z.string().trim().min(1).max(MAX_ID_LEN),
-    intentSummary: z.string().trim().min(1).max(MAX_INTENT_LEN),
-    portalId: SsotPortalIdSchema,
+    projectId: z.string().trim().min(1).max(MAX_ID_LEN).optional(),
+    intentSummary: z.string().trim().min(1).max(MAX_INTENT_LEN).optional(),
+    query: z.string().trim().min(1).max(MAX_INTENT_LEN).optional(),
+    portalId: SsotPortalIdSchema.optional(),
+    surface: z.enum(["app", "landing", "presentation"]).optional(),
     requestedSlugs: z.array(CraftSkillSlugSchema).max(MAX_CRAFT_SKILLS).optional(),
     maxSpineTokens: z.number().int().min(1).max(MAX_SPINE_TOKENS).default(MAX_SPINE_TOKENS),
   })
@@ -225,8 +227,8 @@ export const SkillRouteResponseSchema = z
     data: z
       .object({
         portalId: SsotPortalIdSchema,
-        spineTokens: z.number().int().min(1).max(MAX_SPINE_TOKENS),
-        selectedSlugs: z.array(CraftSkillSlugSchema),
+        spineTokens: z.number().int().min(0).max(2000),
+        selectedSlugs: z.array(z.string().trim().min(1).max(MAX_ID_LEN)),
         prefixSha256: z.string().length(SHA256_HEX_LEN),
         zone1Spine: z.string().min(1),
         zone2CraftPrefix: z.string(),
@@ -242,6 +244,14 @@ export type SkillRouteResponse = z.infer<typeof SkillRouteResponseSchema>;
 
 export const SsotApiErrorCodeSchema = z.enum([
   "INVALID_REQUEST",
+  "INVALID_ENDPOINT",
+  "VALIDATION_ERROR",
+  "RATE_LIMIT",
+  "AUTH_REQUIRED",
+  "HUMAN_APPROVAL_REQUIRED",
+  "UNSUPPORTED_BYOS_CLI",
+  "CLI_NOT_FOUND",
+  "BYOS_ACCOUNT_NOT_FOUND",
   "UNAUTHORIZED",
   "AUTH_FORBIDDEN",
   "CROSS_PORTAL_LEAK_BLOCKED",
@@ -262,6 +272,7 @@ export const SsotApiErrorCodeSchema = z.enum([
   "PAYLOAD_TOO_LARGE",
   "FORBIDDEN",
   "STORAGE_ERROR",
+  "UPSTREAM_PROVIDER_ERROR",
   "INTERNAL_ERROR",
 ]);
 

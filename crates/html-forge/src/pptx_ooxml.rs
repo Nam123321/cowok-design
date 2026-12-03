@@ -666,7 +666,7 @@ fn build_theme_xml() -> Result<Vec<u8>, ExportBundlerError> {
         ("a:accent1", "2563EB"),
         ("a:accent2", "0EA5E9"),
         ("a:accent3", "10B981"),
-        ("a:accent4", "F59E0B"),
+        ("a:accent4", "6366F1"),
         ("a:accent5", "8B5CF6"),
         ("a:accent6", "EC4899"),
         ("a:hlink", "2563EB"),
@@ -1087,11 +1087,19 @@ fn write_textbox_node(
     let r_ins = padding.right.to_string();
     let t_ins = padding.top.to_string();
     let b_ins = padding.bottom.to_string();
+    let anchor = if (*fill != PptxFill::None || border_color.is_some())
+        && rect.cy <= 64 * crate::pptx_ir::EMU_PER_PX
+    {
+        "ctr"
+    } else {
+        "t"
+    };
     write_start_el(
         w,
         "a:bodyPr",
         &[
             ("wrap", "square"),
+            ("anchor", anchor),
             ("lIns", &l_ins),
             ("tIns", &t_ins),
             ("rIns", &r_ins),
@@ -1499,4 +1507,20 @@ pub fn encode_base64(input: &[u8]) -> String {
         i += 3;
     }
     out
+}
+
+#[cfg(test)]
+mod t7_theme_tests {
+    use super::*;
+
+    #[test]
+    fn t7_theme_xml_has_no_hardcoded_amber_f59e0b() {
+        let theme_bytes = build_theme_xml().expect("theme xml builds");
+        let theme_str = String::from_utf8(theme_bytes).expect("utf8");
+        assert!(
+            !theme_str.to_ascii_uppercase().contains("F59E0B"),
+            "theme1.xml must not hardcode amber F59E0B: {theme_str}"
+        );
+        assert!(theme_str.contains("6366F1"));
+    }
 }

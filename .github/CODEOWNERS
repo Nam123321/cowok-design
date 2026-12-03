@@ -1,0 +1,16 @@
+# Default repository maintainers
+* @cowok-design/maintainers
+
+# Rust Core Harness & SQLite WAL Migrations
+/crates/ @cowok-design/rust-core
+/crates/spec-registry/migrations/ @cowok-design/rust-core @cowok-design/security
+/crates/plugin-host/ @cowok-design/rust-core @cowok-design/security
+
+# Standalone design-craft Plugin & MCP Kit
+/packages/design-craft/ @cowok-design/design-craft
+
+# Security, Packaging & Release Workflows
+/SECURITY.md @cowok-design/security
+/.github/ @cowok-design/maintainers @cowok-design/security
+/scripts/verify-release-no-superadmin.mjs @cowok-design/security
+/scripts/verify-github-repo-packaging.mjs @cowok-design/maintainers @cowok-design/security

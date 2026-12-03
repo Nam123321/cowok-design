@@ -1,6 +1,7 @@
 // @story 07.1
 // @implements AC-01, AC-02, AC-03, AC-04
-use std::sync::{Arc, OnceLock};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::{
     body::Bytes,
@@ -11,13 +12,16 @@ use axum::{
     Json, Router,
 };
 use chrono::Utc;
-use domain::HarnessError;
+use constraint_engine::spec_compiler::SpecConstraintCompiler;
+use domain::{CanonicalSpecKey, HarnessError};
 use html_forge::visual_qc::{
     apply_agent_structural_patch, apply_deterministic_lint_fix, audit_e2e_flow_completeness,
-    compute_layout_sha1, discover_local_chromium_binary, CdpBreakerStatus,
-    DeterministicLintFixResult, DomGeometryNode, FlowAuditEdge, FlowAuditNode,
-    FlowCompletenessReport, PooledCdpEvaluator, QcIssue, QcTargetKind, QcVerdict,
-    VisualQcEvalInput, CANONICAL_APP_VIEWPORTS, DEFAULT_SSIM_PASS_THRESHOLD, MAX_AUTOFIX_ATTEMPTS,
+    compute_layout_sha1, discover_local_chromium_binary, has_interactive_controls_in_html,
+    BoundedDomExecutionProbe, CdpBreakerStatus, DeterministicLintFixResult,
+    DomExecutionProbeResult, DomGeometryNode, DomProbeControlObservation, DynamicRuleVerdict,
+    FlowAuditEdge, FlowAuditNode, FlowCompletenessReport, PooledCdpEvaluator, QcIssue,
+    QcTargetKind, QcVerdict, VisualQcEvalInput, CANONICAL_APP_VIEWPORTS,
+    DEFAULT_SSIM_PASS_THRESHOLD, MAX_AUTOFIX_ATTEMPTS,
 };
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -25,7 +29,12 @@ use sha2::{Digest, Sha256};
 use spec_registry::retry_on_busy;
 use uuid::Uuid;
 
+use super::decision::execute_workflow_decision_cascade_and_audit;
 use super::legacy_specs::verify_anti_idor_with_caller;
+use super::support_telemetry::{
+    classify_visibility_bucket, record_harness_usage_events_nonblocking, HarnessSessionDiagDelta,
+    HarnessUsageEventInput,
+};
 use super::DaemonAppState;
 use crate::daemon_auth::{is_valid_superadmin_bearer, LegacyAuthKind, VerifiedLegacyIngress};
 
@@ -35,7 +44,65 @@ const MAX_HTML_LEN: usize = 512 * 1024;
 pub const V26_FALLBACK_DDL: &str =
     include_str!("../../../spec-registry/migrations/V26__story_07_1_qc_gate_runs.sql");
 
+const INTERACTIVE_QC_CACHE_CAP: usize = 2048;
+
+#[derive(Default)]
+struct BoundedInteractiveQcCache {
+    next_tick: u64,
+    entries: HashMap<String, (u64, DomExecutionProbeResult)>,
+}
+
+impl BoundedInteractiveQcCache {
+    fn insert(&mut self, key: String, val: DomExecutionProbeResult) {
+        self.next_tick = self.next_tick.wrapping_add(1);
+        let tick = self.next_tick;
+        if !self.entries.contains_key(&key) && self.entries.len() >= INTERACTIVE_QC_CACHE_CAP {
+            // Evict the oldest half by last-access tick instead of wiping the entire cache.
+            let mut by_age: Vec<(u64, String)> = self
+                .entries
+                .iter()
+                .map(|(k, (ts, _))| (*ts, k.clone()))
+                .collect();
+            by_age.sort_unstable_by_key(|(ts, _)| *ts);
+            let evict_count = (self.entries.len() / 2).max(1);
+            for (_, old_key) in by_age.into_iter().take(evict_count) {
+                self.entries.remove(&old_key);
+            }
+        }
+        self.entries.insert(key, (tick, val));
+    }
+
+    fn get(&mut self, key: &str) -> Option<DomExecutionProbeResult> {
+        self.next_tick = self.next_tick.wrapping_add(1);
+        let tick = self.next_tick;
+        let entry = self.entries.get_mut(key)?;
+        entry.0 = tick;
+        Some(entry.1.clone())
+    }
+}
+
 static SHARED_CDP_POOL: OnceLock<Arc<PooledCdpEvaluator>> = OnceLock::new();
+static SHARED_INTERACTIVE_QC_CACHE: OnceLock<Mutex<BoundedInteractiveQcCache>> = OnceLock::new();
+
+fn interactive_qc_cache() -> &'static Mutex<BoundedInteractiveQcCache> {
+    SHARED_INTERACTIVE_QC_CACHE.get_or_init(|| Mutex::new(BoundedInteractiveQcCache::default()))
+}
+
+fn cache_interactive_qc_result(qc_run_id: &str, result: Option<&DomExecutionProbeResult>) {
+    let Some(res) = result else {
+        return;
+    };
+    if let Ok(mut guard) = interactive_qc_cache().lock() {
+        guard.insert(qc_run_id.to_string(), res.clone());
+    }
+}
+
+fn get_cached_interactive_qc_result(qc_run_id: &str) -> Option<DomExecutionProbeResult> {
+    interactive_qc_cache()
+        .lock()
+        .ok()
+        .and_then(|mut g| g.get(qc_run_id))
+}
 
 pub fn shared_cdp_evaluator() -> Arc<PooledCdpEvaluator> {
     Arc::clone(
@@ -45,7 +112,222 @@ pub fn shared_cdp_evaluator() -> Arc<PooledCdpEvaluator> {
 }
 
 pub fn ensure_v26_tables(conn: &rusqlite::Connection) -> Result<(), rusqlite::Error> {
-    conn.execute_batch(V26_FALLBACK_DDL)
+    conn.execute_batch(V26_FALLBACK_DDL)?;
+    let (has_metrics_col, has_tenant_col): (bool, bool) = {
+        let mut stmt = conn.prepare("PRAGMA table_info(qc_gate_runs)")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(1))?;
+        let cols: Vec<String> = rows.flatten().collect();
+        (
+            cols.iter().any(|name| name == "metrics_json"),
+            cols.iter().any(|name| name == "tenant_id"),
+        )
+    };
+    if !has_metrics_col {
+        conn.execute(
+            "ALTER TABLE qc_gate_runs ADD COLUMN metrics_json TEXT NOT NULL DEFAULT '{}'",
+            [],
+        )?;
+    }
+    if !has_tenant_col {
+        conn.execute(
+            "ALTER TABLE qc_gate_runs ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'local-default'",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
+fn resolve_qc_project_tenant(conn: &rusqlite::Connection, project_id: &str) -> String {
+    conn.query_row(
+        "SELECT tenant_id FROM projects WHERE id = ?1 LIMIT 1",
+        params![project_id.trim()],
+        |r| r.get::<_, String>(0),
+    )
+    .ok()
+    .map(|t| t.trim().to_string())
+    .filter(|t| !t.is_empty())
+    .unwrap_or_else(|| "local-default".to_string())
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedQcMetrics {
+    #[serde(default)]
+    effective_verdict: String,
+    #[serde(default)]
+    waived_rule_count: usize,
+    #[serde(default)]
+    dynamic_rule_verdicts: Vec<DynamicRuleVerdict>,
+}
+
+fn verdict_wire_str(verdict: QcVerdict) -> &'static str {
+    match verdict {
+        QcVerdict::Pass => "PASS",
+        QcVerdict::PassWithUserWaiver => "PASS_WITH_USER_WAIVER",
+        QcVerdict::Fail => "FAIL",
+        QcVerdict::UnverifiedNoBrowser => "UNVERIFIED_NO_BROWSER",
+    }
+}
+
+fn project_has_spec_or_waiver_inputs(
+    conn: &rusqlite::Connection,
+    workspace_root: &std::path::Path,
+    tenant_id: &str,
+    project_id: &str,
+) -> bool {
+    let canon_dir = workspace_root.join(".cowok-design").join("specs");
+    let legacy_dir = workspace_root.join("product").join("specs");
+    for spec_key in CanonicalSpecKey::ALL {
+        let canon_file = canon_dir.join(spec_key.as_str());
+        if std::fs::symlink_metadata(&canon_file)
+            .is_ok_and(|m| !m.file_type().is_symlink() && m.file_type().is_file())
+        {
+            return true;
+        }
+        let legacy_file = legacy_dir.join(spec_key.legacy_alias());
+        if std::fs::symlink_metadata(&legacy_file)
+            .is_ok_and(|m| !m.file_type().is_symlink() && m.file_type().is_file())
+        {
+            return true;
+        }
+    }
+    let has_hidden: bool = conn
+        .query_row(
+            "SELECT 1 FROM hidden_spec_documents WHERE tenant_id = ?1 AND project_id = ?2 LIMIT 1",
+            params![tenant_id, project_id],
+            |_| Ok(()),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .is_some();
+    if has_hidden {
+        return true;
+    }
+    let has_assets: bool = conn
+        .query_row(
+            "SELECT 1 FROM project_brand_assets WHERE tenant_id = ?1 AND project_id = ?2 LIMIT 1",
+            params![tenant_id, project_id],
+            |_| Ok(()),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .is_some();
+    if has_assets {
+        return true;
+    }
+    let has_waivers: bool = conn
+        .query_row(
+            "SELECT 1 FROM design_exception_waivers WHERE tenant_id = ?1 AND project_id = ?2 AND status = 'ACTIVE' LIMIT 1",
+            params![tenant_id, project_id],
+            |_| Ok(()),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .is_some();
+    has_waivers
+}
+
+fn load_or_compile_server_spec_contract_json(
+    conn: &mut rusqlite::Connection,
+    project_id: &str,
+) -> Result<Option<String>, String> {
+    let trimmed_pid = project_id.trim();
+    if trimmed_pid.is_empty() {
+        return Ok(None);
+    }
+    let proj_row: Option<(String, String)> = conn
+        .query_row(
+            "SELECT tenant_id, workspace_root FROM projects WHERE id = ?1 AND trash_deleted_at IS NULL",
+            params![trimmed_pid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| format!("lookup project for V43 contract failed: {e}"))?;
+    let Some((tenant_id, workspace_root)) = proj_row else {
+        return Ok(None);
+    };
+    super::brand_assets_ingest::ensure_v43_tables(conn)
+        .map_err(|e| format!("ensure v43 tables failed: {e}"))?;
+
+    let existing_json: Option<String> = conn
+        .query_row(
+            "SELECT compiled_contract_json
+             FROM compiled_spec_constraints
+             WHERE tenant_id = ?1 AND project_id = ?2
+             ORDER BY compiled_at DESC
+             LIMIT 1",
+            params![tenant_id, trimmed_pid],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("query compiled_spec_constraints failed: {e}"))?;
+
+    if let Some(raw) = existing_json {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && trimmed != "{}" {
+            return Ok(Some(raw));
+        }
+    }
+
+    let ws_path = std::path::PathBuf::from(workspace_root.trim());
+    if project_has_spec_or_waiver_inputs(conn, &ws_path, &tenant_id, trimmed_pid) {
+        let contract = SpecConstraintCompiler::compile_from_specs(
+            conn,
+            &ws_path,
+            &tenant_id,
+            trimmed_pid,
+            Vec::new(),
+            Utc::now().timestamp_millis(),
+        )
+        .map_err(|e| format!("on-the-fly SpecConstraintCompiler failed: {e}"))?;
+        return Ok(Some(contract.to_qc_constraints_json()));
+    }
+    Ok(None)
+}
+
+fn merge_server_contract_into_constraints_json(
+    caller_constraints_json: &str,
+    server_contract_json: &str,
+) -> String {
+    let mut merged = serde_json::from_str::<serde_json::Value>(caller_constraints_json)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let Some(server_obj) = serde_json::from_str::<serde_json::Value>(server_contract_json)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+    else {
+        return caller_constraints_json.to_string();
+    };
+
+    for key in [
+        "declaredModes",
+        "activeWaivers",
+        "activeWaiversSha256",
+        "rules",
+        "requiredViewStates",
+        "requiredDataFields",
+        "semanticTokenContract",
+        "lockedReceipts",
+        "assetVariantMatrix",
+        "interactionContract",
+    ] {
+        if let Some(val) = server_obj.get(key) {
+            merged.insert(key.to_string(), val.clone());
+        }
+    }
+    if !merged.contains_key("requiredDataFields") {
+        if let Some(fields) = server_obj
+            .get("interactionContract")
+            .and_then(|ic| ic.get("requiredDataFields"))
+        {
+            merged.insert("requiredDataFields".to_string(), fields.clone());
+        }
+    }
+    serde_json::Value::Object(merged).to_string()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -110,6 +392,70 @@ pub struct QcRunRequest {
     pub force_no_browser: bool,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct QcRunHttpPayload {
+    pub project_id: String,
+    #[serde(default = "default_target_kind")]
+    pub target_kind: QcTargetKind,
+    pub target_id: String,
+    #[serde(default)]
+    pub html: String,
+    #[serde(default = "default_constraints_json")]
+    pub constraints_json: String,
+    #[serde(default = "default_viewports")]
+    pub viewports: Vec<u32>,
+    #[serde(default = "default_fixture_ref")]
+    pub fixture_ref: String,
+    #[serde(default)]
+    pub geometry_nodes: Vec<DomGeometryNode>,
+    #[serde(default)]
+    pub flow_nodes: Vec<FlowAuditNode>,
+    #[serde(default)]
+    pub flow_edges: Vec<FlowAuditEdge>,
+    #[serde(default)]
+    pub reference_rgba: Option<Vec<u8>>,
+    #[serde(default)]
+    pub candidate_rgba: Option<Vec<u8>>,
+    #[serde(default)]
+    pub frame_width: u32,
+    #[serde(default)]
+    pub frame_height: u32,
+    #[serde(default = "default_ssim_threshold")]
+    pub ssim_threshold: f64,
+    #[serde(default)]
+    pub force_refresh: bool,
+    #[serde(default)]
+    pub force_no_browser: bool,
+    #[serde(default)]
+    pub probe_reduced_motion: bool,
+}
+
+impl QcRunHttpPayload {
+    fn into_parts(self) -> (QcRunRequest, bool) {
+        let req = QcRunRequest {
+            project_id: self.project_id,
+            target_kind: self.target_kind,
+            target_id: self.target_id,
+            html: self.html,
+            constraints_json: self.constraints_json,
+            viewports: self.viewports,
+            fixture_ref: self.fixture_ref,
+            geometry_nodes: self.geometry_nodes,
+            flow_nodes: self.flow_nodes,
+            flow_edges: self.flow_edges,
+            reference_rgba: self.reference_rgba,
+            candidate_rgba: self.candidate_rgba,
+            frame_width: self.frame_width,
+            frame_height: self.frame_height,
+            ssim_threshold: self.ssim_threshold,
+            force_refresh: self.force_refresh,
+            force_no_browser: self.force_no_browser,
+        };
+        (req, self.probe_reduced_motion)
+    }
+}
+
 fn default_target_kind() -> QcTargetKind {
     QcTargetKind::AppScreen
 }
@@ -140,6 +486,11 @@ pub struct QcRunResponseData {
     pub layout_sha1: String,
     pub viewports: Vec<u32>,
     pub verdict: QcVerdict,
+    pub effective_verdict: String,
+    #[serde(default)]
+    pub waived_rule_count: usize,
+    #[serde(default)]
+    pub dynamic_rule_verdicts: Vec<DynamicRuleVerdict>,
     pub p0_count: usize,
     pub p1_count: usize,
     pub ssim_score: Option<f64>,
@@ -154,6 +505,8 @@ pub struct QcRunResponseData {
     pub flow_completeness: Option<FlowCompletenessReport>,
     pub rules_evaluated: usize,
     pub breaker_status: CdpBreakerStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interactive_qc: Option<DomExecutionProbeResult>,
     pub created_at: i64,
 }
 
@@ -392,7 +745,12 @@ fn hash_bytes_sha256(bytes: &[u8]) -> [u8; 32] {
     h.finalize().into()
 }
 
-fn compute_qc_cache_key(req: &QcRunRequest, norm_viewports: &[u32]) -> String {
+fn compute_qc_cache_key(
+    req: &QcRunRequest,
+    norm_viewports: &[u32],
+    probe_reduced_motion: bool,
+    probe_observations: &[DomProbeControlObservation],
+) -> String {
     let base_sha1 = compute_layout_sha1(
         &req.html,
         &req.constraints_json,
@@ -437,15 +795,20 @@ fn compute_qc_cache_key(req: &QcRunRequest, norm_viewports: &[u32]) -> String {
     }
     let rgba_digest: [u8; 32] = rgba_hasher.finalize().into();
 
+    let probe_obs_bytes = serde_json::to_vec(probe_observations).unwrap_or_default();
+    let probe_obs_digest = hash_bytes_sha256(&probe_obs_bytes);
+
     let mut hasher = Sha256::new();
     for part in [
         base_sha1.as_bytes(),
         req.target_kind.as_db_str().as_bytes(),
         if req.force_no_browser { b"1" } else { b"0" },
+        if probe_reduced_motion { b"1" } else { b"0" },
         &effective_threshold.to_bits().to_be_bytes(),
         &geom_digest,
         &flow_digest,
         &rgba_digest,
+        &probe_obs_digest,
     ] {
         hasher.update((part.len() as u64).to_be_bytes());
         hasher.update(part);
@@ -464,6 +827,15 @@ pub async fn evaluate_qc_for_project(
     state: &DaemonAppState,
     req: QcRunRequest,
 ) -> Result<QcRunResponseData, String> {
+    evaluate_qc_for_project_with_probe(state, req, false, &[]).await
+}
+
+pub async fn evaluate_qc_for_project_with_probe(
+    state: &DaemonAppState,
+    mut req: QcRunRequest,
+    probe_reduced_motion: bool,
+    probe_observations: &[DomProbeControlObservation],
+) -> Result<QcRunResponseData, String> {
     if req.target_id.trim().is_empty() || req.target_id.len() > 160 {
         return Err("targetId must be 1..=160 chars".into());
     }
@@ -471,11 +843,38 @@ pub async fn evaluate_qc_for_project(
         return Err("HTML payload exceeds 512KB limit".into());
     }
 
+    // Codex F-01: Always auto-load V43 compiled_spec_constraints (or compile on-the-fly when
+    // specs/assets/waivers exist) and merge server-authoritative contract into constraints_json
+    // BEFORE computing layout_sha1 or running PooledCdpEvaluator.
+    {
+        let mut conn = state
+            .registry
+            .pool()
+            .connection()
+            .map_err(|e| format!("storage connection unavailable: {e}"))?;
+        if let Some(server_contract_json) =
+            load_or_compile_server_spec_contract_json(&mut conn, &req.project_id)?
+        {
+            req.constraints_json = merge_server_contract_into_constraints_json(
+                &req.constraints_json,
+                &server_contract_json,
+            );
+        }
+    }
+
     let pool = shared_cdp_evaluator();
     let norm_viewports = normalized_viewports_for_cache(req.target_kind, &req.viewports);
-    let cache_sha1 = compute_qc_cache_key(&req, &norm_viewports);
+    let cache_sha1 = compute_qc_cache_key(
+        &req,
+        &norm_viewports,
+        probe_reduced_motion,
+        probe_observations,
+    );
 
     let has_browser_inputs = !req.geometry_nodes.is_empty()
+        || !probe_observations.is_empty()
+        || !req.html.trim().is_empty()
+        || has_interactive_controls_in_html(&req.html)
         || (req.reference_rgba.is_some()
             && req.candidate_rgba.is_some()
             && req.frame_width > 0
@@ -503,15 +902,17 @@ pub async fn evaluate_qc_for_project(
             String,
             i64,
             i64,
+            String,
         );
+        let project_tenant_id = resolve_qc_project_tenant(&conn, &req.project_id);
         let cached: Option<CachedQcRow> = conn
             .query_row(
-                "SELECT id, target_kind, target_id, viewports_json, verdict, p0_count, p1_count, ssim_score, issues_json, autofix_attempt, created_at
+                "SELECT id, target_kind, target_id, viewports_json, verdict, p0_count, p1_count, ssim_score, issues_json, autofix_attempt, created_at, metrics_json
                  FROM qc_gate_runs
-                 WHERE project_id = ?1 AND layout_sha1 = ?2 AND target_id = ?3
+                 WHERE project_id = ?1 AND tenant_id = ?2 AND layout_sha1 = ?3 AND target_id = ?4
                  ORDER BY created_at DESC
                  LIMIT 1",
-                params![req.project_id.trim(), cache_sha1, req.target_id.trim()],
+                params![req.project_id.trim(), project_tenant_id, cache_sha1, req.target_id.trim()],
                 |row| {
                     Ok((
                         row.get(0)?,
@@ -525,6 +926,7 @@ pub async fn evaluate_qc_for_project(
                         row.get(8)?,
                         row.get(9)?,
                         row.get(10)?,
+                        row.get(11)?,
                     ))
                 },
             )
@@ -543,12 +945,37 @@ pub async fn evaluate_qc_for_project(
             issues_raw,
             attempt,
             created_at,
+            metrics_raw,
         )) = cached
         {
-            let verdict =
+            let db_verdict =
                 QcVerdict::from_db_str(&verdict_raw).unwrap_or(QcVerdict::UnverifiedNoBrowser);
-            let stale_unverified =
-                verdict == QcVerdict::UnverifiedNoBrowser && live_verification_ready;
+            let persisted_metrics: PersistedQcMetrics =
+                serde_json::from_str(&metrics_raw).unwrap_or_default();
+            let verdict = if db_verdict == QcVerdict::UnverifiedNoBrowser {
+                QcVerdict::UnverifiedNoBrowser
+            } else if persisted_metrics.waived_rule_count > 0
+                && p0 <= 0
+                && (db_verdict == QcVerdict::Pass
+                    || persisted_metrics
+                        .effective_verdict
+                        .eq_ignore_ascii_case("PASS_WITH_USER_WAIVER"))
+            {
+                QcVerdict::PassWithUserWaiver
+            } else {
+                db_verdict
+            };
+            let effective_verdict = verdict_wire_str(verdict).to_string();
+            let cached_iqc = get_cached_interactive_qc_result(&id);
+            let missing_live_iqc = verdict != QcVerdict::UnverifiedNoBrowser
+                && !req.force_no_browser
+                && has_interactive_controls_in_html(&req.html)
+                && pool.can_attempt_cdp()
+                && cached_iqc.is_none()
+                && probe_observations.is_empty();
+            let stale_unverified = (verdict == QcVerdict::UnverifiedNoBrowser
+                && live_verification_ready)
+                || missing_live_iqc;
             if !stale_unverified {
                 let target_kind = QcTargetKind::from_db_str(&kind_raw).unwrap_or(req.target_kind);
                 let viewports: Vec<u32> =
@@ -564,6 +991,22 @@ pub async fn evaluate_qc_for_project(
                     } else {
                         None
                     };
+                let interactive_qc = if let Some(iqc) = cached_iqc {
+                    Some(iqc)
+                } else if !probe_observations.is_empty() && !req.force_no_browser {
+                    Some(BoundedDomExecutionProbe::evaluate_observations(
+                        &req.html,
+                        probe_observations,
+                        probe_reduced_motion,
+                        false,
+                        0,
+                    ))
+                } else {
+                    Some(BoundedDomExecutionProbe::unverified_no_browser(
+                        &req.html,
+                        probe_reduced_motion,
+                    ))
+                };
                 return Ok(QcRunResponseData {
                     qc_run_id: id,
                     project_id: req.project_id,
@@ -572,6 +1015,9 @@ pub async fn evaluate_qc_for_project(
                     layout_sha1: cache_sha1,
                     viewports,
                     verdict,
+                    effective_verdict,
+                    waived_rule_count: persisted_metrics.waived_rule_count,
+                    dynamic_rule_verdicts: persisted_metrics.dynamic_rule_verdicts,
                     p0_count: p0.max(0) as usize,
                     p1_count: p1.max(0) as usize,
                     ssim_score,
@@ -588,6 +1034,7 @@ pub async fn evaluate_qc_for_project(
                     flow_completeness,
                     rules_evaluated: html_forge::visual_qc::registered_qc_rules().len(),
                     breaker_status: pool.breaker_status(),
+                    interactive_qc,
                     created_at,
                 });
             }
@@ -613,15 +1060,41 @@ pub async fn evaluate_qc_for_project(
     };
 
     let pool_clone = Arc::clone(&pool);
-    let eval_res = tokio::task::spawn_blocking(move || pool_clone.evaluate(&eval_input))
-        .await
-        .map_err(|e| format!("visual qc worker panicked: {e}"))?;
+    let probe_obs_owned = probe_observations.to_vec();
+    let eval_res = tokio::task::spawn_blocking(move || {
+        pool_clone.evaluate_with_dom_probe(
+            &eval_input,
+            true,
+            probe_reduced_motion,
+            &probe_obs_owned,
+        )
+    })
+    .await
+    .map_err(|e| format!("visual qc worker panicked: {e}"))?;
+
+    let final_verdict = if eval_res.waived_rule_count > 0
+        && eval_res.p0_count == 0
+        && matches!(
+            eval_res.verdict,
+            QcVerdict::Pass | QcVerdict::PassWithUserWaiver
+        ) {
+        QcVerdict::PassWithUserWaiver
+    } else {
+        eval_res.verdict
+    };
+    let effective_verdict = verdict_wire_str(final_verdict).to_string();
 
     let qc_run_id = Uuid::new_v4().to_string();
     let created_at = Utc::now().timestamp_millis();
     let viewports_json =
         serde_json::to_string(&eval_res.viewports).unwrap_or_else(|_| "[]".to_string());
     let issues_json = serde_json::to_string(&eval_res.issues).unwrap_or_else(|_| "[]".to_string());
+    let metrics_json = serde_json::to_string(&PersistedQcMetrics {
+        effective_verdict: effective_verdict.clone(),
+        waived_rule_count: eval_res.waived_rule_count,
+        dynamic_rule_verdicts: eval_res.dynamic_rule_verdicts.clone(),
+    })
+    .unwrap_or_else(|_| "{}".to_string());
 
     let mut conn = state
         .registry
@@ -630,32 +1103,37 @@ pub async fn evaluate_qc_for_project(
         .map_err(|e| format!("storage connection unavailable: {e}"))?;
     ensure_v26_tables(&conn).map_err(|e| format!("ensure v26 failed: {e}"))?;
 
+    let project_tenant_id = resolve_qc_project_tenant(&conn, &req.project_id);
     retry_on_busy("insert_qc_gate_run_tx", || {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
             "INSERT INTO qc_gate_runs (
-                id, project_id, target_kind, target_id, layout_sha1, viewports_json,
-                verdict, p0_count, p1_count, ssim_score, issues_json, autofix_attempt, created_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, ?12)",
+                id, tenant_id, project_id, target_kind, target_id, layout_sha1, viewports_json,
+                verdict, p0_count, p1_count, ssim_score, issues_json, autofix_attempt, created_at, metrics_json
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, ?13, ?14)",
             params![
                 qc_run_id,
+                project_tenant_id,
                 req.project_id.trim(),
                 eval_res.target_kind.as_db_str(),
                 eval_res.target_id,
                 cache_sha1,
                 viewports_json,
-                eval_res.verdict.as_db_str(),
+                final_verdict.as_db_str(),
                 eval_res.p0_count as i64,
                 eval_res.p1_count as i64,
                 eval_res.ssim_score,
                 issues_json,
                 created_at,
+                metrics_json,
             ],
         )?;
         tx.commit()?;
         Ok(())
     })
     .map_err(|e| format!("insert qc_gate_runs failed: {e}"))?;
+
+    cache_interactive_qc_result(&qc_run_id, eval_res.interactive_qc.as_ref());
 
     Ok(QcRunResponseData {
         qc_run_id,
@@ -664,7 +1142,10 @@ pub async fn evaluate_qc_for_project(
         target_id: eval_res.target_id,
         layout_sha1: cache_sha1,
         viewports: eval_res.viewports,
-        verdict: eval_res.verdict,
+        verdict: final_verdict,
+        effective_verdict,
+        waived_rule_count: eval_res.waived_rule_count,
+        dynamic_rule_verdicts: eval_res.dynamic_rule_verdicts,
         p0_count: eval_res.p0_count,
         p1_count: eval_res.p1_count,
         ssim_score: eval_res.ssim_score,
@@ -677,6 +1158,7 @@ pub async fn evaluate_qc_for_project(
         flow_completeness: eval_res.flow_completeness,
         rules_evaluated: eval_res.rules_evaluated,
         breaker_status: eval_res.breaker_status,
+        interactive_qc: eval_res.interactive_qc,
         created_at,
     })
 }
@@ -705,7 +1187,7 @@ async fn handle_post_qc_run(
             request_id,
         );
     }
-    let req: QcRunRequest = match serde_json::from_slice(&body) {
+    let payload: QcRunHttpPayload = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(err) => {
             return err_resp(
@@ -718,14 +1200,111 @@ async fn handle_post_qc_run(
             );
         }
     };
-    if let Err(resp) =
-        resolve_tenant_for_project(&state, &req.project_id, &headers, verified, &request_id)
-    {
-        return resp;
-    }
+    let (req, probe_reduced_motion) = payload.into_parts();
+    let tenant_id = match resolve_tenant_for_project(
+        &state,
+        &req.project_id,
+        &headers,
+        verified,
+        &request_id,
+    ) {
+        Ok(tid) => tid,
+        Err(resp) => return resp,
+    };
+    let qc_project_id = req.project_id.trim().to_string();
 
-    match evaluate_qc_for_project(&state, req).await {
-        Ok(data) => ok_resp(data, request_id),
+    match evaluate_qc_for_project_with_probe(&state, req, probe_reduced_motion, &[]).await {
+        Ok(data) => {
+            // Story 16.3 Point 3: QC Self-Healing & Goal-Drift Gate via DecisionCascadeClient
+            let qc_candidates = vec![
+                domain::decision::DecisionCandidate {
+                    id: "PASS".to_string(),
+                    label: "PASS".to_string(),
+                    text: "QC gate passed with zero P0 regressions".to_string(),
+                    de_score_bps: if data.p0_count == 0 { 9_500 } else { 1_000 },
+                },
+                domain::decision::DecisionCandidate {
+                    id: "AUTO_FIX_LINT".to_string(),
+                    label: "AUTO_FIX_LINT".to_string(),
+                    text: "Deterministic lint self-healing pass".to_string(),
+                    de_score_bps: if data.p0_count > 0 || data.p1_count > 0 {
+                        8_500
+                    } else {
+                        2_000
+                    },
+                },
+                domain::decision::DecisionCandidate {
+                    id: "ESCALATE_HUMAN_ADVISOR".to_string(),
+                    label: "ESCALATE_HUMAN_ADVISOR".to_string(),
+                    text: "Escalate unresolved drift or P0 defect to human".to_string(),
+                    de_score_bps: if data.p0_count >= 3 { 9_000 } else { 1_500 },
+                },
+            ];
+            let qc_verdict = execute_workflow_decision_cascade_and_audit(
+                &state,
+                &tenant_id,
+                &qc_project_id,
+                domain::decision::CascadeStage::Decision2,
+                &format!(
+                    "qc_self_healing_and_drift_gate target={} verdict={:?} p0={} p1={}",
+                    data.target_id, data.verdict, data.p0_count, data.p1_count
+                ),
+                &format!(
+                    "qc_run_id={} layout_sha1={}",
+                    data.qc_run_id, data.layout_sha1
+                ),
+                &data.layout_sha1,
+                qc_candidates,
+                data.autofix_attempt.max(1),
+            )
+            .await;
+
+            let tier_used_str = qc_verdict
+                .as_ref()
+                .map(|v| v.tier_used.as_db_str().to_string())
+                .unwrap_or_else(|| "LOCAL_FTS5_BM25".to_string());
+            let is_fail = data.p0_count > 0 || data.verdict == QcVerdict::Fail;
+            record_harness_usage_events_nonblocking(
+                state.registry.pool(),
+                vec![HarnessUsageEventInput {
+                    tenant_id: tenant_id.clone(),
+                    project_id: qc_project_id.clone(),
+                    session_id: format!("qc:{}", data.qc_run_id),
+                    stage_name: "QC_AUDIT".to_string(),
+                    entity_kind: "tool".to_string(),
+                    entity_id: "visual_qc".to_string(),
+                    visibility_bucket: classify_visibility_bucket("visual_qc").to_string(),
+                    jit_hit_kind: if is_fail {
+                        "re_requested".to_string()
+                    } else {
+                        "first_try_hit".to_string()
+                    },
+                    applied_to_output: 1,
+                    tokens_in: 0,
+                    tokens_out: 0,
+                    cached_tokens: 0,
+                    latency_ms: 0,
+                }],
+                Some(HarnessSessionDiagDelta {
+                    session_id: format!("qc:{}", data.qc_run_id),
+                    tenant_id,
+                    project_id: qc_project_id,
+                    adapter_kind: "visual_qc".to_string(),
+                    model_family: "local_cdp".to_string(),
+                    decision_tier_used: tier_used_str,
+                    delta_turns: 1,
+                    delta_drift_turns: i64::from(is_fail),
+                    delta_drift_steps: data.p0_count as i64,
+                    delta_groping_count: 0,
+                    delta_user_correction_turns: 0,
+                    delta_qc_retry_count: i64::from(data.autofix_attempt),
+                    cache_hit_ratio_bp: if data.cache_hit { 10_000 } else { 0 },
+                    is_stateless_cli_probe: false,
+                }),
+            );
+
+            ok_resp(data, request_id)
+        }
         Err(msg) => err_resp(
             StatusCode::UNPROCESSABLE_ENTITY,
             "QC_EVALUATION_FAILED",
@@ -774,11 +1353,16 @@ async fn handle_post_qc_auto_fix(
             );
         }
     };
-    if let Err(resp) =
-        resolve_tenant_for_project(&state, &req.project_id, &headers, verified, &request_id)
-    {
-        return resp;
-    }
+    let tenant_id = match resolve_tenant_for_project(
+        &state,
+        &req.project_id,
+        &headers,
+        verified,
+        &request_id,
+    ) {
+        Ok(tid) => tid,
+        Err(resp) => return resp,
+    };
     if req.issue_ids.is_empty() {
         return err_resp(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -845,8 +1429,8 @@ async fn handle_post_qc_auto_fix(
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let row_opt: Option<(String, i64)> = tx
             .query_row(
-                "SELECT issues_json, autofix_attempt FROM qc_gate_runs WHERE id = ?1 AND project_id = ?2",
-                params![req.qc_run_id.trim(), req.project_id.trim()],
+                "SELECT issues_json, autofix_attempt FROM qc_gate_runs WHERE id = ?1 AND project_id = ?2 AND tenant_id = ?3",
+                params![req.qc_run_id.trim(), req.project_id.trim(), tenant_id.trim()],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
@@ -889,11 +1473,12 @@ async fn handle_post_qc_auto_fix(
                     let next_attempt =
                         (persisted_attempts + 1).clamp(1, i64::from(MAX_AUTOFIX_ATTEMPTS)) as u8;
                     tx.execute(
-                        "UPDATE qc_gate_runs SET autofix_attempt = ?1 WHERE id = ?2 AND project_id = ?3",
+                        "UPDATE qc_gate_runs SET autofix_attempt = ?1 WHERE id = ?2 AND project_id = ?3 AND tenant_id = ?4",
                         params![
                             i64::from(next_attempt),
                             req.qc_run_id.trim(),
-                            req.project_id.trim()
+                            req.project_id.trim(),
+                            tenant_id.trim()
                         ],
                     )?;
                     tx.commit()?;
@@ -989,4 +1574,54 @@ pub fn visual_qc_router() -> Router<DaemonAppState> {
     Router::new()
         .route("/api/v1/qc/run", post(handle_post_qc_run))
         .route("/api/v1/qc/auto-fix", post(handle_post_qc_auto_fix))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_probe(controls_probed: usize) -> DomExecutionProbeResult {
+        DomExecutionProbeResult {
+            linter_passed: true,
+            probe_status: html_forge::visual_qc::DomProbeStatus::Passed,
+            controls_probed,
+            reduced_motion_checked: true,
+            navigation_intercepted: true,
+            timed_out: false,
+            elapsed_ms: 5,
+            defects: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn interactive_qc_cache_evicts_oldest_half_instead_of_clearing_all() {
+        let mut cache = BoundedInteractiveQcCache::default();
+        for i in 0..INTERACTIVE_QC_CACHE_CAP {
+            cache.insert(format!("run-{i}"), sample_probe(i));
+        }
+        // Touch run-0 so it becomes the most recently used entry
+        assert_eq!(cache.get("run-0").map(|r| r.controls_probed), Some(0));
+        // Insert one more entry to trigger bounded oldest-half eviction
+        cache.insert("run-new".to_string(), sample_probe(9999));
+
+        assert_eq!(cache.entries.len(), (INTERACTIVE_QC_CACHE_CAP / 2) + 1);
+        assert!(
+            cache.get("run-0").is_some(),
+            "recently accessed entry must survive LRU half eviction"
+        );
+        assert!(
+            cache.get("run-new").is_some(),
+            "newly inserted entry must be present"
+        );
+        assert!(
+            cache
+                .get(&format!("run-{}", INTERACTIVE_QC_CACHE_CAP - 1))
+                .is_some(),
+            "newest half entry must survive eviction"
+        );
+        assert!(
+            cache.get("run-1").is_none(),
+            "oldest untouched entry must be evicted"
+        );
+    }
 }

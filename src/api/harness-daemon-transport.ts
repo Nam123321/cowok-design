@@ -9,6 +9,31 @@ const HTTP_STATUS_NO_CONTENT = 204;
 const HTTP_STATUS_UNAUTHORIZED = 401;
 const HTTP_STATUS_BAD_GATEWAY = 502;
 
+const UPSTREAM_CONNECTOR_AUTH_CODES = new Set([
+  "CANVA_OAUTH_REQUIRED",
+  "CANVA_OAUTH_EXPIRED",
+  "CANVA_TOKEN_EXPIRED",
+  "CANVA_TOKEN_INVALID",
+  "CONNECTOR_OAUTH_REQUIRED",
+]);
+
+async function isUpstreamConnectorAuthError(res: Response): Promise<boolean> {
+  if (typeof res.clone !== "function") return false;
+  try {
+    const errBody = (await res.clone().json()) as {
+      code?: string;
+      error?: string | { code?: string };
+    };
+    const code =
+      (typeof errBody.error === "object" ? errBody.error?.code : errBody.error) ||
+      errBody.code ||
+      "";
+    return Boolean(code && (UPSTREAM_CONNECTOR_AUTH_CODES.has(code) || code.startsWith("CANVA_OAUTH_")));
+  } catch {
+    return false;
+  }
+}
+
 /** Reads the server-injected browser boot capability token when executing in a DOM context. */
 export function readBootCapHeaders(): Record<string, string> {
   if (typeof document === "undefined") return {};
@@ -199,6 +224,9 @@ export class HarnessDaemonTransport {
     const doFetch = this.resolveFetch();
     const res = await doFetch(`${this.baseUrl}${path}`, { ...options, headers });
     if (res.status === HTTP_STATUS_UNAUTHORIZED && !retried) {
+      if (await isUpstreamConnectorAuthError(res)) {
+        return res;
+      }
       this.cachedToken = null;
       return this.fetchAuthedResponse(path, options, true);
     }

@@ -1,17 +1,19 @@
-// @story 04.1
-// cowok-design — Canonical Main Sidebar & Seamless Session Tree (DESIGN.md v4.3-OS)
-import React, { useState } from "react";
+// @story 04.1, 16.6
+// cowok-design — Canonical Main Sidebar, Seamless Session Tree & Interactive Footer (DESIGN.md v4.3-OS)
+import React, { useEffect, useRef, useState } from "react";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
-import { useTranslation } from "../../../hooks/useTranslation";
-import { DEFAULT_FLOW_PROJECT_ID, type WorkbenchProject } from "../constants";
+import { setGlobalLocale, useTranslation } from "../../../hooks/useTranslation";
 import type { ProjectDto } from "../../../lib/validations/harness-daemon";
+import type { LegacySettingsTabId } from "../../../lib/validations/settings-workspace";
+import { DEFAULT_FLOW_PROJECT_ID, type WorkbenchProject } from "../constants";
+import { useV7NodeSubSessions } from "../hooks/useAgentChatConversation";
 import type { ChatSession } from "../types";
+import { SUPPORTED_LOCALES, THEME_OPTIONS } from "./SettingsGeneralModelsPane";
 import { SidebarCollapsedRail } from "./SidebarCollapsedRail";
 import { SidebarProjectGroup } from "./SidebarProjectGroup";
 import { SidebarSessionRow } from "./SidebarSessionRow";
 import { SidebarTrashJournalDrawer } from "./SidebarTrashJournalDrawer";
 import type { ThemeMode } from "./WorkbenchTopNav";
-import { useV7NodeSubSessions } from "../hooks/useAgentChatConversation";
 
 export type { ChatSession };
 
@@ -28,8 +30,9 @@ export interface MainSidebarProps {
   onSelectSession: (id: string) => void;
   onSelectNodeSubSession?: (compositeKey: string, projectId: string, sessionId: string, nodeId: string) => void;
   onOpenNewConversationModal: () => void;
-  onOpenSettings: (tab?: "general" | "models" | "mcp" | "automations") => void;
+  onOpenSettings: (tab?: LegacySettingsTabId) => void;
   currentLocale: string;
+  onLocaleChange?: (locale: string) => void;
   themeMode: ThemeMode;
   onThemeChange: (theme: ThemeMode) => void;
   isCollapsed?: boolean;
@@ -45,13 +48,32 @@ export interface MainSidebarProps {
   onLinkProjectFolder?: (projectId: string) => void;
 }
 
+const POPOVER_SURFACE_STYLE: React.CSSProperties = {
+  position: "absolute",
+  bottom: "calc(100% + 6px)",
+  left: "8px",
+  right: "8px",
+  backgroundColor: "var(--bg-elevated)",
+  border: "1px solid var(--border-default)",
+  borderRadius: "var(--radius-sm)",
+  boxShadow: "var(--shadow-lg)",
+  padding: "6px",
+  zIndex: 60,
+  display: "flex",
+  flexDirection: "column",
+  gap: "2px",
+};
+
 const SidebarTopActions: React.FC<{
+  projectId?: string;
   onOpenNewConversationModal: () => void;
   onToggleCollapse?: () => void;
-  onOpenSettings: (tab?: "general" | "models" | "mcp" | "automations") => void;
-}> = ({ onOpenNewConversationModal, onToggleCollapse, onOpenSettings }) => {
+  onOpenSettings: (tab?: LegacySettingsTabId) => void;
+}> = ({ projectId, onOpenNewConversationModal, onToggleCollapse, onOpenSettings }) => {
   const { t } = useTranslation();
   const collapseLabel = t("workbench.collapseSidebar", "Thu gọn thanh bên");
+  const pluginsHref = projectId ? `/plugins?projectId=${encodeURIComponent(projectId)}` : "/plugins";
+
   return (
     <>
       <div style={{ padding: "8px 10px", borderBottom: "1px solid var(--border-subtle)", display: "flex", alignItems: "center", gap: "6px", backgroundColor: "var(--bg-workspace)" }}>
@@ -66,14 +88,14 @@ const SidebarTopActions: React.FC<{
         )}
       </div>
       <div style={{ padding: "4px 8px 6px 8px", borderBottom: "1px solid var(--border-subtle)" }}>
-        <div role="button" onClick={() => onOpenSettings("automations")} title={t("settings.tabAutomations", "Tự động hóa")} style={{ display: "flex", alignItems: "center", gap: "8px", padding: "5px 8px", fontSize: "12px", color: "var(--text-secondary)", borderRadius: "var(--radius-xs)", cursor: "pointer" }}>
+        <button type="button" data-testid="sidebar-automations-btn" onClick={() => onOpenSettings("automations")} title={t("settings.tabAutomations", "Tự động hóa")} style={{ width: "100%", display: "flex", alignItems: "center", gap: "8px", padding: "5px 8px", fontSize: "12px", color: "var(--text-secondary)", borderRadius: "var(--radius-xs)", cursor: "pointer", border: "none", background: "transparent", textAlign: "left" }}>
           <BrandIcon name="clock" size={13} color="var(--text-muted)" />
           <span>{t("workbench.automations", "Automations")}</span>
-        </div>
-        <div role="button" onClick={() => onOpenSettings("mcp")} title={t("settings.tabMcp", "MCP & Tiện ích")} style={{ display: "flex", alignItems: "center", gap: "8px", padding: "5px 8px", fontSize: "12px", color: "var(--text-secondary)", borderRadius: "var(--radius-xs)", cursor: "pointer" }}>
+        </button>
+        <a href={pluginsHref} data-testid="sidebar-customizations-btn" title={t("plugins.centerTitle", "Skills, Plugins & Lesson Library")} style={{ display: "flex", alignItems: "center", gap: "8px", padding: "5px 8px", fontSize: "12px", color: "var(--text-secondary)", borderRadius: "var(--radius-xs)", cursor: "pointer", textDecoration: "none" }}>
           <BrandIcon name="customizations" size={13} color="var(--text-muted)" />
           <span>{t("workbench.customizations", "Customizations")}</span>
-        </div>
+        </a>
       </div>
     </>
   );
@@ -82,10 +104,7 @@ const SidebarTopActions: React.FC<{
 const SidebarStandaloneGroup: React.FC<{
   sessions: ChatSession[];
   activeSessionId: string;
-  nodes?: Array<{ id: string; screenKey: string; title: string }>;
-  activeSubSessionKey?: string | null;
   onSelectSession: (id: string) => void;
-  onSelectNodeSubSession?: (compositeKey: string, projectId: string, sessionId: string, nodeId: string) => void;
   onOpenNewConversationModal: () => void;
   onTogglePinSession?: (id: string) => void;
   onRenameSession?: (id: string, title: string) => void;
@@ -120,19 +139,115 @@ const SidebarStandaloneGroup: React.FC<{
   );
 };
 
+function useFooterPopoverDismiss(
+  containerRef: React.RefObject<HTMLDivElement | null>,
+  openPopover: "theme" | "locale" | null,
+  setOpenPopover: (next: "theme" | "locale" | null) => void
+) {
+  useEffect(() => {
+    if (!openPopover) return undefined;
+    const onMouseDown = (ev: MouseEvent) => {
+      if (!containerRef.current?.contains(ev.target as Node)) setOpenPopover(null);
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.stopPropagation();
+        setOpenPopover(null);
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [containerRef, openPopover, setOpenPopover]);
+}
+
+const SidebarFooterThemePopover: React.FC<{
+  themeMode: ThemeMode;
+  onSelect: (theme: ThemeMode) => void;
+}> = ({ themeMode, onSelect }) => {
+  const { t } = useTranslation();
+  return (
+    <div role="menu" data-testid="sidebar-footer-theme-popover" style={POPOVER_SURFACE_STYLE}>
+      <div style={{ fontSize: "10px", fontWeight: 700, color: "var(--text-muted)", padding: "3px 6px" }}>
+        {t("settings.displayModeLabel", "Chế độ hiển thị")}
+      </div>
+      {THEME_OPTIONS.map((opt) => {
+        const active = themeMode === opt.id;
+        return (
+          <button key={opt.id} type="button" role="menuitemradio" aria-checked={active} data-testid={`sidebar-theme-option-${opt.id}`} onClick={() => onSelect(opt.id)} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "6px 8px", fontSize: "11.5px", fontWeight: active ? 600 : 400, color: active ? "var(--text-primary)" : "var(--text-secondary)", backgroundColor: active ? "var(--bg-selected)" : "transparent", borderRadius: "var(--radius-xs)", border: "none", cursor: "pointer", textAlign: "left" }}>
+            <span>{t(opt.labelKey, opt.defaultLabel)}</span>
+            {active && <BrandIcon name="check" size={12} color="var(--action-primary)" />}
+          </button>
+        );
+      })}
+    </div>
+  );
+};
+
+const SidebarFooterLocalePopover: React.FC<{
+  currentLocale: string;
+  onSelect: (locale: string) => void;
+}> = ({ currentLocale, onSelect }) => {
+  const { t } = useTranslation();
+  return (
+    <div role="menu" data-testid="sidebar-footer-locale-popover" style={{ ...POPOVER_SURFACE_STYLE, maxHeight: "240px", overflowY: "auto" }}>
+      <div style={{ fontSize: "10px", fontWeight: 700, color: "var(--text-muted)", padding: "3px 6px" }}>
+        {t("settings.localeLabel", "Ngôn ngữ")}
+      </div>
+      {SUPPORTED_LOCALES.map((loc) => {
+        const active = currentLocale === loc.code || currentLocale === loc.code.split("-")[0];
+        return (
+          <button key={loc.code} type="button" role="menuitemradio" aria-checked={active} data-testid={`sidebar-locale-option-${loc.code}`} onClick={() => onSelect(loc.code)} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "6px 8px", fontSize: "11.5px", fontWeight: active ? 600 : 400, color: active ? "var(--text-primary)" : "var(--text-secondary)", backgroundColor: active ? "var(--bg-selected)" : "transparent", borderRadius: "var(--radius-xs)", border: "none", cursor: "pointer", textAlign: "left" }}>
+            <span>{loc.label}</span>
+            {active && <BrandIcon name="check" size={12} color="var(--action-primary)" />}
+          </button>
+        );
+      })}
+    </div>
+  );
+};
+
 const SidebarFooter: React.FC<{
   currentLocale: string;
-  onOpenSettings: (tab?: "general" | "models" | "mcp" | "automations") => void;
-}> = ({ currentLocale, onOpenSettings }) => {
+  onLocaleChange?: (locale: string) => void;
+  themeMode: ThemeMode;
+  onThemeChange: (theme: ThemeMode) => void;
+  onOpenSettings: (tab?: LegacySettingsTabId) => void;
+}> = ({ currentLocale, onLocaleChange, themeMode, onThemeChange, onOpenSettings }) => {
   const { t } = useTranslation();
+  const [openPopover, setOpenPopover] = useState<"theme" | "locale" | null>(null);
+  const footerRef = useRef<HTMLDivElement | null>(null);
+  useFooterPopoverDismiss(footerRef, openPopover, setOpenPopover);
+
   const settingsLabel = t("workbench.settings", "Settings");
+  const isDarkTheme = themeMode === "night" || themeMode === "night-low" || themeMode === "monochrome";
+  const applyLocale = (next: string) => {
+    if (onLocaleChange) onLocaleChange(next);
+    else setGlobalLocale(next);
+    setOpenPopover(null);
+  };
+
   return (
-    <div data-testid="sidebar-seamless-footer" style={{ padding: "8px 12px", borderTop: "none", backgroundColor: "var(--bg-workspace)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-      <div style={{ fontSize: "11px", color: "var(--text-muted)", display: "flex", alignItems: "center", gap: "5px", fontFamily: "var(--font-mono)" }}>
-        <BrandIcon name="globe" size={12} color="var(--text-muted)" />
-        <span>{currentLocale}</span>
+    <div ref={footerRef} data-testid="sidebar-seamless-footer" style={{ position: "relative", padding: "8px 10px", borderTop: "none", backgroundColor: "var(--bg-workspace)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "4px" }}>
+      {openPopover === "theme" && (
+        <SidebarFooterThemePopover themeMode={themeMode} onSelect={(next) => { onThemeChange(next); setOpenPopover(null); }} />
+      )}
+      {openPopover === "locale" && (
+        <SidebarFooterLocalePopover currentLocale={currentLocale} onSelect={applyLocale} />
+      )}
+      <div style={{ display: "flex", alignItems: "center", gap: "4px", minWidth: 0 }}>
+        <button type="button" data-testid="sidebar-footer-theme-btn" aria-expanded={openPopover === "theme"} aria-label={t("settings.displayModeLabel", "Chế độ hiển thị")} title={t("settings.displayModeLabel", "Chế độ hiển thị")} onClick={() => setOpenPopover((cur) => (cur === "theme" ? null : "theme"))} className="cowok-btn cowok-btn-ghost" style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "11px", color: "var(--text-secondary)", padding: "3px 6px", height: "24px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-subtle)", backgroundColor: openPopover === "theme" ? "var(--bg-selected)" : "var(--bg-surface)", cursor: "pointer" }}>
+          <BrandIcon name={isDarkTheme ? "moon" : "sun"} size={12} color="currentColor" />
+        </button>
+        <button type="button" data-testid="sidebar-footer-locale-btn" aria-expanded={openPopover === "locale"} aria-label={t("settings.localeLabel", "Ngôn ngữ")} title={t("settings.localeLabel", "Ngôn ngữ")} onClick={() => setOpenPopover((cur) => (cur === "locale" ? null : "locale"))} className="cowok-btn cowok-btn-ghost" style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "11px", color: "var(--text-secondary)", fontFamily: "var(--font-mono)", padding: "3px 6px", height: "24px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-subtle)", backgroundColor: openPopover === "locale" ? "var(--bg-selected)" : "var(--bg-surface)", cursor: "pointer" }}>
+          <BrandIcon name="globe" size={12} color="var(--text-muted)" />
+          <span>{currentLocale}</span>
+        </button>
       </div>
-      <button type="button" onClick={() => onOpenSettings("general")} title={settingsLabel} aria-label={settingsLabel} className="cowok-btn cowok-btn-ghost" style={{ display: "flex", alignItems: "center", gap: "5px", fontSize: "11.5px", color: "var(--text-secondary)", padding: "3px 8px", height: "24px", borderRadius: "var(--radius-xs)", border: "none", backgroundColor: "transparent" }}>
+      <button type="button" data-testid="sidebar-footer-settings-btn" onClick={() => onOpenSettings("agents")} title={settingsLabel} aria-label={settingsLabel} className="cowok-btn cowok-btn-ghost" style={{ display: "flex", alignItems: "center", gap: "5px", fontSize: "11.5px", color: "var(--text-secondary)", padding: "3px 8px", height: "24px", borderRadius: "var(--radius-xs)", border: "none", backgroundColor: "transparent", cursor: "pointer" }}>
         <BrandIcon name="settings" size={12} color="currentColor" />
         <span style={{ fontWeight: 500 }}>{settingsLabel}</span>
       </button>
@@ -157,7 +272,7 @@ export const MainSidebar: React.FC<MainSidebarProps> = (p) => {
 
   return (
     <aside className="workbench-main-sidebar" aria-label={t("workbench.sidebarAria", "Cây thư mục dự án và phiên hội thoại")} style={{ width: "240px", height: "100%", display: "flex", flexDirection: "column", backgroundColor: "var(--bg-workspace)", borderRight: "1px solid var(--border-subtle)", boxSizing: "border-box", flexShrink: 0, fontFamily: "var(--font-sans)", position: "relative" }}>
-      <SidebarTopActions onOpenNewConversationModal={p.onOpenNewConversationModal} onToggleCollapse={p.onToggleCollapse} onOpenSettings={p.onOpenSettings} />
+      <SidebarTopActions projectId={p.projectId} onOpenNewConversationModal={p.onOpenNewConversationModal} onToggleCollapse={p.onToggleCollapse} onOpenSettings={p.onOpenSettings} />
       <div style={{ flex: 1, overflowY: "auto", padding: "8px 6px" }}>
         {pinned.length > 0 && (
           <div style={{ marginBottom: "12px" }}>
@@ -185,7 +300,7 @@ export const MainSidebar: React.FC<MainSidebarProps> = (p) => {
         <SidebarStandaloneGroup sessions={standalone} activeSessionId={p.activeSessionId} onSelectSession={p.onSelectSession} onOpenNewConversationModal={p.onOpenNewConversationModal} onTogglePinSession={p.onTogglePinSession} onRenameSession={p.onRenameSession} onDeleteSession={p.onDeleteSession} />
         <SidebarTrashJournalDrawer trashedProjects={p.trashedProjects} restoringProjectId={p.restoringProjectId} onRestoreProject={p.onRestoreProject} />
       </div>
-      <SidebarFooter currentLocale={p.currentLocale} onOpenSettings={p.onOpenSettings} />
+      <SidebarFooter currentLocale={p.currentLocale} onLocaleChange={p.onLocaleChange} themeMode={p.themeMode} onThemeChange={p.onThemeChange} onOpenSettings={p.onOpenSettings} />
     </aside>
   );
 };

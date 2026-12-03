@@ -1,8 +1,10 @@
 // @story 10.3
 // @implements AC-01, AC-02, AC-03, AC-04 (Design Tournament Arena State Hook with Monotonic generationEpoch Fencing)
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { emitTournamentLearnSignal } from "./tournamentLearnSignal";
 import { createTournamentApiClient, TournamentApiClient, TournamentApiError } from "../../api/tournament";
 import { getGlobalLocale, translateGlobal } from "../../hooks/useTranslation";
+import { loadPersistedSettings } from "../../utils/workbench-settings-storage";
 import { normalizeViewportPreset, type ViewportPreset } from "../../lib/validations/screen-fixture";
 import type {
   CrystallizeData,
@@ -348,6 +350,14 @@ function useTournamentCommitAction(params: {
       };
       const res = await invokeSelectWinner(params.apiPort, payload, controller.signal);
       if (controller.signal.aborted || params.generationEpochRef.current !== commitEpoch) return null;
+      emitTournamentLearnSignal({
+        projectId: params.projectId,
+        kind: "winner",
+        runId: params.run.runId,
+        variantId: res.data.winningVariantId,
+        prompt: params.run.prompt,
+        borrowedFromVariantId: res.data.borrowedFromVariantId,
+      });
       params.onAfterCommit(res.data);
       params.onCommittedHtml?.(res.data.mergedHtml, res.data);
       return res.data;
@@ -420,7 +430,17 @@ function useTournamentLaunchAction(params: {
     setIsLaunching(true);
     params.onError(null);
     try {
-      const { data: nextRun } = await params.apiPort.startTournament({ projectId: params.projectId, prompt: effectivePrompt });
+      const persisted = loadPersistedSettings();
+      const rawModel = (persisted.defaultModel || "").trim();
+      const modelId = rawModel && rawModel !== "cowok-swarm" ? rawModel : undefined;
+      const rawEffort = (persisted.reasoningEffort || "").trim().toLowerCase();
+      const reasoningEffort = rawEffort && rawEffort !== "auto" ? rawEffort : undefined;
+      const { data: nextRun } = await params.apiPort.startTournament({
+        projectId: params.projectId,
+        prompt: effectivePrompt,
+        ...(modelId ? { modelId } : {}),
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+      });
       params.onRunStarted(nextRun);
       return nextRun;
     } catch (err) {
@@ -504,7 +524,21 @@ export function useDesignTournament(options: UseDesignTournamentOptions) {
   });
   const { isLaunching, launchTournament } = useTournamentLaunchAction({
     apiPort, projectId, prompt, commitAbortRef, onResetCommit: () => setIsCommitting(false), onError: setErrorMessage,
-    onRunStarted: (nextRun) => { sel.applyStartedRun(nextRun); setLastCommit(null); setLastCrystallize(null); void refreshRecentRuns(); },
+    onRunStarted: (nextRun) => {
+      if (sel.run) {
+        emitTournamentLearnSignal({
+          projectId,
+          kind: "reroll",
+          runId: nextRun.runId,
+          variantId: nextRun.rubricSummary.recommendedVariantId || nextRun.variants[0]?.id || "reroll",
+          prompt: nextRun.prompt,
+        });
+      }
+      sel.applyStartedRun(nextRun);
+      setLastCommit(null);
+      setLastCrystallize(null);
+      void refreshRecentRuns();
+    },
   });
 
   return {

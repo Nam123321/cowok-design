@@ -2,7 +2,12 @@
 // @implements ADR-008 (SuperAdmin Portal 3-Group Navigation & RBAC Metadata)
 import type { CloudAdminRole } from "../../lib/validations/cloud-admin";
 
-export type SuperAdminLiveSectionId = "helpdesk" | "clusters" | "funnel" | "crashes";
+export type SuperAdminLiveSectionId =
+  | "executive-overview"
+  | "helpdesk"
+  | "clusters"
+  | "funnel"
+  | "crashes";
 export type SuperAdminPlannedSectionId =
   | "plugin-catalog"
   | "ab-experiments"
@@ -10,7 +15,10 @@ export type SuperAdminPlannedSectionId =
   | "quarantine"
   | "licensing"
   | "governance";
-export type SuperAdminSectionId = SuperAdminLiveSectionId | SuperAdminPlannedSectionId;
+export type SuperAdminSectionId =
+  | SuperAdminLiveSectionId
+  | SuperAdminPlannedSectionId
+  | "harness-diagnostics";
 export type SuperAdminNavGroupId = "operations" | "growth-distribution" | "system-governance";
 export type SuperAdminNavStatus = "live" | "roadmap" | "policy";
 
@@ -44,6 +52,20 @@ export const ALL_ADMIN_ROLES: readonly CloudAdminRole[] = [
 ];
 
 const OPS_ITEMS: readonly SuperAdminNavItem[] = [
+  {
+    id: "executive-overview",
+    groupId: "operations",
+    icon: "activity",
+    labelKey: "superadmin.tabs.executiveOverview",
+    labelFallback: "Tổng quan Điều hành",
+    subtitleKey: "superadmin.nav.executiveOverviewDesc",
+    subtitleFallback:
+      "Thiết bị cài đặt, người dùng đăng nhập, DAU/WAU/MAU, Retention D1/D7/D30 & chuỗi giao dịch (Zero-PII)",
+    status: "live",
+    badge: "KPI",
+    allowedRoles: ALL_ADMIN_ROLES,
+    writeRoles: [],
+  },
   {
     id: "helpdesk",
     groupId: "operations",
@@ -118,6 +140,19 @@ const GROWTH_ITEMS: readonly SuperAdminNavItem[] = [
     status: "live",
     allowedRoles: ALL_ADMIN_ROLES,
     writeRoles: ["SUPER_ADMIN", "SKILL_CURATOR"],
+  },
+  {
+    id: "harness-diagnostics",
+    groupId: "growth-distribution",
+    icon: "activity",
+    labelKey: "superadmin.tabs.harnessDiagnostics",
+    labelFallback: "Đo lường & Canary Harness",
+    subtitleKey: "superadmin.nav.harnessDiagnosticsDesc",
+    subtitleFallback: "Cohort Zero-PII (k≥5), chữ ký chẩn đoán phiên và tự động rollback Canary khi hồi quy Drift",
+    status: "live",
+    badge: "k≥5",
+    allowedRoles: ALL_ADMIN_ROLES,
+    writeRoles: ["SUPER_ADMIN"],
   },
   {
     id: "distribution",
@@ -198,7 +233,13 @@ export const SUPERADMIN_NAV_ITEMS: readonly SuperAdminNavItem[] = SUPERADMIN_NAV
   (group) => group.items
 );
 
-const LIVE_SECTION_SET = new Set<string>(["helpdesk", "clusters", "funnel", "crashes"]);
+const LIVE_SECTION_SET = new Set<string>([
+  "executive-overview",
+  "helpdesk",
+  "clusters",
+  "funnel",
+  "crashes",
+]);
 
 export function isLiveSection(id: SuperAdminSectionId): id is SuperAdminLiveSectionId {
   return LIVE_SECTION_SET.has(id);

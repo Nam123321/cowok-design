@@ -1,26 +1,67 @@
 // @story 04.1
 // @implements AC-06
-import { describe, expect, it } from "vitest";
+import crypto from "node:crypto";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   getBffSessionRegistrySize,
   issueBffLoopbackSession,
   pruneExpiredBffSessions,
   setBoundBffPort,
 } from "../../src/lib/api-guard";
-import { DEFAULT_FLOW_PROJECT_ID, stripSpoofedHeaders } from "../../src/lib/daemon-client";
+import {
+  buildCanonicalHmacHeaders,
+  ensureRunningDaemon,
+  stripSpoofedHeaders,
+} from "../../src/lib/daemon-client";
 import * as snapshotRoute from "../../src/app/api/projects/[id]/flow/snapshot/route";
 import * as nodesRoute from "../../src/app/api/projects/[id]/flow/nodes/route";
 
+let testProjectId = "";
+
+beforeAll(async () => {
+  const lock = await ensureRunningDaemon();
+  testProjectId = crypto.randomUUID();
+  const slug = `sec-gate-${testProjectId.slice(0, 8)}`;
+  const rawBody = JSON.stringify({
+    id: testProjectId,
+    slug,
+    name: `Security Gate ${slug}`,
+    product_brief: "Isolated security gate test project.",
+    workspace_root: null,
+    inherit_brand_from_project_id: null,
+  });
+  const headers = buildCanonicalHmacHeaders({
+    daemonNonce: lock.daemon_nonce,
+    hmacKeyHex: lock.hmac_key_hex,
+    method: "POST",
+    canonicalPath: "/api/v1/projects",
+    rawQuery: "",
+    principal: {
+      tenantId: "local-default",
+      userId: "sec-test-runner",
+      role: "editor",
+    },
+    rawBody,
+    correlationId: crypto.randomUUID(),
+  });
+  const res = await fetch(`http://127.0.0.1:${lock.port}/api/v1/projects`, {
+    method: "POST",
+    headers,
+    body: rawBody,
+  });
+  expect(res.status).toBe(201);
+});
+
 describe("Scoped Dual-Ingress Daemon & BFF Security Gate", () => {
   it("SEC-HEADER-01: rejects missing X-Cowok-Session-Token even if RFC 6265 Cookie is present", async () => {
-    const req = new Request(`http://127.0.0.1:5173/api/projects/${DEFAULT_FLOW_PROJECT_ID}/flow/snapshot`, {
+    const req = new Request(`http://127.0.0.1:5173/api/projects/${testProjectId}/flow/snapshot`, {
       method: "GET",
       headers: {
         Host: "127.0.0.1:5173",
         Cookie: "cowok_session=port_shared_cookie_attack",
       },
     });
-    const res = await snapshotRoute.GET(req, { params: { id: DEFAULT_FLOW_PROJECT_ID } });
+    const res = await snapshotRoute.GET(req, { params: { id: testProjectId } });
     expect(res.status).toBe(401);
     const body = await res.json();
     expect(body.code).toBe("UNAUTHENTICATED");
@@ -29,17 +70,17 @@ describe("Scoped Dual-Ingress Daemon & BFF Security Gate", () => {
   it("SEC-HEADER-02: rejects DNS Rebinding Host and cross-origin Origin / Sec-Fetch-Site headers", async () => {
     const session = issueBffLoopbackSession({ tenantId: "local-default", role: "editor" });
 
-    const rebindReq = new Request(`http://127.0.0.1:5173/api/projects/${DEFAULT_FLOW_PROJECT_ID}/flow/snapshot`, {
+    const rebindReq = new Request(`http://127.0.0.1:5173/api/projects/${testProjectId}/flow/snapshot`, {
       method: "GET",
       headers: {
         Host: "evil-rebind.attacker.com",
         "X-Cowok-Session-Token": session.sessionToken,
       },
     });
-    const rebindRes = await snapshotRoute.GET(rebindReq, { params: { id: DEFAULT_FLOW_PROJECT_ID } });
+    const rebindRes = await snapshotRoute.GET(rebindReq, { params: { id: testProjectId } });
     expect(rebindRes.status).toBe(403);
 
-    const crossSiteReq = new Request(`http://127.0.0.1:5173/api/projects/${DEFAULT_FLOW_PROJECT_ID}/flow/snapshot`, {
+    const crossSiteReq = new Request(`http://127.0.0.1:5173/api/projects/${testProjectId}/flow/snapshot`, {
       method: "GET",
       headers: {
         Host: "127.0.0.1:5173",
@@ -48,7 +89,7 @@ describe("Scoped Dual-Ingress Daemon & BFF Security Gate", () => {
         "X-Cowok-Session-Token": session.sessionToken,
       },
     });
-    const crossSiteRes = await snapshotRoute.GET(crossSiteReq, { params: { id: DEFAULT_FLOW_PROJECT_ID } });
+    const crossSiteRes = await snapshotRoute.GET(crossSiteReq, { params: { id: testProjectId } });
     expect(crossSiteRes.status).toBe(403);
   });
 
@@ -68,7 +109,7 @@ describe("Scoped Dual-Ingress Daemon & BFF Security Gate", () => {
     expect(sanitized.accept).toBe("application/json");
 
     const viewer = issueBffLoopbackSession({ tenantId: "local-default", role: "viewer" });
-    const mutReq = new Request(`http://127.0.0.1:5173/api/projects/${DEFAULT_FLOW_PROJECT_ID}/flow/nodes`, {
+    const mutReq = new Request(`http://127.0.0.1:5173/api/projects/${testProjectId}/flow/nodes`, {
       method: "POST",
       headers: {
         Host: "127.0.0.1:5173",
@@ -77,7 +118,7 @@ describe("Scoped Dual-Ingress Daemon & BFF Security Gate", () => {
       },
       body: JSON.stringify({ screenKey: "blocked-view", title: "Blocked" }),
     });
-    const mutRes = await nodesRoute.POST(mutReq, { params: { id: DEFAULT_FLOW_PROJECT_ID } });
+    const mutRes = await nodesRoute.POST(mutReq, { params: { id: testProjectId } });
     expect(mutRes.status).toBe(403);
     const body = await mutRes.json();
     expect(body.code).toBe("INSUFFICIENT_ROLE");
@@ -85,14 +126,14 @@ describe("Scoped Dual-Ingress Daemon & BFF Security Gate", () => {
 
   it("SEC-IDOR-01: cross-tenant session cannot read or mutate another tenant's project graph", async () => {
     const attackerSession = issueBffLoopbackSession({ tenantId: "tenant-intruder", role: "editor" });
-    const req = new Request(`http://127.0.0.1:5173/api/projects/${DEFAULT_FLOW_PROJECT_ID}/flow/snapshot`, {
+    const req = new Request(`http://127.0.0.1:5173/api/projects/${testProjectId}/flow/snapshot`, {
       method: "GET",
       headers: {
         Host: "127.0.0.1:5173",
         "X-Cowok-Session-Token": attackerSession.sessionToken,
       },
     });
-    const res = await snapshotRoute.GET(req, { params: { id: DEFAULT_FLOW_PROJECT_ID } });
+    const res = await snapshotRoute.GET(req, { params: { id: testProjectId } });
     expect(res.status).toBe(404);
   });
 
@@ -100,26 +141,26 @@ describe("Scoped Dual-Ingress Daemon & BFF Security Gate", () => {
     const session = issueBffLoopbackSession({ tenantId: "local-default", role: "editor" });
     setBoundBffPort(5173);
     try {
-      const wrongPortReq = new Request(`http://127.0.0.1:9999/api/projects/${DEFAULT_FLOW_PROJECT_ID}/flow/snapshot`, {
+      const wrongPortReq = new Request(`http://127.0.0.1:9999/api/projects/${testProjectId}/flow/snapshot`, {
         method: "GET",
         headers: {
           Host: "127.0.0.1:9999",
           "X-Cowok-Session-Token": session.sessionToken,
         },
       });
-      const wrongPortRes = await snapshotRoute.GET(wrongPortReq, { params: { id: DEFAULT_FLOW_PROJECT_ID } });
+      const wrongPortRes = await snapshotRoute.GET(wrongPortReq, { params: { id: testProjectId } });
       expect(wrongPortRes.status).toBe(403);
       const wrongPortBody = await wrongPortRes.json();
       expect(wrongPortBody.code).toBe("ORIGIN_REJECTED");
 
-      const rightPortReq = new Request(`http://127.0.0.1:5173/api/projects/${DEFAULT_FLOW_PROJECT_ID}/flow/snapshot`, {
+      const rightPortReq = new Request(`http://127.0.0.1:5173/api/projects/${testProjectId}/flow/snapshot`, {
         method: "GET",
         headers: {
           Host: "127.0.0.1:5173",
           "X-Cowok-Session-Token": session.sessionToken,
         },
       });
-      const rightPortRes = await snapshotRoute.GET(rightPortReq, { params: { id: DEFAULT_FLOW_PROJECT_ID } });
+      const rightPortRes = await snapshotRoute.GET(rightPortReq, { params: { id: testProjectId } });
       expect(rightPortRes.status).toBe(200);
     } finally {
       setBoundBffPort(null);
@@ -128,14 +169,14 @@ describe("Scoped Dual-Ingress Daemon & BFF Security Gate", () => {
 
   it("SEC-SESSION-CAP: evicts expired sessions and enforces registry capacity bounds", async () => {
     const expired = issueBffLoopbackSession({ tenantId: "local-default", role: "viewer", ttlMs: -1 });
-    const expiredReq = new Request(`http://127.0.0.1:5173/api/projects/${DEFAULT_FLOW_PROJECT_ID}/flow/snapshot`, {
+    const expiredReq = new Request(`http://127.0.0.1:5173/api/projects/${testProjectId}/flow/snapshot`, {
       method: "GET",
       headers: {
         Host: "127.0.0.1:5173",
         "X-Cowok-Session-Token": expired.sessionToken,
       },
     });
-    const expiredRes = await snapshotRoute.GET(expiredReq, { params: { id: DEFAULT_FLOW_PROJECT_ID } });
+    const expiredRes = await snapshotRoute.GET(expiredReq, { params: { id: testProjectId } });
     expect(expiredRes.status).toBe(401);
 
     const first = issueBffLoopbackSession({ tenantId: "local-default", role: "viewer", maxCapacity: 2 });
@@ -145,14 +186,14 @@ describe("Scoped Dual-Ingress Daemon & BFF Security Gate", () => {
     expect(third.sessionToken).not.toBe(first.sessionToken);
     expect(second.sessionToken).not.toBe(third.sessionToken);
 
-    const evictedReq = new Request(`http://127.0.0.1:5173/api/projects/${DEFAULT_FLOW_PROJECT_ID}/flow/snapshot`, {
+    const evictedReq = new Request(`http://127.0.0.1:5173/api/projects/${testProjectId}/flow/snapshot`, {
       method: "GET",
       headers: {
         Host: "127.0.0.1:5173",
         "X-Cowok-Session-Token": first.sessionToken,
       },
     });
-    const evictedRes = await snapshotRoute.GET(evictedReq, { params: { id: DEFAULT_FLOW_PROJECT_ID } });
+    const evictedRes = await snapshotRoute.GET(evictedReq, { params: { id: testProjectId } });
     expect(evictedRes.status).toBe(401);
     expect(pruneExpiredBffSessions()).toBeGreaterThanOrEqual(0);
   });

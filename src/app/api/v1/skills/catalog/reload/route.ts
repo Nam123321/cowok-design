@@ -7,15 +7,17 @@ import {
   AiHarnessErrorEnvelopeSchema,
   SkillCatalogEnvelopeSchema,
 } from "@/lib/validations/ai-harness";
+import { TriggerSyncRequestSchema } from "@/lib/validations/plugins-learn-cron";
 
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8" };
 const HTTP_SERVICE_UNAVAILABLE = 503;
 
 export const POST = guardedRoute(
-  async (req, ctx) => {
+  async (req, ctx, data) => {
     const requestId = resolveRequestCorrelationId(ctx);
     const url = new URL(req.url, "http://127.0.0.1");
-    const projectId = url.searchParams.get("projectId")?.trim();
+    const projectId =
+      url.searchParams.get("projectId")?.trim() || data.body?.projectId?.trim();
     const rawQuery = projectId ? new URLSearchParams({ projectId }).toString() : undefined;
 
     const daemonResp = await forwardToDaemonFlow({
@@ -65,5 +67,9 @@ export const POST = guardedRoute(
       { status: HTTP_SERVICE_UNAVAILABLE, headers: JSON_HEADERS }
     );
   },
-  { authMode: "strict-loopback", roles: ["editor", "admin"] }
+  {
+    authMode: "strict-loopback",
+    roles: ["editor", "admin"],
+    body: TriggerSyncRequestSchema,
+  }
 );

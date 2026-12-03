@@ -23,9 +23,26 @@ import {
   TournamentErrorResponseSchema,
 } from "@/lib/validations/tournament";
 import {
+  type OptionalPeerCatalogMeta,
+  OptionalPeerCatalogMetaSchema,
+  type OptionalPeerManifest,
+  OptionalPeerManifestSchema,
+  type SkillCatalogCacheParity,
+  SkillCatalogCacheParitySchema,
+  type SkillsCatalogResponse,
+  SkillsCatalogResponseSchema,
+  type TournamentGenuiStartExtension,
+  TournamentGenuiStartExtensionSchema,
+} from "@/lib/validations/tournament-genui";
+import {
   type HarnessDaemonClientConfig,
   HarnessDaemonTransport,
 } from "./harness-daemon-transport";
+
+const HTTP_BAD_REQUEST = 400;
+const MIN_TOURNAMENT_RUNS_LIMIT = 1;
+const DEFAULT_TOURNAMENT_RUNS_LIMIT = 20;
+const MAX_TOURNAMENT_RUNS_LIMIT = 50;
 
 export class TournamentApiError extends Error {
   readonly status: number;
@@ -127,6 +144,54 @@ export class TournamentApiClient extends HarnessDaemonTransport {
     return this.postJson("/api/v1/tournament/start", validated, StartTournamentResponseSchema, opts);
   }
 
+  startGenuiTournament(
+    base: Omit<z.input<typeof StartTournamentRequestSchema>, "genuiLevelTarget" | "includeDiagramPack" | "axisGenuiDirective">,
+    genui: z.input<typeof TournamentGenuiStartExtensionSchema>,
+    opts?: { signal?: AbortSignal }
+  ): Promise<StartTournamentResponse> {
+    const parsedGenui: TournamentGenuiStartExtension =
+      TournamentGenuiStartExtensionSchema.parse(genui);
+    return this.startTournament({ ...base, ...parsedGenui }, opts);
+  }
+
+  parseOptionalPeerManifest(raw: unknown): OptionalPeerManifest {
+    return OptionalPeerManifestSchema.parse(raw);
+  }
+
+  parseOptionalPeerCatalogMeta(raw: unknown): OptionalPeerCatalogMeta {
+    return OptionalPeerCatalogMetaSchema.parse(raw);
+  }
+
+  parseSkillCatalogCacheParity(raw: unknown): SkillCatalogCacheParity {
+    return SkillCatalogCacheParitySchema.parse(raw);
+  }
+
+  getSkillsCatalog(
+    projectId: string,
+    query?: string,
+    signal?: AbortSignal
+  ): Promise<SkillsCatalogResponse> {
+    const trimmedProjectId = projectId.trim();
+    if (!trimmedProjectId) {
+      throw new TournamentApiError({
+        status: HTTP_BAD_REQUEST,
+        code: "VALIDATION_ERROR",
+        message: "projectId must not be empty",
+        field: "projectId",
+      });
+    }
+    const qs = new URLSearchParams({ projectId: trimmedProjectId });
+    const trimmedQuery = query?.trim();
+    if (trimmedQuery) {
+      qs.set("q", trimmedQuery);
+    }
+    return this.getJson(
+      `/api/v1/skills/catalog?${qs.toString()}`,
+      SkillsCatalogResponseSchema,
+      { signal }
+    );
+  }
+
   selectWinner(
     payload: z.input<typeof SelectTournamentVariantRequestSchema>,
     opts?: { signal?: AbortSignal }
@@ -141,10 +206,10 @@ export class TournamentApiClient extends HarnessDaemonTransport {
     );
   }
 
-  listRuns(projectId: string, limit = 20): Promise<ListTournamentRunsResponse> {
+  listRuns(projectId: string, limit = DEFAULT_TOURNAMENT_RUNS_LIMIT): Promise<ListTournamentRunsResponse> {
     const qs = new URLSearchParams({
       projectId: projectId.trim(),
-      limit: String(Math.max(1, Math.min(50, Math.trunc(limit)))),
+      limit: String(Math.max(MIN_TOURNAMENT_RUNS_LIMIT, Math.min(MAX_TOURNAMENT_RUNS_LIMIT, Math.trunc(limit)))),
     });
     return this.getJson(`/api/v1/tournament/runs?${qs.toString()}`, ListTournamentRunsResponseSchema);
   }

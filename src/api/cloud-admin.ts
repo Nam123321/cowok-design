@@ -105,7 +105,7 @@ async function parseCloudAdminError(res: Response): Promise<CloudAdminApiError> 
   }
 }
 
-function buildAdminHeaders(adminSessionToken?: string | null, withJson = false): Record<string, string> {
+export function buildAdminHeaders(adminSessionToken?: string | null, withJson = false): Record<string, string> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (withJson) headers["Content-Type"] = "application/json";
   const trimmed = adminSessionToken?.trim();
@@ -243,7 +243,7 @@ export class CloudAdminApiClient extends HarnessDaemonTransport {
     return res;
   }
 
-  private async requestParsed<T>(
+  protected async requestParsed<T>(
     path: string,
     init: RequestInit,
     schema: z.ZodType<T, z.ZodTypeDef, unknown>

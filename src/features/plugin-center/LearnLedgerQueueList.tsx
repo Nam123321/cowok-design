@@ -180,32 +180,26 @@ function useLearnLedgerController(projectId: string, onCardProposed?: () => void
   const [draft, setDraft] = useState(DEFAULT_DRAFT);
 
   const refresh = useCallback(async () => {
+    if (!projectId.trim()) { setEntries([]); setError(null); setLoading(false); return; }
     setLoading(true);
     setError(null);
-    try {
-      setEntries((await listLearnLedger(projectId, qualifyingOnly)).data.entries);
-    } catch (err) {
-      setError(formatLedgerErr(err));
-    } finally {
-      setLoading(false);
-    }
+    try { setEntries((await listLearnLedger(projectId, qualifyingOnly)).data.entries); }
+    catch (err) { setError(formatLedgerErr(err)); }
+    finally { setLoading(false); }
   }, [projectId, qualifyingOnly]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
   const recordSample = async () => {
-    if (submitting) return;
+    if (submitting || !projectId.trim()) return;
     setSubmitting(true);
     setError(null);
     try {
       const res = await recordLearnLedgerFailure(buildLedgerPayload(projectId, draft));
       await refresh();
       if (res.data.status === "PROPOSED") onCardProposed?.();
-    } catch (err) {
-      setError(formatLedgerErr(err));
-    } finally {
-      setSubmitting(false);
-    }
+    } catch (err) { setError(formatLedgerErr(err)); }
+    finally { setSubmitting(false); }
   };
 
   return {
@@ -239,7 +233,7 @@ export const LearnLedgerQueueList: React.FC<LearnLedgerQueueListProps> = ({
       <LedgerRecordBar
         ruleId={ctrl.draft.ruleId}
         failureMessage={ctrl.draft.failureMessage}
-        submitting={ctrl.submitting}
+        submitting={ctrl.submitting || !projectId.trim()}
         onRuleChange={ctrl.setRuleId}
         onMessageChange={ctrl.setFailureMessage}
         onRecord={() => void ctrl.recordSample()}

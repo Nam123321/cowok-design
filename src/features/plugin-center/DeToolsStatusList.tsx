@@ -2,6 +2,7 @@
 // @implements AC-01 (7 Built-in DE Tools Status List <=25ms, $0 execution)
 import React, { useState } from "react";
 import { DeRuntimeApiError, runBuiltInDe } from "../../api/de-runtime";
+import { apiHarnessDaemon } from "../../api/harness-daemon";
 import { BrandIcon } from "../../components/ui/BrandIcon";
 import { useFormatter } from "../../hooks/useFormatter";
 import { useTranslation } from "../../hooks/useTranslation";
@@ -142,8 +143,14 @@ function useDeToolsController(projectId: string) {
     setRunning(true);
     setError(null);
     try {
+      let effectiveProjectId = projectId.trim();
+      if (!effectiveProjectId) {
+        const projects = await apiHarnessDaemon.listProjects();
+        const firstActive = projects.find((proj) => !proj.trash_deleted_at) ?? projects[0];
+        effectiveProjectId = firstActive?.id ?? "";
+      }
       const res = await runBuiltInDe({
-        projectId,
+        projectId: effectiveProjectId,
         tools: ALL_DE_TOOLS.map((tool) => tool.id),
         targetArtifactPath: targetPath.trim() || "screens/home.tsx",
         contentOverride: sampleHtml,

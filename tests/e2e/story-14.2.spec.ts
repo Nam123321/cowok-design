@@ -74,6 +74,7 @@ test.describe("Story 14.2: Cloud Ingestion API & SuperAdmin Portal MVP E2E", () 
     await page.getByTestId("oidc-mfa-input").fill(mfaCode);
     await page.getByTestId("oidc-signin-btn").click();
     await expect(page.getByTestId("superadmin-operator-badge")).toBeVisible({ timeout: ACTION_TIMEOUT_MS });
+    await page.getByTestId("superadmin-tab-helpdesk").click();
     await expect(page.locator("[data-ff-id='superadmin-kpi-metric-line']")).toBeVisible();
     await expect(page.locator("[data-ff-id='superadmin-helpdesk-table']")).toBeVisible();
 

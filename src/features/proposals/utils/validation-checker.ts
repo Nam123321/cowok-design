@@ -76,9 +76,6 @@ export function checkAstLint(files: FileDiffItem[]): ValidationCheckResult {
 }
 
 export function hasTypeMismatch(patch: string): boolean {
-  if (patch.includes("TYPE_ERROR_TRIGGER") || patch.includes("SYNTAX_ERROR_TRIGGER")) {
-    return true;
-  }
   const literalMismatch =
     /:\s*string\s*=\s*(?:\d+|true|false|\{|\[)/.test(patch) ||
     /:\s*number\s*=\s*(?:['"`]|true|false|\{|\[)/.test(patch) ||
@@ -94,7 +91,6 @@ export function hasTypeMismatch(patch: string): boolean {
 
 export function hasSyntaxErrors(files: FileDiffItem[]): boolean {
   for (const f of files) {
-    if (f.patch.includes("SYNTAX_ERROR_TRIGGER")) return true;
     const addedLines = f.patch.split("\n").filter((l) => l.startsWith("+")).map((l) => l.slice(1));
     const added = addedLines.join("\n");
     const openBraces = (added.match(/{/g) || []).length;
@@ -114,7 +110,6 @@ export function hasSyntaxErrors(files: FileDiffItem[]): boolean {
 
 export function checkMissingRelativeImports(files: FileDiffItem[]): boolean {
   for (const f of files) {
-    if (f.patch.includes("MISSING_IMPORT_TRIGGER")) return true;
     if (/from\s*['"]\.\/.*(?:does-not-exist|missing|invalid|broken)['"]/.test(f.patch)) {
       return true;
     }

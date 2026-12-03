@@ -17,8 +17,9 @@ use crate::daemon_auth::{
     is_valid_superadmin_bearer, FlowPrincipal, LegacyAuthKind, VerifiedLegacyIngress,
 };
 use crate::eval_runner::{
-    execute_eval_run, list_eval_history, validate_candidate_dir_in_workspace, EvalRunOptions,
-    EvalRunnerError,
+    execute_eval_run, init_sealed_eval_dir, list_eval_history, resolve_eval_workspace_root,
+    seal_sealed_eval_dir, validate_candidate_dir_in_workspace, EvalRunOptions, EvalRunnerError,
+    SEALED_EVAL_REL_DIR,
 };
 use crate::eval_runner_suites::EvalTier;
 
@@ -537,8 +538,70 @@ pub async fn handle_get_eval_history(
     }
 }
 
+/// `POST /api/v1/eval/seal`
+pub async fn handle_post_eval_seal(
+    State(state): State<DaemonAppState>,
+    headers: HeaderMap,
+    caller: Option<Extension<VerifiedLegacyIngress>>,
+    principal_ext: Option<Extension<FlowPrincipal>>,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let principal = match resolve_principal(
+        caller.as_ref().map(|e| &e.0),
+        principal_ext.as_ref().map(|e| &e.0),
+        &headers,
+        &request_id,
+    ) {
+        Ok(p) => p.clone(),
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = require_write_role(&principal, &request_id) {
+        return resp;
+    }
+
+    let workspace_root = state.registry.pool().workspace_root().to_path_buf();
+    let result = tokio::task::spawn_blocking(move || {
+        let eval_root = resolve_eval_workspace_root(&workspace_root);
+        let manifest_path = eval_root.join(SEALED_EVAL_REL_DIR).join("manifest.json");
+        if manifest_path.exists() {
+            seal_sealed_eval_dir(&eval_root)
+        } else {
+            init_sealed_eval_dir(&eval_root)
+        }
+    })
+    .await;
+
+    match result {
+        Ok(Ok(snapshot)) => ok_response(snapshot, request_id),
+        Ok(Err(err)) => error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "SEALED_EVAL_TAMPER_ERROR",
+            &format!(
+                "Sealed evaluation fixture seal failed [{}]: {}",
+                err.reason, err.detail
+            ),
+            Some("sealedManifestSha256"),
+            Some(serde_json::json!({
+                "tamperReason": err.reason,
+                "sealedManifestSha256": err.observed_sha256,
+                "manifestPinSource": err.pin_source,
+            })),
+            request_id,
+        ),
+        Err(join_err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "EVAL_SEAL_FAILED",
+            &format!("Sealed fixture seal task failed: {join_err}"),
+            None,
+            None,
+            request_id,
+        ),
+    }
+}
+
 pub fn eval_certification_router() -> Router<DaemonAppState> {
     Router::new()
         .route("/api/v1/eval/run", post(handle_post_eval_run))
+        .route("/api/v1/eval/seal", post(handle_post_eval_seal))
         .route("/api/v1/eval/history", get(handle_get_eval_history))
 }

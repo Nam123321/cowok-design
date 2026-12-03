@@ -39,15 +39,17 @@ use crate::routes::legacy_workbench_v6::{
 };
 use crate::routes::plugins::{
     handle_approve_learn_card, handle_compile_skill_prompt_bundle, handle_discard_staging,
-    handle_discover_plugin, handle_get_plugin_registry, handle_get_plugin_schedule,
-    handle_install_plugin, handle_list_learn_cards, handle_list_plugins, handle_promote_staging,
-    handle_propose_learn_card, handle_quarantine_plugin, handle_reject_learn_card,
+    handle_discover_plugin, handle_get_effective_plugin_state, handle_get_plugin_registry,
+    handle_get_plugin_schedule, handle_install_plugin, handle_list_learn_cards,
+    handle_list_plugins, handle_promote_staging, handle_propose_learn_card,
+    handle_put_plugin_rbac_policy, handle_quarantine_plugin, handle_reject_learn_card,
     handle_repackage_bundle, handle_repackage_discovery_stub, handle_repackage_video_intake,
     handle_stream_plugin_events, handle_transition_plugin, handle_triangle_lint,
     handle_trigger_plugin_sync, handle_upsert_plugin_schedule,
 };
 
 use crate::routes::doctor_usage::handle_get_doctor_usage;
+use crate::routes::skills_catalog::{handle_get_craft_lesson_by_slug, handle_get_craft_lessons};
 use crate::routes::{DaemonAppState, HttpErrorBody};
 
 #[derive(Debug, Default, Deserialize)]
@@ -191,6 +193,14 @@ fn flow_workbench_routes() -> Router<DaemonAppState> {
         .route("/api/v1/settings/vault", put(handle_update_vault_settings))
         .route("/api/v1/plugins", get(handle_list_plugins))
         .route("/api/v1/plugins/registry", get(handle_get_plugin_registry))
+        .route(
+            "/api/v1/plugins/effective-state",
+            get(handle_get_effective_plugin_state),
+        )
+        .route(
+            "/api/v1/plugins/rbac-policy",
+            put(handle_put_plugin_rbac_policy),
+        )
         .route("/api/v1/plugins/discovery", post(handle_discover_plugin))
         .route("/api/v1/plugins/installs", post(handle_install_plugin))
         .route(
@@ -249,6 +259,11 @@ fn flow_workbench_routes() -> Router<DaemonAppState> {
         .route(
             "/api/v1/plugins/:id/sync-jobs",
             post(handle_trigger_plugin_sync),
+        )
+        .route("/api/v1/craft/lessons", get(handle_get_craft_lessons))
+        .route(
+            "/api/v1/craft/lessons/:slug",
+            get(handle_get_craft_lesson_by_slug),
         )
 }
 

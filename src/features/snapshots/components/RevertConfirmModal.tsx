@@ -2,6 +2,7 @@
 import React from "react";
 import { useTranslation } from "../../../hooks/useTranslation";
 import { type VersionSnapshotResponse } from "../../../lib/validations/version-snapshot";
+import { SnapshotSyncWaiverBadges } from "./SnapshotSyncWaiverBadges";
 
 export interface RevertConfirmModalProps {
   isOpen: boolean;
@@ -110,6 +111,7 @@ export const RevertConfirmModal: React.FC<RevertConfirmModalProps> = ({
           {t("snapshots.revertToPrefix", "Restore to")}{" "}
           <span className="snap-item-tag">{targetSnapshot.versionTag}</span> ({targetSnapshot.label}).
         </p>
+        <SnapshotSyncWaiverBadges snapshot={targetSnapshot} variant="compact" />
         <SafetyNotice />
         {requiresGraphRestore && (
           <DeletedNodeRestoreBanner restoreMissingNodes={restoreMissingNodes} onToggleRestoreMissingNodes={onToggleRestoreMissingNodes} />

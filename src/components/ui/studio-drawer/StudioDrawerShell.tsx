@@ -100,7 +100,7 @@ const DrawerHeaderChrome: React.FC<{
   title: string;
   titleId: string;
   titleTestId: string;
-  iconName: string;
+  iconName?: string;
   metricLine?: React.ReactNode;
   canUndo?: boolean;
   canRedo?: boolean;
@@ -117,7 +117,7 @@ const DrawerHeaderChrome: React.FC<{
   return (
     <header data-testid="studio-drawer-header" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "10px 14px", borderBottom: "1px solid var(--border-default)", backgroundColor: "var(--bg-elevated)", flexShrink: 0, flexWrap: "wrap" }}>
       <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", minWidth: 0, flexWrap: "wrap" }}>
-        <BrandIcon name={p.iconName} size={STUDIO_ICON_LG} strokeWidth={STUDIO_STROKE_MONO} color="var(--action-primary)" />
+        {p.iconName && <BrandIcon name={p.iconName} size={STUDIO_ICON_LG} strokeWidth={STUDIO_STROKE_MONO} color="var(--action-primary)" />}
         <h2 id={p.titleId} data-testid={p.titleTestId} style={{ margin: 0, fontSize: "14px", fontWeight: STUDIO_FONT_SEMIBOLD, color: "var(--text-primary)", whiteSpace: "nowrap" }}>
           {p.title}
         </h2>
@@ -192,7 +192,7 @@ const DrawerInnerFrame: React.FC<{ props: StudioDrawerShellProps }> = ({ props }
       )}
       <DrawerHeaderChrome
         title={props.title} titleId={props.titleId} titleTestId={props.titleTestId ?? "studio-drawer-title"}
-        iconName={props.iconName ?? "sparkles"} metricLine={props.metricLine}
+        iconName={props.iconName} metricLine={props.metricLine}
         canUndo={props.canUndo} canRedo={props.canRedo} masterCollapsed={layout.masterCollapsed}
         onUndo={props.onUndo} onRedo={props.onRedo} onToggleMaster={layout.toggleMasterCollapsed}
         headerActions={props.headerActions} closeButtonTestId={props.closeButtonTestId ?? "studio-drawer-close-btn"}

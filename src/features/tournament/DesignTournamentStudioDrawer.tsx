@@ -101,12 +101,28 @@ const MasterOptionCard: React.FC<{ variant: GeneratedVariant; isActive: boolean;
           </span>
         )}
       </div>
-      <span
-        data-testid={`tournament-diversity-badge-${variant.id}`} title={badge.tooltip}
-        style={{ ...PILL_BASE_STYLE, backgroundColor: badge.passed ? "var(--state-success-soft, var(--bg-card))" : "var(--state-warning-soft, var(--bg-workspace))", color: badge.passed ? "var(--state-success)" : "var(--state-warning)" }}
-      >
-        {badge.label}
-      </span>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", alignItems: "center" }}>
+        <span
+          data-testid={`tournament-diversity-badge-${variant.id}`} title={badge.tooltip}
+          style={{ ...PILL_BASE_STYLE, backgroundColor: badge.passed ? "var(--state-success-soft, var(--bg-card))" : "var(--state-warning-soft, var(--bg-workspace))", color: badge.passed ? "var(--state-success)" : "var(--state-warning)" }}
+        >
+          {badge.label}
+        </span>
+        {variant.qcAudit && (
+          <span
+            data-testid={`tournament-qc-badge-${variant.id}`}
+            title={variant.qcAudit.issues.length > 0 ? variant.qcAudit.issues.join(" · ") : `WCAG AA ${variant.qcAudit.minContrastRatio.toFixed(1)}:1 · R${variant.qcAudit.verifierRounds}`}
+            style={{
+              ...PILL_BASE_STYLE,
+              fontVariantNumeric: "tabular-nums",
+              backgroundColor: variant.qcAudit.contrastPassed && variant.qcAudit.score >= 80 ? "var(--state-success-soft, var(--bg-card))" : "var(--state-warning-soft, var(--bg-workspace))",
+              color: variant.qcAudit.contrastPassed && variant.qcAudit.score >= 80 ? "var(--state-success)" : "var(--state-warning)",
+            }}
+          >
+            {`QC ${variant.qcAudit.score} · R${variant.qcAudit.verifierRounds}${variant.qcAudit.repaired ? "✓" : ""}`}
+          </span>
+        )}
+      </div>
     </button>
   );
 };
@@ -408,7 +424,7 @@ const TournamentDetailPane: React.FC<{
     )}
     {p.state.run && p.state.activeVariant && p.state.compareVariant ? (
       <>
-        <RubricSummaryBar summary={p.state.run.rubricSummary} />
+        <RubricSummaryBar summary={p.state.run.rubricSummary} generationMode={p.state.run.generationMode} variants={p.state.run.variants} />
         <BlindWipeSliderBar leftVariant={p.state.activeVariant} rightVariant={p.state.compareVariant} viewportMode={p.state.viewportMode} onViewportModeChange={p.state.setViewportMode} allVariants={p.state.run.variants} onCompareVariantChange={p.state.setCompareVariantId} onSelectVariant={p.state.switchActiveVariant} />
         <TournamentReceiptBanners state={p.state} />
       </>

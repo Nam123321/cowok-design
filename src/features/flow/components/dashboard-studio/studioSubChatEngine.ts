@@ -13,9 +13,58 @@ export interface SubChatRefinementResult {
   nextSnapshot: StudioSnapshot;
   reply: string;
   highlightRowId?: string | null;
+  matchedLocalCommand: boolean;
+  needsAiBackend: boolean;
 }
 
 const PCT_SCALE = 100;
+const AI_NARRATIVE_KEYWORDS: readonly string[] = [
+  "giải thích",
+  "explain",
+  "phân tích",
+  "analyze",
+  "analysis",
+  "nhận xét",
+  "insight",
+  "tóm tắt",
+  "summary",
+  "summarize",
+  "narrative",
+  "đề xuất",
+  "recommend",
+  "suggest",
+  "why",
+  "tại sao",
+  "vì sao",
+  "rủi ro",
+  "risk",
+  "câu chuyện",
+  "story",
+];
+
+function isNarrativeOrAnalysisPrompt(lower: string): boolean {
+  return AI_NARRATIVE_KEYWORDS.some((kw) => lower.includes(kw));
+}
+
+export function buildStudioAiContextPrompt(
+  prompt: string,
+  snapshot: StudioSnapshot,
+  selectedFfId: string | null
+): string {
+  const rowsSummary = snapshot.rows
+    .map(
+      (r) =>
+        `${r.label}: current=${formatMetricValue(r.current, snapshot.unit)}, previous=${formatMetricValue(r.previous, snapshot.unit)}`
+    )
+    .join("; ");
+  const scopePart = selectedFfId ? `Selected element: ${selectedFfId}\n` : "";
+  return [
+    `Dashboard Title: ${snapshot.title}`,
+    `Chart Type: ${snapshot.chartType} | Unit: ${snapshot.unit} | Target: ${snapshot.targetValue}`,
+    `Data Rows: ${rowsSummary || "none"}`,
+    `${scopePart}User Request: ${prompt}`,
+  ].join("\n");
+}
 
 const CHART_INTENT_RULES: ReadonlyArray<readonly [StudioChartType, readonly string[]]> = [
   ["sparkline", ["sparkline"]],
@@ -136,9 +185,9 @@ export function applySubChatCommand(
   const scopeTag = selectedFfId ? `[${selectedFfId}] ` : "";
   next = { ...next, brief: `${next.brief.trim()} ${scopeTag}${trimmed}`.trim() };
 
+  const matchedLocalCommand = Boolean(explainReply) || notes.length > 0;
+  const needsAiBackend = !matchedLocalCommand || isNarrativeOrAnalysisPrompt(lower);
   const reply = explainReply
-    ?? (notes.length > 0
-      ? `Đã cập nhật ${scopeTag}${notes.join(", ")}.`
-      : `Đã ghi nhận yêu cầu ${scopeTag}vào cấu hình dashboard.`);
-  return { nextSnapshot: next, reply, highlightRowId };
+    ?? (notes.length > 0 ? `Đã cập nhật ${scopeTag}${notes.join(", ")}.` : "");
+  return { nextSnapshot: next, reply, highlightRowId, matchedLocalCommand, needsAiBackend };
 }

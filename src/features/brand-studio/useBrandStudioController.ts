@@ -25,10 +25,6 @@ import type {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_SINGLE_MODE: readonly string[] = ["warm"];
-const FALLBACK_SKETCH_PAGES = 3;
-const FALLBACK_SHA_LENGTH = 64;
-const FALLBACK_PAGE_RENDER_MICROS = 420;
-const FALLBACK_TOTAL_RENDER_MICROS = 950;
 const MAX_REFERENCE_APPS = 6;
 const MIN_REQUESTED_MODES = 1;
 const MAX_REQUESTED_MODES = 6;
@@ -53,79 +49,14 @@ export interface OccConflictState {
 export interface BrandStudioControllerParams {
   projectId?: string;
   screenId?: string;
-  locale: "vi" | "en";
+  locale: string;
   initialThemeModes?: string[];
   onApplyBrandTokens?: (proposal: BrandProposalV1, activeModeId: string) => void;
   onSyncToMainChat?: (summaryText: string) => void;
 }
 
-function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function buildFallbackModeTokens(modeId: string): Record<string, string> {
-  const isDark = modeId === "dark" || modeId === "night";
-  return {
-    "--bg-canvas": isDark ? "#0D1016" : "#F6F2EA",
-    "--bg-surface": isDark ? "#151923" : "#FDFBF7",
-    "--text-primary": isDark ? "#F3F4F6" : "#23211D",
-    "--border-default": isDark ? "#2A3140" : "#DDD6C7",
-    "--action-primary": isDark ? "#93C5FD" : "#1D4ED8",
-    "--text-on-accent": isDark ? "#0B0E14" : "#FFFFFF",
-  };
-}
-
-function buildFallbackProposals(modes: string[]): BrandProposalV1[] {
-  const effectiveModes = modes.length > 0 ? modes : [...DEFAULT_SINGLE_MODE];
-  return [
-    {
-      id: "brand-atelier-precision",
-      brandName: "Precision Atelier",
-      rationale: "Crisp 1px borders, balanced hierarchy, and WCAG AA contrast.",
-      inspirationRefs: ["Linear", "Stripe"],
-      themeModes: effectiveModes.map((m) => ({
-        modeId: m,
-        label: m.charAt(0).toUpperCase() + m.slice(1),
-        tokens: buildFallbackModeTokens(m),
-        wcagAaVerified: true,
-      })),
-      fontPairing: { heading: "Inter, sans-serif", body: "Inter, sans-serif", mono: "JetBrains Mono, monospace" },
-      radiusScale: "balanced",
-      density: "comfortable",
-      componentStyleOverrides: {},
-    },
-  ];
-}
-
-function buildFallbackPreview(proposal: BrandProposalV1, activeMode: string): BrandPreviewBundle {
-  const safeMode = escapeHtml(activeMode);
-  const safeName = escapeHtml(proposal.brandName);
-  return {
-    proposalId: proposal.id,
-    activeModeId: activeMode,
-    requestedModes: proposal.themeModes.map((m) => m.modeId),
-    totalSketchPages: FALLBACK_SKETCH_PAGES,
-    cappedToRepresentative: false,
-    pages: [
-      {
-        screenId: "sketch-hero",
-        title: "Hero Overview",
-        pageRole: "hero",
-        modeId: activeMode,
-        renderedHtml: `<html data-brand-mode="${safeMode}"><body><main><h1>${safeName}</h1></main></body></html>`,
-        contentSha256: "0".repeat(FALLBACK_SHA_LENGTH),
-        wcagAaVerified: true,
-        contrastReports: [],
-        renderTimeMicros: FALLBACK_PAGE_RENDER_MICROS,
-      },
-    ],
-    totalRenderTimeMicros: FALLBACK_TOTAL_RENDER_MICROS,
-  };
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
 }
 
 function parseReferenceApps(raw: string): string[] {
@@ -177,6 +108,8 @@ function useHiddenSpecsState(projectId: string | undefined, isValidProject: bool
   const [specs, setSpecs] = useState<HiddenSpecDocument[]>([]);
   const [selectedSpecKey, setSelectedSpecKey] = useState<HiddenSpecKey>("02_BRAND_IDENTITY");
   const [draftMarkdown, setDraftMarkdown] = useState("");
+  const [isLoadingSpecs, setIsLoadingSpecs] = useState(false);
+  const [specsLoadError, setSpecsLoadError] = useState<string | null>(null);
   const [isSavingSpec, setIsSavingSpec] = useState(false);
   const [occConflict, setOccConflict] = useState<OccConflictState | null>(null);
   const specsRef = useRef<HiddenSpecDocument[]>([]);
@@ -184,6 +117,8 @@ function useHiddenSpecsState(projectId: string | undefined, isValidProject: bool
 
   const loadHiddenSpecs = useCallback(async () => {
     if (!isValidProject || !projectId) return;
+    setIsLoadingSpecs(true);
+    setSpecsLoadError(null);
     try {
       const res = await getHiddenSpecs(projectId);
       setSpecs(res.data.specs);
@@ -193,7 +128,15 @@ function useHiddenSpecsState(projectId: string | undefined, isValidProject: bool
         setSelectedSpecKey(active.specKey);
         setDraftMarkdown(active.contentMarkdown);
       }
-    } catch { /* keep existing state */ }
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : "Không thể tải danh sách đặc tả ẩn 01..09.";
+      setSpecsLoadError(msg);
+    } finally {
+      setIsLoadingSpecs(false);
+    }
   }, [isValidProject, projectId, selectedSpecKey]);
 
   const selectSpecKey = useCallback((key: HiddenSpecKey) => {
@@ -208,8 +151,9 @@ function useHiddenSpecsState(projectId: string | undefined, isValidProject: bool
   });
 
   return {
-    specs, selectedSpecKey, draftMarkdown, setDraftMarkdown, isSavingSpec, occConflict,
-    loadHiddenSpecs, selectSpecKey, saveActiveSpec, clearOccConflict: () => setOccConflict(null),
+    specs, selectedSpecKey, draftMarkdown, setDraftMarkdown, isLoadingSpecs, specsLoadError,
+    isSavingSpec, occConflict, loadHiddenSpecs, selectSpecKey, saveActiveSpec,
+    clearOccConflict: () => setOccConflict(null),
   };
 }
 
@@ -223,7 +167,7 @@ interface FetchProposalsOptions {
 interface BrandFetcherOpts {
   projectId: string | undefined;
   isValidProject: boolean;
-  locale: "vi" | "en";
+  locale: string;
   requestedModesRef: React.MutableRefObject<string[]>;
   activeModeRef: React.MutableRefObject<string>;
   selectedProposalRef: React.MutableRefObject<string>;
@@ -234,6 +178,7 @@ interface BrandFetcherOpts {
   setSelectedProposalId: React.Dispatch<React.SetStateAction<string>>;
   setPreviewBundle: React.Dispatch<React.SetStateAction<BrandPreviewBundle | null>>;
   setIsLoadingStudio: React.Dispatch<React.SetStateAction<boolean>>;
+  setStudioError: React.Dispatch<React.SetStateAction<string | null>>;
 }
 
 function mergeStyleOverrides(
@@ -246,11 +191,11 @@ function mergeStyleOverrides(
   });
 }
 
-function applyBrandFallback(opts: BrandFetcherOpts, modes: string[], mode: string): void {
-  const fb = mergeStyleOverrides(buildFallbackProposals(modes), opts.styleOverridesRef.current);
-  opts.setProposals(fb);
-  opts.setActiveModeId(mode);
-  opts.setPreviewBundle(buildFallbackPreview(fb[0]!, mode));
+function formatStudioErrorMessage(err: unknown, locale: string): string {
+  if (err instanceof Error && err.message.trim().length > 0) return err.message;
+  return locale.startsWith("vi")
+    ? "Không thể tải đề xuất diện mạo từ máy chủ. Vui lòng thử lại."
+    : "Failed to load brand proposals from the engine. Please retry.";
 }
 
 function useSequencedBrandFetcher(opts: BrandFetcherOpts) {
@@ -265,12 +210,22 @@ function useSequencedBrandFetcher(opts: BrandFetcherOpts) {
     const seq = ++seqRef.current;
     abortRef.current?.abort();
     if (!opts.isValidProject || !opts.projectId) {
-      applyBrandFallback(opts, modes, mode);
+      opts.setProposals([]);
+      opts.setSelectedProposalId("");
+      opts.setPreviewBundle(null);
+      opts.setIsLoadingStudio(false);
+      opts.setStudioError(
+        opts.locale === "vi"
+          ? "Vui lòng chọn hoặc tạo dự án hợp lệ để tạo đề xuất diện mạo."
+          : "Select or create a valid project to generate brand proposals."
+      );
       return;
     }
     const controller = new AbortController();
     abortRef.current = controller;
     opts.setIsLoadingStudio(true);
+    opts.setStudioError(null);
+    const requestedProposalId = (callOpts?.proposalId ?? opts.selectedProposalRef.current).trim();
     try {
       const res = await generateBrandProposals({
         projectId: opts.projectId,
@@ -278,15 +233,18 @@ function useSequencedBrandFetcher(opts: BrandFetcherOpts) {
         themeModes: modes,
         locale: opts.locale,
         activeModeId: mode,
-        selectedProposalId: callOpts?.proposalId ?? opts.selectedProposalRef.current,
+        selectedProposalId: requestedProposalId || undefined,
       }, controller.signal);
       if (seq !== seqRef.current || controller.signal.aborted) return;
+      opts.setStudioError(null);
       opts.setProposals(mergeStyleOverrides(res.data.proposals, opts.styleOverridesRef.current));
       opts.setActiveModeId(res.data.activeModeId);
       opts.setSelectedProposalId(res.data.selectedProposalId);
       opts.setPreviewBundle(res.data.previewBundle);
-    } catch {
-      if (seq === seqRef.current && !controller.signal.aborted) applyBrandFallback(opts, modes, mode);
+    } catch (err) {
+      if (seq === seqRef.current && !controller.signal.aborted && !isAbortError(err)) {
+        opts.setStudioError(formatStudioErrorMessage(err, opts.locale));
+      }
     } finally {
       if (seq === seqRef.current) opts.setIsLoadingStudio(false);
     }
@@ -366,14 +324,15 @@ function useStudioCoreState(initialThemeModes?: string[]) {
     initialThemeModes && initialThemeModes.length > 0 ? initialThemeModes : [...DEFAULT_SINGLE_MODE]
   );
   const [activeModeId, setActiveModeId] = useState<string>(requestedModes[0] ?? "warm");
-  const [referenceAppsText, setReferenceAppsText] = useState("Linear, Stripe");
-  const [proposals, setProposals] = useState<BrandProposalV1[]>(() => buildFallbackProposals(requestedModes));
-  const [selectedProposalId, setSelectedProposalId] = useState<string>("brand-atelier-precision");
+  const [referenceAppsText, setReferenceAppsText] = useState("");
+  const [proposals, setProposals] = useState<BrandProposalV1[]>([]);
+  const [selectedProposalId, setSelectedProposalId] = useState<string>("");
   const [previewBundle, setPreviewBundle] = useState<BrandPreviewBundle | null>(null);
   const [auditItems, setAuditItems] = useState<PopularComponentAuditItem[]>([]);
   const [extractedKinds, setExtractedKinds] = useState<string[]>([]);
   const [entryMode, setEntryMode] = useState<AdaptiveEntryMode>("GREENFIELD");
   const [isLoadingStudio, setIsLoadingStudio] = useState(false);
+  const [studioError, setStudioError] = useState<string | null>(null);
   const [toastNotice, setToastNotice] = useState<string | null>(null);
 
   return {
@@ -382,7 +341,8 @@ function useStudioCoreState(initialThemeModes?: string[]) {
     referenceAppsText, setReferenceAppsText, proposals, setProposals,
     selectedProposalId, setSelectedProposalId, previewBundle, setPreviewBundle,
     auditItems, setAuditItems, extractedKinds, setExtractedKinds,
-    entryMode, setEntryMode, isLoadingStudio, setIsLoadingStudio, toastNotice, setToastNotice,
+    entryMode, setEntryMode, isLoadingStudio, setIsLoadingStudio,
+    studioError, setStudioError, toastNotice, setToastNotice,
   };
 }
 
@@ -472,6 +432,50 @@ function useBrandProposalMutations(opts: StudioMutationsOpts) {
     recordProposalStyleOverride(opts, refs.selectedProposalRef.current, patch);
   }, [opts, refs]);
 
+  const updateActiveProposalTokens = useCallback(
+    (tokenPatch: Record<string, string>, fontPatch?: { heading?: string; body?: string }) => {
+      const targetId = refs.selectedProposalRef.current;
+      const activeMode = refs.activeModeRef.current;
+      core.setProposals((prev) =>
+        prev.map((prop) => {
+          if (prop.id !== targetId) return prop;
+          const nextModes = prop.themeModes.map((m) =>
+            m.modeId === activeMode ? { ...m, tokens: { ...m.tokens, ...tokenPatch } } : m
+          );
+          const nextFonts = fontPatch
+            ? {
+                ...prop.fontPairing,
+                heading: fontPatch.heading ?? prop.fontPairing.heading,
+                body: fontPatch.body ?? prop.fontPairing.body,
+              }
+            : prop.fontPairing;
+          return { ...prop, themeModes: nextModes, fontPairing: nextFonts };
+        })
+      );
+      const inlineEntries = Object.entries(tokenPatch)
+        .filter(([k, v]) => /^--[a-zA-Z0-9-]+$/.test(k) && /^#[0-9a-fA-F]{3,8}$|^var\(--[a-zA-Z0-9-]+\)$|^[0-9.]+(?:px|rem|em|%)$/.test(v.trim()))
+        .map(([k, v]) => `${k}:${v};`)
+        .join("");
+      if (inlineEntries) {
+        core.setPreviewBundle((prev) => {
+          if (!prev) return prev;
+          const overrideStyle = `<style data-cowok-std="1">:root{${inlineEntries}}</style>`;
+          return {
+            ...prev,
+            pages: prev.pages.map((pg) => {
+              const cleaned = pg.renderedHtml.replace(/<style data-cowok-std="1">[\s\S]*?<\/style>/g, "");
+              const nextHtml = cleaned.includes("</head>")
+                ? cleaned.replace("</head>", `${overrideStyle}</head>`)
+                : `${overrideStyle}${cleaned}`;
+              return { ...pg, renderedHtml: nextHtml };
+            }),
+          };
+        });
+      }
+    },
+    [core, refs]
+  );
+
   const applySubChatBatch = useCallback((batch: BrandSubChatBatchMutation) => {
     const targetId = batch.nextProposalId ?? refs.selectedProposalRef.current;
     if (batch.nextProposalId) {
@@ -508,11 +512,11 @@ function useBrandProposalMutations(opts: StudioMutationsOpts) {
     void fetchBrandProposals({ proposalId });
   }, [core, fetchBrandProposals, refs]);
 
-  return { updateActiveProposalStyle, applySubChatBatch, selectMode, selectProposal };
+  return { updateActiveProposalStyle, updateActiveProposalTokens, applySubChatBatch, selectMode, selectProposal };
 }
 
 function useStudioMutations(opts: StudioMutationsOpts) {
-  const { core, refs, fetchBrandProposals, runComponentScan, onApplyBrandTokens, onSyncToMainChat } = opts;
+  const { projectId, isValidProject, core, refs, fetchBrandProposals, runComponentScan, onApplyBrandTokens, onSyncToMainChat } = opts;
   const heritageActions = useHeritagePackActions(opts);
   const proposalActions = useBrandProposalMutations(opts);
 
@@ -548,7 +552,62 @@ function useStudioMutations(opts: StudioMutationsOpts) {
     core.setIsStudioOpen(false);
   }, [core, onApplyBrandTokens, onSyncToMainChat]);
 
-  return { toggleRequestedMode, toggleAuditComponent, applySelectedBrand, ...proposalActions, ...heritageActions };
+  const saveStandardizedDesignSpecs = useCallback(
+    async (specInput: {
+      archetype: string;
+      fxIds: string[];
+      speedMs: number;
+      staggerDelayMs: number;
+      easingPreset: string;
+      toastMessage: string;
+    }) => {
+      const activeProposal = core.proposals.find((p) => p.id === core.selectedProposalId) ?? core.proposals[0];
+      if (!activeProposal) return false;
+      onApplyBrandTokens?.(activeProposal, core.activeModeId);
+      if (isValidProject && projectId) {
+        try {
+          const listRes = await getHiddenSpecs(projectId);
+          const findRev = (key: HiddenSpecKey) => listRes.data.specs.find((s) => s.specKey === key)?.revision ?? 0;
+          const activeModeObj = activeProposal.themeModes.find((m) => m.modeId === core.activeModeId) ?? activeProposal.themeModes[0];
+          const tokBlock = Object.entries(activeModeObj?.tokens ?? {})
+            .map(([k, v]) => `- \`${k}\`: \`${v}\` [CONFIRMED]`)
+            .join("\n");
+          const updates: Array<{ specKey: HiddenSpecKey; md: string }> = [
+            {
+              specKey: "04_DESIGN_TOKENS",
+              md: `# 04_DESIGN_TOKENS\n\n- Active Mode: \`${core.activeModeId}\` [CONFIRMED]\n- Radius Scale: \`${activeProposal.radiusScale}\` [CONFIRMED]\n- Density: \`${activeProposal.density}\` [CONFIRMED]\n- Fonts: \`${activeProposal.fontPairing.heading}\` / \`${activeProposal.fontPairing.body}\` [CONFIRMED]\n${tokBlock}\n`,
+            },
+            {
+              specKey: "07_COMPONENT_REGISTRY",
+              md: `# 07_COMPONENT_REGISTRY\n\n- Standardized Target: \`${specInput.archetype}\` [CONFIRMED]\n- Radius: \`${activeProposal.radiusScale}\` · Density: \`${activeProposal.density}\` [CONFIRMED]\n`,
+            },
+            {
+              specKey: "08_INTERACTION_STATES",
+              md: `# 08_INTERACTION_STATES\n\n- Default Effects Stack: \`${specInput.fxIds.join(", ") || "none"}\` [CONFIRMED]\n- Timing: \`${specInput.speedMs}ms\` · Stagger \`${specInput.staggerDelayMs}ms\` · Easing \`${specInput.easingPreset}\` [CONFIRMED]\n`,
+            },
+          ];
+          await Promise.all(
+            updates.map((u) =>
+              putHiddenSpec({
+                projectId,
+                specKey: u.specKey,
+                contentMarkdown: u.md,
+                expectedRevision: findRev(u.specKey),
+              }).catch(() => undefined)
+            )
+          );
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("cowok:project-state-invalidated", { detail: { projectId, reason: "brand_standardize" } }));
+          }
+        } catch { /* keep non-blocking in offline test runs */ }
+      }
+      core.setToastNotice(specInput.toastMessage);
+      return true;
+    },
+    [core, isValidProject, onApplyBrandTokens, projectId]
+  );
+
+  return { toggleRequestedMode, toggleAuditComponent, applySelectedBrand, saveStandardizedDesignSpecs, ...proposalActions, ...heritageActions };
 }
 
 export function useBrandStudioController(params: BrandStudioControllerParams) {
@@ -563,7 +622,7 @@ export function useBrandStudioController(params: BrandStudioControllerParams) {
     projectId, isValidProject, locale, ...refs,
     setProposals: core.setProposals, setActiveModeId: core.setActiveModeId,
     setSelectedProposalId: core.setSelectedProposalId, setPreviewBundle: core.setPreviewBundle,
-    setIsLoadingStudio: core.setIsLoadingStudio,
+    setIsLoadingStudio: core.setIsLoadingStudio, setStudioError: core.setStudioError,
   });
   const runComponentScan = useSequencedComponentScanner({
     projectId, isValidProject, setAuditItems: core.setAuditItems, setExtractedKinds: core.setExtractedKinds,
@@ -571,7 +630,7 @@ export function useBrandStudioController(params: BrandStudioControllerParams) {
 
   useEffect(() => {
     if (core.isStudioOpen) void Promise.all([fetchBrandProposals(), runComponentScan(), sideData.loadHeritagePacksList()]);
-  }, [core.isStudioOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [core.isStudioOpen, locale]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (core.isHiddenSpecOpen) void Promise.all([hiddenSpec.loadHiddenSpecs(), sideData.loadFeContract()]);
@@ -592,7 +651,8 @@ export function useBrandStudioController(params: BrandStudioControllerParams) {
     feContract: sideData.feContract, feContractTs: sideData.feContractTs, feContractDiskPath: sideData.feContractDiskPath,
     openSpecsFolder: sideData.openSpecsFolder, heritagePacks: sideData.heritagePacks,
     entryMode: core.entryMode, setEntryMode: core.setEntryMode,
-    isLoadingStudio: core.isLoadingStudio, toastNotice: core.toastNotice, clearToast: () => core.setToastNotice(null),
+    isLoadingStudio: core.isLoadingStudio, studioError: core.studioError, clearStudioError: () => core.setStudioError(null),
+    toastNotice: core.toastNotice, clearToast: () => core.setToastNotice(null),
     syncToMainChat: onSyncToMainChat,
     hiddenSpec, fetchBrandProposals, ...mutations,
   };

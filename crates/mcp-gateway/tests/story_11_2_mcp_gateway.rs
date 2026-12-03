@@ -5,12 +5,13 @@ use std::time::Instant;
 
 use mcp_gateway::{
     default_tool_policies, format_sse_event, format_stdio_frame, install_host_config,
-    list_banner_presets, merge_codex_toml_config, parse_stdio_frame, resolve_run_scoped_bundle,
-    rollback_host_install, solve_banner_grid, solve_grounded_diagram, ActivityStatus, ActorKind,
-    BannerSolveRequest, DiagramEdgeInput, DiagramNodeInput, GroundedDiagramRequest, HostClientId,
-    HostInstallError, HostInstallOptions, JsonRpcRequest, McpGatewayEngine, PermissionTier,
-    SolverError, ERR_HUMAN_APPROVAL_REQUIRED, ERR_PARSE, ERR_SELF_HEALING_TOOL, ERR_TOOL_DISABLED,
-    JSONRPC_VERSION, MAX_NODES, WORKBENCH_APPROVAL_DEEP_LINK_BASE,
+    list_banner_presets, merge_codex_toml_config, merge_json_host_config, parse_stdio_frame,
+    resolve_run_scoped_bundle, rollback_host_install, solve_banner_grid, solve_grounded_diagram,
+    ActivityStatus, ActorKind, BannerSolveRequest, DiagramEdgeInput, DiagramNodeInput,
+    GroundedDiagramRequest, HostClientId, HostInstallError, HostInstallOptions, JsonRpcRequest,
+    McpGatewayEngine, PermissionTier, SolverError, ERR_HUMAN_APPROVAL_REQUIRED, ERR_PARSE,
+    ERR_SELF_HEALING_TOOL, ERR_TOOL_DISABLED, JSONRPC_VERSION, MAX_NODES,
+    WORKBENCH_APPROVAL_DEEP_LINK_BASE,
 };
 use serde_json::json;
 use tempfile::TempDir;
@@ -682,4 +683,190 @@ fn t12_codex_toml_non_ascii_utf8_multiline_literal_and_bare_scalar_no_panic() {
     )
     .expect_err("must reject non-ASCII bare scalar without panicking");
     assert!(matches!(err, HostInstallError::MalformedConfig { .. }));
+}
+
+#[test]
+fn t13_2025_11_25_jit_discovery_prompts_annotations_and_backend() {
+    use mcp_gateway::{McpWorkspaceBackend, SelfHealingToolError};
+    use std::sync::Arc;
+
+    struct MockSqliteStyleBackend;
+    impl McpWorkspaceBackend for MockSqliteStyleBackend {
+        fn handles_tool(&self, tool_name: &str) -> bool {
+            tool_name == "cowok_project_context"
+        }
+        fn call_tool(
+            &self,
+            _tool_name: &str,
+            args: &serde_json::Value,
+            _idempotency_key: Option<&str>,
+        ) -> Result<(serde_json::Value, String, Vec<serde_json::Value>), SelfHealingToolError>
+        {
+            let proj = args
+                .get("project")
+                .and_then(|v| v.as_str())
+                .unwrap_or("active-proj");
+            Ok((
+                json!({ "projectId": proj, "resolvedProject": { "id": proj, "slug": "demo" } }),
+                format!("resolved {proj}"),
+                vec![json!({ "kind": "project-context-refreshed", "projectId": proj })],
+            ))
+        }
+    }
+
+    let engine = McpGatewayEngine::with_backend("proj-jit", Arc::new(MockSqliteStyleBackend));
+
+    // 1. initialize negotiates 2025-11-25, returns instructions & prompts capability
+    let init_out = engine.dispatch(
+        make_rpc(
+            101,
+            "initialize",
+            Some(json!({ "protocolVersion": "2025-11-25" })),
+        ),
+        ActorKind::McpClient,
+    );
+    assert_eq!(init_out.status, ActivityStatus::Ok);
+    let init_res = init_out.response.result.unwrap();
+    assert_eq!(init_res["protocolVersion"], "2025-11-25");
+    assert!(init_res["instructions"]
+        .as_str()
+        .unwrap()
+        .contains("cowok_discover"));
+    assert_eq!(init_res["capabilities"]["prompts"]["listChanged"], true);
+
+    // 2. tools/list emits annotations, outputSchema, _meta.deferLoading, and keeps cowok_submit_feedback callable
+    let tools_out = engine.dispatch(make_rpc(102, "tools/list", None), ActorKind::McpClient);
+    let tools = tools_out.response.result.unwrap()["tools"]
+        .as_array()
+        .cloned()
+        .unwrap();
+    let discover_tool = tools
+        .iter()
+        .find(|t| t["name"] == "cowok_discover")
+        .expect("cowok_discover");
+    assert_eq!(discover_tool["_meta"]["deferLoading"], false);
+    assert_eq!(discover_tool["annotations"]["readOnlyHint"], true);
+    let feedback_tool = tools
+        .iter()
+        .find(|t| t["name"] == "cowok_submit_feedback")
+        .expect("feedback callable");
+    assert_eq!(feedback_tool["permissionTier"], "REVISE_PROPOSE");
+    assert_eq!(feedback_tool["_meta"]["deferLoading"], true);
+
+    // 3. cowok_discover works offline & resources/templates/list + prompts/list/get work
+    let disc_out = engine.dispatch(
+        make_rpc(
+            103,
+            "tools/call",
+            Some(json!({ "name": "cowok_discover", "arguments": { "query": "userflow" } })),
+        ),
+        ActorKind::McpClient,
+    );
+    assert_eq!(disc_out.status, ActivityStatus::Ok);
+    let disc_res = disc_out.response.result.unwrap();
+    assert_eq!(disc_res["content"][0]["type"], "text");
+    assert!(
+        disc_res["structuredContent"]["totalMatches"]
+            .as_u64()
+            .unwrap()
+            >= 1
+    );
+
+    let tpl_out = engine.dispatch(
+        make_rpc(104, "resources/templates/list", None),
+        ActorKind::McpClient,
+    );
+    assert!(
+        tpl_out.response.result.unwrap()["resourceTemplates"]
+            .as_array()
+            .unwrap()
+            .len()
+            >= 4
+    );
+
+    let prompt_out = engine.dispatch(
+        make_rpc(105, "prompts/get", Some(json!({ "name": "discover-product-and-taste", "arguments": { "productGoal": "CRM App" } }))),
+        ActorKind::McpClient,
+    );
+    assert_eq!(prompt_out.status, ActivityStatus::Ok);
+    assert!(
+        prompt_out.response.result.unwrap()["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("CRM App")
+    );
+
+    // 4. Backend delegation bubbles uiEvents cleanly
+    let ctx_out = engine.dispatch(
+        make_rpc(
+            106,
+            "tools/call",
+            Some(json!({ "name": "cowok_project_context", "arguments": {} })),
+        ),
+        ActorKind::McpClient,
+    );
+    assert_eq!(ctx_out.status, ActivityStatus::Ok);
+    assert_eq!(ctx_out.ui_events.len(), 1);
+    assert_eq!(
+        ctx_out.response.result.unwrap()["structuredContent"]["projectId"],
+        "active-proj"
+    );
+}
+
+#[test]
+fn t15_sync_tool_policies_with_empty_descriptions_preserves_canonical_descriptions() {
+    let engine = McpGatewayEngine::new("proj-desc-preserve");
+    let stripped: Vec<_> = default_tool_policies()
+        .into_iter()
+        .map(|mut p| {
+            p.description = String::new();
+            p
+        })
+        .collect();
+    engine.sync_tool_policies(&stripped);
+
+    let tools_out = engine.dispatch(make_rpc(201, "tools/list", None), ActorKind::McpClient);
+    let tools = tools_out.response.result.unwrap()["tools"]
+        .as_array()
+        .cloned()
+        .unwrap();
+    assert_eq!(tools.len(), 17);
+    for tool_name in [
+        "cowok_discover",
+        "cowok_userflow_graph",
+        "cowok_screen_studio",
+        "cowok_qc_audit",
+    ] {
+        let entry = tools
+            .iter()
+            .find(|t| t["name"] == tool_name)
+            .unwrap_or_else(|| panic!("missing tool {tool_name}"));
+        let desc = entry["description"].as_str().unwrap_or("");
+        assert!(
+            !desc.trim().is_empty(),
+            "tool {tool_name} must retain non-empty description after empty SQLite sync"
+        );
+    }
+}
+
+#[test]
+fn t16_antigravity_host_installer_targets_agy_cli_mcp_config_and_omits_url_conflict() {
+    assert_eq!(
+        HostClientId::Antigravity.default_relative_path(),
+        ".gemini/config/mcp_config.json"
+    );
+    let merged = merge_json_host_config(
+        "{}",
+        HostClientId::Antigravity,
+        "cowok-design",
+        &["mcp".into(), "serve".into()],
+        "http://127.0.0.1:4170/api/v1/mcp/rpc",
+        "antigravity",
+    )
+    .expect("merge antigravity json");
+    let parsed: serde_json::Value = serde_json::from_str(&merged).expect("valid json");
+    let entry = &parsed["mcpServers"]["cowok-design"];
+    assert_eq!(entry["command"], "cowok-design");
+    assert_eq!(entry["disabled"], false);
+    assert!(entry.get("url").is_none());
 }

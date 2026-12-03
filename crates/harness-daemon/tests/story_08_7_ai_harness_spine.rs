@@ -469,6 +469,9 @@ async fn ac03_and_ac05_dynamic_model_registry_tenant_overrides_and_wire_native_p
         cache_strategy: CacheStrategy::AnthropicEphemeral,
         is_default_for_provider: true,
         enabled: true,
+        supports_thinking: true,
+        supported_efforts: vec!["low".into(), "medium".into(), "high".into(), "max".into()],
+        default_effort: Some("medium".into()),
     }];
     assert_eq!(
         resolve_model_for_provider(&custom_entries, "claude")
@@ -609,21 +612,23 @@ async fn ac04_bridge1_real_http_and_db_enforces_human_session_project_isolation_
             StudioCorrectionError::ProjectNotFound(_)
         ));
 
-        // Valid owned project with opt-out returns hit_count == 0, opt_out_skipped == true
+        // Story 16.3 AC-03: With telemetry opt-out (`telemetry_enabled = 0`), local persistence
+        // STILL records `hit_count = 1` locally while setting `opt_out_skipped = true` for cloud outbox.
+        let optout_sig = "chart_type:optout_local_only:bar_to_tick";
         let optout_res = record_studio_correction_in_db(
             &mut conn,
             "tenant-087",
             &RecordStudioCorrectionRequest {
                 project_id: project_a.clone(),
                 correction_kind: StudioCorrectionKind::ChartTypeOverride,
-                signature_key: sig.to_string(),
+                signature_key: optout_sig.to_string(),
                 from_value: Some("bar".to_string()),
                 to_value: Some("tick-bar".to_string()),
                 skill_id: Some("data-viz-storyteller".to_string()),
             },
         )
         .expect("opt-out response");
-        assert_eq!(optout_res.hit_count, 0);
+        assert_eq!(optout_res.hit_count, 1);
         assert!(optout_res.opt_out_skipped);
         assert!(!optout_res.escalated_to_ledger);
 
@@ -761,4 +766,92 @@ async fn ac04_bridge1_real_http_and_db_enforces_human_session_project_isolation_
         .optional()
         .expect("count active plugins");
     assert_eq!(active_plugins.unwrap_or(0), 0);
+}
+
+#[tokio::test]
+async fn ac03_put_models_registry_persists_visibility_and_include_disabled_returns_all() {
+    let (_dir, pool, _project_id, _project_b) = setup_pool_with_v24();
+    let registry = Arc::new(SpecRegistry::new(pool.clone()));
+    let state = DaemonAppState::new(registry, "127.0.0.1".into(), 4170);
+    let human_tok = state.auth.issue_human_workbench_session(
+        FlowPrincipal {
+            tenant_id: "tenant-087".into(),
+            user_id: "human-designer".into(),
+            role: "editor".into(),
+        },
+        Utc::now().timestamp() + 3600,
+    );
+    let router = build_router(state);
+
+    // 1. Disable a model via PUT /api/v1/models/registry
+    let (put_st, put_body) = send_json(
+        &router,
+        "PUT",
+        "/api/v1/models/registry",
+        &[("x-cowok-session-token", &human_tok)],
+        Some(json!({
+            "updates": [
+                {
+                    "providerId": "gemini",
+                    "modelId": "gemini:gemini-3.8-flash",
+                    "displayName": "Gemini 3.8 Flash",
+                    "enabled": false
+                },
+                {
+                    "providerId": "gemini",
+                    "modelId": "gemini-3.1-pro-preview",
+                    "displayName": "Gemini 3.1 Pro Preview",
+                    "enabled": true
+                }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(put_st, StatusCode::OK, "PUT visibility failed: {put_body}");
+    let put_models = put_body["data"]["models"].as_array().expect("models array");
+    let flash_row = put_models
+        .iter()
+        .find(|m| m["providerId"] == "gemini" && m["modelId"] == "gemini-3.8-flash")
+        .expect("disabled flash row returned in PUT response");
+    assert_eq!(flash_row["enabled"], json!(false));
+
+    // 2. GET default omits disabled models
+    let (get_st, get_body) = send_json(
+        &router,
+        "GET",
+        "/api/v1/models/registry?providerId=gemini",
+        &[("x-cowok-session-token", &human_tok)],
+        None,
+    )
+    .await;
+    assert_eq!(get_st, StatusCode::OK);
+    let active_models = get_body["data"]["models"]
+        .as_array()
+        .expect("active models");
+    assert!(
+        !active_models
+            .iter()
+            .any(|m| m["modelId"] == "gemini-3.8-flash"),
+        "GET without includeDisabled MUST hide disabled models"
+    );
+    assert!(active_models
+        .iter()
+        .any(|m| m["modelId"] == "gemini-3.1-pro-preview"));
+
+    // 3. GET ?includeDisabled=true returns disabled models so Settings/Onboarding can re-enable them
+    let (all_st, all_body) = send_json(
+        &router,
+        "GET",
+        "/api/v1/models/registry?providerId=gemini&includeDisabled=true",
+        &[("x-cowok-session-token", &human_tok)],
+        None,
+    )
+    .await;
+    assert_eq!(all_st, StatusCode::OK);
+    let all_models = all_body["data"]["models"].as_array().expect("all models");
+    let disabled_back = all_models
+        .iter()
+        .find(|m| m["modelId"] == "gemini-3.8-flash")
+        .expect("includeDisabled=true must return disabled models");
+    assert_eq!(disabled_back["enabled"], json!(false));
 }

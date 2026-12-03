@@ -12,6 +12,7 @@ import { useNodeProposalController } from "../../../features/proposals/hooks/use
 import { useWorkbenchSplitter } from "../hooks/useWorkbenchSplitter";
 import { useWorkbenchAttachments } from "../hooks/useWorkbenchAttachments";
 import { useWorkbenchGraphHandlers } from "../hooks/useWorkbenchGraphHandlers";
+import type { LegacySettingsTabId } from "../../../lib/validations/settings-workspace";
 import { ThemeMode } from "./WorkbenchTopNav";
 import { DEFAULT_FLOW_PROJECT_ID, WorkbenchProject } from "../constants";
 import { WorkbenchCanvasTabArea, WorkbenchSplitterDivider } from "./WorkbenchCanvasTabArea";
@@ -26,8 +27,9 @@ export interface WorkbenchBodyLayoutProps {
   activeSessionId: string;
   onSelectSession: (id: string) => void;
   onOpenNewConversationModal: () => void;
-  onOpenSettings: (tab?: "general" | "models" | "mcp" | "automations") => void;
+  onOpenSettings: (tab?: LegacySettingsTabId) => void;
   currentLocale: string;
+  onLocaleChange?: (locale: string) => void;
   themeMode: ThemeMode;
   onThemeChange: (theme: ThemeMode) => void;
   isSidebarCollapsed: boolean;
@@ -116,8 +118,8 @@ export const WorkbenchBodyLayout: React.FC<WorkbenchBodyLayoutProps> = (p) => {
         projectName={p.projectName} projectId={resolvedProjectId} projects={p.projects} sessions={p.sessions}
         activeSessionId={p.activeSessionId} nodes={p.state.nodes} activeSubSessionKey={activeSubSessionKey}
         onSelectSession={p.onSelectSession} onSelectNodeSubSession={handleSelectNodeSubSession}
-        onOpenNewConversationModal={p.onOpenNewConversationModal} onOpenSettings={() => p.onOpenSettings()}
-        currentLocale={p.currentLocale} themeMode={p.themeMode} onThemeChange={p.onThemeChange}
+        onOpenNewConversationModal={p.onOpenNewConversationModal} onOpenSettings={p.onOpenSettings}
+        currentLocale={p.currentLocale} onLocaleChange={p.onLocaleChange} themeMode={p.themeMode} onThemeChange={p.onThemeChange}
         isCollapsed={p.isSidebarCollapsed} onToggleCollapse={p.onToggleSidebar}
         onToggleProjectFolder={p.onToggleProjectFolder} onCreateSessionInProject={p.onCreateSessionInProject}
         onTogglePinSession={p.onTogglePinSession} onRenameSession={p.onRenameSession} onDeleteSession={p.onDeleteSession}

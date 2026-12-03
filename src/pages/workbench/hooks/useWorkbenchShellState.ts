@@ -20,49 +20,7 @@ import { useWorkbenchSplitter } from "./useWorkbenchSplitter";
 
 export { useWorkbenchProjectsAndSessions, useWorkbenchSettings };
 
-function seedVirginDefaultGraph(
-  resolvedProjectId: string,
-  store: ReturnType<typeof createNewFlowWorkbenchStore>
-): Promise<unknown> {
-  const isDefaultProj = resolvedProjectId === DEFAULT_FLOW_PROJECT_ID;
-  const genId = () =>
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `node-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-
-  const nodeIdMap = new Map<string, string>();
-  for (const n of DEFAULT_INITIAL_NODES) {
-    const actualNodeId = isDefaultProj ? n.id : genId();
-    nodeIdMap.set(n.id, actualNodeId);
-    store.addNode({
-      id: actualNodeId,
-      screenKey: n.screenKey,
-      title: n.title,
-      routePath: n.routePath,
-      posX: n.posX,
-      posY: n.posY,
-      clusterId: n.clusterId,
-      note: n.note,
-    });
-  }
-  for (const t of DEFAULT_INITIAL_TRANSITIONS) {
-    const actualEdgeId = isDefaultProj ? t.id : genId();
-    const sourceNodeId = nodeIdMap.get(t.sourceNodeId) || t.sourceNodeId;
-    const targetNodeId = nodeIdMap.get(t.targetNodeId) || t.targetNodeId;
-    store.addTransition({
-      id: actualEdgeId,
-      sourceNodeId,
-      targetNodeId,
-      triggerEvent: t.triggerEvent,
-      edgeType: t.edgeType,
-      conditionLabel: t.conditionLabel,
-    });
-  }
-  store.selectTransition(null);
-  store.selectNode(null);
-  return store.syncDeployDraft(resolvedProjectId);
-}
-
+// @transient-algorithm singleflight in-flight GET promise deduplication map
 const inFlightSnapshotRequests = new Map<string, ReturnType<typeof apiFlowWorkbench.getSnapshot>>();
 
 function fetchSnapshotSingleflight(projectId: string) {
@@ -73,23 +31,6 @@ function fetchSnapshotSingleflight(projectId: string) {
   });
   inFlightSnapshotRequests.set(projectId, request);
   return request;
-}
-
-async function applyRemoteSnapshotOrSeed(
-  resolvedProjectId: string,
-  store: ReturnType<typeof createNewFlowWorkbenchStore>,
-  remoteSnap: Awaited<ReturnType<typeof fetchSnapshotSingleflight>>
-): Promise<void> {
-  if (remoteSnap.nodes.length > 0 || remoteSnap.transitions.length > 0 || remoteSnap.graphVersion > 1) {
-    store.hydrateFromSnapshot(remoteSnap, true);
-    return;
-  }
-  if (store.getState().nodes.length > 0 && resolvedProjectId === DEFAULT_FLOW_PROJECT_ID) {
-    store.hydrateFromSnapshot(remoteSnap, false);
-    await seedVirginDefaultGraph(resolvedProjectId, store);
-  } else {
-    store.hydrateFromSnapshot(remoteSnap, true);
-  }
 }
 
 function useProjectStateInvalidationTick(resolvedProjectId: string, hydratedProjectRef: React.MutableRefObject<string | null>): number {
@@ -117,7 +58,7 @@ function useRemoteProjectHydration(
   const invalidateTick = useProjectStateInvalidationTick(resolvedProjectId, hydratedProjectRef);
 
   useEffect(() => {
-    if (typeof window === "undefined" || typeof fetch !== "function") {
+    if (!resolvedProjectId || typeof window === "undefined" || typeof fetch !== "function") {
       setIsFlowHydrated(true);
       return;
     }
@@ -129,11 +70,11 @@ function useRemoteProjectHydration(
     let cancelled = false;
     setIsFlowHydrated(false);
     void fetchSnapshotSingleflight(resolvedProjectId)
-      .then(async (remoteSnap) => {
+      .then((remoteSnap) => {
         if (cancelled) return;
         hydratedProjectRef.current = resolvedProjectId;
         store.setNetworkSyncEnabled(true, resolvedProjectId);
-        await applyRemoteSnapshotOrSeed(resolvedProjectId, store, remoteSnap);
+        store.hydrateFromSnapshot(remoteSnap, true);
         if (!cancelled) setIsFlowHydrated(true);
       })
       .catch(() => {

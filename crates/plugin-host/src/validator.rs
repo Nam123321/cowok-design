@@ -6,6 +6,8 @@ use thiserror::Error;
 
 pub const MAX_FRONTMATTER_TOKENS: usize = 100;
 pub const MAX_FRONTMATTER_BYTES: usize = 1_024;
+pub const MAX_LESSON_FRONTMATTER_CHARS: usize = 400;
+pub const MAX_LESSON_DESCRIPTION_CHARS: usize = 160;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ValidationError {
@@ -15,6 +17,10 @@ pub enum ValidationError {
     FrontmatterExceedsTokenBudget { tokens: usize, limit: usize },
     #[error("Frontmatter exceeds {limit}-byte hard ceiling: {bytes} bytes")]
     FrontmatterExceedsByteBudget { bytes: usize, limit: usize },
+    #[error("Frontmatter exceeds {limit}-char hard ceiling: {chars} chars")]
+    FrontmatterExceedsCharBudget { chars: usize, limit: usize },
+    #[error("Description exceeds {limit}-char ceiling: {chars} chars")]
+    DescriptionExceedsCharBudget { chars: usize, limit: usize },
     #[error("Missing required field in frontmatter: {0}")]
     MissingRequiredField(String),
     #[error("Invalid risk tier: {0} (must be 1, 2, or 3)")]
@@ -30,6 +36,7 @@ pub struct FrontmatterMetadata {
     pub name: String,
     pub version: Option<String>,
     pub description: String,
+    pub category: Option<String>,
     pub entry_point: Option<String>,
     pub capabilities_required: Vec<String>,
     pub risk_tier: Option<u8>,
@@ -281,16 +288,64 @@ fn mapping_string_list(
     Ok(out)
 }
 
-/// Parses and validates bounded agentskills.io YAML frontmatter via serde_yaml + cl100k_base BPE.
-pub fn parse_and_validate_skill_frontmatter(
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LessonFrontmatterMetadata {
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub stage_affinity: String,
+    pub token_cost_estimate: usize,
+    pub user_guide_visible: bool,
+    pub tokens: usize,
+    pub chars: usize,
+    pub bytes: usize,
+}
+
+/// Strips a valid leading `---...---` YAML frontmatter block if present, returning the Markdown body.
+pub fn strip_markdown_frontmatter(raw_content: &str) -> &str {
+    let content = raw_content.strip_prefix('\u{FEFF}').unwrap_or(raw_content);
+    let after_open = if let Some(rest) = content.strip_prefix("---\r\n") {
+        rest
+    } else if let Some(rest) = content.strip_prefix("---\n") {
+        rest
+    } else {
+        return content;
+    };
+
+    let mut offset = 0usize;
+    for segment in after_open.split_inclusive('\n') {
+        let line_no_nl = segment.strip_suffix('\n').unwrap_or(segment);
+        let line = line_no_nl.strip_suffix('\r').unwrap_or(line_no_nl);
+        if line == "---" {
+            return after_open[offset + segment.len()..].trim_start_matches(['\r', '\n']);
+        }
+        offset += segment.len();
+    }
+
+    if after_open[offset..].trim_end_matches('\r') == "---" {
+        return "";
+    }
+
+    content
+}
+
+fn validate_frontmatter_header(
     raw_content: &str,
-) -> Result<FrontmatterMetadata, ValidationError> {
+    enforce_char_limit: bool,
+) -> Result<(&str, usize, usize, usize), ValidationError> {
     let yaml_body = extract_bounded_frontmatter(raw_content)?;
     let bytes = yaml_body.len();
     if bytes > MAX_FRONTMATTER_BYTES {
         return Err(ValidationError::FrontmatterExceedsByteBudget {
             bytes,
             limit: MAX_FRONTMATTER_BYTES,
+        });
+    }
+    let chars = yaml_body.chars().count();
+    if enforce_char_limit && chars > MAX_LESSON_FRONTMATTER_CHARS {
+        return Err(ValidationError::FrontmatterExceedsCharBudget {
+            chars,
+            limit: MAX_LESSON_FRONTMATTER_CHARS,
         });
     }
 
@@ -306,6 +361,15 @@ pub fn parse_and_validate_skill_frontmatter(
         });
     }
 
+    Ok((yaml_body, tokens, chars, bytes))
+}
+
+/// Parses and validates bounded agentskills.io YAML frontmatter via serde_yaml + cl100k_base BPE.
+pub fn parse_and_validate_skill_frontmatter(
+    raw_content: &str,
+) -> Result<FrontmatterMetadata, ValidationError> {
+    let (yaml_body, tokens, _chars, bytes) = validate_frontmatter_header(raw_content, false)?;
+
     let parsed: serde_yaml::Value = serde_yaml::from_str(yaml_body)
         .map_err(|e| ValidationError::YamlParseError(e.to_string()))?;
     let map = parsed.as_mapping().ok_or_else(|| {
@@ -315,7 +379,7 @@ pub fn parse_and_validate_skill_frontmatter(
     let name = mapping_str(map, &["name", "id", "title"])?
         .ok_or_else(|| ValidationError::MissingRequiredField("name".to_string()))?
         .to_string();
-    let description = mapping_str(map, &["description", "desc"])?
+    let description = mapping_str(map, &["description", "short_summary", "desc"])?
         .ok_or_else(|| ValidationError::MissingRequiredField("description".to_string()))?
         .to_string();
     let version = mapping_str(map, &["version"])?.map(|s| s.to_string());
@@ -352,10 +416,39 @@ pub fn parse_and_validate_skill_frontmatter(
     let capabilities_required = mapping_string_list(map, "capabilities_required")?;
     let tags = mapping_string_list(map, "tags")?;
 
+    let top_category = mapping_str(map, &["category"])?;
+    let nested_category = if top_category.is_none() {
+        let meta_key = serde_yaml::Value::String("metadata".to_string());
+        if let Some(meta_val) = map.get(&meta_key) {
+            if let Some(meta_map) = meta_val.as_mapping() {
+                mapping_str(meta_map, &["category"])?
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let category = match top_category.or(nested_category) {
+        Some(raw_cat) => {
+            if matches!(raw_cat, "core" | "domain" | "craft") {
+                Some(raw_cat.to_string())
+            } else {
+                return Err(ValidationError::YamlParseError(format!(
+                    "Field 'category' must be one of 'core', 'domain', or 'craft', got '{raw_cat}'"
+                )));
+            }
+        }
+        None => None,
+    };
+
     Ok(FrontmatterMetadata {
         name,
         version,
         description,
+        category,
         entry_point,
         capabilities_required,
         risk_tier,
@@ -368,6 +461,82 @@ pub fn parse_and_validate_skill_frontmatter(
 /// Validates SKILL.md frontmatter and returns the calibrated token count.
 pub fn validate_skill_frontmatter(raw_content: &str) -> Result<usize, ValidationError> {
     parse_and_validate_skill_frontmatter(raw_content).map(|meta| meta.tokens)
+}
+
+/// Parses and validates compact scalar-only YAML frontmatter for `packages/design-craft/lessons/*.md`.
+/// Enforces `<= 100` tokens, `<= 400` chars, `<= 1,024` bytes, `description <= 160` chars, and keeps
+/// trigger arrays (`when_to_use`, `when_not_to_use`, `pairs_with`) out of Tier-1 YAML frontmatter.
+pub fn parse_and_validate_lesson_frontmatter(
+    raw_content: &str,
+) -> Result<LessonFrontmatterMetadata, ValidationError> {
+    let (yaml_body, tokens, chars, bytes) = validate_frontmatter_header(raw_content, true)?;
+    let parsed: serde_yaml::Value = serde_yaml::from_str(yaml_body)
+        .map_err(|e| ValidationError::YamlParseError(e.to_string()))?;
+    let map = parsed.as_mapping().ok_or_else(|| {
+        ValidationError::YamlParseError("Frontmatter must be a YAML mapping".to_string())
+    })?;
+
+    for forbidden_array in ["when_to_use", "when_not_to_use", "pairs_with"] {
+        let key = serde_yaml::Value::String(forbidden_array.to_string());
+        if map.contains_key(&key) {
+            return Err(ValidationError::YamlParseError(format!(
+                "Field '{forbidden_array}' belongs in Zone-2 sidecar index, not Tier-1 lesson frontmatter"
+            )));
+        }
+    }
+
+    let name = mapping_str(map, &["name", "id", "title"])?
+        .ok_or_else(|| ValidationError::MissingRequiredField("name".to_string()))?
+        .to_string();
+    let version = mapping_str(map, &["version"])?
+        .unwrap_or("1.0.0")
+        .to_string();
+    let description = mapping_str(map, &["description", "short_summary", "desc"])?
+        .ok_or_else(|| ValidationError::MissingRequiredField("description".to_string()))?
+        .to_string();
+    let desc_chars = description.chars().count();
+    if desc_chars > MAX_LESSON_DESCRIPTION_CHARS {
+        return Err(ValidationError::DescriptionExceedsCharBudget {
+            chars: desc_chars,
+            limit: MAX_LESSON_DESCRIPTION_CHARS,
+        });
+    }
+    let stage_affinity = mapping_str(map, &["stage_affinity"])?
+        .unwrap_or("all")
+        .to_string();
+
+    let token_cost_key = serde_yaml::Value::String("token_cost_estimate".to_string());
+    let token_cost_estimate = if let Some(val) = map.get(&token_cost_key) {
+        let raw_num = val.as_u64().ok_or_else(|| {
+            ValidationError::YamlParseError(
+                "token_cost_estimate must be a non-negative integer".to_string(),
+            )
+        })?;
+        usize::try_from(raw_num).unwrap_or(usize::MAX)
+    } else {
+        estimate_token_count(strip_markdown_frontmatter(raw_content))
+    };
+
+    let visible_key = serde_yaml::Value::String("user_guide_visible".to_string());
+    let user_guide_visible = if let Some(val) = map.get(&visible_key) {
+        val.as_bool().ok_or_else(|| {
+            ValidationError::YamlParseError("user_guide_visible must be a boolean".to_string())
+        })?
+    } else {
+        true
+    };
+
+    Ok(LessonFrontmatterMetadata {
+        name,
+        version,
+        description,
+        stage_affinity,
+        token_cost_estimate,
+        user_guide_visible,
+        tokens,
+        chars,
+        bytes,
+    })
 }
 
 #[cfg(test)]

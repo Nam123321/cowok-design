@@ -68,7 +68,7 @@ async function bootWorkbenchSession(page: import("@playwright/test").Page) {
 }
 
 async function openSlideDeckStage(page: import("@playwright/test").Page) {
-  await page.getByRole("tab", { name: /q4-architecture-deck\.html/ }).click();
+  await page.getByRole("tab", { name: /presentation-deck\.html/ }).click();
   await page.getByTestId("lens-slide-cms-btn").click();
   await expect(page.getByTestId("btn-open-presenter")).toBeVisible();
 }

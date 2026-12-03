@@ -8,10 +8,11 @@ import { Readable } from "node:stream";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup, renderHook, act } from "@testing-library/react";
 import { issueBffLoopbackSession, setBoundBffPort } from "../src/lib/api-guard";
-import { ensureRunningDaemon } from "../src/lib/daemon-client";
+import { ensureRunningDaemon, resolveChromeCdpBin } from "../src/lib/daemon-client";
 import { matchBffRoute } from "../src/lib/vite-bff-routes";
 import { HarnessDaemonApiError, HarnessDaemonClient } from "../src/api/harness-daemon";
 import { PromoteFolderInputSchema, type ProjectDto } from "../src/lib/validations/harness-daemon";
+import { DEFAULT_INITIAL_NODES } from "../src/pages/workbench/constants";
 import {
   ACTIVE_PROJECT_HINT_KEY,
   MANAGED_SLUG_REGEX,
@@ -21,6 +22,7 @@ import { useWorkbenchProjectsAndSessions } from "../src/pages/workbench/hooks/us
 import { NewConversationModal } from "../src/pages/workbench/components/NewConversationModal";
 import { DaemonFolderPickerDialog } from "../src/pages/workbench/components/DaemonFolderPickerDialog";
 import { SidebarTrashJournalDrawer } from "../src/pages/workbench/components/SidebarTrashJournalDrawer";
+import { WorkbenchTopNav } from "../src/pages/workbench/components/WorkbenchTopNav";
 
 const HTTP_OK = 200;
 const HTTP_BAD_REQUEST = 400;
@@ -553,5 +555,191 @@ describe("Story 04.2: Workbench Slug, Daemon Picker, Trash Drawer & F5 Hydration
     expect(coord.getActiveJobs()).toHaveLength(0);
     expect(coord.getSummary().runningCount).toBe(0);
     expect(coord.getSummary().totalActive).toBe(0);
+  });
+
+  it("persists standalone sessions & pins via V34 SQLite APIs without localStorage writes, purges demo nodes, resets NewConversationModal on reopen, forwards Chrome CDP bin, and enforces single-line mobile breadcrumb", async () => {
+    expect(DEFAULT_INITIAL_NODES).toEqual([]);
+
+    // P1 UX #3: Chrome CDP bin resolution
+    expect(resolveChromeCdpBin({ COWOK_CDP_CHROME_BIN: "/custom/chrome" }, "linux", () => false)).toBe("/custom/chrome");
+    expect(resolveChromeCdpBin({}, "darwin", (p) => String(p).includes("Google Chrome"))).toBe(
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    );
+    expect(resolveChromeCdpBin({}, "linux", () => true)).toBeUndefined();
+
+    // P1 UX #4: Single-line breadcrumb ellipsis at 390px mobile
+    render(
+      <WorkbenchTopNav
+        projectId={SAMPLE_PROJECT_DTO.id}
+        projectName="Dự án cực kỳ dài cần thu gọn dấu ba chấm trên mobile"
+        activeSessionTitle="Phiên thảo luận chi tiết giao diện"
+      />
+    );
+    const breadcrumbNav = screen.getByTestId("workbench-breadcrumb-nav");
+    expect(breadcrumbNav.style.minWidth).toBe("0px");
+    expect(breadcrumbNav.style.overflow).toBe("hidden");
+    expect(breadcrumbNav.style.whiteSpace).toBe("nowrap");
+    expect(breadcrumbNav.style.textOverflow).toBe("ellipsis");
+    cleanup();
+
+    // P1 UX #1: NewConversationModal resets form state when reopened
+    const { rerender } = render(
+      <NewConversationModal
+        isOpen
+        onClose={vi.fn()}
+        projects={[{ id: SAMPLE_PROJECT_DTO.id, name: SAMPLE_PROJECT_DTO.name }]}
+        activeProjectId={SAMPLE_PROJECT_DTO.id}
+        onCreateInProject={vi.fn()}
+        onCreateNewProject={vi.fn()}
+        onCreateStandalone={vi.fn()}
+      />
+    );
+    fireEvent.click(document.getElementById("tab-new-project-btn")!);
+    fireEvent.click(screen.getByTestId("source-github-card"));
+    const repoInput = screen.getByTestId("github-repo-url-input") as HTMLInputElement;
+    fireEvent.change(repoInput, { target: { value: "https://github.com/acme/first-project" } });
+    expect(repoInput.value).toBe("https://github.com/acme/first-project");
+    expect((document.getElementById("newConvoManagedSlugInput") as HTMLInputElement).value).toBe("first-project");
+
+    rerender(
+      <NewConversationModal
+        isOpen={false}
+        onClose={vi.fn()}
+        projects={[{ id: SAMPLE_PROJECT_DTO.id, name: SAMPLE_PROJECT_DTO.name }]}
+        activeProjectId={SAMPLE_PROJECT_DTO.id}
+        onCreateInProject={vi.fn()}
+        onCreateNewProject={vi.fn()}
+        onCreateStandalone={vi.fn()}
+      />
+    );
+    rerender(
+      <NewConversationModal
+        isOpen
+        onClose={vi.fn()}
+        projects={[{ id: SAMPLE_PROJECT_DTO.id, name: SAMPLE_PROJECT_DTO.name }]}
+        activeProjectId={SAMPLE_PROJECT_DTO.id}
+        onCreateInProject={vi.fn()}
+        onCreateNewProject={vi.fn()}
+        onCreateStandalone={vi.fn()}
+      />
+    );
+    fireEvent.click(document.getElementById("tab-new-project-btn")!);
+    expect(screen.queryByTestId("github-repo-url-input")).toBeNull();
+    expect((document.getElementById("newConvoManagedSlugInput") as HTMLInputElement).value).toBe("");
+    cleanup();
+
+    // Wave 3B V34 SQLite standalone & pin persistence
+    const existingStandaloneId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const apiCalls: Array<{ method: string; url: string; body?: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method || "GET";
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+        apiCalls.push({ method, url, body });
+        if (url.includes("/api/auth/local-session")) {
+          return new Response(JSON.stringify({ sessionToken: "test-tok" }), { status: HTTP_OK });
+        }
+        if (url.includes("/api/projects?include_trashed=true")) {
+          return new Response(JSON.stringify([]), { status: HTTP_OK });
+        }
+        if (url.endsWith("/api/v1/chat-sessions/standalone") && method === "GET") {
+          return new Response(
+            JSON.stringify({
+              sessions: [
+                {
+                  id: existingStandaloneId,
+                  projectId: "__workbench_default__local-default",
+                  title: "Hydrated Standalone",
+                  entryKind: "fe-dag",
+                  sessionScope: "standalone",
+                  isPinned: true,
+                  createdAt: SAMPLE_TS_MS,
+                  updatedAt: SAMPLE_TS_MS,
+                },
+              ],
+            }),
+            { status: HTTP_OK }
+          );
+        }
+        if (url.endsWith("/api/v1/chat-sessions/standalone") && method === "POST") {
+          return new Response(
+            JSON.stringify({
+              id: String(body?.id || "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"),
+              projectId: "__workbench_default__local-default",
+              title: String(body?.title || "New Standalone"),
+              entryKind: String(body?.entryKind || "fe-dag"),
+              sessionScope: "standalone",
+              isPinned: false,
+              createdAt: SAMPLE_TS_MS,
+              updatedAt: SAMPLE_TS_MS,
+            }),
+            { status: 201 }
+          );
+        }
+        if (url.includes("/api/v1/chat-sessions/") && method === "PATCH") {
+          return new Response(
+            JSON.stringify({
+              id: existingStandaloneId,
+              projectId: "__workbench_default__local-default",
+              title: String(body?.title || "Hydrated Standalone"),
+              entryKind: "fe-dag",
+              sessionScope: "standalone",
+              isPinned: typeof body?.isPinned === "boolean" ? body.isPinned : true,
+              createdAt: SAMPLE_TS_MS,
+              updatedAt: SAMPLE_TS_MS,
+            }),
+            { status: HTTP_OK }
+          );
+        }
+        if (url.includes("/api/v1/chat-sessions/") && method === "DELETE") {
+          return new Response(JSON.stringify({ id: existingStandaloneId, deleted: true }), { status: HTTP_OK });
+        }
+        return new Response(JSON.stringify([]), { status: HTTP_OK });
+      })
+    );
+
+    const { result, unmount } = renderHook(() => useWorkbenchProjectsAndSessions());
+    await waitFor(() => expect(result.current.sessions).toHaveLength(1));
+    expect(result.current.sessions[0].title).toBe("Hydrated Standalone");
+    expect(result.current.sessions[0].isPinned).toBe(true);
+    expect(result.current.sessions[0].projectId).toBeUndefined();
+
+    act(() => {
+      result.current.handleCreateStandalone("Fresh SQLite Chat", "presentation");
+    });
+    await waitFor(() =>
+      expect(apiCalls.some((c) => c.method === "POST" && c.url.endsWith("/api/v1/chat-sessions/standalone"))).toBe(true)
+    );
+    expect(window.localStorage.getItem("cowok.standaloneSessions.v1")).toBeNull();
+
+    act(() => {
+      result.current.handleTogglePinSession(existingStandaloneId);
+      result.current.handleRenameSession(existingStandaloneId, "Renamed Standalone");
+    });
+    await waitFor(() =>
+      expect(
+        apiCalls.some(
+          (c) =>
+            c.method === "PATCH" &&
+            c.url.includes(`/api/v1/chat-sessions/${existingStandaloneId}`) &&
+            c.body?.isPinned === false
+        )
+      ).toBe(true)
+    );
+    expect(window.localStorage.getItem("cowok.pinnedSessionIds")).toBeNull();
+
+    act(() => {
+      result.current.handleDeleteSession(existingStandaloneId);
+    });
+    await waitFor(() =>
+      expect(
+        apiCalls.some(
+          (c) => c.method === "DELETE" && c.url.includes(`/api/v1/chat-sessions/${existingStandaloneId}`)
+        )
+      ).toBe(true)
+    );
+    unmount();
   });
 });

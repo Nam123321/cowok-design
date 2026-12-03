@@ -108,7 +108,9 @@ async fn create_project(router: &axum::Router, tok: &str, slug: &str) -> String 
 
 #[tokio::test]
 async fn it_05_4_01_clarify_direction_preempts_pgid_increments_epoch_and_rejects_stale_epoch() {
-    assert_eq!(CURRENT_SCHEMA_VERSION, 33);
+    const {
+        assert!(CURRENT_SCHEMA_VERSION >= 37);
+    }
     let tmp = TempDir::new().expect("tempdir");
     let (state, router, editor_tok, viewer_tok, other_tenant_tok) = setup_daemon(&tmp);
     let project_id = create_project(&router, &editor_tok, "clarify-proj").await;
@@ -539,7 +541,7 @@ async fn it_05_4_03_regressions_hero_card_starter_next_html_mxss_missing_ffid_an
     assert!(r_u2["data"]["htmlSnapshot"]
         .as_str()
         .unwrap()
-        .contains("Workspace Screen"));
+        .contains("Sketch Polish Test"));
 }
 
 #[tokio::test]

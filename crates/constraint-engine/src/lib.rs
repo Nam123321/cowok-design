@@ -25,6 +25,9 @@ pub use surgical_patcher::*;
 pub mod ssot_ast;
 pub use ssot_ast::*;
 
+pub mod spec_compiler;
+pub use spec_compiler::*;
+
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }

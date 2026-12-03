@@ -18,12 +18,49 @@ export interface PluginRegistryPanelProps {
   loading: boolean;
   error: string | null;
   pendingActionId: string | null;
+  pendingActionIds?: readonly string[];
   actionFeedback: string | null;
   onRefresh: () => void;
   onTransition: (plugin: PluginSummaryDto, target: PluginLifecycleTarget) => void;
   onQuarantine?: (plugin: PluginSummaryDto, reason: string) => void;
   onPromoteStaging: (plugin: PluginSummaryDto, reason: string) => void;
   onDiscardStaging: (plugin: PluginSummaryDto, reason: string) => void;
+}
+
+function resolveActivePendingIds(
+  pendingActionId: string | null,
+  pendingActionIds?: readonly string[]
+): readonly string[] {
+  if (pendingActionIds && pendingActionIds.length > 0) return pendingActionIds;
+  return pendingActionId ? [pendingActionId] : [];
+}
+
+function isPluginActionPending(
+  pluginId: string,
+  pendingActionId: string | null,
+  pendingActionIds?: readonly string[]
+): boolean {
+  const activeIds = resolveActivePendingIds(pendingActionId, pendingActionIds);
+  return (
+    activeIds.includes(pluginId) ||
+    activeIds.includes(`quarantine:${pluginId}`) ||
+    activeIds.includes(`promote:${pluginId}`) ||
+    activeIds.includes(`discard:${pluginId}`)
+  );
+}
+
+function resolveStagingPendingId(
+  pluginId: string,
+  pendingActionId: string | null,
+  pendingActionIds?: readonly string[]
+): string | null {
+  if (pendingActionIds && pendingActionIds.length > 0) {
+    const promoteKey = `promote:${pluginId}`;
+    if (pendingActionIds.includes(promoteKey)) return promoteKey;
+    const discardKey = `discard:${pluginId}`;
+    if (pendingActionIds.includes(discardKey)) return discardKey;
+  }
+  return pendingActionId;
 }
 
 function resolveNextLifecycleTarget(st: string): PluginLifecycleTarget | null {
@@ -39,6 +76,11 @@ const PluginStateToggleChip: React.FC<{
 }> = ({ plugin, busy, onTransition }) => {
   const { t } = useTranslation();
   const st = plugin.lifecycleState.toUpperCase();
+  const isVirtualGlobal = plugin.projectId === "global";
+  const globalHint = t(
+    "plugins.selectProjectToToggleHint",
+    "Tạo hoặc mở một dự án trên Workbench để tùy biến bật/tắt kỹ năng theo dự án"
+  );
   if (plugin.quarantined) {
     return (
       <span className="plugin-eco-badge plugin-eco-badge-danger" data-testid={`plugin-state-${plugin.pluginSlug}`}>
@@ -48,7 +90,7 @@ const PluginStateToggleChip: React.FC<{
   }
   if (st === "ACTIVE") {
     return (
-      <button type="button" className="plugin-eco-toggle-chip plugin-eco-toggle-chip--active" data-testid={`btn-deprecate-${plugin.pluginSlug}`} title={t("plugins.clickToDeactivateHint", "Nhấn để tạm tắt kỹ năng này")} disabled={busy} onClick={() => onTransition(plugin, "DEPRECATED")}>
+      <button type="button" className="plugin-eco-toggle-chip plugin-eco-toggle-chip--active" data-testid={`btn-deprecate-${plugin.pluginSlug}`} title={isVirtualGlobal ? globalHint : t("plugins.clickToDeactivateHint", "Nhấn để tạm tắt kỹ năng này")} disabled={busy || isVirtualGlobal} onClick={() => onTransition(plugin, "DEPRECATED")}>
         <span className="plugin-eco-status-dot plugin-eco-status-dot--active" aria-hidden="true" />
         <span data-testid={`plugin-state-${plugin.pluginSlug}`}>{t("plugins.stateActiveChip", "Đang bật")}</span>
       </button>
@@ -56,7 +98,7 @@ const PluginStateToggleChip: React.FC<{
   }
   if (st === "INSTALLED" || st === "DEPRECATED") {
     return (
-      <button type="button" className="plugin-eco-toggle-chip" data-testid={`btn-activate-${plugin.pluginSlug}`} title={t("plugins.clickToActivateHint", "Nhấn để kích hoạt kỹ năng này")} disabled={busy} onClick={() => onTransition(plugin, "ACTIVE")}>
+      <button type="button" className="plugin-eco-toggle-chip" data-testid={`btn-activate-${plugin.pluginSlug}`} title={isVirtualGlobal ? globalHint : t("plugins.clickToActivateHint", "Nhấn để kích hoạt kỹ năng này")} disabled={busy || isVirtualGlobal} onClick={() => onTransition(plugin, "ACTIVE")}>
         <span className="plugin-eco-status-dot" aria-hidden="true" />
         <span data-testid={`plugin-state-${plugin.pluginSlug}`}>{t("plugins.stateInactiveChip", "Đang tắt")}</span>
       </button>
@@ -83,7 +125,8 @@ const PluginChipActionGroup: React.FC<{
 }> = ({ plugin, busy, onTransition, onRequestQuarantine }) => {
   const { t } = useTranslation();
   const st = plugin.lifecycleState.toUpperCase();
-  const canQuarantine = Boolean(onRequestQuarantine) && !plugin.quarantined && st !== "ARCHIVED";
+  const isVirtualGlobal = plugin.projectId === "global";
+  const canQuarantine = Boolean(onRequestQuarantine) && !plugin.quarantined && !isVirtualGlobal && st !== "ARCHIVED";
   return (
     <div className="plugin-eco-actions">
       <PluginStateToggleChip plugin={plugin} busy={busy} onTransition={onTransition} />
@@ -118,26 +161,25 @@ const PluginChipCard: React.FC<{
   plugin: PluginSummaryDto;
   selected: boolean;
   pendingActionId: string | null;
+  pendingActionIds?: readonly string[];
   onToggleSelect: (id: string) => void;
   onTransition: (plugin: PluginSummaryDto, target: PluginLifecycleTarget) => void;
   onRequestQuarantine?: (plugin: PluginSummaryDto) => void;
   onPromoteStaging: (plugin: PluginSummaryDto, reason: string) => void;
   onDiscardStaging: (plugin: PluginSummaryDto, reason: string) => void;
 }> = (props) => {
-  const { plugin, selected, pendingActionId, onToggleSelect, onTransition, onRequestQuarantine } = props;
+  const { plugin, selected, pendingActionId, pendingActionIds, onToggleSelect, onTransition, onRequestQuarantine } = props;
   const { t } = useTranslation();
   const { formatNumber } = useFormatter();
-  const busy =
-    pendingActionId === plugin.id ||
-    pendingActionId === `quarantine:${plugin.id}` ||
-    pendingActionId === `promote:${plugin.id}` ||
-    pendingActionId === `discard:${plugin.id}`;
+  const busy = isPluginActionPending(plugin.id, pendingActionId, pendingActionIds);
+  const stagingPendingId = resolveStagingPendingId(plugin.id, pendingActionId, pendingActionIds);
 
+  const isVirtualGlobal = plugin.projectId === "global";
   return (
     <div className={selected ? "plugin-eco-chip-card plugin-eco-chip-card--selected" : "plugin-eco-chip-card"} data-testid={`plugin-card-${plugin.pluginSlug}`}>
       <div className="plugin-eco-card-row">
         <label className="plugin-eco-check-label">
-          <input type="checkbox" checked={selected} data-testid={`checkbox-plugin-${plugin.pluginSlug}`} onChange={() => onToggleSelect(plugin.id)} />
+          <input type="checkbox" checked={selected} disabled={isVirtualGlobal} data-testid={`checkbox-plugin-${plugin.pluginSlug}`} onChange={() => onToggleSelect(plugin.id)} />
           <span className="plugin-eco-slug">{plugin.pluginSlug}</span>
           <span className="plugin-eco-meta">v{plugin.version}</span>
         </label>
@@ -154,18 +196,19 @@ const PluginChipCard: React.FC<{
           </span>
         </div>
       )}
-      <StagingDiffCard plugin={plugin} pendingActionId={pendingActionId} onPromote={props.onPromoteStaging} onDiscard={props.onDiscardStaging} />
+      <StagingDiffCard plugin={plugin} pendingActionId={stagingPendingId} onPromote={props.onPromoteStaging} onDiscard={props.onDiscardStaging} />
     </div>
   );
 };
 
 const PluginRegistryHeader: React.FC<{
   totalCount: number;
+  selectableCount: number;
   allSelected: boolean;
   loading: boolean;
   onToggleSelectAll: () => void;
   onRefresh: () => void;
-}> = ({ totalCount, allSelected, loading, onToggleSelectAll, onRefresh }) => {
+}> = ({ totalCount, selectableCount, allSelected, loading, onToggleSelectAll, onRefresh }) => {
   const { t } = useTranslation();
   const { formatNumber } = useFormatter();
   const refreshLabel = t("plugins.refreshBtn", "Làm mới");
@@ -177,7 +220,7 @@ const PluginRegistryHeader: React.FC<{
         <span className="plugin-eco-badge">{formatNumber(totalCount)}</span>
       </div>
       <div className="plugin-eco-actions">
-        {totalCount > 0 && (
+        {selectableCount > 0 && (
           <button type="button" className="plugin-eco-btn" data-testid="btn-select-all-plugins" onClick={onToggleSelectAll}>
             {allSelected ? t("plugins.clearSelectionBtn", "Bỏ chọn") : t("plugins.selectAllBtn", "Chọn tất cả")}
           </button>
@@ -196,6 +239,7 @@ const PluginRegistryListBody: React.FC<{
   error: string | null;
   selectedIds: string[];
   pendingActionId: string | null;
+  pendingActionIds?: readonly string[];
   onToggleSelect: (id: string) => void;
   onTransition: (plugin: PluginSummaryDto, target: PluginLifecycleTarget) => void;
   onRequestQuarantine?: (plugin: PluginSummaryDto) => void;
@@ -217,6 +261,7 @@ const PluginRegistryListBody: React.FC<{
           plugin={plugin}
           selected={p.selectedIds.includes(plugin.id)}
           pendingActionId={p.pendingActionId}
+          pendingActionIds={p.pendingActionIds}
           onToggleSelect={p.onToggleSelect}
           onTransition={p.onTransition}
           onRequestQuarantine={p.onRequestQuarantine}
@@ -230,12 +275,14 @@ const PluginRegistryListBody: React.FC<{
 
 export const PluginRegistryPanel: React.FC<PluginRegistryPanelProps> = (props) => {
   const { t } = useTranslation();
-  const { plugins, loading, error, pendingActionId, actionFeedback, onRefresh, onTransition, onQuarantine } = props;
+  const { plugins, loading, error, pendingActionId, pendingActionIds, actionFeedback, onRefresh, onTransition, onQuarantine } = props;
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [quarantineTargets, setQuarantineTargets] = useState<PluginSummaryDto[]>([]);
 
-  const selectedPlugins = useMemo(() => plugins.filter((p) => selectedIds.includes(p.id)), [plugins, selectedIds]);
-  const allSelected = plugins.length > 0 && selectedPlugins.length === plugins.length;
+  const selectablePlugins = useMemo(() => plugins.filter((p) => p.projectId !== "global"), [plugins]);
+  const selectedPlugins = useMemo(() => selectablePlugins.filter((p) => selectedIds.includes(p.id)), [selectablePlugins, selectedIds]);
+  const allSelected = selectablePlugins.length > 0 && selectedPlugins.length === selectablePlugins.length;
+  const hasPendingAction = Boolean(pendingActionId) || Boolean(pendingActionIds && pendingActionIds.length > 0);
   const toggleSelect = (id: string) =>
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   const runBulkTransition = (target: PluginLifecycleTarget, predicate: (p: PluginSummaryDto) => boolean) => {
@@ -245,7 +292,7 @@ export const PluginRegistryPanel: React.FC<PluginRegistryPanelProps> = (props) =
 
   return (
     <section className="plugin-eco-section" data-ff-id="skill-plugin-manager" data-testid="plugin-registry-panel">
-      <PluginRegistryHeader totalCount={plugins.length} allSelected={allSelected} loading={loading} onToggleSelectAll={() => setSelectedIds(allSelected ? [] : plugins.map((p) => p.id))} onRefresh={onRefresh} />
+      <PluginRegistryHeader totalCount={plugins.length} selectableCount={selectablePlugins.length} allSelected={allSelected} loading={loading} onToggleSelectAll={() => setSelectedIds(allSelected ? [] : selectablePlugins.map((p) => p.id))} onRefresh={onRefresh} />
       {actionFeedback && <div className="plugin-eco-badge plugin-eco-badge-active" data-testid="plugin-action-feedback">{actionFeedback}</div>}
       {error && (
         <div className="plugin-eco-error-box" role="alert" data-testid="plugin-registry-error">
@@ -254,20 +301,20 @@ export const PluginRegistryPanel: React.FC<PluginRegistryPanelProps> = (props) =
         </div>
       )}
       <PluginRegistryListBody
-        plugins={plugins} loading={loading} error={error} selectedIds={selectedIds} pendingActionId={pendingActionId}
+        plugins={plugins} loading={loading} error={error} selectedIds={selectedIds} pendingActionId={pendingActionId} pendingActionIds={pendingActionIds}
         onToggleSelect={toggleSelect} onTransition={onTransition}
         onRequestQuarantine={onQuarantine ? (p) => setQuarantineTargets([p]) : undefined}
         onPromoteStaging={props.onPromoteStaging} onDiscardStaging={props.onDiscardStaging}
       />
       <PluginBulkFloatingBar
-        selectedPlugins={selectedPlugins} busy={Boolean(pendingActionId)}
+        selectedPlugins={selectedPlugins} busy={hasPendingAction}
         onBulkActivate={() => runBulkTransition("ACTIVE", (p) => !p.quarantined && ["INSTALLED", "DEPRECATED"].includes(p.lifecycleState.toUpperCase()))}
         onBulkDeactivate={() => runBulkTransition("DEPRECATED", (p) => p.lifecycleState.toUpperCase() === "ACTIVE")}
         onBulkQuarantine={() => setQuarantineTargets(selectedPlugins.filter((p) => !p.quarantined && p.lifecycleState.toUpperCase() !== "ARCHIVED"))}
         onClearSelection={() => setSelectedIds([])}
       />
       <PluginQuarantineModal
-        targets={quarantineTargets} busy={Boolean(pendingActionId)}
+        targets={quarantineTargets} busy={hasPendingAction}
         onConfirm={(targets, reason) => { targets.forEach((p) => onQuarantine?.(p, reason)); setQuarantineTargets([]); setSelectedIds([]); }}
         onClose={() => setQuarantineTargets([])}
       />

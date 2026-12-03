@@ -6,11 +6,12 @@ import { useTranslation } from "../../../hooks/useTranslation";
 import type { ConflictState } from "../store/flow-workbench-types";
 import type { SlidePhaseItem } from "./companion-canvas-data";
 import { DraftDeployBanner } from "./DraftDeployBanner";
-import { CmsBlockEditor } from "./CmsBlockEditor";
+import { CmsBlockEditor, type CmsBlockEditorProps } from "./CmsBlockEditor";
 import { useCmsSlideEditorController } from "../hooks/useCmsSlideEditorController";
 import type { SlideCopilotLeaseState } from "../hooks/useSlideCopilotController";
 import type { ChartSpecV12, ValidateChartResponse } from "../../../lib/validations/presentation-chart-specs";
 import { useFormatter } from "../../../hooks/useFormatter";
+import type { EditPlaneSurface } from "../../../lib/validations/material-vault";
 
 const ICON_SIZE_XS = 10;
 const ICON_SIZE_MD = 12;
@@ -90,30 +91,34 @@ const StructurePaneHeader: React.FC<{
   const toggleTitle = isRightPreviewHidden
     ? t("canvas.restoreSplitView", "Thu gọn về chế độ Chia đôi (Hiện lại Live HTML Preview)")
     : t("canvas.expandStructurePane", "Mở rộng toàn khung Cấu trúc (Thu gọn Live HTML Preview)");
-  const slideLensLabel = isDeckTab ? t("canvas.slideCmsLens", "Trình chiếu Slide") : t("canvas.appCmsLens", "Biên tập CMS");
+  const slideLensLabel = isDeckTab
+    ? t("canvas.slideEditLens", "Biên tập Slide")
+    : t("canvas.visualEditLens", "Biên tập trực quan");
 
   return (
     <div className="structure-pane-header" style={{ height: "35px", minHeight: "35px", padding: "0 8px", backgroundColor: "var(--bg-surface)", borderBottom: "1px solid var(--border-default)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
       <div className="btn-1click-view-toggle" role="tablist" style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexWrap: "nowrap", minWidth: 0 }}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={structureLens === "userflow"}
-          data-testid="lens-userflow-btn"
-          title={t("canvas.userflowLensTooltip", "Sơ đồ luồng người dùng 2D (Userflow DAG): thiết kế cấu trúc màn hình, điều kiện rẽ nhánh và luồng chuyển trạng thái.")}
-          onClick={() => onSetLens("userflow")}
-          style={buildLensButtonStyle(structureLens === "userflow")}
-        >
-          <BrandIcon name="workflow" size={ICON_SIZE_MD} color="currentColor" />
-          <span>{t("canvas.userflowLens", "Luồng người dùng")}</span>
-        </button>
+        {!isDeckTab && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={structureLens === "userflow"}
+            data-testid="lens-userflow-btn"
+            title={t("canvas.userflowLensTooltip", "Sơ đồ luồng người dùng 2D (Userflow DAG): thiết kế cấu trúc màn hình, điều kiện rẽ nhánh và luồng chuyển trạng thái.")}
+            onClick={() => onSetLens("userflow")}
+            style={buildLensButtonStyle(structureLens === "userflow")}
+          >
+            <BrandIcon name="workflow" size={ICON_SIZE_MD} color="currentColor" />
+            <span>{t("canvas.userflowLens", "Luồng người dùng")}</span>
+          </button>
+        )}
         <span data-testid="lens-slide-cms" style={{ display: "inline-flex" }}>
           <button
             type="button"
             role="tab"
             aria-selected={structureLens === "slide-cms"}
             data-testid="lens-slide-cms-btn"
-            title={t("canvas.slideCmsLensTooltip", "Trình chiếu Slide & Zero-Code CMS: biên tập nội dung slide, tiêu đề và chỉ số KPI trực quan không cần viết mã.")}
+            title={t("canvas.slideEditLensTooltip", "Biên tập trực quan: chỉnh sửa khối nội dung, kiểu chữ, màu sắc và hiệu ứng chuyển động không cần viết mã.")}
             onClick={() => onSetLens("slide-cms")}
             style={buildLensButtonStyle(structureLens === "slide-cms")}
           >
@@ -187,8 +192,38 @@ export type CmsStudioControllerAdapter = Pick<
   | "applySpeakerNotesEdit"
 >;
 
+export type EditPlanePassThroughProps = Pick<
+  CmsBlockEditorProps,
+  | "surface"
+  | "selectedElementFfId"
+  | "selectedArchetype"
+  | "hasElementChanges"
+  | "hasPromotableChanges"
+  | "promotableChangesCount"
+  | "isElementLocked"
+  | "hasCopiedStyle"
+  | "siblingCount"
+  | "navTargets"
+  | "localOnly"
+  | "onApplyElementPatch"
+  | "onPreviewElementPatch"
+  | "onToggleElementLock"
+  | "onOpenProjectSync"
+  | "onOpenQuickVariations"
+  | "onCopyStyle"
+  | "onApplyCopiedStyle"
+  | "onSyncGroupStyle"
+  | "onSaveProjectMaterial"
+  | "onSaveUserGlobalMaterial"
+  | "onSubmitTabularIntake"
+  | "projectMaterials"
+  | "userGlobalMaterials"
+>;
+
 interface SlideCmsStudioBodyProps {
   structureLens: "userflow" | "slide-cms";
+  isDeckTab?: boolean;
+  editPlaneProps?: EditPlanePassThroughProps;
   slides: SlidePhaseItem[];
   activeSlideIndex: number;
   activeSlide: SlidePhaseItem;
@@ -213,7 +248,10 @@ interface SlideCmsStudioBodyProps {
 function buildCmsBlockEditorProps(p: SlideCmsStudioBodyProps, backButtonRef: React.RefObject<HTMLButtonElement | null>) {
   const c = p.cmsController;
   const slideUid = c?.slideUid ?? p.activeSlide.id;
+  const resolvedSurface: EditPlaneSurface = p.editPlaneProps?.surface ?? (p.isDeckTab === false ? "fe-app" : "slide-deck");
   return {
+    ...(p.editPlaneProps ?? {}),
+    surface: resolvedSurface,
     structureLens: p.structureLens,
     activeSlide: p.activeSlide,
     slideUid,
@@ -299,6 +337,7 @@ export const CompanionStructureLeftPane: React.FC<{
   onRetryChartWithCopilot?: (ffId: string, errors?: string[]) => void;
   onCancelCopilot?: () => void;
   onOpenCopilot?: (ffId?: string) => void;
+  editPlaneProps?: EditPlanePassThroughProps;
   children: React.ReactNode;
 }> = (props) => {
   const { t } = useTranslation();
@@ -322,6 +361,8 @@ export const CompanionStructureLeftPane: React.FC<{
         {props.structureLens === "userflow" ? props.children : (
           <SlideCmsStudioBody
             structureLens={props.structureLens}
+            isDeckTab={props.isDeckTab}
+            editPlaneProps={props.editPlaneProps}
             slides={props.slides}
             activeSlideIndex={props.activeSlideIndex}
             activeSlide={activeSlide}

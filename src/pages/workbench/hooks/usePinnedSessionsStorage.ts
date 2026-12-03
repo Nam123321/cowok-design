@@ -1,53 +1,65 @@
-// @story 04.1, 04.2
+// @story 04.1, 04.2, 15.1
+// @implements Wave 3B SQLite-backed Standalone & Pinned Session Persistence Helpers (V34)
+import { apiWorkbenchPersistence } from "../../../api/workbench-persistence";
+import type { StandaloneChatSessionDto } from "../../../lib/validations/workbench-persistence";
 import type { ChatSession } from "../types";
 
 export const PINNED_SESSION_IDS_KEY = "cowok.pinnedSessionIds";
 export const STANDALONE_SESSIONS_KEY = "cowok.standaloneSessions.v1";
 
-export function readStandaloneSessions(): ChatSession[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(STANDALONE_SESSIONS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (s): s is ChatSession =>
-        Boolean(s) && typeof s.id === "string" && typeof s.title === "string" && !s.projectId
-    );
-  } catch {
-    return [];
-  }
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuidSessionId(id: string): boolean {
+  return UUID_REGEX.test(id.trim());
 }
 
-export function writeStandaloneSessions(sessions: ChatSession[]): void {
+export function mapStandaloneDtoToChatSession(
+  dto: StandaloneChatSessionDto,
+  formatTime: (ms: number) => string
+): ChatSession {
+  return {
+    id: dto.id,
+    title: dto.title,
+    projectId: dto.sessionScope === "standalone" ? undefined : dto.projectId,
+    entryKind: dto.entryKind === "presentation" ? "presentation" : "fe-dag",
+    isPinned: dto.isPinned,
+    updatedAt: formatTime(dto.updatedAt || Date.now()),
+  };
+}
+
+export function clearLegacySessionLocalStorage(): void {
   if (typeof window === "undefined") return;
   try {
-    const standalone = sessions.filter((s) => !s.projectId || s.projectId === "general" || s.projectId === "standalone");
-    window.localStorage.setItem(STANDALONE_SESSIONS_KEY, JSON.stringify(standalone));
+    window.localStorage.removeItem(STANDALONE_SESSIONS_KEY);
+    window.localStorage.removeItem(PINNED_SESSION_IDS_KEY);
   } catch {
-    // Ignore storage quota / private mode failures
+    // Ignore restricted storage sandbox errors
   }
 }
 
-export function readPinnedSessionIds(): Set<string> {
-  if (typeof window === "undefined") return new Set();
-  try {
-    const raw = window.localStorage.getItem(PINNED_SESSION_IDS_KEY);
-    if (!raw) return new Set();
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === "string")) : new Set();
-  } catch {
-    return new Set();
-  }
+export interface HydratedStandaloneResult {
+  standaloneSessions: ChatSession[];
+  pinnedById: Map<string, boolean>;
+  daemonAvailable: boolean;
 }
 
-export function writePinnedSessionIds(sessions: ChatSession[]): void {
-  if (typeof window === "undefined") return;
+export async function loadStandaloneSessionsFromSqlite(
+  formatTime: (ms: number) => string
+): Promise<HydratedStandaloneResult> {
   try {
-    const ids = sessions.filter((s) => s.isPinned).map((s) => s.id);
-    window.localStorage.setItem(PINNED_SESSION_IDS_KEY, JSON.stringify(ids));
+    const res = await apiWorkbenchPersistence.listStandaloneSessions();
+    const pinnedById = new Map<string, boolean>();
+    const standaloneSessions: ChatSession[] = [];
+    for (const dto of res.sessions) {
+      pinnedById.set(dto.id, dto.isPinned);
+      if (dto.sessionScope === "standalone") {
+        standaloneSessions.push(mapStandaloneDtoToChatSession(dto, formatTime));
+      }
+    }
+    clearLegacySessionLocalStorage();
+    return { standaloneSessions, pinnedById, daemonAvailable: true };
   } catch {
-    // Ignore storage quota / private mode failures
+    // Gracefully degrade when daemon is offline or partially mocked in unit tests
+    return { standaloneSessions: [], pinnedById: new Map(), daemonAvailable: false };
   }
 }

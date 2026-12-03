@@ -54,6 +54,12 @@ const VERDICT_PRESENTATION: Record<
     labelKey: "visualQc.verdictPassFriendly",
     labelDefault: "Đạt chuẩn hiển thị",
   },
+  PASS_WITH_USER_WAIVER: {
+    color: "var(--state-success)",
+    bg: "var(--state-success-soft)",
+    labelKey: "specQc.passWithUserWaiver",
+    labelDefault: "Đạt với ngoại lệ người dùng duyệt",
+  },
   FAIL: {
     color: "var(--state-danger)",
     bg: "var(--state-danger-soft)",
@@ -91,12 +97,13 @@ export interface VisualQcOverlayPanelProps {
 const VerdictBadge: React.FC<{ runResult: QcRunResponseData | null }> = ({ runResult }) => {
   const { t } = useTranslation();
   if (!runResult) return null;
-  const isPass = runResult.verdict === "PASS";
-  const meta = VERDICT_PRESENTATION[runResult.verdict];
+  const activeVerdict = runResult.effectiveVerdict ?? runResult.verdict;
+  const isPass = activeVerdict === "PASS" || activeVerdict === "PASS_WITH_USER_WAIVER";
+  const meta = VERDICT_PRESENTATION[activeVerdict];
   return (
     <span
       data-testid="qc-verdict-badge"
-      data-verdict={runResult.verdict}
+      data-verdict={activeVerdict}
       style={{
         display: "inline-flex", alignItems: "center", gap: "4px", padding: "2px 8px",
         borderRadius: "var(--radius-xs)", border: `1px solid ${meta.color}`,

@@ -245,7 +245,7 @@ function extractPortalExtraHeaders(
 }
 
 export async function proxyAndValidateSsotDaemon<T>(params: {
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   daemonPath: string;
   rawQuery?: string;
   body?: unknown;

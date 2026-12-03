@@ -48,6 +48,7 @@ fn ut_07_2_01_offline_html_strips_external_cdns_injects_csp_and_stageshow_presen
         ),
         cas_assets,
         enable_presenter: true,
+        enable_motion_runtime: None,
         max_bytes: None,
     })
     .expect("offline bundle should succeed");
@@ -60,6 +61,8 @@ fn ut_07_2_01_offline_html_strips_external_cdns_injects_csp_and_stageshow_presen
     assert!(bundle.html_content.contains("ArrowRight"));
     assert!(bundle.html_content.contains("ArrowLeft"));
     assert!(bundle.html_content.contains("data-stageshow-presenter"));
+    assert!(bundle.html_content.contains("data-stageshow-stage"));
+    assert!(bundle.html_content.contains("data-stageshow-active"));
     assert_eq!(bundle.slide_count, 2);
     assert_eq!(bundle.svg_count, 2);
     assert_eq!(bundle.broken_svg_count, 1);
@@ -79,6 +82,7 @@ fn ut_07_2_02_enforces_25mb_asset_size_limit_before_emitting() {
         inline_css: None,
         cas_assets: BTreeMap::new(),
         enable_presenter: true,
+        enable_motion_runtime: None,
         max_bytes: None,
     })
     .expect_err("oversized bundle must be rejected");
@@ -137,6 +141,7 @@ fn ut_07_2_04_developer_handoff_packages_canonical_files_deterministically() {
         screen_tsx: None,
         html_source: Some("<main><h1>Billing</h1></main>".to_string()),
         e2e_spec_ts: None,
+        extra_files: Vec::new(),
     })
     .expect("developer handoff should succeed");
 
@@ -183,6 +188,7 @@ fn ut_07_2_05_stored_xss_style_breakout_and_comment_spoofed_head_body_neutralize
         ),
         cas_assets: BTreeMap::new(),
         enable_presenter: true,
+        enable_motion_runtime: None,
         max_bytes: None,
     })
     .expect("bundle should sanitize XSS and succeed");
@@ -252,6 +258,7 @@ fn ut_07_2_06_external_cdn_loaders_srcset_css_escapes_and_import_semicolons_stri
         inline_css: None,
         cas_assets: BTreeMap::new(),
         enable_presenter: false,
+        enable_motion_runtime: None,
         max_bytes: None,
     })
     .expect("bundle should strip all external loaders cleanly");
@@ -281,6 +288,7 @@ fn ut_07_2_07_cas_reference_amplification_aborts_incrementally_and_pdf_dev_hando
         inline_css: None,
         cas_assets,
         enable_presenter: false,
+        enable_motion_runtime: None,
         max_bytes: Some(256 * 1024),
     })
     .expect_err("CAS amplification must abort with AssetSizeExceeded");
@@ -312,6 +320,7 @@ fn ut_07_2_07_cas_reference_amplification_aborts_incrementally_and_pdf_dev_hando
         screen_tsx: None,
         html_source: None,
         e2e_spec_ts: None,
+        extra_files: Vec::new(),
     })
     .expect_err("oversized dev handoff must fail upfront");
     assert!(matches!(
@@ -330,6 +339,7 @@ fn ut_07_2_08_jsx_safe_escaping_and_vietnamese_pdf_transliteration() {
         screen_tsx: None,
         html_source: None,
         e2e_spec_ts: None,
+        extra_files: Vec::new(),
     })
     .expect("developer handoff should succeed");
 
@@ -394,4 +404,161 @@ fn ut_07_2_08_jsx_safe_escaping_and_vietnamese_pdf_transliteration() {
     assert!(decoded_str.contains("(Bao cao Quy 4 - Ke hoach Doi moi)"));
     assert!(decoded_str.contains("(Trien khai he thong xuat ban ngoai tuyen.)"));
     assert!(decoded_str.contains("(Bao mat * Trang 1)"));
+}
+
+#[test]
+fn ut_07_2_09_vietnamese_diacritic_filename_normalization() {
+    let html_bundle = bundle_offline_html(&OfflineHtmlInput {
+        title: "Bản trình chiếu".to_string(),
+        html: "<section data-slide=\"1\"><h1>Bản trình chiếu</h1></section>".to_string(),
+        inline_css: None,
+        cas_assets: BTreeMap::new(),
+        enable_presenter: true,
+        enable_motion_runtime: None,
+        max_bytes: None,
+    })
+    .expect("Vietnamese offline HTML export should succeed");
+    assert_eq!(html_bundle.file_name, "ban-trinh-chieu-offline.html");
+
+    let html_bundle_d = bundle_offline_html(&OfflineHtmlInput {
+        title: "Đề xuất Quý 3 — Định hướng".to_string(),
+        html: "<section data-slide=\"1\"><h1>Đề xuất</h1></section>".to_string(),
+        inline_css: None,
+        cas_assets: BTreeMap::new(),
+        enable_presenter: false,
+        enable_motion_runtime: None,
+        max_bytes: None,
+    })
+    .expect("Vietnamese d-stroke offline HTML export should succeed");
+    assert_eq!(
+        html_bundle_d.file_name,
+        "de-xuat-quy-3-dinh-huong-offline.html"
+    );
+
+    let pdf = build_vector_pdf(&VectorPdfInput {
+        title: "Bản trình chiếu".to_string(),
+        html: None,
+        slides: vec![VectorPdfSlide {
+            heading: "Trang 1".to_string(),
+            body_lines: vec!["Nội dung".to_string()],
+            footer: None,
+        }],
+        max_bytes: None,
+    })
+    .expect("Vietnamese PDF filename should normalize cleanly");
+    assert_eq!(pdf.file_name, "ban-trinh-chieu-16x9.pdf");
+
+    let handoff = build_developer_handoff(&DeveloperHandoffInput {
+        project_name: "Bản trình chiếu".to_string(),
+        spec_markdown: Some("# Spec".to_string()),
+        design_tokens_css: Some(":root {}".to_string()),
+        design_tokens_json: None,
+        screen_tsx: None,
+        e2e_spec_ts: None,
+        html_source: Some("<main></main>".to_string()),
+        extra_files: Vec::new(),
+    })
+    .expect("Vietnamese developer handoff filename should normalize cleanly");
+    assert_eq!(handoff.file_name, "ban-trinh-chieu-developer-handoff.json");
+}
+
+#[test]
+fn ut_07_2_10_declarative_motion_runtime_respects_sha256_csp() {
+    let html = r#"<!DOCTYPE html><html><body>
+      <div data-cowok-motion="scroll-progress"></div>
+      <canvas data-cowok-motion="constellation" width="640" height="240"></canvas>
+      <section data-cowok-motion="reveal-up"><h1>Motion Flagship</h1></section>
+      <div data-cowok-motion="tilt-3d" data-cowok-motion-glare="1">3D Stage</div>
+    </body></html>"#;
+
+    let bundle = bundle_offline_html(&OfflineHtmlInput {
+        title: "Motion Showcase".to_string(),
+        html: html.to_string(),
+        inline_css: None,
+        cas_assets: BTreeMap::new(),
+        enable_presenter: true,
+        enable_motion_runtime: None,
+        max_bytes: None,
+    })
+    .expect("offline bundle with declarative motion must succeed");
+
+    assert!(bundle
+        .html_content
+        .contains("data-cowok-motion-style=\"true\""));
+    assert!(bundle
+        .html_content
+        .contains("data-cowok-motion-runtime=\"true\""));
+    assert!(!bundle.csp_header.contains("script-src 'unsafe-inline'"));
+    assert!(bundle.csp_header.contains("script-src 'sha256-"));
+    assert_eq!(count_external_cdn_refs(&bundle.html_content), 0);
+
+    // Pure CSS motion without presenter keeps strict script-src 'none'
+    let css_only = bundle_offline_html(&OfflineHtmlInput {
+        title: "Motion CSS Only".to_string(),
+        html: html.to_string(),
+        inline_css: None,
+        cas_assets: BTreeMap::new(),
+        enable_presenter: false,
+        enable_motion_runtime: None,
+        max_bytes: None,
+    })
+    .expect("offline bundle without presenter must succeed");
+    assert!(css_only
+        .html_content
+        .contains("data-cowok-motion-style=\"true\""));
+    assert!(css_only
+        .html_content
+        .contains("html[data-cowok-motion-js='1']"));
+    assert!(css_only.html_content.contains("<meta charset=\"utf-8\">"));
+    assert!(css_only.html_content.contains("name=\"viewport\""));
+    assert!(!css_only
+        .html_content
+        .contains("data-cowok-motion-runtime=\"true\""));
+    assert!(css_only.csp_header.contains("script-src 'none'"));
+
+    // Standalone website export with enable_presenter: false + enable_motion_runtime: Some(true)
+    let web_motion = bundle_offline_html(&OfflineHtmlInput {
+        title: "Motion Web Standalone".to_string(),
+        html: html.to_string(),
+        inline_css: None,
+        cas_assets: BTreeMap::new(),
+        enable_presenter: false,
+        enable_motion_runtime: Some(true),
+        max_bytes: None,
+    })
+    .expect("standalone web bundle with motion runtime must succeed");
+    assert!(web_motion
+        .html_content
+        .contains("data-cowok-motion-style=\"true\""));
+    assert!(web_motion
+        .html_content
+        .contains("data-cowok-motion-runtime=\"true\""));
+    assert!(!web_motion
+        .html_content
+        .contains("data-stageshow-runtime=\"true\""));
+    assert!(web_motion.csp_header.contains("script-src 'sha256-"));
+    assert!(!web_motion.csp_header.contains("script-src 'none'"));
+    assert_eq!(count_external_cdn_refs(&web_motion.html_content), 0);
+}
+
+#[test]
+fn ut_07_2_11_non_ascii_css_content_does_not_panic_import_scanner() {
+    let html = r#"<!DOCTYPE html><html><head><style>
+      .check::before { content: '✓'; /* Tiếng Việt dấu */ }
+      .hero { color: #1c1917; }
+    </style></head><body><section data-slide="1"><h1>Xin chào</h1></section></body></html>"#;
+
+    let bundle = bundle_offline_html(&OfflineHtmlInput {
+        title: "Non-ASCII CSS Safety".to_string(),
+        html: html.to_string(),
+        inline_css: None,
+        cas_assets: BTreeMap::new(),
+        enable_presenter: true,
+        enable_motion_runtime: None,
+        max_bytes: None,
+    })
+    .expect("CSS containing multi-byte UTF-8 glyphs must not panic @import scanner");
+
+    assert_eq!(bundle.external_cdn_refs_count, 0);
+    assert!(bundle.html_content.contains("✓"));
 }

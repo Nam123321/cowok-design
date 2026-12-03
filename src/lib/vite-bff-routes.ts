@@ -16,6 +16,12 @@ import {
   VerifyProviderKeyInputSchema,
 } from "./validations/workbench-settings";
 import {
+  CreateStandaloneChatSessionRequestSchema,
+  PatchChatSessionRequestSchema,
+  PutChartDraftRequestSchema,
+  PutWorkspaceTabsRequestSchema,
+} from "./validations/workbench-persistence";
+import {
   FLOW_AND_WORKBENCH_ROUTES,
   proxyRoute,
   safeDecodeSegment,
@@ -65,6 +71,13 @@ import * as reaCatalogRoute from "../app/api/v1/rea/catalog/route";
 import * as reaExportProofRoute from "../app/api/v1/rea/export-proof/route";
 import * as decisionRouteHandler from "../app/api/v1/decision/route/route";
 import * as decisionAuditRoute from "../app/api/v1/decision/audit/route";
+import * as decisionConfigRoute from "../app/api/v1/decision/config/route";
+import * as byosSetupRoute from "../app/api/v1/byos/setup/route";
+import * as byosInstallRoute from "../app/api/v1/byos/install/route";
+import * as byosInstallJobRoute from "../app/api/v1/byos/install/[jobId]/route";
+import * as byosAccountsRoute from "../app/api/v1/byos/accounts/route";
+import * as byosAccountItemRoute from "../app/api/v1/byos/accounts/[accountId]/route";
+import * as byosAccountsSwitchRoute from "../app/api/v1/byos/accounts/switch/route";
 import * as flowSynthesizeRoute from "../app/api/v1/flows/synthesize/route";
 import * as deckGenerateRoute from "../app/api/v1/decks/generate/route";
 import * as deckNormalizeChartSourceRoute from "../app/api/v1/decks/normalize-chart-source/route";
@@ -83,6 +96,7 @@ import * as learnStudioCorrectionsRoute from "../app/api/v1/learn/studio-correct
 import * as cognitiveBrandProposalsRoute from "../app/api/v1/cognitive/brand-proposals/route";
 import * as cognitiveScanComponentsRoute from "../app/api/v1/cognitive/scan-components/route";
 import * as cognitiveFeDataContractRoute from "../app/api/v1/cognitive/fe-data-contract/route";
+import * as cognitiveUxPatternsRoute from "../app/api/v1/cognitive/ux-patterns/route";
 import * as cognitiveSpecsRevealRoute from "../app/api/v1/cognitive/specs/reveal/route";
 import * as cognitiveHiddenSpecsRoute from "../app/api/v1/cognitive/hidden-specs/route";
 import * as cognitiveHeritagePacksRoute from "../app/api/v1/cognitive/heritage-packs/route";
@@ -229,6 +243,14 @@ const ROUTE_TABLE: RouteEntry[] = [
   { method: "POST", pattern: /^\/api\/projects\/([^/]+)\/sdi\/clarification$/, extractParams: idOnly, resolveHandler: () => sdiClarificationRoute.POST },
   ...PLUGIN_ECOSYSTEM_ROUTES,
   ...CHAT_VAULT_ROUTES,
+  proxyRoute("GET", /^\/api\/chat-sessions\/standalone$/, () => "/api/v1/chat-sessions/standalone"),
+  proxyRoute("POST", /^\/api\/chat-sessions\/standalone$/, () => "/api/v1/chat-sessions/standalone", CreateStandaloneChatSessionRequestSchema),
+  proxyRoute("PATCH", /^\/api\/chat-sessions\/([^/]+)$/, (m) => `/api/v1/chat-sessions/${safeEncodeSegment(m[1])}`, PatchChatSessionRequestSchema),
+  proxyRoute("DELETE", /^\/api\/chat-sessions\/([^/]+)$/, (m) => `/api/v1/chat-sessions/${safeEncodeSegment(m[1])}`),
+  proxyRoute("GET", /^\/api\/projects\/([^/]+)\/workspace-tabs$/, (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/workspace-tabs`),
+  proxyRoute("PUT", /^\/api\/projects\/([^/]+)\/workspace-tabs$/, (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/workspace-tabs`, PutWorkspaceTabsRequestSchema),
+  proxyRoute("GET", /^\/api\/projects\/([^/]+)\/chart-drafts\/([^/]+)$/, (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/chart-drafts/${safeEncodeSegment(m[2])}`),
+  proxyRoute("PUT", /^\/api\/projects\/([^/]+)\/chart-drafts\/([^/]+)$/, (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/chart-drafts/${safeEncodeSegment(m[2])}`, PutChartDraftRequestSchema),
   { method: "POST", pattern: /^\/api\/context\/assemble$/, extractParams: noParams, resolveHandler: () => contextAssembleRoute.POST },
   { method: "GET", pattern: /^\/api\/context\/telemetry$/, extractParams: noParams, resolveHandler: () => contextTelemetryRoute.GET },
   { method: "GET", pattern: /^\/api\/ssot\/components$/, extractParams: noParams, resolveHandler: () => ssotComponentsRoute.GET },
@@ -253,6 +275,15 @@ const ROUTE_TABLE: RouteEntry[] = [
   { method: "POST", pattern: /^\/api\/rea\/export-proof$/, extractParams: noParams, resolveHandler: () => reaExportProofRoute.POST },
   { method: "POST", pattern: /^\/api\/decision\/route$/, extractParams: noParams, resolveHandler: () => decisionRouteHandler.POST },
   { method: "GET", pattern: /^\/api\/decision\/audit$/, extractParams: noParams, resolveHandler: () => decisionAuditRoute.GET },
+  { method: "GET", pattern: /^\/api\/decision\/config$/, extractParams: noParams, resolveHandler: () => decisionConfigRoute.GET },
+  { method: "PUT", pattern: /^\/api\/decision\/config$/, extractParams: noParams, resolveHandler: () => decisionConfigRoute.PUT },
+  { method: "POST", pattern: /^\/api\/byos\/setup$/, extractParams: noParams, resolveHandler: () => byosSetupRoute.POST },
+  { method: "POST", pattern: /^\/api\/byos\/install$/, extractParams: noParams, resolveHandler: () => byosInstallRoute.POST },
+  { method: "GET", pattern: /^\/api\/byos\/install\/([^/]+)$/, extractParams: (m) => ({ jobId: m[1] }), resolveHandler: () => byosInstallJobRoute.GET },
+  { method: "GET", pattern: /^\/api\/byos\/accounts$/, extractParams: noParams, resolveHandler: () => byosAccountsRoute.GET },
+  { method: "POST", pattern: /^\/api\/byos\/accounts\/switch$/, extractParams: noParams, resolveHandler: () => byosAccountsSwitchRoute.POST },
+  { method: "PATCH", pattern: /^\/api\/byos\/accounts\/([^/]+)$/, extractParams: (m) => ({ accountId: m[1] }), resolveHandler: () => byosAccountItemRoute.PATCH },
+  { method: "DELETE", pattern: /^\/api\/byos\/accounts\/([^/]+)$/, extractParams: (m) => ({ accountId: m[1] }), resolveHandler: () => byosAccountItemRoute.DELETE },
   { method: "POST", pattern: /^\/api\/flows\/synthesize$/, extractParams: noParams, resolveHandler: () => flowSynthesizeRoute.POST },
   { method: "GET", pattern: /^\/api\/flows\/substates$/, extractParams: noParams, resolveHandler: () => flowSynthesizeRoute.GET },
   { method: "POST", pattern: /^\/api\/decks\/generate$/, extractParams: noParams, resolveHandler: () => deckGenerateRoute.POST },
@@ -270,10 +301,15 @@ const ROUTE_TABLE: RouteEntry[] = [
   { method: "GET", pattern: /^\/api\/skills\/catalog$/, extractParams: noParams, resolveHandler: () => skillsCatalogRoute.GET },
   { method: "POST", pattern: /^\/api\/skills\/catalog\/reload$/, extractParams: noParams, resolveHandler: () => skillsCatalogReloadRoute.POST },
   { method: "GET", pattern: /^\/api\/models\/registry$/, extractParams: noParams, resolveHandler: () => modelsRegistryRoute.GET },
+  { method: "PUT", pattern: /^\/api\/models\/registry$/, extractParams: noParams, resolveHandler: () => modelsRegistryRoute.PUT },
   { method: "POST", pattern: /^\/api\/learn\/studio-corrections$/, extractParams: noParams, resolveHandler: () => learnStudioCorrectionsRoute.POST },
   { method: "POST", pattern: /^\/api\/cognitive\/brand-proposals$/, extractParams: noParams, resolveHandler: () => cognitiveBrandProposalsRoute.POST },
   { method: "POST", pattern: /^\/api\/cognitive\/scan-components$/, extractParams: noParams, resolveHandler: () => cognitiveScanComponentsRoute.POST },
   { method: "GET", pattern: /^\/api\/cognitive\/fe-data-contract$/, extractParams: noParams, resolveHandler: () => cognitiveFeDataContractRoute.GET },
+  { method: "GET", pattern: /^\/api\/v1\/cognitive\/ux-patterns$/, extractParams: noParams, resolveHandler: () => cognitiveUxPatternsRoute.GET },
+  { method: "PUT", pattern: /^\/api\/v1\/cognitive\/ux-patterns$/, extractParams: noParams, resolveHandler: () => cognitiveUxPatternsRoute.PUT },
+  { method: "GET", pattern: /^\/api\/cognitive\/ux-patterns$/, extractParams: noParams, resolveHandler: () => cognitiveUxPatternsRoute.GET },
+  { method: "PUT", pattern: /^\/api\/cognitive\/ux-patterns$/, extractParams: noParams, resolveHandler: () => cognitiveUxPatternsRoute.PUT },
   { method: "POST", pattern: /^\/api\/cognitive\/specs\/reveal$/, extractParams: noParams, resolveHandler: () => cognitiveSpecsRevealRoute.POST },
   { method: "GET", pattern: /^\/api\/cognitive\/hidden-specs$/, extractParams: noParams, resolveHandler: () => cognitiveHiddenSpecsRoute.GET },
   { method: "PUT", pattern: /^\/api\/cognitive\/hidden-specs$/, extractParams: noParams, resolveHandler: () => cognitiveHiddenSpecsRoute.PUT },

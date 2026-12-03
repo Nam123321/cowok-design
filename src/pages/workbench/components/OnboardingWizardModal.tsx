@@ -1,11 +1,32 @@
-// @story 04.2, 04.3
-// @implements Gate H6 (Prioritize BYOS CLI Doctor BEFORE BYOK, Auto-Connect Zero-Click UX)
-import React, { useState, useEffect } from "react";
-import { BrandIcon } from "../../../components/ui/BrandIcon";
-import { useTranslation } from "../../../hooks/useTranslation";
+// @story 04.2, 04.3, 08.7
+// @implements Gate H6 (4-Step Onboarding: BYOS CLI + Multi-Provider BYOK -> Model Visibility -> Workspace/Vault -> Permissions)
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { updateModelsVisibility } from "../../../api/ai-harness";
+import { apiDecision } from "../../../api/decision";
 import { apiWorkbenchSettings } from "../../../api/workbench-settings";
-import type { CliDiagnosticItem } from "../../../lib/validations/workbench-settings";
-import { OnboardingStepsContent } from "./OnboardingStepsContent";
+import { BrandIcon } from "../../../components/ui/BrandIcon";
+import {
+  canonicalModelVisibilityKey,
+  collectSelectableModels,
+  isModelVisibilityDisabled,
+  splitProviderAndModelId,
+  type SelectableChatModel,
+} from "../../../hooks/useDoctorProvidersUsage";
+import { useTranslation } from "../../../hooks/useTranslation";
+import type {
+  ByosAccountDto,
+  DecisionConfigDto,
+  DecisionModelId,
+} from "../../../lib/validations/decision";
+import type {
+  CliDiagnosticItem,
+  ProviderUsageDto,
+} from "../../../lib/validations/workbench-settings";
+import { savePersistedSettings } from "../../../utils/workbench-settings-storage";
+import {
+  OnboardingStepsContent,
+  type VerifiedByokProviderItem,
+} from "./OnboardingStepsContent";
 
 export interface OnboardingWizardModalProps {
   isOpen: boolean;
@@ -21,7 +42,25 @@ export interface OnboardingResult {
   workspaceMode: "sandboxed" | "linked";
 }
 
-const STEP_COUNT = 3;
+const STEP_COUNT = 4;
+const BYOK_PROVIDER_ORDER = ["openai", "anthropic", "gemini", "deepseek", "openrouter"] as const;
+
+function providerDisplayName(providerId: string): string {
+  switch (providerId) {
+    case "openai":
+      return "OpenAI API";
+    case "anthropic":
+      return "Anthropic Claude API";
+    case "gemini":
+      return "Google Gemini API";
+    case "deepseek":
+      return "DeepSeek API";
+    case "openrouter":
+      return "OpenRouter API";
+    default:
+      return providerId;
+  }
+}
 
 export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
   isOpen,
@@ -34,28 +73,66 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
   const [loadingDoctor, setLoadingDoctor] = useState<boolean>(true);
   const [doctorError, setDoctorError] = useState<string | null>(null);
   const [cliItems, setCliItems] = useState<CliDiagnosticItem[]>([]);
+  const [usageProviders, setUsageProviders] = useState<ProviderUsageDto[]>([]);
   const [selectedCli, setSelectedCli] = useState<string>("agy");
   const [storageMode, setStorageMode] = useState<"vault_0600" | "ram_only">("vault_0600");
   const [permissionLevel, setPermissionLevel] = useState<"auto_sandbox" | "ask_risky" | "ask_all">("auto_sandbox");
   const [workspaceMode, setWorkspaceMode] = useState<"sandboxed" | "linked">("sandboxed");
   const [isFinishing, setIsFinishing] = useState<boolean>(false);
 
-  // Step 1 BYOS & BYOK enhancements
+  // Step 1 BYOS & Multi-Provider BYOK enhancements
   const [autoConnectedCliIds, setAutoConnectedCliIds] = useState<string[]>([]);
   const [probingCliId, setProbingCliId] = useState<string | null>(null);
   const [byokProvider, setByokProvider] = useState<string>("openai");
   const [byokApiKey, setByokApiKey] = useState<string>("");
   const [isVerifyingByok, setIsVerifyingByok] = useState<boolean>(false);
   const [byokVerifyStatus, setByokVerifyStatus] = useState<{ valid: boolean; message: string } | null>(null);
-  const [, setIsStep1Connected] = useState<boolean>(false);
+  const [verifiedByokProviders, setVerifiedByokProviders] = useState<VerifiedByokProviderItem[]>([]);
+
+  // Step 2 Model Visibility selection (disabled model IDs)
+  const [disabledModelIds, setDisabledModelIds] = useState<Set<string>>(() => new Set());
+  // Step 4 Optional Ecosystem & Motion Repo setup selection (clean empty defaults; built-ins already active)
+  const [selectedOptionalPacks, setSelectedOptionalPacks] = useState<string[]>([]);
+  // Step 1 Decision Engine + Rust 1-Click BYOS ManualOnly state
+  const [decisionConfig, setDecisionConfig] = useState<DecisionConfigDto>({
+    decisionMode: "local_only",
+    selectedDecisionModel: "typesafe_jev",
+    activeStatus: "local_only_offline",
+    hasConfiguredKey: false,
+    allowCrossProviderFailover: false,
+  });
+  const decisionConfigRef = useRef(decisionConfig);
+  decisionConfigRef.current = decisionConfig;
+  const [byosAccounts, setByosAccounts] = useState<ByosAccountDto[]>([]);
+  const [settingUpByosId, setSettingUpByosId] = useState<string | null>(null);
+  const [byosSetupNotice, setByosSetupNotice] = useState<string | null>(null);
+  const handleToggleOptionalPack = (packId: string) => {
+    setSelectedOptionalPacks((prev) =>
+      prev.includes(packId) ? prev.filter((id) => id !== packId) : [...prev, packId]
+    );
+  };
 
   const runDoctorScan = async () => {
     setLoadingDoctor(true);
     setDoctorError(null);
     try {
-      const data = await apiWorkbenchSettings.scanDoctor();
-      const items = data.clis || data.tools || [];
+      const [data, usageRes, decCfgRes, accountsRes] = await Promise.all([
+        apiWorkbenchSettings.scanDoctor(),
+        apiWorkbenchSettings.getDoctorUsage(false).catch(() => null),
+        apiDecision.getDecisionConfig().catch(() => null),
+        apiDecision.listByosAccounts().catch(() => null),
+      ]);
+      const items = (data.clis || data.tools || []).filter((c) => c.id !== "gemini");
       setCliItems(items);
+      if (usageRes?.providers) {
+        setUsageProviders(usageRes.providers);
+      }
+      if (decCfgRes?.data) {
+        setDecisionConfig(decCfgRes.data);
+      }
+      if (accountsRes?.data?.accounts) {
+        setByosAccounts(accountsRes.data.accounts);
+      }
 
       // Auto-detect & auto-connect ready local BYOS subscriptions (Zero-Click UX Pattern)
       const readyTools = items.filter((c) => c.installed && (c.authenticated || c.status === "ready"));
@@ -63,12 +140,11 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
       setAutoConnectedCliIds(readyIds);
 
       if (readyIds.length > 0) {
-        setIsStep1Connected(true);
-        setSelectedCli(readyIds[0]);
+        setSelectedCli((prev) => (verifiedByokProviders.length > 0 ? prev : readyIds[0]));
       } else {
         const firstInstalled = items.find((c) => c.installed);
         if (firstInstalled) {
-          setSelectedCli(firstInstalled.id);
+          setSelectedCli((prev) => (verifiedByokProviders.length > 0 ? prev : firstInstalled.id));
         }
       }
     } catch (err) {
@@ -88,7 +164,6 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
       );
       if (updated.status === "ready" || updated.authenticated) {
         setAutoConnectedCliIds((prev) => Array.from(new Set([...prev, cliId])));
-        setIsStep1Connected(true);
       }
     } catch (err) {
       const detail = err instanceof Error ? `: ${err.message}` : "";
@@ -99,26 +174,44 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
   };
 
   const handleVerifyByok = async () => {
-    if (!byokApiKey.trim()) return;
+    const trimmedKey = byokApiKey.trim();
+    if (!trimmedKey) return;
     setIsVerifyingByok(true);
     setByokVerifyStatus(null);
     try {
       const res = await apiWorkbenchSettings.verifyProviderKey({
         providerId: byokProvider,
-        apiKey: byokApiKey.trim(),
+        apiKey: trimmedKey,
         endpointUrl: "",
       });
-      setByokVerifyStatus({
-        valid: res.valid,
-        message:
-          res.message ||
-          (res.valid
-            ? t("onboarding.keyValid", "API Key hợp lệ!")
-            : t("onboarding.keyInvalid", "API Key không hợp lệ")),
-      });
+      const message =
+        res.message ||
+        (res.valid
+          ? t("onboarding.keyValid", "API Key hợp lệ!")
+          : t("onboarding.keyInvalid", "API Key không hợp lệ"));
+      setByokVerifyStatus({ valid: res.valid, message });
+
       if (res.valid) {
-        setIsStep1Connected(true);
+        const nextEntry: VerifiedByokProviderItem = {
+          providerId: byokProvider,
+          providerLabel: providerDisplayName(byokProvider),
+          apiKey: trimmedKey,
+          message,
+          discoveredModels: res.discoveredModels || [],
+        };
+        setVerifiedByokProviders((prev) => {
+          const withoutCurrent = prev.filter((item) => item.providerId !== byokProvider);
+          return [...withoutCurrent, nextEntry];
+        });
         setSelectedCli(byokProvider);
+        setByokApiKey("");
+
+        // Auto-select next unadded provider so user can add another provider effortlessly
+        const alreadyAdded = new Set([...verifiedByokProviders.map((v) => v.providerId), byokProvider]);
+        const nextProvider = BYOK_PROVIDER_ORDER.find((pId) => !alreadyAdded.has(pId));
+        if (nextProvider) {
+          setByokProvider(nextProvider);
+        }
       }
     } catch (err) {
       setByokVerifyStatus({
@@ -130,25 +223,200 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
     }
   };
 
+  const handleRemoveVerifiedByok = (providerId: string) => {
+    setVerifiedByokProviders((prev) => {
+      const next = prev.filter((p) => p.providerId !== providerId);
+      if (selectedCli === providerId) {
+        setSelectedCli(next[0]?.providerId || autoConnectedCliIds[0] || "agy");
+      }
+      return next;
+    });
+  };
+
+  const handleOneClickByosSetup = async (
+    providerId: "agy" | "claude" | "codex",
+    action: "detect" | "install" | "login" = "install"
+  ) => {
+    setSettingUpByosId(providerId);
+    setByosSetupNotice(null);
+    try {
+      const res = await apiDecision.setupByosCli({ providerId, action });
+      setByosSetupNotice(res.data.message);
+      const acctRes = await apiDecision.listByosAccounts().catch(() => null);
+      if (acctRes?.data?.accounts) {
+        setByosAccounts(acctRes.data.accounts);
+      }
+      if (res.data.authenticated) {
+        setAutoConnectedCliIds((prev) => Array.from(new Set([...prev, providerId])));
+      }
+    } catch (err) {
+      setByosSetupNotice(
+        err instanceof Error ? err.message : t("onboarding.byosSetupErr", "Không thể thiết lập BYOS CLI")
+      );
+    } finally {
+      setSettingUpByosId(null);
+    }
+  };
+
+  const handleSwitchByosAccount = async (providerId: string, accountId: string) => {
+    try {
+      const res = await apiDecision.switchByosAccount({
+        providerId: providerId as ByosAccountDto["providerId"],
+        accountId,
+      });
+      setByosSetupNotice(res.data.message);
+      const acctRes = await apiDecision.listByosAccounts().catch(() => null);
+      if (acctRes?.data?.accounts) {
+        setByosAccounts(acctRes.data.accounts);
+      }
+    } catch (err) {
+      setByosSetupNotice(
+        err instanceof Error ? err.message : t("onboarding.byosSwitchErr", "Không thể chuyển tài khoản thủ công")
+      );
+    }
+  };
+
+  const handleToggleDecisionLocalOnly = (nextLocalOnly: boolean) => {
+    const nextMode = nextLocalOnly ? "local_only" : "third_party_allowed";
+    const cur = decisionConfigRef.current;
+    let nextActiveStatus: DecisionConfigDto["activeStatus"] = "not_configured";
+    if (nextLocalOnly) {
+      nextActiveStatus = "local_only_offline";
+    } else if (cur.hasConfiguredKey) {
+      nextActiveStatus = "active";
+    }
+    const optimistic: DecisionConfigDto = {
+      ...cur,
+      decisionMode: nextMode,
+      activeStatus: nextActiveStatus,
+    };
+    decisionConfigRef.current = optimistic;
+    setDecisionConfig(optimistic);
+    void apiDecision
+      .updateDecisionConfig({
+        decisionMode: nextMode,
+        selectedDecisionModel: cur.selectedDecisionModel,
+      })
+      .then((res) => {
+        decisionConfigRef.current = res.data;
+        setDecisionConfig(res.data);
+      })
+      .catch(() => null);
+  };
+
+  const handleSelectDecisionModel = (model: DecisionModelId) => {
+    const cur = decisionConfigRef.current;
+    const optimistic: DecisionConfigDto = {
+      ...cur,
+      selectedDecisionModel: model,
+    };
+    decisionConfigRef.current = optimistic;
+    setDecisionConfig(optimistic);
+    void apiDecision
+      .updateDecisionConfig({
+        decisionMode: cur.decisionMode,
+        selectedDecisionModel: model,
+      })
+      .then((res) => {
+        decisionConfigRef.current = res.data;
+        setDecisionConfig(res.data);
+      })
+      .catch(() => null);
+  };
+
   useEffect(() => {
     if (isOpen) {
-      void runDoctorScan();
+      runDoctorScan().catch(() => undefined);
     }
   }, [isOpen]);
 
+  // Combine all live-discovered models from verified BYOK providers + auto-connected BYOS CLIs for Step 2
+  const step2AvailableModels: SelectableChatModel[] = useMemo(() => {
+    const readyTools = cliItems.filter(
+      (c) => c.status === "ready" || (c.installed && (c.authenticated || autoConnectedCliIds.includes(c.id)))
+    );
+    const syntheticByokUsage: ProviderUsageDto[] = verifiedByokProviders.map((vp) => ({
+      id: `byok-${vp.providerId}`,
+      name: vp.providerLabel,
+      providerGroup: "byok",
+      status: "ready",
+      accountLabel: "BYOK Key",
+      plan: "API Key",
+      ok: true,
+      note: vp.message,
+      checkedAt: new Date().toISOString(),
+      checkedAtEpochMs: Date.now(),
+      complianceLane: "byok_api",
+      complianceNote: null,
+      models: vp.discoveredModels,
+    }));
+
+    const existingNonDupUsage = usageProviders.filter(
+      (u) => !syntheticByokUsage.some((s) => s.id === u.id)
+    );
+    return collectSelectableModels(
+      readyTools,
+      [...syntheticByokUsage, ...existingNonDupUsage],
+      [],
+      undefined,
+      { includeDisabled: true }
+    );
+  }, [cliItems, autoConnectedCliIds, verifiedByokProviders, usageProviders]);
+
+  const handleToggleModelVisibility = (model: SelectableChatModel, enabled: boolean) => {
+    setDisabledModelIds((prev) => {
+      const next = new Set(prev);
+      const canon = canonicalModelVisibilityKey(model.id, model.providerId);
+      if (enabled) {
+        next.delete(model.id);
+        next.delete(canon);
+      } else {
+        next.add(model.id);
+        next.add(canon);
+      }
+      return next;
+    });
+  };
+
+  const handleBatchToggleModels = (models: SelectableChatModel[], enabled: boolean) => {
+    setDisabledModelIds((prev) => {
+      const next = new Set(prev);
+      for (const model of models) {
+        const canon = canonicalModelVisibilityKey(model.id, model.providerId);
+        if (enabled) {
+          next.delete(model.id);
+          next.delete(canon);
+        } else {
+          next.add(model.id);
+          next.add(canon);
+        }
+      }
+      return next;
+    });
+  };
+
   if (!isOpen) return null;
 
-  const canonicalModelMap: Record<string, string> = {
-    claude: "claude-37",
-    anthropic: "claude-37",
-    gemini: "gemini-25",
-    agy: "gemini-25",
-    codex: "openai-gpt4o",
-    openai: "openai-gpt4o",
-    deepseek: "deepseek-r1",
-    ollama: "deepseek-r1",
-    openrouter: "byos-custom",
-    byos: "byos-custom",
+  const resolveConnectedModelId = (): string => {
+    // 1. Prefer the first enabled model from verified BYOK providers (user explicitly entered key in Step 1)
+    for (const vp of verifiedByokProviders) {
+      const firstEnabledByok = vp.discoveredModels.find(
+        (m) => !isModelVisibilityDisabled(m, disabledModelIds)
+      );
+      if (firstEnabledByok?.id) return firstEnabledByok.id;
+    }
+    // 2. Else pick first enabled model in Step 2 list matching selectedCli or recommended
+    const enabledModels = step2AvailableModels.filter(
+      (m) => !isModelVisibilityDisabled(m, disabledModelIds)
+    );
+    const matchingSelected = enabledModels.find((m) => m.providerId === selectedCli);
+    if (matchingSelected?.id) return matchingSelected.id;
+    const recommended = enabledModels.find((m) => m.recommended);
+    if (recommended?.id) return recommended.id;
+    if (enabledModels[0]?.id) return enabledModels[0].id;
+    // 3. Fallback to first CLI model if available
+    const matchedTool = cliItems.find((c) => c.id === selectedCli);
+    return matchedTool?.models?.[0]?.id || "";
   };
 
   const handleFinish = async () => {
@@ -159,22 +427,50 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
       await apiWorkbenchSettings.updateVaultConfig({ vaultMode: storageMode });
 
       let resolvedCredentialRef = `vault://${storageMode}/${selectedCli}`;
-      const trimmedKey = byokApiKey.trim();
-      if (trimmedKey) {
+      const keysToStore: Array<{ providerId: string; apiKey: string }> = verifiedByokProviders.map((vp) => ({
+        providerId: vp.providerId,
+        apiKey: vp.apiKey,
+      }));
+      const pendingTypedKey = byokApiKey.trim();
+      if (pendingTypedKey && !keysToStore.some((k) => k.providerId === byokProvider)) {
+        keysToStore.push({ providerId: byokProvider, apiKey: pendingTypedKey });
+      }
+
+      for (const entry of keysToStore) {
         const storedKey = await apiWorkbenchSettings.upsertVaultKey({
-          providerId: byokProvider,
-          apiKey: trimmedKey,
+          providerId: entry.providerId,
+          apiKey: entry.apiKey,
           vaultMode: storageMode,
         });
-        if (storedKey.vaultRef) {
+        if (storedKey.vaultRef && (entry.providerId === selectedCli || resolvedCredentialRef.startsWith("vault://"))) {
           resolvedCredentialRef = storedKey.vaultRef;
         }
       }
 
-      const canonicalModelId = canonicalModelMap[selectedCli] || "cowok-swarm";
+      // Persist explicit Step 2 model visibility selections to SQLite model_registry_profiles
+      if (disabledModelIds.size > 0 && step2AvailableModels.length > 0) {
+        const visibilityUpdates = step2AvailableModels
+          .filter((m) => isModelVisibilityDisabled(m, disabledModelIds))
+          .slice(0, 256)
+          .map((m) => {
+            const split = splitProviderAndModelId(m.id, m.providerId);
+            return {
+              providerId: split.providerId,
+              modelId: split.modelId,
+              displayName: m.label,
+              enabled: false,
+            };
+          });
+        if (visibilityUpdates.length > 0) {
+          await updateModelsVisibility(visibilityUpdates).catch(() => null);
+        }
+      }
+
+      const resolvedModelId = resolveConnectedModelId();
+      const persistedModelId = resolvedModelId || selectedCli;
       await apiWorkbenchSettings.upsertAgentSetting({
         providerId: selectedCli,
-        modelId: canonicalModelId,
+        modelId: persistedModelId,
         endpointUrl: "",
         credentialRef: resolvedCredentialRef,
         status: permissionLevel,
@@ -183,6 +479,14 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
         onboardingDone: true,
         isDefault: true,
       });
+      if (resolvedModelId) {
+        savePersistedSettings({
+          defaultModel: resolvedModelId,
+          optionalRepoPacks: selectedOptionalPacks,
+        });
+      } else {
+        savePersistedSettings({ optionalRepoPacks: selectedOptionalPacks });
+      }
       onComplete({
         preferredCli: selectedCli,
         storageMode,
@@ -215,7 +519,7 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
     >
       <div
         style={{
-          width: "620px",
+          width: "660px",
           maxWidth: "94vw",
           maxHeight: "88vh",
           backgroundColor: "var(--bg-surface)",
@@ -290,7 +594,7 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
         </div>
 
         {/* Body Step Content */}
-        <div style={{ padding: "24px", overflowY: "auto", flex: 1, minHeight: "320px" }}>
+        <div style={{ padding: "24px", overflowY: "auto", flex: 1, minHeight: "340px" }}>
           {doctorError && (
             <div
               role="alert"
@@ -314,7 +618,9 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
             cliItems={cliItems}
             selectedCli={selectedCli}
             onSelectCli={setSelectedCli}
-            onRefreshDoctor={() => void runDoctorScan()}
+            onRefreshDoctor={() => {
+              runDoctorScan().catch(() => undefined);
+            }}
             workspaceMode={workspaceMode}
             onChangeWorkspaceMode={setWorkspaceMode}
             storageMode={storageMode}
@@ -331,6 +637,27 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
             isVerifyingByok={isVerifyingByok}
             onVerifyByok={() => void handleVerifyByok()}
             byokVerifyStatus={byokVerifyStatus}
+            verifiedByokProviders={verifiedByokProviders}
+            onRemoveVerifiedByok={handleRemoveVerifiedByok}
+            availableModels={step2AvailableModels}
+            disabledModelIds={disabledModelIds}
+            onToggleModelVisibility={handleToggleModelVisibility}
+            onBatchToggleModels={handleBatchToggleModels}
+            selectedOptionalPacks={selectedOptionalPacks}
+            onToggleOptionalPack={handleToggleOptionalPack}
+            byosAccounts={byosAccounts}
+            settingUpByosId={settingUpByosId}
+            byosSetupNotice={byosSetupNotice}
+            onOneClickByosSetup={(pid, action) => void handleOneClickByosSetup(pid, action)}
+            onSwitchByosAccount={(pid, aid) => void handleSwitchByosAccount(pid, aid)}
+            onRefreshByosAccounts={async () => {
+              const acctRes = await apiDecision.listByosAccounts().catch(() => null);
+              if (acctRes?.data?.accounts) setByosAccounts(acctRes.data.accounts);
+            }}
+            decisionConfig={decisionConfig}
+            onToggleDecisionLocalOnly={handleToggleDecisionLocalOnly}
+            onSelectDecisionModel={handleSelectDecisionModel}
+            onDecisionConfigUpdated={setDecisionConfig}
           />
         </div>
 

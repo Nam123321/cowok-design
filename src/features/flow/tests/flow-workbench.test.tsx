@@ -8,6 +8,10 @@ import { DraftDeployBanner } from "../components/DraftDeployBanner";
 import { DagNodeCard } from "../components/DagNodeCard";
 import { WorkbenchShell } from "../../../pages/workbench/WorkbenchShell";
 import { resolveScreenPreviewData } from "../components/companion-canvas-data";
+import { useTabNavigationState } from "../hooks/useCompanionCanvasState";
+import { apiWorkbenchPersistence } from "../../../api/workbench-persistence";
+import { resolveStageTabTitle } from "../../../pages/workbench/components/ContextualStageToolbar";
+import { buildUiChangeProposalInput } from "../../proposals/utils/proposal-events";
 import { createDefaultClusters } from "../store/flow-workbench-mutations";
 import { AgentChatPanel } from "../../../pages/workbench/components/AgentChatPanel";
 import { SettingsGeneralModelsPane } from "../../../pages/workbench/components/SettingsGeneralModelsPane";
@@ -831,6 +835,98 @@ describe("Flow Workbench Core Test Suite (Story 04.1)", () => {
         globalThis.fetch = originalFetch;
         vi.unstubAllGlobals();
       }
+    });
+
+    it("TEST-24: hydrates and debounce-persists workspace tabs via SQLite API and uses neutral preview/path defaults", async () => {
+      const projectId = "33333333-3333-4333-8333-333333333333";
+      const getSpy = vi.spyOn(apiWorkbenchPersistence, "getWorkspaceTabs").mockResolvedValue({
+        projectId,
+        tabs: [
+          {
+            id: "tab-userflow",
+            title: "inventory-flow.html",
+            iconName: "globe",
+            format: "dag",
+            defaultLens: "userflow",
+            filePath: "src/pages/inventory-flow.html",
+            isClosable: false,
+          },
+          {
+            id: "tab-prd",
+            title: "DESIGN.md",
+            iconName: "wiki",
+            format: "md",
+            filePath: "DESIGN.md",
+            isClosable: true,
+          },
+        ],
+        activeTabId: "tab-prd",
+        revision: 2,
+        updatedAt: 1730500000,
+      });
+      const putSpy = vi.spyOn(apiWorkbenchPersistence, "putWorkspaceTabs").mockImplementation(async (pid, req) => ({
+        projectId: pid,
+        tabs: req.tabs,
+        activeTabId: req.activeTabId,
+        revision: 3,
+        updatedAt: 1730500100,
+      }));
+
+      const TabHarness: React.FC = () => {
+        const nav = useTabNavigationState(undefined, undefined, projectId);
+        return (
+          <div>
+            <div data-testid="active-tab-title">{nav.activeTab.title}</div>
+            <button type="button" data-testid="add-code-tab" onClick={() => nav.handleCreateTab("code", "Dashboard.tsx")}>
+              Add Tab
+            </button>
+          </div>
+        );
+      };
+
+      render(<TabHarness />);
+      await waitFor(() => expect(getSpy).toHaveBeenCalledWith(projectId));
+      await waitFor(() => expect(screen.getByTestId("active-tab-title").textContent).toBe("DESIGN.md"));
+      expect(putSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId("add-code-tab"));
+      expect(screen.getByTestId("active-tab-title").textContent).toBe("Dashboard.tsx");
+
+      await waitFor(
+        () => {
+          expect(putSpy).toHaveBeenCalledWith(
+            projectId,
+            expect.objectContaining({
+              tabs: expect.arrayContaining([expect.objectContaining({ title: "Dashboard.tsx", format: "code" })]),
+            })
+          );
+        },
+        { timeout: 1500 }
+      );
+
+      // Neutral preview, toolbar titles, and dynamic proposal paths (zero Treasury/Checkout demo strings)
+      const scr02Preview = resolveScreenPreviewData({
+        id: "11111111-1111-4111-8111-111111111102",
+        screenKey: "SCR-02",
+        title: "Settings",
+        routePath: "/settings",
+        nodeType: "screen",
+        status: "ready",
+        posX: 0,
+        posY: 0,
+      });
+      expect(scr02Preview.headline).toBe("Settings");
+      expect(scr02Preview.amount).toBe(0);
+      expect(resolveScreenPreviewData(null, null).amount).toBe(0);
+
+      expect(resolveStageTabTitle("tab-code", "code")).toBe("Screen.tsx");
+      expect(resolveStageTabTitle("tab-slide", "slide-cms")).toBe("presentation-deck.html");
+      expect(resolveStageTabTitle("tab-userflow", "dag")).toBe("app-flow.html");
+
+      expect(buildUiChangeProposalInput({ prompt: "Update spacing", routePath: "/billing/invoices" }).files[0]?.path).toBe(
+        "src/pages/billing/invoices.html"
+      );
+      expect(buildUiChangeProposalInput({ prompt: "Update spacing" }).files[0]?.path).toBe("src/pages/index.html");
     });
   });
 });

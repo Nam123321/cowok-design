@@ -110,6 +110,7 @@ export const GenerateDeckRequestSchema = z
     deckMode: DeckModeSchema.default("multi-page"),
     chartSource: ChartSourceInputSchema.optional(),
     useByok: z.boolean().default(true),
+    useByos: z.boolean().optional(),
   })
   .strict();
 
@@ -134,6 +135,7 @@ export const GenerateDeckResponseSchema = z
     normalizedChart: NormalizeChartSourceResponseSchema.optional(),
     generationEngine: z.string().min(1),
     slidesSummary: z.array(GeneratedSlideSummarySchema).min(1),
+    compiledHtml: z.string().optional(),
   })
   .strict();
 
@@ -148,6 +150,7 @@ export const CopilotRewriteSlideRequestSchema = z
     framePreset: StageshowFramePresetSchema.default("Stage"),
     requestedChartKind: ChartKind2DSchema.optional(),
     autoSplitOnOverflow: z.boolean().default(true),
+    useByos: z.boolean().optional(),
   })
   .strict();
 

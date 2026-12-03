@@ -24,10 +24,18 @@ import { interpretBrandSubChatCommand } from "./brandSubChatEngine";
 import { HeritagePackPicker } from "./HeritagePackPicker";
 import { PopularComponentAuditTable } from "./PopularComponentAuditTable";
 import { SharedComponentGallery } from "./SharedComponentGallery";
+import { BrandStandardizeSidebarPanel } from "./BrandStandardizeSidebarPanel";
 import type { useBrandStudioController } from "./useBrandStudioController";
 
 type StudioTab = "sketch-pages" | "component-gallery" | "popular-audit";
+type SidebarModeTab = "proposals" | "standardize";
 type Controller = ReturnType<typeof useBrandStudioController>;
+
+const PROPOSAL_I18N_MAP: Readonly<Record<string, { titleKey: string; rationaleKey: string }>> = {
+  "brand-spec-primary": { titleKey: "brandStudio.proposal.primary.title", rationaleKey: "brandStudio.proposal.primary.rationale" },
+  "brand-spec-editorial": { titleKey: "brandStudio.proposal.editorial.title", rationaleKey: "brandStudio.proposal.editorial.rationale" },
+  "brand-spec-kinetic": { titleKey: "brandStudio.proposal.kinetic.title", rationaleKey: "brandStudio.proposal.kinetic.rationale" },
+};
 
 const TOAST_Z = 62;
 const STROKE_MONO = 1.85;
@@ -36,12 +44,27 @@ const FONT_WEIGHT_MEDIUM = 500;
 const FONT_WEIGHT_SEMIBOLD = 600;
 const LINE_HEIGHT_BODY = 1.4;
 const MAX_PREVIEW_PAGES = 3;
-const MICROS_PER_MS = 1000;
-const MS_DECIMALS = 2;
 const BRAND_MASTER_WIDTH_PX = 330;
 const AVAILABLE_USER_MODES: readonly string[] = ["warm", "light", "dim", "dark", "night"];
 const RADIUS_OPTIONS: readonly BrandProposalV1["radiusScale"][] = ["sharp", "balanced", "soft"];
 const DENSITY_OPTIONS: readonly BrandProposalV1["density"][] = ["compact", "comfortable", "airy"];
+
+const RADIUS_LABEL_META: Readonly<Record<BrandProposalV1["radiusScale"], [string, string]>> = {
+  sharp: ["brandStudio.radiusSharp", "Vuông nhẹ"],
+  balanced: ["brandStudio.radiusBalanced", "Cân đối"],
+  soft: ["brandStudio.radiusSoft", "Mềm mại"],
+  pill: ["editPlane.format.radiusPill", "Viên thuốc"],
+};
+
+const DENSITY_LABEL_META: Readonly<Record<BrandProposalV1["density"], [string, string]>> = {
+  compact: ["brandStudio.densityCompact", "Gọn"],
+  comfortable: ["brandStudio.densityComfortable", "Thoáng"],
+  airy: ["brandStudio.densityAiry", "Rộng"],
+};
+
+function stripScriptsForStaticSandbox(rawHtml: string): string {
+  return rawHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+}
 
 const VIEWPORT_GRID_STYLES: Readonly<Record<StudioViewportPreset, React.CSSProperties>> = {
   "fold-outer-344": { maxWidth: "344px", margin: "0 auto", display: "flex", flexDirection: "column", gap: "12px" },
@@ -61,11 +84,17 @@ const ProposalCard: React.FC<{
   isSelected: boolean;
   onSelect: () => void;
 }> = ({ proposal, activeModeId, isSelected, onSelect }) => {
+  const { t } = useTranslation();
   const mode = proposal.themeModes.find((m) => m.modeId === activeModeId) ?? proposal.themeModes[0];
   const swatches = [
     mode?.tokens["--bg-canvas"], mode?.tokens["--bg-surface"],
     mode?.tokens["--action-primary"], mode?.tokens["--text-primary"],
   ].filter(Boolean) as string[];
+  const radiusLabel = t(...RADIUS_LABEL_META[proposal.radiusScale]);
+  const densityLabel = t(...DENSITY_LABEL_META[proposal.density]);
+  const mappedCopy = PROPOSAL_I18N_MAP[proposal.id];
+  const displayName = mappedCopy ? t(mappedCopy.titleKey, proposal.brandName) : proposal.brandName;
+  const displayRationale = mappedCopy ? t(mappedCopy.rationaleKey, proposal.rationale) : proposal.rationale;
   return (
     <button
       type="button"
@@ -80,10 +109,10 @@ const ProposalCard: React.FC<{
       }}
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <strong style={{ fontSize: "12.5px" }}>{proposal.brandName}</strong>
-        <span style={{ fontSize: "10px", color: "var(--text-secondary)" }}>{`${proposal.radiusScale} · ${proposal.density}`}</span>
+        <strong style={{ fontSize: "12.5px" }}>{displayName}</strong>
+        <span style={{ fontSize: "10px", color: "var(--text-secondary)" }}>{`${radiusLabel} · ${densityLabel}`}</span>
       </div>
-      <p style={{ margin: 0, fontSize: "11px", color: "var(--text-secondary)", lineHeight: LINE_HEIGHT_BODY }}>{proposal.rationale}</p>
+      <p style={{ margin: 0, fontSize: "11px", color: "var(--text-secondary)", lineHeight: LINE_HEIGHT_BODY }}>{displayRationale}</p>
       <div style={{ display: "flex", gap: "4px", alignItems: "center", flexWrap: "wrap" }}>
         {swatches.map((hex, i) => (
           <span key={`${proposal.id}-sw-${i}`} style={{ width: "14px", height: "14px", borderRadius: "50%", backgroundColor: hex, border: "1px solid var(--border-default)" }} />
@@ -157,19 +186,42 @@ const BrandMasterSidebar: React.FC<{
   onToggleHeritage: () => void;
 }> = ({ controller, activeProposal, showHeritage, onToggleHeritage }) => {
   const { t } = useTranslation();
+  const [sidebarTab, setSidebarTab] = useState<SidebarModeTab>("proposals");
+  const tabBtnStyle = (active: boolean): React.CSSProperties => ({
+    height: "30px", border: "none",
+    borderBottom: active ? "2px solid var(--action-primary)" : "2px solid transparent",
+    backgroundColor: active ? "var(--bg-selected)" : "transparent",
+    color: active ? "var(--text-primary)" : "var(--text-secondary)",
+    fontSize: "10.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, cursor: "pointer",
+    padding: "0 6px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+  });
   return (
-    <div style={{ flex: 1, overflowY: "auto", padding: "10px 12px", display: "flex", flexDirection: "column", gap: "10px", minHeight: 0 }}>
-      <BrandModesAndRefsControls controller={controller} />
-      <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-        {controller.proposals.map((prop) => (
-          <ProposalCard key={prop.id} proposal={prop} activeModeId={controller.activeModeId} isSelected={prop.id === activeProposal?.id} onSelect={() => controller.selectProposal(prop.id)} />
-        ))}
+    <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
+      <div role="tablist" data-testid="brand-sidebar-tabs" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", borderBottom: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", flexShrink: 0 }}>
+        <button type="button" role="tab" aria-selected={sidebarTab === "proposals"} data-testid="brand-sidebar-tab-proposals" onClick={() => setSidebarTab("proposals")} style={tabBtnStyle(sidebarTab === "proposals")}>
+          {t("brandStudio.tabProposals", "1. Đề xuất Gu")}
+        </button>
+        <button type="button" role="tab" aria-selected={sidebarTab === "standardize"} data-testid="brand-sidebar-tab-standardize" onClick={() => setSidebarTab("standardize")} style={tabBtnStyle(sidebarTab === "standardize")}>
+          {t("brandStudio.tabStandardize", "2. Chuẩn hóa & Hiệu ứng")}
+        </button>
       </div>
-      <button type="button" data-testid="toggle-heritage-picker-btn" onClick={onToggleHeritage} style={{ height: "28px", padding: "0 10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", color: "var(--text-primary)", fontSize: "11.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, cursor: "pointer" }}>
-        {t("brandStudio.inheritHeritageBtn", "Kế thừa Heritage Pack")}
-      </button>
-      {showHeritage && (
-        <HeritagePackPicker packs={controller.heritagePacks} entryMode={controller.entryMode} onChangeEntryMode={controller.setEntryMode} onSavePack={controller.saveCurrentHeritagePack} onApplyPack={controller.applyHeritagePack} />
+      {sidebarTab === "proposals" ? (
+        <div style={{ flex: 1, overflowY: "auto", padding: "10px 12px", display: "flex", flexDirection: "column", gap: "10px", minHeight: 0 }}>
+          <BrandModesAndRefsControls controller={controller} />
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            {controller.proposals.map((prop) => (
+              <ProposalCard key={prop.id} proposal={prop} activeModeId={controller.activeModeId} isSelected={prop.id === activeProposal?.id} onSelect={() => controller.selectProposal(prop.id)} />
+            ))}
+          </div>
+          <button type="button" data-testid="toggle-heritage-picker-btn" onClick={onToggleHeritage} style={{ height: "28px", padding: "0 10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", color: "var(--text-primary)", fontSize: "11.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, cursor: "pointer" }}>
+            {t("brandStudio.inheritHeritageBtn", "Kế thừa Heritage Pack")}
+          </button>
+          {showHeritage && (
+            <HeritagePackPicker packs={controller.heritagePacks} entryMode={controller.entryMode} onChangeEntryMode={controller.setEntryMode} onSavePack={controller.saveCurrentHeritagePack} onApplyPack={controller.applyHeritagePack} />
+          )}
+        </div>
+      ) : (
+        <BrandStandardizeSidebarPanel controller={controller} activeProposal={activeProposal} />
       )}
     </div>
   );
@@ -210,6 +262,7 @@ const BrandContextualTier3Strip: React.FC<{
   proposal: BrandProposalV1 | null;
   onPatchStyle: (patch: Partial<Pick<BrandProposalV1, "radiusScale" | "density">>) => void;
 }> = ({ proposal, onPatchStyle }) => {
+  const { t } = useTranslation();
   if (!proposal) return null;
   const chipStyle = (active: boolean): React.CSSProperties => ({
     height: "20px", padding: "0 6px", borderRadius: "var(--radius-xs)",
@@ -221,13 +274,17 @@ const BrandContextualTier3Strip: React.FC<{
   return (
     <>
       <div style={{ display: "inline-flex", alignItems: "center", gap: "5px", flexWrap: "wrap" }}>
-        <span style={{ fontSize: "10px", color: "var(--text-muted)" }}>Radius:</span>
+        <span style={{ fontSize: "10px", color: "var(--text-muted)" }}>{t("editPlane.format.radiusColon", "Bo góc:")}</span>
         {RADIUS_OPTIONS.map((r) => (
-          <button key={r} type="button" data-testid={`brand-radius-${r}`} aria-pressed={proposal.radiusScale === r} onClick={() => onPatchStyle({ radiusScale: r })} style={chipStyle(proposal.radiusScale === r)}>{r}</button>
+          <button key={r} type="button" data-testid={`brand-radius-${r}`} aria-pressed={proposal.radiusScale === r} onClick={() => onPatchStyle({ radiusScale: r })} style={chipStyle(proposal.radiusScale === r)}>
+            {t(...RADIUS_LABEL_META[r])}
+          </button>
         ))}
-        <span style={{ fontSize: "10px", color: "var(--text-muted)", marginLeft: "6px" }}>Density:</span>
+        <span style={{ fontSize: "10px", color: "var(--text-muted)", marginLeft: "6px" }}>{t("brandStudio.densityColon", "Mật độ:")}</span>
         {DENSITY_OPTIONS.map((d) => (
-          <button key={d} type="button" data-testid={`brand-density-${d}`} aria-pressed={proposal.density === d} onClick={() => onPatchStyle({ density: d })} style={chipStyle(proposal.density === d)}>{d}</button>
+          <button key={d} type="button" data-testid={`brand-density-${d}`} aria-pressed={proposal.density === d} onClick={() => onPatchStyle({ density: d })} style={chipStyle(proposal.density === d)}>
+            {t(...DENSITY_LABEL_META[d])}
+          </button>
         ))}
       </div>
       <span style={{ fontSize: "10px", fontFamily: "var(--font-mono)", color: "var(--text-muted)", whiteSpace: "nowrap" }}>
@@ -253,21 +310,24 @@ const SketchPagesGrid: React.FC<{
             <span>{p.title}</span>
             <span style={{ color: "var(--text-secondary)", fontSize: "10.5px" }}>{p.pageRole}</span>
           </div>
-          <iframe title={p.title} sandbox="" srcDoc={p.renderedHtml} data-testid={`sketch-preview-iframe-${p.screenId}`} style={{ width: "100%", height: "240px", border: "none", display: "block", pointerEvents: pointerMode === "interact" ? "auto" : "none" }} />
+          <iframe title={p.title} sandbox="" srcDoc={stripScriptsForStaticSandbox(p.renderedHtml)} data-testid={`sketch-preview-iframe-${p.screenId}`} style={{ width: "100%", height: "240px", border: "none", display: "block", pointerEvents: pointerMode === "interact" ? "auto" : "none" }} />
         </div>
       );
     })}
   </div>
 );
 
-const BrandSubStateNotice: React.FC<{ subState: StudioSubState; onReset: () => void }> = ({ subState, onReset }) => (
-  <div data-testid={`brand-studio-substate-${subState.toLowerCase()}`} style={{ padding: "32px 16px", textAlign: "center", borderRadius: "var(--radius-sm)", border: "1px dashed var(--border-default)", backgroundColor: "var(--bg-elevated)", display: "flex", flexDirection: "column", alignItems: "center", gap: "8px" }}>
-    <strong style={{ fontSize: "13px", color: "var(--text-primary)" }}>{`Trạng thái xem trước: ${subState}`}</strong>
-    <button type="button" onClick={onReset} style={{ height: "26px", padding: "0 10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--action-primary)", backgroundColor: "var(--bg-surface)", color: "var(--action-primary)", fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD, cursor: "pointer" }}>
-      Quay về DEFAULT
-    </button>
-  </div>
-);
+const BrandSubStateNotice: React.FC<{ subState: StudioSubState; onReset: () => void }> = ({ subState, onReset }) => {
+  const { t } = useTranslation();
+  return (
+    <div data-testid={`brand-studio-substate-${subState.toLowerCase()}`} style={{ padding: "32px 16px", textAlign: "center", borderRadius: "var(--radius-sm)", border: "1px dashed var(--border-default)", backgroundColor: "var(--bg-elevated)", display: "flex", flexDirection: "column", alignItems: "center", gap: "8px" }}>
+      <strong style={{ fontSize: "13px", color: "var(--text-primary)" }}>{t("brandStudio.subStateTitle", "Trạng thái xem trước: {{state}}", { state: subState })}</strong>
+      <button type="button" onClick={onReset} style={{ height: "26px", padding: "0 10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--action-primary)", backgroundColor: "var(--bg-surface)", color: "var(--action-primary)", fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD, cursor: "pointer" }}>
+        {t("brandStudio.resetDefaultBtn", "Quay về DEFAULT")}
+      </button>
+    </div>
+  );
+};
 
 const StudioToastReceipt: React.FC<{ message: string | null; onDismiss: () => void }> = ({ message, onDismiss }) => {
   const { t } = useTranslation();
@@ -281,12 +341,6 @@ const StudioToastReceipt: React.FC<{ message: string | null; onDismiss: () => vo
       </button>
     </div>
   );
-};
-
-const INITIAL_BRAND_CHAT_MSG: StudioSubChatMessage = {
-  id: "brand-welcome",
-  role: "assistant",
-  text: "Nhắn trực tiếp tại đây hoặc chọn/kéo vùng trên canvas để ghim bình luận — mọi thay đổi tự đồng bộ về Chat chính.",
 };
 
 type BrandChatActionOpts = {
@@ -307,6 +361,7 @@ type BrandChatActionOpts = {
 };
 
 function useBrandStudioChatActions(opts: BrandChatActionOpts) {
+  const { t } = useTranslation();
   const { controller, activeProposal, selectedFfId, attachmentChips, syncToMainChat, subChatInput, pinnedCount, expandSubChatPanel, onInspectTarget, setMessages, setPinnedComments, setSubChatInput, setAttachmentChips, setSpatialTarget } = opts;
   const handleSendSubChat = useCallback(() => {
     const chipCtx = attachmentChips.length > 0 ? `[${attachmentChips.join(", ")}] ` : "";
@@ -337,10 +392,10 @@ function useBrandStudioChatActions(opts: BrandChatActionOpts) {
     else if (action === "ask-subchat" || action === "edit") {
       expandSubChatPanel();
       setAttachmentChips((prev) => Array.from(new Set([...prev, `⌖ ${label}`])));
-      if (action === "edit") setSubChatInput(`Đổi bo góc mềm và mật độ gọn cho ${label}`);
+      if (action === "edit") setSubChatInput(t("brandStudio.spatialEditPrompt", "Đổi bo góc mềm và mật độ gọn cho {{target}}", { target: label }));
     }
     setSpatialTarget(null);
-  }, [expandSubChatPanel, onInspectTarget, setAttachmentChips, setSpatialTarget, setSubChatInput]);
+  }, [expandSubChatPanel, onInspectTarget, setAttachmentChips, setSpatialTarget, setSubChatInput, t]);
 
   return { handleSendSubChat, handleSubmitSpatialComment, handleSpatialCoreAction };
 }
@@ -360,7 +415,7 @@ function useBrandStudioWorkspaceState(
   const [attachmentChips, setAttachmentChips] = useState<string[]>([]);
   const [syncToMainChat, setSyncToMainChat] = useState(true);
   const [subChatInput, setSubChatInput] = useState("");
-  const [messages, setMessages] = useState<StudioSubChatMessage[]>([INITIAL_BRAND_CHAT_MSG]);
+  const [messages, setMessages] = useState<StudioSubChatMessage[]>([]);
   const actions = useBrandStudioChatActions({
     controller, activeProposal, selectedFfId, attachmentChips, syncToMainChat, subChatInput,
     pinnedCount: pinnedComments.length, expandSubChatPanel, onInspectTarget,
@@ -395,6 +450,58 @@ const BrandDetailActiveTabBody: React.FC<{
   );
 };
 
+const BrandStudioErrorBanner: React.FC<{
+  errorMessage: string;
+  isLoading: boolean;
+  onRetry: () => void;
+}> = ({ errorMessage, isLoading, onRetry }) => {
+  const { t } = useTranslation();
+  return (
+    <div
+      role="alert"
+      data-testid="brand-studio-error-banner"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: "10px",
+        padding: "10px 12px",
+        marginBottom: "12px",
+        borderRadius: "var(--radius-sm)",
+        border: "1px solid var(--state-danger)",
+        backgroundColor: "var(--state-danger-soft)",
+        color: "var(--state-danger)",
+        fontSize: "12px",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+        <BrandIcon name="warning" size={ICON_SM} strokeWidth={STROKE_MONO} color="currentColor" />
+        <span style={{ lineHeight: LINE_HEIGHT_BODY, wordBreak: "break-word" }}>{errorMessage}</span>
+      </div>
+      <button
+        type="button"
+        data-testid="brand-studio-retry-btn"
+        disabled={isLoading}
+        onClick={onRetry}
+        style={{
+          height: "26px",
+          padding: "0 10px",
+          borderRadius: "var(--radius-xs)",
+          border: "1px solid var(--state-danger)",
+          backgroundColor: "var(--bg-surface)",
+          color: "var(--state-danger)",
+          fontSize: "11px",
+          fontWeight: FONT_WEIGHT_SEMIBOLD,
+          cursor: "pointer",
+          flexShrink: 0,
+        }}
+      >
+        {t("common.retry", "Thử lại")}
+      </button>
+    </div>
+  );
+};
+
 const BrandDetailPaneContent: React.FC<{
   controller: Controller;
   ws: ReturnType<typeof useBrandStudioWorkspaceState>;
@@ -421,6 +528,13 @@ const BrandDetailPaneContent: React.FC<{
         <StudioMarqueeOverlay rect={marquee.marqueeRect} />
         <StudioCanvasPinsLayer pins={ws.pinnedComments} onSelectPin={() => onExpandSubChat()} />
         <StudioSpatialActionBar target={ws.spatialTarget} onCoreAction={ws.handleSpatialCoreAction} onSubmitComment={ws.handleSubmitSpatialComment} onClose={() => ws.setSpatialTarget(null)} />
+        {controller.studioError && (
+          <BrandStudioErrorBanner
+            errorMessage={controller.studioError}
+            isLoading={controller.isLoadingStudio}
+            onRetry={() => { void controller.fetchBrandProposals(); }}
+          />
+        )}
         <BrandDetailActiveTabBody controller={controller} ws={ws} activeTab={activeTab} activeProposal={activeProposal} pages={pages} />
       </div>
     </>
@@ -438,7 +552,6 @@ export const BrandVisualStudioModal: React.FC<BrandVisualStudioModalProps> = ({ 
   const pages = (controller.previewBundle?.pages ?? []).slice(0, MAX_PREVIEW_PAGES);
   const handleInspectTarget = useCallback(() => setActiveTab("component-gallery"), []);
   const ws = useBrandStudioWorkspaceState(controller, activeProposal, layout.expandSubChatPanel, handleInspectTarget);
-  const renderMs = controller.previewBundle ? (controller.previewBundle.totalRenderTimeMicros / MICROS_PER_MS).toFixed(MS_DECIMALS) : "0.95";
 
   return (
     <StudioDrawerShell
@@ -446,13 +559,6 @@ export const BrandVisualStudioModal: React.FC<BrandVisualStudioModalProps> = ({ 
       title={t("brandStudio.modalTitle", "Studio Diện mạo & Component dùng chung")}
       titleId={titleId} testId="brand-visual-studio-modal" titleTestId="brand-studio-drawer-title"
       layout={layout} closeButtonTestId="close-brand-studio-btn" onClose={controller.closeStudio}
-      metricLine={
-        <span data-testid="brand-studio-metric-line" style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-          <span data-testid="brand-studio-latency" style={{ fontSize: "11px", color: "var(--text-secondary)", fontVariantNumeric: "tabular-nums" }}>
-            {`${renderMs}ms · WCAG AA >= 4.5:1`}
-          </span>
-        </span>
-      }
       headerActions={
         <button type="button" data-testid="apply-brand-id-btn" onClick={controller.applySelectedBrand} style={{ height: "28px", padding: "0 12px", borderRadius: "var(--radius-xs)", border: "1px solid var(--action-primary)", backgroundColor: "var(--action-primary)", color: "var(--action-primary-fg)", fontSize: "11.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, cursor: "pointer", whiteSpace: "nowrap" }}>
           {t("brandStudio.applyBrandBtn", "Áp dụng Brand ID")}

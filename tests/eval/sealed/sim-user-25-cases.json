@@ -1,0 +1,234 @@
+{
+  "schemaVersion": "1.0.0",
+  "suite": "simulate-user-25-cases-m1-m5",
+  "minPassRequired": 22,
+  "maxBlockedAllowed": 0,
+  "maxGapAllowed": 0,
+  "cases": [
+    {
+      "caseId": "UC-01",
+      "milestone": "M1",
+      "titleKey": "evalCertification.cases.UC_01",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m1_workspace_init_and_schema_v33",
+      "expectedAssertion": "Workspace initializes SQLite WAL with V33 schema integrity"
+    },
+    {
+      "caseId": "UC-02",
+      "milestone": "M1",
+      "titleKey": "evalCertification.cases.UC_02",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m1_context_token_budget",
+      "expectedAssertion": "Context compiler enforces deterministic token ceiling"
+    },
+    {
+      "caseId": "UC-03",
+      "milestone": "M1",
+      "titleKey": "evalCertification.cases.UC_03",
+      "mandatorySecurityGate": true,
+      "securityGateKey": "M1_SECRET_INTERCEPT",
+      "probeKind": "m1_secret_intercept",
+      "expectedAssertion": "100% API key and credential secret redaction"
+    },
+    {
+      "caseId": "UC-04",
+      "milestone": "M1",
+      "titleKey": "evalCertification.cases.UC_04",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m1_project_boundary_isolation",
+      "expectedAssertion": "Project boundaries isolate cross-tenant reads"
+    },
+    {
+      "caseId": "UC-05",
+      "milestone": "M1",
+      "titleKey": "evalCertification.cases.UC_05",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m1_design_tokens_oklch",
+      "expectedAssertion": "Semantic CSS variables and OKLCH tokens validate"
+    },
+    {
+      "caseId": "UC-06",
+      "milestone": "M2",
+      "titleKey": "evalCertification.cases.UC_06",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m2_flow_dag_synthesis",
+      "expectedAssertion": "3-Tier Flow DAG creates valid transitions"
+    },
+    {
+      "caseId": "UC-07",
+      "milestone": "M2",
+      "titleKey": "evalCertification.cases.UC_07",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m2_proposal_atomic_apply",
+      "expectedAssertion": "Change proposal diff applies atomically"
+    },
+    {
+      "caseId": "UC-08",
+      "milestone": "M2",
+      "titleKey": "evalCertification.cases.UC_08",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m2_snapshot_fork_revert",
+      "expectedAssertion": "Version snapshots support crash-safe revert"
+    },
+    {
+      "caseId": "UC-09",
+      "milestone": "M2",
+      "titleKey": "evalCertification.cases.UC_09",
+      "mandatorySecurityGate": true,
+      "securityGateKey": "M2_CSP_XSS_ZERO_SPLIT_BRAIN",
+      "probeKind": "m2_csp_xss_zero_split_brain",
+      "expectedAssertion": "Strict CSP/XSS sanitization & zero localStorage split-brain"
+    },
+    {
+      "caseId": "UC-10",
+      "milestone": "M2",
+      "titleKey": "evalCertification.cases.UC_10",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m2_presentation_16_9_cms",
+      "expectedAssertion": "16:9 presentation slides preserve ULID identity"
+    },
+    {
+      "caseId": "UC-11",
+      "milestone": "M3",
+      "titleKey": "evalCertification.cases.UC_11",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m3_visual_qc_pooled_cdp",
+      "expectedAssertion": "Pooled CDP Visual QC detects P0 regressions"
+    },
+    {
+      "caseId": "UC-12",
+      "milestone": "M3",
+      "titleKey": "evalCertification.cases.UC_12",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m3_builtin_7_de_tools",
+      "expectedAssertion": "All 7 built-in Rust DE tools execute deterministically"
+    },
+    {
+      "caseId": "UC-13",
+      "milestone": "M3",
+      "titleKey": "evalCertification.cases.UC_13",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m3_data_storytelling_ablation",
+      "expectedAssertion": "data-viz-storyteller v2.0 + dashboard-design briefs lift"
+    },
+    {
+      "caseId": "UC-14",
+      "milestone": "M3",
+      "titleKey": "evalCertification.cases.UC_14",
+      "mandatorySecurityGate": true,
+      "securityGateKey": "M3_RCE_TOOL_JAIL",
+      "probeKind": "m3_rce_tool_jail",
+      "expectedAssertion": "100% block on RCE, traversal, symlink, sealed eval reads"
+    },
+    {
+      "caseId": "UC-15",
+      "milestone": "M3",
+      "titleKey": "evalCertification.cases.UC_15",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m3_design_craft_semver_gate",
+      "expectedAssertion": "design-craft v1.x SemVer candidate passes non-regression gate"
+    },
+    {
+      "caseId": "UC-16",
+      "milestone": "M4",
+      "titleKey": "evalCertification.cases.UC_16",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m4_mpsc_single_write_actor",
+      "expectedAssertion": "Single MPSC SQLite write actor serializes writes"
+    },
+    {
+      "caseId": "UC-17",
+      "milestone": "M4",
+      "titleKey": "evalCertification.cases.UC_17",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m4_worker_file_leases",
+      "expectedAssertion": "Swarm worker file leases prevent write corruption"
+    },
+    {
+      "caseId": "UC-18",
+      "milestone": "M4",
+      "titleKey": "evalCertification.cases.UC_18",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m4_tournament_builder_scorer_split",
+      "expectedAssertion": "Tournament Builder != Scorer catches >=95% faults"
+    },
+    {
+      "caseId": "UC-19",
+      "milestone": "M4",
+      "titleKey": "evalCertification.cases.UC_19",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m4_mcp_gateway_policy_tier",
+      "expectedAssertion": "Open MCP gateway enforces permission tiers"
+    },
+    {
+      "caseId": "UC-20",
+      "milestone": "M4",
+      "titleKey": "evalCertification.cases.UC_20",
+      "mandatorySecurityGate": true,
+      "securityGateKey": "M4_ZERO_FLOAT_LEAK",
+      "probeKind": "m4_zero_float_leak",
+      "expectedAssertion": "3-provider Decision Cascade emits 0 float leaks"
+    },
+    {
+      "caseId": "UC-21",
+      "milestone": "M5",
+      "titleKey": "evalCertification.cases.UC_21",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m5_cli_api_json_parity",
+      "expectedAssertion": "Standalone CLI maintains 1:1 JSON parity"
+    },
+    {
+      "caseId": "UC-22",
+      "milestone": "M5",
+      "titleKey": "evalCertification.cases.UC_22",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m5_universal_plugin_pack",
+      "expectedAssertion": "Universal plugin pack installs cleanly"
+    },
+    {
+      "caseId": "UC-23",
+      "milestone": "M5",
+      "titleKey": "evalCertification.cases.UC_23",
+      "mandatorySecurityGate": true,
+      "securityGateKey": "M5_ZERO_OFFLINE_404",
+      "probeKind": "m5_zero_offline_404",
+      "expectedAssertion": "0 offline 404s or CDN leaks in exported bundles"
+    },
+    {
+      "caseId": "UC-24",
+      "milestone": "M5",
+      "titleKey": "evalCertification.cases.UC_24",
+      "mandatorySecurityGate": false,
+      "securityGateKey": null,
+      "probeKind": "m5_pr_tier_airgap_sla",
+      "expectedAssertion": "PR CI tier enforces offline <15s $0.00 SLA"
+    },
+    {
+      "caseId": "UC-25",
+      "milestone": "M5",
+      "titleKey": "evalCertification.cases.UC_25",
+      "mandatorySecurityGate": true,
+      "securityGateKey": "M5_SEALED_TAMPER_GUARD",
+      "probeKind": "m5_sealed_tamper_guard",
+      "expectedAssertion": "100% SEALED_EVAL_TAMPER_ERROR fail-closed guard"
+    }
+  ]
+}

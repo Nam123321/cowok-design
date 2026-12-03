@@ -15,6 +15,8 @@ describe("@cowok-design/ui-shell contracts", () => {
   it("maps all 9 canonical spec keys cleanly", () => {
     const keys = listOrderedSpecKeys();
     expect(keys).toHaveLength(9);
+    expect(keys[0]).toBe("01_PRODUCT_BRIEF.md");
+    expect(keys[8]).toBe("09_QA_ACCEPTANCE.md");
     for (const k of keys) {
       expect(SPEC_KEY_TITLES[k].length).toBeGreaterThan(0);
     }

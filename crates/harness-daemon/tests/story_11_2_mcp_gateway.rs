@@ -527,3 +527,289 @@ async fn it_11_2_06_rpc_engine_isolated_across_tenants_and_projects() {
         .iter()
         .any(|n| n["id"] == "tenant-alpha-secret-node"));
 }
+
+#[tokio::test]
+async fn dogfood_v8_mcp_full_e2e_create_dag_screen_brand_qc_export_and_telemetry() {
+    let tmp = TempDir::new().expect("tempdir");
+    let (_state, router, editor_tok, _viewer_tok) = setup_daemon(&tmp);
+
+    // 1. cowok_create_project via MCP (zero REST workaround)
+    let (st_c, res_c) = send_json(
+        &router,
+        "POST",
+        "/api/v1/mcp/rpc",
+        &editor_tok,
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "cowok_create_project",
+                "arguments": {
+                    "name": "Cowok.ai Landing v4.3",
+                    "productBrief": "Human + AI. One Workflow."
+                }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st_c, StatusCode::OK, "create_project failed: {res_c}");
+    assert!(res_c.get("error").is_none(), "rpc error: {res_c}");
+    let proj_id = res_c["result"]["structuredContent"]["projectId"]
+        .as_str()
+        .expect("projectId")
+        .to_string();
+
+    // 2. cowok_userflow_graph with id/kind + source/target edges
+    let (st_dag, res_dag) = send_json(
+        &router,
+        "POST",
+        "/api/v1/mcp/rpc",
+        &editor_tok,
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "cowok_userflow_graph",
+                "arguments": {
+                    "project": proj_id,
+                    "action": "upsert",
+                    "nodes": [
+                        { "id": "landing_home", "title": "Landing Home", "kind": "page" },
+                        { "id": "demo_modal", "title": "Demo Modal", "kind": "modal" }
+                    ],
+                    "edges": [
+                        { "source": "landing_home", "target": "demo_modal", "label": "Open Demo" }
+                    ]
+                }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st_dag, StatusCode::OK);
+    let dag_sc = &res_dag["result"]["structuredContent"];
+    assert_eq!(dag_sc["upsertedNodes"], 2);
+    assert_eq!(dag_sc["upsertedEdges"], 1, "edges dropped: {res_dag}");
+
+    let (_, res_val) = send_json(
+        &router,
+        "POST",
+        "/api/v1/mcp/rpc",
+        &editor_tok,
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {
+                "name": "cowok_userflow_graph",
+                "arguments": { "project": proj_id, "action": "validate_closure" }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(res_val["result"]["structuredContent"]["closureValid"], true);
+    assert_eq!(
+        res_val["result"]["structuredContent"]["popupNodeIds"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // 3. cowok_brand_and_patterns set_brand & launch_tournament endpoint fix
+    let (_, res_brand) = send_json(
+        &router,
+        "POST",
+        "/api/v1/mcp/rpc",
+        &editor_tok,
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "tools/call",
+            "params": {
+                "name": "cowok_brand_and_patterns",
+                "arguments": {
+                    "project": proj_id,
+                    "action": "set_brand",
+                    "prompt": "Warm Light #F7F5F0, Human Blue #4B7FFF, Agent Orange #E89A35"
+                }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(
+        res_brand["result"]["structuredContent"]["brandUpdated"],
+        true
+    );
+
+    let (_, res_tourn) = send_json(
+        &router,
+        "POST",
+        "/api/v1/mcp/rpc",
+        &editor_tok,
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 14,
+            "method": "tools/call",
+            "params": {
+                "name": "cowok_brand_and_patterns",
+                "arguments": { "project": proj_id, "action": "launch_tournament" }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(
+        res_tourn["result"]["structuredContent"]["recommendedEndpoint"],
+        "/api/v1/tournament/start"
+    );
+
+    // 4. cowok_screen_studio upsert_screen (P0-B1 INSTANT_UNDO fix + >64KiB no silent truncation) + get
+    let padding_section =
+        "<p>Cowok.ai Human-AI Collaborative Operations OS section content.</p>".repeat(1100);
+    let clean_html = format!(
+        "<!DOCTYPE html><html><head><style>:root{{--bg-canvas:#F7F5F0;--bg-surface:#FFFFFF;--text-primary:#081E3A;--text-secondary:#344054}}*{{box-sizing:border-box}}.app{{min-height:100vh;display:grid;background:var(--bg-canvas);color:var(--text-primary)}}.card{{overflow:hidden}}@media(max-width:900px){{.app{{grid-template-columns:1fr}}}}</style></head><body><main class=\"app\" data-ff-id=\"ff-1\"><h1 data-ff-id=\"ff-2\">Cowok.ai</h1><section class=\"card\" data-ff-id=\"ff-3\"><p data-ff-id=\"ff-4\">Workflow</p><p data-ff-id=\"ff-5\">A</p><p data-ff-id=\"ff-6\">B</p><p data-ff-id=\"ff-7\">C</p><p data-ff-id=\"ff-8\">D</p>{padding_section}<button type=\"button\" data-cowok-nav=\"demo_booking_modal\">Book Demo</button></section><div data-cowok-modal=\"demo_booking_modal\"><button type=\"button\" data-testid=\"close-demo-modal\" data-cowok-modal-close=\"\">Close</button></div></main></body></html>"
+    );
+    assert!(
+        clean_html.len() > 70_000,
+        "test fixture must exceed legacy 64 KiB cap"
+    );
+    let (_, res_scr) = send_json(
+        &router,
+        "POST",
+        "/api/v1/mcp/rpc",
+        &editor_tok,
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 15,
+            "method": "tools/call",
+            "params": {
+                "name": "cowok_screen_studio",
+                "arguments": {
+                    "project": proj_id,
+                    "action": "upsert_screen",
+                    "nodeId": "landing_home",
+                    "html": clean_html
+                }
+            }
+        })),
+    )
+    .await;
+    assert!(
+        res_scr.get("error").is_none(),
+        "upsert_screen failed: {res_scr}"
+    );
+    assert_eq!(res_scr["result"]["structuredContent"]["revision"], 1);
+
+    // 5. cowok_qc_audit does NOT false-fail min-height: 100vh
+    let (_, res_qc) = send_json(
+        &router,
+        "POST",
+        "/api/v1/mcp/rpc",
+        &editor_tok,
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 16,
+            "method": "tools/call",
+            "params": {
+                "name": "cowok_qc_audit",
+                "arguments": { "project": proj_id, "nodeId": "landing_home" }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(res_qc["result"]["structuredContent"]["sandboxSafe"], true);
+    assert_eq!(
+        res_qc["result"]["structuredContent"]["responsivePassed"], true,
+        "qc: {res_qc}"
+    );
+
+    // 6. cowok_decision_route & cowok_export_html_bundle (default LIVE_WEB presenterEnabled=false)
+    let (_, res_dec) = send_json(
+        &router,
+        "POST",
+        "/api/v1/mcp/rpc",
+        &editor_tok,
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 17,
+            "method": "tools/call",
+            "params": {
+                "name": "cowok_decision_route",
+                "arguments": {
+                    "project": proj_id,
+                    "stage": "DECISION_1",
+                    "prompt": "Warm landing page",
+                    "candidates": [
+                        { "id": "c1", "label": "WARM_EDITORIAL", "text": "Warm landing page" },
+                        { "id": "c2", "label": "DARK_CYBER", "text": "Dark neon page" }
+                    ]
+                }
+            }
+        })),
+    )
+    .await;
+    assert!(
+        res_dec.get("error").is_none(),
+        "decision_route failed: {res_dec}"
+    );
+    assert_eq!(
+        res_dec["result"]["structuredContent"]["verdictLabel"],
+        "WARM_EDITORIAL"
+    );
+
+    let (_, res_exp) = send_json(
+        &router,
+        "POST",
+        "/api/v1/mcp/rpc",
+        &editor_tok,
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 18,
+            "method": "tools/call",
+            "params": {
+                "name": "cowok_export_html_bundle",
+                "arguments": { "project": proj_id, "nodeId": "landing_home", "title": "Cowok.ai" }
+            }
+        })),
+    )
+    .await;
+    assert!(res_exp.get("error").is_none(), "export failed: {res_exp}");
+    assert_eq!(
+        res_exp["result"]["structuredContent"]["presenterEnabled"],
+        false
+    );
+    assert_eq!(
+        res_exp["result"]["structuredContent"]["layoutMode"],
+        "LIVE_WEB"
+    );
+    let exported_html = res_exp["result"]["structuredContent"]["htmlContent"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        exported_html.contains("data-testid=\"close-demo-modal\""),
+        "trailing modal past 64 KiB must survive cowok_screen_studio + export intact"
+    );
+    assert!(
+        exported_html.contains("var navModal = document.querySelector"),
+        "exported motion runtime must wire data-cowok-nav to data-cowok-modal"
+    );
+
+    // 7. Harness telemetry records MCP calls (P1-O1)
+    let (st_m, res_m) = send_json(
+        &router,
+        "GET",
+        &format!("/api/v1/telemetry/harness-metrics?scope=project&projectId={proj_id}"),
+        &editor_tok,
+        None,
+    )
+    .await;
+    assert_eq!(st_m, StatusCode::OK, "metrics failed: {res_m}");
+    assert!(
+        res_m["data"]["summary"]["totalEvents"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 6,
+        "MCP calls must appear in harness-metrics: {res_m}"
+    );
+}

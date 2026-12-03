@@ -1,6 +1,7 @@
 // @story 05.3, 07.2
 // @implements AC-01, AC-02, AC-03, AC-04
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
 import type { ProjectIntegrationsStatus } from "../../../lib/validations/github-ide-integration";
@@ -15,16 +16,19 @@ import {
 import { DeveloperHandoffPanel } from "../../split-export/DeveloperHandoffPanel";
 import { QcGateBannerCard } from "../../split-export/QcGateBannerCard";
 import { SharePresentPanel } from "../../split-export/SharePresentPanel";
+import type { ExportArtifactFormat } from "../../split-export/split-export-helpers";
 import { useSplitExport } from "../../split-export/useSplitExport";
 import { GitHubAccountSection } from "./GitHubAccountSection";
 import { HandoffManifestPanel } from "./HandoffManifestPanel";
 
 const HTTP_NOT_IMPLEMENTED = 501;
 const SHORT_SHA_LEN = 16;
-const DEFAULT_WORKBENCH_PROJECT_ID = "11111111-1111-4111-8111-111111111111";
+const FONT_WEIGHT_MEDIUM = 500;
+const FONT_WEIGHT_SEMIBOLD = 600;
 
 export type ExportInitialSection = "zip" | "github-pr" | "ide-handoff";
 export type ExportAudienceTab = "share-present" | "developer-handoff";
+export type DevHandoffMethod = "zip" | "ide-handoff" | "github-pr";
 
 export interface PrSubmissionError {
   status?: number;
@@ -41,6 +45,8 @@ export interface ExportBundleModalProps {
   projectId?: string;
   projectTitle?: string;
   previewHtml?: string;
+  artifactFormat?: ExportArtifactFormat;
+  enablePresenter?: boolean;
   integrationsStatus?: ProjectIntegrationsStatus | null;
   integrationBusy?: boolean;
   prResult?: GitHubPRResponse | null;
@@ -54,7 +60,9 @@ export interface ExportBundleModalProps {
   onSelectGitHubAccount?: (login: string) => Promise<void>;
   onBindGitRemote?: (remoteUrl: string) => Promise<void>;
   onSetDefaultIde?: (ide: IdeTarget) => void;
+  onVerifyIdeCli?: () => void | Promise<void>;
   onNavigatePluginInstall?: (installAction: string) => void;
+  pptxComingSoon?: boolean;
   onClose: () => void;
 }
 
@@ -64,6 +72,31 @@ const OFFLINE_PR_CODES = new Set([
   "GIT_REMOTE_MISSING",
   "GITHUB_INTEGRATION_NOT_CONFIGURED",
 ]);
+
+const AUDIENCE_TABLIST_STYLE: React.CSSProperties = {
+  display: "flex",
+  gap: "6px",
+  padding: "4px",
+  borderRadius: "var(--radius-md)",
+  backgroundColor: "var(--bg-subtle)",
+  border: "1px solid var(--border-subtle)",
+  marginBottom: "14px",
+};
+
+function buildAudienceTabStyle(active: boolean): React.CSSProperties {
+  return {
+    flex: 1,
+    padding: "9px 14px",
+    borderRadius: "var(--radius-sm)",
+    border: active ? "1px solid var(--action-primary)" : "1px solid transparent",
+    backgroundColor: active ? "var(--bg-surface)" : "transparent",
+    color: active ? "var(--text-primary)" : "var(--text-secondary)",
+    fontWeight: active ? FONT_WEIGHT_SEMIBOLD : FONT_WEIGHT_MEDIUM,
+    fontSize: "13px",
+    cursor: "pointer",
+    boxShadow: active ? "var(--shadow-sm)" : "none",
+  };
+}
 
 function isOfflineFallbackError(err: PrSubmissionError | null | undefined): boolean {
   if (!err) return false;
@@ -78,16 +111,10 @@ function resolveInitialAudienceTab(params: {
   hasLegacyDevContext: boolean;
 }): ExportAudienceTab {
   if (params.defaultAudienceTab) return params.defaultAudienceTab;
-  if (
-    params.initialSection === "zip" ||
-    params.initialSection === "github-pr" ||
-    params.initialSection === "ide-handoff"
-  ) {
+  if (params.initialSection === "github-pr" || params.initialSection === "ide-handoff") {
     return "developer-handoff";
   }
-  if (!params.projectId && params.hasLegacyDevContext) {
-    return "developer-handoff";
-  }
+  if (!params.projectId && params.hasLegacyDevContext) return "developer-handoff";
   return "share-present";
 }
 
@@ -103,13 +130,15 @@ const RunnabilityChecklist: React.FC<{ metadata: ExportZipResponse }> = ({ metad
       { key: "handoff", label: "cowok-handoff-manifest.json", ok: metadata.handoffManifestIncluded || lower.some((p) => p.endsWith("cowok-handoff-manifest.json")) },
     ];
   }, [metadata]);
-
   return (
     <ul className="snap-checklist" data-testid="export-runnability-checklist">
       {items.map((item) => (
         <li key={item.key} data-testid={`checklist-item-${item.key}`} className={`snap-checklist-item ${item.ok ? "snap-checklist-item--ok" : "snap-checklist-item--missing"}`}>
           <code>{item.label}</code>
-          <span>{item.ok ? t("snapshots.checklistOk", "✓ Included") : t("snapshots.checklistMissing", "Missing")}</span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+            {item.ok && <BrandIcon name="check" size={11} strokeWidth={1.85} color="currentColor" />}
+            <span>{item.ok ? t("snapshots.checklistOk", "Included") : t("snapshots.checklistMissing", "Missing")}</span>
+          </span>
         </li>
       ))}
     </ul>
@@ -119,24 +148,15 @@ const RunnabilityChecklist: React.FC<{ metadata: ExportZipResponse }> = ({ metad
 const MetadataCard: React.FC<{ metadata: ExportZipResponse }> = ({ metadata }) => {
   const { t, locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
-
   return (
     <div className="snap-meta-card" data-testid="export-metadata-card">
-      <div className="snap-meta-row">
-        <span className="snap-meta-label">{t("snapshots.exportFileLabel", "Export file:")}</span>
-        <span className="snap-meta-value">{metadata.fileName}</span>
-      </div>
-      <div className="snap-meta-row">
-        <span className="snap-meta-label">{t("snapshots.byteSizeLabel", "Size:")}</span>
-        <span className="snap-meta-value">{`${formatNumber(metadata.byteLength)} ${t("snapshots.bytesUnit", "bytes")}`}</span>
-      </div>
-      <div className="snap-meta-row">
-        <span className="snap-meta-label">{t("snapshots.manifestShaLabel", "Checksum SHA-256:")}</span>
-        <span className="snap-meta-value">{metadata.sha256.slice(0, SHORT_SHA_LEN)}</span>
-      </div>
+      <div className="snap-meta-row"><span className="snap-meta-label">{t("snapshots.exportFileLabel", "Export file:")}</span><span className="snap-meta-value">{metadata.fileName}</span></div>
+      <div className="snap-meta-row"><span className="snap-meta-label">{t("snapshots.byteSizeLabel", "Size:")}</span><span className="snap-meta-value">{`${formatNumber(metadata.byteLength)} ${t("snapshots.bytesUnit", "bytes")}`}</span></div>
+      <div className="snap-meta-row"><span className="snap-meta-label">{t("snapshots.manifestShaLabel", "Checksum SHA-256:")}</span><span className="snap-meta-value">{metadata.sha256.slice(0, SHORT_SHA_LEN)}</span></div>
       <div>
-        <span className={`snap-badge ${metadata.readyToRun ? "snap-badge-safety" : "snap-badge-historical"}`}>
-          {metadata.readyToRun ? t("snapshots.readyToRunBadge", "✓ Ready to run (pnpm install && pnpm build)") : t("snapshots.missingAssetsBadge", "Missing assets")}
+        <span className={`snap-badge ${metadata.readyToRun ? "snap-badge-safety" : "snap-badge-historical"}`} style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+          {metadata.readyToRun && <BrandIcon name="check" size={11} strokeWidth={1.85} color="currentColor" />}
+          <span>{metadata.readyToRun ? t("snapshots.readyToRunBadge", "Ready to run (pnpm install && pnpm build)") : t("snapshots.missingAssetsBadge", "Missing assets")}</span>
         </span>
       </div>
       <RunnabilityChecklist metadata={metadata} />
@@ -179,60 +199,42 @@ const PrStatusBanners: React.FC<{
 };
 
 const PrFormInputs: React.FC<{
-  branch: string;
-  setBranch: (v: string) => void;
-  targetBranch: string;
-  setTargetBranch: (v: string) => void;
-  prTitle: string;
-  setPrTitle: (v: string) => void;
-  prBody: string;
-  setPrBody: (v: string) => void;
+  branch: string; setBranch: (v: string) => void;
+  targetBranch: string; setTargetBranch: (v: string) => void;
+  prTitle: string; setPrTitle: (v: string) => void;
+  prBody: string; setPrBody: (v: string) => void;
 }> = ({ branch, setBranch, targetBranch, setTargetBranch, prTitle, setPrTitle, prBody, setPrBody }) => {
   const { t } = useTranslation();
   return (
     <>
-      <div className="snap-form-group">
-        <label className="snap-form-label">{t("snapshots.githubBranchLabel", "GitHub Branch")}</label>
-        <input type="text" value={branch} data-testid="pr-branch-input" onChange={(e) => setBranch(e.target.value)} className="snap-form-input" />
-      </div>
-      <div className="snap-form-group">
-        <label className="snap-form-label">{t("snapshots.targetBranchLabel", "Base Branch")}</label>
-        <input type="text" value={targetBranch} data-testid="pr-target-branch-input" onChange={(e) => setTargetBranch(e.target.value)} className="snap-form-input" />
-      </div>
-      <div className="snap-form-group">
-        <label className="snap-form-label">{t("snapshots.prTitleLabel", "Pull Request Title")}</label>
-        <input type="text" value={prTitle} data-testid="pr-title-input" onChange={(e) => setPrTitle(e.target.value)} className="snap-form-input" />
-      </div>
-      <div className="snap-form-group">
-        <label className="snap-form-label">{t("snapshots.prBodyLabel", "Pull Request Summary")}</label>
-        <textarea rows={2} value={prBody} data-testid="pr-body-input" onChange={(e) => setPrBody(e.target.value)} className="snap-form-textarea" />
-      </div>
+      <div className="snap-form-group"><label className="snap-form-label">{t("snapshots.githubBranchLabel", "GitHub Branch")}</label><input type="text" value={branch} data-testid="pr-branch-input" onChange={(e) => setBranch(e.target.value)} className="snap-form-input" /></div>
+      <div className="snap-form-group"><label className="snap-form-label">{t("snapshots.targetBranchLabel", "Base Branch")}</label><input type="text" value={targetBranch} data-testid="pr-target-branch-input" onChange={(e) => setTargetBranch(e.target.value)} className="snap-form-input" /></div>
+      <div className="snap-form-group"><label className="snap-form-label">{t("snapshots.prTitleLabel", "Pull Request Title")}</label><input type="text" value={prTitle} data-testid="pr-title-input" onChange={(e) => setPrTitle(e.target.value)} className="snap-form-input" /></div>
+      <div className="snap-form-group"><label className="snap-form-label">{t("snapshots.prBodyLabel", "Pull Request Summary")}</label><textarea rows={2} value={prBody} data-testid="pr-body-input" onChange={(e) => setPrBody(e.target.value)} className="snap-form-textarea" /></div>
     </>
   );
 };
 
 const ExportModalFooter: React.FC<{
   activeTab: ExportAudienceTab;
+  devMethod: DevHandoffMethod;
+  hasProjectId: boolean;
   isExporting: boolean;
   onClose: () => void;
   onCreatePR: () => void;
   onDownloadZip: () => void;
-}> = ({ activeTab, isExporting, onClose, onCreatePR, onDownloadZip }) => {
+}> = ({ activeTab, devMethod, hasProjectId, isExporting, onClose, onCreatePR, onDownloadZip }) => {
   const { t } = useTranslation();
   return (
     <div className="snap-modal-actions">
-      <button type="button" onClick={onClose} data-testid="export-modal-close-btn" className="snap-btn snap-btn--ghost">
-        {t("common.close", "Đóng")}
-      </button>
-      {activeTab === "developer-handoff" && (
-        <>
-          <button type="button" onClick={onCreatePR} disabled={isExporting} data-testid="export-create-pr-btn" className="snap-btn snap-btn--primary">
-            {t("snapshots.createPrBtn", "Create GitHub PR")}
-          </button>
-          <button type="button" onClick={onDownloadZip} disabled={isExporting} data-testid="export-download-zip-btn" className="snap-btn snap-btn--emerald">
-            {isExporting ? t("snapshots.exportingBtn", "Exporting...") : t("snapshots.downloadZipBtn", "Download Full Repo ZIP")}
-          </button>
-        </>
+      <button type="button" onClick={onClose} data-testid="export-modal-close-btn" className="snap-btn snap-btn--ghost">{t("common.close", "Đóng")}</button>
+      {activeTab === "developer-handoff" && devMethod === "github-pr" && (
+        <button type="button" onClick={onCreatePR} disabled={isExporting} data-testid="export-create-pr-btn" className="snap-btn snap-btn--primary">{t("snapshots.createPrBtn", "Tạo GitHub PR")}</button>
+      )}
+      {activeTab === "developer-handoff" && devMethod === "zip" && !hasProjectId && (
+        <button type="button" onClick={onDownloadZip} disabled={isExporting} data-testid="export-download-zip-btn" className="snap-btn snap-btn--emerald">
+          {isExporting ? t("snapshots.exportingBtn", "Đang xuất...") : t("snapshots.downloadZipBtn", "Tải gói mã nguồn (.zip)")}
+        </button>
       )}
     </div>
   );
@@ -243,54 +245,12 @@ const AudienceTabSwitcher: React.FC<{
   onSelectTab: (tab: ExportAudienceTab) => void;
 }> = ({ activeTab, onSelectTab }) => {
   const { t } = useTranslation();
-  const makeTabStyle = (active: boolean): React.CSSProperties => ({
-    flex: 1,
-    padding: "9px 14px",
-    borderRadius: "var(--radius-sm)",
-    border: active ? "1px solid var(--action-primary)" : "1px solid transparent",
-    backgroundColor: active ? "var(--bg-surface)" : "transparent",
-    color: active ? "var(--text-primary)" : "var(--text-secondary)",
-    fontWeight: active ? 600 : 500,
-    fontSize: "13px",
-    cursor: "pointer",
-    boxShadow: active ? "var(--shadow-sm)" : "none",
-  });
-
   return (
-    <div
-      role="tablist"
-      aria-label={t("splitExport.audienceTabsAria", "Chọn luồng xuất bản")}
-      style={{
-        display: "flex",
-        gap: "6px",
-        padding: "4px",
-        borderRadius: "var(--radius-md)",
-        backgroundColor: "var(--bg-subtle)",
-        border: "1px solid var(--border-subtle)",
-        marginBottom: "14px",
-      }}
-      data-testid="split-export-tablist"
-    >
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeTab === "share-present"}
-        style={makeTabStyle(activeTab === "share-present")}
-        onClick={() => onSelectTab("share-present")}
-        data-ff-id="share-present-tab"
-        data-testid="share-present-tab"
-      >
+    <div role="tablist" aria-label={t("splitExport.audienceTabsAria", "Chọn luồng xuất bản")} style={AUDIENCE_TABLIST_STYLE} data-testid="split-export-tablist">
+      <button type="button" role="tab" aria-selected={activeTab === "share-present"} style={buildAudienceTabStyle(activeTab === "share-present")} onClick={() => onSelectTab("share-present")} data-ff-id="share-present-tab" data-testid="share-present-tab">
         {t("splitExport.sharePresentTab", "Chia sẻ & Trình chiếu")}
       </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeTab === "developer-handoff"}
-        style={makeTabStyle(activeTab === "developer-handoff")}
-        onClick={() => onSelectTab("developer-handoff")}
-        data-ff-id="developer-handoff-tab"
-        data-testid="developer-handoff-tab"
-      >
+      <button type="button" role="tab" aria-selected={activeTab === "developer-handoff"} style={buildAudienceTabStyle(activeTab === "developer-handoff")} onClick={() => onSelectTab("developer-handoff")} data-ff-id="developer-handoff-tab" data-testid="developer-handoff-tab">
         {t("splitExport.developerHandoffTab", "Bàn giao Lập trình viên")}
       </button>
     </div>
@@ -303,7 +263,9 @@ const ExportModalHeader: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     <>
       <div className="snap-item-header">
         <h3 className="snap-modal-title">{t("splitExport.modalTitle", "Xuất bản & Chia sẻ dự án")}</h3>
-        <button type="button" onClick={onClose} aria-label={t("common.close", "Close")} className="snap-drawer-close-btn">{"✕"}</button>
+        <button type="button" onClick={onClose} aria-label={t("common.close", "Close")} className="snap-drawer-close-btn">
+          <BrandIcon name="close" size={14} strokeWidth={1.85} color="currentColor" />
+        </button>
       </div>
       <p className="snap-modal-desc">
         {t("splitExport.modalDesc", "Chọn luồng trình chiếu ngoại tuyến nhanh cho người xem hoặc gói mã nguồn đầy đủ cho đội ngũ kỹ thuật.")}
@@ -312,7 +274,7 @@ const ExportModalHeader: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   );
 };
 
-const ExportModalBody: React.FC<{
+interface ExportModalBodyProps {
   metadata: ExportZipResponse | null;
   handoffResult: OpenIdeHandoffResponse | null;
   handoffError: string | null;
@@ -322,202 +284,297 @@ const ExportModalBody: React.FC<{
   integrationBusy: boolean;
   onOpenIde?: (ide: IdeTarget) => void;
   onSetDefaultIde?: (ide: IdeTarget) => void;
+  onVerifyIdeCli?: () => void | Promise<void>;
   onConnectGitHub?: (input: { token?: string; useGhCli?: boolean }) => Promise<void>;
   onSelectGitHubAccount?: (login: string) => Promise<void>;
   onBindGitRemote?: (remoteUrl: string) => Promise<void>;
-  branch: string;
-  setBranch: (v: string) => void;
-  targetBranch: string;
-  setTargetBranch: (v: string) => void;
-  prTitle: string;
-  setPrTitle: (v: string) => void;
-  prBody: string;
-  setPrBody: (v: string) => void;
+  branch: string; setBranch: (v: string) => void;
+  targetBranch: string; setTargetBranch: (v: string) => void;
+  prTitle: string; setPrTitle: (v: string) => void;
+  prBody: string; setPrBody: (v: string) => void;
   validationError: string | null;
   prError: PrSubmissionError | null;
   prResult: GitHubPRResponse | null;
   onDownloadZip: () => void;
-}> = (p) => (
-  <div className="snap-modal-grid">
-    <div className="snap-modal-col">
-      {p.metadata && <MetadataCard metadata={p.metadata} />}
-      {p.onOpenIde && (
-        <HandoffManifestPanel
-          handoffResult={p.handoffResult}
-          isLaunching={p.isExporting}
-          errorMessage={p.handoffError}
-          integrationsStatus={p.integrationsStatus}
-          isFocused={p.initialSection === "ide-handoff"}
-          onOpenIde={p.onOpenIde}
-          onSetDefaultIde={p.onSetDefaultIde}
-        />
-      )}
-    </div>
-    <div className={`snap-modal-col${p.initialSection === "github-pr" ? " snap-section-focus" : ""}`}>
-      {p.onConnectGitHub && p.onSelectGitHubAccount && p.onBindGitRemote && (
-        <GitHubAccountSection
-          status={p.integrationsStatus}
-          busy={p.integrationBusy}
-          onConnectGitHub={p.onConnectGitHub}
-          onSelectGitHubAccount={p.onSelectGitHubAccount}
-          onBindGitRemote={p.onBindGitRemote}
-        />
-      )}
-      <PrFormInputs branch={p.branch} setBranch={p.setBranch} targetBranch={p.targetBranch} setTargetBranch={p.setTargetBranch} prTitle={p.prTitle} setPrTitle={p.setPrTitle} prBody={p.prBody} setPrBody={p.setPrBody} />
-      <PrStatusBanners validationError={p.validationError} prError={p.prError} prResult={p.prResult} isExporting={p.isExporting} onDownloadZip={p.onDownloadZip} />
-    </div>
-  </div>
-);
+}
 
-export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
-  isOpen,
-  metadata,
-  isExporting,
-  initialSection,
-  defaultAudienceTab,
-  projectId,
-  projectTitle,
-  previewHtml = "",
-  integrationsStatus = null,
-  integrationBusy = false,
-  prResult = null,
-  prError = null,
-  handoffResult = null,
-  handoffError = null,
-  onDownloadZip,
-  onCreateGitHubPR,
-  onOpenIde,
-  onConnectGitHub,
-  onSelectGitHubAccount,
-  onBindGitRemote,
-  onSetDefaultIde,
-  onNavigatePluginInstall,
-  onClose,
-}) => {
+function resolveInitialDevMethod(props: ExportBundleModalProps): DevHandoffMethod {
+  if (props.initialSection === "ide-handoff" || props.handoffResult || props.handoffError) return "ide-handoff";
+  if (props.initialSection === "github-pr" || props.prResult || props.prError) return "github-pr";
+  return "zip";
+}
+
+const DevHandoffMethodPicker: React.FC<{
+  activeMethod: DevHandoffMethod;
+  onSelect: (m: DevHandoffMethod) => void;
+}> = ({ activeMethod, onSelect }) => {
   const { t } = useTranslation();
-  const isMountedInLiveWorkbench =
-    typeof document !== "undefined" && Boolean(document.querySelector(".workbench-shell"));
-  const effectiveProjectId =
-    projectId || (isMountedInLiveWorkbench ? DEFAULT_WORKBENCH_PROJECT_ID : undefined);
-  const resolvedProjectTitle =
-    projectTitle || t("splitExport.defaultProjectTitle", "Bản trình chiếu");
-  const hasLegacyDevContext = Boolean(metadata || prError || prResult || handoffResult || handoffError);
-  const [activeTab, setActiveTab] = useState<ExportAudienceTab>(() =>
-    resolveInitialAudienceTab({
-      defaultAudienceTab,
-      initialSection,
-      projectId,
-      hasLegacyDevContext,
-    })
+  const options: ReadonlyArray<{ id: DevHandoffMethod; testId: string; label: string }> = [
+    { id: "zip", testId: "dev-method-zip", label: t("snapshots.methodZip", "Tải gói mã nguồn (.zip)") },
+    { id: "ide-handoff", testId: "dev-method-ide", label: t("snapshots.methodIde", "Mở trong IDE") },
+    { id: "github-pr", testId: "dev-method-pr", label: t("snapshots.methodPr", "Tạo GitHub PR") },
+  ];
+  return (
+    <div data-testid="dev-handoff-method-picker" role="tablist" style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "12px" }}>
+      {options.map((opt) => {
+        const active = activeMethod === opt.id;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            data-testid={opt.testId}
+            onClick={() => onSelect(opt.id)}
+            style={{
+              height: "30px",
+              padding: "0 12px",
+              borderRadius: "var(--radius-pill)",
+              border: active ? "1px solid var(--action-primary)" : "1px solid var(--border-default)",
+              backgroundColor: active ? "var(--bg-selected)" : "var(--bg-surface)",
+              color: active ? "var(--action-primary)" : "var(--text-secondary)",
+              fontSize: "12px",
+              fontWeight: FONT_WEIGHT_SEMIBOLD,
+              cursor: "pointer",
+            }}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
   );
+};
+
+const ExportModalBody: React.FC<ExportModalBodyProps & { devMethod: DevHandoffMethod }> = (p) => {
+  const { t } = useTranslation();
+  if (p.devMethod === "ide-handoff") {
+    return (
+      <div data-testid="dev-method-ide-panel">
+        {p.onOpenIde ? (
+          <HandoffManifestPanel
+            handoffResult={p.handoffResult} isLaunching={p.isExporting} errorMessage={p.handoffError}
+            integrationsStatus={p.integrationsStatus} isFocused={true}
+            onOpenIde={p.onOpenIde} onSetDefaultIde={p.onSetDefaultIde} onVerifyIdeCli={p.onVerifyIdeCli}
+          />
+        ) : (
+          <div style={{ padding: "12px", fontSize: "12px", color: "var(--text-secondary)" }}>
+            {t("snapshots.ideUnavailableHint", "Chưa kết nối trình khởi chạy IDE cục bộ cho phiên hiện tại.")}
+          </div>
+        )}
+      </div>
+    );
+  }
+  if (p.devMethod === "github-pr") {
+    return (
+      <div data-testid="dev-method-pr-panel" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+        {p.onConnectGitHub && p.onSelectGitHubAccount && p.onBindGitRemote && (
+          <GitHubAccountSection
+            status={p.integrationsStatus} busy={p.integrationBusy}
+            onConnectGitHub={p.onConnectGitHub} onSelectGitHubAccount={p.onSelectGitHubAccount} onBindGitRemote={p.onBindGitRemote}
+          />
+        )}
+        <PrFormInputs branch={p.branch} setBranch={p.setBranch} targetBranch={p.targetBranch} setTargetBranch={p.setTargetBranch} prTitle={p.prTitle} setPrTitle={p.setPrTitle} prBody={p.prBody} setPrBody={p.setPrBody} />
+        <PrStatusBanners validationError={p.validationError} prError={p.prError} prResult={p.prResult} isExporting={p.isExporting} onDownloadZip={p.onDownloadZip} />
+      </div>
+    );
+  }
+  return p.metadata ? <MetadataCard metadata={p.metadata} /> : null;
+};
+
+function useExportModalController(props: ExportBundleModalProps) {
+  const { t } = useTranslation();
+  const effectiveProjectId = props.projectId?.trim() || undefined;
+  const resolvedProjectTitle = props.projectTitle || t("splitExport.defaultProjectTitle", "Bản trình chiếu");
+  const hasLegacyDevContext = Boolean(props.metadata || props.prError || props.prResult || props.handoffResult || props.handoffError);
+  const [activeTab, setActiveTab] = useState<ExportAudienceTab>(() =>
+    resolveInitialAudienceTab({ defaultAudienceTab: props.defaultAudienceTab, initialSection: props.initialSection, projectId: props.projectId, hasLegacyDevContext })
+  );
+  const [devMethod, setDevMethod] = useState<DevHandoffMethod>(() => resolveInitialDevMethod(props));
   const [branch, setBranch] = useState("feature/design-intent-export");
   const [targetBranch, setTargetBranch] = useState("main");
   const [prTitle, setPrTitle] = useState("Sync executable UI design intent");
   const [prBody, setPrBody] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    setActiveTab(
-      resolveInitialAudienceTab({
-        defaultAudienceTab,
-        initialSection,
-        projectId,
-        hasLegacyDevContext,
-      })
-    );
-  }, [defaultAudienceTab, hasLegacyDevContext, initialSection, isOpen, projectId]);
-
-  const splitExport = useSplitExport({
-    projectId: effectiveProjectId,
-    projectTitle: resolvedProjectTitle,
-    previewHtml,
-    enabled: isOpen && Boolean(effectiveProjectId),
+  const openInitRef = useRef<{ isOpen: boolean; defaultAudienceTab?: ExportAudienceTab; initialSection?: ExportInitialSection; projectId?: string }>({
+    isOpen: false,
   });
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    const prev = openInitRef.current;
+    const shouldReset =
+      props.isOpen &&
+      (!prev.isOpen ||
+        prev.defaultAudienceTab !== props.defaultAudienceTab ||
+        prev.initialSection !== props.initialSection ||
+        prev.projectId !== props.projectId);
+    openInitRef.current = {
+      isOpen: props.isOpen,
+      defaultAudienceTab: props.defaultAudienceTab,
+      initialSection: props.initialSection,
+      projectId: props.projectId,
+    };
+    if (!shouldReset) return;
+    setActiveTab(resolveInitialAudienceTab({ defaultAudienceTab: props.defaultAudienceTab, initialSection: props.initialSection, projectId: props.projectId, hasLegacyDevContext }));
+    setDevMethod(resolveInitialDevMethod(props));
+  }, [props, hasLegacyDevContext]);
+
+  const splitExport = useSplitExport({
+    projectId: effectiveProjectId, projectTitle: resolvedProjectTitle,
+    previewHtml: props.previewHtml ?? "", artifactFormat: props.artifactFormat, enablePresenter: props.enablePresenter, enabled: props.isOpen && Boolean(effectiveProjectId),
+  });
 
   const handleCreatePR = () => {
     const parsed = GitHubPRSchema.safeParse({
-      branchName: branch.trim(),
-      targetBranch: targetBranch.trim(),
-      prTitle: prTitle.trim(),
-      prBody,
-      includeVisualDiffTable: true,
+      branchName: branch.trim(), targetBranch: targetBranch.trim(), prTitle: prTitle.trim(), prBody, includeVisualDiffTable: true,
     });
     if (!parsed.success) {
-      setValidationError(
-        parsed.error.issues[0]?.message ||
-          t("snapshots.invalidPrParams", "Tham số Pull Request không hợp lệ")
-      );
+      setValidationError(parsed.error.issues[0]?.message || t("snapshots.invalidPrParams", "Tham số Pull Request không hợp lệ"));
       return;
     }
     setValidationError(null);
-    onCreateGitHubPR(parsed.data);
+    props.onCreateGitHubPR(parsed.data);
   };
 
-  const formProps = { branch, setBranch, targetBranch, setTargetBranch, prTitle, setPrTitle, prBody, setPrBody, validationError };
-  const intProps = { initialSection, integrationsStatus, integrationBusy, onConnectGitHub, onSelectGitHubAccount, onBindGitRemote, onSetDefaultIde };
-  const resProps = { metadata, handoffResult, handoffError, isExporting, prError, prResult, onOpenIde, onDownloadZip };
+  return {
+    t, effectiveProjectId, activeTab, setActiveTab, devMethod, setDevMethod, splitExport, handleCreatePR,
+    formProps: { branch, setBranch, targetBranch, setTargetBranch, prTitle, setPrTitle, prBody, setPrBody, validationError },
+  };
+}
+
+const ExportAudienceContent: React.FC<{
+  props: ExportBundleModalProps;
+  ctrl: ReturnType<typeof useExportModalController>;
+}> = ({ props, ctrl }) => {
+  const { splitExport, effectiveProjectId, activeTab, devMethod, setDevMethod, formProps } = ctrl;
+  if (activeTab === "share-present") {
+    return (
+      <SharePresentPanel
+        activeFormat={splitExport.activeFormat} disabled={!effectiveProjectId}
+        htmlResult={splitExport.htmlResult} pdfResult={splitExport.pdfResult} pptxResult={splitExport.pptxResult}
+        pptxPluginInstalled={splitExport.pptxPluginInstalled} pptxComingSoon={props.pptxComingSoon ?? splitExport.pptxComingSoon}
+        pptxExportMode={splitExport.pptxExportMode} figmaSceneResult={splitExport.figmaSceneResult}
+        figmaPreflightError={splitExport.figmaPreflightError} canvaReadyResult={splitExport.canvaReadyResult}
+        canvaImportJob={splitExport.canvaImportJob} airgappedMode={splitExport.airgappedMode}
+        canvaConnectPluginEnabled={splitExport.canvaConnectPluginEnabled}
+        canvaOAuthRequired={splitExport.canvaOAuthRequired} canvaOAuthSession={splitExport.canvaOAuthSession}
+        onPptxExportModeChange={splitExport.setPptxExportMode}
+        onExportOfflineHtml={() => void splitExport.runOfflineHtmlExport()}
+        onExportVectorPdf={() => void splitExport.runVectorPdfExport()}
+        onExportPptx={(mode) => void splitExport.runPptxExport(mode)}
+        onExportFigmaScene={() => void splitExport.runFigmaSceneExport()}
+        onExportCanvaReady={() => void splitExport.runCanvaReadyExport()}
+        onImportToCanva={() => void splitExport.runCanvaConnectImport()}
+        onStartCanvaOAuth={() => void splitExport.startCanvaOAuth(true)}
+        onExchangeCanvaOAuthCode={(code, state) => void splitExport.exchangeCanvaOAuthCode(code, state)}
+        onNavigatePluginInstall={props.onNavigatePluginInstall}
+      />
+    );
+  }
+  const bodyNode = (
+    <ExportModalBody
+      {...formProps} devMethod={devMethod} metadata={props.metadata} handoffResult={props.handoffResult ?? null}
+      handoffError={props.handoffError ?? null} isExporting={props.isExporting}
+      initialSection={props.initialSection} integrationsStatus={props.integrationsStatus ?? null}
+      integrationBusy={props.integrationBusy ?? false} prError={props.prError ?? null} prResult={props.prResult ?? null}
+      onOpenIde={props.onOpenIde} onDownloadZip={props.onDownloadZip} onConnectGitHub={props.onConnectGitHub}
+      onSelectGitHubAccount={props.onSelectGitHubAccount} onBindGitRemote={props.onBindGitRemote} onSetDefaultIde={props.onSetDefaultIde} onVerifyIdeCli={props.onVerifyIdeCli}
+    />
+  );
+  return (
+    <div>
+      <DevHandoffMethodPicker activeMethod={devMethod} onSelect={setDevMethod} />
+      {devMethod === "zip" ? (
+        <DeveloperHandoffPanel
+          activeFormat={splitExport.activeFormat} disabled={props.isExporting}
+          hasProjectId={Boolean(effectiveProjectId)} devHandoffResult={splitExport.devHandoffResult}
+          onExportDeveloperHandoff={() => void splitExport.runDeveloperHandoffExport()}
+        >
+          {bodyNode}
+        </DeveloperHandoffPanel>
+      ) : bodyNode}
+    </div>
+  );
+};
+
+export const ExportBundleModal: React.FC<ExportBundleModalProps> = (props) => {
+  const ctrl = useExportModalController(props);
+  if (!props.isOpen) return null;
+  const effectiveNotice =
+    ctrl.splitExport.errorNotice ??
+    (ctrl.splitExport.historyError ? { kind: "generic" as const, message: ctrl.splitExport.historyError } : null);
 
   return (
-    <div
-      className="snap-modal-overlay"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("splitExport.modalTitle", "Xuất bản & Chia sẻ dự án")}
-      data-testid="export-bundle-modal"
-      data-ff-id="export-bundle-modal"
-    >
+    <div className="snap-modal-overlay" role="dialog" aria-modal="true" aria-label={ctrl.t("splitExport.modalTitle", "Xuất bản & Chia sẻ dự án")} data-testid="export-bundle-modal" data-ff-id="export-bundle-modal">
       <div className="snap-modal-card snap-modal-card--wide">
-        <ExportModalHeader onClose={onClose} />
-        <AudienceTabSwitcher activeTab={activeTab} onSelectTab={setActiveTab} />
-
-        {effectiveProjectId && (
+        <ExportModalHeader onClose={props.onClose} />
+        <AudienceTabSwitcher activeTab={ctrl.activeTab} onSelectTab={ctrl.setActiveTab} />
+        {ctrl.effectiveProjectId && (
           <div style={{ marginBottom: "14px" }}>
             <QcGateBannerCard
-              qcGate={splitExport.qcGate}
-              overrideQcWarning={splitExport.overrideQcWarning}
-              onToggleOverride={splitExport.setOverrideQcWarning}
-              errorNotice={splitExport.errorNotice}
+              qcGate={ctrl.splitExport.qcGate}
+              overrideQcWarning={ctrl.splitExport.overrideQcWarning}
+              onToggleOverride={ctrl.splitExport.setOverrideQcWarning}
+              errorNotice={effectiveNotice}
             />
+            {ctrl.splitExport.qcGate.status === "UNSCANNED" && (
+              <div
+                data-testid="qc-unscanned-gate-notice"
+                role="alert"
+                style={{
+                  marginTop: "8px",
+                  padding: "10px 12px",
+                  borderRadius: "var(--radius-md)",
+                  border: "1px solid var(--state-warning)",
+                  backgroundColor: "var(--state-warning-soft)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "6px",
+                }}
+              >
+                <span style={{ fontSize: "12.5px", fontWeight: 600, color: "var(--text-primary)" }}>
+                  {ctrl.t(
+                    "splitExport.qcUnscannedBlockedHint",
+                    "Chưa chạy Kiểm định QC cho phiên bản này. Hãy chạy Kiểm định QC trước hoặc tích xác nhận bên dưới để xuất bản."
+                  )}
+                </span>
+                <label
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    fontSize: "12.5px",
+                    fontWeight: 600,
+                    color: "var(--text-primary)",
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={ctrl.splitExport.overrideQcWarning}
+                    onChange={(e) => ctrl.splitExport.setOverrideQcWarning(e.target.checked)}
+                    data-ff-id="qc-override-checkbox"
+                    data-testid="qc-unscanned-override-checkbox"
+                  />
+                  <span>
+                    {ctrl.t(
+                      "splitExport.qcUnscannedOverrideLabel",
+                      "Tôi xác nhận xuất bản khi chưa hoàn tất Kiểm định QC"
+                    )}
+                  </span>
+                </label>
+                {effectiveNotice?.kind === "qc_blocked" && (
+                  <p style={{ margin: 0, fontSize: "12px", color: "var(--state-danger)", fontWeight: 500 }} data-testid="qc-unscanned-blocked-error">
+                    {effectiveNotice.message}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
         )}
-
-        {activeTab === "share-present" ? (
-          <SharePresentPanel
-            activeFormat={splitExport.activeFormat}
-            disabled={!effectiveProjectId}
-            htmlResult={splitExport.htmlResult}
-            pdfResult={splitExport.pdfResult}
-            pptxResult={splitExport.pptxResult}
-            pptxPluginInstalled={splitExport.pptxPluginInstalled}
-            pptxExportMode={splitExport.pptxExportMode}
-            onPptxExportModeChange={splitExport.setPptxExportMode}
-            onExportOfflineHtml={() => void splitExport.runOfflineHtmlExport()}
-            onExportVectorPdf={() => void splitExport.runVectorPdfExport()}
-            onExportPptx={(mode) => void splitExport.runPptxExport(mode)}
-            onNavigatePluginInstall={onNavigatePluginInstall}
-          />
-        ) : (
-          <DeveloperHandoffPanel
-            activeFormat={splitExport.activeFormat}
-            disabled={isExporting}
-            hasProjectId={Boolean(effectiveProjectId)}
-            devHandoffResult={splitExport.devHandoffResult}
-            onExportDeveloperHandoff={() => void splitExport.runDeveloperHandoffExport()}
-          >
-            <ExportModalBody {...formProps} {...intProps} {...resProps} />
-          </DeveloperHandoffPanel>
-        )}
-
-        <ExportModalFooter
-          activeTab={activeTab}
-          isExporting={isExporting}
-          onClose={onClose}
-          onCreatePR={handleCreatePR}
-          onDownloadZip={onDownloadZip}
-        />
+        <ExportAudienceContent props={props} ctrl={ctrl} />
+        <ExportModalFooter activeTab={ctrl.activeTab} devMethod={ctrl.devMethod} hasProjectId={Boolean(ctrl.effectiveProjectId)} isExporting={props.isExporting} onClose={props.onClose} onCreatePR={ctrl.handleCreatePR} onDownloadZip={props.onDownloadZip} />
       </div>
     </div>
   );

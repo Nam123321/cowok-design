@@ -1,6 +1,9 @@
 // @story 02.4
 // @implements AC-03, AC-05
+import * as fs from "fs";
+import * as path from "path";
 import { getEncoding } from "js-tiktoken";
+import { validateSkillFrontmatter } from "./validator";
 
 export const COWOK_DESIGN_OPT_SPINE = `# cowok-design-opt (Orchestrator Spine)
 1. SSOT Law: Load project tokens, portal locks, and registered UI patterns before generating code or layouts.
@@ -10,6 +13,151 @@ export const COWOK_DESIGN_OPT_SPINE = `# cowok-design-opt (Orchestrator Spine)
 5. Plain UX Copy: Surface concise user language without internal engine jargon.`;
 
 export const COWOK_DESIGN_OPT_SPINE_MAX_TOKENS = 250;
+
+/**
+ * Canonical 22 flat skill slugs mounted in `packages/design-craft/skills/<slug>/SKILL.md`
+ * (single source of truth alongside Rust `UnifiedSkillCatalog`).
+ */
+export const CANONICAL_DESIGN_CRAFT_SKILL_SLUGS = [
+  "frame-intent",
+  "map-userflow",
+  "direct-brand-style",
+  "craft-screen",
+  "verify-handoff",
+  "business-requirements-distiller",
+  "data-viz-storyteller",
+  "responsive-and-a11y-craft",
+  "simulate-user",
+  "surface-unknowns",
+  "ux-microcopy-and-i18n",
+  "archify-diagram",
+  "creative-direction",
+  "dashboard-ux",
+  "guard-edge-cases",
+  "impeccable-polish",
+  "oklch-palette",
+  "reference-design-contract",
+  "self-healing-eval-gate",
+  "sketch-monochrome",
+  "stageshow-slide",
+  "typography",
+] as const;
+
+export type CanonicalDesignCraftSkillSlug = (typeof CANONICAL_DESIGN_CRAFT_SKILL_SLUGS)[number];
+
+/** 1-release backward-compatible slug alias table matching `packages/design-craft/plugin.json`. */
+export const LEGACY_SKILL_ALIASES: Readonly<Record<string, CanonicalDesignCraftSkillSlug>> = {
+  "phase-0-intent-framing": "frame-intent",
+  "phase-1-structural-sketch": "map-userflow",
+  "phase-2-brand-visual-studio": "direct-brand-style",
+  "phase-3-synthesis-polish": "craft-screen",
+  "phase-4-verify-handoff": "verify-handoff",
+  "user-simulation-8d": "simulate-user",
+  "flow-state-completer": "guard-edge-cases",
+};
+
+export function resolveCanonicalSkillSlug(slug: string): string {
+  return Object.prototype.hasOwnProperty.call(LEGACY_SKILL_ALIASES, slug)
+    ? LEGACY_SKILL_ALIASES[slug]
+    : slug;
+}
+
+export interface DynamicCraftSkillEntry {
+  slug: string;
+  version: string;
+  tier1Summary: string;
+  tier2Body: string;
+  sourcePath: string;
+}
+
+function locateDesignCraftSkillsDir(baseDir?: string): string | null {
+  const candidates: string[] = [];
+  if (baseDir) {
+    candidates.push(path.join(baseDir, "skills"));
+    candidates.push(path.resolve(baseDir, "..", "design-craft", "skills"));
+    candidates.push(path.resolve(baseDir, "packages", "design-craft", "skills"));
+  }
+  if (typeof process !== "undefined" && process.env?.COWOK_REPO_ROOT) {
+    candidates.push(path.resolve(process.env.COWOK_REPO_ROOT, "packages", "design-craft", "skills"));
+  }
+  if (typeof __dirname !== "undefined") {
+    candidates.push(path.resolve(__dirname, "..", "..", "design-craft", "skills"));
+    candidates.push(path.resolve(__dirname, "..", "..", "..", "packages", "design-craft", "skills"));
+  }
+  if (typeof process !== "undefined" && typeof process.cwd === "function") {
+    candidates.push(path.resolve(process.cwd(), "packages", "design-craft", "skills"));
+  }
+  for (const dir of candidates) {
+    try {
+      const st = fs.lstatSync(dir);
+      if (st.isDirectory() && !st.isSymbolicLink()) {
+        return dir;
+      }
+    } catch {
+      // continue searching candidate roots
+    }
+  }
+  return null;
+}
+
+/**
+ * Dynamically discovers canonical flat `packages/design-craft/skills/<slug>/SKILL.md` entries.
+ */
+export function loadDynamicDesignCraftSkills(baseDir?: string): DynamicCraftSkillEntry[] {
+  const skillsDir = locateDesignCraftSkillsDir(baseDir);
+  if (!skillsDir) return [];
+  const entries = fs
+    .readdirSync(skillsDir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && !d.isSymbolicLink() && !d.name.startsWith("."))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const out: DynamicCraftSkillEntry[] = [];
+  for (const entry of entries) {
+    const skillMdPath = path.join(skillsDir, entry.name, "SKILL.md");
+    try {
+      const st = fs.lstatSync(skillMdPath);
+      if (!st.isFile() || st.isSymbolicLink()) continue;
+      const raw = fs.readFileSync(skillMdPath, "utf8");
+      const validated = validateSkillFrontmatter(raw);
+      const bodyMatch = raw.replace(/\r\n/g, "\n").match(/^---\n[\s\S]*?\n---\n?([\s\S]*)$/);
+      const tier2Body = (bodyMatch ? bodyMatch[1] : raw).trim();
+      out.push({
+        slug: validated.fields?.name || entry.name,
+        version: validated.fields?.version || "1.0.0",
+        tier1Summary: validated.fields?.description || `Design craft skill ${entry.name}`,
+        tier2Body,
+        sourcePath: skillMdPath,
+      });
+    } catch {
+      // skip unreadable entries
+    }
+  }
+  return out;
+}
+
+/**
+ * Resolves a skill by canonical slug or 1-release legacy alias from `packages/design-craft/skills`
+ * dynamically, falling back to `CRAFT_SKILLS_3TIER_REGISTRY` only if disk catalog is unavailable.
+ */
+export function resolveDesignCraftSkill(
+  slug: string,
+  baseDir?: string
+): DynamicCraftSkillEntry | undefined {
+  const canonical = resolveCanonicalSkillSlug(slug.trim());
+  const dynamic = loadDynamicDesignCraftSkills(baseDir);
+  const found = dynamic.find((entry) => entry.slug === canonical || entry.slug === slug.trim());
+  if (found) return found;
+  if (Object.prototype.hasOwnProperty.call(CRAFT_SKILLS_3TIER_REGISTRY, canonical)) {
+    const legacy = CRAFT_SKILLS_3TIER_REGISTRY[canonical as CraftSkillSlug];
+    return {
+      slug: legacy.slug,
+      version: "1.0.0",
+      tier1Summary: legacy.tier1Rule,
+      tier2Body: legacy.tier2Guide,
+      sourcePath: `builtin://packages/design-craft/skills/${legacy.slug}/SKILL.md`,
+    };
+  }
+  return undefined;
+}
 
 export const CRAFT_SKILL_SLUGS = [
   "archify-diagram",
@@ -30,6 +178,11 @@ export interface CraftSkillDefinition {
   tier3Examples: string;
 }
 
+/**
+ * @deprecated Legacy static 7-skill fallback retained strictly for Story 02.4 deterministic
+ * router compatibility. Canonical skill definitions live in `packages/design-craft/skills/<slug>/SKILL.md`
+ * and are served dynamically via `UnifiedSkillCatalog`.
+ */
 export const CRAFT_SKILLS_3TIER_REGISTRY: Readonly<Record<CraftSkillSlug, CraftSkillDefinition>> = {
   "archify-diagram": {
     slug: "archify-diagram",

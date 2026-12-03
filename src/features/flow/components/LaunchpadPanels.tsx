@@ -1,20 +1,38 @@
-// @story 05.1, 06.1, 09.1
-// @implements AC-06 (Ultra-Clean Chat-at-Center Launchpad Panels: Local Disk, Online Design Tools, GitHub, Unified awesome-re Library)
+// @story 05.1, 06.1, 09.1, 17.3
+// @implements AC-02 (Binary Brand Guideline Ingest with SHA-256 Receipt, N-Mode Asset Matrix & Missing-Asset Inquiry)
 import React, { useState } from "react";
+import { apiBrandAssets, type BrandAssetIngestInput } from "../../../api/brand-assets";
 import { apiHarnessDaemon } from "../../../api/harness-daemon";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
+import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
-import type { ReaCatalogItemDto, ReaIngestOutcomeDto, ReaSearchHitDto, ReaSourceFormat } from "../../../lib/validations/rea";
+import type {
+  BrandAssetIngestResponse,
+  DeclaredDisplayMode,
+  MissingAssetPrompt,
+} from "../../../lib/validations/brand-assets";
+import type {
+  ReaCatalogItemDto,
+  ReaIngestOutcomeDto,
+  ReaSearchHitDto,
+  ReaSourceFormat,
+} from "../../../lib/validations/rea";
 import {
   LaunchpadReaIngestSection,
   LaunchpadReaSearchSection,
 } from "./LaunchpadReaPanel";
 
 const ICON_SIZE_MD = 16;
+const ICON_SIZE_SM = 13;
 const STROKE_WIDTH_MONO = 1.85;
 const FONT_WEIGHT_SEMIBOLD = 600;
 const FONT_WEIGHT_MEDIUM = 500;
-const MAX_UPLOAD_BYTES = 1_400_000;
+const MAX_UPLOAD_BYTES = 10_485_760;
+const SHA_PREVIEW_LEN = 12;
+const BYTES_PER_KB = 1024;
+const DEFAULT_LAUNCHPAD_PROJECT_ID = "draft-launchpad";
+const TEXT_SPEC_FILE_PATTERN = /\.(md|txt|json|html|css)$/i;
+const BINARY_BRAND_FILE_PATTERN = /\.(pdf|png|svg|webp)$/i;
 
 const DESIGN_TOOL_CHIPS: ReadonlyArray<{
   id: string;
@@ -51,15 +69,11 @@ const QUICK_CARD_STYLE: React.CSSProperties = {
   gap: "8px",
 };
 
-function readLocalSelectedFile(
+function readTextSpecFile(
   file: File,
   onSelectFile?: (fileName: string, content: string) => void
-) {
+): void {
   if (typeof FileReader === "undefined") return;
-  if (!/\.(md|txt|json|svg|html|css)$/i.test(file.name)) {
-    onSelectFile?.(file.name, `[File: ${file.name}]`);
-    return;
-  }
   const reader = new FileReader();
   reader.onload = () => {
     const content = typeof reader.result === "string" ? reader.result : "";
@@ -67,6 +81,116 @@ function readLocalSelectedFile(
   };
   reader.readAsText(file);
 }
+
+const BrandAssetReceiptCard: React.FC<{
+  result: BrandAssetIngestResponse;
+  onSupplyMissingAsset: (prompt: MissingAssetPrompt, file: File) => void;
+  isUploading: boolean;
+}> = ({ result, onSupplyMissingAsset, isUploading }) => {
+  const { t, locale } = useTranslation();
+  const { formatNumber } = useFormatter({ locale });
+  const shortSha = result.asset.sha256Hex.slice(0, SHA_PREVIEW_LEN);
+  const sizeKb = Math.max(1, Math.round(result.asset.byteSize / BYTES_PER_KB));
+
+  return (
+    <div data-testid="brand-asset-ingest-receipt" style={{ ...QUICK_CARD_STYLE, backgroundColor: "var(--bg-surface)" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+        <span data-testid="brand-asset-sha256-badge" style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD, fontFamily: "var(--font-mono)", padding: "3px 8px", borderRadius: "var(--radius-pill)", backgroundColor: "var(--state-success-soft)", color: "var(--state-success)", border: "1px solid var(--state-success)" }}>
+          <BrandIcon name="shield-check" size={ICON_SIZE_SM} strokeWidth={STROKE_WIDTH_MONO} color="currentColor" />
+          <span>{`${t("specQc.sha256ReceiptLabel", "SHA-256")}: ${shortSha}`}</span>
+        </span>
+        <span style={{ fontSize: "11px", color: "var(--text-secondary)", fontFamily: "var(--font-mono)" }}>
+          {`${result.asset.assetSlot} · ${formatNumber(sizeKb)} ${t("specQc.kbUnit", "KB")}`}
+        </span>
+      </div>
+      <DeclaredModesChipRow modes={result.declaredModes} activeModeId={result.asset.displayModeId} />
+      {result.missingAssetPrompts.length > 0 && (
+        <MissingAssetInquiryList prompts={result.missingAssetPrompts} isUploading={isUploading} onUploadForPrompt={onSupplyMissingAsset} />
+      )}
+    </div>
+  );
+};
+
+const DeclaredModesChipRow: React.FC<{
+  modes: DeclaredDisplayMode[];
+  activeModeId?: string;
+}> = ({ modes, activeModeId }) => {
+  const { t, locale } = useTranslation();
+  const { formatNumber } = useFormatter({ locale });
+
+  return (
+    <div data-testid="brand-declared-modes-matrix" style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+      <span style={{ fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-secondary)" }}>
+        {`${t("specQc.declaredModesLabel", "Chế độ hiển thị khai báo")} (${formatNumber(modes.length)}):`}
+      </span>
+      {modes.map((mode) => {
+        const isCurrent = mode.id === activeModeId;
+        return (
+          <span
+            key={mode.id}
+            data-testid={`brand-mode-chip-${mode.id}`}
+            style={{
+              fontSize: "11px",
+              fontWeight: FONT_WEIGHT_MEDIUM,
+              padding: "2px 8px",
+              borderRadius: "var(--radius-pill)",
+              border: isCurrent ? "1px solid var(--action-primary)" : "1px solid var(--border-default)",
+              backgroundColor: isCurrent ? "var(--bg-selected)" : "var(--bg-workspace)",
+              color: isCurrent ? "var(--action-primary)" : "var(--text-primary)",
+            }}
+          >
+            {mode.label}
+          </span>
+        );
+      })}
+    </div>
+  );
+};
+
+const MissingAssetInquiryList: React.FC<{
+  prompts: MissingAssetPrompt[];
+  isUploading: boolean;
+  onUploadForPrompt: (prompt: MissingAssetPrompt, file: File) => void;
+}> = ({ prompts, isUploading, onUploadForPrompt }) => {
+  const { t, locale } = useTranslation();
+  const { formatNumber } = useFormatter({ locale });
+
+  return (
+    <div data-testid="brand-missing-asset-prompts" style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+      <span style={{ fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--state-warning)" }}>
+        {`${t("specQc.missingAssetInquiryTitle", "Tài sản thương hiệu còn thiếu theo chế độ")} (${formatNumber(prompts.length)})`}
+      </span>
+      {prompts.map((item) => (
+        <div
+          key={`${item.displayModeId}-${item.assetSlot}`}
+          data-testid={`missing-asset-prompt-${item.displayModeId}-${item.assetSlot}`}
+          style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "8px 10px", borderRadius: "var(--radius-sm)", border: "1px dashed var(--state-warning)", backgroundColor: "var(--state-warning-soft)" }}
+        >
+          <div style={{ display: "flex", flexDirection: "column", gap: "2px", minWidth: 0 }}>
+            <span style={{ fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>
+              {`${item.displayModeId} · ${item.assetSlot}`}
+            </span>
+            <span style={{ fontSize: "11px", color: "var(--text-secondary)" }}>{item.prompt}</span>
+          </div>
+          <label style={{ padding: "4px 8px", fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD, borderRadius: "var(--radius-xs)", border: "1px solid var(--action-primary)", backgroundColor: "var(--bg-surface)", color: "var(--action-primary)", cursor: isUploading ? "wait" : "pointer", whiteSpace: "nowrap" }}>
+            <input
+              type="file"
+              accept=".pdf,.png,.svg,.webp"
+              disabled={isUploading}
+              data-testid={`missing-asset-upload-${item.displayModeId}-${item.assetSlot}`}
+              onChange={(ev) => {
+                const nextFile = ev.target.files?.[0];
+                if (nextFile) onUploadForPrompt(item, nextFile);
+              }}
+              style={{ position: "absolute", width: "1px", height: "1px", opacity: 0, overflow: "hidden" }}
+            />
+            {t("specQc.supplyMissingAssetBtn", "Bổ sung tệp")}
+          </label>
+        </div>
+      ))}
+    </div>
+  );
+};
 
 const LocalFolderCard: React.FC<{
   localFolderPath: string;
@@ -88,63 +212,157 @@ const LocalFolderCard: React.FC<{
   };
 
   return (
-    <div style={QUICK_CARD_STYLE}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
-        <span style={{ fontSize: "12px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)", display: "inline-flex", alignItems: "center", gap: "6px" }}>
-          <BrandIcon name="folder" size={ICON_SIZE_MD} strokeWidth={STROKE_WIDTH_MONO} color="var(--action-primary)" />
-          <span>{t("launchpad.localFolderTitle", "Thư mục trên máy")}</span>
-        </span>
-        <button type="button" disabled={pickingFolder} data-testid="launchpad-pick-folder-btn" onClick={() => void handlePickNativeFolder()} style={{ padding: "4px 9px", fontSize: "11px", fontWeight: FONT_WEIGHT_MEDIUM, borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", color: "var(--text-primary)", cursor: "pointer" }}>
+    <div data-testid="launchpad-local-folder-card" style={{ ...QUICK_CARD_STYLE, backgroundColor: "var(--bg-surface)", border: "1.5px solid var(--action-primary)" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+          <span style={{ fontSize: "12.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)", display: "inline-flex", alignItems: "center", gap: "6px" }}>
+            <BrandIcon name="folder" size={ICON_SIZE_MD} strokeWidth={STROKE_WIDTH_MONO} color="var(--action-primary)" />
+            <span>{t("launchpad.localFolderStepTitle", "1. Chọn hoặc tạo thư mục dự án trên máy")}</span>
+          </span>
+          <span style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+            {t("launchpad.localFolderHint", "Tất cả tệp giao diện và đặc tả sẽ được lưu trực tiếp tại thư mục này.")}
+          </span>
+        </div>
+        <button type="button" disabled={pickingFolder} data-testid="launchpad-pick-folder-btn" onClick={() => void handlePickNativeFolder()} style={{ padding: "6px 12px", fontSize: "11.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, borderRadius: "var(--radius-xs)", border: "1px solid var(--action-primary)", backgroundColor: "var(--bg-selected)", color: "var(--action-primary)", cursor: "pointer", whiteSpace: "nowrap" }}>
           {t("launchpad.pickFolderBtn", "Chọn thư mục")}
         </button>
       </div>
-      <input data-testid="launchpad-local-folder-input" type="text" placeholder={t("launchpad.localFolderPlaceholder", "~/Projects/du-an-moi (chọn hoặc tạo mới)")} value={localFolderPath} onChange={(e) => onChangeFolderPath?.(e.target.value)} style={{ ...FIELD_STYLE, fontSize: "11px", fontFamily: "var(--font-mono)" }} />
+      <input data-testid="launchpad-local-folder-input" type="text" placeholder={t("launchpad.localFolderPlaceholder", "~/Projects/du-an-moi (chọn hoặc tạo mới)")} value={localFolderPath} onChange={(e) => onChangeFolderPath?.(e.target.value)} style={{ ...FIELD_STYLE, fontSize: "11.5px", fontFamily: "var(--font-mono)" }} />
     </div>
   );
 };
 
-export const LaunchpadPrdPanel: React.FC<{
+export interface LaunchpadPrdPanelProps {
+  projectId?: string;
   localFolderPath?: string;
   onChangeFolderPath?: (v: string) => void;
   prdFileName: string | null;
+  declaredModes?: string[];
   onSelectFile?: (fileName: string, content: string) => void;
-}> = ({ localFolderPath = "", onChangeFolderPath, prdFileName, onSelectFile }) => {
-  const { t } = useTranslation();
+  onBrandAssetIngested?: (response: BrandAssetIngestResponse) => void;
+  ingestBrandAssetFn?: (
+    projectId: string,
+    payload: File | BrandAssetIngestInput
+  ) => Promise<BrandAssetIngestResponse>;
+}
+
+function useBrandBinaryUpload(params: {
+  projectId: string;
+  declaredModes?: string[];
+  onSelectFile?: (fileName: string, content: string) => void;
+  onBrandAssetIngested?: (response: BrandAssetIngestResponse) => void;
+  ingestBrandAssetFn?: LaunchpadPrdPanelProps["ingestBrandAssetFn"];
+  genericError: string;
+}) {
+  const [ingestResult, setIngestResult] = useState<BrandAssetIngestResponse | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const uploadBinary = async (file: File, overrides?: { assetSlot?: string; displayModeId?: string }) => {
+    setIsUploading(true);
+    setUploadError(null);
+    try {
+      const uploader = params.ingestBrandAssetFn ?? ((pid, input) => apiBrandAssets.ingestBrandAsset(pid, input));
+      const response = await uploader(params.projectId, {
+        file,
+        assetSlot: overrides?.assetSlot,
+        displayModeId: overrides?.displayModeId,
+        declaredModes: params.declaredModes,
+      });
+      setIngestResult(response);
+      params.onBrandAssetIngested?.(response);
+      const shortSha = response.asset.sha256Hex.slice(0, SHA_PREVIEW_LEN);
+      params.onSelectFile?.(file.name, `${response.asset.relativePath} (sha256:${shortSha})`);
+    } catch (err) {
+      setUploadError(err instanceof Error && err.message ? err.message : params.genericError);
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  return { ingestResult, isUploading, uploadError, setUploadError, uploadBinary };
+}
+
+function resolveDropzoneTitle(
+  isUploading: boolean,
+  prdFileName: string | null,
+  t: (k: string, fb?: string) => string
+): string {
+  if (isUploading) return t("specQc.brandUploading", "Đang kiểm tra & băm SHA-256...");
+  if (prdFileName) return `${t("launchpad.selectedFilePrefix", "Đã chọn:")} ${prdFileName}`;
+  return t("launchpad.localFileTitle", "Chọn tệp từ máy");
+}
+
+const LaunchpadFileDropzone: React.FC<{
+  isUploading: boolean;
+  prdFileName: string | null;
+  onFileChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+}> = ({ isUploading, prdFileName, onFileChange }) => {
+  const { t } = useTranslation();
+  const titleText = resolveDropzoneTitle(isUploading, prdFileName, t);
+  return (
+    <label data-ff-id="cas-file-dropzone" data-testid="launchpad-prd-dropzone" style={{ ...QUICK_CARD_STYLE, borderStyle: "dashed", cursor: isUploading ? "wait" : "pointer", justifyContent: "center" }}>
+      <input data-testid="launchpad-prd-file-input" type="file" disabled={isUploading} accept=".csv,.tsv,.xlsx,.fig,.zip,.pen,.wire,.md,.txt,.pdf,.json,.png,.svg,.webp" onChange={onFileChange} style={{ position: "absolute", width: "1px", height: "1px", opacity: 0, overflow: "hidden" }} />
+      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+        <BrandIcon name="upload" size={ICON_SIZE_MD} strokeWidth={STROKE_WIDTH_MONO} color="var(--action-primary)" />
+        <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+          <span style={{ fontSize: "12px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>{titleText}</span>
+          <span style={{ fontSize: "10.5px", color: "var(--text-muted)" }}>
+            {t("specQc.brandDropPrompt", ".pdf, .png, .svg, .webp, .md hoặc tài liệu thương hiệu")}
+          </span>
+        </div>
+      </div>
+    </label>
+  );
+};
+
+export const LaunchpadPrdPanel: React.FC<LaunchpadPrdPanelProps> = (props) => {
+  const { t } = useTranslation();
+  const upload = useBrandBinaryUpload({
+    projectId: props.projectId ?? DEFAULT_LAUNCHPAD_PROJECT_ID,
+    declaredModes: props.declaredModes,
+    onSelectFile: props.onSelectFile,
+    onBrandAssetIngested: props.onBrandAssetIngested,
+    ingestBrandAssetFn: props.ingestBrandAssetFn,
+    genericError: t("specQc.brandIngestError", "Không thể tải tệp tài sản thương hiệu."),
+  });
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > MAX_UPLOAD_BYTES) {
-      setUploadError(t("rea.uploadTooLarge", "Tệp vượt quá giới hạn tải lên 1,4 MB."));
+      upload.setUploadError(t("specQc.brandUploadTooLarge", "Tệp vượt quá giới hạn tải lên cho phép."));
       return;
     }
-    setUploadError(null);
-    readLocalSelectedFile(file, onSelectFile);
+    upload.setUploadError(null);
+    if (TEXT_SPEC_FILE_PATTERN.test(file.name) && !BINARY_BRAND_FILE_PATTERN.test(file.name)) {
+      readTextSpecFile(file, props.onSelectFile);
+      return;
+    }
+    void upload.uploadBinary(file);
   };
 
   return (
     <div data-testid="launchpad-panel-prd" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px" }}>
-        <LocalFolderCard localFolderPath={localFolderPath} onChangeFolderPath={onChangeFolderPath} />
-        <label data-ff-id="cas-file-dropzone" data-testid="launchpad-prd-dropzone" style={{ ...QUICK_CARD_STYLE, borderStyle: "dashed", cursor: "pointer", justifyContent: "center" }}>
-          <input data-testid="launchpad-prd-file-input" type="file" accept=".csv,.tsv,.xlsx,.fig,.zip,.pen,.wire,.md,.txt,.pdf,.json,.png,.svg" onChange={handleFileChange} style={{ position: "absolute", width: "1px", height: "1px", opacity: 0, overflow: "hidden" }} />
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <BrandIcon name="upload" size={ICON_SIZE_MD} strokeWidth={STROKE_WIDTH_MONO} color="var(--action-primary)" />
-            <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
-              <span style={{ fontSize: "12px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>
-                {prdFileName ? `${t("launchpad.selectedFilePrefix", "Đã chọn:")} ${prdFileName}` : t("launchpad.localFileTitle", "Chọn tệp từ máy")}
-              </span>
-              <span style={{ fontSize: "10.5px", color: "var(--text-muted)" }}>
-                {t("launchpad.dropPrdPrompt", ".md, .pdf, .fig, .zip, ảnh hoặc tài liệu")}
-              </span>
-            </div>
-          </div>
-        </label>
+      <LocalFolderCard localFolderPath={props.localFolderPath ?? ""} onChangeFolderPath={props.onChangeFolderPath} />
+      <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+        <span style={{ fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-secondary)" }}>
+          {t("launchpad.optionalAttachStepTitle", "2. Đính kèm tài liệu mô tả / bộ nhận diện sẵn có (tùy chọn)")}
+        </span>
+        <LaunchpadFileDropzone isUploading={upload.isUploading} prdFileName={props.prdFileName} onFileChange={handleFileChange} />
       </div>
-      {uploadError && (
+      {upload.ingestResult && (
+        <BrandAssetReceiptCard
+          result={upload.ingestResult}
+          isUploading={upload.isUploading}
+          onSupplyMissingAsset={(prompt, file) =>
+            void upload.uploadBinary(file, { assetSlot: prompt.assetSlot, displayModeId: prompt.displayModeId })
+          }
+        />
+      )}
+      {upload.uploadError && (
         <div role="alert" data-testid="launchpad-local-upload-error" style={{ fontSize: "11px", color: "var(--state-danger)", padding: "6px 10px", borderRadius: "var(--radius-sm)", backgroundColor: "var(--state-danger-soft)", border: "1px solid var(--state-danger)" }}>
-          {uploadError}
+          {upload.uploadError}
         </div>
       )}
     </div>

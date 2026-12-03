@@ -6,6 +6,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createTournamentApiClient, TournamentApiError } from "../../api/tournament";
 import {
+  BriefAnchorContractSchema,
+  CreativeLaneSchema,
+  InteractiveQcSummarySchema,
+  StartTournamentDataSchema,
   type CrystallizeResponse,
   type ListTournamentRunsResponse,
   type SelectTournamentVariantRequest,
@@ -13,6 +17,11 @@ import {
   type StartTournamentData,
   type StartTournamentResponse,
 } from "../../lib/validations/tournament";
+import {
+  QcRunRequestSchema,
+  QcRunResponseDataSchema,
+} from "../../lib/validations/visual-qc";
+import { buildByteZeroBridgeScript } from "../flow/utils/html-sandbox-bridge";
 import { setGlobalLocale } from "../../hooks/useTranslation";
 import { extractDonorVisualZones } from "./CrossVariantZonePickerModal";
 import { DesignTournamentArenaPanel } from "./DesignTournamentArenaPanel";
@@ -875,5 +884,126 @@ describe("Story 10.3 DesignTournamentStudioDrawer (StudioDrawerShell [5.26])", (
     fireEvent.click(suggestBtn);
     const subChatInput = screen.getByTestId("studio-subchat-input") as HTMLTextAreaElement;
     expect(document.activeElement).toBe(subChatInput);
+  });
+});
+
+describe("Story 16.1 Combinatorial Tournament Zod Contracts & Sandbox Motion Parity", () => {
+  it("validates CreativeLaneSchema, BriefAnchorContractSchema, InteractiveQcSummarySchema, and variant lane fields", () => {
+    expect(CreativeLaneSchema.parse("MONUMENTAL_CLARITY")).toBe("MONUMENTAL_CLARITY");
+    expect(CreativeLaneSchema.parse("LIVING_GENUI")).toBe("LIVING_GENUI");
+    expect(CreativeLaneSchema.parse("KINETIC_CHOREOGRAPHY")).toBe("KINETIC_CHOREOGRAPHY");
+    expect(CreativeLaneSchema.parse("WILDCARD_MOONSHOT")).toBe("WILDCARD_MOONSHOT");
+    expect(() => CreativeLaneSchema.parse("GENERIC_TEMPLATE")).toThrow();
+
+    const anchor = BriefAnchorContractSchema.parse({
+      primaryGoal: "Ship interactive workflow builder",
+      requiredEntities: ["Workflow Canvas", "Deploy"],
+      forbiddenDriftTokens: ["Crypto Casino"],
+    });
+    expect(anchor.requiredEntities).toHaveLength(2);
+
+    const qc = InteractiveQcSummarySchema.parse({
+      linterPassed: false,
+      probeStatus: "FAILED_DEAD_CONTROL",
+      controlsProbed: 4,
+      reducedMotionChecked: true,
+      navigationIntercepted: false,
+      timedOut: false,
+      elapsedMs: 145,
+      defects: [
+        {
+          selector: "button[data-cowok-modal-open='missing']",
+          controlKind: "modal-open",
+          code: "UNPAIRED_TARGET",
+          remediationHint: "Add matching [data-cowok-modal='missing'] container",
+        },
+      ],
+    });
+    expect(qc.probeStatus).toBe("FAILED_DEAD_CONTROL");
+    expect(qc.reducedMotionChecked).toBe(true);
+    expect(qc.elapsedMs).toBe(145);
+
+    const qcReq = QcRunRequestSchema.parse({
+      projectId: PROJECT_ID,
+      targetId: "screen-1",
+      probeReducedMotion: true,
+      probeObservations: [
+        {
+          selector: "#btn-1",
+          controlKind: "button",
+          transitioned: true,
+          ariaOrDomChanged: true,
+        },
+      ],
+    });
+    expect(qcReq.probeReducedMotion).toBe(true);
+    expect(qcReq.probeObservations).toHaveLength(1);
+
+    const qcResp = QcRunResponseDataSchema.parse({
+      qcRunId: "qc-1",
+      projectId: PROJECT_ID,
+      targetKind: "APP_SCREEN",
+      targetId: "screen-1",
+      layoutSha1: "a".repeat(40),
+      viewports: [1440],
+      verdict: "PASS",
+      p0Count: 0,
+      p1Count: 0,
+      ssimScore: null,
+      issues: [],
+      autofixAttempt: 0,
+      maxAutofixAttempts: 3,
+      cacheHit: false,
+      usedFallback: false,
+      rulesEvaluated: 10,
+      breakerStatus: {
+        isOpen: false,
+        consecutiveCrashes: 0,
+        totalCrashes: 0,
+        totalRestarts: 0,
+      },
+      interactiveQc: qc,
+      createdAt: 1764000000000,
+    });
+    expect(qcResp.interactiveQc?.elapsedMs).toBe(145);
+
+    const run = buildSampleRun();
+    run.variants[0] = {
+      ...run.variants[0]!,
+      creativeLane: "MONUMENTAL_CLARITY",
+      briefAnchorPassed: true,
+    };
+    const parsedRun = StartTournamentDataSchema.parse(run);
+    expect(parsedRun.variants[0]?.creativeLane).toBe("MONUMENTAL_CLARITY");
+  });
+
+  it("emits 100% motion parity handlers in html-sandbox-bridge.ts for scrubber, play, pricing, modal, parallax, magnetic, and @media print", () => {
+    const scriptHtml = buildByteZeroBridgeScript({
+      epoch: 1,
+      bootSecret: Buffer.alloc(16, 0xab).toString("hex"),
+      artifactSha256: SHA_A,
+      domAnchorHash: "abcd1234",
+      parentOrigin: "http://127.0.0.1:4172",
+    });
+
+    for (const expected of [
+      "hyperframes-play",
+      "hyperframes-scrubber",
+      "ArrowLeft",
+      "ArrowRight",
+      "beforeprint",
+      "@media print",
+      "data-cowok-price-annual",
+      "data-cowok-billing-label",
+      "data-cowok-modal-open",
+      "modal-close",
+      "parallax",
+      "magnetic",
+      "constellation",
+      "__cowokUpdateScrollMotion",
+      "__cowokCanvasResumeFns",
+    ]) {
+      expect(scriptHtml).toContain(expected);
+    }
   });
 });

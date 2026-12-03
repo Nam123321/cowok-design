@@ -9,6 +9,20 @@ const MAX_METHOD_LEN = 128;
 const MAX_LIMIT = 200;
 const DEFAULT_LIMIT = 50;
 
+type JsonPrimitive = string | number | boolean | null;
+type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
+
+const JsonValueSchema: z.ZodType<JsonValue, z.ZodTypeDef, unknown> = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.array(JsonValueSchema),
+    z.record(z.string(), JsonValueSchema),
+  ])
+);
+
 export const McpPermissionTierSchema = z.enum([
   "READ_ONLY",
   "INSPECT",
@@ -166,10 +180,10 @@ export const McpJsonRpcRequestSchema = z
     jsonrpc: z.literal("2.0"),
     id: z.union([z.string(), z.number(), z.null()]).optional(),
     method: z.string().trim().min(1).max(MAX_METHOD_LEN),
-    params: z.record(z.string(), z.unknown()).optional(),
+    params: z.record(z.string(), JsonValueSchema).optional(),
   })
   .strict();
-export type McpJsonRpcRequest = z.infer<typeof McpJsonRpcRequestSchema>;
+export type McpJsonRpcRequest = z.input<typeof McpJsonRpcRequestSchema>;
 
 export const McpJsonRpcErrorSchema = z.object({
   code: z.number().int(),

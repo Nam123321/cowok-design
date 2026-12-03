@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiVersionSnapshot } from "../../../api/version-snapshot";
 import { useTranslation } from "../../../hooks/useTranslation";
-import { DEFAULT_FLOW_PROJECT_ID } from "../constants";
 import { toManagedSlug } from "./useProjectTrashAndBrowse";
 import type { ChatSession } from "../types";
 import { extractFolderBasename, generateUniqueSessionTitle } from "../utils/session-defaults";
@@ -110,12 +109,25 @@ export function useNewConvoDialogState(props: NewConversationModalProps) {
   const [sourceType, setSourceType] = useState<ProjectSourceType | null>(null);
   const [newProjectName, setNewProjectName] = useState("");
   const [projectNameTouched, setProjectNameTouched] = useState(false);
-  const [managedSlug, setManagedSlug] = useState("cowok-project");
+  const [managedSlug, setManagedSlug] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
   const [localFolderPath, setLocalFolderPath] = useState("");
   const [githubRepoUrl, setGithubRepoUrl] = useState("");
   const [isDaemonPickerOpen, setIsDaemonPickerOpen] = useState(false);
   const [pickerInitialTab, setPickerInitialTab] = useState<"managed" | "browse">("browse");
+
+  useEffect(() => {
+    if (!props.isOpen) return;
+    setSourceType(null);
+    setLocalFolderPath("");
+    setManagedSlug("");
+    setNewProjectName("");
+    setGithubRepoUrl("");
+    setProjectNameTouched(false);
+    setSlugTouched(false);
+    setSelectedProjectIdOverride(null);
+    setIsDaemonPickerOpen(false);
+  }, [props.isOpen]);
 
   const selectedProjectId =
     (selectedProjectIdOverride && props.projects.some((p) => p.id === selectedProjectIdOverride)
@@ -123,7 +135,7 @@ export function useNewConvoDialogState(props: NewConversationModalProps) {
       : undefined) ||
     props.activeProjectId ||
     props.projects[0]?.id ||
-    DEFAULT_FLOW_PROJECT_ID;
+    "";
 
   const selectedProjectObj = props.projects.find((p) => p.id === selectedProjectId) ?? props.projects[0];
   const selectedProjectName = selectedProjectObj?.name || "cowok-design";

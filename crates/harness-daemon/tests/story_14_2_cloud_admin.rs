@@ -1,3 +1,4 @@
+#![cfg(feature = "cloud-control-plane")]
 // @story 14.2
 // @implements AC-01, AC-02, AC-03, AC-04, AC-05 (Integration & Security Tests for Cloud Control Plane Ingestion, OIDC+MFA+4-Role RBAC, 2-Way Helpdesk, Feature Clusters, Funnel & Crash Center)
 use std::sync::Arc;
@@ -27,6 +28,7 @@ struct CloudTestHarness {
     _dir: tempfile::TempDir,
     pool: SqlitePool,
     daemon_nonce: String,
+    auth: Arc<harness_daemon::daemon_auth::DaemonAuthState>,
     app: Router,
 }
 
@@ -41,11 +43,13 @@ fn setup_cloud_harness_with_limiter(limiter: Arc<IngestRateLimiter>) -> CloudTes
     let registry = Arc::new(SpecRegistry::new(pool.clone()));
     let state = DaemonAppState::new(registry, "127.0.0.1".to_string(), 4172);
     let daemon_nonce = state.auth.daemon_nonce.clone();
+    let auth = state.auth.clone();
     let app = cloud_admin_router_with_limiter(limiter).with_state(state);
     CloudTestHarness {
         _dir: dir,
         pool,
         daemon_nonce,
+        auth,
         app,
     }
 }
@@ -958,6 +962,40 @@ async fn it_14_2_stage3_d01_oidc_auth_privilege_escalation_and_mfa_enforced() {
     .await;
     assert_eq!(st_up, StatusCode::FORBIDDEN, "body={body_up}");
     assert_eq!(body_up["error"]["code"], "RBAC_FORBIDDEN");
+
+    // 6. Low-privilege local "viewer" session token MUST NEVER mint a SUPER_ADMIN session -> 403
+    let viewer_tok = "cwk_sess_142_viewer:viewer";
+    h.auth.insert_session(
+        viewer_tok.to_string(),
+        harness_daemon::daemon_auth::FlowPrincipal {
+            tenant_id: "tenant-viewer".to_string(),
+            user_id: "viewer-user".to_string(),
+            role: "viewer".to_string(),
+        },
+        Utc::now().timestamp() + 3600,
+    );
+    let (st_viewer, body_viewer) = send_json(
+        &h.app,
+        Method::POST,
+        "/v1/admin/auth/session",
+        None,
+        &[("x-cowok-session-token", viewer_tok)],
+        Some(json!({
+            "oidcProvider": "google",
+            "subject": "sub_sup",
+            "email": "sup@cowok.design",
+            "role": "SUPER_ADMIN",
+            "mfaVerified": true,
+            "mfaCode": DEFAULT_DEV_MFA_CODE
+        })),
+    )
+    .await;
+    assert_eq!(
+        st_viewer,
+        StatusCode::FORBIDDEN,
+        "viewer must be rejected 403: {body_viewer}"
+    );
+    assert_eq!(body_viewer["error"]["code"], "RBAC_FORBIDDEN");
 }
 
 #[tokio::test]

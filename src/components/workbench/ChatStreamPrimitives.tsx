@@ -5,6 +5,7 @@ import { BrandIcon } from "@/components/ui/BrandIcon";
 import { useTranslation } from "@/hooks/useTranslation";
 import { VaultReceiptCard } from "@/features/chat-vault/VaultReceiptCard";
 import type { VaultReceiptDto } from "@/lib/validations/chat-vault";
+import { ChatMessageProse } from "./ChatMessageProse";
 
 export interface SdiClarificationCardData {
   intentId: string;
@@ -24,11 +25,7 @@ export interface ChatMessage {
   sdiClarification?: SdiClarificationCardData;
 }
 
-export const AVAILABLE_CHAT_MODELS = [
-  { id: "cowok-swarm", label: "Cowok Swarm · High" },
-  { id: "claude-37", label: "Claude 3.7 Sonnet" },
-  { id: "gemini-25", label: "Gemini 2.5 Pro" },
-];
+export const AVAILABLE_CHAT_MODELS: Array<{ id: string; label: string }> = [];
 
 const FORK_ICON_SIZE = 11;
 const WEIGHT_SEMIBOLD = 600;
@@ -107,7 +104,7 @@ export const ChatStreamItem: React.FC<{
       <div style={{ alignSelf: "flex-end", maxWidth: "86%", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
           <ForkFromTurnButton msg={msg} onForkFromMessage={onForkFromMessage} />
-          <div className="chat-human-bubble" data-testid="chat-human-bubble" style={{ backgroundColor: "var(--human-soft)", color: "var(--text-primary)", border: "1px solid var(--human-border)", padding: "8px 12px", borderRadius: "12px 12px 2px 12px", fontSize: "12.5px", lineHeight: "1.5", wordBreak: "break-word" }}>
+          <div className="chat-human-bubble" data-testid="chat-human-bubble" style={{ backgroundColor: "var(--human-soft)", color: "var(--text-primary)", border: "1px solid var(--human-border)", padding: "8px 12px", borderRadius: "12px 12px 2px 12px", fontSize: "12.5px", lineHeight: "1.5", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
             {msg.text}
           </div>
         </div>
@@ -123,7 +120,9 @@ export const ChatStreamItem: React.FC<{
         <span style={{ fontFamily: "var(--font-mono)", fontSize: "10px" }}>{msg.timestamp}</span>
         <span style={{ marginLeft: "auto" }}><ForkFromTurnButton msg={msg} onForkFromMessage={onForkFromMessage} /></span>
       </div>
-      <div style={{ paddingLeft: "2px" }}>{msg.text}</div>
+      <div style={{ paddingLeft: "2px" }}>
+        <ChatMessageProse text={msg.text} />
+      </div>
       {msg.vaultReceipt && <VaultReceiptCard receipt={msg.vaultReceipt} onReplace={onReplaceVaultReceipt} onRevoke={onRevokeVaultReceipt} />}
       {msg.sdiClarification && <SdiClarificationBox sdi={msg.sdiClarification} onSelectSdiVariant={onSelectSdiVariant} />}
     </div>

@@ -11,8 +11,12 @@ import {
   type NormalizeChartSourceResponse,
   NormalizeChartSourceRequestSchema,
 } from "../../../lib/validations/deck-generation";
+import { apiBotFleet, BotFleetApiError } from "../../../api/bot-fleet";
 import * as deckGenApi from "../../../api/deck-generation";
+import { apiPresentation } from "../../../api/presentation";
+import { apiWorkbenchPersistence, WorkbenchPersistenceApiError } from "../../../api/workbench-persistence";
 import { DeckCsvGeneratorModal } from "../components/DeckCsvGeneratorModal";
+import { useDeckStudioController } from "../components/dashboard-studio/useDeckStudioController";
 import { FloatingSlideCopilot } from "../components/FloatingSlideCopilot";
 import { SlideAspectAndZoomControls } from "../components/HtmlPreviewSlideControls";
 import { createEmptyCopilotLease } from "../hooks/useSlideCopilotHelpers";
@@ -537,5 +541,211 @@ describe("Story 06.5 — Option D v2 Chart & Dashboard Studio (Data Storytelling
     fireEvent.click(screen.getByTestId("studio-embed-slide-btn"));
     expect(onEmbedIntoActiveSlide).toHaveBeenCalledWith(expect.stringContaining('data-audience="ceo"'), expect.any(String));
     expect(onSyncToMainChat).toHaveBeenCalledWith(expect.stringContaining("[Dashboard Studio]"));
+  });
+
+  it("UT-11: hydrates SQLite chart draft on UUID project, debounces OCC PUT by 500ms & recovers from 409 STALE_REVISION", async () => {
+    const projectUuid = "22222222-2222-4222-8222-222222222222";
+    const getDraftSpy = vi.spyOn(apiWorkbenchPersistence, "getChartDraft").mockResolvedValueOnce({
+      projectId: projectUuid,
+      draftKey: "default",
+      draft: {
+        projectId: projectUuid,
+        draftKey: "default",
+        payload: {
+          title: "Saved SQLite Revenue Report",
+          chartType: "line",
+          targetValue: 1500,
+        },
+        revision: 3,
+        updatedAt: Date.now(),
+      },
+    });
+    const putDraftSpy = vi
+      .spyOn(apiWorkbenchPersistence, "putChartDraft")
+      .mockRejectedValueOnce(
+        new WorkbenchPersistenceApiError(
+          409,
+          "STALE_REVISION",
+          "Expected chart draft revision Some(3), actual revision is 4"
+        )
+      )
+      .mockResolvedValueOnce({
+        projectId: projectUuid,
+        draftKey: "default",
+        draft: {
+          projectId: projectUuid,
+          draftKey: "default",
+          payload: { title: "Saved SQLite Revenue Report", chartType: "pie" },
+          revision: 5,
+          updatedAt: Date.now(),
+        },
+      });
+    getDraftSpy.mockResolvedValueOnce({
+      projectId: projectUuid,
+      draftKey: "default",
+      draft: {
+        projectId: projectUuid,
+        draftKey: "default",
+        payload: { title: "Saved SQLite Revenue Report", chartType: "line" },
+        revision: 4,
+        updatedAt: Date.now(),
+      },
+    });
+
+    render(<DeckCsvGeneratorModal isOpen={true} projectId={projectUuid} onClose={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(getDraftSpy).toHaveBeenCalledWith(projectUuid, "default");
+      expect(screen.getByTestId("studio-canvas-title").textContent).toBe("Saved SQLite Revenue Report");
+      expect(screen.getByTestId("studio-svg-line")).toBeTruthy();
+    });
+
+    // Mutate chart type -> debounced 500ms PUT with expectedRevision=3 -> 409 -> syncs revision 4 -> retries PUT
+    fireEvent.click(screen.getByTestId("studio-chart-picker-btn"));
+    fireEvent.click(screen.getByTestId("studio-chart-type-pie"));
+
+    expect(putDraftSpy).not.toHaveBeenCalled();
+    await waitFor(
+      () => {
+        expect(putDraftSpy).toHaveBeenCalledTimes(2);
+      },
+      { timeout: 1500 }
+    );
+    expect(putDraftSpy.mock.calls[0][2].expectedRevision).toBe(3);
+    expect(putDraftSpy.mock.calls[1][2].expectedRevision).toBe(4);
+  });
+
+  it("UT-12: routes Dashboard Studio natural-language Sub-Chat to real bot-fleet or slide copilot and shows honest errors", async () => {
+    const projectUuid = "33333333-3333-4333-8333-333333333333";
+    vi.spyOn(apiWorkbenchPersistence, "getChartDraft").mockResolvedValue({
+      projectId: projectUuid,
+      draftKey: "default",
+      draft: null,
+    });
+    vi.spyOn(apiWorkbenchPersistence, "putChartDraft").mockResolvedValue({
+      projectId: projectUuid,
+      draftKey: "default",
+      draft: { projectId: projectUuid, draftKey: "default", payload: {}, revision: 1, updatedAt: Date.now() },
+    });
+    const fleetSpy = vi
+      .spyOn(apiBotFleet, "execute")
+      .mockResolvedValueOnce({
+        ok: true,
+        requestId: "req-studio-ai-1",
+        data: {
+          executionId: "exec-studio-1",
+          mode: "byok",
+          adapterId: null,
+          providerId: "gemini",
+          modelId: "gemini-2.5-pro",
+          normalizedContent: "Direct leads Q4 with +20% momentum while Organic lags target.",
+          extractedJson: null,
+          ansiSequencesStripped: 0,
+          jsonBlocksExtracted: 0,
+          svgViewboxesInjected: 0,
+          cooldownApplied: false,
+          failoverProviders: [],
+          pgidReaped: false,
+          timedOut: false,
+          durationMs: 88,
+          executedAt: Date.now(),
+        },
+      })
+      .mockRejectedValueOnce(
+        new BotFleetApiError(503, "NO_PROVIDER_CONFIGURED", "No AI provider configured")
+      );
+
+    render(<DeckCsvGeneratorModal isOpen={true} projectId={projectUuid} onClose={vi.fn()} />);
+
+    // Natural language prompt -> dispatches real bot-fleet execute (no fake ack!)
+    fireEvent.change(screen.getByTestId("studio-subchat-input"), {
+      target: { value: "Viết nhận xét điều hành về rủi ro tập trung doanh thu" },
+    });
+    fireEvent.click(screen.getByTestId("studio-subchat-send-btn"));
+
+    await waitFor(() => {
+      expect(fleetSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("studio-subchat-messages").textContent).toContain(
+        "Direct leads Q4 with +20% momentum"
+      );
+    });
+    expect(screen.getByTestId("studio-subchat-messages").textContent).not.toContain(
+      "Đã ghi nhận yêu cầu"
+    );
+
+    // Respect AgentChatComposer 250ms send dedup window between consecutive sends
+    await new Promise((r) => setTimeout(r, 270));
+
+    // Provider error -> honest localized error in sub-chat
+    fireEvent.change(screen.getByTestId("studio-subchat-input"), {
+      target: { value: "Đề xuất 2 hành động Q1" },
+    });
+    fireEvent.click(screen.getByTestId("studio-subchat-send-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("studio-subchat-messages").textContent).toContain("Settings");
+    });
+
+    // When (projectId, deckId, slideUid) are provided -> dispatches real presentation copilot endpoint
+    const copilotSpy = vi.spyOn(apiPresentation, "dispatchSlideCopilot").mockResolvedValueOnce({
+      jobId: "job-cop-99",
+      slideUid: SLIDE_UID_1,
+      targetFfId: "viz-kpi-primary",
+      compositeScopeKey: `${projectUuid}::studio::${SLIDE_UID_1}`,
+      status: "RUNNING",
+      fencingToken: 7,
+      queuePosition: 0,
+      leaseTtlMs: 60_000,
+      leaseExpiresAtMs: Date.now() + 60_000,
+      activeGlobalSlots: 1,
+    });
+
+    const CopilotHarness: React.FC = () => {
+      const ctrl = useDeckStudioController({
+        isOpen: true,
+        projectId: projectUuid,
+        deckId: "deck-99",
+        slideUid: SLIDE_UID_1,
+        aspectRatio: "16:9",
+        onClose: vi.fn(),
+      });
+      return (
+        <div>
+          <button
+            type="button"
+            data-testid="trigger-copilot-subchat"
+            onClick={() => {
+              ctrl.setSubChatInput("Tóm tắt câu chuyện điều hành cho slide");
+            }}
+          >
+            Set
+          </button>
+          <button
+            type="button"
+            data-testid="send-copilot-subchat"
+            onClick={() => ctrl.handleSubChatSend()}
+          >
+            Send
+          </button>
+          <div data-testid="copilot-harness-msgs">
+            {ctrl.messages.map((m) => m.text).join(" | ")}
+          </div>
+        </div>
+      );
+    };
+
+    render(<CopilotHarness />);
+    fireEvent.click(screen.getByTestId("trigger-copilot-subchat"));
+    fireEvent.click(screen.getByTestId("send-copilot-subchat"));
+
+    await waitFor(() => {
+      expect(copilotSpy).toHaveBeenCalledWith(
+        { projectId: projectUuid, deckId: "deck-99", slideUid: SLIDE_UID_1 },
+        expect.objectContaining({
+          targetFfId: "viz-kpi-primary",
+          snapshotReadOnly: false,
+        })
+      );
+      expect(screen.getByTestId("copilot-harness-msgs").textContent).toContain("job-cop-99");
+    });
   });
 });

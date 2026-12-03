@@ -18,6 +18,20 @@ export const MAX_ACTIVE_SKILLS = 30;
 export const MAX_ADMIN_AUTHOR_LEN = 120;
 export const MAX_EVENT_NAME_LEN = 128;
 
+type JsonPrimitive = string | number | boolean | null;
+type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
+
+const JsonValueSchema: z.ZodType<JsonValue, z.ZodTypeDef, unknown> = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.array(JsonValueSchema),
+    z.record(z.string(), JsonValueSchema),
+  ])
+);
+
 export const SCREENSHOT_DATA_URL_RE =
   /^data:(?:image\/(png|jpeg|webp)|video\/(mp4|webm));base64,[A-Za-z0-9+/=]+$/;
 
@@ -147,7 +161,7 @@ export const TelemetryEventRequestSchema = z.object({
   channel: DistributionChannelSchema.default("desktop"),
   eventGroup: TelemetryEventGroupSchema,
   eventName: z.string().trim().min(1).max(MAX_EVENT_NAME_LEN),
-  payload: z.record(z.unknown()).default({}),
+  payload: z.record(z.string(), JsonValueSchema).default({}),
 });
 export type TelemetryEventRequest = z.input<typeof TelemetryEventRequestSchema>;
 

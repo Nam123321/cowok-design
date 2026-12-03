@@ -1,0 +1,23 @@
+{
+  "manifest_version": "0.3",
+  "name": "cowok-design",
+  "display_name": "Cowok Design Workbench",
+  "version": "1.0.0",
+  "description": "JIT-first Cognitive Progressive Design Workbench MCP & Craft Kit (6-stage flow, Userflow DAG, Tournament, UX Pattern Lock, Visual QC & Multi-page Handoff).",
+  "author": {
+    "name": "Cowok AI"
+  },
+  "server": {
+    "type": "binary",
+    "entry_point": "cowok-design",
+    "mcp_config": {
+      "command": "cowok-design",
+      "args": ["mcp"],
+      "env": {
+        "COWOK_MCP_PROTOCOL": "2025-11-25"
+      }
+    }
+  },
+  "tools_generated": true,
+  "prompts_generated": true
+}

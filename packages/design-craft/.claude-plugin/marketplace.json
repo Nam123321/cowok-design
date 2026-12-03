@@ -1,0 +1,21 @@
+{
+  "name": "cowok-design-craft-marketplace",
+  "owner": {
+    "name": "Cowok AI",
+    "url": "https://github.com/cowok-ai/design-craft"
+  },
+  "metadata": {
+    "description": "Official standalone marketplace manifest for design-craft (agentskills.io/v1).",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "design-craft",
+      "source": "./",
+      "description": "Cognitive Progressive Design & Presentation Operating Kit with 22 verb-first skills, 16 craft lessons, and 14 portable MCP tools.",
+      "version": "1.0.0",
+      "license": "MIT",
+      "category": "design"
+    }
+  ]
+}

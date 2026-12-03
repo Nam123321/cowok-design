@@ -21,6 +21,7 @@ pub mod registry;
 pub mod reverse_sync;
 pub mod skill_router;
 pub mod sync;
+pub mod version_snapshot_store;
 pub mod watcher;
 pub mod write_actor;
 
@@ -34,6 +35,10 @@ pub use sync::{
     atomic_write_spec_file, compute_sha256_hex, compute_summary_digest, delete_jailed_spec_file,
     read_jailed_spec_bytes, remove_jailed_temp_file, resolve_jailed_spec_path,
     validate_candidate_spec_path,
+};
+pub use version_snapshot_store::{
+    create_sync_snapshot, create_sync_snapshot_in_tx, get_sync_snapshot, CreateSyncSnapshotInput,
+    SyncSnapshotFileEntry, SyncSnapshotRecord, SYNC_SNAPSHOT_ID_PREFIX,
 };
 pub use watcher::SpecWatcher;
 pub use write_actor::{

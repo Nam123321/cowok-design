@@ -64,8 +64,8 @@ async function waitForDaemonHealth(port, childProc, logPath) {
 }
 
 async function runIsolatedE2E() {
-  runStep('Build harness-daemon & cowok-design binaries', 'cargo build --bin harness-daemon --bin cowok-design');
-  runStep('Build production frontend bundle', 'pnpm run build');
+  runStep('Build harness-daemon & cowok-design binaries', 'cargo build --features cloud-control-plane --bin harness-daemon --bin cowok-design');
+  runStep('Build production frontend bundle', 'pnpm run build', { VITE_ENABLE_CLOUD_ADMIN: 'true' });
 
   const tempWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'cowok-e2e-clean-'));
   const daemonPort = process.env.UXUI_OS_DAEMON_PORT || '4179';
@@ -93,6 +93,8 @@ async function runIsolatedE2E() {
       ...process.env,
       UXUI_OS_WORKSPACE_ROOT: tempWorkspace,
       UXUI_OS_DAEMON_PORT: daemonPort,
+      COWOK_DEFAULT_PROJECT_ID: '11111111-1111-4111-8111-111111111111',
+      COWOK_DEMO_SEED: '1',
     },
     stdio: ['ignore', logFd, logFd],
   });
@@ -107,6 +109,8 @@ async function runIsolatedE2E() {
         TARGET_PORT: uiPort,
         UXUI_OS_WORKSPACE_ROOT: tempWorkspace,
         UXUI_OS_DAEMON_PORT: daemonPort,
+        COWOK_DEFAULT_PROJECT_ID: '11111111-1111-4111-8111-111111111111',
+        COWOK_DEMO_SEED: '1',
       }
     );
   } finally {
@@ -126,6 +130,7 @@ async function main() {
   console.log(`🛡️ [preflight-pr] Mode: ${fastMode ? 'FAST (<10s)' : withE2E ? 'FULL + ISOLATED E2E' : 'STANDARD PR PARITY'}`);
 
   runStep('Verify pnpm lockfile parity', 'pnpm install --frozen-lockfile --lockfile-only --ignore-scripts');
+  runStep('Validate Prisma DDL Mirror (ADR-091)', 'npx --yes prisma@7.8.0 validate');
   runStep('Check Rust formatting', 'cargo fmt --all --check');
 
   cleanSharedTypesDist();
@@ -134,8 +139,10 @@ async function main() {
   if (!fastMode) {
     runStep('Run Rust clippy (-D warnings)', 'cargo clippy --workspace --all-targets -- -D warnings');
     runStep('Run Rust workspace tests (--locked)', 'cargo test --workspace --locked');
+    runStep('Run Rust cloud-control-plane tests (--locked)', 'cargo test -p harness-daemon --features cloud-control-plane --locked');
     runStep('Run Vitest suite', 'pnpm run test');
-    runStep('Build production frontend bundle', 'pnpm run build');
+    runStep('Build release client & verify zero SuperAdmin leak', 'npm run build:release && cargo build --release --no-default-features -p harness-daemon --locked && node scripts/verify-release-no-superadmin.mjs --check-binary');
+    runStep('Verify dual-repo packaging zero-leak gate', 'npm run assemble:design-craft && npm run verify:github-packaging');
     runStep('Run CI dependency vulnerability ratchet', 'node scripts/ci-audit-ratchet.js');
   }
 

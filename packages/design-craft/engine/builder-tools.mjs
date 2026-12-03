@@ -129,9 +129,17 @@ function normalizeThemeModes(rawModes) {
   return normalized;
 }
 
+export function normalizeOutputTrack(rawTrack) {
+  if (rawTrack === "presentation-16-9") return "presentation-16-9";
+  if (rawTrack === "app-fe-ui" || rawTrack === "app-fe-be" || rawTrack === undefined || rawTrack === null || rawTrack === "") {
+    return "app-fe-ui";
+  }
+  return "app-fe-ui";
+}
+
 export function deIntake(input = {}, ctx = {}) {
   const projectId = assertNoShellInjection(String(input.projectId ?? "untitled-project"), "projectId");
-  const outputTrack = input.outputTrack === "presentation-16-9" ? "presentation-16-9" : "app-fe-be";
+  const outputTrack = normalizeOutputTrack(input.outputTrack);
   const hasThemeModes = input.themeModes !== undefined && input.themeModes !== null;
   const themeModes = hasThemeModes ? normalizeThemeModes(input.themeModes) : [];
   const requiresUserThemeChoice = !hasThemeModes;

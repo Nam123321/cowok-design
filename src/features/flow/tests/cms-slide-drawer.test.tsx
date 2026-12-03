@@ -261,12 +261,13 @@ describe("Story 06.2 — Slide-Over CMS Drawer, MessageChannel & Zero-Fetch SDK"
     expect(drawer.parentElement?.hasAttribute("inert")).toBe(false);
     expect(document.activeElement).toBe(screen.getByTestId("btn-back-slide-list"));
 
-    // IME composing Escape MUST NOT close drawer
-    const headlineInput = screen.getByTestId("cms-input-headline") as HTMLInputElement;
-    fireEvent.compositionStart(headlineInput);
+    // Story 17.2 direct-canvas editing hint + IME composing Escape guard via speaker notes textarea
+    expect(screen.getByTestId("uep-direct-canvas-text-hint")).toBeTruthy();
+    const notesInput = screen.getByTestId("cms-input-speaker-notes") as HTMLTextAreaElement;
+    fireEvent.compositionStart(notesInput);
     fireEvent.keyDown(drawer, { key: "Escape", keyCode: 229 });
     expect(track.getAttribute("data-drawer-open")).toBe("true");
-    fireEvent.compositionEnd(headlineInput);
+    fireEvent.compositionEnd(notesInput);
 
     // Normal Escape closes drawer and restores focus to originating slide card
     fireEvent.keyDown(drawer, { key: "Escape" });
@@ -429,27 +430,30 @@ describe("Story 06.2 — Slide-Over CMS Drawer, MessageChannel & Zero-Fetch SDK"
     const patchSpy = vi.fn();
     render(<DrawerHarness onPatchSpy={patchSpy} initialOpen={true} />);
 
-    // Recovery banner visible -> click Restore -> headline & speaker_notes restored
+    // Recovery banner visible -> click Restore -> headline slot patch & speaker_notes restored
     expect(screen.getByTestId("cms-recovery-banner")).toBeTruthy();
     fireEvent.click(screen.getByTestId("cms-restore-draft-btn"));
-    expect((screen.getByTestId("cms-input-headline") as HTMLInputElement).value).toBe("Recovered Headline");
+    expect(screen.getByTestId(`slide-card-${SAMPLE_SLIDES[0]!.id}`).textContent).toContain("Recovered Headline");
     expect((screen.getByTestId("cms-input-speaker-notes") as HTMLTextAreaElement).value).toBe("Recovered Speaker Note");
-    expect(patchSpy).toHaveBeenCalled();
+    expect(patchSpy).toHaveBeenCalledWith(
+      "ff-slide-headline",
+      expect.objectContaining({ textContent: "Recovered Headline" })
+    );
 
-    // Trigger E3 Overflow (>100px danger) -> inline badge + AI Assist trigger appear
+    // Trigger E3 Overflow (>100px danger) -> inline badge renders
     fireEvent.click(screen.getByTestId("trigger-e3-overflow"));
     const e3Badge = screen.getByTestId("e3-overflow-badge");
     expect(e3Badge.getAttribute("data-severity")).toBe("danger");
-    expect(screen.getByTestId("cms-ai-assist-overflow")).toBeTruthy();
+    expect(e3Badge.textContent).toContain("148");
 
-    // Edit headline -> close drawer -> press Cmd+Z -> Undo survives drawer transition!
-    fireEvent.change(screen.getByTestId("cms-input-headline"), { target: { value: "Edited Headline V2" } });
-    expect((screen.getByTestId("cms-input-headline") as HTMLInputElement).value).toBe("Edited Headline V2");
+    // Edit speaker notes -> close drawer -> press Cmd+Z -> Undo survives drawer transition!
+    fireEvent.change(screen.getByTestId("cms-input-speaker-notes"), { target: { value: "Edited Speaker Note V2" } });
+    expect((screen.getByTestId("cms-input-speaker-notes") as HTMLTextAreaElement).value).toBe("Edited Speaker Note V2");
     fireEvent.click(screen.getByTestId("btn-back-slide-list"));
     await act(async () => {
       fireEvent.keyDown(window, { key: "z", metaKey: true });
     });
-    expect((screen.getByTestId("cms-input-headline") as HTMLInputElement).value).toBe("Recovered Headline");
+    expect((screen.getByTestId("cms-input-speaker-notes") as HTMLTextAreaElement).value).toBe("Recovered Speaker Note");
     clearRecoveryDraft("deck-test-062", SAMPLE_SLIDES[0]!.id);
   });
 

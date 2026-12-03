@@ -3,6 +3,7 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { apiFlowSynthesize } from "@/api/flow-synthesize";
 import { useTranslation } from "@/hooks/useTranslation";
+import type { ProvenanceStatus } from "@/lib/validations/brand-assets";
 import type {
   FlowSeverityBand,
   FlowTier,
@@ -28,7 +29,12 @@ import { DagRightVerticalDock } from "./DagRightVerticalDock";
 import { DagRadarMinimap } from "./DagRadarMinimap";
 import { EdgeConditionInspector } from "./EdgeConditionInspector";
 import { DagExecutionSummaryBadge } from "./DagExecutionSummaryBadge";
-import { DagEdgeCaseLensBar } from "./DagEdgeCaseLensBar";
+import {
+  DagEdgeCaseLensBar,
+  deriveDagLensSignals,
+  type DagPersonaChip,
+  type EdgeCaseCategoryCode,
+} from "./DagEdgeCaseLensBar";
 import { findOrphanNodes } from "../utils/graph-analysis";
 import {
   NODE_WIDTH,
@@ -63,6 +69,9 @@ export interface DagCanvas2DProps {
   onRedo?: () => void;
   onCommentOnNode?: (screenKey: string) => void;
   onSynthesizedFlow?: (plan: SynthesizedFlowPlan) => void;
+  targetPersonas?: ReadonlyArray<DagPersonaChip | string>;
+  provenanceCounts?: Partial<Record<ProvenanceStatus, number>>;
+  edgeCaseCategoryCounts?: Partial<Record<EdgeCaseCategoryCode, number>>;
 }
 
 const CANVAS_GRID_SIZE = 24;
@@ -250,6 +259,7 @@ const DagNodesList: React.FC<{
   props: DagCanvas2DProps;
   tierMeta: TierMetadata;
   getNodeStatus: (nodeId: string) => { status: NodeJobStatus; queuePosition: number } | null;
+  onMeasureNodeSize?: (nodeId: string, width: number, height: number) => void;
 }> = ({
   nodes,
   orphanNodeIds,
@@ -260,6 +270,7 @@ const DagNodesList: React.FC<{
   props,
   tierMeta,
   getNodeStatus,
+  onMeasureNodeSize,
 }) => (
   <div style={{ position: "relative", width: "100%", height: "100%", pointerEvents: "none" }}>
     {nodes.map((node) => (
@@ -278,6 +289,7 @@ const DagNodesList: React.FC<{
         onCommentOnNode={props.onCommentOnNode}
         nodeWidth={NODE_WIDTH}
         nodeHeight={NODE_HEIGHT}
+        onMeasureNodeSize={onMeasureNodeSize}
         substateFixtures={tierMeta.substateFixtures.get(node.id)}
         flowTier={tierMeta.nodeTiers.get(node.id) || "PRIMARY"}
         severityBand={tierMeta.nodeSeverities.get(node.id)}
@@ -363,6 +375,14 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = (props) => {
   const activeProjectId = (props.projectId || state.projectId || "").trim();
   const [showEdgeCaseFlows, setShowEdgeCaseFlows] = useState(false);
   const [auxMeta, setAuxMeta] = useState<AuxFlowMetadata>(emptyAuxMetadata);
+  const [nodeSizes, setNodeSizes] = useState<Record<string, { width: number; height: number }>>({});
+  const handleMeasureNodeSize = React.useCallback((nodeId: string, width: number, height: number) => {
+    setNodeSizes((prev) => {
+      const cur = prev[nodeId];
+      if (cur && Math.abs(cur.width - width) < 1 && Math.abs(cur.height - height) < 1) return prev;
+      return { ...prev, [nodeId]: { width, height } };
+    });
+  }, []);
   useHydrateProjectSubstates(activeProjectId, setAuxMeta, setShowEdgeCaseFlows);
 
   const handleUpdateNodePos = props.onUpdateNodePosition || props.onUpdatePosition || NOOP;
@@ -385,16 +405,25 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = (props) => {
   };
   const scopedStatus = (nodeId: string) => coordinator.getNodeStatus(nodeId, { projectId: props.projectId, sessionId: props.sessionId });
   const handleSelectSubState = (nodeId: string, subState: NodeSubState) => props.onSelectSubState?.(nodeId, subState);
-  const handleSynthesized = (plan: SynthesizedFlowPlan) => { setAuxMeta(buildAuxMetadataFromPlan(plan)); props.onSynthesizedFlow?.(plan); };
+  const handleSynthesized = (plan: SynthesizedFlowPlan) => {
+    setAuxMeta(buildAuxMetadataFromPlan(plan));
+    props.onSynthesizedFlow?.(plan);
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => ix.handleFitView());
+    } else {
+      ix.handleFitView();
+    }
+  };
+  const lensMeta = useMemo(() => deriveDagLensSignals(view.baseNodes, auxMeta.lastSummary, props), [view.baseNodes, auxMeta.lastSummary, props]);
 
   return (
     <div ref={containerRef} className="dag-canvas-2d-container" data-testid="dag-canvas-2d" aria-label={t("flow.dagCanvas", "DAG 2D Canvas")} onWheel={ix.handleWheel} onMouseDown={ix.handleCanvasMouseDown} onDoubleClick={ix.handleCanvasDoubleClick} style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden", backgroundColor: "var(--bg-canvas)", cursor, userSelect: "none" }}>
       <div className="dag-canvas-bg" style={{ position: "absolute", inset: 0, backgroundImage: "radial-gradient(circle, var(--border-subtle) 1px, transparent 1px)", backgroundSize: `${gridPx} ${gridPx}`, backgroundPosition: `${state.viewport.panX}px ${state.viewport.panY}px`, pointerEvents: "none" }} />
       <div className="dag-zoom-stage" style={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%", transformOrigin: "0 0", transform: stageTransform, pointerEvents: "none" }}>
-        <DagSvgEdges nodes={view.visibleNodes} transitions={view.visibleTransitions} clusters={state.clusters} selectedTransitionId={state.selectedTransitionId} onSelectTransition={onSelectTransition} wiringSource={ix.wiringSource} wiringCurrentPos={ix.wiringCurrentPos} nodeWidth={NODE_WIDTH} nodeHeight={NODE_HEIGHT} edgeTiers={view.meta.edgeTiers} />
-        <DagNodesList nodes={view.visibleNodes} orphanNodeIds={orphanNodeIds} selectedNodeId={state.selectedNodeId} onNodeMouseDown={ix.handleNodeMouseDown} onPortMouseDown={ix.handlePortMouseDown} onSelectSubState={handleSelectSubState} props={props} tierMeta={view.meta} getNodeStatus={scopedStatus} />
+        <DagSvgEdges nodes={view.visibleNodes} transitions={view.visibleTransitions} clusters={state.clusters} selectedTransitionId={state.selectedTransitionId} onSelectTransition={onSelectTransition} wiringSource={ix.wiringSource} wiringCurrentPos={ix.wiringCurrentPos} nodeWidth={NODE_WIDTH} nodeHeight={NODE_HEIGHT} nodeSizes={nodeSizes} edgeTiers={view.meta.edgeTiers} />
+        <DagNodesList nodes={view.visibleNodes} orphanNodeIds={orphanNodeIds} selectedNodeId={state.selectedNodeId} onNodeMouseDown={ix.handleNodeMouseDown} onPortMouseDown={ix.handlePortMouseDown} onSelectSubState={handleSelectSubState} props={props} tierMeta={view.meta} getNodeStatus={scopedStatus} onMeasureNodeSize={handleMeasureNodeSize} />
       </div>
-      <DagEdgeCaseLensBar projectId={activeProjectId} nodes={view.baseNodes} showEdgeCaseFlows={showEdgeCaseFlows} onToggleEdgeCaseFlows={setShowEdgeCaseFlows} primaryClusterCount={view.primaryCount} edgeCaseBranchCount={view.edgeCaseCount} lastSummary={auxMeta.lastSummary} onSynthesized={handleSynthesized} isReadOnly={isReadOnly} />
+      <DagEdgeCaseLensBar projectId={activeProjectId} nodes={view.baseNodes} showEdgeCaseFlows={showEdgeCaseFlows} onToggleEdgeCaseFlows={setShowEdgeCaseFlows} primaryClusterCount={view.primaryCount} edgeCaseBranchCount={view.edgeCaseCount} lastSummary={auxMeta.lastSummary} onSynthesized={handleSynthesized} isReadOnly={isReadOnly} targetPersonas={lensMeta.targetPersonas} provenanceCounts={lensMeta.provenanceCounts} edgeCaseCategoryCounts={lensMeta.edgeCaseCategoryCounts} />
       <DagCanvasHudLayer props={props} ix={ix} handleUpdateVp={handleUpdateVp} summary={coordinator.summary} activeJobs={activeJobs} onCancelJob={handleCancelJob} />
     </div>
   );

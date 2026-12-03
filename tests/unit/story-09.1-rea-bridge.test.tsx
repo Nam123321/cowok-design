@@ -266,7 +266,7 @@ describe("Story 09.1 Chat-at-Center Launchpad UI & Two-Store /rea Contracts", ()
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("UT-09.1-04: rejects >1.4 MB local uploads on Tab 1 and keeps Tab 2 free of duplicate upload button", async () => {
+  it("UT-09.1-04: rejects >10 MB local uploads on Tab 1 and keeps Tab 2 free of duplicate upload button", async () => {
     render(<ProjectLaunchpadModal isOpen={true} onClose={vi.fn()} />);
 
     // Tab 1 (Local Disk) handles local file upload + size cap without idea textarea clutter
@@ -275,7 +275,7 @@ describe("Story 09.1 Chat-at-Center Launchpad UI & Two-Store /rea Contracts", ()
     const localInput = screen.getByTestId("launchpad-prd-file-input");
 
     const hugeFile = new File(["x"], "huge-kit.zip", { type: "application/zip" });
-    Object.defineProperty(hugeFile, "size", { value: 2_000_000 });
+    Object.defineProperty(hugeFile, "size", { value: 11_000_000 });
     fireEvent.change(localInput, { target: { files: [hugeFile] } });
     expect(screen.getByTestId("launchpad-local-upload-error")).toBeTruthy();
 

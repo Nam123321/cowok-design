@@ -5,6 +5,7 @@ pub mod charts_2d;
 pub mod cms_patcher;
 pub mod deck_generator;
 pub mod protocol;
+pub mod tabular_intake;
 pub mod templates;
 pub mod ulid;
 
@@ -45,6 +46,15 @@ pub use protocol::{
     rewrite_slide_html_for_duplicate, sanitize_slide_html_fragment,
     validate_slide_protocol_structure, ProtocolValidationError, ValidatedSlideHtml,
     MAX_SLIDE_HTML_BYTES,
+};
+pub use tabular_intake::{
+    check_gsheet_airgapped, decode_base64_bounded, intake_gsheet_csv, intake_inline_tsv_csv,
+    intake_pdf_bytes, intake_xlsx_bytes, is_cowok_airgapped_env, parse_and_validate_gsheet_url,
+    validate_gsheet_http_response, ParsedGsheetUrl, PivotAggFn, PivotSpec, SheetSummary,
+    TableColumnAlignment, TableSourceMeta, TableSpecV1, TabularIntakeError, TabularIntakeOptions,
+    TabularIntakeResult, TabularSourceKind, TargetDisplayKind, DEFAULT_PIVOT_TOP_N,
+    MAX_GSHEET_CSV_BYTES, MAX_XLSX_COMPRESSED_BYTES, MAX_XLSX_DECOMPRESSED_BYTES,
+    RAW_TRANSACTIONAL_ROW_THRESHOLD,
 };
 pub use templates::{
     compute_sha256_hex, render_branded_slide, RenderSlideRequest, RenderedSlideOutput,

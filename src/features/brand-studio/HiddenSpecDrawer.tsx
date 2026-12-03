@@ -2,6 +2,7 @@
 // @implements AC-04, AC-06 (Bidirectional Hidden Spec Drawer — RightDrawer [5.25] + FE Data Contract Tab + OCC 409 STALE_MAPPING)
 import React, { useEffect, useState } from "react";
 import { BrandIcon } from "../../components/ui/BrandIcon";
+import { useFormatter } from "../../hooks/useFormatter";
 import { useTranslation } from "../../hooks/useTranslation";
 import type { FeDataContractDraft, HiddenSpecKey } from "../../lib/validations/cognitive-studio";
 import type { useBrandStudioController } from "./useBrandStudioController";
@@ -21,28 +22,31 @@ export interface HiddenSpecDrawerProps {
   controller: Controller;
 }
 
-const FeContractFieldsTable: React.FC<{ draft: FeDataContractDraft }> = ({ draft }) => (
-  <div style={{ border: "1px solid var(--border-default)", borderRadius: "var(--radius-xs)", overflow: "hidden" }}>
-    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "11.5px" }}>
-      <thead>
-        <tr style={{ backgroundColor: "var(--bg-elevated)", borderBottom: "1px solid var(--border-default)", textAlign: "left" }}>
-          <th style={{ padding: "6px 8px" }}>Field</th>
-          <th style={{ padding: "6px 8px" }}>Type</th>
-          <th style={{ padding: "6px 8px" }}>ff-id</th>
-        </tr>
-      </thead>
-      <tbody>
-        {draft.viewModelFields.map((f) => (
-          <tr key={f.ffId} style={{ borderBottom: "1px solid var(--border-default)" }}>
-            <td style={{ padding: "6px 8px", fontWeight: FONT_WEIGHT_SEMIBOLD }}>{f.fieldName}</td>
-            <td style={{ padding: "6px 8px", color: "var(--text-secondary)" }}>{f.inferredType}</td>
-            <td style={{ padding: "6px 8px", color: "var(--text-secondary)" }}>{f.ffId}</td>
+const FeContractFieldsTable: React.FC<{ draft: FeDataContractDraft }> = ({ draft }) => {
+  const { t } = useTranslation();
+  return (
+    <div style={{ border: "1px solid var(--border-default)", borderRadius: "var(--radius-xs)", overflow: "hidden" }}>
+      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "11.5px" }}>
+        <thead>
+          <tr style={{ backgroundColor: "var(--bg-elevated)", borderBottom: "1px solid var(--border-default)", textAlign: "left" }}>
+            <th style={{ padding: "6px 8px" }}>{t("brandStudio.hiddenSpec.colField", "Trường dữ liệu")}</th>
+            <th style={{ padding: "6px 8px" }}>{t("brandStudio.hiddenSpec.colType", "Kiểu")}</th>
+            <th style={{ padding: "6px 8px" }}>ff-id</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
-  </div>
-);
+        </thead>
+        <tbody>
+          {draft.viewModelFields.map((f) => (
+            <tr key={f.ffId} style={{ borderBottom: "1px solid var(--border-default)" }}>
+              <td style={{ padding: "6px 8px", fontWeight: FONT_WEIGHT_SEMIBOLD }}>{f.fieldName}</td>
+              <td style={{ padding: "6px 8px", color: "var(--text-secondary)" }}>{f.inferredType}</td>
+              <td style={{ padding: "6px 8px", color: "var(--text-secondary)" }}>{f.ffId}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+};
 
 function triggerFeContractDownload(draftTsSource: string): boolean {
   if (typeof document === "undefined" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
@@ -153,7 +157,7 @@ const DrawerHeader: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
         <BrandIcon name="file-text" size={ICON_SM} strokeWidth={STROKE_MONO} color="var(--action-primary)" />
         <strong style={{ fontSize: "13.5px", color: "var(--text-primary)" }}>
-          {t("brandStudio.hiddenSpecsTitle", "Đặc tả ẩn 01..09 & FE Contract")}
+          {t("brandStudio.hiddenSpecsTitleFinal", "Bước 6 (Cuối) · Đặc tả 01..09 & Hợp đồng FE")}
         </strong>
       </div>
       <button type="button" aria-label={t("common.close", "Đóng")} data-testid="close-hidden-spec-drawer-btn" onClick={onClose} style={{ height: "28px", width: "28px", display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", color: "var(--text-secondary)", cursor: "pointer" }}>
@@ -182,22 +186,165 @@ const DrawerTabs: React.FC<{ activeTab: DrawerTab; onChange: (t: DrawerTab) => v
         {t("brandStudio.tabSpecs0109", "Đặc tả 01..09")}
       </button>
       <button type="button" role="tab" aria-selected={activeTab === "fe-contract"} data-testid="drawer-tab-fe-contract" onClick={() => onChange("fe-contract")} style={tabBtnStyle(activeTab === "fe-contract")}>
-        {t("brandStudio.tabFeContract", "FE Data Contract")}
+        {t("brandStudio.tabFeContractFinal", "Bước 6 · Hợp đồng dữ liệu FE")}
       </button>
     </div>
   );
 };
 
-const HiddenSpecsEditorPane: React.FC<{ hiddenSpec: Controller["hiddenSpec"] }> = ({ hiddenSpec }) => {
+interface FriendlySpecLine {
+  text: string;
+  provenance?: "CONFIRMED" | "INFERRED" | "MISSING";
+}
+
+interface FriendlySpecSection {
+  title: string;
+  lines: FriendlySpecLine[];
+}
+
+function parseFriendlySpecSections(markdown: string, untitledLabel: string): FriendlySpecSection[] {
+  const cleaned = markdown.replace(/<!--[\s\S]*?-->/g, "").trim();
+  if (!cleaned) return [];
+  const sections: FriendlySpecSection[] = [];
+  let current: FriendlySpecSection = { title: untitledLabel, lines: [] };
+  for (const rawLine of cleaned.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || /^---+$/.test(line)) continue;
+    const headingMatch = /^#{1,4}\s+(.*)$/.exec(line);
+    if (headingMatch) {
+      if (current.lines.length > 0) sections.push(current);
+      current = { title: headingMatch[1].replace(/[*`]/g, "").trim(), lines: [] };
+      continue;
+    }
+    let provenance: FriendlySpecLine["provenance"];
+    if (/\[CONFIRMED\]|\bCONFIRMED\b/.test(line)) provenance = "CONFIRMED";
+    else if (/\[INFERRED\]|\bINFERRED\b/.test(line)) provenance = "INFERRED";
+    else if (/\[MISSING\]|\bMISSING\b/.test(line)) provenance = "MISSING";
+    const stripped = line
+      .replace(/^[-*+]\s+/, "")
+      .replace(/\[(?:CONFIRMED|INFERRED|MISSING)\]/g, "")
+      .replace(/[*`]/g, "")
+      .trim();
+    if (stripped) current.lines.push({ text: stripped, provenance });
+  }
+  if (current.lines.length > 0 || sections.length === 0) sections.push(current);
+  return sections;
+}
+
+const PROVENANCE_BADGE_MAP: Readonly<Record<NonNullable<FriendlySpecLine["provenance"]>, { key: string; fb: string; color: string; bg: string }>> = {
+  CONFIRMED: { key: "specQc.provenanceConfirmed", fb: "Đã xác nhận", color: "var(--state-success)", bg: "var(--state-success-soft)" },
+  INFERRED: { key: "specQc.provenanceInferred", fb: "AI suy luận", color: "var(--state-info)", bg: "var(--state-info-soft)" },
+  MISSING: { key: "specQc.provenanceMissing", fb: "Còn thiếu", color: "var(--state-warning)", bg: "var(--state-warning-soft)" },
+};
+
+const FriendlySpecReader: React.FC<{
+  markdown: string;
+  specTitle: string;
+  onSwitchToEdit: () => void;
+}> = ({ markdown, specTitle, onSwitchToEdit }) => {
   const { t } = useTranslation();
+  const sections = parseFriendlySpecSections(markdown, specTitle);
+  return (
+    <div data-testid="hidden-spec-friendly-view" style={{ display: "flex", flexDirection: "column", gap: "10px", flex: 1, minHeight: "260px", overflowY: "auto" }}>
+      {sections.length === 0 ? (
+        <div style={{ padding: "18px", borderRadius: "var(--radius-sm)", border: "1px dashed var(--border-default)", backgroundColor: "var(--bg-subtle)", color: "var(--text-secondary)", fontSize: "12px", textAlign: "center" }}>
+          {t("brandStudio.emptySpecFriendly", "Tài liệu thiết kế này chưa có nội dung. Bạn có thể chuyển sang Sửa Markdown hoặc trao đổi với AI.")}
+        </div>
+      ) : (
+        sections.map((sec, idx) => (
+          <div key={`${sec.title}-${idx}`} style={{ padding: "10px 12px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-elevated)", display: "flex", flexDirection: "column", gap: "6px" }}>
+            <strong style={{ fontSize: "12px", color: "var(--text-primary)" }}>{sec.title}</strong>
+            <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+              {sec.lines.map((entry, lIdx) => {
+                const badge = entry.provenance ? PROVENANCE_BADGE_MAP[entry.provenance] : null;
+                return (
+                  <div key={lIdx} style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "8px", fontSize: "11.5px", lineHeight: 1.45, color: "var(--text-secondary)" }}>
+                    <span style={{ flex: 1, minWidth: 0 }}>{entry.text}</span>
+                    {badge && (
+                      <span style={{ flexShrink: 0, fontSize: "10px", fontWeight: FONT_WEIGHT_SEMIBOLD, padding: "1px 6px", borderRadius: "var(--radius-pill)", color: badge.color, backgroundColor: badge.bg, border: `1px solid ${badge.color}` }}>
+                        {t(badge.key, badge.fb)}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ))
+      )}
+      <div style={{ display: "flex", justifyContent: "flex-end" }}>
+        <button type="button" onClick={onSwitchToEdit} style={{ height: "28px", padding: "0 10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", color: "var(--text-primary)", fontSize: "11.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, cursor: "pointer" }}>
+          {t("brandStudio.editRawMarkdownCta", "Chỉnh sửa nội dung gốc")}
+        </button>
+      </div>
+    </div>
+  );
+};
+
+const HiddenSpecsEditorPane: React.FC<{ hiddenSpec: Controller["hiddenSpec"] }> = ({ hiddenSpec }) => {
+  const { t, locale } = useTranslation();
+  const { formatNumber } = useFormatter({ locale });
+  const [viewMode, setViewMode] = useState<"friendly" | "markdown">("friendly");
   const activeDoc = hiddenSpec.specs.find((s) => s.specKey === hiddenSpec.selectedSpecKey);
+  const modeBtn = (active: boolean): React.CSSProperties => ({
+    height: "24px",
+    padding: "0 9px",
+    borderRadius: "var(--radius-pill)",
+    border: active ? "1px solid var(--action-primary)" : "1px solid var(--border-default)",
+    backgroundColor: active ? "var(--bg-selected)" : "var(--bg-surface)",
+    color: active ? "var(--action-primary)" : "var(--text-secondary)",
+    fontSize: "11px",
+    fontWeight: FONT_WEIGHT_SEMIBOLD,
+    cursor: "pointer",
+  });
   return (
     <>
-      <select aria-label={t("brandStudio.selectSpecLabel", "Chọn tài liệu đặc tả")} data-testid="hidden-spec-select" value={hiddenSpec.selectedSpecKey} onChange={(e) => hiddenSpec.selectSpecKey(e.target.value as HiddenSpecKey)} style={{ height: "32px", padding: "0 8px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)", fontSize: "12px" }}>
+      <select
+        aria-label={t("brandStudio.selectSpecLabel", "Chọn tài liệu đặc tả")}
+        aria-busy={hiddenSpec.isLoadingSpecs ? "true" : undefined}
+        data-testid="hidden-spec-select"
+        disabled={hiddenSpec.isLoadingSpecs || hiddenSpec.specs.length === 0}
+        value={hiddenSpec.selectedSpecKey}
+        onChange={(e) => hiddenSpec.selectSpecKey(e.target.value as HiddenSpecKey)}
+        style={{
+          height: "32px",
+          padding: "0 8px",
+          borderRadius: "var(--radius-xs)",
+          border: "1px solid var(--border-default)",
+          backgroundColor: "var(--bg-elevated)",
+          color: "var(--text-primary)",
+          fontSize: "12px",
+          opacity: hiddenSpec.isLoadingSpecs || hiddenSpec.specs.length === 0 ? 0.65 : 1,
+        }}
+      >
         {hiddenSpec.specs.map((s) => (
-          <option key={s.specKey} value={s.specKey}>{`${s.title} (rev ${s.revision})`}</option>
+          <option key={s.specKey} value={s.specKey}>{`${s.title} (${t("brandStudio.hiddenSpec.revLabel", "pb")} ${formatNumber(s.revision)})`}</option>
         ))}
       </select>
+      {hiddenSpec.isLoadingSpecs && (
+        <div role="status" data-testid="hidden-spec-loading" style={{ fontSize: "11.5px", color: "var(--text-secondary)" }}>
+          {t("brandStudio.loadingHiddenSpecs", "Đang tải danh sách đặc tả 01..09...")}
+        </div>
+      )}
+      {hiddenSpec.specsLoadError && (
+        <div role="alert" data-testid="hidden-spec-load-error" style={{ padding: "8px 10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--state-danger)", backgroundColor: "var(--bg-elevated)", color: "var(--state-danger)", fontSize: "11.5px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+          <span>{hiddenSpec.specsLoadError}</span>
+          <button type="button" data-testid="retry-hidden-specs-btn" onClick={() => { void hiddenSpec.loadHiddenSpecs(); }} style={{ height: "24px", padding: "0 10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--state-danger)", backgroundColor: "var(--bg-surface)", color: "var(--state-danger)", fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD, cursor: "pointer", flexShrink: 0 }}>
+            {t("brandStudio.reloadLatestBtn", "Tải lại bản mới")}
+          </button>
+        </div>
+      )}
+      <div data-testid="hidden-spec-view-toggle" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+        <div role="group" style={{ display: "inline-flex", gap: "4px" }}>
+          <button type="button" data-testid="hidden-spec-mode-friendly" aria-pressed={viewMode === "friendly"} onClick={() => setViewMode("friendly")} style={modeBtn(viewMode === "friendly")}>
+            {t("brandStudio.viewModeFriendly", "Xem dễ đọc")}
+          </button>
+          <button type="button" data-testid="hidden-spec-mode-markdown" aria-pressed={viewMode === "markdown"} onClick={() => setViewMode("markdown")} style={modeBtn(viewMode === "markdown")}>
+            {t("brandStudio.viewModeMarkdown", "Sửa Markdown")}
+          </button>
+        </div>
+        <span style={{ fontSize: "10.5px", color: "var(--text-muted)" }}>{`${t("brandStudio.hiddenSpec.revLabel", "pb")} ${formatNumber(activeDoc?.revision ?? 0)}`}</span>
+      </div>
       {hiddenSpec.occConflict && (
         <div role="alert" data-testid="hidden-spec-occ-conflict-banner" style={{ padding: "8px 10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--state-error)", backgroundColor: "var(--bg-elevated)", color: "var(--state-error)", fontSize: "11.5px", display: "flex", flexDirection: "column", gap: "6px" }}>
           <span>{`STALE_MAPPING (rev ${hiddenSpec.occConflict.expectedRevision} vs ${hiddenSpec.occConflict.currentRevision})`}</span>
@@ -206,13 +353,18 @@ const HiddenSpecsEditorPane: React.FC<{ hiddenSpec: Controller["hiddenSpec"] }> 
           </button>
         </div>
       )}
-      <textarea data-testid="hidden-spec-markdown-editor" value={hiddenSpec.draftMarkdown} onChange={(e) => hiddenSpec.setDraftMarkdown(e.target.value)} rows={EDITOR_ROWS} style={{ width: "100%", flex: 1, minHeight: "280px", padding: "10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-canvas)", color: "var(--text-primary)", fontFamily: "var(--font-mono, monospace)", fontSize: "12px", boxSizing: "border-box" }} />
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <span style={{ fontSize: "11px", color: "var(--text-secondary)" }}>{`rev ${activeDoc?.revision ?? 0}`}</span>
-        <button type="button" data-testid="save-hidden-spec-btn" disabled={hiddenSpec.isSavingSpec} onClick={() => { void hiddenSpec.saveActiveSpec(); }} style={{ height: "30px", padding: "0 14px", borderRadius: "var(--radius-xs)", border: "1px solid var(--action-primary)", backgroundColor: "var(--action-primary)", color: "var(--action-primary-fg)", fontSize: "12px", fontWeight: FONT_WEIGHT_SEMIBOLD, cursor: "pointer" }}>
-          {t("brandStudio.saveSpecBtn", "Lưu đặc tả")}
-        </button>
-      </div>
+      {viewMode === "friendly" ? (
+        <FriendlySpecReader markdown={hiddenSpec.draftMarkdown} specTitle={activeDoc?.title ?? hiddenSpec.selectedSpecKey} onSwitchToEdit={() => setViewMode("markdown")} />
+      ) : (
+        <>
+          <textarea data-testid="hidden-spec-markdown-editor" value={hiddenSpec.draftMarkdown} onChange={(e) => hiddenSpec.setDraftMarkdown(e.target.value)} rows={EDITOR_ROWS} style={{ width: "100%", flex: 1, minHeight: "280px", padding: "10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-canvas)", color: "var(--text-primary)", fontFamily: "var(--font-mono, monospace)", fontSize: "12px", boxSizing: "border-box" }} />
+          <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center" }}>
+            <button type="button" data-testid="save-hidden-spec-btn" disabled={hiddenSpec.isSavingSpec} onClick={() => { void hiddenSpec.saveActiveSpec(); }} style={{ height: "30px", padding: "0 14px", borderRadius: "var(--radius-xs)", border: "1px solid var(--action-primary)", backgroundColor: "var(--action-primary)", color: "var(--action-primary-fg)", fontSize: "12px", fontWeight: FONT_WEIGHT_SEMIBOLD, cursor: "pointer" }}>
+              {t("brandStudio.saveSpecBtn", "Lưu đặc tả")}
+            </button>
+          </div>
+        </>
+      )}
     </>
   );
 };

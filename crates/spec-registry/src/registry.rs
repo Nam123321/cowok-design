@@ -302,7 +302,7 @@ impl SpecRegistry {
 
         // Validate target path inside workspace jail
         let target_path = resolve_jailed_spec_path(&workspace_root, input.spec_key)?;
-        let rel_file_path = format!("product/specs/{}", input.spec_key.as_str());
+        let rel_file_path = format!(".cowok-design/specs/{}", input.spec_key.as_str());
 
         let operation_id = Uuid::new_v4();
         let canonical_prov_json = normalize_and_validate_provenance_json(
@@ -845,7 +845,7 @@ impl SpecRegistry {
         let disk_sha2 = compute_sha256_hex(&bytes2);
         if disk_sha1 != disk_sha2 {
             return Err(HarnessError::StaleFile {
-                path: format!("product/specs/{}", spec_key.as_str()),
+                path: format!(".cowok-design/specs/{}", spec_key.as_str()),
                 expected_hash: disk_sha1,
                 actual_hash: disk_sha2,
             });
@@ -966,7 +966,7 @@ impl SpecRegistry {
 
         if !cas_updated {
             return Err(HarnessError::StaleFile {
-                path: format!("product/specs/{}", spec_key.as_str()),
+                path: format!(".cowok-design/specs/{}", spec_key.as_str()),
                 expected_hash: db_sha,
                 actual_hash: "CONCURRENT_CAS_MODIFICATION".to_string(),
             });
@@ -1105,7 +1105,7 @@ impl SpecRegistry {
         if let Some(exp) = expected_sha256 {
             if exp != db_sha {
                 return Err(HarnessError::StaleFile {
-                    path: format!("product/specs/{}", spec_key.as_str()),
+                    path: format!(".cowok-design/specs/{}", spec_key.as_str()),
                     expected_hash: exp.to_string(),
                     actual_hash: db_sha,
                 });

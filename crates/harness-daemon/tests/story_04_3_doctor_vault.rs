@@ -79,7 +79,7 @@ async fn send_req(
 
 fn spawn_allowed_loopback_http_sequence(responses: &[(&str, &str, &str)]) -> Option<u16> {
     let mut listener_opt = None;
-    for candidate_port in [1234u16, 8000, 5000, 8080, 11434] {
+    for candidate_port in [1234u16, 8000, 8080] {
         if let Ok(l) = TcpListener::bind(("127.0.0.1", candidate_port)) {
             listener_opt = Some(l);
             break;
@@ -157,8 +157,13 @@ fn test_ssrf_socket_addr_blocklist_and_ollama_exception() {
     let public_v4: SocketAddr = "93.184.216.34:443".parse().unwrap();
     assert!(check_ssrf_socket_addr(public_v4, false).is_ok());
 
-    let ollama_lo: SocketAddr = "127.0.0.1:11434".parse().unwrap();
-    assert!(check_ssrf_socket_addr(ollama_lo, true).is_ok());
+    let allowed_lo: SocketAddr = "127.0.0.1:1234".parse().unwrap();
+    assert!(check_ssrf_socket_addr(allowed_lo, true).is_ok());
+    let prohibited_ollama: SocketAddr = "127.0.0.1:11434".parse().unwrap();
+    assert!(
+        check_ssrf_socket_addr(prohibited_ollama, true).is_err(),
+        "Prohibited infra port 11434 must be rejected (AGENTS.md §2.3)"
+    );
     let imds: SocketAddr = "169.254.169.254:80".parse().unwrap();
     assert!(check_ssrf_socket_addr(imds, true).is_err());
 }

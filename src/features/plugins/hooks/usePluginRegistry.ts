@@ -28,6 +28,7 @@ export interface PluginRegistryState {
   learnError: string | null;
   cronError: string | null;
   actionPendingId: string | null;
+  actionPendingIds: string[];
   actionFeedback: string | null;
 }
 
@@ -50,7 +51,9 @@ async function loadSchedulesForPlugins(
   plugins: PluginSummaryDto[]
 ): Promise<{ schedulesByPlugin: Record<string, CronScheduleStatusDto | null>; scheduleError: string | null }> {
   const schedulesByPlugin: Record<string, CronScheduleStatusDto | null> = {};
-  const persistedPlugins = plugins.filter((p) => p.sourceType !== "builtin" || Boolean(p.upstreamRepoUrl));
+  const persistedPlugins = plugins.filter(
+    (p) => p.projectId !== "global" && (p.sourceType !== "builtin" || Boolean(p.cronSchedule))
+  );
   const results = await Promise.allSettled(
     persistedPlugins.map(async (p) => {
       try {
@@ -76,9 +79,10 @@ async function loadSchedulesForPlugins(
 }
 
 async function fetchPluginRegistrySnapshot(projectId: string, scope: "mcp" | "automations") {
+  const safeProjectId = projectId.trim();
   const [pluginsRes, cardsRes] = await Promise.allSettled([
-    pluginCenterClient.getPluginRegistry({ projectId }),
-    scope === "mcp" ? pluginCenterClient.listLearnCards(projectId) : Promise.resolve(null),
+    pluginCenterClient.getPluginRegistry(safeProjectId ? { projectId: safeProjectId } : {}),
+    scope === "mcp" && safeProjectId ? pluginCenterClient.listLearnCards(safeProjectId) : Promise.resolve(null),
   ]);
   const plugins = pluginsRes.status === "fulfilled" ? pluginsRes.value : [];
   const learnCards = cardsRes.status === "fulfilled" ? cardsRes.value : null;
@@ -320,6 +324,7 @@ const INITIAL_REGISTRY_STATE: PluginRegistryState = {
   learnError: null,
   cronError: null,
   actionPendingId: null,
+  actionPendingIds: [],
   actionFeedback: null,
 };
 
@@ -370,6 +375,15 @@ const SCOPE_ERROR_FIELD: Record<PluginActionScope, "pluginError" | "learnError" 
   cron: "cronError",
 };
 
+function pushPendingAction(ids: string[], actionId: string): string[] {
+  return [...ids, actionId];
+}
+
+function dropPendingAction(ids: string[], actionId: string): string[] {
+  const idx = ids.indexOf(actionId);
+  return idx === -1 ? ids : [...ids.slice(0, idx), ...ids.slice(idx + 1)];
+}
+
 async function executeScopedAction(params: {
   actionScope: PluginActionScope;
   actionId: string;
@@ -380,21 +394,24 @@ async function executeScopedAction(params: {
 }): Promise<boolean> {
   const { actionScope, actionId, fn, successMessage, setState, refreshAll } = params;
   const errField = SCOPE_ERROR_FIELD[actionScope];
-  setState((prev) => ({
-    ...prev,
-    actionPendingId: actionId,
-    actionFeedback: null,
-    error: null,
-    [errField]: null,
-  }));
+  setState((prev) => {
+    const actionPendingIds = pushPendingAction(prev.actionPendingIds, actionId);
+    return { ...prev, actionPendingIds, actionPendingId: actionPendingIds[0] ?? null, actionFeedback: null, error: null, [errField]: null };
+  });
   try {
     await fn();
-    setState((prev) => ({ ...prev, actionPendingId: null, actionFeedback: successMessage }));
+    setState((prev) => {
+      const actionPendingIds = dropPendingAction(prev.actionPendingIds, actionId);
+      return { ...prev, actionPendingIds, actionPendingId: actionPendingIds[0] ?? null, actionFeedback: successMessage };
+    });
     await refreshAll({ silent: true });
     return true;
   } catch (err: unknown) {
     const msg = toErrMessage(err, "Plugin action rejected");
-    setState((prev) => ({ ...prev, actionPendingId: null, error: msg, [errField]: msg }));
+    setState((prev) => {
+      const actionPendingIds = dropPendingAction(prev.actionPendingIds, actionId);
+      return { ...prev, actionPendingIds, actionPendingId: actionPendingIds[0] ?? null, error: msg, [errField]: msg };
+    });
     return false;
   }
 }
@@ -441,6 +458,7 @@ export function usePluginRegistry(projectId: string, scope: "mcp" | "automations
 
   return {
     ...state,
+    pendingActionIds: state.actionPendingIds,
     refreshAll,
     ...buildLifecycleActions(runAction),
     ...buildCronActions(runAction),

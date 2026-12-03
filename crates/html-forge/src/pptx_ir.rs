@@ -430,6 +430,10 @@ pub fn apply_text_width_buffer(rect: PptxRectEmu, max_right_emu: Option<i64>) ->
     }
 }
 
+/// Minimum readable OOXML font sizes (in points) for presentation exports.
+pub const MIN_CAPTION_FONT_PT: f64 = 10.0;
+pub const MIN_BODY_FONT_PT: f64 = 12.0;
+
 /// Converts CSS `font-size` in pixels (96dpi) to OOXML `sz` (1/100 pt).
 /// Example: `16px -> 12pt -> 1200`.
 pub fn font_size_px_to_ooxml(font_size_px: f64) -> u32 {
@@ -439,6 +443,17 @@ pub fn font_size_px_to_ooxml(font_size_px: f64) -> u32 {
         16.0
     };
     (safe_px * 0.75 * 100.0).round() as u32
+}
+
+/// Converts CSS `font-size` in pixels (96dpi) to OOXML `sz` (1/100 pt) while enforcing
+/// a minimum readable presentation floor (`min_pt` in points -> `min_pt * 100` hundredths of a pt).
+pub fn font_size_px_to_ooxml_with_floor(font_size_px: f64, min_pt: f64) -> u32 {
+    let floor_ooxml = if min_pt.is_finite() && min_pt > 0.0 {
+        (min_pt.clamp(6.0, 72.0) * 100.0).round() as u32
+    } else {
+        1000
+    };
+    font_size_px_to_ooxml(font_size_px).max(floor_ooxml)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -735,7 +750,8 @@ pub fn border_radius_to_geom(
         return PptxShapeGeom::Rect;
     }
     let min_dim = width_px.min(height_px).max(1.0);
-    if radius_px >= (min_dim * 0.49) {
+    let is_near_square = (width_px - height_px).abs() <= (min_dim * 0.15);
+    if radius_px >= (min_dim * 0.49) && is_near_square {
         return PptxShapeGeom::Ellipse;
     }
     let ratio = (radius_px / min_dim).clamp(0.0, 0.5);

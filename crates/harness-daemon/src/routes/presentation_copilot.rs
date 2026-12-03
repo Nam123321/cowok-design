@@ -87,6 +87,8 @@ pub struct SlideCopilotDispatchBody {
     pub requested_chart_kind: Option<ChartKind2D>,
     #[serde(default)]
     pub structured_comment: Option<StructuredCommentBody>,
+    #[serde(default)]
+    pub use_byos: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -688,6 +690,7 @@ async fn handle_dispatch_slide_copilot_inner(
             "deckId": deck_id,
             "expectedRevision": body.expected_revision,
             "requestedChartKind": body.requested_chart_kind,
+            "useByos": body.use_byos,
             "commentId": body.structured_comment.as_ref().map(|c| c.comment_id.as_str()),
             "status": status,
             "fencingToken": fence,
@@ -1761,6 +1764,30 @@ async fn try_synthesize_copilot_via_byok(
     }
 }
 
+async fn try_synthesize_copilot_via_byos(
+    prompt: &str,
+    current_text: &str,
+    slot_kind: &str,
+) -> Option<String> {
+    if std::env::var("COWOK_TOURNAMENT_ALLOW_BYOS").as_deref() == Ok("0") {
+        return None;
+    }
+    let scrubbed_prompt = crate::routes::chat_cas_storage::redact_secrets(prompt);
+    let scrubbed_current = crate::routes::chat_cas_storage::redact_secrets(current_text);
+    let system_prompt = format!(
+        "You are a concise stageshow slide copilot. Rewrite slot_kind='{slot_kind}' strictly <= 30 words, 3-7 words per bullet. Current content: '{scrubbed_current}'. Instruction: '{scrubbed_prompt}'. Output only the rewritten text or valid ChartSpecV12 JSON."
+    );
+    let (raw_content, _adapter_id) =
+        crate::routes::deck_generation::run_deck_prompt_via_byos(&system_prompt, 45_000).await?;
+    let norm = PostExecutionNormalizer::normalize(&raw_content);
+    let trimmed = norm.normalized_content.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 fn execute_single_copilot_job(
     state: &DaemonAppState,
     job_id: &str,
@@ -2088,9 +2115,20 @@ pub async fn run_pending_slide_copilot_jobs(state: &DaemonAppState) -> usize {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .trim();
-        let llm_output =
+        let byok_out =
             try_synthesize_copilot_via_byok(state, &tenant_id, prompt, &current_text, &slot_kind)
                 .await;
+        let llm_output = if byok_out.is_some() {
+            byok_out
+        } else if parsed
+            .get("useByos")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            try_synthesize_copilot_via_byos(prompt, &current_text, &slot_kind).await
+        } else {
+            None
+        };
         let st = state.clone();
         let res =
             tokio::task::spawn_blocking(move || execute_single_copilot_job(&st, &jid, llm_output))

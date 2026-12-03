@@ -1,0 +1,82 @@
+name: Dual-Repo Release Packaging & Zero-Leak Gate
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions: read-all
+
+concurrency:
+  group: release-packaging-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package-and-verify:
+    name: Build Client Release, Zero-Leak Gate & SHA-256 Checksums
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+
+      - name: Rust Cache
+        uses: swatinem/rust-cache@f0deed1e0edfc6a9be95417288c0e1099b1eeec3 # v2.7.7
+        with:
+          shared-key: "cowok-design-release-packaging"
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4.0.0
+        with:
+          version: 9
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+        with:
+          node-version: 22
+          cache: "pnpm"
+
+      - name: Install Workspace Dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate Prisma ADR-091 Mirror
+        run: npx --yes prisma@7.8.0 validate
+
+      - name: Build Client Release Frontend & Rust Binaries (No cloud-control-plane)
+        run: |
+          npm run build:release
+          cargo build --release --no-default-features --locked -p harness-daemon --bin harness-daemon --bin cowok-design
+
+      - name: Enforce SuperAdmin Zero-Leak Gate (dist/ + Release Binaries)
+        run: node scripts/verify-release-no-superadmin.mjs --check-binary
+
+      - name: Assemble Clean-Room design-craft & Verify Dual-Repo Packaging
+        run: |
+          TMP_DC=$(mktemp -d)
+          trap 'rm -rf "$TMP_DC"' EXIT
+          npx tsx scripts/assemble-design-craft-repo.ts --out "$TMP_DC/design-craft"
+          node scripts/verify-github-repo-packaging.mjs --design-craft-dir "$TMP_DC/design-craft"
+
+          mkdir -p release-artifacts
+          VERSION=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync("package.json","utf8")).version)')
+          tar -czf "release-artifacts/design-craft-v${VERSION}.tar.gz" -C "$TMP_DC" design-craft
+          tar -czf "release-artifacts/cowok-design-web-v${VERSION}.tar.gz" -C dist .
+          cp target/release/harness-daemon "release-artifacts/harness-daemon-v${VERSION}-linux-x86_64"
+          cp target/release/cowok-design "release-artifacts/cowok-design-v${VERSION}-linux-x86_64"
+          (
+            cd release-artifacts
+            sha256sum * > SHA256SUMS.txt
+          )
+
+      - name: Upload Verified Release Packaging Artifacts
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: cowok-design-release-packaging
+          path: release-artifacts/*
+          retention-days: 14

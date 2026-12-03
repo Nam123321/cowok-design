@@ -161,7 +161,10 @@ fn collect_offline_fts_snippets(
     let mut fallback_rows = Vec::new();
     for item in raw_rows {
         let (spec_key, sha, summary) = item.map_err(storage_err)?;
-        if portal != PortalId::SuperAdmin && !allowed_set.contains(spec_key.as_str()) {
+        let canonical_key = domain::CanonicalSpecKey::parse(&spec_key)
+            .map(|k| k.as_str())
+            .unwrap_or(spec_key.as_str());
+        if portal != PortalId::SuperAdmin && !allowed_set.contains(canonical_key) {
             continue;
         }
         let full_body = resolve_spec_body(workspace_root, &spec_key, &summary, &sha)?;

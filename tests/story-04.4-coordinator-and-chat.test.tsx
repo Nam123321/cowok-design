@@ -14,8 +14,12 @@ import {
 } from "../src/features/flow/store/keyed-parallel-coordinator";
 import { sharedChatStore } from "../src/features/flow/store/shared-chat-sync";
 import { dispatchNodeExecutionToDaemon } from "../src/features/flow/hooks/dispatchNodeExecution";
+import { apiBotFleet, BotFleetApiError } from "../src/api/bot-fleet";
+import { apiChangeProposal } from "../src/api/change-proposal";
+import { apiChatVault } from "../src/api/chat-vault";
 import { apiFlowExecution } from "../src/api/flow-execution";
 import { apiSdiEngine } from "../src/api/sdi-engine";
+import { sendSdiCompile } from "../src/features/flow/utils/agent-chat-actions";
 import type { WorkbenchNode } from "../src/features/flow/store/flow-workbench-store";
 import { AgentChatPanel } from "../src/pages/workbench/components/AgentChatPanel";
 import { SidebarSessionRow } from "../src/pages/workbench/components/SidebarSessionRow";
@@ -318,5 +322,216 @@ describe("Story 04.4 Coordinator, Floating Chat v2, Left-Open Scope Chips & 3-Le
 
     expect(postEventSpy).not.toHaveBeenCalled();
     expect(globalKeyedParallelCoordinator.getNodeStatus("node-a")?.status).toBe("running");
+  });
+
+  it("wires standalone chat to real apiBotFleet.execute, blocks secrets first (EC-04), and surfaces honest errors", async () => {
+    vi.restoreAllMocks();
+    vi.spyOn(apiChatVault, "getMessages").mockResolvedValue({
+      sessionId: "sess-standalone",
+      projectId: "__workbench_default__",
+      messages: [],
+    });
+    vi.spyOn(apiChatVault, "appendMessage").mockImplementation(async (_sid, body) => ({
+      id: `vault-${Math.random().toString(36).slice(2, 7)}`,
+      sessionId: "sess-standalone",
+      projectId: body.projectId ?? "__workbench_default__",
+      role: body.role,
+      proseMarkdown: body.proseMarkdown,
+      seqNo: 1,
+      createdAt: Date.now(),
+      vaultReceipt: body.vaultReceipt ?? null,
+    }));
+    const ingestSpy = vi.spyOn(apiChatVault, "ingestVaultSecret").mockResolvedValue({
+      receiptId: "rcpt-sec-1",
+      provider: "openai",
+      presenterMask: "sk...1234",
+      status: "VERIFIED",
+      localOnly: false,
+      highEntropyWarning: false,
+    });
+    const execSpy = vi.spyOn(apiBotFleet, "execute").mockResolvedValueOnce({
+      ok: true,
+      requestId: "req-standalone-1",
+      data: {
+        executionId: "exec-sa-1",
+        mode: "byok",
+        adapterId: null,
+        providerId: "gemini",
+        modelId: "gemini-2.5-flash",
+        normalizedContent: "Real Gemini standalone answer",
+        extractedJson: null,
+        ansiSequencesStripped: 0,
+        jsonBlocksExtracted: 0,
+        svgViewboxesInjected: 0,
+        cooldownApplied: false,
+        failoverProviders: [],
+        pgidReaped: false,
+        timedOut: false,
+        durationMs: 42,
+        executedAt: Date.now(),
+      },
+    });
+
+    render(
+      <AgentChatPanel
+        activeSessionId="sess-standalone"
+        isShortened={false}
+        onToggleShorten={vi.fn()}
+        width={320}
+      />
+    );
+
+    const input = screen.getByTestId("chat-composer-textarea") as HTMLTextAreaElement;
+    // 1. Secret candidate MUST be intercepted BEFORE apiBotFleet.execute (EC-04)
+    fireEvent.change(input, { target: { value: "My key is sk-proj-abcdefghijklmnopqrstuvwxyz123456" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await vi.waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(1));
+    expect(execSpy).not.toHaveBeenCalled();
+
+    // Respect AgentChatComposer 250ms send dedup window between consecutive sends
+    await new Promise((r) => setTimeout(r, 270));
+
+    // 2. Normal standalone prompt dispatches real apiBotFleet.execute with NO projectId (and NO echo stub)
+    fireEvent.change(input, { target: { value: "Explain hexagonal architecture" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await vi.waitFor(() => expect(execSpy).toHaveBeenCalledTimes(1));
+    expect(execSpy).toHaveBeenCalledWith(
+      {
+        prompt: "Explain hexagonal architecture",
+        sessionId: "sess-standalone",
+      },
+      { signal: expect.any(AbortSignal) }
+    );
+    expect(await screen.findByText("Real Gemini standalone answer")).toBeDefined();
+    expect(screen.queryByText(/Đã ghi nhận trao đổi trong phiên độc lập/)).toBeNull();
+
+    await new Promise((r) => setTimeout(r, 270));
+
+    // 3. NO_PROVIDER_CONFIGURED surfaces honest localized Settings guidance
+    execSpy.mockRejectedValueOnce(
+      new BotFleetApiError(503, "NO_PROVIDER_CONFIGURED", "No BYOK/BYOS provider configured")
+    );
+    fireEvent.change(input, { target: { value: "Another standalone prompt" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText(/Settings/i)).toBeDefined();
+  });
+
+  it("preserves sendSdiCompile clarification & proposal while invoking real apiBotFleet.execute on non-clarifying UUID project chat", async () => {
+    vi.restoreAllMocks();
+    const projectUuid = "11111111-1111-4111-8111-111111111111";
+    const targetKey = `${projectUuid}::sess-proj`;
+    vi.spyOn(apiChangeProposal, "createProposal").mockResolvedValue({} as never);
+    vi.spyOn(apiChatVault, "appendMessage").mockResolvedValue({
+      id: "vault-proj-1",
+      sessionId: "sess-proj",
+      projectId: projectUuid,
+      role: "assistant",
+      proseMarkdown: "Real project AI reply",
+      seqNo: 2,
+      createdAt: Date.now(),
+      vaultReceipt: null,
+    });
+    const compileSpy = vi.spyOn(apiSdiEngine, "compileIntent");
+    const execSpy = vi.spyOn(apiBotFleet, "execute");
+
+    // Case A: clarifying -> SDI clarification card preserved, bot-fleet NOT called yet
+    compileSpy.mockResolvedValueOnce({
+      id: "intent-clarify",
+      tenantId: "local-default",
+      projectId: projectUuid,
+      rawPrompt: "Improve home",
+      intentType: "update_flow",
+      status: "clarifying",
+      ambiguityScore: 0.72,
+      riskScore: 0.2,
+      clarificationVariants: [
+        {
+          id: "v1",
+          title: "Minimal Hero",
+          description: "Clean layout for SCR-01",
+          pros: ["Fast scannability"],
+          cons: ["Less hero copy"],
+        },
+      ],
+      targetScope: { nodeIds: [], screenKeys: ["SCR-01"], components: [] },
+      createdAt: "2026-11-26T00:00:00Z",
+      updatedAt: "2026-11-26T00:00:00Z",
+    });
+
+    sendSdiCompile({
+      projectId: projectUuid,
+      sessionId: "sess-proj",
+      targetKey,
+      sentPrompt: "Improve home",
+      formatTime: () => "10:00",
+      formatNumber: String,
+      t: (_k, f) => f,
+    });
+
+    await vi.waitFor(() => {
+      const msgs = sharedChatStore.getMessages(targetKey);
+      expect(msgs.some((m) => m.id === "msg-agent-intent-clarify" && m.sdiClarification?.intentId === "intent-clarify")).toBe(true);
+    });
+    expect(execSpy).not.toHaveBeenCalled();
+
+    // Case B: ready -> SDI summary preserved AND real bot-fleet reply appended
+    compileSpy.mockResolvedValueOnce({
+      id: "intent-ready",
+      tenantId: "local-default",
+      projectId: projectUuid,
+      rawPrompt: "Add billing settings screen",
+      intentType: "create_screen",
+      status: "ready",
+      ambiguityScore: 0.1,
+      riskScore: 0.1,
+      targetScope: { nodeIds: [], screenKeys: ["SCR-02"], components: [] },
+      createdAt: "2026-11-26T00:00:00Z",
+      updatedAt: "2026-11-26T00:00:00Z",
+    });
+    execSpy.mockResolvedValueOnce({
+      ok: true,
+      requestId: "req-proj-1",
+      data: {
+        executionId: "exec-proj-1",
+        mode: "byok",
+        adapterId: null,
+        providerId: "openai",
+        modelId: "gpt-4.1",
+        normalizedContent: "Real project AI reply",
+        extractedJson: null,
+        ansiSequencesStripped: 0,
+        jsonBlocksExtracted: 0,
+        svgViewboxesInjected: 0,
+        cooldownApplied: false,
+        failoverProviders: [],
+        pgidReaped: false,
+        timedOut: false,
+        durationMs: 55,
+        executedAt: Date.now(),
+      },
+    });
+
+    sendSdiCompile({
+      projectId: projectUuid,
+      sessionId: "sess-proj",
+      targetKey,
+      sentPrompt: "Add billing settings screen",
+      formatTime: () => "10:01",
+      formatNumber: String,
+      t: (_k, f) => f,
+    });
+
+    await vi.waitFor(() => {
+      const msgs = sharedChatStore.getMessages(targetKey);
+      expect(msgs.some((m) => m.text === "Real project AI reply")).toBe(true);
+    });
+    expect(execSpy).toHaveBeenCalledWith(
+      {
+        projectId: projectUuid,
+        prompt: "Add billing settings screen",
+        sessionId: "sess-proj",
+      },
+      { signal: undefined }
+    );
   });
 });

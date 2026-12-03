@@ -261,12 +261,12 @@ describe("Story 14.1: Client Edge Support Drawer, Privacy Switch, CLI & MCP", ()
     try {
       const cliMod = await import(
         pathToFileURL(
-          path.resolve(process.cwd(), "packages/builtin-skills/design-craft/bin/design-craft.mjs")
+          path.resolve(process.cwd(), "packages/design-craft/bin/design-craft.mjs")
         ).href
       );
       const mcpMod = await import(
         pathToFileURL(
-          path.resolve(process.cwd(), "packages/builtin-skills/design-craft/mcp/server.mjs")
+          path.resolve(process.cwd(), "packages/design-craft/mcp/server.mjs")
         ).href
       );
 

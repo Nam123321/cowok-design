@@ -119,6 +119,7 @@ pub struct DraftSlideInput {
     pub speaker_notes: String,
     pub charts_json: Option<String>,
     pub chart_title: Option<String>,
+    pub kpis: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -335,37 +336,151 @@ html, body {{
   box-sizing: border-box;
   width: 100%;
   height: 100%;
-  padding: clamp(24px, 3.8vw, 64px) clamp(28px, 4.2vw, 72px);
+  min-height: 100vh;
+  padding: clamp(28px, 4vw, 64px) clamp(32px, 4.5vw, 76px);
   display: none;
   flex-direction: column;
   justify-content: space-between;
-  gap: 20px;
+  gap: 22px;
   background: var(--deck-bg);
 }}
 .slide.active {{ display: flex; }}
-.deck-eyebrow {{ font-size: clamp(11px, 1.1vw, 16px); letter-spacing: 0.08em; color: var(--deck-accent); font-weight: 600; text-transform: uppercase; }}
-.deck-headline {{ font-size: clamp(24px, 3.2vw, 52px); line-height: 1.15; margin: 10px 0 0 0; font-weight: 700; }}
+.deck-eyebrow {{
+  display: inline-block;
+  font-size: clamp(13px, 1.15vw, 17px);
+  letter-spacing: 0.08em;
+  color: var(--deck-accent);
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(75, 127, 255, 0.12);
+  border: 1px solid rgba(75, 127, 255, 0.28);
+}}
+.deck-headline {{
+  font-size: clamp(28px, 3.4vw, 54px);
+  line-height: 1.14;
+  margin: 12px 0 0 0;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}}
+.slide[data-layout-kind='hero_cover'] .deck-headline {{
+  font-size: clamp(34px, 4.2vw, 64px);
+}}
 .stageshow-frame {{
   flex: 1;
   display: flex;
   flex-direction: column;
   background: var(--deck-surface);
+  border: 1px solid rgba(148, 163, 184, 0.30);
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.08);
+}}
+.stageshow-frame--stage {{ padding: 26px 28px; justify-content: center; }}
+.stageshow-frame--window {{ box-shadow: 0 18px 42px rgba(0, 0, 0, 0.22); }}
+.stageshow-window-bar {{ display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid rgba(148, 163, 184, 0.24); }}
+.stageshow-dot {{ width: 10px; height: 10px; border-radius: 999px; background: rgba(148, 163, 184, 0.5); display: inline-block; }}
+.stageshow-window-title {{ margin-left: 8px; font-size: 14px; font-weight: 600; opacity: 0.84; }}
+.stageshow-window-body, .stageshow-stage-body {{ display: flex; flex-direction: column; gap: 18px; }}
+.stageshow-window-body {{ padding: 24px 26px; }}
+.stageshow-frame--phone {{ max-width: 440px; width: 100%; margin: 0 auto; border-radius: 32px; border-width: 3px; padding: 16px 22px 24px; }}
+.stageshow-phone-notch {{ width: 96px; height: 8px; border-radius: 999px; background: rgba(148, 163, 184, 0.4); margin: 0 auto 16px; }}
+.stageshow-phone-body {{ display: flex; flex-direction: column; gap: 14px; }}
+.stageshow-bullets {{
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+  font-size: clamp(16px, 1.75vw, 24px);
+  line-height: 1.4;
+}}
+.stageshow-bullet {{
+  padding: 14px 18px;
+  border-radius: 12px;
+  border-left: 4px solid var(--deck-accent);
+  background: rgba(148, 163, 184, 0.08);
+  font-weight: 500;
+}}
+.stageshow-kpi-grid {{
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 14px;
+}}
+.stageshow-kpi-card {{
+  padding: 14px 18px;
+  border-radius: 12px;
   border: 1px solid rgba(148, 163, 184, 0.28);
-  border-radius: 16px;
+  background: rgba(148, 163, 184, 0.07);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}}
+.stageshow-kpi-label {{
+  font-size: 14px;
+  font-weight: 600;
+  opacity: 0.78;
+}}
+.stageshow-kpi-value {{
+  font-size: clamp(22px, 2.3vw, 34px);
+  font-weight: 800;
+  color: var(--deck-accent);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}}
+.stageshow-chart-card {{
+  margin-top: 4px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.30);
+  background: rgba(148, 163, 184, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}}
+.stageshow-chart-title {{ font-size: 17px; font-weight: 700; color: var(--deck-accent); }}
+.stageshow-bar-chart {{ display: flex; flex-direction: column; gap: 10px; }}
+.stageshow-bar-row {{
+  display: grid;
+  grid-template-columns: minmax(110px, 180px) 1fr auto;
+  align-items: center;
+  gap: 12px;
+  font-size: 16px;
+}}
+.stageshow-bar-label {{ font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+.stageshow-bar-track {{
+  height: 14px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.22);
   overflow: hidden;
 }}
-.stageshow-frame--stage {{ padding: 24px; justify-content: center; }}
-.stageshow-frame--window {{ box-shadow: 0 18px 40px rgba(0, 0, 0, 0.24); }}
-.stageshow-window-bar {{ display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid rgba(148, 163, 184, 0.22); }}
-.stageshow-dot {{ width: 10px; height: 10px; border-radius: 999px; background: rgba(148, 163, 184, 0.5); display: inline-block; }}
-.stageshow-window-title {{ margin-left: 8px; font-size: 12px; opacity: 0.78; }}
-.stageshow-window-body {{ padding: 22px; display: flex; flex-direction: column; gap: 16px; }}
-.stageshow-frame--phone {{ max-width: 440px; width: 100%; margin: 0 auto; border-radius: 32px; border-width: 3px; padding: 14px 20px 22px; }}
-.stageshow-phone-notch {{ width: 96px; height: 8px; border-radius: 999px; background: rgba(148, 163, 184, 0.4); margin: 0 auto 16px; }}
-.stageshow-phone-body {{ display: flex; flex-direction: column; gap: 12px; }}
-.stageshow-bullets {{ margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 12px; font-size: clamp(16px, 1.8vw, 26px); line-height: 1.38; }}
-.stageshow-chart-card {{ margin-top: 12px; padding: 16px; border-radius: 12px; border: 1px dashed rgba(148, 163, 184, 0.35); }}
-.stageshow-chart-title {{ font-size: 16px; font-weight: 600; color: var(--deck-accent); }}
+.stageshow-bar-fill {{
+  height: 100%;
+  width: var(--bar-pct, 50%);
+  border-radius: 999px;
+  background: var(--deck-accent);
+}}
+.stageshow-bar-val {{
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}}
+@keyframes cowokSlideRevealUp {{
+  from {{ opacity: 0; transform: translateY(10px); }}
+  to {{ opacity: 1; transform: translateY(0); }}
+}}
+@keyframes cowokSlideScaleIn {{
+  from {{ opacity: 0; transform: scale(0.97); }}
+  to {{ opacity: 1; transform: scale(1); }}
+}}
+.slide.active [data-cowok-motion='reveal-up'] {{ animation: cowokSlideRevealUp 0.45s ease both; }}
+.slide.active [data-cowok-motion='stagger'] {{ animation: cowokSlideRevealUp 0.55s ease 0.08s both; }}
+.slide.active [data-cowok-motion='scale-in'] {{ animation: cowokSlideScaleIn 0.5s ease 0.12s both; }}
+@media (prefers-reduced-motion: reduce) {{
+  .slide.active [data-cowok-motion] {{ animation: none !important; }}
+}}
 </style>
 </head>
 <body>
@@ -451,6 +566,63 @@ fn sanitize_style_close_tags(raw_css: &str) -> String {
     out
 }
 
+fn extract_chart_bars_from_json(raw_chart_json: &str) -> Vec<(String, f64, String)> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw_chart_json) else {
+        return Vec::new();
+    };
+    let mut rows: Vec<(String, f64, String)> = Vec::new();
+    let arr_opt = val
+        .get("points")
+        .and_then(|v| v.as_array())
+        .or_else(|| {
+            val.get("series")
+                .and_then(|v| v.as_array())
+                .and_then(|s| s.first())
+                .and_then(|s0| {
+                    s0.get("points")
+                        .and_then(|v| v.as_array())
+                        .or_else(|| s0.get("data").and_then(|v| v.as_array()))
+                })
+        })
+        .or_else(|| val.get("data").and_then(|v| v.as_array()));
+    let Some(arr) = arr_opt else {
+        return rows;
+    };
+    for item in arr.iter().take(6) {
+        let label = item
+            .get("label")
+            .or_else(|| item.get("category"))
+            .or_else(|| item.get("x"))
+            .or_else(|| item.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let num_val = item
+            .get("normalizedValue")
+            .or_else(|| item.get("value"))
+            .or_else(|| item.get("y"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        let disp = item
+            .get("displayValue")
+            .or_else(|| item.get("rawDisplay"))
+            .and_then(|v| v.as_str())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| {
+                if (num_val.fract()).abs() < 0.05 {
+                    format!("{:.0}", num_val)
+                } else {
+                    format!("{:.1}", num_val)
+                }
+            });
+        if !label.is_empty() && num_val.is_finite() {
+            rows.push((label, num_val.max(0.0), disp));
+        }
+    }
+    rows
+}
+
 /// Renders a single protocol-compliant `stageshow-slide` HTML document wrapped in `<Stage>`, `<Window>`, or `<Phone>`.
 #[allow(clippy::too_many_arguments)]
 pub fn render_stageshow_slide_html(
@@ -466,6 +638,7 @@ pub fn render_stageshow_slide_html(
     bullets: &[String],
     charts_json: Option<&str>,
     chart_title: Option<&str>,
+    kpis: &[(String, String)],
 ) -> Result<(String, Vec<GeneratedWordingSlot>), DeckGeneratorError> {
     let seq = slide_index + 1;
     let ff_eyebrow = format!("ff-s{seq}-eyebrow");
@@ -499,7 +672,7 @@ pub fn render_stageshow_slide_html(
 
     let mut bullets_html = String::new();
     if !bullets.is_empty() {
-        bullets_html.push_str("<ul class=\"stageshow-bullets\">");
+        bullets_html.push_str("<ul class=\"stageshow-bullets\" data-cowok-motion=\"stagger\">");
         for (b_idx, bullet) in bullets.iter().enumerate() {
             let ff_bullet = format!("ff-s{seq}-b{}", b_idx + 1);
             let escaped = escape_html_text(bullet);
@@ -517,10 +690,45 @@ pub fn render_stageshow_slide_html(
         bullets_html.push_str("</ul>");
     }
 
+    let kpi_html = if !kpis.is_empty() {
+        let mut buf =
+            String::from("<div class=\"stageshow-kpi-grid\" data-cowok-motion=\"scale-in\">");
+        for (label, value) in kpis.iter().take(4) {
+            let safe_l = escape_html_text(label);
+            let safe_v = escape_html_text(value);
+            buf.push_str(&format!(
+                "<div class=\"stageshow-kpi-card\"><span class=\"stageshow-kpi-label\">{safe_l}</span><strong class=\"stageshow-kpi-value\">{safe_v}</strong></div>"
+            ));
+        }
+        buf.push_str("</div>");
+        buf
+    } else {
+        String::new()
+    };
+
     let chart_html = if let Some(raw_chart_json) = charts_json {
         let escaped_json = escape_html_text(raw_chart_json);
         let label_title = chart_title.unwrap_or("Data Visualization");
         let escaped_title = escape_html_text(label_title);
+        let bars = extract_chart_bars_from_json(raw_chart_json);
+        let max_bar = bars
+            .iter()
+            .map(|(_, v, _)| *v)
+            .fold(0.0_f64, f64::max)
+            .max(1.0);
+        let mut bars_html = String::new();
+        if !bars.is_empty() {
+            bars_html.push_str("<div class=\"stageshow-bar-chart\">");
+            for (b_label, b_val, b_disp) in &bars {
+                let pct = ((*b_val / max_bar) * 100.0).clamp(4.0, 100.0);
+                let safe_bl = escape_html_text(b_label);
+                let safe_bd = escape_html_text(b_disp);
+                bars_html.push_str(&format!(
+                    "<div class=\"stageshow-bar-row\"><span class=\"stageshow-bar-label\">{safe_bl}</span><div class=\"stageshow-bar-track\"><div class=\"stageshow-bar-fill\" style=\"--bar-pct: {pct:.1}%\"></div></div><span class=\"stageshow-bar-val\">{safe_bd}</span></div>"
+                ));
+            }
+            bars_html.push_str("</div>");
+        }
         slots.push(GeneratedWordingSlot {
             ff_id: ff_chart.clone(),
             slot_label: "ChartSpecV12".to_string(),
@@ -529,7 +737,7 @@ pub fn render_stageshow_slide_html(
             charts_json: Some(raw_chart_json.to_string()),
         });
         format!(
-            "<div class=\"stageshow-chart-card\" data-ff-id=\"{ff_chart}\" data-slot-kind=\"chart_json\" data-charts-json=\"{escaped_json}\"><div class=\"stageshow-chart-title\">{escaped_title}</div></div>"
+            "<div class=\"stageshow-chart-card\" data-cowok-motion=\"scale-in\" data-ff-id=\"{ff_chart}\" data-slot-kind=\"chart_json\" data-charts-json=\"{escaped_json}\"><div class=\"stageshow-chart-title\">{escaped_title}</div>{bars_html}</div>"
         )
     } else {
         String::new()
@@ -537,19 +745,19 @@ pub fn render_stageshow_slide_html(
 
     let frame_chrome = match frame_preset {
         StageshowFramePreset::Stage => format!(
-            "<div class=\"stageshow-frame stageshow-frame--stage\" data-stageshow-tag=\"Stage\"><div class=\"stageshow-stage-body\">{bullets_html}{chart_html}</div></div>"
+            "<div class=\"stageshow-frame stageshow-frame--stage\" data-stageshow-tag=\"Stage\"><div class=\"stageshow-stage-body\">{kpi_html}{bullets_html}{chart_html}</div></div>"
         ),
         StageshowFramePreset::Window => format!(
-            "<div class=\"stageshow-frame stageshow-frame--window\" data-stageshow-tag=\"Window\"><div class=\"stageshow-window-bar\"><span class=\"stageshow-dot\"></span><span class=\"stageshow-dot\"></span><span class=\"stageshow-dot\"></span><span class=\"stageshow-window-title\">{safe_eyebrow}</span></div><div class=\"stageshow-window-body\">{bullets_html}{chart_html}</div></div>"
+            "<div class=\"stageshow-frame stageshow-frame--window\" data-stageshow-tag=\"Window\"><div class=\"stageshow-window-bar\"><span class=\"stageshow-dot\"></span><span class=\"stageshow-dot\"></span><span class=\"stageshow-dot\"></span><span class=\"stageshow-window-title\">{safe_eyebrow}</span></div><div class=\"stageshow-window-body\">{kpi_html}{bullets_html}{chart_html}</div></div>"
         ),
         StageshowFramePreset::Phone => format!(
-            "<div class=\"stageshow-frame stageshow-frame--phone\" data-stageshow-tag=\"Phone\"><div class=\"stageshow-phone-notch\"></div><div class=\"stageshow-phone-body\">{bullets_html}{chart_html}</div></div>"
+            "<div class=\"stageshow-frame stageshow-frame--phone\" data-stageshow-tag=\"Phone\"><div class=\"stageshow-phone-notch\"></div><div class=\"stageshow-phone-body\">{kpi_html}{bullets_html}{chart_html}</div></div>"
         ),
     };
 
     let section_html = format!(
         "<section class=\"slide active stageshow-slide\" data-slide-uid=\"{slide_uid}\" data-layout-kind=\"{layout}\" data-stageshow-frame=\"{preset}\">
-  <header>
+  <header data-cowok-motion=\"reveal-up\">
     <div class=\"deck-eyebrow\" data-ff-id=\"{ff_eyebrow}\">{safe_eyebrow}</div>
     <h1 class=\"deck-headline\" data-ff-id=\"{ff_headline}\">{safe_headline}</h1>
   </header>
@@ -703,6 +911,11 @@ pub fn enforce_slide_word_budget_and_split(
             + count_words(&headline)
             + bullets.iter().map(|b| count_words(b)).sum::<usize>();
 
+        let kpis_slice = if offset == 0 {
+            draft.kpis.as_slice()
+        } else {
+            &[]
+        };
         let (html, slots) = render_stageshow_slide_html(
             &slide_uid,
             slide_idx,
@@ -716,6 +929,7 @@ pub fn enforce_slide_word_budget_and_split(
             &bullets,
             c_json.as_deref(),
             c_title.as_deref(),
+            kpis_slice,
         )?;
         let content_sha256 = compute_sha256_hex(html.as_bytes());
         emitted.push(GeneratedSlideArtifact {
@@ -796,11 +1010,51 @@ fn parse_llm_slides_drafts(
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
+        let kpis: Vec<(String, String)> = item
+            .get("kpis")
+            .and_then(|v| v.as_array())
+            .map(|k_arr| {
+                k_arr
+                    .iter()
+                    .filter_map(|k| {
+                        let l = k.get("label").and_then(|v| v.as_str())?.trim();
+                        let val = k.get("value").and_then(|v| v.as_str())?.trim();
+                        if l.is_empty() || val.is_empty() {
+                            None
+                        } else {
+                            Some((l.to_string(), val.to_string()))
+                        }
+                    })
+                    .take(4)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let inline_chart = item.get("chart").and_then(|c| {
+            let pts = c.get("points")?.as_array()?;
+            if pts.is_empty() {
+                return None;
+            }
+            let title = c
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Key Metrics")
+                .trim()
+                .to_string();
+            let serialized = serde_json::json!({ "title": title, "points": pts }).to_string();
+            Some((serialized, title))
+        });
         let wants_chart = item
             .get("includeChart")
             .and_then(|v| v.as_bool())
             .unwrap_or(idx == 1);
-        let (charts_json, chart_title, layout_kind) = if !chart_attached && wants_chart {
+        let (charts_json, chart_title, layout_kind) = if let Some((c_json, c_title)) = inline_chart
+        {
+            (
+                Some(c_json),
+                Some(c_title),
+                SlideLayoutKind::DataTableReport,
+            )
+        } else if !chart_attached && wants_chart {
             if let Some(chart) = normalized_chart {
                 chart_attached = true;
                 (
@@ -824,6 +1078,7 @@ fn parse_llm_slides_drafts(
             speaker_notes: notes,
             charts_json,
             chart_title,
+            kpis,
         });
     }
     drafts
@@ -855,6 +1110,7 @@ fn build_deterministic_drafts(
         speaker_notes: clean_inline_text(brief).chars().take(280).collect(),
         charts_json: None,
         chart_title: None,
+        kpis: Vec::new(),
     });
 
     // Slide 2: Core insights from remaining brief statements (auto-splits if > 30 words!)
@@ -877,6 +1133,7 @@ fn build_deterministic_drafts(
             .to_string(),
         charts_json: None,
         chart_title: None,
+        kpis: Vec::new(),
     });
 
     // Slide 3 (when CSV/TSV/PDF chart provided): Real ChartSpecV12 data slide
@@ -912,6 +1169,7 @@ fn build_deterministic_drafts(
             ),
             charts_json: Some(chart.canonical_charts_json.clone()),
             chart_title: Some(chart.spec.title.clone()),
+            kpis: Vec::new(),
         });
     }
 
@@ -1248,5 +1506,52 @@ mod tests {
                 slide.word_count >= count_words(&slide.eyebrow_tag) + count_words(&slide.headline)
             );
         }
+    }
+
+    #[test]
+    fn llm_slides_render_kpis_visual_bar_charts_and_motion_through_protocol_sanitizer() {
+        let llm_json = serde_json::json!({
+            "slides": [
+                {
+                    "eyebrow": "SERIES A",
+                    "headline": "NovaCloud Kubernetes FinOps",
+                    "bullets": ["Autonomous cloud spend optimization", "Built for platform engineering"],
+                    "kpis": [
+                        { "label": "ARR", "value": "$7.4M" },
+                        { "label": "NRR", "value": "138%" }
+                    ],
+                    "chart": {
+                        "title": "ARR Growth ($M)",
+                        "points": [
+                            { "label": "Q1", "value": 1.8 },
+                            { "label": "Q4", "value": 7.4 }
+                        ]
+                    },
+                    "speakerNotes": "Cover slide with KPIs and ARR trajectory."
+                }
+            ]
+        });
+        let deck = generate_stageshow_deck(&GenerateDeckSpecInput {
+            title: "NovaCloud".into(),
+            brief: "Series A board deck.".into(),
+            frame_preset: StageshowFramePreset::Stage,
+            theme_preset: "warm".into(),
+            aspect_ratio: "16:9".into(),
+            primary_tokens_css: String::new(),
+            normalized_chart: None,
+            llm_slides_json: Some(llm_json),
+        })
+        .expect("generate deck with KPIs and inline chart");
+
+        assert_eq!(deck.slides.len(), 1);
+        let html = &deck.slides[0].html;
+        assert!(html.contains("data-cowok-motion=\"reveal-up\""));
+        assert!(html.contains("data-cowok-motion=\"stagger\""));
+        assert!(html.contains("data-cowok-motion=\"scale-in\""));
+        assert!(html.contains("stageshow-kpi-card"));
+        assert!(html.contains("$7.4M"));
+        assert!(html.contains("stageshow-bar-chart"));
+        assert!(html.contains("--bar-pct: 100.0%"));
+        validate_slide_protocol_structure(html).expect("rendered slide passes protocol validator");
     }
 }

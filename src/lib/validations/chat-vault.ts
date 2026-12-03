@@ -34,6 +34,15 @@ export const VaultReceiptDtoSchema = z.object({
 });
 export type VaultReceiptDto = z.infer<typeof VaultReceiptDtoSchema>;
 
+import {
+  ReactTraceStepSchema,
+  SkillTraceSummarySchema,
+} from "./bot-fleet";
+
+export { ReactTraceStepSchema, SkillTraceSummarySchema };
+export type ReactTraceStep = z.infer<typeof ReactTraceStepSchema>;
+export type SkillTraceSummary = z.infer<typeof SkillTraceSummarySchema>;
+
 export const ChatMessageDtoSchema = z.object({
   id: z.string().min(1),
   sessionId: z.string().min(1),
@@ -42,6 +51,11 @@ export const ChatMessageDtoSchema = z.object({
   proseMarkdown: z.string(),
   seqNo: z.number().int().nonnegative(),
   vaultReceipt: VaultReceiptDtoSchema.nullable().optional(),
+  executionId: z.string().nullable().optional(),
+  modelId: z.string().nullable().optional(),
+  adapterId: z.string().nullable().optional(),
+  reactTrace: z.array(ReactTraceStepSchema).nullable().optional(),
+  skillTrace: SkillTraceSummarySchema.nullable().optional(),
   createdAt: z.number().int().nonnegative(),
 });
 export type ChatMessageDto = z.infer<typeof ChatMessageDtoSchema>;
@@ -58,6 +72,11 @@ export const CreateChatMessageRequestSchema = z.object({
   proseMarkdown: z.string().min(1).max(MAX_CHAT_PROSE_LEN),
   projectId: z.string().min(1).nullable().optional(),
   vaultReceipt: VaultReceiptDtoSchema.optional(),
+  executionId: z.string().nullable().optional(),
+  modelId: z.string().nullable().optional(),
+  adapterId: z.string().nullable().optional(),
+  reactTrace: z.array(ReactTraceStepSchema).optional(),
+  skillTrace: SkillTraceSummarySchema.nullable().optional(),
 });
 export type CreateChatMessageRequest = z.infer<typeof CreateChatMessageRequestSchema>;
 
@@ -75,7 +94,7 @@ export const CasAttachmentDtoSchema = z.object({
   sessionId: z.string().min(1),
   projectId: z.string().nullable().optional(),
   filename: z.string().min(1),
-  fileExt: z.enum(["csv", "tsv", "xlsx", "fig", "pdf", "png", "svg", "txt"]),
+  fileExt: z.enum(["csv", "tsv", "xlsx", "fig", "pdf", "png", "svg", "txt", "md"]),
   mimeType: z.string().min(1),
   byteSize: z.number().int().positive(),
   storageRelpath: z.string().min(1),

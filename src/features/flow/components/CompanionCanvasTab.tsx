@@ -16,8 +16,12 @@ import {
 import {
   guardReadOnlyAction,
   isHistoricalPreviewReadOnly,
+  parseTurnManifestFiles,
   resolveHistoricalReadOnlyStageBindings,
 } from "../../snapshots/utils/snapshot-engine";
+import { SAFE_RELATIVE_INSTALL_ACTION_REGEX } from "../../../lib/validations/split-export";
+import { buildPresentationExportHtml, useRawPreviewHtml } from "../hooks/usePreviewFixtureHtml";
+import { resolveScreenPreviewData } from "./companion-canvas-data";
 import { CanvasProposalDrawerHost } from "../../proposals/components/CanvasProposalControls";
 import { useNodeProposalController } from "../../proposals/hooks/useNodeProposalController";
 import { applyLaunchpadMaterialToProject, applyStudioSampleFixture, submitLaunchpadProject } from "../utils/companion-canvas-actions";
@@ -59,6 +63,7 @@ import type { StageWorkstreamMode } from "../utils/stage-capability";
 
 export interface CompanionCanvasTabProps {
   projectId?: string;
+  projectTitle?: string;
   sessionId?: string;
   sessionEntryKind?: StageWorkstreamMode;
   activeTabId?: string;
@@ -87,6 +92,8 @@ export interface CompanionCanvasTabProps {
   onRegisterStageSkinSwap?: (fn: ((skin: "sketch-paper" | "brand-color", cssVars?: Record<string, string>) => void) | null) => void;
   onRegisterStageApplyHtml?: (fn: ((html: string) => void) | null) => void;
   onLockedRuleReceipt?: (notice: import("../../../lib/sketch-polish-occ-store").LockedRuleReceiptNotice) => void;
+  onNavigateScreen?: (screenId: string) => void;
+  onNavigatePluginInstall?: (installAction: string) => void;
   children: React.ReactNode;
 }
 
@@ -213,6 +220,9 @@ function useCanvasGuardedActions(opts: {
 const CompanionOverlaysHost: React.FC<{
   props: CompanionCanvasTabProps;
   effectiveInspectorFormat: CanvasTabItem["format"];
+  livePreviewHtml: string;
+  resolvedProjectTitle: string;
+  onNavigatePluginInstall: (installAction: string) => void;
   snapshotCtrl: ReturnType<typeof useSnapshotWorkspaceController>;
   proposalCtrl: ReturnType<typeof useNodeProposalController>;
   nodeLabelsById: Record<string, string>;
@@ -226,7 +236,14 @@ const CompanionOverlaysHost: React.FC<{
   isHistoricalReadOnly: boolean;
 }> = (p) => (
   <>
-    <CanvasSnapshotDrawerAndModalHost projectId={p.props.projectId} artifactFormat={p.effectiveInspectorFormat} controller={p.snapshotCtrl} />
+    <CanvasSnapshotDrawerAndModalHost
+      projectId={p.props.projectId}
+      projectTitle={p.resolvedProjectTitle}
+      previewHtml={p.livePreviewHtml}
+      artifactFormat={p.effectiveInspectorFormat}
+      controller={p.snapshotCtrl}
+      onNavigatePluginInstall={p.onNavigatePluginInstall}
+    />
     <CanvasProposalDrawerHost
       controller={p.proposalCtrl}
       nodeLabelsById={p.nodeLabelsById}
@@ -281,7 +298,7 @@ function useCompanionWorkspaceShell(props: CompanionCanvasTabProps) {
   const deckKeyNavRef = useRef<((dir: "prev" | "next" | "goto", targetIndex?: number) => void) | null>(null);
   const presenterBindingsRef = useRef<{ isPresenterActive: boolean; toggleBlackoutKey: (mode: "black" | "white") => void } | null>(null);
   const [isPresenterActiveState, setIsPresenterActiveState] = useState(false);
-  const nav = useTabNavigationState(props.activeTabId, props.onTabChange);
+  const nav = useTabNavigationState(props.activeTabId, props.onTabChange, props.projectId);
   const vp = useDualPaneViewportState(nav.activeTab, props.sessionId, props.sessionEntryKind);
   useInternalSplitResizer(vp.isDraggingInternalSplit, vp.setIsDraggingInternalSplit, splitContainerRef, vp.setLeftPanePercent);
   const { isLaunchpadOpen, setIsLaunchpadOpen, launchpadMaterialContext, setLaunchpadMaterialContext } = useLaunchpadOpenListener();
@@ -406,8 +423,81 @@ function CompanionCanvasStageBody(p: {
   );
 }
 
+function buildSafePluginInstallUrl(installAction: string, projectId?: string): string {
+  const safePath = SAFE_RELATIVE_INSTALL_ACTION_REGEX.test(installAction) ? installAction : "/plugins";
+  if (!projectId) return safePath;
+  const u = new URL(safePath, "http://127.0.0.1");
+  u.searchParams.set("projectId", projectId);
+  return `${u.pathname}${u.search}`;
+}
+
+function useLiveCanvasExportBindings(
+  props: CompanionCanvasTabProps,
+  s: ReturnType<typeof useCompanionWorkspaceShell>
+) {
+  const { t, locale } = useTranslation();
+  const isSlideLens = s.effectiveInspectorFormat === "slide-cms";
+  const activeSlide = s.vp.slides[s.vp.activeSlideIndex];
+  const selectedNode = (props.nodes ?? []).find((n) => n.id === props.selectedNodeId) ?? null;
+  const activeScreenData = useMemo(
+    () => resolveScreenPreviewData(selectedNode, props.selectedNodeId),
+    [props.selectedNodeId, selectedNode]
+  );
+  const targetKey = isSlideLens
+    ? `${s.nav.activeTab.id}::slide-cms::${activeSlide.id}`
+    : `${s.nav.activeTab.id}::userflow::${props.selectedNodeId ?? "default"}::screen`;
+  const resolvedCustomHtml = useMemo(() => {
+    const direct = s.vp.customHtmlByTarget[targetKey]?.trim();
+    if (direct) return direct;
+    const entries = Object.entries(s.vp.customHtmlByTarget).filter(([, v]) => Boolean(v?.trim()));
+    const sameTabMatch = entries.find(([k, v]) => k.startsWith(`${s.nav.activeTab.id}::`) && v.trim().length > 500);
+    if (sameTabMatch) return sameTabMatch[1].trim();
+    const anyGenerated = entries.find(([, v]) => v.trim().length > 500) ?? entries[0];
+    if (anyGenerated) return anyGenerated[1].trim();
+    return s.vp.htmlCodeText.trim();
+  }, [s.nav.activeTab.id, s.vp.customHtmlByTarget, s.vp.htmlCodeText, targetKey]);
+  const effectiveCustomHtml = s.isHistoricalReadOnly
+    ? parseTurnManifestFiles(s.historicalPreviewTurn?.manifestJson ?? "").find((f) => f.path.endsWith(".html"))?.content
+    : resolvedCustomHtml;
+  const livePreviewHtml = useRawPreviewHtml(
+    { structureLens: isSlideLens ? "slide-cms" : "userflow", activeSlide, activeScreenData },
+    s.vp.activeSubState,
+    effectiveCustomHtml
+  );
+  const exportBundleHtml = useMemo(() => {
+    if (!isSlideLens) return livePreviewHtml;
+    const customHtmlBySlideId: Record<string, string> = {};
+    for (const slide of s.vp.slides) {
+      const slideTargetKey = `${s.nav.activeTab.id}::slide-cms::${slide.id}`;
+      const slideHtml = s.vp.customHtmlByTarget[slideTargetKey];
+      if (slideHtml) customHtmlBySlideId[slide.id] = slideHtml;
+    }
+    const multiSlideHtml = buildPresentationExportHtml({
+      slides: s.vp.slides,
+      activeSlideId: activeSlide?.id,
+      activeCustomHtml: effectiveCustomHtml,
+      customHtmlBySlideId,
+      labels: {
+        lang: locale,
+        kpi1Label: t("canvas.previewKpiLimitLabel", "Key Metric"),
+        kpi2Label: t("canvas.previewKpiSecurityLabel", "Status"),
+        kpi3Label: t("canvas.previewKpiLatencyLabel", "Response Time"),
+      },
+    });
+    return multiSlideHtml || livePreviewHtml;
+  }, [activeSlide?.id, effectiveCustomHtml, isSlideLens, livePreviewHtml, locale, s.nav.activeTab.id, s.vp.customHtmlByTarget, s.vp.slides, t]);
+  const resolvedProjectTitle =
+    [props.projectTitle, isSlideLens ? activeSlide.headline : selectedNode?.title, s.nav.activeTab.title].find((v) => Boolean(v?.trim()))!.trim();
+  const handleNavigatePluginInstall = useCallback((installAction: string) => {
+    const navigate = props.onNavigatePluginInstall ?? ((action: string) => window.location.assign(buildSafePluginInstallUrl(action, props.projectId)));
+    navigate(installAction);
+  }, [props.onNavigatePluginInstall, props.projectId]);
+  return { livePreviewHtml, exportBundleHtml, resolvedProjectTitle, handleNavigatePluginInstall };
+}
+
 export function CompanionCanvasTab(props: CompanionCanvasTabProps) {
   const s = useCompanionWorkspaceShell(props);
+  const exportBindings = useLiveCanvasExportBindings(props, s);
   const versionMenuNode = (
     <VersionPublishMenuButton snapshotsCount={s.snapshotCtrl.snapshots.length} onOpenHistory={() => s.snapshotCtrl.setIsDrawerOpen((p) => !p)} onOpenExportSection={(sec) => { void s.snapshotCtrl.exp.handleOpenExport(sec); }} />
   );
@@ -430,7 +520,11 @@ export function CompanionCanvasTab(props: CompanionCanvasTabProps) {
       <HistoricalPreviewBanner activePreviewTurn={s.snapshotCtrl.turn.activePreviewTurn} onExit={s.snapshotCtrl.turn.handlePreviewTurn} />
       <CompanionCanvasStageBody props={props} s={s} versionMenuNode={versionMenuNode} />
       <CompanionOverlaysHost
-        props={props} effectiveInspectorFormat={s.effectiveInspectorFormat} snapshotCtrl={s.snapshotCtrl} proposalCtrl={s.proposalCtrl}
+        props={props} effectiveInspectorFormat={s.effectiveInspectorFormat}
+        livePreviewHtml={exportBindings.exportBundleHtml}
+        resolvedProjectTitle={exportBindings.resolvedProjectTitle}
+        onNavigatePluginInstall={exportBindings.handleNavigatePluginInstall}
+        snapshotCtrl={s.snapshotCtrl} proposalCtrl={s.proposalCtrl}
         nodeLabelsById={s.nodeLabelsById} vp={s.vp} isLaunchpadOpen={s.isLaunchpadOpen} setIsLaunchpadOpen={s.setIsLaunchpadOpen}
         launchpadMaterialContext={s.launchpadMaterialContext} setLaunchpadMaterialContext={s.setLaunchpadMaterialContext}
         isSampleDataOpen={s.isSampleDataOpen} setIsSampleDataOpen={s.setIsSampleDataOpen} isHistoricalReadOnly={s.isHistoricalReadOnly}

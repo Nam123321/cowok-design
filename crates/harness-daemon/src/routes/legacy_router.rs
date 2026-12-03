@@ -8,6 +8,7 @@ use axum::{
 
 use crate::daemon_auth::legacy_project_auth_middleware;
 use crate::routes::bot_fleet::build_bot_fleet_router;
+use crate::routes::brand_assets_ingest::brand_assets_and_waivers_router;
 use crate::routes::chat_cas_vault::chat_cas_vault_routes;
 use crate::routes::cognitive_studio::build_cognitive_studio_router;
 use crate::routes::context_assemble::{handle_context_assemble, handle_get_context_telemetry};
@@ -46,8 +47,10 @@ use crate::routes::legacy_specs::{
     handle_list_projects, handle_list_specs, handle_put_spec, handle_synthesize_specs,
     handle_update_project,
 };
+use crate::routes::materials::materials_router;
 use crate::routes::mcp_gateway::mcp_gateway_router;
 use crate::routes::models_registry::build_models_registry_router;
+use crate::routes::multi_tool_export::multi_tool_export_router;
 use crate::routes::orchestrator::build_orchestrator_router;
 use crate::routes::presentation::presentation_routes;
 use crate::routes::project_trash::handle_restore_project;
@@ -64,6 +67,7 @@ use crate::routes::ssot_registry::{
 };
 use crate::routes::support_telemetry::build_support_telemetry_router;
 use crate::routes::visual_qc::visual_qc_router;
+use crate::routes::workbench_persistence::workbench_persistence_routes;
 use crate::routes::DaemonAppState;
 
 fn legacy_project_spec_routes() -> Router<DaemonAppState> {
@@ -293,10 +297,14 @@ pub(crate) fn build_protected_legacy_router(state: DaemonAppState) -> Router<Dae
         .merge(build_cognitive_studio_router())
         .merge(visual_qc_router())
         .merge(split_export_router())
+        .merge(multi_tool_export_router())
         .merge(fleet_swarm_router())
         .merge(design_tournament_router())
+        .merge(materials_router())
+        .merge(brand_assets_and_waivers_router())
         .merge(eval_certification_router())
         .merge(mcp_gateway_router())
+        .merge(workbench_persistence_routes())
         .route_layer(middleware::from_fn_with_state(
             state,
             legacy_project_auth_middleware,
@@ -397,7 +405,11 @@ async fn standalone_parity_middleware(
     }
 
     let collapsed_lower = original_path.trim_start_matches('/').to_ascii_lowercase();
-    if collapsed_lower == "api" || collapsed_lower.starts_with("api/") {
+    if collapsed_lower == "api"
+        || collapsed_lower.starts_with("api/")
+        || collapsed_lower == "mcp"
+        || collapsed_lower.starts_with("mcp/")
+    {
         return next.run(req).await;
     }
 

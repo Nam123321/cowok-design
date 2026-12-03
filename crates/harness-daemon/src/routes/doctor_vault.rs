@@ -41,6 +41,10 @@ pub struct VerifyKeyRequest {
     pub endpoint_url: String,
     #[serde(default)]
     pub dry_run_format_only: bool,
+    #[serde(default)]
+    pub persist_in_vault: bool,
+    #[serde(default)]
+    pub vault_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,6 +59,8 @@ pub struct VerifyKeyResponse {
     pub live_probed: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub http_status: Option<u16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub discovered_models: Vec<DoctorModelOptionDto>,
 }
 
 fn validate_key_syntax(
@@ -62,6 +68,9 @@ fn validate_key_syntax(
     key: &str,
     endpoint: &str,
 ) -> Result<&'static str, &'static str> {
+    if !key.is_empty() && key.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("API key must not contain whitespace or control/CRLF characters");
+    }
     match provider {
         "anthropic" | "claude" => {
             if key.starts_with("sk-ant-") && key.len() >= 24 {
@@ -77,11 +86,18 @@ fn validate_key_syntax(
                 Err("Expected OpenAI key starting with 'sk-' (min 20 chars)")
             }
         }
-        "gemini" | "google" => {
-            if key.starts_with("AIza") && key.len() >= 24 {
+        "gemini" | "google" | "gemini_decision_1" | "google_ai_studio" => {
+            if key.len() >= 24 && !key.chars().any(char::is_whitespace) {
                 Ok("Gemini key format valid")
             } else {
-                Err("Expected Gemini key starting with 'AIza' (min 24 chars)")
+                Err("Khóa Gemini cần ít nhất 24 ký tự và không chứa khoảng trắng (AIza... hoặc Google API token)")
+            }
+        }
+        "typesafe" | "typesafe_jev" => {
+            if key.len() >= 16 && !key.chars().any(char::is_whitespace) {
+                Ok("TypeSafe JEV key format valid")
+            } else {
+                Err("Khóa TypeSafe JEV cần ít nhất 16 ký tự và không chứa khoảng trắng (jev_... hoặc token TypeSafe)")
             }
         }
         "deepseek" => {
@@ -126,6 +142,59 @@ fn validate_key_syntax(
     }
 }
 
+/// Resolves an explicitly configured Ollama `/api/tags` endpoint from `configured_endpoint`
+/// or `OLLAMA_HOST` ONLY when it passes `validate_ssrf_safe_url` and avoids all prohibited
+/// local ports (`PROHIBITED_LOCAL_PORTS`, including `11434`). Never performs unprompted
+/// probes to hardcoded `127.0.0.1:11434`.
+pub(crate) fn resolve_explicit_ollama_tags_url(
+    configured_endpoint: Option<&str>,
+) -> Option<String> {
+    let raw_env = std::env::var("OLLAMA_HOST").ok();
+    let raw = configured_endpoint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| raw_env.as_deref().map(str::trim).filter(|s| !s.is_empty()))?;
+
+    let with_scheme = if raw.contains("://") {
+        raw.to_string()
+    } else {
+        format!("http://{raw}")
+    };
+    let trimmed = with_scheme.trim_end_matches('/');
+    let candidate = if trimmed.ends_with("/api/tags") {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}/api/tags")
+    };
+
+    let safe_url = validate_ssrf_safe_url(&candidate, true).ok()?;
+    let parsed = reqwest::Url::parse(&safe_url).ok()?;
+    let port = parsed.port_or_known_default()?;
+    if bot_fleet::PROHIBITED_LOCAL_PORTS.contains(&port) {
+        return None;
+    }
+    Some(safe_url)
+}
+
+/// Resolves a validated `SocketAddr` for an explicitly configured Ollama endpoint (never probing
+/// prohibited local ports such as `11434`).
+pub(crate) fn resolve_explicit_ollama_socket_addr(
+    configured_endpoint: Option<&str>,
+) -> Option<std::net::SocketAddr> {
+    let tags_url = resolve_explicit_ollama_tags_url(configured_endpoint)?;
+    let parsed = reqwest::Url::parse(&tags_url).ok()?;
+    let host = parsed.host_str()?;
+    let port = parsed.port_or_known_default()?;
+    if bot_fleet::PROHIBITED_LOCAL_PORTS.contains(&port) {
+        return None;
+    }
+    let mut addrs = std::net::ToSocketAddrs::to_socket_addrs(&(host, port)).ok()?;
+    addrs.find(|&sa| {
+        check_ssrf_socket_addr(sa, true).is_ok()
+            && !bot_fleet::PROHIBITED_LOCAL_PORTS.contains(&sa.port())
+    })
+}
+
 fn canonical_probe_url(provider: &str, custom_endpoint: &str) -> Option<String> {
     if !custom_endpoint.is_empty() {
         let trimmed = custom_endpoint.trim_end_matches('/');
@@ -142,21 +211,315 @@ fn canonical_probe_url(provider: &str, custom_endpoint: &str) -> Option<String> 
     match provider {
         "anthropic" | "claude" => Some("https://api.anthropic.com/v1/models".to_string()),
         "openai" => Some("https://api.openai.com/v1/models".to_string()),
-        "gemini" | "google" => {
-            Some("https://generativelanguage.googleapis.com/v1beta/models".to_string())
+        "gemini" | "google" | "gemini_decision_1" | "google_ai_studio" => {
+            Some("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100".to_string())
         }
+        "typesafe" | "typesafe_jev" => Some("https://api.typesafe.ai/v1/models".to_string()),
         "deepseek" => Some("https://api.deepseek.com/models".to_string()),
         "openrouter" => Some("https://openrouter.ai/api/v1/models".to_string()),
         "github" | "github_plugins" => Some("https://api.github.com/user".to_string()),
-        "ollama" => Some("http://127.0.0.1:11434/api/tags".to_string()),
+        "ollama" => resolve_explicit_ollama_tags_url(None),
         _ => None,
     }
+}
+
+fn is_non_chat_model_id(lower: &str) -> bool {
+    const EXCLUDE: &[&str] = &[
+        "-tts",
+        "-image",
+        "nano-banana",
+        "lyria-",
+        "transcribe",
+        "embedding",
+        "text-embedding",
+        "imagen",
+        "veo",
+        "aqa",
+        "whisper",
+        "dall-e",
+        "moderation",
+        "realtime",
+        "audio",
+        "babbage",
+        "davinci",
+        "sora",
+        "robotics",
+        "computer-use",
+        "deep-research",
+    ];
+    EXCLUDE.iter().any(|needle| lower.contains(needle))
+}
+
+fn extract_model_numeric_version(lower: &str) -> (u32, u32) {
+    for seg in lower.split('-') {
+        let trimmed = seg.trim();
+        let Some(first_ch) = trimmed.chars().next() else {
+            continue;
+        };
+        if !first_ch.is_ascii_digit() {
+            continue;
+        }
+        let mut parts = trimmed.split('.');
+        let major = parts
+            .next()
+            .and_then(|p| p.parse::<u32>().ok())
+            .unwrap_or(0);
+        let minor = parts
+            .next()
+            .and_then(|p| {
+                let digits: String = p.chars().take_while(|c| c.is_ascii_digit()).collect();
+                digits.parse::<u32>().ok()
+            })
+            .unwrap_or(0);
+        if major > 0 || minor > 0 {
+            return (major, minor);
+        }
+    }
+    (0, 0)
+}
+
+fn gemini_model_sort_key(
+    model_id: &str,
+) -> (std::cmp::Reverse<u32>, std::cmp::Reverse<u32>, String) {
+    let lower = model_id.to_ascii_lowercase();
+    let (major, minor) = extract_model_numeric_version(&lower);
+    (std::cmp::Reverse(major), std::cmp::Reverse(minor), lower)
+}
+
+pub(crate) fn parse_live_models_pages(
+    provider: &str,
+    page_bodies: &[String],
+) -> Vec<DoctorModelOptionDto> {
+    let canon = bot_fleet::canonical_provider_id(provider);
+    let mut models: Vec<DoctorModelOptionDto> = Vec::new();
+    let mut seen_ids = std::collections::HashSet::new();
+
+    match canon.as_str() {
+        "gemini" => {
+            let mut raw_items: Vec<(String, String, Option<usize>, Option<bool>)> = Vec::new();
+            for body_text in page_bodies {
+                let Ok(json) = serde_json::from_str::<serde_json::Value>(body_text) else {
+                    continue;
+                };
+                let Some(arr) = json.get("models").and_then(serde_json::Value::as_array) else {
+                    continue;
+                };
+                for item in arr {
+                    let methods_ok = item
+                        .get("supportedGenerationMethods")
+                        .and_then(serde_json::Value::as_array)
+                        .is_some_and(|ms| ms.iter().any(|v| v.as_str() == Some("generateContent")));
+                    if !methods_ok {
+                        continue;
+                    }
+                    let Some(raw_name) = item.get("name").and_then(serde_json::Value::as_str)
+                    else {
+                        continue;
+                    };
+                    let model_id = raw_name.strip_prefix("models/").unwrap_or(raw_name).trim();
+                    let lower = model_id.to_ascii_lowercase();
+                    if model_id.is_empty()
+                        || is_non_chat_model_id(&lower)
+                        || !seen_ids.insert(lower.clone())
+                    {
+                        continue;
+                    }
+                    let display = item
+                        .get("displayName")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(model_id)
+                        .to_string();
+                    let ctx = item
+                        .get("inputTokenLimit")
+                        .and_then(serde_json::Value::as_u64)
+                        .map(|n| n as usize);
+                    let thinking = item.get("thinking").and_then(serde_json::Value::as_bool);
+                    raw_items.push((model_id.to_string(), display, ctx, thinking));
+                }
+            }
+            raw_items.sort_by_key(|(id, _, _, _)| gemini_model_sort_key(id));
+            for (idx, (model_id, display, ctx, thinking)) in raw_items.into_iter().enumerate() {
+                let (_, supported_efforts, default_effort) =
+                    bot_fleet::infer_model_efforts("gemini", &model_id, thinking);
+                models.push(DoctorModelOptionDto {
+                    id: format!("gemini:{model_id}"),
+                    label: display,
+                    provider_id: "gemini".to_string(),
+                    recommended: idx == 0,
+                    context_window: ctx,
+                    supported_efforts,
+                    default_effort,
+                    source: Some("live_api".to_string()),
+                });
+            }
+        }
+        "claude" => {
+            for body_text in page_bodies {
+                let Ok(json) = serde_json::from_str::<serde_json::Value>(body_text) else {
+                    continue;
+                };
+                let Some(arr) = json.get("data").and_then(serde_json::Value::as_array) else {
+                    continue;
+                };
+                for item in arr {
+                    let Some(model_id) = item.get("id").and_then(serde_json::Value::as_str) else {
+                        continue;
+                    };
+                    let lower = model_id.to_ascii_lowercase();
+                    if model_id.is_empty()
+                        || is_non_chat_model_id(&lower)
+                        || !seen_ids.insert(lower)
+                    {
+                        continue;
+                    }
+                    let display = item
+                        .get("display_name")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(model_id)
+                        .to_string();
+                    let ctx = item
+                        .get("max_input_tokens")
+                        .and_then(serde_json::Value::as_u64)
+                        .map(|n| n as usize);
+                    let thinking_cap = item
+                        .get("capabilities")
+                        .and_then(|c| c.get("thinking"))
+                        .map(|_| true);
+                    let (_, supported_efforts, default_effort) =
+                        bot_fleet::infer_model_efforts("claude", model_id, thinking_cap);
+                    let is_first = models.is_empty();
+                    models.push(DoctorModelOptionDto {
+                        id: format!("claude:{model_id}"),
+                        label: display,
+                        provider_id: "claude".to_string(),
+                        recommended: is_first,
+                        context_window: ctx,
+                        supported_efforts,
+                        default_effort,
+                        source: Some("live_api".to_string()),
+                    });
+                }
+            }
+        }
+        "byos" => {
+            for body_text in page_bodies {
+                let Ok(json) = serde_json::from_str::<serde_json::Value>(body_text) else {
+                    continue;
+                };
+                let Some(arr) = json.get("models").and_then(serde_json::Value::as_array) else {
+                    continue;
+                };
+                for item in arr {
+                    let Some(name) = item.get("name").and_then(serde_json::Value::as_str) else {
+                        continue;
+                    };
+                    if !seen_ids.insert(name.to_ascii_lowercase()) {
+                        continue;
+                    }
+                    let (_, supported_efforts, default_effort) =
+                        bot_fleet::infer_model_efforts("byos", name, None);
+                    let is_first = models.is_empty();
+                    models.push(DoctorModelOptionDto {
+                        id: format!("ollama:{name}"),
+                        label: format!("{name} (Local)"),
+                        provider_id: "ollama".to_string(),
+                        recommended: is_first,
+                        context_window: None,
+                        supported_efforts,
+                        default_effort,
+                        source: Some("live_api".to_string()),
+                    });
+                }
+            }
+        }
+        _ => {
+            let mut ids: Vec<(String, String, Option<usize>, Option<bool>)> = Vec::new();
+            for body_text in page_bodies {
+                let Ok(json) = serde_json::from_str::<serde_json::Value>(body_text) else {
+                    continue;
+                };
+                let Some(arr) = json.get("data").and_then(serde_json::Value::as_array) else {
+                    continue;
+                };
+                for item in arr {
+                    let Some(model_id) = item.get("id").and_then(serde_json::Value::as_str) else {
+                        continue;
+                    };
+                    let lower = model_id.to_ascii_lowercase();
+                    if model_id.is_empty()
+                        || is_non_chat_model_id(&lower)
+                        || !seen_ids.insert(lower.clone())
+                    {
+                        continue;
+                    }
+                    if canon == "openai"
+                        && !(lower.starts_with("gpt-")
+                            || lower.starts_with("o1")
+                            || lower.starts_with("o3")
+                            || lower.starts_with("o4")
+                            || lower.starts_with("chatgpt-"))
+                    {
+                        continue;
+                    }
+                    let display = item
+                        .get("name")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(model_id)
+                        .to_string();
+                    let ctx = item
+                        .get("context_length")
+                        .and_then(serde_json::Value::as_u64)
+                        .map(|n| n as usize);
+                    let supports_reasoning = item
+                        .get("supported_parameters")
+                        .and_then(serde_json::Value::as_array)
+                        .map(|params| {
+                            params.iter().any(|v| {
+                                matches!(v.as_str(), Some("reasoning" | "include_reasoning"))
+                            })
+                        });
+                    ids.push((model_id.to_string(), display, ctx, supports_reasoning));
+                }
+            }
+            ids.sort_by(|a, b| b.0.cmp(&a.0));
+            for (idx, (model_id, display, ctx, reasoning_hint)) in
+                ids.into_iter().take(200).enumerate()
+            {
+                let (_, supported_efforts, default_effort) =
+                    bot_fleet::infer_model_efforts(&canon, &model_id, reasoning_hint);
+                models.push(DoctorModelOptionDto {
+                    id: format!("{canon}:{model_id}"),
+                    label: display,
+                    provider_id: canon.clone(),
+                    recommended: idx == 0,
+                    context_window: ctx,
+                    supported_efforts,
+                    default_effort,
+                    source: Some("live_api".to_string()),
+                });
+            }
+        }
+    }
+    models
 }
 
 pub(crate) async fn resolve_and_pin_ssrf_addr(
     target_url: &str,
 ) -> Result<(String, SocketAddr), String> {
-    validate_ssrf_safe_url(target_url, true)?;
+    resolve_and_pin_ssrf_addr_with_policy(target_url, false).await
+}
+
+pub(crate) async fn resolve_and_pin_ssrf_addr_with_policy(
+    target_url: &str,
+    allow_loopback_policy: bool,
+) -> Result<(String, SocketAddr), String> {
+    validate_ssrf_safe_url(target_url, allow_loopback_policy)?;
     let uri = target_url
         .parse::<Uri>()
         .map_err(|e| format!("Invalid target URL: {e}"))?;
@@ -183,7 +546,7 @@ pub(crate) async fn resolve_and_pin_ssrf_addr(
 
     let mut pinned: Option<SocketAddr> = None;
     for sa in addrs {
-        check_ssrf_socket_addr(sa, true)?;
+        check_ssrf_socket_addr(sa, allow_loopback_policy)?;
         if pinned.is_none() {
             pinned = Some(sa);
         }
@@ -199,27 +562,71 @@ pub(crate) async fn resolve_and_pin_ssrf_addr(
     Ok((host, chosen))
 }
 
+const MAX_PROBE_RESPONSE_BYTES: usize = 1024 * 1024;
+
+async fn read_bounded_probe_body(mut resp: reqwest::Response, max_bytes: usize) -> String {
+    let mut buf = Vec::with_capacity(max_bytes.min(8_192));
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        let remaining = max_bytes.saturating_sub(buf.len());
+        if remaining == 0 {
+            break;
+        }
+        let take = chunk.len().min(remaining);
+        buf.extend_from_slice(&chunk[..take]);
+        if take < chunk.len() {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+fn append_encoded_query_param(base_url: &str, key: &str, value: &str) -> Option<String> {
+    let mut parsed = reqwest::Url::parse(base_url).ok()?;
+    parsed.query_pairs_mut().append_pair(key, value);
+    Some(parsed.to_string())
+}
+
+pub(crate) async fn probe_provider_and_discover_models(
+    provider: &str,
+    api_key: &str,
+    custom_endpoint: &str,
+) -> (bool, String, String, Option<u16>, Vec<DoctorModelOptionDto>) {
+    let Some(target_url) = canonical_probe_url(provider, custom_endpoint) else {
+        return (
+            false,
+            "unsupported_provider".to_string(),
+            format!("No probe endpoint for '{provider}'"),
+            None,
+            Vec::new(),
+        );
+    };
+    probe_provider_upstream(provider, api_key, &target_url).await
+}
+
 async fn probe_provider_upstream(
     provider: &str,
     api_key: &str,
     target_url: &str,
-) -> (bool, String, String, Option<u16>) {
-    let (host, pinned_addr) = match resolve_and_pin_ssrf_addr(target_url).await {
-        Ok(pair) => pair,
-        Err(reason) => {
-            return (
-                false,
-                "ssrf_or_dns_blocked".to_string(),
-                format!("Upstream probe blocked before connect: {reason}"),
-                None,
-            );
-        }
-    };
+) -> (bool, String, String, Option<u16>, Vec<DoctorModelOptionDto>) {
+    let allow_loopback = matches!(provider, "ollama" | "byos");
+    let (host, pinned_addr) =
+        match resolve_and_pin_ssrf_addr_with_policy(target_url, allow_loopback).await {
+            Ok(pair) => pair,
+            Err(reason) => {
+                return (
+                    false,
+                    "ssrf_or_dns_blocked".to_string(),
+                    format!("Upstream probe blocked before connect: {reason}"),
+                    None,
+                    Vec::new(),
+                );
+            }
+        };
 
     let client = match reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .resolve(&host, pinned_addr)
-        .timeout(Duration::from_millis(2800))
+        .timeout(Duration::from_millis(4500))
         .build()
     {
         Ok(c) => c,
@@ -229,6 +636,7 @@ async fn probe_provider_upstream(
                 "probe_client_error".to_string(),
                 format!("Failed initializing HTTP probe client: {e}"),
                 None,
+                Vec::new(),
             );
         }
     };
@@ -240,7 +648,7 @@ async fn probe_provider_upstream(
                 .header("x-api-key", api_key)
                 .header("anthropic-version", "2023-06-01");
         }
-        "gemini" | "google" => {
+        "gemini" | "google" | "gemini_decision_1" | "google_ai_studio" => {
             req = req.header("x-goog-api-key", api_key);
         }
         "github" | "github_plugins" => {
@@ -263,11 +671,95 @@ async fn probe_provider_upstream(
         Ok(resp) => {
             let code = resp.status().as_u16();
             if resp.status().is_success() {
+                let bounded = read_bounded_probe_body(resp, MAX_PROBE_RESPONSE_BYTES).await;
+                let mut pages = vec![bounded];
+
+                // Follow provider pagination (`nextPageToken` for Gemini, `has_more` + `last_id` for Anthropic) up to 4 extra pages
+                for _ in 0..4 {
+                    let next_url_opt = {
+                        let last = pages.last().map(String::as_str).unwrap_or("");
+                        serde_json::from_str::<serde_json::Value>(last)
+                            .ok()
+                            .and_then(|v| {
+                                if matches!(
+                                    provider,
+                                    "gemini" | "google" | "gemini_decision_1" | "google_ai_studio"
+                                ) {
+                                    v.get("nextPageToken")
+                                        .and_then(serde_json::Value::as_str)
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                        .and_then(|tok| {
+                                            append_encoded_query_param(target_url, "pageToken", tok)
+                                        })
+                                } else if matches!(provider, "anthropic" | "claude") {
+                                    let has_more = v
+                                        .get("has_more")
+                                        .and_then(serde_json::Value::as_bool)
+                                        .unwrap_or(false);
+                                    if has_more {
+                                        v.get("last_id")
+                                            .and_then(serde_json::Value::as_str)
+                                            .map(str::trim)
+                                            .filter(|s| !s.is_empty())
+                                            .and_then(|last_id| {
+                                                append_encoded_query_param(
+                                                    target_url, "after_id", last_id,
+                                                )
+                                            })
+                                    } else {
+                                        None
+                                    }
+                                } else {
+                                    None
+                                }
+                            })
+                    };
+                    let Some(next_url) = next_url_opt else {
+                        break;
+                    };
+                    let mut page_req = client.get(&next_url);
+                    match provider {
+                        "anthropic" | "claude" => {
+                            page_req = page_req
+                                .header("x-api-key", api_key)
+                                .header("anthropic-version", "2023-06-01");
+                        }
+                        "gemini" | "google" | "gemini_decision_1" | "google_ai_studio" => {
+                            page_req = page_req.header("x-goog-api-key", api_key);
+                        }
+                        _ => break,
+                    }
+                    let Ok(next_resp) = page_req.send().await else {
+                        break;
+                    };
+                    if !next_resp.status().is_success() {
+                        break;
+                    }
+                    let next_bounded =
+                        read_bounded_probe_body(next_resp, MAX_PROBE_RESPONSE_BYTES).await;
+                    pages.push(next_bounded);
+                }
+
+                let mut discovered = parse_live_models_pages(provider, &pages);
+                crate::routes::doctor_usage::enrich_models_with_models_dev(
+                    provider,
+                    &mut discovered,
+                )
+                .await;
+                let suffix = if discovered.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {} live models synced", discovered.len())
+                };
                 (
                     true,
                     "live_verified".to_string(),
-                    format!("Upstream provider '{provider}' authenticated live (HTTP {code})"),
+                    format!(
+                        "Upstream provider '{provider}' authenticated live (HTTP {code}){suffix}"
+                    ),
                     Some(code),
+                    discovered,
                 )
             } else if code == 401 || code == 403 {
                 (
@@ -275,6 +767,7 @@ async fn probe_provider_upstream(
                     "unauthorized".to_string(),
                     format!("Upstream provider '{provider}' rejected credentials (HTTP {code})"),
                     Some(code),
+                    Vec::new(),
                 )
             } else if code == 429 {
                 (
@@ -282,6 +775,7 @@ async fn probe_provider_upstream(
                     "rate_limited".to_string(),
                     format!("Key accepted by '{provider}' gateway but rate-limited (HTTP 429)"),
                     Some(code),
+                    Vec::new(),
                 )
             } else {
                 (
@@ -289,6 +783,7 @@ async fn probe_provider_upstream(
                     "upstream_error".to_string(),
                     format!("Upstream provider '{provider}' returned unexpected HTTP {code}"),
                     Some(code),
+                    Vec::new(),
                 )
             }
         }
@@ -297,12 +792,14 @@ async fn probe_provider_upstream(
             "upstream_unreachable".to_string(),
             format!("Live probe could not reach '{provider}': {e}"),
             None,
+            Vec::new(),
         ),
     }
 }
 
 pub async fn handle_verify_provider_key(
-    Extension(_principal): Extension<FlowPrincipal>,
+    State(state): State<DaemonAppState>,
+    Extension(principal): Extension<FlowPrincipal>,
     Json(req): Json<VerifyKeyRequest>,
 ) -> Result<Json<VerifyKeyResponse>, Response> {
     let provider = req.provider_id.trim().to_ascii_lowercase();
@@ -317,8 +814,9 @@ pub async fn handle_verify_provider_key(
         ));
     }
 
+    let allow_loopback = matches!(provider.as_str(), "ollama" | "byos");
     if !endpoint.is_empty() {
-        if let Err(e) = validate_ssrf_safe_url(endpoint, true) {
+        if let Err(e) = validate_ssrf_safe_url(endpoint, allow_loopback) {
             return Ok(Json(VerifyKeyResponse {
                 valid: false,
                 status: "invalid_endpoint".to_string(),
@@ -327,6 +825,7 @@ pub async fn handle_verify_provider_key(
                 credential_ref: sanitize_credential_ref(key),
                 live_probed: Some(false),
                 http_status: None,
+                discovered_models: Vec::new(),
             }));
         }
         if let Ok(parsed_ep) = endpoint.parse::<Uri>() {
@@ -349,6 +848,7 @@ pub async fn handle_verify_provider_key(
                     credential_ref: sanitize_credential_ref(key),
                     live_probed: Some(false),
                     http_status: None,
+                    discovered_models: Vec::new(),
                 }));
             }
         }
@@ -370,11 +870,29 @@ pub async fn handle_verify_provider_key(
                 credential_ref: sanitize_credential_ref(key),
                 live_probed: Some(false),
                 http_status: None,
+                discovered_models: Vec::new(),
             }));
         }
     };
 
     if req.dry_run_format_only {
+        if req.persist_in_vault && !key.is_empty() {
+            let vm = req
+                .vault_mode
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "vault_0600".to_string());
+            let _ = handle_upsert_vault_key(
+                State(state.clone()),
+                Extension(principal.clone()),
+                Json(UpsertVaultKeyRequest {
+                    provider_id: provider.clone(),
+                    api_key: key.to_string(),
+                    vault_mode: vm,
+                }),
+            )
+            .await;
+        }
         return Ok(Json(VerifyKeyResponse {
             valid: true,
             status: "format_checked".to_string(),
@@ -385,6 +903,7 @@ pub async fn handle_verify_provider_key(
             credential_ref: sanitize_credential_ref(key),
             live_probed: Some(false),
             http_status: None,
+            discovered_models: Vec::new(),
         }));
     }
 
@@ -397,11 +916,43 @@ pub async fn handle_verify_provider_key(
             credential_ref: sanitize_credential_ref(key),
             live_probed: Some(false),
             http_status: None,
+            discovered_models: Vec::new(),
         }));
     };
 
-    let (valid, status, message, http_status) =
+    let (valid, status, message, http_status, discovered_models) =
         probe_provider_upstream(&provider, key, &target_url).await;
+
+    if valid && req.persist_in_vault && !key.is_empty() {
+        let vm = req
+            .vault_mode
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "vault_0600".to_string());
+        let _ = handle_upsert_vault_key(
+            State(state.clone()),
+            Extension(principal.clone()),
+            Json(UpsertVaultKeyRequest {
+                provider_id: provider.clone(),
+                api_key: key.to_string(),
+                vault_mode: vm,
+            }),
+        )
+        .await?;
+    }
+
+    if valid && !discovered_models.is_empty() {
+        let state_bg = state.clone();
+        let tid_bg = principal.tenant_id.clone();
+        let pid_bg = provider.clone();
+        let models_bg = discovered_models.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::routes::models_registry::upsert_discovered_models_for_tenant(
+                &state_bg, &tid_bg, &pid_bg, &models_bg,
+            );
+        })
+        .await;
+    }
 
     Ok(Json(VerifyKeyResponse {
         valid,
@@ -411,6 +962,7 @@ pub async fn handle_verify_provider_key(
         credential_ref: sanitize_credential_ref(key),
         live_probed: Some(true),
         http_status,
+        discovered_models,
     }))
 }
 
@@ -494,21 +1046,10 @@ const SUPPORTED_CLI_DEFINITIONS: &[CliTargetDefinition] = &[
         category: "ide",
         env_keys: &["GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTIGRAVITY_API_KEY"],
         config_subpaths: &[
+            ".gemini/antigravity-cli/jetski_state.pbtxt",
+            ".gemini/antigravity/antigravity_state.pbtxt",
             ".gemini/oauth_creds.json",
             ".gemini/google_accounts.json",
-            ".gemini/antigravity/mcp_config.json",
-        ],
-    },
-    CliTargetDefinition {
-        id: "gemini",
-        name: "Gemini CLI",
-        command: "gemini",
-        category: "cli",
-        env_keys: &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
-        config_subpaths: &[
-            ".gemini/oauth_creds.json",
-            ".gemini/google_accounts.json",
-            ".config/gemini/oauth_creds.json",
         ],
     },
     CliTargetDefinition {
@@ -689,6 +1230,8 @@ fn resolve_cli_binary_path(cmd: &str) -> Option<std::path::PathBuf> {
     if let Ok(home) = std::env::var("HOME") {
         let h = std::path::Path::new(&home);
         standard_dirs.push(h.join(".local/bin"));
+        standard_dirs.push(h.join(".antigravity/bin"));
+        standard_dirs.push(h.join(".claude/bin"));
         standard_dirs.push(h.join(".npm-global/bin"));
         standard_dirs.push(h.join(".cargo/bin"));
     }
@@ -701,12 +1244,21 @@ fn resolve_cli_binary_path(cmd: &str) -> Option<std::path::PathBuf> {
     None
 }
 
+pub(crate) fn validate_config_file_non_empty_pub(path: &Path) -> bool {
+    validate_config_file_non_empty(path)
+}
+
 fn validate_config_file_non_empty(path: &Path) -> bool {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return false;
     };
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed == "{}" || trimmed == "[]" {
+        return false;
+    }
+    if path.file_name().and_then(|n| n.to_str()) == Some(".claude.json")
+        && !trimmed.contains("\"oauthAccount\"")
+    {
         return false;
     }
     if path.extension().and_then(|e| e.to_str()) == Some("json") {
@@ -749,6 +1301,17 @@ fn check_cli_passive_auth(def: &CliTargetDefinition) -> (bool, Option<String>) {
 }
 
 async fn check_ollama_live_health() -> (bool, Option<String>, Option<String>) {
+    let Some(tags_url) = resolve_explicit_ollama_tags_url(None) else {
+        return (
+            false,
+            Some("Configure OLLAMA_HOST on an allowlisted non-prohibited port to enable live Ollama probes".to_string()),
+            None,
+        );
+    };
+    let port_label = reqwest::Url::parse(&tags_url)
+        .ok()
+        .and_then(|u| u.port_or_known_default())
+        .map(|p| format!("daemon:{p}"));
     let client = match reqwest::Client::builder()
         .timeout(Duration::from_millis(350))
         .redirect(reqwest::redirect::Policy::none())
@@ -759,8 +1322,8 @@ async fn check_ollama_live_health() -> (bool, Option<String>, Option<String>) {
             return (false, Some("Ollama client init failed".to_string()), None);
         }
     };
-    match client.get("http://127.0.0.1:11434/api/tags").send().await {
-        Ok(resp) if resp.status().is_success() => (true, None, Some("daemon:11434".to_string())),
+    match client.get(&tags_url).send().await {
+        Ok(resp) if resp.status().is_success() => (true, None, port_label),
         Ok(resp) => (
             false,
             Some(format!("Ollama returned HTTP {}", resp.status().as_u16())),
@@ -768,7 +1331,7 @@ async fn check_ollama_live_health() -> (bool, Option<String>, Option<String>) {
         ),
         Err(_) => (
             false,
-            Some("Ollama daemon not running on 127.0.0.1:11434".to_string()),
+            Some("Configured Ollama daemon endpoint is not reachable".to_string()),
             None,
         ),
     }
@@ -1216,13 +1779,31 @@ pub async fn handle_upsert_vault_key(
                 )?;
                 ex_id
             } else {
+                let default_model_id = if matches!(provider_id.as_str(), "typesafe" | "typesafe_jev") {
+                    "typesafe-jev-v1".to_string()
+                } else if matches!(
+                    provider_id.as_str(),
+                    "gemini_decision_1" | "gemini-decision-1" | "google_ai_studio"
+                ) {
+                    "gemini-decision-1".to_string()
+                } else {
+                    bot_fleet::default_model_for_provider(&provider_id).to_string()
+                };
                 tx.execute(
                     "INSERT INTO agent_settings (
                         id, tenant_id, project_id, provider_id, model_id, endpoint_url,
                         credential_ref, is_default, status, permission_mode, vault_mode,
                         onboarding_done, created_at, updated_at
-                     ) VALUES (?1, ?2, NULL, ?3, ?3, '', ?4, 0, 'configured', 'ask-every-time', ?5, 1, ?6, ?6)",
-                    params![new_id, principal.tenant_id, provider_id, safe_cred, vault_mode_db, now_ms],
+                     ) VALUES (?1, ?2, NULL, ?3, ?4, '', ?5, 0, 'configured', 'ask-every-time', ?6, 1, ?7, ?7)",
+                    params![
+                        new_id,
+                        principal.tenant_id,
+                        provider_id,
+                        default_model_id,
+                        safe_cred,
+                        vault_mode_db,
+                        now_ms
+                    ],
                 )?;
                 new_id.clone()
             };
@@ -1488,4 +2069,72 @@ pub async fn handle_update_vault_settings(
         encrypted_vault_present: store.vault_path().exists(),
         updated_at: Utc::now().to_rfc3339(),
     }))
+}
+
+// -----------------------------------------------------------------------------
+// 5. Bounded Argv Helper + Legacy Delegation to `routes/byos_setup.rs` (Story 16.2)
+// -----------------------------------------------------------------------------
+
+pub(crate) fn run_argv_only_command_bounded_pub(
+    bin: &Path,
+    args: &[&str],
+    timeout_ms: u64,
+) -> Result<(bool, String), String> {
+    let mut cmd = std::process::Command::new(bin);
+    cmd.args(args).env_clear();
+    for var in ["HOME", "PATH", "USER", "LOGNAME", "TERM", "LANG", "TMPDIR"] {
+        if let Ok(val) = std::env::var(var) {
+            cmd.env(var, val);
+        }
+    }
+    cmd.env("CI", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed spawning {}: {e}", bin.display()))?;
+    let pid = child.id();
+    let out_drain = child.stdout.take().map(spawn_bounded_pipe_drain);
+    let err_drain = child.stderr.take().map(spawn_bounded_pipe_drain);
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let stdout = out_drain.and_then(|h| h.join().ok()).unwrap_or_default();
+                let stderr = err_drain.and_then(|h| h.join().ok()).unwrap_or_default();
+                let combined =
+                    bot_fleet::redact_secrets_from_text(&format!("{stdout}\n{stderr}"), &[]);
+                return Ok((status.success(), combined.trim().to_string()));
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    #[cfg(unix)]
+                    unsafe {
+                        libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        let _ = child.kill();
+                    }
+                    let _ = child.wait();
+                    if let Some(h) = out_drain {
+                        let _ = h.join();
+                    }
+                    if let Some(h) = err_drain {
+                        let _ = h.join();
+                    }
+                    return Err("Process timed out inside bounded PGID budget".to_string());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => return Err(format!("Wait error: {e}")),
+        }
+    }
 }

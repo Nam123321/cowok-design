@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { apiBotFleet } from "../../../api/bot-fleet";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
+import { LlmProviderLogo } from "../../../components/ui/LlmProviderLogo";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
 import type { ByokProviderCooldown } from "../../../lib/validations/bot-fleet";
@@ -39,6 +40,8 @@ export interface SettingsApiBentoPanelProps {
   verifyStates: Record<string, ApiVerifyStatus>;
   onVerifyProvider: (provider: ApiBentoProviderId, value: string, optionalToken?: string) => void;
   byokCooldowns?: ByokProviderCooldown[];
+  allowCrossProviderFailover?: boolean;
+  onToggleCrossProviderFailover?: (allow: boolean) => void;
 }
 
 interface ApiProviderMeta {
@@ -51,6 +54,7 @@ interface ApiProviderMeta {
 }
 
 const ICON_SIZE_XS = 10;
+const LOGO_SIZE_SM = 15;
 const FONT_WEIGHT_SEMIBOLD = 600;
 
 const API_PROVIDER_CATALOG: readonly ApiProviderMeta[] = [
@@ -148,6 +152,29 @@ function useLiveByokCooldowns(
   return cooldowns;
 }
 
+const TILE_NAME_STYLE: React.CSSProperties = {
+  fontSize: "11px",
+  fontWeight: FONT_WEIGHT_SEMIBOLD,
+  color: "var(--text-primary)",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+};
+
+function buildTileButtonStyle(selected: boolean, inCooldown: boolean, verified: boolean): React.CSSProperties {
+  return {
+    padding: "8px 9px",
+    borderRadius: "var(--radius-xs)",
+    border: resolveTileBorder(selected, inCooldown, verified),
+    backgroundColor: selected ? "var(--bg-selected)" : "var(--bg-workspace)",
+    textAlign: "left",
+    cursor: "pointer",
+    display: "flex",
+    flexDirection: "column",
+    gap: "3px",
+  };
+}
+
 const ApiProviderGridTile: React.FC<{
   meta: ApiProviderMeta;
   selected: boolean;
@@ -162,33 +189,16 @@ const ApiProviderGridTile: React.FC<{
   const localizedName = meta.nameKey ? t(meta.nameKey, meta.name) : meta.name;
   const localizedTag = meta.tagKey ? t(meta.tagKey, meta.tag) : meta.tag;
   const subLabel = resolveTileSubLabel({
-    inCooldown,
-    verified,
-    retryAfterSecs: cooldown?.retryAfterSecs ?? 0,
-    tag: localizedTag,
-    t,
-    formatNumber,
+    inCooldown, verified, retryAfterSecs: cooldown?.retryAfterSecs ?? 0, tag: localizedTag, t, formatNumber,
   });
 
   return (
-    <button
-      type="button"
-      data-testid={`api-bento-tile-${meta.id}`}
-      onClick={onClick}
-      style={{
-        padding: "8px 9px",
-        borderRadius: "var(--radius-xs)",
-        border: resolveTileBorder(selected, inCooldown, verified),
-        backgroundColor: selected ? "var(--bg-selected)" : "var(--bg-workspace)",
-        textAlign: "left",
-        cursor: "pointer",
-        display: "flex",
-        flexDirection: "column",
-        gap: "3px",
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "4px" }}>
-        <span style={{ fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>{localizedName}</span>
+    <button type="button" data-testid={`api-bento-tile-${meta.id}`} onClick={onClick} style={buildTileButtonStyle(selected, inCooldown, verified)}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+          <LlmProviderLogo provider={meta.id === "byos" ? "ollama" : meta.id} size={LOGO_SIZE_SM} />
+          <span style={TILE_NAME_STYLE}>{localizedName}</span>
+        </span>
         {(verified || configured || inCooldown) && (
           <span
             data-testid={inCooldown ? `byok-cooldown-dot-${meta.id}` : undefined}
@@ -227,7 +237,7 @@ const CooldownBanner: React.FC<{ providerId: string; retryAfterSecs: number }> =
     >
       <BrandIcon name="shield-alert" size={ICON_SIZE_XS} color="var(--state-warning)" />
       <span>
-        {t("settings.byokCooldownActive", "Nhà cung cấp đang tạm nghỉ HTTP 429 — tự động chuyển sang dự phòng ({{secs}}s).").replace(
+        {t("settings.byokCooldownManualOnly", "Nhà cung cấp đang tạm nghỉ HTTP 429 — giữ nguyên tài khoản (ManualOnly), chỉ chuyển sang nhà cung cấp khác nếu bạn bật dự phòng chéo ({{secs}}s).").replace(
           "{{secs}}",
           formatNumber(retryAfterSecs)
         )}
@@ -318,27 +328,68 @@ const ApiBentoHeaderButton: React.FC<{
   );
 };
 
-export const SettingsApiBentoPanel: React.FC<SettingsApiBentoPanelProps> = (p) => {
+function readBentoProviderValue(p: SettingsApiBentoPanelProps, id: ApiBentoProviderId): string {
+  return id === "byos" ? p.byosEndpoint : p.ephemeralApiKeys[id] ?? "";
+}
+
+function writeBentoProviderValue(p: SettingsApiBentoPanelProps, id: ApiBentoProviderId, val: string): void {
+  if (id === "byos") {
+    p.onByosEndpointChange(val);
+    return;
+  }
+  p.onEphemeralKeyChange(id, val);
+}
+
+const CrossProviderFailoverFooter: React.FC<{
+  allowCrossProviderFailover?: boolean;
+  onToggleCrossProviderFailover?: (allow: boolean) => void;
+}> = ({ allowCrossProviderFailover, onToggleCrossProviderFailover }) => {
   const { t } = useTranslation();
+  return (
+    <>
+      <label
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "6px",
+          fontSize: "10.5px",
+          color: "var(--text-secondary)",
+          cursor: onToggleCrossProviderFailover ? "pointer" : "default",
+        }}
+      >
+        <input
+          type="checkbox"
+          data-testid="byok-cross-provider-failover-toggle"
+          checked={Boolean(allowCrossProviderFailover)}
+          disabled={!onToggleCrossProviderFailover}
+          onChange={(e) => onToggleCrossProviderFailover?.(e.target.checked)}
+        />
+        <span>
+          {t(
+            "settings.crossProviderFailoverOptIn",
+            "Cho phép dự phòng chéo sang nhà cung cấp khác khi gặp HTTP 429 (Opt-in; mặc định tắt)"
+          )}
+        </span>
+      </label>
+      <div style={{ fontSize: "10px", color: "var(--text-muted)" }}>
+        {t("settings.byokGatewayManualOnlyNote", "Cổng kết nối Khóa API đang hoạt động — đọc khóa từ Két an toàn 0o600; giữ nguyên tài khoản cùng nhà cung cấp (ManualOnly) và chỉ failover chéo nhà cung cấp khi bạn opt-in.")}
+      </div>
+    </>
+  );
+};
+
+export const SettingsApiBentoPanel: React.FC<SettingsApiBentoPanelProps> = (p) => {
   const hasPresetByos = Boolean(p.byosEndpoint.trim());
   const [expanded, setExpanded] = useState<boolean>(hasPresetByos);
   const [activeId, setActiveId] = useState<ApiBentoProviderId>(hasPresetByos ? "byos" : "gemini");
   const liveCooldowns = useLiveByokCooldowns(p.byokCooldowns, expanded);
   const cooldownMap = new Map(liveCooldowns.map((c) => [c.providerId, c]));
   const coolingCount = liveCooldowns.filter((c) => c.inCooldown).length;
-
-  const readProviderVal = (id: ApiBentoProviderId): string => {
-    if (id === "byos") return p.byosEndpoint;
-    return p.ephemeralApiKeys[id] ?? "";
-  };
-  const writeProviderVal = (id: ApiBentoProviderId, val: string) => {
-    if (id === "byos") { p.onByosEndpointChange(val); return; }
-    p.onEphemeralKeyChange(id, val);
-  };
   const connectedCount = API_PROVIDER_CATALOG.filter(
-    (m) => Boolean(readProviderVal(m.id).trim()) || p.verifyStates[m.id]?.status === "success" || Boolean(cooldownMap.get(m.id)?.configured)
+    (m) => Boolean(readBentoProviderValue(p, m.id).trim()) || p.verifyStates[m.id]?.status === "success" || Boolean(cooldownMap.get(m.id)?.configured)
   ).length;
   const activeMeta = API_PROVIDER_CATALOG.find((m) => m.id === activeId) ?? API_PROVIDER_CATALOG[0];
+  const activeVal = readBentoProviderValue(p, activeMeta.id);
 
   return (
     <div data-testid="api-bento-panel" style={{ padding: "10px 12px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-subtle)", border: "1px solid var(--border-subtle)", display: "flex", flexDirection: "column", gap: "8px" }}>
@@ -347,13 +398,11 @@ export const SettingsApiBentoPanel: React.FC<SettingsApiBentoPanelProps> = (p) =
         <div style={{ display: "flex", flexDirection: "column", gap: "8px", paddingTop: "2px" }}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "6px" }}>
             {API_PROVIDER_CATALOG.map((meta) => (
-              <ApiProviderGridTile key={meta.id} meta={meta} selected={activeId === meta.id} configured={Boolean(readProviderVal(meta.id).trim()) || Boolean(cooldownMap.get(meta.id)?.configured)} verified={p.verifyStates[meta.id]?.status === "success"} cooldown={cooldownMap.get(meta.id)} onClick={() => setActiveId(meta.id)} />
+              <ApiProviderGridTile key={meta.id} meta={meta} selected={activeId === meta.id} configured={Boolean(readBentoProviderValue(p, meta.id).trim()) || Boolean(cooldownMap.get(meta.id)?.configured)} verified={p.verifyStates[meta.id]?.status === "success"} cooldown={cooldownMap.get(meta.id)} onClick={() => setActiveId(meta.id)} />
             ))}
           </div>
-          <ApiProviderCredentialEditor meta={activeMeta} value={readProviderVal(activeMeta.id)} byosToken={p.ephemeralApiKeys.byosToken} showKeys={p.showKeys} verifyState={p.verifyStates[activeMeta.id]} cooldown={cooldownMap.get(activeMeta.id)} onChangeValue={(v) => writeProviderVal(activeMeta.id, v)} onChangeByosToken={(v) => p.onEphemeralKeyChange("byosToken", v)} onToggleShowKeys={p.onToggleShowKeys} onVerify={() => p.onVerifyProvider(activeMeta.id, readProviderVal(activeMeta.id), activeMeta.id === "byos" ? p.ephemeralApiKeys.byosToken : undefined)} />
-          <div style={{ fontSize: "10px", color: "var(--text-muted)" }}>
-            {t("settings.byokGatewayActiveNote", "Cổng kết nối Khóa API đang hoạt động — đọc khóa từ Két an toàn 0o600 và tự động chuyển nhà cung cấp dự phòng khi gặp HTTP 429.")}
-          </div>
+          <ApiProviderCredentialEditor meta={activeMeta} value={activeVal} byosToken={p.ephemeralApiKeys.byosToken} showKeys={p.showKeys} verifyState={p.verifyStates[activeMeta.id]} cooldown={cooldownMap.get(activeMeta.id)} onChangeValue={(v) => writeBentoProviderValue(p, activeMeta.id, v)} onChangeByosToken={(v) => p.onEphemeralKeyChange("byosToken", v)} onToggleShowKeys={p.onToggleShowKeys} onVerify={() => p.onVerifyProvider(activeMeta.id, activeVal, activeMeta.id === "byos" ? p.ephemeralApiKeys.byosToken : undefined)} />
+          <CrossProviderFailoverFooter allowCrossProviderFailover={p.allowCrossProviderFailover} onToggleCrossProviderFailover={p.onToggleCrossProviderFailover} />
         </div>
       )}
     </div>

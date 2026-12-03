@@ -167,6 +167,22 @@ export const EvalHistoryResponseSchema = z.object({
 });
 export type EvalHistoryResponse = z.infer<typeof EvalHistoryResponseSchema>;
 
+export const SealedIntegritySnapshotSchema = z.object({
+  sealedIntegrityOk: z.boolean(),
+  sealedManifestSha256: z.string(),
+  manifestPinSource: ManifestPinSourceSchema,
+  tamperReason: z.string().nullable(),
+  sealedFilesCount: z.number().int().nonnegative(),
+});
+export type SealedIntegritySnapshot = z.infer<typeof SealedIntegritySnapshotSchema>;
+
+export const EvalSealResponseSchema = z.object({
+  ok: z.literal(true),
+  data: SealedIntegritySnapshotSchema,
+  requestId: z.string(),
+});
+export type EvalSealResponse = z.infer<typeof EvalSealResponseSchema>;
+
 export const EvalErrorResponseSchema = z.object({
   error: z.object({
     code: z.string(),

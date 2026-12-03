@@ -88,15 +88,15 @@ describe("SafeJsInteger Invariants (KU-01.1 & AC-04)", () => {
 
 describe("CanonicalSpecKey Strict Whitelist (AC-05 & EC-E01-03)", () => {
   const validKeys = [
-    "01-product-overview.md",
-    "02-database-spec.md",
-    "03-ui-ux-spec.md",
-    "04-architecture.md",
-    "05-epics-and-stories.md",
-    "06-cross-dependencies.md",
-    "07-api-guidelines.md",
-    "08-security-tenancy.md",
-    "09-data-and-copy.md",
+    "01_PRODUCT_BRIEF.md",
+    "02_BRAND_IDENTITY.md",
+    "03_UX_FLOW.md",
+    "04_DESIGN_TOKENS.md",
+    "05_SCREEN_SPECS.md",
+    "06_DATA_CONTRACT.md",
+    "07_COMPONENT_REGISTRY.md",
+    "08_INTERACTION_STATES.md",
+    "09_QA_ACCEPTANCE.md",
   ];
 
   it("UT-KEY-01..09: accepts all 9 canonical spec keys", () => {
@@ -110,23 +110,23 @@ describe("CanonicalSpecKey Strict Whitelist (AC-05 & EC-E01-03)", () => {
   });
 
   it("UT-KEY-11: rejects path traversal attempts with ../", () => {
-    expect(() => CanonicalSpecKeySchema.parse("../01-product-overview.md")).toThrow();
+    expect(() => CanonicalSpecKeySchema.parse("../01_PRODUCT_BRIEF.md")).toThrow();
   });
 
   it("UT-KEY-12: rejects relative subpath", () => {
-    expect(() => CanonicalSpecKeySchema.parse("docs/01-product-overview.md")).toThrow();
+    expect(() => CanonicalSpecKeySchema.parse("docs/01_PRODUCT_BRIEF.md")).toThrow();
   });
 
   it("UT-KEY-13: rejects Windows backslash traversal", () => {
-    expect(() => CanonicalSpecKeySchema.parse("..\\01-product-overview.md")).toThrow();
+    expect(() => CanonicalSpecKeySchema.parse("..\\01_PRODUCT_BRIEF.md")).toThrow();
   });
 
   it("UT-KEY-14: rejects null byte injection", () => {
-    expect(() => CanonicalSpecKeySchema.parse("01-product-overview.md\0.txt")).toThrow();
+    expect(() => CanonicalSpecKeySchema.parse("01_PRODUCT_BRIEF.md\0.txt")).toThrow();
   });
 
   it("UT-KEY-15: rejects known name without .md suffix", () => {
-    expect(() => CanonicalSpecKeySchema.parse("01-product-overview")).toThrow();
+    expect(() => CanonicalSpecKeySchema.parse("01_PRODUCT_BRIEF")).toThrow();
   });
 });
 
@@ -229,7 +229,7 @@ describe("Domain Aggregates & P1 Persistence Models (AC-02 & P1)", () => {
     const spec = {
       id: sampleUuid,
       project_id: sampleUuid,
-      spec_key: "01-product-overview.md",
+      spec_key: "01_PRODUCT_BRIEF.md",
       status: "CONFIRMED",
       updated_at: 1730500000,
     };
@@ -705,7 +705,7 @@ describe("Epic-03: Constraint Engine & AST Linter Schemas", () => {
         components: [
           ComponentRegistryEntrySchema.parse({
             name: "DataTableView",
-            source_spec: "03-ui-ux-spec.md",
+            source_spec: "03_UX_FLOW.md",
             allowed_props: ["rows", "columns"],
           }),
         ],
@@ -727,8 +727,8 @@ describe("Epic-03: Constraint Engine & AST Linter Schemas", () => {
       horizon: req.override_horizon,
       department: req.department,
       portal: req.portal,
-      allowed_spec_keys: ["03-ui-ux-spec.md"],
-      denied_spec_keys: [["08-security-tenancy.md", ReasonCodeSchema.parse("redacted_security_boundary")]],
+      allowed_spec_keys: ["03_UX_FLOW.md"],
+      denied_spec_keys: [["08_INTERACTION_STATES.md", ReasonCodeSchema.parse("redacted_security_boundary")]],
       token_ceiling: 12000,
       primary_reason: "success",
     });
@@ -737,7 +737,7 @@ describe("Epic-03: Constraint Engine & AST Linter Schemas", () => {
       decision: sliceDecision,
       slices: [
         SpecSliceSchema.parse({
-          spec_key: "03-ui-ux-spec.md",
+          spec_key: "03_UX_FLOW.md",
           title: "UI UX Spec",
           content: "# UI UX",
           estimated_tokens: 120,

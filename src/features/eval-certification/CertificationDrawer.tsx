@@ -239,11 +239,16 @@ const DrawerAlertBanners: React.FC<{
   conflictActive: boolean;
   loadError: string | null;
   selectedRun: EvalBenchmarkRunDto | null;
+  isSealing?: boolean;
+  onSealFixtures?: () => void;
   locale: string;
   t: TranslateFn;
-}> = ({ tamperActive, tamperReason, conflictActive, loadError, selectedRun, locale, t }) => {
+}> = ({ tamperActive, tamperReason, conflictActive, loadError, selectedRun, isSealing, onSealFixtures, locale, t }) => {
   const fmt = useFormatter({ locale });
   const showSecurityNonMasking = Boolean(selectedRun && !selectedRun.securityGatesPassed);
+  const canRecoverSeal =
+    Boolean(onSealFixtures) &&
+    (tamperReason === "WRITABLE_SEALED_FILE" || tamperReason === "SEALED_DIR_MISSING");
 
   return (
     <>
@@ -259,13 +264,44 @@ const DrawerAlertBanners: React.FC<{
             color: "var(--state-danger)",
             display: "flex",
             flexDirection: "column",
-            gap: "4px",
+            gap: "6px",
             fontSize: "11.5px",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: FONT_WEIGHT_SEMIBOLD }}>
-            <BrandIcon name="shield-alert" size={ICON_SIZE_SM} strokeWidth={ICON_STROKE} color="currentColor" />
-            <span>{t("evalCertification.tamperBannerTitle", "Cảnh báo toàn vẹn bộ tiêu chuẩn niêm phong")}</span>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: FONT_WEIGHT_SEMIBOLD }}>
+              <BrandIcon name="shield-alert" size={ICON_SIZE_SM} strokeWidth={ICON_STROKE} color="currentColor" />
+              <span>{t("evalCertification.tamperBannerTitle", "Cảnh báo toàn vẹn bộ tiêu chuẩn niêm phong")}</span>
+            </div>
+            {canRecoverSeal && (
+              <button
+                type="button"
+                data-testid="eval-seal-fixtures-btn"
+                disabled={isSealing}
+                onClick={onSealFixtures}
+                style={{
+                  height: "26px",
+                  padding: "0 10px",
+                  borderRadius: "var(--radius-xs)",
+                  border: "1px solid var(--action-primary)",
+                  backgroundColor: "var(--action-primary)",
+                  color: "var(--action-primary-fg)",
+                  fontSize: "11px",
+                  fontWeight: FONT_WEIGHT_SEMIBOLD,
+                  cursor: isSealing ? "wait" : "pointer",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "5px",
+                }}
+              >
+                <BrandIcon name="lock" size={11} strokeWidth={ICON_STROKE} color="currentColor" />
+                <span>
+                  {isSealing
+                    ? t("evalCertification.sealingBtn", "Đang niêm phong...")
+                    : t("evalCertification.sealFixturesBtn", "Khởi tạo & Niêm phong (0444)")}
+                </span>
+              </button>
+            )}
           </div>
           <span style={{ color: "var(--text-primary)", lineHeight: 1.4 }}>
             {getTamperReasonMessage(tamperReason, t)}
@@ -642,6 +678,8 @@ export const CertificationDrawer: React.FC<CertificationDrawerProps> = ({
             conflictActive={ctrl.conflictActive}
             loadError={ctrl.loadError}
             selectedRun={ctrl.selectedRun}
+            isSealing={ctrl.isSealing}
+            onSealFixtures={() => void ctrl.handleSealFixtures()}
             locale={resolvedLocale}
             t={t}
           />

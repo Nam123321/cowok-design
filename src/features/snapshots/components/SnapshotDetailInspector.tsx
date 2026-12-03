@@ -8,6 +8,8 @@ import type {
   VersionSnapshotResponse,
 } from "../../../lib/validations/version-snapshot";
 import { parseTurnManifestFiles } from "../utils/snapshot-engine";
+import { extractSnapshotSyncWaiverMeta } from "../utils/snapshot-waiver-meta";
+import { SnapshotSyncWaiverBadges } from "./SnapshotSyncWaiverBadges";
 
 export type SelectedHistoryEntry =
   | { kind: "snapshot"; item: VersionSnapshotResponse }
@@ -205,9 +207,17 @@ export const SnapshotDetailInspector: React.FC<SnapshotDetailInspectorProps> = (
     : (selected.item.label || `Turn ${selected.item.contentHash.slice(0, HASH_SHORT_LEN)}`);
   const hash = (selected.kind === "snapshot" ? selected.item.treeSha256 : selected.item.contentHash).slice(0, HASH_SHORT_LEN);
 
+  const hasSyncWaiverMeta =
+    selected.kind === "snapshot" && extractSnapshotSyncWaiverMeta(selected.item).isSyncSnapshot;
+
   return (
     <section className="snap-detail-pane" data-testid="version-detail-pane" aria-label={title}>
       <DetailHeaderSwitcher title={title} hash={hash} isSlideDeck={isSlideDeck} effectiveMode={effectiveMode} fileCount={files.length} onSetMode={setViewMode} onCloseDetail={onCloseDetail} />
+      {selected.kind === "snapshot" && hasSyncWaiverMeta && (
+        <div style={{ padding: "6px 12px", borderBottom: "1px solid var(--border-default)" }}>
+          <SnapshotSyncWaiverBadges snapshot={selected.item} variant="detail" />
+        </div>
+      )}
       <DetailStageViewport title={title} previewDoc={previewDoc} selected={selected} effectiveMode={effectiveMode} isSlideDeck={isSlideDeck} files={files} />
       <DetailFooterActions selected={selected} isLocked={isLocked} onRequestRevertSnapshot={onRequestRevertSnapshot} onPreviewTurn={onPreviewTurn} onForkTurn={onForkTurn} />
     </section>

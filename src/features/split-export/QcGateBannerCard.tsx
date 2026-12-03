@@ -7,6 +7,16 @@ import type { QcGateSummary } from "../../lib/validations/split-export";
 import type { SplitExportErrorNotice } from "./useSplitExport";
 
 const MAX_EXPORT_SIZE_MB = 25;
+const BYTES_PER_MB = 1_048_576;
+const SIZE_DECIMAL_PLACES = 1;
+
+function resolveLimitMb(limitBytes?: number): number {
+  if (typeof limitBytes !== "number" || !Number.isFinite(limitBytes) || limitBytes <= 0) {
+    return MAX_EXPORT_SIZE_MB;
+  }
+  const rawMb = limitBytes / BYTES_PER_MB;
+  return Number.isInteger(rawMb) ? rawMb : Number(rawMb.toFixed(SIZE_DECIMAL_PLACES));
+}
 
 export interface QcGateBannerCardProps {
   qcGate: QcGateSummary;
@@ -179,7 +189,7 @@ export const QcGateBannerCard: React.FC<QcGateBannerCardProps> = ({
           {t(
             "splitExport.sizeLimitExceeded",
             "Gói xuất bản vượt quá giới hạn an toàn {{limit}}MB. Hãy nén bớt ảnh dung lượng lớn rồi thử lại.",
-            { limit: formatNumber(MAX_EXPORT_SIZE_MB) }
+            { limit: formatNumber(resolveLimitMb(errorNotice.limitBytes)) }
           )}
         </p>
       )}
@@ -193,10 +203,11 @@ export const QcGateBannerCard: React.FC<QcGateBannerCardProps> = ({
           }}
           data-testid="split-export-generic-error"
         >
-          {t(
-            "splitExport.genericExportError",
-            "Không thể đóng gói tệp lúc này. Vui lòng thử lại sau giây lát."
-          )}
+          {errorNotice.message.trim() ||
+            t(
+              "splitExport.genericExportError",
+              "Không thể đóng gói tệp lúc này. Vui lòng thử lại sau giây lát."
+            )}
         </p>
       )}
     </div>

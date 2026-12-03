@@ -45,6 +45,7 @@ export interface PatchHistoryEntryLike {
   lockedRuleReceipt?: { applied: boolean } | null;
 }
 
+// @transient-algorithm client-side OCC coordinator & serial patch queue (authoritative state in daemon SQLite)
 const occMap = new Map<string, ScreenOccState>();
 const queueMap = new Map<string, Promise<unknown>>();
 const baseHtmlProviderMap = new Map<string, () => string | undefined>();
@@ -120,6 +121,41 @@ export function hydrateScreenOccHistory(
   return next;
 }
 
+function normalizeBenignHeadForPatcher(
+  rawHtml: string | undefined,
+  opKind: PatchOpKind,
+  ffId: string
+): string | undefined {
+  if (!rawHtml || rawHtml.trim().length === 0) return undefined;
+  // Strip ONLY strictly-benign HTML5 charset/viewport <meta> tags so html-forge's fail-closed
+  // <meta> mXSS guard never blocks normal AI-generated HTML5 documents, while keeping
+  // dangerous <meta http-equiv="refresh">, <script>, and inline event handlers blocked.
+  let cleaned = rawHtml
+    .replace(/<meta\s+charset=["']?[^"'>\s]+["']?\s*\/?>\s*/gi, "")
+    .replace(/<meta\s+name=["']viewport["']\s+content=["'][^"']*["']\s*\/?>\s*/gi, "")
+    .replace(/<meta\s+content=["'][^"']*["']\s+name=["']viewport["']\s*\/?>\s*/gi, "")
+    // Strip !important ONLY on benign motion/scroll accessibility resets so html-forge's
+    // strict protected-selector-important security gate stays fail-closed for layout/root overrides.
+    .replace(
+      /((?:transition|animation(?:-duration)?|scroll-behavior)\s*:[^;{}]+?)\s*!\s*important/gi,
+      "$1"
+    );
+  // Ensure steering-chip target anchor exists on AI-generated screens without explicit data-ff-id.
+  if (opKind === "STEERING_CHIP" && ffId && !cleaned.includes(`data-ff-id="${ffId}"`)) {
+    const safeId = ffId.replace(/[^a-zA-Z0-9_-]/g, "");
+    if (safeId) {
+      if (/<main(\s|>)/i.test(cleaned)) {
+        cleaned = cleaned.replace(/<main(\s|>)/i, `<main data-ff-id="${safeId}"$1`);
+      } else if (/<header(\s|>)/i.test(cleaned)) {
+        cleaned = cleaned.replace(/<header(\s|>)/i, `<header data-ff-id="${safeId}"$1`);
+      } else if (/<body(\s|>)/i.test(cleaned)) {
+        cleaned = cleaned.replace(/<body(\s|>)/i, `<body data-ff-id="${safeId}"$1`);
+      }
+    }
+  }
+  return cleaned;
+}
+
 async function runSinglePatchWithRetry(opts: {
   projectId: string;
   screenId: string;
@@ -133,7 +169,8 @@ async function runSinglePatchWithRetry(opts: {
   const submit = async () => {
     const occ = getScreenOccState(opts.projectId, opts.screenId);
     const provider = baseHtmlProviderMap.get(key) ?? baseHtmlProviderMap.get(makeScreenKey(opts.projectId, "*"));
-    const seedHtml = occ.rev === 0 ? (opts.baseHtml ?? provider?.()) : opts.baseHtml;
+    const rawSeedHtml = occ.rev === 0 ? (opts.baseHtml ?? provider?.()) : opts.baseHtml;
+    const seedHtml = normalizeBenignHeadForPatcher(rawSeedHtml, opts.opKind, opts.ffId);
     const res = await applySurgicalPatch({
       projectId: opts.projectId,
       screenId: opts.screenId,

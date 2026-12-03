@@ -550,3 +550,67 @@ fn ut_07_1_11_defect_9_agent_structural_patch_and_noop_detection() {
     assert!(noop.fixed_issue_ids.is_empty());
     assert_eq!(noop.unfixable_issue_ids, vec!["ovf-v-1440-ghost"]);
 }
+
+#[test]
+fn ut_dogfood_v8_r30_raw_prompt_echo_in_h1_flagged_as_p0() {
+    let bad_html = format!(
+        "<!DOCTYPE html><html><body><main><h1>Thiết kế lại Landing Page **Cowok.ai** ## Chi tiết {}</h1></main></body></html>",
+        "Nội dung prompt thô ".repeat(20)
+    );
+    let issues = scan_html_static_rules(&bad_html, QcTargetKind::AppScreen, 1440);
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.rule_id == "R30_RAW_PROMPT_ECHO_IN_HEADING" && i.severity == QcSeverity::P0),
+        "expected R30 P0 issue, got: {issues:?}"
+    );
+
+    let clean_html = "<!DOCTYPE html><html><body><main><h1>Con người quyết định. Agent thực thi.</h1></main></body></html>";
+    let clean_issues = scan_html_static_rules(clean_html, QcTargetKind::AppScreen, 1440);
+    assert!(
+        !clean_issues
+            .iter()
+            .any(|i| i.rule_id == "R30_RAW_PROMPT_ECHO_IN_HEADING"),
+        "clean headline must not trigger R30: {clean_issues:?}"
+    );
+}
+
+#[test]
+fn ut_17_3_real_chromium_geometry_capture_evaluates_html_without_mock() {
+    use html_forge::visual_qc::{
+        capture_dom_geometry_with_chromium, discover_local_chromium_binary,
+    };
+    let Some(chrome_bin) = discover_local_chromium_binary() else {
+        // Environment without local browser cleanly returns error on nonexistent path
+        assert!(capture_dom_geometry_with_chromium(
+            "/nonexistent/chromium",
+            "<main><h1>Hi</h1></main>",
+            1440
+        )
+        .is_err());
+        return;
+    };
+    let clean_html = "<!DOCTYPE html><html><body style='box-sizing:border-box;background:#ffffff;color:#111827;margin:0;padding:16px'><main data-ff-id='hero'><h1 style='font-size:28px;color:#111827;margin:0'>Workspace Ready</h1><p style='font-size:16px;color:#1f2937'>Deterministic browser check.</p></main></body></html>";
+    let captured = capture_dom_geometry_with_chromium(&chrome_bin, clean_html, 1440)
+        .expect("real Chromium geometry capture should succeed when Chrome binary exists");
+    assert!(
+        !captured.is_empty(),
+        "expected non-empty captured DOM geometry nodes"
+    );
+
+    let evaluator = PooledCdpEvaluator::new(Some(chrome_bin));
+    let res = evaluator.evaluate(&VisualQcEvalInput {
+        target_kind: QcTargetKind::AppScreen,
+        target_id: "real-cdp-check".into(),
+        html: clean_html.into(),
+        viewports: vec![1440, 390],
+        ..VisualQcEvalInput::default()
+    });
+    assert_eq!(
+        res.verdict,
+        QcVerdict::Pass,
+        "expected real PASS verdict, got issues={:?}",
+        res.issues
+    );
+    assert!(!res.used_fallback);
+}

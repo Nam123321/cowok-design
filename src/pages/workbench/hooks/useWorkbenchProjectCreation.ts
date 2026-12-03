@@ -1,13 +1,13 @@
 // @story 04.1, 04.2
 // @implements AC-03, AC-04 (Project creation and Launchpad / Fork event synchronization)
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { apiHarnessDaemon } from "../../../api/harness-daemon";
 import { apiVersionSnapshot } from "../../../api/version-snapshot";
+import { apiWorkbenchPersistence } from "../../../api/workbench-persistence";
 import { ProjectDtoSchema } from "../../../lib/validations/harness-daemon";
 import type { WorkbenchProject } from "../constants";
 import { SESSION_FORKED_EVENT } from "../../../features/flow/store/shared-chat-sync";
 import type { ChatSession, PostCreateProjectOptions } from "../types";
-import { writeStandaloneSessions } from "./usePinnedSessionsStorage";
 import {
   extractDaemonErrorMessage,
   mapDtoToWorkbenchProject,
@@ -109,22 +109,29 @@ function handleLaunchpadCreatedDto(ev: Event, deps: ProjectSyncDeps) {
 }
 
 export function useLaunchpadEventSync(deps: ProjectSyncDeps) {
+  const depsRef = useRef(deps);
+  depsRef.current = deps;
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const daemonErrFallback = deps.t("workbench.daemonActionError", "Lỗi đồng bộ Daemon SQLite V7");
-    const onProjectCreated = (ev: Event) => handleLaunchpadCreatedDto(ev, deps);
-    const onSessionForked = (ev: Event) => handleSessionForkedEvent(ev, deps);
+    const onProjectCreated = (ev: Event) => handleLaunchpadCreatedDto(ev, depsRef.current);
+    const onSessionForked = (ev: Event) => handleSessionForkedEvent(ev, depsRef.current);
     const onProjectError = (ev: Event) => {
+      const current = depsRef.current;
+      const daemonErrFallback = current.t("workbench.daemonActionError", "Lỗi đồng bộ Daemon SQLite V7");
       const msg = readEventErrorMessage(ev, daemonErrFallback);
-      deps.showToast({ kind: "danger", message: deps.t("launchpad.createError", "Unable to create Launchpad project: {{message}}").replace("{{message}}", msg) });
+      current.showToast({ kind: "danger", message: current.t("launchpad.createError", "Unable to create Launchpad project: {{message}}").replace("{{message}}", msg) });
     };
     const onForkError = (ev: Event) => {
+      const current = depsRef.current;
+      const daemonErrFallback = current.t("workbench.daemonActionError", "Lỗi đồng bộ Daemon SQLite V7");
       const msg = readEventErrorMessage(ev, daemonErrFallback);
-      deps.showToast({ kind: "danger", message: msg });
+      current.showToast({ kind: "danger", message: msg });
     };
     const onFixtureError = (ev: Event) => {
+      const current = depsRef.current;
+      const daemonErrFallback = current.t("workbench.daemonActionError", "Lỗi đồng bộ Daemon SQLite V7");
       const msg = readEventErrorMessage(ev, daemonErrFallback);
-      deps.showToast({ kind: "danger", message: deps.t("sampleData.saveError", "Unable to save sample fixture: {{message}}").replace("{{message}}", msg) });
+      current.showToast({ kind: "danger", message: current.t("sampleData.saveError", "Unable to save sample fixture: {{message}}").replace("{{message}}", msg) });
     };
     window.addEventListener("cowok:project-created", onProjectCreated);
     window.addEventListener(SESSION_FORKED_EVENT, onSessionForked);
@@ -138,8 +145,7 @@ export function useLaunchpadEventSync(deps: ProjectSyncDeps) {
       window.removeEventListener("cowok:session-fork-error", onForkError);
       window.removeEventListener("cowok:sample-fixture-error", onFixtureError);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deps.justNowText, deps.showToast, deps.t]);
+  }, []);
 }
 
 function postCreateProjectFollowups(args: {
@@ -176,6 +182,18 @@ function postCreateProjectFollowups(args: {
     });
 }
 
+function appendUniqueSlugSuffix(baseSlug: string): string {
+  const rand = Math.floor(1000 + Math.random() * 9000).toString(36);
+  const ts = Date.now().toString(36).slice(-4);
+  const trimmed = baseSlug.slice(0, 54).replace(/[-_]+$/g, "") || "cowok-project";
+  return `${trimmed}-${ts}${rand}`;
+}
+
+function isProjectSlugConflictError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  return /UNIQUE_CONSTRAINT|projects\.slug|409/i.test(raw);
+}
+
 function executeCreateNewProject(
   input: {
     name: string;
@@ -196,20 +214,45 @@ function executeCreateNewProject(
   const resolvedEntryKind = input.entryKind ?? ("fe-dag" as const);
   const enrichedSession = { ...newSession, entryKind: resolvedEntryKind };
   const isManaged = input.provenance === "folder-backed" && (!localPath || localPath.endsWith(`/CowokProjects/${managedSlug || slug}`));
-  void apiHarnessDaemon.createProject({
-    id: newProj.id, slug, managed_slug: isManaged ? (managedSlug || slug) : undefined, name: newProj.name,
-    product_brief: `Created via workbench in ${input.provenance} mode (${resolvedEntryKind})`, workspace_root: input.provenance === "scratch" ? null : (localPath || null), provenance: input.provenance,
-  }).then((dto) => {
-    const mapped = mapDtoToWorkbenchProject(dto);
-    setProjects((prev) => (prev.some((p) => p.id === dto.id) ? prev.map((p) => (p.id === dto.id ? mapped : p)) : [...prev, mapped]));
-    setSessions((prev) => (prev.some((s) => s.id === enrichedSession.id) ? prev : [enrichedSession, ...prev]));
-    setActiveSessionIdState(enrichedSession.id);
-    setActiveProjectId(dto.id);
-    showToast({ kind: "success", message: `${t("workbench.projectCreatedToast", "Đã tạo dự án mới trong SQLite V7")}: ${dto.name}` });
-    postCreateProjectFollowups({ dto, enrichedSession, resolvedEntryKind, options: input.options, prevSnapshot, deps });
-  }).catch((err) => {
-    showToast({ kind: "danger", message: extractDaemonErrorMessage(err, t("workbench.daemonActionError", "Lỗi đồng bộ Daemon SQLite V7")) });
-  });
+
+  const attemptCreate = (candidateSlug: string, allowRetry: boolean): void => {
+    const candidateManaged = isManaged ? (managedSlug ? `${candidateSlug}` : candidateSlug) : undefined;
+    const effectiveWorkspaceRoot =
+      input.provenance === "scratch"
+        ? null
+        : isManaged && !localPath
+          ? null
+          : (localPath || null);
+
+    void apiHarnessDaemon.createProject({
+      id: newProj.id,
+      slug: candidateSlug,
+      managed_slug: candidateManaged,
+      name: newProj.name,
+      product_brief: `Created via workbench in ${input.provenance} mode (${resolvedEntryKind})`,
+      workspace_root: effectiveWorkspaceRoot,
+      provenance: input.provenance,
+    }).then((dto) => {
+      const mapped = mapDtoToWorkbenchProject(dto);
+      setProjects((prev) => (prev.some((p) => p.id === dto.id) ? prev.map((p) => (p.id === dto.id ? mapped : p)) : [...prev, mapped]));
+      setSessions((prev) => (prev.some((s) => s.id === enrichedSession.id) ? prev : [enrichedSession, ...prev]));
+      setActiveSessionIdState(enrichedSession.id);
+      setActiveProjectId(dto.id);
+      showToast({ kind: "success", message: `${t("workbench.projectCreatedToast", "Đã tạo dự án mới trong SQLite V7")}: ${dto.name}` });
+      postCreateProjectFollowups({ dto, enrichedSession, resolvedEntryKind, options: input.options, prevSnapshot, deps });
+    }).catch((err) => {
+      if (allowRetry && isProjectSlugConflictError(err)) {
+        attemptCreate(appendUniqueSlugSuffix(slug), false);
+        return;
+      }
+      const fallbackMsg = isProjectSlugConflictError(err)
+        ? t("workbench.projectSlugConflict", "Tên hoặc mã dự án đã tồn tại (kể cả trong Thùng rác). Vui lòng chọn tên hoặc thư mục khác.")
+        : extractDaemonErrorMessage(err, t("workbench.daemonActionError", "Lỗi đồng bộ Daemon SQLite V7"));
+      showToast({ kind: "danger", message: fallbackMsg });
+    });
+  };
+
+  attemptCreate(slug, true);
 }
 
 export function useProjectCreationActions(deps: ProjectSyncDeps) {
@@ -234,14 +277,28 @@ export function useProjectCreationActions(deps: ProjectSyncDeps) {
   }, [deps]);
 
   const handleCreateStandalone = useCallback((title: string, entryKind: "fe-dag" | "presentation" = "fe-dag") => {
-    const sId = typeof crypto?.randomUUID === "function" ? crypto.randomUUID() : `session-${Date.now()}`;
-    setSessions((prev) => {
-      const next = [{ id: sId, title, projectId: undefined, entryKind, updatedAt: justNowText }, ...prev];
-      writeStandaloneSessions(next);
-      return next;
-    });
+    const prev = { sess: sessionsRef.current, actSess: activeSessionIdRef.current };
+    const sId = generateSafeUuidV4();
+    const optimistic: ChatSession = { id: sId, title, projectId: undefined, entryKind, isPinned: false, updatedAt: justNowText };
+    setSessions((cur) => [optimistic, ...cur]);
     setActiveSessionIdState(sId);
-  }, [justNowText, setActiveSessionIdState, setSessions]);
+    void apiWorkbenchPersistence
+      .createStandaloneSession({ id: sId, title, entryKind })
+      .then((dto) => {
+        setSessions((cur) =>
+          cur.map((s) =>
+            s.id === sId
+              ? { ...s, id: dto.id, title: dto.title, entryKind: dto.entryKind, isPinned: dto.isPinned, projectId: undefined }
+              : s
+          )
+        );
+      })
+      .catch((err) => {
+        setSessions(prev.sess);
+        setActiveSessionIdState(prev.actSess);
+        showToast({ kind: "danger", message: extractDaemonErrorMessage(err, t("workbench.daemonActionError", "Lỗi đồng bộ Daemon SQLite V7")) });
+      });
+  }, [activeSessionIdRef, justNowText, sessionsRef, setActiveSessionIdState, setSessions, showToast, t]);
 
   return { handleCreateInProject, handleCreateNewProject, handleCreateStandalone };
 }

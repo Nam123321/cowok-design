@@ -97,6 +97,7 @@ def main():
     os.environ['WATCHMEN_NONCE'] = nonce
     os.environ['VITE_WATCHMEN_NONCE'] = nonce
     os.environ['VITE_QA_NONCE'] = nonce
+    os.environ['COWOK_QA_NONCE'] = nonce
 
     if clean_story:
         scoped_tmp = scratch_dir / f'.watchmen-nonce-{clean_story}.{os.getpid()}.tmp'
@@ -148,19 +149,21 @@ def main():
     if not api_already_running and be_cmd is not None:
         api_port = get_free_port()
         os.environ['API_PORT'] = str(api_port)
-        os.environ.setdefault('REDIS_CACHE_URL', 'redis://127.0.0.1:6383')
-        os.environ.setdefault('REDIS_QUEUE_URL', 'redis://127.0.0.1:6381')
-        os.environ.setdefault('REDIS_SESSION_URL', 'redis://127.0.0.1:6381')
-        os.environ.setdefault('VECTOR_REDIS_URL', 'redis://127.0.0.1:6382')
-        os.environ.setdefault('FALKORDB_URL', 'redis://127.0.0.1:6380')
+        # AGENTS.md § FalkorDB & Infrastructure Port Isolation: FalkorDB uses 127.0.0.1:6390;
+        # avoid prohibited ports 3689, 5000, 6333-6334, 6379-6383, 7000, 11434, 54321-54324.
+        os.environ.setdefault('REDIS_CACHE_URL', 'redis://127.0.0.1:16383')
+        os.environ.setdefault('REDIS_QUEUE_URL', 'redis://127.0.0.1:16381')
+        os.environ.setdefault('REDIS_SESSION_URL', 'redis://127.0.0.1:16381')
+        os.environ.setdefault('VECTOR_REDIS_URL', 'redis://127.0.0.1:16382')
+        os.environ.setdefault('FALKORDB_URL', 'redis://127.0.0.1:6390')
         api_env = os.environ.copy()
         api_env['API_PORT'] = str(api_port)
         api_env['PORT'] = str(api_port)
-        api_env['REDIS_CACHE_URL'] = os.environ.get('REDIS_CACHE_URL', 'redis://127.0.0.1:6383')
-        api_env['REDIS_QUEUE_URL'] = os.environ.get('REDIS_QUEUE_URL', 'redis://127.0.0.1:6381')
-        api_env['REDIS_SESSION_URL'] = os.environ.get('REDIS_SESSION_URL', 'redis://127.0.0.1:6381')
-        api_env['VECTOR_REDIS_URL'] = os.environ.get('VECTOR_REDIS_URL', 'redis://127.0.0.1:6382')
-        api_env['FALKORDB_URL'] = os.environ.get('FALKORDB_URL', 'redis://127.0.0.1:6380')
+        api_env['REDIS_CACHE_URL'] = os.environ.get('REDIS_CACHE_URL', 'redis://127.0.0.1:16383')
+        api_env['REDIS_QUEUE_URL'] = os.environ.get('REDIS_QUEUE_URL', 'redis://127.0.0.1:16381')
+        api_env['REDIS_SESSION_URL'] = os.environ.get('REDIS_SESSION_URL', 'redis://127.0.0.1:16381')
+        api_env['VECTOR_REDIS_URL'] = os.environ.get('VECTOR_REDIS_URL', 'redis://127.0.0.1:16382')
+        api_env['FALKORDB_URL'] = os.environ.get('FALKORDB_URL', 'redis://127.0.0.1:6390')
         print(f"🚀 Starting Backend server ({stack_adapter}) on port {api_port}...")
         api_process = subprocess.Popen(
             be_cmd,
@@ -263,6 +266,7 @@ def main():
         pw_env['NEXT_PUBLIC_WATCHMEN_NONCE'] = nonce
         pw_env['VITE_WATCHMEN_NONCE'] = nonce
         pw_env['VITE_QA_NONCE'] = nonce
+        pw_env['COWOK_QA_NONCE'] = nonce
         
         cmd = ['npx', 'playwright', 'test']
         if os.path.exists('playwright.ui.config.ts'):

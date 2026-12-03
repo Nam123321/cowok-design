@@ -2,19 +2,15 @@
 // @implements AC-03, AC-04
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiHarnessDaemon } from "../../../api/harness-daemon";
+import { apiWorkbenchPersistence } from "../../../api/workbench-persistence";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
-import {
-  ProjectDtoSchema,
-  type ProjectDto,
-} from "../../../lib/validations/harness-daemon";
+import type { ProjectDto } from "../../../lib/validations/harness-daemon";
 import type { WorkbenchProject } from "../constants";
 import type { ChatSession } from "../types";
 import {
-  readPinnedSessionIds,
-  readStandaloneSessions,
-  writePinnedSessionIds,
-  writeStandaloneSessions,
+  isUuidSessionId,
+  loadStandaloneSessionsFromSqlite,
 } from "./usePinnedSessionsStorage";
 import {
   collectFetchedProjectSessions,
@@ -40,8 +36,7 @@ export {
 export function resolveTargetProjectId(projectId?: string | null): string | null {
   if (projectId && projectId.trim().length > 0) return projectId.trim();
   if (typeof window !== "undefined") {
-    const bootstrapDefault = (window as unknown as { __COWOK_BOOTSTRAP__?: { defaultProjectId?: string } })
-      .__COWOK_BOOTSTRAP__?.defaultProjectId;
+    const bootstrapDefault = window.__COWOK_BOOTSTRAP__?.defaultProjectId;
     if (bootstrapDefault && bootstrapDefault.trim().length > 0) return bootstrapDefault.trim();
     const stored =
       window.localStorage.getItem("cowok:active-project-id") ||
@@ -100,25 +95,29 @@ function executeProjectDelete(id: string, deps: SessionCrudDeps, notifyErr: (err
 function useSessionRenameDeleteActions(deps: SessionCrudDeps, notifyErr: (err: unknown) => void) {
   const { sessionsRef, activeSessionIdRef, setActiveSessionIdState, setSessions } = deps;
   const handleTogglePinSession = useCallback((id: string) => {
-    setSessions((prev) => {
-      const next = prev.map((s) => (s.id === id ? { ...s, isPinned: !s.isPinned } : s));
-      writePinnedSessionIds(next);
-      return next;
+    const target = sessionsRef.current.find((s) => s.id === id);
+    if (!target) return;
+    const prevPinned = Boolean(target.isPinned);
+    const nextPinned = !prevPinned;
+    setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, isPinned: nextPinned } : s)));
+    if (!isUuidSessionId(id)) return;
+    void apiWorkbenchPersistence.patchChatSession(id, { isPinned: nextPinned }).catch((err) => {
+      setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, isPinned: prevPinned } : s)));
+      notifyErr(err);
     });
-  }, [setSessions]);
+  }, [notifyErr, sessionsRef, setSessions]);
 
   const handleRenameSession = useCallback((id: string, title: string) => {
     const trimmed = title.trim();
     if (!trimmed) return;
     const target = sessionsRef.current.find((s) => s.id === id);
     const prevTitle = target?.title;
-    setSessions((prev) => {
-      const next = prev.map((s) => (s.id === id ? { ...s, title: trimmed } : s));
-      if (!target?.projectId) writeStandaloneSessions(next);
-      return next;
-    });
-    if (!target?.projectId) return;
-    void apiHarnessDaemon.updateSession(target.projectId, id, { title: trimmed }).catch((err) => {
+    setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, title: trimmed } : s)));
+    if (!isUuidSessionId(id)) return;
+    const req = target?.projectId
+      ? apiHarnessDaemon.updateSession(target.projectId, id, { title: trimmed })
+      : apiWorkbenchPersistence.patchChatSession(id, { title: trimmed });
+    void req.catch((err) => {
       if (prevTitle !== undefined) setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, title: prevTitle } : s)));
       notifyErr(err);
     });
@@ -130,13 +129,13 @@ function useSessionRenameDeleteActions(deps: SessionCrudDeps, notifyErr: (err: u
     const target = prev.find((s) => s.id === id);
     const remaining = prev.filter((s) => s.id !== id);
     setSessions(remaining);
-    writePinnedSessionIds(remaining);
-    if (!target?.projectId) writeStandaloneSessions(remaining);
-    if (prevAct === id && remaining.length > 0) setActiveSessionIdState(remaining[0].id);
-    if (!target?.projectId) return;
-    void apiHarnessDaemon.deleteSession(target.projectId, id).catch((err) => {
+    if (prevAct === id) setActiveSessionIdState(remaining[0]?.id ?? "");
+    if (!isUuidSessionId(id)) return;
+    const req = target?.projectId
+      ? apiHarnessDaemon.deleteSession(target.projectId, id)
+      : apiWorkbenchPersistence.deleteChatSession(id);
+    void req.catch((err) => {
       setSessions(prev);
-      writePinnedSessionIds(prev);
       setActiveSessionIdState(prevAct);
       notifyErr(err);
     });
@@ -181,8 +180,12 @@ interface InitialHydrationArgs {
 
 async function runInitialHydrationPass(args: InitialHydrationArgs, isCancelled: () => boolean) {
   const { syncProjectDtos, setProjects, setActiveProjectId, setSessions, setActiveSessionIdState, formatTime, onError } = args;
+  const standalonePromise = loadStandaloneSessionsFromSqlite(formatTime);
   try {
-    const list = await apiHarnessDaemon.listProjects({ includeTrashed: true });
+    const [list, standaloneHydrated] = await Promise.all([
+      apiHarnessDaemon.listProjects({ includeTrashed: true }),
+      standalonePromise,
+    ]);
     if (!Array.isArray(list) || isCancelled()) return;
     const { activeDtos } = syncProjectDtos(list);
     const mappedProjs = activeDtos.map(mapDtoToWorkbenchProject);
@@ -192,9 +195,13 @@ async function runInitialHydrationPass(args: InitialHydrationArgs, isCancelled: 
       return [...mappedProjs, ...prev.filter((p) => !seen.has(p.id))];
     });
     setActiveProjectId((curr) => curr || targetProjId);
+    const standaloneIds = new Set(standaloneHydrated.standaloneSessions.map((s) => s.id));
     if (mappedProjs.length === 0) {
-      setSessions((prev) => prev.filter(isGenuineStandaloneSession));
-      setActiveSessionIdState("");
+      setSessions((prev) => [
+        ...standaloneHydrated.standaloneSessions,
+        ...prev.filter((ex) => isGenuineStandaloneSession(ex) && !standaloneIds.has(ex.id)),
+      ]);
+      setActiveSessionIdState((curr) => curr || standaloneHydrated.standaloneSessions[0]?.id || "");
       return;
     }
     const settled = await Promise.allSettled(
@@ -202,29 +209,50 @@ async function runInitialHydrationPass(args: InitialHydrationArgs, isCancelled: 
     );
     if (isCancelled()) return;
     const { fetchedByProject, allFetchedSessions, seenIds } = collectFetchedProjectSessions(settled, formatTime);
-    const pinnedIds = readPinnedSessionIds();
-    const hydratedFetched = allFetchedSessions.map((s) => (pinnedIds.has(s.id) ? { ...s, isPinned: true } : s));
-    setSessions((prev) => [...hydratedFetched, ...prev.filter((ex) => (isGenuineStandaloneSession(ex) || !seenIds.has(ex.id)) && !seenIds.has(ex.id))]);
+    const hydratedFetched = allFetchedSessions.map((s) => ({
+      ...s,
+      isPinned: s.isPinned || Boolean(standaloneHydrated.pinnedById.get(s.id)),
+    }));
+    const allSeenIds = new Set([...seenIds, ...standaloneIds]);
+    setSessions((prev) => [
+      ...hydratedFetched,
+      ...standaloneHydrated.standaloneSessions.filter((s) => !seenIds.has(s.id)),
+      ...prev.filter((ex) => isGenuineStandaloneSession(ex) && !allSeenIds.has(ex.id)),
+    ]);
     const targetSessions = fetchedByProject.get(targetProjId) || allFetchedSessions;
-    setActiveSessionIdState((curr) => curr || targetSessions[0]?.id || "");
+    setActiveSessionIdState((curr) => curr || targetSessions[0]?.id || standaloneHydrated.standaloneSessions[0]?.id || "");
   } catch (err) {
     if (!isCancelled()) {
+      const standaloneHydrated = await standalonePromise;
+      if (isCancelled()) return;
+      const standaloneIds = new Set(standaloneHydrated.standaloneSessions.map((s) => s.id));
       setProjects([]);
-      setSessions((prev) => prev.filter(isGenuineStandaloneSession));
+      setSessions((prev) => [
+        ...standaloneHydrated.standaloneSessions,
+        ...prev.filter((ex) => isGenuineStandaloneSession(ex) && !standaloneIds.has(ex.id)),
+      ]);
       setActiveProjectId("");
-      setActiveSessionIdState("");
+      setActiveSessionIdState(standaloneHydrated.standaloneSessions[0]?.id || "");
       onError(err);
     }
   }
 }
 
 function useInitialProjectHydration(args: InitialHydrationArgs) {
+  const argsRef = useRef(args);
+  argsRef.current = args;
   useEffect(() => {
     let cancelled = false;
-    void runInitialHydrationPass(args, () => cancelled);
+    void runInitialProjectHydrationPassWrapper(argsRef, () => cancelled);
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+}
+
+function runInitialProjectHydrationPassWrapper(
+  argsRef: React.MutableRefObject<InitialHydrationArgs>,
+  isCancelled: () => boolean
+) {
+  return runInitialHydrationPass(argsRef.current, isCancelled);
 }
 
 export function useWorkbenchProjectsAndSessions() {
@@ -232,7 +260,7 @@ export function useWorkbenchProjectsAndSessions() {
   const { formatTime } = useFormatter({ locale });
   const justNowText = t("workbench.justNow", "Vừa xong");
   const [projects, setProjects] = useState<WorkbenchProject[]>([]);
-  const [sessions, setSessions] = useState<ChatSession[]>(() => readStandaloneSessions());
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionIdState] = useState("");
   const [activeProjectId, setActiveProjectIdState] = useState("");
   const [isNewConvoModalOpen, setIsNewConvoModalOpen] = useState(false);

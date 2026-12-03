@@ -8,6 +8,16 @@ import {
   type SandboxSubStateLabels,
 } from "./html-sandbox-wrapper";
 import type { ElementInspectMetadata } from "../../../lib/validations/flow-workbench";
+import type {
+  CollectionFlowMode,
+  DensityScalePreset,
+  FxEasingPreset,
+  FxSpeedPreset,
+  FxStackEntry,
+  FxStaggerDelay,
+  PendingSyncChange,
+  TableSpecV1,
+} from "../../../lib/validations/material-vault";
 export {
   MAX_OUTBOUND_QUEUE_FRAMES,
   processValidSlotMessage,
@@ -17,6 +27,65 @@ export {
 import { MAX_OUTBOUND_QUEUE_FRAMES } from "./sandbox-bridge-handlers";
 
 export type { ElementInspectMetadata };
+
+export type BlockMutationOp =
+  | "addBlock"
+  | "removeBlock"
+  | "duplicate"
+  | "moveUp"
+  | "moveDown"
+  | "hide"
+  | "flipSplit"
+  | "gridCols2"
+  | "gridCols3"
+  | "gridCols4"
+  | "syncGroupStyle";
+
+export interface IconPatchPayload {
+  name?: string;
+  customSvg?: string;
+  size?: number;
+  colorToken?: string;
+  brandAssetSlot?: "light" | "dark" | "monochrome";
+}
+
+export interface ExtendedFfPatchPayload {
+  textContent?: string;
+  safeStyles?: Record<string, string>;
+  stylePatch?: Record<string, string>;
+  iconPatch?: IconPatchPayload;
+  tableSpec?: TableSpecV1;
+  fxStack?: FxStackEntry[];
+  speedMs?: FxSpeedPreset;
+  staggerDelayMs?: FxStaggerDelay;
+  easingPreset?: FxEasingPreset;
+  blockOp?: BlockMutationOp;
+  collectionFlowMode?: CollectionFlowMode;
+  navTarget?: string;
+  locked?: boolean;
+  localOverride?: boolean;
+  densityScale?: DensityScalePreset;
+  bulletItems?: string[];
+  chartsJson?: string;
+  slideUid?: string;
+  slotKind?: string;
+  revision?: number;
+}
+
+export interface LiveStageStateChip {
+  id: string;
+  kind: "modal" | "tab" | "billing";
+  label: string;
+  selector: string;
+  active: boolean;
+}
+
+export interface ElementDirtyRecord {
+  hasElementChanges: boolean;
+  hasPromotableChanges: boolean;
+  isLocked: boolean;
+  pendingChanges: PendingSyncChange[];
+}
 
 export interface SpatialTargetSelection {
   targetType: "html_element" | "spatial_region";
@@ -38,6 +107,7 @@ export interface SpatialTargetSelection {
 
 export const POOL_MAX_SLOTS = 5;
 const EMPTY_ELEMENT_RECTS: Record<string, ElementRectBox> = Object.freeze({});
+const EMPTY_LIVE_STATE_CHIPS: LiveStageStateChip[] = [];
 const RANDOM_ID_RADIX = 36;
 const RANDOM_SLICE_START = 2;
 const RANDOM_SLICE_END = 7;
@@ -70,6 +140,7 @@ export interface IframeKeepAliveSlot {
   retryCount: number;
   protocolStatus: ProtocolLifecycleStatus;
   elementRects: Record<string, ElementRectBox>;
+  liveStateChips?: LiveStageStateChip[];
   lastAcceptedSeq: number;
   lastUsedAt: number;
   outboundQueue: Array<Record<string, unknown>>;
@@ -127,6 +198,7 @@ export function createKeepAliveSlot(opts: {
     retryCount: 0,
     protocolStatus: "BOOTSTRAPPING",
     elementRects: {},
+    liveStateChips: [],
     lastAcceptedSeq: 0,
     lastUsedAt: Date.now(),
     outboundQueue: [],
@@ -165,7 +237,19 @@ export function enqueueOutboundFrame(
         (f.slideUid ?? "") === (payload.slideUid ?? "")
     );
     if (idx !== -1) {
-      queue[idx] = { ...queue[idx], ...payload };
+      const prev = queue[idx]!;
+      const mergedStylePatch =
+        prev.stylePatch || payload.stylePatch
+          ? {
+              ...((prev.stylePatch as Record<string, string> | undefined) ?? {}),
+              ...((payload.stylePatch as Record<string, string> | undefined) ?? {}),
+            }
+          : undefined;
+      queue[idx] = {
+        ...prev,
+        ...payload,
+        ...(mergedStylePatch ? { stylePatch: mergedStylePatch } : {}),
+      };
       return;
     }
   }
@@ -173,6 +257,20 @@ export function enqueueOutboundFrame(
     queue.shift();
   }
   queue.push(payload);
+}
+
+export function normalizeLiveStateChips(rawChips: unknown): LiveStageStateChip[] {
+  if (!Array.isArray(rawChips)) return [];
+  const out: LiveStageStateChip[] = [];
+  for (const raw of rawChips) {
+    if (!raw || typeof raw !== "object") continue;
+    const c = raw as Record<string, unknown>;
+    const id = String(c.id || "").slice(0, 80);
+    if (!id) continue;
+    const kind: LiveStageStateChip["kind"] = c.kind === "modal" || c.kind === "tab" || c.kind === "billing" ? c.kind : "tab";
+    out.push({ id, kind, label: String(c.label || id).slice(0, 48), selector: String(c.selector || "").slice(0, 128), active: Boolean(c.active) });
+  }
+  return out;
 }
 
 export function buildActiveSlotSnapshot(
@@ -191,6 +289,7 @@ export function buildActiveSlotSnapshot(
     retryCount: activeSlot?.retryCount ?? 0,
     protocolError,
     elementRects: activeSlot?.elementRects ?? EMPTY_ELEMENT_RECTS,
+    liveStateChips: activeSlot?.liveStateChips ?? EMPTY_LIVE_STATE_CHIPS,
     iframeRef: activeSlot?.iframeRef ?? fallbackRef,
     wrappedSrcDoc: activeSlot?.wrappedSrcDoc ?? "",
     activeSlotId: activeSlot?.slotId ?? "",

@@ -11,6 +11,13 @@ import { useFormatter } from "../../../hooks/useFormatter";
 import type { ScreenPreviewData } from "../components/companion-canvas-data";
 import type { WorkbenchNode } from "../store/flow-workbench-types";
 import type { PostPatchByFfIdFn } from "./useCmsSlideEditorController";
+import type { ElementDirtyRecord, ExtendedFfPatchPayload } from "../utils/sandbox-bridge-protocol";
+import {
+  classifyChangeScope,
+  runPreSaveHarmonyAudit,
+  type HarmonyAuditResult,
+  type PendingSyncChange,
+} from "../../../lib/validations/material-vault";
 import {
   applyOverrideUpdate,
   applyScreenFieldOverrides,
@@ -287,6 +294,83 @@ function useAppScreenStorageBacking(opts: {
   return { overridesByScreen, speakerNotesByScreen, dirtyScreens, commitScreenPatch, setSpeakerNotes, clearDirtyAndPersist };
 }
 
+function mergeElementDirtyRecord(
+  prev: ElementDirtyRecord | undefined,
+  isLocked: boolean,
+  syncChange?: PendingSyncChange
+): ElementDirtyRecord {
+  const cur = prev ?? { hasElementChanges: false, hasPromotableChanges: false, isLocked, pendingChanges: [] };
+  const nextChanges = syncChange ? [...cur.pendingChanges.filter((c) => c.itemId !== syncChange.itemId), syncChange] : cur.pendingChanges;
+  const scope = classifyChangeScope(nextChanges);
+  return { hasElementChanges: true, hasPromotableChanges: scope.hasPromotable, isLocked, pendingChanges: nextChanges };
+}
+
+function persistElementFlagPatch(opts: { projectId?: string; screenId: string; ffId: string; payloadJson: Record<string, unknown> }): void {
+  if (!opts.projectId || !UUID_RE.test(opts.projectId) || !SAFE_FF_ID_RE.test(opts.ffId) || typeof fetch !== "function") return;
+  void enqueueSerializedScreenPatch({
+    projectId: opts.projectId,
+    screenId: opts.screenId,
+    ffId: opts.ffId,
+    opKind: "TOKEN_SWAP",
+    payloadJson: opts.payloadJson,
+  }).catch(() => undefined);
+}
+
+function useElementEditPlaneTracker(opts: {
+  projectId?: string;
+  activeScreenKey: string;
+  isReadOnly: boolean;
+  postPatchByFfIdRef: React.MutableRefObject<PostPatchByFfIdFn | null>;
+}) {
+  const [dirtyByFfId, setDirtyByFfId] = useState<Record<string, ElementDirtyRecord>>({});
+  const [lockedByFfId, setLockedByFfId] = useState<Record<string, boolean>>({});
+  const [copiedStyle, setCopiedStyle] = useState<Record<string, string> | null>(null);
+  const [activeFxCountByFfId, setActiveFxCountByFfId] = useState<Record<string, number>>({});
+  const lockedRef = useRef(lockedByFfId);
+  lockedRef.current = lockedByFfId;
+
+  const applyElementPatch = useCallback(
+    (ffId: string, patch: ExtendedFfPatchPayload, syncChange?: PendingSyncChange) => {
+      if (opts.isReadOnly || FORBIDDEN_RECORD_KEYS.has(ffId.toLowerCase())) return;
+      (opts.postPatchByFfIdRef.current as ((id: string, p: ExtendedFfPatchPayload) => void) | null)?.(ffId, patch);
+      if (Array.isArray(patch.fxStack)) setActiveFxCountByFfId((prev) => ({ ...prev, [ffId]: patch.fxStack!.length }));
+      setDirtyByFfId((prev) => ({ ...prev, [ffId]: mergeElementDirtyRecord(prev[ffId], Boolean(lockedRef.current[ffId]), syncChange) }));
+    },
+    [opts.isReadOnly, opts.postPatchByFfIdRef]
+  );
+
+  const previewElementPatch = useCallback(
+    (ffId: string, patch: ExtendedFfPatchPayload) => {
+      if (opts.isReadOnly || FORBIDDEN_RECORD_KEYS.has(ffId.toLowerCase())) return;
+      (opts.postPatchByFfIdRef.current as ((id: string, p: ExtendedFfPatchPayload) => void) | null)?.(ffId, patch);
+    },
+    [opts.isReadOnly, opts.postPatchByFfIdRef]
+  );
+
+  const toggleElementLock = useCallback((ffId: string) => {
+    if (opts.isReadOnly || FORBIDDEN_RECORD_KEYS.has(ffId.toLowerCase())) return;
+    const nextLocked = !lockedRef.current[ffId];
+    setLockedByFfId((prev) => ({ ...prev, [ffId]: nextLocked }));
+    (opts.postPatchByFfIdRef.current as ((id: string, p: ExtendedFfPatchPayload) => void) | null)?.(ffId, { locked: nextLocked });
+    persistElementFlagPatch({ projectId: opts.projectId, screenId: opts.activeScreenKey, ffId, payloadJson: { locked: nextLocked, dataCowokLocked: nextLocked } });
+  }, [opts.activeScreenKey, opts.isReadOnly, opts.postPatchByFfIdRef, opts.projectId]);
+
+  const applyLocalWaiver = useCallback((ffId: string, note: string) => {
+    if (opts.isReadOnly || !ffId || FORBIDDEN_RECORD_KEYS.has(ffId.toLowerCase())) return;
+    (opts.postPatchByFfIdRef.current as ((id: string, p: ExtendedFfPatchPayload) => void) | null)?.(ffId, { localOverride: true });
+    persistElementFlagPatch({ projectId: opts.projectId, screenId: opts.activeScreenKey, ffId, payloadJson: { localOverride: true, waiverNote: note } });
+  }, [opts.activeScreenKey, opts.isReadOnly, opts.postPatchByFfIdRef, opts.projectId]);
+
+  const clearElementDirty = useCallback(() => setDirtyByFfId({}), []);
+  const pendingSyncChanges = useMemo(() => Object.values(dirtyByFfId).flatMap((r) => r.pendingChanges), [dirtyByFfId]);
+  const evaluateHarmony = useCallback(
+    (ffId?: string, contrastRatio?: number): HarmonyAuditResult =>
+      runPreSaveHarmonyAudit({ changes: pendingSyncChanges, activeFxCount: ffId ? (activeFxCountByFfId[ffId] ?? 0) : 0, contrastRatio }),
+    [activeFxCountByFfId, pendingSyncChanges]
+  );
+  return { dirtyByFfId, lockedByFfId, copiedStyle, setCopiedStyle, pendingSyncChanges, applyElementPatch, previewElementPatch, toggleElementLock, applyLocalWaiver, clearElementDirty, evaluateHarmony };
+}
+
 export function useAppScreenCmsState(params: {
   projectId?: string;
   nodes?: WorkbenchNode[];
@@ -302,13 +386,17 @@ export function useAppScreenCmsState(params: {
   const storage = useAppScreenStorageBacking({ projectId, activeScreenKey, isReadOnly, postPatchByFfIdRef, setRevision, onLockedRuleReceipt });
   const derived = useAppScreenDerivedView({ nodes, activeScreenKey, baseScreenData, overridesByScreen: storage.overridesByScreen });
   const history = useAppScreenHistoryActions({ activeScreenKey, isReadOnly, commitScreenPatch: storage.commitScreenPatch });
+  const editPlane = useElementEditPlaneTracker({ projectId, activeScreenKey, isReadOnly, postPatchByFfIdRef });
   const markSaved = useCallback(() => {
     storage.clearDirtyAndPersist();
+    editPlane.clearElementDirty();
     setRevision((r) => r + 1);
-  }, [storage]);
+  }, [editPlane, storage]);
+  const hasAnyElementDirty = Object.values(editPlane.dirtyByFfId).some((d) => d.hasElementChanges);
 
   return {
     activeScreenKey, ...derived, speakerNotes: storage.speakerNotesByScreen[activeScreenKey] ?? "",
-    hasPendingSave: Object.values(storage.dirtyScreens).some(Boolean), revision, ...history, setSpeakerNotes: storage.setSpeakerNotes, markSaved,
+    hasPendingSave: Object.values(storage.dirtyScreens).some(Boolean) || hasAnyElementDirty, revision, ...history,
+    setSpeakerNotes: storage.setSpeakerNotes, markSaved, ...editPlane,
   };
 }

@@ -22,7 +22,10 @@ use sha2::{Digest, Sha256};
 use spec_registry::{retry_on_busy, SqlitePool};
 use uuid::Uuid;
 
-use crate::daemon_auth::authenticate_request;
+use crate::daemon_auth::{
+    authenticate_request, authenticate_request_with_actor, is_valid_superadmin_bearer,
+    HttpActorKind, LegacyAuthKind, VerifiedLegacyIngress,
+};
 use crate::routes::cloud_admin_auth::{
     append_admin_audit_log, ensure_v29_tables, is_role_permitted_for_operator,
     issue_admin_session_token, persist_sanitized_attachment, read_sanitized_attachment,
@@ -79,7 +82,7 @@ struct ApiSuccessEnvelope<T: Serialize> {
     request_id: String,
 }
 
-fn extract_request_id(headers: &HeaderMap) -> String {
+pub(crate) fn extract_request_id(headers: &HeaderMap) -> String {
     headers
         .get("x-correlation-id")
         .and_then(|v| v.to_str().ok())
@@ -113,7 +116,7 @@ fn is_trusted_proxy_request(
     authenticate_request(&state.auth, method, uri, headers, raw_body).is_ok()
 }
 
-fn extract_client_ip(
+pub(crate) fn extract_client_ip(
     state: &DaemonAppState,
     method: &Method,
     uri: &Uri,
@@ -137,7 +140,7 @@ fn extract_client_ip(
     "loopback".to_string()
 }
 
-fn json_ok<T: Serialize>(status: StatusCode, data: T, request_id: String) -> Response {
+pub(crate) fn json_ok<T: Serialize>(status: StatusCode, data: T, request_id: String) -> Response {
     (
         status,
         Json(ApiSuccessEnvelope {
@@ -149,7 +152,7 @@ fn json_ok<T: Serialize>(status: StatusCode, data: T, request_id: String) -> Res
         .into_response()
 }
 
-fn json_err(
+pub(crate) fn json_err(
     status: StatusCode,
     code: &str,
     message: impl Into<String>,
@@ -170,11 +173,11 @@ fn json_err(
         .into_response()
 }
 
-fn map_auth_err(err: CloudAuthError, request_id: String) -> Response {
+pub(crate) fn map_auth_err(err: CloudAuthError, request_id: String) -> Response {
     json_err(err.status, err.code, err.message, None, request_id)
 }
 
-fn rate_limited_response(retry_after_secs: u64, request_id: String) -> Response {
+pub(crate) fn rate_limited_response(retry_after_secs: u64, request_id: String) -> Response {
     let mut resp = json_err(
         StatusCode::TOO_MANY_REQUESTS,
         "RATE_LIMIT_EXCEEDED",
@@ -980,6 +983,8 @@ fn ingest_telemetry_db(
     }
     let props_json = serde_json::to_string(&props_to_store).unwrap_or_else(|_| "{}".to_string());
 
+    let canonical_install_id =
+        crate::routes::cloud_admin_analytics::canonical_install_key(fields.install_id);
     retry_on_busy("cloud_admin_ingest_telemetry", || -> Result<(), rusqlite::Error> {
         let mut conn = pool.connection().map_err(|_| rusqlite::Error::InvalidQuery)?;
         let _ = ensure_v29_tables(&conn);
@@ -990,7 +995,7 @@ fn ingest_telemetry_db(
             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 event_id,
-                fields.install_id,
+                canonical_install_id,
                 fields.event_name,
                 fields.funnel_stage,
                 fields.channel,
@@ -1136,6 +1141,7 @@ pub async fn handle_ingest_telemetry(
 /// `POST /v1/admin/auth/session`
 pub async fn handle_admin_auth_session(
     State(state): State<DaemonAppState>,
+    caller: Option<Extension<VerifiedLegacyIngress>>,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
@@ -1210,9 +1216,49 @@ pub async fn handle_admin_auth_session(
         }
         Some(verified.role)
     } else if verify_oidc_shared_secret_header(&state.auth.daemon_nonce, &headers)
-        || authenticate_request(&state.auth, &Method::POST, &uri, &headers, &body).is_ok()
+        || is_valid_superadmin_bearer(&headers)
     {
         None
+    } else if let Some(Extension(verified)) = caller {
+        // Middleware already consumed the single-use HMAC-v2 nonce and verified ingress credentials.
+        // Local loopback session bootstrap is ONLY allowed in debug/test builds for cryptographically
+        // HMAC-v2-signed server-side BFF calls (never bare browser `SessionToken`, non-superadmin
+        // `Bearer`, or `viewer` principals; superadmin bearer is already handled above).
+        let is_trusted_bff_hmac = verified.kind == LegacyAuthKind::HmacV2
+            && !verified.principal.role.eq_ignore_ascii_case("viewer");
+        if cfg!(any(test, debug_assertions)) && is_trusted_bff_hmac {
+            None
+        } else {
+            return json_err(
+                StatusCode::FORBIDDEN,
+                "RBAC_FORBIDDEN",
+                "Local session principal is not authorized to mint a SuperAdmin session",
+                None,
+                request_id,
+            );
+        }
+    } else if let Ok((local_principal, actor)) =
+        authenticate_request_with_actor(&state.auth, &Method::POST, &uri, &headers, &body)
+    {
+        // `cloud_admin_router()` is merged outside `legacy_project_auth_middleware`.
+        // Enforce the exact same fail-closed policy uniformly: strictly reject bare
+        // `x-cowok-session-token` / `x-cowok-human-session` and non-superadmin `Bearer`,
+        // permitting only cryptographically verified HMAC-v2 BFF loopback calls with a
+        // non-viewer role in debug/test builds.
+        let is_trusted_bff_hmac = headers.contains_key("x-cowok-hmac-sig")
+            && !local_principal.role.eq_ignore_ascii_case("viewer")
+            && actor.kind != HttpActorKind::SuperadminCli;
+        if cfg!(any(test, debug_assertions)) && is_trusted_bff_hmac {
+            None
+        } else {
+            return json_err(
+                StatusCode::FORBIDDEN,
+                "RBAC_FORBIDDEN",
+                "Local session principal is not authorized to mint a SuperAdmin session",
+                None,
+                request_id,
+            );
+        }
     } else {
         return json_err(
             StatusCode::UNAUTHORIZED,
@@ -2766,15 +2812,35 @@ pub async fn handle_list_audit_logs(
 pub fn cloud_admin_router_with_limiter(limiter: Arc<IngestRateLimiter>) -> Router<DaemonAppState> {
     let ingest_tickets_route = Router::new()
         .route("/v1/ingest/tickets", post(handle_ingest_ticket))
+        .route(
+            "/api/v1/cloud-admin/ingest/tickets",
+            post(handle_ingest_ticket),
+        )
         .layer(DefaultBodyLimit::max(INGEST_TICKET_ROUTE_LIMIT));
 
     Router::new()
         .merge(ingest_tickets_route)
         .route("/v1/ingest/telemetry", post(handle_ingest_telemetry))
+        .route(
+            "/api/v1/cloud-admin/ingest/telemetry",
+            post(handle_ingest_telemetry),
+        )
         .route("/v1/admin/auth/session", post(handle_admin_auth_session))
+        .route(
+            "/api/v1/cloud-admin/auth/session",
+            post(handle_admin_auth_session),
+        )
         .route("/v1/admin/tickets", get(handle_list_admin_tickets))
         .route(
+            "/api/v1/cloud-admin/tickets",
+            get(handle_list_admin_tickets),
+        )
+        .route(
             "/v1/admin/tickets/:id/attachment",
+            get(handle_get_ticket_attachment),
+        )
+        .route(
+            "/api/v1/cloud-admin/tickets/:id/attachment",
             get(handle_get_ticket_attachment),
         )
         .route(
@@ -2782,15 +2848,72 @@ pub fn cloud_admin_router_with_limiter(limiter: Arc<IngestRateLimiter>) -> Route
             post(handle_reply_admin_ticket),
         )
         .route(
+            "/api/v1/cloud-admin/tickets/:id/reply",
+            post(handle_reply_admin_ticket),
+        )
+        .route(
             "/v1/admin/clusters",
+            get(handle_list_clusters).post(handle_upsert_cluster),
+        )
+        .route(
+            "/api/v1/cloud-admin/clusters",
             get(handle_list_clusters).post(handle_upsert_cluster),
         )
         .route(
             "/v1/admin/analytics/funnel",
             get(handle_get_analytics_funnel),
         )
+        .route(
+            "/api/v1/cloud-admin/analytics/funnel",
+            get(handle_get_analytics_funnel),
+        )
         .route("/v1/admin/crashes", get(handle_list_crashes))
+        .route("/api/v1/cloud-admin/crashes", get(handle_list_crashes))
         .route("/v1/admin/audit-logs", get(handle_list_audit_logs))
+        .route(
+            "/api/v1/cloud-admin/audit-logs",
+            get(handle_list_audit_logs),
+        )
+        .route(
+            "/v1/admin/telemetry/harness-diagnostics",
+            get(handle_get_superadmin_harness_diagnostics),
+        )
+        .route(
+            "/api/v1/superadmin/telemetry/harness-diagnostics",
+            get(handle_get_superadmin_harness_diagnostics),
+        )
+        .route(
+            "/v1/admin/telemetry/canary-experiments",
+            post(handle_upsert_eval_canary_experiment),
+        )
+        .route(
+            "/api/v1/superadmin/telemetry/canary-experiments",
+            post(handle_upsert_eval_canary_experiment),
+        )
+        .route(
+            "/v1/admin/telemetry/canary-experiments/evaluate",
+            post(handle_evaluate_eval_canary_experiment),
+        )
+        .route(
+            "/api/v1/superadmin/telemetry/canary-experiments/evaluate",
+            post(handle_evaluate_eval_canary_experiment),
+        )
+        .route(
+            "/v1/telemetry/activity-heartbeat",
+            post(super::cloud_admin_analytics::handle_activity_heartbeat),
+        )
+        .route(
+            "/api/v1/telemetry/activity-heartbeat",
+            post(super::cloud_admin_analytics::handle_activity_heartbeat),
+        )
+        .route(
+            "/v1/admin/analytics/executive",
+            get(super::cloud_admin_analytics::handle_get_executive_analytics),
+        )
+        .route(
+            "/api/v1/superadmin/analytics/executive",
+            get(super::cloud_admin_analytics::handle_get_executive_analytics),
+        )
         .layer(Extension(limiter))
 }
 
@@ -2802,4 +2925,932 @@ pub fn cloud_admin_router() -> Router<DaemonAppState> {
 /// Alias matching daemon `build_*_router()` naming convention.
 pub fn build_cloud_admin_router() -> Router<DaemonAppState> {
     cloud_admin_router()
+}
+
+// ============================================================================
+// Story 16.3 AC-05: Superadmin Zero-PII Harness Diagnostics & Canary Rollback
+// ============================================================================
+
+pub const K_ANONYMITY_MIN: usize = 5;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuperadminHarnessCohortDto {
+    pub stage: String,
+    pub entity_kind: String,
+    pub entity_bucket: String,
+    pub visibility_bucket: String,
+    pub sample_count: usize,
+    pub first_try_hit_rate: f64,
+    pub groping_rate: f64,
+    pub avg_latency_ms: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvalCanaryExperimentDto {
+    pub experiment_key: String,
+    pub treatment_version: String,
+    pub control_version: String,
+    pub canary_percent: i64,
+    pub cohort_sample_count: i64,
+    pub status: String,
+    pub rollback_reason: Option<String>,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuperadminHarnessSummaryDto {
+    pub total_qualified_cohorts: usize,
+    pub suppressed_below_k_count: usize,
+    pub weighted_first_try_hit_rate: f64,
+    pub weighted_groping_rate: f64,
+    pub avg_latency_ms: f64,
+    pub official_share_pct: f64,
+    pub custom_private_share_pct: f64,
+    pub active_canary_count: usize,
+    pub rolled_back_canary_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuperadminSessionSignatureDto {
+    pub adapter_kind: String,
+    pub model_family: String,
+    pub decision_tier_used: String,
+    pub session_count: usize,
+    pub avg_drift_rate: f64,
+    pub avg_groping_per_session: f64,
+    pub avg_correction_rate: f64,
+    pub avg_cache_hit_ratio: f64,
+    pub stateless_probe_sessions: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuperadminHarnessDiagnosticsData {
+    pub k_anonymity_min: usize,
+    pub suppressed_below_k_count: usize,
+    pub summary: SuperadminHarnessSummaryDto,
+    pub cohorts: Vec<SuperadminHarnessCohortDto>,
+    pub session_signatures: Vec<SuperadminSessionSignatureDto>,
+    pub canary_experiments: Vec<EvalCanaryExperimentDto>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertEvalCanaryRequest {
+    pub experiment_key: String,
+    pub treatment_version: String,
+    pub control_version: String,
+    pub canary_percent: i64,
+    #[serde(default)]
+    pub cohort_sample_count: i64,
+    #[serde(default = "default_active_canary_status")]
+    pub status: String,
+}
+
+fn default_active_canary_status() -> String {
+    "active".to_string()
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvaluateEvalCanaryRequest {
+    pub experiment_key: String,
+    #[serde(default = "default_eval_canary_action")]
+    pub action: String,
+    #[serde(default)]
+    pub treatment_drift_rate: Option<f64>,
+    #[serde(default)]
+    pub control_drift_rate: Option<f64>,
+    #[serde(default = "default_regression_threshold")]
+    pub regression_threshold: f64,
+    pub reason: Option<String>,
+}
+
+fn is_valid_unit_float(v: f64) -> bool {
+    v.is_finite() && (0.0..=1.0).contains(&v)
+}
+
+fn compute_server_session_drift_rate(tx: &rusqlite::Connection) -> Result<f64, rusqlite::Error> {
+    let (drift_turns, total_turns): (i64, i64) = tx.query_row(
+        "SELECT COALESCE(SUM(drift_turns), 0), COALESCE(SUM(total_turns), 0)
+         FROM harness_session_diagnostics",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let rate = (drift_turns.max(0) as f64) / (total_turns.max(1) as f64);
+    Ok(rate.clamp(0.0, 1.0))
+}
+
+fn default_eval_canary_action() -> String {
+    "evaluate".to_string()
+}
+
+fn default_regression_threshold() -> f64 {
+    0.05
+}
+
+fn round_4(v: f64) -> f64 {
+    (v * 10_000.0).round() / 10_000.0
+}
+
+fn round_2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+fn is_valid_canary_key(key: &str) -> bool {
+    let trimmed = key.trim();
+    (3..=64).contains(&trimmed.len())
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+fn normalize_canary_status(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "active" => Some("active"),
+        "paused" => Some("paused"),
+        "promoted" => Some("promoted"),
+        "rolled_back" => Some("rolled_back"),
+        _ => None,
+    }
+}
+
+/// Evaluates Canary A/B drift/regression and atomically auto-rolls back `eval_canary_experiments`
+/// when `cohort_sample_count >= 5` and treatment degrades beyond `regression_threshold`.
+pub fn evaluate_canary_regression_and_rollback(
+    pool: &SqlitePool,
+    experiment_key: &str,
+    treatment_drift_rate: f64,
+    control_drift_rate: f64,
+    regression_threshold: f64,
+) -> Result<String, String> {
+    if !is_valid_unit_float(treatment_drift_rate)
+        || !is_valid_unit_float(control_drift_rate)
+        || !is_valid_unit_float(regression_threshold)
+    {
+        return Err(
+            "VALIDATION_ERROR: drift rates and regression threshold must be finite floats in [0.0, 1.0]"
+                .to_string(),
+        );
+    }
+    let mut conn = pool.connection().map_err(|e| format!("db conn: {e}"))?;
+    let now_ms = Utc::now().timestamp_millis();
+    retry_on_busy("eval_canary_auto_rollback", || {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let row: Option<(i64, String)> = tx
+            .query_row(
+                "SELECT cohort_sample_count, status FROM eval_canary_experiments WHERE experiment_key = ?1",
+                params![experiment_key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((samples, current_status)) = row else {
+            return Ok("not_found".to_string());
+        };
+        let delta = treatment_drift_rate - control_drift_rate;
+        let next_status = if samples >= K_ANONYMITY_MIN as i64 && delta > regression_threshold {
+            let reason = format!(
+                "auto_rollback_drift_regression:delta={:.4}>threshold={:.4}",
+                delta, regression_threshold
+            );
+            tx.execute(
+                "UPDATE eval_canary_experiments
+                 SET status = 'rolled_back', canary_percent = 0, rollback_reason = ?1, updated_at = ?2
+                 WHERE experiment_key = ?3",
+                params![reason, now_ms, experiment_key],
+            )?;
+            "rolled_back".to_string()
+        } else {
+            current_status
+        };
+        tx.commit()?;
+        Ok(next_status)
+    })
+    .map_err(|e| format!("canary rollback tx failed: {e}"))
+}
+
+fn query_superadmin_harness_diagnostics_db(
+    pool: &SqlitePool,
+) -> Result<SuperadminHarnessDiagnosticsData, String> {
+    let conn = pool.connection().map_err(|e| format!("db conn: {e}"))?;
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT stage_name, entity_kind, entity_id, visibility_bucket, jit_hit_kind, latency_ms, session_id
+             FROM harness_plugin_usage_events",
+        )
+        .map_err(|e| format!("prepare usage query: {e}"))?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, String>(6)?,
+            ))
+        })
+        .map_err(|e| format!("query usage: {e}"))?;
+
+    #[derive(Default)]
+    struct CohortAcc {
+        sessions: HashSet<String>,
+        total_events: usize,
+        first_try_hits: usize,
+        groping_errors: usize,
+        latency_sum: i64,
+    }
+
+    let mut grouped: BTreeMap<(String, String, String, String), CohortAcc> = BTreeMap::new();
+    for row in rows.flatten() {
+        let (stage, kind, eid, vis, jit_kind, lat, sess) = row;
+        let is_official = vis == "official_catalog"
+            && super::support_telemetry::classify_visibility_bucket(&eid) == "official_catalog";
+        let (entity_bucket, vis_bucket) = if is_official {
+            (eid, "official_catalog".to_string())
+        } else {
+            ("custom_private".to_string(), "custom_private".to_string())
+        };
+        let acc = grouped
+            .entry((stage, kind, entity_bucket, vis_bucket))
+            .or_default();
+        acc.sessions.insert(sess);
+        acc.total_events += 1;
+        acc.latency_sum += lat.max(0);
+        if jit_kind == "first_try_hit" {
+            acc.first_try_hits += 1;
+        } else if jit_kind == "groping_error" {
+            acc.groping_errors += 1;
+        }
+    }
+
+    let mut cohorts = Vec::new();
+    let mut suppressed_below_k_count = 0usize;
+    let mut qualified_events_total = 0usize;
+    let mut qualified_hits_total = 0usize;
+    let mut qualified_groping_total = 0usize;
+    let mut qualified_latency_sum = 0i64;
+    let mut official_events_total = 0usize;
+    let mut custom_events_total = 0usize;
+
+    for ((stage, entity_kind, entity_bucket, visibility_bucket), acc) in grouped {
+        let sample_count = acc.sessions.len();
+        if sample_count < K_ANONYMITY_MIN {
+            suppressed_below_k_count += 1;
+            continue;
+        }
+        qualified_events_total += acc.total_events;
+        qualified_hits_total += acc.first_try_hits;
+        qualified_groping_total += acc.groping_errors;
+        qualified_latency_sum += acc.latency_sum;
+        if visibility_bucket == "official_catalog" {
+            official_events_total += acc.total_events;
+        } else {
+            custom_events_total += acc.total_events;
+        }
+        let denom = acc.total_events.max(1) as f64;
+        cohorts.push(SuperadminHarnessCohortDto {
+            stage,
+            entity_kind,
+            entity_bucket,
+            visibility_bucket,
+            sample_count,
+            first_try_hit_rate: round_4(acc.first_try_hits as f64 / denom),
+            groping_rate: round_4(acc.groping_errors as f64 / denom),
+            avg_latency_ms: round_2(acc.latency_sum as f64 / denom),
+        });
+    }
+
+    #[derive(Default)]
+    struct SessionSigAcc {
+        session_count: usize,
+        turns_sum: i64,
+        drift_turns_sum: i64,
+        groping_sum: i64,
+        corrections_sum: i64,
+        cache_bp_sum: i64,
+        stateless_probes: usize,
+    }
+
+    let mut sig_stmt = conn
+        .prepare(
+            "SELECT adapter_kind, model_family, decision_tier_used,
+                    total_turns, drift_turns, groping_count, user_correction_turns,
+                    cache_hit_ratio_bp, is_stateless_cli_probe
+             FROM harness_session_diagnostics",
+        )
+        .map_err(|e| format!("prepare session sig query: {e}"))?;
+    let sig_rows = sig_stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, i64>(8)?,
+            ))
+        })
+        .map_err(|e| format!("query session sigs: {e}"))?;
+
+    let mut sig_grouped: BTreeMap<(String, String, String), SessionSigAcc> = BTreeMap::new();
+    for (adapter, family, tier, turns, drift_t, groping, corrections, cache_bp, probe) in
+        sig_rows.flatten()
+    {
+        let entry = sig_grouped.entry((adapter, family, tier)).or_default();
+        entry.session_count += 1;
+        entry.turns_sum += turns.max(0);
+        entry.drift_turns_sum += drift_t.max(0);
+        entry.groping_sum += groping.max(0);
+        entry.corrections_sum += corrections.max(0);
+        entry.cache_bp_sum += cache_bp.max(0);
+        if probe != 0 {
+            entry.stateless_probes += 1;
+        }
+    }
+
+    let mut session_signatures = Vec::new();
+    for ((adapter_kind, model_family, decision_tier_used), acc) in sig_grouped {
+        if acc.session_count < K_ANONYMITY_MIN {
+            suppressed_below_k_count += 1;
+            continue;
+        }
+        let s_denom = acc.session_count.max(1) as f64;
+        let t_denom = acc
+            .turns_sum
+            .max(acc.drift_turns_sum)
+            .max(acc.corrections_sum)
+            .max(1) as f64;
+        session_signatures.push(SuperadminSessionSignatureDto {
+            adapter_kind,
+            model_family,
+            decision_tier_used,
+            session_count: acc.session_count,
+            avg_drift_rate: round_4((acc.drift_turns_sum as f64 / t_denom).clamp(0.0, 1.0)),
+            avg_groping_per_session: round_2(acc.groping_sum as f64 / s_denom),
+            avg_correction_rate: round_4((acc.corrections_sum as f64 / t_denom).clamp(0.0, 1.0)),
+            avg_cache_hit_ratio: round_4(
+                ((acc.cache_bp_sum as f64 / s_denom) / 10_000.0).clamp(0.0, 1.0),
+            ),
+            stateless_probe_sessions: acc.stateless_probes,
+        });
+    }
+
+    let mut canary_stmt = conn
+        .prepare(
+            "SELECT experiment_key, treatment_version, control_version, canary_percent,
+                    cohort_sample_count, status, rollback_reason, updated_at
+             FROM eval_canary_experiments
+             ORDER BY updated_at DESC",
+        )
+        .map_err(|e| format!("prepare canary query: {e}"))?;
+    let canary_experiments: Vec<EvalCanaryExperimentDto> = canary_stmt
+        .query_map([], |r| {
+            Ok(EvalCanaryExperimentDto {
+                experiment_key: r.get(0)?,
+                treatment_version: r.get(1)?,
+                control_version: r.get(2)?,
+                canary_percent: r.get(3)?,
+                cohort_sample_count: r.get(4)?,
+                status: r.get(5)?,
+                rollback_reason: r.get(6)?,
+                updated_at: r.get(7)?,
+            })
+        })
+        .map_err(|e| format!("query canary: {e}"))?
+        .flatten()
+        .collect();
+
+    let ev_denom = qualified_events_total.max(1) as f64;
+    let active_canary_count = canary_experiments
+        .iter()
+        .filter(|c| c.status == "active")
+        .count();
+    let rolled_back_canary_count = canary_experiments
+        .iter()
+        .filter(|c| c.status == "rolled_back")
+        .count();
+    let summary = SuperadminHarnessSummaryDto {
+        total_qualified_cohorts: cohorts.len(),
+        suppressed_below_k_count,
+        weighted_first_try_hit_rate: if qualified_events_total > 0 {
+            round_4(qualified_hits_total as f64 / ev_denom)
+        } else {
+            0.0
+        },
+        weighted_groping_rate: if qualified_events_total > 0 {
+            round_4(qualified_groping_total as f64 / ev_denom)
+        } else {
+            0.0
+        },
+        avg_latency_ms: if qualified_events_total > 0 {
+            round_2(qualified_latency_sum as f64 / ev_denom)
+        } else {
+            0.0
+        },
+        official_share_pct: if qualified_events_total > 0 {
+            round_2((official_events_total as f64 / ev_denom) * 100.0)
+        } else {
+            0.0
+        },
+        custom_private_share_pct: if qualified_events_total > 0 {
+            round_2((custom_events_total as f64 / ev_denom) * 100.0)
+        } else {
+            0.0
+        },
+        active_canary_count,
+        rolled_back_canary_count,
+    };
+
+    Ok(SuperadminHarnessDiagnosticsData {
+        k_anonymity_min: K_ANONYMITY_MIN,
+        suppressed_below_k_count,
+        summary,
+        cohorts,
+        session_signatures,
+        canary_experiments,
+    })
+}
+
+/// `GET /api/v1/superadmin/telemetry/harness-diagnostics`
+pub async fn handle_get_superadmin_harness_diagnostics(
+    State(state): State<DaemonAppState>,
+    headers: HeaderMap,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let claims = match verify_admin_session_from_headers(&headers) {
+        Ok(c) => c,
+        Err(err) => return map_auth_err(err, request_id),
+    };
+    if let Err(err) = require_admin_role(&claims, &[CloudAdminRole::SuperAdmin]) {
+        return map_auth_err(err, request_id);
+    }
+
+    let pool = state.registry.pool().clone();
+    let res =
+        tokio::task::spawn_blocking(move || query_superadmin_harness_diagnostics_db(&pool)).await;
+    match res {
+        Ok(Ok(payload)) => {
+            let val = serde_json::to_value(&payload).unwrap_or_else(|_| json!({}));
+            let (scrubbed, _) = scrub_json_server_pii(&val);
+            json_ok(StatusCode::OK, scrubbed, request_id)
+        }
+        Ok(Err(msg)) => json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "STORAGE_ERROR",
+            msg,
+            None,
+            request_id,
+        ),
+        Err(_) => json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "Superadmin harness diagnostics worker panicked",
+            None,
+            request_id,
+        ),
+    }
+}
+
+fn load_eval_canary_row(
+    conn: &rusqlite::Connection,
+    experiment_key: &str,
+) -> Result<Option<EvalCanaryExperimentDto>, String> {
+    conn.query_row(
+        "SELECT experiment_key, treatment_version, control_version, canary_percent,
+                cohort_sample_count, status, rollback_reason, updated_at
+         FROM eval_canary_experiments WHERE experiment_key = ?1",
+        params![experiment_key],
+        |r| {
+            Ok(EvalCanaryExperimentDto {
+                experiment_key: r.get(0)?,
+                treatment_version: r.get(1)?,
+                control_version: r.get(2)?,
+                canary_percent: r.get(3)?,
+                cohort_sample_count: r.get(4)?,
+                status: r.get(5)?,
+                rollback_reason: r.get(6)?,
+                updated_at: r.get(7)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(|e| format!("load canary row: {e}"))
+}
+
+fn upsert_eval_canary_db(
+    pool: &SqlitePool,
+    claims: &AdminSessionClaims,
+    req: UpsertEvalCanaryRequest,
+    norm_status: &str,
+) -> Result<EvalCanaryExperimentDto, String> {
+    let key = req.experiment_key.trim().to_string();
+    let treatment = req.treatment_version.trim().to_string();
+    let control = req.control_version.trim().to_string();
+    let canary_pct = req.canary_percent.clamp(0, 100);
+    let sample_count = req.cohort_sample_count.max(0);
+    let now_ms = Utc::now().timestamp_millis();
+    let audit_id = format!("aud-canary-{}", Uuid::new_v4());
+    let mut conn = pool.connection().map_err(|e| format!("db conn: {e}"))?;
+
+    retry_on_busy("eval_canary_upsert", || {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO eval_canary_experiments (
+                experiment_key, treatment_version, control_version, canary_percent,
+                cohort_sample_count, status, rollback_reason, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7)
+             ON CONFLICT(experiment_key) DO UPDATE SET
+                treatment_version = excluded.treatment_version,
+                control_version = excluded.control_version,
+                canary_percent = excluded.canary_percent,
+                cohort_sample_count = excluded.cohort_sample_count,
+                status = excluded.status,
+                rollback_reason = CASE WHEN excluded.status = 'active' THEN NULL ELSE rollback_reason END,
+                updated_at = excluded.updated_at",
+            params![key, treatment, control, canary_pct, sample_count, norm_status, now_ms],
+        )?;
+        let details = json!({
+            "experimentKey": key,
+            "canaryPercent": canary_pct,
+            "cohortSampleCount": sample_count,
+            "status": norm_status,
+        })
+        .to_string();
+        tx.execute(
+            "INSERT INTO admin_audit_logs (
+                id, actor_subject, actor_role, mfa_verified, action, target_resource, details_json, created_at
+             ) VALUES (?1, ?2, ?3, 1, 'eval_canary.upserted', ?4, ?5, ?6)",
+            params![
+                audit_id,
+                claims.subject,
+                claims.role.as_str(),
+                format!("eval_canary:{key}"),
+                details,
+                now_ms,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(())
+    })
+    .map_err(|e| format!("upsert eval canary tx: {e}"))?;
+
+    load_eval_canary_row(&conn, &key)?
+        .ok_or_else(|| "Canary experiment missing after upsert".to_string())
+}
+
+fn evaluate_eval_canary_db(
+    pool: &SqlitePool,
+    claims: &AdminSessionClaims,
+    req: EvaluateEvalCanaryRequest,
+) -> Result<Option<(EvalCanaryExperimentDto, String)>, String> {
+    let key = req.experiment_key.trim().to_string();
+    let action = req.action.trim().to_ascii_lowercase();
+    if !matches!(action.as_str(), "evaluate" | "rollback" | "promote") {
+        return Err("UNSUPPORTED_CANARY_ACTION".to_string());
+    }
+    let now_ms = Utc::now().timestamp_millis();
+    let audit_id = format!("aud-canary-eval-{}", Uuid::new_v4());
+    let mut conn = pool.connection().map_err(|e| format!("db conn: {e}"))?;
+
+    retry_on_busy("eval_canary_evaluate_tx", || {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing: Option<(i64, String)> = tx
+            .query_row(
+                "SELECT cohort_sample_count, status FROM eval_canary_experiments WHERE experiment_key = ?1",
+                params![key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((samples, current_status)) = existing else {
+            return Ok(None);
+        };
+
+        let (outcome_status, audit_action, details) = match action.as_str() {
+            "evaluate" => {
+                let threshold = req.regression_threshold.clamp(0.001, 1.0);
+                let treatment_drift = match req.treatment_drift_rate {
+                    Some(v) => v,
+                    None => compute_server_session_drift_rate(&tx)?,
+                };
+                let control_drift = req.control_drift_rate.unwrap_or(0.0);
+                let delta = treatment_drift - control_drift;
+                let next_status = if samples >= K_ANONYMITY_MIN as i64 && delta > threshold {
+                    let reason = format!(
+                        "auto_rollback_drift_regression:delta={:.4}>threshold={:.4}",
+                        delta, threshold
+                    );
+                    tx.execute(
+                        "UPDATE eval_canary_experiments
+                         SET status = 'rolled_back', canary_percent = 0, rollback_reason = ?1, updated_at = ?2
+                         WHERE experiment_key = ?3",
+                        params![reason, now_ms, key],
+                    )?;
+                    "rolled_back".to_string()
+                } else {
+                    current_status
+                };
+                let details = json!({
+                    "experimentKey": key,
+                    "action": action,
+                    "outcomeStatus": next_status,
+                    "treatmentDriftRate": round_4(treatment_drift),
+                    "controlDriftRate": round_4(control_drift),
+                    "regressionThreshold": round_4(threshold),
+                    "driftComputedServerSide": req.treatment_drift_rate.is_none(),
+                })
+                .to_string();
+                (next_status, "eval_canary.evaluated", details)
+            }
+            "rollback" => {
+                let reason = req
+                    .reason
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| format!("manual_rollback:{s}"))
+                    .unwrap_or_else(|| "manual_rollback:superadmin_console".to_string());
+                tx.execute(
+                    "UPDATE eval_canary_experiments
+                     SET status = 'rolled_back', canary_percent = 0, rollback_reason = ?1, updated_at = ?2
+                     WHERE experiment_key = ?3",
+                    params![reason, now_ms, key],
+                )?;
+                let details = json!({
+                    "experimentKey": key,
+                    "action": action,
+                    "outcomeStatus": "rolled_back",
+                })
+                .to_string();
+                ("rolled_back".to_string(), "eval_canary.rolled_back", details)
+            }
+            "promote" => {
+                tx.execute(
+                    "UPDATE eval_canary_experiments
+                     SET status = 'promoted', canary_percent = 100, rollback_reason = NULL, updated_at = ?1
+                     WHERE experiment_key = ?2",
+                    params![now_ms, key],
+                )?;
+                let details = json!({
+                    "experimentKey": key,
+                    "action": action,
+                    "outcomeStatus": "promoted",
+                })
+                .to_string();
+                ("promoted".to_string(), "eval_canary.promoted", details)
+            }
+            _ => unreachable!("action pre-validated above"),
+        };
+
+        tx.execute(
+            "INSERT INTO admin_audit_logs (
+                id, actor_subject, actor_role, mfa_verified, action, target_resource, details_json, created_at
+             ) VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7)",
+            params![
+                audit_id,
+                claims.subject,
+                claims.role.as_str(),
+                audit_action,
+                format!("eval_canary:{key}"),
+                details,
+                now_ms,
+            ],
+        )?;
+
+        let row = tx
+            .query_row(
+                "SELECT experiment_key, treatment_version, control_version, canary_percent,
+                        cohort_sample_count, status, rollback_reason, updated_at
+                 FROM eval_canary_experiments WHERE experiment_key = ?1",
+                params![key],
+                |r| {
+                    Ok(EvalCanaryExperimentDto {
+                        experiment_key: r.get(0)?,
+                        treatment_version: r.get(1)?,
+                        control_version: r.get(2)?,
+                        canary_percent: r.get(3)?,
+                        cohort_sample_count: r.get(4)?,
+                        status: r.get(5)?,
+                        rollback_reason: r.get(6)?,
+                        updated_at: r.get(7)?,
+                    })
+                },
+            )
+            .optional()?;
+        tx.commit()?;
+        Ok(row.map(|exp| (exp, outcome_status)))
+    })
+    .map_err(|e| format!("evaluate eval canary tx: {e}"))
+}
+
+/// `POST /api/v1/superadmin/telemetry/canary-experiments`
+pub async fn handle_upsert_eval_canary_experiment(
+    State(state): State<DaemonAppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let claims = match verify_admin_session_from_headers(&headers) {
+        Ok(c) => c,
+        Err(err) => return map_auth_err(err, request_id),
+    };
+    if let Err(err) = require_admin_role(&claims, &[CloudAdminRole::SuperAdmin]) {
+        return map_auth_err(err, request_id);
+    }
+    if body.len() > MAX_ADMIN_JSON_BODY_BYTES {
+        return json_err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+            "Canary payload too large",
+            Some("body"),
+            request_id,
+        );
+    }
+    let req: UpsertEvalCanaryRequest = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            return json_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_REQUEST",
+                format!("Invalid canary JSON: {e}"),
+                Some("body"),
+                request_id,
+            )
+        }
+    };
+    if !is_valid_canary_key(&req.experiment_key) {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_REQUEST",
+            "experimentKey must be 3..=64 ASCII chars [a-zA-Z0-9._-]",
+            Some("experimentKey"),
+            request_id,
+        );
+    }
+    if req.treatment_version.trim().is_empty() || req.control_version.trim().is_empty() {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_REQUEST",
+            "treatmentVersion and controlVersion are required",
+            None,
+            request_id,
+        );
+    }
+    let Some(norm_status) = normalize_canary_status(&req.status) else {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_REQUEST",
+            "status must be active | paused | promoted | rolled_back",
+            Some("status"),
+            request_id,
+        );
+    };
+    let pool = state.registry.pool().clone();
+    match tokio::task::spawn_blocking(move || {
+        upsert_eval_canary_db(&pool, &claims, req, norm_status)
+    })
+    .await
+    {
+        Ok(Ok(experiment)) => json_ok(
+            StatusCode::OK,
+            json!({ "experiment": experiment }),
+            request_id,
+        ),
+        Ok(Err(msg)) => json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "STORAGE_ERROR",
+            msg,
+            None,
+            request_id,
+        ),
+        Err(_) => json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "Canary upsert worker panicked",
+            None,
+            request_id,
+        ),
+    }
+}
+
+/// `POST /api/v1/superadmin/telemetry/canary-experiments/evaluate`
+pub async fn handle_evaluate_eval_canary_experiment(
+    State(state): State<DaemonAppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let claims = match verify_admin_session_from_headers(&headers) {
+        Ok(c) => c,
+        Err(err) => return map_auth_err(err, request_id),
+    };
+    if let Err(err) = require_admin_role(&claims, &[CloudAdminRole::SuperAdmin]) {
+        return map_auth_err(err, request_id);
+    }
+    if body.len() > MAX_ADMIN_JSON_BODY_BYTES {
+        return json_err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+            "Canary evaluate payload too large",
+            Some("body"),
+            request_id,
+        );
+    }
+    let req: EvaluateEvalCanaryRequest = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            return json_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_REQUEST",
+                format!("Invalid canary evaluate JSON: {e}"),
+                Some("body"),
+                request_id,
+            )
+        }
+    };
+    if !is_valid_canary_key(&req.experiment_key) {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_REQUEST",
+            "experimentKey must be 3..=64 ASCII chars",
+            Some("experimentKey"),
+            request_id,
+        );
+    }
+    if !is_valid_unit_float(req.regression_threshold) {
+        return json_err(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            "regressionThreshold must be a finite float in [0.0, 1.0]",
+            Some("regressionThreshold"),
+            request_id,
+        );
+    }
+    if let Some(v) = req.treatment_drift_rate {
+        if !is_valid_unit_float(v) {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                "VALIDATION_ERROR",
+                "treatmentDriftRate must be a finite float in [0.0, 1.0]",
+                Some("treatmentDriftRate"),
+                request_id,
+            );
+        }
+    }
+    if let Some(v) = req.control_drift_rate {
+        if !is_valid_unit_float(v) {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                "VALIDATION_ERROR",
+                "controlDriftRate must be a finite float in [0.0, 1.0]",
+                Some("controlDriftRate"),
+                request_id,
+            );
+        }
+    }
+    let pool = state.registry.pool().clone();
+    match tokio::task::spawn_blocking(move || evaluate_eval_canary_db(&pool, &claims, req)).await {
+        Ok(Ok(Some((experiment, outcome_status)))) => json_ok(
+            StatusCode::OK,
+            json!({ "experiment": experiment, "outcomeStatus": outcome_status }),
+            request_id,
+        ),
+        Ok(Ok(None)) => json_err(
+            StatusCode::NOT_FOUND,
+            "NOT_FOUND",
+            "Canary experiment not found",
+            Some("experimentKey"),
+            request_id,
+        ),
+        Ok(Err(msg)) if msg == "UNSUPPORTED_CANARY_ACTION" => json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_REQUEST",
+            "action must be evaluate | rollback | promote",
+            Some("action"),
+            request_id,
+        ),
+        Ok(Err(msg)) => json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "STORAGE_ERROR",
+            msg,
+            None,
+            request_id,
+        ),
+        Err(_) => json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "Canary evaluate worker panicked",
+            None,
+            request_id,
+        ),
+    }
 }

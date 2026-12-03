@@ -15,6 +15,12 @@ const PHASE_MENU_Z_INDEX = 45;
 
 const PHASE_ORDER: readonly CognitivePhase[] = ["sketch", "style", "polish", "approved"];
 
+export interface FlowClosureSummary {
+  screenCount: number;
+  popupCount: number;
+  terminalLeafCount: number;
+}
+
 export interface StageSkinToggleBarProps {
   skin: StageSkinMode;
   cognitivePhase?: CognitivePhase;
@@ -29,6 +35,8 @@ export interface StageSkinToggleBarProps {
   onOpenClarify?: () => void;
   onOpenBrandStudio?: () => void;
   onOpenHiddenSpecs?: () => void;
+  flowClosureSummary?: FlowClosureSummary;
+  uxPatternsNode?: React.ReactNode;
 }
 
 function getPhaseLabel(
@@ -37,13 +45,13 @@ function getPhaseLabel(
 ): string {
   switch (phase) {
     case "sketch":
-      return t("sketchPolish.phaseSketch", "1. Phác thảo");
+      return t("sketchPolish.phaseSketchV3", "1. Phác thảo Flow");
     case "style":
-      return t("sketchPolish.phaseStyle", "2. Diện mạo");
+      return t("sketchPolish.phaseStyleV3", "2. Gu & Tournament");
     case "polish":
-      return t("sketchPolish.phasePolish", "3. Hoàn thiện");
+      return t("sketchPolish.phasePolishV3", "4–5. Brand & Preview");
     case "approved":
-      return t("sketchPolish.phaseApproved", "4. Duyệt v1");
+      return t("sketchPolish.phaseApprovedV3", "6. Specs & FE Contract");
   }
 }
 
@@ -256,7 +264,7 @@ const PhaseActionControls: React.FC<{
 }> = ({ phase, isSketchLens, onAdvanceToStyle, onOpenClarify, onApproveV1, onToggleSketchLens }) => {
   const { t } = useTranslation();
   if (phase === "sketch") {
-    const label = t("sketchPolish.promoteToStyleBtn", "Chốt phác thảo → Chọn diện mạo");
+    const label = t("sketchPolish.promoteToStyleBtnV3", "2. Khám phá Gu & Tournament");
     return (
       <button type="button" className="sp-phase-cta" data-testid="promote-sketch-to-style-btn" title={label} style={COMPACT_CTA_STYLE} onClick={onAdvanceToStyle ?? onOpenClarify}>
         <BrandIcon name="sparkles" size={ICON_SIZE_SM} strokeWidth={STROKE_WIDTH_MONO} />
@@ -265,7 +273,7 @@ const PhaseActionControls: React.FC<{
     );
   }
   if (phase === "style") {
-    const label = t("sketchPolish.chooseStyleBtn", "Chọn diện mạo & màu sắc");
+    const label = t("sketchPolish.chooseStyleBtnV3", "Hội thoại Gu & Tournament");
     return (
       <button type="button" className="sp-phase-cta" data-testid="open-live-direction-btn" title={label} style={COMPACT_CTA_STYLE} onClick={onOpenClarify ?? onAdvanceToStyle}>
         <BrandIcon name="brand-agent" size={ICON_SIZE_SM} strokeWidth={STROKE_WIDTH_MONO} />
@@ -332,6 +340,8 @@ export const StageSkinToggleBar: React.FC<StageSkinToggleBarProps> = ({
   onOpenClarify,
   onOpenBrandStudio,
   onOpenHiddenSpecs,
+  flowClosureSummary,
+  uxPatternsNode,
 }) => {
   const { t } = useTranslation();
   const isSketch = skin === "sketch-paper";
@@ -343,7 +353,7 @@ export const StageSkinToggleBar: React.FC<StageSkinToggleBarProps> = ({
       className="sp-toolbar-group"
       data-ff-id="stage-skin-toggle"
       data-testid="stage-skin-toggle"
-      style={{ display: "inline-flex", flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: "4px", whiteSpace: "nowrap", flex: "1 1 auto", minWidth: 0 }}
+      style={{ display: "inline-flex", flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: "4px", flex: "1 1 auto", minWidth: 0, overflowX: "auto", overflowY: "hidden" }}
     >
       <CognitivePhaseStepper phase={effectivePhase} onSelectPhase={onSelectPhase} />
       <PhaseActionControls
@@ -354,17 +364,18 @@ export const StageSkinToggleBar: React.FC<StageSkinToggleBarProps> = ({
         onApproveV1={onApproveV1}
         onToggleSketchLens={effectivePhase === "polish" || effectivePhase === "approved" ? handleToggleLens : undefined}
       />
+      {uxPatternsNode}
       {onOpenBrandStudio && (
         <button
           type="button"
           className="sp-chip-btn"
           data-testid="open-brand-studio-btn"
-          title={t("brandStudio.openStudioBtn", "Brand Studio")}
+          title={t("brandStudio.openStudioBtnV3", "4. Brand Studio")}
           onClick={onOpenBrandStudio}
           style={COMPACT_STUDIO_CHIP_STYLE}
         >
           <BrandIcon name="layers" size={ICON_SIZE_SM} strokeWidth={STROKE_WIDTH_MONO} />
-          <span style={ELLIPSIS_LABEL_STYLE}>{t("brandStudio.openStudioBtn", "Brand Studio")}</span>
+          <span style={ELLIPSIS_LABEL_STYLE}>{t("brandStudio.openStudioBtnV3", "4. Brand Studio")}</span>
         </button>
       )}
       {onOpenHiddenSpecs && (
@@ -372,13 +383,24 @@ export const StageSkinToggleBar: React.FC<StageSkinToggleBarProps> = ({
           type="button"
           className="sp-chip-btn"
           data-testid="open-hidden-specs-btn"
-          title={t("brandStudio.openHiddenSpecsBtn", "Đặc tả ẩn")}
+          title={t("brandStudio.openHiddenSpecsBtnV3", "6. Specs & FE Contract")}
           onClick={onOpenHiddenSpecs}
           style={COMPACT_SPECS_CHIP_STYLE}
         >
           <BrandIcon name="file-text" size={ICON_SIZE_SM} strokeWidth={STROKE_WIDTH_MONO} />
-          <span>{t("brandStudio.openHiddenSpecsBtn", "Đặc tả ẩn")}</span>
+          <span>{t("brandStudio.openHiddenSpecsBtnV3", "6. Specs & FE")}</span>
         </button>
+      )}
+      {flowClosureSummary && (
+        <span
+          className="sp-chip-btn"
+          data-testid="e2e-flow-closure-badge"
+          title={`Flow E2E: ${flowClosureSummary.screenCount} màn hình, ${flowClosureSummary.popupCount} popup/modal, ${flowClosureSummary.terminalLeafCount} điểm kết thúc`}
+          style={{ whiteSpace: "nowrap", fontSize: "10.5px", color: "var(--text-secondary)" }}
+        >
+          <BrandIcon name="git-branch" size={ICON_SIZE_XS} strokeWidth={STROKE_WIDTH_MONO} />
+          <span>{`${flowClosureSummary.screenCount} trang · ${flowClosureSummary.popupCount} popup · ${flowClosureSummary.terminalLeafCount} lá E2E`}</span>
+        </span>
       )}
       <StageSkinStatusBadges
         showBrandBypass={hasExistingBrandTokens && !isSketch}

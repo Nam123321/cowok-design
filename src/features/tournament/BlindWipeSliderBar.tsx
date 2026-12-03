@@ -1,6 +1,6 @@
 // @story 10.3
 // @implements AC-02 (Blind Wipe, Side-by-Side, 2x2 Grid & Onion-Skin Comparison Arena with 5-Icon Main Canvas Responsive Viewport Bar)
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { BrandIcon } from "../../components/ui/BrandIcon";
 import { useFormatter } from "../../hooks/useFormatter";
 import { useTranslation } from "../../hooks/useTranslation";
@@ -21,12 +21,19 @@ const PERCENT_MAX = 100;
 const DEFAULT_ONION_OPACITY = 50;
 const MIN_ONION_OPACITY = 0;
 const DESKTOP_FRAME_WIDTH_PX = 1440;
+const DESKTOP_FRAME_HEIGHT_PX = 900;
 const TABLET_FRAME_WIDTH_PX = 768;
+const TABLET_FRAME_HEIGHT_PX = 1024;
 const FOLD_INNER_FRAME_WIDTH_PX = 712;
+const FOLD_INNER_FRAME_HEIGHT_PX = 960;
 const MOBILE_FRAME_WIDTH_PX = 390;
+const MOBILE_FRAME_HEIGHT_PX = 844;
 const FOLD_OUTER_FRAME_WIDTH_PX = 344;
-const PREVIEW_HEIGHT_PX = 340;
-const GRID_PREVIEW_HEIGHT_PX = 220;
+const FOLD_OUTER_FRAME_HEIGHT_PX = 882;
+const PREVIEW_MAX_HEIGHT_PX = 470;
+const PREVIEW_MIN_HEIGHT_PX = 320;
+const GRID_PREVIEW_MAX_HEIGHT_PX = 240;
+const FALLBACK_STAGE_CONTAINER_WIDTH_PX = 760;
 const WIPE_HANDLE_WIDTH_PX = 4;
 const ICON_SIZE_SM = 13;
 const ICON_STROKE_MONO = 1.85;
@@ -74,33 +81,93 @@ const PILL_GROUP_STYLE: React.CSSProperties = {
   display: "inline-flex", alignItems: "center", backgroundColor: "var(--bg-workspace)",
   border: "1px solid var(--border-default)", borderRadius: "var(--radius-xs)", padding: "2px", gap: "2px", flexWrap: "nowrap",
 };
-const FRAME_STYLE: React.CSSProperties = {
-  position: "absolute", inset: 0, width: "100%", height: "100%", border: "none", backgroundColor: "var(--bg-card)",
-};
 const LABEL_PILL_STYLE: React.CSSProperties = {
   position: "absolute", top: "10px", zIndex: Z_PILL, padding: "4px 10px", borderRadius: "999px",
   backgroundColor: "var(--bg-surface)", border: "1px solid var(--border-default)", color: "var(--text-primary)",
   fontSize: "11px", fontWeight: FONT_SEMIBOLD, boxShadow: "var(--shadow-sm)",
 };
 const STAGE_BOX_BASE: React.CSSProperties = {
-  position: "relative", maxWidth: "100%", height: `${PREVIEW_HEIGHT_PX}px`, overflow: "hidden",
+  position: "relative", maxWidth: "100%", overflow: "hidden",
   borderRadius: "var(--radius-sm)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-card)",
 };
 
 function wrapOpaquePreviewHtml(rawHtml: string): string {
   const baseStyle =
-    "<style>html,body{background:#ffffff;color:#0f172a;font-family:system-ui,-apple-system,sans-serif;margin:0;padding:38px 16px 16px;box-sizing:border-box;min-height:100%;}</style>";
+    "<style>html,body{margin:0;padding:0;min-height:100%;box-sizing:border-box;overflow-x:hidden;}</style>";
   if (rawHtml.toLowerCase().includes("<head>")) return rawHtml.replace(/<head>/i, `<head>${baseStyle}`);
   return `<!doctype html><html><head>${baseStyle}</head><body>${rawHtml}</body></html>`;
 }
 
-function resolveStageWidth(preset: ViewportPreset): string {
-  if (preset === "tablet-768") return `${TABLET_FRAME_WIDTH_PX}px`;
-  if (preset === "fold-inner-712") return `${FOLD_INNER_FRAME_WIDTH_PX}px`;
-  if (preset === "mobile-390") return `var(--mobile-judge-viewport, ${MOBILE_FRAME_WIDTH_PX}px)`;
-  if (preset === "fold-outer-344") return `${FOLD_OUTER_FRAME_WIDTH_PX}px`;
-  return "100%";
+function resolveLogicalViewport(preset: ViewportPreset): { width: number; height: number } {
+  if (preset === "tablet-768") return { width: TABLET_FRAME_WIDTH_PX, height: TABLET_FRAME_HEIGHT_PX };
+  if (preset === "fold-inner-712") return { width: FOLD_INNER_FRAME_WIDTH_PX, height: FOLD_INNER_FRAME_HEIGHT_PX };
+  if (preset === "mobile-390") return { width: MOBILE_FRAME_WIDTH_PX, height: MOBILE_FRAME_HEIGHT_PX };
+  if (preset === "fold-outer-344") return { width: FOLD_OUTER_FRAME_WIDTH_PX, height: FOLD_OUTER_FRAME_HEIGHT_PX };
+  return { width: DESKTOP_FRAME_WIDTH_PX, height: DESKTOP_FRAME_HEIGHT_PX };
 }
+
+function useContainerWidth(ref: React.RefObject<HTMLDivElement | null>, fallback = FALLBACK_STAGE_CONTAINER_WIDTH_PX): number {
+  const [width, setWidth] = useState<number>(fallback);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const next = el.clientWidth;
+      if (next > 0) setWidth(next);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const obs = new ResizeObserver(measure);
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [ref]);
+  return width;
+}
+
+function computeScaledGeometry(
+  preset: ViewportPreset,
+  containerWidth: number,
+  maxHeight: number,
+  minHeight: number
+): { logicalWidth: number; logicalHeight: number; scale: number; boxWidth: number; boxHeight: number; zoomPercent: number } {
+  const { width: logicalWidth, height: logicalHeight } = resolveLogicalViewport(preset);
+  const safeContainer = Math.max(220, containerWidth);
+  const scaleByWidth = Math.min(1, safeContainer / logicalWidth);
+  const scaleByHeight = Math.min(1, maxHeight / logicalHeight);
+  // On desktop/tablet wider than container, fit strictly to width so full 1440px desktop renders crisp and un-squished
+  const scale = preset === "desktop-1440"
+    ? Math.max(0.22, Math.min(1, safeContainer / logicalWidth))
+    : Math.max(0.22, Math.min(scaleByWidth, scaleByHeight));
+  const boxWidth = Math.round(logicalWidth * scale);
+  const naturalHeight = Math.round(logicalHeight * scale);
+  const boxHeight = Math.min(maxHeight, Math.max(minHeight, naturalHeight));
+  return { logicalWidth, logicalHeight, scale, boxWidth, boxHeight, zoomPercent: Math.round(scale * PERCENT_MAX) };
+}
+
+const ScaledPreviewIframe: React.FC<{
+  title: string;
+  html: string;
+  logicalWidth: number;
+  logicalHeight: number;
+  scale: number;
+}> = ({ title, html, logicalWidth, logicalHeight, scale }) => (
+  <iframe
+    title={title}
+    srcDoc={wrapOpaquePreviewHtml(html)}
+    sandbox=""
+    style={{
+      position: "absolute",
+      top: 0,
+      left: 0,
+      width: `${logicalWidth}px`,
+      height: `${logicalHeight}px`,
+      border: "none",
+      backgroundColor: "var(--bg-card)",
+      transform: `scale(${scale})`,
+      transformOrigin: "top left",
+    }}
+  />
+);
 
 const ViewportPillBar: React.FC<{ activePreset: ViewportPreset; onChange: (mode: TournamentViewportMode) => void }> = ({
   activePreset,
@@ -165,12 +232,28 @@ const ComparisonHeaderBar: React.FC<{
   onCompareVariantChange: (id: string) => void;
   activePreset: ViewportPreset;
   onViewportModeChange: (m: TournamentViewportMode) => void;
+  scaleBadge: string;
 }> = (p) => {
   const { t } = useTranslation();
   return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
       <CompareModeSwitcher mode={p.compareMode} onChange={p.onCompareModeChange} />
       <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+        <span
+          data-testid="tournament-viewport-scale-pill"
+          style={{
+            padding: "2px 7px",
+            borderRadius: "var(--radius-xs)",
+            border: "1px solid var(--border-subtle)",
+            backgroundColor: "var(--bg-workspace)",
+            color: "var(--text-secondary)",
+            fontSize: "10.5px",
+            fontVariantNumeric: "tabular-nums",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {p.scaleBadge}
+        </span>
         {p.compareMode !== "grid" && p.compareChoices.length > 0 && (
           <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "11.5px", color: "var(--text-muted)" }}>
             <span>{t("tournament.compareAgainst", "So với")}:</span>
@@ -191,20 +274,20 @@ const ComparisonHeaderBar: React.FC<{
 const WipeComparisonStage: React.FC<{
   leftVariant: GeneratedVariant;
   rightVariant: GeneratedVariant;
-  stageWidth: string;
+  geom: ReturnType<typeof computeScaledGeometry>;
   splitPercent: number;
   onSplitChange: (val: number) => void;
-}> = ({ leftVariant, rightVariant, stageWidth, splitPercent, onSplitChange }) => {
+}> = ({ leftVariant, rightVariant, geom, splitPercent, onSplitChange }) => {
   const { t } = useTranslation();
   return (
     <>
       <div style={{ display: "flex", justifyContent: "center", width: "100%" }}>
-        <div data-testid="blind-wipe-stage" style={{ ...STAGE_BOX_BASE, width: stageWidth }}>
-          <span style={{ ...LABEL_PILL_STYLE, left: "10px" }} data-testid="blind-wipe-left-label">{leftVariant.displayLabel}</span>
-          <span style={{ ...LABEL_PILL_STYLE, right: "10px" }} data-testid="blind-wipe-right-label">{rightVariant.displayLabel}</span>
-          <iframe title={rightVariant.displayLabel} srcDoc={wrapOpaquePreviewHtml(rightVariant.html)} sandbox="" style={FRAME_STYLE} />
+        <div data-testid="blind-wipe-stage" data-logical-width={geom.logicalWidth} data-scale={geom.scale.toFixed(3)} style={{ ...STAGE_BOX_BASE, width: `${geom.boxWidth}px`, height: `${geom.boxHeight}px` }}>
+          <span style={{ ...LABEL_PILL_STYLE, left: "10px", bottom: "10px", top: "auto" }} data-testid="blind-wipe-left-label">{leftVariant.displayLabel}</span>
+          <span style={{ ...LABEL_PILL_STYLE, right: "10px", bottom: "10px", top: "auto" }} data-testid="blind-wipe-right-label">{rightVariant.displayLabel}</span>
+          <ScaledPreviewIframe title={rightVariant.displayLabel} html={rightVariant.html} logicalWidth={geom.logicalWidth} logicalHeight={geom.logicalHeight} scale={geom.scale} />
           <div data-testid="blind-wipe-clip-overlay" style={{ position: "absolute", inset: 0, backgroundColor: "var(--bg-card)", clipPath: `inset(0 ${PERCENT_MAX - splitPercent}% 0 0)`, zIndex: Z_OVERLAY }}>
-            <iframe title={leftVariant.displayLabel} srcDoc={wrapOpaquePreviewHtml(leftVariant.html)} sandbox="" style={FRAME_STYLE} />
+            <ScaledPreviewIframe title={leftVariant.displayLabel} html={leftVariant.html} logicalWidth={geom.logicalWidth} logicalHeight={geom.logicalHeight} scale={geom.scale} />
           </div>
           <div aria-hidden="true" style={{ position: "absolute", top: 0, bottom: 0, left: `${splitPercent}%`, width: `var(--wipe-handle-width, ${WIPE_HANDLE_WIDTH_PX}px)`, transform: "translateX(-50%)", backgroundColor: "var(--action-primary)", zIndex: Z_HANDLE, pointerEvents: "none" }} />
         </div>
@@ -218,29 +301,34 @@ const WipeComparisonStage: React.FC<{
   );
 };
 
-const SideBySideStage: React.FC<{ leftVariant: GeneratedVariant; rightVariant: GeneratedVariant; stageWidth: string }> = ({
-  leftVariant,
-  rightVariant,
-  stageWidth,
-}) => (
-  <div data-testid="compare-stage-side-by-side" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "10px", width: "100%" }}>
-    {[{ variant: leftVariant, testId: "side-by-side-left" }, { variant: rightVariant, testId: "side-by-side-right" }].map(({ variant, testId }) => (
-      <div key={testId} data-testid={testId} style={{ display: "flex", justifyContent: "center", minWidth: 0 }}>
-        <div style={{ ...STAGE_BOX_BASE, width: stageWidth }}>
-          <span style={{ ...LABEL_PILL_STYLE, left: "10px" }}>{variant.displayLabel}</span>
-          <iframe title={variant.displayLabel} srcDoc={wrapOpaquePreviewHtml(variant.html)} sandbox="" style={FRAME_STYLE} />
+const SideBySideStage: React.FC<{
+  leftVariant: GeneratedVariant;
+  rightVariant: GeneratedVariant;
+  activePreset: ViewportPreset;
+  containerWidth: number;
+}> = ({ leftVariant, rightVariant, activePreset, containerWidth }) => {
+  const halfWidth = Math.max(220, Math.floor((containerWidth - 10) / 2));
+  const geom = computeScaledGeometry(activePreset, halfWidth, PREVIEW_MAX_HEIGHT_PX, 240);
+  return (
+    <div data-testid="compare-stage-side-by-side" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "10px", width: "100%" }}>
+      {[{ variant: leftVariant, testId: "side-by-side-left" }, { variant: rightVariant, testId: "side-by-side-right" }].map(({ variant, testId }) => (
+        <div key={testId} data-testid={testId} style={{ display: "flex", justifyContent: "center", minWidth: 0 }}>
+          <div style={{ ...STAGE_BOX_BASE, width: `${geom.boxWidth}px`, height: `${geom.boxHeight}px` }}>
+            <span style={{ ...LABEL_PILL_STYLE, left: "10px", bottom: "10px", top: "auto" }}>{variant.displayLabel}</span>
+            <ScaledPreviewIframe title={variant.displayLabel} html={variant.html} logicalWidth={geom.logicalWidth} logicalHeight={geom.logicalHeight} scale={geom.scale} />
+          </div>
         </div>
-      </div>
-    ))}
-  </div>
-);
+      ))}
+    </div>
+  );
+};
 
 const GridVariantCard: React.FC<{
   variant: GeneratedVariant;
   isSelected: boolean;
-  stageWidth: string;
+  geom: ReturnType<typeof computeScaledGeometry>;
   onSelectVariant?: (variantId: string) => void;
-}> = ({ variant, isSelected, stageWidth, onSelectVariant }) => {
+}> = ({ variant, isSelected, geom, onSelectVariant }) => {
   useTranslation();
   const badge = formatVariantDiversityBadge(variant);
   return (
@@ -260,8 +348,8 @@ const GridVariantCard: React.FC<{
         </span>
       </button>
       <div style={{ display: "flex", justifyContent: "center", width: "100%", backgroundColor: "var(--bg-canvas)" }}>
-        <div style={{ position: "relative", width: stageWidth, maxWidth: "100%", height: `${GRID_PREVIEW_HEIGHT_PX}px`, overflow: "hidden" }}>
-          <iframe title={variant.displayLabel} srcDoc={wrapOpaquePreviewHtml(variant.html)} sandbox="" style={FRAME_STYLE} />
+        <div style={{ position: "relative", width: `${geom.boxWidth}px`, maxWidth: "100%", height: `${geom.boxHeight}px`, overflow: "hidden" }}>
+          <ScaledPreviewIframe title={variant.displayLabel} html={variant.html} logicalWidth={geom.logicalWidth} logicalHeight={geom.logicalHeight} scale={geom.scale} />
         </div>
       </div>
     </div>
@@ -271,35 +359,40 @@ const GridVariantCard: React.FC<{
 const GridOverviewStage: React.FC<{
   variants: ReadonlyArray<GeneratedVariant>;
   activeVariantId: string;
-  stageWidth: string;
+  activePreset: ViewportPreset;
+  containerWidth: number;
   onSelectVariant?: (variantId: string) => void;
-}> = ({ variants, activeVariantId, stageWidth, onSelectVariant }) => (
-  <div data-testid="compare-stage-grid" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "10px", width: "100%" }}>
-    {variants.map((variant) => (
-      <GridVariantCard key={variant.id} variant={variant} isSelected={variant.id === activeVariantId} stageWidth={stageWidth} onSelectVariant={onSelectVariant} />
-    ))}
-  </div>
-);
+}> = ({ variants, activeVariantId, activePreset, containerWidth, onSelectVariant }) => {
+  const cellWidth = Math.max(200, Math.floor((containerWidth - 10) / 2));
+  const geom = computeScaledGeometry(activePreset, cellWidth, GRID_PREVIEW_MAX_HEIGHT_PX, 180);
+  return (
+    <div data-testid="compare-stage-grid" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "10px", width: "100%" }}>
+      {variants.map((variant) => (
+        <GridVariantCard key={variant.id} variant={variant} isSelected={variant.id === activeVariantId} geom={geom} onSelectVariant={onSelectVariant} />
+      ))}
+    </div>
+  );
+};
 
 const OnionSkinStage: React.FC<{
   leftVariant: GeneratedVariant;
   rightVariant: GeneratedVariant;
-  stageWidth: string;
+  geom: ReturnType<typeof computeScaledGeometry>;
   opacityPercent: number;
   onOpacityChange: (val: number) => void;
-}> = ({ leftVariant, rightVariant, stageWidth, opacityPercent, onOpacityChange }) => {
+}> = ({ leftVariant, rightVariant, geom, opacityPercent, onOpacityChange }) => {
   const { t } = useTranslation();
   const { formatNumber } = useFormatter();
   const formattedPct = `${formatNumber(opacityPercent)}%`;
   return (
     <>
       <div style={{ display: "flex", justifyContent: "center", width: "100%" }}>
-        <div data-testid="compare-stage-onion" style={{ ...STAGE_BOX_BASE, width: stageWidth }}>
-          <span style={{ ...LABEL_PILL_STYLE, left: "10px" }}>{`${leftVariant.displayLabel} (${formattedPct})`}</span>
-          <span style={{ ...LABEL_PILL_STYLE, right: "10px" }}>{`${rightVariant.displayLabel} ${t("tournament.baseBadge", "(nền)")}`}</span>
-          <iframe title={rightVariant.displayLabel} srcDoc={wrapOpaquePreviewHtml(rightVariant.html)} sandbox="" style={FRAME_STYLE} />
+        <div data-testid="compare-stage-onion" style={{ ...STAGE_BOX_BASE, width: `${geom.boxWidth}px`, height: `${geom.boxHeight}px` }}>
+          <span style={{ ...LABEL_PILL_STYLE, left: "10px", bottom: "10px", top: "auto" }}>{`${leftVariant.displayLabel} (${formattedPct})`}</span>
+          <span style={{ ...LABEL_PILL_STYLE, right: "10px", bottom: "10px", top: "auto" }}>{`${rightVariant.displayLabel} ${t("tournament.baseBadge", "(nền)")}`}</span>
+          <ScaledPreviewIframe title={rightVariant.displayLabel} html={rightVariant.html} logicalWidth={geom.logicalWidth} logicalHeight={geom.logicalHeight} scale={geom.scale} />
           <div data-testid="onion-overlay-layer" style={{ position: "absolute", inset: 0, opacity: opacityPercent / PERCENT_MAX, zIndex: Z_OVERLAY, pointerEvents: "none" }}>
-            <iframe title={leftVariant.displayLabel} srcDoc={wrapOpaquePreviewHtml(leftVariant.html)} sandbox="" style={FRAME_STYLE} />
+            <ScaledPreviewIframe title={leftVariant.displayLabel} html={leftVariant.html} logicalWidth={geom.logicalWidth} logicalHeight={geom.logicalHeight} scale={geom.scale} />
           </div>
         </div>
       </div>
@@ -323,11 +416,14 @@ export const BlindWipeSliderBar: React.FC<BlindWipeSliderBarProps> = ({
   onCompareVariantChange,
   onSelectVariant,
 }) => {
+  const stageHostRef = useRef<HTMLDivElement>(null);
+  const containerWidth = useContainerWidth(stageHostRef);
   const [compareMode, setCompareMode] = useState<TournamentCompareMode>("wipe");
   const [splitPercent, setSplitPercent] = useState<number>(DEFAULT_SPLIT_PERCENT);
   const [onionOpacity, setOnionOpacity] = useState<number>(DEFAULT_ONION_OPACITY);
   const activePreset = normalizeTournamentViewport(viewportMode);
-  const stageWidth = resolveStageWidth(activePreset);
+  const geom = computeScaledGeometry(activePreset, containerWidth, PREVIEW_MAX_HEIGHT_PX, PREVIEW_MIN_HEIGHT_PX);
+  const scaleBadge = `${geom.logicalWidth}×${geom.logicalHeight} · ${geom.zoomPercent}%`;
   const compareChoices = allVariants.filter((v) => v.id !== leftVariant.id);
 
   return (
@@ -339,11 +435,14 @@ export const BlindWipeSliderBar: React.FC<BlindWipeSliderBarProps> = ({
         compareMode={compareMode} onCompareModeChange={setCompareMode} compareChoices={compareChoices}
         rightVariantId={rightVariant.id} onCompareVariantChange={onCompareVariantChange}
         activePreset={activePreset} onViewportModeChange={onViewportModeChange}
+        scaleBadge={scaleBadge}
       />
-      {compareMode === "wipe" && <WipeComparisonStage leftVariant={leftVariant} rightVariant={rightVariant} stageWidth={stageWidth} splitPercent={splitPercent} onSplitChange={setSplitPercent} />}
-      {compareMode === "side-by-side" && <SideBySideStage leftVariant={leftVariant} rightVariant={rightVariant} stageWidth={stageWidth} />}
-      {compareMode === "grid" && <GridOverviewStage variants={allVariants} activeVariantId={leftVariant.id} stageWidth={stageWidth} onSelectVariant={onSelectVariant} />}
-      {compareMode === "onion" && <OnionSkinStage leftVariant={leftVariant} rightVariant={rightVariant} stageWidth={stageWidth} opacityPercent={onionOpacity} onOpacityChange={setOnionOpacity} />}
+      <div ref={stageHostRef} style={{ width: "100%", minWidth: 0 }}>
+        {compareMode === "wipe" && <WipeComparisonStage leftVariant={leftVariant} rightVariant={rightVariant} geom={geom} splitPercent={splitPercent} onSplitChange={setSplitPercent} />}
+        {compareMode === "side-by-side" && <SideBySideStage leftVariant={leftVariant} rightVariant={rightVariant} activePreset={activePreset} containerWidth={containerWidth} />}
+        {compareMode === "grid" && <GridOverviewStage variants={allVariants} activeVariantId={leftVariant.id} activePreset={activePreset} containerWidth={containerWidth} onSelectVariant={onSelectVariant} />}
+        {compareMode === "onion" && <OnionSkinStage leftVariant={leftVariant} rightVariant={rightVariant} geom={geom} opacityPercent={onionOpacity} onOpacityChange={setOnionOpacity} />}
+      </div>
     </section>
   );
 };

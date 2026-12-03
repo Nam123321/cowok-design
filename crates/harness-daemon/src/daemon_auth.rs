@@ -103,7 +103,10 @@ pub fn resolve_role(headers: &HeaderMap, token_opt: Option<&str>) -> String {
 /// Enforces that mutating operations require at least editor (or admin) role.
 /// Rejects `viewer` role with 403 FORBIDDEN.
 pub fn require_editor_role(principal: &FlowPrincipal) -> Result<(), Response> {
-    if !matches!(principal.role.as_str(), "editor" | "admin") {
+    if !matches!(
+        principal.role.trim().to_ascii_lowercase().as_str(),
+        "editor" | "admin" | "owner" | "design_lead" | "super_admin"
+    ) {
         return Err(auth_err_resp(
             StatusCode::FORBIDDEN,
             "INSUFFICIENT_ROLE",
@@ -1228,7 +1231,7 @@ fn attach_loopback_cors_headers(headers: &mut HeaderMap, origin: Option<&str>) {
                 headers.insert(
                     header::ACCESS_CONTROL_ALLOW_HEADERS,
                     HeaderValue::from_static(
-                        "Authorization, Content-Type, X-Cowok-Session-Token, X-Cowok-Human-Session, X-Cowok-Client-Kind, X-Cowok-Workspace-Root, X-Cowok-Actor-Id, X-Cowok-Portal, X-Correlation-Id",
+                        "Authorization, Content-Type, X-Cowok-Session-Token, X-Cowok-Human-Session, X-Cowok-Client-Kind, X-Cowok-Workspace-Root, X-Cowok-Actor-Id, X-Cowok-Portal, X-Correlation-Id, X-Admin-Session, X-Cloud-Admin-Oidc-Secret",
                     ),
                 );
             }
@@ -1316,7 +1319,10 @@ pub async fn legacy_project_auth_middleware(
         let is_split_export_route = parts.method == axum::http::Method::POST
             && (parts.uri.path() == "/api/v1/export/html-bundle"
                 || parts.uri.path() == "/api/v1/export/vector-pdf"
-                || parts.uri.path() == "/api/v1/export/developer-handoff");
+                || parts.uri.path() == "/api/v1/export/developer-handoff"
+                || parts.uri.path() == "/api/v1/export/figma-scene"
+                || parts.uri.path() == "/api/v1/export/canva-ready"
+                || parts.uri.path() == "/api/v1/export/pptx");
         let max_bytes = if is_split_export_route {
             27 * 1024 * 1024
         } else if is_deck_data_route {
@@ -1489,6 +1495,7 @@ pub async fn legacy_project_auth_middleware(
     let requires_strict_non_legacy_bearer = path.starts_with("/api/v1/bot-fleet/")
         || path.starts_with("/api/v1/rea/")
         || path.starts_with("/api/v1/decision/")
+        || path.starts_with("/api/v1/byos/")
         || path.starts_with("/api/v1/flows/")
         || path.starts_with("/api/v1/orchestrator/")
         || path.starts_with("/api/v1/support/")
@@ -1499,10 +1506,13 @@ pub async fn legacy_project_auth_middleware(
         || path == "/api/v1/learn/ledger"
         || path == "/api/v1/learn/ledger/record"
         || path == "/api/v1/learn/studio-corrections"
+        || path == "/api/v1/learn/propose-from-chat"
         || path.starts_with("/api/v1/skills/catalog")
+        || path.starts_with("/api/v1/craft/")
         || path.starts_with("/api/v1/models/registry")
         || path.starts_with("/api/v1/cognitive/")
-        || path.starts_with("/api/v1/eval/");
+        || path.starts_with("/api/v1/eval/")
+        || path.starts_with("/api/v1/chat-sessions/");
 
     if let Some(ref caller) = verified {
         if requires_strict_non_legacy_bearer

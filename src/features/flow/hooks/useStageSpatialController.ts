@@ -21,103 +21,88 @@ export interface UseStageSpatialControllerParams {
   postPatchByFfId: (ffId: string, patch: { textContent?: string; slotKind?: string }) => void;
   onCmsInlineFieldEdit?: (ffId: string, nextValue: string, previousValue: string) => void;
   onOpenRegionCmsEdit?: (coveredFfIds: string[]) => void;
+  onOpenQuickVariations?: (ffId: string) => void;
   onLinkToDag?: () => void;
   onHighlightRegion?: (selector: string) => void;
 }
 
-export function useStageSpatialController(p: UseStageSpatialControllerParams) {
-  const [activeTarget, setActiveTarget] = useState<SpatialTargetSelection | null>(null);
-  const [activeTool, setActiveTool] = useState<ActiveSpatialTool | null>(null);
-  const [isSubmittingComment, setIsSubmittingComment] = useState(false);
+function resolveModifierShortcutAction(
+  target: SpatialTargetSelection,
+  opts: { isReadOnly?: boolean; structureLens: "userflow" | "slide-cms"; isLeftStructureHidden: boolean; isLeftDagFocusedOnNode: boolean }
+): SpatialActionKind | null {
+  const mod = target.modifiers;
+  if (!mod) return null;
+  if (mod.altKey && mod.shiftKey && target.targetType === "html_element") return "inspect";
+  if (mod.altKey && !opts.isReadOnly) return "comment";
+  if (mod.shiftKey && !opts.isReadOnly) return "edit-draft";
+  if ((mod.metaKey || mod.ctrlKey) && shouldShowLinkToDagAction(opts)) return "link-dag";
+  return null;
+}
 
-  const isLeftDagFocusedOnNode = p.isLeftDagFocused ?? (p.structureLens === "userflow");
+function dispatchQuickVariationsTrigger(ffId: string, onOpenQuickVariations?: (id: string) => void): void {
+  if (onOpenQuickVariations) {
+    onOpenQuickVariations(ffId);
+    return;
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("cowok:open-quick-variations", { detail: { ffId, mode: "layout" } }));
+  }
+}
 
-  const closeSpatialOverlay = useCallback(() => {
-    setActiveTool(null);
-    setActiveTarget(null);
-  }, []);
+function emitStructuredCommentEnvelope(opts: {
+  p: UseStageSpatialControllerParams;
+  target: SpatialTargetSelection;
+  body: string;
+  created: { id: string; domHash?: string; artifactSha256?: string };
+}): void {
+  if (typeof window === "undefined") return;
+  const envelope = StructuredCommentEnvelopeSchema.parse({
+    commentId: opts.created.id,
+    projectId: opts.p.projectId,
+    nodeId: opts.p.selectedNodeId || undefined,
+    slideUid: opts.p.structureLens === "slide-cms" ? opts.p.activeSlideId : undefined,
+    targetType: opts.target.targetType,
+    elementFfId: opts.target.elementFfId,
+    coveredFfIds: opts.target.coveredFfIds,
+    regionRect: opts.target.targetType === "spatial_region" ? opts.target.rect : undefined,
+    domHash: opts.created.domHash || opts.target.domHash || "",
+    artifactSha256: opts.created.artifactSha256 || opts.p.artifactSha256,
+    commentBody: opts.body,
+    targetLabel: opts.target.label,
+  });
+  window.dispatchEvent(new CustomEvent("cowok:structured-comment", { detail: envelope }));
+}
 
-  useEffect(() => {
+function runTargetAction(opts: {
+  p: UseStageSpatialControllerParams;
+  target: SpatialTargetSelection;
+  action: SpatialActionKind;
+  setActiveTarget: (t: SpatialTargetSelection | null) => void;
+  setActiveTool: (tool: ActiveSpatialTool | null) => void;
+  closeSpatialOverlay: () => void;
+}): void {
+  const { p, target, action, setActiveTarget, setActiveTool, closeSpatialOverlay } = opts;
+  if (action === "comment" && !p.isReadOnly) { setActiveTarget(target); setActiveTool("comment"); return; }
+  if (action === "inspect" && target.targetType !== "spatial_region") { setActiveTarget(target); setActiveTool("inspect"); return; }
+  if (action === "edit-draft" && !p.isReadOnly) {
+    if (target.targetType === "spatial_region") { p.onOpenRegionCmsEdit?.(target.coveredFfIds); closeSpatialOverlay(); return; }
+    setActiveTarget(target); setActiveTool("edit-draft"); return;
+  }
+  if (action === "quick-variations" && !p.isReadOnly && target.targetType !== "spatial_region") {
+    dispatchQuickVariationsTrigger(target.elementFfId, p.onOpenQuickVariations);
     closeSpatialOverlay();
-  }, [closeSpatialOverlay, p.activeSlideId, p.selectedNodeId, p.structureLens]);
+    return;
+  }
+  if (action === "link-dag") { p.onLinkToDag?.(); closeSpatialOverlay(); }
+}
 
-  const executeActionForTarget = useCallback(
-    (target: SpatialTargetSelection, action: SpatialActionKind) => {
-      if (action === "comment") {
-        if (p.isReadOnly) return;
-        setActiveTarget(target);
-        setActiveTool("comment");
-        return;
-      }
-      if (action === "inspect") {
-        if (target.targetType === "spatial_region") return;
-        setActiveTarget(target);
-        setActiveTool("inspect");
-        return;
-      }
-      if (action === "edit-draft") {
-        if (p.isReadOnly) return;
-        if (target.targetType === "spatial_region") {
-          p.onOpenRegionCmsEdit?.(target.coveredFfIds);
-          closeSpatialOverlay();
-          return;
-        }
-        setActiveTarget(target);
-        setActiveTool("edit-draft");
-        return;
-      }
-      if (action === "link-dag") {
-        p.onLinkToDag?.();
-        closeSpatialOverlay();
-      }
-    },
-    [closeSpatialOverlay, p]
-  );
-
-  const handleSpatialTargetSelect = useCallback(
-    (target: SpatialTargetSelection) => {
-      // In Interact mode, ignore normal left-clicks so interactive HTML works freely; Right-Click ALWAYS opens the Pill!
-      if (target.triggerSource === "select-click" && p.pointerMode === "interact") return;
-      p.actions.setPrefillFfId(target.elementFfId);
-      p.onHighlightRegion?.(target.selector);
-
-      const mod = target.modifiers;
-      if (mod?.altKey && mod?.shiftKey && target.targetType === "html_element") {
-        executeActionForTarget(target, "inspect");
-        return;
-      }
-      if (mod?.altKey && !p.isReadOnly) {
-        executeActionForTarget(target, "comment");
-        return;
-      }
-      if (mod?.shiftKey && !p.isReadOnly) {
-        executeActionForTarget(target, "edit-draft");
-        return;
-      }
-      if (
-        (mod?.metaKey || mod?.ctrlKey) &&
-        shouldShowLinkToDagAction({
-          structureLens: p.structureLens,
-          isLeftStructureHidden: p.isLeftStructureHidden,
-          isLeftDagFocusedOnNode,
-        })
-      ) {
-        executeActionForTarget(target, "link-dag");
-        return;
-      }
-      setActiveTarget(target);
-      setActiveTool("pill");
-    },
-    [executeActionForTarget, isLeftDagFocusedOnNode, p]
-  );
-
-  const handleSelectAction = useCallback(
-    (action: SpatialActionKind) => {
-      if (!activeTarget) return;
-      executeActionForTarget(activeTarget, action);
-    },
-    [activeTarget, executeActionForTarget]
-  );
+function useSpatialCommentAndInlineHandlers(opts: {
+  p: UseStageSpatialControllerParams;
+  activeTarget: SpatialTargetSelection | null;
+  closeSpatialOverlay: () => void;
+}) {
+  const { p, activeTarget, closeSpatialOverlay } = opts;
+  const [isSubmittingComment, setIsSubmittingComment] = useState(false);
 
   const handleSubmitComment = useCallback(
     async ({ body, sendToAgent }: { body: string; sendToAgent: boolean }) => {
@@ -130,27 +115,9 @@ export function useStageSpatialController(p: UseStageSpatialControllerParams) {
           regionRect: activeTarget.targetType === "spatial_region" ? activeTarget.rect : undefined,
           coveredFfIds: activeTarget.coveredFfIds,
         });
-        if (created && sendToAgent && typeof window !== "undefined") {
-          const envelope = StructuredCommentEnvelopeSchema.parse({
-            commentId: created.id,
-            projectId: p.projectId,
-            nodeId: p.selectedNodeId || undefined,
-            slideUid: p.structureLens === "slide-cms" ? p.activeSlideId : undefined,
-            targetType: activeTarget.targetType,
-            elementFfId: activeTarget.elementFfId,
-            coveredFfIds: activeTarget.coveredFfIds,
-            regionRect: activeTarget.targetType === "spatial_region" ? activeTarget.rect : undefined,
-            domHash: created.domHash || activeTarget.domHash || "",
-            artifactSha256: created.artifactSha256 || p.artifactSha256,
-            commentBody: body,
-            targetLabel: activeTarget.label,
-          });
-          window.dispatchEvent(new CustomEvent("cowok:structured-comment", { detail: envelope }));
-        }
+        if (created && sendToAgent) emitStructuredCommentEnvelope({ p, target: activeTarget, body, created });
         closeSpatialOverlay();
-      } finally {
-        setIsSubmittingComment(false);
-      }
+      } finally { setIsSubmittingComment(false); }
     },
     [activeTarget, closeSpatialOverlay, p]
   );
@@ -158,24 +125,56 @@ export function useStageSpatialController(p: UseStageSpatialControllerParams) {
   const handleInlineLiveChange = useCallback(
     (nextValue: string, previousValue: string) => {
       if (!activeTarget || p.isReadOnly) return;
-      if (p.onCmsInlineFieldEdit) {
-        p.onCmsInlineFieldEdit(activeTarget.elementFfId, nextValue, previousValue);
-      } else {
-        p.postPatchByFfId(activeTarget.elementFfId, { textContent: nextValue, slotKind: "text" });
-      }
+      if (p.onCmsInlineFieldEdit) p.onCmsInlineFieldEdit(activeTarget.elementFfId, nextValue, previousValue);
+      else p.postPatchByFfId(activeTarget.elementFfId, { textContent: nextValue, slotKind: "text" });
     },
     [activeTarget, p]
   );
 
-  return {
-    activeTarget,
-    activeTool,
-    isLeftDagFocusedOnNode,
-    isSubmittingComment,
-    handleSpatialTargetSelect,
-    handleSelectAction,
-    handleSubmitComment,
-    handleInlineLiveChange,
-    closeSpatialOverlay,
-  };
+  return { isSubmittingComment, handleSubmitComment, handleInlineLiveChange };
+}
+
+export function useStageSpatialController(p: UseStageSpatialControllerParams) {
+  const [activeTarget, setActiveTarget] = useState<SpatialTargetSelection | null>(null);
+  const [activeTool, setActiveTool] = useState<ActiveSpatialTool | null>(null);
+  const isLeftDagFocusedOnNode = p.isLeftDagFocused ?? (p.structureLens === "userflow");
+
+  const closeSpatialOverlay = useCallback(() => {
+    setActiveTool(null);
+    setActiveTarget(null);
+  }, []);
+
+  useEffect(() => {
+    closeSpatialOverlay();
+  }, [closeSpatialOverlay, p.activeSlideId, p.selectedNodeId, p.structureLens]);
+
+  const executeActionForTarget = useCallback(
+    (target: SpatialTargetSelection, action: SpatialActionKind) =>
+      runTargetAction({ p, target, action, setActiveTarget, setActiveTool, closeSpatialOverlay }),
+    [closeSpatialOverlay, p]
+  );
+
+  const handleSpatialTargetSelect = useCallback(
+    (target: SpatialTargetSelection) => {
+      if (target.triggerSource === "select-click" && p.pointerMode === "interact") return;
+      p.actions.setPrefillFfId(target.elementFfId);
+      p.onHighlightRegion?.(target.selector);
+      if (target.elementFfId && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("cowok:active-element-selected", { detail: { ffId: target.elementFfId } }));
+      }
+      const shortcut = resolveModifierShortcutAction(target, { isReadOnly: p.isReadOnly, structureLens: p.structureLens, isLeftStructureHidden: p.isLeftStructureHidden, isLeftDagFocusedOnNode });
+      if (shortcut) { executeActionForTarget(target, shortcut); return; }
+      setActiveTarget(target);
+      setActiveTool("pill");
+    },
+    [executeActionForTarget, isLeftDagFocusedOnNode, p]
+  );
+
+  const handleSelectAction = useCallback(
+    (action: SpatialActionKind) => { if (activeTarget) executeActionForTarget(activeTarget, action); },
+    [activeTarget, executeActionForTarget]
+  );
+
+  const ioHandlers = useSpatialCommentAndInlineHandlers({ p, activeTarget, closeSpatialOverlay });
+  return { activeTarget, activeTool, isLeftDagFocusedOnNode, ...ioHandlers, handleSpatialTargetSelect, handleSelectAction, closeSpatialOverlay };
 }

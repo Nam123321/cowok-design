@@ -10,6 +10,7 @@ use crate::lifecycle::parse_semver_strict;
 use crate::models::SkillManifest;
 use crate::registry::SkillRegistry;
 use crate::repackager::security_scanner::scan_skill_markdown_safety;
+use crate::unified_catalog::{OptionalJitPackManifest, MAX_SKILL_BYTES};
 use crate::validator::{
     parse_and_validate_skill_frontmatter, FrontmatterMetadata, ValidationError,
 };
@@ -22,8 +23,8 @@ use thiserror::Error;
 pub const DESIGN_CRAFT_PLUGIN_NAME: &str = "design-craft";
 pub const DESIGN_CRAFT_SPEC_STANDARD: &str = "agentskills.io/v1";
 pub const DESIGN_CRAFT_HOST_ID: &str = "cowok-design";
-pub const DESIGN_CRAFT_RELATIVE_DIR: &str = "packages/builtin-skills/design-craft";
-pub const SIBLING_FORGED_SKILLS_RELATIVE_DIR: &str = "packages/builtin-skills/skills";
+pub const DESIGN_CRAFT_RELATIVE_DIR: &str = "packages/design-craft";
+pub const CANONICAL_DESIGN_CRAFT_RELATIVE_DIR: &str = "packages/design-craft";
 
 pub const REQUIRED_BUILDER_TOOLS: &[&str] = &[
     "de-phase-router",
@@ -61,6 +62,10 @@ pub enum DefaultMountError {
     BundleNotFound(PathBuf),
     #[error("symlink rejected under Zero-Trust mount policy: {0}")]
     SymlinkRejected(PathBuf),
+    #[error("hardlink rejected under Zero-Trust mount policy (nlink != 1): {0}")]
+    HardlinkRejected(PathBuf),
+    #[error("asset file exceeds {max_bytes} byte ceiling: {path}")]
+    FileTooLarge { path: PathBuf, max_bytes: usize },
     #[error("I/O error reading {path}: {source}")]
     Io {
         path: PathBuf,
@@ -83,6 +88,301 @@ pub enum DefaultMountError {
     },
     #[error("SKILL.md safety scan failed for {path}: {reason}")]
     SkillSafety { path: String, reason: String },
+    #[error("air-gapped isolation (COWOK_AIRGAPPED=1) blocked outbound lookup: {0}")]
+    AirgappedBlocked(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GovernanceTier {
+    #[serde(
+        rename = "CORE_FORGE_ABSORBED",
+        alias = "core_forge_absorbed",
+        alias = "CoreForgeAbsorbed"
+    )]
+    CoreForgeAbsorbed,
+    #[serde(
+        rename = "EXTERNAL_CLI_PEER",
+        alias = "external_cli_peer",
+        alias = "ExternalCliPeer"
+    )]
+    ExternalCliPeer,
+    #[serde(
+        rename = "OPT_IN_SPECIALIST",
+        alias = "opt_in_specialist",
+        alias = "OptInSpecialist"
+    )]
+    OptInSpecialist,
+}
+
+impl GovernanceTier {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::CoreForgeAbsorbed => "CORE_FORGE_ABSORBED",
+            Self::ExternalCliPeer => "EXTERNAL_CLI_PEER",
+            Self::OptInSpecialist => "OPT_IN_SPECIALIST",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalPeerProbeStatus {
+    pub cli_binary: String,
+    pub version_pin: String,
+    pub status: String,
+    pub available: bool,
+    pub fallback_active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_label: Option<String>,
+    #[serde(default)]
+    pub airgapped: bool,
+}
+
+pub fn is_airgapped_env() -> bool {
+    std::env::var("COWOK_AIRGAPPED")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
+pub fn check_external_lookup_allowed(url: &str, airgapped: bool) -> Result<(), DefaultMountError> {
+    if airgapped || is_airgapped_env() {
+        return Err(DefaultMountError::AirgappedBlocked(url.to_string()));
+    }
+    Ok(())
+}
+
+fn contains_shell_metachar(value: &str) -> bool {
+    value.bytes().any(|b| {
+        matches!(
+            b,
+            b';' | b'&' | b'|' | b'$' | b'`' | b'(' | b')' | b'<' | b'>' | b'\n' | b'\r' | b'\0'
+        )
+    })
+}
+
+fn is_shell_wrapper_binary(bin: &str) -> bool {
+    let lower = bin.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "sh" | "bash" | "zsh" | "dash" | "ash" | "fish" | "cmd" | "cmd.exe" | "powershell" | "pwsh"
+    )
+}
+
+pub fn validate_cli_binary_and_args(
+    peer_id: &str,
+    cli_binary: &str,
+    version_pin: Option<&str>,
+    args: &[String],
+) -> Result<(), DefaultMountError> {
+    let bin = cli_binary.trim();
+    if bin.is_empty()
+        || bin.len() > 64
+        || bin.contains('/')
+        || bin.contains('\\')
+        || bin.contains("..")
+        || bin.chars().any(char::is_whitespace)
+        || contains_shell_metachar(bin)
+        || is_shell_wrapper_binary(bin)
+        || !bin
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err(DefaultMountError::InvalidOptionalPeer(format!(
+            "{peer_id} unsafe or invalid cliBinary '{cli_binary}'"
+        )));
+    }
+    if let Some(pin) = version_pin {
+        let trimmed_pin = pin.trim();
+        if trimmed_pin.is_empty()
+            || trimmed_pin.len() > 32
+            || contains_shell_metachar(trimmed_pin)
+            || !trimmed_pin
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'+'))
+        {
+            return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                "{peer_id} invalid versionPin '{pin}'"
+            )));
+        }
+    }
+    for arg in args {
+        let trimmed = arg.trim();
+        if trimmed.is_empty()
+            || trimmed.len() > 64
+            || contains_shell_metachar(trimmed)
+            || matches!(
+                trimmed.to_ascii_lowercase().as_str(),
+                "-c" | "/c" | "-command"
+            )
+        {
+            return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                "{peer_id} unsafe healthcheckArg '{arg}'"
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub fn default_peer_fallback_label(cli_binary: &str) -> String {
+    format!("{cli_binary} CLI missing — using CSS/DOM storyboard fallback")
+}
+
+/// Probes an external CLI peer strictly via argv-only `Command::new(cli_binary)` (`0` `sh -c`).
+/// Never performs outbound network lookups; surfaces deterministic fallback status when missing.
+pub fn probe_external_cli_peer_with_airgapped(
+    peer_id: &str,
+    cli_binary: &str,
+    version_pin: Option<&str>,
+    healthcheck_args: &[String],
+    fallback_label: Option<&str>,
+    airgapped: bool,
+) -> ExternalPeerProbeStatus {
+    let pin = version_pin.unwrap_or("unpinned").trim().to_string();
+    let fallback_text = fallback_label
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| default_peer_fallback_label(cli_binary));
+
+    if validate_cli_binary_and_args(peer_id, cli_binary, version_pin, healthcheck_args).is_err() {
+        return ExternalPeerProbeStatus {
+            cli_binary: cli_binary.to_string(),
+            version_pin: pin,
+            status: "missing".to_string(),
+            available: false,
+            fallback_active: true,
+            fallback_label: Some(fallback_text),
+            airgapped,
+        };
+    }
+
+    let args: Vec<&str> = if healthcheck_args.is_empty() {
+        vec!["--version"]
+    } else {
+        healthcheck_args.iter().map(String::as_str).collect()
+    };
+
+    const PEER_PROBE_TIMEOUT_MS: u64 = 1_500;
+    const MAX_PEER_PROBE_OUTPUT_BYTES: u64 = 8 * 1024;
+
+    let mut cmd = std::process::Command::new(cli_binary.trim());
+    cmd.args(args)
+        .env_clear()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    if let Some(path_val) = std::env::var_os("PATH") {
+        cmd.env("PATH", path_val);
+    }
+
+    let (available, detected_version) = match cmd.spawn() {
+        Ok(mut child) => {
+            let started = std::time::Instant::now();
+            let timeout = std::time::Duration::from_millis(PEER_PROBE_TIMEOUT_MS);
+            let mut exited_ok = false;
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        exited_ok = status.success();
+                        break;
+                    }
+                    Ok(None) => {
+                        if started.elapsed() >= timeout {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(15));
+                    }
+                    Err(_) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
+                    }
+                }
+            }
+            if exited_ok {
+                use std::io::Read as _;
+                let mut stdout_buf = Vec::new();
+                if let Some(mut stdout) = child.stdout.take() {
+                    let _ = stdout
+                        .by_ref()
+                        .take(MAX_PEER_PROBE_OUTPUT_BYTES)
+                        .read_to_end(&mut stdout_buf);
+                }
+                let mut stderr_buf = Vec::new();
+                if let Some(mut stderr) = child.stderr.take() {
+                    let _ = stderr
+                        .by_ref()
+                        .take(MAX_PEER_PROBE_OUTPUT_BYTES)
+                        .read_to_end(&mut stderr_buf);
+                }
+                let out_str = String::from_utf8_lossy(&stdout_buf);
+                let err_str = String::from_utf8_lossy(&stderr_buf);
+                let first_non_empty = out_str
+                    .lines()
+                    .chain(err_str.lines())
+                    .map(str::trim)
+                    .find(|line| !line.is_empty());
+                match first_non_empty {
+                    Some(ver_line) => {
+                        let cleaned: String = ver_line
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(128)
+                            .collect();
+                        if cleaned.is_empty() {
+                            (false, None)
+                        } else {
+                            (true, Some(cleaned))
+                        }
+                    }
+                    None => (false, None),
+                }
+            } else {
+                (false, None)
+            }
+        }
+        Err(_) => (false, None),
+    };
+
+    ExternalPeerProbeStatus {
+        cli_binary: cli_binary.trim().to_string(),
+        version_pin: detected_version.unwrap_or(pin),
+        status: if available {
+            "available".to_string()
+        } else {
+            "missing".to_string()
+        },
+        available,
+        fallback_active: !available,
+        fallback_label: if available { None } else { Some(fallback_text) },
+        airgapped,
+    }
+}
+
+pub fn probe_external_cli_peer(
+    peer_id: &str,
+    cli_binary: &str,
+    version_pin: Option<&str>,
+    healthcheck_args: &[String],
+    fallback_label: Option<&str>,
+) -> ExternalPeerProbeStatus {
+    probe_external_cli_peer_with_airgapped(
+        peer_id,
+        cli_binary,
+        version_pin,
+        healthcheck_args,
+        fallback_label,
+        is_airgapped_env(),
+    )
+}
+
+fn deserialize_null_default_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,11 +390,70 @@ pub enum DefaultMountError {
 pub struct OptionalPeerSpec {
     pub id: String,
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub governance_tier: Option<GovernanceTier>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_null_default_string",
+        skip_serializing_if = "String::is_empty"
+    )]
     pub repo_url: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license_spdx: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_binary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_pin: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub healthcheck_args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub negative_keywords: Vec<String>,
+    #[serde(default)]
+    pub default_opt_in: bool,
     pub purpose: String,
     pub fallback: String,
+}
+
+impl OptionalPeerSpec {
+    pub fn repo_url_opt(&self) -> Option<&str> {
+        let trimmed = self.repo_url.trim();
+        (!trimmed.is_empty()).then_some(trimmed)
+    }
+
+    pub fn is_local_jit_pack(&self) -> bool {
+        matches!(self.kind.as_str(), "local-jit-pack" | "opt-in-specialist")
+    }
+
+    pub fn is_external_cli_peer(&self) -> bool {
+        self.kind == "external-cli-peer"
+    }
+
+    pub fn is_opt_in_specialist(&self) -> bool {
+        self.kind == "opt-in-specialist"
+            || self.resolved_governance_tier() == GovernanceTier::OptInSpecialist
+    }
+
+    pub fn resolved_governance_tier(&self) -> GovernanceTier {
+        if let Some(tier) = self.governance_tier {
+            return tier;
+        }
+        match self.kind.as_str() {
+            "external-cli-peer" | "upstream-github-mcp" => GovernanceTier::ExternalCliPeer,
+            "opt-in-specialist" | "upstream-github-skill" | "upstream-git" => {
+                GovernanceTier::OptInSpecialist
+            }
+            "local-jit-pack" if self.id == "sceneview-web" => GovernanceTier::OptInSpecialist,
+            _ => GovernanceTier::CoreForgeAbsorbed,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,11 +472,25 @@ pub struct DesignCraftPluginManifest {
     pub spec_standard: String,
     pub description: String,
     pub default_for_hosts: Vec<String>,
-    pub phase_skill_map: BTreeMap<String, Vec<String>>,
+    #[serde(rename = "readinessSkillMap", alias = "phaseSkillMap")]
+    pub readiness_skill_map: BTreeMap<String, Vec<String>>,
+    #[serde(
+        default,
+        rename = "legacyAliases",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub legacy_aliases: BTreeMap<String, String>,
     pub optional_peers: Vec<OptionalPeerSpec>,
     pub capabilities: DesignCraftCapabilities,
     pub agents: Vec<String>,
     pub mcp_server: String,
+}
+
+impl DesignCraftPluginManifest {
+    /// Compatibility accessor returning `readiness_skill_map`.
+    pub fn phase_skill_map(&self) -> &BTreeMap<String, Vec<String>> {
+        &self.readiness_skill_map
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -333,19 +706,55 @@ fn read_file_no_follow(path: &Path) -> Result<String, DefaultMountError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW);
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
     }
-    let mut file = opts.open(path).map_err(|source| DefaultMountError::Io {
+    let file = opts.open(path).map_err(|source| DefaultMountError::Io {
         path: path.to_path_buf(),
         source,
     })?;
-    let mut content = String::new();
-    file.read_to_string(&mut content)
+    let meta = file.metadata().map_err(|source| DefaultMountError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if !meta.file_type().is_file() {
+        return Err(DefaultMountError::Io {
+            path: path.to_path_buf(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "non-regular file rejected under Zero-Trust mount policy",
+            ),
+        });
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return Err(DefaultMountError::HardlinkRejected(path.to_path_buf()));
+        }
+    }
+    if meta.len() > MAX_SKILL_BYTES as u64 {
+        return Err(DefaultMountError::FileTooLarge {
+            path: path.to_path_buf(),
+            max_bytes: MAX_SKILL_BYTES,
+        });
+    }
+    let mut bytes = Vec::with_capacity((meta.len() as usize).min(MAX_SKILL_BYTES));
+    file.take((MAX_SKILL_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
         .map_err(|source| DefaultMountError::Io {
             path: path.to_path_buf(),
             source,
         })?;
-    Ok(content)
+    if bytes.len() > MAX_SKILL_BYTES {
+        return Err(DefaultMountError::FileTooLarge {
+            path: path.to_path_buf(),
+            max_bytes: MAX_SKILL_BYTES,
+        });
+    }
+    String::from_utf8(bytes).map_err(|e| DefaultMountError::Io {
+        path: path.to_path_buf(),
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, e),
+    })
 }
 
 fn validate_manifest_contract(
@@ -380,9 +789,9 @@ fn validate_manifest_contract(
     }
     validate_capabilities(&manifest.capabilities)?;
     let mut hashed_assets = BTreeSet::new();
-    let fallback_rel =
+    let peer_assets =
         validate_optional_peers(bundle_dir, canonical_bundle_dir, &manifest.optional_peers)?;
-    hashed_assets.insert(fallback_rel);
+    hashed_assets.extend(peer_assets);
     let agent_assets = validate_agents(bundle_dir, canonical_bundle_dir, &manifest.agents)?;
     hashed_assets.extend(agent_assets);
     let core_assets = validate_core_assets(bundle_dir, canonical_bundle_dir, manifest)?;
@@ -417,43 +826,312 @@ fn validate_capabilities(caps: &DesignCraftCapabilities) -> Result<(), DefaultMo
     Ok(())
 }
 
+fn validate_optional_repo_url_if_present(
+    peer_id: &str,
+    repo_url: &str,
+) -> Result<(), DefaultMountError> {
+    let trimmed = repo_url.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    if !trimmed.starts_with("https://")
+        || trimmed.contains("..")
+        || contains_shell_metachar(trimmed)
+        || trimmed.chars().any(char::is_whitespace)
+    {
+        return Err(DefaultMountError::InvalidOptionalPeer(format!(
+            "{peer_id} repoUrl must be a safe https:// URL without traversal, found '{repo_url}'"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_confined_optional_pack_dir(
+    bundle_dir: &Path,
+    canonical_bundle_dir: &Path,
+    peer: &OptionalPeerSpec,
+    raw_local: &str,
+    allowed_kinds: &[&str],
+) -> Result<Vec<String>, DefaultMountError> {
+    if raw_local.contains("..") || raw_local.starts_with('/') || raw_local.contains('\\') {
+        return Err(DefaultMountError::InvalidOptionalPeer(format!(
+            "{} localPath '{}' violates confinement rules",
+            peer.id, raw_local
+        )));
+    }
+    let Some(_pack_dir) = verify_confined_dir_no_symlink(
+        bundle_dir,
+        canonical_bundle_dir,
+        raw_local,
+    )
+    .map_err(|err| match err {
+        DefaultMountError::InvalidManifest(msg) => DefaultMountError::InvalidOptionalPeer(msg),
+        other => other,
+    })?
+    else {
+        return Err(DefaultMountError::MissingAsset(format!("{raw_local}/")));
+    };
+    let trimmed_local = raw_local.trim_end_matches('/');
+    let manifest_rel = format!("{trimmed_local}/manifest.json");
+    let manifest_raw = read_confined_file(bundle_dir, canonical_bundle_dir, &manifest_rel)?;
+    let pack_manifest: OptionalJitPackManifest =
+        serde_json::from_str(&manifest_raw).map_err(|e| {
+            DefaultMountError::InvalidOptionalPeer(format!(
+                "{} invalid {manifest_rel}: {e}",
+                peer.id
+            ))
+        })?;
+    if pack_manifest.id != peer.id {
+        return Err(DefaultMountError::InvalidOptionalPeer(format!(
+            "{} manifest id mismatch: expected '{}', found '{}'",
+            peer.id, peer.id, pack_manifest.id
+        )));
+    }
+    if !allowed_kinds.contains(&pack_manifest.kind.as_str()) {
+        return Err(DefaultMountError::InvalidOptionalPeer(format!(
+            "{} manifest kind '{}' is not permitted (expected {:?})",
+            peer.id, pack_manifest.kind, allowed_kinds
+        )));
+    }
+    if (peer.resolved_governance_tier() == GovernanceTier::OptInSpecialist
+        || pack_manifest.resolved_governance_tier() == GovernanceTier::OptInSpecialist
+        || pack_manifest.kind == "opt-in-specialist")
+        && pack_manifest.default_opt_in
+    {
+        return Err(DefaultMountError::InvalidOptionalPeer(format!(
+            "{} (OPT_IN_SPECIALIST) manifest must keep defaultOptIn: false",
+            peer.id
+        )));
+    }
+    let skill_entry = {
+        let s = pack_manifest.skill_entry.trim();
+        if s.is_empty() {
+            "SKILL.md"
+        } else {
+            s
+        }
+    };
+    if skill_entry.starts_with('/') || skill_entry.contains("..") || skill_entry.contains('\\') {
+        return Err(DefaultMountError::InvalidOptionalPeer(format!(
+            "{} unsafe skillEntry '{}'",
+            peer.id, skill_entry
+        )));
+    }
+    let skill_rel = format!("{trimmed_local}/{skill_entry}");
+    let skill_raw = read_confined_file(bundle_dir, canonical_bundle_dir, &skill_rel)?;
+    parse_and_validate_skill_frontmatter(&skill_raw).map_err(|source| {
+        DefaultMountError::SkillValidation {
+            path: skill_rel.clone(),
+            source,
+        }
+    })?;
+    scan_skill_markdown_safety(&skill_rel, &skill_raw).map_err(|e| {
+        DefaultMountError::SkillSafety {
+            path: skill_rel.clone(),
+            reason: e.to_string(),
+        }
+    })?;
+    let mut validated_assets = vec![manifest_rel, skill_rel];
+    for ref_entry in &pack_manifest.reference_paths {
+        let trimmed_ref = ref_entry.trim();
+        if trimmed_ref.is_empty()
+            || trimmed_ref.starts_with('/')
+            || trimmed_ref.contains("..")
+            || trimmed_ref.contains('\\')
+            || !trimmed_ref.starts_with("references/")
+            || !trimmed_ref.ends_with(".md")
+        {
+            return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                "{} unsafe referencePath '{}'",
+                peer.id, ref_entry
+            )));
+        }
+        let ref_rel = format!("{trimmed_local}/{trimmed_ref}");
+        let ref_raw = read_confined_file(bundle_dir, canonical_bundle_dir, &ref_rel)?;
+        scan_skill_markdown_safety(&ref_rel, &ref_raw).map_err(|e| {
+            DefaultMountError::SkillSafety {
+                path: ref_rel.clone(),
+                reason: e.to_string(),
+            }
+        })?;
+        validated_assets.push(ref_rel);
+    }
+    Ok(validated_assets)
+}
+
 fn validate_optional_peers(
     bundle_dir: &Path,
     canonical_bundle_dir: &Path,
     peers: &[OptionalPeerSpec],
-) -> Result<String, DefaultMountError> {
-    let Some(rea) = peers.iter().find(|p| p.id == "rea-upstream") else {
+) -> Result<Vec<String>, DefaultMountError> {
+    if !peers.iter().any(|p| p.id == "rea-upstream") {
         return Err(DefaultMountError::InvalidOptionalPeer(
             "optionalPeers must declare 'rea-upstream'".to_string(),
         ));
-    };
-    if rea.kind != "upstream-github-mcp" {
-        return Err(DefaultMountError::InvalidOptionalPeer(format!(
-            "rea-upstream kind must be 'upstream-github-mcp', found '{}'",
-            rea.kind
-        )));
     }
-    if !is_valid_github_repo_url(&rea.repo_url) {
-        return Err(DefaultMountError::InvalidOptionalPeer(format!(
-            "rea-upstream repoUrl must match https://github.com/<owner>/<repo>, found '{}'",
-            rea.repo_url
-        )));
-    }
-    if let Some(hint) = &rea.install_hint {
-        let expected = format!("git clone {}", rea.repo_url);
-        if hint != &expected {
+
+    let mut seen_ids = BTreeSet::new();
+    let mut validated_assets = Vec::with_capacity(peers.len());
+
+    for peer in peers {
+        if peer.id.trim().is_empty() || !seen_ids.insert(peer.id.as_str()) {
             return Err(DefaultMountError::InvalidOptionalPeer(format!(
-                "rea-upstream installHint must equal '{expected}', found '{hint}'"
+                "duplicate or empty optionalPeer id '{}'",
+                peer.id
             )));
         }
-    }
-    verify_confined_no_symlink(bundle_dir, canonical_bundle_dir, &rea.fallback).map_err(|err| {
-        match err {
-            DefaultMountError::InvalidManifest(msg) => DefaultMountError::InvalidOptionalPeer(msg),
-            other => other,
+        if let Some(cli_bin) = peer.cli_binary.as_deref() {
+            validate_cli_binary_and_args(
+                &peer.id,
+                cli_bin,
+                peer.version_pin.as_deref(),
+                &peer.healthcheck_args,
+            )?;
         }
-    })?;
-    Ok(rea.fallback.clone())
+
+        match peer.kind.as_str() {
+            "upstream-github-mcp" | "upstream-github-skill" => {
+                if peer.id == "rea-upstream" && peer.kind != "upstream-github-mcp" {
+                    return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                        "rea-upstream kind must be 'upstream-github-mcp', found '{}'",
+                        peer.kind
+                    )));
+                }
+                if !is_valid_github_repo_url(&peer.repo_url) {
+                    return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                        "{} repoUrl must match https://github.com/<owner>/<repo>, found '{}'",
+                        peer.id, peer.repo_url
+                    )));
+                }
+                if let Some(sha) = peer.commit_sha.as_deref() {
+                    if !crate::capability_enforcer::is_valid_lowercase_git_sha40(sha) {
+                        return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                            "{} commitSha must be a lowercase 40-char hex Git SHA, found '{sha}'",
+                            peer.id
+                        )));
+                    }
+                }
+                if let Some(spdx) = peer.license_spdx.as_deref() {
+                    if spdx.trim().is_empty() || spdx.len() > 64 {
+                        return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                            "{} licenseSpdx must be a non-empty SPDX identifier",
+                            peer.id
+                        )));
+                    }
+                }
+                if let Some(hint) = &peer.install_hint {
+                    let expected = format!("git clone {}", peer.repo_url);
+                    if hint != &expected {
+                        return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                            "{} installHint must equal '{expected}', found '{hint}'",
+                            peer.id
+                        )));
+                    }
+                }
+            }
+            "upstream-git" => {
+                if !peer.repo_url.starts_with("https://") || peer.repo_url.contains("..") {
+                    return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                        "{} repoUrl must be an https:// git URL, found '{}'",
+                        peer.id, peer.repo_url
+                    )));
+                }
+                if let Some(hint) = &peer.install_hint {
+                    let expected = format!("git clone {}", peer.repo_url);
+                    if hint != &expected {
+                        return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                            "{} installHint must equal '{expected}', found '{hint}'",
+                            peer.id
+                        )));
+                    }
+                }
+            }
+            "external-cli-peer" => {
+                let cli_bin = peer
+                    .cli_binary
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        DefaultMountError::InvalidOptionalPeer(format!(
+                            "{} (external-cli-peer) must declare cliBinary",
+                            peer.id
+                        ))
+                    })?;
+                validate_cli_binary_and_args(
+                    &peer.id,
+                    cli_bin,
+                    peer.version_pin.as_deref(),
+                    &peer.healthcheck_args,
+                )?;
+                validate_optional_repo_url_if_present(&peer.id, &peer.repo_url)?;
+                if let Some(raw_local) = peer
+                    .local_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let assets = validate_confined_optional_pack_dir(
+                        bundle_dir,
+                        canonical_bundle_dir,
+                        peer,
+                        raw_local,
+                        &["external-cli-peer", "local-jit-pack"],
+                    )?;
+                    validated_assets.extend(assets);
+                }
+            }
+            "local-jit-pack" | "opt-in-specialist" => {
+                if (peer.kind == "opt-in-specialist"
+                    || peer.resolved_governance_tier() == GovernanceTier::OptInSpecialist)
+                    && peer.default_opt_in
+                {
+                    return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                        "{} (OPT_IN_SPECIALIST) must keep defaultOptIn: false",
+                        peer.id
+                    )));
+                }
+                validate_optional_repo_url_if_present(&peer.id, &peer.repo_url)?;
+                let raw_local = peer
+                    .local_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        DefaultMountError::InvalidOptionalPeer(format!(
+                            "{} ({}) must declare a non-empty localPath",
+                            peer.id, peer.kind
+                        ))
+                    })?;
+                let assets = validate_confined_optional_pack_dir(
+                    bundle_dir,
+                    canonical_bundle_dir,
+                    peer,
+                    raw_local,
+                    &["local-jit-pack", "opt-in-specialist"],
+                )?;
+                validated_assets.extend(assets);
+            }
+            other => {
+                return Err(DefaultMountError::InvalidOptionalPeer(format!(
+                    "{} has unsupported optionalPeer kind '{other}'",
+                    peer.id
+                )));
+            }
+        }
+
+        verify_confined_no_symlink(bundle_dir, canonical_bundle_dir, &peer.fallback).map_err(
+            |err| match err {
+                DefaultMountError::InvalidManifest(msg) => {
+                    DefaultMountError::InvalidOptionalPeer(msg)
+                }
+                other => other,
+            },
+        )?;
+        validated_assets.push(peer.fallback.clone());
+    }
+
+    Ok(validated_assets)
 }
 
 fn validate_agents(
@@ -651,7 +1329,7 @@ fn mount_skill_entries(
     Ok(())
 }
 
-/// Mounts and validates `packages/builtin-skills/design-craft` as the default
+/// Mounts and validates `packages/design-craft` as the default
 /// built-in plugin repository for `cowok-design`.
 pub fn mount_default_design_craft_plugin(
     repo_root: &Path,
@@ -659,9 +1337,16 @@ pub fn mount_default_design_craft_plugin(
     mount_design_craft_bundle_at(repo_root, DESIGN_CRAFT_RELATIVE_DIR)
 }
 
+/// Mounts `packages/design-craft` (canonical `ADR-009` path).
+pub fn mount_canonical_or_default_design_craft_plugin(
+    repo_root: &Path,
+) -> Result<DesignCraftDefaultMount, DefaultMountError> {
+    mount_design_craft_bundle_at(repo_root, CANONICAL_DESIGN_CRAFT_RELATIVE_DIR)
+}
+
 /// Mounts and validates a `design-craft` bundle at `bundle_rel_dir` beneath `repo_root`,
 /// enforcing `plugin.json`, `optionalPeers`, read-only `design-auditor`, core assets,
-/// `<= 100`-token `SKILL.md` frontmatter, and `phaseSkillMap` parity.
+/// `<= 100`-token `SKILL.md` frontmatter, and `readinessSkillMap` parity.
 pub fn mount_design_craft_bundle_at(
     repo_root: &Path,
     bundle_rel_dir: &str,
@@ -699,7 +1384,7 @@ pub fn mount_design_craft_bundle_at(
         ));
     }
 
-    let mut skill_entries: Vec<(String, PathBuf)> = bundle_skill_files
+    let skill_entries: Vec<(String, PathBuf)> = bundle_skill_files
         .into_iter()
         .map(|file_path| {
             let rel = file_path
@@ -710,28 +1395,6 @@ pub fn mount_design_craft_bundle_at(
             (rel, file_path)
         })
         .collect();
-
-    if let Some(sibling_root) = verify_confined_dir_no_symlink(
-        repo_root,
-        &canonical_repo_root,
-        SIBLING_FORGED_SKILLS_RELATIVE_DIR,
-    )? {
-        let canonical_sibling_root =
-            std::fs::canonicalize(&sibling_root).map_err(|source| DefaultMountError::Io {
-                path: sibling_root.clone(),
-                source,
-            })?;
-        let mut sibling_files = Vec::new();
-        collect_skill_files(&sibling_root, &canonical_sibling_root, &mut sibling_files)?;
-        for file_path in sibling_files {
-            let suffix = file_path
-                .strip_prefix(&sibling_root)
-                .unwrap_or(&file_path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            skill_entries.push((format!("skills/craft/{suffix}"), file_path));
-        }
-    }
 
     let mut registry = SkillRegistry::new();
     let mut skills = Vec::with_capacity(skill_entries.len());
@@ -755,11 +1418,18 @@ pub fn mount_design_craft_bundle_at(
         &mut bundle_hasher,
     )?;
 
-    for (phase, phase_skills) in &manifest.phase_skill_map {
-        for skill_name in phase_skills {
-            if registry.skill_md_sha256(skill_name).is_none() {
+    for (stage, stage_skills) in &manifest.readiness_skill_map {
+        for skill_name in stage_skills {
+            let resolved = manifest
+                .legacy_aliases
+                .get(skill_name)
+                .map(String::as_str)
+                .unwrap_or(skill_name.as_str());
+            if registry.skill_md_sha256(skill_name).is_none()
+                && registry.skill_md_sha256(resolved).is_none()
+            {
                 return Err(DefaultMountError::MissingAsset(format!(
-                    "phaseSkillMap '{phase}' references unmounted skill '{skill_name}'"
+                    "readinessSkillMap '{stage}' references unmounted skill '{skill_name}'"
                 )));
             }
         }

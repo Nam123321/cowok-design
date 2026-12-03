@@ -53,6 +53,12 @@ function useStyleModalPhaseActions(opts: PhaseFlowOptions) {
     setIsClarifyOpen(true);
   }, [cognitivePhase, setCognitivePhase, setIsClarifyOpen]);
 
+  const handleEnterConversationalStyle = useCallback(() => {
+    if (cognitivePhase !== "style") previousPhaseRef.current = cognitivePhase;
+    setCognitivePhase("style");
+    setIsClarifyOpen(false);
+  }, [cognitivePhase, setCognitivePhase, setIsClarifyOpen]);
+
   const handleCancelStyleModal = useCallback(() => {
     setIsClarifyOpen(false);
     if (cognitivePhase === "style") setCognitivePhase(previousPhaseRef.current);
@@ -68,7 +74,12 @@ function useStyleModalPhaseActions(opts: PhaseFlowOptions) {
     [handleChangeSkin, handleSwitchLiveDirection, setCognitivePhase, setIsClarifyOpen]
   );
 
-  return { handleAdvanceToStyle, handleCancelStyleModal, handleConfirmStyleDirection };
+  return {
+    handleAdvanceToStyle,
+    handleEnterConversationalStyle,
+    handleCancelStyleModal,
+    handleConfirmStyleDirection,
+  };
 }
 
 export function useCognitivePhaseFlow(opts: PhaseFlowOptions) {

@@ -202,6 +202,7 @@ async function verifyLiveSdiLoopbackAndFixturesApi(
   const updatedFix = (await validPatch.json()) as { revision: number; presetKey: string };
   expect(updatedFix.revision).toBe(2);
   expect(updatedFix.presetKey).toBe("empty_state");
+  return project.id;
 }
 
 test.describe("Story 05.1 Live E2E Acceptance Suite", () => {
@@ -247,9 +248,12 @@ test.describe("Story 05.1 Live E2E Acceptance Suite", () => {
     const targetPort = process.env.TARGET_PORT || process.env.PORT || "4173";
     const baseUrl = `http://127.0.0.1:${targetPort}/`;
 
+    let scratchProjectId: string | null = null;
+    let sessionHeaders: { Origin: string; "X-Cowok-Session-Token": string } | null = null;
     try {
       await page.goto(baseUrl, { waitUntil: "networkidle" });
       const headers = await mintEditorHeaders(page, request, baseUrl);
+      sessionHeaders = headers;
       const onboardRes = await request.put(`${baseUrl}api/agent-settings`, {
         headers,
         data: {
@@ -267,13 +271,18 @@ test.describe("Story 05.1 Live E2E Acceptance Suite", () => {
         await page.screenshot({ path: path.join(EVIDENCE_DIR, name), fullPage: true });
       };
       await verifyLiveWorkbenchUi(page, saveShot);
-      await verifyLiveSdiLoopbackAndFixturesApi(request, baseUrl, headers);
+      scratchProjectId = await verifyLiveSdiLoopbackAndFixturesApi(request, baseUrl, headers);
       fs.writeFileSync(path.join(EVIDENCE_DIR, "dom-snapshot.html"), await page.content(), "utf8");
 
       expect(consoleErrors).toEqual([]);
       expect(pageErrors).toEqual([]);
       expect(http500s).toEqual([]);
     } finally {
+      if (scratchProjectId && sessionHeaders) {
+        await request
+          .delete(`${baseUrl}api/projects/${scratchProjectId}`, { headers: sessionHeaders })
+          .catch(() => undefined);
+      }
       const vid = page.video();
       await context.close();
       if (vid) {

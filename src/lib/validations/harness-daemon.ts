@@ -3,15 +3,15 @@
 import { z } from "zod";
 
 export const CanonicalSpecKeySchema = z.enum([
-  "01-product-overview.md",
-  "02-database-spec.md",
-  "03-ui-ux-spec.md",
-  "04-architecture.md",
-  "05-epics-and-stories.md",
-  "06-cross-dependencies.md",
-  "07-api-guidelines.md",
-  "08-security-tenancy.md",
-  "09-data-and-copy.md",
+  "01_PRODUCT_BRIEF.md",
+  "02_BRAND_IDENTITY.md",
+  "03_UX_FLOW.md",
+  "04_DESIGN_TOKENS.md",
+  "05_SCREEN_SPECS.md",
+  "06_DATA_CONTRACT.md",
+  "07_COMPONENT_REGISTRY.md",
+  "08_INTERACTION_STATES.md",
+  "09_QA_ACCEPTANCE.md",
 ]);
 export type CanonicalSpecKey = z.infer<typeof CanonicalSpecKeySchema>;
 
@@ -258,6 +258,7 @@ export const ChatSessionDtoSchema = z.object({
   project_id: z.string().uuid(),
   title: z.string(),
   entry_kind: SessionEntryKindSchema.optional(),
+  is_pinned: z.boolean().optional(),
   created_at: SafeJsIntegerSchema,
   updated_at: SafeJsIntegerSchema,
 });

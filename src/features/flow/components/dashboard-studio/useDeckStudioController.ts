@@ -1,7 +1,9 @@
 // @story 06.5
 // @implements AC-02, AC-03, AC-04, AC-05 (Orchestration Controller v2 for Option D Dashboard Studio)
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { apiBotFleet } from "../../../../api/bot-fleet";
 import { generateDeck, normalizeChartSource } from "../../../../api/deck-generation";
+import { apiPresentation } from "../../../../api/presentation";
 import type { CowokToastTone } from "../../../../components/ui/CowokToast";
 import { useFormatter } from "../../../../hooks/useFormatter";
 import { useTranslation } from "../../../../hooks/useTranslation";
@@ -9,6 +11,11 @@ import type {
   GenerateDeckResponse,
   NormalizeChartSourceResponse,
 } from "../../../../lib/validations/deck-generation";
+import {
+  extractBotFleetReplyText,
+  formatBotFleetErrorMessage,
+  sanitizeBotFleetSessionId,
+} from "../../utils/agent-chat-actions";
 import {
   buildChartSourcePayload,
   buildEmbeddableDashboardHtml,
@@ -34,7 +41,7 @@ import {
   detectStudioOverrideCorrection,
   emitStudioCorrectionNonBlocking,
 } from "./studioCorrectionClient";
-import { applySubChatCommand } from "./studioSubChatEngine";
+import { applySubChatCommand, buildStudioAiContextPrompt } from "./studioSubChatEngine";
 import {
   createInitialSnapshot,
   type StudioAiLensId,
@@ -46,7 +53,13 @@ import {
   type UploadedFileState,
 } from "./types";
 import { useStudioDrawerLayout } from "../../../../components/ui/studio-drawer";
+import { isAbortError, useStudioDraftPersistence } from "./useStudioDraftPersistence";
 import { useStudioHistory } from "./useStudioHistory";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CANONICAL_SLIDE_UID_RE = /^SLD-[0-9A-HJKMNP-TV-Z]{26}$/;
+const CANONICAL_FF_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const EMPTY_SHA256 = "0".repeat(64);
 
 export interface ToastNotice {
   tone: CowokToastTone;
@@ -56,6 +69,10 @@ export interface ToastNotice {
 export interface StudioControllerParams {
   isOpen: boolean;
   projectId: string;
+  deckId?: string;
+  slideUid?: string;
+  slideRevision?: number;
+  slideContentSha256?: string;
   aspectRatio: "16:9" | "16:10" | "Auto";
   onClose: () => void;
   onDeckGenerated?: (response: GenerateDeckResponse) => void;
@@ -289,11 +306,79 @@ function useStorytellingActions(
   };
 }
 
+async function executeStudioBackendAi(opts: {
+  params: StudioControllerParams;
+  generatedSummary: GenerateDeckResponse | null;
+  selectedFfId: string | null;
+  prompt: string;
+  snapshot: StudioSnapshot;
+  signal: AbortSignal;
+  t: (k: string, f: string) => string;
+}): Promise<string> {
+  const { params, generatedSummary, selectedFfId, prompt, snapshot, signal, t } = opts;
+  const contextPrompt = buildStudioAiContextPrompt(prompt, snapshot, selectedFfId);
+  const effectiveDeckId = params.deckId?.trim() || generatedSummary?.deck.id || "";
+  const effectiveSlideUid =
+    params.slideUid?.trim() || generatedSummary?.deck.slides[0]?.slideUid || "";
+
+  if (params.projectId.trim() && effectiveDeckId && CANONICAL_SLIDE_UID_RE.test(effectiveSlideUid)) {
+    const matchedSlide = generatedSummary?.deck.slides.find(
+      (s) => s.slideUid === effectiveSlideUid
+    );
+    const targetFfId =
+      selectedFfId && CANONICAL_FF_ID_RE.test(selectedFfId) ? selectedFfId : "viz-kpi-primary";
+    const lease = await apiPresentation.dispatchSlideCopilot(
+      { projectId: params.projectId, deckId: effectiveDeckId, slideUid: effectiveSlideUid },
+      {
+        sessionId: sanitizeBotFleetSessionId(`studio-${effectiveDeckId}`),
+        targetFfId,
+        prompt: contextPrompt,
+        expectedRevision: params.slideRevision ?? matchedSlide?.revision ?? 0,
+        preFlushedSha256:
+          params.slideContentSha256 ?? matchedSlide?.contentSha256 ?? EMPTY_SHA256,
+        snapshotReadOnly: false,
+      }
+    );
+    return t(
+      "deckGen.subChatCopilotDispatched",
+      "Slide Copilot đã tiếp nhận yêu cầu ({{status}} · job {{jobId}} · fence #{{fence}})."
+    )
+      .replace("{{status}}", lease.status)
+      .replace("{{jobId}}", lease.jobId)
+      .replace("{{fence}}", String(lease.fencingToken));
+  }
+
+  const execRes = await apiBotFleet.execute(
+    {
+      projectId: UUID_RE.test(params.projectId) ? params.projectId : undefined,
+      sessionId: sanitizeBotFleetSessionId(`studio-${params.projectId || "standalone"}`),
+      prompt: contextPrompt,
+    },
+    { signal }
+  );
+  return (
+    extractBotFleetReplyText(execRes.data) ||
+    t(
+      "chat.botFleetEmptyResponse",
+      "AI trả về phản hồi trống. Vui lòng thử lại với yêu cầu cụ thể hơn."
+    )
+  );
+}
+
 function useSubChatAndEmbedActions(
   params: StudioControllerParams,
   history: ReturnType<typeof useStudioHistory>,
   ui: ReturnType<typeof useStudioUiState>
 ) {
+  const { t } = useTranslation();
+  const aiAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      aiAbortRef.current?.abort();
+    };
+  }, []);
+
   const dispatchSubChatPrompt = useCallback((rawPrompt: string) => {
     const prompt = rawPrompt.trim();
     if (!prompt) return;
@@ -301,11 +386,50 @@ function useSubChatAndEmbedActions(
     history.commit(() => res.nextSnapshot);
     if (res.highlightRowId !== undefined) ui.setHighlightedRowId(res.highlightRowId);
     const stamp = Date.now();
-    ui.setMessages((prev) => [...prev, { id: `u-${stamp}`, role: "user", text: prompt, targetFfId: ui.selectedFfId ?? undefined }, { id: `a-${stamp}`, role: "assistant", text: res.reply }]);
-    if (ui.syncToMainChatEnabled) {
-      params.onSyncToMainChat?.(`[Dashboard Studio] ${prompt} → ${res.reply}`);
+    const userMsg: SubChatMessage = {
+      id: `u-${stamp}`,
+      role: "user",
+      text: prompt,
+      targetFfId: ui.selectedFfId ?? undefined,
+    };
+    if (res.matchedLocalCommand && res.reply) {
+      ui.setMessages((prev) => [...prev, userMsg, { id: `a-${stamp}`, role: "assistant", text: res.reply }]);
+      if (ui.syncToMainChatEnabled) {
+        params.onSyncToMainChat?.(`[Dashboard Studio] ${prompt} → ${res.reply}`);
+      }
+    } else {
+      ui.setMessages((prev) => [...prev, userMsg]);
     }
-  }, [history, params, ui]);
+    if (!res.needsAiBackend) return;
+
+    aiAbortRef.current?.abort();
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+    void executeStudioBackendAi({
+      params,
+      generatedSummary: ui.generatedSummary,
+      selectedFfId: ui.selectedFfId,
+      prompt,
+      snapshot: res.nextSnapshot,
+      signal: controller.signal,
+      t,
+    })
+      .then((aiReply) => {
+        if (controller.signal.aborted) return;
+        ui.setMessages((prev) => [...prev, { id: `ai-${Date.now()}`, role: "assistant", text: aiReply }]);
+        if (ui.syncToMainChatEnabled) {
+          params.onSyncToMainChat?.(`[Dashboard Studio] ${prompt} → ${aiReply}`);
+        }
+      })
+      .catch((err) => {
+        if (isAbortError(err) || controller.signal.aborted) return;
+        const errMsg = formatBotFleetErrorMessage(err, t);
+        ui.setMessages((prev) => [
+          ...prev,
+          { id: `ai-err-${Date.now()}`, role: "assistant", text: errMsg, isError: true },
+        ]);
+      });
+  }, [history, params, t, ui]);
 
   const handleSubChatSend = useCallback(() => {
     const chipCtx = ui.subChatAttachmentChips.length > 0 ? `[${ui.subChatAttachmentChips.join(", ")}] ` : "";
@@ -377,6 +501,16 @@ export function useDeckStudioController(params: StudioControllerParams) {
   const layout = useStudioDrawerLayout();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const ui = useStudioUiState(initial.rows);
+  const draftKey = params.slideUid?.trim() || "default";
+  useStudioDraftPersistence({
+    isOpen: params.isOpen,
+    projectId: params.projectId,
+    draftKey,
+    initialSnapshot: initial,
+    snapshot: history.snapshot,
+    resetSnapshot: history.reset,
+    setSourceRows: ui.setSourceRows,
+  });
   const divergence = useMemo(() => computeSourceDivergence(ui.sourceRows, history.snapshot.rows), [ui.sourceRows, history.snapshot.rows]);
   const srcDeps: SourceActionDeps = {
     projectId: params.projectId, snapshot: history.snapshot, commit: history.commit, isDivergent: divergence.isDivergent,

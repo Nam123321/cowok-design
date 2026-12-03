@@ -33,9 +33,9 @@ const MOCK_CLI_ITEMS: CliDiagnosticItem[] = [
     latencyMs: 25,
   },
   {
-    id: "gemini",
-    name: "Gemini CLI",
-    command: "gemini",
+    id: "opencode",
+    name: "OpenCode CLI",
+    command: "opencode",
     installed: true,
     authenticated: false,
     status: "auth_needed",
@@ -112,12 +112,12 @@ describe("Story 04.3: Onboarding Wizard - Prioritize BYOS CLI BEFORE BYOK & Auto
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId("cli-doctor-accordion-toggle")).toBeTruthy();
+      expect(screen.getByTestId("detected-byos-panel")).toBeTruthy();
     });
 
     // Verify Section 1 Header text exists
     expect(
-      screen.getByText(/1\.\s*(Kết nối công cụ AI sẵn có trên máy|Connect Local AI Tools)/i)
+      screen.getByText(/1\.\s*(Công cụ AI có sẵn trên máy|Local AI Tools)/i)
     ).toBeTruthy();
 
     // Verify Section 2 API Key Header text exists
@@ -131,7 +131,7 @@ describe("Story 04.3: Onboarding Wizard - Prioritize BYOS CLI BEFORE BYOK & Auto
     expect(screen.getByTestId("byok-verify-btn")).toBeTruthy();
   });
 
-  it("expands the BYOS CLI section by default and toggles via accordion button", async () => {
+  it("expands the BYOS flagship bento grid and toggles provider manage panel", async () => {
     vi.spyOn(apiWorkbenchSettings, "scanDoctor").mockResolvedValue(createDoctorResponse(MOCK_CLI_ITEMS));
 
     render(
@@ -143,23 +143,19 @@ describe("Story 04.3: Onboarding Wizard - Prioritize BYOS CLI BEFORE BYOK & Auto
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId("cli-tool-card-agy")).toBeTruthy();
+      expect(screen.getByTestId("byos-1click-setup-agy")).toBeTruthy();
     });
 
-    // Cards are visible by default
-    expect(screen.getByTestId("cli-tool-card-agy")).toBeTruthy();
-    expect(screen.getByTestId("cli-tool-card-codex")).toBeTruthy();
+    // Unified flagship cards are visible by default
+    expect(screen.getByTestId("byos-1click-setup-agy")).toBeTruthy();
+    expect(screen.getByTestId("byos-1click-setup-codex")).toBeTruthy();
 
-    // Click accordion toggle to collapse
-    const toggleBtn = screen.getByTestId("cli-doctor-accordion-toggle");
-    fireEvent.click(toggleBtn);
+    // Clicking a flagship card toggles the provider manage panel
+    fireEvent.click(screen.getByTestId("byos-1click-setup-agy"));
+    expect(screen.getByTestId("byos-provider-manage-panel")).toBeTruthy();
 
-    // Cards should now be collapsed (not in document)
-    expect(screen.queryByTestId("cli-tool-card-agy")).toBeNull();
-
-    // Click toggle again to re-expand
-    fireEvent.click(toggleBtn);
-    expect(screen.getByTestId("cli-tool-card-agy")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("byos-1click-setup-agy"));
+    expect(screen.queryByTestId("byos-provider-manage-panel")).toBeNull();
   });
 
   it("auto-detects and auto-connects ready local BYOS subscriptions (Zero-Click UX Pattern)", async () => {
@@ -173,36 +169,31 @@ describe("Story 04.3: Onboarding Wizard - Prioritize BYOS CLI BEFORE BYOK & Auto
       />
     );
 
-    // Wait for doctor scan to complete and banner to appear
+    // Wait for doctor scan to complete and flagship cards + secondary drawer to appear
     await waitFor(() => {
-      expect(screen.getByTestId("byos-auto-connect-banner")).toBeTruthy();
+      expect(screen.getByTestId("byos-1click-setup-agy")).toBeTruthy();
     });
 
-    const banner = screen.getByTestId("byos-auto-connect-banner");
-    expect(banner.textContent).toContain("2"); // 2 ready tools: agy and codex
-    expect(banner.textContent).toContain("Antigravity CLI");
-    expect(banner.textContent).toContain("OpenAI Codex CLI");
+    const agyCard = screen.getByTestId("byos-1click-setup-agy");
+    expect(agyCard.textContent).toContain("Đang hoạt động");
 
-    // Both ready tools should have the "Đã tự động kết nối" badge
-    const agyCard = screen.getByTestId("cli-tool-card-agy");
-    expect(agyCard.textContent).toContain("Đã tự động kết nối");
+    const codexCard = screen.getByTestId("byos-1click-setup-codex");
+    expect(codexCard.textContent).toContain("Đang hoạt động");
 
-    const codexCard = screen.getByTestId("cli-tool-card-codex");
-    expect(codexCard.textContent).toContain("Đã tự động kết nối");
-
-    // Gemini requires auth, so it should not have the auto-connected badge
-    const geminiCard = screen.getByTestId("cli-tool-card-gemini");
-    expect(geminiCard.textContent).not.toContain("Đã tự động kết nối");
-    expect(geminiCard.textContent).toContain("Cần đăng nhập");
+    // Non-flagship CLI (opencode) appears in SecondaryToolsDrawer ("Công cụ AI bổ sung khác")
+    fireEvent.click(screen.getByTestId("toggle-unconfigured-tools-btn"));
+    const opencodeRow = screen.getByTestId("provider-row-opencode");
+    expect(opencodeRow.textContent).not.toContain("Đang hoạt động");
+    expect(opencodeRow.textContent).toContain("Thiết lập");
   });
 
   it("probes a CLI tool on demand and auto-connects when probe reports ready", async () => {
     vi.spyOn(apiWorkbenchSettings, "scanDoctor").mockResolvedValue(createDoctorResponse(MOCK_CLI_ITEMS));
 
     const probeSpy = vi.spyOn(apiWorkbenchSettings, "probeCliTool").mockResolvedValue({
-      id: "gemini",
-      name: "Gemini CLI",
-      command: "gemini",
+      id: "claude",
+      name: "Claude Code CLI",
+      command: "claude",
       installed: true,
       authenticated: true,
       status: "ready",
@@ -219,18 +210,18 @@ describe("Story 04.3: Onboarding Wizard - Prioritize BYOS CLI BEFORE BYOK & Auto
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId("cli-probe-btn-gemini")).toBeTruthy();
+      expect(screen.getByTestId("byos-1click-setup-claude")).toBeTruthy();
     });
 
-    // Probe Gemini CLI
-    const probeBtn = screen.getByTestId("cli-probe-btn-gemini");
+    fireEvent.click(screen.getByTestId("byos-1click-setup-claude"));
+    const probeBtn = await screen.findByTestId("byos-probe-btn-claude");
     fireEvent.click(probeBtn);
 
-    expect(probeSpy).toHaveBeenCalledWith("gemini");
+    expect(probeSpy).toHaveBeenCalledWith("claude");
 
     await waitFor(() => {
-      const geminiCard = screen.getByTestId("cli-tool-card-gemini");
-      expect(geminiCard.textContent).toContain("Đã tự động kết nối");
+      const claudeCard = screen.getByTestId("byos-1click-setup-claude");
+      expect(claudeCard.textContent).toContain("Đang hoạt động");
     });
   });
 
@@ -243,6 +234,7 @@ describe("Story 04.3: Onboarding Wizard - Prioritize BYOS CLI BEFORE BYOK & Auto
       providerId: "anthropic",
       credentialRef: "vault_0600",
       message: "Anthropic Claude API Key hợp lệ!",
+      discoveredModels: [],
     });
 
     render(
@@ -324,8 +316,8 @@ describe("Story 04.3: Onboarding Wizard - Prioritize BYOS CLI BEFORE BYOK & Auto
     // Welcome title is rendered
     expect(screen.getByText(/Chào mừng đến Cowok-Design/i)).toBeTruthy();
 
-    // Step badge is rendered with centered alignment
-    const stepBadge = screen.getByText(/Bước\s*1\s*\/\s*3/i);
+    // Step badge is rendered with centered alignment (4-step Onboarding)
+    const stepBadge = screen.getByText(/Bước\s*1\s*\/\s*4/i);
     expect(stepBadge).toBeTruthy();
     expect(stepBadge.style.display).toBe("inline-flex");
     expect(stepBadge.style.alignItems).toBe("center");
@@ -336,8 +328,92 @@ describe("Story 04.3: Onboarding Wizard - Prioritize BYOS CLI BEFORE BYOK & Auto
     expect(headerContainer).toBeTruthy();
   });
 
-  it("navigates through 3 steps and submits agent configuration upon completion", async () => {
+  it("supports adding multiple BYOK providers in Step 1 and toggling visible models in Step 2", async () => {
     vi.spyOn(apiWorkbenchSettings, "scanDoctor").mockResolvedValue(createDoctorResponse(MOCK_CLI_ITEMS));
+    vi.spyOn(apiWorkbenchSettings, "getDoctorUsage").mockResolvedValue({
+      providers: [],
+      checkedAt: new Date().toISOString(),
+      checkedAtEpochMs: Date.now(),
+    });
+    vi.spyOn(apiWorkbenchSettings, "verifyProviderKey")
+      .mockResolvedValueOnce({
+        valid: true,
+        status: "verified",
+        providerId: "gemini",
+        credentialRef: "vault_0600",
+        message: "Gemini live OK",
+        discoveredModels: [
+          { id: "gemini:gemini-3.8-flash", label: "Gemini 3.8 Flash", providerId: "gemini", recommended: true, supportedEfforts: ["low", "medium", "high"] },
+          { id: "gemini:gemini-3.1-pro-preview", label: "Gemini 3.1 Pro Preview", providerId: "gemini", recommended: false, supportedEfforts: ["low", "high"] },
+        ],
+      })
+      .mockResolvedValueOnce({
+        valid: true,
+        status: "verified",
+        providerId: "openai",
+        credentialRef: "vault_0600",
+        message: "OpenAI live OK",
+        discoveredModels: [
+          { id: "openai:gpt-5.6-sol", label: "GPT-5.6 Sol", providerId: "openai", recommended: true, supportedEfforts: ["medium", "high"] },
+        ],
+      });
+
+    render(
+      <OnboardingWizardModal
+        isOpen={true}
+        onClose={vi.fn()}
+        onComplete={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("byok-provider-select")).toBeTruthy();
+    });
+
+    // Add Provider #1 (Google Gemini)
+    fireEvent.change(screen.getByTestId("byok-provider-select"), { target: { value: "gemini" } });
+    fireEvent.change(screen.getByTestId("byok-api-key-input"), { target: { value: "AIzaSy-test-key-1" } });
+    fireEvent.click(screen.getByTestId("byok-verify-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("byok-added-provider-gemini")).toBeTruthy();
+    });
+
+    // Add Provider #2 (OpenAI)
+    fireEvent.change(screen.getByTestId("byok-provider-select"), { target: { value: "openai" } });
+    fireEvent.change(screen.getByTestId("byok-api-key-input"), { target: { value: "sk-test-openai-2" } });
+    fireEvent.click(screen.getByTestId("byok-verify-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("byok-added-provider-openai")).toBeTruthy();
+      expect(screen.getByTestId("byok-added-provider-gemini")).toBeTruthy();
+    });
+
+    // Navigate to Step 2: Model Visibility Picker
+    fireEvent.click(screen.getByText(/Tiếp tục/i));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("onboarding-step-models")).toBeTruthy();
+      expect(screen.getByTestId("model-visibility-checkbox-gemini:gemini-3.8-flash")).toBeTruthy();
+      expect(screen.getByTestId("model-visibility-checkbox-openai:gpt-5.6-sol")).toBeTruthy();
+    });
+
+    // Untick Gemini 3.8 Flash so user can hide unwanted models from Chat Input
+    const flashCheckbox = screen.getByTestId(
+      "model-visibility-checkbox-gemini:gemini-3.8-flash"
+    ) as HTMLInputElement;
+    expect(flashCheckbox.checked).toBe(true);
+    fireEvent.click(flashCheckbox);
+    expect(flashCheckbox.checked).toBe(false);
+  });
+
+  it("navigates through 4 steps and submits agent configuration upon completion", async () => {
+    vi.spyOn(apiWorkbenchSettings, "scanDoctor").mockResolvedValue(createDoctorResponse(MOCK_CLI_ITEMS));
+    vi.spyOn(apiWorkbenchSettings, "getDoctorUsage").mockResolvedValue({
+      providers: [],
+      checkedAt: new Date().toISOString(),
+      checkedAtEpochMs: Date.now(),
+    });
     vi.spyOn(apiWorkbenchSettings, "updateVaultConfig").mockResolvedValue({
       updatedAt: new Date().toISOString(),
       vaultMode: "vault_0600",
@@ -349,7 +425,7 @@ describe("Story 04.3: Onboarding Wizard - Prioritize BYOS CLI BEFORE BYOK & Auto
       id: "agent-1",
       tenantId: "local-default",
       providerId: "agy",
-      modelId: "gemini-25",
+      modelId: "agy",
       endpointUrl: "",
       credentialRef: "vault://vault_0600/agy",
       permissionMode: "auto_sandbox",
@@ -373,29 +449,29 @@ describe("Story 04.3: Onboarding Wizard - Prioritize BYOS CLI BEFORE BYOK & Auto
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId("byos-auto-connect-banner")).toBeTruthy();
+      expect(screen.getByTestId("byos-1click-setup-agy")).toBeTruthy();
     });
 
-    // Step 1: Click "Tiếp tục"
-    const nextBtn1 = screen.getByText(/Tiếp tục/i);
-    fireEvent.click(nextBtn1);
-
-    // Step 2: Storage & Workspace
+    // Step 1 -> Step 2 (Model Visibility)
+    fireEvent.click(screen.getByText(/Tiếp tục/i));
     await waitFor(() => {
-      expect(screen.getByText(/2\.\s*Không gian làm việc & Cơ chế bảo mật lưu trữ/i)).toBeTruthy();
+      expect(screen.getByTestId("onboarding-step-models")).toBeTruthy();
+    });
+
+    // Step 2 -> Step 3 (Workspace & Storage)
+    fireEvent.click(screen.getByText(/Tiếp tục/i));
+    await waitFor(() => {
+      expect(screen.getByText(/3\.\s*Không gian làm việc & Cơ chế bảo mật lưu trữ/i)).toBeTruthy();
     });
 
     // Select linked workspace mode
     const linkedCard = screen.getByText("Liên Kết Thư Mục Local");
     fireEvent.click(linkedCard);
 
-    // Click "Tiếp tục" to go to Step 3
-    const nextBtn2 = screen.getByText(/Tiếp tục/i);
-    fireEvent.click(nextBtn2);
-
-    // Step 3: Permissions
+    // Step 3 -> Step 4 (Permissions)
+    fireEvent.click(screen.getByText(/Tiếp tục/i));
     await waitFor(() => {
-      expect(screen.getByText(/3\.\s*Quyền hạn thực thi & Khởi chạy Workbench/i)).toBeTruthy();
+      expect(screen.getByText(/4\.\s*Quyền hạn thực thi.*Workbench/i)).toBeTruthy();
     });
 
     // Click "Hoàn tất & Mở Canvas"
@@ -406,7 +482,7 @@ describe("Story 04.3: Onboarding Wizard - Prioritize BYOS CLI BEFORE BYOK & Auto
       expect(upsertSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           providerId: "agy",
-          modelId: "gemini-25",
+          modelId: expect.not.stringMatching(/^(gemini-25|cowok-swarm)$/),
           vaultMode: "vault_0600",
           permissionMode: "auto_sandbox",
           onboardingDone: true,

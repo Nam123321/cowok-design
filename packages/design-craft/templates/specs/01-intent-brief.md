@@ -1,7 +1,4 @@
-# 01 — Intent Brief
-- **Project ID:** `{{projectId}}`
-- **Output Track:** `{{outputTrack}}` (`app-fe-be` | `presentation-16-9`)
-- **Entry Mode:** `{{entryMode}}`
-- **Requested Theme Modes:** `{{themeModes}}`
-- **Target Personas & JTBD:**
-- **Measurable KPIs & Explicit Non-Goals:**
+<!-- @deprecated Alias stub: use canonical `01_PRODUCT_BRIEF.md` -->
+# 01 — Product Brief (Deprecated Alias: `01-intent-brief.md`)
+
+> Canonical template: `./01_PRODUCT_BRIEF.md` (`cowok://projects/{project}/specs/01_PRODUCT_BRIEF.md`).

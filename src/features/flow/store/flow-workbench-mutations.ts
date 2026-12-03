@@ -85,7 +85,7 @@ export function createDefaultClusters(initialNodes: WorkbenchNode[]): WorkbenchC
 export function createInitialWorkbenchState(
   initialNodes: WorkbenchNode[],
   initialTransitions: WorkbenchTransition[],
-  projectId = "11111111-1111-4111-8111-111111111111"
+  projectId = ""
 ): FlowWorkbenchState {
   const syncedIds = initialNodes.filter((n) => n.status === "synced").map((n) => n.id);
   const draftIds = initialNodes.filter((n) => n.status === "draft").map((n) => n.id);

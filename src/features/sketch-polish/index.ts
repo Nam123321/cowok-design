@@ -4,6 +4,7 @@ export { evaluateClientContrast, WCAG_AA_MIN_RATIO, type ClientContrastCheck } f
 export {
   StageSkinToggleBar,
   type CognitivePhase,
+  type FlowClosureSummary,
   type StageSkinMode,
   type StageSkinToggleBarProps,
 } from "./StageSkinToggleBar";
@@ -18,3 +19,7 @@ export {
   type SketchPolishControllerParams,
   type ThemeModeOption,
 } from "./useSketchPolishController";
+export {
+  UxPatternLockPopover,
+  type UxPatternLockPopoverProps,
+} from "./UxPatternLockPopover";

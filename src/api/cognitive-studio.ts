@@ -20,6 +20,8 @@ import {
   PutHiddenSpecRequestSchema,
   type PutHiddenSpecResponse,
   PutHiddenSpecResponseSchema,
+  type PutUxPatternsRequest,
+  PutUxPatternsRequestSchema,
   type RevealSpecsFolderRequest,
   RevealSpecsFolderRequestSchema,
   type RevealSpecsFolderResponse,
@@ -28,6 +30,8 @@ import {
   ScanComponentsRequestSchema,
   type ScanComponentsResponse,
   ScanComponentsResponseSchema,
+  type UxPatternsResponse,
+  UxPatternsResponseSchema,
 } from "@/lib/validations/cognitive-studio";
 import {
   type HarnessDaemonClientConfig,
@@ -144,6 +148,28 @@ export class CognitiveStudioApiClient extends HarnessDaemonTransport {
     );
   }
 
+  getUxPatterns(projectId: string): Promise<UxPatternsResponse> {
+    const qs = new URLSearchParams({ projectId }).toString();
+    return this.requestValidated(
+      `/api/v1/cognitive/ux-patterns?${qs}`,
+      { method: "GET", headers: { Accept: "application/json" } },
+      UxPatternsResponseSchema
+    );
+  }
+
+  putUxPatterns(payload: PutUxPatternsRequest): Promise<UxPatternsResponse> {
+    const validated = PutUxPatternsRequestSchema.parse(payload);
+    return this.requestValidated(
+      "/api/v1/cognitive/ux-patterns",
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(validated),
+      },
+      UxPatternsResponseSchema
+    );
+  }
+
   listHeritagePacks(): Promise<HeritagePacksListResponse> {
     return this.requestValidated(
       "/api/v1/cognitive/heritage-packs",
@@ -208,6 +234,14 @@ export function getHiddenSpecs(projectId: string): Promise<HiddenSpecsListRespon
 
 export function putHiddenSpec(payload: PutHiddenSpecRequest): Promise<PutHiddenSpecResponse> {
   return defaultCognitiveStudioClient.putHiddenSpec(payload);
+}
+
+export function getUxPatterns(projectId: string): Promise<UxPatternsResponse> {
+  return defaultCognitiveStudioClient.getUxPatterns(projectId);
+}
+
+export function putUxPatterns(payload: PutUxPatternsRequest): Promise<UxPatternsResponse> {
+  return defaultCognitiveStudioClient.putUxPatterns(payload);
 }
 
 export function listHeritagePacks(): Promise<HeritagePacksListResponse> {

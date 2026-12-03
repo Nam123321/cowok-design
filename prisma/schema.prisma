@@ -15,65 +15,122 @@ generator client {
 // ============================================================================
 
 model Project {
-  id                        String   @id @default(uuid())
-  tenantId                  String   @default("local-default") @map("tenant_id")
+  id                        String  @id
+  tenantId                  String  @default("local-default") @map("tenant_id")
   name                      String
-  slug                      String   @unique
-  workspaceRoot             String   @default(".") @map("workspace_root")
-  productBrief              String   @default("") @map("product_brief")
-  inheritBrandFromProjectId String?  @map("inherit_brand_from_project_id")
-  status                    String   @default("ACTIVE")
-  createdAt                 BigInt   @map("created_at")
-  updatedAt                 BigInt   @map("updated_at")
+  slug                      String  @unique(map: "projects_active_slug_key", where: raw("s_active_slug_key\n    ON projects(slug) WHERE trash_deleted_at IS NULL"))
+  workspaceRoot             String  @unique(map: "projects_active_workspace_root_key", where: raw("orkspace_root_key\n    ON projects(workspace_root) WHERE trash_deleted_at IS NULL AND workspace_root != '.'")) @default(".") @map("workspace_root")
+  productBrief              String  @default("") @map("product_brief")
+  inheritBrandFromProjectId String? @map("inherit_brand_from_project_id")
+  status                    String  @default("ACTIVE")
+  projectCode               String? @unique(map: "idx_projects_code", where: raw("project_code IS NOT NULL")) @map("project_code")
+  trashDeletedAt            BigInt? @map("trash_deleted_at")
+  provenance                String  @default("scratch")
+  createdAt                 BigInt  @map("created_at")
+  updatedAt                 BigInt  @map("updated_at")
 
-  specs          ProjectSpec[]
-  boundaries     ProjectBoundary[]
-  workspaceFiles ProjectWorkspaceFile[]
-  tombstones     SpecTombstone[]
-  recoveryCommits RecoveryCommit[]
-  workspaceSyncIntents WorkspaceSyncIntent[]
-  componentPatterns ComponentPattern[]
-  appShellLocks  AppShellLock[]
+  specs                    ProjectSpec[]
+  boundaries               ProjectBoundary[]
+  workspaceFiles           ProjectWorkspaceFile[]
+  tombstones               SpecTombstone[]
+  recoveryCommits          RecoveryCommit[]
+  workspaceSyncIntents     WorkspaceSyncIntent[]
+  componentPatterns        ComponentPattern[]
+  appShellLocks            AppShellLock[]
   contextAssemblyTelemetry ContextAssemblyTelemetry[]
-  screenArtifactPatches ScreenArtifactPatch[]
+  screenArtifactPatches    ScreenArtifactPatch[]
   sdiClarificationSessions SdiClarificationSession[]
-  userSkillRegistries UserSkillRegistry[]
-  gateFailureLedgers GateFailureLedger[]
-  decisionAuditLogs DecisionAuditLog[]
-  studioCorrectionSignals StudioCorrectionSignal[]
+  userSkillRegistries      UserSkillRegistry[]
+  gateFailureLedgers       GateFailureLedger[]
+  decisionAuditLogs        DecisionAuditLog[]
+  studioCorrectionSignals  StudioCorrectionSignal[]
+  canvasTabs               ProjectCanvasTab[]
+  dashboardChartDrafts     DashboardChartDraft[]
+  uxPatterns               ProjectUxPattern[]
+
+  projects                            Project?                @relation("projects_to_projects_via_inherit_brand_from_project_id", fields: [inheritBrandFromProjectId], references: [id], onUpdate: NoAction)
+  projectViaInheritbrandfromprojectid Project[]               @relation("projects_to_projects_via_inherit_brand_from_project_id")
+  projectSpecViaSourceprojectid       ProjectSpec[]           @relation("project_specs_to_projects_via_source_project_id")
+  specRevisionViaSourceprojectid      SpecRevision[]          @relation("spec_revisions_to_projects_via_source_project_id")
+  specRevisionViaProjectid            SpecRevision[]          @relation("spec_revisions_to_projects_via_project_id")
+  specWriteIntentViaSourceprojectid   SpecWriteIntent[]       @relation("spec_write_intents_to_projects_via_source_project_id")
+  specWriteIntentViaProjectid         SpecWriteIntent[]       @relation("spec_write_intents_to_projects_via_project_id")
+  constraintProfiles                  ConstraintProfile[]
+  gateReports                         GateReport[]
+  sdiIntents                          SdiIntent[]
+  modelTournaments                    ModelTournament[]
+  botJobs                             BotJob[]
+  flowGraphs                          FlowGraph[]
+  flowDraftDeployments                FlowDraftDeployment[]
+  storyboards                         Storyboard[]
+  flowNodes                           FlowNode[]
+  flowTransitions                     FlowTransition[]
+  elementComments                     ElementComment[]
+  screenFixtures                      ScreenFixture[]
+  nodeChatSessions                    NodeChatSession[]
+  nodeExecutionJobs                   NodeExecutionJob[]
+  executionEvents                     ExecutionEvent[]
+  chatSessions                        ChatSession[]
+  chatMessageNodeScopes               ChatMessageNodeScope[]
+  chatArtifactSnapshots               ChatArtifactSnapshot[]
+  agentSettings                       AgentSetting[]
+  mcpServers                          McpServer[]
+  changeProposals                     ChangeProposal[]
+  proposalTargetNodes                 ProposalTargetNode[]
+  proposalGateReceipts                ProposalGateReceipt[]
+  proposalTradeoffs                   ProposalTradeoff[]
+  versionSnapshots                    VersionSnapshot[]
+  githubPullRequests                  GithubPullRequest[]
+  presentationDecks                   PresentationDeck[]
+  skillPlugins                        SkillPlugin[]
+  knowledgeCards                      KnowledgeCard[]
+  learnConsumedNonces                 LearnConsumedNonce[]
+  pluginCronSchedules                 PluginCronSchedule[]
+  casAttachments                      CasAttachment[]
+  flowNodeSubstates                   FlowNodeSubstate[]
+  brandProposalSnapshots              BrandProposalSnapshot[]
+  hiddenSpecDocuments                 HiddenSpecDocument[]
+  qcGateRuns                          QcGateRun[]
+  workerFileLeases                    WorkerFileLease[]
+  fleetJuryVerdicts                   FleetJuryVerdict[]
+  tournamentRuns                      TournamentRun[]
+  creativeMemoryEvents                CreativeMemoryEvent[]
+  evalBenchmarkRuns                   EvalBenchmarkRun[]
 
   @@unique([id, tenantId], map: "uq_projects_id_tenant")
-  @@index([inheritBrandFromProjectId])
+  @@index([inheritBrandFromProjectId], map: "projects_inherit_brand_idx")
   @@map("projects")
 }
 
 model ProjectSpec {
-  id                    String   @id @default(uuid())
-  projectId             String   @map("project_id")
-  specKey               String   @map("spec_key")
-  filePath              String   @default("") @map("file_path")
-  status                String   @default("CONFIRMED")
-  version               Int      @default(1)
-  contentSha256         String   @default("") @map("content_sha256")
-  summaryDigest         String   @default("") @map("summary_digest")
-  provenanceSummaryJson String   @default("{}") @map("provenance_summary_json")
-  sourceProjectId       String?  @map("source_project_id")
-  sourceRevisionSha256  String?  @map("source_revision_sha256")
-  createdAt             BigInt   @default(0) @map("created_at")
-  updatedAt             BigInt   @map("updated_at")
+  id                    String  @id
+  projectId             String  @map("project_id")
+  specKey               String  @map("spec_key")
+  filePath              String  @default("") @map("file_path")
+  status                String  @default("CONFIRMED")
+  version               Int     @default(1)
+  contentSha256         String  @default("") @map("content_sha256")
+  summaryDigest         String  @default("") @map("summary_digest")
+  provenanceSummaryJson String  @default("{}") @map("provenance_summary_json")
+  sourceProjectId       String? @map("source_project_id")
+  sourceRevisionSha256  String? @map("source_revision_sha256")
+  createdAt             BigInt  @default(0) @map("created_at")
+  updatedAt             BigInt  @map("updated_at")
 
-  project   Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project   Project           @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   revisions SpecRevision[]
   intents   SpecWriteIntent[]
 
+  projects_project_specs_source_project_idToprojects Project? @relation("project_specs_to_projects_via_source_project_id", fields: [sourceProjectId], references: [id], onUpdate: NoAction)
+
   @@unique([projectId, specKey])
+  @@index([projectId, contentSha256], map: "project_specs_project_sha_idx")
   @@index([projectId])
-  @@index([projectId, contentSha256])
   @@map("project_specs")
 }
 
 model SpecRevision {
-  id                   String  @id @default(uuid())
+  id                   String  @id
   specId               String  @map("spec_id")
   projectId            String  @map("project_id")
   specKey              String  @map("spec_key")
@@ -88,12 +145,15 @@ model SpecRevision {
   sourceRevisionSha256 String? @map("source_revision_sha256")
   createdAt            BigInt  @map("created_at")
 
-  spec ProjectSpec @relation(fields: [specId], references: [id], onDelete: Cascade)
+  spec ProjectSpec @relation(fields: [specId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@unique([specId, revisionNumber])
+  projects_spec_revisions_source_project_idToprojects Project? @relation("spec_revisions_to_projects_via_source_project_id", fields: [sourceProjectId], references: [id], onUpdate: NoAction)
+  projects_spec_revisions_project_idToprojects        Project  @relation("spec_revisions_to_projects_via_project_id", fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
   @@unique([specId, operationId])
+  @@unique([specId, revisionNumber])
+  @@index([projectId, specKey, revisionNumber], map: "spec_revisions_project_spec_ver_idx")
   @@index([specId])
-  @@index([projectId, specKey, revisionNumber])
   @@map("spec_revisions")
 }
 
@@ -105,49 +165,53 @@ model SpecWriteIntent {
   expectedVersion       Int     @map("expected_version")
   oldSha256             String? @map("old_sha256")
   newSha256             String  @map("new_sha256")
-  actorKind             String  @default("SYSTEM") @map("actor_kind")
-  actorId               String  @default("system") @map("actor_id")
-  changeSummary         String  @default("") @map("change_summary")
-  provenanceSummaryJson String  @default("{}") @map("provenance_summary_json")
+  actorKind             String  @map("actor_kind")
+  actorId               String  @map("actor_id")
+  changeSummary         String  @map("change_summary")
+  provenanceSummaryJson String  @map("provenance_summary_json")
   sourceProjectId       String? @map("source_project_id")
   sourceRevisionSha256  String? @map("source_revision_sha256")
   state                 String
   createdAt             BigInt  @map("created_at")
   updatedAt             BigInt  @map("updated_at")
 
-  spec ProjectSpec @relation(fields: [specId], references: [id], onDelete: Cascade)
+  spec ProjectSpec @relation(fields: [specId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@index([projectId, specKey, state])
+  projects_spec_write_intents_source_project_idToprojects Project? @relation("spec_write_intents_to_projects_via_source_project_id", fields: [sourceProjectId], references: [id], onUpdate: NoAction)
+  projects_spec_write_intents_project_idToprojects        Project  @relation("spec_write_intents_to_projects_via_project_id", fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([specId, operationId])
+  @@index([state, createdAt])
   @@map("spec_write_intents")
 }
 
 model SpecTombstone {
-  id                     String   @id @default(uuid())
-  projectId              String   @map("project_id")
-  specKey                String   @map("spec_key")
-  deletedAt              DateTime @default(now()) @map("deleted_at")
-  deletedBy              String   @map("deleted_by")
-  contentSha256AtDeletion String  @map("content_sha256_at_deletion")
+  id                      String   @id
+  projectId               String   @map("project_id")
+  specKey                 String   @map("spec_key")
+  deletedAt               DateTime @default(now()) @map("deleted_at")
+  deletedBy               String   @map("deleted_by")
+  contentSha256AtDeletion String   @map("content_sha256_at_deletion")
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@index([projectId, specKey])
+  @@unique([projectId, specKey], map: "sqlite_autoindex_spec_tombstones_2")
   @@map("spec_tombstones")
 }
 
 model ProjectBoundary {
   projectId             String  @id @map("project_id")
-  boundaryType          String  @default("SANDBOXED") @map("boundary_type")
-  workspacePath         String  @map("workspace_path")
+  boundaryType          String  @default("managed_scratch") @map("boundary_type")
+  workspacePath         String  @default("") @map("workspace_path")
   configDir             String  @default(".cowok-design") @map("config_dir")
   isGitRepository       Int     @default(0) @map("is_git_repository")
   promotedAt            BigInt? @map("promoted_at")
-  allowedExtensionsJson String  @default("[\".md\",\".json\",\".ts\",\".tsx\",\".css\",\".html\"]") @map("allowed_extensions_json")
-  maxFileSizeBytes      Int     @default(5242880) @map("max_file_size_bytes")
-  createdAt             BigInt  @map("created_at")
-  updatedAt             BigInt  @map("updated_at")
+  allowedExtensionsJson String  @default("[\"md\"]") @map("allowed_extensions_json")
+  maxFileSizeBytes      Int     @default(10485760) @map("max_file_size_bytes")
+  createdAt             BigInt  @default(dbgenerated("strftime('%s', 'now') * 1000")) @map("created_at")
+  updatedAt             BigInt  @default(dbgenerated("strftime('%s', 'now') * 1000")) @map("updated_at")
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@map("project_boundaries")
 }
@@ -158,16 +222,16 @@ model RecoveryCommit {
   specKey   String   @map("spec_key")
   nextRev   Int      @map("next_rev")
   appliedAt DateTime @default(now()) @map("applied_at")
-  status    String   @default("PENDING")
+  status    String   @default("pending")
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@unique([projectId, specKey, nextRev])
+  @@unique([projectId, specKey, nextRev], map: "sqlite_autoindex_recovery_commits_2")
   @@map("recovery_commits")
 }
 
 model ProjectWorkspaceFile {
-  id           String   @id @default(uuid())
+  id           String   @id
   projectId    String   @map("project_id")
   relativePath String   @map("relative_path")
   fileSha256   String   @map("file_sha256")
@@ -176,15 +240,15 @@ model ProjectWorkspaceFile {
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @default(now()) @map("updated_at")
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@unique([projectId, relativePath])
-  @@index([projectId, relativePath])
+  @@unique([projectId, relativePath], map: "sqlite_autoindex_project_workspace_files_2")
+  @@index([projectId, relativePath], map: "project_workspace_files_project_path_idx")
   @@map("project_workspace_files")
 }
 
 model SchemaMigration {
-  version        Int    @id
+  version        Int    @id @default(autoincrement())
   name           String
   checksumSha256 String @map("checksum_sha256")
   appliedAt      BigInt @map("applied_at")
@@ -197,20 +261,22 @@ model SchemaMigration {
 // ============================================================================
 
 model ConstraintProfile {
-  id                     String @id @default(uuid())
+  id                     String @id
   projectId              String @map("project_id")
-  presetProfile          String @default("DEFAULT") @map("preset_profile")
-  stylingPolicy          String @default("CSS_MODULES") @map("styling_policy")
+  presetProfile          String @map("preset_profile")
+  stylingPolicy          String @map("styling_policy")
   forbidTailwind         Int    @default(1) @map("forbid_tailwind")
   forbidRawHex           Int    @default(1) @map("forbid_raw_hex")
-  tokensCssPath          String @default("src/styles/tokens.css") @map("tokens_css_path")
-  iconManifestPath       String @default("icons/icon-manifest.json") @map("icon_manifest_path")
-  allowedIconSetJson     String @default("[]") @map("allowed_icon_set_json")
-  typographyContractJson String @default("{}") @map("typography_contract_json")
+  tokensCssPath          String @map("tokens_css_path")
+  iconManifestPath       String @map("icon_manifest_path")
+  allowedIconSetJson     String @map("allowed_icon_set_json")
+  typographyContractJson String @map("typography_contract_json")
   minWcagContrast        Float  @default(4.5) @map("min_wcag_contrast")
   updatedAt              BigInt @map("updated_at")
 
   rules ConstraintRule[]
+
+  projects Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@unique([projectId, presetProfile])
   @@index([projectId])
@@ -218,15 +284,15 @@ model ConstraintProfile {
 }
 
 model ConstraintRule {
-  id         String @id @default(uuid())
+  id         String @id
   profileId  String @map("profile_id")
   ruleCode   String @map("rule_code")
   severity   String
-  configJson String @default("{}") @map("config_json")
+  configJson String @map("config_json")
   enabled    Int    @default(1)
   updatedAt  BigInt @map("updated_at")
 
-  profile ConstraintProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  profile ConstraintProfile @relation(fields: [profileId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@unique([profileId, ruleCode])
   @@index([profileId])
@@ -234,7 +300,7 @@ model ConstraintRule {
 }
 
 model GateReport {
-  id            String @id @default(uuid())
+  id            String @id
   tenantId      String @default("local-default") @map("tenant_id")
   projectId     String @map("project_id")
   correlationId String @default("") @map("correlation_id")
@@ -249,17 +315,19 @@ model GateReport {
   evidenceHash  String @map("evidence_hash")
   timestamp     BigInt
 
-  @@index([projectId, gateName])
+  projects Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
   @@index([projectId, gateName, targetId, timestamp(sort: Desc), id(sort: Desc)], map: "idx_gate_reports_project_gate_target")
+  @@index([projectId])
   @@map("gate_reports")
 }
 
 model SdiIntent {
-  id                String  @id @default(uuid())
+  id                String  @id
   tenantId          String  @default("local-default") @map("tenant_id")
   projectId         String  @map("project_id")
   rawPrompt         String  @map("raw_prompt")
-  intentType        String  @map("intent_type")
+  intentType        String  @default("create_screen") @map("intent_type")
   routingMode       String  @default("direct_edit") @map("routing_mode")
   targetScopeJson   String  @default("{}") @map("target_scope_json")
   ambiguityScore    Float   @default(0.0) @map("ambiguity_score")
@@ -267,37 +335,44 @@ model SdiIntent {
   variantsJson      String? @map("variants_json")
   gapQuestionsJson  String? @map("gap_questions_json")
   selectedVariantId String? @map("selected_variant_id")
-  status            String  @default("clarifying")
+  status            String  @default("ready")
   designIntentJson  String? @map("design_intent_json")
   revision          Int     @default(1)
   createdAt         String  @map("created_at")
   updatedAt         String  @map("updated_at")
 
-  @@index([tenantId, projectId])
+  projects Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([tenantId, projectId, updatedAt(sort: Desc)], map: "idx_sdi_intents_scope")
   @@map("sdi_intents")
 }
 
 model ModelTournament {
-  id             String  @id @default(uuid())
+  id             String  @id
   projectId      String  @map("project_id")
   promptDigest   String  @map("prompt_digest")
   candidatesJson String  @map("candidates_json")
   winnerModel    String? @map("winner_model")
   createdAt      BigInt  @map("created_at")
 
+  projects Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([projectId])
   @@map("model_tournaments")
 }
 
 model BotJob {
-  id          String  @id @default(uuid())
+  id          String  @id
   projectId   String  @map("project_id")
   taskType    String  @map("task_type")
   payloadHash String  @map("payload_hash")
-  status      String  @default("QUEUED")
+  status      String
   enqueuedAt  BigInt  @map("enqueued_at")
   completedAt BigInt? @map("completed_at")
 
-  @@index([projectId, status])
+  projects Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([projectId])
   @@map("bot_jobs")
 }
 
@@ -306,8 +381,8 @@ model BotJob {
 // ============================================================================
 
 model FlowGraph {
-  id            String @id @default(uuid())
-  tenantId      String @map("tenant_id")
+  id            String @id
+  tenantId      String @default("local-default") @map("tenant_id")
   projectId     String @map("project_id")
   portalKey     String @default("default") @map("portal_key")
   title         String @default("Default Flow")
@@ -316,51 +391,58 @@ model FlowGraph {
   revision      Int    @default(1)
   updatedAt     BigInt @map("updated_at")
 
+  projects        Project          @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  storyboards     Storyboard[]
+  flowNodes       FlowNode[]
+  flowTransitions FlowTransition[]
+
   @@unique([projectId, portalKey])
-  @@unique([id, tenantId, projectId])
-  @@index([tenantId])
+  @@unique([id, tenantId, projectId], map: "sqlite_autoindex_flow_graphs_3")
+  @@unique([projectId, portalKey], map: "sqlite_autoindex_flow_graphs_2")
+  @@index([tenantId, projectId], map: "idx_flow_graphs_tenant_project")
   @@index([projectId])
   @@map("flow_graphs")
 }
 
 model FlowDraftDeployment {
-  tenantId              String @map("tenant_id")
-  projectId             String @map("project_id")
-  draftId               String @map("draft_id")
-  requestSha256         String @map("request_sha256")
-  resultingGraphVersion Int    @map("resulting_graph_version")
-  responseJson          String @map("response_json")
-  createdAt             BigInt @map("created_at")
-  expiresAt             BigInt @map("expires_at")
+  tenantId              String  @map("tenant_id")
+  projectId             String  @map("project_id")
+  draftId               String  @map("draft_id")
+  requestSha256         String  @map("request_sha256")
+  resultingGraphVersion Int     @map("resulting_graph_version")
+  responseJson          String  @map("response_json")
+  createdAt             BigInt  @map("created_at")
+  expiresAt             BigInt  @map("expires_at")
+  projects              Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@id([tenantId, projectId, draftId])
-  @@index([tenantId])
-  @@index([projectId])
-  @@index([expiresAt])
+  @@index([expiresAt], map: "idx_flow_draft_deployments_expires")
   @@map("flow_draft_deployments")
 }
 
 model Storyboard {
-  id               String  @id @default(uuid())
+  id               String  @id
   tenantId         String  @default("local-default") @map("tenant_id")
   projectId        String  @map("project_id")
   flowGraphId      String? @map("flow_graph_id")
-  title            String  @default("Untitled Storyboard")
+  title            String
   narrativeSummary String  @default("") @map("narrative_summary")
   status           String  @default("DRAFT")
   version          Int     @default(1)
   createdAt        BigInt  @map("created_at")
   updatedAt        BigInt  @map("updated_at")
 
-  @@index([tenantId, projectId])
-  @@index([projectId])
+  flowGraphs FlowGraph? @relation(fields: [flowGraphId], references: [id], onUpdate: NoAction)
+  projects   Project    @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([tenantId, projectId], map: "idx_storyboards_project")
   @@map("storyboards")
 }
 
 model FlowNode {
-  id                 String  @id @default(uuid())
+  id                 String  @id
   graphId            String  @map("graph_id")
-  tenantId           String  @map("tenant_id")
+  tenantId           String  @default("local-default") @map("tenant_id")
   projectId          String  @map("project_id")
   portalId           String  @default("default") @map("portal_id")
   screenKey          String  @map("screen_key")
@@ -384,25 +466,28 @@ model FlowNode {
   createdAt          BigInt  @map("created_at")
   updatedAt          BigInt  @map("updated_at")
 
-  outgoingTransitions FlowTransition[]  @relation("SourceTransitions")
-  incomingTransitions FlowTransition[]  @relation("TargetTransitions")
+  outgoingTransitions FlowTransition[] @relation("SourceTransitions")
+  incomingTransitions FlowTransition[] @relation("TargetTransitions")
   screenArtifacts     ScreenArtifact[]
 
-  @@unique([projectId, screenKey])
-  @@unique([graphId, screenKey])
-  @@unique([id, tenantId, projectId])
-  @@index([tenantId])
+  projects            Project              @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  flowGraphs          FlowGraph            @relation(fields: [graphId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  proposalTargetNodes ProposalTargetNode[]
+  flowNodeSubstates   FlowNodeSubstate[]
+
+  @@unique([id, tenantId, projectId], map: "sqlite_autoindex_flow_nodes_4")
+  @@unique([graphId, screenKey], map: "sqlite_autoindex_flow_nodes_3")
+  @@unique([projectId, screenKey], map: "sqlite_autoindex_flow_nodes_2")
   @@index([projectId])
-  @@index([graphId])
-  @@index([projectId, portalId])
-  @@index([projectId, screenKey])
+  @@index([graphId], map: "idx_flow_nodes_graph")
+  @@index([tenantId, projectId], map: "idx_flow_nodes_tenant_project")
   @@map("flow_nodes")
 }
 
 model FlowTransition {
-  id                String  @id @default(uuid())
+  id                String  @id
   graphId           String  @map("graph_id")
-  tenantId          String  @map("tenant_id")
+  tenantId          String  @default("local-default") @map("tenant_id")
   projectId         String  @map("project_id")
   sourceNodeId      String  @map("source_node_id")
   targetNodeId      String  @map("target_node_id")
@@ -416,56 +501,61 @@ model FlowTransition {
   createdAt         BigInt  @map("created_at")
   updatedAt         BigInt  @map("updated_at")
 
-  sourceNode FlowNode @relation("SourceTransitions", fields: [sourceNodeId, tenantId, projectId], references: [id, tenantId, projectId], onDelete: Cascade)
-  targetNode FlowNode @relation("TargetTransitions", fields: [targetNodeId, tenantId, projectId], references: [id, tenantId, projectId], onDelete: Cascade)
+  sourceNode FlowNode @relation("SourceTransitions", fields: [sourceNodeId, tenantId, projectId], references: [id, tenantId, projectId], onDelete: Cascade, onUpdate: NoAction)
+  targetNode FlowNode @relation("TargetTransitions", fields: [targetNodeId, tenantId, projectId], references: [id, tenantId, projectId], onDelete: Cascade, onUpdate: NoAction)
 
-  @@unique([projectId, sourceNodeId, targetNodeId, triggerEvent])
-  @@index([tenantId])
-  @@index([projectId])
-  @@index([graphId])
-  @@index([sourceNodeId])
-  @@index([targetNodeId])
+  projects   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  flowGraphs FlowGraph @relation(fields: [graphId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([projectId, sourceNodeId, targetNodeId, triggerEvent], map: "sqlite_autoindex_flow_edges_2")
+  @@index([graphId], map: "idx_flow_edges_graph")
+  @@index([tenantId, projectId], map: "idx_flow_edges_tenant_project")
   @@map("flow_edges")
 }
 
 model ScreenArtifact {
-  id           String @id @default(uuid())
+  id           String @id
   nodeId       String @map("node_id")
   contentHash  String @map("content_hash")
   artifactPath String @map("artifact_path")
-  anchorStatus String @default("LINKED") @map("anchor_status")
+  anchorStatus String @map("anchor_status")
   createdAt    BigInt @map("created_at")
 
-  node FlowNode @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  node FlowNode @relation(fields: [nodeId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
+  @@unique([nodeId, contentHash])
+  @@index([nodeId])
   @@map("screen_artifacts")
 }
 
 model ElementComment {
-  id             String @id @default(uuid())
+  id             String @id
   tenantId       String @default("local-default") @map("tenant_id")
   projectId      String @map("project_id")
   nodeId         String @map("node_id")
   elementFfId    String @map("element_ff_id")
-  author         String @default("designer")
+  author         String
   content        String
-  domHash        String @default("") @map("dom_hash")
+  domHash        String @map("dom_hash")
   artifactSha256 String @default("") @map("artifact_sha256")
   anchorKind     String @default("html_element") @map("anchor_kind")
   anchorStatus   String @default("active") @map("anchor_status")
   createdAt      BigInt @map("created_at")
   updatedAt      BigInt @map("updated_at")
 
-  @@index([tenantId, projectId, nodeId])
+  projects Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([tenantId, projectId, nodeId, anchorKind, artifactSha256], map: "idx_element_comments_anchor_sha")
+  @@index([tenantId, projectId, nodeId], map: "idx_element_comments_scope")
   @@map("element_comments")
 }
 
 model ScreenFixture {
-  id             String  @id @default(uuid())
+  id             String  @id
   tenantId       String  @default("local-default") @map("tenant_id")
   projectId      String  @map("project_id")
   nodeId         String  @map("node_id")
-  variant        String  @default("default")
+  variant        String
   payloadJson    String  @default("{}") @map("payload_json")
   isDefault      Int     @default(0) @map("is_default")
   presetKey      String? @map("preset_key")
@@ -474,33 +564,39 @@ model ScreenFixture {
   createdAt      BigInt  @map("created_at")
   updatedAt      BigInt  @map("updated_at")
 
-  @@unique([projectId, nodeId, variant])
-  @@index([tenantId, projectId, nodeId])
+  projects          Project            @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  flowNodeSubstates FlowNodeSubstate[]
+
+  @@unique([tenantId, projectId, nodeId, variant], map: "sqlite_autoindex_screen_fixtures_2")
+  @@index([tenantId, projectId, nodeId], map: "idx_screen_fixtures_scope")
   @@map("screen_fixtures")
 }
 
 model NodeChatSession {
-  id                String  @id @default(uuid())
+  id                String  @id
   tenantId          String  @default("local-default") @map("tenant_id")
   projectId         String  @map("project_id")
   nodeId            String  @map("node_id")
   chatSessionId     String  @map("chat_session_id")
   compositeScopeKey String  @default("") @map("composite_scope_key")
-  title             String  @default("Node Thread")
+  title             String  @default("")
   status            String  @default("ACTIVE")
   unreadCount       Int     @default(0) @map("unread_count")
   lastMessageId     String? @map("last_message_id")
   createdAt         BigInt  @map("created_at")
   updatedAt         BigInt  @map("updated_at")
 
-  @@unique([projectId, nodeId, chatSessionId])
-  @@index([tenantId, projectId])
-  @@index([tenantId, compositeScopeKey])
+  chatSessions ChatSession @relation(fields: [chatSessionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  projects     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([projectId, nodeId, chatSessionId], map: "sqlite_autoindex_node_chat_sessions_2")
+  @@index([tenantId, compositeScopeKey], map: "idx_node_chat_sessions_scope")
+  @@index([tenantId, projectId, nodeId], map: "idx_node_chat_sessions_lookup")
   @@map("node_chat_sessions")
 }
 
 model NodeExecutionJob {
-  id                  String  @id @default(uuid())
+  id                  String  @id
   tenantId            String  @default("local-default") @map("tenant_id")
   projectId           String  @map("project_id")
   sessionId           String  @map("session_id")
@@ -508,7 +604,7 @@ model NodeExecutionJob {
   compositeScopeKey   String  @default("") @map("composite_scope_key")
   daemonNonce         String  @default("") @map("daemon_nonce")
   status              String  @default("QUEUED")
-  fencingToken        Int     @map("fencing_token")
+  fencingToken        Int     @default(1) @map("fencing_token")
   priority            Int     @default(10)
   leaseOwner          String? @map("lease_owner")
   staleAfterTimestamp BigInt? @map("stale_after_timestamp")
@@ -518,14 +614,18 @@ model NodeExecutionJob {
   completedAt         BigInt? @map("completed_at")
   updatedAt           BigInt  @default(0) @map("updated_at")
 
-  @@index([projectId, nodeId, status])
-  @@index([status, staleAfterTimestamp])
-  @@index([tenantId, compositeScopeKey])
+  chatSessions    ChatSession      @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  projects        Project          @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  executionEvents ExecutionEvent[]
+
+  @@index([tenantId, compositeScopeKey], map: "idx_node_jobs_scope")
+  @@index([projectId, nodeId, status], map: "idx_node_jobs_node")
+  @@index([projectId, status], map: "idx_node_jobs_status")
   @@map("node_execution_jobs")
 }
 
 model ExecutionEvent {
-  id                String @id @default(uuid())
+  id                String @id
   tenantId          String @default("local-default") @map("tenant_id")
   projectId         String @map("project_id")
   jobId             String @map("job_id")
@@ -537,10 +637,13 @@ model ExecutionEvent {
   projectSeq        Int?   @map("project_seq")
   createdAt         BigInt @map("created_at")
 
-  @@unique([projectId, projectSeq])
-  @@index([tenantId, projectId, jobId, seqNo])
-  @@index([tenantId, projectId, compositeScopeKey, projectSeq])
-  @@index([projectId, nodeId, createdAt])
+  nodeExecutionJobs NodeExecutionJob @relation(fields: [jobId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  projects          Project          @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([projectId, projectSeq], map: "idx_execution_events_project_seq", where: raw("ON execution_events(project_id, project_seq) WHERE project_seq IS NOT NULL"))
+  @@index([tenantId, projectId, compositeScopeKey, projectSeq], map: "idx_execution_events_scope")
+  @@index([tenantId, projectId, createdAt], map: "idx_execution_events_project")
+  @@index([jobId, seqNo], map: "idx_execution_events_job")
   @@map("execution_events")
 }
 
@@ -549,26 +652,40 @@ model ExecutionEvent {
 // ============================================================================
 
 model ChatSession {
-  id                  String  @id @default(uuid())
+  id                  String  @id
   tenantId            String  @default("local-default") @map("tenant_id")
   projectId           String  @map("project_id")
   title               String
-  modelProvider       String  @default("gemini") @map("model_provider")
+  modelProvider       String  @default("default") @map("model_provider")
   archivedAt          BigInt? @map("archived_at")
   forkedFromSessionId String? @map("forked_from_session_id")
   forkedFromMessageId String? @map("forked_from_message_id")
-  createdAt           BigInt  @map("created_at")
-  updatedAt           BigInt  @map("updated_at")
+  isPinned            Int     @default(0) @map("is_pinned")
+  sessionScope        String  @default("project") @map("session_scope")
+  createdAt           BigInt  @default(dbgenerated("strftime('%s', 'now') * 1000")) @map("created_at")
+  updatedAt           BigInt  @default(dbgenerated("strftime('%s', 'now') * 1000")) @map("updated_at")
 
   messages ChatMessage[]
 
-  @@index([projectId, createdAt])
+  chat_messages_chat_sessions_forked_from_message_idTochat_messages ChatMessage?            @relation("chat_sessions_to_chat_messages_via_forked_from_message_id", fields: [forkedFromMessageId], references: [id], onUpdate: NoAction)
+  chatSessions                                                      ChatSession?            @relation("chat_sessions_to_chat_sessions_via_forked_from_session_id", fields: [forkedFromSessionId], references: [id], onUpdate: NoAction)
+  projects                                                          Project                 @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  nodeChatSessions                                                  NodeChatSession[]
+  nodeExecutionJobs                                                 NodeExecutionJob[]
+  chatSessionViaForkedfromsessionid                                 ChatSession[]           @relation("chat_sessions_to_chat_sessions_via_forked_from_session_id")
+  chatMessageNodeScopes                                             ChatMessageNodeScope[]
+  chatArtifactSnapshots                                             ChatArtifactSnapshot[]
+  casAttachments                                                    CasAttachment[]
+  casCommandIdempotencys                                            CasCommandIdempotency[]
+
   @@index([forkedFromSessionId, forkedFromMessageId], map: "idx_chat_sessions_forked_from")
+  @@index([projectId, updatedAt(sort: Desc)], map: "idx_chat_sessions_project")
+  @@index([projectId], map: "chat_sessions_project_idx")
   @@map("chat_sessions")
 }
 
 model ChatMessage {
-  id              String  @id @default(uuid())
+  id              String  @id
   tenantId        String  @default("local-default") @map("tenant_id")
   sessionId       String  @map("session_id")
   role            String
@@ -578,17 +695,21 @@ model ChatMessage {
   seqNo           BigInt? @map("seq_no")
   createdAt       BigInt  @map("created_at")
 
-  session   ChatSession            @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  session   ChatSession            @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   scopes    ChatMessageNodeScope[]
   snapshots ChatArtifactSnapshot[]
 
-  @@index([sessionId, createdAt])
-  @@index([sessionId, seqNo], map: "idx_chat_messages_session_seq")
+  chatMessages                      ChatMessage?  @relation("chat_messages_to_chat_messages_via_parent_message_id", fields: [parentMessageId], references: [id], onUpdate: NoAction)
+  chatSessionViaForkedfrommessageid ChatSession[] @relation("chat_sessions_to_chat_messages_via_forked_from_message_id")
+  chatMessageViaParentmessageid     ChatMessage[] @relation("chat_messages_to_chat_messages_via_parent_message_id")
+
+  @@unique([sessionId, seqNo], map: "idx_chat_messages_session_seq", where: raw("seq\n    ON chat_messages(session_id, seq_no) WHERE seq_no IS NOT NULL"))
+  @@index([sessionId, createdAt], map: "idx_chat_messages_session")
   @@map("chat_messages")
 }
 
 model ChatMessageNodeScope {
-  id                String @id @default(uuid())
+  id                String @id
   tenantId          String @default("local-default") @map("tenant_id")
   messageId         String @map("message_id")
   projectId         String @map("project_id")
@@ -597,16 +718,19 @@ model ChatMessageNodeScope {
   compositeScopeKey String @map("composite_scope_key")
   createdAt         BigInt @map("created_at")
 
-  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@unique([messageId, nodeId])
-  @@index([compositeScopeKey, createdAt])
-  @@index([projectId, nodeId])
+  chatSessions ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  projects     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([messageId, nodeId], map: "sqlite_autoindex_chat_message_node_scopes_2")
+  @@index([projectId, nodeId], map: "idx_chat_node_scopes_proj_node")
+  @@index([compositeScopeKey], map: "idx_chat_node_scopes_key")
   @@map("chat_message_node_scopes")
 }
 
 model ChatArtifactSnapshot {
-  id               String  @id @default(uuid())
+  id               String  @id
   tenantId         String  @default("local-default") @map("tenant_id")
   projectId        String  @map("project_id")
   sessionId        String  @map("session_id")
@@ -614,22 +738,30 @@ model ChatArtifactSnapshot {
   nodeId           String? @map("node_id")
   proposalId       String? @map("proposal_id")
   parentSnapshotId String? @map("parent_snapshot_id")
-  artifactType     String  @map("artifact_type")
+  artifactType     String  @default("html_state") @map("artifact_type")
   contentHash      String  @map("content_hash")
   manifestJson     String  @map("manifest_json")
   nodeSnapshotJson String  @default("{}") @map("node_snapshot_json")
   createdAt        BigInt  @map("created_at")
 
-  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@index([projectId, sessionId, messageId])
-  @@index([proposalId], map: "idx_artifact_snapshots_proposal")
+  chatArtifactSnapshots                   ChatArtifactSnapshot?  @relation("chat_artifact_snapshots_to_chat_artifact_snapshots_via_parent_snapshot_id", fields: [parentSnapshotId], references: [id], onUpdate: NoAction)
+  changeProposals                         ChangeProposal?        @relation(fields: [proposalId], references: [id], onUpdate: NoAction)
+  chatSessions                            ChatSession            @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  projects                                Project                @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  chatArtifactSnapshotViaParentsnapshotid ChatArtifactSnapshot[] @relation("chat_artifact_snapshots_to_chat_artifact_snapshots_via_parent_snapshot_id")
+  versionSnapshots                        VersionSnapshot[]
+
   @@index([parentSnapshotId], map: "idx_artifact_snapshots_parent")
+  @@index([proposalId], map: "idx_artifact_snapshots_proposal")
+  @@index([projectId, nodeId], map: "idx_artifact_snapshots_proj")
+  @@index([messageId], map: "idx_artifact_snapshots_msg")
   @@map("chat_artifact_snapshots")
 }
 
 model AgentSetting {
-  id             String  @id @default(uuid())
+  id             String  @id
   tenantId       String  @default("local-default") @map("tenant_id")
   projectId      String? @map("project_id")
   providerId     String  @map("provider_id")
@@ -644,13 +776,16 @@ model AgentSetting {
   createdAt      BigInt  @map("created_at")
   updatedAt      BigInt  @map("updated_at")
 
-  @@index([tenantId])
-  @@index([tenantId, projectId])
+  projects Project? @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([tenantId, providerId], map: "idx_agent_settings_global_unique", where: raw("e\n    ON agent_settings(tenant_id, provider_id) WHERE project_id IS NULL"))
+  @@unique([tenantId, projectId, providerId], map: "sqlite_autoindex_agent_settings_2")
+  @@index([tenantId, projectId], map: "idx_agent_settings_tenant")
   @@map("agent_settings")
 }
 
 model McpServer {
-  id               String  @id @default(uuid())
+  id               String  @id
   tenantId         String  @default("local-default") @map("tenant_id")
   projectId        String? @map("project_id")
   serverSlug       String  @map("server_slug")
@@ -664,8 +799,11 @@ model McpServer {
   createdAt        BigInt  @map("created_at")
   updatedAt        BigInt  @map("updated_at")
 
-  @@index([tenantId])
-  @@index([tenantId, projectId])
+  projects Project? @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([tenantId, serverSlug], map: "idx_mcp_servers_global_unique", where: raw("e\n    ON mcp_servers(tenant_id, server_slug) WHERE project_id IS NULL"))
+  @@unique([tenantId, projectId, serverSlug], map: "sqlite_autoindex_mcp_servers_2")
+  @@index([tenantId, projectId], map: "idx_mcp_servers_tenant")
   @@map("mcp_servers")
 }
 
@@ -674,7 +812,7 @@ model McpServer {
 // ============================================================================
 
 model ChangeProposal {
-  id                   String   @id @default(uuid())
+  id                   String   @id
   tenantId             String   @default("local-default") @map("tenant_id")
   projectId            String   @map("project_id")
   specKey              String   @map("spec_key")
@@ -691,7 +829,7 @@ model ChangeProposal {
   description          String   @default("")
   filesJson            String   @default("[]") @map("files_json")
   diffContent          String   @map("diff_content")
-  status               String   @default("PENDING")
+  status               String   @default("pending")
   validationStatus     String   @default("unverified") @map("validation_status")
   validationChecksJson String   @default("[]") @map("validation_checks_json")
   createdAt            DateTime @default(now()) @map("created_at")
@@ -701,8 +839,12 @@ model ChangeProposal {
   gateReceipts ProposalGateReceipt[]
   tradeoffs    ProposalTradeoff[]
 
-  @@index([projectId, updatedAt])
-  @@index([projectId, nodeId])
+  projects              Project                @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  chatArtifactSnapshots ChatArtifactSnapshot[]
+  versionSnapshots      VersionSnapshot[]
+
+  @@index([projectId, nodeId], map: "idx_change_proposals_project_node")
+  @@index([projectId, updatedAt], map: "change_proposals_project_updated_idx")
   @@map("change_proposals")
 }
 
@@ -712,34 +854,38 @@ model ProposalTargetNode {
   projectId  String @map("project_id")
   nodeId     String @map("node_id")
 
-  proposal ChangeProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  proposal  ChangeProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  flowNodes FlowNode       @relation(fields: [nodeId, tenantId, projectId], references: [id, tenantId, projectId], onDelete: Cascade, onUpdate: NoAction)
+  projects  Project        @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@id([proposalId, nodeId])
-  @@index([tenantId, projectId, nodeId])
+  @@index([tenantId, projectId, nodeId], map: "idx_proposal_target_nodes_lookup")
   @@map("proposal_target_nodes")
 }
 
 model ProposalGateReceipt {
-  id                 String @id @default(uuid())
-  tenantId           String @default("local-default") @map("tenant_id")
-  projectId          String @map("project_id")
-  proposalId         String @map("proposal_id")
-  diffSha256         String @map("diff_sha256")
-  constraintsSha256  String @map("constraints_sha256")
+  id                  String @id
+  tenantId            String @default("local-default") @map("tenant_id")
+  projectId           String @map("project_id")
+  proposalId          String @map("proposal_id")
+  diffSha256          String @map("diff_sha256")
+  constraintsSha256   String @map("constraints_sha256")
   workspaceHeadSha256 String @map("workspace_head_sha256")
-  checksJson         String @default("[]") @map("checks_json")
-  exitCode           Int    @map("exit_code")
-  receiptHmac        String @map("receipt_hmac")
-  createdAt          String @map("created_at")
+  checksJson          String @default("[]") @map("checks_json")
+  exitCode            Int    @map("exit_code")
+  receiptHmac         String @map("receipt_hmac")
+  createdAt           String @map("created_at")
 
-  proposal ChangeProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  proposal ChangeProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@index([proposalId, createdAt])
+  projects Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([proposalId, createdAt(sort: Desc)], map: "idx_proposal_gate_receipts_proposal")
   @@map("proposal_gate_receipts")
 }
 
 model ProposalTradeoff {
-  id               String  @id @default(uuid())
+  id               String  @id
   tenantId         String  @default("local-default") @map("tenant_id")
   projectId        String  @map("project_id")
   proposalId       String  @map("proposal_id")
@@ -754,15 +900,17 @@ model ProposalTradeoff {
   decidedAt        String? @map("decided_at")
   createdAt        String  @map("created_at")
 
-  proposal ChangeProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  proposal ChangeProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@unique([proposalId, badgeIndex])
-  @@index([proposalId, badgeIndex])
+  projects Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([proposalId, badgeIndex], map: "sqlite_autoindex_proposal_tradeoffs_2")
+  @@index([proposalId, badgeIndex], map: "idx_proposal_tradeoffs_proposal")
   @@map("proposal_tradeoffs")
 }
 
 model VersionSnapshot {
-  id                     String   @id @default(uuid())
+  id                     String   @id
   tenantId               String   @default("local-default") @map("tenant_id")
   projectId              String   @map("project_id")
   snapshotTag            String   @map("snapshot_tag")
@@ -779,27 +927,39 @@ model VersionSnapshot {
   createdAt              DateTime @default(now()) @map("created_at")
   updatedAt              DateTime @default(now()) @map("updated_at")
 
-  @@index([projectId, createdAt])
-  @@index([proposalId], map: "idx_version_snapshots_proposal")
+  chatArtifactSnapshots              ChatArtifactSnapshot? @relation(fields: [chatArtifactSnapshotId], references: [id], onUpdate: NoAction)
+  versionSnapshots                   VersionSnapshot?      @relation("version_snapshots_to_version_snapshots_via_parent_snapshot_id", fields: [parentSnapshotId], references: [id], onUpdate: NoAction)
+  changeProposals                    ChangeProposal?       @relation(fields: [proposalId], references: [id], onUpdate: NoAction)
+  projects                           Project               @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  versionSnapshotViaParentsnapshotid VersionSnapshot[]     @relation("version_snapshots_to_version_snapshots_via_parent_snapshot_id")
+  githubPullRequests                 GithubPullRequest[]
+
+  @@unique([projectId, snapshotTag], map: "sqlite_autoindex_version_snapshots_2")
   @@index([parentSnapshotId], map: "idx_version_snapshots_parent")
+  @@index([proposalId], map: "idx_version_snapshots_proposal")
+  @@index([projectId, createdAt], map: "version_snapshots_project_created_idx")
   @@map("version_snapshots")
 }
 
 model GithubPullRequest {
-  id                     String   @id @default(uuid())
-  tenantId               String   @default("local-default") @map("tenant_id")
-  projectId              String   @map("project_id")
-  prNumber               Int      @map("pr_number")
-  branchName             String   @map("branch_name")
-  title                  String
-  prUrl                  String   @default("") @map("pr_url")
-  status                 String   @default("OPEN")
-  snapshotId             String?  @map("snapshot_id")
-  handoffManifestSha256  String   @default("") @map("handoff_manifest_sha256")
-  visualDiffSummaryJson  String   @default("{}") @map("visual_diff_summary_json")
-  createdAt              DateTime @default(now()) @map("created_at")
-  updatedAt              DateTime @default(now()) @map("updated_at")
+  id                    String   @id
+  tenantId              String   @default("local-default") @map("tenant_id")
+  projectId             String   @map("project_id")
+  prNumber              Int      @map("pr_number")
+  branchName            String   @map("branch_name")
+  title                 String
+  prUrl                 String   @default("") @map("pr_url")
+  status                String
+  snapshotId            String?  @map("snapshot_id")
+  handoffManifestSha256 String   @default("") @map("handoff_manifest_sha256")
+  visualDiffSummaryJson String   @default("{}") @map("visual_diff_summary_json")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @default(now()) @map("updated_at")
 
+  versionSnapshots VersionSnapshot? @relation(fields: [snapshotId], references: [id], onUpdate: NoAction)
+  projects         Project          @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([projectId, prNumber], map: "sqlite_autoindex_github_pull_requests_2")
   @@index([snapshotId], map: "idx_github_prs_snapshot")
   @@map("github_pull_requests")
 }
@@ -809,10 +969,10 @@ model GithubPullRequest {
 // ============================================================================
 
 model PresentationDeck {
-  id                  String  @id @default(uuid())
+  id                  String  @id
   projectId           String  @map("project_id")
   title               String
-  themePreset         String  @default("DEFAULT") @map("theme_preset")
+  themePreset         String  @map("theme_preset")
   aspectRatio         String  @default("16:9") @map("aspect_ratio")
   deckProtocolVersion Int     @default(1) @map("deck_protocol_version")
   deckMode            String  @default("multi-page") @map("deck_mode")
@@ -823,17 +983,19 @@ model PresentationDeck {
 
   slides DeckSlide[]
 
-  @@index([projectId])
+  projects Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
   @@index([projectId, revision], map: "idx_presentation_decks_project_rev")
+  @@index([projectId])
   @@map("presentation_decks")
 }
 
 model DeckSlide {
-  id            String  @id @default(uuid())
+  id            String  @id
   deckId        String  @map("deck_id")
-  slideUid      String? @unique(map: "deck_slides_slide_uid_key") @map("slide_uid")
+  slideUid      String? @unique @map("slide_uid")
   slideIndex    Int     @map("slide_index")
-  layoutKind    String  @default("STANDARD") @map("layout_kind")
+  layoutKind    String  @map("layout_kind")
   htmlPath      String  @map("html_path")
   contentSha256 String  @map("content_sha256")
   speakerNotes  String  @default("") @map("speaker_notes")
@@ -842,15 +1004,16 @@ model DeckSlide {
   revision      Int     @default(0)
   updatedAt     BigInt  @map("updated_at")
 
-  deck         PresentationDeck @relation(fields: [deckId], references: [id], onDelete: Cascade)
+  deck         PresentationDeck @relation(fields: [deckId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   wordingSlots WordingSlot[]
 
   @@unique([deckId, slideIndex])
+  @@index([deckId])
   @@map("deck_slides")
 }
 
 model WordingSlot {
-  id             String @id @default(uuid())
+  id             String @id
   slideId        String @map("slide_id")
   ffId           String @map("ff_id")
   slotLabel      String @map("slot_label")
@@ -862,9 +1025,10 @@ model WordingSlot {
   astRevision    Int    @default(0) @map("ast_revision")
   updatedAt      BigInt @map("updated_at")
 
-  slide DeckSlide @relation(fields: [slideId], references: [id], onDelete: Cascade)
+  slide DeckSlide @relation(fields: [slideId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@unique([slideId, ffId])
+  @@index([slideId])
   @@map("wording_slots")
 }
 
@@ -873,12 +1037,12 @@ model WordingSlot {
 // ============================================================================
 
 model SkillPlugin {
-  id                     String  @id @default(uuid())
+  id                     String  @id
   tenantId               String  @default("local-default") @map("tenant_id")
   projectId              String  @map("project_id")
   pluginSlug             String  @map("plugin_slug")
   version                String
-  lifecycleState         String  @default("DISCOVERED") @map("lifecycle_state")
+  lifecycleState         String  @map("lifecycle_state")
   sourceType             String  @default("local") @map("source_type")
   sourceRepoUrl          String  @map("source_repo_url")
   upstreamRepoUrl        String? @map("upstream_repo_url")
@@ -899,10 +1063,13 @@ model SkillPlugin {
   quarantineReason       String? @map("quarantine_reason")
   updatedAt              BigInt  @map("updated_at")
 
+  projects            Project              @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  pluginCronSchedules PluginCronSchedule[]
+
+  @@unique([tenantId, projectId, pluginSlug], map: "uq_skill_plugins_active_slug", where: raw("IQUE INDEX uq_skill_plugins_active_slug\n    ON skill_plugins(tenant_id, project_id, plugin_slug)\n    WHERE lifecycle_state = 'ACTIVE'"))
   @@unique([tenantId, projectId, pluginSlug, version], map: "uq_skill_plugins_scope_slug_ver")
-  @@unique([tenantId, projectId, pluginSlug], where: { lifecycleState: "ACTIVE" }, map: "uq_skill_plugins_active_slug")
+  @@index([tenantId, projectId, lifecycleState], map: "idx_skill_plugins_tenant_project")
   @@index([projectId])
-  @@index([tenantId, projectId, lifecycleState])
   @@map("skill_plugins")
 }
 
@@ -922,28 +1089,31 @@ model KnowledgeCard {
   decisionReason String? @map("decision_reason")
   createdAt      BigInt  @map("created_at")
   acceptedAt     BigInt? @map("accepted_at")
+  appliedCount   Int     @default(0) @map("applied_count")
+  projects       Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@id([tenantId, projectId, id])
-  @@unique([tenantId, projectId, idempotencyKey], where: { idempotencyKey: { not: null } }, map: "uq_knowledge_cards_idempotency")
-  @@unique([tenantId, projectId, contentSha256], where: { status: { not: "REJECTED" } }, map: "uq_knowledge_cards_active_hash")
-  @@index([tenantId, projectId, status, createdAt, id])
+  @@unique([tenantId, projectId, contentSha256], map: "uq_knowledge_cards_active_hash", where: raw("IQUE INDEX uq_knowledge_cards_active_hash\n    ON knowledge_cards(tenant_id, project_id, content_sha256)\n    WHERE status != 'REJECTED'"))
+  @@unique([tenantId, projectId, idempotencyKey], map: "uq_knowledge_cards_idempotency", where: raw("IQUE INDEX uq_knowledge_cards_idempotency\n    ON knowledge_cards(tenant_id, project_id, idempotency_key)\n    WHERE idempotency_key IS NOT NULL"))
+  @@index([tenantId, projectId, status, createdAt, id], map: "idx_knowledge_cards_scope_status")
   @@map("knowledge_cards")
 }
 
 model LearnConsumedNonce {
-  tenantId   String @default("local-default") @map("tenant_id")
-  projectId  String @map("project_id")
+  tenantId   String  @default("local-default") @map("tenant_id")
+  projectId  String  @map("project_id")
   nonce      String
-  expiresAtS BigInt @map("expires_at_s")
-  consumedAt BigInt @map("consumed_at")
+  expiresAtS BigInt  @map("expires_at_s")
+  consumedAt BigInt  @map("consumed_at")
+  projects   Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@id([tenantId, projectId, nonce])
-  @@index([expiresAtS])
+  @@index([expiresAtS], map: "idx_learn_consumed_nonces_expiry")
   @@map("learn_consumed_nonces")
 }
 
 model PluginCronSchedule {
-  id                  String  @id @default(uuid())
+  id                  String  @id
   tenantId            String  @default("local-default") @map("tenant_id")
   projectId           String  @map("project_id")
   pluginId            String  @map("plugin_id")
@@ -961,8 +1131,11 @@ model PluginCronSchedule {
   lastErrorMessage    String? @map("last_error_message")
   updatedAt           BigInt  @map("updated_at")
 
+  skillPlugins SkillPlugin @relation(fields: [pluginId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  projects     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
   @@unique([tenantId, projectId, pluginId], map: "uq_plugin_cron_schedules_scope_plugin")
-  @@index([syncStatus, staleAfterTimestamp, nextRetryAt])
+  @@index([syncStatus, staleAfterTimestamp, nextRetryAt], map: "idx_plugin_cron_schedules_lease")
   @@map("plugin_cron_schedules")
 }
 
@@ -980,8 +1153,8 @@ model DaemonSession {
   createdAt   BigInt  @map("created_at")
   revokedAt   BigInt? @map("revoked_at")
 
-  @@index([expiresAt])
-  @@index([tenantId, userId])
+  @@index([tenantId, userId], map: "idx_daemon_sessions_tenant_user")
+  @@index([expiresAt], map: "idx_daemon_sessions_expires_at")
   @@map("daemon_sessions")
 }
 
@@ -991,12 +1164,12 @@ model DaemonReplayNonce {
   expiresAt   BigInt @map("expires_at")
   seenAt      BigInt @map("seen_at")
 
-  @@index([expiresAt])
+  @@index([expiresAt], map: "idx_daemon_replay_nonces_expires_at")
   @@map("daemon_replay_nonces")
 }
 
 model WorkspaceSyncIntent {
-  id             String  @id @default(uuid())
+  id             String  @id
   tenantId       String  @default("local-default") @map("tenant_id")
   projectId      String  @map("project_id")
   intentKind     String  @map("intent_kind")
@@ -1007,10 +1180,10 @@ model WorkspaceSyncIntent {
   createdAt      BigInt  @map("created_at")
   updatedAt      BigInt  @map("updated_at")
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@index([projectId, state, createdAt])
-  @@index([tenantId, updatedAt])
+  @@index([tenantId, updatedAt(sort: Desc)], map: "idx_workspace_sync_intents_tenant")
+  @@index([projectId, state, createdAt(sort: Desc)], map: "idx_workspace_sync_intents_project_state")
   @@map("workspace_sync_intents")
 }
 
@@ -1026,30 +1199,31 @@ model IdempotencyRecord {
   expiresAt        BigInt  @map("expires_at")
 
   @@id([tenantId, actorId, idempotencyKey])
-  @@index([expiresAt])
+  @@index([expiresAt], map: "idx_idempotency_records_expires_at")
   @@map("idempotency_records")
 }
 
+/// Allowed fileExt values (V44): csv, tsv, xlsx, fig, pdf, png, svg, txt, md
 model CasBlob {
-  sha256         String   @id
-  tenantId       String   @default("local-default") @map("tenant_id")
-  byteSize       BigInt   @map("byte_size")
-  mimeType       String   @map("mime_type")
-  fileExt        String   @map("file_ext")
-  storageRelpath String   @map("storage_relpath")
-  refCount       Int      @default(1) @map("ref_count")
-  gcLeaseUntil   BigInt   @default(0) @map("gc_lease_until")
-  createdAt      BigInt   @map("created_at")
+  sha256         String @id
+  tenantId       String @default("local-default") @map("tenant_id")
+  byteSize       BigInt @map("byte_size")
+  mimeType       String @map("mime_type")
+  fileExt        String @map("file_ext")
+  storageRelpath String @map("storage_relpath")
+  refCount       Int    @default(1) @map("ref_count")
+  gcLeaseUntil   BigInt @default(0) @map("gc_lease_until")
+  createdAt      BigInt @map("created_at")
 
-  attachments    CasAttachment[]
-  tenantUsages   TenantCasBlobUsage[]
+  attachments  CasAttachment[]
+  tenantUsages TenantCasBlobUsage[]
 
   @@index([gcLeaseUntil, refCount], map: "idx_cas_blobs_gc")
   @@map("cas_blobs")
 }
 
 model CasAttachment {
-  id         String  @id @default(uuid())
+  id         String  @id
   blobSha256 String  @map("blob_sha256")
   tenantId   String  @default("local-default") @map("tenant_id")
   projectId  String? @map("project_id")
@@ -1057,11 +1231,14 @@ model CasAttachment {
   filename   String
   createdAt  BigInt  @map("created_at")
 
-  blob              CasBlob                 @relation(fields: [blobSha256], references: [sha256], onDelete: Cascade)
+  blob              CasBlob                 @relation(fields: [blobSha256], references: [sha256], onDelete: Cascade, onUpdate: NoAction)
   idempotencyClaims CasCommandIdempotency[]
 
-  @@index([tenantId, sessionId, createdAt], map: "idx_cas_attachments_tenant_session")
+  chatSessions ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  projects     Project?    @relation(fields: [projectId], references: [id], onUpdate: NoAction)
+
   @@index([blobSha256], map: "idx_cas_attachments_blob")
+  @@index([tenantId, sessionId, createdAt], map: "idx_cas_attachments_tenant_session")
   @@map("cas_attachments")
 }
 
@@ -1071,14 +1248,14 @@ model TenantCasBlobUsage {
   byteSize        BigInt @map("byte_size")
   firstAttachedAt BigInt @map("first_attached_at")
 
-  blob CasBlob @relation(fields: [blobSha256], references: [sha256], onDelete: Cascade)
+  blob CasBlob @relation(fields: [blobSha256], references: [sha256], onDelete: Cascade, onUpdate: NoAction)
 
   @@id([tenantId, blobSha256])
   @@map("tenant_cas_blob_usage")
 }
 
 model CasUploadIngress {
-  id         String @id @default(uuid())
+  id         String @id
   tenantId   String @default("local-default") @map("tenant_id")
   sessionId  String @map("session_id")
   byteSize   BigInt @map("byte_size")
@@ -1089,7 +1266,7 @@ model CasUploadIngress {
 }
 
 model CasCommandIdempotency {
-  id             String @id @default(uuid())
+  id             String @id
   tenantId       String @default("local-default") @map("tenant_id")
   sessionId      String @map("session_id")
   idempotencyKey String @map("idempotency_key")
@@ -1098,15 +1275,17 @@ model CasCommandIdempotency {
   acceptedAt     BigInt @map("accepted_at")
   expiresAt      BigInt @map("expires_at")
 
-  attachment CasAttachment @relation(fields: [attachmentId], references: [id], onDelete: Cascade)
+  attachment CasAttachment @relation(fields: [attachmentId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@unique([tenantId, sessionId, idempotencyKey])
+  chatSessions ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([tenantId, sessionId, idempotencyKey], map: "sqlite_autoindex_cas_command_idempotency_2")
   @@index([tenantId, expiresAt], map: "idx_cas_cmd_idempotency_exp")
   @@map("cas_command_idempotency")
 }
 
 model VaultCommandIdempotency {
-  id             String @id @default(uuid())
+  id             String @id
   tenantId       String @default("local-default") @map("tenant_id")
   sessionId      String @map("session_id")
   idempotencyKey String @map("idempotency_key")
@@ -1116,13 +1295,13 @@ model VaultCommandIdempotency {
   acceptedAt     BigInt @map("accepted_at")
   expiresAt      BigInt @map("expires_at")
 
-  @@unique([tenantId, sessionId, idempotencyKey])
+  @@unique([tenantId, sessionId, idempotencyKey], map: "sqlite_autoindex_vault_command_idempotency_2")
   @@index([tenantId, expiresAt], map: "idx_vault_cmd_idempotency_exp")
   @@map("vault_command_idempotency")
 }
 
 model ContextAssemblyTelemetry {
-  id                       String  @id @default(uuid())
+  id                       String  @id
   tenantId                 String  @default("local-default") @map("tenant_id")
   projectId                String  @map("project_id")
   idempotencyKey           String? @map("idempotency_key")
@@ -1148,16 +1327,16 @@ model ContextAssemblyTelemetry {
   latencyMs                Int     @map("latency_ms")
   createdAt                BigInt  @map("created_at")
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@unique([tenantId, projectId, idempotencyKey], map: "uq_ctx_telemetry_idem")
-  @@index([projectId, portalId, createdAt, id], map: "idx_ctx_telemetry_proj_portal")
-  @@index([tenantId, projectId, createdAt, id], map: "idx_ctx_telemetry_tenant_proj")
+  @@unique([tenantId, projectId, idempotencyKey], map: "uq_ctx_telemetry_idem", where: raw("IQUE INDEX uq_ctx_telemetry_idem\n    ON context_assembly_telemetry(tenant_id, project_id, idempotency_key)\n    WHERE idempotency_key IS NOT NULL"))
+  @@index([tenantId, projectId, createdAt(sort: Desc), id(sort: Desc)], map: "idx_ctx_telemetry_tenant_proj")
+  @@index([projectId, portalId, createdAt(sort: Desc), id(sort: Desc)], map: "idx_ctx_telemetry_proj_portal")
   @@map("context_assembly_telemetry")
 }
 
 model ComponentPattern {
-  id                  String  @id @default(uuid())
+  id                  String  @id
   tenantId            String  @default("local-default") @map("tenant_id")
   projectId           String  @map("project_id")
   portalId            String  @map("portal_id")
@@ -1176,15 +1355,15 @@ model ComponentPattern {
   createdAt           BigInt  @map("created_at")
   updatedAt           BigInt  @map("updated_at")
 
-  project Project @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  project Project @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
 
-  @@unique([tenantId, projectId, portalId, patternSlug])
-  @@index([tenantId, projectId, portalId, updatedAt, id], map: "idx_component_patterns_proj_portal")
+  @@unique([tenantId, projectId, portalId, patternSlug], map: "sqlite_autoindex_component_patterns_2")
+  @@index([tenantId, projectId, portalId, updatedAt(sort: Desc), id(sort: Desc)], map: "idx_component_patterns_proj_portal")
   @@map("component_patterns")
 }
 
 model AppShellLock {
-  id              String @id @default(uuid())
+  id              String @id
   tenantId        String @default("local-default") @map("tenant_id")
   projectId       String @map("project_id")
   portalId        String @map("portal_id")
@@ -1196,15 +1375,15 @@ model AppShellLock {
   createdAt       BigInt @map("created_at")
   updatedAt       BigInt @map("updated_at")
 
-  project Project @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  project Project @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
 
-  @@unique([tenantId, projectId, portalId])
+  @@unique([tenantId, projectId, portalId], map: "sqlite_autoindex_app_shell_locks_2")
   @@index([tenantId, projectId, portalId], map: "idx_app_shell_locks_proj_portal")
   @@map("app_shell_locks")
 }
 
 model ScreenArtifactPatch {
-  id                String  @id @default(uuid())
+  id                String  @id
   tenantId          String  @default("local-default") @map("tenant_id")
   projectId         String  @map("project_id")
   screenId          String  @map("screen_id")
@@ -1220,15 +1399,15 @@ model ScreenArtifactPatch {
   lockedRuleJson    String? @map("locked_rule_json")
   createdAt         BigInt  @map("created_at")
 
-  project Project @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  project Project @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
 
-  @@unique([tenantId, projectId, screenId, astRevision])
-  @@index([tenantId, projectId, screenId, astRevision], map: "idx_screen_artifact_patches_proj_screen")
+  @@unique([tenantId, projectId, screenId, astRevision], map: "sqlite_autoindex_screen_artifact_patches_2")
+  @@index([tenantId, projectId, screenId, astRevision(sort: Desc)], map: "idx_screen_artifact_patches_proj_screen")
   @@map("screen_artifact_patches")
 }
 
 model SdiClarificationSession {
-  id                   String  @id @default(uuid())
+  id                   String  @id
   tenantId             String  @default("local-default") @map("tenant_id")
   projectId            String  @map("project_id")
   status               String  @default("clarifying")
@@ -1242,15 +1421,15 @@ model SdiClarificationSession {
   createdAt            BigInt  @map("created_at")
   updatedAt            BigInt  @map("updated_at")
 
-  project Project @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  project Project @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
 
-  @@unique([tenantId, projectId])
-  @@index([tenantId, projectId, updatedAt], map: "idx_sdi_clarification_sessions_proj")
+  @@unique([tenantId, projectId], map: "sqlite_autoindex_sdi_clarification_sessions_2")
+  @@index([tenantId, projectId, updatedAt(sort: Desc)], map: "idx_sdi_clarification_sessions_proj")
   @@map("sdi_clarification_sessions")
 }
 
 model UserSkillRegistry {
-  id                    String  @id @default(uuid())
+  id                    String  @id
   tenantId              String  @default("local-default") @map("tenant_id")
   projectId             String? @map("project_id")
   skillSlug             String  @map("skill_slug")
@@ -1261,16 +1440,16 @@ model UserSkillRegistry {
   skillMdPath           String  @map("skill_md_path")
   createdAt             BigInt  @map("created_at")
 
-  project Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@unique([tenantId, projectId, skillSlug])
-  @@unique([tenantId, skillSlug], where: { projectId: null }, map: "uq_user_skill_registry_tenant_global_slug")
-  @@index([tenantId, projectId, createdAt], map: "idx_user_skill_registry_tenant_project")
+  @@unique([tenantId, skillSlug], map: "uq_user_skill_registry_tenant_global_slug", where: raw("IQUE INDEX uq_user_skill_registry_tenant_global_slug\n    ON user_skill_registry(tenant_id, skill_slug)\n    WHERE project_id IS NULL"))
+  @@unique([tenantId, projectId, skillSlug], map: "sqlite_autoindex_user_skill_registry_2")
+  @@index([tenantId, projectId, createdAt(sort: Desc)], map: "idx_user_skill_registry_tenant_project")
   @@map("user_skill_registry")
 }
 
 model GateFailureLedger {
-  id                String  @id @default(uuid())
+  id                String  @id
   tenantId          String  @default("local-default") @map("tenant_id")
   projectId         String  @map("project_id")
   ruleId            String  @map("rule_id")
@@ -1282,15 +1461,15 @@ model GateFailureLedger {
   status            String  @default("ACCUMULATING")
   lastSeenAt        BigInt  @map("last_seen_at")
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@unique([tenantId, projectId, fingerprintSha256])
-  @@index([tenantId, projectId, status, lastSeenAt], map: "idx_gate_failure_ledger_scope_status")
+  @@unique([tenantId, projectId, fingerprintSha256], map: "sqlite_autoindex_gate_failure_ledger_2")
+  @@index([tenantId, projectId, status, lastSeenAt(sort: Desc)], map: "idx_gate_failure_ledger_scope_status")
   @@map("gate_failure_ledger")
 }
 
 model DecisionAuditLog {
-  id                   String  @id @default(uuid())
+  id                   String  @id
   tenantId             String  @default("local-default") @map("tenant_id")
   projectId            String  @map("project_id")
   cascadeStage         String  @map("cascade_stage")
@@ -1304,21 +1483,24 @@ model DecisionAuditLog {
   latencyMs            Int     @map("latency_ms")
   createdAt            BigInt  @map("created_at")
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@index([tenantId, projectId, createdAt], map: "idx_decision_audit_log_tenant_project")
+  @@index([tenantId, projectId, createdAt(sort: Desc)], map: "idx_decision_audit_log_tenant_project")
   @@map("decision_audit_log")
 }
 
 model FlowNodeSubstate {
-  nodeId       String @map("node_id")
-  projectId    String @map("project_id")
-  substate     String
-  fixtureId    String @map("fixture_id")
-  flowTier     String @default("PRIMARY") @map("flow_tier")
-  clusterId    String @default("cluster-1") @map("cluster_id")
-  severityBand String @default("LOW") @map("severity_band")
-  updatedAt    BigInt @map("updated_at")
+  nodeId         String        @map("node_id")
+  projectId      String        @map("project_id")
+  substate       String
+  fixtureId      String        @map("fixture_id")
+  flowTier       String        @default("PRIMARY") @map("flow_tier")
+  clusterId      String        @default("cluster-1") @map("cluster_id")
+  severityBand   String        @default("LOW") @map("severity_band")
+  updatedAt      Int           @map("updated_at")
+  screenFixtures ScreenFixture @relation(fields: [fixtureId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  projects       Project       @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  flowNodes      FlowNode      @relation(fields: [nodeId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@id([nodeId, substate])
   @@index([projectId, flowTier], map: "idx_flow_node_substates_project_tier")
@@ -1338,14 +1520,14 @@ model TelemetryOutbox {
   lastError    String? @map("last_error")
   createdAt    BigInt  @map("created_at")
 
-  @@index([status, nextRetryAt], map: "idx_telemetry_outbox_status_retry")
   @@index([createdAt], map: "idx_telemetry_outbox_created_at")
+  @@index([status, nextRetryAt], map: "idx_telemetry_outbox_status_retry")
   @@map("telemetry_outbox")
 }
 
 model LocalSupportTicket {
   id               String  @id
-  ticketCode       String  @unique @map("ticket_code")
+  ticketCode       String  @unique(map: "sqlite_autoindex_local_support_tickets_2") @map("ticket_code")
   installId        String  @map("install_id")
   channel          String
   category         String
@@ -1391,8 +1573,8 @@ model ModelRegistryProfile {
   enabled             Int    @default(1)
   updatedAt           BigInt @map("updated_at")
 
-  @@unique([tenantId, providerId, modelId])
-  @@index([tenantId, providerId, enabled, isDefault], map: "idx_model_registry_profiles_tenant_provider")
+  @@unique([tenantId, providerId, modelId], map: "sqlite_autoindex_model_registry_profiles_2")
+  @@index([tenantId, providerId, enabled, isDefault(sort: Desc)], map: "idx_model_registry_profiles_tenant_provider")
   @@map("model_registry_profiles")
 }
 
@@ -1410,15 +1592,15 @@ model StudioCorrectionSignal {
   firstSeenAt       BigInt  @map("first_seen_at")
   lastSeenAt        BigInt  @map("last_seen_at")
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@unique([tenantId, projectId, signatureKey])
-  @@index([tenantId, projectId, lastSeenAt], map: "idx_studio_correction_signals_tenant_project")
+  @@unique([tenantId, projectId, signatureKey], map: "sqlite_autoindex_studio_correction_signals_2")
+  @@index([tenantId, projectId, lastSeenAt(sort: Desc)], map: "idx_studio_correction_signals_tenant_project")
   @@map("studio_correction_signals")
 }
 
 model BrandProposalSnapshot {
-  id             String @id @default(uuid())
+  id             String @id
   tenantId       String @default("local-default") @map("tenant_id")
   projectId      String @map("project_id")
   proposalId     String @map("proposal_id")
@@ -1427,12 +1609,14 @@ model BrandProposalSnapshot {
   isSelected     Int    @default(0) @map("is_selected")
   createdAt      BigInt @map("created_at")
 
-  @@index([tenantId, projectId, createdAt], map: "idx_brand_proposal_snapshots_tenant_proj")
+  projects Project @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([tenantId, projectId, createdAt(sort: Desc)], map: "idx_brand_proposal_snapshots_tenant_proj")
   @@map("brand_proposal_snapshots")
 }
 
 model HeritageDesignPack {
-  id                    String @id @default(uuid())
+  id                    String @id
   tenantId              String @default("local-default") @map("tenant_id")
   name                  String
   sourceProjectId       String @map("source_project_id")
@@ -1443,12 +1627,12 @@ model HeritageDesignPack {
   themeModesJson        String @default("[]") @map("theme_modes_json")
   createdAt             BigInt @map("created_at")
 
-  @@index([tenantId, sourceProjectId, createdAt], map: "idx_heritage_design_packs_tenant_src")
+  @@index([tenantId, sourceProjectId, createdAt(sort: Desc)], map: "idx_heritage_design_packs_tenant_src")
   @@map("heritage_design_packs")
 }
 
 model HiddenSpecDocument {
-  id              String @id @default(uuid())
+  id              String @id
   tenantId        String @default("local-default") @map("tenant_id")
   projectId       String @map("project_id")
   specKey         String @map("spec_key")
@@ -1457,13 +1641,16 @@ model HiddenSpecDocument {
   contentMarkdown String @default("") @map("content_markdown")
   updatedAt       BigInt @map("updated_at")
 
-  @@unique([tenantId, projectId, specKey])
+  projects Project @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([tenantId, projectId, specKey], map: "sqlite_autoindex_hidden_spec_documents_2")
   @@index([tenantId, projectId, specKey], map: "idx_hidden_spec_documents_tenant_proj")
   @@map("hidden_spec_documents")
 }
 
 model QcGateRun {
-  id             String @id @default(uuid())
+  id             String @id
+  tenantId       String @default("local-default") @map("tenant_id")
   projectId      String @map("project_id")
   targetKind     String @map("target_kind")
   targetId       String @map("target_id")
@@ -1477,6 +1664,9 @@ model QcGateRun {
   autofixAttempt Int    @default(0) @map("autofix_attempt")
   createdAt      BigInt @map("created_at")
 
+  projects Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([tenantId, projectId, createdAt(sort: Desc)], map: "idx_qc_gate_runs_tenant_project")
   @@index([projectId, layoutSha1, createdAt], map: "idx_qc_gate_runs_cache")
   @@map("qc_gate_runs")
 }
@@ -1492,6 +1682,8 @@ model WorkerFileLease {
   expiresAt      BigInt @map("expires_at")
   released       Int    @default(0)
   createdAt      BigInt @map("created_at")
+
+  projects Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([projectId, released, expiresAt], map: "idx_worker_file_leases_active")
   @@map("worker_file_leases")
@@ -1511,22 +1703,27 @@ model FleetJuryVerdict {
   ledgerEntryId        String? @map("ledger_entry_id")
   createdAt            BigInt  @map("created_at")
 
+  projects Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
   @@index([projectId, createdAt], map: "idx_fleet_jury_project")
   @@map("fleet_jury_verdicts")
 }
 
 model McpToolPolicy {
-  toolName       String @id @map("tool_name")
+  tenantId       String @default("default") @map("tenant_id")
+  toolName       String @map("tool_name")
   permissionTier String @map("permission_tier")
   enabled        Int    @default(1)
   mcpCallable    Int    @default(1) @map("mcp_callable")
   updatedAt      BigInt @map("updated_at")
 
+  @@id([tenantId, toolName])
   @@map("mcp_tool_policies")
 }
 
 model McpExternalActivityLog {
   id             String  @id
+  tenantId       String  @default("default") @map("tenant_id")
   projectId      String? @map("project_id")
   actorKind      String  @map("actor_kind")
   hostClient     String  @map("host_client")
@@ -1540,12 +1737,14 @@ model McpExternalActivityLog {
   summary        String  @default("")
   createdAt      BigInt  @map("created_at")
 
-  @@index([createdAt], map: "idx_mcp_activity_created")
+  @@index([tenantId, createdAt(sort: Desc)], map: "idx_mcp_activity_tenant_created")
+  @@index([createdAt(sort: Desc)], map: "idx_mcp_activity_created")
   @@map("mcp_external_activity_logs")
 }
 
 model McpHostInstallBackup {
   id           String @id
+  tenantId     String @default("default") @map("tenant_id")
   hostId       String @map("host_id")
   configPath   String @map("config_path")
   backupPath   String @map("backup_path")
@@ -1554,6 +1753,7 @@ model McpHostInstallBackup {
   rolledBack   Int    @default(0) @map("rolled_back")
   createdAt    BigInt @map("created_at")
 
+  @@index([tenantId, createdAt(sort: Desc)], map: "idx_mcp_backups_tenant_created")
   @@map("mcp_host_install_backups")
 }
 
@@ -1574,13 +1774,15 @@ model CloudSupportTicket {
   channel              String  @default("cli")
   hostClient           String  @default("standalone") @map("host_client")
   appVersion           String  @default("0.1.0") @map("app_version")
-  idempotencyKey       String? @unique @map("idempotency_key")
+  idempotencyKey       String? @unique(map: "sqlite_autoindex_cloud_support_tickets_2") @map("idempotency_key")
   createdAt            BigInt  @map("created_at")
   updatedAt            BigInt  @map("updated_at")
 
-  @@index([status, priority, updatedAt], map: "idx_cloud_support_tickets_status_priority")
-  @@index([installId, createdAt], map: "idx_cloud_support_tickets_install_id")
+  cloudTicketReplys CloudTicketReply[]
+
   @@index([clusterId], map: "idx_cloud_support_tickets_cluster_id")
+  @@index([installId, createdAt], map: "idx_cloud_support_tickets_install_id")
+  @@index([status, priority, updatedAt], map: "idx_cloud_support_tickets_status_priority")
   @@map("cloud_support_tickets")
 }
 
@@ -1592,6 +1794,8 @@ model CloudTicketReply {
   bodySanitized  String @map("body_sanitized")
   syncedToClient Int    @default(0) @map("synced_to_client")
   createdAt      BigInt @map("created_at")
+
+  cloudSupportTickets CloudSupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([ticketId, createdAt], map: "idx_cloud_ticket_replies_ticket_id")
   @@map("cloud_ticket_replies")
@@ -1622,9 +1826,9 @@ model CloudTelemetryEvent {
   propertiesJson String  @default("{}") @map("properties_json")
   occurredAt     BigInt  @map("occurred_at")
 
-  @@index([occurredAt], map: "idx_cloud_telemetry_events_occurred_at")
-  @@index([installId, funnelStage, occurredAt], map: "idx_cloud_telemetry_events_install_stage")
   @@index([channel, hostClient], map: "idx_cloud_telemetry_events_channel_host")
+  @@index([installId, funnelStage, occurredAt], map: "idx_cloud_telemetry_events_install_stage")
+  @@index([occurredAt], map: "idx_cloud_telemetry_events_occurred_at")
   @@map("cloud_telemetry_events")
 }
 
@@ -1653,8 +1857,8 @@ model AdminAuditLog {
   detailsJson    String @default("{}") @map("details_json")
   createdAt      BigInt @map("created_at")
 
-  @@index([createdAt], map: "idx_admin_audit_logs_created_at")
   @@index([actorSubject, action, createdAt], map: "idx_admin_audit_logs_actor_action")
+  @@index([createdAt], map: "idx_admin_audit_logs_created_at")
   @@map("admin_audit_logs")
 }
 
@@ -1673,7 +1877,7 @@ model ExportBundleRun {
   pluginStatus           String @default("NOT_APPLICABLE") @map("plugin_status")
   createdAt              BigInt @map("created_at")
 
-  @@index([projectId, createdAt], map: "idx_export_bundle_runs_project_created")
+  @@index([tenantId, projectId, createdAt(sort: Desc)], map: "idx_export_bundle_runs_tenant_project_created")
   @@map("export_bundle_runs")
 }
 
@@ -1687,7 +1891,10 @@ model TournamentRun {
   generationEpoch       BigInt  @default(1) @map("generation_epoch")
   createdAt             BigInt  @map("created_at")
 
-  @@index([projectId, createdAt], map: "idx_tournament_runs_project_created")
+  projects           Project             @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  tournamentVariants TournamentVariant[]
+
+  @@index([projectId, createdAt(sort: Desc)], map: "idx_tournament_runs_project_created")
   @@map("tournament_runs")
 }
 
@@ -1701,6 +1908,8 @@ model TournamentVariant {
   rubricVerdict       String? @map("rubric_verdict")
   archived            Int     @default(0)
 
+  tournamentRuns TournamentRun @relation(fields: [runId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
   @@index([runId], map: "idx_tournament_variants_run")
   @@map("tournament_variants")
 }
@@ -1713,7 +1922,9 @@ model CreativeMemoryEvent {
   regressionPassed Int    @default(1) @map("regression_passed")
   createdAt        BigInt @map("created_at")
 
-  @@index([projectId, createdAt], map: "idx_creative_memory_events_project_created")
+  projects Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([projectId, createdAt(sort: Desc)], map: "idx_creative_memory_events_project_created")
   @@map("creative_memory_events")
 }
 
@@ -1732,7 +1943,7 @@ model CloudReleaseRollout {
   createdAt        BigInt @map("created_at")
   updatedAt        BigInt @map("updated_at")
 
-  @@index([channel, versionSeq], map: "idx_cloud_release_rollouts_channel_seq")
+  @@index([channel, versionSeq(sort: Desc)], map: "idx_cloud_release_rollouts_channel_seq")
   @@map("cloud_release_rollouts")
 }
 
@@ -1780,7 +1991,7 @@ model CloudSkillAdvisory {
   issuedBy        String  @map("issued_by")
   createdAt       BigInt  @map("created_at")
 
-  @@index([advisorySeq], map: "idx_cloud_skill_advisories_seq")
+  @@index([advisorySeq(sort: Desc)], map: "idx_cloud_skill_advisories_seq")
   @@map("cloud_skill_advisories")
 }
 
@@ -1796,7 +2007,7 @@ model CloudOfflineLicense {
   revoked     Int     @default(0)
   issuedBy    String  @map("issued_by")
 
-  @@index([cowokOrgId, issuedAt], map: "idx_cloud_offline_licenses_org")
+  @@index([cowokOrgId, issuedAt(sort: Desc)], map: "idx_cloud_offline_licenses_org")
   @@map("cloud_offline_licenses")
 }
 
@@ -1836,7 +2047,329 @@ model EvalBenchmarkRun {
   triggeredBy                 String  @default("workbench") @map("triggered_by")
   createdAt                   BigInt  @map("created_at")
 
-  @@index([tenantId, createdAt], map: "idx_eval_benchmark_runs_tenant_created")
-  @@index([tier, createdAt], map: "idx_eval_benchmark_runs_tier_created")
+  projects Project? @relation(fields: [projectId], references: [id], onUpdate: NoAction)
+
+  @@index([tier, createdAt(sort: Desc)], map: "idx_eval_benchmark_runs_tier_created")
+  @@index([tenantId, createdAt(sort: Desc)], map: "idx_eval_benchmark_runs_tenant_created")
   @@map("eval_benchmark_runs")
+}
+
+model ProjectCanvasTab {
+  tenantId    String @map("tenant_id")
+  projectId   String @map("project_id")
+  tabsJson    String @default("[]") @map("tabs_json")
+  activeTabId String @default("") @map("active_tab_id")
+  revision    Int    @default(1)
+  updatedAt   Int    @map("updated_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([tenantId, projectId])
+  @@index([projectId], map: "idx_project_canvas_tabs_project")
+  @@map("project_canvas_tabs")
+}
+
+model DashboardChartDraft {
+  tenantId     String @map("tenant_id")
+  projectId    String @map("project_id")
+  draftKey     String @map("draft_key")
+  snapshotJson String @map("snapshot_json")
+  revision     Int    @default(1)
+  updatedAt    Int    @map("updated_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([tenantId, projectId, draftKey])
+  @@index([projectId, updatedAt(sort: Desc)], map: "idx_dashboard_chart_drafts_project")
+  @@map("dashboard_chart_drafts")
+}
+
+model McpIdempotencyRecord {
+  tenantId       String @map("tenant_id")
+  idempotencyKey String @map("idempotency_key")
+  toolName       String @map("tool_name")
+  resultJson     String @map("result_json")
+  createdAt      BigInt @map("created_at")
+
+  @@id([tenantId, idempotencyKey, toolName])
+  @@index([createdAt(sort: Desc)], map: "idx_mcp_idempotency_created")
+  @@map("mcp_idempotency_records")
+}
+
+model ProjectUxPattern {
+  tenantId           String  @map("tenant_id")
+  projectId          String  @map("project_id")
+  patternsJson       String  @default("[]") @map("patterns_json")
+  selectedNavigation String  @default("") @map("selected_navigation")
+  revision           Int     @default(1)
+  lockedAt           BigInt? @map("locked_at")
+  updatedAt          BigInt  @map("updated_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([tenantId, projectId])
+  @@index([projectId], map: "idx_project_ux_patterns_project")
+  @@map("project_ux_patterns")
+}
+
+model CanvaImportJob {
+  id             String  @id
+  tenantId       String  @map("tenant_id")
+  projectId      String  @map("project_id")
+  idempotencyKey String  @map("idempotency_key")
+  externalJobId  String? @map("external_job_id")
+  designUrl      String? @map("design_url")
+  title          String
+  exportProfile  String  @map("export_profile")
+  artifactSha256 String  @map("artifact_sha256")
+  attemptCount   Int     @default(0) @map("attempt_count")
+  nextPollAt     BigInt  @default(0) @map("next_poll_at")
+  errorCode      String? @map("error_code")
+  status         String  @default("queued")
+  createdAt      BigInt  @map("created_at")
+  updatedAt      BigInt  @map("updated_at")
+
+  @@unique([tenantId, projectId, idempotencyKey], map: "sqlite_autoindex_canva_import_jobs_2")
+  @@index([tenantId, projectId], map: "idx_canva_import_jobs_tenant_project")
+  @@index([status, nextPollAt], map: "idx_canva_import_jobs_status_poll")
+  @@map("canva_import_jobs")
+}
+
+model DecisionEnginePref {
+  tenantId                   String  @map("tenant_id")
+  projectId                  String  @default("__global__") @map("project_id")
+  decisionMode               String  @default("local_only") @map("decision_mode")
+  selectedDecisionModel      String  @default("typesafe_jev") @map("selected_decision_model")
+  endpointOverride           String? @map("endpoint_override")
+  vaultSecretRef             String? @map("vault_secret_ref")
+  activeStatus               String  @default("local_only_offline") @map("active_status")
+  allowCrossProviderFailover Int     @default(0) @map("allow_cross_provider_failover")
+  updatedAt                  Int     @map("updated_at")
+
+  @@id([tenantId, projectId])
+  @@map("decision_engine_prefs")
+}
+
+model ByosAccount {
+  id                   String  @id
+  tenantId             String  @map("tenant_id")
+  providerId           String  @map("provider_id")
+  accountLabel         String  @map("account_label")
+  profileKey           String  @default("default") @map("profile_key")
+  profileIsolationMode String  @default("ISOLATED_HOME") @map("profile_isolation_mode")
+  authMethod           String  @map("auth_method")
+  credentialRef        String  @map("credential_ref")
+  isActive             Int     @default(0) @map("is_active")
+  switchPolicy         String  @default("manual_only") @map("switch_policy")
+  cooldownUntil        Int?    @map("cooldown_until")
+  lastErrorCode        String? @map("last_error_code")
+  createdAt            Int     @map("created_at")
+  updatedAt            Int     @map("updated_at")
+
+  @@unique([tenantId, providerId], map: "idx_byos_accounts_single_active", where: raw("IQUE INDEX idx_byos_accounts_single_active\n    ON byos_accounts(tenant_id, provider_id)\n    WHERE is_active = 1"))
+  @@unique([tenantId, providerId, profileKey], map: "sqlite_autoindex_byos_accounts_3")
+  @@unique([tenantId, providerId, accountLabel], map: "sqlite_autoindex_byos_accounts_2")
+  @@index([tenantId, providerId, isActive], map: "idx_byos_accounts_tenant_provider")
+  @@map("byos_accounts")
+}
+
+model HarnessPluginUsageEvent {
+  id               String @id
+  tenantId         String @map("tenant_id")
+  projectId        String @default("__global__") @map("project_id")
+  sessionId        String @map("session_id")
+  stageName        String @map("stage_name")
+  entityKind       String @map("entity_kind")
+  entityId         String @map("entity_id")
+  visibilityBucket String @map("visibility_bucket")
+  jitHitKind       String @map("jit_hit_kind")
+  appliedToOutput  Int    @default(0) @map("applied_to_output")
+  tokensIn         Int    @default(0) @map("tokens_in")
+  tokensOut        Int    @default(0) @map("tokens_out")
+  cachedTokens     Int    @default(0) @map("cached_tokens")
+  latencyMs        Int    @default(0) @map("latency_ms")
+  createdAt        Int    @map("created_at")
+
+  @@index([tenantId, projectId, entityKind, createdAt], map: "idx_harness_usage_proj_entity")
+  @@map("harness_plugin_usage_events")
+}
+
+model HarnessSessionDiagnostic {
+  sessionId           String @map("session_id")
+  tenantId            String @map("tenant_id")
+  projectId           String @map("project_id")
+  adapterKind         String @map("adapter_kind")
+  modelFamily         String @map("model_family")
+  decisionTierUsed    String @map("decision_tier_used")
+  totalTurns          Int    @default(0) @map("total_turns")
+  driftTurns          Int    @default(0) @map("drift_turns")
+  driftSteps          Int    @default(0) @map("drift_steps")
+  gropingCount        Int    @default(0) @map("groping_count")
+  userCorrectionTurns Int    @default(0) @map("user_correction_turns")
+  qcRetryCount        Int    @default(0) @map("qc_retry_count")
+  cacheHitRatioBp     Int    @default(0) @map("cache_hit_ratio_bp")
+  isStatelessCliProbe Int    @default(0) @map("is_stateless_cli_probe")
+  updatedAt           Int    @map("updated_at")
+
+  @@id([tenantId, projectId, sessionId])
+  @@map("harness_session_diagnostics")
+}
+
+model EvalCanaryExperiment {
+  experimentKey     String  @id @map("experiment_key")
+  tenantId          String  @default("default") @map("tenant_id")
+  treatmentVersion  String  @map("treatment_version")
+  controlVersion    String  @map("control_version")
+  canaryPercent     Int     @map("canary_percent")
+  cohortSampleCount Int     @default(0) @map("cohort_sample_count")
+  status            String
+  rollbackReason    String? @map("rollback_reason")
+  updatedAt         Int     @map("updated_at")
+
+  @@map("eval_canary_experiments")
+}
+
+model CloudActivityRollup {
+  id                String @id
+  tenantId          String @default("default") @map("tenant_id")
+  bucketStartMs     BigInt @map("bucket_start_ms")
+  granularity       String
+  installId         String @map("install_id")
+  authState         String @default("anonymous") @map("auth_state")
+  planTier          String @default("free") @map("plan_tier")
+  transactionType   String @map("transaction_type")
+  transactionsCount Int    @default(0) @map("transactions_count")
+  turnsCount        Int    @default(0) @map("turns_count")
+  activeDurationMs  BigInt @default(0) @map("active_duration_ms")
+  sessionsCount     Int    @default(0) @map("sessions_count")
+  errorCount        Int    @default(0) @map("error_count")
+  p95LatencyMs      Int    @default(0) @map("p95_latency_ms")
+  appVersion        String @default("0.1.0") @map("app_version")
+  hostClient        String @default("standalone") @map("host_client")
+  createdAt         BigInt @map("created_at")
+
+  @@index([transactionType, bucketStartMs], map: "idx_cloud_activity_tx_type_bucket")
+  @@index([installId, bucketStartMs], map: "idx_cloud_activity_install_bucket")
+  @@index([granularity, bucketStartMs], map: "idx_cloud_activity_bucket_granularity")
+  @@map("cloud_activity_rollups")
+}
+
+model EffectivePluginState {
+  id                  String  @id
+  tenantId            String  @default("default") @map("tenant_id")
+  workspaceId         String  @default("default") @map("workspace_id")
+  pluginId            String  @map("plugin_id")
+  sourceKind          String  @map("source_kind")
+  enabled             Int     @default(1)
+  quarantined         Int     @default(0)
+  quarantineReason    String? @map("quarantine_reason")
+  minLicenseTier      String  @default("FREE") @map("min_license_tier")
+  minWorkspaceRole    String  @default("EDITOR") @map("min_workspace_role")
+  allowedCommandsJson String  @default("[]") @map("allowed_commands_json")
+  pinnedCommitSha     String? @map("pinned_commit_sha")
+  updatedBy           String  @default("system") @map("updated_by")
+  updatedAt           BigInt  @map("updated_at")
+
+  @@unique([tenantId, workspaceId, pluginId], map: "sqlite_autoindex_effective_plugin_states_2")
+  @@index([tenantId, workspaceId, enabled, quarantined], map: "idx_effective_plugin_tenant_ws")
+  @@map("effective_plugin_states")
+}
+
+model ProjectCustomMaterial {
+  id                  String  @id
+  tenantId            String  @default("default") @map("tenant_id")
+  projectId           String  @map("project_id")
+  slug                String
+  title               String
+  plainDescription    String  @map("plain_description")
+  promptTerm          String  @map("prompt_term")
+  materialKind        String  @map("material_kind")
+  fxChannel           String  @map("fx_channel")
+  allowedContextsJson String  @default("[]") @map("allowed_contexts_json")
+  payloadJson         String  @map("payload_json")
+  sourceFfId          String? @map("source_ff_id")
+  createdBy           String  @default("human") @map("created_by")
+  createdAt           BigInt  @map("created_at")
+  updatedAt           BigInt  @map("updated_at")
+
+  @@unique([tenantId, projectId, slug], map: "sqlite_autoindex_project_custom_materials_2")
+  @@index([tenantId, projectId, materialKind], map: "idx_project_custom_materials_lookup")
+  @@map("project_custom_materials")
+}
+
+model UserGlobalMaterial {
+  id                  String  @id
+  tenantId            String  @default("default") @map("tenant_id")
+  ownerUserId         String  @default("local-user") @map("owner_user_id")
+  slug                String
+  title               String
+  plainDescription    String  @map("plain_description")
+  promptTerm          String  @map("prompt_term")
+  materialKind        String  @map("material_kind")
+  fxChannel           String  @map("fx_channel")
+  allowedContextsJson String  @default("[]") @map("allowed_contexts_json")
+  payloadJson         String  @map("payload_json")
+  sourceProjectId     String? @map("source_project_id")
+  createdAt           BigInt  @map("created_at")
+  updatedAt           BigInt  @map("updated_at")
+
+  @@unique([tenantId, ownerUserId, slug], map: "sqlite_autoindex_user_global_materials_2")
+  @@index([tenantId, ownerUserId, materialKind], map: "idx_user_global_materials_owner")
+  @@map("user_global_materials")
+}
+
+model ProjectBrandAsset {
+  id               String @id
+  tenantId         String @default("default") @map("tenant_id")
+  projectId        String @map("project_id")
+  assetSlot        String @map("asset_slot")
+  displayModeId    String @map("display_mode_id")
+  relativePath     String @map("relative_path")
+  mimeType         String @map("mime_type")
+  byteSize         BigInt @map("byte_size")
+  sha256Hex        String @map("sha256_hex")
+  provenanceStatus String @default("CONFIRMED") @map("provenance_status")
+  constraintsJson  String @default("{}") @map("constraints_json")
+  createdAt        BigInt @map("created_at")
+  updatedAt        BigInt @map("updated_at")
+
+  @@unique([tenantId, projectId, assetSlot, displayModeId], map: "sqlite_autoindex_project_brand_assets_2")
+  @@index([tenantId, projectId, displayModeId], map: "idx_project_brand_assets_mode")
+  @@map("project_brand_assets")
+}
+
+model CompiledSpecConstraint {
+  id                   String @id
+  tenantId             String @default("default") @map("tenant_id")
+  projectId            String @map("project_id")
+  ruleCode             String @map("rule_code")
+  sourceSpecKey        String @map("source_spec_key")
+  sourceSpecSha256     String @map("source_spec_sha256")
+  provenanceStatus     String @map("provenance_status")
+  effectiveSeverity    String @map("effective_severity")
+  compiledContractJson String @map("compiled_contract_json")
+  compiledAt           BigInt @map("compiled_at")
+
+  @@unique([tenantId, projectId, ruleCode], map: "sqlite_autoindex_compiled_spec_constraints_2")
+  @@map("compiled_spec_constraints")
+}
+
+model DesignExceptionWaiver {
+  id                    String  @id
+  tenantId              String  @default("default") @map("tenant_id")
+  projectId             String  @map("project_id")
+  screenId              String  @map("screen_id")
+  elementFfId           String  @map("element_ff_id")
+  exemptedRuleCodesJson String  @map("exempted_rule_codes_json")
+  conflictSummary       String  @map("conflict_summary")
+  userNote              String  @default("") @map("user_note")
+  patchSha256           String  @map("patch_sha256")
+  snapshotId            String? @map("snapshot_id")
+  status                String  @default("ACTIVE")
+  createdBy             String  @default("human") @map("created_by")
+  createdAt             BigInt  @map("created_at")
+
+  @@unique([tenantId, projectId, screenId, elementFfId, patchSha256], map: "uq_design_exception_waivers_active", where: raw("IQUE INDEX uq_design_exception_waivers_active\n    ON design_exception_waivers(tenant_id, project_id, screen_id, element_ff_id, patch_sha256)\n    WHERE status = 'ACTIVE'"))
+  @@index([tenantId, projectId, screenId, status], map: "idx_design_exception_waivers_lookup")
+  @@map("design_exception_waivers")
 }

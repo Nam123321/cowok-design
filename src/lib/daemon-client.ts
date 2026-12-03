@@ -18,34 +18,42 @@ import { clearBffSessionHumanToken, setBffSessionHumanToken } from "./api-guard-
 
 export { buildCanonicalHmacHeaders, stripSpoofedHeaders };
 
-const DAEMON_MIN_SCHEMA_VERSION = 25;
+const DAEMON_MIN_SCHEMA_VERSION = 43;
 const DAEMON_STARTUP_TIMEOUT_MS = 8_000;
 const DAEMON_POLL_INTERVAL_MS = 40;
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_FORBIDDEN = 403;
 
+const MACOS_DEFAULT_CHROME_BIN =
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+
 /**
- * Local workspace bootstrap default IDs.
- * These deterministic UUIDs correspond to the V1 SQLite migration bootstrap seed rows
- * (projects 'cowok-design-default', 'cowok-ai-workbench', and 'markops-platform')
- * ensuring seamless offline dev bootstrap when no environment override is provided.
+ * Resolves the local Chromium/Google Chrome binary path forwarded via
+ * `COWOK_CDP_CHROME_BIN` to the spawned `harness-daemon` child process so
+ * Visual QC always discovers headless Chrome on macOS and custom setups.
+ */
+export function resolveChromeCdpBin(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  existsSyncImpl: (p: fs.PathLike) => boolean = fs.existsSync
+): string | undefined {
+  const configured = env.COWOK_CDP_CHROME_BIN?.trim();
+  if (configured) return configured;
+  if (platform === "darwin" && existsSyncImpl(MACOS_DEFAULT_CHROME_BIN)) {
+    return MACOS_DEFAULT_CHROME_BIN;
+  }
+  return undefined;
+}
+
+/**
+ * Optional local workspace bootstrap IDs (env-configured only; zero hardcoded demo UUIDs).
  */
 const LOCAL_BOOTSTRAP_DEFAULTS = {
-  flowProjectId:
-    (typeof process !== "undefined" && process.env?.COWOK_DEFAULT_PROJECT_ID?.trim()) ||
-    "11111111-1111-4111-8111-111111111111",
-  cowokAiProjectId:
-    (typeof process !== "undefined" && process.env?.COWOK_DEFAULT_COWOK_AI_PROJECT_ID?.trim()) ||
-    "22222222-2222-4222-8222-222222222222",
-  markopsProjectId:
-    (typeof process !== "undefined" && process.env?.COWOK_DEFAULT_MARKOPS_PROJECT_ID?.trim()) ||
-    "33333333-3333-4333-8333-333333333333",
-  orgId:
-    (typeof process !== "undefined" && process.env?.COWOK_DEFAULT_ORG_ID?.trim()) ||
-    "00000000-0000-4000-8000-000000000001",
-  tenantId:
-    (typeof process !== "undefined" && process.env?.COWOK_DEFAULT_TENANT_ID?.trim()) ||
-    "local-default",
+  flowProjectId: process.env.COWOK_DEFAULT_PROJECT_ID?.trim() || "",
+  cowokAiProjectId: process.env.COWOK_DEFAULT_COWOK_AI_PROJECT_ID?.trim() || "",
+  markopsProjectId: process.env.COWOK_DEFAULT_MARKOPS_PROJECT_ID?.trim() || "",
+  orgId: process.env.COWOK_DEFAULT_ORG_ID?.trim() || "00000000-0000-4000-8000-000000000001",
+  tenantId: process.env.COWOK_DEFAULT_TENANT_ID?.trim() || "local-default",
 } as const;
 
 export const DEFAULT_FLOW_PROJECT_ID = LOCAL_BOOTSTRAP_DEFAULTS.flowProjectId;
@@ -108,35 +116,21 @@ function resolveDaemonBinaryPath(): string {
 }
 
 function buildSeedProjects() {
-  const projects = [
-    {
-      id: LOCAL_BOOTSTRAP_DEFAULTS.flowProjectId,
-      slug: "cowok-design-default",
-      name: "cowok-design",
-      product_brief: "Default seeded Flow-First 2D DAG Studio project for local workbench execution.",
-    },
+  const demoSeed = process.env.COWOK_DEMO_SEED === "1";
+  const candidates = [
+    { id: LOCAL_BOOTSTRAP_DEFAULTS.flowProjectId, slug: "cowok-design-default", name: "cowok-design", product_brief: "Configured bootstrap Flow-First 2D DAG Studio project.", enabled: true },
+    { id: LOCAL_BOOTSTRAP_DEFAULTS.cowokAiProjectId, slug: "cowok-ai-workbench", name: "Cowok.ai", product_brief: "Seeded Cowok.ai multi-agent OS workbench project.", enabled: demoSeed },
+    { id: LOCAL_BOOTSTRAP_DEFAULTS.markopsProjectId, slug: "markops-platform", name: "Markops_platform", product_brief: "Seeded Markops scratch workbench project.", enabled: demoSeed },
   ];
-  if (process.env.COWOK_DEMO_SEED === "1") {
-    projects.push(
-      {
-        id: LOCAL_BOOTSTRAP_DEFAULTS.cowokAiProjectId,
-        slug: "cowok-ai-workbench",
-        name: "Cowok.ai",
-        product_brief: "Seeded Cowok.ai multi-agent OS workbench project.",
-      },
-      {
-        id: LOCAL_BOOTSTRAP_DEFAULTS.markopsProjectId,
-        slug: "markops-platform",
-        name: "Markops_platform",
-        product_brief: "Seeded Markops scratch workbench project.",
-      }
-    );
-  }
-  return projects;
+  return candidates
+    .filter((c) => c.enabled && Boolean(c.id))
+    .map(({ id, slug, name, product_brief }) => ({ id, slug, name, product_brief }));
 }
 
 async function seedDefaultProjects(lock: DaemonLockRecord): Promise<void> {
-  await seedProjectsToDaemon(lock, buildSeedProjects());
+  const projects = buildSeedProjects();
+  if (projects.length === 0) return;
+  await seedProjectsToDaemon(lock, projects);
 }
 
 async function verifyHealthAndSeedDefaultProject(lock: DaemonLockRecord, workspaceRoot: string): Promise<void> {
@@ -170,6 +164,7 @@ export async function ensureRunningDaemon(): Promise<DaemonLockRecord> {
   spawningPromise = (async () => {
     try {
       const humanSecret = getOrInitWorkbenchHumanSecret(wsRoot);
+      const chromeBin = resolveChromeCdpBin();
       const child = spawn(resolveDaemonBinaryPath(), [], {
         cwd: wsRoot,
         env: {
@@ -177,6 +172,7 @@ export async function ensureRunningDaemon(): Promise<DaemonLockRecord> {
           UXUI_OS_WORKSPACE_ROOT: wsRoot,
           UXUI_OS_DAEMON_PORT: "0",
           COWOK_WORKBENCH_HUMAN_SECRET: humanSecret,
+          ...(chromeBin ? { COWOK_CDP_CHROME_BIN: chromeBin } : {}),
         },
         detached: true,
         stdio: "ignore",
@@ -225,7 +221,7 @@ async function resolveHumanSessionHeader(
     body: JSON.stringify({
       tenantId: opts.principal.tenantId,
       userId: opts.principal.userId,
-      role: "editor",
+      role: opts.principal.role,
     }),
   });
   if (!res.ok) {
@@ -279,7 +275,7 @@ async function fetchDaemonOnce(params: {
     principal: opts.principal, rawBody, contentType: opts.contentType, correlationId,
   });
   const extraHeaders = resolvedHumanTok
-    ? { ...(opts.extraHeaders || {}), "X-Cowok-Human-Session": resolvedHumanTok }
+    ? { ...opts.extraHeaders, "X-Cowok-Human-Session": resolvedHumanTok }
     : opts.extraHeaders;
   const headers = assembleForwardHeaders(safeInbound, signedHeaders, extraHeaders);
   headers["X-Cowok-Role"] = opts.principal.role;
@@ -288,10 +284,11 @@ async function fetchDaemonOnce(params: {
   // Only propagate AbortSignal in Node server runtimes (jsdom swaps global AbortSignal across realms).
   const serverSignal = typeof window === "undefined" ? opts.signal : undefined;
   const emptyBody = typeof rawBody === "string" ? rawBody === "" : rawBody.byteLength === 0;
+  const hasBody = !["GET", "HEAD"].includes(opts.method) && !emptyBody;
   return fetch(targetUrl, {
     method: opts.method,
     headers,
-    body: opts.method === "GET" || opts.method === "HEAD" || emptyBody ? undefined : (rawBody as BodyInit),
+    body: hasBody ? (rawBody as BodyInit) : undefined,
     ...(serverSignal ? { signal: serverSignal } : {}),
   });
 }
@@ -314,7 +311,7 @@ export async function forwardToDaemonFlow(opts: DaemonForwardOpts): Promise<Resp
   const correlationId = opts.correlationId || crypto.randomUUID();
   let upstream = await fetchDaemonOnce({ lock, opts, safeInbound, rawQuery, rawBody, correlationId });
   if (
-    (upstream.status === HTTP_UNAUTHORIZED || upstream.status === HTTP_FORBIDDEN) &&
+    [HTTP_UNAUTHORIZED, HTTP_FORBIDDEN].includes(upstream.status) &&
     opts.isHumanWorkbench &&
     opts.humanSessionToken &&
     opts.bffSessionToken

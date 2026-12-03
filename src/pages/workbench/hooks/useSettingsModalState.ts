@@ -1,11 +1,16 @@
-// @story 04.1, 08.4
-import { useEffect, useState } from "react";
+// @story 04.1, 08.4, 16.6
+import { useCallback, useEffect, useState } from "react";
 import { apiWorkbenchSettings } from "../../../api/workbench-settings";
 import { useTranslation } from "../../../hooks/useTranslation";
+import {
+  normalizeSettingsTab,
+  type LegacySettingsTabId,
+  type SettingsTabId,
+} from "../../../lib/validations/settings-workspace";
 import type { McpServerDto } from "../../../lib/validations/workbench-settings";
 import { loadPersistedSettings } from "./useWorkbenchSessionSettings";
 
-export type SettingsTab = "general" | "models" | "mcp" | "automations";
+export type SettingsTab = LegacySettingsTabId;
 
 function applyDefaultAgentSettingRow(
   rows: Awaited<ReturnType<typeof apiWorkbenchSettings.listAgentSettings>>,
@@ -64,10 +69,12 @@ function useSettingsModalSyncEffect(params: {
   }, [isOpen, onClose, setSyncWarning, setDefaultModel, setByosEndpoint, setVaultMode, setPermissionMode, setOnboardingDone]);
 }
 
-export function useSettingsDialogState(isOpen: boolean, onClose: () => void, activeTab: SettingsTab) {
+export function useSettingsDialogState(isOpen: boolean, onClose: () => void, activeTab: LegacySettingsTabId) {
   const initial = loadPersistedSettings();
-  const [selectedTab, setSelectedTab] = useState<SettingsTab>(activeTab);
-  const [defaultModel, setDefaultModel] = useState(initial.defaultModel || "cowok-swarm");
+  const [selectedTab, setSelectedTabState] = useState<SettingsTabId>(() => normalizeSettingsTab(activeTab));
+  const [defaultModel, setDefaultModel] = useState(
+    initial.defaultModel && initial.defaultModel !== "cowok-swarm" ? initial.defaultModel : ""
+  );
   const [byosEndpoint, setByosEndpoint] = useState(initial.byosEndpoint || "");
   const [vaultMode, setVaultMode] = useState<string>("vault_0600");
   const [permissionMode, setPermissionMode] = useState<string>("auto_sandbox");
@@ -85,8 +92,12 @@ export function useSettingsDialogState(isOpen: boolean, onClose: () => void, act
   const [isSaving, setIsSaving] = useState(false);
   const [syncWarning, setSyncWarning] = useState<string | null>(null);
 
+  const setSelectedTab = useCallback((tab: LegacySettingsTabId) => {
+    setSelectedTabState(normalizeSettingsTab(tab));
+  }, []);
+
   useEffect(() => {
-    if (activeTab) setSelectedTab(activeTab);
+    if (activeTab) setSelectedTabState(normalizeSettingsTab(activeTab));
   }, [activeTab]);
 
   useSettingsModalSyncEffect({
@@ -136,7 +147,7 @@ export function useMcpServersState() {
   return { servers, setServers, mcpError, setMcpError };
 }
 
-export function useAutomationsHealthState(selectedTab: "mcp" | "automations") {
+export function useAutomationsHealthState(selectedTab: LegacySettingsTabId) {
   const [daemonHealth, setDaemonHealth] = useState<"checking" | "online" | "offline">("checking");
 
   useEffect(() => {

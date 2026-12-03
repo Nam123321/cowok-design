@@ -24,12 +24,28 @@ pub const CANONICAL_BYOK_PROVIDERS: &[&str] = &[
     "openai",
     "openrouter",
     "deepseek",
+    "typesafe",
     "byos",
 ];
 
+/// Hard invariant (`Story 16.2`): same-provider account switching is strictly manual-only (`0%` auto-rotation on 429).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountSwitchPolicy {
+    #[default]
+    ManualOnly,
+}
+
+impl AccountSwitchPolicy {
+    pub fn as_db_str(self) -> &'static str {
+        "manual_only"
+    }
+}
+
 /// Prohibited local infrastructure ports (`EC-SYNC-022` — FalkorDB, Redis, Distro, Ollama/Postgres infra).
 pub const PROHIBITED_LOCAL_PORTS: &[u16] = &[
-    3689, 5000, 6333, 6334, 6379, 6380, 6381, 6382, 6383, 6390, 7000, 54321, 54322, 54323, 54324,
+    3689, 5000, 6333, 6334, 6379, 6380, 6381, 6382, 6383, 6390, 7000, 11434, 54321, 54322, 54323,
+    54324,
 ];
 
 const MAX_UPSTREAM_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
@@ -38,7 +54,10 @@ const DNS_LOOKUP_TIMEOUT_SECS: u64 = 2;
 pub fn canonical_provider_id(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "anthropic" | "claude" => "claude".to_string(),
-        "google" | "gemini" => "gemini".to_string(),
+        "google" | "gemini" | "gemini_decision_1" | "gemini-decision-1" | "google_ai_studio" => {
+            "gemini".to_string()
+        }
+        "typesafe" | "typesafe_jev" | "typesafe-jev" => "typesafe".to_string(),
         "openai" => "openai".to_string(),
         "openrouter" => "openrouter".to_string(),
         "deepseek" => "deepseek".to_string(),
@@ -53,6 +72,143 @@ pub fn resolve_default_model_id(entries: &[ModelRegistryEntry], provider_id: &st
     resolve_model_for_provider(entries, provider_id)
         .map(|entry| entry.model_id)
         .unwrap_or_else(|| "gpt-4.1".to_string())
+}
+
+/// Normalizes a caller- or DB-supplied `raw_model` into a valid upstream provider model ID:
+/// - Strips `<provider>:` prefix (e.g. `gemini:gemini-2.5-flash` -> `gemini-2.5-flash`)
+/// - Strips Google `models/` resource prefix
+/// - Rejects non-model placeholders/legacy aliases (`cowok-swarm`, `gemini`, `gemini-25`, `claude-37`, etc.)
+/// - Rejects cross-provider model mismatches during failover (e.g. `gpt-5.4` against `gemini`)
+pub fn normalize_upstream_model_id(
+    provider: &str,
+    raw_model: Option<&str>,
+    registry: &[ModelRegistryEntry],
+) -> String {
+    let canon_provider = canonical_provider_id(provider);
+    let Some(raw) = raw_model.map(str::trim).filter(|s| !s.is_empty()) else {
+        return resolve_default_model_id(registry, &canon_provider);
+    };
+
+    // Strip leading "<prefix>:" except for BYOS/Ollama tags like "qwen2.5-coder:7b"
+    let stripped = if canon_provider != "byos" {
+        if let Some((pfx, rest)) = raw.split_once(':') {
+            let pfx_norm = pfx.trim().to_ascii_lowercase();
+            let rest_trimmed = rest.trim();
+            if matches!(
+                pfx_norm.as_str(),
+                "gemini"
+                    | "google"
+                    | "claude"
+                    | "anthropic"
+                    | "openai"
+                    | "codex"
+                    | "deepseek"
+                    | "openrouter"
+                    | "byos"
+                    | "ollama"
+                    | "agy"
+            ) && !rest_trimmed.is_empty()
+            {
+                rest_trimmed
+            } else {
+                raw
+            }
+        } else {
+            raw
+        }
+    } else {
+        raw.strip_prefix("ollama:")
+            .or_else(|| raw.strip_prefix("byos:"))
+            .unwrap_or(raw)
+            .trim()
+    };
+
+    let stripped = stripped.strip_prefix("models/").unwrap_or(stripped).trim();
+
+    let lower = stripped.to_ascii_lowercase();
+    let is_placeholder_alias = matches!(
+        lower.as_str(),
+        "" | "auto"
+            | "default"
+            | "cowok-swarm"
+            | "gemini"
+            | "google"
+            | "gemini-25"
+            | "claude"
+            | "anthropic"
+            | "claude-37"
+            | "openai"
+            | "codex"
+            | "openai-gpt4o"
+            | "deepseek"
+            | "deepseek-r1"
+            | "openrouter"
+            | "byos"
+            | "byos-custom"
+            | "ollama"
+            | "agy"
+    );
+    if is_placeholder_alias {
+        return resolve_default_model_id(registry, &canon_provider);
+    }
+
+    // Antigravity IDE BYOS-only Gemini aliases are not valid public REST `/v1beta/models/*` IDs
+    // unless explicitly synced into the tenant's enabled Gemini model registry.
+    let is_byos_only_gemini_alias = canon_provider == "gemini"
+        && matches!(
+            lower.as_str(),
+            "gemini-4-neon"
+                | "gemini-4-neon-high"
+                | "gemini-4-neon-xhigh"
+                | "gemini-4-neon-medium"
+                | "gemini-4-neon-low"
+                | "gemini-4-carbon"
+                | "gemini-4-carbon-high"
+                | "gemini-pro-orchestrator-neon"
+        )
+        && !registry.iter().any(|e| {
+            e.enabled
+                && canonical_provider_id(&e.provider_id) == "gemini"
+                && e.model_id.eq_ignore_ascii_case(stripped)
+        });
+    if is_byos_only_gemini_alias {
+        return resolve_default_model_id(registry, "gemini");
+    }
+
+    let cross_provider_mismatch = match canon_provider.as_str() {
+        "gemini" => {
+            lower.starts_with("gpt-")
+                || lower.starts_with("claude-")
+                || lower.starts_with("deepseek-")
+                || lower.starts_with("o1")
+                || lower.starts_with("o3")
+                || lower.starts_with("o4")
+                || lower.contains('/')
+        }
+        "claude" => {
+            lower.starts_with("gemini-")
+                || lower.starts_with("gpt-")
+                || lower.starts_with("deepseek-")
+                || lower.starts_with("gemma-")
+        }
+        "openai" => {
+            lower.starts_with("gemini-")
+                || lower.starts_with("claude-")
+                || lower.starts_with("deepseek-")
+                || lower.starts_with("gemma-")
+        }
+        "deepseek" => {
+            lower.starts_with("gemini-")
+                || lower.starts_with("claude-")
+                || lower.starts_with("gpt-")
+        }
+        _ => false,
+    };
+    if cross_provider_mismatch {
+        return resolve_default_model_id(registry, &canon_provider);
+    }
+
+    stripped.to_string()
 }
 
 /// Backward-compatible static helper delegating directly to `builtin_seed_models()`
@@ -141,6 +297,11 @@ struct GeminiCacheRegistryInner {
 
 /// Bounded in-memory TTL registry for Gemini `cachedContents/*` handles keyed by
 /// `(tenant_id, project_id, model_id, catalog_sha256)`.
+///
+/// Intentionally ephemeral across daemon restarts: Google Gemini `cachedContents/*`
+/// resources live on Google's side with bounded TTL (`60s..86400s`), so missing an
+/// entry after a process restart safely falls back to creating/refreshing a cache
+/// handle without risking stale server-side handle references.
 #[derive(Debug, Clone, Default)]
 pub struct GeminiCacheHandleRegistry {
     inner: Arc<RwLock<GeminiCacheRegistryInner>>,
@@ -287,6 +448,18 @@ struct CooldownEntry {
 
 type TenantProviderKey = (String, String);
 
+/// Serializable cooldown snapshot record for hydrating/persisting `CooldownTracker`
+/// across daemon restarts without losing active rate-limit backoff latches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedCooldownRecord {
+    pub tenant_id: String,
+    pub provider_id: String,
+    pub until_epoch_ms: i64,
+    pub consecutive_429s: u32,
+    pub last_error: Option<String>,
+}
+
 /// Tenant-scoped HTTP 429 cooldown tracker keyed by `(tenant_id, canonical_provider_id)`.
 #[derive(Debug, Clone, Default)]
 pub struct CooldownTracker {
@@ -403,6 +576,83 @@ impl CooldownTracker {
             })
             .collect()
     }
+
+    /// Hydrates a persisted cooldown latch from durable storage without incrementing
+    /// `consecutive_429s`. Returns `true` if a live cooldown was applied or extended.
+    pub fn hydrate_if_absent_or_later(
+        &self,
+        tenant_id: &str,
+        provider_id: &str,
+        until_epoch_ms: i64,
+        consecutive_429s: u32,
+        last_error: Option<String>,
+    ) -> bool {
+        let now_ms = Utc::now().timestamp_millis();
+        let remaining_ms = until_epoch_ms - now_ms;
+        if remaining_ms <= 0 {
+            return false;
+        }
+        let key = Self::key(tenant_id, provider_id);
+        let remaining_dur = Duration::from_millis((remaining_ms as u64).clamp(1_000, 300_000));
+        let now = Instant::now();
+        let until = now + remaining_dur;
+        let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
+        let should_write = match guard.get(&key) {
+            None => true,
+            Some(existing) => existing.until <= now || until_epoch_ms > existing.until_epoch_ms,
+        };
+        if !should_write {
+            return false;
+        }
+        let prev_count = guard.get(&key).map(|e| e.consecutive_429s).unwrap_or(0);
+        guard.insert(
+            key,
+            CooldownEntry {
+                until,
+                until_epoch_ms,
+                consecutive_429s: prev_count.max(consecutive_429s).max(1),
+                last_error,
+            },
+        );
+        true
+    }
+
+    /// Exports all currently active (unexpired) cooldown records for persistence.
+    pub fn export_live_records(&self) -> Vec<PersistedCooldownRecord> {
+        let now = Instant::now();
+        let now_ms = Utc::now().timestamp_millis();
+        let guard = self.entries.read().unwrap_or_else(|e| e.into_inner());
+        guard
+            .iter()
+            .filter(|(_, entry)| entry.until > now && entry.until_epoch_ms > now_ms)
+            .map(
+                |((tenant_id, provider_id), entry)| PersistedCooldownRecord {
+                    tenant_id: tenant_id.clone(),
+                    provider_id: provider_id.clone(),
+                    until_epoch_ms: entry.until_epoch_ms,
+                    consecutive_429s: entry.consecutive_429s,
+                    last_error: entry.last_error.clone(),
+                },
+            )
+            .collect()
+    }
+
+    /// Restores active cooldown records into this tracker, skipping expired rows.
+    pub fn hydrate_from_records(&self, records: &[PersistedCooldownRecord]) -> usize {
+        let mut applied = 0usize;
+        for rec in records {
+            if self.hydrate_if_absent_or_later(
+                &rec.tenant_id,
+                &rec.provider_id,
+                rec.until_epoch_ms,
+                rec.consecutive_429s,
+                rec.last_error.clone(),
+            ) {
+                applied += 1;
+            }
+        }
+        applied
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -424,28 +674,81 @@ fn normalize_ip(ip: IpAddr) -> IpAddr {
     }
 }
 
+fn is_forbidden_ipv4_address(v4: std::net::Ipv4Addr) -> bool {
+    let [a, b, c, _] = v4.octets();
+    v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_broadcast()
+        || v4.is_unspecified()
+        || v4.is_multicast()
+        || a == 0
+        || a >= 240
+        || (a == 100 && (b & 0b1100_0000) == 64)
+        || (a == 192 && b == 0 && c == 2)
+        || (a == 198 && (b == 18 || b == 19))
+        || (a == 198 && b == 51 && c == 100)
+        || (a == 203 && b == 0 && c == 113)
+}
+
 fn is_forbidden_non_public_ip(raw_ip: IpAddr) -> bool {
     match normalize_ip(raw_ip) {
-        IpAddr::V4(v4) => {
-            let [a, b, c, _] = v4.octets();
-            v4.is_private()
-                || v4.is_link_local()
-                || v4.is_broadcast()
-                || v4.is_unspecified()
-                || v4.is_multicast()
-                || a == 0
-                || a >= 240
-                || (a == 100 && (b & 0b1100_0000) == 64)
-                || (a == 192 && b == 0 && c == 2)
-                || (a == 198 && (b == 18 || b == 19))
-                || (a == 198 && b == 51 && c == 100)
-                || (a == 203 && b == 0 && c == 113)
-        }
+        IpAddr::V4(v4) => is_forbidden_ipv4_address(v4),
         IpAddr::V6(v6) => {
-            v6.is_unspecified()
-                || v6.is_multicast()
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
+            if v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() {
+                return true;
+            }
+            let segments = v6.segments();
+            if (segments[0] & 0xfe00) == 0xfc00 || (segments[0] & 0xffc0) == 0xfe80 {
+                return true;
+            }
+            let is_v4_embedded = segments[0] == 0
+                && segments[1] == 0
+                && segments[2] == 0
+                && segments[3] == 0
+                && segments[4] == 0
+                && (segments[5] == 0xffff || segments[5] == 0);
+            let is_nat64_embedded = segments[0] == 0x0064
+                && segments[1] == 0xff9b
+                && segments[2] == 0
+                && segments[3] == 0
+                && segments[4] == 0
+                && segments[5] == 0;
+            let is_nat64_local =
+                segments[0] == 0x0064 && segments[1] == 0xff9b && segments[2] == 0x0001;
+            let is_6to4 = segments[0] == 0x2002;
+            let is_teredo = segments[0] == 0x2001 && segments[1] == 0x0000;
+            let is_isatap = (segments[4] & 0xfcff) == 0 && segments[5] == 0x5efe;
+
+            if is_nat64_local || is_teredo {
+                return true;
+            }
+
+            if is_v4_embedded || is_nat64_embedded || is_6to4 || is_isatap {
+                let embedded_v4 = if is_v4_embedded {
+                    v6.to_ipv4()
+                } else if is_6to4 {
+                    Some(std::net::Ipv4Addr::new(
+                        (segments[1] >> 8) as u8,
+                        (segments[1] & 0xff) as u8,
+                        (segments[2] >> 8) as u8,
+                        (segments[2] & 0xff) as u8,
+                    ))
+                } else {
+                    Some(std::net::Ipv4Addr::new(
+                        (segments[6] >> 8) as u8,
+                        (segments[6] & 0xff) as u8,
+                        (segments[7] >> 8) as u8,
+                        (segments[7] & 0xff) as u8,
+                    ))
+                };
+                if let Some(v4) = embedded_v4 {
+                    if is_forbidden_ipv4_address(v4) {
+                        return true;
+                    }
+                }
+            }
+            false
         }
     }
 }
@@ -558,6 +861,7 @@ fn resolve_provider_endpoint_url(
         "openai" => Ok("https://api.openai.com/v1/chat/completions".to_string()),
         "openrouter" => Ok("https://openrouter.ai/api/v1/chat/completions".to_string()),
         "deepseek" => Ok("https://api.deepseek.com/chat/completions".to_string()),
+        "typesafe" => Ok("https://api.typesafe.ai/v1/systemone".to_string()),
         "byos" => Err(BotFleetError::InvalidEndpoint(
             "BYOS provider requires an explicit custom endpointUrl".into(),
         )),
@@ -683,6 +987,28 @@ pub fn build_provider_wire_payload(
     cache_strategy: CacheStrategy,
     cache_hints: Option<&PromptCacheHints>,
 ) -> Value {
+    build_provider_wire_payload_with_effort(
+        provider,
+        model,
+        prompt,
+        cache_strategy,
+        cache_hints,
+        None,
+    )
+}
+
+/// Builds provider-specific wire-native JSON payloads with optional reasoning/thinking effort tuning.
+pub fn build_provider_wire_payload_with_effort(
+    provider: &str,
+    model: &str,
+    prompt: &str,
+    cache_strategy: CacheStrategy,
+    cache_hints: Option<&PromptCacheHints>,
+    reasoning_effort: Option<&str>,
+) -> Value {
+    let effort_norm = reasoning_effort
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty() && s != "auto" && s != "default");
     let zone1_opt = cache_hints
         .and_then(|h| h.zone1_static_prefix.as_deref())
         .map(str::trim)
@@ -724,6 +1050,38 @@ pub fn build_provider_wire_payload(
                     );
                 }
             }
+            if let Some(ref eff) = effort_norm {
+                let lower_model = model.to_ascii_lowercase();
+                if lower_model.contains("gemini-3") || lower_model.contains("gemini-4") {
+                    let level = match eff.as_str() {
+                        "none" | "minimal" => "MINIMAL",
+                        "low" => "LOW",
+                        "high" | "xhigh" | "max" | "ultra" => "HIGH",
+                        _ => "MEDIUM",
+                    };
+                    obj.insert(
+                        "generationConfig".to_string(),
+                        json!({ "thinkingConfig": { "thinkingLevel": level } }),
+                    );
+                } else if lower_model.contains("gemini-2.5") || lower_model.contains("thinking") {
+                    let budget: u32 = match eff.as_str() {
+                        "none" | "minimal" => {
+                            if lower_model.contains("flash") {
+                                0
+                            } else {
+                                1024
+                            }
+                        }
+                        "low" => 1024,
+                        "high" | "xhigh" | "max" | "ultra" => 24576,
+                        _ => 8192,
+                    };
+                    obj.insert(
+                        "generationConfig".to_string(),
+                        json!({ "thinkingConfig": { "thinkingBudget": budget } }),
+                    );
+                }
+            }
             obj.insert(
                 "contents".to_string(),
                 json!([{ "role": "user", "parts": [{ "text": combined_user_prompt() }] }]),
@@ -731,10 +1089,25 @@ pub fn build_provider_wire_payload(
             Value::Object(obj)
         }
         "claude" => {
+            let thinking_budget: Option<u32> = effort_norm.as_deref().and_then(|eff| match eff {
+                "none" | "minimal" => None,
+                "low" => Some(2048),
+                "medium" => Some(8192),
+                "high" | "xhigh" => Some(16384),
+                "max" | "ultra" => Some(32768),
+                _ => None,
+            });
+            let max_tokens = thinking_budget.map_or(2048, |b| b + 4096);
             if cache_strategy == CacheStrategy::AnthropicEphemeral {
                 let mut obj = serde_json::Map::new();
                 obj.insert("model".to_string(), json!(model));
-                obj.insert("max_tokens".to_string(), json!(2048));
+                obj.insert("max_tokens".to_string(), json!(max_tokens));
+                if let Some(budget) = thinking_budget {
+                    obj.insert(
+                        "thinking".to_string(),
+                        json!({ "type": "enabled", "budget_tokens": budget }),
+                    );
+                }
                 if let Some(z1) = zone1_opt {
                     obj.insert(
                         "system".to_string(),
@@ -765,7 +1138,13 @@ pub fn build_provider_wire_payload(
             } else {
                 let mut obj = serde_json::Map::new();
                 obj.insert("model".to_string(), json!(model));
-                obj.insert("max_tokens".to_string(), json!(2048));
+                obj.insert("max_tokens".to_string(), json!(max_tokens));
+                if let Some(budget) = thinking_budget {
+                    obj.insert(
+                        "thinking".to_string(),
+                        json!({ "type": "enabled", "budget_tokens": budget }),
+                    );
+                }
                 if let Some(z1) = zone1_opt {
                     obj.insert("system".to_string(), json!(z1));
                 }
@@ -785,6 +1164,22 @@ pub fn build_provider_wire_payload(
             }
             messages.push(json!({ "role": "user", "content": combined_user_prompt() }));
             obj.insert("messages".to_string(), Value::Array(messages));
+            if let Some(ref eff) = effort_norm {
+                let lower_model = model.to_ascii_lowercase();
+                if matches!(provider, "openai" | "openrouter")
+                    && (lower_model.starts_with("o1")
+                        || lower_model.starts_with("o3")
+                        || lower_model.starts_with("o4")
+                        || lower_model.contains("gpt-5"))
+                {
+                    let mapped = match eff.as_str() {
+                        "low" | "minimal" => "low",
+                        "high" | "xhigh" | "max" | "ultra" => "high",
+                        _ => "medium",
+                    };
+                    obj.insert("reasoning_effort".to_string(), json!(mapped));
+                }
+            }
             if cache_strategy == CacheStrategy::OpenaiCacheKey {
                 if let Some(hints) = cache_hints {
                     let key =
@@ -856,6 +1251,7 @@ pub fn extract_cache_telemetry_from_provider_json(
 pub struct ByokGatewayRouter {
     cooldowns: CooldownTracker,
     allow_loopback_test_endpoints: bool,
+    allow_cross_provider_failover: bool,
     model_registry: Vec<ModelRegistryEntry>,
     gemini_cache_registry: GeminiCacheHandleRegistry,
 }
@@ -871,6 +1267,7 @@ impl ByokGatewayRouter {
         Self {
             cooldowns,
             allow_loopback_test_endpoints: false,
+            allow_cross_provider_failover: false,
             model_registry: builtin_seed_models(),
             gemini_cache_registry: shared_gemini_cache_registry(),
         }
@@ -881,9 +1278,24 @@ impl ByokGatewayRouter {
         Self {
             cooldowns,
             allow_loopback_test_endpoints: true,
+            allow_cross_provider_failover: false,
             model_registry: builtin_seed_models(),
             gemini_cache_registry: GeminiCacheHandleRegistry::new(),
         }
+    }
+
+    /// Controls opt-in cross-provider BYOK failover (`AccountSwitchPolicy::ManualOnly` still strictly forbids same-provider rotation).
+    pub fn with_cross_provider_failover(mut self, allow: bool) -> Self {
+        self.allow_cross_provider_failover = allow;
+        self
+    }
+
+    pub fn allow_cross_provider_failover(&self) -> bool {
+        self.allow_cross_provider_failover
+    }
+
+    pub fn account_switch_policy(&self) -> AccountSwitchPolicy {
+        AccountSwitchPolicy::ManualOnly
     }
 
     /// Attaches live dynamic model registry entries (e.g. loaded from SQLite `model_registry_profiles`).
@@ -1001,24 +1413,55 @@ impl ByokGatewayRouter {
     ) -> Vec<&'a ByokCredential> {
         let pref_canon = preferred.map(canonical_provider_id);
         let mut ordered: Vec<&ByokCredential> = Vec::with_capacity(credentials.len());
+        // Enforce AccountSwitchPolicy::ManualOnly: at most ONE active account per canonical provider
+        // is ever tried per execution (0% automatic same-provider account rotation on 429).
+        let mut seen_providers = std::collections::HashSet::<String>::new();
 
+        let is_decision_only_cred = |raw: &str| {
+            let low = raw.trim().to_ascii_lowercase();
+            matches!(
+                low.as_str(),
+                "gemini_decision_1"
+                    | "gemini-decision-1"
+                    | "typesafe"
+                    | "typesafe_jev"
+                    | "typesafe-jev"
+            )
+        };
         if let Some(ref p) = pref_canon {
             for cred in credentials {
-                if canonical_provider_id(&cred.provider_id) == *p {
+                if is_decision_only_cred(&cred.provider_id) {
+                    continue;
+                }
+                let cid = canonical_provider_id(&cred.provider_id);
+                if cid == *p && seen_providers.insert(cid) {
                     ordered.push(cred);
                 }
             }
+            if !self.allow_cross_provider_failover {
+                return ordered;
+            }
         }
         for canonical in CANONICAL_BYOK_PROVIDERS {
+            if *canonical == "typesafe" {
+                continue;
+            }
             for cred in credentials {
+                if is_decision_only_cred(&cred.provider_id) {
+                    continue;
+                }
                 let cid = canonical_provider_id(&cred.provider_id);
-                if cid == *canonical && !ordered.iter().any(|x| std::ptr::eq(*x, cred)) {
+                if cid == *canonical && seen_providers.insert(cid) {
                     ordered.push(cred);
                 }
             }
         }
         for cred in credentials {
-            if !ordered.iter().any(|x| std::ptr::eq(*x, cred)) {
+            if is_decision_only_cred(&cred.provider_id) {
+                continue;
+            }
+            let cid = canonical_provider_id(&cred.provider_id);
+            if seen_providers.insert(cid) {
                 ordered.push(cred);
             }
         }
@@ -1086,6 +1529,31 @@ impl ByokGatewayRouter {
         timeout_ms: u64,
         cache_hints: Option<&PromptCacheHints>,
     ) -> Result<ByokExecutionResult, BotFleetError> {
+        self.execute_with_failover_and_options(
+            tenant_id,
+            prompt,
+            preferred_provider,
+            model_override,
+            credentials,
+            timeout_ms,
+            cache_hints,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn execute_with_failover_and_options(
+        &self,
+        tenant_id: &str,
+        prompt: &str,
+        preferred_provider: Option<&str>,
+        model_override: Option<&str>,
+        credentials: &[ByokCredential],
+        timeout_ms: u64,
+        cache_hints: Option<&PromptCacheHints>,
+        reasoning_effort: Option<&str>,
+    ) -> Result<ByokExecutionResult, BotFleetError> {
         if credentials.is_empty() {
             return Err(BotFleetError::NoConfiguredProvider(
                 "No BYOK provider credentials configured in VaultStore".into(),
@@ -1095,7 +1563,7 @@ impl ByokGatewayRouter {
         let all_secrets: Vec<Zeroizing<String>> =
             credentials.iter().map(|c| c.api_key.clone()).collect();
         let candidates = self.build_candidate_order(credentials, preferred_provider);
-        let timeout = Duration::from_millis(timeout_ms.clamp(500, 120_000));
+        let timeout = Duration::from_millis(timeout_ms.clamp(500, 300_000));
 
         let start = Instant::now();
         let mut cooldown_applied = false;
@@ -1111,18 +1579,17 @@ impl ByokGatewayRouter {
                 continue;
             }
 
-            let model = model_override
+            let raw_requested_model = model_override
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(str::to_string)
                 .or_else(|| {
                     cred.model_id
                         .as_deref()
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
-                        .map(str::to_string)
-                })
-                .unwrap_or_else(|| resolve_default_model_id(&self.model_registry, &provider));
+                });
+            let model =
+                normalize_upstream_model_id(&provider, raw_requested_model, &self.model_registry);
 
             let endpoint = match resolve_provider_endpoint_url(cred, &model) {
                 Ok(url) => url,
@@ -1172,7 +1639,9 @@ impl ByokGatewayRouter {
             };
 
             let mut active_strategy = initial_strategy;
+            let mut active_effort = reasoning_effort.map(str::to_string);
             let mut fallback_uncached = false;
+            let mut fallback_no_effort = false;
             let mut effective_hints = cache_hints.cloned();
 
             // Live Gemini explicit `cachedContents` lifecycle (`Story 08.7 AC-03`):
@@ -1182,7 +1651,11 @@ impl ByokGatewayRouter {
                 if let Some(ref mut hints) = effective_hints {
                     match self
                         .resolve_or_create_gemini_cached_content(
-                            tenant_id, cred, &model, hints, timeout,
+                            tenant_id,
+                            cred,
+                            &model,
+                            hints,
+                            timeout.min(std::time::Duration::from_secs(15)),
                         )
                         .await
                     {
@@ -1198,12 +1671,13 @@ impl ByokGatewayRouter {
             }
 
             loop {
-                let payload = build_provider_wire_payload(
+                let payload = build_provider_wire_payload_with_effort(
                     &provider,
                     &model,
                     prompt,
                     active_strategy,
                     effective_hints.as_ref(),
+                    active_effort.as_deref(),
                 );
                 let req_builder = Self::build_request_builder(&client, &provider, &endpoint, cred);
 
@@ -1246,6 +1720,13 @@ impl ByokGatewayRouter {
                             });
                         }
 
+                        // Graceful fallback if upstream rejects reasoning/thinking effort parameter (HTTP 400)
+                        if code == 400 && active_effort.is_some() && !fallback_no_effort {
+                            active_effort = None;
+                            fallback_no_effort = true;
+                            continue;
+                        }
+
                         // AC-05 graceful fallback: retry uncached once when custom endpoint rejects cache params (400/501)
                         // or when a Gemini cachedContents handle expired upstream (404).
                         let is_cache_rejection = code == 400
@@ -1284,8 +1765,9 @@ impl ByokGatewayRouter {
                             &all_secrets,
                         );
                         failover_providers.push(provider.clone());
-                        last_err =
-                            format!("Provider '{provider}' returned HTTP {code}: {safe_snippet}");
+                        last_err = format!(
+                            "Provider '{provider}' returned HTTP {code} for model '{model}': {safe_snippet}"
+                        );
                         break;
                     }
                     Err(err) => {
@@ -1702,5 +2184,42 @@ mod prompt_cache_wire_tests {
             gen_fb["systemInstruction"]["parts"][0]["text"],
             json!("ZONE1_STATIC_PREFIX_BODY")
         );
+    }
+
+    #[test]
+    fn dogfood_v8_p0_a1_byos_gemini4_neon_alias_normalizes_for_rest_api() {
+        let resolved = normalize_upstream_model_id("gemini", Some("gemini:gemini-4-neon"), &[]);
+        assert_ne!(resolved, "gemini-4-neon");
+        assert!(!resolved.is_empty());
+    }
+
+    #[test]
+    fn cooldown_tracker_hydrate_roundtrip_preserves_remaining_without_inflating_429_count() {
+        let tracker_a = CooldownTracker::new();
+        tracker_a.record_rate_limit("t-persist", "openai", Some(45), Some("429".into()));
+        let mut records = tracker_a.export_live_records();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].consecutive_429s, 1);
+
+        // Add an expired record that must be ignored during hydration.
+        records.push(PersistedCooldownRecord {
+            tenant_id: "t-persist".to_string(),
+            provider_id: "claude".to_string(),
+            until_epoch_ms: Utc::now().timestamp_millis() - 5_000,
+            consecutive_429s: 3,
+            last_error: Some("stale".into()),
+        });
+
+        let tracker_b = CooldownTracker::new();
+        let applied = tracker_b.hydrate_from_records(&records);
+        assert_eq!(applied, 1);
+        // Repeated hydration of the same DB snapshot must not inflate consecutive_429s.
+        assert_eq!(tracker_b.hydrate_from_records(&records), 0);
+        let snap = tracker_b.snapshot("t-persist", &["openai".into(), "claude".into()]);
+        let openai = snap.iter().find(|s| s.provider_id == "openai").unwrap();
+        assert!(openai.in_cooldown);
+        assert_eq!(openai.consecutive_429s, 1);
+        let claude = snap.iter().find(|s| s.provider_id == "claude").unwrap();
+        assert!(!claude.in_cooldown);
     }
 }

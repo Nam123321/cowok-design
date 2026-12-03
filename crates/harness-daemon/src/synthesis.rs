@@ -267,10 +267,9 @@ pub fn count_provenance_markers(markdown: &str) -> (u32, u32, u32) {
     (confirmed, inferred, missing)
 }
 
-/// Synthesizes all 9 Foundational Project Context Specs (`01-product-overview.md` .. `09-data-and-copy.md`)
+/// Synthesizes all 9 Canonical FE & UI/UX Living Specs (`01_PRODUCT_BRIEF.md` .. `09_QA_ACCEPTANCE.md`)
 /// with deterministic provenance tagging (`[CONFIRMED]`, `[INFERRED]`, `[MISSING]`), cross-project brand
-/// reuse (`04-architecture.md` / design direction & `08-security-tenancy.md` / brand guidelines), and
-/// idempotent no-op when content is unchanged.
+/// reuse (`02_BRAND_IDENTITY.md` & `04_DESIGN_TOKENS.md`), and idempotent no-op when content is unchanged.
 pub fn synthesize_nine_specs(
     base_registry: &SpecRegistry,
     project_id: Uuid,
@@ -287,7 +286,7 @@ pub fn synthesize_nine_specs(
         None
     };
 
-    let (db_brief, db_inherit_proj) =
+    let (project_tenant_id, db_brief, db_inherit_proj) =
         load_project_brief_and_lineage(&project_registry, project_id)?;
     let explicit_brief = req
         .product_brief
@@ -311,7 +310,7 @@ pub fn synthesize_nine_specs(
 
     let inherit_from = req.inherit_brand_from_project_id.or(db_inherit_proj);
     if let Some(upstream_id) = inherit_from {
-        verify_upstream_project_exists(&project_registry, upstream_id)?;
+        verify_upstream_project_exists(&project_registry, upstream_id, &project_tenant_id)?;
     }
 
     let is_sparse = effective_brief.chars().count() < SPARSE_BRIEF_MIN_CHARS;
@@ -343,12 +342,17 @@ pub fn synthesize_nine_specs(
     for spec_key in CanonicalSpecKey::ALL {
         let is_brand_inheritable = matches!(
             spec_key,
-            CanonicalSpecKey::UiUxSpec | CanonicalSpecKey::DataAndCopy
+            CanonicalSpecKey::BRAND_IDENTITY | CanonicalSpecKey::DESIGN_TOKENS
         );
 
         let (markdown, src_proj_id, src_rev_sha, status_override) =
             if let (true, Some(upstream_id)) = (is_brand_inheritable, inherit_from) {
-                match load_upstream_spec_content(base_registry, upstream_id, spec_key)? {
+                match load_upstream_spec_content(
+                    base_registry,
+                    upstream_id,
+                    &project_tenant_id,
+                    spec_key,
+                )? {
                     Some((up_md, up_sha)) => (
                         up_md,
                         Some(upstream_id),
@@ -471,49 +475,49 @@ fn render_spec_template(spec_key: CanonicalSpecKey, brief: &str, is_sparse: bool
     let title = spec_key.as_str();
     let domain_section = match spec_key {
         CanonicalSpecKey::ProductOverview => (
-            "Product Scope, Personas & Value Proposition",
-            "- User Personas, Core Jobs-to-be-Done, and Success Metrics",
-            "Primary target personas and measurable north-star KPIs require product confirmation.",
-        ),
-        CanonicalSpecKey::DatabaseSpec => (
-            "Database Schema, WAL Persistence & Sync Contracts",
-            "- Relational Tables, Foreign Keys, Indexes & Optimistic Concurrency",
-            "Entity retention policies and tenant isolation indices need schema verification.",
-        ),
-        CanonicalSpecKey::UiUxSpec => (
-            "Visual Design System, Palette & Typography Tokens",
-            "- Accessible WCAG 2.2 AA contrast tokens, typography scale & Flagship Preset",
-            "Brand accent palette, typography family selection, and motion preferences are not locked.",
-        ),
-        CanonicalSpecKey::Architecture => (
-            "System Architecture & Storage Boundaries",
-            "- Loopback Rust Daemon + SQLite WAL + React/Vite BFF Isolation",
-            "Project-specific deployment topology, scaling limits, and sync cadence need sign-off.",
-        ),
-        CanonicalSpecKey::EpicsAndStories => (
-            "Execution Backlog, Epics & Vertical Story Slices",
-            "- Prioritized Vertical Slice Backlog & Traceable Acceptance Criteria",
-            "Sprint capacity ordering and non-MVP deferrals need PM prioritization.",
-        ),
-        CanonicalSpecKey::CrossDependencies => (
-            "Cross-Surface Dependencies & Integration Matrix",
-            "- Shared Package Contracts, Portals & External MCP/API Consumers",
-            "External webhook SLAs and third-party dependency fallbacks are not yet specified.",
-        ),
-        CanonicalSpecKey::ApiGuidelines => (
-            "API Contracts, Zod Schemas & BFF Routing Standards",
-            "- Typed Request/Response DTOs, Idempotency Keys & RFC Problem Details",
-            "Endpoint rate limits, pagination cursors, and deprecation headers need review.",
-        ),
-        CanonicalSpecKey::SecurityTenancy => (
-            "Security Controls, Authentication & Tenant Isolation",
-            "- Fail-Closed Loopback HMAC-SHA256 v2, Per-Project Token & Path Jail",
-            "Project-specific RBAC matrix, secret rotation cadence, and compliance scope need review.",
+            "Product Brief, Target Personas & Goals",
+            "- Target Customer Personas, Core Jobs-to-be-Done, and Success Metrics",
+            "Primary target customer personas and measurable north-star KPIs require product confirmation.",
         ),
         CanonicalSpecKey::DataAndCopy => (
-            "Data Entities, Wording Slots & Locale Catalog",
-            "- Zod Runtime Validation Schemas, Error Codes & Bilingual UI Copy",
-            "Canonical brand terminology, tone guidelines, and i18n locale coverage are incomplete.",
+            "Brand Identity, Declared Display Modes & Asset Matrix",
+            "- Official Brand Assets (SHA-256), Clearspace Rules, Tone & Declared 1..N Display Modes",
+            "Official brand logo assets per declared display mode and voice guidelines require confirmation.",
+        ),
+        CanonicalSpecKey::UiUxSpec => (
+            "UX Flow, Navigation Topology & Edge-Case Recovery",
+            "- 3-Tier Interactive DAG (Happy Path <= 8 Clusters), Overlays & E1..E6 Recovery Loopbacks",
+            "Primary navigation shell, orphan-node closure, and persona flow branches need sign-off.",
+        ),
+        CanonicalSpecKey::Architecture => (
+            "Design Tokens, Semantic CSS Variables & WCAG AA Contrast",
+            "- Per-Mode Semantic CSS Custom Properties, OKLCH WCAG 2.2 AA Contrast & Typography Scale",
+            "Declared mode palettes, typography scale, and semantic token locks are not confirmed.",
+        ),
+        CanonicalSpecKey::EpicsAndStories => (
+            "Screen Specifications, Layout Blueprints & Responsive Breakpoints",
+            "- Canonical Screen Inventory, Responsive Sweep (320..1440px) & Locked [data-ff-id] Anchors",
+            "Screen hierarchy, priority sections, and mobile breakpoint adaptations need review.",
+        ),
+        CanonicalSpecKey::DatabaseSpec => (
+            "Frontend Data Contract (FE_REQUIRED_VIEWMODEL_AND_ACTIONS_ONLY)",
+            "- Screen ViewModel Fields, Action Input Payloads & 4-SubState Fixtures (fe-data-contract.ts)",
+            "Frontend ViewModel types, currency/date formatters, and action payloads need verification.",
+        ),
+        CanonicalSpecKey::CrossDependencies => (
+            "Component Registry & Icon Manifest",
+            "- Reusable UI Component Catalog, Pattern Locks & Verified Monoline Icon Manifest",
+            "Project-specific component variants and icon sprite coverage are not yet finalized.",
+        ),
+        CanonicalSpecKey::ApiGuidelines => (
+            "Interaction States, Multi-FX Motion & 4-SubState Transitions",
+            "- DEFAULT / LOADING / EMPTY / ERROR Sub-States, Multi-FX Triggers & Reduced-Motion A11y",
+            "Interactive micro-motion choreography and keyboard focus transitions need confirmation.",
+        ),
+        CanonicalSpecKey::SecurityTenancy => (
+            "QA Acceptance Criteria, Locked Receipts & Approved User Design Exceptions",
+            "- Layer 1 Universal Baseline (R01..R30), Layer 2 Spec-Compiled Rules (R31..R36) & Active Waivers",
+            "Release acceptance thresholds, locked [data-ff-id] receipts, and QA sign-off rules need review.",
         ),
     };
 
@@ -529,13 +533,20 @@ fn render_spec_template(spec_key: CanonicalSpecKey, brief: &str, is_sparse: bool
             missing_item = domain_section.2
         )
     } else {
+        let extra_footer = if spec_key == CanonicalSpecKey::QA_ACCEPTANCE {
+            "\n## Approved User Design Exceptions\n- None recorded yet.\n"
+        } else if spec_key == CanonicalSpecKey::DATA_CONTRACT {
+            "\n<!-- FE_REQUIRED_VIEWMODEL_AND_ACTIONS_ONLY -->\n"
+        } else {
+            ""
+        };
         format!(
             "# {title}: {heading}\n\n\
              ## Verified Domain Contract\n\
              - [CONFIRMED] Product Brief Mandate: {brief}\n\
              - [CONFIRMED] Canonical Spec Key: `{title}`\n\
              - [INFERRED] Enforced focus area: {inferred_item}\n\
-             - [INFERRED] Quality gates enabled: zero-trust boundary validation and WCAG 2.2 AA compliance.\n",
+             - [INFERRED] Quality gates enabled: zero-trust boundary validation and WCAG 2.2 AA compliance.\n{extra_footer}",
             heading = domain_section.0,
             inferred_item = domain_section.1
         )
@@ -545,33 +556,36 @@ fn render_spec_template(spec_key: CanonicalSpecKey, brief: &str, is_sparse: bool
 fn load_project_brief_and_lineage(
     registry: &SpecRegistry,
     project_id: Uuid,
-) -> Result<(String, Option<Uuid>), HarnessError> {
+) -> Result<(String, String, Option<Uuid>), HarnessError> {
     let conn = registry.pool().connection()?;
-    let row: Option<(String, Option<String>)> = conn
+    let row: Option<(String, String, Option<String>)> = conn
         .query_row(
-            "SELECT product_brief, inherit_brand_from_project_id FROM projects WHERE id = ?1",
+            "SELECT tenant_id, product_brief, inherit_brand_from_project_id
+             FROM projects
+             WHERE id = ?1 AND trash_deleted_at IS NULL",
             params![project_id.to_string()],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
         .map_err(|e| map_sqlite_error(e, "load_project_brief_and_lineage"))?;
 
-    let (brief, inherit_opt) = row.ok_or_else(|| HarnessError::ProjectNotFound {
+    let (tenant_id, brief, inherit_opt) = row.ok_or_else(|| HarnessError::ProjectNotFound {
         project_id: project_id.to_string(),
     })?;
     let parsed_inherit = inherit_opt.and_then(|s| Uuid::parse_str(&s).ok());
-    Ok((brief, parsed_inherit))
+    Ok((tenant_id, brief, parsed_inherit))
 }
 
 fn verify_upstream_project_exists(
     registry: &SpecRegistry,
     upstream_id: Uuid,
+    tenant_id: &str,
 ) -> Result<(), HarnessError> {
     let conn = registry.pool().connection()?;
     let exists: Option<String> = conn
         .query_row(
-            "SELECT id FROM projects WHERE id = ?1",
-            params![upstream_id.to_string()],
+            "SELECT id FROM projects WHERE id = ?1 AND tenant_id = ?2 AND trash_deleted_at IS NULL",
+            params![upstream_id.to_string(), tenant_id],
             |r| r.get(0),
         )
         .optional()
@@ -580,7 +594,7 @@ fn verify_upstream_project_exists(
     if exists.is_none() {
         return Err(HarnessError::ValidationFailed {
             reason: format!(
-                "REFERENTIAL_INTEGRITY: upstream brand project '{upstream_id}' does not exist"
+                "REFERENTIAL_INTEGRITY: upstream brand project '{upstream_id}' does not exist in tenant scope"
             ),
         });
     }
@@ -590,8 +604,10 @@ fn verify_upstream_project_exists(
 fn load_upstream_spec_content(
     base_registry: &SpecRegistry,
     upstream_id: Uuid,
+    tenant_id: &str,
     spec_key: CanonicalSpecKey,
 ) -> Result<Option<(String, String)>, HarnessError> {
+    verify_upstream_project_exists(base_registry, upstream_id, tenant_id)?;
     let (upstream_registry, upstream_workspace_root) =
         resolve_project_scoped_registry(base_registry, upstream_id)?;
     let Some(up_rec) = upstream_registry.get_spec(upstream_id, spec_key)? else {
@@ -611,7 +627,7 @@ fn load_upstream_spec_content(
     let disk_sha = compute_sha256_hex(&bytes);
     if disk_sha != up_sha {
         return Err(HarnessError::StaleFile {
-            path: format!("product/specs/{}", spec_key.as_str()),
+            path: format!(".cowok-design/specs/{}", spec_key.as_str()),
             expected_hash: up_sha,
             actual_hash: disk_sha,
         });

@@ -6,6 +6,7 @@ import {
   type ModelsRegistryResponse,
   ModelsRegistryEnvelopeSchema,
   ModelsRegistryResponseSchema,
+  type ModelVisibilityUpdateItem,
   type RecordStudioCorrectionRequest,
   RecordStudioCorrectionEnvelopeSchema,
   RecordStudioCorrectionRequestSchema,
@@ -14,6 +15,7 @@ import {
   type SkillCatalogResponse,
   SkillCatalogEnvelopeSchema,
   SkillCatalogResponseSchema,
+  UpdateModelsVisibilityRequestSchema,
 } from "../lib/validations/ai-harness";
 import {
   type HarnessDaemonClientConfig,
@@ -86,13 +88,37 @@ export class AiHarnessApiClient extends HarnessDaemonTransport {
     return unwrapEnvelopeOrRaw(await res.json(), SkillCatalogEnvelopeSchema, SkillCatalogResponseSchema);
   }
 
-  async getModelsRegistry(providerId?: string): Promise<ModelsRegistryResponse> {
-    const qs = providerId?.trim()
-      ? `?${new URLSearchParams({ providerId: providerId.trim() }).toString()}`
-      : "";
+  async getModelsRegistry(
+    providerId?: string,
+    opts?: { includeDisabled?: boolean }
+  ): Promise<ModelsRegistryResponse> {
+    const params = new URLSearchParams();
+    if (providerId?.trim()) params.set("providerId", providerId.trim());
+    if (opts?.includeDisabled) params.set("includeDisabled", "true");
+    const qs = params.toString() ? `?${params.toString()}` : "";
     const res = await this.fetchAuthedResponse(`/api/v1/models/registry${qs}`, {
       method: "GET",
       headers: { Accept: "application/json" },
+    });
+    if (!res.ok) throw await parseAiHarnessError(res);
+    return unwrapEnvelopeOrRaw(
+      await res.json(),
+      ModelsRegistryEnvelopeSchema,
+      ModelsRegistryResponseSchema
+    );
+  }
+
+  async updateModelsVisibility(
+    updates: ModelVisibilityUpdateItem[]
+  ): Promise<ModelsRegistryResponse> {
+    const validated = UpdateModelsVisibilityRequestSchema.parse({ updates });
+    const res = await this.fetchAuthedResponse("/api/v1/models/registry", {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(validated),
     });
     if (!res.ok) throw await parseAiHarnessError(res);
     return unwrapEnvelopeOrRaw(
@@ -129,7 +155,9 @@ export const getSkillsCatalog = (opts?: { q?: string; projectId?: string }) =>
   defaultClient.getSkillsCatalog(opts);
 export const reloadSkillsCatalog = (projectId?: string) =>
   defaultClient.reloadSkillsCatalog(projectId);
-export const getModelsRegistry = (providerId?: string) =>
-  defaultClient.getModelsRegistry(providerId);
+export const getModelsRegistry = (providerId?: string, opts?: { includeDisabled?: boolean }) =>
+  defaultClient.getModelsRegistry(providerId, opts);
+export const updateModelsVisibility = (updates: ModelVisibilityUpdateItem[]) =>
+  defaultClient.updateModelsVisibility(updates);
 export const recordStudioCorrection = (payload: RecordStudioCorrectionRequest) =>
   defaultClient.recordStudioCorrection(payload);

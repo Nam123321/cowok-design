@@ -8,6 +8,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use plugin_host::{CapabilityDenied, CapabilityEnforcer, CapabilityGate};
 use rea_bridge::{
     ImporterError, ReaBridgeError, ReaBridgeService, ReaExportProofRequest, ReaIngestRequest,
     ReaSearchRequest, ReaSearchTier, ReaStoreError, SourceFormat,
@@ -16,9 +17,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::daemon_auth::{
-    is_valid_superadmin_bearer, require_editor_role, FlowPrincipal, LegacyAuthKind,
-    VerifiedLegacyIngress,
+    is_valid_superadmin_bearer, require_editor_role, FlowPrincipal, HttpActorKind, LegacyAuthKind,
+    VerifiedActorContext, VerifiedLegacyIngress,
 };
+use crate::routes::plugins::build_server_capability_context;
 use crate::routes::DaemonAppState;
 
 const MAX_REA_INGEST_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -263,11 +265,112 @@ fn map_bridge_error(err: ReaBridgeError, request_id: String) -> Response {
     }
 }
 
+fn capability_forbidden_resp(denied: &CapabilityDenied, request_id: String) -> Response {
+    err_resp(
+        StatusCode::FORBIDDEN,
+        "CAPABILITY_FORBIDDEN",
+        denied.to_string(),
+        None,
+        Some(serde_json::json!({
+            "gate": denied.gate.as_str(),
+            "capabilityId": denied.capability_id,
+            "required": denied.required,
+            "actual": denied.actual,
+        })),
+        request_id,
+    )
+}
+
+fn check_rea_upstream_full_4gate(
+    state: &DaemonAppState,
+    principal: &FlowPrincipal,
+    is_human_session: bool,
+    request_id: &str,
+) -> Result<(), Response> {
+    let conn = state.registry.pool().connection().map_err(|e| {
+        err_resp(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "STORAGE_BUSY",
+            format!("SQLite pool busy: {e}"),
+            None,
+            None,
+            request_id.to_string(),
+        )
+    })?;
+    let enforcer = CapabilityEnforcer::load_from_sqlite(&conn, &principal.tenant_id, "default")
+        .map_err(|e| {
+            err_resp(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "STORAGE_ERROR",
+                format!("capability policy load failed: {e}"),
+                None,
+                None,
+                request_id.to_string(),
+            )
+        })?;
+    let cap_ctx = build_server_capability_context(&conn, principal, "default", is_human_session);
+    enforcer
+        .authorize(&cap_ctx, "rea-upstream")
+        .map(|_| ())
+        .map_err(|denied| capability_forbidden_resp(&denied, request_id.to_string()))
+}
+
+fn check_rea_upstream_quarantine_gate(
+    state: &DaemonAppState,
+    tenant_id: &str,
+    request_id: &str,
+) -> Result<(), Response> {
+    let conn = state.registry.pool().connection().map_err(|e| {
+        err_resp(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "STORAGE_BUSY",
+            format!("SQLite pool busy: {e}"),
+            None,
+            None,
+            request_id.to_string(),
+        )
+    })?;
+    let enforcer =
+        CapabilityEnforcer::load_from_sqlite(&conn, tenant_id, "default").map_err(|e| {
+            err_resp(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "STORAGE_ERROR",
+                format!("capability policy load failed: {e}"),
+                None,
+                None,
+                request_id.to_string(),
+            )
+        })?;
+    let policy = enforcer.effective_policy("rea-upstream");
+    if policy.quarantined {
+        let denied = CapabilityDenied::new(
+            CapabilityGate::Quarantine,
+            "rea-upstream",
+            "quarantined=false",
+            policy
+                .quarantine_reason
+                .unwrap_or_else(|| "quarantined=true".to_string()),
+        );
+        return Err(capability_forbidden_resp(&denied, request_id.to_string()));
+    }
+    if !policy.enabled {
+        let denied = CapabilityDenied::new(
+            CapabilityGate::Quarantine,
+            "rea-upstream",
+            "enabled=true",
+            "enabled=false",
+        );
+        return Err(capability_forbidden_resp(&denied, request_id.to_string()));
+    }
+    Ok(())
+}
+
 /// `POST /api/v1/rea/ingest`
 pub async fn handle_rea_ingest(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
     flow_principal: Option<Extension<FlowPrincipal>>,
+    actor_ctx: Option<Extension<VerifiedActorContext>>,
     legacy_ingress: Option<Extension<VerifiedLegacyIngress>>,
     body: Bytes,
 ) -> Response {
@@ -278,6 +381,13 @@ pub async fn handle_rea_ingest(
             Err(resp) => return resp,
         };
     if let Err(resp) = require_editor_role(&principal) {
+        return resp;
+    }
+    let is_human_session =
+        actor_ctx.is_some_and(|Extension(a)| a.kind == HttpActorKind::HumanWorkbenchSession);
+    if let Err(resp) =
+        check_rea_upstream_full_4gate(&state, &principal, is_human_session, &request_id)
+    {
         return resp;
     }
     if body.len() > MAX_REA_INGEST_BODY_BYTES {
@@ -351,6 +461,10 @@ pub async fn handle_rea_search(
             Ok(p) => p,
             Err(resp) => return resp,
         };
+    if let Err(resp) = check_rea_upstream_quarantine_gate(&state, &principal.tenant_id, &request_id)
+    {
+        return resp;
+    }
 
     let tier = match query.tier.trim().to_ascii_lowercase().as_str() {
         "" | "1a" => ReaSearchTier::Tier1a,
@@ -400,6 +514,7 @@ pub async fn handle_rea_export_proof(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
     flow_principal: Option<Extension<FlowPrincipal>>,
+    actor_ctx: Option<Extension<VerifiedActorContext>>,
     legacy_ingress: Option<Extension<VerifiedLegacyIngress>>,
     body: Bytes,
 ) -> Response {
@@ -410,6 +525,13 @@ pub async fn handle_rea_export_proof(
             Err(resp) => return resp,
         };
     if let Err(resp) = require_editor_role(&principal) {
+        return resp;
+    }
+    let is_human_session =
+        actor_ctx.is_some_and(|Extension(a)| a.kind == HttpActorKind::HumanWorkbenchSession);
+    if let Err(resp) =
+        check_rea_upstream_full_4gate(&state, &principal, is_human_session, &request_id)
+    {
         return resp;
     }
     if body.len() > MAX_REA_EXPORT_BODY_BYTES {
@@ -486,8 +608,12 @@ pub async fn handle_rea_catalog(
     legacy_ingress: Option<Extension<VerifiedLegacyIngress>>,
 ) -> Response {
     let request_id = extract_request_id(&headers);
-    if let Err(resp) =
-        extract_principal_strict(&headers, flow_principal, legacy_ingress, &request_id)
+    let principal =
+        match extract_principal_strict(&headers, flow_principal, legacy_ingress, &request_id) {
+            Ok(p) => p,
+            Err(resp) => return resp,
+        };
+    if let Err(resp) = check_rea_upstream_quarantine_gate(&state, &principal.tenant_id, &request_id)
     {
         return resp;
     }

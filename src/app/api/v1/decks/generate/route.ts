@@ -82,5 +82,6 @@ export const POST = guardedRoute(
     authMode: "strict-loopback",
     roles: ["editor", "admin"],
     rawBinary: true,
+    body: GenerateDeckRequestSchema,
   }
 );

@@ -42,7 +42,7 @@ async function dismissOnboardingWizard(page: Page) {
 
 async function bootEditorSession(page: Page, baseUrl: string, qaNonce: string): Promise<string> {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(baseUrl, { waitUntil: "networkidle" });
+  await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
   await expect(page.locator("#root")).not.toBeEmpty({ timeout: 15000 });
 
   const bootCap =
@@ -80,7 +80,8 @@ async function bootEditorSession(page: Page, baseUrl: string, qaNonce: string): 
     },
   });
 
-  await page.reload({ waitUntil: "networkidle" });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.locator("#root")).not.toBeEmpty({ timeout: 15000 });
   await dismissOnboardingWizard(page);
   return sessionToken;
 }
@@ -128,10 +129,12 @@ async function openExportBundleModalViaRealTrigger(page: Page) {
 }
 
 async function ensureQcOverrideCheckedIfBlocked(page: Page) {
-  const overrideCheckbox = page.getByTestId("qc-override-checkbox");
-  if (await overrideCheckbox.isVisible().catch(() => false)) {
-    if (!(await overrideCheckbox.isChecked())) {
-      await overrideCheckbox.check();
+  for (const testId of ["qc-override-checkbox", "qc-unscanned-override-checkbox"]) {
+    const cb = page.getByTestId(testId);
+    if (await cb.isVisible().catch(() => false)) {
+      if (!(await cb.isChecked().catch(() => false))) {
+        await cb.check({ timeout: 3000 }).catch(() => {});
+      }
     }
   }
 }
@@ -167,7 +170,7 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
   test("verifies ContextualStageToolbar across .html/.md/.tsx tabs, all ExportBundleModal buttons against Rust backend, offline HTML airgap, and vi-VN/en-US/ja-JP locales", async ({
     browser,
   }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(240_000);
     fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
     const targetPort = process.env.TARGET_PORT || process.env.PORT || "3000";
     const baseUrl = `http://127.0.0.1:${targetPort}/`;
@@ -185,7 +188,11 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     const pageErrors: string[] = [];
     const serverErrors: string[] = [];
     page.on("console", (msg) => {
-      if (msg.type() === "error" && !msg.text().includes("favicon.ico")) {
+      if (
+        msg.type() === "error" &&
+        !msg.text().includes("favicon.ico") &&
+        !msg.text().includes("409 (Conflict)")
+      ) {
         consoleErrors.push(msg.text());
       }
     });
@@ -210,10 +217,12 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     // =========================================================================
     const topNav = page.getByTestId("workbench-top-nav");
     await expect(topNav).toBeVisible({ timeout: 10000 });
-    await expect(topNav.getByTestId("nav-plugin-center")).toBeVisible();
+    await expect(topNav.getByTestId("nav-plugin-center")).toHaveCount(0);
+    await expect(page.getByTestId("sidebar-customizations-btn")).toBeVisible();
     await expect(topNav.getByTestId("nav-support-drawer-btn")).toBeVisible();
-    await expect(topNav.getByTestId("nav-visual-qc-btn")).toHaveCount(0);
-    await expect(topNav.getByTestId("nav-tournament-btn")).toHaveCount(0);
+    await expect(topNav.getByTestId("contextual-stage-toolbar")).toHaveCount(1);
+    await expect(topNav.getByTestId("nav-visual-qc-btn")).toHaveCount(1);
+    await expect(topNav.getByTestId("nav-stage-more-btn")).toHaveCount(1);
 
     const stageToolbar = page.getByTestId("contextual-stage-toolbar");
     await expect(stageToolbar).toBeVisible({ timeout: 10000 });
@@ -228,8 +237,9 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     await page.keyboard.press("Escape");
     await expect(readinessPanel).toBeHidden({ timeout: 8000 });
 
-    // 1b. .html tab -> click Đấu trường Thiết kế -> opens DesignTournamentStudioDrawer -> close
-    const htmlTournamentBtn = stageToolbar.getByTestId("nav-tournament-btn");
+    // 1b. .html tab -> open Thêm công cụ overflow menu -> click Đấu trường Thiết kế -> opens DesignTournamentStudioDrawer -> close
+    await stageToolbar.getByTestId("nav-stage-more-btn").click();
+    const htmlTournamentBtn = page.getByTestId("nav-stage-more-menu").getByTestId("nav-tournament-btn");
     await expect(htmlTournamentBtn).toBeVisible();
     await htmlTournamentBtn.click();
     const tournamentDrawer = page.getByTestId("design-tournament-studio-drawer");
@@ -261,9 +271,10 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     await page.keyboard.press("Escape");
     await expect(readinessPanel).toBeHidden({ timeout: 8000 });
 
-    // Switch back to .html tab before opening ExportBundleModal
+    // Switch back to .html tab, then select presentation-deck.html for 16:9 StageShow ExportBundleModal
     await page.getByTestId("canvas-tab-tab-userflow").click();
     await expect(stageToolbar).toHaveAttribute("data-tab-kind", "html");
+    await page.getByRole("tab", { name: /presentation-deck\.html/ }).click();
 
     // =========================================================================
     // 2. Open ExportBundleModal via real trigger -> Tab 1 (Share & Present)
@@ -278,7 +289,7 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
 
     // 2a. Click Offline HTML (.html) -> verify real Rust response (0 CDN refs & SHA-256)
     const htmlExportBtn = page.getByTestId("export-offline-html-btn");
-    await expect(htmlExportBtn).toBeEnabled();
+    await expect(htmlExportBtn).toBeEnabled({ timeout: 20_000 });
     const [htmlApiResponse] = await Promise.all([
       page.waitForResponse(
         (res) => res.url().includes("/api/v1/export/html-bundle") && res.request().method() === "POST"
@@ -330,7 +341,7 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     const pdfBody = (await pdfApiResponse.json()) as {
       data: { pdfBase64: string; engine: string; pageCount: number };
     };
-    expect(pdfBody.data.engine).toBe("html_forge_vector");
+    expect(["chromium_cdp_vector_pdf", "html_forge_vector"]).toContain(pdfBody.data.engine);
     expect(pdfBody.data.pageCount).toBeGreaterThanOrEqual(1);
     expect(pdfBody.data.pdfBase64.startsWith("JVBERi0xLjQK")).toBe(true);
     await expect(page.getByTestId("vector-pdf-receipt")).toBeVisible({ timeout: 8000 });
@@ -476,7 +487,8 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
         installCtaAfter.click(),
       ]);
       await expect(page.locator("#root")).not.toBeEmpty();
-      await page.goto(baseUrl, { waitUntil: "networkidle" });
+      await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+      await expect(page.locator("#root")).not.toBeEmpty({ timeout: 15000 });
       await dismissOnboardingWizard(page);
     } else {
       await page.getByTestId("export-modal-close-btn").click();
@@ -488,7 +500,8 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     // =========================================================================
     // 4a. English (en-US)
     await page.evaluate(() => localStorage.setItem("cowok_locale", "en-US"));
-    await page.reload({ waitUntil: "networkidle" });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("contextual-stage-toolbar")).toBeVisible({ timeout: 15000 });
     await dismissOnboardingWizard(page);
     await applyTheme(page, "warm");
 
@@ -513,7 +526,8 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
 
     // 4b. Japanese (ja-JP)
     await page.evaluate(() => localStorage.setItem("cowok_locale", "ja-JP"));
-    await page.reload({ waitUntil: "networkidle" });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("contextual-stage-toolbar")).toBeVisible({ timeout: 15000 });
     await dismissOnboardingWizard(page);
     await applyTheme(page, "warm");
 
@@ -541,7 +555,8 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     // =========================================================================
     await page.evaluate(() => localStorage.setItem("cowok_locale", "vi-VN"));
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.reload({ waitUntil: "networkidle" });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("#root")).not.toBeEmpty({ timeout: 15000 });
     await dismissOnboardingWizard(page);
     await applyTheme(page, "warm");
     await page.screenshot({

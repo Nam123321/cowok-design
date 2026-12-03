@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { apiHarnessDaemon } from "../../../api/harness-daemon";
 import type { ProjectBoundaryDto, ProjectDto } from "../../../lib/validations/harness-daemon";
-import { DEFAULT_FLOW_PROJECT_ID, type WorkbenchProject } from "../constants";
+import type { WorkbenchProject } from "../constants";
 import type { ChatSession } from "../types";
 
 export const ACTIVE_PROJECT_HINT_KEY = "cowok.activeProjectId";
@@ -29,6 +29,7 @@ interface TrashedStoreSnapshot {
 }
 
 let trashedSnapshot: TrashedStoreSnapshot = { items: [], restoringId: null };
+// @transient-algorithm browser useSyncExternalStore subscriber set
 const trashedListeners = new Set<() => void>();
 let activeRestoreHandler: ((projectId: string) => Promise<void>) | null = null;
 
@@ -124,7 +125,7 @@ export function mapDtoToWorkbenchProject(dto: ProjectDto): WorkbenchProject {
 
 export type SettledProjectSessions = PromiseSettledResult<{
   projId: string;
-  sessList: { id: string; title: string; entry_kind?: "fe-dag" | "presentation" | null; project_id?: string | null; updated_at?: number | null }[];
+  sessList: { id: string; title: string; entry_kind?: "fe-dag" | "presentation" | null; project_id?: string | null; is_pinned?: boolean | null; updated_at?: number | null }[];
 }>;
 
 export function collectFetchedProjectSessions(settled: SettledProjectSessions[], formatTime: (v: number) => string) {
@@ -138,6 +139,7 @@ export function collectFetchedProjectSessions(settled: SettledProjectSessions[],
       title: s.title,
       projectId: s.project_id || item.value.projId,
       entryKind: s.entry_kind === "presentation" ? "presentation" : "fe-dag",
+      isPinned: Boolean(s.is_pinned),
       updatedAt: formatTime(s.updated_at || Date.now()),
     }));
     fetchedByProject.set(item.value.projId, mappedForProj);
@@ -156,7 +158,7 @@ export function resolveValidatedActiveProjectId(mappedProjs: WorkbenchProject[])
     return "";
   }
   const hint = readActiveProjectHint();
-  const matched = (hint && mappedProjs.find((p) => p.id === hint)) || mappedProjs.find((p) => p.id === DEFAULT_FLOW_PROJECT_ID) || mappedProjs[0];
+  const matched = (hint && mappedProjs.find((p) => p.id === hint)) || mappedProjs[0];
   writeActiveProjectHint(matched.id);
   return matched.id;
 }

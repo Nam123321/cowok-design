@@ -518,6 +518,13 @@ describe("Story 14.3 Distribution Ops SuperAdmin Tabs", () => {
     });
     expect((screen.getByTestId("catalog-submit-btn") as HTMLButtonElement).disabled).toBe(true);
 
+    // Semver release tags & uppercase 40-char hex must stay disabled (strict lowercase 40-char hex SHA only)
+    fireEvent.change(screen.getByTestId("catalog-commit-sha-input"), { target: { value: "v1.0.0" } });
+    expect((screen.getByTestId("catalog-submit-btn") as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(screen.getByTestId("catalog-commit-sha-input"), { target: { value: "C".repeat(40) } });
+    expect((screen.getByTestId("catalog-submit-btn") as HTMLButtonElement).disabled).toBe(true);
+
     fireEvent.change(screen.getByTestId("catalog-commit-sha-input"), { target: { value: "c".repeat(40) } });
     expect((screen.getByTestId("catalog-submit-btn") as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByTestId("catalog-submit-btn"));
@@ -739,8 +746,30 @@ describe("Story 14.3 Distribution Ops SuperAdmin Tabs", () => {
         sourceKind: "RECOMMENDED_GITHUB",
         lifecycleStatus: "ACTIVE",
         repoUrl: "https://github.com/../etc",
-        pinnedCommitSha: "v1.2.3",
+        pinnedCommitSha: "a".repeat(40),
         reason: "Testing traversal block",
+      }).success
+    ).toBe(false);
+
+    expect(
+      UpsertCatalogPluginRequestSchema.safeParse({
+        pluginId: "bad-semver-tag",
+        sourceKind: "RECOMMENDED_GITHUB",
+        lifecycleStatus: "ACTIVE",
+        repoUrl: "https://github.com/cowok-design/plugin",
+        pinnedCommitSha: "v1.0.0",
+        reason: "Testing semver release tag block",
+      }).success
+    ).toBe(false);
+
+    expect(
+      UpsertCatalogPluginRequestSchema.safeParse({
+        pluginId: "bad-upper-sha",
+        sourceKind: "RECOMMENDED_GITHUB",
+        lifecycleStatus: "ACTIVE",
+        repoUrl: "https://github.com/cowok-design/plugin",
+        pinnedCommitSha: "A".repeat(40),
+        reason: "Testing uppercase hex commit SHA block",
       }).success
     ).toBe(false);
 

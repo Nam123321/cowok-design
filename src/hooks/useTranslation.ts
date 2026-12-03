@@ -35,6 +35,7 @@ const DICTS: Record<string, Record<string, any>> = {
 };
 
 let currentGlobalLocale = "vi-VN";
+// @transient-algorithm browser i18n listener subscriber set
 const listeners = new Set<(locale: string) => void>();
 
 if (typeof window !== "undefined") {

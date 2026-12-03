@@ -18,10 +18,10 @@ use domain::decision::{
     CascadeStage, ConfidenceKind, DecisionAuditRecord, DecisionCandidate, DecisionRouteInput,
     DecisionTier,
 };
-use domain::HarnessError;
+use domain::{CanonicalSpecKey, HarnessError};
 use flow_graph::synthesizer::{
-    list_flow_substates, synthesize_and_persist_flow, validate_synthesize_request,
-    FlowSynthesizeRequest, FlowTier, StoredFlowSubstateDto,
+    list_flow_substates, parse_target_personas_from_brief_markdown, synthesize_and_persist_flow,
+    validate_synthesize_request, FlowSynthesizeRequest, FlowTier, StoredFlowSubstateDto,
 };
 use rusqlite::{params, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -375,34 +375,22 @@ fn persist_flow_decision_audit_immediate(
     })
 }
 
+fn is_airgapped_mode() -> bool {
+    std::env::var("COWOK_AIRGAPPED")
+        .map(|v| {
+            let t = v.trim();
+            t == "1" || t.eq_ignore_ascii_case("true") || t.eq_ignore_ascii_case("yes")
+        })
+        .unwrap_or(false)
+}
+
 async fn run_verdict_shield_for_synthesis(
     state: &DaemonAppState,
     tenant_id: &str,
     project_id: &str,
     req: &FlowSynthesizeRequest,
 ) -> Result<ConfidenceKind, HarnessError> {
-    let vault_state = state.clone();
-    let tenant_for_vault = tenant_id.to_string();
-    let preloaded_creds = tokio::task::spawn_blocking(move || {
-        let (creds, _) = load_tenant_byok_credentials(&vault_state, &tenant_for_vault);
-        creds
-    })
-    .await
-    .unwrap_or_default();
-
-    let creds_arc = Arc::new(preloaded_creds);
-    let client = DecisionCascadeClient::new()
-        .with_external_timeout_ms(DECISION_EXTERNAL_TIMEOUT_MS)
-        .with_vault_lookup(Arc::new(move |_tid: &str| (*creds_arc).clone()));
-
-    let decision_input = build_synthesis_decision_input(project_id, req);
     let started = Instant::now();
-    let routed = tokio::time::timeout(
-        Duration::from_millis(DECISION_CASCADE_TIMEOUT_MS),
-        client.route(tenant_id, &decision_input),
-    )
-    .await;
-
     let (
         confidence_kind,
         tier_used,
@@ -411,25 +399,64 @@ async fn run_verdict_shield_for_synthesis(
         attempt_number,
         breaker_tripped,
         latency_ms,
-    ) = match routed {
-        Ok(Ok(out)) => (
-            out.confidence_kind,
-            out.tier_used,
-            out.verdict_label,
-            out.rubric_swap_consistent,
-            out.attempt_number,
-            out.breaker_tripped,
-            out.latency_ms,
-        ),
-        Ok(Err(_)) | Err(_) => (
+    ) = if req.local_only || is_airgapped_mode() {
+        (
             ConfidenceKind::DeterministicFallback,
             DecisionTier::HeuristicFallback,
-            "SYNTHESIZE_3TIER_DAG_FALLBACK".to_string(),
+            "SYNTHESIZE_3TIER_DAG_OFFLINE_AIRGAP".to_string(),
             None,
             1,
             false,
             started.elapsed().as_millis() as u64,
-        ),
+        )
+    } else {
+        let vault_state = state.clone();
+        let tenant_for_vault = tenant_id.to_string();
+        let project_for_policy = project_id.to_string();
+        let (preloaded_creds, policy) = tokio::task::spawn_blocking(move || {
+            let (creds, _) = load_tenant_byok_credentials(&vault_state, &tenant_for_vault);
+            let p = super::decision::load_persisted_decision_policy(
+                &vault_state,
+                &tenant_for_vault,
+                &project_for_policy,
+            );
+            (creds, p)
+        })
+        .await
+        .unwrap_or_default();
+
+        let creds_arc = Arc::new(preloaded_creds);
+        let client = DecisionCascadeClient::from_policy(policy)
+            .with_external_timeout_ms(DECISION_EXTERNAL_TIMEOUT_MS)
+            .with_vault_lookup(Arc::new(move |_tid: &str| (*creds_arc).clone()));
+
+        let decision_input = build_synthesis_decision_input(project_id, req);
+        let routed = tokio::time::timeout(
+            Duration::from_millis(DECISION_CASCADE_TIMEOUT_MS),
+            client.route(tenant_id, &decision_input),
+        )
+        .await;
+
+        match routed {
+            Ok(Ok(out)) => (
+                out.confidence_kind,
+                out.tier_used,
+                out.verdict_label,
+                out.rubric_swap_consistent,
+                out.attempt_number,
+                out.breaker_tripped,
+                out.latency_ms,
+            ),
+            Ok(Err(_)) | Err(_) => (
+                ConfidenceKind::DeterministicFallback,
+                DecisionTier::HeuristicFallback,
+                "SYNTHESIZE_3TIER_DAG_FALLBACK".to_string(),
+                None,
+                1,
+                false,
+                started.elapsed().as_millis() as u64,
+            ),
+        }
     };
 
     let audit_record = DecisionAuditRecord {
@@ -547,6 +574,60 @@ pub async fn handle_synthesize_flow(
     };
 
     req.project_id = normalized_project_id.clone();
+    // Story 17.3 AC-01: Load `01_PRODUCT_BRIEF.md` from `V25 hidden_spec_documents` or `.cowok-design/specs/`
+    // (with non-destructive `product/specs/01-product-overview.md` read-compat fallback) to extract
+    // `target_personas[]` + domain context + `[MISSING]` provenance markers.
+    let pool_brief = state.registry.pool().clone();
+    let tid_brief = tenant_id.clone();
+    let pid_brief = normalized_project_id.clone();
+    if let Ok(Some(brief_md)) = tokio::task::spawn_blocking(move || {
+        let conn = pool_brief.connection().ok()?;
+        let from_hidden: Option<String> = conn
+            .query_row(
+                "SELECT content_markdown FROM hidden_spec_documents
+                 WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '01_PRODUCT_BRIEF'",
+                params![tid_brief, pid_brief],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+        if from_hidden.is_some() {
+            return from_hidden;
+        }
+        let ws_root_opt: Option<String> = conn
+            .query_row(
+                "SELECT workspace_root FROM projects
+                 WHERE id = ?1 AND tenant_id = ?2 AND trash_deleted_at IS NULL",
+                params![pid_brief, tid_brief],
+                |r| r.get::<_, String>(0),
+            )
+            .ok();
+        let ws_root = ws_root_opt.filter(|s| !s.trim().is_empty())?;
+        let bytes = spec_registry::read_jailed_spec_bytes(
+            std::path::Path::new(ws_root.trim()),
+            CanonicalSpecKey::PRODUCT_BRIEF,
+        )
+        .ok()??;
+        String::from_utf8(bytes)
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+    })
+    .await
+    {
+        let trimmed = brief_md.trim();
+        if !trimmed.is_empty() {
+            if req.target_personas.is_empty() {
+                req.target_personas = parse_target_personas_from_brief_markdown(trimmed);
+            }
+            if req.screens.is_empty() && req.brief_summary.len() < 240 {
+                let merged = format!("{} — {}", req.brief_summary.trim(), trimmed);
+                req.brief_summary = merged.chars().take(3800).collect();
+            }
+        }
+    }
+    if is_airgapped_mode() {
+        req.local_only = true;
+    }
     let decision_kind =
         match run_verdict_shield_for_synthesis(&state, &tenant_id, &normalized_project_id, &req)
             .await

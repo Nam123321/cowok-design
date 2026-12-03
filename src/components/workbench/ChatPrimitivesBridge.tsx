@@ -1,6 +1,6 @@
 // @story 04.4
 // @implements AC-02 (FSD Layer Bridge: Shared Chat Stream & Composer Primitives in components/)
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import { BrandIcon } from "@/components/ui/BrandIcon";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useSyncedDefaultModel } from "@/hooks/useDoctorProvidersUsage";
@@ -18,6 +18,8 @@ export interface AgentChatComposerProps {
   inputValue: string;
   onInputChange: (val: string) => void;
   onSend: () => void;
+  isProcessing?: boolean;
+  onStop?: () => void;
   attachmentChips: string[];
   onRemoveAttachmentChip?: (chip: string) => void;
   onAttachClick?: () => void;
@@ -31,7 +33,7 @@ export interface AgentChatComposerProps {
   compact?: boolean;
 }
 
-const COMPOSER_MIN_HEIGHT_PX = 38;
+const COMPOSER_MIN_HEIGHT_PX = 22;
 const COMPOSER_MAX_HEIGHT_PX = 144;
 const ICON_PLUS_SIZE = 13;
 const ICON_SEND_SIZE = 12;
@@ -48,7 +50,7 @@ const TEXTAREA_STYLE: React.CSSProperties = {
   fontSize: "12.5px",
   fontFamily: "var(--font-sans)",
   color: "var(--text-primary)",
-  lineHeight: "24px",
+  lineHeight: "22px",
   boxSizing: "border-box",
 };
 
@@ -85,15 +87,33 @@ const ComposerFooterBar: React.FC<{
   selectedModel: { id: string; label: string };
   onSelectModel: (model: { id: string; label: string }) => void;
   isSendDisabled: boolean;
+  isProcessing?: boolean;
   onSend: () => void;
+  onStop?: () => void;
   onAttachClick?: () => void;
   onOpenSettings?: (tab?: "general" | "models" | "mcp" | "automations") => void;
   sendButtonTestId?: string;
-}> = ({ prefix, selectedModel, onSelectModel, isSendDisabled, onSend, onAttachClick, onOpenSettings, sendButtonTestId = "chat-composer-send-btn" }) => {
+}> = ({
+  prefix,
+  selectedModel,
+  onSelectModel,
+  isSendDisabled,
+  isProcessing = false,
+  onSend,
+  onStop,
+  onAttachClick,
+  onOpenSettings,
+  sendButtonTestId = "chat-composer-send-btn",
+}) => {
   const { t } = useTranslation();
+  const [isStopHovered, setIsStopHovered] = useState(false);
   const attachLabel = t("chat.attachContext", "Đính kèm tệp hoặc vùng chọn");
   const sendLabel = t("chat.sendPrompt", "Gửi chỉ thị (Enter)");
+  const stopLabel = t("chat.stopGenerating", "Dừng phản hồi");
+  const processingLabel = t("chat.processingPrompt", "Agent đang xử lý... (Di chuột để dừng)");
   const attachTestId = prefix === "chat-composer" ? "chat-composer-attach-btn" : `${prefix}-attach-btn`;
+  const effectiveDisabled = !isProcessing && isSendDisabled;
+  const showStop = isProcessing && isStopHovered;
 
   return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingTop: "2px" }}>
@@ -110,8 +130,87 @@ const ComposerFooterBar: React.FC<{
           onOpenSettings={onOpenSettings}
         />
       </div>
-      <button type="button" onClick={onSend} disabled={isSendDisabled} title={sendLabel} aria-label={sendLabel} data-testid={sendButtonTestId} className="cowok-btn-primary" style={{ width: "28px", height: "28px", minWidth: "28px", padding: 0, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: "50%", backgroundColor: isSendDisabled ? "var(--bg-subtle)" : "var(--action-primary)", color: isSendDisabled ? "var(--text-muted)" : "var(--action-primary-fg)", border: "none", cursor: isSendDisabled ? "not-allowed" : "pointer", transition: "all var(--duration-fast)" }}>
-        <BrandIcon name="send" size={ICON_SEND_SIZE} color="currentColor" />
+      <button
+        type="button"
+        onClick={() => {
+          if (isProcessing) {
+            onStop?.();
+          } else {
+            onSend();
+          }
+        }}
+        onMouseEnter={() => {
+          if (isProcessing) setIsStopHovered(true);
+        }}
+        onMouseLeave={() => setIsStopHovered(false)}
+        onFocus={() => {
+          if (isProcessing) setIsStopHovered(true);
+        }}
+        onBlur={() => setIsStopHovered(false)}
+        disabled={effectiveDisabled}
+        title={isProcessing ? (showStop ? stopLabel : processingLabel) : sendLabel}
+        aria-label={isProcessing ? stopLabel : sendLabel}
+        data-testid={sendButtonTestId}
+        data-state={isProcessing ? "processing" : "idle"}
+        className="cowok-btn-primary"
+        style={{
+          width: "28px",
+          height: "28px",
+          minWidth: "28px",
+          padding: 0,
+          flexShrink: 0,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          borderRadius: "50%",
+          backgroundColor: showStop
+            ? "var(--state-danger)"
+            : isProcessing
+              ? "var(--bg-selected)"
+              : effectiveDisabled
+                ? "var(--bg-subtle)"
+                : "var(--action-primary)",
+          color: showStop
+            ? "var(--action-primary-fg)"
+            : isProcessing
+              ? "var(--action-primary)"
+              : effectiveDisabled
+                ? "var(--text-muted)"
+                : "var(--action-primary-fg)",
+          border: isProcessing && !showStop ? "1px solid var(--border-focus)" : "none",
+          cursor: effectiveDisabled ? "not-allowed" : "pointer",
+          transition: "all var(--duration-fast)",
+        }}
+      >
+        {isProcessing ? (
+          showStop ? (
+            <span
+              data-testid="chat-composer-stop-icon"
+              style={{
+                width: "10px",
+                height: "10px",
+                borderRadius: "2.5px",
+                backgroundColor: "currentColor",
+                display: "block",
+              }}
+            />
+          ) : (
+            <span
+              data-testid="chat-composer-processing-spinner"
+              style={{
+                width: "13px",
+                height: "13px",
+                borderRadius: "50%",
+                border: "2px solid currentColor",
+                borderTopColor: "transparent",
+                display: "block",
+                animation: "cowok-spin 0.8s linear infinite",
+              }}
+            />
+          )
+        ) : (
+          <BrandIcon name="send" size={ICON_SEND_SIZE} color="currentColor" />
+        )}
       </button>
     </div>
   );
@@ -161,18 +260,21 @@ function ComposerTextareaField(opts: {
   );
 }
 
+const EMPTY_MODEL_SELECTION = { id: "", label: "" };
+
 export const AgentChatComposer: React.FC<AgentChatComposerProps> = (props) => {
   const { t } = useTranslation();
-  const [selectedModel, setSelectedModel] = useSyncedDefaultModel(AVAILABLE_CHAT_MODELS[0], loadPersistedSettings, AVAILABLE_CHAT_MODELS);
+  const [selectedModel, setSelectedModel] = useSyncedDefaultModel(EMPTY_MODEL_SELECTION, loadPersistedSettings, AVAILABLE_CHAT_MODELS);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isComposingRef = useRef(false);
   const lastSendAtRef = useRef(0);
   const isSendDisabled = !props.inputValue.trim() && props.attachmentChips.length === 0;
-  const placeholder = props.placeholder || t("chat.composerPlaceholder", "Hỏi cowok Agent hoặc gõ lệnh... (Shift+Enter để xuống dòng, bôi đen chữ để Quote)");
+  const placeholder = props.placeholder || t("chat.composerPlaceholder", "Mô tả màn hình hoặc yêu cầu sửa...");
   const prefix = props.testIdPrefix || "chat-composer";
 
   const handleSend = () => {
+    if (props.isProcessing) return;
     const now = Date.now();
     if (now - lastSendAtRef.current < COMPOSER_SEND_DEDUP_MS) return;
     lastSendAtRef.current = now;
@@ -213,7 +315,7 @@ export const AgentChatComposer: React.FC<AgentChatComposerProps> = (props) => {
           }}
           onSend={handleSend}
         />
-        <ComposerFooterBar prefix={prefix} selectedModel={selectedModel} onSelectModel={setSelectedModel} isSendDisabled={isSendDisabled} onSend={handleSend} onAttachClick={handleAttachButtonClick} onOpenSettings={props.onOpenSettings} sendButtonTestId={props.sendButtonTestId} />
+        <ComposerFooterBar prefix={prefix} selectedModel={selectedModel} onSelectModel={setSelectedModel} isSendDisabled={isSendDisabled} isProcessing={props.isProcessing} onSend={handleSend} onStop={props.onStop} onAttachClick={handleAttachButtonClick} onOpenSettings={props.onOpenSettings} sendButtonTestId={props.sendButtonTestId} />
       </div>
     </div>
   );

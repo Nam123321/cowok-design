@@ -119,7 +119,7 @@ impl HostClientId {
     pub fn default_relative_path(&self) -> &'static str {
         match self {
             Self::CowokAi => ".cowok-ai/mcp.json",
-            Self::Antigravity => ".gemini/antigravity/mcp_config.json",
+            Self::Antigravity => ".gemini/config/mcp_config.json",
             Self::ClaudeCode => ".claude.json",
             Self::Codex => ".codex/config.toml",
             Self::Cursor => ".cursor/mcp.json",
@@ -384,13 +384,22 @@ pub fn merge_json_host_config(
             reason: format!("'{container_key}' must be a JSON object"),
         })?;
 
-    let entry = serde_json::json!({
-        "command": server_command,
-        "args": server_args,
-        "url": server_url,
-        "transport": "stdio",
-        "managedBy": "cowok-design-mcp-gateway"
-    });
+    let entry = if host == HostClientId::Antigravity {
+        serde_json::json!({
+            "command": server_command,
+            "args": server_args,
+            "disabled": false,
+            "managedBy": "cowok-design-mcp-gateway"
+        })
+    } else {
+        serde_json::json!({
+            "command": server_command,
+            "args": server_args,
+            "url": server_url,
+            "transport": "stdio",
+            "managedBy": "cowok-design-mcp-gateway"
+        })
+    };
     servers_obj.insert(COWOK_SERVER_KEY.to_string(), entry);
 
     serde_json::to_string_pretty(&root)

@@ -117,10 +117,11 @@ pub struct CliAdapterStatusDto {
     pub auth_reason: Option<String>,
 }
 
-/// Declarative catalog of 27 BYOS CLI adapters (`claude`, `codex`, `agy`, `gemini`, `cursor`,
+/// Declarative catalog of 26 BYOS CLI adapters (`claude`, `codex`, `agy`, `cursor`,
 /// `opencode`, `omp`, `ollama`, `aider`, `cline`, `goose`, `continue`, `windsurf`, `roo`, `kilo`,
 /// `copilot`, `qwen`, `deepseek-cli`, `mistral-vibe`, `amazon-q`, `augment`, `amp`,
 /// `factory-droid`, `kiro`, `trae`, `zed-ai`, `pi`).
+/// Legacy `gemini` CLI is purged (`Story 16.2`); `~/.gemini/*` auth detection is preserved on `agy`.
 /// Every adapter strictly transmits prompts via `0o600` stdin FD or `$COWOK_PROMPT_FILE` (NEVER `argv`).
 pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
     CliAdapterSpec {
@@ -135,7 +136,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
         config_subpaths: &[".claude/.credentials.json", ".claude.json"],
         supports_mcp_config: true,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "codex",
@@ -143,13 +144,13 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         command: "codex",
         category: CliAdapterCategory::Cli,
         prompt_transport: PromptTransport::StdinFd,
-        base_args: &["exec", "-"],
+        base_args: &["exec", "--skip-git-repo-check", "-"],
         model_flag: Some("--model"),
         sandbox_flags: &["--sandbox", "read-only"],
         env_keys: &["OPENAI_API_KEY", "CODEX_API_KEY"],
         config_subpaths: &[".codex/auth.json"],
         supports_mcp_config: true,
-        default_model: "gpt-5.3-codex",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "agy",
@@ -157,33 +158,24 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         command: "agy",
         category: CliAdapterCategory::Ide,
         prompt_transport: PromptTransport::StdinFd,
-        base_args: &["run", "--stdin"],
+        base_args: &[
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--disable-slash-commands",
+        ],
         model_flag: Some("--model"),
-        sandbox_flags: &["--sandbox"],
+        sandbox_flags: &[],
         env_keys: &["GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTIGRAVITY_API_KEY"],
         config_subpaths: &[
+            ".gemini/antigravity-cli/jetski_state.pbtxt",
+            ".gemini/antigravity/antigravity_state.pbtxt",
             ".gemini/oauth_creds.json",
-            ".gemini/antigravity/mcp_config.json",
+            ".gemini/google_accounts.json",
         ],
         supports_mcp_config: true,
-        default_model: "gemini-2.5-pro",
-    },
-    CliAdapterSpec {
-        id: "gemini",
-        name: "Gemini CLI",
-        command: "gemini",
-        category: CliAdapterCategory::Cli,
-        prompt_transport: PromptTransport::StdinFd,
-        base_args: &["--output-format", "text"],
-        model_flag: Some("--model"),
-        sandbox_flags: &["--sandbox"],
-        env_keys: &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
-        config_subpaths: &[
-            ".gemini/oauth_creds.json",
-            ".config/gemini/oauth_creds.json",
-        ],
-        supports_mcp_config: true,
-        default_model: "gemini-2.5-pro",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "cursor",
@@ -197,7 +189,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["CURSOR_API_KEY", "OPENAI_API_KEY"],
         config_subpaths: &[".cursor/cli-config.json"],
         supports_mcp_config: true,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "opencode",
@@ -207,14 +199,14 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         prompt_transport: PromptTransport::StdinFd,
         base_args: &["run"],
         model_flag: Some("--model"),
-        sandbox_flags: &["--non-interactive"],
+        sandbox_flags: &[],
         env_keys: &["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENCODE_API_KEY"],
         config_subpaths: &[
             ".local/share/opencode/auth.json",
             ".config/opencode/opencode.jsonc",
         ],
         supports_mcp_config: true,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "omp",
@@ -228,7 +220,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"],
         config_subpaths: &[".omp/config.json", ".omp/auth.json"],
         supports_mcp_config: true,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "ollama",
@@ -242,7 +234,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["OLLAMA_API_KEY", "OLLAMA_HOST"],
         config_subpaths: &[".ollama/id_ed25519"],
         supports_mcp_config: false,
-        default_model: "qwen2.5-coder:7b",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "aider",
@@ -256,7 +248,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"],
         config_subpaths: &[".aider.conf.yml"],
         supports_mcp_config: false,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "cline",
@@ -270,7 +262,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["CLINE_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"],
         config_subpaths: &[".cline/config.json"],
         supports_mcp_config: true,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "goose",
@@ -284,7 +276,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DATABRICKS_HOST"],
         config_subpaths: &[".config/goose/config.yaml", ".config/goose/profiles.yaml"],
         supports_mcp_config: true,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "continue",
@@ -298,7 +290,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["CONTINUE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"],
         config_subpaths: &[".continue/config.json", ".continue/config.yaml"],
         supports_mcp_config: true,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "windsurf",
@@ -312,7 +304,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["WINDSURF_API_KEY", "CODEIUM_API_KEY"],
         config_subpaths: &[".codeium/windsurf/mcp_config.json"],
         supports_mcp_config: true,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "roo",
@@ -326,7 +318,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["ROO_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"],
         config_subpaths: &[".roo/config.json"],
         supports_mcp_config: true,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "kilo",
@@ -340,7 +332,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["KILOCODE_API_KEY", "OPENROUTER_API_KEY"],
         config_subpaths: &[".kilocode/config.json"],
         supports_mcp_config: true,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "copilot",
@@ -354,7 +346,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["GITHUB_TOKEN", "GH_TOKEN"],
         config_subpaths: &[".config/github-copilot/hosts.json", ".config/gh/hosts.yml"],
         supports_mcp_config: true,
-        default_model: "gpt-4.1",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "qwen",
@@ -368,7 +360,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["QWEN_API_KEY", "DASHSCOPE_API_KEY", "OPENAI_API_KEY"],
         config_subpaths: &[".qwen/oauth_creds.json", ".qwen/settings.json"],
         supports_mcp_config: true,
-        default_model: "qwen3-coder-plus",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "deepseek-cli",
@@ -382,7 +374,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["DEEPSEEK_API_KEY"],
         config_subpaths: &[".deepseek/config.json"],
         supports_mcp_config: false,
-        default_model: "deepseek-reasoner",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "mistral-vibe",
@@ -396,7 +388,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["MISTRAL_API_KEY"],
         config_subpaths: &[".vibe/config.toml"],
         supports_mcp_config: true,
-        default_model: "devstral-latest",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "amazon-q",
@@ -410,7 +402,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["AWS_ACCESS_KEY_ID", "AWS_PROFILE"],
         config_subpaths: &[".aws/amazonq/config.json"],
         supports_mcp_config: true,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "augment",
@@ -424,7 +416,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["AUGMENT_API_TOKEN"],
         config_subpaths: &[".augment/settings.json"],
         supports_mcp_config: true,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "amp",
@@ -438,7 +430,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["AMP_API_KEY", "SRC_ACCESS_TOKEN"],
         config_subpaths: &[".config/amp/secrets.json", ".local/share/amp/secrets.json"],
         supports_mcp_config: true,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "factory-droid",
@@ -452,7 +444,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["FACTORY_API_KEY"],
         config_subpaths: &[".factory/config.json"],
         supports_mcp_config: true,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "kiro",
@@ -466,7 +458,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["AWS_ACCESS_KEY_ID", "KIRO_API_KEY"],
         config_subpaths: &[".kiro/settings.json"],
         supports_mcp_config: true,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "trae",
@@ -480,7 +472,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["TRAE_API_KEY"],
         config_subpaths: &[".trae/user_config.json"],
         supports_mcp_config: true,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "zed-ai",
@@ -494,7 +486,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["ZED_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
         config_subpaths: &[".config/zed/settings.json"],
         supports_mcp_config: true,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
     CliAdapterSpec {
         id: "pi",
@@ -508,7 +500,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         env_keys: &["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "PI_API_KEY"],
         config_subpaths: &[".pi/agent/auth.json", ".pi/agent/settings.json"],
         supports_mcp_config: true,
-        default_model: "claude-sonnet-4-5",
+        default_model: "",
     },
 ];
 
@@ -578,9 +570,17 @@ impl CliAdapterRegistry {
                 if candidate.is_file() {
                     if let Ok(raw) = std::fs::read_to_string(&candidate) {
                         let trimmed = raw.trim();
-                        if !trimmed.is_empty() && trimmed != "{}" && trimmed != "[]" {
-                            return (true, None);
+                        if trimmed.is_empty() || trimmed == "{}" || trimmed == "[]" {
+                            continue;
                         }
+                        if spec.id == "claude" && *rel == ".claude.json" {
+                            // ~/.claude.json always exists for telemetry/tips even when logged out;
+                            // require oauthAccount in .claude.json or a non-empty .credentials.json.
+                            if !trimmed.contains("\"oauthAccount\"") {
+                                continue;
+                            }
+                        }
+                        return (true, None);
                     }
                 }
             }
@@ -656,15 +656,19 @@ impl CliAdapterRegistry {
         };
 
         let mut args: Vec<String> = spec.base_args.iter().map(|s| (*s).to_string()).collect();
-        let chosen_model = match model_override.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(m) => validate_model_id(m, true)?,
-            None => spec.default_model.to_string(),
-        };
-        if let Some(flag) = spec.model_flag {
-            args.push(flag.to_string());
-            args.push(chosen_model);
+        if let Some(raw_model) = model_override.map(str::trim).filter(|s| !s.is_empty()) {
+            let chosen_model = validate_model_id(raw_model, true)?;
+            if let Some(flag) = spec.model_flag {
+                args.push(flag.to_string());
+                args.push(chosen_model);
+            } else if spec.id == "ollama" {
+                args.push(chosen_model);
+            }
         } else if spec.id == "ollama" {
-            args.push(chosen_model);
+            return Err(BotFleetError::InvalidModelId(
+                "Ollama requires an explicit live-discovered model ID; hardcoded fallback is disabled"
+                    .into(),
+            ));
         }
         for flag in spec.sandbox_flags {
             args.push((*flag).to_string());
@@ -677,9 +681,126 @@ impl CliAdapterRegistry {
             prompt_transport: spec.prompt_transport,
             working_dir: None,
             extra_env: Vec::new(),
-            timeout_ms: timeout_ms.clamp(500, 120_000),
-            max_output_bytes: 512 * 1024,
+            timeout_ms: timeout_ms.clamp(500, 300_000),
+            max_output_bytes: if spec.id == "agy" {
+                4 * 1024 * 1024
+            } else {
+                512 * 1024
+            },
             redact_secrets: Vec::new(),
         })
     }
+}
+
+/// Argv-only BYOS CLI setup & official installer metadata (`agy`, `claude`, `codex`, `github-copilot`, `ollama`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ByosOneClickSetupSpec {
+    pub provider_id: &'static str,
+    pub display_name: &'static str,
+    pub command: &'static str,
+    pub fallback_command: Option<&'static str>,
+    pub unix_install_url: Option<&'static str>,
+    pub windows_install_url: Option<&'static str>,
+    pub npm_fallback_package: Option<&'static str>,
+    pub manual_unix_cmd: &'static str,
+    pub manual_windows_cmd: &'static str,
+    pub official_docs_url: &'static str,
+    pub probe_args: &'static [&'static str],
+    pub login_args: &'static [&'static str],
+    pub login_binary: Option<&'static str>,
+    pub requires_terminal_tui: bool,
+    pub default_isolation_mode: crate::ProfileIsolationMode,
+}
+
+pub const BYOS_ONE_CLICK_SPECS: &[ByosOneClickSetupSpec] = &[
+    ByosOneClickSetupSpec {
+        provider_id: "agy",
+        display_name: "Google Antigravity (agy)",
+        command: "agy",
+        fallback_command: None,
+        unix_install_url: Some("https://antigravity.google/cli/install.sh"),
+        windows_install_url: Some("https://antigravity.google/cli/install.ps1"),
+        npm_fallback_package: None,
+        manual_unix_cmd: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        manual_windows_cmd: "irm https://antigravity.google/cli/install.ps1 | iex",
+        official_docs_url: "https://antigravity.google",
+        probe_args: &["models"],
+        login_args: &["--output-format", "json", "-p=/usage"],
+        login_binary: None,
+        requires_terminal_tui: false,
+        default_isolation_mode: crate::ProfileIsolationMode::IsolatedHome,
+    },
+    ByosOneClickSetupSpec {
+        provider_id: "claude",
+        display_name: "Claude Code (claude)",
+        command: "claude",
+        fallback_command: None,
+        unix_install_url: Some("https://claude.ai/install.sh"),
+        windows_install_url: Some("https://claude.ai/install.ps1"),
+        npm_fallback_package: Some("@anthropic-ai/claude-code"),
+        manual_unix_cmd: "curl -fsSL https://claude.ai/install.sh | bash && claude auth login",
+        manual_windows_cmd: "irm https://claude.ai/install.ps1 | iex",
+        official_docs_url: "https://docs.anthropic.com/en/docs/claude-code",
+        probe_args: &["auth", "status"],
+        login_args: &["auth", "login", "--claudeai"],
+        login_binary: None,
+        requires_terminal_tui: false,
+        default_isolation_mode: crate::ProfileIsolationMode::IsolatedHome,
+    },
+    ByosOneClickSetupSpec {
+        provider_id: "codex",
+        display_name: "OpenAI Codex (codex)",
+        command: "codex",
+        fallback_command: None,
+        unix_install_url: Some("https://chatgpt.com/codex/install.sh"),
+        windows_install_url: None,
+        npm_fallback_package: Some("@openai/codex"),
+        manual_unix_cmd: "curl -fsSL https://chatgpt.com/codex/install.sh | sh && codex login",
+        manual_windows_cmd: "npm i -g @openai/codex && codex login",
+        official_docs_url: "https://github.com/openai/codex",
+        probe_args: &["login", "status"],
+        login_args: &["login"],
+        login_binary: None,
+        requires_terminal_tui: false,
+        default_isolation_mode: crate::ProfileIsolationMode::IsolatedHome,
+    },
+    ByosOneClickSetupSpec {
+        provider_id: "github-copilot",
+        display_name: "GitHub Copilot",
+        command: "copilot",
+        fallback_command: Some("gh"),
+        unix_install_url: None,
+        windows_install_url: None,
+        npm_fallback_package: None,
+        manual_unix_cmd: "brew install gh && gh auth login --web",
+        manual_windows_cmd: "winget install GitHub.cli && gh auth login --web",
+        official_docs_url: "https://cli.github.com",
+        probe_args: &["auth", "status"],
+        login_args: &["auth", "login", "--web"],
+        login_binary: Some("gh"),
+        requires_terminal_tui: true,
+        default_isolation_mode: crate::ProfileIsolationMode::NativeCliSwitch,
+    },
+    ByosOneClickSetupSpec {
+        provider_id: "ollama",
+        display_name: "Ollama (Local)",
+        command: "ollama",
+        fallback_command: None,
+        unix_install_url: Some("https://ollama.com/install.sh"),
+        windows_install_url: None,
+        npm_fallback_package: None,
+        manual_unix_cmd: "curl -fsSL https://ollama.com/install.sh | sh",
+        manual_windows_cmd: "winget install Ollama.Ollama",
+        official_docs_url: "https://ollama.com/download",
+        probe_args: &["--version"],
+        login_args: &[],
+        login_binary: None,
+        requires_terminal_tui: false,
+        default_isolation_mode: crate::ProfileIsolationMode::LocalDaemon,
+    },
+];
+
+pub fn get_byos_one_click_spec(provider_id: &str) -> Option<&'static ByosOneClickSetupSpec> {
+    let norm = crate::byos_profiles::canonical_byos_flagship_provider_id(provider_id);
+    BYOS_ONE_CLICK_SPECS.iter().find(|s| s.provider_id == norm)
 }

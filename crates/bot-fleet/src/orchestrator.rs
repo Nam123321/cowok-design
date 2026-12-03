@@ -882,7 +882,8 @@ impl CowokOrchestrator {
             current_file_sha256: None,
             candidates: Vec::new(),
             rubric_pair: None,
-            prefer_external_tier: false,
+            prefer_external_tier: self.decision_client.policy().decision_mode
+                == crate::DecisionMode::ThirdPartyAllowed,
         };
 
         let verdict = self
@@ -1623,11 +1624,19 @@ fn is_opc_fleet_lane2_message(lower: &str) -> bool {
         "create dashboard",
         "multi-step",
         "redesign entire",
+        "redesign",
+        "landing page",
         "scaffold",
         "tournament",
         "spawn worker",
         "synthesize",
         "implement flow",
+        "thiết kế",
+        "tạo màn hình",
+        "tạo trang",
+        "chỉnh sửa giao diện",
+        "xây dựng giao diện",
+        "nâng cấp giao diện",
     ];
     FLEET_TRIGGERS.iter().any(|kw| lower.contains(kw))
 }

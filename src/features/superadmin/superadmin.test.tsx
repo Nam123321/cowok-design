@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { CloudAdminApiClient, CloudAdminApiError } from "../../api/cloud-admin";
 import { SuperAdminPortalPage } from "./SuperAdminPortalPage";
+import type { ExecutiveAnalyticsPort } from "./useExecutiveAnalytics";
 import type { SuperAdminApiPort } from "./useSuperAdminController";
 import type {
   AnalyticsFunnelData,
@@ -189,6 +190,71 @@ function createMockClient(): SuperAdminApiPort {
   };
 }
 
+function createMockAnalyticsClient(): ExecutiveAnalyticsPort {
+  return {
+    getExecutiveAnalytics: vi.fn(async (window = "7d") => ({
+      ok: true as const,
+      requestId: "req-exec-1",
+      data: {
+        window,
+        granularity: (window === "24h" ? "hour" : "day") as "hour" | "day",
+        kAnonymityMin: 5,
+        suppressedBelowKCount: 0,
+        userLifecycle: {
+          totalInstalledDevices: 2400,
+          newInstallsWindow: 120,
+          loggedInUsers: 980,
+          licensedUsers: 310,
+          dau: 124,
+          wau: 540,
+          mau: 1890,
+          stickinessPct: 6.6,
+          retentionD1Pct: 48.0,
+          retentionD7Pct: 27.5,
+          retentionD30Pct: 14.2,
+          planBreakdown: [
+            { planTier: "free" as const, usersCount: 2090, sharePct: 87.1 },
+            { planTier: "pro" as const, usersCount: 240, sharePct: 10.0 },
+            { planTier: "team" as const, usersCount: 60, sharePct: 2.5 },
+            { planTier: "enterprise" as const, usersCount: 10, sharePct: 0.4 },
+          ],
+        },
+        activitySummary: {
+          totalTransactions: 8420,
+          totalAiTurns: 19200,
+          transactionsPerActiveUser: 4.46,
+          activeSessions: 1420,
+          medianActiveMinutes: 14.5,
+          totalActiveHours: 412.0,
+          exportsCount: 290,
+          crashFreeSessionPct: 99.8,
+          errorRatePct: 0.4,
+          p95LatencyMs: 320,
+        },
+        timeSeries: [
+          {
+            bucketStartMs: 1_732_350_000_000,
+            bucketLabel: "11-23",
+            activeUsers: 124,
+            newInstalls: 18,
+            loggedInUsers: 80,
+            transactions: 450,
+            aiTurns: 1100,
+            activeMinutes: 1820,
+            errorRatePct: 0.3,
+          },
+        ],
+        transactionBreakdown: [
+          { label: "ui_generate", installsCount: 140, transactionsCount: 4100, sharePct: 48.7 },
+        ],
+        versionDistribution: [
+          { label: "2.0.0 (desktop)", installsCount: 160, transactionsCount: 5200, sharePct: 61.8 },
+        ],
+      },
+    })),
+  };
+}
+
 function enterMfaAndSignIn(mfaCode = "314159") {
   fireEvent.change(screen.getByTestId("oidc-mfa-input"), { target: { value: mfaCode } });
   fireEvent.click(screen.getByTestId("oidc-signin-btn"));
@@ -208,7 +274,8 @@ describe("Story 14.2 SuperAdminPortalPage", () => {
     Object.defineProperty(URL, "revokeObjectURL", { value: revokeUrlSpy, configurable: true });
 
     const client = createMockClient();
-    render(<SuperAdminPortalPage client={client} />);
+    const analyticsClient = createMockAnalyticsClient();
+    render(<SuperAdminPortalPage client={client} analyticsClient={analyticsClient} />);
 
     expect(screen.getByTestId("superadmin-portal-root")).toBeTruthy();
     expect((screen.getByTestId("oidc-mfa-input") as HTMLInputElement).value).toBe("");
@@ -218,6 +285,11 @@ describe("Story 14.2 SuperAdminPortalPage", () => {
     await waitFor(() => {
       expect(screen.getByTestId("superadmin-operator-badge")).toBeTruthy();
       expect(screen.getByTestId("superadmin-kpi-metric-line")).toBeTruthy();
+      expect(screen.getByTestId("superadmin-panel-executive-overview")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("superadmin-tab-helpdesk"));
+    await waitFor(() => {
       expect(screen.getByTestId("ticket-row-ctkt_101")).toBeTruthy();
     });
 
@@ -252,12 +324,18 @@ describe("Story 14.2 SuperAdminPortalPage", () => {
 
   it("locks reply composer and hides role-switcher for ANALYST_READONLY RBAC role (no self-promotion)", async () => {
     const client = createMockClient();
-    render(<SuperAdminPortalPage client={client} />);
+    const analyticsClient = createMockAnalyticsClient();
+    render(<SuperAdminPortalPage client={client} analyticsClient={analyticsClient} />);
 
     fireEvent.change(screen.getByTestId("oidc-role-select"), {
       target: { value: "ANALYST_READONLY" },
     });
     enterMfaAndSignIn("314159");
+
+    await waitFor(() => {
+      expect(screen.getByTestId("superadmin-tab-helpdesk")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("superadmin-tab-helpdesk"));
 
     await waitFor(() => {
       expect(screen.getByTestId("ticket-row-ctkt_101")).toBeTruthy();
@@ -283,7 +361,8 @@ describe("Story 14.2 SuperAdminPortalPage", () => {
 
   it("navigates Feature Clusters, 5-Step Activation Funnel, and Crash Center tabs", async () => {
     const client = createMockClient();
-    render(<SuperAdminPortalPage client={client} />);
+    const analyticsClient = createMockAnalyticsClient();
+    render(<SuperAdminPortalPage client={client} analyticsClient={analyticsClient} />);
 
     enterMfaAndSignIn("314159");
     await waitFor(() => expect(screen.getByTestId("superadmin-tab-clusters")).toBeTruthy());
@@ -338,9 +417,11 @@ describe("Story 14.2 SuperAdminPortalPage", () => {
       });
     });
 
-    render(<SuperAdminPortalPage client={client} />);
+    render(<SuperAdminPortalPage client={client} analyticsClient={createMockAnalyticsClient()} />);
     enterMfaAndSignIn("314159");
 
+    await waitFor(() => expect(screen.getByTestId("superadmin-tab-helpdesk")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("superadmin-tab-helpdesk"));
     await waitFor(() => expect(screen.getByTestId("ticket-row-ctkt_101")).toBeTruthy());
     expect(client.listClusters).toHaveBeenCalledTimes(1);
     expect(client.getAnalyticsFunnel).toHaveBeenCalledTimes(1);
@@ -444,7 +525,7 @@ describe("Story 14.2 SuperAdminPortalPage", () => {
 
   it("renders 3-group Left Sidebar navigation and honest architecture panels for plugin-catalog, ab-experiments & governance", async () => {
     const client = createMockClient();
-    render(<SuperAdminPortalPage client={client} />);
+    render(<SuperAdminPortalPage client={client} analyticsClient={createMockAnalyticsClient()} />);
 
     enterMfaAndSignIn("314159");
     await waitFor(() => expect(screen.getByTestId("superadmin-desktop-sidebar")).toBeTruthy());

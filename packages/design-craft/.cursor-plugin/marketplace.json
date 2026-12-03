@@ -1,0 +1,19 @@
+{
+  "name": "cowok-design-craft-cursor-marketplace",
+  "owner": {
+    "name": "Cowok AI",
+    "url": "https://github.com/cowok-ai/design-craft"
+  },
+  "version": "1.0.0",
+  "plugins": [
+    {
+      "name": "design-craft",
+      "displayName": "Design Craft Operating Kit",
+      "source": "./",
+      "version": "1.0.0",
+      "license": "MIT",
+      "category": "design",
+      "description": "Standalone Cognitive Progressive UI/UX Design Kit with 22 flat skills, 16 craft lessons, and 14 typed MCP tools."
+    }
+  ]
+}

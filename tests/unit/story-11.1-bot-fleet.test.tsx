@@ -317,7 +317,7 @@ describe("Story 11.1 Bot Fleet SDK, Real Execution Wiring & Settings Bento Statu
 
     const sandboxBadge = await screen.findByTestId("byos-sandbox-status-badge");
     expect(sandboxBadge.textContent).toContain("27");
-    expect(await screen.findByTestId("adapter-transport-claude")).toBeDefined();
+    expect(await screen.findByTestId("byos-1click-setup-claude")).toBeDefined();
 
     const coolingSummary = await screen.findByTestId("byok-cooling-summary-badge");
     expect(coolingSummary.textContent).toContain("1");
