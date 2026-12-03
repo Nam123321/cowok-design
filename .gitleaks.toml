@@ -3,7 +3,7 @@ title = "cowok-design gitleaks config"
 [extend]
 useDefault = true
 
-[[allowlists]]
+[allowlist]
 description = "Allowlist canonical Living Spec markdown filenames and legacy spec alias filenames matched by generic-api-key"
 regexTarget = "secret"
 regexes = [

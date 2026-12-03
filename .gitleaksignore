@@ -25,3 +25,11 @@
 98114163d6fd24ebf56ea46c682ecff0899c1ae0:crates/harness-daemon/tests/story_15_2_multi_tool_export.rs:generic-api-key:271
 b510ad2b5f29a32897447621b620a4f40960e47b:crates/harness-daemon/tests/story_15_1_tournament_genui.rs:generic-api-key:488
 b510ad2b5f29a32897447621b620a4f40960e47b:src/features/tournament/tournament.test.tsx:generic-api-key:983
+
+# False-positive canonical 9-file Living Spec markdown filenames (e.g., 04_DESIGN_TOKENS.md) matched by Gitleaks v8.24.2 generic-api-key rule
+b510ad2b5f29a32897447621b620a4f40960e47b:packages/shared-types/src/specs.ts:generic-api-key:32
+b510ad2b5f29a32897447621b620a4f40960e47b:tests/security/epic01-bff-and-sdk.test.ts:generic-api-key:269
+b510ad2b5f29a32897447621b620a4f40960e47b:tests/unit/story-17.3-spec-compiled-qc.test.ts:generic-api-key:140
+b510ad2b5f29a32897447621b620a4f40960e47b:tests/unit/story-17.3-spec-compiled-qc.test.ts:generic-api-key:570
+b510ad2b5f29a32897447621b620a4f40960e47b:crates/html-forge/src/visual_qc.rs:generic-api-key:6450
+b510ad2b5f29a32897447621b620a4f40960e47b:crates/html-forge/src/visual_qc.rs:generic-api-key:6478
