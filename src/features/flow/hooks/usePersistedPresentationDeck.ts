@@ -147,31 +147,41 @@ export function usePersistedPresentationDeck(opts: {
   slides: SlidePhaseItem[];
   setSlides: React.Dispatch<React.SetStateAction<SlidePhaseItem[]>>;
   reloadToken?: number;
-}): { deckId: string; isDeckResolving: boolean } {
+  }): { deckId: string; isDeckResolving: boolean; snapshotsBySlide: Record<string, SlideSlotsSnapshotResponse> } {
   const { projectId, enabled, slides, setSlides, reloadToken = 0 } = opts;
   const slidesRef = useRef(slides);
   slidesRef.current = slides;
   const invalidateTick = useDeckInvalidationTick(projectId);
   const resolveKey = projectId && enabled ? `${projectId}::slide-cms::${reloadToken + invalidateTick}` : "";
-  const [resolvedState, setResolvedState] = useState<{ projectId: string; deckId: string; resolvedKey: string }>({
+  const [resolvedState, setResolvedState] = useState<{
+    projectId: string;
+    deckId: string;
+    resolvedKey: string;
+    snapshotsBySlide: Record<string, SlideSlotsSnapshotResponse>;
+  }>({
     projectId: "",
     deckId: "local-deck",
     resolvedKey: "",
+    snapshotsBySlide: {},
   });
 
   useEffect(() => {
     if (!resolveKey || !projectId) {
-      setResolvedState({ projectId: projectId || "", deckId: "local-deck", resolvedKey: "" });
+      setResolvedState({ projectId: projectId || "", deckId: "local-deck", resolvedKey: "", snapshotsBySlide: {} });
       return;
     }
     let cancelled = false;
     void resolveOrCreateDeckWithSnapshots(projectId, slidesRef.current).then((result) => {
       if (cancelled) return;
       if (result) {
-        setResolvedState({ projectId, deckId: result.deck.id, resolvedKey: resolveKey });
+        const snapshotsBySlide: Record<string, SlideSlotsSnapshotResponse> = {};
+        for (const snap of result.snapshots) {
+          if (snap) snapshotsBySlide[snap.slideUid] = snap;
+        }
+        setResolvedState({ projectId, deckId: result.deck.id, resolvedKey: resolveKey, snapshotsBySlide });
         setSlides((prev) => mapDeckToSlidePhaseItems(result.deck, prev, result.snapshots, reloadToken > 0 || invalidateTick > 0));
       } else {
-        setResolvedState({ projectId, deckId: "local-deck", resolvedKey: resolveKey });
+        setResolvedState({ projectId, deckId: "local-deck", resolvedKey: resolveKey, snapshotsBySlide: {} });
       }
     });
     return () => { cancelled = true; };
@@ -182,5 +192,6 @@ export function usePersistedPresentationDeck(opts: {
   return {
     deckId: !enabled || !isSameProject || isDeckResolving ? "local-deck" : resolvedState.deckId,
     isDeckResolving,
+    snapshotsBySlide: !enabled || !isSameProject || isDeckResolving ? {} : resolvedState.snapshotsBySlide,
   };
 }

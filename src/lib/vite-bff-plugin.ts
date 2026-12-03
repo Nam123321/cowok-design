@@ -201,6 +201,10 @@ async function dispatchMiddlewareRequest(
   if (parsedUrl.pathname === "/api/auth/local-session" && method === "POST") {
     return handleBootstrapSession(req, res);
   }
+  if (!parsedUrl.pathname.startsWith("/api/")) {
+    next();
+    return;
+  }
   const matchFn = await resolveRouteMatcher(server);
   const matched = matchFn(method, parsedUrl.pathname);
   if (!matched) {

@@ -193,12 +193,14 @@ const ICON_STROKE_MONO = 1.85;
 const COMPACT_TOOLBAR_STRIP_STYLE: React.CSSProperties = {
   display: "flex",
   flexDirection: "row",
-  flexWrap: "wrap",
+  flexWrap: "nowrap",
   alignItems: "center",
-  justifyContent: "flex-start",
-  gap: "4px",
+  justifyContent: "space-between",
+  gap: "6px",
+  height: "34px",
   minHeight: "34px",
-  padding: "4px 8px",
+  maxHeight: "36px",
+  padding: "0 8px",
   boxSizing: "border-box",
   position: "relative",
   overflow: "visible",
@@ -295,19 +297,13 @@ const SketchPolishToolbarStrip: React.FC<{
       skin={polish.stageSkin}
       cognitivePhase={polish.cognitivePhase}
       onChangeSkin={polish.handleChangeSkin}
-      onSelectPhase={(next: CognitivePhase) => {
-        if (next === "style") {
-          onConversationalTasteDiscovery();
-          return;
-        }
-        polish.handleSelectPhase(next);
-      }}
-      onAdvanceToStyle={onConversationalTasteDiscovery}
+      onSelectPhase={polish.handleSelectPhase}
+      onAdvanceToStyle={polish.handleAdvanceToStyle}
       onApproveV1={polish.handleApproveV1}
       onToggleSketchLens={polish.handleToggleSketchLens}
       oklchWarning={polish.oklchWarning}
       lastSwapMs={polish.lastSwapMs}
-      onOpenClarify={onConversationalTasteDiscovery}
+      onOpenClarify={polish.handleAdvanceToStyle}
       onOpenBrandStudio={brandStudio.openStudio}
       onOpenHiddenSpecs={brandStudio.openHiddenSpec}
       flowClosureSummary={flowClosureSummary}

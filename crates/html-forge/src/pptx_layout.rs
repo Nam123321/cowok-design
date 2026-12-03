@@ -636,6 +636,62 @@ canvas[data-cowok-motion], .hero-canvas, .scroll-progress { display: none !impor
             return;
           }
           if (tag === 'table') {
+            function parseTableCssColor(raw) {
+              if (!raw || raw === 'transparent' || raw === 'rgba(0, 0, 0, 0)') return null;
+              var m = raw.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+              if (m) {
+                var a = m[4] !== undefined ? Math.max(0, Math.min(1, parseFloat(m[4]))) : 1;
+                if (a <= 0.01) return null;
+                var hx = [m[1], m[2], m[3]].map(function(n){
+                  var s = Math.max(0, Math.min(255, parseInt(n, 10) || 0)).toString(16).toUpperCase();
+                  return s.length < 2 ? '0' + s : s;
+                }).join('');
+                return { hex: hx, alpha_ooxml: Math.round(a * 100000) };
+              }
+              return null;
+            }
+            function mapTableAlign(raw) {
+              var lower = (raw || '').toLowerCase();
+              if (lower === 'center') return 'Center';
+              if (lower === 'right' || lower === 'end') return 'Right';
+              if (lower === 'justify') return 'Justify';
+              return 'Left';
+            }
+            var trList = el.querySelectorAll('tr');
+            var extractedRows = [];
+            for (var rIdx = 0; rIdx < trList.length; rIdx++) {
+              var trEl = trList[rIdx];
+              var trCss = getComputedStyle(trEl);
+              if (trCss.display === 'none' || trCss.visibility === 'hidden') continue;
+              var cells = [];
+              for (var cIdx = 0; cIdx < trEl.children.length; cIdx++) {
+                var cEl = trEl.children[cIdx];
+                var cTag = cEl.tagName.toLowerCase();
+                if (cTag !== 'td' && cTag !== 'th') continue;
+                var cCss = getComputedStyle(cEl);
+                var cFill = parseTableCssColor(cCss.backgroundColor) || parseTableCssColor(trCss.backgroundColor);
+                var cTextColor = parseTableCssColor(cCss.color) || { hex: '0F172A', alpha_ooxml: 100000 };
+                var cRawFs = parseFloat(cCss.fontSize) || 14;
+                cells.push({
+                  text: (cEl.innerText || cEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 600),
+                  colspan: Math.max(1, parseInt(cEl.getAttribute('colspan') || '1', 10) || 1),
+                  rowspan: Math.max(1, parseInt(cEl.getAttribute('rowspan') || '1', 10) || 1),
+                  is_header: cTag === 'th',
+                  fill: cFill,
+                  text_color: cTextColor,
+                  font_size_px: clampPptxFontPx(cRawFs * scale * pptxFontScale, cEl, cRawFs),
+                  align: mapTableAlign(cCss.textAlign)
+                });
+              }
+              if (cells.length > 0) extractedRows.push(cells);
+            }
+            if (extractedRows.length > 0) {
+              base.tableRows = extractedRows;
+              if (hasBorder) { base.borderColor = cs.borderTopColor; base.borderWidthPx = bw * scale; }
+              if (hasBg) base.backgroundColor = cs.backgroundColor;
+              els.push(base);
+              return;
+            }
             for (var t = 0; t < el.children.length; t++) walk(el.children[t]);
             return;
           }

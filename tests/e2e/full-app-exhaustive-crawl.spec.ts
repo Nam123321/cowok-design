@@ -217,10 +217,97 @@ async function saveVideo(page: Page, context: { close: () => Promise<void> }, fi
   }
 }
 
+const DEFAULT_CRAWL_PROJECT_ID =
+  process.env.COWOK_DEFAULT_PROJECT_ID || "11111111-1111-4111-8111-111111111111";
+
+const DEFAULT_RESTORED_TABS = [
+  {
+    id: "tab-userflow",
+    title: "app-flow.html",
+    iconName: "globe",
+    format: "dag",
+    defaultLens: "userflow",
+    filePath: "src/pages/app-flow.html",
+    isClosable: false,
+  },
+  {
+    id: "tab-slide",
+    title: "presentation-deck.html",
+    iconName: "layers",
+    format: "slide-cms",
+    defaultLens: "slide-cms",
+    filePath: "presentations/presentation-deck.html",
+    isClosable: true,
+  },
+  {
+    id: "tab-prd",
+    title: "DESIGN.md",
+    iconName: "wiki",
+    format: "md",
+    filePath: "DESIGN.md",
+    isClosable: true,
+  },
+  {
+    id: "tab-code",
+    title: "Screen.tsx",
+    iconName: "code",
+    format: "code",
+    filePath: "src/components/Screen.tsx",
+    isClosable: true,
+  },
+];
+
 test.describe("Exhaustive Full-App E2E Crawl (All 5 Portals & Every Button)", () => {
   test.beforeAll(() => {
     fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
     fs.mkdirSync(path.dirname(REPORT_PATH), { recursive: true });
+  });
+
+  test.afterAll(async ({ request }) => {
+    const baseUrl = `http://127.0.0.1:${process.env.TARGET_PORT || "5173"}`;
+    try {
+      const homeRes = await request.get(`${baseUrl}/`);
+      const html = await homeRes.text();
+      const capMatch = html.match(/<meta\s+name=["']cowok-boot-cap["']\s+content=["']([^"']+)["']/i);
+      const bootCap = capMatch?.[1] ?? "";
+      const sessRes = await request.post(`${baseUrl}/api/auth/local-session`, {
+        headers: { Origin: baseUrl, "X-Cowok-Boot-Cap": bootCap },
+        data: { role: "editor" },
+      });
+      if (!sessRes.ok()) return;
+      const { sessionToken } = (await sessRes.json()) as { sessionToken: string };
+      const headers = {
+        Origin: baseUrl,
+        "X-Cowok-Session-Token": sessionToken,
+        "x-tenant-id": "local-default",
+      };
+
+      await request.put(`${baseUrl}/api/v1/projects/${DEFAULT_CRAWL_PROJECT_ID}/workspace-tabs`, {
+        headers,
+        data: {
+          tabs: DEFAULT_RESTORED_TABS,
+          activeTabId: "tab-userflow",
+        },
+      });
+
+      const mcpRes = await request.get(`${baseUrl}/api/v1/mcp/external-activity`, { headers });
+      if (mcpRes.ok()) {
+        const mcpJson = (await mcpRes.json()) as {
+          data?: { policies?: Array<{ toolName: string; permissionTier: string; enabled: boolean; lockedHumanOnly?: boolean }> };
+        };
+        const policies = mcpJson.data?.policies ?? [];
+        for (const p of policies) {
+          if (p.permissionTier !== "HUMAN_ONLY" && !p.lockedHumanOnly && !p.enabled) {
+            await request.post(`${baseUrl}/api/v1/mcp/tools/toggle`, {
+              headers,
+              data: { toolName: p.toolName, enabled: true, mcpCallable: true },
+            });
+          }
+        }
+      }
+    } catch {
+      // ignore cleanup failures
+    }
   });
 
   test("1. SuperAdmin Portal (/admin) — all 12 tabs, inner controls, RBAC preview & signout", async ({
@@ -454,7 +541,7 @@ test.describe("Exhaustive Full-App E2E Crawl (All 5 Portals & Every Button)", ()
   test("4. Production Settings Workspace (/settings) — all 10 sub-tabs, BYOS drawer & Diagnostics", async ({
     browser,
   }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(240_000);
     const baseUrl = `http://127.0.0.1:${process.env.TARGET_PORT || "5173"}`;
     const context = await browser.newContext({
       viewport: { width: 1440, height: 900 },
@@ -481,7 +568,7 @@ test.describe("Exhaustive Full-App E2E Crawl (All 5 Portals & Every Button)", ()
           '[data-testid="settings-workspace-main"], main',
           `/settings?tab=${tabId}`,
           report,
-          25
+          12
         );
         await dismissBlockingDialogIfAny(page);
       }

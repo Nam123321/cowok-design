@@ -265,7 +265,7 @@ async function runAcceptance() {
     // SCENARIO 8: Chuyển đổi các định dạng Tab (Userflow DAG -> Slide CMS -> Markdown -> Code)
     // --------------------------------------------------------------------------
     console.log("\n▶ [SCENARIO 8] Chuyển đổi các tab định dạng trong Companion Canvas...");
-    const slideTab = page.locator('div[role="tab"]:has-text("q4-architecture-deck.html")');
+    const slideTab = page.locator('div[role="tab"]:has-text("presentation-deck.html")');
     if (await slideTab.isVisible()) {
       await slideTab.click();
       await page.waitForTimeout(800);

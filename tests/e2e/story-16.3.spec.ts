@@ -304,6 +304,10 @@ test.describe("Story 16.3: Deep Harness Observability, Active /learn & Sanitized
 
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
+    const qaNonce =
+      process.env.WATCHMEN_NONCE ||
+      process.env.QA_NONCE_TOKEN ||
+      crypto.randomBytes(16).toString("hex");
     const pageErrors: string[] = [];
     const consoleErrors: string[] = [];
     const server500s: string[] = [];
@@ -318,6 +322,47 @@ test.describe("Story 16.3: Deep Harness Observability, Active /learn & Sanitized
     });
 
     try {
+      // Seed >= k=5 baseline sessions (0 drift) + >= k=5 failing QC sessions (high drift)
+      // so Evaluate Drift triggers authentic server/client drift regression on virgin DBs.
+      const baseUrl = `http://127.0.0.1:${targetPort}/`;
+      const { projectId, hdrs } = await bootstrapAuthedProject(page, baseUrl, targetPort, qaNonce);
+      for (let i = 0; i < 5; i++) {
+        const baselineProjRes = await page.request.post(new URL("/api/projects", baseUrl).toString(), {
+          headers: hdrs,
+          data: {
+            slug: `qa-16-3-base-${i}-${Date.now()}`,
+            name: `QA 16.3 Baseline ${i}`,
+            product_brief: "Canary baseline telemetry project",
+          },
+        });
+        expect(baselineProjRes.ok()).toBeTruthy();
+        const baselineProj = (await baselineProjRes.json()) as { id: string };
+        const lpRes = await page.request.post(
+          new URL("/api/v1/learn/propose-from-chat", baseUrl).toString(),
+          {
+            headers: hdrs,
+            data: {
+              projectId: baselineProj.id,
+              content: `Canary baseline signal ${i} (${Date.now()}-${Math.random()})`,
+              category: "RULE",
+              sourceTrigger: "chat_slash_learn",
+            },
+          }
+        );
+        expect(lpRes.ok()).toBeTruthy();
+        const qcFailRes = await page.request.post(new URL("/api/v1/qc/run", baseUrl).toString(), {
+          headers: hdrs,
+          data: {
+            projectId,
+            targetKind: "APP_SCREEN",
+            targetId: `canary-drift-screen-${i}-${Date.now()}`,
+            html: "<!doctype html><html lang='en'><body><iframe src='https://untrusted.example.com'></iframe></body></html>",
+            forceNoBrowser: true,
+          },
+        });
+        expect(qcFailRes.ok()).toBeTruthy();
+      }
+
       await page.goto(adminUrl, { waitUntil: "domcontentloaded", timeout: 20000 });
       await expect(page.getByTestId("superadmin-oidc-gate")).toBeVisible({ timeout: 15000 });
       await page.getByTestId("oidc-mfa-input").fill(mfaCode);

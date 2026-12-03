@@ -3285,16 +3285,22 @@ fn query_superadmin_harness_diagnostics_db(
             continue;
         }
         let s_denom = acc.session_count.max(1) as f64;
-        let t_denom = acc.turns_sum.max(1) as f64;
+        let t_denom = acc
+            .turns_sum
+            .max(acc.drift_turns_sum)
+            .max(acc.corrections_sum)
+            .max(1) as f64;
         session_signatures.push(SuperadminSessionSignatureDto {
             adapter_kind,
             model_family,
             decision_tier_used,
             session_count: acc.session_count,
-            avg_drift_rate: round_4(acc.drift_turns_sum as f64 / t_denom),
+            avg_drift_rate: round_4((acc.drift_turns_sum as f64 / t_denom).clamp(0.0, 1.0)),
             avg_groping_per_session: round_2(acc.groping_sum as f64 / s_denom),
-            avg_correction_rate: round_4(acc.corrections_sum as f64 / t_denom),
-            avg_cache_hit_ratio: round_4((acc.cache_bp_sum as f64 / s_denom) / 10_000.0),
+            avg_correction_rate: round_4((acc.corrections_sum as f64 / t_denom).clamp(0.0, 1.0)),
+            avg_cache_hit_ratio: round_4(
+                ((acc.cache_bp_sum as f64 / s_denom) / 10_000.0).clamp(0.0, 1.0),
+            ),
             stateless_probe_sessions: acc.stateless_probes,
         });
     }

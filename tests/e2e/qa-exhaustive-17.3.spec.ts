@@ -1056,6 +1056,29 @@ test.describe("Story 17.3 Exhaustive Live Browser QA", () => {
       }
     );
 
+    await page
+      .evaluate(async () => {
+        const bootCap = document.querySelector('meta[name="cowok-boot-cap"]')?.getAttribute("content")?.trim() || "";
+        const authRes = await fetch("/api/auth/local-session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Cowok-Boot-Cap": bootCap, "x-tenant-id": "local-default" },
+          body: JSON.stringify({ role: "editor", userId: "qa-exhaustive-17-3-cleanup" }),
+        });
+        if (!authRes.ok) return;
+        const { sessionToken } = (await authRes.json()) as { sessionToken?: string };
+        if (!sessionToken) return;
+        const hdrs = { Authorization: `Bearer ${sessionToken}`, "X-Cowok-Session-Token": sessionToken, "x-tenant-id": "local-default" };
+        const listRes = await fetch("/api/projects", { headers: hdrs });
+        if (!listRes.ok) return;
+        const projs = (await listRes.json()) as Array<{ id: string; name: string }>;
+        for (const p of projs) {
+          if (p.name.startsWith("QA-Exhaustive-17.3-")) {
+            await fetch(`/api/projects/${p.id}`, { method: "DELETE", headers: hdrs }).catch(() => undefined);
+          }
+        }
+      })
+      .catch(() => undefined);
+
     const rawVideoPath = await page.video()?.path().catch(() => null);
     await context.close();
 

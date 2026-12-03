@@ -203,7 +203,8 @@ async function verifyLocaleDrawer(page: Page, locale: "en-US" | "ja-JP", screens
 
   const stageToolbar = page.getByTestId("contextual-stage-toolbar");
   await expect(stageToolbar).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
-  await stageToolbar.getByTestId("nav-tournament-btn").click();
+  await stageToolbar.getByTestId("nav-stage-more-btn").click();
+  await page.getByTestId("nav-stage-more-menu").getByTestId("nav-tournament-btn").click();
 
   const drawer = page.getByTestId("design-tournament-studio-drawer");
   await expect(drawer).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
@@ -269,7 +270,7 @@ test.describe("Story 10.3 Anti-Slop Design Tournament, Cross-Variant Borrow & Mu
     const topNav = page.getByTestId("workbench-top-nav");
     await expect(topNav).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
     await expect(topNav.getByTestId("nav-tournament-btn")).toHaveCount(0);
-    await expect(topNav.getByTestId("nav-visual-qc-btn")).toHaveCount(0);
+    await expect(topNav.getByTestId("nav-visual-qc-btn")).toHaveCount(1);
 
     const stageToolbar = page.getByTestId("contextual-stage-toolbar");
     await expect(stageToolbar).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
@@ -283,8 +284,9 @@ test.describe("Story 10.3 Anti-Slop Design Tournament, Cross-Variant Borrow & Mu
     await page.getByTestId("canvas-tab-tab-userflow").click();
     await expect(stageToolbar).toHaveAttribute("data-tab-kind", "html");
 
-    // 1. Open DesignTournamentStudioDrawer from ContextualStageToolbar
-    await stageToolbar.getByTestId("nav-tournament-btn").click();
+    // 1. Open DesignTournamentStudioDrawer from ContextualStageToolbar overflow menu
+    await stageToolbar.getByTestId("nav-stage-more-btn").click();
+    await page.getByTestId("nav-stage-more-menu").getByTestId("nav-tournament-btn").click();
     const drawer = page.getByTestId("design-tournament-studio-drawer");
     await expect(drawer).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
     await expect(drawer.getByTestId("tournament-smart-launcher")).toBeVisible({ timeout: BOOT_TIMEOUT_MS });

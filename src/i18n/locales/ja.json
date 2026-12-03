@@ -2605,7 +2605,9 @@
     "canvaOAuthOpenLink": "Canva認可ページを開く",
     "canvaOAuthCodePlaceholder": "CanvaのOAuthコードを貼り付け",
     "canvaOAuthVerifyBtn": "コードを確認",
-    "canvaOAuthCodeMissing": "有効なCanva OAuth認可コードを入力してください。"
+    "canvaOAuthCodeMissing": "有効なCanva OAuth認可コードを入力してください。",
+    "qcUnscannedBlockedHint": "このバージョンのビジュアルQCはまだ実行されていません。先にQCを実行するか、下の確認にチェックを入れて書き出してください。",
+    "qcUnscannedOverrideLabel": "ビジュアルQC完了前に書き出すことを確認します"
   },
   "tournament": {
     "activeWinnerHint": "選択中",
@@ -2743,7 +2745,10 @@
     "zonePickerEmpty": "この案には取り込み可能なUIブロックが見つかりませんでした。",
     "zonePickerSelectedCount": "{{count}}件のブロックを選択中",
     "zonePickerSubtitle": "選択中の案に組み合わせたいブロックを1つ以上選んでください。",
-    "zonePickerTitle": "{{label}} から取り込むブロックを選択"
+    "zonePickerTitle": "{{label}} から取り込むブロックを選択",
+    "modeLiveLlm": "Live AI・4つの実案",
+    "modeHybrid": "AI + 構造スキャフォールド",
+    "modeOffline": "オフライン構造スキャフォールド"
   },
   "evalCertification": {
     "navButton": "リリース認証",

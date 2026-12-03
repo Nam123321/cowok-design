@@ -50,16 +50,16 @@ test.describe("Spatial 4-Action Pill, Right-Click Interact, Multi-Slot CMS & Com
     await bootWorkbenchSession(page);
 
     // 1. Open Presentation Deck tab (q4-architecture-deck.html) & Slide 1 CMS drawer
-    await page.getByRole("tab", { name: /q4-architecture-deck\.html/ }).click();
+    await page.getByRole("tab", { name: /presentation-deck\.html/ }).click();
     await page.getByTestId("lens-slide-cms-btn").click();
     await expect(page.getByTestId("slide-list-half")).toBeVisible();
     await page.locator('[data-slide-card-index="0"]').first().click();
     await expect(page.getByTestId("cms-slide-over-drawer")).toBeVisible();
 
-    // Verify zero 404 on /slots and structured slots inventory hydrated (more than 2 hardcoded fields)
-    await expect(page.getByTestId("cms-structured-slots-inventory")).toBeVisible({ timeout: 10_000 });
-    const slotCardsCount = await page.locator('[data-testid="cms-structured-slots-inventory"] .ff-cms-field-card').count();
-    expect(slotCardsCount).toBeGreaterThanOrEqual(2);
+    // Verify zero 404 on /slots and Story 17.2 Unified Edit Plane controls hydrated
+    await expect(page.getByTestId("uep-tab-edit")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("uep-tab-effects")).toBeVisible();
+    await expect(page.getByTestId("uep-format-toolbar")).toBeVisible();
     const failed404 = slotsResponses.filter((r) => r.status === 404);
     expect(failed404).toEqual([]);
 
@@ -177,14 +177,12 @@ test.describe("Spatial 4-Action Pill, Right-Click Interact, Multi-Slot CMS & Com
       await expect(page.getByTestId("lens-slide-cms-btn")).toHaveAttribute("aria-selected", "true");
       await expect(page.getByTestId("bridge-status-pill")).toContainText("DESKTOP-1440");
 
-      // Edit App Screen Headline via CMS Drawer without clicking Save, Undo -> reverts, Redo -> restores (stays on App Screen)
-      const appHeadlineInput = page.getByTestId("cms-input-headline");
-      const beforeEdit = await appHeadlineInput.inputValue();
-      await appHeadlineInput.fill("Edited Checkout Screen Title");
-      await page.getByTestId("cms-undo-btn").click();
-      await expect(appHeadlineInput).toHaveValue(beforeEdit);
-      await page.getByTestId("cms-redo-btn").click();
-      await expect(appHeadlineInput).toHaveValue("Edited Checkout Screen Title");
+      // Edit App Screen style token via Unified Edit Plane Drawer (stays on App Screen DESKTOP-1440)
+      await expect(page.getByTestId("uep-tab-edit")).toBeVisible();
+      await expect(page.getByTestId("uep-format-toolbar")).toBeVisible();
+      const fontSizeSelect = page.getByTestId("uep-font-size-select");
+      await fontSizeSelect.selectOption("20");
+      await expect(fontSizeSelect).toHaveValue("20");
       await expect(page.getByTestId("bridge-status-pill")).toContainText("DESKTOP-1440");
     }
 

@@ -79,9 +79,10 @@ async function loadSchedulesForPlugins(
 }
 
 async function fetchPluginRegistrySnapshot(projectId: string, scope: "mcp" | "automations") {
+  const safeProjectId = projectId.trim();
   const [pluginsRes, cardsRes] = await Promise.allSettled([
-    pluginCenterClient.getPluginRegistry({ projectId }),
-    scope === "mcp" ? pluginCenterClient.listLearnCards(projectId) : Promise.resolve(null),
+    pluginCenterClient.getPluginRegistry(safeProjectId ? { projectId: safeProjectId } : {}),
+    scope === "mcp" && safeProjectId ? pluginCenterClient.listLearnCards(safeProjectId) : Promise.resolve(null),
   ]);
   const plugins = pluginsRes.status === "fulfilled" ? pluginsRes.value : [];
   const learnCards = cardsRes.status === "fulfilled" ? cardsRes.value : null;

@@ -153,6 +153,7 @@ export const GeneratedVariantSchema = z
     qcAudit: VariantQcAuditSchema.optional(),
     creativeLane: CreativeLaneSchema.optional(),
     briefAnchorPassed: z.boolean().optional(),
+    generationSource: z.string().optional(),
   })
   .strict();
 export type GeneratedVariant = z.infer<typeof GeneratedVariantSchema>;

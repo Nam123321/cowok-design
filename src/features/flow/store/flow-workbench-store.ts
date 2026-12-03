@@ -82,10 +82,16 @@ function createViewportAndSelectionMethods(ctx: StoreRuntimeCtx) {
       const target = s.nodes.find((n) => n.id === nodeId);
       if (!target || (target.fixtureRef === canonical && target.activeSubState === canonical)) return;
       pushHistorySnapshot(s);
-      target.activeSubState = canonical;
-      target.fixtureRef = canonical;
-      if (target.status !== "draft") target.status = "draft";
-      s.nodes = [...s.nodes];
+      s.nodes = s.nodes.map((n) =>
+        n.id === nodeId
+          ? {
+              ...n,
+              activeSubState: canonical,
+              fixtureRef: canonical,
+              status: n.status === "draft" ? n.status : "draft",
+            }
+          : n
+      );
       ensurePinnedDraftSession(s);
       notify();
     },

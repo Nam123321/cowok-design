@@ -126,7 +126,7 @@ async function verifySettingsCompactAndPluginsFullView(page: Page, targetPort: s
     .locator("[data-ff-id='open-settings-btn'], [data-testid='open-settings-btn'], button[aria-label*='Cài đặt'], button[aria-label*='Settings']")
     .first();
   await settingsBtn.click();
-  const mcpTab = page.getByRole("button", { name: /MCP|Máy chủ MCP/i }).first();
+  const mcpTab = page.getByTestId("settings-nav-mcp");
   await mcpTab.click();
 
   await expect(page.locator("[data-ff-id='mcp-host-installer-list']")).toBeVisible({ timeout: BOOT_TIMEOUT_MS });

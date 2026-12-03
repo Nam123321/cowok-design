@@ -203,7 +203,7 @@ test.describe("Story 08.4: AgentSkills Plugin Registry, Isolated Staging & LEARN
       await expect(page.locator('[data-ff-id="learn-card-review-queue"]')).toBeVisible();
 
       // Check Automations tab inside Settings modal for CronSyncStatus
-      await page.locator("button", { hasText: /Tự động hóa|Automations/i }).click();
+      await page.getByTestId("settings-nav-automations").click();
       await expect(page.getByTestId("cron-sync-status")).toBeVisible({ timeout: 10000 });
       await expect(page.getByTestId(`cron-card-${seeded.plugin.pluginSlug}`)).toBeVisible({ timeout: 10000 });
       await page.screenshot({ path: path.join(evidenceDir, "02-cron-sync-status.png"), fullPage: true });

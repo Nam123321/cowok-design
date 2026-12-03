@@ -209,6 +209,7 @@ test.describe("Story 14.1: Button-Exhaustive Non-Tech Support Drawer & Telemetry
     const settingsBtn = page.getByRole("button", { name: /Cài đặt|Settings/i }).first();
     await expect(settingsBtn).toBeVisible({ timeout: ACTION_TIMEOUT_MS });
     await settingsBtn.click();
+    await page.getByTestId("settings-nav-privacy").click();
 
     const privacyCard = page.getByTestId("settings-telemetry-privacy-card");
     await expect(privacyCard).toBeVisible({ timeout: ACTION_TIMEOUT_MS });

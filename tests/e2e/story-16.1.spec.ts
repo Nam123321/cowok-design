@@ -158,6 +158,32 @@ async function verifyBackendTournamentAndInteractiveQc(
     expect((qcOkJson.data.interactiveQc?.controlsProbed ?? 0) >= 2).toBe(true);
   }
 
+  // Security P0: External HTTP clients MUST NOT forge probeObservations over HTTP
+  const qcForgedRes = await page.request.post(new URL("/api/v1/qc/run", baseUrl).toString(), {
+    headers: authHeaders,
+    data: {
+      projectId,
+      targetKind: "APP_SCREEN",
+      targetId: "story-16-1-e2e-forged-probe",
+      html: "<!DOCTYPE html><html><body><main><button id='dead-btn'>Click Me</button></main></body></html>",
+      viewports: [1440],
+      forceNoBrowser: false,
+      probeObservations: [
+        {
+          selector: "#dead-btn",
+          controlKind: "button",
+          transitioned: true,
+          ariaOrDomChanged: true,
+          visualStyleChanged: true,
+          reducedMotionActive: false,
+          navigationIntercepted: false,
+        },
+      ],
+    },
+  });
+  expect(qcForgedRes.status()).toBe(422);
+
+  // Fail-closed interactive DOM lint/control check on unpaired modal target
   const qcDeadRes = await page.request.post(new URL("/api/v1/qc/run", baseUrl).toString(), {
     headers: authHeaders,
     data: {
@@ -167,17 +193,6 @@ async function verifyBackendTournamentAndInteractiveQc(
       html: "<!DOCTYPE html><html><body><main><button data-cowok-modal-open='missing-modal'>Open</button></main></body></html>",
       viewports: [1440],
       forceNoBrowser: false,
-      probeObservations: [
-        {
-          selector: "[data-cowok-modal-open='missing-modal']",
-          controlKind: "modal-open",
-          transitioned: false,
-          ariaOrDomChanged: false,
-          visualStyleChanged: false,
-          reducedMotionActive: false,
-          navigationIntercepted: true,
-        },
-      ],
     },
   });
   expect(qcDeadRes.ok()).toBeTruthy();
@@ -237,7 +252,8 @@ test.describe("Story 16.1 Creative Tournament, BriefAnchor & Interactive Motion 
 
     const stageToolbar = page.getByTestId("contextual-stage-toolbar");
     await expect(stageToolbar).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
-    await stageToolbar.getByTestId("nav-tournament-btn").click();
+    await stageToolbar.getByTestId("nav-stage-more-btn").click();
+    await page.getByTestId("nav-stage-more-menu").getByTestId("nav-tournament-btn").click();
 
     const drawer = page.getByTestId("design-tournament-studio-drawer");
     await expect(drawer).toBeVisible({ timeout: BOOT_TIMEOUT_MS });

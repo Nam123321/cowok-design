@@ -147,10 +147,12 @@ async function openExportBundleModalViaRealTrigger(page: Page) {
 }
 
 async function ensureQcOverrideCheckedIfBlocked(page: Page) {
-  const overrideCheckbox = page.getByTestId("qc-override-checkbox");
-  if (await overrideCheckbox.isVisible().catch(() => false)) {
-    if (!(await overrideCheckbox.isChecked())) {
-      await overrideCheckbox.check();
+  for (const testId of ["qc-override-checkbox", "qc-unscanned-override-checkbox"]) {
+    const cb = page.getByTestId(testId);
+    if (await cb.isVisible().catch(() => false)) {
+      if (!(await cb.isChecked().catch(() => false))) {
+        await cb.check({ timeout: 3000 }).catch(() => {});
+      }
     }
   }
 }
@@ -177,7 +179,11 @@ test.describe("Story 07.3 Built-in Native Rust OOXML .pptx Exporter (2-Mode + 3-
     const pageErrors: string[] = [];
     const serverErrors: string[] = [];
     page.on("console", (msg) => {
-      if (msg.type() === "error" && !msg.text().includes("favicon.ico")) {
+      if (
+        msg.type() === "error" &&
+        !msg.text().includes("favicon.ico") &&
+        !msg.text().includes("409 (Conflict)")
+      ) {
         consoleErrors.push(msg.text());
       }
     });

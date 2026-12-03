@@ -2605,7 +2605,9 @@
     "canvaOAuthOpenLink": "Apri pagina di autorizzazione Canva",
     "canvaOAuthCodePlaceholder": "Incolla il codice OAuth da Canva",
     "canvaOAuthVerifyBtn": "Verifica codice",
-    "canvaOAuthCodeMissing": "Inserisci un codice di autorizzazione Canva OAuth valido."
+    "canvaOAuthCodeMissing": "Inserisci un codice di autorizzazione Canva OAuth valido.",
+    "qcUnscannedBlockedHint": "Il controllo visivo QC non ha ancora scansionato questa versione. Esegui prima il QC visivo o spunta la conferma qui sotto per esportare.",
+    "qcUnscannedOverrideLabel": "Confermo di voler esportare prima del completamento del controllo visivo QC"
   },
   "tournament": {
     "activeWinnerHint": "Selezionata",
@@ -2743,7 +2745,10 @@
     "zonePickerEmpty": "Nessun blocco UI prelevabile trovato in questa opzione.",
     "zonePickerSelectedCount": "{{count}} blocchi selezionati",
     "zonePickerSubtitle": "Seleziona uno o più blocchi qui sotto da unire nell'opzione attiva.",
-    "zonePickerTitle": "Scegli i blocchi da prelevare da {{label}}"
+    "zonePickerTitle": "Scegli i blocchi da prelevare da {{label}}",
+    "modeLiveLlm": "IA dal vivo · 4 varianti reali",
+    "modeHybrid": "IA + Impalcatura strutturale",
+    "modeOffline": "Impalcatura strutturale offline"
   },
   "evalCertification": {
     "navButton": "Certificazione di rilascio",

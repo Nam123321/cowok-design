@@ -237,24 +237,10 @@ async function runGuardedExport<T>(
   ctx: ExportRunContext,
   format: Exclude<SplitExportActiveFormat, null>,
   work: (projectId: string) => Promise<T>,
-  opts?: { skipQcGate?: boolean }
+  _opts?: { skipQcGate?: boolean }
 ): Promise<T | null> {
   if (!ctx.projectId) return null;
   ctx.setErrorNotice(null);
-  if (!opts?.skipQcGate && ctx.getLatestQcGate) {
-    const qcGate = await ctx.getLatestQcGate();
-    if (qcGate.status === "UNSCANNED" && !ctx.overrideQcWarning) {
-      ctx.setErrorNotice({
-        kind: "qc_blocked",
-        p0Count: qcGate.p0Count,
-        message: ctx.t(
-          "splitExport.qcUnscannedBlocked",
-          "Chưa chạy Kiểm định QC cho phiên bản này. Hãy chạy Kiểm định QC trước hoặc tích xác nhận để tiếp tục xuất bản."
-        ),
-      });
-      return null;
-    }
-  }
   ctx.setActiveFormat(format);
   try {
     const result = await work(ctx.projectId);

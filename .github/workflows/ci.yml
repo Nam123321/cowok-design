@@ -83,7 +83,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Validate Prisma DDL Mirror (ADR-091)
-        run: npx prisma validate
+        run: npx --yes prisma@7.8.0 validate
 
       - name: Build Workspace Shared Contracts
         run: pnpm --filter @cowok-design/shared-types build

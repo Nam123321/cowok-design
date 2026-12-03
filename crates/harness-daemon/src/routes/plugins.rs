@@ -3562,7 +3562,8 @@ pub(crate) fn resolve_server_license_tier(
     }
     let Ok(mut stmt) = conn.prepare(
         "SELECT tier FROM cloud_offline_licenses
-         WHERE revoked = 0 AND expires_at > ?1
+         WHERE revoked = 0
+           AND (CASE WHEN expires_at < 100000000000 THEN expires_at * 1000 ELSE expires_at END) > ?1
            AND (cowok_org_id = ?2 OR subject_org = ?2)",
     ) else {
         return LicenseTier::Free;

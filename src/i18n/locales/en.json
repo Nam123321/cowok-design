@@ -2605,7 +2605,9 @@
     "canvaOAuthOpenLink": "Open Canva authorization page",
     "canvaOAuthCodePlaceholder": "Paste OAuth code from Canva",
     "canvaOAuthVerifyBtn": "Verify code",
-    "canvaOAuthCodeMissing": "Please enter a valid Canva OAuth authorization code."
+    "canvaOAuthCodeMissing": "Please enter a valid Canva OAuth authorization code.",
+    "qcUnscannedBlockedHint": "Visual QC has not scanned this version yet. Run Visual QC first or check the confirmation below to export anyway.",
+    "qcUnscannedOverrideLabel": "I confirm exporting before Visual QC scan completion"
   },
   "tournament": {
     "activeWinnerHint": "Selected",
@@ -2743,7 +2745,10 @@
     "zonePickerEmpty": "No borrowable UI blocks were found in this option.",
     "zonePickerSelectedCount": "{{count}} blocks selected",
     "zonePickerSubtitle": "Check one or more blocks below to merge into the active option.",
-    "zonePickerTitle": "Pick blocks to borrow from {{label}}"
+    "zonePickerTitle": "Pick blocks to borrow from {{label}}",
+    "modeLiveLlm": "Live AI · 4 real variants",
+    "modeHybrid": "AI + Structural scaffold",
+    "modeOffline": "Offline structural scaffold"
   },
   "evalCertification": {
     "navButton": "Release Certification",

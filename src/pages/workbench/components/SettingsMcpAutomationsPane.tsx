@@ -1,7 +1,8 @@
 // @story 04.1, 08.4, 11.2
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { useTranslation } from "../../../hooks/useTranslation";
+import { apiHarnessDaemon } from "../../../api/harness-daemon";
 import { apiWorkbenchSettings } from "../../../api/workbench-settings";
 import { PluginRegistryPanel } from "../../../features/plugins/PluginRegistryPanel";
 import { LearnCardReviewQueue } from "../../../features/plugins/LearnCardReviewQueue";
@@ -336,10 +337,27 @@ const SettingsMcpTabContent: React.FC<{
 
 export const SettingsMcpAutomationsPane: React.FC<SettingsMcpAutomationsPaneProps> = ({
   selectedTab,
-  projectId = DEFAULT_FLOW_PROJECT_ID,
+  projectId,
 }) => {
+  const [fallbackProjectId, setFallbackProjectId] = useState("");
+  useEffect(() => {
+    if (projectId?.trim()) return;
+    let cancelled = false;
+    void apiHarnessDaemon
+      .listProjects()
+      .then((res) => {
+        if (cancelled) return;
+        const firstActive = res.find((p) => !p.trash_deleted_at) ?? res[0];
+        if (firstActive?.id) setFallbackProjectId(firstActive.id);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
+  const resolvedProjectId = projectId?.trim() || fallbackProjectId || DEFAULT_FLOW_PROJECT_ID;
   const daemonHealth = useAutomationsHealthState(selectedTab);
-  const pluginRegistry = usePluginRegistry(projectId, selectedTab);
+  const pluginRegistry = usePluginRegistry(resolvedProjectId, selectedTab);
   const mcpGateway = useMcpGatewayController(selectedTab === "mcp");
 
   if (selectedTab === "mcp") {

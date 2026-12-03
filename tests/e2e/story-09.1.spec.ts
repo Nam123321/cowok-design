@@ -85,6 +85,10 @@ test.describe("Story 09.1: Full-Flow Click-Every-Button E2E Verification & Video
     const unexpectedConsoleErrors: string[] = [];
     const unexpectedHttpErrors: string[] = [];
     const apiTrace: string[] = [];
+    const sessionTracker: { createdProjectId: string | null; localSessionToken: string | null } = {
+      createdProjectId: null,
+      localSessionToken: null,
+    };
 
     page.on("pageerror", (err) => pageErrors.push(err.message));
     page.on("console", (msg) => {
@@ -98,11 +102,19 @@ test.describe("Story 09.1: Full-Flow Click-Every-Button E2E Verification & Video
         unexpectedConsoleErrors.push(text);
       }
     });
-    page.on("response", (resp) => {
+    page.on("response", async (resp) => {
       const url = resp.url();
       if (url.includes("/api/")) {
         const parsed = new URL(url);
         apiTrace.push(`${resp.status()} ${resp.request().method()} ${parsed.pathname}${parsed.search}`);
+        if (parsed.pathname === "/api/projects" && resp.request().method() === "POST" && resp.status() === 201) {
+          const body = (await resp.json().catch(() => null)) as { id?: string } | null;
+          if (body?.id) sessionTracker.createdProjectId = body.id;
+        }
+        if (parsed.pathname === "/api/auth/local-session" && resp.status() === 200) {
+          const body = (await resp.json().catch(() => null)) as { sessionToken?: string } | null;
+          if (body?.sessionToken) sessionTracker.localSessionToken = body.sessionToken;
+        }
         const isExpectedFirewallReject = resp.status() === 422 && parsed.pathname.includes("/rea/ingest");
         if (resp.status() >= 400 && !isExpectedFirewallReject) {
           unexpectedHttpErrors.push(`${resp.status()} ${resp.request().method()} ${parsed.pathname}`);
@@ -113,6 +125,29 @@ test.describe("Story 09.1: Full-Flow Click-Every-Button E2E Verification & Video
     const videoHandle = page.video();
 
     try {
+      // Provision PRO license for local-default so Story 17.1 license gate allows /api/v1/rea/ingest E2E checks
+      const adminPage = await context.newPage();
+      try {
+        await adminPage.goto(`${baseUrl}/admin`, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS });
+        await expect(adminPage.locator("[data-ff-id='superadmin-portal-root']")).toBeVisible({ timeout: NAV_TIMEOUT_MS });
+        const mfaCode = process.env.COWOK_CLOUD_ADMIN_MFA_CODE || "314159";
+        await adminPage.getByTestId("oidc-mfa-input").fill(mfaCode);
+        await adminPage.getByTestId("oidc-signin-btn").click();
+        await expect(adminPage.getByTestId("superadmin-operator-badge")).toBeVisible({ timeout: ACTION_TIMEOUT_MS });
+        await adminPage.getByTestId("superadmin-tab-licensing").click();
+        await expect(adminPage.locator("[data-ff-id='superadmin-licensing-panel']")).toBeVisible({ timeout: ACTION_TIMEOUT_MS });
+        await adminPage.getByTestId("license-tier-select").selectOption("PRO");
+        await adminPage.getByTestId("license-org-input").fill("local-default");
+        await adminPage.getByTestId("license-cowok-org-input").fill("local-default");
+        await adminPage.getByTestId("license-seats-input").fill("5");
+        await adminPage.getByTestId("license-days-input").fill("30");
+        await adminPage.getByTestId("license-submit-btn").click();
+        await expect(adminPage.locator("tr", { hasText: "local-default" }).first()).toBeVisible({
+          timeout: ACTION_TIMEOUT_MS,
+        });
+      } finally {
+        await adminPage.close();
+      }
       await page.goto(`${baseUrl}/`, { waitUntil: "networkidle", timeout: NAV_TIMEOUT_MS });
       await expect(page.locator("#root")).not.toBeEmpty({ timeout: ACTION_TIMEOUT_MS });
       await dismissOnboardingIfVisible(page);
@@ -212,21 +247,21 @@ test.describe("Story 09.1: Full-Flow Click-Every-Button E2E Verification & Video
         return counts.join(", ");
       });
 
-      await recordStep(auditLog, "5b. Tab 4: Search 'figma' -> Select FigCraft -> Submit -> verify PUT 03-ui-ux-spec.md", async () => {
+      await recordStep(auditLog, "5b. Tab 4: Search 'figma' -> Select FigCraft -> Submit -> verify PUT 05_SCREEN_SPECS.md", async () => {
         await page.getByTestId("launchpad-rea-search-input").fill("figma");
         await page.getByTestId("launchpad-rea-search-btn").click();
         await expect(page.getByTestId("launchpad-awesome-re-figcraft")).toBeVisible({ timeout: ACTION_TIMEOUT_MS });
         await page.getByTestId("launchpad-awesome-re-figcraft").click();
 
         const putSpecPromise = page.waitForResponse(
-          (r) => r.url().includes("/specs/03-ui-ux-spec.md") && r.request().method() === "PUT",
+          (r) => r.url().includes("/specs/05_SCREEN_SPECS.md") && r.request().method() === "PUT",
           { timeout: 8000 }
         );
         await page.getByTestId("launchpad-submit-btn").click();
         await expect(page.getByTestId("project-launchpad-modal")).toBeHidden({ timeout: ACTION_TIMEOUT_MS });
         const specResp = await putSpecPromise;
         expect(specResp.status()).toBe(200);
-        return `FigCraft seeded 03-ui-ux-spec.md -> HTTP ${specResp.status()}`;
+        return `FigCraft seeded 05_SCREEN_SPECS.md -> HTTP ${specResp.status()}`;
       });
 
       // 6. MAIN WORKBENCH BUTTONS: Chat, Gợi ý, Đề xuất, Kho API Key, Substates, Mẫu UI, Tiện ích (Plugins), Xuất bộ thiết kế
@@ -245,7 +280,7 @@ test.describe("Story 09.1: Full-Flow Click-Every-Button E2E Verification & Video
         }
         const chatBox = page.locator("textarea").first();
         if (await chatBox.isVisible().catch(() => false)) {
-          await chatBox.fill("Dựa trên FigCraft trong 03-ui-ux-spec.md, hãy đề xuất bố cục canvas chính");
+          await chatBox.fill("Dựa trên FigCraft trong 05_SCREEN_SPECS.md, hãy đề xuất bố cục canvas chính");
           await chatBox.press("Enter");
           await page.waitForTimeout(900);
           notes.push("ChatSent");
@@ -349,6 +384,36 @@ test.describe("Story 09.1: Full-Flow Click-Every-Button E2E Verification & Video
       expect(unexpectedConsoleErrors).toEqual([]);
       expect(unexpectedHttpErrors).toEqual([]);
     } finally {
+      if (sessionTracker.createdProjectId) {
+        try {
+          let tok = sessionTracker.localSessionToken;
+          if (!tok) {
+            const bootCap = (await page.locator('meta[name="cowok-boot-cap"]').first().getAttribute("content").catch(() => "")) || "";
+            const sessRes = await page.request.post(`${baseUrl}/api/auth/local-session`, {
+              headers: { Origin: baseUrl, "X-Cowok-Boot-Cap": bootCap },
+              data: { role: "editor" },
+            });
+            if (sessRes.ok()) {
+              const sJson = (await sessRes.json()) as { sessionToken?: string };
+              tok = sJson.sessionToken ?? null;
+            }
+          }
+          if (tok) {
+            await page.request
+              .delete(`${baseUrl}/api/projects/${sessionTracker.createdProjectId}`, {
+                headers: {
+                  Origin: baseUrl,
+                  "X-Cowok-Session-Token": tok,
+                  "x-iwish-qa-nonce": qaNonce,
+                  "x-tenant-id": "local-default",
+                },
+              })
+              .catch(() => {});
+          }
+        } catch {
+          /* ignore cleanup failure */
+        }
+      }
       const report = {
         timestamp: new Date().toISOString(),
         auditLog,

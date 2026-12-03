@@ -180,7 +180,7 @@ function useStageCmsBindings(p: StageProps, isDeckTab: boolean) {
   const { vp } = p;
   const isHistoricalReadOnly = isHistoricalPreviewReadOnly(p.historicalPreviewTurn?.id);
   const [deckReloadToken, setDeckReloadToken] = useState(0);
-  const { deckId: persistedDeckId, isDeckResolving } = usePersistedPresentationDeck({ projectId: p.projectId, enabled: isDeckTab && vp.structureLens === "slide-cms", slides: vp.slides, setSlides: vp.setSlides, reloadToken: deckReloadToken });
+  const { deckId: persistedDeckId, isDeckResolving, snapshotsBySlide } = usePersistedPresentationDeck({ projectId: p.projectId, enabled: isDeckTab && vp.structureLens === "slide-cms", slides: vp.slides, setSlides: vp.setSlides, reloadToken: deckReloadToken });
   const isCmsReadOnly = isHistoricalReadOnly || (isDeckTab && isDeckResolving);
   const activeSlide = vp.slides[vp.activeSlideIndex] || vp.slides[0];
   const postPatchByFfIdRef = useRef<PostPatchByFfIdFn | null>(null);
@@ -193,7 +193,7 @@ function useStageCmsBindings(p: StageProps, isDeckTab: boolean) {
     vp.setActiveSlideIndex(0);
     setDeckReloadToken((n) => n + 1);
   }, [vp]);
-  const cmsController = useCmsSlideEditorController({ projectId: p.projectId, deckId: persistedDeckId, activeSlide, isDrawerOpen: vp.isCmsDrawerOpen, isReadOnly: isCmsReadOnly, isDeckLoading: isDeckResolving, onUpdateActiveSlide, onUpdateSlideById, onHydrateCommittedHtml, onDiscardReloadDeck, postPatchByFfIdRef });
+  const cmsController = useCmsSlideEditorController({ projectId: p.projectId, deckId: persistedDeckId, activeSlide, isDrawerOpen: vp.isCmsDrawerOpen, isReadOnly: isCmsReadOnly, isDeckLoading: isDeckResolving, initialSnapshotsBySlide: snapshotsBySlide, onUpdateActiveSlide, onUpdateSlideById, onHydrateCommittedHtml, onDiscardReloadDeck, postPatchByFfIdRef });
   useEffect(() => { p.onCmsDirtyChange?.(isDeckTab && cmsController.hasAnyDirtySlides); }, [cmsController.hasAnyDirtySlides, isDeckTab, p.onCmsDirtyChange]);
   useEffect(() => { p.onRegisterCmsGuardActions?.({ flushAll: cmsController.flushAllPendingNow, discardAll: cmsController.discardAllPendingNow, applyCustomHtml: (rawHtml) => cmsController.applyInlineCustomHtml(rawHtml, true) }); return () => p.onRegisterCmsGuardActions?.(null); }, [cmsController.applyInlineCustomHtml, cmsController.discardAllPendingNow, cmsController.flushAllPendingNow, p.onRegisterCmsGuardActions]);
   const onSyncToMainChat = useCallback((summaryText: string) => {
@@ -359,7 +359,7 @@ export function DualPaneHtmlStage(p: StageProps) {
   const [cmsFilterFfIds, setCmsFilterFfIds] = useState<string[]>([]);
   const render2DChartRef = useRef<((opts: { slideUid: string; ffId: string; spec: ChartSpecV12; ariaLabel: string }) => void) | null>(null);
   const onRegisterRender2DChart = useCallback((fn: ((opts: { slideUid: string; ffId: string; spec: ChartSpecV12; ariaLabel: string }) => void) | null) => { render2DChartRef.current = fn; }, []);
-  const copilot = useSlideCopilotController({ enabled: isDeckTab && vp.structureLens === "slide-cms", projectId: p.projectId, deckId: cmsController.deckId, slideUid: cmsController.slideUid, isReadOnly: isHistoricalReadOnly || isDeckResolving, slots: cmsController.slots, flushSlideBeforeDispatch: cmsController.flushPendingBatchNow, getSlideCommitSnapshot: cmsController.getSlideCommitSnapshot, reloadServerRevision: cmsController.reloadServerRevision, applyCopilotBatchCommit: cmsController.applyCopilotBatchCommit });
+  const copilot = useSlideCopilotController({ enabled: isDeckTab && vp.structureLens === "slide-cms", projectId: p.projectId, deckId: cmsController.deckId, slideUid: cmsController.slideUid, isReadOnly: isHistoricalReadOnly || isDeckResolving, isShortcutDisabled: isHistoricalReadOnly, slots: cmsController.slots, flushSlideBeforeDispatch: cmsController.flushPendingBatchNow, getSlideCommitSnapshot: cmsController.getSlideCommitSnapshot, reloadServerRevision: cmsController.reloadServerRevision, applyCopilotBatchCommit: cmsController.applyCopilotBatchCommit });
   const model = useDualPanePreviewModel(p, isDeckTab, selectedNode, isDeckTab ? baseScreenData : appCms.mergedScreenData);
   const editor = useInlineHtmlEditorActions(p, model);
   useLivePreviewEventListeners({ projectId: p.projectId, isHistoricalReadOnly: model.isHistoricalReadOnly, targetKey: model.targetKey, vp });

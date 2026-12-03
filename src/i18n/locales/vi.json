@@ -2605,7 +2605,9 @@
     "canvaOAuthOpenLink": "Mở trang cấp quyền Canva",
     "canvaOAuthCodePlaceholder": "Dán mã OAuth code từ Canva",
     "canvaOAuthVerifyBtn": "Xác nhận mã",
-    "canvaOAuthCodeMissing": "Vui lòng nhập mã xác thực Canva OAuth hợp lệ."
+    "canvaOAuthCodeMissing": "Vui lòng nhập mã xác thực Canva OAuth hợp lệ.",
+    "qcUnscannedBlockedHint": "Chưa chạy Kiểm định QC cho phiên bản này. Hãy chạy Kiểm định QC trước hoặc tích xác nhận bên dưới để xuất bản.",
+    "qcUnscannedOverrideLabel": "Tôi xác nhận xuất bản khi chưa hoàn tất Kiểm định QC"
   },
   "tournament": {
     "activeWinnerHint": "Đang chọn",
@@ -2743,7 +2745,10 @@
     "zonePickerEmpty": "Không tìm thấy khối giao diện có thể mượn trong phương án này.",
     "zonePickerSelectedCount": "Đã chọn {{count}} khối",
     "zonePickerSubtitle": "Tích chọn một hoặc nhiều khối bên dưới để ghép vào phương án đang chọn.",
-    "zonePickerTitle": "Chọn khối muốn mượn từ {{label}}"
+    "zonePickerTitle": "Chọn khối muốn mượn từ {{label}}",
+    "modeLiveLlm": "Live AI · 4 phương án thật",
+    "modeHybrid": "AI + Khung cấu trúc",
+    "modeOffline": "Khung cấu trúc ngoại tuyến"
   },
   "evalCertification": {
     "navButton": "Chứng nhận Phát hành",

@@ -1,8 +1,8 @@
 // @story 02.4
 // @implements AC-03, AC-05
-import { NextResponse } from "next/server";
 import { guardedRoute } from "@/lib/api-guard";
 import {
+  buildSsotErrorResponse,
   parseJsonBodyStrict,
   proxyAndValidateSsotDaemon,
   resolveRequestCorrelationId,
@@ -27,17 +27,13 @@ export const POST = guardedRoute(
 
     const intentSummary = parsed.data.intentSummary?.trim() || parsed.data.query?.trim();
     if (!intentSummary) {
-      return NextResponse.json(
-        {
-          error: {
-            code: "INVALID_REQUEST",
-            message: "intentSummary or query is required",
-            field: "intentSummary",
-            requestId,
-          },
-        },
-        { status: 422 }
-      );
+      return buildSsotErrorResponse({
+        status: 422,
+        code: "INVALID_REQUEST",
+        message: "intentSummary or query is required",
+        requestId,
+        field: "intentSummary",
+      });
     }
 
     const portalId: SsotPortalId =

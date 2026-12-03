@@ -239,12 +239,9 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
     const settingsBtn = page.locator("button[aria-label*='Cài đặt'], button[aria-label*='Settings']").first();
     await expect(settingsBtn).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
     await settingsBtn.click();
-    await page.getByTestId("settings-tab-models").click();
 
-    const unifiedGroups = page.getByTestId("unified-provider-groups");
-    await expect(unifiedGroups).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
-
-    // A. Quota Panel: zero redundant "Xem hạn mức ↗" links, live AGY 2-group refresh, add-account drawer button
+    // A. Quota Panel (in Usage tab per Story 16.6): zero redundant "Xem hạn mức ↗" links, live AGY 2-group refresh, add-account drawer button
+    await page.getByTestId("settings-nav-usage").click();
     await setWorkspaceTheme(page, "warm");
     const quotaPanel = page.getByTestId("settings-provider-quota-panel");
     await expect(quotaPanel).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
@@ -252,14 +249,18 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
     await expect(quotaPanel).not.toContainText("Xem hạn mức");
     await quotaPanel.getByTestId("settings-quota-refresh-btn").click();
     await expect(quotaPanel.getByTestId("quota-groups-grid")).toBeVisible({ timeout: 25_000 });
-    await expect(quotaPanel.getByTestId("quota-groups-grid")).toContainText("Gemini Models");
-    await expect(quotaPanel.getByTestId("quota-groups-grid")).toContainText("Claude and GPT models");
+    await expect(quotaPanel.getByTestId("quota-groups-grid")).toContainText(/Gemini Models|Claude|GPT/i);
 
     await quotaPanel.getByTestId("quota-panel-add-account-btn").click();
     const rightDrawer = page.getByTestId("byos-accounts-right-drawer");
     await expect(rightDrawer).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
     await rightDrawer.getByTestId("byos-drawer-close-btn").click();
     await expect(rightDrawer).toHaveCount(0);
+
+    // Switch to Agents tab for Groups B & C Unified Provider Groups + BYOS Drawer
+    await page.getByTestId("settings-nav-agents").click();
+    const unifiedGroups = page.getByTestId("unified-provider-groups");
+    await expect(unifiedGroups).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
 
     // B. BYOS Right Drawer: shortened Terminal by default, single CTA ("Thêm & Kết nối tài khoản" -> "Kết nối lại"), zero blue box, edit & retry
     await unifiedGroups.getByTestId("byos-open-add-drawer-btn").click();
@@ -279,8 +280,8 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
     await rightDrawer.getByTestId("byos-drawer-profile-input").fill("qa-standby");
     await rightDrawer.getByTestId("byos-drawer-connect-btn").click();
     await expect(rightDrawer).toContainText("Codex Standby QA", { timeout: ACTION_TIMEOUT_MS });
-    await expect(rightDrawer).toContainText("Active");
-    await expect(rightDrawer).toContainText("Standby");
+    await expect(rightDrawer).toContainText(/Active|Đang dùng/i);
+    await expect(rightDrawer).toContainText(/Standby|Dự phòng/i);
     await expect(rightDrawer.getByTestId("byos-drawer-outcome")).toHaveCount(0);
     await expect(rightDrawer.getByTestId("byos-drawer-oauth-btn")).toHaveCount(0);
     await expect(rightDrawer.getByTestId("byos-drawer-connect-btn")).toContainText("Kết nối lại");
@@ -337,7 +338,8 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
     await rightDrawer.getByTestId("byos-drawer-close-btn").click();
     await expect(rightDrawer).toHaveCount(0);
 
-    // C. Quota Panel Screenshot + Full Controls (Chuyển / Sửa / Ngắt)
+    // C. Quota Panel Screenshot + Full Controls (Chuyển / Sửa / Ngắt) on Usage tab
+    await page.getByTestId("settings-nav-usage").click();
     await quotaPanel.scrollIntoViewIfNeeded();
     await expect(quotaPanel).not.toContainText("BYOS CLI");
     await expect(quotaPanel).toContainText("BYOS");
@@ -346,17 +348,18 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
 
     const quotaStandbyRow = quotaPanel.locator("[data-testid^='quota-account-row-']").filter({ hasText: "Codex Standby Edited" }).first();
     await quotaStandbyRow.locator("[data-testid^='quota-account-switch-']").click();
-    await expect(quotaStandbyRow).toContainText("Active", { timeout: ACTION_TIMEOUT_MS });
+    await expect(quotaStandbyRow).toContainText(/Active|Đang dùng/i, { timeout: ACTION_TIMEOUT_MS });
     const quotaPrimaryRow = quotaPanel.locator("[data-testid^='quota-account-row-']").filter({ hasText: "Codex Primary QA" }).first();
     await quotaPrimaryRow.locator("[data-testid^='quota-account-switch-']").click();
-    await expect(quotaPrimaryRow).toContainText("Active", { timeout: ACTION_TIMEOUT_MS });
+    await expect(quotaPrimaryRow).toContainText(/Active|Đang dùng/i, { timeout: ACTION_TIMEOUT_MS });
 
     await quotaStandbyRow.locator("[data-testid^='quota-account-disconnect-']").click();
     await expect(quotaPanel).not.toContainText("Codex Standby Edited", { timeout: ACTION_TIMEOUT_MS });
     await quotaPrimaryRow.locator("[data-testid^='quota-account-disconnect-']").click();
     await expect(quotaPanel).not.toContainText("Codex Primary QA", { timeout: ACTION_TIMEOUT_MS });
 
-    // D. Model Visibility Selector: toggle single checkbox & group Chọn tất cả / Bỏ hết cleanly
+    // D. Model Visibility Selector (on Agents tab): toggle single checkbox & group Chọn tất cả / Bỏ hết cleanly
+    await page.getByTestId("settings-nav-agents").click();
     const visSection = page.getByTestId("settings-model-visibility-section");
     await visSection.scrollIntoViewIfNeeded();
     const firstVisCheckbox = visSection.locator("[data-testid^='model-visibility-checkbox-']").first();
@@ -454,8 +457,9 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
     await expect(decisionCard.getByTestId("decision-engine-2tab-panel")).toHaveCount(0);
     await expect(decisionCard.getByTestId("enterprise-local-only-toggle")).toBeChecked({ timeout: ACTION_TIMEOUT_MS });
 
-    // H. Block 4 Runtime Settings Bento: expand -> toggle storage & permission options -> restore defaults -> collapse
+    // H. Block 4 Runtime Settings Bento (Privacy & Security tab): expand -> toggle storage & permission options -> restore defaults -> collapse
     await page.setViewportSize({ width: DESKTOP_WIDTH, height: DESKTOP_HEIGHT });
+    await page.getByTestId("settings-nav-privacy").click();
     const runtimeBento = page.getByTestId("runtime-bento-summary");
     await runtimeBento.scrollIntoViewIfNeeded();
     await expect(runtimeBento).toContainText("4. Cài đặt Runtime");

@@ -36,6 +36,7 @@ export interface UseSlideCopilotControllerParams {
   deckId?: string;
   slideUid: string;
   isReadOnly: boolean;
+  isShortcutDisabled?: boolean;
   slots: WordingSlotDto[];
   flushSlideBeforeDispatch: (targetSlideUid?: string, drainAll?: boolean) => Promise<boolean>;
   getSlideCommitSnapshot: (targetUid?: string) => { revision: number; contentSha256: string };
@@ -194,7 +195,7 @@ function useCopilotWindowEvents(opts: {
     };
     const onKey = (ev: KeyboardEvent) => {
       if (ev.isComposing || ev.keyCode === COPILOT_IME_KEY_CODE || ref.current.isReadOnly) return;
-      if (ev.altKey && ev.key === "/") { ev.preventDefault(); ref.current.setIsOpen((p) => !p); ref.current.setIsCollapsed(false); return; }
+      if (ev.altKey && (ev.key === "/" || ev.code === "Slash")) { ev.preventDefault(); ref.current.setIsOpen((p) => !p); ref.current.setIsCollapsed(false); return; }
       const activeEl = typeof document !== "undefined" ? document.activeElement : null;
       if (ev.key === "Escape" && ref.current.isOpen && activeEl?.closest?.("[data-testid='floating-slide-copilot']")) {
         ev.preventDefault(); ref.current.setIsCollapsed(true);
@@ -235,7 +236,7 @@ function useSlideCopilotStateStore(
   }, [receiptToast]);
   useCopilotLeaseCountdown(leasesBySlide, setLeasesBySlide, setMessagesBySlide, t);
   useCopilotSseSubscription({ enabled: params.enabled, projectId: params.projectId, deckId: params.deckId, leases: leasesBySlide, paramsRef, setLeases: setLeasesBySlide, setMessages: setMessagesBySlide, setChartErrors: setChartErrorByFfId, setToast: setReceiptToast, setGlobalSlots: setActiveGlobalSlots, t, formatNumber });
-  useCopilotWindowEvents({ enabled: params.enabled, isReadOnly: params.isReadOnly, isOpen, slideUid: params.slideUid, setIsOpen, setIsCollapsed, setTargetFfId, setComment: setAttachedComment, setDraft: setDraftPrompt });
+  useCopilotWindowEvents({ enabled: params.enabled, isReadOnly: params.isShortcutDisabled ?? params.isReadOnly, isOpen, slideUid: params.slideUid, setIsOpen, setIsCollapsed, setTargetFfId, setComment: setAttachedComment, setDraft: setDraftPrompt });
   return { paramsRef, isOpen, setIsOpen, isCollapsed, setIsCollapsed, targetFfId, setTargetFfId, draftPrompt, setDraftPrompt, attachedComment, setAttachedComment, leasesBySlide, setLeasesBySlide, messagesBySlide, setMessagesBySlide, chartErrorByFfId, setChartErrorByFfId, receiptToast, setReceiptToast, activeGlobalSlots, setActiveGlobalSlots };
 }
 

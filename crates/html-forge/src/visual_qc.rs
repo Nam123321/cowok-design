@@ -4788,15 +4788,11 @@ fn html_has_required_view_state(lower: &str, state_lower: &str) -> bool {
         }
         cursor = pos + data_attr.len();
     }
-    if state_lower == "loading"
+    state_lower == "loading"
         && (lower.contains("role=\"status\"")
             || lower.contains("role='status'")
             || lower.contains("aria-busy=\"true\"")
             || lower.contains("aria-busy='true'"))
-    {
-        return true;
-    }
-    false
 }
 
 fn extract_data_ff_id_values(lower: &str) -> Vec<String> {
@@ -4848,10 +4844,7 @@ fn html_has_required_data_field(lower: &str, field_lower: &str, ff_id_values: &[
             break;
         }
     }
-    if ff_id_values.iter().any(|v| v.contains(field_lower)) {
-        return true;
-    }
-    false
+    ff_id_values.iter().any(|v| v.contains(field_lower))
 }
 
 fn decode_xml_entities_strict(raw: &str) -> String {

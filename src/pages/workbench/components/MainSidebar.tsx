@@ -231,7 +231,7 @@ const SidebarFooter: React.FC<{
   };
 
   return (
-    <div ref={footerRef} data-testid="sidebar-seamless-footer" style={{ position: "relative", padding: "8px 10px", borderTop: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-workspace)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "4px" }}>
+    <div ref={footerRef} data-testid="sidebar-seamless-footer" style={{ position: "relative", padding: "8px 10px", borderTop: "none", backgroundColor: "var(--bg-workspace)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "4px" }}>
       {openPopover === "theme" && (
         <SidebarFooterThemePopover themeMode={themeMode} onSelect={(next) => { onThemeChange(next); setOpenPopover(null); }} />
       )}

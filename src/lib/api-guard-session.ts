@@ -107,7 +107,7 @@ function resolveSessionSigningKey(): Buffer {
 
 function sealHumanToken(humanToken: string, key: Buffer): string {
   const iv = crypto.randomBytes(GCM_IV_BYTES);
-  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv, { authTagLength: GCM_TAG_BYTES });
   const enc = Buffer.concat([cipher.update(humanToken, "utf8"), cipher.final()]);
   const tag = cipher.getAuthTag();
   return Buffer.concat([iv, tag, enc]).toString("base64url");
@@ -120,7 +120,7 @@ function openSealedHumanToken(sealed: string, key: Buffer): string | undefined {
     const iv = raw.subarray(0, GCM_IV_BYTES);
     const tag = raw.subarray(GCM_IV_BYTES, GCM_IV_BYTES + GCM_TAG_BYTES);
     const body = raw.subarray(GCM_IV_BYTES + GCM_TAG_BYTES);
-    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv, { authTagLength: GCM_TAG_BYTES });
     decipher.setAuthTag(tag);
     return Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");
   } catch {

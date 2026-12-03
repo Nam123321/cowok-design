@@ -2605,7 +2605,9 @@
     "canvaOAuthOpenLink": "打开 Canva 授权页面",
     "canvaOAuthCodePlaceholder": "粘贴来自 Canva 的 OAuth 授权码",
     "canvaOAuthVerifyBtn": "验证授权码",
-    "canvaOAuthCodeMissing": "请输入有效的 Canva OAuth 授权码。"
+    "canvaOAuthCodeMissing": "请输入有效的 Canva OAuth 授权码。",
+    "qcUnscannedBlockedHint": "此版本尚未运行视觉QC检查。请先运行视觉QC，或勾选下方确认以继续导出。",
+    "qcUnscannedOverrideLabel": "我确认在完成视觉QC检查前仍然导出"
   },
   "tournament": {
     "activeWinnerHint": "已选定",
@@ -2743,7 +2745,10 @@
     "zonePickerEmpty": "此方案中未找到可借鉴的 UI 区块。",
     "zonePickerSelectedCount": "已选择 {{count}} 个区块",
     "zonePickerSubtitle": "勾选下方一个或多个区块以融合到当前活跃方案中。",
-    "zonePickerTitle": "选择从 {{label}} 借鉴的区块"
+    "zonePickerTitle": "选择从 {{label}} 借鉴的区块",
+    "modeLiveLlm": "Live AI · 4 个真实方案",
+    "modeHybrid": "AI + 结构脚手架",
+    "modeOffline": "离线结构脚手架"
   },
   "evalCertification": {
     "navButton": "发布认证",

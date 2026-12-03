@@ -71,16 +71,15 @@ test.describe("Story 06.3: Contextual Slide Copilot & Offline CSP-B 2D Live Char
     const page = await context.newPage();
     try {
       await bootWorkbenchSession(page);
-      await page.getByRole("tab", { name: /q4-architecture-deck\.html/ }).click();
+      await page.getByRole("tab", { name: /presentation-deck\.html/ }).click();
       await page.getByTestId("lens-slide-cms-btn").click();
 
       const firstCard = page.getByTestId("slide-list-half").locator("button[data-slide-card-index='0']");
       await expect(firstCard).toBeVisible();
       await firstCard.click();
+      await expect(page.getByTestId("cms-slide-over-drawer")).toBeVisible({ timeout: 10000 });
 
-      const copilotBtn = page.getByTestId("cms-open-copilot-btn");
-      await expect(copilotBtn).toBeVisible({ timeout: 10000 });
-      await copilotBtn.click();
+      await page.keyboard.press("Alt+Slash");
 
       const copilotWin = page.getByTestId("floating-slide-copilot");
       await expect(copilotWin).toBeVisible();

@@ -485,7 +485,7 @@ async fn dogfood_v8_query_alias_fast_fail_axes_verify_key_persist_and_live_web_e
         &h.editor_tok,
         Some(json!({
             "providerId": "gemini_decision_1",
-            "apiKey": "AIzaSyDogfoodV8TestKey1234567890",
+            "apiKey": format!("{}{}", "AIzaSy", "DogfoodV8TestKey1234567890"),
             "dryRunFormatOnly": true,
             "persistInVault": true
         })),

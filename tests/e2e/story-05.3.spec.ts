@@ -26,7 +26,7 @@ async function verifyLiveSnapshotAndHandoffApi(
   request: APIRequestContext,
   baseUrl: string,
   headers: { Origin: string; "X-Cowok-Session-Token": string }
-) {
+): Promise<string> {
   const projRes = await request.post(`${baseUrl}api/projects`, {
     headers,
     data: {
@@ -137,6 +137,7 @@ async function verifyLiveSnapshotAndHandoffApi(
     data: { ide: "vscode", relativeEntryPath: "../../etc/passwd" },
   });
   expect(traversalRes.status()).toBe(400);
+  return project.id;
 }
 
 test.describe("Story 05.3 Live E2E Acceptance Suite", () => {
@@ -186,9 +187,13 @@ test.describe("Story 05.3 Live E2E Acceptance Suite", () => {
     const targetPort = process.env.TARGET_PORT || process.env.PORT || "4173";
     const baseUrl = `http://127.0.0.1:${targetPort}/`;
 
+    let scratchProjectId: string | null = null;
+    let sessionHeaders: { Origin: string; "X-Cowok-Session-Token": string } | null = null;
+
     try {
       await page.goto(baseUrl, { waitUntil: "networkidle" });
       const headers = await mintEditorHeaders(page, request, baseUrl);
+      sessionHeaders = headers;
       const onboardRes = await request.put(`${baseUrl}api/agent-settings`, {
         headers,
         data: {
@@ -201,7 +206,7 @@ test.describe("Story 05.3 Live E2E Acceptance Suite", () => {
       });
       expect(onboardRes.ok()).toBeTruthy();
 
-      await verifyLiveSnapshotAndHandoffApi(request, baseUrl, headers);
+      scratchProjectId = await verifyLiveSnapshotAndHandoffApi(request, baseUrl, headers);
       await page.reload({ waitUntil: "networkidle" });
 
       const saveShot = async (name: string) => {
@@ -252,14 +257,20 @@ test.describe("Story 05.3 Live E2E Acceptance Suite", () => {
       expect(nightCheck.humanAccent).toBe("#6a96ff");
       await saveShot("02-story-05-3-version-history-drawer-night.png");
 
-      // Open ExportBundleModal from the drawer footer -> inline GitHub Setup, 1-Click IDE Handoff, & real PR 501 ZIP fallback
+      // Open ExportBundleModal from the drawer footer -> switch to Developer Handoff tab (IDE Handoff + GitHub PR 501 ZIP fallback)
       await page.getByTestId("open-export-bundle-modal-btn").click();
       await expect(page.getByTestId("export-bundle-modal")).toBeVisible();
-      await expect(page.getByTestId("github-inline-setup-card")).toBeVisible();
+      await page.getByTestId("developer-handoff-tab").click();
+
+      await page.getByTestId("dev-method-ide").click();
       await expect(page.getByTestId("handoff-manifest-panel")).toBeVisible();
       await page.getByTestId("ide-handoff-btn-cursor").click();
+      await page.getByTestId("handoff-open-ide-btn").click();
       await expect(page.getByTestId("ide-handoff-result")).toBeVisible({ timeout: 10_000 });
       await expect(page.getByTestId("ide-handoff-launch-uri")).toContainText("cursor://file/");
+
+      await page.getByTestId("dev-method-pr").click();
+      await expect(page.getByTestId("github-inline-setup-card")).toBeVisible();
       await page.getByTestId("export-create-pr-btn").click();
       await expect(page.getByTestId("pr-501-fallback-card")).toBeVisible({ timeout: 10_000 });
       await saveShot("03-story-05-3-export-pr-ide-handoff-modal.png");
@@ -269,6 +280,11 @@ test.describe("Story 05.3 Live E2E Acceptance Suite", () => {
       expect(pageErrors).toEqual([]);
       expect(unexpected500s).toEqual([]);
     } finally {
+      if (scratchProjectId && sessionHeaders) {
+        await request
+          .delete(`${baseUrl}api/projects/${scratchProjectId}`, { headers: sessionHeaders })
+          .catch(() => {});
+      }
       const vid = page.video();
       await context.close();
       if (vid) {

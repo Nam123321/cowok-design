@@ -41,7 +41,11 @@ async function setWorkspaceTheme(page: Page, theme: "warm" | "night") {
   await page.waitForTimeout(350);
 }
 
-async function bootEditorSession(page: Page, baseUrl: string, qaNonce: string): Promise<string> {
+async function bootEditorSession(
+  page: Page,
+  baseUrl: string,
+  qaNonce: string
+): Promise<{ sessionToken: string; projectId: string }> {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(baseUrl, { waitUntil: "networkidle" });
   await expect(page.locator("#root")).not.toBeEmpty({ timeout: 15000 });
@@ -65,14 +69,16 @@ async function bootEditorSession(page: Page, baseUrl: string, qaNonce: string): 
   const sessionToken = auth.sessionToken || "";
   expect(sessionToken.length).toBeGreaterThan(0);
 
+  const hdrs = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${sessionToken}`,
+    "X-Cowok-Session-Token": sessionToken,
+    "x-iwish-qa-nonce": qaNonce,
+    "x-tenant-id": "local-default",
+  };
+
   await page.request.put(new URL("/api/agent-settings", baseUrl).toString(), {
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${sessionToken}`,
-      "X-Cowok-Session-Token": sessionToken,
-      "x-iwish-qa-nonce": qaNonce,
-      "x-tenant-id": "local-default",
-    },
+    headers: hdrs,
     data: {
       providerId: "cowok-swarm",
       modelId: "cowok-swarm",
@@ -82,9 +88,26 @@ async function bootEditorSession(page: Page, baseUrl: string, qaNonce: string): 
     },
   });
 
+  const projRes = await page.request.post(new URL("/api/projects", baseUrl).toString(), {
+    headers: hdrs,
+    data: {
+      slug: `story-05-4-${crypto.randomUUID().slice(0, 8)}`,
+      name: "Story 05.4 Cognitive Userflow Project",
+      product_brief: "Isolated live project for Story 05.4 cognitive patch & phase verification",
+      provenance: "scratch",
+      entryPath: "prompt_prd",
+    },
+  });
+  expect(projRes.status()).toBe(201);
+  const proj = (await projRes.json()) as { id: string };
+  const projectId = proj.id || DEFAULT_PROJECT_ID;
+
+  await page.evaluate((pid) => {
+    window.localStorage.setItem("cowok.activeProjectId", pid);
+  }, projectId);
   await page.reload({ waitUntil: "networkidle" });
   await dismissOnboardingWizard(page);
-  return sessionToken;
+  return { sessionToken, projectId };
 }
 
 test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
@@ -132,7 +155,7 @@ test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
       if (res.status() >= 500) server500s.push(`${res.status()} ${res.url()}`);
     });
 
-    const sessionToken = await bootEditorSession(page, baseUrl, qaNonce);
+    const { sessionToken, projectId } = await bootEditorSession(page, baseUrl, qaNonce);
     const apiHeaders = {
       "Content-Type": "application/json",
       Authorization: `Bearer ${sessionToken}`,
@@ -142,6 +165,7 @@ test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
       "x-tenant-id": "local-default",
     };
 
+    try {
     // STEP 1 (Phase 1 — Artistic Warm Sketch + Minimalist Cognitive Stepper + Steering Chip Persistence)
     const ensureSteeringPopoverOpen = async () => {
       const bar = page.locator("[data-ff-id='steering-chips-bar']");
@@ -301,7 +325,7 @@ test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
           fencingToken: acqBody.data?.lock?.fencingToken ?? null,
         };
       },
-      { projectId: DEFAULT_PROJECT_ID, token: sessionToken, nonce: qaNonce }
+      { projectId, token: sessionToken, nonce: qaNonce }
     );
 
     await ensureSteeringPopoverOpen();
@@ -337,7 +361,7 @@ test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
         });
       },
       {
-        projectId: DEFAULT_PROJECT_ID,
+        projectId,
         token: sessionToken,
         nonce: qaNonce,
         rev: acquiredLock.rev,
@@ -357,7 +381,7 @@ test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
     const staleResp = await page.request.post(new URL("/api/v1/patch", baseUrl).toString(), {
       headers: apiHeaders,
       data: {
-        projectId: DEFAULT_PROJECT_ID,
+        projectId,
         screenId: occScreenId,
         baseArtifactSha256: "a".repeat(64),
         ffId: "ff-slide-headline",
@@ -370,7 +394,7 @@ test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
     const conflictResp = await page.request.post(new URL("/api/v1/patch", baseUrl).toString(), {
       headers: apiHeaders,
       data: {
-        projectId: DEFAULT_PROJECT_ID,
+        projectId,
         screenId: occScreenId,
         baseArtifactSha256: "a".repeat(64),
         ffId: "ff-slide-headline",
@@ -388,13 +412,17 @@ test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(450);
     await page.screenshot({ path: path.join(EVIDENCE_DIR, "07-mobile-responsive.png"), fullPage: false });
-
-    const videoHandle = page.video();
-    await context.close();
-    if (videoHandle) {
-      const recordedPath = await videoHandle.path();
-      if (recordedPath && fs.existsSync(recordedPath)) {
-        fs.copyFileSync(recordedPath, path.join(EVIDENCE_DIR, "story-05.4-full-userflow.webm"));
+    } finally {
+      await page.request
+        .delete(new URL(`/api/projects/${projectId}`, baseUrl).toString(), { headers: apiHeaders })
+        .catch(() => {});
+      const videoHandle = page.video();
+      await context.close();
+      if (videoHandle) {
+        const recordedPath = await videoHandle.path();
+        if (recordedPath && fs.existsSync(recordedPath)) {
+          fs.copyFileSync(recordedPath, path.join(EVIDENCE_DIR, "story-05.4-full-userflow.webm"));
+        }
       }
     }
 

@@ -243,7 +243,9 @@ fn extract_principal_strict(
 }
 
 fn looks_like_skill_repo_root(dir: &Path) -> bool {
-    dir.join(CANONICAL_DESIGN_CRAFT_RELATIVE_DIR).is_dir()
+    dir.join(CANONICAL_DESIGN_CRAFT_RELATIVE_DIR)
+        .join("skills")
+        .is_dir()
         || dir.join(HOST_SKILLS_RELATIVE_DIR).is_dir()
 }
 

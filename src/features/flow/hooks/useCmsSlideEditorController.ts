@@ -1,7 +1,12 @@
 // @story 06.2, 06.3
 // @implements AC-01, AC-03, AC-06
-import { useCallback, useRef, useState } from "react";
-import { CANONICAL_SLIDE_UID_REGEX, DEFAULT_FALLBACK_SLIDE_UID, type PatchSlotItem } from "../../../lib/validations/presentation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  CANONICAL_SLIDE_UID_REGEX,
+  DEFAULT_FALLBACK_SLIDE_UID,
+  type PatchSlotItem,
+  type SlideSlotsSnapshotResponse,
+} from "../../../lib/validations/presentation";
 import type { SlidePhaseItem } from "../components/companion-canvas-data";
 import { CMS_DRAFT_STORAGE_PREFIX, clearRecoveryDraft, loadRecoveryDraft, saveRecoveryDraft } from "../utils/cms-draft-storage";
 import { useCmsCustomHtmlOverrideActions, useCmsDraftRecovery } from "./useCmsSlideRecoveryActions";
@@ -39,6 +44,7 @@ export interface UseCmsSlideEditorControllerParams {
   isDrawerOpen: boolean;
   isReadOnly?: boolean;
   isDeckLoading?: boolean;
+  initialSnapshotsBySlide?: Record<string, SlideSlotsSnapshotResponse>;
   onUpdateActiveSlide: (patch: Partial<SlidePhaseItem>) => void;
   onUpdateSlideById?: (slideId: string, patch: Partial<SlidePhaseItem>) => void;
   onHydrateCommittedHtml?: (slideId: string, sanitizedHtml: string) => void;
@@ -48,7 +54,24 @@ export interface UseCmsSlideEditorControllerParams {
 
 const FALLBACK_UID = DEFAULT_FALLBACK_SLIDE_UID;
 
-function useCmsPerSlideStore(slideUid: string, activeSlideId: string) {
+function sliceFromSnapshotSeed(seed: SlideSlotsSnapshotResponse): SlideCmsSlice {
+  return {
+    revision: seed.revision,
+    contentSha256: seed.contentSha256,
+    slots: seed.slots,
+    customHtmlOverride: seed.customHtmlOverride,
+    unmappedSlotIds: seed.unmappedSlotIds,
+    syncState: "SYNCED",
+    lastFlushError: null,
+    isHydrating: false,
+  };
+}
+
+function useCmsPerSlideStore(
+  slideUid: string,
+  activeSlideId: string,
+  initialSnapshotsBySlide?: Record<string, SlideSlotsSnapshotResponse>
+) {
   const [slicesBySlide, setSlicesBySlide] = useState<Record<string, SlideCmsSlice>>({});
   const [speakerNotesBySlide, setSpeakerNotesBySlide] = useState<Record<string, string>>({});
   const [reloadToken, setReloadToken] = useState(0);
@@ -59,8 +82,15 @@ function useCmsPerSlideStore(slideUid: string, activeSlideId: string) {
   const revisionBySlideRef = useRef<Map<string, number>>(new Map());
   const contentSha256BySlideRef = useRef<Map<string, string>>(new Map());
   const deckModeRef = useRef<"multi-page" | "one-page">("multi-page");
+  const initialSnapshotsRef = useRef(initialSnapshotsBySlide);
+  initialSnapshotsRef.current = initialSnapshotsBySlide;
   const updateSlideSlice = useCallback((targetUid: string, updater: (prev: SlideCmsSlice) => SlideCmsSlice) => {
-    setSlicesBySlide((prev) => ({ ...prev, [targetUid]: updater(prev[targetUid] ?? createDefaultSlideSlice()) }));
+    setSlicesBySlide((prev) => {
+      const existing = prev[targetUid];
+      const seed = initialSnapshotsRef.current?.[targetUid];
+      const base = existing ?? (seed ? sliceFromSnapshotSeed(seed) : createDefaultSlideSlice());
+      return { ...prev, [targetUid]: updater(base) };
+    });
   }, []);
   const activeSlice = slicesBySlide[slideUid] ?? createDefaultSlideSlice();
   const hasAnyDirtySlides = Object.values(slicesBySlide).some((sl) => sl.syncState !== "SYNCED");
@@ -94,11 +124,29 @@ function useCmsSlideHydrationSync(opts: {
 }
 
 export function useCmsSlideEditorController(params: UseCmsSlideEditorControllerParams) {
-  const { projectId, deckId = "local-deck", activeSlide, isDrawerOpen, isReadOnly = false, isDeckLoading = false, onUpdateActiveSlide, onUpdateSlideById, onHydrateCommittedHtml, onDiscardReloadDeck, postPatchByFfIdRef } = params;
+  const { projectId, deckId = "local-deck", activeSlide, isDrawerOpen, isReadOnly = false, isDeckLoading = false, initialSnapshotsBySlide, onUpdateActiveSlide, onUpdateSlideById, onHydrateCommittedHtml, onDiscardReloadDeck, postPatchByFfIdRef } = params;
   const isCanonicalUid = CANONICAL_SLIDE_UID_REGEX.test(activeSlide.id);
   const slideUid = isCanonicalUid ? activeSlide.id : FALLBACK_UID;
   const isRemoteBacked = Boolean(projectId && deckId !== "local-deck" && !isDeckLoading && isCanonicalUid);
-  const s = useCmsPerSlideStore(slideUid, activeSlide.id);
+  const s = useCmsPerSlideStore(slideUid, activeSlide.id, isRemoteBacked ? initialSnapshotsBySlide : undefined);
+  const seedSnap = isRemoteBacked ? initialSnapshotsBySlide?.[slideUid] : undefined;
+  if (isRemoteBacked && initialSnapshotsBySlide) {
+    for (const [uid, snap] of Object.entries(initialSnapshotsBySlide)) {
+      if (!s.pendingBySlideRef.current.has(uid) && !s.slicesBySlide[uid]) {
+        s.revisionBySlideRef.current.set(uid, snap.revision);
+        if (snap.contentSha256) s.contentSha256BySlideRef.current.set(uid, snap.contentSha256);
+      }
+    }
+  }
+  useEffect(() => {
+    if (!isRemoteBacked || !initialSnapshotsBySlide) return;
+    for (const [uid, snap] of Object.entries(initialSnapshotsBySlide)) {
+      if (s.pendingBySlideRef.current.has(uid) || s.slicesBySlide[uid]) continue;
+      if (snap.deckMode) s.deckModeRef.current = snap.deckMode;
+      s.revisionBySlideRef.current.set(uid, snap.revision);
+      if (snap.contentSha256) s.contentSha256BySlideRef.current.set(uid, snap.contentSha256);
+    }
+  }, [initialSnapshotsBySlide, isRemoteBacked, s]);
   const telemetry = useCmsTelemetryHandler(s.patchSentAtRef);
   useCmsDirtyBeforeUnload(s.hasAnyDirtySlides);
   useCmsSlideHydrationSync({ isRemoteBacked, projectId, deckId, slideUid, activeSlideId: activeSlide.id, s, onHydrateCommittedHtml, onUpdateSlideById });
@@ -108,16 +156,32 @@ export function useCmsSlideEditorController(params: UseCmsSlideEditorControllerP
   const history = useCmsUndoRedoHistory({ isDrawerOpen, isReadOnly, isComposingRef: s.isComposingRef, onReplayFieldRef: replayRef });
   const edits = useCmsEditMutations({ deckId, slideUid, activeSlideId: activeSlide.id, speakerNotesBySlide: s.speakerNotesBySlide, slicesBySlide: s.slicesBySlide, isReadOnly, revisionBySlideRef: s.revisionBySlideRef, editSeqRef: s.editSeqRef, isComposingRef: s.isComposingRef, patchSentAtRef: s.patchSentAtRef, pendingBySlideRef: s.pendingBySlideRef, postPatchByFfIdRef, onUpdateActiveSlide, onUpdateSlideById, updateSlideSlice: s.updateSlideSlice, setSpeakerNotesBySlide: s.setSpeakerNotesBySlide, pushUndoEntry: history.pushUndoEntry, scheduleDebouncedFlush: flusher.scheduleDebouncedFlush });
   replayRef.current = (entry, dir) => replayCmsUndoEntry(entry, dir, edits);
-  const draft = useCmsDraftRecovery({ deckId, slideUid, activeSlide, slots: s.activeSlice.slots, updateSlideSlice: s.updateSlideSlice, clearOverflowAlert: telemetry.clearOverflowAlert, edits });
+  const effectiveSlice: SlideCmsSlice = s.slicesBySlide[slideUid]
+    ?? (seedSnap
+      ? {
+          revision: seedSnap.revision,
+          contentSha256: seedSnap.contentSha256,
+          slots: seedSnap.slots,
+          customHtmlOverride: seedSnap.customHtmlOverride,
+          unmappedSlotIds: seedSnap.unmappedSlotIds,
+          syncState: "SYNCED",
+          lastFlushError: null,
+          isHydrating: false,
+        }
+      : s.activeSlice);
+  const effectiveSpeakerNotes = Object.prototype.hasOwnProperty.call(s.speakerNotesBySlide, activeSlide.id)
+    ? s.speakerNotes
+    : (seedSnap?.speakerNotes ?? s.speakerNotes);
+  const draft = useCmsDraftRecovery({ deckId, slideUid, activeSlide, slots: effectiveSlice.slots, updateSlideSlice: s.updateSlideSlice, clearOverflowAlert: telemetry.clearOverflowAlert, edits });
   const override = useCmsCustomHtmlOverrideActions({ projectId, deckId, slideUid, isRemoteBacked, deckModeRef: s.deckModeRef, revisionBySlideRef: s.revisionBySlideRef, contentSha256BySlideRef: s.contentSha256BySlideRef, updateSlideSlice: s.updateSlideSlice });
   const setComposing = useCallback((val: boolean) => { s.isComposingRef.current = val; if (!val && s.pendingBySlideRef.current.has(slideUid)) flusher.scheduleDebouncedFlush(slideUid); }, [flusher, s.isComposingRef, s.pendingBySlideRef, slideUid]);
   const reloadServerRevision = useCallback(() => { s.pendingBySlideRef.current.delete(slideUid); clearRecoveryDraft(deckId, slideUid); s.updateSlideSlice(slideUid, (p) => ({ ...p, lastFlushError: null, syncState: "SYNCED" })); s.setReloadToken((n) => n + 1); }, [deckId, s, slideUid]);
-  const getSlideCommitSnapshot = useCallback((targetUid?: string) => { const uid = targetUid || slideUid; return { revision: s.revisionBySlideRef.current.get(uid) ?? s.slicesBySlide[uid]?.revision ?? 1, contentSha256: s.contentSha256BySlideRef.current.get(uid) ?? s.slicesBySlide[uid]?.contentSha256 ?? "" }; }, [s.contentSha256BySlideRef, s.revisionBySlideRef, s.slicesBySlide, slideUid]);
-  const applyCopilotBatchCommit = useCallback((args: CopilotBatchCommitArgs) => applyAtomicCopilotCommit({ args, prevSlots: s.slicesBySlide[args.targetSlideUid]?.slots ?? [], revisionBySlideRef: s.revisionBySlideRef, contentSha256BySlideRef: s.contentSha256BySlideRef, deckMode: s.deckModeRef.current, updateSlideSlice: s.updateSlideSlice, pushUndoEntry: history.pushUndoEntry, onHydrateCommittedHtml, onUpdateSlideById }), [history.pushUndoEntry, onHydrateCommittedHtml, onUpdateSlideById, s.contentSha256BySlideRef, s.deckModeRef, s.revisionBySlideRef, s.slicesBySlide, s.updateSlideSlice]);
+  const getSlideCommitSnapshot = useCallback((targetUid?: string) => { const uid = targetUid || slideUid; const seed = isRemoteBacked ? initialSnapshotsBySlide?.[uid] : undefined; return { revision: s.revisionBySlideRef.current.get(uid) ?? s.slicesBySlide[uid]?.revision ?? seed?.revision ?? 1, contentSha256: s.contentSha256BySlideRef.current.get(uid) ?? s.slicesBySlide[uid]?.contentSha256 ?? seed?.contentSha256 ?? "" }; }, [initialSnapshotsBySlide, isRemoteBacked, s.contentSha256BySlideRef, s.revisionBySlideRef, s.slicesBySlide, slideUid]);
+  const applyCopilotBatchCommit = useCallback((args: CopilotBatchCommitArgs) => applyAtomicCopilotCommit({ args, prevSlots: s.slicesBySlide[args.targetSlideUid]?.slots ?? (isRemoteBacked ? initialSnapshotsBySlide?.[args.targetSlideUid]?.slots : undefined) ?? [], revisionBySlideRef: s.revisionBySlideRef, contentSha256BySlideRef: s.contentSha256BySlideRef, deckMode: s.deckModeRef.current, updateSlideSlice: s.updateSlideSlice, pushUndoEntry: history.pushUndoEntry, onHydrateCommittedHtml, onUpdateSlideById }), [history.pushUndoEntry, initialSnapshotsBySlide, isRemoteBacked, onHydrateCommittedHtml, onUpdateSlideById, s.contentSha256BySlideRef, s.deckModeRef, s.revisionBySlideRef, s.slicesBySlide, s.updateSlideSlice]);
   return {
-    deckId, slideUid, revision: s.activeSlice.revision, contentSha256: s.activeSlice.contentSha256, slots: s.activeSlice.slots, speakerNotes: s.speakerNotes, syncState: s.activeSlice.syncState,
-    lastFlushError: s.activeSlice.lastFlushError, isHydrating: isDeckLoading || s.activeSlice.isHydrating, hasAnyDirtySlides: s.hasAnyDirtySlides, lastPatchLatencyMs: telemetry.lastPatchLatencyMs,
-    overflowAlert: telemetry.overflowAlert, cspViolationCount: telemetry.cspViolationCount, customHtmlOverride: s.activeSlice.customHtmlOverride, unmappedSlotIds: s.activeSlice.unmappedSlotIds,
+    deckId, slideUid, revision: effectiveSlice.revision, contentSha256: effectiveSlice.contentSha256, slots: effectiveSlice.slots, speakerNotes: effectiveSpeakerNotes, syncState: effectiveSlice.syncState,
+    lastFlushError: effectiveSlice.lastFlushError, isHydrating: isDeckLoading || (!s.slicesBySlide[slideUid] && !seedSnap && effectiveSlice.isHydrating), hasAnyDirtySlides: s.hasAnyDirtySlides, lastPatchLatencyMs: telemetry.lastPatchLatencyMs,
+    overflowAlert: telemetry.overflowAlert, cspViolationCount: telemetry.cspViolationCount, customHtmlOverride: effectiveSlice.customHtmlOverride, unmappedSlotIds: effectiveSlice.unmappedSlotIds,
     ...draft, ...override, canUndo: history.canUndo, canRedo: history.canRedo, setComposing, reloadServerRevision, getSlideCommitSnapshot, applyCopilotBatchCommit, ...edits,
     flushPendingBatchNow: flusher.flushPendingBatchNow, flushAllPendingNow: flusher.flushAllPendingNow, discardAllPendingNow: flusher.discardAllPendingNow, undo: history.undo, redo: history.redo,
     setCustomHtmlOverrideState: (isOverride: boolean, unmapped: string[] = []) => s.updateSlideSlice(slideUid, (p) => ({ ...p, customHtmlOverride: isOverride, unmappedSlotIds: unmapped })),

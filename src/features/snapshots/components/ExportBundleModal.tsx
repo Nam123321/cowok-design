@@ -1,6 +1,6 @@
 // @story 05.3, 07.2
 // @implements AC-01, AC-02, AC-03, AC-04
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
@@ -397,11 +397,28 @@ function useExportModalController(props: ExportBundleModalProps) {
   const [prBody, setPrBody] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
 
+  const openInitRef = useRef<{ isOpen: boolean; defaultAudienceTab?: ExportAudienceTab; initialSection?: ExportInitialSection; projectId?: string }>({
+    isOpen: false,
+  });
+
   useEffect(() => {
-    if (!props.isOpen) return;
+    const prev = openInitRef.current;
+    const shouldReset =
+      props.isOpen &&
+      (!prev.isOpen ||
+        prev.defaultAudienceTab !== props.defaultAudienceTab ||
+        prev.initialSection !== props.initialSection ||
+        prev.projectId !== props.projectId);
+    openInitRef.current = {
+      isOpen: props.isOpen,
+      defaultAudienceTab: props.defaultAudienceTab,
+      initialSection: props.initialSection,
+      projectId: props.projectId,
+    };
+    if (!shouldReset) return;
     setActiveTab(resolveInitialAudienceTab({ defaultAudienceTab: props.defaultAudienceTab, initialSection: props.initialSection, projectId: props.projectId, hasLegacyDevContext }));
     setDevMethod(resolveInitialDevMethod(props));
-  }, [props.defaultAudienceTab, hasLegacyDevContext, props.initialSection, props.isOpen, props.projectId, props.handoffResult, props.handoffError, props.prResult, props.prError]);
+  }, [props, hasLegacyDevContext]);
 
   const splitExport = useSplitExport({
     projectId: effectiveProjectId, projectTitle: resolvedProjectTitle,

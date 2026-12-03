@@ -80,6 +80,7 @@ const DagNodeSubStatePills: React.FC<{
             data-fixture-id={boundFixtureId || undefined}
             aria-pressed={isActive}
             title={boundFixtureId ? `${variant} · ${fixtureTooltipPrefix}: ${boundFixtureId}` : variant}
+            onMouseDown={(e) => { e.stopPropagation(); }}
             onClick={(e) => { e.stopPropagation(); onSelectSubState?.(nodeId, variant); }}
             style={{
               fontSize: "9px", padding: "1px 5px", borderRadius: "var(--radius-xs)", cursor: "pointer",

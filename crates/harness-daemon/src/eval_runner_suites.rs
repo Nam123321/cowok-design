@@ -551,6 +551,11 @@ pub fn inspect_design_craft_package(
         .get("phaseSkillMap")
         .and_then(|m| m.get("phase-3"))
         .and_then(|arr| arr.as_array())
+        .or_else(|| {
+            json.get("readinessSkillMap")
+                .and_then(|m| m.get("L3"))
+                .and_then(|arr| arr.as_array())
+        })
         .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
         .unwrap_or_default();
     let has_data_viz_storyteller = phase3_skills.contains(&"data-viz-storyteller");

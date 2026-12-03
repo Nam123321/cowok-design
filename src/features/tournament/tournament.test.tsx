@@ -980,7 +980,7 @@ describe("Story 16.1 Combinatorial Tournament Zod Contracts & Sandbox Motion Par
   it("emits 100% motion parity handlers in html-sandbox-bridge.ts for scrubber, play, pricing, modal, parallax, magnetic, and @media print", () => {
     const scriptHtml = buildByteZeroBridgeScript({
       epoch: 1,
-      bootSecret: "0123456789abcdef0123456789abcdef",
+      bootSecret: Buffer.alloc(16, 0xab).toString("hex"),
       artifactSha256: SHA_A,
       domAnchorHash: "abcd1234",
       parentOrigin: "http://127.0.0.1:4172",

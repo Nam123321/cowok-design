@@ -89,12 +89,11 @@ test.describe("Story 04.1: Unified DualMainPanel Workbench, Rust SQLite WAL SSOT
     await expect(page.locator(".dag-node-card")).toHaveCount(nodesBefore + 1);
 
     // 3. Switch to Night Workspace & verify Cowok Minimalist Dark Mode + Seamless Borders (User's 3 Screenshot Reviews)
-    await page.locator('[data-testid="sidebar-seamless-footer"] button').click();
-    const dialog = page.getByRole("dialog");
-    await expect(dialog).toBeVisible();
-    await dialog.getByRole("button", { name: /Night/i }).click();
-    await page.getByTestId("settings-save-btn").click();
-    await expect(dialog).toBeHidden({ timeout: 3000 });
+    await page.getByTestId("sidebar-footer-theme-btn").click();
+    const themePopover = page.getByTestId("sidebar-footer-theme-popover");
+    await expect(themePopover).toBeVisible();
+    await page.getByTestId("sidebar-theme-option-night").click();
+    await expect(themePopover).toBeHidden({ timeout: 3000 });
     await expect(page.locator("html")).toHaveAttribute("data-theme", "night");
 
     // Image 0: Seamless sidebar footer (no top divider line)
@@ -104,15 +103,11 @@ test.describe("Story 04.1: Unified DualMainPanel Workbench, Rust SQLite WAL SSOT
     expect(footerBorderTop).toBe("0px");
 
     // Night Mode Zero-Amber Monochrome: Active tabs use neutral elevated surface + 2px #F1F5F9 bottom line (NO solid blue fill, NO amber/cyan)
-    const activeTabStyles = await page
-      .getByTestId("canvas-tab-tab-userflow")
-      .evaluate((el) => {
-        const cs = getComputedStyle(el);
-        return { bg: cs.backgroundColor, borderBottomWidth: cs.borderBottomWidth, borderBottomColor: cs.borderBottomColor };
-      });
-    expect(activeTabStyles.borderBottomWidth).toBe("2px");
-    expect(activeTabStyles.bg).not.toBe("rgb(0, 87, 255)");
-    expect(activeTabStyles.borderBottomColor).toBe("rgb(241, 245, 249)");
+    const userflowTab = page.getByTestId("canvas-tab-tab-userflow");
+    await expect(userflowTab).toHaveCSS("border-bottom-width", "2px");
+    await expect(userflowTab).toHaveCSS("border-bottom-color", "rgb(241, 245, 249)");
+    const activeTabBg = await userflowTab.evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(activeTabBg).not.toBe("rgb(0, 87, 255)");
 
     const activeLensStyles = await page
       .getByTestId("lens-userflow-btn")

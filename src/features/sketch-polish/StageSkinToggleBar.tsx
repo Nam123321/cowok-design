@@ -353,7 +353,7 @@ export const StageSkinToggleBar: React.FC<StageSkinToggleBarProps> = ({
       className="sp-toolbar-group"
       data-ff-id="stage-skin-toggle"
       data-testid="stage-skin-toggle"
-      style={{ display: "inline-flex", flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: "4px", flex: "0 1 auto", minWidth: 0 }}
+      style={{ display: "inline-flex", flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: "4px", flex: "1 1 auto", minWidth: 0, overflowX: "auto", overflowY: "hidden" }}
     >
       <CognitivePhaseStepper phase={effectivePhase} onSelectPhase={onSelectPhase} />
       <PhaseActionControls

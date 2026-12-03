@@ -277,7 +277,9 @@ async function verifyCertificationBtnAcrossCanvasTabs(page: Page) {
 
   await page.getByTestId("canvas-tab-tab-userflow").click();
   await expect(stageToolbar).toHaveAttribute("data-tab-kind", "html");
-  await expect(stageToolbar.getByTestId("nav-certification-btn")).toBeVisible();
+  await stageToolbar.getByTestId("nav-stage-more-btn").click();
+  await expect(page.getByTestId("nav-stage-more-menu").getByTestId("nav-certification-btn")).toBeVisible();
+  await page.keyboard.press("Escape");
 }
 
 async function verifyLocaleDrawer(
@@ -307,7 +309,8 @@ async function verifyLocaleDrawer(
 
   const stageToolbar = page.getByTestId("contextual-stage-toolbar");
   await expect(stageToolbar).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
-  await stageToolbar.getByTestId("nav-certification-btn").click();
+  await stageToolbar.getByTestId("nav-stage-more-btn").click();
+  await page.getByTestId("nav-stage-more-menu").getByTestId("nav-certification-btn").click();
 
   const drawer = page.getByTestId("certification-drawer");
   await expect(drawer).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
@@ -379,7 +382,8 @@ test.describe("Story 13.1 Sealed Anti-Goodhart Benchmark & 25-Case M1..M5 Certif
     const stageToolbar = page.getByTestId("contextual-stage-toolbar");
     await expect(stageToolbar).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
     await verifyCertificationBtnAcrossCanvasTabs(page);
-    await stageToolbar.getByTestId("nav-certification-btn").click();
+    await stageToolbar.getByTestId("nav-stage-more-btn").click();
+    await page.getByTestId("nav-stage-more-menu").getByTestId("nav-certification-btn").click();
 
     const drawer = page.getByTestId("certification-drawer");
     await expect(drawer).toBeVisible({ timeout: BOOT_TIMEOUT_MS });

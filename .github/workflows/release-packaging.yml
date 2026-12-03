@@ -46,7 +46,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Validate Prisma ADR-091 Mirror
-        run: npx prisma validate
+        run: npx --yes prisma@7.8.0 validate
 
       - name: Build Client Release Frontend & Rust Binaries (No cloud-control-plane)
         run: |
