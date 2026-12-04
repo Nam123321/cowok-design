@@ -149,13 +149,46 @@ function isConflictError(err: unknown): boolean {
   return false;
 }
 
-function useQuickVariationsOverlayState(latestRef: React.MutableRefObject<{ projectId: string | undefined; appCms: ReturnType<typeof useAppScreenCmsState> }>) {
+export function extractElementOuterHtmlByFfId(html: string | undefined, ffId: string): string {
+  if (!html || !ffId || typeof DOMParser === "undefined") return "";
+  try {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const candidates = doc.querySelectorAll("[data-ff-id]");
+    for (let i = 0; i < candidates.length; i += 1) {
+      const el = candidates[i];
+      if (el?.getAttribute("data-ff-id") === ffId) {
+        return el.outerHTML.slice(0, 4000);
+      }
+    }
+    return "";
+  } catch {
+    return "";
+  }
+}
+
+export function resolveActiveEditFfId(
+  selectedElementFfId: string | undefined,
+  appCms: Pick<ReturnType<typeof useAppScreenCmsState>, "pendingSyncChanges" | "slots">,
+  explicitFfId?: string
+): string {
+  const cleanExplicit = explicitFfId?.trim();
+  if (cleanExplicit && cleanExplicit !== "ff-selected") return cleanExplicit;
+  const cleanSelected = selectedElementFfId?.trim();
+  if (cleanSelected && cleanSelected !== "ff-selected") return cleanSelected;
+  const latestPending = appCms.pendingSyncChanges[appCms.pendingSyncChanges.length - 1]?.selectorRole?.trim();
+  if (latestPending) return latestPending;
+  const firstSlot = appCms.slots[0]?.ffId?.trim();
+  return firstSlot || "ff-selected";
+}
+
+function useQuickVariationsOverlayState(latestRef: React.MutableRefObject<{ projectId: string | undefined; appCms: ReturnType<typeof useAppScreenCmsState>; selectedElementFfId?: string; activeHtml?: string }>) {
   const [qv, setQv] = useState<{ open: boolean; ffId: string; variants: ComponentVariationItem[]; selected: VariationSelectionKey; isLoading: boolean; fallbackMode?: "deterministic_offline_presets" }>({ open: false, ffId: "", variants: [], selected: "original", isLoading: false });
   const openQuickVariations = useCallback(async (ffId: string, mode: ComponentVariationMode = "layout", archetype: ComponentArchetype = "card") => {
     setQv({ open: true, ffId, variants: [], selected: "original", isLoading: true });
-    const { projectId: pid, appCms: cms } = latestRef.current;
+    const { projectId: pid, appCms: cms, activeHtml } = latestRef.current;
+    const componentOuterHtml = extractElementOuterHtmlByFfId(activeHtml, ffId);
     try {
-      const res = await apiMaterials.generateComponentVariations({ projectId: pid || "default-proj", screenId: cms.activeScreenKey, elementFfId: ffId, componentArchetype: archetype, componentOuterHtml: "", intent: "", mode });
+      const res = await apiMaterials.generateComponentVariations({ projectId: pid || "default-proj", screenId: cms.activeScreenKey, elementFfId: ffId, componentArchetype: archetype, componentOuterHtml, intent: "", mode });
       setQv({ open: true, ffId, variants: res.data.variants, selected: "original", isLoading: false, fallbackMode: res.data.fallbackMode });
     } catch {
       setQv({ open: true, ffId, variants: [...OFFLINE_FALLBACK_VARIATIONS], selected: "original", isLoading: false, fallbackMode: "deterministic_offline_presets" });
@@ -165,7 +198,7 @@ function useQuickVariationsOverlayState(latestRef: React.MutableRefObject<{ proj
 }
 
 function useProjectSyncExecutionState(
-  latestRef: React.MutableRefObject<{ projectId: string | undefined; appCms: ReturnType<typeof useAppScreenCmsState>; onBaseSave: (opts?: { skipEditSnapshot?: boolean }) => void }>,
+  latestRef: React.MutableRefObject<{ projectId: string | undefined; appCms: ReturnType<typeof useAppScreenCmsState>; selectedElementFfId?: string; onBaseSave: (opts?: { skipEditSnapshot?: boolean }) => void }>,
   setHarmonyOpen: React.Dispatch<React.SetStateAction<boolean>>
 ) {
   const { t } = useTranslation();
@@ -175,14 +208,17 @@ function useProjectSyncExecutionState(
   const [syncItems, setSyncItems] = useState<SyncPreviewItem[]>([]);
   const [syncRev, setSyncRev] = useState(1);
   const [screenAstRevisions, setScreenAstRevisions] = useState<Record<string, number>>({});
+  const lastSyncSourceFfIdRef = useRef<string | undefined>(undefined);
 
-  const openSyncReview = useCallback(async () => {
+  const openSyncReview = useCallback(async (explicitSourceFfId?: string) => {
     setHarmonyOpen(false);
     setConflictMessage(null);
-    const { projectId: pid, appCms: cms } = latestRef.current;
+    const { projectId: pid, appCms: cms, selectedElementFfId } = latestRef.current;
+    const resolvedSourceFfId = resolveActiveEditFfId(selectedElementFfId, cms, explicitSourceFfId ?? lastSyncSourceFfIdRef.current);
+    lastSyncSourceFfIdRef.current = resolvedSourceFfId;
     if (!pid || cms.pendingSyncChanges.length === 0) { setSyncItems([]); setScreenAstRevisions({}); setSyncOpen(true); return; }
     try {
-      const res = await apiMaterials.previewProjectSync(pid, { sourceScreenId: cms.activeScreenKey, sourceFfId: cms.pendingSyncChanges[0]!.selectorRole || "ff-selected", pendingChanges: cms.pendingSyncChanges });
+      const res = await apiMaterials.previewProjectSync(pid, { sourceScreenId: cms.activeScreenKey, sourceFfId: resolvedSourceFfId, pendingChanges: cms.pendingSyncChanges });
       setSyncRev(res.data.currentSpecRevision);
       setScreenAstRevisions(res.data.screenAstRevisions ?? {});
       setSyncItems(res.data.syncItems);
@@ -191,13 +227,14 @@ function useProjectSyncExecutionState(
   }, [latestRef, setHarmonyOpen]);
 
   const executeSync = useCallback(async (payload: { checkedItemIds: string[]; uncheckedLocalItemIds: string[]; expectedSpecRevision: number }) => {
-    const { projectId: pid, appCms: cms, onBaseSave: save } = latestRef.current;
+    const { projectId: pid, appCms: cms, selectedElementFfId, onBaseSave: save } = latestRef.current;
+    const resolvedSourceFfId = resolveActiveEditFfId(selectedElementFfId, cms, lastSyncSourceFfIdRef.current);
     setIsSubmittingSync(true);
     setConflictMessage(null);
     try {
       if (pid) {
         const astRevs = Object.keys(screenAstRevisions).length > 0 ? screenAstRevisions : { [cms.activeScreenKey]: cms.revision };
-        await apiMaterials.executeProjectSync(pid, { sourceScreenId: cms.activeScreenKey, sourceFfId: cms.pendingSyncChanges[0]?.selectorRole || "ff-selected", ...payload, screenAstRevisions: astRevs, pendingChanges: cms.pendingSyncChanges });
+        await apiMaterials.executeProjectSync(pid, { sourceScreenId: cms.activeScreenKey, sourceFfId: resolvedSourceFfId, ...payload, screenAstRevisions: astRevs, pendingChanges: cms.pendingSyncChanges });
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("cowok:project-state-invalidated", { detail: { projectId: pid, reason: "project_sync" } }));
         }
@@ -217,15 +254,19 @@ export function useStageSyncAndVariationState(
   projectId: string | undefined,
   appCms: ReturnType<typeof useAppScreenCmsState>,
   onBaseSave: (opts?: { skipEditSnapshot?: boolean }) => void,
+  contextOpts?: { selectedElementFfId?: string; activeHtml?: string },
 ) {
   const [harmonyOpen, setHarmonyOpen] = useState(false);
-  const latestRef = useRef({ projectId, appCms, onBaseSave });
-  latestRef.current = { projectId, appCms, onBaseSave };
+  const latestRef = useRef({ projectId, appCms, onBaseSave, selectedElementFfId: contextOpts?.selectedElementFfId, activeHtml: contextOpts?.activeHtml });
+  latestRef.current = { projectId, appCms, onBaseSave, selectedElementFfId: contextOpts?.selectedElementFfId, activeHtml: contextOpts?.activeHtml };
   const qvState = useQuickVariationsOverlayState(latestRef);
   const syncState = useProjectSyncExecutionState(latestRef, setHarmonyOpen);
 
   useEffect(() => {
-    const onSync = () => { void syncState.openSyncReview(); };
+    const onSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ sourceFfId?: string }>).detail;
+      void syncState.openSyncReview(detail?.sourceFfId);
+    };
     const onQv = (ev: Event) => {
       const detail = (ev as CustomEvent<{ ffId?: string; mode?: ComponentVariationMode; archetype?: ComponentArchetype }>).detail;
       void qvState.openQuickVariations(detail?.ffId || "ff-selected", detail?.mode || "layout", detail?.archetype || "card");
@@ -322,19 +363,21 @@ export function useStageMaterialVault(projectId: string | undefined, surface: Ed
 
 export const StageEditPlaneOverlays: React.FC<{
   projectId?: string;
+  selectedElementFfId?: string;
   appCms: ReturnType<typeof useAppScreenCmsState>;
   copilotReadOnly: boolean;
   onBaseSave: () => void;
   ctrl: ReturnType<typeof useStageSyncAndVariationState>;
-}> = ({ projectId, appCms, copilotReadOnly, onBaseSave, ctrl }) => {
+}> = ({ projectId, selectedElementFfId, appCms, copilotReadOnly, onBaseSave, ctrl }) => {
   const saveVariant = (v: ComponentVariationItem, globalScope: boolean) => {
     const base = { slug: `qv-${v.key.toLowerCase()}-${Date.now()}`, title: v.label, plainDescription: v.rationale, promptTerm: v.promptTerm || v.label, materialKind: "quick_variation" as const, fxChannel: "combo" as const, allowedContexts: [], payloadJson: { patchCssVars: v.patchCssVars, patchHtml: v.patchHtml } };
     if (globalScope) { apiMaterials.saveUserGlobalMaterial({ ...base, sourceProjectId: projectId }).catch(() => undefined); return; }
     if (projectId) apiMaterials.saveProjectMaterial({ ...base, projectId, sourceFfId: ctrl.qv.ffId }).catch(() => undefined);
   };
-  const activeWaiverFfId = appCms.pendingSyncChanges[0]?.selectorRole || appCms.slots[0]?.ffId || "ff-selected";
+  const activeWaiverFfId = resolveActiveEditFfId(selectedElementFfId, appCms);
+  const currentAudit = appCms.evaluateHarmony(activeWaiverFfId);
   const persistHarmonyWaiver = (note: string) => {
-    const audit = appCms.evaluateHarmony();
+    const audit = appCms.evaluateHarmony(activeWaiverFfId);
     appCms.applyLocalWaiver(activeWaiverFfId, note);
     if (projectId && typeof fetch === "function") {
       void apiBrandAssets.createDesignWaiver(projectId, {
@@ -353,7 +396,7 @@ export const StageEditPlaneOverlays: React.FC<{
     <>
       <PreSaveHarmonyPopover
         isOpen={ctrl.harmonyOpen}
-        audit={appCms.evaluateHarmony()}
+        audit={currentAudit}
         isReadOnly={copilotReadOnly}
         onSaveLocalOnly={() => { ctrl.setHarmonyOpen(false); onBaseSave(); }}
         onSaveLocalWaiver={persistHarmonyWaiver}

@@ -23,10 +23,10 @@ import { FX_STAGE_CSS, FxVisualStage } from "./FxVisualStage";
 
 type FxScopeTab = "project" | "customized" | "personal";
 
-const FX_RECIPES: ReadonlyArray<{ id: string; key: string; fallback: string; fxIds: readonly string[] }> = [
+export const FX_RECIPES: ReadonlyArray<{ id: string; key: string; fallback: string; fxIds: readonly string[] }> = [
   { id: "minimal-office", key: "editPlane.fx.recipe.office", fallback: "Tinh gọn công sở", fxIds: ["reveal", "hover-lift"] },
-  { id: "deck-spotlight", key: "editPlane.fx.recipe.spotlight", fallback: "Trình chiếu nổi bật", fxIds: ["reveal-left", "spotlight-hover", "kpi-odometer"] },
-  { id: "modern-3d", key: "editPlane.fx.recipe.modern3d", fallback: "Hiện đại 3D", fxIds: ["scale-in", "magnetic-tilt", "aurora-mesh"] },
+  { id: "deck-spotlight", key: "editPlane.fx.recipe.spotlight", fallback: "Trình chiếu nổi bật", fxIds: ["reveal-left", "spotlight", "micro-odometer-number-roll"] },
+  { id: "modern-3d", key: "editPlane.fx.recipe.modern3d", fallback: "Hiện đại 3D", fxIds: ["scale-in", "tilt-3d", "aurora"] },
   { id: "static-clean", key: "editPlane.fx.recipe.staticClean", fallback: "Tối giản tĩnh", fxIds: [] },
 ];
 
@@ -64,34 +64,39 @@ const GROUP_HEADERS: readonly {
   { group: "micro_interactions", key: "editPlane.fx.group.micro", shortKey: "editPlane.fx.groupShort.micro", shortFallback: "4. Vi mô (MIT)", fallback: "4. Phản hồi Tương tác Vi mô (MIT)", ruleKey: "editPlane.fx.ruleMulti", ruleFallback: "Kết hợp nhiều (tối đa 3)" },
 ];
 
-const FX_VI_TITLES: Readonly<Record<string, { label: string; desc: string }>> = {
+export const FX_VI_TITLES: Readonly<Record<string, { label: string; desc: string }>> = {
   "reveal": { label: "Hiện mượt", desc: "Lên sáng êm dịu" },
   "reveal-up": { label: "Trượt lên", desc: "Nổi dần từ dưới" },
   "reveal-left": { label: "Trượt từ trái", desc: "Lướt nhẹ sang phải" },
   "reveal-right": { label: "Trượt từ phải", desc: "Lướt nhẹ sang trái" },
   "scale-in": { label: "Phóng nhẹ", desc: "Nở kích thước gọn" },
   "stagger": { label: "Nối tiếp nhau", desc: "Xuất hiện theo nhịp" },
+  "blur-fade-in": { label: "Làm nét dần", desc: "Mờ sang rõ dịu mắt" },
+  "clip-wipe-x": { label: "Quét mở ngang", desc: "Lộ diện theo vệt quét" },
+  "parallax": { label: "Chiều sâu tầng", desc: "Tách lớp khi cuộn" },
   "hover-lift": { label: "Nâng thẻ nhẹ", desc: "Nhấc khối khi rê chuột" },
-  "magnetic-tilt": { label: "Nghiêng nam châm", desc: "Xoay 3D theo con trỏ" },
-  "spotlight-hover": { label: "Đèn rọi điểm", desc: "Tỏa sáng theo chuột" },
-  "glow-pulse": { label: "Viền phát sáng", desc: "Nhịp sáng nhẹ viền" },
-  "border-sweep": { label: "Quét ánh viền", desc: "Vệt sáng chạy quanh khung" },
-  "glass-shimmer": { label: "Ánh kính mờ", desc: "Lấp lánh bề mặt kính" },
-  "aurora-mesh": { label: "Sóng cực quang", desc: "Nền chuyển sắc dịu" },
+  "tilt": { label: "Nghiêng nhẹ", desc: "Nghiêng phản hồi con trỏ" },
+  "tilt-3d": { label: "Nghiêng 3D ánh lóa", desc: "Xoay 3D theo con trỏ" },
+  "magnetic": { label: "Hút nam châm", desc: "Nghiêng nhẹ về phía trỏ" },
+  "spotlight": { label: "Đèn rọi điểm", desc: "Tỏa sáng theo chuột" },
+  "glow-border": { label: "Viền phát sáng", desc: "Nhịp sáng nhẹ viền" },
+  "border-beam": { label: "Quét ánh viền", desc: "Vệt sáng chạy quanh khung" },
+  "shimmer-sweep": { label: "Quét sáng chéo", desc: "Ánh lướt qua bề mặt" },
+  "glass-refract": { label: "Ánh kính mờ", desc: "Lấp lánh bề mặt kính" },
   "aurora": { label: "Sóng cực quang", desc: "Nền chuyển sắc dịu" },
+  "mesh-gradient-drift": { label: "Lưới sắc trôi chậm", desc: "Nền chuyển sắc tự nhiên" },
   "particles": { label: "Hạt sáng nổi", desc: "Chuyển động hạt nhẹ" },
   "beam": { label: "Tia sáng lướt", desc: "Vệt sáng quét ngang" },
   "constellation": { label: "Chòm sao kết nối", desc: "Mạng lưới điểm sáng" },
-  "constellation-dots": { label: "Lưới hạt sao", desc: "Điểm sáng chiều sâu" },
-  "floating-orbs": { label: "Cầu sáng trôi", desc: "Khối mờ chuyển chậm" },
-  "depth-parallax": { label: "Chiều sâu tầng", desc: "Tách lớp khi cuộn" },
-  "ripple-press": { label: "Gợn sóng chạm", desc: "Phản hồi khi nhấn nút" },
-  "kpi-odometer": { label: "Nhảy số KPI", desc: "Đếm số liệu tăng dần" },
-  "toast-pop": { label: "Bật thông báo", desc: "Nảy gọn báo kết quả" },
-  "skeleton-wave": { label: "Sóng chờ tải", desc: "Nhấp nháy nhẹ lúc tải" },
+  "dot-grid-pulse": { label: "Lưới hạt sao", desc: "Điểm sáng chiều sâu" },
+  "orbital-ring": { label: "Vòng quỹ đạo", desc: "Vòng sáng quay chậm" },
+  "micro-ripple-confirm": { label: "Gợn sóng chạm", desc: "Phản hồi khi nhấn nút" },
+  "micro-odometer-number-roll": { label: "Nhảy số KPI", desc: "Đếm số liệu tăng dần" },
+  "micro-toast-stack-glide": { label: "Bật thông báo", desc: "Nảy gọn báo kết quả" },
+  "micro-text-shimmer": { label: "Sóng chữ trạng thái", desc: "Nhấp nháy nhẹ lúc tải" },
 };
 
-function resolveFriendlyFxLabels(item: CatalogMaterialItem, t: (k: string, d?: string) => string): { title: string; desc: string } {
+export function resolveFriendlyFxLabels(item: CatalogMaterialItem, t: (k: string, d?: string) => string): { title: string; desc: string } {
   const curated = FX_VI_TITLES[item.id];
   if (curated) {
     return {

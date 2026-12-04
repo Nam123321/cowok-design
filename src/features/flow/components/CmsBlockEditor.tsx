@@ -1,6 +1,6 @@
 // @story 06.2, 17.2
 // @implements AC-01, AC-03, AC-04, AC-05 (2-Tab Unified Left Edit Plane: Thuộc tính & Dữ liệu | Hiệu ứng, Dirty-Gated Header & Zero Duplicate Save)
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
@@ -61,6 +61,7 @@ export interface CmsBlockEditorProps {
   surface?: EditPlaneSurface;
   selectedElementFfId?: string;
   selectedArchetype?: ComponentArchetype;
+  initialElementPatch?: ExtendedFfPatchPayload;
   hasElementChanges?: boolean;
   hasPromotableChanges?: boolean;
   promotableChangesCount?: number;
@@ -188,37 +189,104 @@ const BlockAndRollingStrip: React.FC<{
   );
 };
 
+function hydrateFormatStateFromPatch(patch?: ExtendedFfPatchPayload): FormatToolbarState {
+  const s = patch?.stylePatch;
+  if (!s) return DEFAULT_FORMAT_STATE;
+  const parsedSize = s.fontSize ? Number.parseInt(s.fontSize, 10) : Number.NaN;
+  const parsedPadding = s.padding ? Number.parseInt(s.padding, 10) : Number.NaN;
+  const inferredSurface: FormatToolbarState["surfaceStyle"] =
+    s.boxShadow === "var(--shadow-md)" ? "elevated"
+      : s.boxShadow === "var(--shadow-sm)" ? "glass"
+        : s.boxShadow === "none" ? "flat"
+          : DEFAULT_FORMAT_STATE.surfaceStyle;
+  return {
+    fontRole: s.fontFamily?.includes("--font-heading") ? "heading" : s.fontFamily?.includes("--font-sans") ? "body" : DEFAULT_FORMAT_STATE.fontRole,
+    fontSizePx: Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : DEFAULT_FORMAT_STATE.fontSizePx,
+    fontWeight: s.fontWeight === "400" || s.fontWeight === "600" || s.fontWeight === "700" ? s.fontWeight : DEFAULT_FORMAT_STATE.fontWeight,
+    textAlign: s.textAlign === "left" || s.textAlign === "center" || s.textAlign === "right" ? s.textAlign : DEFAULT_FORMAT_STATE.textAlign,
+    tabularNums: s.fontVariantNumeric === "tabular-nums",
+    textColorToken: s.color || DEFAULT_FORMAT_STATE.textColorToken,
+    bgColorToken: s.backgroundColor || DEFAULT_FORMAT_STATE.bgColorToken,
+    borderColorToken: s.borderColor || DEFAULT_FORMAT_STATE.borderColorToken,
+    surfaceStyle: inferredSurface,
+    radiusToken: s.borderRadius || DEFAULT_FORMAT_STATE.radiusToken,
+    paddingPx: Number.isFinite(parsedPadding) && parsedPadding >= 0 ? parsedPadding : DEFAULT_FORMAT_STATE.paddingPx,
+    shadowToken: s.boxShadow || DEFAULT_FORMAT_STATE.shadowToken,
+  };
+}
+
+interface ElementEditSnapshot {
+  formatState: FormatToolbarState;
+  flowMode: CollectionFlowMode;
+  gridCols: 2 | 3 | 4;
+  navTarget: string;
+  activeFxStack: FxStackEntry[];
+  savedComboSig: string;
+  speedMs: FxSpeedPreset;
+  staggerDelayMs: FxStaggerDelay;
+  easingPreset: FxEasingPreset;
+  localDirty: boolean;
+  localPromotable: boolean;
+  localLocked: boolean;
+}
+
 function useEditPlaneController(p: CmsBlockEditorProps, ffId: string) {
   const [activeTab, setActiveTab] = useState<"edit" | "effects">("edit");
-  const [formatState, setFormatState] = useState<FormatToolbarState>(DEFAULT_FORMAT_STATE);
-  const [flowMode, setFlowMode] = useState<CollectionFlowMode>("grid");
+  const [formatState, setFormatState] = useState<FormatToolbarState>(() => hydrateFormatStateFromPatch(p.initialElementPatch));
+  const [flowMode, setFlowMode] = useState<CollectionFlowMode>(() => p.initialElementPatch?.collectionFlowMode ?? "grid");
   const [gridCols, setGridCols] = useState<2 | 3 | 4>(3);
-  const [navTarget, setNavTarget] = useState("");
-  const [localDirty, setLocalDirty] = useState(false);
-  const [localPromotable, setLocalPromotable] = useState(false);
-  const [localLocked, setLocalLocked] = useState(false);
+  const [navTarget, setNavTarget] = useState(() => p.initialElementPatch?.navTarget ?? "");
+  const [localDirty, setLocalDirty] = useState(() => Boolean(p.hasElementChanges));
+  const [localPromotable, setLocalPromotable] = useState(() => Boolean(p.hasPromotableChanges));
+  const [localLocked, setLocalLocked] = useState(() => Boolean(p.isElementLocked));
   const [localCopied, setLocalCopied] = useState<Record<string, string> | null>(null);
-  const [activeFxStack, setActiveFxStack] = useState<FxStackEntry[]>([]);
+  const [activeFxStack, setActiveFxStack] = useState<FxStackEntry[]>(() => p.initialElementPatch?.fxStack ?? []);
   const [savedComboSig, setSavedComboSig] = useState("");
-  const [speedMs, setSpeedMs] = useState<FxSpeedPreset>(480);
-  const [staggerDelayMs, setStaggerDelayMs] = useState<FxStaggerDelay>(0);
-  const [easingPreset, setEasingPreset] = useState<FxEasingPreset>("cinematic");
+  const [speedMs, setSpeedMs] = useState<FxSpeedPreset>(() => p.initialElementPatch?.speedMs ?? 480);
+  const [staggerDelayMs, setStaggerDelayMs] = useState<FxStaggerDelay>(() => p.initialElementPatch?.staggerDelayMs ?? 0);
+  const [easingPreset, setEasingPreset] = useState<FxEasingPreset>(() => p.initialElementPatch?.easingPreset ?? "cinematic");
   const [isShowroomOpen, setIsShowroomOpen] = useState(false);
 
+  const elementCacheRef = useRef<Map<string, ElementEditSnapshot>>(new Map());
+  const prevFfIdRef = useRef<string>(ffId);
+  const latestPropsRef = useRef({
+    initialElementPatch: p.initialElementPatch,
+    hasElementChanges: p.hasElementChanges,
+    hasPromotableChanges: p.hasPromotableChanges,
+    isElementLocked: p.isElementLocked,
+  });
+  latestPropsRef.current = {
+    initialElementPatch: p.initialElementPatch,
+    hasElementChanges: p.hasElementChanges,
+    hasPromotableChanges: p.hasPromotableChanges,
+    isElementLocked: p.isElementLocked,
+  };
+
   useEffect(() => {
-    setFormatState(DEFAULT_FORMAT_STATE);
-    setFlowMode("grid");
-    setGridCols(3);
-    setNavTarget("");
-    setLocalDirty(false);
-    setLocalPromotable(false);
-    setLocalLocked(false);
-    setActiveFxStack([]);
-    setSavedComboSig("");
-    setSpeedMs(480);
-    setStaggerDelayMs(0);
-    setEasingPreset("cinematic");
+    if (prevFfIdRef.current === ffId) return;
+    prevFfIdRef.current = ffId;
+    const cached = elementCacheRef.current.get(ffId);
+    const { initialElementPatch: ext, hasElementChanges, hasPromotableChanges, isElementLocked } = latestPropsRef.current;
+    setFormatState(cached?.formatState ?? hydrateFormatStateFromPatch(ext));
+    setFlowMode(cached?.flowMode ?? ext?.collectionFlowMode ?? "grid");
+    setGridCols(cached?.gridCols ?? 3);
+    setNavTarget(cached?.navTarget ?? ext?.navTarget ?? "");
+    setLocalDirty(cached?.localDirty ?? Boolean(hasElementChanges));
+    setLocalPromotable(cached?.localPromotable ?? Boolean(hasPromotableChanges));
+    setLocalLocked(cached?.localLocked ?? Boolean(isElementLocked));
+    setActiveFxStack(cached?.activeFxStack ?? ext?.fxStack ?? []);
+    setSavedComboSig(cached?.savedComboSig ?? "");
+    setSpeedMs(cached?.speedMs ?? ext?.speedMs ?? 480);
+    setStaggerDelayMs(cached?.staggerDelayMs ?? ext?.staggerDelayMs ?? 0);
+    setEasingPreset(cached?.easingPreset ?? ext?.easingPreset ?? "cinematic");
   }, [ffId]);
+
+  useEffect(() => {
+    if (prevFfIdRef.current !== ffId) return;
+    elementCacheRef.current.set(ffId, {
+      formatState, flowMode, gridCols, navTarget, activeFxStack, savedComboSig, speedMs, staggerDelayMs, easingPreset, localDirty, localPromotable, localLocked,
+    });
+  }, [ffId, formatState, flowMode, gridCols, navTarget, activeFxStack, savedComboSig, speedMs, staggerDelayMs, easingPreset, localDirty, localPromotable, localLocked]);
 
   const dispatchPatch = (patch: ExtendedFfPatchPayload, syncChange?: PendingSyncChange) => {
     setLocalDirty(true);

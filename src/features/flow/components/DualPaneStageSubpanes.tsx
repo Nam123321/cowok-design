@@ -47,6 +47,7 @@ function buildEditPlaneBindings(opts: {
     surface: isDeckTab ? "slide-deck" : "fe-app",
     selectedElementFfId: activeFfId,
     selectedArchetype,
+    initialElementPatch: appCms.elementPatchByFfId[activeFfId],
     hasElementChanges: Boolean(dirtyRec?.hasElementChanges),
     hasPromotableChanges: Boolean(dirtyRec?.hasPromotableChanges),
     promotableChangesCount: dirtyRec?.pendingChanges.length ?? 0,
@@ -63,7 +64,7 @@ function buildEditPlaneBindings(opts: {
     onSaveProjectMaterial: vault.onSaveProjectMaterial,
     onSaveUserGlobalMaterial: vault.onSaveUserGlobalMaterial,
     onSubmitTabularIntake: vault.onSubmitTabularIntake,
-    onOpenProjectSync: () => window.dispatchEvent(new CustomEvent("cowok:open-project-sync")),
+    onOpenProjectSync: () => window.dispatchEvent(new CustomEvent("cowok:open-project-sync", { detail: { sourceFfId: activeFfId } })),
     onOpenQuickVariations: (ffId, mode) => window.dispatchEvent(new CustomEvent("cowok:open-quick-variations", { detail: { ffId, mode, archetype: selectedArchetype } })),
   };
 }
@@ -155,6 +156,7 @@ function recordEditStudioHistorySnapshot(opts: {
 
 export function DualPaneRightStage(props: {
   p: StageProps; isDeckTab: boolean; selectedNode: NonNullable<StageProps["nodes"]>[number] | null; baseScreenData: ScreenPreviewData;
+  selectedElementFfId?: string;
   cmsController: ReturnType<typeof useCmsSlideEditorController>; appCms: ReturnType<typeof useAppScreenCmsState>;
   copilot: ReturnType<typeof useSlideCopilotController>; onRegisterPatchByFfId: (fn: PostPatchByFfIdFn | null) => void;
   onRegisterRender2DChart: (fn: ((opts: { slideUid: string; ffId: string; spec: ChartSpecV12; ariaLabel: string }) => void) | null) => void;
@@ -185,8 +187,9 @@ export function DualPaneRightStage(props: {
       });
     }
   }, [appCms.activeScreenKey, appCms.pendingSyncChanges, appCms.revision, baseCmsActions, cmsController.slideUid, isDeckTab, p.projectId, props.selectedNode?.title, t]);
-  const editOverlays = useStageSyncAndVariationState(p.projectId, appCms, saveWithHistory);
-  const cmsActions = { ...baseCmsActions, onSave: () => { const h = appCms.evaluateHarmony(); if (!h.passed || h.hasPromotableChanges) { editOverlays.setHarmonyOpen(true); return; } saveWithHistory(); } };
+  const activeHtmlSource = props.paneProps.customRawHtml || props.paneProps.inlineCodeText || props.slideCode;
+  const editOverlays = useStageSyncAndVariationState(p.projectId, appCms, saveWithHistory, { selectedElementFfId: props.selectedElementFfId, activeHtml: activeHtmlSource });
+  const cmsActions = { ...baseCmsActions, onSave: () => { const h = appCms.evaluateHarmony(props.selectedElementFfId); if (!h.passed || h.hasPromotableChanges) { editOverlays.setHarmonyOpen(true); return; } saveWithHistory(); } };
   const handleInlineEdit = useCallback((ffId: string, nextVal: string, prevVal: string) => { if (isDeckTab) matchAndApplyDeckInlineEdit(cmsController, ffId, nextVal, prevVal); else appCms.applyScreenFieldEdit(ffId, nextVal, prevVal); }, [appCms, cmsController, isDeckTab]);
   const handleTelemetry = useCallback((msg: IframeToHostDeckMessage) => { cmsController.handleDeckTelemetryEvent(msg); if (msg.type === "STAGE_MAT_CLICK" && copilot.isOpen && !copilot.isCollapsed) copilot.setIsCollapsed(true); }, [cmsController, copilot]);
   const handleLinkToDag = useCallback(() => { vp.setIsLeftStructureHidden(false); vp.setStructureLens("userflow"); if (p.selectedNodeId) p.onSelectNode?.(p.selectedNodeId); }, [p, vp]);
@@ -212,7 +215,7 @@ export function DualPaneRightStage(props: {
         onElementRectsChange={setLiveElementRects} onNavigateScreen={p.onNavigateScreen}
       />
       <DesignerTalkOverlay isOpen={p.isDesignerTalkOpen} tradeoffs={p.activeProposal?.tradeoffs ?? []} elementRects={liveElementRects} drawerWidth={p.isProposalDrawerOpen ? PROPOSAL_DRAWER_WIDTH_PX : 0} isModalOpen={p.isModalOpen} isInlineEditorOpen={vp.isInlineCodeOpen} onClose={p.onCloseDesignerTalk} onDecide={p.onDecideTradeoff} />
-      <StageEditPlaneOverlays projectId={p.projectId} appCms={appCms} copilotReadOnly={copilotReadOnly} onBaseSave={saveWithHistory} ctrl={editOverlays} />
+      <StageEditPlaneOverlays projectId={p.projectId} selectedElementFfId={props.selectedElementFfId} appCms={appCms} copilotReadOnly={copilotReadOnly} onBaseSave={saveWithHistory} ctrl={editOverlays} />
     </div>
   );
 }

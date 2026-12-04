@@ -197,6 +197,7 @@ export type EditPlanePassThroughProps = Pick<
   | "surface"
   | "selectedElementFfId"
   | "selectedArchetype"
+  | "initialElementPatch"
   | "hasElementChanges"
   | "hasPromotableChanges"
   | "promotableChangesCount"

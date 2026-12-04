@@ -326,6 +326,7 @@ function useElementEditPlaneTracker(opts: {
   const [lockedByFfId, setLockedByFfId] = useState<Record<string, boolean>>({});
   const [copiedStyle, setCopiedStyle] = useState<Record<string, string> | null>(null);
   const [activeFxCountByFfId, setActiveFxCountByFfId] = useState<Record<string, number>>({});
+  const [elementPatchByFfId, setElementPatchByFfId] = useState<Record<string, ExtendedFfPatchPayload>>({});
   const lockedRef = useRef(lockedByFfId);
   lockedRef.current = lockedByFfId;
 
@@ -334,6 +335,19 @@ function useElementEditPlaneTracker(opts: {
       if (opts.isReadOnly || FORBIDDEN_RECORD_KEYS.has(ffId.toLowerCase())) return;
       (opts.postPatchByFfIdRef.current as ((id: string, p: ExtendedFfPatchPayload) => void) | null)?.(ffId, patch);
       if (Array.isArray(patch.fxStack)) setActiveFxCountByFfId((prev) => ({ ...prev, [ffId]: patch.fxStack!.length }));
+      setElementPatchByFfId((prev) => {
+        const existing = prev[ffId] ?? {};
+        return {
+          ...prev,
+          [ffId]: {
+            ...existing,
+            ...patch,
+            stylePatch: patch.stylePatch
+              ? { ...(existing.stylePatch ?? {}), ...patch.stylePatch }
+              : existing.stylePatch,
+          },
+        };
+      });
       setDirtyByFfId((prev) => ({ ...prev, [ffId]: mergeElementDirtyRecord(prev[ffId], Boolean(lockedRef.current[ffId]), syncChange) }));
     },
     [opts.isReadOnly, opts.postPatchByFfIdRef]
@@ -368,7 +382,7 @@ function useElementEditPlaneTracker(opts: {
       runPreSaveHarmonyAudit({ changes: pendingSyncChanges, activeFxCount: ffId ? (activeFxCountByFfId[ffId] ?? 0) : 0, contrastRatio }),
     [activeFxCountByFfId, pendingSyncChanges]
   );
-  return { dirtyByFfId, lockedByFfId, copiedStyle, setCopiedStyle, pendingSyncChanges, applyElementPatch, previewElementPatch, toggleElementLock, applyLocalWaiver, clearElementDirty, evaluateHarmony };
+  return { dirtyByFfId, lockedByFfId, copiedStyle, setCopiedStyle, elementPatchByFfId, pendingSyncChanges, applyElementPatch, previewElementPatch, toggleElementLock, applyLocalWaiver, clearElementDirty, evaluateHarmony };
 }
 
 export function useAppScreenCmsState(params: {

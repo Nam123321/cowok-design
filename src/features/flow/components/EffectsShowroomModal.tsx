@@ -13,7 +13,8 @@ import {
   type FxStackEntry,
   type FxUiGroup,
 } from "../../../lib/validations/material-vault";
-import { filterEffectsDualDimension } from "./UnifiedEditPlaneEffectsTab";
+import { filterEffectsDualDimension, resolveFriendlyFxLabels } from "./UnifiedEditPlaneEffectsTab";
+import { FX_STAGE_CSS, FxVisualStage } from "./FxVisualStage";
 
 export interface EffectsShowroomModalProps {
   isOpen: boolean;
@@ -73,6 +74,7 @@ const ShowroomCard: React.FC<{
   onToggleStarPersonal?: (item: CatalogMaterialItem) => void;
 }> = ({ item, active, activeStack, onToggleEffect, onToggleStarPersonal }) => {
   const { t } = useTranslation();
+  const labels = resolveFriendlyFxLabels(item, t);
   const actionKind = activeStack ? resolveFxCardActionState(item, activeStack).kind : (active ? "active" : "combine");
   const isBlocked = actionKind === "limit";
   const btnLabel = actionKind === "active"
@@ -85,9 +87,15 @@ const ShowroomCard: React.FC<{
           ? t("editPlane.fx.selectBtn", "Chọn")
           : t("editPlane.fx.combineBtn", "+ Kết hợp");
   return (
-    <div style={{ padding: "8px 10px", borderRadius: "var(--radius-sm)", border: active ? "1px solid var(--action-primary)" : "1px solid var(--border-subtle)", backgroundColor: active ? "var(--bg-selected)" : "var(--bg-workspace)", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: "6px" }}>
+    <div
+      className="cowok-fx-card"
+      data-active={active ? "true" : "false"}
+      data-testid={`showroom-fx-card-${item.id}`}
+      style={{ padding: "8px 10px", borderRadius: "var(--radius-sm)", border: active ? "1px solid var(--action-primary)" : "1px solid var(--border-subtle)", backgroundColor: active ? "var(--bg-selected)" : "var(--bg-workspace)", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: "6px" }}
+    >
+      <FxVisualStage item={item} isActive={active} />
       <div>
-        <div style={{ fontSize: "11.5px", fontWeight: 600, color: "var(--text-primary)" }}>{item.titleKey ? t(item.titleKey, item.title || item.id) : (item.title || item.id)}</div>
+        <div style={{ fontSize: "11.5px", fontWeight: 600, color: "var(--text-primary)" }}>{labels.title}</div>
         <div style={{ fontSize: "10px", fontFamily: "var(--font-mono)", color: "var(--text-muted)", marginTop: "2px" }}>{item.promptTerm}</div>
         {item.upstreamRepo && <div style={{ fontSize: "9.5px", color: "var(--text-secondary)", marginTop: "3px" }}>{`${item.license} · ${item.upstreamRepo}`}</div>}
       </div>
@@ -133,6 +141,7 @@ export const EffectsShowroomModal: React.FC<EffectsShowroomModalProps> = ({
   return (
     <div style={OVERLAY_STYLE} role="presentation" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={t("editPlane.fx.showroomTitle", "Kho Hiệu ứng & Tương tác Vi mô Đầy đủ")} data-testid="effects-showroom-modal" style={DIALOG_STYLE} onClick={(e) => e.stopPropagation()}>
+        <style>{FX_STAGE_CSS}</style>
         <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--border-default)", backgroundColor: "var(--bg-workspace)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
             <BrandIcon name="sliders" size={15} strokeWidth={1.85} color="var(--action-primary)" />
