@@ -1,6 +1,7 @@
 // @story 17.2
 // @implements AC-01, AC-03 (Tier-2 Effects Showroom Modal [5.26] displaying 62+ FX including 24 MIT Micro-Interactions)
 import React, { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
@@ -28,8 +29,17 @@ export interface EffectsShowroomModalProps {
   onClose: () => void;
 }
 
+const MODAL_Z_INDEX = 1200;
+const PIN_BTN_Z_INDEX = 3;
+const STROKE_DEFAULT = 1.85;
+const BLOCKED_CARD_OPACITY = 0.48;
+const WEIGHT_SEMIBOLD = 600;
+const HEADER_ICON_SIZE = 15;
+const CLOSE_ICON_SIZE = 14;
+const PIN_ICON_SIZE = 10;
+
 const OVERLAY_STYLE: React.CSSProperties = {
-  position: "fixed", inset: 0, zIndex: 70, backgroundColor: "var(--bg-overlay)",
+  position: "fixed", inset: 0, zIndex: MODAL_Z_INDEX, backgroundColor: "var(--bg-overlay)",
   display: "flex", alignItems: "center", justifyContent: "center", padding: "16px",
 };
 
@@ -66,6 +76,26 @@ const ShowroomFilterBar: React.FC<{
   );
 };
 
+function getShowroomActionLabel(actionKind: string, t: (k: string, d?: string) => string): string {
+  if (actionKind === "active") return t("editPlane.fx.activeBtn", "Đang bật");
+  if (actionKind === "replace") return t("editPlane.fx.replaceBtn", "Thay thế");
+  if (actionKind === "limit") return t("editPlane.fx.limitBtn", "Đã đủ 3");
+  if (actionKind === "select") return t("editPlane.fx.selectBtn", "Chọn");
+  return t("editPlane.fx.combineBtn", "+ Kết hợp");
+}
+
+function getShowroomBadgeStyle(active: boolean, actionKind: string): React.CSSProperties {
+  if (active) {
+    return { flexShrink: 0, padding: "1px 6px", fontSize: "9.5px", fontWeight: WEIGHT_SEMIBOLD, borderRadius: "var(--radius-pill)", border: "none", backgroundColor: "var(--action-primary)", color: "var(--action-primary-fg)" };
+  }
+  const isReplace = actionKind === "replace";
+  return {
+    flexShrink: 0, padding: "1px 6px", fontSize: "9.5px", fontWeight: WEIGHT_SEMIBOLD, borderRadius: "var(--radius-pill)",
+    border: `1px solid ${isReplace ? "var(--state-warning)" : "var(--border-default)"}`,
+    backgroundColor: "var(--bg-surface)", color: isReplace ? "var(--state-warning)" : "var(--text-secondary)",
+  };
+}
+
 const ShowroomCard: React.FC<{
   item: CatalogMaterialItem;
   active: boolean;
@@ -77,38 +107,52 @@ const ShowroomCard: React.FC<{
   const labels = resolveFriendlyFxLabels(item, t);
   const actionKind = activeStack ? resolveFxCardActionState(item, activeStack).kind : (active ? "active" : "combine");
   const isBlocked = actionKind === "limit";
-  const btnLabel = actionKind === "active"
-    ? t("editPlane.fx.activeBtn", "Đang bật")
-    : actionKind === "replace"
-      ? t("editPlane.fx.replaceBtn", "Thay thế")
-      : actionKind === "limit"
-        ? t("editPlane.fx.limitBtn", "Đã đủ 3")
-        : actionKind === "select"
-          ? t("editPlane.fx.selectBtn", "Chọn")
-          : t("editPlane.fx.combineBtn", "+ Kết hợp");
   return (
-    <div
-      className="cowok-fx-card"
-      data-active={active ? "true" : "false"}
-      data-testid={`showroom-fx-card-${item.id}`}
-      style={{ padding: "8px 10px", borderRadius: "var(--radius-sm)", border: active ? "1px solid var(--action-primary)" : "1px solid var(--border-subtle)", backgroundColor: active ? "var(--bg-selected)" : "var(--bg-workspace)", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: "6px" }}
-    >
-      <FxVisualStage item={item} isActive={active} />
-      <div>
-        <div style={{ fontSize: "11.5px", fontWeight: 600, color: "var(--text-primary)" }}>{labels.title}</div>
-        <div style={{ fontSize: "10px", fontFamily: "var(--font-mono)", color: "var(--text-muted)", marginTop: "2px" }}>{item.promptTerm}</div>
-        {item.upstreamRepo && <div style={{ fontSize: "9.5px", color: "var(--text-secondary)", marginTop: "3px" }}>{`${item.license} · ${item.upstreamRepo}`}</div>}
-      </div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "4px" }}>
-        {onToggleStarPersonal ? (
-          <button type="button" aria-label={t("editPlane.fx.starPersonal", "Lưu vào kho Cá nhân")} onClick={() => onToggleStarPersonal(item)} style={{ padding: "2px 6px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "transparent", color: item.isStarred ? "var(--action-primary)" : "var(--text-secondary)", cursor: "pointer", display: "inline-flex", alignItems: "center" }}>
-            <BrandIcon name={item.isStarred ? "pinned" : "pin"} size={11} strokeWidth={1.85} color="currentColor" />
-          </button>
-        ) : <span />}
-        <button type="button" disabled={isBlocked} onClick={() => onToggleEffect(item)} style={{ padding: "3px 8px", fontSize: "10.5px", fontWeight: 600, borderRadius: "var(--radius-xs)", border: `1px solid ${actionKind === "replace" ? "var(--state-warning)" : "var(--action-primary)"}`, backgroundColor: active ? "var(--action-primary)" : "transparent", color: active ? "var(--action-primary-fg)" : actionKind === "replace" ? "var(--state-warning)" : "var(--action-primary)", cursor: isBlocked ? "not-allowed" : "pointer", opacity: isBlocked ? 0.48 : 1 }}>
-          {btnLabel}
+    <div className="cowok-fx-card" data-active={active ? "true" : "false"} data-testid={`showroom-fx-card-${item.id}`} style={{ position: "relative", padding: "7px", borderRadius: "var(--radius-sm)", border: active ? "1.5px solid var(--action-primary)" : "1px solid var(--border-subtle)", backgroundColor: active ? "var(--bg-selected)" : "var(--bg-workspace)", transition: "border-color 140ms ease, background-color 140ms ease" }}>
+      {onToggleStarPersonal && (
+        <button type="button" className="cowok-fx-card-actions" aria-label={t("editPlane.fx.starPersonal", "Lưu vào kho Cá nhân")} onClick={(e) => { e.stopPropagation(); onToggleStarPersonal(item); }} style={{ position: "absolute", top: "11px", right: "11px", zIndex: PIN_BTN_Z_INDEX, width: "20px", height: "20px", padding: 0, borderRadius: "var(--radius-pill)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", color: item.isStarred ? "var(--action-primary)" : "var(--text-secondary)", cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+          <BrandIcon name={item.isStarred ? "pinned" : "pin"} size={PIN_ICON_SIZE} strokeWidth={STROKE_DEFAULT} color="currentColor" />
         </button>
+      )}
+      <button type="button" disabled={isBlocked} aria-pressed={active} onClick={() => onToggleEffect(item)} style={{ width: "100%", padding: 0, border: "none", background: "transparent", textAlign: "left", display: "flex", flexDirection: "column", gap: "6px", cursor: isBlocked ? "not-allowed" : "pointer", opacity: isBlocked ? BLOCKED_CARD_OPACITY : 1 }}>
+        <FxVisualStage item={item} isActive={active} />
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", minWidth: 0 }}>
+          <span style={{ fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{labels.title}</span>
+          <span style={getShowroomBadgeStyle(active, actionKind)}>{getShowroomActionLabel(actionKind, t)}</span>
+        </div>
+        <div style={{ fontSize: "10px", fontFamily: "var(--font-mono)", color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.promptTerm}</div>
+      </button>
+    </div>
+  );
+};
+
+function useEscapeCloseModal(isOpen: boolean, onClose: () => void): void {
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.stopPropagation();
+        ev.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [isOpen, onClose]);
+}
+
+const ShowroomHeader: React.FC<{ filteredCount: number; totalCount: number; onClose: () => void }> = ({ filteredCount, totalCount, onClose }) => {
+  const { t, locale } = useTranslation();
+  const { formatNumber } = useFormatter({ locale });
+  return (
+    <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--border-default)", backgroundColor: "var(--bg-workspace)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+        <BrandIcon name="sliders" size={HEADER_ICON_SIZE} strokeWidth={STROKE_DEFAULT} color="var(--action-primary)" />
+        <h2 style={{ margin: 0, fontSize: "13.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>{`${t("editPlane.fx.showroomTitle", "Kho Hiệu ứng & Tương tác Vi mô Đầy đủ")} (${formatNumber(filteredCount)}/${formatNumber(totalCount)})`}</h2>
       </div>
+      <button type="button" aria-label={t("common.close", "Đóng")} onClick={onClose} style={{ border: "none", background: "transparent", color: "var(--text-muted)", cursor: "pointer", display: "inline-flex", alignItems: "center" }}>
+        <BrandIcon name="close" size={CLOSE_ICON_SIZE} strokeWidth={STROKE_DEFAULT} color="currentColor" />
+      </button>
     </div>
   );
 };
@@ -116,18 +160,12 @@ const ShowroomCard: React.FC<{
 export const EffectsShowroomModal: React.FC<EffectsShowroomModalProps> = ({
   isOpen, surface, archetype, activeFxIds, activeStack, catalog = DEFAULT_MASTER_FX_CATALOG, onToggleEffect, onToggleStarPersonal, onClose,
 }) => {
-  const { t, locale } = useTranslation();
-  const { formatNumber } = useFormatter({ locale });
+  const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [groupFilter, setGroupFilter] = useState<FxUiGroup | "all">("all");
   const [showAllContexts, setShowAllContexts] = useState(false);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [isOpen, onClose]);
+  useEscapeCloseModal(isOpen, onClose);
 
   const filtered = useMemo(() => {
     const dual = filterEffectsDualDimension({ items: catalog, surface, archetype, showAll: showAllContexts });
@@ -137,18 +175,11 @@ export const EffectsShowroomModal: React.FC<EffectsShowroomModalProps> = ({
 
   if (!isOpen) return null;
   const activeSet = new Set(activeFxIds);
-
-  return (
+  const modalContent = (
     <div style={OVERLAY_STYLE} role="presentation" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={t("editPlane.fx.showroomTitle", "Kho Hiệu ứng & Tương tác Vi mô Đầy đủ")} data-testid="effects-showroom-modal" style={DIALOG_STYLE} onClick={(e) => e.stopPropagation()}>
         <style>{FX_STAGE_CSS}</style>
-        <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--border-default)", backgroundColor: "var(--bg-workspace)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <BrandIcon name="sliders" size={15} strokeWidth={1.85} color="var(--action-primary)" />
-            <h2 style={{ margin: 0, fontSize: "13.5px", fontWeight: 600, color: "var(--text-primary)" }}>{`${t("editPlane.fx.showroomTitle", "Kho Hiệu ứng & Tương tác Vi mô Đầy đủ")} (${formatNumber(filtered.length)}/${formatNumber(catalog.length)})`}</h2>
-          </div>
-          <button type="button" aria-label={t("common.close", "Đóng")} onClick={onClose} style={{ border: "none", background: "transparent", color: "var(--text-muted)", cursor: "pointer", display: "inline-flex", alignItems: "center" }}><BrandIcon name="close" size={14} strokeWidth={1.85} color="currentColor" /></button>
-        </div>
+        <ShowroomHeader filteredCount={filtered.length} totalCount={catalog.length} onClose={onClose} />
         <ShowroomFilterBar query={query} groupFilter={groupFilter} showAllContexts={showAllContexts} onQuery={setQuery} onGroup={setGroupFilter} onToggleShowAll={setShowAllContexts} />
         <div style={{ flex: 1, overflowY: "auto", padding: "12px 16px", display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "8px" }}>
           {filtered.map((item) => <ShowroomCard key={item.id} item={item} active={activeSet.has(item.id)} activeStack={activeStack} onToggleEffect={onToggleEffect} onToggleStarPersonal={onToggleStarPersonal} />)}
@@ -156,4 +187,5 @@ export const EffectsShowroomModal: React.FC<EffectsShowroomModalProps> = ({
       </div>
     </div>
   );
+  return typeof document !== "undefined" ? createPortal(modalContent, document.body) : modalContent;
 };

@@ -392,41 +392,6 @@ fn is_valid_github_repo_url(raw: &str) -> bool {
     })
 }
 
-#[cfg(feature = "cloud-control-plane")]
-#[allow(dead_code)]
-fn is_valid_semver_release_tag(trimmed: &str) -> bool {
-    let rest = trimmed.strip_prefix('v').unwrap_or(trimmed);
-    let (core, prerelease) = match rest.split_once('-') {
-        Some((c, pre)) => (c, Some(pre)),
-        None => (rest, None),
-    };
-    let core_parts: Vec<&str> = core.split('.').collect();
-    if core_parts.len() != 3 {
-        return false;
-    }
-    if !core_parts
-        .iter()
-        .all(|p| !p.is_empty() && p.len() <= 10 && p.bytes().all(|b| b.is_ascii_digit()))
-    {
-        return false;
-    }
-    if let Some(pre) = prerelease {
-        if pre.is_empty() || pre.len() > 48 {
-            return false;
-        }
-        if !pre
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
-        {
-            return false;
-        }
-        if pre.starts_with('.') || pre.ends_with('.') || pre.contains("..") {
-            return false;
-        }
-    }
-    true
-}
-
 /// Strictly enforces lowercase 40-char Git commit SHAs (`^[0-9a-f]{40}$`) for `RECOMMENDED_GITHUB`
 /// entries, rejecting mutable refs (`main`, `latest`), semver tags (`v1.0.0`), and uppercase hex.
 pub fn is_valid_pinned_commit_or_tag(raw: &str) -> bool {

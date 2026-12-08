@@ -1,7 +1,7 @@
 {
   "name": "cowok-design-craft",
   "version": "1.0.0",
-  "description": "Cognitive Progressive UI/UX Design Kit, 22 Verb-First Skills, 16 Craft Lessons, and JIT MCP Server for cowok-design.",
+  "description": "Cognitive Progressive UI/UX Design Kit, 24 Verb-First Skills, 23 Craft Lessons, 6 Agents, 26+ MCP Tools, and JIT MCP Server for cowok-design.",
   "contextFileName": "GEMINI.md",
   "mcpServers": {
     "cowok-design": {

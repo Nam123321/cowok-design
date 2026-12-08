@@ -44,6 +44,7 @@ pub enum HostClientId {
     Codex,
     Cursor,
     Opencode,
+    VsCode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +72,7 @@ impl HostClientId {
         Self::Codex,
         Self::Cursor,
         Self::Opencode,
+        Self::VsCode,
     ];
 
     pub fn parse(raw: &str) -> Result<Self, HostInstallError> {
@@ -81,6 +83,7 @@ impl HostClientId {
             "codex" => Ok(Self::Codex),
             "cursor" => Ok(Self::Cursor),
             "opencode" | "open_code" | "open-code" => Ok(Self::Opencode),
+            "vscode" | "vs-code" | "vs_code" => Ok(Self::VsCode),
             _ => Err(HostInstallError::UnsupportedHost {
                 host_id: raw.to_string(),
             }),
@@ -95,6 +98,7 @@ impl HostClientId {
             Self::Codex => "codex",
             Self::Cursor => "cursor",
             Self::Opencode => "opencode",
+            Self::VsCode => "vscode",
         }
     }
 
@@ -106,6 +110,7 @@ impl HostClientId {
             Self::Codex => "Codex",
             Self::Cursor => "Cursor",
             Self::Opencode => "OpenCode",
+            Self::VsCode => "VS Code",
         }
     }
 
@@ -119,17 +124,19 @@ impl HostClientId {
     pub fn default_relative_path(&self) -> &'static str {
         match self {
             Self::CowokAi => ".cowok-ai/mcp.json",
-            Self::Antigravity => ".gemini/config/mcp_config.json",
+            Self::Antigravity => ".gemini/antigravity/mcp_config.json",
             Self::ClaudeCode => ".claude.json",
             Self::Codex => ".codex/config.toml",
             Self::Cursor => ".cursor/mcp.json",
             Self::Opencode => ".config/opencode/opencode.json",
+            Self::VsCode => ".vscode/mcp.json",
         }
     }
 
     pub fn json_servers_container_key(&self) -> &'static str {
         match self {
             Self::Opencode => "mcp",
+            Self::VsCode => "servers",
             _ => "mcpServers",
         }
     }

@@ -244,7 +244,12 @@ function useBridgePatchAndStateActions(postToPort: (payload: Record<string, unkn
       postToPort({ type: "ACTIVATE_LIVE_STATE", kind, targetId }),
     [postToPort]
   );
-  return { postPatchByFfId, postDensityScale, postActivateLiveState };
+  const postReducedMotion = useCallback(
+    (reducedMotion: boolean) =>
+      postToPort({ type: "SET_REDUCED_MOTION", reducedMotion }),
+    [postToPort]
+  );
+  return { postPatchByFfId, postDensityScale, postActivateLiveState, postReducedMotion };
 }
 
 function useBridgePostActions(

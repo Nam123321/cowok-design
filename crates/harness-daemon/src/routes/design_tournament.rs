@@ -1084,8 +1084,8 @@ fn strip_script_tags(html: &str) -> String {
 enum InlineStyleMode {
     Keep,
     FilterSafe,
-    /// Strictly for explicit strip-all callers; never used as a silent degradation fallback.
-    #[allow(dead_code)]
+    /// Test-only explicit strip-all variant; never used as a silent degradation fallback.
+    #[cfg(test)]
     StripAll,
 }
 
@@ -1257,6 +1257,7 @@ fn normalize_untrusted_llm_html(html: &str, inline_style_mode: InlineStyleMode) 
             }
             if attr_lower == "style" {
                 match inline_style_mode {
+                    #[cfg(test)]
                     InlineStyleMode::StripAll => {
                         p = val_end;
                         continue;
@@ -1780,6 +1781,64 @@ pub fn audit_variant_html_qc(html: &str, verifier_rounds: u8, repaired: bool) ->
     }
 }
 
+fn contains_ascii_word_ci(haystack_lower: &str, word: &str) -> bool {
+    let bytes = haystack_lower.as_bytes();
+    let wbytes = word.as_bytes();
+    if wbytes.is_empty() || bytes.len() < wbytes.len() {
+        return false;
+    }
+    let mut start = 0usize;
+    while let Some(rel) = haystack_lower[start..].find(word) {
+        let idx = start + rel;
+        let end = idx + wbytes.len();
+        let left_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+        let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
+/// Classifies whether a tournament brief targets an operational dashboard / SaaS workspace app
+/// versus an editorial, showcase, portfolio, or marketing website deliverable.
+pub(crate) fn is_dashboard_or_saas_app_intent(
+    user_prompt: &str,
+    brief_anchor: Option<&BriefAnchorContract>,
+) -> bool {
+    let mut combined = user_prompt.to_ascii_lowercase();
+    if let Some(anchor) = brief_anchor {
+        combined.push(' ');
+        combined.push_str(&anchor.primary_goal.to_ascii_lowercase());
+    }
+    const DASHBOARD_WORDS: [&str; 12] = [
+        "dashboard",
+        "admin",
+        "console",
+        "crm",
+        "erp",
+        "kpi",
+        "ledger",
+        "invoice",
+        "kanban",
+        "backoffice",
+        "analytics",
+        "telemetry",
+    ];
+    const DASHBOARD_PHRASES: [&str; 5] = [
+        "control plane",
+        "data table",
+        "saas app",
+        "saas workspace",
+        "audit log",
+    ];
+    DASHBOARD_WORDS
+        .iter()
+        .any(|w| contains_ascii_word_ci(&combined, w))
+        || DASHBOARD_PHRASES.iter().any(|p| combined.contains(p))
+}
+
 fn build_qc_repair_prompt(
     user_prompt: &str,
     axis: DesignAxis,
@@ -1792,6 +1851,13 @@ fn build_qc_repair_prompt(
         .collect::<Vec<_>>()
         .join("\n");
     let html_excerpt: String = prev_html.chars().take(18_000).collect();
+    let is_dashboard = is_dashboard_or_saas_app_intent(user_prompt, None);
+    let palette_repair_note = if is_dashboard {
+        "- For Light Mode surfaces (#F7F5F0 / #FFFDFC): preserve project brand accents (or use deep navy text #081E3A, secondary #475569, high-contrast primary button #0057FF with #FFFFFF text when no brand palette is set).\n\
+         - For Dark Mode surfaces (#111318 / #181B22): use crisp light text #F3F4F6 (>= 14:1), secondary text #CBD5E1 (>= 10:1), and luminous accents (>= 4.5:1 for text/links)."
+    } else {
+        "- Honor the project or brief brand palette on Light/Dark surfaces while ensuring WCAG AA contrast (>= 4.5:1 for primary text, >= 3.5:1 for secondary text, and >= 4.5:1 for link/accent text on dark surfaces)."
+    };
     format!(
         "QC VERIFIER SELF-HEALING PASS (Round 2) for Design Axis {} ({}):\n\
          Original Brief: {user_prompt}\n\n\
@@ -1801,8 +1867,7 @@ fn build_qc_repair_prompt(
          - Fix EVERY violation above while elevating visual polish to Apple / Linear / Figma production UI standards.\n\
          - REMOVE any leaked technical/spec jargon from visible text (NEVER show '--bg-canvas', 'WCAG AA', 'OKLCH', 'Brand Guideline', 'Contrast Ratio', 'Live DOM snapshot', or 'Topology Match' on screen). Replace with authentic end-user product UI content.\n\
          - Include >= 4 crisp inline monoline <svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\"> icons in navigation, toolbar, and cards.\n\
-         - For Light Mode surfaces (#F7F5F0 / #FFFDFC): use deep navy text #081E3A (contrast 15.8:1), secondary text #475569 (>= 6.5:1), Human Blue #0057FF for primary buttons with #FFFFFF text.\n\
-         - For Dark Mode surfaces (#111318 / #181B22): use crisp light text #F3F4F6 (>= 14:1), secondary text #CBD5E1 (>= 10:1), luminous #60A5FA for blue text/links (NEVER dark #0057FF text on dark backgrounds!), and #081E3A dark text on #E89A35 Agent Orange buttons.\n\
+         {palette_repair_note}\n\
          - Ensure single-row non-wrapping desktop topbar at 1440px, box-sizing:border-box, fluid CSS grid/flex with minmax()/flex-wrap, and @media responsive breakpoints.\n\
          - Output ONLY raw repaired HTML5 starting with <!DOCTYPE html><html><head><title>...</title><style>...</style></head><body>...</body></html>. ZERO <meta>, <link>, <script>, inline style=\"\", or on* handlers.\n\n\
          Round 1 HTML to repair:\n{html_excerpt}",
@@ -1834,12 +1899,19 @@ pub fn build_axis_llm_prompt_with_anchor(
         genui,
         brief_anchor,
     );
-    let theme_directive = match axis {
-        DesignAxis::VisualMetaphor => {
-            "Use Calm Night Dark Mode (--bg-canvas: #111318; --bg-surface: #181B22; --bg-elevated: #1F242E; --text-primary: #F3F4F6; --text-secondary: #CBD5E1; --border-default: #2A303C; --action-primary: #60A5FA; --action-agent: #38BDF8). Avoid amber/yellow pill defaults; use crisp cobalt/sky/indigo accents. On solid blue CTA buttons use #0057FF background with #FFFFFF text; for blue text/links/badges on dark surfaces ALWAYS use luminous #60A5FA or #93C5FD. CRAFT MANDATES: (1) All KPI numbers, currency amounts, status badges, and action buttons (e.g., Soát xét & Duyệt) MUST use font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0 so labels never break across lines. (2) Include full domain-authentic content (4+ KPI metrics, interactive filter tabs + data table with 5+ rows, inline geometric <svg> chart, and 1 modal triggered via data-cowok-modal-open=\"detail-modal\" paired with id=\"detail-modal\" data-cowok-modal). (3) Add declarative motion attributes data-cowok-motion=\"reveal-up\", data-cowok-motion=\"stagger\", and data-cowok-motion=\"scale-in\" on hero/cards/KPIs, plus a sticky header/menubar and Back-to-Top link."
+    let is_dashboard = is_dashboard_or_saas_app_intent(user_prompt, brief_anchor);
+    let theme_directive = match (axis, is_dashboard) {
+        (DesignAxis::VisualMetaphor, true) => {
+            "Use Calm Night Dark Mode (--bg-canvas: #111318; --bg-surface: #181B22; --bg-elevated: #1F242E; --text-primary: #F3F4F6; --text-secondary: #CBD5E1; --border-default: #2A303C; --action-primary: #60A5FA; --action-agent: #38BDF8) unless project BRAND_IDENTITY/DESIGN_TOKENS specify custom colors. On solid CTA buttons pair high-contrast ink; for text/links/badges on dark surfaces ALWAYS use luminous accents >= 4.5:1. CRAFT MANDATES: (1) All KPI numbers, currency amounts, status badges, and action buttons MUST use font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0 so labels never break across lines. (2) Include full domain-authentic content (4+ KPI metrics, interactive filter tabs + data table with 5+ rows, inline geometric <svg> chart, and 1 modal triggered via data-cowok-modal-open=\"detail-modal\" paired with id=\"detail-modal\" data-cowok-modal). (3) Add declarative motion attributes data-cowok-motion=\"reveal-up\", data-cowok-motion=\"stagger\", and data-cowok-motion=\"scale-in\" on hero/cards/KPIs, plus a sticky header/menubar and Back-to-Top link."
         }
-        _ => {
-            "Use Warm Paper Light Mode (--bg-canvas: #F7F5F0; --bg-surface: #FFFDFC; --bg-elevated: #F1EDE4; --text-primary: #081E3A; --text-secondary: #475569; --border-default: #E2DDD3; --action-primary: #0057FF; --action-agent: #1D4ED8). Avoid amber/orange button defaults; pair primary #0057FF buttons with #FFFFFF text and secondary outline buttons with #081E3A ink. CRAFT MANDATES: (1) All KPI numbers, currency amounts, status badges, and action buttons (e.g., Soát xét & Duyệt) MUST use font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0 so labels never break across lines. (2) Include full domain-authentic content (4+ KPI metrics, interactive filter tabs + data table with 5+ rows, inline geometric <svg> chart, and 1 modal triggered via data-cowok-modal-open=\"detail-modal\" paired with id=\"detail-modal\" data-cowok-modal). (3) Add declarative motion attributes data-cowok-motion=\"reveal-up\", data-cowok-motion=\"stagger\", and data-cowok-motion=\"scale-in\" on hero/cards/KPIs, plus a sticky header/menubar and Back-to-Top link."
+        (_, true) => {
+            "Use Warm Paper Light Mode (--bg-canvas: #F7F5F0; --bg-surface: #FFFDFC; --bg-elevated: #F1EDE4; --text-primary: #081E3A; --text-secondary: #475569; --border-default: #E2DDD3; --action-primary: #0057FF; --action-agent: #1D4ED8) unless project BRAND_IDENTITY/DESIGN_TOKENS specify custom colors; pair primary buttons with high-contrast text and secondary outline buttons with --text-primary ink. CRAFT MANDATES: (1) All KPI numbers, currency amounts, status badges, and action buttons MUST use font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0 so labels never break across lines. (2) Include full domain-authentic content (4+ KPI metrics, interactive filter tabs + data table with 5+ rows, inline geometric <svg> chart, and 1 modal triggered via data-cowok-modal-open=\"detail-modal\" paired with id=\"detail-modal\" data-cowok-modal). (3) Add declarative motion attributes data-cowok-motion=\"reveal-up\", data-cowok-motion=\"stagger\", and data-cowok-motion=\"scale-in\" on hero/cards/KPIs, plus a sticky header/menubar and Back-to-Top link."
+        }
+        (DesignAxis::VisualMetaphor, false) => {
+            "Honor project BRAND_IDENTITY and DESIGN_TOKENS when provided; otherwise use an expressive dark editorial/showcase palette (--bg-canvas: #111318; --bg-surface: #181B22; --bg-elevated: #1F242E; --text-primary: #F3F4F6; --text-secondary: #CBD5E1; --border-default: #2A303C) with a brief-authentic luminous accent >= 4.5:1 for links and interactive highlights. CRAFT MANDATES: (1) Prioritize bespoke editorial typography, narrative pacing, crisp visual hierarchy, and non-wrapping action buttons/badges (white-space: nowrap; flex-shrink: 0). (2) Include domain-authentic interactive showcase sections, inline geometric <svg> visual/diagram artwork, and 1 modal triggered via data-cowok-modal-open=\"detail-modal\" paired with id=\"detail-modal\" data-cowok-modal. (3) Add declarative motion attributes data-cowok-motion=\"reveal-up\", data-cowok-motion=\"stagger\", and data-cowok-motion=\"scale-in\" on hero/cards, plus a sticky header/menubar and Back-to-Top link."
+        }
+        (_, false) => {
+            "Honor project BRAND_IDENTITY and DESIGN_TOKENS when provided; otherwise use an expressive light editorial/showcase palette (--bg-canvas: #F7F5F0; --bg-surface: #FFFDFC; --bg-elevated: #F1EDE4; --text-primary: #081E3A; --text-secondary: #475569; --border-default: #E2DDD3) with a brief-authentic primary accent meeting WCAG AA contrast (>= 4.5:1 for text, >= 3:1 for UI controls). CRAFT MANDATES: (1) Prioritize bespoke editorial typography, narrative pacing, crisp visual hierarchy, and non-wrapping action buttons/badges (white-space: nowrap; flex-shrink: 0). (2) Include domain-authentic interactive showcase sections, inline geometric <svg> visual/diagram artwork, and 1 modal triggered via data-cowok-modal-open=\"detail-modal\" paired with id=\"detail-modal\" data-cowok-modal. (3) Add declarative motion attributes data-cowok-motion=\"reveal-up\", data-cowok-motion=\"stagger\", and data-cowok-motion=\"scale-in\" on hero/cards, plus a sticky header/menubar and Back-to-Top link."
         }
     };
     format!(
@@ -2452,6 +2524,7 @@ async fn synthesize_llm_tournament_candidates(
         motion_pack_active,
         three_d_pack_active,
         sprite_pack_active,
+        telemetry_skills,
     ) = tokio::task::spawn_blocking(move || {
             let (creds, _) = load_tenant_byok_credentials(&state_for_creds, &tid_for_creds);
             let models = load_tenant_model_registry(&state_for_creds, &tid_for_creds);
@@ -2542,44 +2615,26 @@ async fn synthesize_llm_tournament_candidates(
                     }
                 }
             }
-            if !telemetry_skills.is_empty() && !pid_for_creds.is_empty() {
-                let sess_id = format!("tourn-skills-{}", Uuid::new_v4().simple());
-                let events: Vec<super::support_telemetry::HarnessUsageEventInput> = telemetry_skills
-                    .into_iter()
-                    .map(|(kind, eid)| super::support_telemetry::HarnessUsageEventInput {
-                        tenant_id: tid_for_creds.clone(),
-                        project_id: pid_for_creds.clone(),
-                        session_id: sess_id.clone(),
-                        stage_name: "TOURNAMENT".to_string(),
-                        entity_kind: kind,
-                        entity_id: eid,
-                        visibility_bucket: "official_catalog".to_string(),
-                        jit_hit_kind: "first_try_hit".to_string(),
-                        applied_to_output: 1,
-                        tokens_in: 0,
-                        tokens_out: 0,
-                        cached_tokens: 0,
-                        latency_ms: 0,
-                    })
-                    .collect();
-                super::support_telemetry::record_harness_usage_events_nonblocking(
-                    state_for_creds.registry.pool(),
-                    events,
-                    None,
-                );
-            }
+            let craft_joined = craft_snippets.join("\n\n");
             (
                 creds,
                 models,
-                craft_snippets.join("\n\n"),
+                craft_joined,
                 diagram_pack_active,
                 motion_pack_active,
                 three_d_pack_active,
                 sprite_pack_active,
+                telemetry_skills,
             )
         })
         .await
-        .unwrap_or_else(|_| {
+        .unwrap_or_else(|e| {
+            super::support_telemetry::record_daemon_crash_nonblocking(
+                state.registry.pool(),
+                "TOURNAMENT_PREP_BLOCKING_ERR",
+                "tournament skill prep blocking task panicked",
+                &format!("{e}"),
+            );
             (
                 Vec::new(),
                 Vec::new(),
@@ -2588,6 +2643,7 @@ async fn synthesize_llm_tournament_candidates(
                 false,
                 false,
                 false,
+                Vec::new(),
             )
         });
 
@@ -3209,13 +3265,49 @@ async fn synthesize_llm_tournament_candidates(
         });
     }
 
+    let craft_prompt_tokens = domain::token_budget::count_exact_bpe_tokens(&craft_context) as i64
+        + domain::token_budget::count_exact_bpe_tokens(prompt) as i64;
     let mut html_results = BTreeMap::new();
     let mut qc_results = BTreeMap::new();
+    let mut concat_html = String::new();
     while let Some(joined) = join_set.join_next().await {
         if let Ok(Some((axis, clean_html, qc_audit))) = joined {
+            concat_html.push_str(&clean_html);
             html_results.insert(axis, clean_html);
             qc_results.insert(axis, qc_audit);
         }
+    }
+    if !telemetry_skills.is_empty() && !project_id.trim().is_empty() {
+        let synth_out_tokens = domain::token_budget::count_exact_bpe_tokens(&concat_html) as i64;
+        let sess_id = format!("tourn-skills-{}", Uuid::new_v4().simple());
+        let events: Vec<super::support_telemetry::HarnessUsageEventInput> = telemetry_skills
+            .into_iter()
+            .enumerate()
+            .map(|(idx, (kind, eid))| {
+                let (hit_kind, applied) =
+                    super::support_telemetry::classify_jit_skill_hit(&eid, &concat_html, false);
+                super::support_telemetry::HarnessUsageEventInput {
+                    tenant_id: tenant_id.to_string(),
+                    project_id: project_id.trim().to_string(),
+                    session_id: sess_id.clone(),
+                    stage_name: "TOURNAMENT".to_string(),
+                    entity_kind: kind,
+                    entity_id: eid,
+                    visibility_bucket: "official_catalog".to_string(),
+                    jit_hit_kind: hit_kind.to_string(),
+                    applied_to_output: applied,
+                    tokens_in: if idx == 0 { craft_prompt_tokens } else { 0 },
+                    tokens_out: if idx == 0 { synth_out_tokens } else { 0 },
+                    cached_tokens: 0,
+                    latency_ms: 0,
+                }
+            })
+            .collect();
+        super::support_telemetry::record_harness_usage_events_nonblocking(
+            state.registry.pool(),
+            events,
+            None,
+        );
     }
     (html_results, qc_results, diagram_pack_active)
 }
@@ -3245,6 +3337,8 @@ pub async fn handle_start_tournament(
 
     // Fast-fail input validation BEFORE running Decision Cascade or multi-axis LLM synthesis.
     let trimmed_prompt = req.prompt.trim();
+    let tournament_prompt_tokens =
+        domain::token_budget::count_exact_bpe_tokens(trimmed_prompt) as i64;
     if trimmed_prompt.is_empty() || trimmed_prompt.len() > 4_096 {
         return map_tournament_err(
             TournamentError::InvalidInput("prompt must be 1..=4096 characters".to_string()),
@@ -3645,6 +3739,11 @@ pub async fn handle_start_tournament(
 
     match write_res {
         Ok(Ok(())) => {
+            let tournament_out_tokens: i64 = run_out
+                .variants
+                .iter()
+                .map(|v| domain::token_budget::count_exact_bpe_tokens(&v.html) as i64)
+                .sum();
             record_harness_usage_events_nonblocking(
                 state.registry.pool(),
                 vec![HarnessUsageEventInput {
@@ -3657,8 +3756,8 @@ pub async fn handle_start_tournament(
                     visibility_bucket: classify_visibility_bucket("design_tournament").to_string(),
                     jit_hit_kind: "first_try_hit".to_string(),
                     applied_to_output: 1,
-                    tokens_in: 0,
-                    tokens_out: 0,
+                    tokens_in: tournament_prompt_tokens,
+                    tokens_out: tournament_out_tokens,
                     cached_tokens: 0,
                     latency_ms: run_out.elapsed_ms as i64,
                 }],
@@ -5869,6 +5968,56 @@ body { overflow-x: hidden; background: #fff; }
         assert!(
             !explicit_stripped.contains("style="),
             "got: {explicit_stripped}"
+        );
+    }
+
+    #[test]
+    fn axis_prompt_omits_forced_dashboard_and_blue_on_editorial_website() {
+        let editorial_brief = "Design an editorial showcase website for a Swiss architecture studio with warm stone typography";
+        for axis in DesignAxis::ALL {
+            let prompt = build_axis_llm_prompt_with_anchor(editorial_brief, axis, "", None, None);
+            assert!(
+                !prompt.contains("#0057FF"),
+                "editorial website prompt for {:?} must not force #0057FF: {prompt}",
+                axis
+            );
+            assert!(
+                !prompt.contains("data table with 5+ rows"),
+                "editorial website prompt for {:?} must not force data table with 5+ rows",
+                axis
+            );
+            assert!(
+                !prompt.contains("4+ KPI metrics"),
+                "editorial website prompt for {:?} must not force 4+ KPI metrics",
+                axis
+            );
+        }
+
+        let repair = build_qc_repair_prompt(
+            editorial_brief,
+            DesignAxis::InformationDensity,
+            "<html></html>",
+            &["WCAG AA fail".to_string()],
+        );
+        assert!(
+            !repair.contains("#0057FF") && !repair.contains("#E89A35"),
+            "qc repair prompt for editorial website must not force #0057FF or #E89A35"
+        );
+    }
+
+    #[test]
+    fn axis_prompt_retains_dashboard_mandates_for_saas_dashboard_brief() {
+        let dashboard_brief = "Build a FinTech operations analytics dashboard with approval ledger";
+        let prompt = build_axis_llm_prompt_with_anchor(
+            dashboard_brief,
+            DesignAxis::InformationDensity,
+            "",
+            None,
+            None,
+        );
+        assert!(
+            prompt.contains("4+ KPI metrics, interactive filter tabs + data table with 5+ rows"),
+            "dashboard brief should keep dashboard craft mandates"
         );
     }
 }

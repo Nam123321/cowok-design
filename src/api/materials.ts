@@ -3,6 +3,7 @@
 import { HarnessDaemonApiError, HarnessDaemonTransport } from "./harness-daemon-transport";
 import {
   MaterialVaultSchemas,
+  validatePreV42ParametricPayload,
   type ComponentArchetype,
   type ComponentVariationsRequest,
   type ComponentVariationsResponse,
@@ -10,6 +11,8 @@ import {
   type ExecuteProjectSyncRequest,
   type ExecuteProjectSyncResponse,
   type MaterialsCatalogResponse,
+  type MotionCompileRequest,
+  type MotionCompileResponse,
   type PreviewProjectSyncRequest,
   type PreviewProjectSyncResponse,
   type SaveMaterialResponse,
@@ -26,6 +29,8 @@ const {
   ExecuteProjectSyncRequestSchema,
   ExecuteProjectSyncResponseSchema,
   MaterialsCatalogResponseSchema,
+  MotionCompileRequestSchema,
+  MotionCompileResponseSchema,
   PreviewProjectSyncRequestSchema,
   PreviewProjectSyncResponseSchema,
   SaveMaterialResponseSchema,
@@ -101,6 +106,11 @@ export class MaterialsClient extends HarnessDaemonTransport {
 
   async saveProjectMaterial(input: SaveProjectMaterialRequest): Promise<SaveMaterialResponse> {
     const validated = SaveProjectMaterialRequestSchema.parse(input);
+    const payloadObj = validated.payload ?? validated.payloadJson ?? {};
+    const paramGuard = validatePreV42ParametricPayload(payloadObj);
+    if (!paramGuard.ok) {
+      throw new HarnessDaemonApiError(422, paramGuard.errorCode, paramGuard.message);
+    }
     const wireBody = {
       projectId: validated.projectId,
       slug: validated.slug,
@@ -110,7 +120,7 @@ export class MaterialsClient extends HarnessDaemonTransport {
       materialKind: validated.materialKind,
       fxChannel: validated.fxChannel,
       allowedContexts: validated.allowedContexts,
-      payload: validated.payload ?? validated.payloadJson ?? {},
+      payload: payloadObj,
       ...(validated.sourceFfId ? { sourceFfId: validated.sourceFfId } : {}),
     };
     const res = await this.request("/api/v1/materials/project", SaveMaterialResponseSchema, {
@@ -122,6 +132,11 @@ export class MaterialsClient extends HarnessDaemonTransport {
 
   async saveUserGlobalMaterial(input: SaveUserGlobalMaterialRequest): Promise<SaveMaterialResponse> {
     const validated = SaveUserGlobalMaterialRequestSchema.parse(input);
+    const payloadObj = validated.payload ?? validated.payloadJson ?? {};
+    const paramGuard = validatePreV42ParametricPayload(payloadObj);
+    if (!paramGuard.ok) {
+      throw new HarnessDaemonApiError(422, paramGuard.errorCode, paramGuard.message);
+    }
     const wireBody = {
       slug: validated.slug,
       title: validated.title,
@@ -130,7 +145,7 @@ export class MaterialsClient extends HarnessDaemonTransport {
       materialKind: validated.materialKind,
       fxChannel: validated.fxChannel,
       allowedContexts: validated.allowedContexts,
-      payload: validated.payload ?? validated.payloadJson ?? {},
+      payload: payloadObj,
       ...(validated.sourceProjectId ? { sourceProjectId: validated.sourceProjectId } : {}),
     };
     const res = await this.request("/api/v1/materials/user-global", SaveMaterialResponseSchema, {
@@ -200,6 +215,20 @@ export class MaterialsClient extends HarnessDaemonTransport {
       body: JSON.stringify(wireBody),
     });
     return ExecuteProjectSyncResponseSchema.parse(res);
+  }
+
+  async compileProjectMotion(
+    projectId: string,
+    input: MotionCompileRequest
+  ): Promise<MotionCompileResponse> {
+    const validated = MotionCompileRequestSchema.parse(input);
+    const { projectId: _omitProjectId, ...wireBody } = validated;
+    const path = `/api/v1/projects/${encodeURIComponent(projectId)}/motion/compile`;
+    const res = await this.request(path, MotionCompileResponseSchema, {
+      method: "POST",
+      body: JSON.stringify(wireBody),
+    });
+    return MotionCompileResponseSchema.parse(res);
   }
 }
 

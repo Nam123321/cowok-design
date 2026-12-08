@@ -28,6 +28,9 @@ pub use ssot_ast::*;
 pub mod spec_compiler;
 pub use spec_compiler::*;
 
+pub mod oxc_ffid_indexer;
+pub use oxc_ffid_indexer::*;
+
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }

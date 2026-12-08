@@ -7,3 +7,4 @@
 - **Proactive Commercial & Operational Surfaces (Landing / Pricing / Checkout / Admin / Moderation):**
 - **Measurable KPIs & Explicit Non-Goals:**
 - **Epistemic Provenance (`Confirmed | Inferred | Missing`):**
+- **Backward-Compatibility Alias:** Legacy alias for Tier-1 `PROJECT_CONTEXT.md`.

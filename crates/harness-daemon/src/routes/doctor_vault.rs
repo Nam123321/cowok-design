@@ -259,6 +259,14 @@ fn extract_model_numeric_version(lower: &str) -> (u32, u32) {
         if !first_ch.is_ascii_digit() {
             continue;
         }
+        // Ignore calendar date segments (e.g., `-05-2026`, `-09-2026`) so date-stamped preview IDs
+        // never masquerade as major semver numbers above real Gemini 3.x / 4.x models.
+        if !trimmed.contains('.')
+            && ((trimmed.len() == 2 && trimmed.starts_with('0'))
+                || (trimmed.len() == 4 && trimmed.parse::<u32>().is_ok_and(|y| y >= 2020)))
+        {
+            continue;
+        }
         let mut parts = trimmed.split('.');
         let major = parts
             .next()
@@ -280,10 +288,22 @@ fn extract_model_numeric_version(lower: &str) -> (u32, u32) {
 
 fn gemini_model_sort_key(
     model_id: &str,
-) -> (std::cmp::Reverse<u32>, std::cmp::Reverse<u32>, String) {
+) -> (u8, std::cmp::Reverse<u32>, std::cmp::Reverse<u32>, String) {
     let lower = model_id.to_ascii_lowercase();
+    let family_rank = if lower.starts_with("gemini-") {
+        0
+    } else if lower.starts_with("gemma-") {
+        1
+    } else {
+        2
+    };
     let (major, minor) = extract_model_numeric_version(&lower);
-    (std::cmp::Reverse(major), std::cmp::Reverse(minor), lower)
+    (
+        family_rank,
+        std::cmp::Reverse(major),
+        std::cmp::Reverse(minor),
+        lower,
+    )
 }
 
 pub(crate) fn parse_live_models_pages(
@@ -2136,5 +2156,47 @@ pub(crate) fn run_argv_only_command_bounded_pub(
             }
             Err(e) => return Err(format!("Wait error: {e}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_live_models_pages;
+
+    #[test]
+    fn ut_parse_live_models_pages_ranks_real_gemini_ahead_of_antigravity_preview() {
+        let payload = serde_json::json!({
+            "models": [
+                {
+                    "name": "models/antigravity-preview-05-2026",
+                    "displayName": "Antigravity Agent Preview",
+                    "supportedGenerationMethods": ["generateContent"]
+                },
+                {
+                    "name": "models/antigravity-preview-09-2026",
+                    "displayName": "Antigravity Agent Preview",
+                    "supportedGenerationMethods": ["generateContent"]
+                },
+                {
+                    "name": "models/gemini-2.5-flash",
+                    "displayName": "Gemini 2.5 Flash",
+                    "supportedGenerationMethods": ["generateContent"]
+                },
+                {
+                    "name": "models/gemini-3.1-pro-preview",
+                    "displayName": "Gemini 3.1 Pro Preview",
+                    "supportedGenerationMethods": ["generateContent"]
+                }
+            ]
+        })
+        .to_string();
+        let models = parse_live_models_pages("gemini", &[payload]);
+        assert!(!models.is_empty());
+        assert_eq!(models[0].id, "gemini:gemini-3.1-pro-preview");
+        assert!(models[0].recommended);
+        assert!(models
+            .iter()
+            .filter(|m| m.id.contains("antigravity-preview"))
+            .all(|m| !m.recommended));
     }
 }

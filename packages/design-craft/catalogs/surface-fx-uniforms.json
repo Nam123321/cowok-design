@@ -1,0 +1,284 @@
+{
+  "schemaVersion": "1.1",
+  "purpose": "Clean-room MIT surface, WebGL2 GLSL shader, Canvas 2D, and Three.js TSL procedural uniform contracts decoupled from proprietary CDNs.",
+  "pixelBudgetMax": 1800000,
+  "webglBudgetPolicy": {
+    "preferredArchitecture": "single-shared-context-scissor-or-r3f-view",
+    "fallbackArchitecture": "viewport-virtualized-intersection-observer",
+    "workbenchPaneReferenceBudget": 2,
+    "normativeScope": "non-normative-internal-workbench-reference",
+    "note": "The value 2 is strictly a non-normative internal workbench pane reference. Generated sites and multi-card galleries should share a single WebGL context via gl.setScissor/gl.setViewport or R3F <View>, or virtualize active contexts via IntersectionObserver.",
+    "deprecatedAlias": "maxWebGlContexts"
+  },
+  "maxWebGlContexts": 2,
+  "maxWebGlContextsNote": "Deprecated reference alias for webglBudgetPolicy.workbenchPaneReferenceBudget (non-normative internal workbench reference).",
+  "requiresImgFallback": true,
+  "families": [
+    "atmospheric-mesh-gradient",
+    "optical-material",
+    "kinetic-data-tech",
+    "3d-hero-primitives"
+  ],
+  "items": [
+    {
+      "id": "lens-refraction-card",
+      "family": "optical-material",
+      "license": "MIT",
+      "fxChannel": "hover",
+      "engine": "css",
+      "contextBudgetCost": 0,
+      "pixelBudgetMax": 1800000,
+      "requiresImgFallback": true,
+      "paramSpecs": [
+        { "key": "k", "labelKey": "editPlane.fx.params.intensity", "min": 0, "max": 1, "step": 0.05, "default": 0.55, "unit": "", "cssVar": "--cowok-fx-intensity", "tier": "core" },
+        { "key": "p1", "labelKey": "editPlane.fx.params.blurRadius", "min": 4, "max": 40, "step": 2, "default": 18, "unit": "px", "cssVar": "--cowok-fx-blur", "tier": "core" },
+        { "key": "p2", "labelKey": "editPlane.fx.params.specular", "min": 0, "max": 1, "step": 0.05, "default": 0.35, "unit": "", "cssVar": "--cowok-fx-specular", "tier": "core" }
+      ],
+      "hoverModes": ["none", "loupe", "spotlight", "reveal", "follow"],
+      "ambientModes": ["none", "breathe", "shimmer"]
+    },
+    {
+      "id": "ascii-glyph-matrix",
+      "family": "kinetic-data-tech",
+      "license": "MIT",
+      "fxChannel": "ambient_particles_3d",
+      "engine": "webgl2",
+      "contextBudgetCost": 1,
+      "pixelBudgetMax": 1800000,
+      "requiresImgFallback": true,
+      "glslFragment": "#version 300 es\nprecision highp float;\nin vec2 vUv;\nout vec4 fragColor;\nuniform float uTime;\nuniform float uIntensity;\nuniform float uDensity;\nuniform float uEdgeBoost;\nuniform vec3 uPrimary;\nuniform vec3 uAccent;\nvoid main() {\n  vec2 cell = floor(vUv * uDensity);\n  vec2 local = fract(vUv * uDensity) - 0.5;\n  float h = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453 + uTime * 0.35);\n  float ring = smoothstep(0.42, 0.12 + uEdgeBoost * 0.18, length(local));\n  float glyph = step(0.35, h) * ring * uIntensity;\n  vec3 col = mix(uPrimary * 0.14, uAccent, glyph);\n  fragColor = vec4(col, 1.0);\n}",
+      "threeTslSnippet": "const cell = floor(uv().mul(uDensity)); const glyph = step(0.35, hash(cell.add(time.mul(0.35)))).mul(uIntensity); return mix(uPrimary.mul(0.14), uAccent, glyph);",
+      "paramSpecs": [
+        { "key": "k", "labelKey": "editPlane.fx.params.intensity", "min": 0, "max": 1, "step": 0.05, "default": 0.85, "unit": "", "cssVar": "--cowok-fx-intensity", "tier": "core" },
+        { "key": "p1", "labelKey": "editPlane.fx.params.density", "min": 40, "max": 180, "step": 10, "default": 110, "unit": "", "cssVar": "--cowok-fx-density", "tier": "core" },
+        { "key": "p2", "labelKey": "editPlane.fx.params.edgeBoost", "min": 0, "max": 1, "step": 0.05, "default": 0.25, "unit": "", "cssVar": "--cowok-fx-edge", "tier": "core" }
+      ],
+      "hoverModes": ["none", "spotlight", "reveal", "decode", "repel"],
+      "ambientModes": ["none", "shimmer", "scan", "wave"]
+    },
+    {
+      "id": "depth-relight-cursor",
+      "family": "optical-material",
+      "license": "MIT",
+      "fxChannel": "hover",
+      "engine": "webgl1",
+      "contextBudgetCost": 1,
+      "pixelBudgetMax": 1800000,
+      "requiresImgFallback": true,
+      "glslFragment": "precision mediump float;\nvarying vec2 vUv;\nuniform vec2 uPointer;\nuniform float uIntensity;\nuniform float uRadius;\nuniform float uRelief;\nuniform float uAmbient;\nuniform vec3 uPrimary;\nuniform vec3 uAccent;\nvoid main() {\n  float h = sin(vUv.x * 12.0) * cos(vUv.y * 12.0) * 0.5 + 0.5;\n  vec3 n = normalize(vec3((h - 0.5) * uRelief, (0.5 - h) * uRelief, 1.0));\n  vec3 l = normalize(vec3(uPointer - vUv, 0.35));\n  float atten = smoothstep(uRadius, 0.0, length(uPointer - vUv));\n  float diff = max(dot(n, l), 0.0) * atten * uIntensity;\n  vec3 col = uPrimary * uAmbient + uAccent * diff;\n  gl_FragColor = vec4(col, 1.0);\n}",
+      "threeTslSnippet": "const atten = smoothstep(uRadius, 0.0, length(uPointer.sub(uv()))); const diff = max(dot(normalLocal, lightDir), 0.0).mul(atten).mul(uIntensity); return uPrimary.mul(uAmbient).add(uAccent.mul(diff));",
+      "paramSpecs": [
+        { "key": "k", "labelKey": "editPlane.fx.params.intensity", "min": 0, "max": 4, "step": 0.1, "default": 1.6, "unit": "", "cssVar": "--cowok-fx-intensity", "tier": "core" },
+        { "key": "p1", "labelKey": "editPlane.fx.params.lightRadius", "min": 0.15, "max": 1.5, "step": 0.05, "default": 0.65, "unit": "", "cssVar": "--cowok-fx-radius", "tier": "core" },
+        { "key": "p2", "labelKey": "editPlane.fx.params.relief", "min": 0, "max": 2, "step": 0.1, "default": 0.9, "unit": "", "cssVar": "--cowok-fx-relief", "tier": "core" },
+        { "key": "p3", "labelKey": "editPlane.fx.params.ambient", "min": 0, "max": 1, "step": 0.05, "default": 0.3, "unit": "", "cssVar": "--cowok-fx-ambient", "tier": "advanced" }
+      ],
+      "hoverModes": ["none", "follow", "spotlight"],
+      "ambientModes": ["none", "drift"]
+    },
+    {
+      "id": "canvas-destination-out-wipe",
+      "family": "kinetic-data-tech",
+      "license": "MIT",
+      "fxChannel": "entrance",
+      "engine": "canvas2d",
+      "contextBudgetCost": 0,
+      "pixelBudgetMax": 1800000,
+      "requiresImgFallback": true,
+      "paramSpecs": [
+        { "key": "k", "labelKey": "editPlane.fx.params.intensity", "min": 0, "max": 1, "step": 0.05, "default": 1.0, "unit": "", "cssVar": "--cowok-fx-intensity", "tier": "core" },
+        { "key": "p1", "labelKey": "editPlane.fx.params.duration", "min": 300, "max": 3000, "step": 50, "default": 1200, "unit": "ms", "cssVar": "--cowok-fx-dur", "tier": "core" },
+        { "key": "p2", "labelKey": "editPlane.fx.params.brushWidth", "min": 12, "max": 120, "step": 4, "default": 48, "unit": "px", "cssVar": "--cowok-fx-brush", "tier": "core" },
+        { "key": "p3", "labelKey": "editPlane.fx.params.resolutionScale", "min": 0.25, "max": 1.0, "step": 0.05, "default": 0.5, "unit": "", "cssVar": "--cowok-fx-res", "tier": "advanced" }
+      ],
+      "hoverModes": ["none", "wipe"],
+      "ambientModes": ["none"]
+    },
+    {
+      "id": "aurora-silk-mesh",
+      "family": "atmospheric-mesh-gradient",
+      "license": "MIT",
+      "fxChannel": "ambient_particles_3d",
+      "engine": "webgl2",
+      "contextBudgetCost": 1,
+      "pixelBudgetMax": 1800000,
+      "requiresImgFallback": true,
+      "glslFragment": "#version 300 es\nprecision highp float;\nin vec2 vUv;\nout vec4 fragColor;\nuniform float uTime;\nuniform float uIntensity;\nuniform float uFlowSpeed;\nuniform float uFoldScale;\nuniform vec3 uPrimary;\nuniform vec3 uAccent;\nvoid main() {\n  float t = uTime * uFlowSpeed;\n  float wave = sin(vUv.x * uFoldScale + t) * cos(vUv.y * (uFoldScale * 0.7) - t * 0.6);\n  float ribbon = smoothstep(-0.35, 0.75, wave + (vUv.y - 0.5) * 0.9);\n  vec3 col = mix(uPrimary, uAccent, clamp(ribbon * uIntensity, 0.0, 1.0));\n  fragColor = vec4(col, 1.0);\n}",
+      "threeTslSnippet": "const wave = sin(uv().x.mul(uFoldScale).add(time.mul(uFlowSpeed))).mul(cos(uv().y.mul(uFoldScale.mul(0.7)).sub(time.mul(0.6)))); return mix(uPrimary, uAccent, clamp(smoothstep(-0.35, 0.75, wave).mul(uIntensity), 0.0, 1.0));",
+      "paramSpecs": [
+        { "key": "k", "labelKey": "editPlane.fx.params.intensity", "min": 0, "max": 1, "step": 0.05, "default": 0.75, "unit": "", "cssVar": "--cowok-fx-intensity", "tier": "core" },
+        { "key": "p1", "labelKey": "editPlane.fx.params.flowSpeed", "min": 0.1, "max": 2.5, "step": 0.05, "default": 0.65, "unit": "", "cssVar": "--cowok-fx-speed", "tier": "core" },
+        { "key": "p2", "labelKey": "editPlane.fx.params.foldScale", "min": 1.5, "max": 10.0, "step": 0.5, "default": 4.5, "unit": "", "cssVar": "--cowok-fx-scale", "tier": "core" }
+      ],
+      "hoverModes": ["none", "follow"],
+      "ambientModes": ["none", "drift", "wave"]
+    },
+    {
+      "id": "nebula-domain-warp",
+      "family": "atmospheric-mesh-gradient",
+      "license": "MIT",
+      "fxChannel": "ambient_particles_3d",
+      "engine": "webgl2",
+      "contextBudgetCost": 1,
+      "pixelBudgetMax": 1800000,
+      "requiresImgFallback": true,
+      "glslFragment": "#version 300 es\nprecision highp float;\nin vec2 vUv;\nout vec4 fragColor;\nuniform float uTime;\nuniform float uIntensity;\nuniform float uWarpAmount;\nuniform float uTurbulence;\nuniform vec3 uPrimary;\nuniform vec3 uAccent;\nfloat fbm(vec2 p) {\n  float v = 0.0;\n  float a = 0.5;\n  for (int i = 0; i < 4; i++) {\n    v += a * (sin(p.x) * cos(p.y));\n    p = p * 2.02 + vec2(1.7, 9.2);\n    a *= 0.5;\n  }\n  return v * 0.5 + 0.5;\n}\nvoid main() {\n  vec2 q = vUv * uTurbulence;\n  vec2 w = vec2(fbm(q + uTime * 0.18), fbm(q + vec2(4.1, 2.3) - uTime * 0.14));\n  float d = fbm(q + w * uWarpAmount);\n  vec3 col = mix(uPrimary * 0.35, uAccent, clamp(d * uIntensity, 0.0, 1.0));\n  fragColor = vec4(col, 1.0);\n}",
+      "threeTslSnippet": "const q = uv().mul(uTurbulence); const w = vec2(mx_noise_float(q.add(time.mul(0.18))), mx_noise_float(q.add(vec2(4.1, 2.3)))); return mix(uPrimary.mul(0.35), uAccent, clamp(mx_noise_float(q.add(w.mul(uWarpAmount))).mul(uIntensity), 0.0, 1.0));",
+      "paramSpecs": [
+        { "key": "k", "labelKey": "editPlane.fx.params.intensity", "min": 0, "max": 1, "step": 0.05, "default": 0.8, "unit": "", "cssVar": "--cowok-fx-intensity", "tier": "core" },
+        { "key": "p1", "labelKey": "editPlane.fx.params.warpAmount", "min": 0.2, "max": 3.0, "step": 0.1, "default": 1.4, "unit": "", "cssVar": "--cowok-fx-warp", "tier": "core" },
+        { "key": "p2", "labelKey": "editPlane.fx.params.turbulence", "min": 1.0, "max": 8.0, "step": 0.5, "default": 3.5, "unit": "", "cssVar": "--cowok-fx-turb", "tier": "core" }
+      ],
+      "hoverModes": ["none", "follow"],
+      "ambientModes": ["none", "drift", "shimmer"]
+    },
+    {
+      "id": "thermal-iridescent-field",
+      "family": "atmospheric-mesh-gradient",
+      "license": "MIT",
+      "fxChannel": "ambient_particles_3d",
+      "engine": "webgl2",
+      "contextBudgetCost": 1,
+      "pixelBudgetMax": 1800000,
+      "requiresImgFallback": true,
+      "glslFragment": "#version 300 es\nprecision highp float;\nin vec2 vUv;\nout vec4 fragColor;\nuniform float uTime;\nuniform float uIntensity;\nuniform float uSpectrumShift;\nuniform float uContourDensity;\nuniform vec3 uPrimary;\nuniform vec3 uAccent;\nvoid main() {\n  float field = sin(vUv.x * uContourDensity + uTime * 0.4) + cos(vUv.y * uContourDensity - uTime * 0.3);\n  float phase = 0.5 + 0.5 * sin(field * 1.8 + uSpectrumShift);\n  vec3 iridescent = 0.5 + 0.5 * cos(6.28318 * (phase + vec3(0.0, 0.33, 0.67)));\n  vec3 base = mix(uPrimary, uAccent, phase);\n  vec3 col = mix(base, iridescent, 0.45 * uIntensity);\n  fragColor = vec4(col, 1.0);\n}",
+      "threeTslSnippet": "const field = sin(uv().x.mul(uContourDensity).add(time.mul(0.4))).add(cos(uv().y.mul(uContourDensity).sub(time.mul(0.3)))); const phase = sin(field.mul(1.8).add(uSpectrumShift)).mul(0.5).add(0.5); return mix(uPrimary, uAccent, phase);",
+      "paramSpecs": [
+        { "key": "k", "labelKey": "editPlane.fx.params.intensity", "min": 0, "max": 1, "step": 0.05, "default": 0.7, "unit": "", "cssVar": "--cowok-fx-intensity", "tier": "core" },
+        { "key": "p1", "labelKey": "editPlane.fx.params.spectrumShift", "min": 0, "max": 6.28, "step": 0.1, "default": 1.2, "unit": "rad", "cssVar": "--cowok-fx-shift", "tier": "core" },
+        { "key": "p2", "labelKey": "editPlane.fx.params.contourDensity", "min": 2, "max": 14, "step": 0.5, "default": 5.5, "unit": "", "cssVar": "--cowok-fx-density", "tier": "core" }
+      ],
+      "hoverModes": ["none", "spotlight"],
+      "ambientModes": ["none", "shimmer", "wave"]
+    },
+    {
+      "id": "chromatic-caustics-glass",
+      "family": "optical-material",
+      "license": "MIT",
+      "fxChannel": "hover",
+      "engine": "webgl2",
+      "contextBudgetCost": 1,
+      "pixelBudgetMax": 1800000,
+      "requiresImgFallback": true,
+      "glslFragment": "#version 300 es\nprecision highp float;\nin vec2 vUv;\nout vec4 fragColor;\nuniform float uTime;\nuniform vec2 uPointer;\nuniform float uIntensity;\nuniform float uDispersion;\nuniform float uIor;\nuniform vec3 uPrimary;\nuniform vec3 uAccent;\nvoid main() {\n  vec2 delta = vUv - uPointer;\n  float dist = length(delta);\n  float caustic = pow(max(0.0, 1.0 - dist * uIor), 2.5);\n  float r = caustic * (1.0 + uDispersion * 0.4);\n  float g = caustic;\n  float b = caustic * (1.0 - uDispersion * 0.35 + 0.15 * sin(uTime + dist * 16.0));\n  vec3 col = mix(uPrimary * 0.18, uAccent * vec3(r, g, b) + uPrimary * 0.35, clamp(caustic * uIntensity, 0.0, 1.0));\n  fragColor = vec4(col, 1.0);\n}",
+      "threeTslSnippet": "const dist = length(uv().sub(uPointer)); const caustic = pow(max(0.0, float(1.0).sub(dist.mul(uIor))), 2.5); return mix(uPrimary.mul(0.18), uAccent.mul(caustic), clamp(caustic.mul(uIntensity), 0.0, 1.0));",
+      "paramSpecs": [
+        { "key": "k", "labelKey": "editPlane.fx.params.intensity", "min": 0, "max": 1, "step": 0.05, "default": 0.85, "unit": "", "cssVar": "--cowok-fx-intensity", "tier": "core" },
+        { "key": "p1", "labelKey": "editPlane.fx.params.dispersion", "min": 0, "max": 1, "step": 0.05, "default": 0.45, "unit": "", "cssVar": "--cowok-fx-dispersion", "tier": "core" },
+        { "key": "p2", "labelKey": "editPlane.fx.params.ior", "min": 1.0, "max": 2.4, "step": 0.05, "default": 1.45, "unit": "", "cssVar": "--cowok-fx-ior", "tier": "core" }
+      ],
+      "hoverModes": ["none", "follow", "loupe"],
+      "ambientModes": ["none", "shimmer"]
+    },
+    {
+      "id": "anisotropic-brushed-foil",
+      "family": "optical-material",
+      "license": "MIT",
+      "fxChannel": "hover",
+      "engine": "webgl2",
+      "contextBudgetCost": 1,
+      "pixelBudgetMax": 1800000,
+      "requiresImgFallback": true,
+      "glslFragment": "#version 300 es\nprecision highp float;\nin vec2 vUv;\nout vec4 fragColor;\nuniform vec2 uPointer;\nuniform float uIntensity;\nuniform float uGrainFreq;\nuniform float uSheenSharpness;\nuniform vec3 uPrimary;\nuniform vec3 uAccent;\nvoid main() {\n  float streaks = fract(sin(floor(vUv.y * uGrainFreq) * 78.233) * 43758.5453);\n  float angle = atan(vUv.y - uPointer.y, vUv.x - uPointer.x);\n  float sheen = pow(0.5 + 0.5 * cos(angle * 2.0), uSheenSharpness);\n  vec3 col = mix(uPrimary * (0.28 + streaks * 0.14), uAccent, clamp(sheen * uIntensity, 0.0, 1.0));\n  fragColor = vec4(col, 1.0);\n}",
+      "threeTslSnippet": "const angle = atan2(uv().y.sub(uPointer.y), uv().x.sub(uPointer.x)); const sheen = pow(cos(angle.mul(2.0)).mul(0.5).add(0.5), uSheenSharpness); return mix(uPrimary.mul(0.32), uAccent, clamp(sheen.mul(uIntensity), 0.0, 1.0));",
+      "paramSpecs": [
+        { "key": "k", "labelKey": "editPlane.fx.params.intensity", "min": 0, "max": 1, "step": 0.05, "default": 0.7, "unit": "", "cssVar": "--cowok-fx-intensity", "tier": "core" },
+        { "key": "p1", "labelKey": "editPlane.fx.params.grainFreq", "min": 40, "max": 320, "step": 20, "default": 160, "unit": "", "cssVar": "--cowok-fx-grain", "tier": "core" },
+        { "key": "p2", "labelKey": "editPlane.fx.params.sheenSharpness", "min": 1, "max": 12, "step": 0.5, "default": 4.0, "unit": "", "cssVar": "--cowok-fx-sheen", "tier": "core" }
+      ],
+      "hoverModes": ["none", "follow", "spotlight"],
+      "ambientModes": ["none", "shimmer"]
+    },
+    {
+      "id": "sdf-metaball-telemetry",
+      "family": "kinetic-data-tech",
+      "license": "MIT",
+      "fxChannel": "ambient_particles_3d",
+      "engine": "webgl2",
+      "contextBudgetCost": 1,
+      "pixelBudgetMax": 1800000,
+      "requiresImgFallback": true,
+      "glslFragment": "#version 300 es\nprecision highp float;\nin vec2 vUv;\nout vec4 fragColor;\nuniform float uTime;\nuniform float uIntensity;\nuniform float uSmoothK;\nuniform float uOrbScale;\nuniform vec3 uPrimary;\nuniform vec3 uAccent;\nfloat smin(float a, float b, float k) {\n  float h = max(k - abs(a - b), 0.0) / max(k, 0.001);\n  return min(a, b) - h * h * k * 0.25;\n}\nvoid main() {\n  vec2 p = vUv - 0.5;\n  vec2 c1 = vec2(sin(uTime * 0.8) * 0.18, cos(uTime * 0.6) * 0.12);\n  vec2 c2 = vec2(-cos(uTime * 0.7) * 0.18, sin(uTime * 0.9) * 0.12);\n  float d = smin(length(p - c1) - uOrbScale, length(p - c2) - uOrbScale * 0.85, uSmoothK);\n  float mask = smoothstep(0.02, -0.02, d) * uIntensity;\n  vec3 col = mix(uPrimary * 0.16, uAccent, mask);\n  fragColor = vec4(col, 1.0);\n}",
+      "threeTslSnippet": "const p = uv().sub(0.5); const d1 = length(p.sub(c1)).sub(uOrbScale); const d2 = length(p.sub(c2)).sub(uOrbScale.mul(0.85)); return mix(uPrimary.mul(0.16), uAccent, smoothstep(0.02, -0.02, min(d1, d2)).mul(uIntensity));",
+      "paramSpecs": [
+        { "key": "k", "labelKey": "editPlane.fx.params.intensity", "min": 0, "max": 1, "step": 0.05, "default": 0.9, "unit": "", "cssVar": "--cowok-fx-intensity", "tier": "core" },
+        { "key": "p1", "labelKey": "editPlane.fx.params.smoothK", "min": 0.02, "max": 0.35, "step": 0.02, "default": 0.14, "unit": "", "cssVar": "--cowok-fx-smooth", "tier": "core" },
+        { "key": "p2", "labelKey": "editPlane.fx.params.orbScale", "min": 0.06, "max": 0.28, "step": 0.02, "default": 0.14, "unit": "", "cssVar": "--cowok-fx-scale", "tier": "core" }
+      ],
+      "hoverModes": ["none", "repel", "follow"],
+      "ambientModes": ["none", "drift", "wave"]
+    },
+    {
+      "id": "kinetic-torus-wireframe",
+      "family": "3d-hero-primitives",
+      "license": "MIT",
+      "fxChannel": "ambient_particles_3d",
+      "engine": "three-webgl2",
+      "contextBudgetCost": 1,
+      "pixelBudgetMax": 1800000,
+      "requiresImgFallback": true,
+      "glslFragment": "#version 300 es\nprecision highp float;\nin vec2 vUv;\nout vec4 fragColor;\nuniform float uTime;\nuniform float uIntensity;\nuniform float uTubeRadius;\nuniform float uWireDensity;\nuniform vec3 uPrimary;\nuniform vec3 uAccent;\nvoid main() {\n  vec2 p = (vUv - 0.5) * 2.2;\n  float r = length(p);\n  float ring = abs(r - 0.65) - uTubeRadius;\n  float angle = atan(p.y, p.x) + uTime * 0.6;\n  float wire = smoothstep(0.28, 0.0, abs(ring)) * (0.5 + 0.5 * sin(angle * uWireDensity));\n  vec3 col = mix(uPrimary * 0.15, uAccent, clamp(wire * uIntensity, 0.0, 1.0));\n  fragColor = vec4(col, 1.0);\n}",
+      "threeTslSnippet": "const geo = new THREE.TorusGeometry(0.65, uTubeRadius, 16, Math.round(uWireDensity)); const mat = new THREE.MeshBasicMaterial({ color: uAccent, wireframe: true });",
+      "paramSpecs": [
+        { "key": "k", "labelKey": "editPlane.fx.params.intensity", "min": 0, "max": 1, "step": 0.05, "default": 0.85, "unit": "", "cssVar": "--cowok-fx-intensity", "tier": "core" },
+        { "key": "p1", "labelKey": "editPlane.fx.params.tubeRadius", "min": 0.06, "max": 0.35, "step": 0.02, "default": 0.18, "unit": "", "cssVar": "--cowok-fx-tube", "tier": "core" },
+        { "key": "p2", "labelKey": "editPlane.fx.params.wireDensity", "min": 8, "max": 48, "step": 4, "default": 24, "unit": "", "cssVar": "--cowok-fx-density", "tier": "core" }
+      ],
+      "hoverModes": ["none", "follow"],
+      "ambientModes": ["none", "drift", "scan"]
+    },
+    {
+      "id": "faceted-prism-orbit",
+      "family": "3d-hero-primitives",
+      "license": "MIT",
+      "fxChannel": "hover",
+      "engine": "three-webgl2",
+      "contextBudgetCost": 1,
+      "pixelBudgetMax": 1800000,
+      "requiresImgFallback": true,
+      "glslFragment": "#version 300 es\nprecision highp float;\nin vec2 vUv;\nout vec4 fragColor;\nuniform float uTime;\nuniform vec2 uPointer;\nuniform float uIntensity;\nuniform float uFacetCount;\nuniform float uOrbitSpeed;\nuniform vec3 uPrimary;\nuniform vec3 uAccent;\nvoid main() {\n  vec2 p = (vUv - 0.5) * 2.0;\n  float a = atan(p.y, p.x) + uTime * uOrbitSpeed + (uPointer.x - 0.5) * 1.5;\n  float seg = 6.28318 / max(3.0, uFacetCount);\n  float d = cos(floor(0.5 + a / seg) * seg - a) * length(p);\n  float facet = smoothstep(0.58, 0.54, d) * (0.55 + 0.45 * cos(floor(0.5 + a / seg)));\n  vec3 col = mix(uPrimary * 0.18, uAccent, clamp(facet * uIntensity, 0.0, 1.0));\n  fragColor = vec4(col, 1.0);\n}",
+      "threeTslSnippet": "const geo = new THREE.IcosahedronGeometry(0.65, 0); const mat = new THREE.MeshStandardMaterial({ color: uAccent, flatShading: true, roughness: 0.28, metalness: 0.35 });",
+      "paramSpecs": [
+        { "key": "k", "labelKey": "editPlane.fx.params.intensity", "min": 0, "max": 1, "step": 0.05, "default": 0.9, "unit": "", "cssVar": "--cowok-fx-intensity", "tier": "core" },
+        { "key": "p1", "labelKey": "editPlane.fx.params.facetCount", "min": 3, "max": 12, "step": 1, "default": 6, "unit": "", "cssVar": "--cowok-fx-facets", "tier": "core" },
+        { "key": "p2", "labelKey": "editPlane.fx.params.orbitSpeed", "min": 0, "max": 2.5, "step": 0.1, "default": 0.7, "unit": "", "cssVar": "--cowok-fx-speed", "tier": "core" }
+      ],
+      "hoverModes": ["none", "follow", "spotlight"],
+      "ambientModes": ["none", "drift", "shimmer"]
+    }
+  ],
+  "curatedLooks": [
+    {
+      "id": "frosted-editorial-lens",
+      "harmonyCount": 2,
+      "layers": [
+        { "fxId": "lens-refraction-card", "over": { "k": 0.55, "p1": 18 } },
+        { "fxId": "text-char-blur-reveal", "over": { "p1": 600 } }
+      ]
+    },
+    {
+      "id": "depth-lit-hardware-hero",
+      "harmonyCount": 2,
+      "layers": [
+        { "fxId": "depth-relight-cursor", "over": { "k": 1.8, "p1": 0.7 } },
+        { "fxId": "reveal-up", "over": { "p1": 480 } }
+      ]
+    },
+    {
+      "id": "technical-blueprint-ascii",
+      "harmonyCount": 2,
+      "layers": [
+        { "fxId": "ascii-glyph-matrix", "over": { "k": 0.8, "p1": 96 } },
+        { "fxId": "mask-gradient-sweep", "over": { "p1": 640 } }
+      ]
+    },
+    {
+      "id": "aurora-kinetic-prism",
+      "harmonyCount": 2,
+      "layers": [
+        { "fxId": "aurora-silk-mesh", "over": { "k": 0.75, "p1": 0.65 } },
+        { "fxId": "faceted-prism-orbit", "over": { "k": 0.9, "p1": 6 } }
+      ]
+    }
+  ]
+}

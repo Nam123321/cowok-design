@@ -100,7 +100,9 @@ export class BrandAssetsApiClient extends HarnessDaemonTransport {
     signal?: AbortSignal
   ): Promise<CompileSpecConstraintsResponse> {
     const wireModes = toWireDeclaredModes(options.declaredModes);
-    const payload = wireModes ? { projectId, declaredModes: wireModes } : { projectId };
+    const payload: Record<string, unknown> = { projectId };
+    if (wireModes) payload.declaredModes = wireModes;
+    if (typeof options.forceRecompile === "boolean") payload.forceRecompile = options.forceRecompile;
     const raw = await this.request(
       "/api/v1/constraints/compile-from-spec",
       z.unknown(),

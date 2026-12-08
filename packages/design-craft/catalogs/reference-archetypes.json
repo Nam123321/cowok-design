@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.0",
-  "purpose": "Offline Design-Only fallback archetypes used when optional upstream REA is not installed or network extraction is disabled.",
+  "schemaVersion": "1.1",
+  "purpose": "Multi-disciplinary Aesthetic Atlas and curated clean-room inspiration sources for online prior-art research and offline Design-Only fallback.",
   "upstreamPeerId": "rea-upstream",
   "archetypes": [
     {
@@ -118,6 +118,306 @@
         "external corporate templates or logos",
         "copyrighted slide stock visuals"
       ]
+    },
+    {
+      "id": "atmospheric-observatory",
+      "label": "Atmospheric Architectural Showcase",
+      "density": "immersive",
+      "visualGrammar": {
+        "borderStyle": "edge-to-edge bleed with hairline translucent glass HUD chrome",
+        "radiusPx": 16,
+        "baseHue": 215,
+        "accentChroma": 0.13,
+        "typographyPair": {
+          "display": "Instrument Sans, system-ui, sans-serif",
+          "body": "Instrument Sans, system-ui, sans-serif",
+          "mono": "IBM Plex Mono, ui-monospace, monospace"
+        }
+      },
+      "lightingAndAtmosphere": {
+        "keyLight": "overcast natural sky luminance with grazing edge specular highlights",
+        "depthContrast": "crisp foreground optical refraction over soft aerial backdrop perspective",
+        "scrimDiscipline": "bottom edge gradient scrim protecting foreground legibility without opaque topbar boxing"
+      },
+      "kineticGrammar": {
+        "environmentLayer": "continuous multi-octave ambient micro-motion across natural planes (water swell, fog drift, sky luminance)",
+        "focalLayer": "calibrated establishing-shot scale cue (~8-12% frame height) with gentle secondary inertia",
+        "interactiveLayer": "direct surface manipulation (wipe, thermal thaw, scrub) settling with ease-out damping"
+      },
+      "keep": [
+        "100dvh full-bleed viewport opening with floating borderless chrome",
+        "3-layer depth & kinetic separation (environment / focal object / foreground FX)",
+        "editorial gallery continuation below the fold with concentric data containers"
+      ],
+      "change": [
+        "backdrop photography/scene, surface physics recipe, and signature optical accent hue",
+        "domain telemetry dimensions and installation case studies"
+      ],
+      "doNotCopy": [
+        "SaaS 50/50 split hero cards or eyebrow/pill clutter above display headings",
+        "flat isotropic white FBM veil or 1px frozen backdrop shimmer"
+      ]
+    },
+    {
+      "id": "editorial-photo-monograph",
+      "label": "Editorial Photography & Print Monograph",
+      "density": "airy",
+      "visualGrammar": {
+        "borderStyle": "unboxed photographic plates paired with 1px hairline typographic rules",
+        "radiusPx": 4,
+        "baseHue": 42,
+        "accentChroma": 0.09,
+        "typographyPair": {
+          "display": "Fraunces, Georgia, serif",
+          "body": "Instrument Sans, system-ui, sans-serif",
+          "mono": "IBM Plex Mono, ui-monospace, monospace"
+        }
+      },
+      "lightingAndAtmosphere": {
+        "keyLight": "warm gallery spotlight on archival matte paper ground",
+        "depthContrast": "sub-pixel film grain texture with deliberate quiet margin ratios",
+        "scrimDiscipline": "zero drop-shadow soup; typographic weight and tonal contrast establish order"
+      },
+      "kineticGrammar": {
+        "environmentLayer": "slow subtle grain shimmer and gentle plate parallax under scroll",
+        "focalLayer": "oversized monumental display title interacting with a single uncropped focal plate",
+        "interactiveLayer": "clean index scrubs and plate lightbox transitions"
+      },
+      "keep": [
+        "monumental typographic scale tension against quiet editorial metadata",
+        "strict 3-size body discipline down to an intentional colophon footer",
+        "asymmetric editorial grid with generous breathing room"
+      ],
+      "change": [
+        "paper/ink temperature matching subject material, serif/sans pairing, and caption cadence",
+        "original photographic/procedural plates and curatorial prose"
+      ],
+      "doNotCopy": [
+        "dashboard KPI boxes or rounded colorful pills inside print-inspired essays",
+        "third-party magazine mastheads or stock watermarks"
+      ]
+    },
+    {
+      "id": "tactile-industrial-instrument",
+      "label": "Tactile Industrial Hardware & Horology",
+      "density": "compact",
+      "visualGrammar": {
+        "borderStyle": "machined chamfered rings, 1px hairline reticles, and metallic bezel specular",
+        "radiusPx": 8,
+        "baseHue": 205,
+        "accentChroma": 0.16,
+        "typographyPair": {
+          "display": "Space Grotesk, system-ui, sans-serif",
+          "body": "Inter, system-ui, sans-serif",
+          "mono": "JetBrains Mono, ui-monospace, monospace"
+        }
+      },
+      "lightingAndAtmosphere": {
+        "keyLight": "directional studio rim light revealing brushed anodized or ceramic surface relief",
+        "depthContrast": "deep machined wells vs high-contrast calibrated tick marks",
+        "scrimDiscipline": "sharp matte/satin surface contrast with tabular precision"
+      },
+      "kineticGrammar": {
+        "environmentLayer": "subtle depth relight following cursor angle across brushed grain",
+        "focalLayer": "calibrated mechanical assembly or exploded wireframe centerpiece",
+        "interactiveLayer": "crisp spring detents (stiffness-damped settle) and rotary/range scrubbers"
+      },
+      "keep": [
+        "tabular numerals on every readout, tolerance, and timer",
+        "tactile calibrated control feedback with audible/visual state clarity",
+        "low-noise high-precision grid alignment"
+      ],
+      "change": [
+        "hardware finish palette, single optical accent color, and instrument schematics",
+        "domain calibration tolerances and interactive configurator parameters"
+      ],
+      "doNotCopy": [
+        "generic neon cyberpunk glow or uncalibrated bouncing animations",
+        "proprietary watchmaker/hardware logos or CAD geometry"
+      ]
+    },
+    {
+      "id": "museum-exhibition-gallery",
+      "label": "Museum Exhibition & Spatial Archive",
+      "density": "curatorial",
+      "visualGrammar": {
+        "borderStyle": "generous matte museum wall spacing with slim pedestal captions",
+        "radiusPx": 10,
+        "baseHue": 35,
+        "accentChroma": 0.11,
+        "typographyPair": {
+          "display": "Fraunces, Georgia, serif",
+          "body": "Source Sans 3, system-ui, sans-serif",
+          "mono": "IBM Plex Mono, ui-monospace, monospace"
+        }
+      },
+      "lightingAndAtmosphere": {
+        "keyLight": "soft diffuse zenithal skylight casting gentle tonal separation",
+        "depthContrast": "quiet archival backdrop letting curated artifacts command full focus",
+        "scrimDiscipline": "uncluttered spatial rhythm; metadata sits calmly beside or below plates"
+      },
+      "kineticGrammar": {
+        "environmentLayer": "aerial depth drift across room/artifact transitions",
+        "focalLayer": "single featured artifact centerpiece per viewport room",
+        "interactiveLayer": "smooth guided timeline scrubber and archival inspection drawers"
+      },
+      "keep": [
+        "calm sequential curatorial pacing from macro overview to artifact provenance",
+        "clear visual separation between exhibition plates and provenance annotations",
+        "restrained motion honoring reduced-motion accessibility"
+      ],
+      "change": [
+        "exhibition era palette, typographic voice, and interactive timeline artifacts",
+        "domain provenance metadata and curatorial narrative"
+      ],
+      "doNotCopy": [
+        "dense multi-widget SaaS chrome or marketing pricing grids",
+        "copyrighted museum collection photography"
+      ]
+    },
+    {
+      "id": "swiss-data-journalism",
+      "label": "Swiss Data Journalism & Analytical Narrative",
+      "density": "structured",
+      "visualGrammar": {
+        "borderStyle": "crisp hairline column rules with concentric rounded chart containers",
+        "radiusPx": 12,
+        "baseHue": 225,
+        "accentChroma": 0.15,
+        "typographyPair": {
+          "display": "Instrument Sans, system-ui, sans-serif",
+          "body": "Inter, system-ui, sans-serif",
+          "mono": "IBM Plex Mono, ui-monospace, monospace"
+        }
+      },
+      "lightingAndAtmosphere": {
+        "keyLight": "high-clarity editorial paper daylight with strong ink hierarchy",
+        "depthContrast": "1 spotlight accent encoding the analytical conclusion while baseline series mute",
+        "scrimDiscipline": "direct value labels on marks paired with zero-baseline honesty"
+      },
+      "kineticGrammar": {
+        "environmentLayer": "quiet typographic rule reveals tying prose paragraphs to data marks",
+        "focalLayer": "conclusion-first action titles above SVG charts and overview/matrix switches",
+        "interactiveLayer": "linked hover/tab synchronization highlighting shared datum rows"
+      },
+      "keep": [
+        "action-title headings stating insight before units",
+        "Pre-Attentive Spotlight discipline (1 highlighted series vs muted peers)",
+        "concentric radii across cards, tracks, bars, and provenance footnotes"
+      ],
+      "change": [
+        "narrative subject, domain dataset, and spotlight hue",
+        "chart geometry matching dataset dimensionality (bar, scatter, matrix heatmap)"
+      ],
+      "doNotCopy": [
+        "unframed raw SVG shapes floating on unstyled backgrounds",
+        "rainbow multi-hue palette soup without semantic hierarchy"
+      ]
+    },
+    {
+      "id": "generative-kinetic-studio",
+      "label": "Generative Kinetic Art & Interactive Lab",
+      "density": "expressive",
+      "visualGrammar": {
+        "borderStyle": "monochrome structural framing with razor-thin ink outlines",
+        "radiusPx": 12,
+        "baseHue": 268,
+        "accentChroma": 0.18,
+        "typographyPair": {
+          "display": "Space Grotesk, system-ui, sans-serif",
+          "body": "Instrument Sans, system-ui, sans-serif",
+          "mono": "JetBrains Mono, ui-monospace, monospace"
+        }
+      },
+      "lightingAndAtmosphere": {
+        "keyLight": "high-contrast chromatic edge refraction or iridescent procedural dispersion",
+        "depthContrast": "live real-time canvas centerpiece paired with neutral typographic legibility",
+        "scrimDiscipline": "minimal floating controls preserving >= 80% clear live visual field"
+      },
+      "kineticGrammar": {
+        "environmentLayer": "procedural GLSL/Canvas flow field reacting smoothly to cursor velocity & time",
+        "focalLayer": "hero procedural composition or refractive lens centerpiece",
+        "interactiveLayer": "real-time parameter scrubbers and state transition choreography"
+      },
+      "keep": [
+        "zero external CDN dependency (inline WebGL2 / Canvas 2D + clean static fallback)",
+        "pixel budget discipline (<= 1.8M px, DPR <= 2, hidden-tab pause)",
+        "monochrome chrome allowing the procedural artwork to own color drama"
+      ],
+      "change": [
+        "procedural algorithm (Voronoi optics, domain warp, particle choreography) suited to brief",
+        "custom control affordances and live JSON/preset inspection"
+      ],
+      "doNotCopy": [
+        "generic purple-cyan gradient blobs detached from brief physics",
+        "unbounded multipass post-processing without fallback"
+      ]
+    }
+  ],
+  "inspirationSources": [
+    {
+      "id": "codrops",
+      "name": "Codrops (Tympanus)",
+      "url": "https://tympanus.net/codrops/",
+      "focus": "WebGL shaders, refractive glass, fluid/ripple dispersion, scroll choreography breakdowns",
+      "useWhen": "designing interactive hero stages, optical effects, fluid motion, or custom transitions",
+      "licenseNote": "Study visual grammar & shader math principles only; write original clean-room code"
+    },
+    {
+      "id": "book-of-shaders",
+      "name": "The Book of Shaders",
+      "url": "https://thebookofshaders.com/",
+      "focus": "Cellular/Voronoi crystals, ridged noise, Fresnel rims, domain warping, procedural waves",
+      "useWhen": "translating natural phenomena (ice crystals, water caustics, mist diffusion) into GLSL",
+      "licenseNote": "Foundational math idioms; compose original parameterized shaders"
+    },
+    {
+      "id": "godly",
+      "name": "Godly",
+      "url": "https://godly.website/",
+      "focus": "Curated architectural, editorial, hardware, and kinetic landing page direction",
+      "useWhen": "breaking SaaS split-hero defaults via full-bleed viewport framing and pacing",
+      "licenseNote": "Structural & typographic inspiration only; zero trademark/asset copying"
+    },
+    {
+      "id": "awwwards-sotd",
+      "name": "Awwwards Sites of the Day",
+      "url": "https://www.awwwards.com/websites/sites_of_the_day/",
+      "focus": "Pioneering art direction, kinetic typography, tactile web storytelling",
+      "useWhen": "researching expressive opening viewport metaphors and transition pacing",
+      "licenseNote": "Extract conceptual direction & pacing rules only"
+    },
+    {
+      "id": "typewolf",
+      "name": "Typewolf",
+      "url": "https://www.typewolf.com/",
+      "focus": "Editorial font pairings, display-to-body scale tension, tracking discipline",
+      "useWhen": "calibrating typographic voice across editorial, monograph, or showcase specs",
+      "licenseNote": "Bundle only SIL OFL / permissive local fonts (never hotlink)"
+    },
+    {
+      "id": "arena",
+      "name": "Are.na Visual Research Channels",
+      "url": "https://www.are.na/explore",
+      "focus": "Non-commercial art movements, architecture, industrial design, botanical & optical plates",
+      "useWhen": "expanding cross-disciplinary material & lighting vocabulary beyond web UI",
+      "licenseNote": "Visual mood & lighting vocabulary discovery only"
+    },
+    {
+      "id": "mobbin",
+      "name": "Mobbin",
+      "url": "https://mobbin.com/",
+      "focus": "App navigation ergonomics, dense inspector controls, modal/drawer flows",
+      "useWhen": "balancing expressive landing heroes with disciplined app/configurator below the fold",
+      "licenseNote": "Interaction pattern & ergonomic hierarchy reference only"
+    },
+    {
+      "id": "shadertoy",
+      "name": "Shadertoy Educational Shaders",
+      "url": "https://www.shadertoy.com/",
+      "focus": "Analytical optical glints, water heightfield normals, crystal faceted normals",
+      "useWhen": "studying physical optics equations to simplify into clean 60fps mobile-safe GLSL",
+      "licenseNote": "Derive clean simplified math only; respect attribution & frame-budget caps"
     }
   ]
 }

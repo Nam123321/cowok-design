@@ -18,6 +18,7 @@ import { apiWorkbenchPersistence, WorkbenchPersistenceApiError } from "../../../
 import { DeckCsvGeneratorModal } from "../components/DeckCsvGeneratorModal";
 import { useDeckStudioController } from "../components/dashboard-studio/useDeckStudioController";
 import { FloatingSlideCopilot } from "../components/FloatingSlideCopilot";
+import { HtmlPreviewToolbar } from "../components/HtmlPreviewToolbar";
 import { SlideAspectAndZoomControls } from "../components/HtmlPreviewSlideControls";
 import { createEmptyCopilotLease } from "../hooks/useSlideCopilotHelpers";
 
@@ -254,29 +255,37 @@ describe("Story 06.5 — Option D v2 Chart & Dashboard Studio (Data Storytelling
     await waitFor(() => expect(normSpy).toHaveBeenCalledTimes(1));
   });
 
-  it("UT-05: SlideAspectAndZoomControls enforces real projectId, opens modal, closes on Escape & wires FloatingSlideCopilot", async () => {
+  it("UT-05: SlideAspectAndZoomControls unifies aspect/zoom while Slide overflow enforces real projectId, opens modal, closes on Escape & wires FloatingSlideCopilot", async () => {
+    const baseToolbarProps = {
+      structureLens: "slide-cms" as const,
+      pointerMode: "interact" as const,
+      onSetPointerMode: vi.fn(),
+      isInlineCodeOpen: false,
+      onToggleInlineCode: vi.fn(),
+      viewportPreset: "desktop-1440" as const,
+      onSetViewportPreset: vi.fn(),
+      aspectRatio: "16-9" as const,
+      onSetAspectRatio: vi.fn(),
+      zoomMode: "fit" as const,
+      onSetZoomMode: vi.fn(),
+      isPresenting: false,
+      onTogglePresenting: vi.fn(),
+      isLeftStructureHidden: false,
+      onToggleLeftStructureHidden: vi.fn(),
+    };
     const { rerender } = render(
-      <SlideAspectAndZoomControls
-        aspectRatio="16-9"
-        zoomMode="fit"
-        isCompact={false}
-        onSetAspectRatio={vi.fn()}
-        onSetZoomMode={vi.fn()}
-      />
+      <>
+        <SlideAspectAndZoomControls aspectRatio="16-9" zoomMode="fit" onSetAspectRatio={vi.fn()} onSetZoomMode={vi.fn()} />
+        <HtmlPreviewToolbar {...baseToolbarProps} />
+      </>
     );
+    expect(screen.getAllByTestId("aspect-ratio-dropdown").length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(screen.getByTestId("toolbar-more-actions-btn"));
     expect((screen.getByTestId("open-deck-csv-generator-btn") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("toolbar-more-actions-btn"));
 
-    rerender(
-      <SlideAspectAndZoomControls
-        aspectRatio="16-9"
-        zoomMode="fit"
-        isCompact={false}
-        projectId="proj-alpha"
-        onSetAspectRatio={vi.fn()}
-        onSetZoomMode={vi.fn()}
-      />
-    );
-
+    rerender(<HtmlPreviewToolbar {...baseToolbarProps} projectId="proj-alpha" />);
+    fireEvent.click(screen.getByTestId("toolbar-more-actions-btn"));
     fireEvent.click(screen.getByTestId("open-deck-csv-generator-btn"));
     expect(screen.getByTestId("deck-csv-generator-modal")).toBeTruthy();
 

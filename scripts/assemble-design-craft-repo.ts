@@ -1,3 +1,4 @@
+import { stripRoutingV2FrontmatterKeys } from "./verify-github-repo-packaging.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -40,6 +41,14 @@ const FORBIDDEN_BACKREFS = [
   /crates\//,
   /src\/features\//,
   /\/Users\//,
+  /_iwish-output\//,
+  /motion_compiler\.rs/,
+  /fx_catalog_manifest\.rs/,
+  /html_forge::/,
+  /plugin_host::/,
+  /spec_registry::/,
+  /material-vault\.ts/,
+  /\bProjectSyncReviewModal\b/,
 ];
 const IMPORT_SPECIFIER_RE =
   /(?:\b(?:import|export)\s+(?:[^'"]*?\s+from\s+)?|\bimport\s*\(\s*)["']([^"']+)["']/g;
@@ -65,7 +74,7 @@ function validateSkillFrontmatter(filePath: string, relPath: string): SkillFront
   }
   const body = match[1].trim();
   const bytes = Buffer.byteLength(body, "utf8");
-  const tokens = estimateTokenCount(body);
+  const tokens = estimateTokenCount(stripRoutingV2FrontmatterKeys(body));
   if (bytes > MAX_HEADER_BYTES) {
     throw new Error(`SKILL.md frontmatter exceeds ${MAX_HEADER_BYTES} bytes (${bytes}) in ${normalizedRel}`);
   }
@@ -74,11 +83,11 @@ function validateSkillFrontmatter(filePath: string, relPath: string): SkillFront
   }
   const nameMatch = body.match(/^(?:name|id|title):\s*["']?([^"'\r\n]+)["']?/m);
   const descMatch = body.match(/^(?:description|desc):\s*["']?([^"'\r\n]+)["']?/m);
-  const categoryMatch = body.match(/^category:\s*["']?([^"'\r\n]+)["']?/m);
+  const categoryMatch = body.match(/^category:\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s#\r\n]+))\s*(?:#.*)?$/m);
   if (!nameMatch || !descMatch) {
     throw new Error(`SKILL.md frontmatter missing required name/description in ${normalizedRel}`);
   }
-  const rawCategory = categoryMatch ? categoryMatch[1].trim() : "";
+  const rawCategory = (categoryMatch?.[1] ?? categoryMatch?.[2] ?? categoryMatch?.[3] ?? "").trim();
   if (!VALID_CATEGORIES.has(rawCategory as SkillCategory)) {
     throw new Error(
       `SKILL.md frontmatter missing valid scalar category (core | domain | craft) in ${normalizedRel}: got '${rawCategory}'`
@@ -179,6 +188,7 @@ function writeStandalonePackageJson(outputDir: string, manifest: Record<string, 
       "bin/",
       "catalogs/",
       "engine/",
+      "evals/",
       "flows/",
       "gemini-extension.json",
       "lessons/",
@@ -377,6 +387,7 @@ function auditNoCowokBackRefs(outputDir: string): string[] {
   ];
   const scanDirs = [
     "engine",
+    "evals",
     "mcp",
     "bin",
     "flows",

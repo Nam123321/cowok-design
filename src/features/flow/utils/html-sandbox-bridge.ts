@@ -23,7 +23,8 @@ export {
 };
 
 const EDIT_PLANE_EXTENSION_CSS: readonly string[] = [
-  "[data-cowok-fx-composed='1']{background-image:var(--fx-bg-layer,none);box-shadow:var(--fx-ring-shadow,0 0 0 0 transparent),var(--fx-elev-shadow,0 0 0 0 transparent);transform:var(--fx-transform,none);animation:var(--fx-anim,none);transition-duration:var(--cowok-fx-speed,480ms);transition-timing-function:var(--cowok-fx-ease,cubic-bezier(.16,1,.3,1));transition-delay:var(--cowok-fx-delay,0ms)}",
+  "[data-cowok-fx-composed='1']{background-image:var(--fx-bg-layer,none);box-shadow:var(--fx-ring-shadow,0 0 0 0 transparent),var(--fx-elev-shadow,0 0 0 0 transparent);animation:var(--fx-anim,none);transition-duration:var(--cowok-fx-speed,480ms);transition-timing-function:var(--cowok-fx-ease,cubic-bezier(.16,1,.3,1));transition-delay:var(--cowok-fx-delay,0ms)}",
+  "[data-cowok-fx-composed='1'][data-cowok-fx-has-transform='1']{transform:var(--fx-transform)}",
   "[data-cowok-flow='carousel-x']{display:flex!important;overflow-x:auto!important;scroll-snap-type:x mandatory;gap:12px}",
   "[data-cowok-flow='carousel-x']>*{scroll-snap-align:start;flex:0 0 auto}",
   "[data-cowok-flow='marquee-x']{overflow:hidden!important}",
@@ -59,7 +60,7 @@ function buildEditPlaneStyleSnippet(): string {
   }`;
 }
 
-function buildStyleAndFxHelpersSnippet(): string {
+function buildApplyStylePatchSnippet(): string {
   return `  function applyStylePatchToTarget(target, stylePatch) {
     if (!stylePatch || typeof stylePatch !== "object") return;
     Object.keys(stylePatch).forEach(function(key) {
@@ -68,11 +69,33 @@ function buildStyleAndFxHelpersSnippet(): string {
       if (key.indexOf("--") === 0 && /^--[a-zA-Z0-9_-]{1,64}$/.test(key)) target.style.setProperty(key, val);
       else if (/^[a-zA-Z]{2,32}$/.test(key)) target.style[key] = val;
     });
-  }
-  function applyFxStackToTarget(target, frame) {
+  }`;
+}
+
+function buildReplayFxAnimationSnippet(): string {
+  return `  function replayFxRevealIfNeeded(target, frame) {
+    var ENTRANCE_REVEAL_KINDS = { "reveal": 1, "reveal-up": 1, "reveal-left": 1, "reveal-right": 1, "scale-in": 1, "stagger": 1, "char-blur-reveal": 1, "mask-gradient-sweep": 1, "seeded-tile-dissolve": 1, "canvas-destination-out-wipe": 1 };
+    if (!Array.isArray(frame.fxStack)) return;
+    var activeKind = target.getAttribute("data-cowok-motion") || "";
+    if (!ENTRANCE_REVEAL_KINDS[activeKind] || !target.classList) return;
+    var reduced = (document.documentElement && document.documentElement.getAttribute("data-cowok-reduced-motion") === "true") || (typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    if (reduced) { target.removeAttribute("data-cowok-replaying"); target.classList.add("cowok-in-view"); return; }
+    target.setAttribute("data-cowok-replaying", "1");
+    target.classList.remove("cowok-in-view");
+    void target.offsetWidth;
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(function() { requestAnimationFrame(function() { target.removeAttribute("data-cowok-replaying"); target.classList.add("cowok-in-view"); }); });
+    } else {
+      setTimeout(function() { target.removeAttribute("data-cowok-replaying"); target.classList.add("cowok-in-view"); }, 32);
+    }
+  }`;
+}
+
+function buildApplyFxStackSnippet(): string {
+  return `  function applyFxStackToTarget(target, frame) {
     if (Array.isArray(frame.fxStack)) {
       target.setAttribute("data-cowok-fx-composed", frame.fxStack.length > 0 ? "1" : "0");
-      var motions = [], micros = [], iconAnims = [];
+      var motions = [], micros = [], iconAnims = [], hasTransform = false;
       frame.fxStack.forEach(function(item) {
         if (!item || typeof item !== "object") return;
         if (item.motionAttr) motions.push(String(item.motionAttr));
@@ -81,10 +104,12 @@ function buildStyleAndFxHelpersSnippet(): string {
         if (item.cssVars && typeof item.cssVars === "object") {
           Object.keys(item.cssVars).forEach(function(vk) {
             var vv = String(item.cssVars[vk] || "").trim();
+            if (vk === "--fx-transform" && vv && vv.toLowerCase() !== "none") hasTransform = true;
             if (/^--(?:fx|cowok)-[a-zA-Z0-9_-]{1,48}$/.test(vk) && vv && sanitizeCss(vv)) target.style.setProperty(vk, vv);
           });
         }
       });
+      if (hasTransform) target.setAttribute("data-cowok-fx-has-transform", "1"); else target.removeAttribute("data-cowok-fx-has-transform");
       if (motions.length) target.setAttribute("data-cowok-motion", motions[0]); else target.removeAttribute("data-cowok-motion");
       if (micros.length) target.setAttribute("data-cowok-micro", micros[0]); else target.removeAttribute("data-cowok-micro");
       if (iconAnims.length) target.setAttribute("data-cowok-icon-anim", iconAnims[0]); else target.removeAttribute("data-cowok-icon-anim");
@@ -95,7 +120,16 @@ function buildStyleAndFxHelpersSnippet(): string {
       var easeMap = { snappy: "cubic-bezier(.2,0,0,1)", spring: "cubic-bezier(.34,1.56,.64,1)", cinematic: "cubic-bezier(.16,1,.3,1)" };
       target.style.setProperty("--cowok-fx-ease", easeMap[frame.easingPreset] || easeMap.cinematic);
     }
+    replayFxRevealIfNeeded(target, frame);
   }`;
+}
+
+function buildStyleAndFxHelpersSnippet(): string {
+  return [
+    buildApplyStylePatchSnippet(),
+    buildReplayFxAnimationSnippet(),
+    buildApplyFxStackSnippet(),
+  ].join("\n");
 }
 
 function buildIconPatchHelperSnippet(): string {
@@ -160,6 +194,7 @@ function buildTableAndBlockHelperSnippet(): string {
     else if (op === "syncGroupStyle" && target.parentElement) { Array.from(target.parentElement.children).forEach(function(sib) { if (sib !== target && sib.style) { sib.style.color = target.style.color; sib.style.backgroundColor = target.style.backgroundColor; sib.style.borderColor = target.style.borderColor; sib.style.borderRadius = target.style.borderRadius; } }); }
   }
   function applyEditPlaneExtendedPatch(target, frame) {
+    if (typeof ensureFixtureAndHoverStyleTag === "function") ensureFixtureAndHoverStyleTag();
     ensureEditPlaneStyleTag();
     applyStylePatchToTarget(target, frame.stylePatch);
     applyFxStackToTarget(target, frame);

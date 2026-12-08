@@ -3,6 +3,11 @@ name: impeccable-polish
 version: 2.0.0
 category: craft
 description: Refines visual rhythm, elevation, interaction states, craft vocabulary transformations, and eliminates AI UI slop.
+primary_goal: Refine visual rhythm, typography, elevation, micro-interactions, and eliminate generic AI slop.
+deliverable_kinds: [all]
+tags: [polish, craft, typography, elevation, anti-slop, aesthetic, micro-interaction, refinement, hoàn thiện, chăm chút]
+positive_triggers: [polish, craft, elevation, anti-slop, refinement, aesthetic, hoan thien, cham chut]
+anti_triggers: [monochrome wireframe, raw database]
 risk_tier: 1
 ---
 

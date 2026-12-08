@@ -16,6 +16,23 @@ import {
 } from "./useProjectTrashAndBrowse";
 import { handleSessionForkedEvent } from "./useSessionForkSync";
 
+// @transient-algorithm: in-flight session creation promise deduplicator
+const pendingSessionCreations = new Map<string, Promise<unknown>>();
+
+export function registerPendingSessionCreation(sessionId: string, promise: Promise<unknown>): void {
+  const tracked = promise.catch(() => undefined).finally(() => {
+    if (pendingSessionCreations.get(sessionId) === tracked) {
+      pendingSessionCreations.delete(sessionId);
+    }
+  });
+  pendingSessionCreations.set(sessionId, tracked);
+}
+
+export async function waitForPendingSessionCreation(sessionId: string): Promise<void> {
+  const pending = pendingSessionCreations.get(sessionId);
+  if (pending) await pending;
+}
+
 export interface ProjectSyncDeps {
   justNowText: string;
   sessionsRef: React.MutableRefObject<ChatSession[]>;
@@ -96,7 +113,7 @@ function handleLaunchpadCreatedDto(ev: Event, deps: ProjectSyncDeps) {
     const initialTitle = t("workbench.defaultNewSessionTitle", "Phiên thiết kế mới");
     setSessions((prev) => [{ id: sId, title: initialTitle, projectId: dto.id, entryKind, updatedAt: justNowText }, ...prev]);
     setActiveSessionIdState(sId);
-    void apiHarnessDaemon.createSession(dto.id, { id: sId, title: initialTitle, entry_kind: entryKind }).catch((err) => {
+    const createP = apiHarnessDaemon.createSession(dto.id, { id: sId, title: initialTitle, entry_kind: entryKind }).catch((err) => {
       setProjects((prev) => prev.filter((p) => p.id !== dto.id));
       setSessions(prevSnapshot.sess);
       setActiveSessionIdState(prevSnapshot.actSess);
@@ -104,6 +121,7 @@ function handleLaunchpadCreatedDto(ev: Event, deps: ProjectSyncDeps) {
       void apiHarnessDaemon.deleteProject(dto.id).catch(() => {});
       showToast({ kind: "warning", message: extractDaemonErrorMessage(err, t("workbench.daemonActionError", "Lỗi đồng bộ Daemon SQLite V7")) });
     });
+    registerPendingSessionCreation(sId, createP);
   }
   showToast({ kind: "success", message: `${t("workbench.projectCreatedToast", "Đã tạo dự án mới trong SQLite V7")}: ${dto.name}` });
 }
@@ -257,18 +275,20 @@ function executeCreateNewProject(
 
 export function useProjectCreationActions(deps: ProjectSyncDeps) {
   const { justNowText, sessionsRef, activeSessionIdRef, activeProjectIdRef, setSessions, setActiveProjectId, setActiveSessionIdState, showToast, t } = deps;
-  const handleCreateInProject = useCallback((targetProjectId: string, title: string, entryKind: "fe-dag" | "presentation" = "fe-dag") => {
+  const handleCreateInProject = useCallback((targetProjectId: string, title: string, entryKind: "fe-dag" | "presentation" = "fe-dag"): string => {
     const prev = { sess: sessionsRef.current, actSess: activeSessionIdRef.current, actProj: activeProjectIdRef.current };
     const sId = typeof crypto?.randomUUID === "function" ? crypto.randomUUID() : `session-${Date.now()}`;
     setSessions((cur) => [{ id: sId, title, projectId: targetProjectId, entryKind, updatedAt: justNowText }, ...cur]);
     setActiveSessionIdState(sId);
     setActiveProjectId(targetProjectId);
-    void apiHarnessDaemon.createSession(targetProjectId, { id: sId, title, entry_kind: entryKind }).catch((err) => {
+    const createP = apiHarnessDaemon.createSession(targetProjectId, { id: sId, title, entry_kind: entryKind }).catch((err) => {
       setSessions(prev.sess);
       setActiveSessionIdState(prev.actSess);
       setActiveProjectId(prev.actProj);
       showToast({ kind: "danger", message: extractDaemonErrorMessage(err, t("workbench.daemonActionError", "Lỗi đồng bộ Daemon SQLite V7")) });
     });
+    registerPendingSessionCreation(sId, createP);
+    return sId;
   }, [activeProjectIdRef, activeSessionIdRef, justNowText, sessionsRef, setActiveProjectId, setActiveSessionIdState, setSessions, showToast, t]);
 
   const handleCreateNewProject = useCallback((...args: CreateProjectArgs) => {
@@ -282,7 +302,7 @@ export function useProjectCreationActions(deps: ProjectSyncDeps) {
     const optimistic: ChatSession = { id: sId, title, projectId: undefined, entryKind, isPinned: false, updatedAt: justNowText };
     setSessions((cur) => [optimistic, ...cur]);
     setActiveSessionIdState(sId);
-    void apiWorkbenchPersistence
+    const createP = apiWorkbenchPersistence
       .createStandaloneSession({ id: sId, title, entryKind })
       .then((dto) => {
         setSessions((cur) =>
@@ -298,6 +318,7 @@ export function useProjectCreationActions(deps: ProjectSyncDeps) {
         setActiveSessionIdState(prev.actSess);
         showToast({ kind: "danger", message: extractDaemonErrorMessage(err, t("workbench.daemonActionError", "Lỗi đồng bộ Daemon SQLite V7")) });
       });
+    registerPendingSessionCreation(sId, createP);
   }, [activeSessionIdRef, justNowText, sessionsRef, setActiveSessionIdState, setSessions, showToast, t]);
 
   return { handleCreateInProject, handleCreateNewProject, handleCreateStandalone };

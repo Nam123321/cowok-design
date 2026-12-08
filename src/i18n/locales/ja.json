@@ -189,7 +189,26 @@
     "vaultComposerPlaceholder": "cowok Agent に質問するか API キーを貼り付け...",
     "botFleetExecutedPrefix": "{{engine}} 経由で実行 ({{ms}}ms)",
     "processingPrompt": "処理中...（ホバーで停止）",
-    "stopGenerating": "生成を停止"
+    "stopGenerating": "生成を停止",
+    "newDeliverable": {
+      "triggerBtn": "新規成果物",
+      "triggerTooltip": "プロジェクトブランドを継承して新しい成果物を作成（プレゼン / ウェブサイト / Webアプリ）",
+      "kindDeck": "プレゼンテーション",
+      "kindWebsite": "ウェブサイト",
+      "kindApp": "ウェブアプリ",
+      "chipDeck": "新規プレゼン（ブランド継承）",
+      "chipWebsite": "新規ウェブサイト（ブランド継承）",
+      "chipApp": "新規ウェブアプリ（ブランド継承）",
+      "smartSessionTitle": "新しい成果物の開始方法を選択",
+      "smartNewClean": "新しいクリーンなチャットを開く（ブランド継承）",
+      "smartRecommendedBadge": "推奨 · 過去の文脈を分離",
+      "smartCarryover": "新規セッション + 直近のアイデア要約を引き継ぐ",
+      "smartStayCurrent": "現在のチャットセッションで作成",
+      "sessionDeckTitle": "新規プレゼンテーション",
+      "sessionWebsiteTitle": "新規ウェブサイト",
+      "sessionAppTitle": "新規ウェブアプリ",
+      "carryoverBanner": "引き継がれたアイデア要約（プロジェクトブランド継承）"
+    }
   },
   "canvas": {
     "userflowLens": "ユーザーフロー",
@@ -338,7 +357,45 @@
     "viewportFoldOuter": "折りたたみ外側",
     "slideEditLens": "スライド編集",
     "visualEditLens": "ビジュアル編集",
-    "slideEditLensTooltip": "ビジュアル編集：ノーコードでブロック・文字・配色・モーションを調整。"
+    "slideEditLensTooltip": "ビジュアル編集：ノーコードでブロック・文字・配色・モーションを調整。",
+    "viewportLaptopShortWide": "ノートPC 1280×720",
+    "liveCompareBtn": "比較",
+    "liveCompareSplitActive": "分割",
+    "liveCompareOriginalHold": "原本",
+    "reducedMotionBtn": "視覚負荷軽減",
+    "reducedMotionActive": "モーション軽減中",
+    "live3d": {
+      "toggleBtn": "3Dプレビュー",
+      "toggleTooltip": "React Fiber インスペクタ付きライブプロキシ 3D/WebGL プレビューを起動",
+      "liveBadge": "3D ライブ",
+      "inspectBtn": "コンポーネント検査",
+      "inspectTooltip": "描画要素をクリックして React コンポーネントとソースファイルを確認",
+      "verifyBtn": "Chrome 検証",
+      "verifyTooltip": "ローカル Chrome でヘッドレス検証を実行",
+      "verifying": "検証中...",
+      "openBrowserBtn": "ブラウザで開く",
+      "backTo2dBtn": "2Dへ戻る",
+      "linkLocalhostBtn": "Localhost連携",
+      "externalUrlPlaceholder": "例: http://127.0.0.1:5173",
+      "connectUrlBtn": "接続",
+      "forwardToChatBtn": "チャットへ送信",
+      "selectedComponent": "選択中のコンポーネント",
+      "iframeTitle": "ライブプロキシ 3D プレビュー",
+      "starting": "ライブ 3D プロキシを起動中...",
+      "invalidLoopbackUrl": "禁止ポート以外のループバック URL（http://127.0.0.1:<port> または http://localhost:<port>）のみ許可されます。",
+      "verifyPass": "検証 PASS（エントロピー {{entropy}}、ボタン {{passed}}/{{total}}）",
+      "verifyFail": "検証 {{status}}：コンソールエラー {{errors}} 件",
+      "browserMissing": "Chrome が見つかりません — ライブ検証を実行するには Chrome をインストールしてください。",
+      "previewBtn": "ライブ 3D プレビュー",
+      "actionsMenuAria": "ライブ 3D オプション"
+    },
+    "viewHtmlLabel": "HTML表示",
+    "viewHtmlTooltip": "HTML/CSSソースを表示・編集 (E)",
+    "moreActionsAria": "ステージユーティリティ",
+    "stageModeInspect3d": "コンポーネント検証",
+    "aspectAndZoomLabel": "スライド枠",
+    "openBlueprintLabel": "ブループリント脚本を表示 (Blueprint)",
+    "liveCompareOverflowLabel": "オリジナルと比較 (Space)"
   },
   "settings": {
     "title": "システム設定と環境設定",
@@ -557,7 +614,10 @@
     "decisionUpdateFailed": "Decision Engine 設定の更新に失敗し、前の状態へ戻しました。",
     "licenseNoTrustedKeyNotice": "公式ベンダー公開鍵が未設定です (Fail-Closed)",
     "licensePinnedKeyHint": "固定された公式 Ed25519 ベンダー公開鍵で検証されます。",
-    "testingShort": "確認中..."
+    "testingShort": "確認中...",
+    "byokCooldownManualOnly": "プロバイダーは HTTP 429 クールダウン中です — 手動アカウントを固定し、有効化時のみ他プロバイダーへ切替えます ({{secs}}s)。",
+    "crossProviderFailoverOptIn": "HTTP 429 時に他プロバイダーへの自動切替を許可（既定は無効）",
+    "byokGatewayManualOnlyNote": "API キーゲートウェイ稼働中 — 0o600 金庫から読み取り、同一プロバイダーアカウントを固定し、許可時のみ切替えます。"
   },
   "flow": {
     "dagCanvas": "DAG 2D キャンバス",
@@ -618,7 +678,9 @@
     "delete": "削除",
     "send": "送信",
     "copied": "コピー済み",
-    "retry": "再試行"
+    "retry": "再試行",
+    "on": "オン",
+    "off": "オフ"
   },
   "floatingChat": {
     "reviewSummaryAria": "ノードジョブの概要",
@@ -1333,7 +1395,7 @@
   "cas": {
     "uploadFailed": "CAS ストレージへのファイルアップロードに失敗しました。",
     "uploading": "CAS へバイナリアセットをアップロード中...",
-    "prompt": "添付 .csv / .tsv / .xlsx / .fig / .pdf / .png / .svg / .txt"
+    "prompt": "添付 .csv / .tsv / .xlsx / .docx / .fig / .pdf / .png / .svg / .txt"
   },
   "vault": {
     "onboardingTitle": "Decision Engine API キー登録 (Zero-Leak 保管庫)",
@@ -1476,7 +1538,19 @@
     "compEmptyError": "空・エラー状態",
     "dirSketchRationale": "着想: Notion・エディトリアル系ワークスペース",
     "dirPolishRationale": "着想: Linear・Stripe ダッシュボード",
-    "steeringPopoverBtn": "微調整"
+    "steeringPopoverBtn": "微調整",
+    "stageMenuLabel": "ステージ",
+    "phaseSketchV3": "1. フロー設計",
+    "phaseStyleV3": "2. スタイル選定",
+    "phasePolishV3": "4–5. ブランドと仕上げ",
+    "phaseApprovedV3": "6. 仕様と FE 契約",
+    "promoteToStyleBtnV3": "2. スタイル競争を探索",
+    "patternLockAria": "ステップ 3 · UX パターン固定",
+    "patternLockStepTitle": "ステップ 3 · ナビゲーションと UX パターン確定",
+    "patternLockNavShellLabel": "メインナビゲーションシェル",
+    "savingBtn": "保存中...",
+    "saveAndLockPatternBtn": "UX パターンを確定して固定",
+    "chooseStyleBtnV3": "スタイル対話と選定"
   },
   "deRuntime": {
     "repoImportTitle": "リポジトリ・ユーザースキル自動パッケージャー",
@@ -1656,7 +1730,8 @@
     "heatmapColGrowth": "成長率",
     "heatmapColTarget": "目標達成",
     "storyArcPill": "第1幕: 背景 → 第2幕: 要因 → 第3幕: 行動",
-    "studioTitle": "チャート＆ダッシュボードスタジオ"
+    "studioTitle": "チャート＆ダッシュボードスタジオ",
+    "openGeneratorMenuLabel": "CSV/PDF からデッキを作成"
   },
   "support": {
     "navButton": "ヘルプと要望",
@@ -1818,7 +1893,10 @@
       "colField": "フィールド",
       "colType": "型",
       "revLabel": "版"
-    }
+    },
+    "loadingHiddenSpecs": "非表示の仕様ドキュメントを読み込み中...",
+    "openStudioBtnV3": "4. ブランドスタジオ",
+    "openHiddenSpecsBtnV3": "6. 仕様とフロント契約"
   },
   "studioDrawer": {
     "askAi": "AIに質問",
@@ -1901,7 +1979,21 @@
     "actionHtmlCheck": "HTML クイック検査を実行",
     "addToCommentBtn": "Agent に修正を依頼",
     "addedToCommentBtn": "チャットに追加済み",
-    "promptFix": "QCチェック {{rule}} を修正: {{title}}. {{hint}}"
+    "promptFix": "QCチェック {{rule}} を修正: {{title}}. {{hint}}",
+    "ruleR48Title": "ルートフィルターが backdrop-filter を無効化 (R48)",
+    "ruleR48Hint": "親要素の filter: blur(0px) や will-change: filter が backdrop-filter を無効化するため削除してください。",
+    "ruleR49Title": "WebGL コンテキスト上限または代替画像不足 (R49)",
+    "ruleR49Hint": "WebGL コンテキストは 2 つ以下に抑え、アンマウント時に破棄し <cowok-*> 内に <img> 代替を配置してください。",
+    "ruleR50Title": "分割テキストにスクリーンリーダー用ラベルがありません (R50)",
+    "ruleR50Hint": "完全な aria-label または .cowok-sr を付与し、装飾スパンに aria-hidden=\"true\" を設定してください。",
+    "ruleR51Title": "非 GPU レイアウト属性がアニメーション中 (R51)",
+    "ruleR51Hint": "@keyframes の top/left/width/height を transform または opacity に置き換えてください。",
+    "ruleR52Title": "オフライン環境で外部 CDN 通信を検出 (R52)",
+    "ruleR52Hint": "外部 https:// CDN を読み込まず、スクリプトと CSS をローカルに同梱してください。",
+    "ruleR53Title": "視覚効果の軽減設定でもアニメーションが動作中 (R53)",
+    "ruleR53Hint": "@media (prefers-reduced-motion: reduce) を追加してアニメーションを安全に停止してください。",
+    "ruleR54Title": "1280x720 横長画面でのはみ出し・CTA 見切れ (R54)",
+    "ruleR54Hint": "1280x720 でも主要 CTA が見えるよう svh/dvh ベースの可変高さを指定してください。"
   },
   "mcpGateway": {
     "hostInstallerTitle": "外部ホスト向けワンクリックMCPインストーラー",
@@ -2444,7 +2536,26 @@
       "colPct": "配信率 %",
       "colStatus": "状態",
       "colActions": "ゲート操作",
-      "vsSeparator": "対"
+      "vsSeparator": "対",
+      "aiOpsTitle": "AIアーキテクチャ & Harness運用ヘルス",
+      "aiOpsBotFleetEvents": "Bot-Fleetイベント",
+      "aiOpsDeRuntimeEvents": "DEランタイムイベント",
+      "aiOpsSwarmEvents": "Swarm / 審査イベント",
+      "aiOpsJitUnusedRate": "JIT未使用率",
+      "aiOpsGropingErrors": "試行錯誤エラー",
+      "aiOpsAvgPromptTokens": "平均プロンプトToken",
+      "aiOpsContextAssemblies": "コンテキスト構築",
+      "aiOpsDecisionAudit": "意思決定監査",
+      "aiOpsQcRuns": "QCゲート実行",
+      "aiOpsEvalRuns": "Evalベンチ実行",
+      "aiOpsOpenCrashes": "未解決クラッシュ",
+      "aiOpsDroppedTelemetry": "欠落テレメトリ",
+      "aiOpsWiringOk": "正常",
+      "aiOpsWiringWarn": "要確認",
+      "aiOpsCheckRecipes": "クラフトレシピ集",
+      "aiOpsCheckArchetypes": "参照アーキタイプ v1.1",
+      "aiOpsCheckDeBridge": "DE CLIツール連携",
+      "aiOpsCheckBotTelemetry": "Bot-Fleet V39計測"
     },
     "executive": {
       "bandLifecycle": "ユーザー・インストール・ログインライフサイクル",
@@ -3196,7 +3307,8 @@
       "compact": "コンパクト 0.8×",
       "dialAria": "ページ密度と読みやすさ",
       "dialTooltip": "ページ密度（ゆったり 1.25× | 標準 1.0× | コンパクト 0.8×）",
-      "standard": "標準 1.0×"
+      "standard": "標準 1.0×",
+      "sectionLabel": "レイアウト密度"
     },
     "directCanvasTextHint": "キャンバス上でダブルクリックまたはEnterキーで直接文字を編集できます（入力中は自動スクロールを一時停止）。",
     "drawerLabel": "2タブ統合編集パネル",
@@ -3407,6 +3519,54 @@
         "skeleton-wave": {
           "title": "スケルトン波形",
           "desc": "読込中の控えめなシマー"
+        },
+        "text-char-blur-reveal": {
+          "title": "文字ぼかし順次表示",
+          "desc": "書記素ごとの滑らかなぼかし出現"
+        },
+        "mask-gradient-sweep": {
+          "title": "グラデマスク掃引",
+          "desc": "指向性アルファマスク展開"
+        },
+        "seeded-tile-dissolve": {
+          "title": "シード固定タイル消去",
+          "desc": "決定論的モザイク出現"
+        },
+        "svg-ring-arc-draw": {
+          "title": "SVG 円弧ゲージ描画",
+          "desc": "円弧ストローク進捗アニメーション"
+        },
+        "canvas-destination-out-wipe": {
+          "title": "Canvas 霧ワイプ",
+          "desc": "半解像度 Canvas 2D 擦り出し"
+        },
+        "scroll-nav-theme-crossfade": {
+          "title": "スクロール配色クロスフェード",
+          "desc": "スクロール連動の極性切替"
+        },
+        "sticky-scroll-progress-chapter": {
+          "title": "固定スクロール章立て",
+          "desc": "進行度連動の固定セクション"
+        },
+        "lens-refraction-card": {
+          "title": "レンズ屈折カード",
+          "desc": "フロストガラス光学ハイライト"
+        },
+        "ascii-glyph-matrix": {
+          "title": "ASCII グリフ行列",
+          "desc": "クリーンルーム文字ディザ表現"
+        },
+        "kinetic-skew-velocity": {
+          "title": "速度連動スキュー",
+          "desc": "スクロール速度に応じた傾き演出"
+        },
+        "depth-relight-cursor": {
+          "title": "深度カーソル再照明",
+          "desc": "ポインタ追従の法線ライティング"
+        },
+        "viewport-capped-fluid-scale": {
+          "title": "720p 流体スケール固定",
+          "desc": "横長低画面向けの安全な拡大縮小"
         }
       },
       "ruleSingle": "1つ選択",
@@ -3416,7 +3576,98 @@
       "selectBtn": "選択",
       "limitBtn": "上限 3",
       "replaceTip": "これを選択すると同じチャネルの {{current}} を置き換えます",
-      "limitTip": "1ブロックあたり最大3つまでマイクロインタラクションを組み合わせ可能"
+      "limitTip": "1ブロックあたり最大3つまでマイクロインタラクションを組み合わせ可能",
+      "howItWorksTitle": "02 · 仕組み",
+      "howItWorksBody": "主要チャンネルごとに1つ + マイクロ反応を最大3つ選び、スライダーで即時調整できます。",
+      "dismissTip": "ガイドを閉じる",
+      "parametricTitle": "エフェクト変数",
+      "advancedToggle": "詳細設定",
+      "timelineScrubberLabel": "タイムライン確認",
+      "params": {
+        "intensity": "強度 (K)",
+        "duration": "時間",
+        "stagger": "時差",
+        "blurRadius": "ぼかし半径",
+        "angle": "角度",
+        "tileColumns": "タイル列",
+        "seed": "シード値",
+        "progress": "進捗",
+        "brushWidth": "ブラシ幅",
+        "resolutionScale": "解像度比",
+        "specular": "鏡面反射",
+        "density": "文字密度",
+        "edgeBoost": "輪郭強調",
+        "lightRadius": "光源半径",
+        "relief": "凹凸深度",
+        "ambient": "環境光",
+        "radius": "半径",
+        "delay": "遅延",
+        "flowSpeed": "Flow speed",
+        "foldScale": "Fold scale",
+        "warpAmount": "Warp amount",
+        "turbulence": "Turbulence",
+        "spectrumShift": "Spectrum shift",
+        "contourDensity": "Contour density",
+        "dispersion": "Dispersion",
+        "ior": "Refractive IOR",
+        "grainFreq": "Grain frequency",
+        "sheenSharpness": "Sheen sharpness",
+        "smoothK": "Blend factor",
+        "orbScale": "Orb scale",
+        "tubeRadius": "Tube radius",
+        "wireDensity": "Wire density",
+        "facetCount": "Facet count",
+        "orbitSpeed": "Orbit speed"
+      },
+      "customizeAdvanced": "詳細設定",
+      "webgl": {
+        "stageTitle": "WebGL2 ライブシェーダーステージ",
+        "reducedMotionPaused": "視差効果を減らす：フレーム 0 で停止中",
+        "fallbackLabel": "静的 CSS フォールバック（WebGL 無効またはコンテキスト喪失）",
+        "copyInline": "WebGL2をコピー",
+        "copyTsl": "Three.js TSLをコピー",
+        "copied": "コピー済み",
+        "loading": "WebGL2 シェーダーステージを読み込み中..."
+      },
+      "items": {
+        "auroraSilkMesh": {
+          "title": "Aurora Silk Mesh (WebGL2)",
+          "desc": "Fluid atmospheric ribbon mesh gradient"
+        },
+        "nebulaDomainWarp": {
+          "title": "Nebula Domain Warp (WebGL2)",
+          "desc": "FBM domain-warped atmospheric backdrop"
+        },
+        "thermalIridescentField": {
+          "title": "Thermal Iridescent Field",
+          "desc": "Spectral iridescent contour wave field"
+        },
+        "chromaticCausticsGlass": {
+          "title": "Chromatic Caustics Glass",
+          "desc": "Pointer-reactive optical dispersion lens"
+        },
+        "anisotropicBrushedFoil": {
+          "title": "Anisotropic Brushed Foil",
+          "desc": "Pointer-tracked brushed metallic sheen"
+        },
+        "sdfMetaballTelemetry": {
+          "title": "SDF Metaball Telemetry",
+          "desc": "Smooth-minimum WebGL2 metaball stage"
+        },
+        "kineticTorusWireframe": {
+          "title": "Kinetic Torus Wireframe 3D",
+          "desc": "Three.js WebGL2 procedural torus wireframe"
+        },
+        "facetedPrismOrbit": {
+          "title": "Faceted Prism Orbit 3D",
+          "desc": "Three.js pointer-steered faceted prism"
+        }
+      },
+      "gpuAppliedBanner": "3D GPUエフェクトをキャンバスに適用中",
+      "openLive3dCta": "3Dライブ表示",
+      "codeSnippetBtn": "シェーダーコードを表示/コピー (Dev)",
+      "reducedMotionToggle": "モーション軽減シミュレーション (A11y)",
+      "howItWorksTooltip": "メインチャンネルごとに最大1つ＋マイクロインタラクション3つまで選択して調整します。"
     },
     "harmony": {
       "autoHarmonize": "自動で調和させる",
@@ -3451,7 +3702,7 @@
       "logoMono": "モノクロロゴ",
       "scopeBrand": "ブランド",
       "scopeSystem": "システム",
-      "searchPlaceholder": "143個のブランド・システムアイコンを検索...",
+      "searchPlaceholder": "144個のブランド・システムアイコンを検索...",
       "sectionTitle": "アイコン＆ブランド資産",
       "sizeLabel": "アイコンサイズ",
       "suggestThreeBtn": "アイコンがない？3案を描画提案",
@@ -3578,7 +3829,15 @@
         "scalein": "拡大フェード",
         "glowpulse": "発光パルス",
         "hoverlift": "ホバーリフト"
-      }
+      },
+      "modeLabel": "標準化レベル",
+      "modeLocal": "この成果物のみに保持",
+      "modeReference": "参照用として保存",
+      "modePromoted": "必須ルールへ昇格",
+      "scopeLabel": "適用範囲",
+      "scopeCapsule": "この成果物",
+      "scopeKind": "同種別",
+      "scopeAll": "プロジェクト全体"
     },
     "table": {
       "cycleAlign": "列の配置を切替",
@@ -3598,7 +3857,10 @@
       "snapshotDesc": "編集スタジオからのローカル更新",
       "badgeEditStudio": "編集スタジオ",
       "badgeProjectSync": "プロジェクト同期"
-    }
+    },
+    "previewHeadline": "サンプル見出し",
+    "typographySpecimen": "Aa",
+    "saveFailed": "編集プレーンの変更を保存できませんでした。"
   },
   "specQc": {
     "sha256ReceiptLabel": "SHA-256 ダイジェスト",
@@ -3620,7 +3882,7 @@
     "severityInfo": "確認依頼",
     "passWithUserWaiver": "ユーザー例外承認で合格",
     "viewWaiverAuditTrail": "例外承認履歴を表示",
-    "layer1Title": "レイヤー 1 — 共通技術基準 (R01–R38)",
+    "layer1Title": "レイヤー 1 — 共通技術・ランタイム基準 (R01–R54)",
     "layer2Title": "第2層 — 仕様コンパイル動的ルール (R31–R36)",
     "activeWaiversUnit": "件の有効な例外",
     "snapshotWaiversUnit": "件の例外",
@@ -3652,5 +3914,96 @@
     "msgMotionFail": "{{mode}}モードに有効なモーション／reduced-motion宣言が不足しています。",
     "msgStatePass": "{{mode}}モードの4表示状態とデータ契約チェックが合格しました。",
     "msgStateFail": "{{mode}}モードに必須表示状態 (DEFAULT/LOADING/EMPTY/ERROR) が不足しています。"
+  },
+  "deliverables": {
+    "patternPromotedBadge": "必須ルール (昇格済み)",
+    "patternReferenceBadge": "参照用のみ",
+    "blueprintSyncFailed": "BLUEPRINT.md を同期できませんでした — 最新リビジョンを再読み込みしてください。"
+  },
+  "specs": {
+    "tier1": {
+      "heading": "プロジェクト基盤 — 第1層（4ファイル）"
+    },
+    "tier2": {
+      "heading": "成果物仕様 — 第2層",
+      "groupApps": "アプリ",
+      "groupWebsites": "ウェブサイト",
+      "groupPresentations": "プレゼンテーション",
+      "legacyFallbackLabel": "従来 01..09 成果物仕様"
+    }
+  },
+  "stageSkin": {
+    "switcherLabel": "OKLCH サーフェス選択",
+    "original": "オリジナル",
+    "paper": "ペーパー",
+    "dots": "ドットグリッド",
+    "cables": "ケーブル",
+    "ferro": "フェロメタル",
+    "tactile": "タクタイル",
+    "glow": "グロー",
+    "glass": "グラス"
+  },
+  "prepLab": {
+    "openButton": "素材・FX調整",
+    "openButtonTooltip": "アセット & FX Prep Lab v2 を開く (7モード)",
+    "drawerTitle": "アセット & FX ラボ",
+    "modesLabel": "画像処理モード",
+    "modeMediaFocalCrop": "メディア・焦点切抜",
+    "modeGlass": "グラス屈折",
+    "modeAscii": "ASCII 変換",
+    "modeDepthRelight": "深度リライト",
+    "modeCutout": "切り抜き",
+    "focalX": "焦点 X",
+    "focalY": "焦点 Y",
+    "featherLabel": "境界フェザー",
+    "silhouetteToggle": "明暗背景切替",
+    "toneDark": "ダークキャンバス",
+    "toneLight": "ライトキャンバス",
+    "loupeLabel": "ピクセルルーペ",
+    "exportTargetLabel": "書き出し先",
+    "exportAction": "<cowok-*> エクスポート",
+    "saveToProject": "プロジェクトに保存",
+    "saving": "保存中...",
+    "savedManifestSync": "プロジェクトに保存し media-manifest.json と同期しました",
+    "saveError": "保存に失敗しました — デーモン接続を確認してください",
+    "exportError": "<cowok-*> エクスポートパッケージの生成に失敗しました",
+    "savedAssetsTitle": "準備済みアセット",
+    "mobileControls": "コントロール",
+    "mobilePreview": "プレビュー",
+    "activeModeLabel": "モード",
+    "undoDepthLabel": "256px 履歴戻し",
+    "uploadLabel": "処理する画像をアップロード",
+    "uploadPlaceholder": "画像未読み込み — PNG/JPG/WebP をドロップまたは選択",
+    "uploadButton": "画像をアップロード",
+    "loadedFile": "実画像を Prep Lab に読み込みました",
+    "loadFileError": "画像を読み込めません — 10MB以下の PNG/JPEG/WebP/AVIF を指定してください",
+    "loadedSavedAsset": "保存済みアセットをキャンバスへ再読み込みしました",
+    "loadAssetHint": "クリックしてキャンバスへ再読み込み",
+    "focalRadius": "フォーカス半径",
+    "outputFormatLabel": "画像形式",
+    "glassRefraction": "ガラス屈折ステップ",
+    "asciiDensity": "ASCII 列密度",
+    "relightAngle": "深度ライト角度",
+    "modeDitherHalftone": "ディザ・ハーフトーン",
+    "modeDuotoneGrain": "デュオトーン・粒子",
+    "aspectPresetLabel": "アスペクト比",
+    "aspectAuto": "自動",
+    "glassStyleLabel": "ガラススタイル",
+    "glassChromaLabel": "RGB 色収差",
+    "asciiCharsetLabel": "ASCII 文字セット",
+    "asciiInvertLabel": "階調反転",
+    "asciiColorLabel": "元色を保持",
+    "relightElevationLabel": "光源仰角",
+    "relightOutputLabel": "出力マップ",
+    "cutoutMethodLabel": "切り抜き方式",
+    "variantToneLabel": "インクバリアント",
+    "chromaThresholdLabel": "キー閾値",
+    "invertCutoutLabel": "マスク反転",
+    "ditherAlgorithmLabel": "ディザ / ハーフトーン",
+    "ditherCellLabel": "セルサイズ",
+    "duotonePresetLabel": "デュオトーン配色",
+    "grainIntensityLabel": "フィルム粒子",
+    "chromaticShiftLabel": "RGB シフト",
+    "crtScanlinesLabel": "CRT 走査線"
   }
 }

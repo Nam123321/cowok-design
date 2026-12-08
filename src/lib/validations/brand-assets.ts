@@ -72,7 +72,7 @@ const DeclaredDisplayModeWireSchema = z.union([
 
 export const BrandAssetRecordSchema = z.object({
   id: z.string().min(1),
-  tenantId: z.string().default("default"),
+  tenantId: z.string().min(1),
   projectId: z.string().min(1).max(MAX_PROJECT_ID_LEN),
   assetSlot: z.string().min(1).max(MAX_SLOT_LEN),
   displayModeId: z.string().min(1).max(MAX_MODE_ID_LEN),
@@ -221,7 +221,7 @@ export type CreateDesignWaiverRequest = z.input<typeof CreateDesignWaiverRequest
 
 export const DesignExceptionWaiverSchema = z.object({
   id: z.string().min(1),
-  tenantId: z.string().default("default"),
+  tenantId: z.string().min(1),
   projectId: z.string().min(1).max(MAX_PROJECT_ID_LEN),
   screenId: z.string().min(1).max(MAX_PROJECT_ID_LEN),
   elementFfId: z.string().min(1).max(MAX_PROJECT_ID_LEN),

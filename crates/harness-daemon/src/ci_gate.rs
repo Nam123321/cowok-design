@@ -890,6 +890,7 @@ fn default_live_capture_geometry_node(captured_dom_bytes: usize) -> DomGeometryN
         text_len: captured_dom_bytes.min(512),
         has_aria_label: true,
         has_focus_ring: true,
+        dom_ancestors: Vec::new(),
     }
 }
 

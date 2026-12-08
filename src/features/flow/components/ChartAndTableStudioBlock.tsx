@@ -122,7 +122,16 @@ const RawPivotBar: React.FC<{ table: TableSpecV1; disabled: boolean; onApplyPivo
           <option value="sum">{t("editPlane.pivot.sum", "Tổng (SUM)")}</option><option value="avg">{t("editPlane.pivot.avg", "Trung bình (AVG)")}</option>
           <option value="count">{t("editPlane.pivot.count", "Đếm (COUNT)")}</option><option value="percent_share">{t("editPlane.pivot.percent", "Tỷ trọng %")}</option>
         </select>
-        <select aria-label={t("editPlane.pivot.topN", "Hiển thị")} disabled={disabled} value={topN} onChange={(e) => setTopN(Number(e.target.value))} style={BTN_STYLE}><option value={5}>{t("editPlane.pivot.top5", "Top 5 + Khác")}</option><option value={10}>{t("editPlane.pivot.top10", "Top 10")}</option></select>
+        <select
+          aria-label={t("editPlane.pivot.topN", "Hiển thị")}
+          disabled={disabled}
+          value={topN}
+          onChange={(e) => setTopN(Number(e.target.value))}
+          style={BTN_STYLE}
+        >
+          <option value={5}>{t("editPlane.pivot.top5", "Top 5 + Khác")}</option>
+          <option value={10}>{t("editPlane.pivot.top10", "Top 10")}</option>
+        </select>
         <button type="button" disabled={disabled} data-testid="uep-apply-pivot-btn" onClick={() => {
           const top5Text = t("editPlane.pivot.top5", "Top 5 + Khác");
           const otherText = top5Text.includes("+") ? top5Text.split("+").pop()!.trim() : "Other";

@@ -1,6 +1,7 @@
 // @story 06.1
 // @implements AC-03, AC-04, AC-05
 import React, { useEffect, useRef, useState } from "react";
+import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
 import { MarqueeSelectionOverlay } from "./MarqueeSelectionOverlay";
@@ -34,6 +35,7 @@ const VIEWPORT_WIDTHS: Record<ViewportPreset, string> = {
   "mobile-390": "390px",
   "fold-inner-712": "712px",
   "tablet-768": "768px",
+  "laptop-1280x720": "1280px",
   "desktop-1440": "100%",
 };
 const ASPECT_RATIO_VALUES: Record<"auto" | "16-9" | "16-10", string | undefined> = {
@@ -47,13 +49,90 @@ const SLIDE_ASPECT_DIMENSIONS: Record<"auto" | "16-9" | "16-10", { w: string; h:
   auto: { w: "1440px", h: "900px" },
 };
 
+const FOLD_OUTER_W = 344;
+const FOLD_OUTER_H = 882;
+const MOBILE_W = 390;
+const MOBILE_H = 844;
+const FOLD_INNER_W = 712;
+const FOLD_INNER_H = 960;
+const TABLET_W = 768;
+const TABLET_H = 1024;
+const LAPTOP_W = 1280;
+const LAPTOP_H = 720;
+const DESKTOP_W = 1440;
+const DESKTOP_H = 900;
+
 const LOGICAL_VIEWPORT_DIMS: Record<ViewportPreset, { w: number; h: number }> = {
-  "fold-outer-344": { w: 344, h: 882 },
-  "mobile-390": { w: 390, h: 844 },
-  "fold-inner-712": { w: 712, h: 960 },
-  "tablet-768": { w: 768, h: 1024 },
-  "desktop-1440": { w: 1440, h: 900 },
+  "fold-outer-344": { w: FOLD_OUTER_W, h: FOLD_OUTER_H },
+  "mobile-390": { w: MOBILE_W, h: MOBILE_H },
+  "fold-inner-712": { w: FOLD_INNER_W, h: FOLD_INNER_H },
+  "tablet-768": { w: TABLET_W, h: TABLET_H },
+  "laptop-1280x720": { w: LAPTOP_W, h: LAPTOP_H },
+  "desktop-1440": { w: DESKTOP_W, h: DESKTOP_H },
 };
+
+function buildIframeLayerStyle(opts: {
+  scaledViewport?: { logicalWidth: number; logicalHeight: number; scale: number } | null;
+  frameBg: string;
+  frameMinHeight: string;
+}): React.CSSProperties {
+  const { scaledViewport, frameBg, frameMinHeight } = opts;
+  if (!scaledViewport) {
+    return { width: "100%", height: "100%", minHeight: frameMinHeight, border: "none", backgroundColor: frameBg };
+  }
+  return {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    width: `${scaledViewport.logicalWidth}px`,
+    height: `${scaledViewport.logicalHeight}px`,
+    transform: `scale(${scaledViewport.scale})`,
+    transformOrigin: "top left",
+    border: "none",
+    backgroundColor: frameBg,
+  };
+}
+
+function resolveSlotPosition(hasScaledViewport: boolean, isActive: boolean): React.CSSProperties["position"] {
+  if (hasScaledViewport) return "absolute";
+  return isActive ? "relative" : "absolute";
+}
+
+const KeepAliveIframePool: React.FC<{
+  title: string;
+  poolSlots: IframeKeepAliveSlot[];
+  activeSlotId?: string;
+  hasScaledViewport: boolean;
+  baseStyle: React.CSSProperties;
+  onSlotLoad?: (slotId: string, el: HTMLIFrameElement | null) => void;
+}> = ({ title, poolSlots, activeSlotId, hasScaledViewport, baseStyle, onSlotLoad }) => (
+  <>
+    {poolSlots.map((slot) => {
+      const isActive = slot.slotId === activeSlotId;
+      const position = resolveSlotPosition(hasScaledViewport, isActive);
+      return (
+        <iframe
+          key={slot.slotId}
+          ref={slot.iframeRef}
+          title={title}
+          data-testid={isActive ? "sandboxed-html-iframe" : `sandboxed-html-iframe-cached-${slot.nodeId}`}
+          sandbox={IFRAME_SANDBOX_PERMISSIONS}
+          referrerPolicy="no-referrer"
+          srcDoc={slot.wrappedSrcDoc}
+          onLoad={(e) => onSlotLoad?.(slot.slotId, e.currentTarget)}
+          style={{
+            ...baseStyle,
+            visibility: isActive ? "visible" : "hidden",
+            pointerEvents: isActive ? "auto" : "none",
+            position,
+            left: 0,
+            top: 0,
+          }}
+        />
+      );
+    })}
+  </>
+);
 
 const PreviewIframeLayer: React.FC<{
   title: string;
@@ -68,54 +147,30 @@ const PreviewIframeLayer: React.FC<{
 }> = ({ title, isSlideStage, scaledViewport, poolSlots, activeSlotId, wrappedSrcDoc, iframeRef, onLoad, onSlotLoad }) => {
   const frameBg = isSlideStage ? "var(--deck-stage-mat-bg)" : "var(--bg-surface)";
   const frameMinHeight = isSlideStage ? `${SLIDE_STAGE_MIN_HEIGHT_PX}px` : `${DEFAULT_FRAME_MIN_HEIGHT_PX}px`;
-  const scaledStyle: React.CSSProperties = scaledViewport
-    ? {
-        position: "absolute",
-        top: 0,
-        left: 0,
-        width: `${scaledViewport.logicalWidth}px`,
-        height: `${scaledViewport.logicalHeight}px`,
-        transform: `scale(${scaledViewport.scale})`,
-        transformOrigin: "top left",
-        border: "none",
-        backgroundColor: frameBg,
-      }
-    : {
-        width: "100%",
-        height: "100%",
-        minHeight: frameMinHeight,
-        border: "none",
-        backgroundColor: frameBg,
-      };
+  const frameStyle = buildIframeLayerStyle({ scaledViewport, frameBg, frameMinHeight });
   if (!poolSlots || poolSlots.length === 0) {
     return (
       <iframe
-        ref={iframeRef} title={title} data-testid="sandboxed-html-iframe"
-        sandbox={IFRAME_SANDBOX_PERMISSIONS} referrerPolicy="no-referrer"
-        srcDoc={wrappedSrcDoc} onLoad={onLoad}
-        style={scaledStyle}
+        ref={iframeRef}
+        title={title}
+        data-testid="sandboxed-html-iframe"
+        sandbox={IFRAME_SANDBOX_PERMISSIONS}
+        referrerPolicy="no-referrer"
+        srcDoc={wrappedSrcDoc}
+        onLoad={onLoad}
+        style={frameStyle}
       />
     );
   }
   return (
-    <>
-      {poolSlots.map((slot) => {
-        const isActive = slot.slotId === activeSlotId;
-        return (
-          <iframe
-            key={slot.slotId} ref={slot.iframeRef} title={title}
-            data-testid={isActive ? "sandboxed-html-iframe" : `sandboxed-html-iframe-cached-${slot.nodeId}`}
-            sandbox={IFRAME_SANDBOX_PERMISSIONS} referrerPolicy="no-referrer"
-            srcDoc={slot.wrappedSrcDoc} onLoad={(e) => onSlotLoad?.(slot.slotId, e.currentTarget)}
-            style={{
-              ...scaledStyle,
-              visibility: isActive ? "visible" : "hidden", pointerEvents: isActive ? "auto" : "none",
-              position: scaledViewport ? "absolute" : (isActive ? "relative" : "absolute"), left: 0, top: 0,
-            }}
-          />
-        );
-      })}
-    </>
+    <KeepAliveIframePool
+      title={title}
+      poolSlots={poolSlots}
+      activeSlotId={activeSlotId}
+      hasScaledViewport={Boolean(scaledViewport)}
+      baseStyle={frameStyle}
+      onSlotLoad={onSlotLoad}
+    />
   );
 };
 
@@ -195,6 +250,23 @@ function useStageAreaMeasurement(ref: React.RefObject<HTMLDivElement | null>) {
   return size;
 }
 
+function buildDeviceStatusLabel(opts: {
+  isSlideStage: boolean;
+  scaledViewport: { logicalWidth: number; logicalHeight: number; scale: number } | null;
+  aspectRatio: "auto" | "16-9" | "16-10";
+  activeSubState: FixtureVariant;
+  normalizedPreset: ViewportPreset;
+  isPortVerified: boolean;
+  slideScale: number;
+  formatNumber: (v: number) => string;
+}): string {
+  const statusTag = opts.isPortVerified ? "CSPRNG_VERIFIED" : "STRICT_OFFLINE";
+  const scalePct = Math.round((opts.scaledViewport ? opts.scaledViewport.scale : opts.slideScale) * SCALE_PCT_MULTIPLIER);
+  if (opts.isSlideStage) return `${opts.aspectRatio.toUpperCase()} • ${opts.formatNumber(scalePct)}% • ${statusTag}`;
+  if (opts.scaledViewport) return `${opts.normalizedPreset.toUpperCase()} • ${opts.formatNumber(scalePct)}% • ${opts.activeSubState} • ${statusTag}`;
+  return `${opts.normalizedPreset.toUpperCase()} • ${opts.activeSubState} • ${statusTag}`;
+}
+
 export const PreviewDeviceFrame: React.FC<{
   routeBadge: string; viewportPreset: ViewportPreset | "desktop" | "tablet" | "mobile"; structureLens: "userflow" | "slide-cms";
   zoomMode: "fit" | "pan-100"; slideScale: number;
@@ -207,6 +279,11 @@ export const PreviewDeviceFrame: React.FC<{
   onOpenComments: () => void; onRegionClick: (regionId: string, label: string) => void;
   onSpatialTargetSelect?: (target: SpatialTargetSelection) => void;
   spatialOverlayNode?: React.ReactNode;
+  has3dFx?: boolean;
+  isLive3dActive?: boolean;
+  isLive3dStarting?: boolean;
+  onToggleLive3dPreview?: () => void;
+  live3dFrameNode?: React.ReactNode;
 }> = (p) => {
   const { t, locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
@@ -215,40 +292,27 @@ export const PreviewDeviceFrame: React.FC<{
   const stageAreaSize = useStageAreaMeasurement(stageAreaRef);
   const normalizedPreset = normalizeViewportPreset(p.viewportPreset);
   const logicalDims = LOGICAL_VIEWPORT_DIMS[normalizedPreset];
-  // Scale wider desktop/tablet viewports cleanly to fit narrow right-pane stage instead of clipping 70% off-screen
-  const scaledViewport =
-    !isSlideStage &&
-    p.zoomMode !== "pan-100" &&
-    stageAreaSize &&
-    stageAreaSize.width > 0 &&
-    stageAreaSize.width < logicalDims.w
-      ? {
-          logicalWidth: logicalDims.w,
-          logicalHeight: Math.max(logicalDims.h, Math.round(stageAreaSize.height / (stageAreaSize.width / logicalDims.w))),
-          scale: Math.max(0.22, stageAreaSize.width / logicalDims.w),
-        }
-      : null;
-  const statusTag = p.isPortVerified ? "CSPRNG_VERIFIED" : "STRICT_OFFLINE";
-  const scalePct = Math.round((scaledViewport ? scaledViewport.scale : p.slideScale) * SCALE_PCT_MULTIPLIER);
-  const pillLabel = isSlideStage
-    ? `${p.aspectRatio.toUpperCase()} • ${formatNumber(scalePct)}% • ${statusTag}`
-    : scaledViewport
-      ? `${normalizedPreset.toUpperCase()} • ${formatNumber(scalePct)}% • ${p.activeSubState} • ${statusTag}`
-      : `${normalizedPreset.toUpperCase()} • ${p.activeSubState} • ${statusTag}`;
+  const scaledViewport = !isSlideStage && p.zoomMode !== "pan-100" && stageAreaSize && stageAreaSize.width > 0 && stageAreaSize.width < logicalDims.w
+    ? { logicalWidth: logicalDims.w, logicalHeight: Math.max(logicalDims.h, Math.round(stageAreaSize.height / (stageAreaSize.width / logicalDims.w))), scale: Math.max(0.22, stageAreaSize.width / logicalDims.w) }
+    : null;
+  const pillLabel = buildDeviceStatusLabel({ isSlideStage, scaledViewport, aspectRatio: p.aspectRatio, activeSubState: p.activeSubState, normalizedPreset, isPortVerified: p.isPortVerified, slideScale: p.slideScale, formatNumber });
   const frameStyle = buildPreviewFrameStyle({ isSlideStage, isPan100: isSlideStage && p.zoomMode === "pan-100", viewportPreset: p.viewportPreset, aspectRatio: p.aspectRatio, slideScale: p.slideScale });
 
   return (
     <div className="live-html-frame" data-quotable="true" data-project-preview="true" data-slide-stage={isSlideStage ? "true" : undefined} data-aspect={isSlideStage ? p.aspectRatio : undefined} data-zoom-mode={isSlideStage ? p.zoomMode : undefined} style={frameStyle}>
-      <div style={{ height: "28px", padding: "0 12px", backgroundColor: "var(--bg-workspace)", borderBottom: "1px solid var(--border-default)", display: "flex", alignItems: "center", justifyContent: "space-between", fontFamily: "var(--font-mono)", fontSize: "10px", color: "var(--text-muted)", fontVariantNumeric: "tabular-nums" }}>
-        <span>{p.routeBadge}</span>
-        <span data-testid="bridge-status-pill">{pillLabel}</span>
-      </div>
+      <span data-testid="bridge-status-pill" aria-label={pillLabel} style={{ position: "absolute", width: "1px", height: "1px", padding: 0, margin: "-1px", overflow: "hidden", clip: "rect(0, 0, 0, 0)", whiteSpace: "nowrap", border: 0 }}>{pillLabel}</span>
       {p.protocolError && <div role="alert" data-testid="deck-protocol-error-banner" style={{ padding: "6px 12px", backgroundColor: "var(--state-danger)", color: "var(--text-on-action)", fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD }}>{p.protocolError}</div>}
       <div ref={stageAreaRef} style={{ position: "relative", flex: 1, width: "100%", height: "100%", overflow: "hidden", minHeight: isSlideStage ? `${SLIDE_STAGE_MIN_HEIGHT_PX}px` : `${DEFAULT_FRAME_MIN_HEIGHT_PX}px` }}>
-        <PreviewIframeLayer title={t("canvas.sandboxIframeTitle", "Sandboxed Live HTML Preview")} isSlideStage={isSlideStage} scaledViewport={scaledViewport} poolSlots={p.poolSlots} activeSlotId={p.activeSlotId} wrappedSrcDoc={p.wrappedSrcDoc} iframeRef={p.iframeRef} onLoad={p.onLoad} onSlotLoad={p.onSlotLoad} />
-        <PreviewCommentPinsLayer visiblePins={p.visiblePins} elementRects={p.elementRects} onOpenComments={p.onOpenComments} />
-        {(p.pointerMode === "click-dom" || p.pointerMode === "drag-box") && <MarqueeSelectionOverlay nodeLabel={p.routeBadge} elementRects={p.elementRects} onRegionClick={p.onRegionClick} onSpatialTargetSelect={p.onSpatialTargetSelect} />}
-        {stageAreaSize && React.isValidElement<{ stageWidth?: number; stageHeight?: number }>(p.spatialOverlayNode) ? React.cloneElement(p.spatialOverlayNode, { stageWidth: stageAreaSize.width, stageHeight: stageAreaSize.height }) : p.spatialOverlayNode}
+        {p.isLive3dActive && p.live3dFrameNode ? (
+          p.live3dFrameNode
+        ) : (
+          <>
+            <PreviewIframeLayer title={t("canvas.sandboxIframeTitle", "Sandboxed Live HTML Preview")} isSlideStage={isSlideStage} scaledViewport={scaledViewport} poolSlots={p.poolSlots} activeSlotId={p.activeSlotId} wrappedSrcDoc={p.wrappedSrcDoc} iframeRef={p.iframeRef} onLoad={p.onLoad} onSlotLoad={p.onSlotLoad} />
+            <PreviewCommentPinsLayer visiblePins={p.visiblePins} elementRects={p.elementRects} onOpenComments={p.onOpenComments} />
+            {(p.pointerMode === "click-dom" || p.pointerMode === "drag-box") && <MarqueeSelectionOverlay nodeLabel={p.routeBadge} elementRects={p.elementRects} onRegionClick={p.onRegionClick} onSpatialTargetSelect={p.onSpatialTargetSelect} />}
+            {stageAreaSize && React.isValidElement<{ stageWidth?: number; stageHeight?: number }>(p.spatialOverlayNode) ? React.cloneElement(p.spatialOverlayNode, { stageWidth: stageAreaSize.width, stageHeight: stageAreaSize.height }) : p.spatialOverlayNode}
+          </>
+        )}
       </div>
     </div>
   );

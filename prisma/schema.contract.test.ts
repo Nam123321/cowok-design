@@ -392,7 +392,18 @@ function openMigratedMemoryDb(): InstanceType<typeof DatabaseSync> {
     "V44__cas_blobs_allow_md.sql",
     "V45__qc_gate_runs_tenant_id.sql",
     "V46__runtime_ddl_ssot.sql",
+  ]) {
+    db.exec(fs.readFileSync(path.join(migrationsDir, migFile), "utf-8"));
+  }
+  // Mirror pool.rs apply_v46_migration_if_needed idempotent column guards
+  db.exec(`
+    ALTER TABLE qc_gate_runs ADD COLUMN metrics_json TEXT NOT NULL DEFAULT '{}';
+  `);
+  for (const migFile of [
     "V47__prisma_pk_not_null_parity.sql",
+    "V48__story_17_9_two_tier_deliverables_and_docx_cas.sql",
+    "V49__story_17_5_parametric_fx_and_prep_lab.sql",
+    "V50__epic_17_support_tickets_tenant_isolation.sql",
   ]) {
     db.exec(fs.readFileSync(path.join(migrationsDir, migFile), "utf-8"));
   }
@@ -510,7 +521,12 @@ describe("P1 Persistence Contract & SQLite WAL V1-V15 Mirror Verification (ADR-0
     expect(mappedTables).toContain("project_brand_assets");
     expect(mappedTables).toContain("compiled_spec_constraints");
     expect(mappedTables).toContain("design_exception_waivers");
-    expect(mappedTables).toHaveLength(111);
+    expect(mappedTables).toContain("deliverable_capsules");
+    expect(mappedTables).toContain("deliverable_spec_documents");
+    expect(mappedTables).toContain("project_pattern_entries");
+    expect(mappedTables).toContain("scene_choreography_timelines");
+    expect(mappedTables).toContain("prep_lab_assets");
+    expect(mappedTables).toHaveLength(116);
   });
 
   it("UT-DB-02: executes V1-V34 Rust migrations cleanly and matches 1:1 with schema.prisma @@map tables and columns", () => {

@@ -29,6 +29,12 @@ import {
 import type { LiveDirectionOption } from "../../../lib/validations/sketch-polish";
 import { useWorkbenchGraphHandlers } from "../hooks/useWorkbenchGraphHandlers";
 import { DEFAULT_FLOW_PROJECT_ID } from "../constants";
+import {
+  WorkbenchPrepLabHost,
+  WorkbenchPrepLabStripControls,
+} from "../../../features/prep-lab/WorkbenchPrepLabHost";
+import { CANONICAL_SURFACE_SKINS } from "../../../lib/surface-skins-oklch";
+import { useStageActiveElementSelection } from "../hooks/useStageActiveElementSelection";
 
 const DEFAULT_LIVE_DIRECTIONS: readonly LiveDirectionOption[] = [
   {
@@ -150,6 +156,7 @@ export interface WorkbenchCanvasTabAreaProps {
   onOpenCertification?: () => void;
   activeTournamentRunCount?: number;
   proposalController?: ReturnType<typeof useNodeProposalController>;
+  capsuleId?: string;
 }
 
 const SketchPolishOverlayModals: React.FC<{
@@ -286,12 +293,16 @@ const SteeringChipsPopover: React.FC<{
 
 const SketchPolishToolbarStrip: React.FC<{
   projectId: string;
+  activeDeliverableKind: "app" | "website" | "deck";
   polish: ReturnType<typeof useSketchPolishController>;
   brandStudio: ReturnType<typeof useBrandStudioController>;
   flowClosureSummary: FlowClosureSummary;
   onConversationalTasteDiscovery: () => void;
   onAddQuoteChip?: (text: string) => void;
-}> = ({ projectId, polish, brandStudio, flowClosureSummary, onConversationalTasteDiscovery, onAddQuoteChip }) => (
+  activeSkinId: string;
+  onSelectSurfaceSkin: (skinId: string) => void;
+  onOpenPrepLab: () => void;
+}> = ({ projectId, activeDeliverableKind, polish, brandStudio, flowClosureSummary, onConversationalTasteDiscovery, onAddQuoteChip, activeSkinId, onSelectSurfaceSkin, onOpenPrepLab }) => (
   <div className="sp-toolbar-strip" data-testid="sketch-polish-strip" style={COMPACT_TOOLBAR_STRIP_STYLE}>
     <StageSkinToggleBar
       skin={polish.stageSkin}
@@ -307,8 +318,9 @@ const SketchPolishToolbarStrip: React.FC<{
       onOpenBrandStudio={brandStudio.openStudio}
       onOpenHiddenSpecs={brandStudio.openHiddenSpec}
       flowClosureSummary={flowClosureSummary}
-      uxPatternsNode={<UxPatternLockPopover projectId={projectId} onLockedSaved={onAddQuoteChip} />}
+      uxPatternsNode={<UxPatternLockPopover projectId={projectId} activeDeliverableKind={activeDeliverableKind} onLockedSaved={onAddQuoteChip} />}
     />
+    <WorkbenchPrepLabStripControls activeSkinId={activeSkinId} onSelectSkin={(s) => onSelectSurfaceSkin(s.id)} onOpenPrepLab={onOpenPrepLab} />
     <SteeringChipsPopover polish={polish} />
   </div>
 );
@@ -421,36 +433,50 @@ const STAGE_MAIN_STYLE: React.CSSProperties = {
   flex: 1, minWidth: 0, height: "100%", display: "flex", flexDirection: "column", overflow: "hidden", position: "relative", backgroundColor: "var(--bg-canvas)",
 };
 
-function useStageActiveElementSelection(selectedNodeId?: string | null) {
-  const [activeElementFfId, setActiveElementFfId] = useState<string | null>(null);
-  useEffect(() => {
-    setActiveElementFfId(null);
-  }, [selectedNodeId]);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const onSelect = (ev: Event) => {
-      const ffId = (ev as CustomEvent<{ ffId?: string }>).detail?.ffId?.trim();
-      if (ffId) setActiveElementFfId(ffId);
-    };
-    const onClear = () => setActiveElementFfId(null);
-    window.addEventListener("cowok:active-element-selected", onSelect);
-    window.addEventListener("cowok:active-element-cleared", onClear);
-    return () => {
-      window.removeEventListener("cowok:active-element-selected", onSelect);
-      window.removeEventListener("cowok:active-element-cleared", onClear);
-    };
-  }, []);
-  const clearActiveElementFfId = () => {
-    setActiveElementFfId(null);
-    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("cowok:active-element-cleared"));
+function resolveDeliverableKind(activeTabId: string): "app" | "website" | "deck" {
+  if (activeTabId.includes("slide") || activeTabId.includes("deck")) return "deck";
+  if (activeTabId.includes("site") || activeTabId.includes("web")) return "website";
+  return "app";
+}
+
+function buildStageSkinStyles(activeSurfaceSkinId: string): {
+  stageMainStyleWithSkin: React.CSSProperties;
+  stageSurfaceStyle: React.CSSProperties;
+} {
+  const activeSurfaceSkin = CANONICAL_SURFACE_SKINS.find((s) => s.id === activeSurfaceSkinId) ?? CANONICAL_SURFACE_SKINS[0];
+  const baseSkinVars = activeSurfaceSkin?.surfaceCssVars ?? {};
+  const mappedStageSkinVars =
+    activeSurfaceSkin && activeSurfaceSkin.id !== "original"
+      ? {
+          ...baseSkinVars,
+          "--bg-canvas": "var(--cowok-skin-bg)",
+          "--bg-workspace": "var(--cowok-skin-bg)",
+          "--bg-surface": "var(--cowok-skin-surface)",
+          "--bg-elevated": "color-mix(in srgb, var(--cowok-skin-surface) 88%, var(--cowok-skin-ink) 12%)",
+          "--bg-subtle": "color-mix(in srgb, var(--cowok-skin-surface) 92%, var(--cowok-skin-bg) 8%)",
+          "--bg-selected": "color-mix(in srgb, var(--cowok-skin-accent) 14%, var(--cowok-skin-surface) 86%)",
+          "--border-default": "var(--cowok-skin-border)",
+          "--text-primary": "var(--cowok-skin-ink)",
+          "--text-secondary": "color-mix(in srgb, var(--cowok-skin-ink) 74%, var(--cowok-skin-bg) 26%)",
+          "--text-muted": "color-mix(in srgb, var(--cowok-skin-ink) 54%, var(--cowok-skin-bg) 46%)",
+          "--action-primary": "var(--cowok-skin-accent)",
+          backgroundColor: "var(--cowok-skin-bg)",
+          color: "var(--cowok-skin-ink)",
+        }
+      : baseSkinVars;
+  return {
+    stageMainStyleWithSkin: { ...STAGE_MAIN_STYLE, ...baseSkinVars } as React.CSSProperties,
+    stageSurfaceStyle: { flex: 1, minHeight: 0, position: "relative", overflow: "hidden", ...mappedStageSkinVars } as React.CSSProperties,
   };
-  return { activeElementFfId, clearActiveElementFfId };
 }
 
 export const WorkbenchCanvasTabArea: React.FC<WorkbenchCanvasTabAreaProps> = (props) => {
   const { state, store, activeTabId, projectId = DEFAULT_FLOW_PROJECT_ID, sessionId = "session-1", sessionEntryKind, onTabChange, graphHandlers, onCommentOnNode, onAddQuoteChip, onOpenVisualQc, onOpenTournament, onOpenCertification, activeTournamentRunCount, proposalController } = props;
   const { t, locale } = useTranslation();
   const [isDeploying, setIsDeploying] = useState(false);
+  const [activeSurfaceSkinId, setActiveSurfaceSkinId] = useState("original");
+  const [isPrepLabOpen, setIsPrepLabOpen] = useState(false);
+  const [activeCapsuleId, setActiveCapsuleId] = useState<string | undefined>(props.capsuleId);
   const { activeElementFfId, clearActiveElementFfId } = useStageActiveElementSelection(state.selectedNodeId);
   const handleDeployDraft = async () => { if (!isDeploying) { setIsDeploying(true); try { await store.syncDeployDraft(projectId); } finally { setIsDeploying(false); } } };
   const handleSynthesizedFlow = (plan: SynthesizedFlowPlan) => { const mapped = mapSynthesizedPlanToWorkbenchGraph(plan); store.hydrate(mapped.nodes, mapped.transitions); };
@@ -468,18 +494,21 @@ export const WorkbenchCanvasTabArea: React.FC<WorkbenchCanvasTabAreaProps> = (pr
     const match = state.nodes.find((n) => n.id.toLowerCase() === norm || n.screenKey.toLowerCase() === norm || (n.routePath || "").toLowerCase() === norm);
     if (match) store.selectNode(match.id, false);
   };
-  const isDeckFocus = activeTabId.includes("slide") || activeTabId.includes("deck");
-  const sketchPolishBarNode = isDeckFocus ? null : <SketchPolishToolbarStrip projectId={projectId} polish={polish} brandStudio={brandStudio} flowClosureSummary={flowClosureSummary} onConversationalTasteDiscovery={handleConversationalTasteDiscovery} onAddQuoteChip={onAddQuoteChip} />;
+  const activeDeliverableKind = resolveDeliverableKind(activeTabId);
+  const isDeckFocus = activeDeliverableKind === "deck";
+  const sketchPolishBarNode = isDeckFocus ? null : <SketchPolishToolbarStrip projectId={projectId} activeDeliverableKind={activeDeliverableKind} polish={polish} brandStudio={brandStudio} flowClosureSummary={flowClosureSummary} onConversationalTasteDiscovery={handleConversationalTasteDiscovery} onAddQuoteChip={onAddQuoteChip} activeSkinId={activeSurfaceSkinId} onSelectSurfaceSkin={setActiveSurfaceSkinId} onOpenPrepLab={() => setIsPrepLabOpen(true)} />;
+  const { stageMainStyleWithSkin, stageSurfaceStyle } = buildStageSkinStyles(activeSurfaceSkinId);
   return (
-    <main data-brand-proposal={appliedBrandStage?.proposalId} data-brand-mode={appliedBrandStage?.modeId} style={STAGE_MAIN_STYLE}>
-      <div style={{ flex: 1, minHeight: 0, position: "relative", overflow: "hidden" }}>
-      <CompanionCanvasTab projectId={projectId} sessionId={sessionId} sessionEntryKind={sessionEntryKind} activeTabId={activeTabId} onTabChange={onTabChange} selectedNodeId={state.selectedNodeId} onSelectNode={(id) => store.selectNode(id, false)} onNavigateScreen={handleNavigateScreen} nodes={state.nodes} isDraftDirty={state.isDraftDirty} orphanCount={orphanCount} conflictState={state.conflictState} canUndo={(state.undoStack?.length || 0) > 0} canRedo={(state.redoStack?.length || 0) > 0} onUndo={() => store.undo()} onRedo={() => store.redo()} onResolveConflict={(c) => { void store.resolveConflict(c); }} onDeployDraft={() => { void handleDeployDraft(); }} onDiscardDraft={() => store.discardDraft()} onAttachRegionToChat={onCommentOnNode} onQuoteText={onAddQuoteChip} onSelectNodeSubState={(nid, sub) => store.setNodeSubState(nid, sub)} proposalController={proposalController} stageSkin={polish.stageSkin} sketchPolishBarNode={sketchPolishBarNode} onRegisterStageSkinSwap={polish.onRegisterStageSkinSwap} onRegisterStageApplyHtml={polish.onRegisterStageApplyHtml} onLockedRuleReceipt={polish.handleLockedRuleNotice}>
+    <main data-brand-proposal={appliedBrandStage?.proposalId} data-brand-mode={appliedBrandStage?.modeId} data-surface-skin={activeSurfaceSkinId} style={stageMainStyleWithSkin}>
+      <div style={stageSurfaceStyle}>
+      <CompanionCanvasTab projectId={projectId} sessionId={sessionId} sessionEntryKind={sessionEntryKind} activeTabId={activeTabId} onTabChange={onTabChange} selectedNodeId={state.selectedNodeId} onSelectNode={(id) => store.selectNode(id, false)} onNavigateScreen={handleNavigateScreen} nodes={state.nodes} isDraftDirty={state.isDraftDirty} orphanCount={orphanCount} conflictState={state.conflictState} canUndo={(state.undoStack?.length || 0) > 0} canRedo={(state.redoStack?.length || 0) > 0} onUndo={() => store.undo()} onRedo={() => store.redo()} onResolveConflict={(c) => { void store.resolveConflict(c); }} onDeployDraft={() => { void handleDeployDraft(); }} onDiscardDraft={() => store.discardDraft()} onAttachRegionToChat={onCommentOnNode} onQuoteText={onAddQuoteChip} onSelectNodeSubState={(nid, sub) => store.setNodeSubState(nid, sub)} proposalController={proposalController} stageSkin={polish.stageSkin} sketchPolishBarNode={sketchPolishBarNode} onRegisterStageSkinSwap={polish.onRegisterStageSkinSwap} onRegisterStageApplyHtml={polish.onRegisterStageApplyHtml} onLockedRuleReceipt={polish.handleLockedRuleNotice} onActiveCapsuleIdChange={setActiveCapsuleId}>
         <ErrorBoundary fallbackTitle={t("errors.dagCanvasRender", "Lỗi hiển thị Canvas 2D DAG")} onReset={() => store.discardDraft()}>
           <DagCanvas2D state={state} projectId={projectId} sessionId={sessionId} onUpdatePosition={graphHandlers.handleUpdatePosition} onSetViewport={graphHandlers.handleSetViewport} onSelectNode={(id, multi) => store.selectNode(id, multi)} onSelectTransition={(id) => store.selectTransition(id)} onAddNode={graphHandlers.handleAddNode} onAutoLayout={() => store.autoLayoutNodes()} onSelectSubState={(id, sub) => store.setNodeSubState(id, sub)} onDuplicateNode={(id) => store.duplicateNode(id)} onRenameNode={(id, title) => store.renameNode(id, title)} onDeleteNode={(id) => store.deleteNode(id)} onAddTransition={graphHandlers.handleAddTransition} onUpdateTransition={(id, u) => store.updateTransition(id, u)} onReverseTransition={graphHandlers.handleReverseTransition} onDeleteTransition={(id) => store.deleteTransition(id)} onUpdateNodeNote={(id, note) => store.updateNodeNote(id, note)} onToggleMinimap={() => store.toggleMinimap()} onUndo={() => store.undo()} onRedo={() => store.redo()} onCommentOnNode={onCommentOnNode} onSynthesizedFlow={handleSynthesizedFlow} />
         </ErrorBoundary>
       </CompanionCanvasTab>
       </div>
       <WorkbenchStageOverlays props={props} polish={polish} brandStudio={brandStudio} activeElementFfId={activeElementFfId} onClearElementFfId={clearActiveElementFfId} />
+      <WorkbenchPrepLabHost isOpen={isPrepLabOpen} projectId={projectId} capsuleId={activeCapsuleId ?? props.capsuleId} activeSkinId={activeSurfaceSkinId} onClose={() => setIsPrepLabOpen(false)} onExportedSnippet={onAddQuoteChip} onSyncSubChatToMain={onAddQuoteChip} />
     </main>
   );
 };

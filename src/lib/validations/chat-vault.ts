@@ -94,7 +94,7 @@ export const CasAttachmentDtoSchema = z.object({
   sessionId: z.string().min(1),
   projectId: z.string().nullable().optional(),
   filename: z.string().min(1),
-  fileExt: z.enum(["csv", "tsv", "xlsx", "fig", "pdf", "png", "svg", "txt", "md"]),
+  fileExt: z.enum(["csv", "tsv", "xlsx", "docx", "fig", "pdf", "png", "svg", "txt", "md"]),
   mimeType: z.string().min(1),
   byteSize: z.number().int().positive(),
   storageRelpath: z.string().min(1),

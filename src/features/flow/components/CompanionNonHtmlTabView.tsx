@@ -11,6 +11,7 @@ export const NonHtmlTabView: React.FC<{ activeTab: CanvasTabItem; inlineCodeText
 }) => {
   const { t } = useTranslation();
   if (activeTab.format === "md") {
+    const mdBody = activeTab.markdownContent?.trim();
     return (
       <div
         data-quotable="true"
@@ -34,6 +35,26 @@ export const NonHtmlTabView: React.FC<{ activeTab: CanvasTabItem; inlineCodeText
           <code>@[Quote]</code>{" "}
           {t("canvas.mdDocQuoteHintSuffix", "trực tiếp vào khung trò chuyện cowok Agent.")}
         </p>
+        {mdBody && (
+          <pre
+            data-testid="blueprint-markdown-content"
+            style={{
+              marginTop: "14px",
+              padding: "14px",
+              borderRadius: "var(--radius-sm)",
+              border: "1px solid var(--border-default)",
+              backgroundColor: "var(--bg-canvas)",
+              color: "var(--text-primary)",
+              fontFamily: "var(--font-mono)",
+              fontSize: "12px",
+              lineHeight: 1.55,
+              whiteSpace: "pre-wrap",
+              wordBreak: "break-word",
+            }}
+          >
+            {mdBody}
+          </pre>
+        )}
       </div>
     );
   }

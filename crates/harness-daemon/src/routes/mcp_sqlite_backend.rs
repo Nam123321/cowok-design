@@ -26,6 +26,70 @@ use uuid::Uuid;
 
 use crate::vault::VaultStore;
 
+fn is_valid_craft_slug(slug: &str) -> bool {
+    !slug.is_empty()
+        && slug.len() <= 64
+        && !slug.starts_with('-')
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+fn read_jailed_recipe_markdown(
+    craft_root: &Path,
+    slug: &str,
+) -> Result<Option<String>, SelfHealingToolError> {
+    if !is_valid_craft_slug(slug) {
+        return Err(self_err(
+            "INVALID_SLUG",
+            "Slug must be 1..=64 lowercase ASCII [a-z0-9_-] characters without leading '-'",
+        ));
+    }
+    let recipes_dir = craft_root.join("references/landing-motion-recipes");
+    let Ok(canonical_base) = recipes_dir.canonicalize() else {
+        return Ok(None);
+    };
+    let recipe_path = recipes_dir.join(format!("{slug}.md"));
+    let meta = match std::fs::symlink_metadata(&recipe_path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(self_err("IO_ERROR", &format!("Failed stating recipe: {e}"))),
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err(self_err(
+            "PATH_TRAVERSAL_DENIED",
+            "Refusing symlink or non-file recipe target",
+        ));
+    }
+    let canonical_path = recipe_path.canonicalize().map_err(|e| {
+        self_err(
+            "IO_ERROR",
+            &format!("Failed canonicalizing recipe path: {e}"),
+        )
+    })?;
+    if !canonical_path.starts_with(&canonical_base) {
+        return Err(self_err(
+            "PATH_TRAVERSAL_DENIED",
+            "Recipe path escaped canonical recipes directory",
+        ));
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    use std::io::Read as _;
+    let mut file = opts
+        .open(&canonical_path)
+        .map_err(|e| self_err("IO_ERROR", &format!("Failed opening recipe file: {e}")))?;
+    let mut body = String::new();
+    file.read_to_string(&mut body)
+        .map_err(|e| self_err("IO_ERROR", &format!("Failed reading recipe file: {e}")))?;
+    Ok(Some(body))
+}
+
 fn deterministic_node_uuid(project_id: &str, screen_key: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(format!("cowok-flow-node:{project_id}:{screen_key}").as_bytes());
@@ -201,7 +265,7 @@ impl SqliteMcpWorkspaceBackend {
         key_opt: Option<&str>,
     ) -> Option<Value> {
         let key = key_opt.map(str::trim).filter(|s| !s.is_empty())?;
-        let raw: Option<String> = conn
+        let raw: Option<String> = match conn
             .query_row(
                 "SELECT result_json FROM mcp_idempotency_records
                  WHERE tenant_id = ?1 AND idempotency_key = ?2 AND tool_name = ?3",
@@ -209,8 +273,13 @@ impl SqliteMcpWorkspaceBackend {
                 |r| r.get(0),
             )
             .optional()
-            .ok()
-            .flatten();
+        {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("[mcp_sqlite_backend] read_cached_idempotency failed ({tool_name}): {e}");
+                None
+            }
+        };
         raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())
             .map(|mut v| {
                 if let Some(obj) = v.as_object_mut() {
@@ -230,19 +299,30 @@ impl SqliteMcpWorkspaceBackend {
         let Some(key) = key_opt.map(str::trim).filter(|s| !s.is_empty()) else {
             return;
         };
-        if let Ok(json_str) = serde_json::to_string(payload) {
-            let _ = tx.execute(
-                "INSERT OR REPLACE INTO mcp_idempotency_records
-                    (tenant_id, idempotency_key, tool_name, result_json, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    self.tenant_id,
-                    key,
-                    tool_name,
-                    json_str,
-                    Utc::now().timestamp_millis()
-                ],
-            );
+        match serde_json::to_string(payload) {
+            Ok(json_str) => {
+                if let Err(e) = tx.execute(
+                    "INSERT OR REPLACE INTO mcp_idempotency_records
+                        (tenant_id, idempotency_key, tool_name, result_json, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        self.tenant_id,
+                        key,
+                        tool_name,
+                        json_str,
+                        Utc::now().timestamp_millis()
+                    ],
+                ) {
+                    eprintln!(
+                        "[mcp_sqlite_backend] write_cached_idempotency failed ({tool_name}): {e}"
+                    );
+                }
+            }
+            Err(e) => {
+                eprintln!(
+                    "[mcp_sqlite_backend] serialize idempotency payload failed ({tool_name}): {e}"
+                );
+            }
         }
     }
 
@@ -282,6 +362,12 @@ impl SqliteMcpWorkspaceBackend {
             .filter(|s| !s.is_empty());
 
         if let Some(slug) = slug_req {
+            if !is_valid_craft_slug(slug) {
+                return Err(self_err(
+                    "INVALID_SLUG",
+                    "Slug must be 1..=64 lowercase ASCII [a-z0-9_-] characters without leading '-'",
+                ));
+            }
             if let Some(repo_root) = self.resolve_lessons_repo_root() {
                 if let Ok((meta, body)) = read_design_lesson_by_slug(&repo_root, slug) {
                     return Ok((
@@ -297,21 +383,16 @@ impl SqliteMcpWorkspaceBackend {
                 }
             }
             if let Some(craft_root) = self.resolve_craft_root() {
-                let recipe_path = craft_root
-                    .join("references/landing-motion-recipes")
-                    .join(format!("{slug}.md"));
-                if recipe_path.is_file() {
-                    if let Ok(body) = std::fs::read_to_string(&recipe_path) {
-                        return Ok((
-                            json!({
-                                "kind": "recipe",
-                                "slug": slug,
-                                "content": body,
-                            }),
-                            format!("Read motion recipe {slug}"),
-                            Vec::new(),
-                        ));
-                    }
+                if let Some(body) = read_jailed_recipe_markdown(&craft_root, slug)? {
+                    return Ok((
+                        json!({
+                            "kind": "recipe",
+                            "slug": slug,
+                            "content": body,
+                        }),
+                        format!("Read motion recipe {slug}"),
+                        Vec::new(),
+                    ));
                 }
                 let ref_path = craft_root.join("catalogs/reference-archetypes.json");
                 if let Ok(raw) = std::fs::read_to_string(&ref_path) {
@@ -332,6 +413,49 @@ impl SqliteMcpWorkspaceBackend {
                                         "archetype": found,
                                     }),
                                     format!("Read reference archetype {slug}"),
+                                    Vec::new(),
+                                ));
+                            }
+                        }
+                        if let Some(sources) =
+                            val.get("inspirationSources").and_then(Value::as_array)
+                        {
+                            if let Some(src_found) = sources.iter().find(|item| {
+                                item.get("id").and_then(Value::as_str) == Some(slug)
+                                    || item.get("slug").and_then(Value::as_str) == Some(slug)
+                            }) {
+                                return Ok((
+                                    json!({
+                                        "kind": "inspiration_source",
+                                        "slug": slug,
+                                        "source": src_found,
+                                    }),
+                                    format!("Read inspiration source {slug}"),
+                                    Vec::new(),
+                                ));
+                            }
+                        }
+                    }
+                }
+                let craft_path = craft_root.join("catalogs/craft-recipes.json");
+                if let Ok(raw) = std::fs::read_to_string(&craft_path) {
+                    if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+                        let arr_opt = val
+                            .get("items")
+                            .and_then(Value::as_array)
+                            .or_else(|| val.as_array());
+                        if let Some(arr) = arr_opt {
+                            if let Some(found) = arr.iter().find(|item| {
+                                item.get("id").and_then(Value::as_str) == Some(slug)
+                                    || item.get("slug").and_then(Value::as_str) == Some(slug)
+                            }) {
+                                return Ok((
+                                    json!({
+                                        "kind": "craft_recipe",
+                                        "slug": slug,
+                                        "recipe": found,
+                                    }),
+                                    format!("Read craft recipe {slug}"),
                                     Vec::new(),
                                 ));
                             }
@@ -427,6 +551,19 @@ impl SqliteMcpWorkspaceBackend {
                     }));
                 }
             }
+            for &(cli_name, cli_desc, cli_schema_hint) in super::bot_fleet::DESIGN_CRAFT_REACT_TOOLS
+            {
+                if matches_query(&format!("{cli_name} {cli_desc} {cli_schema_hint}")) {
+                    matches.push(json!({
+                        "kind": "cli_tool",
+                        "name": cli_name,
+                        "permissionTier": "READ_ONLY",
+                        "deferLoading": true,
+                        "description": cli_desc,
+                        "inputSchemaHint": cli_schema_hint,
+                    }));
+                }
+            }
         }
 
         if category == "all" || category == "lessons" {
@@ -461,6 +598,45 @@ impl SqliteMcpWorkspaceBackend {
                         }
                     }
                 }
+                let craft_path = craft_root.join("catalogs/craft-recipes.json");
+                if let Ok(raw) = std::fs::read_to_string(&craft_path) {
+                    if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+                        let arr_opt = val
+                            .get("items")
+                            .and_then(Value::as_array)
+                            .or_else(|| val.as_array());
+                        if let Some(arr) = arr_opt {
+                            for item in arr.iter().take(16) {
+                                if matches_query(&item.to_string()) {
+                                    let slug_val = item
+                                        .get("id")
+                                        .or_else(|| item.get("slug"))
+                                        .cloned()
+                                        .unwrap_or(Value::Null);
+                                    let title_val = item
+                                        .get("artPrinciple")
+                                        .or_else(|| item.get("title"))
+                                        .or_else(|| item.get("id"))
+                                        .cloned()
+                                        .unwrap_or(Value::Null);
+                                    let summary_val = item
+                                        .get("mechanism")
+                                        .or_else(|| item.get("solvesCliche"))
+                                        .cloned()
+                                        .unwrap_or(Value::Null);
+                                    matches.push(json!({
+                                        "kind": "craft_recipe",
+                                        "slug": slug_val,
+                                        "family": item.get("family").cloned().unwrap_or(Value::Null),
+                                        "medium": item.get("medium").cloned().unwrap_or(Value::Null),
+                                        "title": title_val,
+                                        "summary": summary_val,
+                                    }));
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if category == "all" || category == "references" {
                 let ref_path = craft_root.join("catalogs/reference-archetypes.json");
@@ -471,13 +647,85 @@ impl SqliteMcpWorkspaceBackend {
                             .or_else(|| val.get("archetypes").and_then(Value::as_array))
                             .or_else(|| val.get("items").and_then(Value::as_array));
                         if let Some(arr) = arr_opt {
-                            for item in arr.iter().take(12) {
+                            for item in arr.iter().take(16) {
                                 if matches_query(&item.to_string()) {
+                                    let slug_val = item
+                                        .get("slug")
+                                        .or_else(|| item.get("id"))
+                                        .cloned()
+                                        .unwrap_or(Value::Null);
+                                    let title_val = item
+                                        .get("label")
+                                        .or_else(|| item.get("name"))
+                                        .or_else(|| item.get("title"))
+                                        .or_else(|| item.get("id"))
+                                        .cloned()
+                                        .unwrap_or(Value::Null);
+                                    let summary_val = item
+                                        .get("summary")
+                                        .or_else(|| item.get("description"))
+                                        .or_else(|| {
+                                            item.get("lightingAndAtmosphere")
+                                                .and_then(|la| la.get("keyLight"))
+                                        })
+                                        .or_else(|| {
+                                            item.get("kineticGrammar")
+                                                .and_then(|kg| kg.get("environmentLayer"))
+                                        })
+                                        .or_else(|| {
+                                            item.get("keep")
+                                                .and_then(Value::as_array)
+                                                .and_then(|a| a.first())
+                                        })
+                                        .cloned()
+                                        .unwrap_or(Value::Null);
                                     matches.push(json!({
                                         "kind": "reference",
-                                        "slug": item.get("slug").or_else(|| item.get("id")).cloned().unwrap_or(Value::Null),
-                                        "title": item.get("name").or_else(|| item.get("title")).cloned().unwrap_or(Value::Null),
-                                        "summary": item.get("summary").or_else(|| item.get("description")).cloned().unwrap_or(Value::Null),
+                                        "slug": slug_val,
+                                        "title": title_val,
+                                        "summary": summary_val,
+                                    }));
+                                }
+                            }
+                        }
+                        if let Some(sources) =
+                            val.get("inspirationSources").and_then(Value::as_array)
+                        {
+                            for src in sources.iter().take(12) {
+                                if matches_query(&src.to_string()) {
+                                    matches.push(json!({
+                                        "kind": "inspiration_source",
+                                        "slug": src.get("id").or_else(|| src.get("slug")).cloned().unwrap_or(Value::Null),
+                                        "title": src.get("name").or_else(|| src.get("label")).cloned().unwrap_or(Value::Null),
+                                        "url": src.get("url").cloned().unwrap_or(Value::Null),
+                                        "summary": src.get("focus").or_else(|| src.get("useWhen")).cloned().unwrap_or(Value::Null),
+                                    }));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if category == "all"
+                || category == "catalogs"
+                || category == "recipes"
+                || category == "references"
+            {
+                let skins_path = craft_root.join("catalogs/surface-skins-oklch.json");
+                if let Ok(raw) = std::fs::read_to_string(&skins_path) {
+                    if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+                        if let Some(skins) = val.get("skins").and_then(Value::as_array) {
+                            for skin in skins.iter().take(12) {
+                                if matches_query(&format!(
+                                    "surface-skins-oklch {} {}",
+                                    skin, "oklch skin tactile"
+                                )) {
+                                    matches.push(json!({
+                                        "kind": "surface_skin",
+                                        "catalogId": "surface-skins-oklch",
+                                        "slug": skin.get("id").cloned().unwrap_or(Value::Null),
+                                        "label": skin.get("defaultLabel").cloned().unwrap_or(Value::Null),
+                                        "swatchOklch": skin.get("swatchOklch").cloned().unwrap_or(Value::Null),
                                     }));
                                 }
                             }
@@ -572,7 +820,12 @@ impl SqliteMcpWorkspaceBackend {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()
-            .unwrap_or(None);
+            .map_err(|e| {
+                self_err(
+                    "DB_ERROR",
+                    &format!("Failed reading project_ux_patterns: {e}"),
+                )
+            })?;
 
         let mut stored_brief: Option<String> = None;
         let mut stored_brand: Option<String> = None;
@@ -675,23 +928,27 @@ impl SqliteMcpWorkspaceBackend {
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|e| self_err("STORAGE_BUSY", &e.to_string()))?;
 
-            let graph_id: String = tx
+            let existing_graph: Option<String> = tx
                 .query_row(
                     "SELECT id FROM flow_graphs WHERE project_id = ?1 AND tenant_id = ?2 LIMIT 1",
                     params![proj.id, proj.tenant_id],
                     |r| r.get(0),
                 )
                 .optional()
-                .unwrap_or(None)
-                .unwrap_or_else(|| {
+                .map_err(|e| self_err("DB_ERROR", &format!("Failed checking flow_graphs: {e}")))?;
+            let graph_id: String = match existing_graph {
+                Some(gid) => gid,
+                None => {
                     let gid = Uuid::new_v4().to_string();
-                    let _ = tx.execute(
+                    tx.execute(
                         "INSERT INTO flow_graphs (id, tenant_id, project_id, portal_key, title, version, layout_version, revision, updated_at)
                          VALUES (?1, ?2, ?3, 'default', 'Main Userflow', 1, 1, 1, ?4)",
                         params![gid, proj.tenant_id, proj.id, now],
-                    );
+                    )
+                    .map_err(|e| self_err("DB_ERROR", &format!("Failed creating flow_graph: {e}")))?;
                     gid
-                });
+                }
+            };
 
             let mut upserted_nodes = 0usize;
             let mut key_to_id: std::collections::HashMap<String, String> =
@@ -749,7 +1006,9 @@ impl SqliteMcpWorkspaceBackend {
                             |r| r.get(0),
                         )
                         .optional()
-                        .unwrap_or(None)
+                        .map_err(|e| {
+                            self_err("DB_ERROR", &format!("Failed checking flow_nodes: {e}"))
+                        })?
                         .filter(|s: &String| Uuid::parse_str(s).is_ok());
                     let nid = explicit_uuid
                         .or(existing_uuid)
@@ -1148,7 +1407,12 @@ impl SqliteMcpWorkspaceBackend {
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()
-                .unwrap_or(None);
+                .map_err(|e| {
+                    self_err(
+                        "DB_ERROR",
+                        &format!("Failed reading screen_artifact_patches: {e}"),
+                    )
+                })?;
             let Some((rev, html)) = row else {
                 return Err(self_err(
                     "SCREEN_NOT_FOUND",
@@ -1384,7 +1648,12 @@ impl SqliteMcpWorkspaceBackend {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()
-            .unwrap_or(None);
+            .map_err(|e| {
+                self_err(
+                    "DB_ERROR",
+                    &format!("Failed reading project_ux_patterns: {e}"),
+                )
+            })?;
 
         let (patterns, nav, rev, locked_at) = match row {
             Some((pj, n, r, la)) => (
@@ -1436,7 +1705,12 @@ impl SqliteMcpWorkspaceBackend {
                     |r| r.get::<_, String>(0),
                 )
                 .optional()
-                .unwrap_or(None)
+                .map_err(|e| {
+                    self_err(
+                        "DB_ERROR",
+                        &format!("Failed querying screen_artifact_patches: {e}"),
+                    )
+                })?
                 .unwrap_or_else(|| {
                     "<html><body><main><h1>Empty Screen</h1></main></body></html>".to_string()
                 })
@@ -1571,7 +1845,7 @@ impl SqliteMcpWorkspaceBackend {
             "[{category}] {}",
             message.chars().take(180).collect::<String>()
         );
-        let _ = conn.execute(
+        conn.execute(
             "INSERT INTO mcp_external_activity_logs
                 (id, tenant_id, project_id, actor_kind, host_client, method_name, tool_name, permission_tier, status, latency_ms, summary, created_at)
              VALUES (?1, ?2, ?3, 'MCP_CLIENT', 'cowok-mcp', 'tools/call', 'cowok_submit_feedback', 'REVISE_PROPOSE', 'OK', 0, ?4, ?5)",
@@ -1582,7 +1856,8 @@ impl SqliteMcpWorkspaceBackend {
                 summary,
                 now
             ],
-        );
+        )
+        .map_err(|e| self_err("DB_ERROR", &format!("Failed persisting feedback log: {e}")))?;
         let evt = json!({
             "kind": "feedback-recorded",
             "type": "FEEDBACK_RECORDED",
@@ -1700,7 +1975,7 @@ impl SqliteMcpWorkspaceBackend {
         conn: &Connection,
         project_id: &str,
     ) -> (DecisionPolicy, Vec<ByokCredential>) {
-        let row: Option<(String, String, Option<String>)> = conn
+        let row: Option<(String, String, Option<String>)> = match conn
             .query_row(
                 "SELECT decision_mode, selected_decision_model, endpoint_override
                  FROM decision_engine_prefs
@@ -1711,7 +1986,13 @@ impl SqliteMcpWorkspaceBackend {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()
-            .unwrap_or(None);
+        {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("[mcp_sqlite_backend] load_decision_policy_and_creds failed: {e}");
+                None
+            }
+        };
         let policy = match row {
             Some((m, md, ep)) => DecisionPolicy {
                 decision_mode: DecisionMode::from_db_str(&m).unwrap_or(DecisionMode::LocalOnly),
@@ -1874,7 +2155,7 @@ impl SqliteMcpWorkspaceBackend {
 
         let audit_id = Uuid::new_v4().to_string();
         let now = Utc::now().timestamp_millis();
-        let _ = conn.execute(
+        if let Err(e) = conn.execute(
             "INSERT INTO decision_audit_log (
                 id, tenant_id, project_id, cascade_stage, tier_used, confidence_kind,
                 verdict_label, rubric_swap_consistent, attempt_number, breaker_tripped,
@@ -1893,7 +2174,9 @@ impl SqliteMcpWorkspaceBackend {
                 output.latency_ms as i64,
                 now
             ],
-        );
+        ) {
+            eprintln!("[mcp_sqlite_backend] decision_audit_log insert failed: {e}");
+        }
         let payload = json!({
             "resolvedProject": { "id": proj.id, "slug": proj.slug },
             "auditId": audit_id,
@@ -1942,7 +2225,7 @@ impl SqliteMcpWorkspaceBackend {
                     |r| r.get::<_, String>(0),
                 )
                 .optional()
-                .unwrap_or(None)
+                .map_err(|e| self_err("DB_ERROR", &format!("Failed reading screen_artifact_patches: {e}")))?
                 .ok_or_else(|| {
                     self_err(
                         "MISSING_HTML",
@@ -1980,7 +2263,7 @@ impl SqliteMcpWorkspaceBackend {
 
         let export_id = Uuid::new_v4().to_string();
         let now = Utc::now().timestamp_millis();
-        let _ = super::split_export::persist_export_audit_run(
+        if let Err(e) = super::split_export::persist_export_audit_run(
             conn,
             &super::split_export::ExportAuditRecord {
                 id: &export_id,
@@ -1997,7 +2280,9 @@ impl SqliteMcpWorkspaceBackend {
                 plugin_status: "NOT_APPLICABLE",
                 created_at: now,
             },
-        );
+        ) {
+            eprintln!("[mcp_sqlite_backend] persist_export_audit_run failed: {e}");
+        }
         let payload = json!({
             "resolvedProject": { "id": proj.id, "slug": proj.slug },
             "exportId": export_id,
@@ -2019,6 +2304,160 @@ impl SqliteMcpWorkspaceBackend {
             ),
             Vec::new(),
         ))
+    }
+
+    fn resolve_explicit_scope_target(
+        &self,
+        conn: &Connection,
+        candidate: &str,
+        allow_default: bool,
+    ) -> Result<String, SelfHealingToolError> {
+        if candidate == "default" {
+            if allow_default {
+                return Ok("default".to_string());
+            }
+            return Err(self_err(
+                "CAPABILITY_FORBIDDEN",
+                "Explicit project scope cannot be overridden by 'default'",
+            ));
+        }
+        if let Some(proj_id) = conn
+            .query_row(
+                "SELECT id FROM projects WHERE (id = ?1 OR slug = ?1) AND tenant_id = ?2 AND trash_deleted_at IS NULL LIMIT 1",
+                params![candidate, &self.tenant_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| self_err("STORAGE_ERROR", &format!("project scope check: {e}")))?
+        {
+            return Ok(proj_id);
+        }
+        let exists_other_tenant: bool = conn
+            .query_row(
+                "SELECT 1 FROM projects WHERE (id = ?1 OR slug = ?1) LIMIT 1",
+                params![candidate],
+                |_| Ok(true),
+            )
+            .optional()
+            .map_err(|e| {
+                self_err(
+                    "STORAGE_ERROR",
+                    &format!("cross-tenant workspace check: {e}"),
+                )
+            })?
+            .unwrap_or(false);
+        if exists_other_tenant {
+            return Err(self_err(
+                "CAPABILITY_FORBIDDEN",
+                "Target workspace or project belongs to another tenant",
+            ));
+        }
+        let has_ws_policy: bool = conn
+            .query_row(
+                "SELECT 1 FROM effective_plugin_states WHERE tenant_id = ?1 AND workspace_id = ?2 LIMIT 1",
+                params![&self.tenant_id, candidate],
+                |_| Ok(true),
+            )
+            .optional()
+            .map_err(|e| self_err("STORAGE_ERROR", &format!("workspace policy check: {e}")))?
+            .unwrap_or(false);
+        if has_ws_policy {
+            return Ok(candidate.to_string());
+        }
+        Err(self_err(
+            "CAPABILITY_FORBIDDEN",
+            &format!("Unknown workspace or project target '{candidate}'"),
+        ))
+    }
+
+    fn resolve_authz_target_workspace(
+        &self,
+        conn: &Connection,
+        args: &Value,
+    ) -> Result<String, SelfHealingToolError> {
+        let filter_scope = |key: &str| {
+            args.get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && *s != "default-workbench" && *s != "cowok-design-cli")
+        };
+        let project_vals: Vec<&str> = ["project", "project_id", "projectId"]
+            .into_iter()
+            .filter_map(&filter_scope)
+            .collect();
+        let workspace_vals: Vec<&str> = ["workspace_id", "workspaceId"]
+            .into_iter()
+            .filter_map(&filter_scope)
+            .collect();
+
+        let mut resolved: Option<String> = None;
+        for cand in &project_vals {
+            let target = self.resolve_explicit_scope_target(conn, cand, false)?;
+            if resolved.as_ref().is_some_and(|prev| prev != &target) {
+                return Err(self_err(
+                    "CAPABILITY_FORBIDDEN",
+                    "Conflicting project scope arguments",
+                ));
+            }
+            resolved = Some(target);
+        }
+        for cand in &workspace_vals {
+            let target = self.resolve_explicit_scope_target(conn, cand, project_vals.is_empty())?;
+            if resolved.as_ref().is_some_and(|prev| prev != &target) {
+                return Err(self_err(
+                    "CAPABILITY_FORBIDDEN",
+                    "Conflicting workspace_id and project scope arguments",
+                ));
+            }
+            resolved = Some(target);
+        }
+        if let Some(target) = resolved {
+            return Ok(target);
+        }
+        let Some(default_cand) = self.default_project.as_deref().map(str::trim).filter(|s| {
+            !s.is_empty()
+                && *s != "default"
+                && *s != "default-workbench"
+                && *s != "cowok-design-cli"
+        }) else {
+            if let Some(active_id) = conn
+                .query_row(
+                    "SELECT id FROM projects WHERE tenant_id = ?1 AND trash_deleted_at IS NULL AND status = 'ACTIVE' ORDER BY updated_at DESC LIMIT 1",
+                    params![&self.tenant_id],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|e| self_err("STORAGE_ERROR", &format!("active project scope check: {e}")))?
+            {
+                return Ok(active_id);
+            }
+            return Ok("default".to_string());
+        };
+        if let Some(proj_id) = conn
+            .query_row(
+                "SELECT id FROM projects WHERE (id = ?1 OR slug = ?1) AND tenant_id = ?2 AND trash_deleted_at IS NULL LIMIT 1",
+                params![default_cand, &self.tenant_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| self_err("STORAGE_ERROR", &format!("default project scope check: {e}")))?
+        {
+            return Ok(proj_id);
+        }
+        let has_ws_policy: bool = conn
+            .query_row(
+                "SELECT 1 FROM effective_plugin_states WHERE tenant_id = ?1 AND workspace_id = ?2 LIMIT 1",
+                params![&self.tenant_id, default_cand],
+                |_| Ok(true),
+            )
+            .optional()
+            .map_err(|e| self_err("STORAGE_ERROR", &format!("default workspace policy check: {e}")))?
+            .unwrap_or(false);
+        if has_ws_policy {
+            Ok(default_cand.to_string())
+        } else {
+            Ok("default".to_string())
+        }
     }
 }
 
@@ -2065,26 +2504,10 @@ impl McpWorkspaceBackend for SqliteMcpWorkspaceBackend {
             .pool()
             .connection()
             .map_err(|e| self_err("STORAGE_BUSY", &format!("SQLite pool busy: {e}")))?;
-        // Strictly ignore untrusted args (`workspaceId`, `licenseTier`, `workspaceRole`, `leaseIds`).
-        // Derive workspace strictly from server-verified tenant project ownership (or tenant "default"),
-        // never allowing an unverified caller header/arg to select another workspace's policy.
-        let raw_workspace = self
-            .default_project
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && *s != "default-workbench" && *s != "cowok-design-cli");
-        let verified_workspace_id: String = match raw_workspace {
-            Some(candidate) => conn
-                .query_row(
-                    "SELECT id FROM projects WHERE (id = ?1 OR slug = ?1) AND tenant_id = ?2 LIMIT 1",
-                    params![candidate, &self.tenant_id],
-                    |r| r.get::<_, String>(0),
-                )
-                .optional()
-                .map_err(|e| self_err("STORAGE_ERROR", &format!("project scope check: {e}")))?
-                .unwrap_or_else(|| "default".to_string()),
-            None => "default".to_string(),
-        };
+        // Resolve and cross-check ALL supplied project/workspace scope keys in tool args
+        // before falling back to self.default_project. Never let an unknown/permissive
+        // `workspace_id` shadow `args.project` or fall back to `"default"`.
+        let verified_workspace_id = self.resolve_authz_target_workspace(&conn, args)?;
         let workspace_id = verified_workspace_id.as_str();
         let role = super::plugins::principal_to_workspace_role(&self.principal_role);
         let tier = super::plugins::resolve_server_license_tier(&conn, &self.tenant_id);
@@ -2188,5 +2611,187 @@ fn self_err(code: &str, message: &str) -> SelfHealingToolError {
         workbench_deep_link: None,
         failed_step: None,
         rolled_back_steps: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcp_gateway::McpWorkspaceBackend;
+    use spec_registry::{SqlitePool, SqliteWalConfig};
+    use tempfile::tempdir;
+
+    #[test]
+    fn p0_a3_authorize_capability_uses_args_workspace_before_default_and_blocks_cross_tenant() {
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join(".cowok-design/p0-a3.db");
+        let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path())).expect("wal");
+        let reg = Arc::new(SpecRegistry::new(pool));
+        let now_ms = Utc::now().timestamp_millis();
+        let cap_id = mcp_gateway::catalog::required_capability_for_mcp_tool("cowok_screen_studio")
+            .expect("cowok_screen_studio has required capability");
+
+        {
+            let conn = reg.pool().connection().expect("conn");
+            for (pid, tenant, slug) in [
+                ("proj-open", "tenant-a", "proj-open"),
+                ("proj-locked", "tenant-a", "proj-locked"),
+                ("proj-foreign", "tenant-b", "proj-foreign"),
+            ] {
+                let ws_root = dir.path().join(pid);
+                std::fs::create_dir_all(&ws_root).expect("mkdir ws_root");
+                conn.execute(
+                    "INSERT INTO projects (id, tenant_id, slug, name, workspace_root, product_brief, status, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?3, ?4, '', 'ACTIVE', ?5, ?5)",
+                    params![pid, tenant, slug, ws_root.to_string_lossy().as_ref(), now_ms],
+                )
+                .expect("insert project");
+            }
+            conn.execute(
+                "INSERT INTO effective_plugin_states (id, tenant_id, workspace_id, plugin_id, source_kind, enabled, quarantined, min_license_tier, min_workspace_role, updated_by, updated_at)
+                 VALUES (?1, 'tenant-a', 'proj-locked', ?2, 'DEFAULT_BUILTIN', 0, 0, 'FREE', 'EDITOR', 'test', ?3)",
+                params![Uuid::new_v4().to_string(), cap_id, now_ms],
+            )
+            .expect("disable cap on proj-locked");
+        }
+
+        let backend = SqliteMcpWorkspaceBackend::new(
+            Arc::clone(&reg),
+            dir.path(),
+            "tenant-a",
+            Some("proj-open".to_string()),
+            "editor",
+            true,
+        );
+
+        // Default open workspace succeeds
+        assert!(backend
+            .authorize_capability("cowok_screen_studio", &json!({}))
+            .is_ok());
+
+        // Passing locked workspace in args must NOT fall back to proj-open
+        let locked_err = backend
+            .authorize_capability(
+                "cowok_screen_studio",
+                &json!({ "workspace_id": "proj-locked" }),
+            )
+            .expect_err("args workspace_id must enforce proj-locked policy");
+        assert_eq!(locked_err.code, "CAPABILITY_FORBIDDEN");
+
+        // Passing foreign tenant's project_id/project in args must be rejected
+        for key in ["project_id", "project"] {
+            let foreign_err = backend
+                .authorize_capability("cowok_screen_studio", &json!({ key: "proj-foreign" }))
+                .expect_err("foreign tenant project in args must be denied");
+            assert_eq!(foreign_err.code, "CAPABILITY_FORBIDDEN");
+        }
+
+        // Round 3 #1: unknown/permissive workspace_id MUST NOT shadow quarantined args.project
+        let shadow_unknown = backend
+            .authorize_capability(
+                "cowok_screen_studio",
+                &json!({ "workspace_id": "unknown-ws", "project": "proj-locked" }),
+            )
+            .expect_err("unknown workspace_id + locked project must fail closed");
+        assert_eq!(shadow_unknown.code, "CAPABILITY_FORBIDDEN");
+
+        let shadow_permissive = backend
+            .authorize_capability(
+                "cowok_screen_studio",
+                &json!({ "workspace_id": "proj-open", "project": "proj-locked" }),
+            )
+            .expect_err("permissive workspace_id + locked project must fail closed");
+        assert_eq!(shadow_permissive.code, "CAPABILITY_FORBIDDEN");
+
+        let unknown_only = backend
+            .authorize_capability(
+                "cowok_screen_studio",
+                &json!({ "workspace_id": "unknown-ws" }),
+            )
+            .expect_err("unknown explicit workspace_id must not fall back to default");
+        assert_eq!(unknown_only.code, "CAPABILITY_FORBIDDEN");
+
+        let project_only_locked = backend
+            .authorize_capability("cowok_screen_studio", &json!({ "project": "proj-locked" }))
+            .expect_err("locked project in args.project must fail closed");
+        assert_eq!(project_only_locked.code, "CAPABILITY_FORBIDDEN");
+
+        // Round 4 [P1]: implicit newest ACTIVE project fallback when default_project is None/placeholder and args omits scope
+        {
+            let conn = reg.pool().connection().expect("conn");
+            conn.execute(
+                "UPDATE projects SET updated_at = ?1 WHERE id = 'proj-locked' AND tenant_id = 'tenant-a'",
+                params![now_ms + 10_000],
+            )
+            .expect("bump proj-locked updated_at");
+        }
+        for placeholder_default in [None, Some("default-workbench".to_string())] {
+            let implicit_backend = SqliteMcpWorkspaceBackend::new(
+                Arc::clone(&reg),
+                dir.path(),
+                "tenant-a",
+                placeholder_default,
+                "editor",
+                true,
+            );
+            let implicit_err = implicit_backend
+                .authorize_capability("cowok_screen_studio", &json!({}))
+                .expect_err(
+                    "implicit newest ACTIVE project fallback must enforce proj-locked policy",
+                );
+            assert_eq!(implicit_err.code, "CAPABILITY_FORBIDDEN");
+        }
+    }
+
+    #[test]
+    fn p0_a4_slug_validation_and_recipe_jail_reject_traversal_and_symlinks() {
+        let dir = tempdir().expect("tempdir");
+        let craft_root = dir.path().join("packages/design-craft");
+        let recipes_dir = craft_root.join("references/landing-motion-recipes");
+        std::fs::create_dir_all(&recipes_dir).expect("mkdir recipes");
+        std::fs::write(
+            recipes_dir.join("hero-reveal.md"),
+            "# Hero Reveal\nMotion recipe",
+        )
+        .unwrap();
+        std::fs::write(craft_root.join("secret.md"), "TOP_SECRET").unwrap();
+
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            craft_root.join("secret.md"),
+            recipes_dir.join("evil-link.md"),
+        )
+        .expect("symlink");
+
+        // Valid slug loads recipe
+        let ok = read_jailed_recipe_markdown(&craft_root, "hero-reveal")
+            .expect("valid slug must not error")
+            .expect("recipe exists");
+        assert!(ok.contains("Hero Reveal"));
+
+        // Invalid/traversal slugs rejected
+        let long_slug = "a".repeat(65);
+        for bad in [
+            "",
+            "../secret",
+            "a/b",
+            "a\\b",
+            "-leading",
+            "HeroReveal",
+            &long_slug,
+        ] {
+            assert!(!is_valid_craft_slug(bad), "slug '{bad}' must be rejected");
+            let err = read_jailed_recipe_markdown(&craft_root, bad)
+                .expect_err("invalid slug must fail closed");
+            assert_eq!(err.code, "INVALID_SLUG");
+        }
+
+        // Symlink inside recipes dir pointing outside must be rejected
+        #[cfg(unix)]
+        {
+            let err = read_jailed_recipe_markdown(&craft_root, "evil-link")
+                .expect_err("symlink recipe must be rejected");
+            assert_eq!(err.code, "PATH_TRAVERSAL_DENIED");
+        }
     }
 }

@@ -3,6 +3,11 @@ name: archify-diagram
 version: 2.0.0
 category: craft
 description: Renders clean system, flow, sequence, and topology SVG diagrams using semantic tokens and collision-free routing.
+primary_goal: Render collision-free system, sequence, and topology SVG diagrams using semantic tokens.
+deliverable_kinds: [all]
+tags: [diagram, topology, architecture, flowchart, sequence, svg, swimlane, dag, sơ đồ, kiến trúc]
+positive_triggers: [diagram, topology, flowchart, sequence diagram, architecture map, so do, kien truc]
+anti_triggers: [landing hero, glassmorphism, pitch deck]
 risk_tier: 1
 ---
 

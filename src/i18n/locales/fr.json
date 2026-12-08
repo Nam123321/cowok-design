@@ -189,7 +189,26 @@
     "vaultComposerPlaceholder": "Demandez à cowok Agent ou collez votre clé API...",
     "botFleetExecutedPrefix": "Exécuté via {{engine}} ({{ms}}ms)",
     "processingPrompt": "Agent en cours... (Survoler pour arrêter)",
-    "stopGenerating": "Arrêter"
+    "stopGenerating": "Arrêter",
+    "newDeliverable": {
+      "triggerBtn": "Nouveau livrable",
+      "triggerTooltip": "Créer un livrable héritant de la marque du projet (Présentation / Site web / Application web)",
+      "kindDeck": "Présentation",
+      "kindWebsite": "Site web",
+      "kindApp": "Application web",
+      "chipDeck": "Nouvelle présentation (marque héritée)",
+      "chipWebsite": "Nouveau site web (marque héritée)",
+      "chipApp": "Nouvelle application web (marque héritée)",
+      "smartSessionTitle": "Choisir comment démarrer ce livrable",
+      "smartNewClean": "Ouvrir une nouvelle discussion propre (marque héritée)",
+      "smartRecommendedBadge": "Recommandé · Évite la pollution de contexte",
+      "smartCarryover": "Nouvelle session + Reprendre le résumé des idées",
+      "smartStayCurrent": "Créer dans cette session de discussion",
+      "sessionDeckTitle": "Nouvelle présentation",
+      "sessionWebsiteTitle": "Nouveau site web",
+      "sessionAppTitle": "Nouvelle application web",
+      "carryoverBanner": "Résumé des idées transféré (marque du projet héritée)"
+    }
   },
   "canvas": {
     "userflowLens": "Flux utilisateur",
@@ -338,7 +357,45 @@
     "viewportFoldOuter": "Pliable externe",
     "slideEditLens": "Éditer les diapositives",
     "visualEditLens": "Éditeur visuel",
-    "slideEditLensTooltip": "Éditeur visuel : modifiez blocs, typographie, couleurs et animations sans code."
+    "slideEditLensTooltip": "Éditeur visuel : modifiez blocs, typographie, couleurs et animations sans code.",
+    "viewportLaptopShortWide": "Ordinateur 1280×720",
+    "liveCompareBtn": "Comparer",
+    "liveCompareSplitActive": "Scindé",
+    "liveCompareOriginalHold": "Origine",
+    "reducedMotionBtn": "Mouvement réduit",
+    "reducedMotionActive": "Mouvement réduit",
+    "live3d": {
+      "toggleBtn": "Aperçu 3D",
+      "toggleTooltip": "Lancer l'aperçu 3D/WebGL proxifié en direct avec l'inspecteur React Fiber",
+      "liveBadge": "3D Live",
+      "inspectBtn": "Inspecter le composant",
+      "inspectTooltip": "Cliquer sur un élément rendu pour inspecter son composant React et fichier source",
+      "verifyBtn": "Vérifier Chrome",
+      "verifyTooltip": "Exécuter une vérification headless via Chrome local",
+      "verifying": "Vérification...",
+      "openBrowserBtn": "Ouvrir dans le navigateur",
+      "backTo2dBtn": "Retour à la 2D",
+      "linkLocalhostBtn": "Lier Localhost",
+      "externalUrlPlaceholder": "Ex. : http://127.0.0.1:5173",
+      "connectUrlBtn": "Connecter",
+      "forwardToChatBtn": "Envoyer au chat",
+      "selectedComponent": "Composant sélectionné",
+      "iframeTitle": "Aperçu 3D Proxifié en Direct",
+      "starting": "Démarrage du proxy 3D en direct...",
+      "invalidLoopbackUrl": "Seules les URL loopback http://127.0.0.1:<port> ou http://localhost:<port> (ports autorisés) sont permises.",
+      "verifyPass": "Vérification PASS (Entropie {{entropy}}, {{passed}}/{{total}} boutons)",
+      "verifyFail": "Vérification {{status}} : {{errors}} erreur(s) console",
+      "browserMissing": "Binaire Chrome introuvable — installez Chrome pour lancer la vérification en direct.",
+      "previewBtn": "Aperçu 3D en direct",
+      "actionsMenuAria": "Options 3D en direct"
+    },
+    "viewHtmlLabel": "Vue HTML",
+    "viewHtmlTooltip": "Inspecter ou modifier le code HTML/CSS (E)",
+    "moreActionsAria": "Utilitaires de scène",
+    "stageModeInspect3d": "Inspecter composant",
+    "aspectAndZoomLabel": "Cadre de diapositive",
+    "openBlueprintLabel": "Voir le script Blueprint",
+    "liveCompareOverflowLabel": "Comparer à l'original (Espace)"
   },
   "settings": {
     "title": "Paramètres et préférences système",
@@ -557,7 +614,10 @@
     "decisionUpdateFailed": "Échec de mise à jour du Decision Engine — état précédent restauré.",
     "licenseNoTrustedKeyNotice": "Clé publique officielle de l'éditeur non configurée (Fail-Closed)",
     "licensePinnedKeyHint": "Vérifié avec la clé publique officielle Ed25519 intégrée.",
-    "testingShort": "Test..."
+    "testingShort": "Test...",
+    "byokCooldownManualOnly": "Fournisseur en pause HTTP 429 — compte ManualOnly conservé sauf bascule inter-fournisseurs activée ({{secs}}s).",
+    "crossProviderFailoverOptIn": "Autoriser le basculement inter-fournisseurs sur HTTP 429 (désactivé par défaut)",
+    "byokGatewayManualOnlyNote": "Passerelle de clés API active — clés lues depuis le coffre 0o600 ; compte ManualOnly conservé sauf activation."
   },
   "flow": {
     "dagCanvas": "Canevas DAG 2D",
@@ -618,7 +678,9 @@
     "delete": "Supprimer",
     "send": "Envoyer",
     "copied": "Copié",
-    "retry": "Réessayer"
+    "retry": "Réessayer",
+    "on": "Oui",
+    "off": "Non"
   },
   "floatingChat": {
     "reviewSummaryAria": "Résumé des tâches du nœud",
@@ -1333,7 +1395,7 @@
   "cas": {
     "uploadFailed": "Échec du téléversement du fichier vers le stockage CAS.",
     "uploading": "Téléversement de la ressource binaire vers CAS...",
-    "prompt": "Joindre .csv / .tsv / .xlsx / .fig / .pdf / .png / .svg / .txt"
+    "prompt": "Joindre .csv / .tsv / .xlsx / .docx / .fig / .pdf / .png / .svg / .txt"
   },
   "vault": {
     "onboardingTitle": "Intégration des Clés Decision Engine (Coffre Zero-Leak)",
@@ -1476,7 +1538,19 @@
     "compEmptyError": "États vide / erreur",
     "dirSketchRationale": "Inspiration : Notion et espaces éditoriaux",
     "dirPolishRationale": "Inspiration : Linear et Stripe Dashboard",
-    "steeringPopoverBtn": "Affiner"
+    "steeringPopoverBtn": "Affiner",
+    "stageMenuLabel": "Étape",
+    "phaseSketchV3": "1. Croquis du flux",
+    "phaseStyleV3": "2. Direction artistique",
+    "phasePolishV3": "4–5. Marque et aperçu",
+    "phaseApprovedV3": "6. Spécifications et contrat FE",
+    "promoteToStyleBtnV3": "2. Explorer les styles",
+    "patternLockAria": "Étape 3 · Verrouiller le motif UX",
+    "patternLockStepTitle": "Étape 3 · Valider navigation et motifs UX",
+    "patternLockNavShellLabel": "Structure de navigation principale",
+    "savingBtn": "Enregistrement...",
+    "saveAndLockPatternBtn": "Valider et verrouiller le motif UX",
+    "chooseStyleBtnV3": "Dialogue de style et tournoi"
   },
   "deRuntime": {
     "repoImportTitle": "Empaqueteur automatique de Dépôts & Compétences",
@@ -1656,7 +1730,8 @@
     "heatmapColGrowth": "Croissance",
     "heatmapColTarget": "Objectif atteint",
     "storyArcPill": "Acte 1 : Contexte → Acte 2 : Moteur → Acte 3 : Action",
-    "studioTitle": "Studio Graphiques & Tableaux de bord"
+    "studioTitle": "Studio Graphiques & Tableaux de bord",
+    "openGeneratorMenuLabel": "Générer un deck depuis CSV/PDF"
   },
   "support": {
     "navButton": "Aide et avis",
@@ -1818,7 +1893,10 @@
       "colField": "Champ",
       "colType": "Type",
       "revLabel": "rév"
-    }
+    },
+    "loadingHiddenSpecs": "Chargement des spécifications masquées...",
+    "openStudioBtnV3": "4. Studio de marque",
+    "openHiddenSpecsBtnV3": "6. Spécifications et contrat FE"
   },
   "studioDrawer": {
     "askAi": "Demander IA",
@@ -1901,7 +1979,21 @@
     "actionHtmlCheck": "Lancer le contrôle HTML",
     "addToCommentBtn": "Demander à l'Agent",
     "addedToCommentBtn": "Ajouté au Chat",
-    "promptFix": "Résoudre l'anomalie {{rule}} : {{title}}. {{hint}}"
+    "promptFix": "Résoudre l'anomalie {{rule}} : {{title}}. {{hint}}",
+    "ruleR48Title": "Le filtre racine désactive backdrop-filter (R48)",
+    "ruleR48Hint": "Un parent définit filter: blur(0px) ou will-change: filter, bloquant backdrop-filter ; retirez-le.",
+    "ruleR49Title": "Quota WebGL dépassé ou repli manquant (R49)",
+    "ruleR49Hint": "Gardez <= 2 contextes WebGL actifs, nettoyez au démontage et ajoutez un <img> de repli dans <cowok-*>.",
+    "ruleR50Title": "Texte découpé sans libellé accessible (R50)",
+    "ruleR50Hint": "Ajoutez un aria-label complet ou du texte .cowok-sr et marquez les caractères avec aria-hidden=\"true\".",
+    "ruleR51Title": "Propriétés de mise en page non GPU animées (R51)",
+    "ruleR51Hint": "Remplacez top/left/width/height dans @keyframes par transform ou opacity pour le compositing GPU.",
+    "ruleR52Title": "Sortie CDN externe bloquée hors ligne (R52)",
+    "ruleR52Hint": "Intégrez scripts et feuilles de style localement au lieu de charger des CDN https:// distants.",
+    "ruleR53Title": "Animation encore active sous mouvement réduit (R53)",
+    "ruleR53Hint": "Ajoutez @media (prefers-reduced-motion: reduce) pour figer les animations en toute sécurité.",
+    "ruleR54Title": "Débordement ou CTA coupé en 1280x720 (R54)",
+    "ruleR54Hint": "Utilisez des hauteurs fluides svh/dvh pour garder les CTA principaux visibles en 1280x720."
   },
   "mcpGateway": {
     "hostInstallerTitle": "Installateur MCP en 1 clic pour hôtes externes",
@@ -2444,7 +2536,26 @@
       "colPct": "Taux Canary %",
       "colStatus": "Statut",
       "colActions": "Actions porte",
-      "vsSeparator": "contre"
+      "vsSeparator": "contre",
+      "aiOpsTitle": "Santé Architecture IA & Opérations Harness",
+      "aiOpsBotFleetEvents": "Événements Bot-Fleet",
+      "aiOpsDeRuntimeEvents": "Événements DE Runtime",
+      "aiOpsSwarmEvents": "Événements Swarm / Jury",
+      "aiOpsJitUnusedRate": "Taux JIT inutilisé",
+      "aiOpsGropingErrors": "Erreurs d'errance",
+      "aiOpsAvgPromptTokens": "Tokens Prompt Moy.",
+      "aiOpsContextAssemblies": "Assemblages Contexte",
+      "aiOpsDecisionAudit": "Audit Décisions",
+      "aiOpsQcRuns": "Exécutions Porte QC",
+      "aiOpsEvalRuns": "Exécutions Eval",
+      "aiOpsOpenCrashes": "Crashs Ouverts",
+      "aiOpsDroppedTelemetry": "Télémétrie Perdue",
+      "aiOpsWiringOk": "OK",
+      "aiOpsWiringWarn": "Vérifier",
+      "aiOpsCheckRecipes": "Catalogue des recettes créatives",
+      "aiOpsCheckArchetypes": "Archétypes de référence v1.1",
+      "aiOpsCheckDeBridge": "Pont Outil DE CLI",
+      "aiOpsCheckBotTelemetry": "Télémétrie Bot-Fleet V39"
     },
     "executive": {
       "bandLifecycle": "Cycle Utilisateurs, Installations & Connexions",
@@ -3196,7 +3307,8 @@
       "compact": "Compact 0.8×",
       "dialAria": "Densité et rythme de lecture",
       "dialTooltip": "Densité de page (Aéré 1.25× | Standard 1.0× | Compact 0.8×)",
-      "standard": "Standard 1.0×"
+      "standard": "Standard 1.0×",
+      "sectionLabel": "Densité de mise en page"
     },
     "directCanvasTextHint": "Double-cliquez ou appuyez sur Entrée directement sur le canevas pour éditer le texte sur place.",
     "drawerLabel": "Panneau d'édition unifié à 2 onglets",
@@ -3407,6 +3519,54 @@
         "skeleton-wave": {
           "title": "Onde squelette",
           "desc": "Scintillement de chargement doux"
+        },
+        "text-char-blur-reveal": {
+          "title": "Apparition floue par caractère",
+          "desc": "Décalage progressif par graphème"
+        },
+        "mask-gradient-sweep": {
+          "title": "Balayage par masque dégradé",
+          "desc": "Transition alpha directionnelle"
+        },
+        "seeded-tile-dissolve": {
+          "title": "Dissolution en tuiles déterministe",
+          "desc": "Mosaïque reproductible par graine"
+        },
+        "svg-ring-arc-draw": {
+          "title": "Tracé d'arc SVG",
+          "desc": "Jauge circulaire animée par contour"
+        },
+        "canvas-destination-out-wipe": {
+          "title": "Essuyage brume Canvas 2D",
+          "desc": "Révélation demi-résolution progressive"
+        },
+        "scroll-nav-theme-crossfade": {
+          "title": "Fondu de polarité au défilement",
+          "desc": "Bascule claire/sombre liée au scroll"
+        },
+        "sticky-scroll-progress-chapter": {
+          "title": "Chapitre épinglé au scroll",
+          "desc": "Scène narrative fixe sur progression"
+        },
+        "lens-refraction-card": {
+          "title": "Carte à réfraction optique",
+          "desc": "Verre dépoli avec reflet spéculaire"
+        },
+        "ascii-glyph-matrix": {
+          "title": "Matrice de glyphes ASCII",
+          "desc": "Trame typographique sans dépendance"
+        },
+        "kinetic-skew-velocity": {
+          "title": "Inclinaison cinétique",
+          "desc": "Cisaillement couplé à la vélocité"
+        },
+        "depth-relight-cursor": {
+          "title": "Rééclairage par profondeur",
+          "desc": "Lumière dynamique suivant le curseur"
+        },
+        "viewport-capped-fluid-scale": {
+          "title": "Échelle fluide bornée 720p",
+          "desc": "Mise à l'échelle sûre écran large bas"
         }
       },
       "ruleSingle": "Choix unique",
@@ -3416,7 +3576,98 @@
       "selectBtn": "Sélectionner",
       "limitBtn": "Max 3",
       "replaceTip": "Remplace {{current}} sur le même canal",
-      "limitTip": "3 micro-interactions maximum par bloc"
+      "limitTip": "3 micro-interactions maximum par bloc",
+      "howItWorksTitle": "02 · FONCTIONNEMENT",
+      "howItWorksBody": "Choisissez 1 effet par canal principal + 3 micro-interactions, puis ajustez en direct via les curseurs.",
+      "dismissTip": "Masquer le guide",
+      "parametricTitle": "Paramètres d'effet",
+      "advancedToggle": "Avancé",
+      "timelineScrubberLabel": "Curseur temporel",
+      "params": {
+        "intensity": "Intensité (K)",
+        "duration": "Durée",
+        "stagger": "Décalage",
+        "blurRadius": "Rayon flou",
+        "angle": "Angle",
+        "tileColumns": "Colonnes",
+        "seed": "Graine",
+        "progress": "Progrès",
+        "brushWidth": "Brosse",
+        "resolutionScale": "Résolution",
+        "specular": "Spéculaire",
+        "density": "Densité",
+        "edgeBoost": "Contours",
+        "lightRadius": "Rayon lumière",
+        "relief": "Relief",
+        "ambient": "Ambiant",
+        "radius": "Rayon",
+        "delay": "Délai",
+        "flowSpeed": "Flow speed",
+        "foldScale": "Fold scale",
+        "warpAmount": "Warp amount",
+        "turbulence": "Turbulence",
+        "spectrumShift": "Spectrum shift",
+        "contourDensity": "Contour density",
+        "dispersion": "Dispersion",
+        "ior": "Refractive IOR",
+        "grainFreq": "Grain frequency",
+        "sheenSharpness": "Sheen sharpness",
+        "smoothK": "Blend factor",
+        "orbScale": "Orb scale",
+        "tubeRadius": "Tube radius",
+        "wireDensity": "Wire density",
+        "facetCount": "Facet count",
+        "orbitSpeed": "Orbit speed"
+      },
+      "customizeAdvanced": "Réglages avancés",
+      "webgl": {
+        "stageTitle": "Scène Shader WebGL2 en Direct",
+        "reducedMotionPaused": "Mouvement réduit : en pause à l'image 0",
+        "fallbackLabel": "Repli CSS statique (WebGL indisponible ou contexte perdu)",
+        "copyInline": "Copier code WebGL2",
+        "copyTsl": "Copier code Three.js",
+        "copied": "Copié",
+        "loading": "Chargement de la scène shader WebGL2..."
+      },
+      "items": {
+        "auroraSilkMesh": {
+          "title": "Aurora Silk Mesh (WebGL2)",
+          "desc": "Fluid atmospheric ribbon mesh gradient"
+        },
+        "nebulaDomainWarp": {
+          "title": "Nebula Domain Warp (WebGL2)",
+          "desc": "FBM domain-warped atmospheric backdrop"
+        },
+        "thermalIridescentField": {
+          "title": "Thermal Iridescent Field",
+          "desc": "Spectral iridescent contour wave field"
+        },
+        "chromaticCausticsGlass": {
+          "title": "Chromatic Caustics Glass",
+          "desc": "Pointer-reactive optical dispersion lens"
+        },
+        "anisotropicBrushedFoil": {
+          "title": "Anisotropic Brushed Foil",
+          "desc": "Pointer-tracked brushed metallic sheen"
+        },
+        "sdfMetaballTelemetry": {
+          "title": "SDF Metaball Telemetry",
+          "desc": "Smooth-minimum WebGL2 metaball stage"
+        },
+        "kineticTorusWireframe": {
+          "title": "Kinetic Torus Wireframe 3D",
+          "desc": "Three.js WebGL2 procedural torus wireframe"
+        },
+        "facetedPrismOrbit": {
+          "title": "Faceted Prism Orbit 3D",
+          "desc": "Three.js pointer-steered faceted prism"
+        }
+      },
+      "gpuAppliedBanner": "Effet GPU 3D appliqué au canevas",
+      "openLive3dCta": "Voir en 3D Live",
+      "codeSnippetBtn": "Voir / Copier le code Shader (Dev)",
+      "reducedMotionToggle": "Simuler la réduction de mouvement (A11y)",
+      "howItWorksTooltip": "Choisissez jusqu'à 1 effet par canal principal + 3 micro-interactions, puis ajustez les paramètres."
     },
     "harmony": {
       "autoHarmonize": "Harmoniser automatiquement",
@@ -3451,7 +3702,7 @@
       "logoMono": "Logo monochrome",
       "scopeBrand": "Marque",
       "scopeSystem": "Système",
-      "searchPlaceholder": "Rechercher parmi 143 icônes marque et système...",
+      "searchPlaceholder": "Rechercher parmi 144 icônes marque et système...",
       "sectionTitle": "Icônes et ressources de marque",
       "sizeLabel": "Taille d'icône",
       "suggestThreeBtn": "Icône manquante ? Proposer 3 dessins",
@@ -3578,7 +3829,15 @@
         "scalein": "Zoom léger",
         "glowpulse": "Bordure lumineuse",
         "hoverlift": "Élévation survol"
-      }
+      },
+      "modeLabel": "Niveau de standardisation",
+      "modeLocal": "Garder local à ce livrable",
+      "modeReference": "Enregistrer comme référence",
+      "modePromoted": "Promouvoir comme obligatoire",
+      "scopeLabel": "Portée",
+      "scopeCapsule": "Ce livrable",
+      "scopeKind": "Même type",
+      "scopeAll": "Tout le projet"
     },
     "table": {
       "cycleAlign": "Changer l'alignement",
@@ -3598,7 +3857,10 @@
       "snapshotDesc": "Mise à jour locale depuis Edit Studio",
       "badgeEditStudio": "Edit Studio",
       "badgeProjectSync": "Synchro Projet"
-    }
+    },
+    "previewHeadline": "Titre d'exemple",
+    "typographySpecimen": "Aa",
+    "saveFailed": "Impossible d'enregistrer les modifications du plan d'édition."
   },
   "specQc": {
     "sha256ReceiptLabel": "Empreinte SHA-256",
@@ -3620,7 +3882,7 @@
     "severityInfo": "Découverte",
     "passWithUserWaiver": "Validé par dérogation utilisateur",
     "viewWaiverAuditTrail": "Voir le journal des dérogations",
-    "layer1Title": "Couche 1 — Normes techniques générales (R01–R38)",
+    "layer1Title": "Couche 1 — Normes techniques et d'exécution (R01–R54)",
     "layer2Title": "Couche 2 — Règles projet compilées depuis les specs (R31–R36)",
     "activeWaiversUnit": "dérogations actives",
     "snapshotWaiversUnit": "dérogations",
@@ -3652,5 +3914,96 @@
     "msgMotionFail": "Il manque des règles de mouvement / reduced-motion valides en mode {{mode}}.",
     "msgStatePass": "Les 4 états d'affichage et contrats de données sont validés pour {{mode}}.",
     "msgStateFail": "Le mode {{mode}} manque des états requis (DEFAULT/LOADING/EMPTY/ERROR)."
+  },
+  "deliverables": {
+    "patternPromotedBadge": "Obligatoire (Promu)",
+    "patternReferenceBadge": "Référence uniquement",
+    "blueprintSyncFailed": "Impossible de synchroniser BLUEPRINT.md — veuillez recharger la dernière révision."
+  },
+  "specs": {
+    "tier1": {
+      "heading": "Socle du projet — Niveau 1 (4 fichiers)"
+    },
+    "tier2": {
+      "heading": "Livrables — Niveau 2",
+      "groupApps": "Applications",
+      "groupWebsites": "Sites web",
+      "groupPresentations": "Présentations",
+      "legacyFallbackLabel": "Anciennes spécifications 01..09"
+    }
+  },
+  "stageSkin": {
+    "switcherLabel": "Choisir le skin OKLCH",
+    "original": "Style original",
+    "paper": "Papier mat",
+    "dots": "Trame à points",
+    "cables": "Câbles techniques",
+    "ferro": "Acier brossé",
+    "tactile": "Tactile doux",
+    "glow": "Lueur ambiante",
+    "glass": "Verre dépoli"
+  },
+  "prepLab": {
+    "openButton": "Atelier FX",
+    "openButtonTooltip": "Ouvrir l'atelier Asset & FX v2 (7 modes)",
+    "drawerTitle": "Atelier Actifs & FX",
+    "modesLabel": "Modes de traitement",
+    "modeMediaFocalCrop": "Recadrage focal",
+    "modeGlass": "Verre optique",
+    "modeAscii": "Trame ASCII",
+    "modeDepthRelight": "Éclairage 3D",
+    "modeCutout": "Détourage alpha",
+    "focalX": "Point focal X",
+    "focalY": "Point focal Y",
+    "featherLabel": "Adoucissement bord",
+    "silhouetteToggle": "Fond clair / sombre",
+    "toneDark": "Toile sombre",
+    "toneLight": "Toile claire",
+    "loupeLabel": "Loupe pixel",
+    "exportTargetLabel": "Cible d'export",
+    "exportAction": "Exporter <cowok-*>",
+    "saveToProject": "Enregistrer dans le projet",
+    "saving": "Enregistrement...",
+    "savedManifestSync": "Enregistré dans le projet et synchronisé avec media-manifest.json",
+    "saveError": "Échec d'enregistrement ; vérifiez la connexion du démon",
+    "exportError": "Échec de génération du paquet d'export <cowok-*>",
+    "savedAssetsTitle": "Ressources préparées",
+    "mobileControls": "Contrôles",
+    "mobilePreview": "Aperçu",
+    "activeModeLabel": "Mode actu.",
+    "undoDepthLabel": "Annulation 256px",
+    "uploadLabel": "Importer une image à traiter",
+    "uploadPlaceholder": "Aucune image — déposer ou importer PNG/JPG/WebP",
+    "uploadButton": "Importer image",
+    "loadedFile": "Image réelle chargée dans Prep Lab",
+    "loadFileError": "Impossible de décoder l'image — PNG/JPEG/WebP/AVIF <= 10 Mo requis",
+    "loadedSavedAsset": "Ressource du projet rechargée sur le canevas",
+    "loadAssetHint": "Cliquer pour recharger sur le canevas",
+    "focalRadius": "Rayon focal",
+    "outputFormatLabel": "Format d'image",
+    "glassRefraction": "Pas de réfraction verre",
+    "asciiDensity": "Densité de colonnes ASCII",
+    "relightAngle": "Angle lumineux de profondeur",
+    "modeDitherHalftone": "Tramage & Halftone",
+    "modeDuotoneGrain": "Bichromie & Grain",
+    "aspectPresetLabel": "Format",
+    "aspectAuto": "Automatique",
+    "glassStyleLabel": "Style de verre",
+    "glassChromaLabel": "Dispersion RGB",
+    "asciiCharsetLabel": "Jeu ASCII",
+    "asciiInvertLabel": "Inverser le ton",
+    "asciiColorLabel": "Conserver la couleur",
+    "relightElevationLabel": "Élévation lumineuse",
+    "relightOutputLabel": "Carte de sortie",
+    "cutoutMethodLabel": "Méthode de détourage",
+    "variantToneLabel": "Variante d'encre",
+    "chromaThresholdLabel": "Seuil chromatique",
+    "invertCutoutLabel": "Inverser le masque",
+    "ditherAlgorithmLabel": "Algorithme Dither / Halftone",
+    "ditherCellLabel": "Taille de cellule",
+    "duotonePresetLabel": "Palette Duotone",
+    "grainIntensityLabel": "Grain argentique",
+    "chromaticShiftLabel": "Décalage RGB",
+    "crtScanlinesLabel": "Lignes CRT"
   }
 }

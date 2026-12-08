@@ -49,7 +49,7 @@ function dispatchTournamentCommitted(projectId: string, mergedHtml: string): voi
   );
 }
 
-export function useWorkbenchDrawerOverlays(projectId: string, activeTabId?: string) {
+export function useWorkbenchDrawerOverlays(projectId: string, activeTabId?: string, sessionId?: string) {
   const [isSupportDrawerOpen, setIsSupportDrawerOpen] = React.useState<boolean>(false);
   const [isTournamentOpen, setIsTournamentOpen] = React.useState<boolean>(false);
   const [isCertificationOpen, setIsCertificationOpen] = React.useState<boolean>(false);
@@ -64,6 +64,7 @@ export function useWorkbenchDrawerOverlays(projectId: string, activeTabId?: stri
     targetId: activeTabId || "workbench-stage",
     targetKind: "APP_SCREEN",
     html: activePreviewHtml || DEFAULT_WORKBENCH_PREVIEW_HTML,
+    sessionId,
   });
 
   const handleOpenVisualQc = React.useCallback(() => {

@@ -782,6 +782,7 @@ pub async fn handle_mcp_rpc(
         .map(str::to_string);
     let project_id = headers
         .get("x-cowok-project-id")
+        .or_else(|| headers.get("x-project-id"))
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -802,7 +803,13 @@ pub async fn handle_mcp_rpc(
         }
     }
 
+    let rpc_in_tokens = std::str::from_utf8(&body)
+        .map(domain::token_budget::count_exact_bpe_tokens)
+        .unwrap_or(0) as i64;
     let outcome = engine.dispatch(rpc_req, actor);
+    let rpc_out_tokens = serde_json::to_string(&outcome.response)
+        .map(|s| domain::token_budget::count_exact_bpe_tokens(&s))
+        .unwrap_or(0) as i64;
     let resolved_project_id = outcome
         .response
         .result
@@ -874,8 +881,8 @@ pub async fn handle_mcp_rpc(
                         "first_try_hit".to_string()
                     },
                     applied_to_output: if mcp_had_error { 0 } else { 1 },
-                    tokens_in: 0,
-                    tokens_out: 0,
+                    tokens_in: rpc_in_tokens,
+                    tokens_out: rpc_out_tokens,
                     cached_tokens: 0,
                     latency_ms: outcome.latency_ms as i64,
                 }],
@@ -887,8 +894,8 @@ pub async fn handle_mcp_rpc(
                     model_family: host_client.clone(),
                     decision_tier_used: "LOCAL_FTS5_BM25".to_string(),
                     delta_turns: 1,
-                    delta_drift_turns: 0,
-                    delta_drift_steps: 0,
+                    delta_drift_turns: i64::from(mcp_had_error),
+                    delta_drift_steps: i64::from(mcp_had_error),
                     delta_groping_count: if mcp_had_error { 1 } else { 0 },
                     delta_user_correction_turns: 0,
                     delta_qc_retry_count: 0,
@@ -1338,7 +1345,7 @@ pub async fn handle_mcp_install(
         host,
         config_path,
         backup_dir,
-        server_command: "cowok".to_string(),
+        server_command: "cowok-design".to_string(),
         server_args: vec!["mcp".to_string(), "serve".to_string()],
         server_url,
     }) {

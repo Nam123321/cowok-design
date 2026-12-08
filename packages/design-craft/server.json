@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
   "name": "io.cowok/design-craft",
   "title": "Design Craft Operating Kit MCP Server",
-  "description": "Standalone Cognitive Progressive Design & Presentation Operating Kit MCP Server (22 flat verb-first agentskills.io skills, 16 MIT Craft Lessons, 5 Agents, and 14 typed Builder/QC tools).",
+  "description": "Standalone Cognitive Progressive Design & Presentation Operating Kit MCP Server (24 Verb-First Skills, 23 Craft Lessons, 6 Agents, 26+ MCP Tools).",
   "version": "1.0.0",
   "repository": {
     "url": "https://github.com/cowok-ai/design-craft",

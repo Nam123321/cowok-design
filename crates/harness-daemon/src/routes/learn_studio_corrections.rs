@@ -834,6 +834,7 @@ pub async fn handle_propose_learn_from_chat(
         let inserted = insert_learn_card_tx(&pool, &row, Some(&audit))
             .map_err(|e| (StatusCode::CONFLICT, "LEARN_ERROR", e.to_string()))?;
 
+        let card_tokens = (domain::token_budget::count_exact_bpe_tokens(&row.content) as i64).max(1);
         record_harness_usage_events_nonblocking(
             &pool,
             vec![HarnessUsageEventInput {
@@ -845,8 +846,8 @@ pub async fn handle_propose_learn_from_chat(
                 entity_id: format!("learn:{}", inserted.id),
                 visibility_bucket: classify_visibility_bucket(&format!("learn:{}", inserted.id)).to_string(),
                 jit_hit_kind: "first_try_hit".to_string(),
-                applied_to_output: 0,
-                tokens_in: 0,
+                applied_to_output: 1,
+                tokens_in: card_tokens,
                 tokens_out: 0,
                 cached_tokens: 0,
                 latency_ms: 0,

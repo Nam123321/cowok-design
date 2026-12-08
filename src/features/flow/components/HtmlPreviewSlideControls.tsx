@@ -1,92 +1,68 @@
 // @story 04.1, 06.1, 06.5
 // @implements AC-01, AC-02, AC-06 (Responsive Viewport Switcher, Slide Aspect/Zoom Controls & AI CSV/PDF Deck Generator Trigger)
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
 import type { GenerateDeckResponse } from "../../../lib/validations/deck-generation";
 import type { ViewportPreset } from "../../../lib/validations/screen-fixture";
 import { DeckCsvGeneratorModal } from "./DeckCsvGeneratorModal";
-import { CompactOptionDropdown, TOOLBAR_BTN_BASE, TOOLBAR_ICON_BTN_BASE } from "./HtmlPreviewToolbarControls";
+import {
+  COMPACT_CHECK_PX,
+  COMPACT_CHEVRON_PX,
+  COMPACT_ICON_PX,
+  CompactOptionDropdown,
+  MENU_ITEM_STYLE,
+  MENU_PANEL_STYLE,
+  measureAnchorCoords,
+  TOOLBAR_ICON_BTN_BASE,
+  usePortalMenuDismiss,
+  WEIGHT_MEDIUM,
+  WEIGHT_SEMIBOLD,
+  type DropdownCoords,
+} from "./HtmlPreviewToolbarControls";
 
 const ICON_SIZE_SM = 12;
 const DESKTOP_PX = 1440;
+const LAPTOP_PX = 1280;
 const TABLET_PX = 768;
 const FOLD_INNER_PX = 712;
 const MOBILE_PX = 390;
 const FOLD_OUTER_PX = 344;
 const PAN_SCALE_PCT = 100;
 const DISABLED_OPACITY = 0.45;
-const FONT_WEIGHT_MEDIUM = 500;
-const FONT_WEIGHT_SEMIBOLD = 600;
+const STROKE_DEFAULT = 1.85;
 
 const VIEWPORT_ITEMS: ReadonlyArray<{
   preset: ViewportPreset;
   icon: "monitor" | "tablet" | "fold-inner" | "smartphone" | "fold-outer";
   pxWidth: number;
+  shortLabel: string;
   i18nKey: string;
   defaultLabel: string;
 }> = [
-  { preset: "desktop-1440", icon: "monitor", pxWidth: DESKTOP_PX, i18nKey: "canvas.viewportDesktop", defaultLabel: "Desktop" },
-  { preset: "tablet-768", icon: "tablet", pxWidth: TABLET_PX, i18nKey: "canvas.viewportTablet", defaultLabel: "Tablet" },
-  { preset: "fold-inner-712", icon: "fold-inner", pxWidth: FOLD_INNER_PX, i18nKey: "canvas.viewportFoldInner", defaultLabel: "Màn hình mở gập" },
-  { preset: "mobile-390", icon: "smartphone", pxWidth: MOBILE_PX, i18nKey: "canvas.viewportMobile", defaultLabel: "Mobile" },
-  { preset: "fold-outer-344", icon: "fold-outer", pxWidth: FOLD_OUTER_PX, i18nKey: "canvas.viewportFoldOuter", defaultLabel: "Màn hình ngoài gập" },
+  { preset: "desktop-1440", icon: "monitor", pxWidth: DESKTOP_PX, shortLabel: "Desktop", i18nKey: "canvas.viewportDesktop", defaultLabel: "Desktop" },
+  { preset: "laptop-1280x720", icon: "monitor", pxWidth: LAPTOP_PX, shortLabel: "Laptop", i18nKey: "canvas.viewportLaptopShortWide", defaultLabel: "Laptop 1280×720" },
+  { preset: "tablet-768", icon: "tablet", pxWidth: TABLET_PX, shortLabel: "Tablet", i18nKey: "canvas.viewportTablet", defaultLabel: "Tablet" },
+  { preset: "fold-inner-712", icon: "fold-inner", pxWidth: FOLD_INNER_PX, shortLabel: "Fold", i18nKey: "canvas.viewportFoldInner", defaultLabel: "Màn hình mở gập" },
+  { preset: "mobile-390", icon: "smartphone", pxWidth: MOBILE_PX, shortLabel: "Mobile", i18nKey: "canvas.viewportMobile", defaultLabel: "Mobile" },
+  { preset: "fold-outer-344", icon: "fold-outer", pxWidth: FOLD_OUTER_PX, shortLabel: "Cover", i18nKey: "canvas.viewportFoldOuter", defaultLabel: "Màn hình ngoài gập" },
 ];
 
 export const TOOLBAR_PILL_GROUP_STYLE: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  backgroundColor: "var(--bg-workspace)",
-  border: "1px solid var(--border-default)",
-  borderRadius: "var(--radius-xs)",
-  padding: "2px",
-  gap: "2px",
-  flexWrap: "nowrap",
+  display: "inline-flex", alignItems: "center", backgroundColor: "var(--bg-workspace)",
+  border: "1px solid var(--border-default)", borderRadius: "var(--radius-xs)", padding: "2px", gap: "2px", flexWrap: "nowrap",
 };
 
-const COMPACT_PILL_BTN_STYLE = (active: boolean): React.CSSProperties => ({
-  height: "20px",
-  padding: "0 6px",
-  borderRadius: "var(--radius-xs)",
-  border: "none",
-  fontSize: "10.5px",
-  fontWeight: active ? FONT_WEIGHT_SEMIBOLD : FONT_WEIGHT_MEDIUM,
-  fontVariantNumeric: "tabular-nums",
-  cursor: "pointer",
-  backgroundColor: active ? "var(--bg-selected)" : "transparent",
-  color: active ? "var(--action-primary)" : "var(--text-muted)",
-});
-
-export const ViewportSwitcherControl: React.FC<{
+const ViewportPresetPillGroup: React.FC<{
+  aria: string;
   activePreset: ViewportPreset;
   isReadOnly?: boolean;
-  isCompact: boolean;
   onSetViewportPreset: (vp: ViewportPreset) => void;
-}> = ({ activePreset, isReadOnly, isCompact, onSetViewportPreset }) => {
+}> = ({ aria, activePreset, isReadOnly, onSetViewportPreset }) => {
   const { t, locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
-  const currentItem = VIEWPORT_ITEMS.find((item) => item.preset === activePreset) ?? VIEWPORT_ITEMS[0];
-  const aria = t("canvas.viewportSwitcherAria", "Kích thước màn hình");
-  if (isCompact) {
-    return (
-      <CompactOptionDropdown
-        testId="viewport-preset-dropdown"
-        ariaLabel={aria}
-        activeLabel={t(currentItem.i18nKey, currentItem.defaultLabel)}
-        activeIcon={currentItem.icon}
-        disabled={isReadOnly}
-        value={activePreset}
-        options={VIEWPORT_ITEMS.map(({ preset, icon, pxWidth, i18nKey, defaultLabel }) => ({
-          value: preset,
-          icon,
-          label: `${t(i18nKey, defaultLabel)} (${formatNumber(pxWidth)}px)`,
-          testId: `viewport-btn-${preset}`,
-        }))}
-        onChange={onSetViewportPreset}
-      />
-    );
-  }
   return (
     <div style={TOOLBAR_PILL_GROUP_STYLE} role="group" aria-label={aria}>
       {VIEWPORT_ITEMS.map(({ preset, icon, pxWidth, i18nKey, defaultLabel }) => {
@@ -103,15 +79,13 @@ export const ViewportSwitcherControl: React.FC<{
             title={vpTitle}
             aria-label={vpTitle}
             style={{
-              ...TOOLBAR_ICON_BTN_BASE,
-              height: "20px",
+              ...TOOLBAR_ICON_BTN_BASE, height: "20px",
               backgroundColor: isActive ? "var(--bg-selected)" : "transparent",
               color: isActive ? "var(--action-primary)" : "var(--text-muted)",
-              opacity: isReadOnly ? DISABLED_OPACITY : 1,
-              cursor: isReadOnly ? "not-allowed" : "pointer",
+              opacity: isReadOnly ? DISABLED_OPACITY : 1, cursor: isReadOnly ? "not-allowed" : "pointer",
             }}
           >
-            <BrandIcon name={icon} size={ICON_SIZE_SM} color="currentColor" />
+            <BrandIcon name={icon} size={ICON_SIZE_SM} strokeWidth={STROKE_DEFAULT} color="currentColor" />
           </button>
         );
       })}
@@ -119,72 +93,33 @@ export const ViewportSwitcherControl: React.FC<{
   );
 };
 
-const AspectControl: React.FC<{
-  aspectRatio: "auto" | "16-9" | "16-10";
+export const ViewportSwitcherControl: React.FC<{
+  activePreset: ViewportPreset;
+  isReadOnly?: boolean;
   isCompact: boolean;
-  onSetAspectRatio: (ar: "auto" | "16-9" | "16-10") => void;
-}> = ({ aspectRatio, isCompact, onSetAspectRatio }) => {
-  const { t } = useTranslation();
-  const labelMap: Record<"auto" | "16-9" | "16-10", string> = {
-    "16-9": "16:9",
-    "16-10": "16:10",
-    auto: t("canvas.aspectAutoShort", "Auto"),
-  };
-  const options = (["16-9", "16-10", "auto"] as const).map((ar) => ({ value: ar, label: labelMap[ar], testId: `aspect-pill-${ar}` }));
-  const aria = t("canvas.aspectRatio", "Tỷ lệ khung hình");
-  if (isCompact) {
-    return (
-      <CompactOptionDropdown
-        testId="aspect-ratio-dropdown"
-        ariaLabel={aria}
-        activeLabel={labelMap[aspectRatio]}
-        isMono
-        value={aspectRatio}
-        options={options}
-        onChange={onSetAspectRatio}
-      />
-    );
-  }
-  return (
-    <div style={TOOLBAR_PILL_GROUP_STYLE} role="group" aria-label={aria} data-testid="aspect-ratio-pill-group">
-      {options.map((opt) => (
-        <button key={opt.value} type="button" data-testid={opt.testId} aria-pressed={aspectRatio === opt.value} onClick={() => onSetAspectRatio(opt.value)} style={COMPACT_PILL_BTN_STYLE(aspectRatio === opt.value)}>
-          {opt.label}
-        </button>
-      ))}
-    </div>
-  );
-};
-
-const ZoomControl: React.FC<{
-  zoomMode?: "fit" | "pan-100";
-  isCompact: boolean;
-  onSetZoomMode?: (mode: "fit" | "pan-100") => void;
-}> = ({ zoomMode, isCompact, onSetZoomMode }) => {
+  onSetViewportPreset: (vp: ViewportPreset) => void;
+}> = ({ activePreset, isReadOnly, isCompact, onSetViewportPreset }) => {
   const { t, locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
-  if (!onSetZoomMode) return null;
-  const activeZoom = zoomMode ?? "fit";
-  const options = [
-    { value: "fit" as const, label: t("presentation.zoomFit", "Vừa khung"), testId: "zoom-pill-fit" },
-    { value: "pan-100" as const, label: `${formatNumber(PAN_SCALE_PCT)}%`, testId: "zoom-pill-pan-100" },
-  ];
-  const activeLabel = options.find((z) => z.value === activeZoom)?.label ?? options[0].label;
-  const aria = t("presentation.zoomGroupAria", "Tỷ lệ hiển thị");
+  const currentItem = VIEWPORT_ITEMS.find((item) => item.preset === activePreset) ?? VIEWPORT_ITEMS[0];
+  const aria = t("canvas.viewportSwitcherAria", "Kích thước màn hình");
+  if (!isCompact) {
+    return <ViewportPresetPillGroup aria={aria} activePreset={activePreset} isReadOnly={isReadOnly} onSetViewportPreset={onSetViewportPreset} />;
+  }
   return (
-    <div data-testid="zoom-pill-scale" style={{ display: "inline-flex" }}>
-      {isCompact ? (
-        <CompactOptionDropdown testId="zoom-mode-dropdown" ariaLabel={aria} activeLabel={activeLabel} isMono value={activeZoom} options={options} onChange={onSetZoomMode} />
-      ) : (
-        <div style={TOOLBAR_PILL_GROUP_STYLE} role="group" aria-label={aria} data-testid="zoom-pill-group">
-          {options.map((z) => (
-            <button key={z.value} type="button" data-testid={z.testId} aria-pressed={activeZoom === z.value} onClick={() => onSetZoomMode(z.value)} style={COMPACT_PILL_BTN_STYLE(activeZoom === z.value)}>
-              {z.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+    <CompactOptionDropdown
+      testId="viewport-preset-dropdown"
+      ariaLabel={aria}
+      title={`${t(currentItem.i18nKey, currentItem.defaultLabel)} (${formatNumber(currentItem.pxWidth)}px)`}
+      activeLabel={currentItem.shortLabel}
+      activeIcon={currentItem.icon}
+      disabled={isReadOnly}
+      value={activePreset}
+      options={VIEWPORT_ITEMS.map(({ preset, icon, pxWidth, i18nKey, defaultLabel }) => ({
+        value: preset, icon, label: `${t(i18nKey, defaultLabel)} (${formatNumber(pxWidth)}px)`, testId: `viewport-btn-${preset}`,
+      }))}
+      onChange={onSetViewportPreset}
+    />
   );
 };
 
@@ -194,57 +129,156 @@ function toDeckAspectRatio(ar: "auto" | "16-9" | "16-10"): "16:9" | "16:10" | "A
   return "16:9";
 }
 
-function buildDeckTriggerStyle(
-  isOpen: boolean,
-  isCompact: boolean,
-  hasProject: boolean
-): React.CSSProperties {
-  return {
-    ...TOOLBAR_BTN_BASE,
-    width: "auto",
-    height: "24px",
-    padding: isCompact ? "0 6px" : "0 8px",
-    gap: "4px",
-    border: "1px solid var(--border-default)",
-    borderRadius: "var(--radius-xs)",
-    backgroundColor: isOpen ? "var(--bg-selected)" : "var(--bg-workspace)",
-    color: isOpen ? "var(--action-primary)" : "var(--text-secondary)",
-    fontSize: "10.5px",
-    fontWeight: FONT_WEIGHT_SEMIBOLD,
-    whiteSpace: "nowrap",
-    flexShrink: 0,
-    opacity: hasProject ? 1 : DISABLED_OPACITY,
-    cursor: hasProject ? "pointer" : "not-allowed",
-  };
-}
+export const SlideDeckCsvMenuItem: React.FC<{
+  hasProject: boolean;
+  onOpen: () => void;
+  onCloseMenu: () => void;
+}> = ({ hasProject, onOpen, onCloseMenu }) => {
+  const { t } = useTranslation();
+  const triggerLabel = t("deckGen.openGeneratorMenuLabel", "Tạo Deck từ CSV/PDF");
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={!hasProject}
+      data-testid="open-deck-csv-generator-btn"
+      onClick={() => { if (!hasProject) return; onCloseMenu(); onOpen(); }}
+      style={{ ...MENU_ITEM_STYLE, opacity: hasProject ? 1 : DISABLED_OPACITY, cursor: hasProject ? "pointer" : "not-allowed" }}
+    >
+      <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+        <BrandIcon name="sparkles" size={COMPACT_ICON_PX} strokeWidth={STROKE_DEFAULT} color="currentColor" />
+        <span>{triggerLabel}</span>
+      </span>
+    </button>
+  );
+};
 
-export const SlideAspectAndZoomControls: React.FC<{
-  aspectRatio: "auto" | "16-9" | "16-10";
-  zoomMode?: "fit" | "pan-100";
-  isCompact: boolean;
+export const SlideDeckCsvModalHost: React.FC<{
+  isOpen: boolean;
   projectId?: string;
-  onSetAspectRatio: (ar: "auto" | "16-9" | "16-10") => void;
-  onSetZoomMode?: (mode: "fit" | "pan-100") => void;
+  aspectRatio: "auto" | "16-9" | "16-10";
+  onClose: () => void;
   onDeckGenerated?: (response: GenerateDeckResponse) => void;
   onSyncToMainChat?: (summaryText: string) => void;
   onEmbedIntoActiveSlide?: (htmlSnippet: string, title: string) => void;
 }> = (p) => {
-  const { t } = useTranslation();
-  const [isGeneratorOpen, setIsGeneratorOpen] = useState(false);
   const resolvedProjectId = p.projectId?.trim() || "";
-  const hasProject = resolvedProjectId.length > 0;
-  const triggerLabel = t("deckGen.openGeneratorBtn", "AI Deck");
-  const triggerTitle = t("deckGen.openGeneratorTooltip", "Tạo bộ Slide đa trang từ Brief & CSV/TSV/PDF (stageshow)");
+  if (!resolvedProjectId) return null;
   return (
-    <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexWrap: "nowrap" }}>
-      <AspectControl aspectRatio={p.aspectRatio} isCompact={p.isCompact} onSetAspectRatio={p.onSetAspectRatio} />
-      <ZoomControl zoomMode={p.zoomMode} isCompact={p.isCompact} onSetZoomMode={p.onSetZoomMode} />
-      <button type="button" disabled={!hasProject} data-testid="open-deck-csv-generator-btn" aria-label={triggerTitle} title={triggerTitle} onClick={() => hasProject && setIsGeneratorOpen(true)} style={buildDeckTriggerStyle(isGeneratorOpen, p.isCompact, hasProject)}>
-        <BrandIcon name="sparkles" size={ICON_SIZE_SM} color="currentColor" />
-        {!p.isCompact && <span>{triggerLabel}</span>}
+    <DeckCsvGeneratorModal
+      isOpen={p.isOpen}
+      projectId={resolvedProjectId}
+      aspectRatio={toDeckAspectRatio(p.aspectRatio)}
+      onClose={p.onClose}
+      onDeckGenerated={p.onDeckGenerated}
+      onSyncToMainChat={p.onSyncToMainChat}
+      onEmbedIntoActiveSlide={p.onEmbedIntoActiveSlide}
+    />
+  );
+};
+
+const SlideMenuRadioRow: React.FC<{
+  label: string;
+  selected: boolean;
+  testId: string;
+  onSelect: () => void;
+}> = ({ label, selected, testId, onSelect }) => (
+  <button
+    type="button"
+    role="menuitemradio"
+    aria-checked={selected}
+    data-testid={testId}
+    onClick={onSelect}
+    style={{
+      ...MENU_ITEM_STYLE, fontFamily: "var(--font-mono)",
+      backgroundColor: selected ? "var(--bg-selected)" : "transparent",
+      color: selected ? "var(--action-primary)" : "var(--text-primary)",
+      fontWeight: selected ? WEIGHT_SEMIBOLD : WEIGHT_MEDIUM,
+    }}
+  >
+    <span>{label}</span>
+    {selected && <BrandIcon name="check" size={COMPACT_CHECK_PX} strokeWidth={STROKE_DEFAULT} color="currentColor" />}
+  </button>
+);
+
+const SlideFrameMenuPortal: React.FC<{
+  menuRef: React.RefObject<HTMLDivElement | null>;
+  coords: DropdownCoords;
+  aspectRatio: "auto" | "16-9" | "16-10";
+  aspectLabels: Record<"auto" | "16-9" | "16-10", string>;
+  activeZoom: "fit" | "pan-100";
+  zoomOptions: ReadonlyArray<{ value: "fit" | "pan-100"; label: string; testId: string }>;
+  hasZoomControl: boolean;
+  onPickAspect: (ar: "auto" | "16-9" | "16-10") => void;
+  onPickZoom: (z: "fit" | "pan-100") => void;
+}> = (m) => {
+  const { t } = useTranslation();
+  const headerStyle: React.CSSProperties = { padding: "3px 8px", fontSize: "9.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-muted)", textTransform: "uppercase" };
+  return createPortal(
+    <div ref={m.menuRef} role="menu" data-testid="slide-frame-menu" style={{ ...MENU_PANEL_STYLE, minWidth: "172px", top: `${m.coords.top}px`, left: `${m.coords.left}px` }}>
+      <div style={headerStyle}>{t("canvas.aspectRatio", "Tỷ lệ khung hình")}</div>
+      {(["16-9", "16-10", "auto"] as const).map((ar) => (
+        <SlideMenuRadioRow key={ar} label={m.aspectLabels[ar]} selected={m.aspectRatio === ar} testId={`aspect-pill-${ar}`} onSelect={() => m.onPickAspect(ar)} />
+      ))}
+      {m.hasZoomControl && (
+        <>
+          <div style={{ height: "1px", backgroundColor: "var(--border-subtle)", margin: "2px 4px" }} />
+          <div style={headerStyle}>{t("presentation.zoomGroupAria", "Tỷ lệ hiển thị")}</div>
+          {m.zoomOptions.map((z) => (
+            <SlideMenuRadioRow key={z.value} label={z.label} selected={m.activeZoom === z.value} testId={z.testId} onSelect={() => m.onPickZoom(z.value)} />
+          ))}
+        </>
+      )}
+    </div>,
+    document.body
+  );
+};
+
+export const SlideAspectAndZoomControls: React.FC<{
+  aspectRatio: "auto" | "16-9" | "16-10";
+  zoomMode?: "fit" | "pan-100";
+  isCompact?: boolean;
+  projectId?: string;
+  onSetAspectRatio: (ar: "auto" | "16-9" | "16-10") => void;
+  onSetZoomMode?: (mode: "fit" | "pan-100") => void;
+}> = (p) => {
+  const { t, locale } = useTranslation();
+  const { formatNumber } = useFormatter({ locale });
+  const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState<DropdownCoords>({ top: 0, left: 0 });
+  const anchorRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  usePortalMenuDismiss(open, anchorRef, menuRef, () => setOpen(false));
+
+  const aspectLabels: Record<"auto" | "16-9" | "16-10", string> = { "16-9": "16:9", "16-10": "16:10", auto: t("canvas.aspectAutoShort", "Tự động") };
+  const activeZoom = p.zoomMode ?? "fit";
+  const zoomOptions = [
+    { value: "fit" as const, label: t("presentation.zoomFit", "Vừa khung"), testId: "zoom-pill-fit" },
+    { value: "pan-100" as const, label: `${formatNumber(PAN_SCALE_PCT)}%`, testId: "zoom-pill-pan-100" },
+  ];
+  const zoomLabel = zoomOptions.find((z) => z.value === activeZoom)?.label ?? zoomOptions[0].label;
+  const triggerLabel = p.onSetZoomMode ? `${aspectLabels[p.aspectRatio]} · ${zoomLabel}` : aspectLabels[p.aspectRatio];
+  const aria = `${t("canvas.aspectRatio", "Tỷ lệ khung hình")} · ${t("presentation.zoomGroupAria", "Tỷ lệ hiển thị")}`;
+
+  return (
+    <div data-testid="zoom-pill-scale" style={{ display: "inline-flex" }}>
+      <button
+        ref={anchorRef} type="button" data-testid="aspect-ratio-dropdown" className="toolbar-compact-select-btn"
+        aria-haspopup="menu" aria-expanded={open} aria-label={aria} title={aria}
+        onClick={() => { setCoords(measureAnchorCoords(anchorRef.current)); setOpen((v) => !v); }}
+        style={{ fontFamily: "var(--font-mono)" }}
+      >
+        <BrandIcon name="frame" size={COMPACT_ICON_PX} strokeWidth={STROKE_DEFAULT} color="currentColor" />
+        <span>{triggerLabel}</span>
+        <BrandIcon name="chevron-down" size={COMPACT_CHEVRON_PX} strokeWidth={STROKE_DEFAULT} color="currentColor" />
       </button>
-      {hasProject && (
-        <DeckCsvGeneratorModal isOpen={isGeneratorOpen} projectId={resolvedProjectId} aspectRatio={toDeckAspectRatio(p.aspectRatio)} onClose={() => setIsGeneratorOpen(false)} onDeckGenerated={p.onDeckGenerated} onSyncToMainChat={p.onSyncToMainChat} onEmbedIntoActiveSlide={p.onEmbedIntoActiveSlide} />
+      {open && typeof document !== "undefined" && (
+        <SlideFrameMenuPortal
+          menuRef={menuRef} coords={coords} aspectRatio={p.aspectRatio} aspectLabels={aspectLabels}
+          activeZoom={activeZoom} zoomOptions={zoomOptions} hasZoomControl={Boolean(p.onSetZoomMode)}
+          onPickAspect={(ar) => { p.onSetAspectRatio(ar); setOpen(false); }}
+          onPickZoom={(z) => { p.onSetZoomMode?.(z); setOpen(false); }}
+        />
       )}
     </div>
   );

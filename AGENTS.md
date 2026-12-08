@@ -4,32 +4,34 @@ This public operating constitution governs AI agents, contributors, and automate
 
 ---
 
-## 1. The 5 Constitutional Living Spec SSOT Laws (`.cowok-design/specs/`)
+## 1. The 5 Constitutional Living Spec SSOT Laws (2-Tier `4 + 5`: `.cowok-design/specs/` & `.cowok-design/deliverables/`)
 
-Every design workspace managed by `cowok-design` maintains its canonical 9-file Living Specification under `.cowok-design/specs/`:
+Every design workspace managed by `cowok-design` maintains a **2-Tier (`4 + 5`) Living Specification** (preserving `01..09_*.md` filenames as backward-compatible aliases for legacy workspaces):
 
-- `.cowok-design/specs/01_PRODUCT_BRIEF.md`
-- `.cowok-design/specs/02_BRAND_IDENTITY.md`
-- `.cowok-design/specs/03_UX_FLOW.md`
-- `.cowok-design/specs/04_DESIGN_TOKENS.md`
-- `.cowok-design/specs/05_SCREEN_SPECS.md`
-- `.cowok-design/specs/06_DATA_CONTRACT.md`
-- `.cowok-design/specs/07_COMPONENT_REGISTRY.md`
-- `.cowok-design/specs/08_INTERACTION_STATES.md`
-- `.cowok-design/specs/09_QA_ACCEPTANCE.md`
+- **Tier 1 — Project Universal DNA & Reference Library (`.cowok-design/specs/` — 4 files):**
+  - `.cowok-design/specs/PROJECT_CONTEXT.md` *(legacy alias: `01_PRODUCT_BRIEF.md`)* — Product positioning, general personas, shared Company Facts, and Deliverable Index.
+  - `.cowok-design/specs/BRAND_IDENTITY.md` *(legacy alias: `02_BRAND_IDENTITY.md`)* — Brand identity, Light/Dark logos, voice & tone, brand guardrails.
+  - `.cowok-design/specs/DESIGN_TOKENS.md` *(legacy alias: `04_DESIGN_TOKENS.md`)* — OKLCH palette, requested `themeModes`, typography, spacing/radius, WCAG AA.
+  - `.cowok-design/specs/PATTERN_LIBRARY.md` *(legacy alias: `07_COMPONENT_REGISTRY.md`)* — Split strictly into `Promoted Standards (Mandatory)` (human-promoted with `applies_to`) and `Collected Reference Library (Advisory)` (Auto-Collect only, Zero Auto-Promote).
+- **Tier 2 — Per-Deliverable Capsule (`.cowok-design/deliverables/<kind>/<slug>/` — up to 5 files + `artifact.json`):**
+  - `BLUEPRINT.md` *(legacy alias: `03_UX_FLOW.md`)* — App IA + Userflow DAG, Website Section Narrative Script, or Deck Storyboard (`SLD-01..N`, audience, goal, `.docx`/PDF/CSV sources).
+  - `SURFACE_SPECS.md` *(legacy alias: `05_SCREEN_SPECS.md`)* — Screen, section, or slide specs, `L2.4` media slots, speaker notes.
+  - `DATA_CONTRACT.md` *(legacy alias: `06_DATA_CONTRACT.md`)* — Mandatory for `app` (`FE_REQUIRED_VIEWMODEL_AND_ACTIONS_ONLY`); conditional for `deck` (when `ChartSpec`/table datasets exist) & `website` (when pricing/form schemas exist).
+  - `CRAFT_AND_INTERACTION.md` *(legacy alias: `08_INTERACTION_STATES.md`)* — Audience-specific creative direction, 2D/WebGL/Three.js motion, micro-interactions, WAAPI transitions.
+  - `QA_AND_BINDING.md` *(legacy alias: `09_QA_ACCEPTANCE.md`)* + `artifact.json` — `R34..R36` & `E3` QC receipts, local waivers, and `1:1:1` binding (`BLUEPRINT.md` ↔ `<slug>.html` ↔ SQLite `PresentationDeck` / CAS IDs).
 
 Agents MUST obey these 5 Constitutional Laws:
 
 1. **Law 1 — Single Source of Truth (SSOT Priority Hierarchy):**
-   `Confirmed Project Spec SSOT (L3)` > `User Locked Receipt` > `creative-direction (Anti-Template Baseline)`. Never overwrite a `CONFIRMED` brand guideline or locked user decision with generic defaults.
+   `Confirmed Project Spec SSOT (L3)` > `User Locked Receipt` > `creative-direction (Anti-Template Baseline)`. Never overwrite a `CONFIRMED` brand guideline or locked user decision with generic defaults. Auto-Collect writes strictly `COLLECTED / REFERENCE`; only Human promotion writes `PROMOTED / MANDATORY`.
 2. **Law 2 — Provenance Discipline (`Probe-Before-Ask`):**
-   Classify every extracted requirement using `ProvenanceStatus::{Confirmed, Inferred, Missing}` via `surface-unknowns`. Never hallucinate missing 1-Way Door product decisions; surface explicit clarification cards instead.
+   Classify every extracted requirement using `ProvenanceStatus::{Confirmed, Inferred, Missing}` via `surface-unknowns`. Never hallucinate missing 1-Way Door product decisions or silently overwrite an active same-kind deliverable on new `.docx`/PDF/CSV arrival; surface explicit clarification cards instead.
 3. **Law 3 — Logical URI Navigation (Zero Hardcoded Local Paths):**
-   Reference specs, lessons, and skills exclusively via portable logical URIs (`cowok://projects/{project}/specs/{specKey}`, `cowok://design-craft/lessons/{slug}`, `cowok://skills/{slug}`) and workspace-relative `.cowok-design/specs/` paths. Never embed host-specific paths.
+   Reference specs, deliverable capsules, lessons, and skills exclusively via portable logical URIs (`cowok://projects/{project}/specs/{specKey}`, `cowok://projects/{project}/deliverables/{kind}/{slug}/{specKey}`, `cowok://design-craft/lessons/{slug}`, `cowok://skills/{slug}`) and workspace-relative `.cowok-design/specs/` + `.cowok-design/deliverables/` paths. Never embed host-specific paths.
 4. **Law 4 — Closed-Loop Flow & 6-Class Edge-Case Completeness:**
-   Every userflow and screen artifact must close orphan leaf nodes, separate overlays/drawers cleanly, include at least 4 data sub-states (`DEFAULT`, `LOADING`, `EMPTY`, `ERROR`), and guard all 6 UX/Data edge-case classes (`guard-edge-cases`) plus upfront & final user simulation (`simulate-user`).
+   Every userflow and screen artifact must close orphan leaf nodes, separate overlays/drawers cleanly, include at least 4 data sub-states (`DEFAULT`, `LOADING`, `EMPTY`, `ERROR`) for `app` deliverables, and guard all 6 UX/Data edge-case classes (`guard-edge-cases`) plus upfront & final user simulation (`simulate-user`).
 5. **Law 5 — Deterministic Verification Before Handoff:**
-   Validate all visual, contrast, anti-slop, layout overflow, and spec-parity checks (`verify-handoff`) before declaring any design or code deliverable complete.
+   Validate all visual, contrast, anti-slop, layout overflow, `1:1:1` Blueprint binding, and kind-aware spec-parity checks (`verify-handoff`) before declaring any design or code deliverable complete.
 
 ---
 

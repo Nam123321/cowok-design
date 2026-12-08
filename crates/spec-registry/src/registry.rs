@@ -1298,3 +1298,242 @@ fn normalize_and_validate_provenance_json(
         reason: format!("PROVENANCE_SERIALIZE_ERROR: {e}"),
     })
 }
+
+/// Story 17.9 Tier-2 Deliverable Capsule record (`deliverable_capsules` table).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliverableCapsuleRecord {
+    pub id: String,
+    pub tenant_id: String,
+    pub project_id: String,
+    pub kind: domain::DeliverableKind,
+    pub slug: String,
+    pub title: String,
+    pub audience: String,
+    pub goal: String,
+    pub html_relpath: String,
+    pub blueprint_relpath: String,
+    pub artifact_manifest_relpath: String,
+    pub deck_id: Option<String>,
+    pub session_id: Option<String>,
+    pub source_attachment_ids: Vec<String>,
+    pub revision: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Story 17.9 Tier-2 Per-Deliverable Spec Document (`deliverable_spec_documents` table).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliverableSpecDocRecord {
+    pub id: String,
+    pub tenant_id: String,
+    pub capsule_id: String,
+    pub project_id: String,
+    pub spec_key: domain::DeliverableSpecKey,
+    pub revision: i64,
+    pub content_sha256: String,
+    pub content_markdown: String,
+    pub updated_at: i64,
+}
+
+/// Story 17.9 3-Tier Pattern Entry (`project_pattern_entries` table).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectPatternEntryRecord {
+    pub id: String,
+    pub tenant_id: String,
+    pub project_id: String,
+    pub source_capsule_id: Option<String>,
+    pub pattern_slug: String,
+    pub title: String,
+    pub kind_category: String,
+    pub enforcement: String,
+    pub scope_type: String,
+    pub applies_to: Vec<String>,
+    pub spec_excerpt: String,
+    pub revision: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Renders `.cowok-design/specs/PATTERN_LIBRARY.md` strictly separating
+/// `## Promoted Standards (Mandatory)` and `## Collected Reference Library (Advisory)`.
+pub fn render_pattern_library_markdown(entries: &[ProjectPatternEntryRecord]) -> String {
+    let promoted: Vec<&ProjectPatternEntryRecord> = entries
+        .iter()
+        .filter(|e| e.enforcement.eq_ignore_ascii_case("promoted"))
+        .collect();
+    let reference: Vec<&ProjectPatternEntryRecord> = entries
+        .iter()
+        .filter(|e| !e.enforcement.eq_ignore_ascii_case("promoted"))
+        .collect();
+
+    let mut out = String::from(
+        "# PATTERN_LIBRARY — Project UX Patterns & FX Standards\n\n\
+         > **3-Tier Pattern Governance:** `Promoted` entries are compiled by `SpecConstraintCompiler` (`R33`) ONLY for matching `appliesTo` deliverable kinds (`all | app | website | deck`). `Collected Reference` entries are strictly advisory and never block creative exploration.\n\n",
+    );
+
+    out.push_str("## Promoted Standards (Mandatory)\n\n");
+    if promoted.is_empty() {
+        out.push_str("_No promoted mandatory patterns yet._\n\n");
+    } else {
+        for entry in promoted {
+            let applies = if entry.applies_to.is_empty() {
+                "all".to_string()
+            } else {
+                entry.applies_to.join(", ")
+            };
+            out.push_str(&format!(
+                "- [CONFIRMED] **{}** (`{}`) — category: `{}` | scope: `{}` | appliesTo: `{}`\n",
+                entry.title, entry.pattern_slug, entry.kind_category, entry.scope_type, applies
+            ));
+            if !entry.spec_excerpt.trim().is_empty() {
+                out.push_str(&format!("  - {}\n", entry.spec_excerpt.trim()));
+            }
+        }
+        out.push('\n');
+    }
+
+    out.push_str("## Collected Reference Library (Advisory)\n\n");
+    if reference.is_empty() {
+        out.push_str("_No collected reference motifs yet._\n");
+    } else {
+        for entry in reference {
+            let applies = if entry.applies_to.is_empty() {
+                "all".to_string()
+            } else {
+                entry.applies_to.join(", ")
+            };
+            out.push_str(&format!(
+                "- [COLLECTED] **{}** (`{}`) — category: `{}` | scope: `{}` | appliesTo: `{}`\n",
+                entry.title, entry.pattern_slug, entry.kind_category, entry.scope_type, applies
+            ));
+            if !entry.spec_excerpt.trim().is_empty() {
+                out.push_str(&format!("  - {}\n", entry.spec_excerpt.trim()));
+            }
+        }
+    }
+
+    out
+}
+
+impl SpecRegistry {
+    /// Lists all `project_pattern_entries` for `(tenant_id, project_id)` ordered deterministically.
+    pub fn list_pattern_entries(
+        &self,
+        tenant_id: &str,
+        project_id: &str,
+    ) -> Result<Vec<ProjectPatternEntryRecord>, HarnessError> {
+        let conn = self.pool.connection()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, tenant_id, project_id, source_capsule_id, pattern_slug, title,
+                        kind_category, enforcement, scope_type, applies_to_json, spec_excerpt,
+                        revision, created_at, updated_at
+                 FROM project_pattern_entries
+                 WHERE tenant_id = ?1 AND project_id = ?2
+                 ORDER BY enforcement DESC, pattern_slug ASC",
+            )
+            .map_err(|e| map_sqlite_error(e, "prepare_list_pattern_entries"))?;
+        let rows = stmt
+            .query_map(params![tenant_id, project_id], |r| {
+                let applies_raw: String = r.get(9)?;
+                let applies_to: Vec<String> =
+                    serde_json::from_str(&applies_raw).unwrap_or_else(|_| vec!["all".to_string()]);
+                Ok(ProjectPatternEntryRecord {
+                    id: r.get(0)?,
+                    tenant_id: r.get(1)?,
+                    project_id: r.get(2)?,
+                    source_capsule_id: r.get(3)?,
+                    pattern_slug: r.get(4)?,
+                    title: r.get(5)?,
+                    kind_category: r.get(6)?,
+                    enforcement: r.get(7)?,
+                    scope_type: r.get(8)?,
+                    applies_to,
+                    spec_excerpt: r.get(10)?,
+                    revision: r.get(11)?,
+                    created_at: r.get(12)?,
+                    updated_at: r.get(13)?,
+                })
+            })
+            .map_err(|e| map_sqlite_error(e, "query_list_pattern_entries"))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| map_sqlite_error(e, "collect_pattern_entry"))?);
+        }
+        Ok(out)
+    }
+
+    /// Reads a Tier-1 spec from disk (`.cowok-design/specs/<ProjectSpecKey>`) with legacy `01..09_*.md`
+    /// and `hidden_spec_documents` fallback.
+    pub fn read_tier1_project_spec_markdown(
+        &self,
+        tenant_id: &str,
+        project_id: Uuid,
+        key: domain::ProjectSpecKey,
+    ) -> Result<Option<String>, HarnessError> {
+        let workspace_root = self.verify_project_scope(project_id)?;
+        if let Some(bytes) = crate::sync::read_jailed_project_spec_bytes(&workspace_root, key)? {
+            return Ok(Some(String::from_utf8_lossy(&bytes).into_owned()));
+        }
+        let conn = self.pool.connection()?;
+        let canonical = key.to_canonical();
+        let md: Option<String> = conn
+            .query_row(
+                "SELECT content_markdown FROM hidden_spec_documents
+                 WHERE tenant_id = ?1 AND project_id = ?2 AND (spec_key = ?3 OR spec_key = ?4)
+                 LIMIT 1",
+                params![
+                    tenant_id,
+                    project_id.to_string(),
+                    key.stem(),
+                    canonical.hidden_spec_key()
+                ],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| map_sqlite_error(e, "read_tier1_hidden_spec"))?;
+        Ok(md.filter(|s| !s.trim().is_empty()))
+    }
+
+    /// Writes a Tier-2 `artifact.json` manifest atomically inside `.cowok-design/deliverables/<kind>/<slug>/`.
+    pub fn write_deliverable_artifact_manifest(
+        &self,
+        project_id: Uuid,
+        capsule: &DeliverableCapsuleRecord,
+        inherited_brand_sha256: &str,
+    ) -> Result<PathBuf, HarnessError> {
+        let workspace_root = self.verify_project_scope(project_id)?;
+        let manifest = serde_json::json!({
+            "schemaVersion": "1.0.0",
+            "capsuleId": capsule.id,
+            "projectId": capsule.project_id,
+            "kind": capsule.kind.as_str(),
+            "slug": capsule.slug,
+            "title": capsule.title,
+            "audience": capsule.audience,
+            "goal": capsule.goal,
+            "htmlRelpath": capsule.html_relpath,
+            "blueprintRelpath": capsule.blueprint_relpath,
+            "deckId": capsule.deck_id,
+            "sessionId": capsule.session_id,
+            "sourceAttachmentIds": capsule.source_attachment_ids,
+            "inheritedBrandSha256": inherited_brand_sha256,
+            "revision": capsule.revision,
+        });
+        let bytes =
+            serde_json::to_vec_pretty(&manifest).map_err(|e| HarnessError::ValidationFailed {
+                reason: format!("ARTIFACT_MANIFEST_SERIALIZE_FAILED: {e}"),
+            })?;
+        crate::sync::atomic_write_deliverable_file(
+            &workspace_root,
+            capsule.kind,
+            &capsule.slug,
+            "artifact.json",
+            Uuid::new_v4(),
+            &bytes,
+        )
+    }
+}

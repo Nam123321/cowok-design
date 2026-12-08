@@ -208,7 +208,7 @@ describe("Story 06.1 Presentation Stage & HostRuntimeContract", () => {
     expect(document.getElementById("htmlSubPane")).toBeTruthy();
     expect(screen.getByTestId("lens-slide-cms")).toBeTruthy();
     // Inside an App HTML tab (app-flow.html), toggling Left Lens to Slide/CMS must NOT jump Right Stage to Presentation Deck
-    expect(screen.getByTestId("viewport-btn-desktop-1440")).toBeTruthy();
+    expect(screen.getByTestId("viewport-preset-dropdown")).toBeTruthy();
 
     // Switching to the Presentation Deck tab activates 16:9 Presentation Stage & Present Walkthrough
     const deckTab = screen.getByRole("tab", { name: /presentation-deck\.html/i });
@@ -219,9 +219,10 @@ describe("Story 06.1 Presentation Stage & HostRuntimeContract", () => {
     expect(unifiedWalkthroughBtn.getAttribute("data-deck-present-trigger")).toBe("true");
     // Ensure duplicate Present button is unified into Walkthrough (zero side-by-side duplicate button)
     expect(screen.queryByTestId("btn-present-deck")).toBeNull();
-    expect(screen.getByTestId("aspect-ratio-pill-group")).toBeTruthy();
+    expect(screen.getByTestId("aspect-ratio-dropdown")).toBeTruthy();
     expect(screen.getByTestId("zoom-pill-scale")).toBeTruthy();
-    expect(screen.getByTestId("zoom-pill-group")).toBeTruthy();
+    expect(screen.queryByTestId("fixture-substate-dropdown")).toBeNull();
+    expect(screen.queryByTestId("open-deck-csv-generator-btn")).toBeNull();
     const frame = document.querySelector(".live-html-frame") as HTMLElement | null;
     expect(frame?.getAttribute("data-slide-stage")).toBe("true");
     expect(frame?.getAttribute("data-aspect")).toBe("16-9");
@@ -235,7 +236,7 @@ describe("Story 06.1 Presentation Stage & HostRuntimeContract", () => {
     expect(screen.queryByTestId("walkthrough-mode-dual")).toBeNull();
     expect(screen.queryByTestId("walkthrough-mode-full")).toBeNull();
     // FE-DAG viewport presets (Desktop/Tablet/Mobile) stay hidden in Presentation capability mode
-    expect(screen.queryByTestId("viewport-btn-desktop-1440")).toBeNull();
+    expect(screen.queryByTestId("viewport-preset-dropdown")).toBeNull();
 
     // Advance via WalkthroughFloatingBar Next button AND ArrowRight, then exit via Escape
     fireEvent.click(screen.getByTestId("walkthrough-next-btn"));
@@ -288,16 +289,16 @@ describe("Story 06.1 Presentation Stage & HostRuntimeContract", () => {
     Object.defineProperty(toolbarEl, "clientWidth", { configurable: true, get: () => 480 });
     act(() => { callbacks.forEach((cb) => cb([], {} as ResizeObserver)); });
 
-    expect(screen.getByTestId("fixture-substate-dropdown")).toBeTruthy();
+    // Slide mode excludes App substate & viewport dropdowns and unifies Aspect + Zoom in 1 menu
+    expect(screen.queryByTestId("fixture-substate-dropdown")).toBeNull();
     expect(screen.queryByTestId("viewport-preset-dropdown")).toBeNull();
     expect(screen.getByTestId("aspect-ratio-dropdown")).toBeTruthy();
-    expect(screen.getByTestId("zoom-mode-dropdown")).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("aspect-ratio-dropdown"));
     fireEvent.click(screen.getByTestId("aspect-pill-16-10"));
     expect(onSetAspectRatio).toHaveBeenCalledWith("16-10");
 
-    fireEvent.click(screen.getByTestId("zoom-mode-dropdown"));
+    fireEvent.click(screen.getByTestId("aspect-ratio-dropdown"));
     fireEvent.click(screen.getByTestId("zoom-pill-pan-100"));
     expect(onSetZoomMode).toHaveBeenCalledWith("pan-100");
 

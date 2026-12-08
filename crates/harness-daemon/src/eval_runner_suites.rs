@@ -16,7 +16,7 @@ use mcp_gateway::{
     default_tool_policies, ActorKind, JsonRpcRequest, McpGatewayEngine, PermissionTier,
     ERR_HUMAN_APPROVAL_REQUIRED, JSONRPC_VERSION,
 };
-use plugin_host::{run_builtin_de_suite, BuiltInDeTool, DeSuiteInput};
+use plugin_host::{run_builtin_de_suite, BuiltInDeTool, DeSuiteInput, UnifiedSkillCatalog};
 use presentation_cms::{
     generate_slide_uid, is_valid_slide_uid, sanitize_slide_html_fragment,
     validate_slide_protocol_structure,
@@ -256,6 +256,57 @@ pub struct FaultInjectionSummary {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct RoutingEvalCase {
+    pub id: String,
+    pub category: String,
+    pub language: String,
+    #[serde(default)]
+    pub explicit_deliverable_kind: Option<String>,
+    pub prompt: String,
+    #[serde(default)]
+    pub expected_all_skills: Vec<String>,
+    #[serde(default)]
+    pub expected_any_skills: Vec<String>,
+    #[serde(default)]
+    pub expected_any_lessons: Vec<String>,
+    #[serde(default)]
+    pub forbidden_skills: Vec<String>,
+    #[serde(default)]
+    pub forbidden_lessons: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutingEvalFixture {
+    pub schema_version: String,
+    pub suite: String,
+    pub min_pass_rate: f64,
+    pub max_forbidden_leak_rate: f64,
+    pub cases: Vec<RoutingEvalCase>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutingEvalFailure {
+    pub case_id: String,
+    pub reasons: Vec<String>,
+    pub matched_skills: Vec<String>,
+    pub matched_lessons: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutingEvalSummary {
+    pub total_cases: usize,
+    pub passed_cases: usize,
+    pub pass_rate: f64,
+    pub forbidden_leaks: usize,
+    pub passed: bool,
+    pub failures: Vec<RoutingEvalFailure>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EvalBenchmarkRunDto {
     pub run_id: String,
     pub project_id: Option<String>,
@@ -279,6 +330,8 @@ pub struct EvalBenchmarkRunDto {
     pub ablation: PairedAblationSummary,
     pub calibration: DecisionCalibrationSummary,
     pub fault_injection: FaultInjectionSummary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing_eval: Option<RoutingEvalSummary>,
     pub ledger_path: String,
     pub triggered_by: String,
     pub created_at: i64,
@@ -1506,6 +1559,238 @@ pub fn compute_eval_verdict(input: &EvalVerdictInput<'_>) -> (EvalVerdict, bool,
         EvalVerdict::Fail
     };
     (verdict, security_gates_passed, security_blockers)
+}
+
+/// Evaluates the Story 17.10 26-prompt EN/VI routing regression fixture when present in `workspace_root`.
+/// Returns `None` for minimal Story 13.1 isolated temp dirs (which omit `packages/design-craft/skills/`),
+/// and fails closed if `skills/` is present while `evals/routing-eval.json` is missing, symlink-traversed,
+/// oversized, unparseable, or fails any deliverable-aware / auto-inferred prompt check.
+pub fn evaluate_routing_eval_suite(workspace_root: &Path) -> Option<RoutingEvalSummary> {
+    let skills_dir = workspace_root.join("packages/design-craft/skills");
+    let has_full_skills = fs::symlink_metadata(&skills_dir)
+        .map(|m| !m.file_type().is_symlink() && m.is_dir())
+        .unwrap_or(false);
+
+    // Enforce zero-symlink traversal on ancestor directories
+    for anc_rel in [
+        "packages",
+        "packages/design-craft",
+        "packages/design-craft/evals",
+    ] {
+        let anc = workspace_root.join(anc_rel);
+        if let Ok(m) = fs::symlink_metadata(&anc) {
+            if m.file_type().is_symlink() {
+                return Some(RoutingEvalSummary {
+                    total_cases: 0,
+                    passed_cases: 0,
+                    pass_rate: 0.0,
+                    forbidden_leaks: 1,
+                    passed: false,
+                    failures: vec![RoutingEvalFailure {
+                        case_id: "fixture-integrity".to_string(),
+                        reasons: vec![format!("Symlink rejected on `{anc_rel}`")],
+                        matched_skills: Vec::new(),
+                        matched_lessons: Vec::new(),
+                    }],
+                });
+            }
+        }
+    }
+
+    let fixture_path = workspace_root.join("packages/design-craft/evals/routing-eval.json");
+    let meta = match fs::symlink_metadata(&fixture_path) {
+        Ok(m) => m,
+        Err(_) if !has_full_skills => return None,
+        Err(e) => {
+            return Some(RoutingEvalSummary {
+                total_cases: 0,
+                passed_cases: 0,
+                pass_rate: 0.0,
+                forbidden_leaks: 0,
+                passed: false,
+                failures: vec![RoutingEvalFailure {
+                    case_id: "fixture-missing".to_string(),
+                    reasons: vec![format!(
+                        "Full design-craft workspace missing routing-eval.json: {e}"
+                    )],
+                    matched_skills: Vec::new(),
+                    matched_lessons: Vec::new(),
+                }],
+            });
+        }
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > 512 * 1024 {
+        return Some(RoutingEvalSummary {
+            total_cases: 0,
+            passed_cases: 0,
+            pass_rate: 0.0,
+            forbidden_leaks: 1,
+            passed: false,
+            failures: vec![RoutingEvalFailure {
+                case_id: "fixture-integrity".to_string(),
+                reasons: vec!["routing-eval.json must be a regular bounded file".to_string()],
+                matched_skills: Vec::new(),
+                matched_lessons: Vec::new(),
+            }],
+        });
+    }
+
+    let mut open_opts = OpenOptions::new();
+    open_opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open_opts.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    }
+    let raw = match open_opts.open(&fixture_path).and_then(|f| {
+        let mut buf = String::new();
+        f.take(512 * 1024 + 1).read_to_string(&mut buf).map(|_| buf)
+    }) {
+        Ok(s) => s,
+        Err(e) => {
+            return Some(RoutingEvalSummary {
+                total_cases: 0,
+                passed_cases: 0,
+                pass_rate: 0.0,
+                forbidden_leaks: 0,
+                passed: false,
+                failures: vec![RoutingEvalFailure {
+                    case_id: "fixture-read".to_string(),
+                    reasons: vec![format!("Failed reading routing-eval.json: {e}")],
+                    matched_skills: Vec::new(),
+                    matched_lessons: Vec::new(),
+                }],
+            });
+        }
+    };
+    let fixture: RoutingEvalFixture = match serde_json::from_str(&raw) {
+        Ok(f) => f,
+        Err(e) => {
+            return Some(RoutingEvalSummary {
+                total_cases: 0,
+                passed_cases: 0,
+                pass_rate: 0.0,
+                forbidden_leaks: 0,
+                passed: false,
+                failures: vec![RoutingEvalFailure {
+                    case_id: "fixture-parse".to_string(),
+                    reasons: vec![format!("Invalid routing-eval.json: {e}")],
+                    matched_skills: Vec::new(),
+                    matched_lessons: Vec::new(),
+                }],
+            });
+        }
+    };
+
+    let catalog = UnifiedSkillCatalog::discover(workspace_root, None, "eval-routing", None);
+    let total_cases = fixture.cases.len();
+    let mut passed_cases = 0usize;
+    let mut forbidden_leaks = 0usize;
+    let mut failures = Vec::new();
+
+    for case in &fixture.cases {
+        let deliverable_skills: Vec<String> = catalog
+            .route_skills_for_deliverable(
+                &case.prompt,
+                case.explicit_deliverable_kind.as_deref(),
+                5,
+            )
+            .into_iter()
+            .map(|m| m.skill_id)
+            .collect();
+        let auto_skills: Vec<String> = catalog
+            .route_skills_multilingual(&case.prompt, 5)
+            .into_iter()
+            .map(|m| m.skill_id)
+            .collect();
+        let matched_lessons = crate::routes::orchestrator::select_jit_lesson_slugs_for_intent(
+            workspace_root,
+            &case.prompt,
+        );
+        let mut reasons = Vec::new();
+
+        for (mode, matched_skills) in [
+            ("deliverable_aware", &deliverable_skills),
+            ("auto_inferred", &auto_skills),
+        ] {
+            for req in &case.expected_all_skills {
+                if !matched_skills.iter().any(|s| s == req) {
+                    reasons.push(format!("({mode}) missing required skill `{req}` in top-5"));
+                }
+            }
+            if !case.expected_any_skills.is_empty()
+                && !case
+                    .expected_any_skills
+                    .iter()
+                    .any(|exp| matched_skills.iter().any(|s| s == exp))
+            {
+                reasons.push(format!(
+                    "({mode}) none of expectedAnySkills {:?} matched top-5",
+                    case.expected_any_skills
+                ));
+            }
+            for forbid in &case.forbidden_skills {
+                if matched_skills.iter().any(|s| s == forbid) {
+                    forbidden_leaks += 1;
+                    reasons.push(format!(
+                        "({mode}) forbidden skill `{forbid}` leaked into top-5"
+                    ));
+                }
+            }
+        }
+        if !case.expected_any_lessons.is_empty()
+            && !case
+                .expected_any_lessons
+                .iter()
+                .any(|exp| matched_lessons.iter().any(|l| l == exp))
+        {
+            reasons.push(format!(
+                "none of expectedAnyLessons {:?} matched top-4",
+                case.expected_any_lessons
+            ));
+        }
+        for forbid in &case.forbidden_lessons {
+            if matched_lessons.iter().any(|l| l == forbid) {
+                forbidden_leaks += 1;
+                reasons.push(format!("forbidden lesson `{forbid}` leaked into top-4"));
+            }
+        }
+
+        if reasons.is_empty() {
+            passed_cases += 1;
+        } else {
+            failures.push(RoutingEvalFailure {
+                case_id: case.id.clone(),
+                reasons,
+                matched_skills: deliverable_skills,
+                matched_lessons,
+            });
+        }
+    }
+
+    let pass_rate = if total_cases == 0 {
+        0.0
+    } else {
+        passed_cases as f64 / total_cases as f64
+    };
+    let leak_rate = if total_cases == 0 {
+        1.0
+    } else {
+        forbidden_leaks as f64 / total_cases as f64
+    };
+    let passed = total_cases >= 26
+        && pass_rate >= fixture.min_pass_rate
+        && leak_rate <= fixture.max_forbidden_leak_rate
+        && failures.is_empty();
+
+    Some(RoutingEvalSummary {
+        total_cases,
+        passed_cases,
+        pass_rate,
+        forbidden_leaks,
+        passed,
+        failures,
+    })
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {

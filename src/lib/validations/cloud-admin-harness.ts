@@ -62,6 +62,32 @@ export const EvalCanaryExperimentSchema = z.object({
 });
 export type EvalCanaryExperiment = z.infer<typeof EvalCanaryExperimentSchema>;
 
+export const SuperadminAiOpsWiringChecksSchema = z.object({
+  craftRecipesIndexed: z.boolean(),
+  referenceArchetypesHealthy: z.boolean(),
+  deToolBridgeReady: z.boolean(),
+  botFleetTelemetryWired: z.boolean(),
+});
+export type SuperadminAiOpsWiringChecks = z.infer<typeof SuperadminAiOpsWiringChecksSchema>;
+
+export const SuperadminAiOpsHealthSchema = z.object({
+  botFleetEvents: z.number().int().min(0),
+  deRuntimeEvents: z.number().int().min(0),
+  fleetSwarmEvents: z.number().int().min(0),
+  jitUnusedRate: z.number().min(0).max(1),
+  gropingErrorCount: z.number().int().min(0),
+  avgPromptTokensIn: z.number().min(0),
+  contextAssembliesTotal: z.number().int().min(0),
+  avgContextAssemblyTokens: z.number().min(0),
+  decisionAuditTotal: z.number().int().min(0),
+  qcGateRunsTotal: z.number().int().min(0),
+  evalBenchmarkRunsTotal: z.number().int().min(0),
+  openCrashGroupsCount: z.number().int().min(0),
+  droppedTelemetryEvents: z.number().int().min(0),
+  wiringChecks: SuperadminAiOpsWiringChecksSchema,
+});
+export type SuperadminAiOpsHealth = z.infer<typeof SuperadminAiOpsHealthSchema>;
+
 export const SuperadminHarnessDiagnosticsDataSchema = z.object({
   kAnonymityMin: z.number().int().min(1),
   suppressedBelowKCount: z.number().int().min(0),
@@ -69,6 +95,7 @@ export const SuperadminHarnessDiagnosticsDataSchema = z.object({
   cohorts: z.array(SuperadminHarnessCohortSchema),
   sessionSignatures: z.array(SuperadminSessionSignatureSchema),
   canaryExperiments: z.array(EvalCanaryExperimentSchema),
+  aiOpsHealth: SuperadminAiOpsHealthSchema.optional(),
 });
 export type SuperadminHarnessDiagnosticsData = z.infer<typeof SuperadminHarnessDiagnosticsDataSchema>;
 
@@ -92,7 +119,7 @@ export type UpsertEvalCanaryRequest = z.input<typeof UpsertEvalCanaryRequestSche
 export const EvaluateEvalCanaryRequestSchema = z.object({
   experimentKey: z.string().regex(CanaryExperimentKeyRegex),
   action: z.enum(["evaluate", "rollback", "promote"]).optional().default("evaluate"),
-  treatmentDriftRate: z.number().min(0).max(1).optional().default(0),
+  treatmentDriftRate: z.number().min(0).max(1).optional(),
   controlDriftRate: z.number().min(0).max(1).optional().default(0),
   regressionThreshold: z.number().min(MIN_REGRESSION_THRESHOLD).max(1).optional().default(DEFAULT_REGRESSION_THRESHOLD),
   reason: z.string().trim().max(MAX_REASON_LEN).optional(),

@@ -18,11 +18,12 @@ use uuid::Uuid;
 use crate::eval_runner_suites::{
     canonical_sealed_fixture_files, compute_eval_verdict, evaluate_decision_calibration,
     evaluate_fault_injections, evaluate_mandatory_security_sim_cases, evaluate_paired_ablation,
-    evaluate_sim_user_25_cases, sha256_hex, summarize_milestones, DecisionCalibrationSummary,
-    EvalBenchmarkRunDto, EvalTier, EvalVerdict, EvalVerdictInput, FaultInjectionSummary,
-    ManifestPinSource, MilestoneSummary, PairedAblationSummary, SealedBriefsFixture,
-    SealedCalibrationFixture, SealedFaultInjectionsFixture, SealedSimCasesFixture, SimCaseResult,
-    SimEvalContext, MANDATORY_SECURITY_GATE_CASE_IDS,
+    evaluate_routing_eval_suite, evaluate_sim_user_25_cases, sha256_hex, summarize_milestones,
+    DecisionCalibrationSummary, EvalBenchmarkRunDto, EvalTier, EvalVerdict, EvalVerdictInput,
+    FaultInjectionSummary, ManifestPinSource, MilestoneSummary, PairedAblationSummary,
+    RoutingEvalSummary, SealedBriefsFixture, SealedCalibrationFixture,
+    SealedFaultInjectionsFixture, SealedSimCasesFixture, SimCaseResult, SimEvalContext,
+    MANDATORY_SECURITY_GATE_CASE_IDS,
 };
 use crate::routes::constant_time_eq;
 use crate::routes::orchestrator::shared_write_actor_for_pool;
@@ -1119,7 +1120,7 @@ pub fn execute_eval_run(
     };
     let duration_ms = started.elapsed().as_millis() as u64;
 
-    let (verdict, security_gates_passed, security_blockers) =
+    let (mut verdict, mut security_gates_passed, mut security_blockers) =
         compute_eval_verdict(&EvalVerdictInput {
             tier: opts.tier,
             offline_enforced,
@@ -1131,6 +1132,18 @@ pub fn execute_eval_run(
             sim_cases: &sim_cases,
             run_simulated_users: opts.run_simulated_users,
         });
+
+    let routing_eval: Option<RoutingEvalSummary> = evaluate_routing_eval_suite(&eval_root);
+    if let Some(ref routing) = routing_eval {
+        if !routing.passed {
+            security_gates_passed = false;
+            security_blockers.push(format!(
+                "UC-ROUTING:ROUTING_EVAL_GATE_FAILED:{}/{} passed, {} forbidden leaks",
+                routing.passed_cases, routing.total_cases, routing.forbidden_leaks
+            ));
+            verdict = EvalVerdict::Fail;
+        }
+    }
 
     let dto = EvalBenchmarkRunDto {
         run_id,
@@ -1155,6 +1168,7 @@ pub fn execute_eval_run(
         ablation,
         calibration,
         fault_injection,
+        routing_eval,
         ledger_path,
         triggered_by: opts.triggered_by,
         created_at,
@@ -1196,6 +1210,7 @@ fn build_tamper_run_dto(
         ablation: PairedAblationSummary::default(),
         calibration: DecisionCalibrationSummary::default(),
         fault_injection: FaultInjectionSummary::default(),
+        routing_eval: None,
         ledger_path,
         triggered_by: opts.triggered_by.clone(),
         created_at,
@@ -1408,6 +1423,7 @@ fn append_gate_history_jsonl_atomic(
         "ablationRegressions": dto.ablation.regressions_count,
         "designCraftSemverPassed": dto.ablation.design_craft_semver_passed,
         "faultCatchRate": dto.fault_injection.catch_rate_percent,
+        "routingEval": dto.routing_eval,
         "simCasesPassed": dto.sim_cases_passed,
         "simCasesBlocked": dto.sim_cases_blocked,
         "simCasesGap": dto.sim_cases_gap,
@@ -1560,6 +1576,7 @@ pub fn list_eval_history(
                 ablation: serde_json::from_str(&ablation_raw).unwrap_or_default(),
                 calibration: serde_json::from_str(&calibration_raw).unwrap_or_default(),
                 fault_injection: serde_json::from_str(&fault_raw).unwrap_or_default(),
+                routing_eval: None,
                 security_blockers: serde_json::from_str(&blockers_raw).unwrap_or_default(),
                 duration_ms: r.get::<_, i64>(20)?.max(0) as u64,
                 estimated_cost_usd: r.get(21)?,

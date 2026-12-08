@@ -438,6 +438,36 @@ pub fn v47_migration_checksum() -> String {
     static CACHE: OnceLock<String> = OnceLock::new();
     cached_migration_sha256(&CACHE, V47_MIGRATION_SQL)
 }
+
+pub const V48_MIGRATION_VERSION: i64 = 48;
+pub const V48_MIGRATION_SQL: &str =
+    include_str!("../migrations/V48__story_17_9_two_tier_deliverables_and_docx_cas.sql");
+pub const V48_MIGRATION_NAME: &str = "V48__story_17_9_two_tier_deliverables_and_docx_cas.sql";
+
+pub fn v48_migration_checksum() -> String {
+    static CACHE: OnceLock<String> = OnceLock::new();
+    cached_migration_sha256(&CACHE, V48_MIGRATION_SQL)
+}
+
+pub const V49_MIGRATION_VERSION: i64 = 49;
+pub const V49_MIGRATION_SQL: &str =
+    include_str!("../migrations/V49__story_17_5_parametric_fx_and_prep_lab.sql");
+pub const V49_MIGRATION_NAME: &str = "V49__story_17_5_parametric_fx_and_prep_lab.sql";
+
+pub fn v49_migration_checksum() -> String {
+    static CACHE: OnceLock<String> = OnceLock::new();
+    cached_migration_sha256(&CACHE, V49_MIGRATION_SQL)
+}
+
+pub const V50_MIGRATION_VERSION: i64 = 50;
+pub const V50_MIGRATION_SQL: &str =
+    include_str!("../migrations/V50__epic_17_support_tickets_tenant_isolation.sql");
+pub const V50_MIGRATION_NAME: &str = "V50__epic_17_support_tickets_tenant_isolation.sql";
+
+pub fn v50_migration_checksum() -> String {
+    static CACHE: OnceLock<String> = OnceLock::new();
+    cached_migration_sha256(&CACHE, V50_MIGRATION_SQL)
+}
 /// Configuration for the embedded SQLite WAL connection pool.
 #[derive(Debug, Clone)]
 pub struct SqliteWalConfig {
@@ -744,6 +774,9 @@ impl SqlitePool {
             Self::apply_v45_migration_if_needed(&mut conn, &config.db_path)?;
             Self::apply_v46_migration_if_needed(&mut conn, &config.db_path)?;
             Self::apply_v47_migration_if_needed(&mut conn, &config.db_path)?;
+            Self::apply_v48_migration_if_needed(&mut conn, &config.db_path)?;
+            Self::apply_v49_migration_if_needed(&mut conn, &config.db_path)?;
+            Self::apply_v50_migration_if_needed(&mut conn, &config.db_path)?;
         }
         harden_sqlite_files(&config.db_path)?;
 
@@ -1623,6 +1656,12 @@ impl SqlitePool {
         )?;
         tx.execute_batch(V47_MIGRATION_SQL)
             .map_err(|e| map_sqlite_error(e, "genesis_v47"))?;
+        tx.execute_batch(V48_MIGRATION_SQL)
+            .map_err(|e| map_sqlite_error(e, "genesis_v48"))?;
+        tx.execute_batch(V49_MIGRATION_SQL)
+            .map_err(|e| map_sqlite_error(e, "genesis_v49"))?;
+        tx.execute_batch(V50_MIGRATION_SQL)
+            .map_err(|e| map_sqlite_error(e, "genesis_v50"))?;
 
         let now = Utc::now().timestamp_millis();
         for (version, name, sha) in [
@@ -1726,6 +1765,21 @@ impl SqlitePool {
                 V47_MIGRATION_VERSION,
                 V47_MIGRATION_NAME,
                 v47_migration_checksum(),
+            ),
+            (
+                V48_MIGRATION_VERSION,
+                V48_MIGRATION_NAME,
+                v48_migration_checksum(),
+            ),
+            (
+                V49_MIGRATION_VERSION,
+                V49_MIGRATION_NAME,
+                v49_migration_checksum(),
+            ),
+            (
+                V50_MIGRATION_VERSION,
+                V50_MIGRATION_NAME,
+                v50_migration_checksum(),
             ),
         ] {
             tx.execute(
@@ -3868,6 +3922,253 @@ impl SqlitePool {
         let restore_res = conn.execute_batch("PRAGMA foreign_keys = ON;");
         rebuild_res?;
         restore_res.map_err(|e| map_sqlite_error(e, "restore_fk_on_v47"))?;
+        Ok(())
+    }
+
+    fn apply_v48_migration_if_needed(
+        conn: &mut Connection,
+        db_path: &Path,
+    ) -> Result<(), HarnessError> {
+        let expected_sha = v48_migration_checksum();
+        let recorded_sha: Option<String> = conn
+            .query_row(
+                "SELECT checksum_sha256 FROM schema_migrations WHERE version = ?1",
+                params![V48_MIGRATION_VERSION],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| map_sqlite_error(e, "V48"))?;
+
+        if let Some(actual_sha) = recorded_sha {
+            if actual_sha != expected_sha {
+                return Err(HarnessError::ValidationFailed {
+                    reason: format!(
+                        "MIGRATION_CHECKSUM_MISMATCH [V48]: expected {expected_sha}, found {actual_sha}"
+                    ),
+                });
+            }
+            return Ok(());
+        }
+
+        let pre_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM cas_blobs", [], |r| r.get(0))
+            .unwrap_or(0);
+        if db_path.exists() {
+            let bak_path = db_path.with_extension("sqlite3.pre-v48.bak");
+            fs::copy(db_path, &bak_path).map_err(|e| HarnessError::ValidationFailed {
+                reason: format!(
+                    "V48_MIGRATION_BACKUP_FAILED: failed copying '{}' to '{}': {e}",
+                    db_path.display(),
+                    bak_path.display()
+                ),
+            })?;
+        }
+
+        if !conn.is_autocommit() {
+            return Err(HarnessError::ValidationFailed {
+                reason: "V48_MIGRATION_PRECONDITION_FAILED: connection must be in autocommit mode"
+                    .to_string(),
+            });
+        }
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             PRAGMA legacy_alter_table = OFF;",
+        )
+        .map_err(|e| map_sqlite_error(e, "disable_fk_for_v48_rebuild"))?;
+
+        let fk_off: i64 = conn
+            .query_row("PRAGMA foreign_keys;", [], |r| r.get(0))
+            .map_err(|e| map_sqlite_error(e, "verify_fk_off_v48"))?;
+        if fk_off != 0 {
+            return Err(HarnessError::ValidationFailed {
+                reason: "V48_MIGRATION_PRECONDITION_FAILED: PRAGMA foreign_keys remained ON"
+                    .to_string(),
+            });
+        }
+
+        let rebuild_res = (|| -> Result<(), HarnessError> {
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Exclusive)
+                .map_err(|e| map_sqlite_error(e, "begin_exclusive_v48"))?;
+            tx.execute_batch(V48_MIGRATION_SQL)
+                .map_err(|e| map_sqlite_error(e, "execute_v48_sql"))?;
+
+            let post_count: i64 = tx
+                .query_row("SELECT COUNT(*) FROM cas_blobs", [], |r| r.get(0))
+                .map_err(|e| map_sqlite_error(e, "count_v48_post"))?;
+            if post_count != pre_count {
+                return Err(HarnessError::ValidationFailed {
+                    reason: format!(
+                        "V48_MIGRATION_ROW_COUNT_MISMATCH: pre={pre_count}, post={post_count}"
+                    ),
+                });
+            }
+
+            let fk_violation_count: usize = {
+                let mut stmt = tx
+                    .prepare("PRAGMA foreign_key_check;")
+                    .map_err(|e| map_sqlite_error(e, "prepare_fk_check_v48"))?;
+                let rows = stmt
+                    .query_map([], |r| r.get::<_, String>(0))
+                    .map_err(|e| map_sqlite_error(e, "run_fk_check_v48"))?;
+                rows.count()
+            };
+            if fk_violation_count > 0 {
+                return Err(HarnessError::ValidationFailed {
+                    reason: format!(
+                        "V48_MIGRATION_FK_CHECK_FAILED: {fk_violation_count} foreign key violation(s)"
+                    ),
+                });
+            }
+
+            tx.execute(
+                "INSERT INTO schema_migrations (version, name, checksum_sha256, applied_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    V48_MIGRATION_VERSION,
+                    V48_MIGRATION_NAME,
+                    expected_sha,
+                    Utc::now().timestamp_millis()
+                ],
+            )
+            .map_err(|e| map_sqlite_error(e, "insert_v48_schema_migration"))?;
+            tx.commit()
+                .map_err(|e| map_sqlite_error(e, "commit_v48_migration"))?;
+            Ok(())
+        })();
+
+        let restore_res = conn.execute_batch("PRAGMA foreign_keys = ON;");
+        rebuild_res?;
+        restore_res.map_err(|e| map_sqlite_error(e, "restore_fk_on_v48"))?;
+        let fk_restored: i64 = conn
+            .query_row("PRAGMA foreign_keys;", [], |r| r.get(0))
+            .map_err(|e| map_sqlite_error(e, "verify_fk_on_v48"))?;
+        if fk_restored != 1 {
+            return Err(HarnessError::ValidationFailed {
+                reason: "V48_MIGRATION_POSTCONDITION_FAILED: PRAGMA foreign_keys did not re-enable"
+                    .to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    fn apply_v49_migration_if_needed(
+        conn: &mut Connection,
+        db_path: &Path,
+    ) -> Result<(), HarnessError> {
+        let expected_sha = v49_migration_checksum();
+        let recorded_sha: Option<String> = conn
+            .query_row(
+                "SELECT checksum_sha256 FROM schema_migrations WHERE version = ?1",
+                params![V49_MIGRATION_VERSION],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| map_sqlite_error(e, "V49"))?;
+
+        if let Some(actual_sha) = recorded_sha {
+            if actual_sha != expected_sha {
+                return Err(HarnessError::ValidationFailed {
+                    reason: format!(
+                        "MIGRATION_CHECKSUM_MISMATCH [V49]: expected {expected_sha}, found {actual_sha}"
+                    ),
+                });
+            }
+            return Ok(());
+        }
+
+        if db_path.exists() {
+            Self::create_versioned_backup(conn, db_path, "v49")?;
+        }
+
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| map_sqlite_error(e, "begin_immediate_v49"))?;
+        tx.execute_batch(V49_MIGRATION_SQL)
+            .map_err(|e| map_sqlite_error(e, "execute_v49_sql"))?;
+
+        for table_name in ["scene_choreography_timelines", "prep_lab_assets"] {
+            let exists: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name = ?1",
+                    params![table_name],
+                    |r| r.get(0),
+                )
+                .map_err(|e| map_sqlite_error(e, "verify_v49_table_exists"))?;
+            if exists != 1 {
+                return Err(HarnessError::ValidationFailed {
+                    reason: format!(
+                        "V49_MIGRATION_POSTCONDITION_FAILED: table '{table_name}' missing after migration"
+                    ),
+                });
+            }
+        }
+
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, checksum_sha256, applied_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                V49_MIGRATION_VERSION,
+                V49_MIGRATION_NAME,
+                expected_sha,
+                Utc::now().timestamp_millis()
+            ],
+        )
+        .map_err(|e| map_sqlite_error(e, "insert_v49_schema_migration"))?;
+        tx.commit()
+            .map_err(|e| map_sqlite_error(e, "commit_v49_migration"))?;
+        Ok(())
+    }
+
+    fn apply_v50_migration_if_needed(
+        conn: &mut Connection,
+        _db_path: &Path,
+    ) -> Result<(), HarnessError> {
+        let expected_sha = v50_migration_checksum();
+        let recorded_sha: Option<String> = conn
+            .query_row(
+                "SELECT checksum_sha256 FROM schema_migrations WHERE version = ?1",
+                params![V50_MIGRATION_VERSION],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| map_sqlite_error(e, "V50"))?;
+        if let Some(actual_sha) = recorded_sha {
+            if actual_sha != expected_sha {
+                return Err(HarnessError::ValidationFailed {
+                    reason: format!(
+                        "MIGRATION_CHECKSUM_MISMATCH [V50]: expected {expected_sha}, found {actual_sha}"
+                    ),
+                });
+            }
+            return Ok(());
+        }
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| map_sqlite_error(e, "begin_immediate_v50"))?;
+        Self::ensure_columns_idempotent(
+            &tx,
+            "local_support_tickets",
+            &[("tenant_id", "TEXT NOT NULL DEFAULT 'local-default'")],
+        )?;
+        tx.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_local_support_tickets_tenant_created
+                ON local_support_tickets(tenant_id, created_at DESC);",
+        )
+        .map_err(|e| map_sqlite_error(e, "execute_v50_index"))?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, checksum_sha256, applied_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                V50_MIGRATION_VERSION,
+                V50_MIGRATION_NAME,
+                expected_sha,
+                Utc::now().timestamp_millis()
+            ],
+        )
+        .map_err(|e| map_sqlite_error(e, "insert_v50_schema_migration"))?;
+        tx.commit()
+            .map_err(|e| map_sqlite_error(e, "commit_v50_migration"))?;
         Ok(())
     }
 

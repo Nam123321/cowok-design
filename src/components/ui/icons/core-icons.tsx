@@ -81,6 +81,10 @@ export function CopyTextIcon({ size = 24, strokeWidth = 1.8, ...props }: CowokIc
   return <svg viewBox="0 0 24 24" width={size} height={size} {...base} strokeWidth={strokeWidth} {...props}><rect x="9" y="9" width="13" height="13" rx="2" ry="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>;
 }
 
+export function DeliverableGridPlusIcon({ size = 24, strokeWidth = 1.85, ...props }: CowokIconProps) {
+  return <svg viewBox="0 0 24 24" width={size} height={size} {...base} strokeWidth={strokeWidth} {...props}><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" /><line x1="17" y1="14" x2="17" y2="20" /><line x1="14" y1="17" x2="20" y2="17" /></svg>;
+}
+
 export const CORE_ICON_COMPONENTS = {
   pin: PinIcon,
   "pin-off": PinOffIcon,
@@ -115,4 +119,5 @@ export const CORE_ICON_COMPONENTS = {
   help: HelpCircleIcon,
   edit: EditIcon,
   copy: CopyTextIcon,
+  "deliverable-grid-plus": DeliverableGridPlusIcon,
 };

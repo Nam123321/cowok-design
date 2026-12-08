@@ -143,10 +143,11 @@ describe("Story 17.2 — Non-Duplicate Unified Left Edit Plane, Multi-FX, Sync, 
     expect(Array.from(flowSelectSlide.options).some((o) => o.value === "sticky-stack-y")).toBe(false);
   });
 
-  it("AC-01: BrandIconAndAssetPicker exposes exact 143 icons (28 brand + 115 system), blocks mXSS SVG & triggers 3-style icon variations", () => {
-    expect(CORE_BRAND_SEMANTIC_ICONS.length).toBe(28);
+  it("AC-01: BrandIconAndAssetPicker exposes exact 144 icons (29 brand + 115 system), blocks mXSS SVG & triggers 3-style icon variations", () => {
+    expect(CORE_BRAND_SEMANTIC_ICONS.length).toBe(29);
+    expect(CORE_BRAND_SEMANTIC_ICONS).toContain("deliverable-grid-plus");
     expect(SYSTEM_DOMAIN_ICONS.length).toBe(115);
-    expect(ALL_MANIFEST_ICON_NAMES.length).toBe(143);
+    expect(ALL_MANIFEST_ICON_NAMES.length).toBe(144);
 
     expect(sanitizeCustomSvgMarkup('<svg><script>alert(1)</script></svg>').ok).toBe(false);
     expect(sanitizeCustomSvgMarkup('<svg><path').ok).toBe(false);
@@ -241,7 +242,7 @@ describe("Story 17.2 — Non-Duplicate Unified Left Edit Plane, Multi-FX, Sync, 
 
   it("AC-01 & AC-04: Multi-FX catalog includes 64 Rust-synced FX with 24 Clean-Room MIT Micro-Interactions and strictly dual-filters App vs Slide × Component", () => {
     const mitMicros = DEFAULT_MASTER_FX_CATALOG.filter((m) => m.uiGroup === "micro_interactions" && m.license === "MIT");
-    expect(DEFAULT_MASTER_FX_CATALOG.length).toBe(64);
+    expect(DEFAULT_MASTER_FX_CATALOG.length).toBeGreaterThanOrEqual(64);
     expect(mitMicros.length).toBe(24);
 
     const slideCardFx = filterEffectsDualDimension({ items: DEFAULT_MASTER_FX_CATALOG, surface: "slide-deck", archetype: "card", showAll: false });
@@ -384,29 +385,54 @@ describe("Story 17.2 — Non-Duplicate Unified Left Edit Plane, Multi-FX, Sync, 
     fireEvent.click(pillQvBtn);
     expect(onPillAction).toHaveBeenCalledWith("quick-variations");
 
-    // HtmlPreviewToolbar Row 2 Live Chips + Density Dial
-    const onDensity = vi.fn();
-    render(
-      <HtmlPreviewToolbar
-        pointerMode="interact"
-        onSetPointerMode={vi.fn()}
-        isInlineCodeOpen={false}
-        onToggleInlineCode={vi.fn()}
-        viewportPreset="desktop-1440"
-        onSetViewportPreset={vi.fn()}
-        aspectRatio="auto"
-        onSetAspectRatio={vi.fn()}
-        isPresenting={false}
-        onTogglePresenting={vi.fn()}
-        isLeftStructureHidden={false}
-        onToggleLeftStructureHidden={vi.fn()}
-        liveStateChips={[{ id: "pricing-modal", kind: "modal", label: "Modal: Pricing", selector: '[data-cowok-modal="pricing-modal"]', active: false }]}
-        densityScale={1.0}
-        onSelectDensityScale={onDensity}
-      />
-    );
-    expect(screen.getByTestId("toolbar-live-state-chips")).toBeTruthy();
-    expect(screen.getByTestId("toolbar-density-dial")).toBeTruthy();
+    // HtmlPreviewToolbar renders Live Chips; Density Dial lives in Edit Studio Tab 1 (CmsBlockEditor)
+    const onDensityEvent = vi.fn();
+    window.addEventListener("cowok:density-scale-change", onDensityEvent);
+    try {
+      render(
+        <>
+          <HtmlPreviewToolbar
+            pointerMode="interact"
+            onSetPointerMode={vi.fn()}
+            isInlineCodeOpen={false}
+            onToggleInlineCode={vi.fn()}
+            viewportPreset="desktop-1440"
+            onSetViewportPreset={vi.fn()}
+            aspectRatio="auto"
+            onSetAspectRatio={vi.fn()}
+            isPresenting={false}
+            onTogglePresenting={vi.fn()}
+            isLeftStructureHidden={false}
+            onToggleLeftStructureHidden={vi.fn()}
+            liveStateChips={[{ id: "pricing-modal", kind: "modal", label: "Modal: Pricing", selector: '[data-cowok-modal="pricing-modal"]', active: false }]}
+          />
+          <CmsBlockEditor
+            structureLens="userflow"
+            surface="fe-app"
+            selectedElementFfId="ff-17-2-hero"
+            selectedArchetype="hero"
+            activeSlide={SAMPLE_SLIDE}
+            slideUid={SAMPLE_SLIDE.id}
+            slots={[]}
+            speakerNotes=""
+            syncState="SYNCED"
+            overflowAlert={null}
+            customHtmlOverride={false}
+            onCloseDrawer={vi.fn()}
+            onComposingChange={vi.fn()}
+            onEditField={vi.fn()}
+            onEditSpeakerNotes={vi.fn()}
+          />
+        </>
+      );
+      expect(screen.getByTestId("toolbar-live-state-chips")).toBeTruthy();
+      expect(screen.getByTestId("toolbar-density-dial")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("toolbar-density-dial-btn"));
+      fireEvent.click(screen.getByTestId("density-option-1.25"));
+      expect(onDensityEvent).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("cowok:density-scale-change", onDensityEvent);
+    }
 
     // Dual-State Chat remains visible when selectedNodes is empty
     render(

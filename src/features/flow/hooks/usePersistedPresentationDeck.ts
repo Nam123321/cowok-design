@@ -92,13 +92,16 @@ function buildInitialSlideSeeds(initialSlides: SlidePhaseItem[]) {
 
 async function resolveOrCreateDeckWithSnapshots(
   projectId: string,
-  initialSlides: SlidePhaseItem[]
+  initialSlides: SlidePhaseItem[],
+  preferredDeckId?: string | null
 ): Promise<{ deck: PresentationDeckDto; snapshots: Array<SlideSlotsSnapshotResponse | null> } | null> {
   try {
     const existing = await apiPresentation.listDecks(projectId);
     let deck: PresentationDeckDto;
     if (existing.length > 0) {
-      deck = existing[0];
+      deck =
+        (preferredDeckId ? existing.find((d) => d.id === preferredDeckId) : undefined) ??
+        existing[0]!;
     } else {
       const first = initialSlides[0];
       deck = await apiPresentation.createDeck(
@@ -147,12 +150,13 @@ export function usePersistedPresentationDeck(opts: {
   slides: SlidePhaseItem[];
   setSlides: React.Dispatch<React.SetStateAction<SlidePhaseItem[]>>;
   reloadToken?: number;
+  preferredDeckId?: string | null;
   }): { deckId: string; isDeckResolving: boolean; snapshotsBySlide: Record<string, SlideSlotsSnapshotResponse> } {
-  const { projectId, enabled, slides, setSlides, reloadToken = 0 } = opts;
+  const { projectId, enabled, slides, setSlides, reloadToken = 0, preferredDeckId } = opts;
   const slidesRef = useRef(slides);
   slidesRef.current = slides;
   const invalidateTick = useDeckInvalidationTick(projectId);
-  const resolveKey = projectId && enabled ? `${projectId}::slide-cms::${reloadToken + invalidateTick}` : "";
+  const resolveKey = projectId && enabled ? `${projectId}::slide-cms::${preferredDeckId || "default"}::${reloadToken + invalidateTick}` : "";
   const [resolvedState, setResolvedState] = useState<{
     projectId: string;
     deckId: string;
@@ -171,7 +175,7 @@ export function usePersistedPresentationDeck(opts: {
       return;
     }
     let cancelled = false;
-    void resolveOrCreateDeckWithSnapshots(projectId, slidesRef.current).then((result) => {
+    void resolveOrCreateDeckWithSnapshots(projectId, slidesRef.current, preferredDeckId).then((result) => {
       if (cancelled) return;
       if (result) {
         const snapshotsBySlide: Record<string, SlideSlotsSnapshotResponse> = {};
@@ -185,7 +189,7 @@ export function usePersistedPresentationDeck(opts: {
       }
     });
     return () => { cancelled = true; };
-  }, [invalidateTick, projectId, reloadToken, resolveKey, setSlides]);
+  }, [invalidateTick, preferredDeckId, projectId, reloadToken, resolveKey, setSlides]);
 
   const isSameProject = resolvedState.projectId === (projectId || "");
   const isDeckResolving = Boolean(resolveKey && (!isSameProject || resolvedState.resolvedKey !== resolveKey));

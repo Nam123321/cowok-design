@@ -212,7 +212,10 @@ async fn it_11_2_03_install_and_rollback_host_config_via_daemon() {
     let merged: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
     assert_eq!(merged["mcpServers"]["sibling"]["command"], "node");
-    assert_eq!(merged["mcpServers"]["cowok-design"]["command"], "cowok");
+    assert_eq!(
+        merged["mcpServers"]["cowok-design"]["command"],
+        "cowok-design"
+    );
 
     let (st_rb, rb_body) = send_json(
         &router,

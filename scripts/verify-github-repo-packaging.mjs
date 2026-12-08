@@ -14,10 +14,11 @@
  *      - Flat 1-level `skills/<slug>/SKILL.md` with scalar `category: core | domain | craft`,
  *        `<= 100` estimated tokens, `<= 1,024` bytes.
  *      - `lessons/*.md` frontmatter `<= 400` chars, `<= 100` tokens, `<= 1,024` bytes.
- *      - 14 explicit MCP `TOOL_INPUT_SCHEMAS` with `additionalProperties: false` in `mcp/server.mjs`.
+ *      - Explicit MCP `TOOL_INPUT_SCHEMAS` with `additionalProperties: false` in `mcp/server.mjs`
+ *        matching `plugin.json` `builderTools + qcAuditTools` (`>= 18`).
  *      - Multi-host manifests (`.claude-plugin/{plugin,marketplace}.json`,
- *        `.cursor-plugin/{plugin,marketplace}.json`, `.mcp.json`, `server.json`) when checking
- *        assembled standalone repo (`--design-craft-dir`).
+ *        `.cursor-plugin/{plugin,marketplace}.json`, `.mcp.json`, `server.json`,
+ *        `package.json`, `lessons/index.json`) when checking assembled standalone repo (`--design-craft-dir`).
  *      - Legal & community docs (`README.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `SECURITY.md`, `CHANGELOG.md`).
  *      - ZERO `/Users/` local paths and ZERO internal monorepo back-references.
  *
@@ -42,7 +43,7 @@ const MAX_SKILL_BYTES = 1024;
 const MAX_LESSON_CHARS = 400;
 const MAX_LESSON_TOKENS = 100;
 const MAX_LESSON_BYTES = 1024;
-const EXPECTED_MCP_TOOL_COUNT = 14;
+const MIN_DYNAMIC_MCP_TOOLS = 18;
 const VALID_CATEGORIES = new Set(["core", "domain", "craft"]);
 const LOCAL_HOST_PATH_RE = /\/Users\/[A-Za-z0-9._-]+/;
 const FORBIDDEN_DESIGN_CRAFT_BACKREFS = [
@@ -51,6 +52,13 @@ const FORBIDDEN_DESIGN_CRAFT_BACKREFS = [
   /\bcrates\//,
   /\bsrc\/features\//,
   /_iwish-output\//,
+  /motion_compiler\.rs/,
+  /fx_catalog_manifest\.rs/,
+  /html_forge::/,
+  /plugin_host::/,
+  /spec_registry::/,
+  /material-vault\.ts/,
+  /\bProjectSyncReviewModal\b/,
 ];
 
 export const REQUIRED_COWOK_ROOT_FILES = [
@@ -85,6 +93,7 @@ export const REQUIRED_ASSEMBLED_MULTIHOST_MANIFESTS = [
   "server.json",
   "plugin.json",
   "package.json",
+  "lessons/index.json",
 ];
 
 const REQUIRED_GITIGNORE_TOKENS = [
@@ -107,6 +116,38 @@ const FORBIDDEN_TRACKED_PREFIXES = [
   ".iwish/",
   ".worktrees/",
 ];
+
+const ROUTING_V2_FRONTMATTER_KEYS = new Set([
+  "primary_goal",
+  "deliverable_kinds",
+  "tags",
+  "positive_triggers",
+  "anti_triggers",
+]);
+
+export function stripRoutingV2FrontmatterKeys(fm) {
+  const out = [];
+  let skippingBlock = false;
+  for (const line of fm.split(/\r?\n/)) {
+    const isTopLevel = line.length > 0 && !/^\s/.test(line);
+    if (isTopLevel) {
+      skippingBlock = false;
+      const m = line.match(/^([A-Za-z0-9_-]+)\s*:(.*)$/);
+      if (m && ROUTING_V2_FRONTMATTER_KEYS.has(m[1])) {
+        const afterColon = m[2].trim();
+        // Only skip indented continuation lines when the key starts a block/list scalar
+        skippingBlock = afterColon === "" || afterColon.startsWith("#") || /^[|>][0-9+-]*\s*(?:#.*)?$/.test(afterColon);
+        continue;
+      }
+    } else if (skippingBlock && (/^\s+-/.test(line) || /^\s+[^#\s]/.test(line) || line.trim() === "")) {
+      continue;
+    } else if (skippingBlock) {
+      skippingBlock = false;
+    }
+    out.push(line);
+  }
+  return out.join("\n").trim();
+}
 
 function estimateTokenCount(text) {
   const trimmed = text.trim();
@@ -319,6 +360,7 @@ export function verifyDesignCraftPackaging(designCraftDir, options = {}) {
   }
 
   // 2. Multi-host manifests (mandatory for assembled clean-room repo)
+  let pluginManifest = null;
   const manifestsToCheck = requireMultiHostManifests
     ? REQUIRED_ASSEMBLED_MULTIHOST_MANIFESTS
     : ["plugin.json"];
@@ -336,6 +378,7 @@ export function verifyDesignCraftPackaging(designCraftDir, options = {}) {
     try {
       const parsed = JSON.parse(fs.readFileSync(abs, "utf8"));
       if (rel === "plugin.json") {
+        pluginManifest = parsed;
         if (!parsed.readinessSkillMap || typeof parsed.readinessSkillMap !== "object") {
           violations.push({
             scope: "design-craft",
@@ -423,7 +466,7 @@ export function verifyDesignCraftPackaging(designCraftDir, options = {}) {
         });
         continue;
       }
-      const tokens = estimateTokenCount(fm);
+      const tokens = estimateTokenCount(stripRoutingV2FrontmatterKeys(fm));
       const bytes = Buffer.byteLength(fm, "utf8");
       if (tokens > MAX_SKILL_TOKENS || bytes > MAX_SKILL_BYTES) {
         violations.push({
@@ -433,8 +476,9 @@ export function verifyDesignCraftPackaging(designCraftDir, options = {}) {
           detail: `skills/${slug}/SKILL.md frontmatter exceeds budget (${tokens} tokens / ${bytes} bytes; max ${MAX_SKILL_TOKENS} tok / ${MAX_SKILL_BYTES} bytes)`,
         });
       }
-      const catMatch = fm.match(/^category:\s*["']?([^"'\r\n]+)["']?/m);
-      if (!catMatch || !VALID_CATEGORIES.has(catMatch[1].trim())) {
+      const catMatch = fm.match(/^category:\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s#\r\n]+))\s*(?:#.*)?$/m);
+      const parsedCategory = (catMatch?.[1] ?? catMatch?.[2] ?? catMatch?.[3] ?? "").trim();
+      if (!catMatch || !VALID_CATEGORIES.has(parsedCategory)) {
         violations.push({
           scope: "design-craft",
           code: "SKILL_CATEGORY_INVALID",
@@ -480,7 +524,16 @@ export function verifyDesignCraftPackaging(designCraftDir, options = {}) {
     }
   }
 
-  // 5. MCP server.mjs 14 explicit TOOL_INPUT_SCHEMAS with additionalProperties: false
+  // 5. MCP server.mjs explicit TOOL_INPUT_SCHEMAS with additionalProperties: false (computed from plugin.json)
+  const builderTools = Array.isArray(pluginManifest?.capabilities?.builderTools)
+    ? pluginManifest.capabilities.builderTools
+    : [];
+  const qcAuditTools = Array.isArray(pluginManifest?.capabilities?.qcAuditTools)
+    ? pluginManifest.capabilities.qcAuditTools
+    : [];
+  const declaredMcpTools = [...builderTools, ...qcAuditTools];
+  const expectedMcpToolCount = Math.max(MIN_DYNAMIC_MCP_TOOLS, declaredMcpTools.length);
+
   const mcpServerPath = path.join(resolvedDir, "mcp", "server.mjs");
   let mcpSchemaCount = 0;
   if (!fs.existsSync(mcpServerPath)) {
@@ -500,20 +553,32 @@ export function verifyDesignCraftPackaging(designCraftDir, options = {}) {
         scope: "design-craft",
         code: "MCP_TOOL_SCHEMAS_MISSING",
         path: "mcp/server.mjs",
-        detail: "mcp/server.mjs must define TOOL_INPUT_SCHEMAS for all 14 MCP tools",
+        detail: `mcp/server.mjs must define TOOL_INPUT_SCHEMAS for >= ${expectedMcpToolCount} MCP tools`,
       });
     } else {
       const schemaBlock = schemaBlockMatch[1];
       const falseMatches = schemaBlock.match(/additionalProperties\s*:\s*false/g) ?? [];
       const trueMatches = schemaBlock.match(/additionalProperties\s*:\s*true/g) ?? [];
       mcpSchemaCount = falseMatches.length;
-      if (mcpSchemaCount < EXPECTED_MCP_TOOL_COUNT) {
+      if (mcpSchemaCount < expectedMcpToolCount) {
         violations.push({
           scope: "design-craft",
           code: "MCP_TOOL_SCHEMAS_INCOMPLETE",
           path: "mcp/server.mjs",
-          detail: `Expected >= ${EXPECTED_MCP_TOOL_COUNT} explicit schemas with additionalProperties: false, found ${mcpSchemaCount}`,
+          detail: `Expected >= ${expectedMcpToolCount} explicit schemas with additionalProperties: false, found ${mcpSchemaCount}`,
         });
+      }
+      for (const toolName of declaredMcpTools) {
+        const escaped = toolName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const keyRe = new RegExp(`["']?${escaped}["']?\\s*:\\s*\\{`);
+        if (!keyRe.test(schemaBlock)) {
+          violations.push({
+            scope: "design-craft",
+            code: "MCP_TOOL_SCHEMA_MISSING_DECLARED",
+            path: "mcp/server.mjs",
+            detail: `TOOL_INPUT_SCHEMAS missing declared plugin.json tool '${toolName}'`,
+          });
+        }
       }
       if (trueMatches.length > 0) {
         violations.push({

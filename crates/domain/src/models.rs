@@ -8,7 +8,9 @@ use ts_rs::TS;
 
 pub use crate::error::HarnessError;
 pub use crate::safe_integer::SafeJsInteger;
-pub use crate::spec_key::CanonicalSpecKey;
+pub use crate::spec_key::{
+    CanonicalSpecKey, DeliverableKind, DeliverableSpecKey, ProjectSpecKey, SpecTier,
+};
 
 fn serialize_positive_revision<S>(val: &u32, serializer: S) -> Result<S::Ok, S::Error>
 where

@@ -62,8 +62,33 @@ const DENSITY_LABEL_META: Readonly<Record<BrandProposalV1["density"], [string, s
   airy: ["brandStudio.densityAiry", "Rộng"],
 };
 
-function stripScriptsForStaticSandbox(rawHtml: string): string {
-  return rawHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+const STRIPPED_SANDBOX_SELECTOR = "script,iframe,object,embed";
+const SANDBOX_URI_ATTRS = new Set(["href", "src", "xlink:href", "action", "formaction", "poster", "data"]);
+const UNSAFE_URI_RE = /^(?:javascript|vbscript):|^data:(?:text\/html|image\/svg\+xml)/i;
+
+function isUnsafeSandboxUri(raw: string): boolean {
+  let compact = "";
+  for (let i = 0; i < raw.length; i += 1) {
+    if (raw.charCodeAt(i) > 0x20) compact += raw[i];
+  }
+  return UNSAFE_URI_RE.test(compact);
+}
+
+export function stripScriptsForStaticSandbox(rawHtml: string): string {
+  if (typeof DOMParser === "undefined") {
+    return rawHtml.replace(/<(script|iframe|object|embed)\b[^>]*>[\s\S]*?<\/\1>/gi, "");
+  }
+  const doc = new DOMParser().parseFromString(rawHtml, "text/html");
+  doc.querySelectorAll(STRIPPED_SANDBOX_SELECTOR).forEach((el) => el.remove());
+  doc.querySelectorAll("*").forEach((el) => {
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.trim().toLowerCase();
+      if (name.startsWith("on") || name === "srcdoc" || (SANDBOX_URI_ATTRS.has(name) && isUnsafeSandboxUri(attr.value))) {
+        el.removeAttribute(attr.name);
+      }
+    }
+  });
+  return doc.documentElement ? doc.documentElement.outerHTML : "";
 }
 
 const VIEWPORT_GRID_STYLES: Readonly<Record<StudioViewportPreset, React.CSSProperties>> = {
@@ -71,6 +96,7 @@ const VIEWPORT_GRID_STYLES: Readonly<Record<StudioViewportPreset, React.CSSPrope
   "mobile-390": { maxWidth: "390px", margin: "0 auto", display: "flex", flexDirection: "column", gap: "12px" },
   "fold-inner-712": { maxWidth: "712px", margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "12px" },
   "tablet-768": { maxWidth: "768px", margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "12px" },
+  "laptop-1280x720": { maxWidth: "1280px", margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "12px" },
   "desktop-1440": { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "12px" },
 };
 

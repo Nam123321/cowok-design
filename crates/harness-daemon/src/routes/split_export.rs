@@ -120,6 +120,8 @@ pub struct QcGateSummary {
 #[serde(rename_all = "camelCase")]
 pub struct HtmlBundleExportRequest {
     pub project_id: String,
+    #[serde(default)]
+    pub capsule_id: Option<String>,
     #[serde(default = "default_export_title")]
     pub title: String,
     #[serde(default)]
@@ -168,6 +170,8 @@ pub struct HtmlBundleExportData {
 #[serde(rename_all = "camelCase")]
 pub struct VectorPdfExportRequest {
     pub project_id: String,
+    #[serde(default)]
+    pub capsule_id: Option<String>,
     #[serde(default = "default_export_title")]
     pub title: String,
     #[serde(default)]
@@ -203,6 +207,8 @@ pub struct VectorPdfExportData {
 #[serde(rename_all = "camelCase")]
 pub struct PptxExportRequest {
     pub project_id: String,
+    #[serde(default)]
+    pub capsule_id: Option<String>,
     #[serde(default = "default_export_title")]
     pub title: String,
     #[serde(default)]
@@ -271,6 +277,8 @@ pub struct PptxExportData {
 #[serde(rename_all = "camelCase")]
 pub struct DeveloperHandoffRequest {
     pub project_id: String,
+    #[serde(default)]
+    pub capsule_id: Option<String>,
     #[serde(default = "default_export_title")]
     pub project_name: String,
     #[serde(default)]
@@ -1059,6 +1067,18 @@ async fn handle_post_html_bundle(
                 Err(resp) => return resp,
             };
 
+        if let Some(ref cid) = req.capsule_id {
+            if let Err(resp) = verify_deliverable_capsule_scope(
+                &conn,
+                &tenant_id,
+                &req.project_id,
+                cid,
+                &worker_req_id,
+            ) {
+                return resp;
+            }
+        }
+
         let layout_norm = req
             .layout_mode
             .as_deref()
@@ -1226,6 +1246,14 @@ async fn handle_post_vector_pdf(
             Ok(v) => v,
             Err(resp) => return resp,
         };
+
+        if let Some(ref cid) = req.capsule_id {
+            if let Err(resp) =
+                verify_deliverable_capsule_scope(&conn, &tenant_id, &req.project_id, cid, &worker_req_id)
+            {
+                return resp;
+            }
+        }
 
         let pdf_input = VectorPdfInput {
             title: req.title.clone(),
@@ -1415,6 +1443,14 @@ async fn handle_post_pptx(
             Ok(v) => v,
             Err(resp) => return resp,
         };
+
+        if let Some(ref cid) = req.capsule_id {
+            if let Err(resp) =
+                verify_deliverable_capsule_scope(&conn, &tenant_id, &req.project_id, cid, &worker_req_id)
+            {
+                return resp;
+            }
+        }
 
         let export_id = Uuid::new_v4().to_string();
         let created_at = Utc::now().timestamp_millis();
@@ -1769,89 +1805,215 @@ async fn handle_post_developer_handoff(
         };
 
         let mut extra_files: Vec<ExtraHandoffFile> = Vec::new();
-        let (pages, _) = super::cognitive_studio::load_project_sketch_pages(
-            &conn,
-            &tenant_id,
-            &req.project_id,
-        );
-        let mut screen_routes_for_e2e: Vec<String> = Vec::new();
-        for (idx, page) in pages.iter().enumerate() {
-            let safe_id: String = page
-                .screen_id
-                .chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
-                        c
-                    } else {
-                        '-'
-                    }
-                })
-                .collect();
-            let slug = if safe_id.trim_matches('-').is_empty() {
-                format!("SCR-{}", idx + 1)
-            } else {
-                safe_id
-            };
-            screen_routes_for_e2e.push(slug.clone());
-            extra_files.push(ExtraHandoffFile {
-                path: format!("screens/{slug}.html"),
-                mime_type: "text/html".to_string(),
-                content: page.html.clone(),
-            });
-            let jsx_title =
-                serde_json::to_string(&page.title).unwrap_or_else(|_| "\"Screen\"".to_string());
-            let tsx_body = format!(
-                "import React from \"react\";\nimport \"../DESIGN_TOKENS.css\";\n\n// Screen: {} ({})\nexport const ScreenView: React.FC = () => (\n  <section data-screen-id=\"{slug}\" style={{{{ background: \"var(--bg-surface)\", color: \"var(--text-primary)\", padding: \"20px\", borderRadius: \"12px\", border: \"1px solid var(--border-default)\" }}}}>\n    <h2>{{{jsx_title}}}</h2>\n  </section>\n);\n\nexport default ScreenView;\n",
-                page.title, page.page_role
-            );
-            extra_files.push(ExtraHandoffFile {
-                path: format!("screens/{slug}.tsx"),
-                mime_type: "text/tsx".to_string(),
-                content: tsx_body,
-            });
-        }
+        let scoped_capsule = if let Some(ref cid) = req.capsule_id {
+            match verify_deliverable_capsule_scope(
+                &conn,
+                &tenant_id,
+                &req.project_id,
+                cid,
+                &worker_req_id,
+            ) {
+                Ok(c) => Some(c),
+                Err(resp) => return resp,
+            }
+        } else {
+            None
+        };
 
-        for (spec_key, spec_title) in super::cognitive_studio::CANONICAL_HIDDEN_SPECS {
-            let stored_md: Option<String> = conn
-                .query_row(
-                    "SELECT content_markdown FROM hidden_spec_documents
-                     WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = ?3",
-                    params![&tenant_id, &req.project_id, spec_key],
-                    |r| r.get(0),
-                )
-                .ok()
-                .filter(|s: &String| !s.trim().is_empty());
-            let md = stored_md.unwrap_or_else(|| {
-                super::cognitive_studio::synthesize_project_hidden_spec(
-                    &conn,
-                    &tenant_id,
-                    &req.project_id,
-                    spec_key,
-                    spec_title,
-                )
-            });
-            extra_files.push(ExtraHandoffFile {
-                path: format!("specs/{spec_key}.md"),
-                mime_type: "text/markdown".to_string(),
-                content: md.clone(),
-            });
-            if *spec_key == "03_UX_FLOW" {
-                extra_files.push(ExtraHandoffFile {
-                    path: "specs/USERFLOW_E2E.md".to_string(),
-                    mime_type: "text/markdown".to_string(),
-                    content: md,
+        let mut screen_routes_for_e2e: Vec<String> = Vec::new();
+        let mut combined_html = String::new();
+        let mut bundled_pages_count = 0usize;
+
+        if let Some(ref cap) = scoped_capsule {
+            // Single-Deliverable Export Scope (Story 17.9): Tier-1 Universal + ONLY this capsule's Tier-2 docs/slides
+            for p_key in domain::ProjectSpecKey::ALL {
+                let canon = p_key.to_canonical();
+                let stored_md: Option<String> = conn
+                    .query_row(
+                        "SELECT content_markdown FROM hidden_spec_documents
+                         WHERE tenant_id = ?1 AND project_id = ?2 AND (spec_key = ?3 OR spec_key = ?4)
+                         LIMIT 1",
+                        params![&tenant_id, &req.project_id, p_key.stem(), canon.hidden_spec_key()],
+                        |r| r.get(0),
+                    )
+                    .ok()
+                    .filter(|s: &String| !s.trim().is_empty());
+                let md = stored_md.unwrap_or_else(|| {
+                    super::cognitive_studio::synthesize_project_hidden_spec(
+                        &conn,
+                        &tenant_id,
+                        &req.project_id,
+                        canon.hidden_spec_key(),
+                        p_key.as_str(),
+                    )
                 });
-            } else if *spec_key == "07_COMPONENT_REGISTRY" {
                 extra_files.push(ExtraHandoffFile {
-                    path: "specs/UX_PATTERNS.md".to_string(),
+                    path: format!("specs/{}", p_key.as_str()),
                     mime_type: "text/markdown".to_string(),
                     content: md,
                 });
             }
+
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT spec_key, content_markdown FROM deliverable_spec_documents
+                 WHERE tenant_id = ?1 AND capsule_id = ?2 AND project_id = ?3
+                 ORDER BY spec_key ASC",
+            ) {
+                if let Ok(rows) =
+                    stmt.query_map(params![&tenant_id, &cap.id, &req.project_id], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                    })
+                {
+                    let dir_seg = domain::DeliverableKind::parse(&cap.kind)
+                        .map(|k| k.dir_segment())
+                        .unwrap_or("apps");
+                    for (spec_key, md) in rows.flatten() {
+                        extra_files.push(ExtraHandoffFile {
+                            path: format!("deliverables/{dir_seg}/{}/{spec_key}", cap.slug),
+                            mime_type: "text/markdown".to_string(),
+                            content: md,
+                        });
+                    }
+                }
+            }
+            let dir_seg = domain::DeliverableKind::parse(&cap.kind)
+                .map(|k| k.dir_segment())
+                .unwrap_or("apps");
+            extra_files.push(ExtraHandoffFile {
+                path: format!("deliverables/{dir_seg}/{}/artifact.json", cap.slug),
+                mime_type: "application/json".to_string(),
+                content: serde_json::to_string_pretty(&serde_json::json!({
+                    "schemaVersion": "1.0.0",
+                    "capsuleId": cap.id,
+                    "projectId": req.project_id,
+                    "kind": cap.kind,
+                    "slug": cap.slug,
+                    "title": cap.title,
+                    "htmlRelpath": cap.html_relpath,
+                    "blueprintRelpath": cap.blueprint_relpath,
+                    "deckId": cap.deck_id,
+                }))
+                .unwrap_or_else(|_| "{}".to_string()),
+            });
+            if let Some(ref html_src) = req.html_source {
+                combined_html = html_src.clone();
+                bundled_pages_count = 1;
+                screen_routes_for_e2e.push(cap.slug.clone());
+            }
+        } else {
+            let (pages, _) = super::cognitive_studio::load_project_sketch_pages(
+                &conn,
+                &tenant_id,
+                &req.project_id,
+            );
+            bundled_pages_count = pages.len();
+            for (idx, page) in pages.iter().enumerate() {
+                let safe_id: String = page
+                    .screen_id
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                            c
+                        } else {
+                            '-'
+                        }
+                    })
+                    .collect();
+                let slug = if safe_id.trim_matches('-').is_empty() {
+                    format!("SCR-{}", idx + 1)
+                } else {
+                    safe_id
+                };
+                screen_routes_for_e2e.push(slug.clone());
+                extra_files.push(ExtraHandoffFile {
+                    path: format!("screens/{slug}.html"),
+                    mime_type: "text/html".to_string(),
+                    content: page.html.clone(),
+                });
+                let jsx_title =
+                    serde_json::to_string(&page.title).unwrap_or_else(|_| "\"Screen\"".to_string());
+                let tsx_body = format!(
+                    "import React from \"react\";\nimport \"../DESIGN_TOKENS.css\";\n\n// Screen: {} ({})\nexport const ScreenView: React.FC = () => (\n  <section data-screen-id=\"{slug}\" style={{{{ background: \"var(--bg-surface)\", color: \"var(--text-primary)\", padding: \"20px\", borderRadius: \"12px\", border: \"1px solid var(--border-default)\" }}}}>\n    <h2>{{{jsx_title}}}</h2>\n  </section>\n);\n\nexport default ScreenView;\n",
+                    page.title, page.page_role
+                );
+                extra_files.push(ExtraHandoffFile {
+                    path: format!("screens/{slug}.tsx"),
+                    mime_type: "text/tsx".to_string(),
+                    content: tsx_body,
+                });
+            }
+
+            for (spec_key, spec_title) in super::cognitive_studio::CANONICAL_HIDDEN_SPECS {
+                let stored_md: Option<String> = conn
+                    .query_row(
+                        "SELECT content_markdown FROM hidden_spec_documents
+                         WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = ?3",
+                        params![&tenant_id, &req.project_id, spec_key],
+                        |r| r.get(0),
+                    )
+                    .ok()
+                    .filter(|s: &String| !s.trim().is_empty());
+                let md = stored_md.unwrap_or_else(|| {
+                    super::cognitive_studio::synthesize_project_hidden_spec(
+                        &conn,
+                        &tenant_id,
+                        &req.project_id,
+                        spec_key,
+                        spec_title,
+                    )
+                });
+                extra_files.push(ExtraHandoffFile {
+                    path: format!("specs/{spec_key}.md"),
+                    mime_type: "text/markdown".to_string(),
+                    content: md.clone(),
+                });
+                if *spec_key == "03_UX_FLOW" {
+                    extra_files.push(ExtraHandoffFile {
+                        path: "specs/USERFLOW_E2E.md".to_string(),
+                        mime_type: "text/markdown".to_string(),
+                        content: md,
+                    });
+                } else if *spec_key == "07_COMPONENT_REGISTRY" {
+                    extra_files.push(ExtraHandoffFile {
+                        path: "specs/UX_PATTERNS.md".to_string(),
+                        mime_type: "text/markdown".to_string(),
+                        content: md,
+                    });
+                }
+            }
+
+            // Full-project export also bundles all Tier-2 deliverable capsules
+            if let Ok(mut cap_stmt) = conn.prepare(
+                "SELECT c.kind, c.slug, d.spec_key, d.content_markdown
+                 FROM deliverable_capsules c
+                 JOIN deliverable_spec_documents d ON d.capsule_id = c.id
+                 WHERE c.tenant_id = ?1 AND c.project_id = ?2
+                 ORDER BY c.kind ASC, c.slug ASC, d.spec_key ASC",
+            ) {
+                if let Ok(rows) = cap_stmt.query_map(params![&tenant_id, &req.project_id], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                }) {
+                    for (kind_s, slug, spec_key, md) in rows.flatten() {
+                        let dir_seg = domain::DeliverableKind::parse(&kind_s)
+                            .map(|k| k.dir_segment())
+                            .unwrap_or("apps");
+                        extra_files.push(ExtraHandoffFile {
+                            path: format!("deliverables/{dir_seg}/{slug}/{spec_key}"),
+                            mime_type: "text/markdown".to_string(),
+                            content: md,
+                        });
+                    }
+                }
+            }
+
+            combined_html = super::cognitive_studio::combine_project_pages_for_fe_contract(&pages);
         }
 
-        let combined_html =
-            super::cognitive_studio::combine_project_pages_for_fe_contract(&pages);
         let fe_draft = extract_fe_data_contract(&req.project_id, "default", &combined_html);
         extra_files.push(ExtraHandoffFile {
             path: "fe-data-contract.ts".to_string(),
@@ -1865,6 +2027,7 @@ async fn handle_post_developer_handoff(
                 "sprite": "cowok-ai-icon-sprite.svg",
                 "strokeWidth": 1.85,
                 "projectId": req.project_id,
+                "capsuleId": req.capsule_id,
                 "screens": screen_routes_for_e2e,
             }))
             .unwrap_or_else(|_| "{}".to_string()),
@@ -1873,9 +2036,10 @@ async fn handle_post_developer_handoff(
             path: "DECISION_LOG.md".to_string(),
             mime_type: "text/markdown".to_string(),
             content: format!(
-                "# Decision Log — {}\n\n- Bundled multi-page screens: {}\n- Synthesized specs: `specs/01_PRODUCT_BRIEF.md` .. `specs/09_QA_ACCEPTANCE.md`\n- FE Data Contract: `fe-data-contract.ts` ({} viewModelFields, {} actionInputs)\n",
+                "# Decision Log — {}\n\n- Bundled multi-page screens: {}\n- Export scope: {}\n- FE Data Contract: `fe-data-contract.ts` ({} viewModelFields, {} actionInputs)\n",
                 req.project_name,
-                pages.len(),
+                bundled_pages_count,
+                req.capsule_id.as_deref().unwrap_or("full_project"),
                 fe_draft.view_model_fields.len(),
                 fe_draft.action_inputs.len()
             ),
@@ -2131,4 +2295,67 @@ pub fn split_export_router() -> Router<DaemonAppState> {
         )
         .route("/api/v1/export/history", get(handle_get_export_history))
         .layer(DefaultBodyLimit::max(MAX_EXPORT_HTTP_BODY_BYTES))
+}
+
+struct ScopedDeliverableCapsule {
+    id: String,
+    kind: String,
+    slug: String,
+    title: String,
+    html_relpath: String,
+    blueprint_relpath: String,
+    deck_id: Option<String>,
+}
+
+fn verify_deliverable_capsule_scope(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    capsule_id: &str,
+    request_id: &str,
+) -> Result<ScopedDeliverableCapsule, Response> {
+    let trimmed = capsule_id.trim();
+    if trimmed.is_empty() {
+        return Err(err_resp(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_REQUEST",
+            "capsuleId must not be empty",
+            request_id.to_string(),
+        ));
+    }
+    let row = conn
+        .query_row(
+            "SELECT id, kind, slug, title, html_relpath, blueprint_relpath, deck_id
+             FROM deliverable_capsules
+             WHERE id = ?1 AND tenant_id = ?2 AND project_id = ?3",
+            params![trimmed, tenant_id, project_id],
+            |r| {
+                Ok(ScopedDeliverableCapsule {
+                    id: r.get(0)?,
+                    kind: r.get(1)?,
+                    slug: r.get(2)?,
+                    title: r.get(3)?,
+                    html_relpath: r.get(4)?,
+                    blueprint_relpath: r.get(5)?,
+                    deck_id: r.get(6)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| {
+            err_resp(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "STORAGE_ERROR",
+                &format!("Failed checking deliverable capsule scope: {e}"),
+                request_id.to_string(),
+            )
+        })?;
+    row.ok_or_else(|| {
+        err_resp(
+            StatusCode::NOT_FOUND,
+            "DELIVERABLE_NOT_FOUND",
+            "Deliverable capsule not found for project",
+            request_id.to_string(),
+        )
+    })
 }

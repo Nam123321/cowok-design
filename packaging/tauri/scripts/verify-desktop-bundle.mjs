@@ -268,12 +268,18 @@ function checkManifestMode({ sidecarBinaryPath, releaseMode }) {
   }
   checks.push("workspace.tauri_isolated");
 
-  // 5. Validate canonical-manifest.json (7 skills, 7 DE tools, 5 hosts, 4 HUMAN_ONLY locks, feedback tool)
-  if (!Array.isArray(canonical.skillIds) || canonical.skillIds.length !== 7) {
-    fail("INVALID_SKILL_COUNT", "canonical-manifest.json must declare all 7 built-in craft skills");
+  // 5. Validate canonical-manifest.json (>=24 skills, >=11 DE tools, >=7 QC tools, >=6 agents, 5 hosts, 4 HUMAN_ONLY locks, feedback tool)
+  if (!Array.isArray(canonical.skillIds) || canonical.skillIds.length < 24) {
+    fail("INVALID_SKILL_COUNT", "canonical-manifest.json must declare all 24 built-in craft skills");
   }
-  if (!Array.isArray(canonical.deTools) || canonical.deTools.length !== 7) {
-    fail("INVALID_DE_TOOL_COUNT", "canonical-manifest.json must declare all 7 Rust DE tools");
+  if (!Array.isArray(canonical.deTools) || canonical.deTools.length < 11) {
+    fail("INVALID_DE_TOOL_COUNT", "canonical-manifest.json must declare all 11 Rust/MCP DE tools");
+  }
+  if (!Array.isArray(canonical.qcAuditTools) || canonical.qcAuditTools.length < 7) {
+    fail("INVALID_QC_TOOL_COUNT", "canonical-manifest.json must declare all 7 QC/Audit tools");
+  }
+  if (!Array.isArray(canonical.agents) || canonical.agents.length < 6) {
+    fail("INVALID_AGENT_COUNT", "canonical-manifest.json must declare all 6 design agents");
   }
   if (canonical.feedbackToolName !== "cowok_submit_feedback") {
     fail("MISSING_FEEDBACK_TOOL", "canonical-manifest.json must expose cowok_submit_feedback");
@@ -305,7 +311,7 @@ function checkManifestMode({ sidecarBinaryPath, releaseMode }) {
       fail("HOST_CHANNEL_MISMATCH", `Host '${hostKey}' must declare channel '${expectedChannel}'`);
     }
   }
-  checks.push("canonical_manifest.5_hosts+7_skills+7_de_tools+4_human_only");
+  checks.push(`canonical_manifest.5_hosts+${canonical.skillIds.length}_skills+${canonical.deTools.length}_de_tools+4_human_only`);
 
   // 6. Optional binary size budget check (~25MB desktop target)
   let sidecarSizeBytes = null;

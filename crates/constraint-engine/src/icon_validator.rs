@@ -11,7 +11,7 @@ pub use domain::{
     TypographyValidationReport,
 };
 
-/// Embedded canonical flagship 143-icon catalog (crate-local copy for isolated cargo/Docker builds).
+/// Embedded canonical flagship 144-icon catalog (crate-local copy for isolated cargo/Docker builds).
 pub const FLAGSHIP_ICON_MANIFEST_JSON: &str = include_str!("../assets/flagship-icon-manifest.json");
 
 /// Sentinel value stored in `constraint_profiles.icon_manifest_path` to select the built-in flagship catalog.
@@ -127,7 +127,7 @@ impl IconValidator {
         Ok(())
     }
 
-    /// Loads the embedded flagship cowok-brand-product-system-v4.3 143-icon catalog.
+    /// Loads the embedded flagship cowok-brand-product-system-v4.3 144-icon catalog.
     pub fn get_flagship_manifest() -> IconManifest {
         Self::parse_manifest(FLAGSHIP_ICON_MANIFEST_JSON)
             .expect("Embedded flagship icon manifest must be valid JSON")

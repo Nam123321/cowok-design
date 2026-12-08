@@ -9,6 +9,7 @@ import {
   CanaryExperimentKeyRegex,
   type EvalCanaryExperiment,
   type EvaluateEvalCanaryRequest,
+  type SuperadminAiOpsHealth,
   type SuperadminHarnessCohort,
   type SuperadminHarnessDiagnosticsData,
   type SuperadminHarnessSummary,
@@ -368,6 +369,79 @@ const HarnessPrivacyBanner: React.FC<{ isSuperAdmin: boolean; loading: boolean; 
   );
 };
 
+function buildAiOpsMetrics(
+  health: SuperadminAiOpsHealth,
+  t: (k: string, d?: string) => string,
+  formatNumber: (v: number, digits?: number) => string
+) {
+  return [
+    { id: "bot-fleet", label: t("superadmin.harness.aiOpsBotFleetEvents", "Bot-Fleet Events"), value: formatNumber(health.botFleetEvents) },
+    { id: "de-runtime", label: t("superadmin.harness.aiOpsDeRuntimeEvents", "DE Runtime Events"), value: formatNumber(health.deRuntimeEvents) },
+    { id: "swarm", label: t("superadmin.harness.aiOpsSwarmEvents", "Swarm / Jury Events"), value: formatNumber(health.fleetSwarmEvents) },
+    { id: "jit-unused", label: t("superadmin.harness.aiOpsJitUnusedRate", "JIT Unused Rate"), value: `${formatNumber(health.jitUnusedRate * PCT_SCALE, 1)}%` },
+    { id: "groping-err", label: t("superadmin.harness.aiOpsGropingErrors", "Groping Errors"), value: formatNumber(health.gropingErrorCount) },
+    { id: "avg-tok", label: t("superadmin.harness.aiOpsAvgPromptTokens", "Avg Prompt Tokens"), value: formatNumber(health.avgPromptTokensIn, 0) },
+    { id: "ctx-asm", label: t("superadmin.harness.aiOpsContextAssemblies", "Context Assemblies"), value: `${formatNumber(health.contextAssembliesTotal)} (${formatNumber(health.avgContextAssemblyTokens, 0)} tok)` },
+    { id: "decision-audit", label: t("superadmin.harness.aiOpsDecisionAudit", "Decision Audit"), value: formatNumber(health.decisionAuditTotal) },
+    { id: "qc-runs", label: t("superadmin.harness.aiOpsQcRuns", "QC Gate Runs"), value: formatNumber(health.qcGateRunsTotal) },
+    { id: "eval-runs", label: t("superadmin.harness.aiOpsEvalRuns", "Eval Runs"), value: formatNumber(health.evalBenchmarkRunsTotal) },
+    { id: "crashes", label: t("superadmin.harness.aiOpsOpenCrashes", "Open Crashes"), value: formatNumber(health.openCrashGroupsCount) },
+    { id: "dropped", label: t("superadmin.harness.aiOpsDroppedTelemetry", "Dropped Telemetry"), value: formatNumber(health.droppedTelemetryEvents) },
+  ];
+}
+
+function buildAiOpsChecks(
+  health: SuperadminAiOpsHealth,
+  t: (k: string, d?: string) => string
+) {
+  return [
+    { id: "recipes", label: t("superadmin.harness.aiOpsCheckRecipes", "craft-recipes.json"), ok: health.wiringChecks.craftRecipesIndexed },
+    { id: "archetypes", label: t("superadmin.harness.aiOpsCheckArchetypes", "reference-archetypes v1.1"), ok: health.wiringChecks.referenceArchetypesHealthy },
+    { id: "de-bridge", label: t("superadmin.harness.aiOpsCheckDeBridge", "DE CLI Tool Bridge"), ok: health.wiringChecks.deToolBridgeReady },
+    { id: "bot-telemetry", label: t("superadmin.harness.aiOpsCheckBotTelemetry", "Bot-Fleet V39 Telemetry"), ok: health.wiringChecks.botFleetTelemetryWired },
+  ];
+}
+
+const AiOpsHealthCard: React.FC<{ health: SuperadminAiOpsHealth }> = ({ health }) => {
+  const { t, locale } = useTranslation();
+  const { formatNumber } = useFormatter({ locale });
+  const metrics = buildAiOpsMetrics(health, t, formatNumber);
+  const checks = buildAiOpsChecks(health, t);
+  return (
+    <div style={CARD_STYLE} data-testid="superadmin-ai-ops-health">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+        <strong style={{ fontSize: "13px" }}>{t("superadmin.harness.aiOpsTitle", "AI Architecture & Harness Ops Health")}</strong>
+        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+          {checks.map((chk) => (
+            <span
+              key={chk.id}
+              data-testid={`superadmin-ai-ops-check-${chk.id}`}
+              style={{
+                padding: "2px 8px",
+                borderRadius: "999px",
+                fontSize: "10.5px",
+                fontWeight: FONT_WEIGHT_SEMIBOLD,
+                backgroundColor: chk.ok ? "var(--state-success-soft)" : "var(--state-warning-soft)",
+                color: chk.ok ? "var(--state-success)" : "var(--state-warning)",
+              }}
+            >
+              {chk.label}: {chk.ok ? t("superadmin.harness.aiOpsWiringOk", "OK") : t("superadmin.harness.aiOpsWiringWarn", "Check")}
+            </span>
+          ))}
+        </div>
+      </div>
+      <div data-pattern="MetricLine-5.10" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))", gap: "8px" }}>
+        {metrics.map((m) => (
+          <div key={m.id} style={{ padding: "8px 10px", borderRadius: "8px", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-workspace)", display: "flex", flexDirection: "column", gap: "3px" }}>
+            <span style={{ fontSize: "11px", color: "var(--text-muted)" }}>{m.label}</span>
+            <strong style={{ fontSize: "13.5px", fontWeight: FONT_WEIGHT_BOLD, fontVariantNumeric: "tabular-nums" }}>{m.value}</strong>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 export const HarnessDiagnosticsTab: React.FC<HarnessDiagnosticsTabProps> = ({
   diagnostics,
   operatorRole,
@@ -396,6 +470,7 @@ export const HarnessDiagnosticsTab: React.FC<HarnessDiagnosticsTabProps> = ({
       {diagnostics && isSuperAdmin && (
         <>
           <HarnessKpiStrip summary={diagnostics.summary} />
+          {diagnostics.aiOpsHealth && <AiOpsHealthCard health={diagnostics.aiOpsHealth} />}
           <CohortsTableCard cohorts={diagnostics.cohorts} />
           <SessionSignaturesCard signatures={diagnostics.sessionSignatures} />
           <CanaryExperimentsCard canaries={diagnostics.canaryExperiments} sessionSignatures={diagnostics.sessionSignatures} canEdit={isSuperAdmin} submitting={submitting} onUpsertCanary={onUpsertCanary} onEvaluateCanary={onEvaluateCanary} />

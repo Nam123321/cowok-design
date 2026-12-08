@@ -1198,14 +1198,34 @@ pub async fn cors_and_loopback_middleware(
     next: Next,
 ) -> Response {
     let expected_port = (state.port > 0).then_some(state.port);
-    if let Err((st, code, msg)) = verify_loopback_headers(req.headers(), expected_port) {
-        return auth_err_resp(st, code, msg);
-    }
     let origin_hdr = req
         .headers()
         .get("origin")
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
+    let is_opaque_live_preview_get = (req.method() == Method::GET || req.method() == Method::HEAD)
+        && req.uri().path().starts_with("/api/v1/live-preview/")
+        && origin_hdr
+            .as_deref()
+            .is_some_and(|o| o.trim().eq_ignore_ascii_case("null"));
+    if is_opaque_live_preview_get {
+        let host_ok = req
+            .headers()
+            .get("host")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_some_and(|h| is_allowed_loopback_host_with_port(h, expected_port));
+        if !host_ok {
+            return auth_err_resp(
+                StatusCode::FORBIDDEN,
+                "ORIGIN_REJECTED",
+                "Non-loopback or cross-port Host rejected",
+            );
+        }
+    } else if let Err((st, code, msg)) = verify_loopback_headers(req.headers(), expected_port) {
+        return auth_err_resp(st, code, msg);
+    }
 
     if req.method() == Method::OPTIONS {
         let mut resp = StatusCode::NO_CONTENT.into_response();
@@ -1315,7 +1335,8 @@ pub async fn legacy_project_auth_middleware(
     } else {
         let is_deck_data_route = parts.method == axum::http::Method::POST
             && (parts.uri.path() == "/api/v1/decks/generate"
-                || parts.uri.path() == "/api/v1/decks/normalize-chart-source");
+                || parts.uri.path() == "/api/v1/decks/normalize-chart-source"
+                || parts.uri.path() == "/api/v1/materials/docx-intake");
         let is_split_export_route = parts.method == axum::http::Method::POST
             && (parts.uri.path() == "/api/v1/export/html-bundle"
                 || parts.uri.path() == "/api/v1/export/vector-pdf"

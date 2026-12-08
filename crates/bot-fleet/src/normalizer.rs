@@ -202,6 +202,78 @@ pub fn extract_fenced_or_raw_json(text: &str) -> (Option<serde_json::Value>, usi
     (first_valid, count)
 }
 
+fn is_svg_open_at(bytes: &[u8], idx: usize) -> bool {
+    if idx + 4 >= bytes.len() || bytes[idx] != b'<' {
+        return false;
+    }
+    let tag = &bytes[idx + 1..idx + 4];
+    tag.eq_ignore_ascii_case(b"svg")
+        && (bytes[idx + 4].is_ascii_whitespace()
+            || bytes[idx + 4] == b'/'
+            || bytes[idx + 4] == b'>')
+}
+
+fn is_svg_close_at(bytes: &[u8], idx: usize) -> Option<usize> {
+    if idx + 6 > bytes.len() || bytes[idx] != b'<' || bytes[idx + 1] != b'/' {
+        return None;
+    }
+    if !bytes[idx + 2..idx + 5].eq_ignore_ascii_case(b"svg") {
+        return None;
+    }
+    let mut j = idx + 5;
+    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+        j += 1;
+    }
+    if j < bytes.len() && bytes[j] == b'>' {
+        Some(j + 1)
+    } else {
+        None
+    }
+}
+
+fn scan_tag_end(bytes: &[u8], tag_start: usize) -> (usize, bool) {
+    let mut i = tag_start + 1;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(q) => {
+                if b == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if b == q {
+                    quote = None;
+                }
+            }
+            None => {
+                if b == b'"' || b == b'\'' {
+                    quote = Some(b);
+                } else if b == b'>' {
+                    let mut back = i;
+                    while back > tag_start + 1 && bytes[back - 1].is_ascii_whitespace() {
+                        back -= 1;
+                    }
+                    let self_closing = back > tag_start + 1 && bytes[back - 1] == b'/';
+                    return (i + 1, self_closing);
+                }
+            }
+        }
+        i += 1;
+    }
+    (bytes.len(), false)
+}
+
+fn find_next_svg_open(bytes: &[u8], mut from: usize) -> Option<usize> {
+    while from + 4 < bytes.len() {
+        if is_svg_open_at(bytes, from) {
+            return Some(from);
+        }
+        from += 1;
+    }
+    None
+}
+
 fn sanitize_svg_xss_fixed_point(input: &str) -> String {
     let mut current = input.to_string();
     for _ in 0..MAX_SANITIZE_PASSES {
@@ -224,14 +296,61 @@ fn sanitize_svg_xss_fixed_point(input: &str) -> String {
     current
 }
 
+/// Sanitizes strictly `<svg>...</svg>` (and self-closing `<svg .../>`) regions so surrounding
+/// TSX/JSX event handlers (`onClick={...}`) and HTML5 `<script>` tags outside SVG stay intact.
+fn sanitize_svg_blocks_only(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+
+    while let Some(svg_start) = find_next_svg_open(bytes, pos) {
+        out.push_str(&input[pos..svg_start]);
+        let (first_end, self_closing) = scan_tag_end(bytes, svg_start);
+        let mut svg_end = first_end;
+
+        if !self_closing {
+            let mut depth = 1usize;
+            let mut scan = first_end;
+            while scan < bytes.len() && depth > 0 {
+                if is_svg_open_at(bytes, scan) {
+                    let (nested_end, nested_self_closing) = scan_tag_end(bytes, scan);
+                    if !nested_self_closing {
+                        depth += 1;
+                    }
+                    scan = nested_end;
+                    svg_end = scan;
+                    continue;
+                }
+                if let Some(close_end) = is_svg_close_at(bytes, scan) {
+                    depth -= 1;
+                    scan = close_end;
+                    svg_end = scan;
+                    continue;
+                }
+                scan += 1;
+                svg_end = scan;
+            }
+        }
+
+        out.push_str(&sanitize_svg_xss_fixed_point(&input[svg_start..svg_end]));
+        pos = svg_end;
+    }
+
+    if pos < input.len() {
+        out.push_str(&input[pos..]);
+    }
+    out
+}
+
 /// Ensures every `<svg>` element carries a valid `viewBox` attribute (reusing Story 04.6 invariants)
-/// and applies fixed-point XSS sanitization (`script`, `foreignObject`, `iframe`, `object`, `embed`,
-/// `animate`, `set`, `on*` event attributes, and `javascript:`/`data:` hrefs).
+/// and applies fixed-point XSS sanitization strictly inside `<svg>` blocks (`script`, `foreignObject`,
+/// `iframe`, `object`, `embed`, `animate`, `set`, `on*` event attributes, and `javascript:`/`data:` hrefs).
 pub fn normalize_svg_viewboxes(input: &str) -> (String, usize) {
-    if !input.to_ascii_lowercase().contains("<svg") {
+    let bytes = input.as_bytes();
+    if find_next_svg_open(bytes, 0).is_none() {
         return (input.to_string(), 0);
     }
-    let sanitized = sanitize_svg_xss_fixed_point(input);
+    let sanitized = sanitize_svg_blocks_only(input);
     let viewbox_re = svg_viewbox_attr_regex();
     let width_re = svg_width_attr_regex();
     let height_re = svg_height_attr_regex();
@@ -314,6 +433,65 @@ mod tests {
         assert!(
             safe_out.contains(r##"href="#icon-ok""##),
             "stripped safe fragment href: {safe_out}"
+        );
+    }
+
+    #[test]
+    fn preserves_tsx_onclick_and_html_scripts_outside_svg_while_sanitizing_svg_blocks() {
+        let tsx = r#"```tsx
+export function Panel({ onSelect }: { onSelect: (s: string) => void }) {
+  return (
+    <div>
+      <button type="button" onClick={() => onSelect('rain')}>rain</button>
+      <svg width="24" height="24" onload="alert(1)"><path d="M0 0"/><script>evil()</script></svg>
+      <button type="button" onClick={() => onSelect('frost')}>frost</button>
+    </div>
+  );
+}
+```"#;
+        let (tsx_out, injected) = normalize_svg_viewboxes(tsx);
+        assert_eq!(injected, 1);
+        assert!(
+            tsx_out.contains("onClick={() => onSelect('rain')}"),
+            "corrupted JSX onClick before svg: {tsx_out}"
+        );
+        assert!(
+            tsx_out.contains("onClick={() => onSelect('frost')}"),
+            "corrupted JSX onClick after svg: {tsx_out}"
+        );
+        assert!(
+            tsx_out.contains(r#"viewBox="0 0 24 24""#),
+            "missing viewBox injection: {tsx_out}"
+        );
+        assert!(
+            !tsx_out.to_ascii_lowercase().contains("onload"),
+            "leaked onload inside svg: {tsx_out}"
+        );
+        assert!(
+            !tsx_out.to_ascii_lowercase().contains("<script"),
+            "leaked script inside svg: {tsx_out}"
+        );
+
+        let html = r#"<!doctype html>
+<html>
+<body>
+  <svg width="16" height="16" onload="alert(1)"><foreignObject>x</foreignObject><circle cx="8" cy="8" r="6"/></svg>
+  <script>window.bootWaterline = () => 'webgl2';</script>
+</body>
+</html>"#;
+        let (html_out, html_injected) = normalize_svg_viewboxes(html);
+        assert_eq!(html_injected, 1);
+        assert!(
+            html_out.contains("<script>window.bootWaterline = () => 'webgl2';</script>"),
+            "stripped HTML5 document script outside svg: {html_out}"
+        );
+        assert!(
+            !html_out.to_ascii_lowercase().contains("foreignobject"),
+            "leaked foreignObject inside svg: {html_out}"
+        );
+        assert!(
+            !html_out.to_ascii_lowercase().contains("onload"),
+            "leaked onload inside svg: {html_out}"
         );
     }
 }

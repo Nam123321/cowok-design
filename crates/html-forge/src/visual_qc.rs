@@ -36,8 +36,29 @@ pub const RESPONSIVE_SWEEP_MAX_PX: u32 = 1440;
 pub const DEFAULT_SSIM_PASS_THRESHOLD: f64 = 0.92;
 pub const DEFAULT_CIRCUIT_BREAKER_THRESHOLD: u32 = 2;
 pub const DEFAULT_CIRCUIT_BREAKER_COOLDOWN_MS: u64 = 15_000;
-pub const CANONICAL_APP_VIEWPORTS: &[u32] = &[1440, 1024, 768, 712, 390, 344];
+pub const CANONICAL_APP_VIEWPORTS: &[u32] = &[1440, 1280, 1024, 768, 712, 390, 344];
 pub const WCAG_LARGE_TEXT_MIN_CONTRAST: f64 = 3.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewportSpec {
+    pub width: u32,
+    pub height: u32,
+}
+
+pub fn viewport_spec_for_width(viewport_width: u32) -> ViewportSpec {
+    let w = viewport_width.max(320);
+    let h = if viewport_width == 1280 {
+        720
+    } else if viewport_width <= 480 {
+        844
+    } else {
+        900
+    };
+    ViewportSpec {
+        width: w,
+        height: h,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QcTargetKind {
@@ -200,6 +221,8 @@ pub struct DomGeometryNode {
     pub has_aria_label: bool,
     #[serde(default = "default_true")]
     pub has_focus_ring: bool,
+    #[serde(default)]
+    pub dom_ancestors: Vec<String>,
 }
 
 fn default_font_size() -> f64 {
@@ -559,6 +582,69 @@ pub const QC_RULE_CATALOG: &[QcRuleDefinition] = &[
         default_severity: QcSeverity::P1,
         deterministic_fixable: false,
     },
+    QcRuleDefinition {
+        rule_id: "R46_RUNTIME_PAGE_ERROR",
+        title: "Uncaught Runtime JS Error, Unhandled Rejection, or Local Failed Resource (>= 404)",
+        category: "runtime",
+        default_severity: QcSeverity::P0,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R47_INVISIBLE_STAGE_CANVAS",
+        title: "Active Stage <canvas> Stuck Invisible (opacity <= 0.05 or CSS/JS Ready-Class Mismatch)",
+        category: "runtime",
+        default_severity: QcSeverity::P0,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R48_CSS_BACKDROP_ROOT_TRAP",
+        title: "Root/Ancestor filter: blur(0px) or will-change: filter Disables Descendant backdrop-filter",
+        category: "runtime",
+        default_severity: QcSeverity::P0,
+        deterministic_fixable: true,
+    },
+    QcRuleDefinition {
+        rule_id: "R49_CANVAS_WEBGL_CLEANUP_AND_FALLBACK",
+        title: "WebGL Context Budget (<= 2), Missing Cleanup, or Missing <img>/Canvas2D Fallback",
+        category: "runtime",
+        default_severity: QcSeverity::P0,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R50_TEXT_SPLIT_A11Y_PARITY",
+        title: "Split-Text Animation Missing Full Aria Label or Screen-Reader Text Parity",
+        category: "accessibility",
+        default_severity: QcSeverity::P1,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R51_GPU_ONLY_MOTION_PROPERTY_LINT",
+        title: "Non-Composited Box Geometry Animated in @keyframes/transition (Use transform/opacity)",
+        category: "motion",
+        default_severity: QcSeverity::P1,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R52_EXTERNAL_CDN_EGRESS_GUARD",
+        title: "External CDN <script>/<link> Egress Blocked in Offline/Air-Gapped Export",
+        category: "security",
+        default_severity: QcSeverity::P0,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R53_REDUCED_MOTION_ACTIVE_GUARD",
+        title: "Running Infinite Motion Persists Under Active prefers-reduced-motion: reduce Emulation",
+        category: "accessibility",
+        default_severity: QcSeverity::P1,
+        deterministic_fixable: false,
+    },
+    QcRuleDefinition {
+        rule_id: "R54_SHORT_WIDE_VIEWPORT_FIT",
+        title: "Short-Wide Laptop Viewport (1280x720) Horizontal Overflow or Hero CTA Clipped",
+        category: "layout",
+        default_severity: QcSeverity::P1,
+        deterministic_fixable: false,
+    },
 ];
 
 pub fn registered_qc_rules() -> &'static [QcRuleDefinition] {
@@ -709,6 +795,243 @@ fn is_synthetic_craft_probe_node(node: &DomGeometryNode) -> bool {
         || role.starts_with("r43-")
         || role.starts_with("r44-")
         || role.starts_with("r45-")
+        || role.starts_with("r46-")
+        || role.starts_with("r47-")
+}
+
+/// Runtime page error / failed local resource captured from Chromium DOM/CDP execution (`R46_RUNTIME_PAGE_ERROR`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimePageErrorEvent {
+    #[serde(default = "default_runtime_error_kind")]
+    pub kind: String,
+    pub message: String,
+    #[serde(default)]
+    pub location: Option<String>,
+    #[serde(default)]
+    pub status_code: Option<u16>,
+}
+
+fn default_runtime_error_kind() -> String {
+    "error".to_string()
+}
+
+fn is_exact_loopback_authority(authority: &str) -> bool {
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    if let Some(rest) = authority.strip_prefix("[::1]") {
+        return rest.is_empty()
+            || rest
+                .strip_prefix(':')
+                .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    }
+    let host = match authority.split_once(':') {
+        Some((h, port)) => {
+            if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+                return false;
+            }
+            h
+        }
+        None => authority,
+    };
+    host == "127.0.0.1" || host == "localhost"
+}
+
+fn url_authority(after_scheme: &str) -> &str {
+    let end = after_scheme
+        .find(['/', '?', '#'])
+        .unwrap_or(after_scheme.len());
+    &after_scheme[..end]
+}
+
+fn is_local_resource_url(url: &str) -> bool {
+    let s = url.trim().to_ascii_lowercase();
+    if s.is_empty()
+        || s.starts_with("data:")
+        || s.starts_with("blob:")
+        || s.starts_with("about:")
+        || s.starts_with("//")
+    {
+        return false;
+    }
+    if s.starts_with("file://") || s.starts_with('/') || s.starts_with("./") || s.starts_with("../")
+    {
+        return true;
+    }
+    if let Some(after) = s
+        .strip_prefix("http://")
+        .or_else(|| s.strip_prefix("https://"))
+    {
+        return is_exact_loopback_authority(url_authority(after));
+    }
+    !s.contains("://")
+}
+
+/// Parses a CDP `Runtime.exceptionThrown`, `Network.loadingFailed`, `pageerror`, or local failed
+/// resource (`>= 404`) payload (flat or wrapped under `params`) into a normalized `RuntimePageErrorEvent`.
+pub fn cdp_payload_to_runtime_error(payload: &serde_json::Value) -> Option<RuntimePageErrorEvent> {
+    let inner = payload.get("params").unwrap_or(payload);
+    let method = payload.get("method").and_then(|v| v.as_str()).unwrap_or("");
+
+    if let Some(exc) = inner.get("exceptionDetails") {
+        let desc = exc
+            .get("exception")
+            .and_then(|e| e.get("description"))
+            .and_then(|v| v.as_str())
+            .or_else(|| exc.get("text").and_then(|v| v.as_str()))
+            .unwrap_or("Uncaught CDP Runtime.exceptionThrown")
+            .trim()
+            .to_string();
+        let url = exc
+            .get("url")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("inline");
+        let line = exc.get("lineNumber").and_then(|v| v.as_u64());
+        let col = exc.get("columnNumber").and_then(|v| v.as_u64());
+        let loc = match (line, col) {
+            (Some(l), Some(c)) => format!("{url}:{}:{}", l + 1, c + 1),
+            (Some(l), None) => format!("{url}:{}", l + 1),
+            _ => url.to_string(),
+        };
+        return Some(RuntimePageErrorEvent {
+            kind: "cdp-exception".to_string(),
+            message: desc,
+            location: Some(loc),
+            status_code: None,
+        });
+    }
+
+    if let Some(status) = inner
+        .get("response")
+        .and_then(|r| r.get("status"))
+        .and_then(|v| v.as_u64())
+        .or_else(|| inner.get("statusCode").and_then(|v| v.as_u64()))
+    {
+        let status_u16 = status.min(u64::from(u16::MAX)) as u16;
+        let url = inner
+            .get("response")
+            .and_then(|r| r.get("url"))
+            .and_then(|v| v.as_str())
+            .or_else(|| inner.get("url").and_then(|v| v.as_str()))
+            .or_else(|| inner.get("location").and_then(|v| v.as_str()))
+            .unwrap_or("");
+        if status_u16 >= 404 && is_local_resource_url(url) {
+            return Some(RuntimePageErrorEvent {
+                kind: "http-resource".to_string(),
+                message: format!("HTTP {status_u16} on local resource: {url}"),
+                location: Some(url.to_string()),
+                status_code: Some(status_u16),
+            });
+        }
+        return None;
+    }
+
+    if method.eq_ignore_ascii_case("Network.loadingFailed")
+        || inner.get("errorText").is_some()
+        || inner.get("blockedReason").is_some()
+    {
+        let url = inner
+            .get("url")
+            .and_then(|v| v.as_str())
+            .or_else(|| {
+                inner
+                    .get("request")
+                    .and_then(|r| r.get("url"))
+                    .and_then(|v| v.as_str())
+            })
+            .unwrap_or("");
+        if !url.is_empty() && !is_local_resource_url(url) {
+            return None;
+        }
+        let reason = inner
+            .get("errorText")
+            .and_then(|v| v.as_str())
+            .or_else(|| inner.get("blockedReason").and_then(|v| v.as_str()))
+            .unwrap_or("Network.loadingFailed");
+        return Some(RuntimePageErrorEvent {
+            kind: "network-loading-failed".to_string(),
+            message: if url.is_empty() {
+                format!("Local network loading failed: {reason}")
+            } else {
+                format!("Local network loading failed ({reason}): {url}")
+            },
+            location: (!url.is_empty()).then(|| url.to_string()),
+            status_code: None,
+        });
+    }
+
+    let message = inner
+        .get("message")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let kind = inner
+        .get("kind")
+        .and_then(|v| v.as_str())
+        .unwrap_or("error")
+        .to_string();
+    let location = inner
+        .get("location")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    Some(RuntimePageErrorEvent {
+        kind,
+        message,
+        location,
+        status_code: None,
+    })
+}
+
+/// Converts captured `RuntimePageErrorEvent`s into `R46_RUNTIME_PAGE_ERROR` P0 `QcIssue`s.
+pub fn runtime_page_error_events_to_issues(
+    events: &[RuntimePageErrorEvent],
+    viewport_width: u32,
+) -> Vec<QcIssue> {
+    events
+        .iter()
+        .enumerate()
+        .filter(|(_, ev)| {
+            if let Some(code) = ev.status_code {
+                if code < 404 {
+                    return false;
+                }
+                if let Some(ref loc) = ev.location {
+                    if !is_local_resource_url(loc) {
+                        return false;
+                    }
+                }
+            }
+            !ev.message.trim().is_empty()
+        })
+        .map(|(idx, ev)| {
+            let loc = ev
+                .location
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("inline");
+            QcIssue {
+                id: format!("runtime-err-{viewport_width}-r46-{idx}"),
+                rule_id: "R46_RUNTIME_PAGE_ERROR".into(),
+                category: "runtime".into(),
+                severity: QcSeverity::P0,
+                message: format!("Runtime {} at {}: {}", ev.kind, loc, ev.message),
+                viewport_width,
+                ff_id: Some(format!("r46-err-{idx}")),
+                bbox: None,
+                deterministic_fixable: false,
+                suggested_fix: Some(
+                    "Resolve the uncaught JS error, unhandled promise rejection, or missing local resource (>= 404)"
+                        .into(),
+                ),
+                target_node_id: None,
+            }
+        })
+        .collect()
 }
 
 /// Evaluates `document.elementsFromPoint(cx, cy)` occlusion for interactive controls.
@@ -738,7 +1061,13 @@ pub fn elements_from_point_occlusion(
         let mut stack: Vec<(usize, &DomGeometryNode)> = visible
             .iter()
             .copied()
-            .filter(|(_, candidate)| candidate.bbox.contains_point(cx, cy))
+            .filter(|(_, candidate)| {
+                candidate.bbox.contains_point(cx, cy)
+                    && !target
+                        .dom_ancestors
+                        .iter()
+                        .any(|anc| anc == &candidate.ff_id)
+            })
             .collect();
 
         stack.sort_by(|(ia, a), (ib, b)| b.z_index.cmp(&a.z_index).then_with(|| ib.cmp(ia)));
@@ -805,7 +1134,11 @@ pub fn detect_rtree_overlaps(nodes: &[DomGeometryNode], viewport_width: u32) -> 
                     continue;
                 }
                 // Parent-child containment is expected, not a sibling overlap violation.
-                if a.bbox.contains_box(b.bbox) || b.bbox.contains_box(a.bbox) {
+                if a.bbox.contains_box(b.bbox)
+                    || b.bbox.contains_box(a.bbox)
+                    || a.dom_ancestors.iter().any(|anc| anc == &b.ff_id)
+                    || b.dom_ancestors.iter().any(|anc| anc == &a.ff_id)
+                {
                     continue;
                 }
                 let overlap = a.bbox.intersection_area(b.bbox);
@@ -1348,23 +1681,301 @@ fn replace_case_insensitive_attr(input: &str, needle: &str, replacement: &str) -
     out
 }
 
-fn fix_inline_hex_contrast(html: &str) -> (String, bool) {
-    let mut out = html.to_string();
-    let mut changed = false;
-    // Clamp common low-contrast light-on-white inline colors deterministically via OKLCH guard.
-    for low_hex in [
-        "#cccccc", "#bbbbbb", "#aaaaaa", "#d1d5db", "#9ca3af", "#e5e7eb",
-    ] {
-        if out.to_ascii_lowercase().contains(low_hex) {
-            if let Ok(report) =
-                evaluate_oklch_contrast_guard(low_hex, "#FFFFFF", WCAG_AA_MIN_CONTRAST)
+fn extract_tag_inline_style(html: &str, tag: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let needle = format!("<{tag}");
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find(&needle) {
+        let start = cursor + rel;
+        let after = lower
+            .as_bytes()
+            .get(start + needle.len())
+            .copied()
+            .unwrap_or(0);
+        if after == b'>' || after.is_ascii_whitespace() {
+            if let Some(gt_rel) = lower[start..].find('>') {
+                let tag_body = &lower[start..start + gt_rel];
+                if let Some(style_pos) = tag_body.find("style=") {
+                    let s_start = style_pos + 6;
+                    let q = tag_body.as_bytes().get(s_start).copied().unwrap_or(0);
+                    if q == b'"' || q == b'\'' {
+                        if let Some(end_rel) = tag_body[s_start + 1..].find(q as char) {
+                            return Some(tag_body[s_start + 1..s_start + 1 + end_rel].to_string());
+                        }
+                    }
+                }
+                return None;
+            }
+        }
+        cursor = start + needle.len();
+    }
+    None
+}
+
+fn is_dark_css_prelude(prelude_lower: &str) -> bool {
+    prelude_lower.contains("[data-theme=\"dark\"]")
+        || prelude_lower.contains("[data-theme='dark']")
+        || prelude_lower.contains("[data-theme=dark]")
+        || prelude_lower.contains("prefers-color-scheme: dark")
+        || prelude_lower.contains("prefers-color-scheme:dark")
+}
+
+fn find_dark_css_block_ranges(css_lower: &str) -> Vec<(usize, usize)> {
+    let bytes = css_lower.as_bytes();
+    let mut ranges = Vec::new();
+    let mut stmt_start = 0usize;
+    let mut i = 0usize;
+    let mut brace_depth = 0usize;
+    let mut dark_block_start: Option<usize> = None;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                if let Some(end) = css_lower[i + 2..].find("*/") {
+                    i = i + 2 + end + 2;
+                    continue;
+                }
+                break;
+            }
+            b'{' => {
+                if brace_depth == 0 {
+                    let prelude = &css_lower[stmt_start..i];
+                    if is_dark_css_prelude(prelude) {
+                        dark_block_start = Some(stmt_start);
+                    }
+                }
+                brace_depth += 1;
+            }
+            b'}' => {
+                if brace_depth > 0 {
+                    brace_depth -= 1;
+                    if brace_depth == 0 {
+                        if let Some(ds) = dark_block_start.take() {
+                            ranges.push((ds, i + 1));
+                        }
+                        stmt_start = i + 1;
+                    }
+                }
+            }
+            b';' if brace_depth == 0 => {
+                stmt_start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    ranges
+}
+
+fn strip_dark_css_blocks(css_lower: &str) -> String {
+    let ranges = find_dark_css_block_ranges(css_lower);
+    if ranges.is_empty() {
+        return css_lower.to_string();
+    }
+    let mut out = String::with_capacity(css_lower.len());
+    let mut cursor = 0usize;
+    for (s, e) in ranges {
+        if s > cursor {
+            out.push_str(&css_lower[cursor..s]);
+        }
+        cursor = e.max(cursor);
+    }
+    if cursor < css_lower.len() {
+        out.push_str(&css_lower[cursor..]);
+    }
+    out
+}
+
+fn resolve_document_bg_hex(html: &str) -> String {
+    let base_css = strip_dark_css_blocks(&extract_style_blocks_text(html).to_ascii_lowercase());
+    if let Some(bg) = extract_css_var_hex_value(&base_css, "--bg-surface")
+        .or_else(|| extract_css_var_hex_value(&base_css, "--bg-card"))
+        .or_else(|| extract_css_var_hex_value(&base_css, "--bg-canvas"))
+        .or_else(|| extract_css_var_hex_value(&base_css, "--bg"))
+        .or_else(|| extract_css_var_hex_value(&base_css, "background-color"))
+        .or_else(|| extract_css_var_hex_value(&base_css, "background"))
+    {
+        return bg;
+    }
+    for tag in ["body", "html"] {
+        if let Some(inline_css) = extract_tag_inline_style(html, tag) {
+            if let Some(bg) = extract_css_var_hex_value(&inline_css, "background-color")
+                .or_else(|| extract_css_var_hex_value(&inline_css, "background"))
             {
-                out = replace_case_insensitive_attr(&out, low_hex, &report.adjusted_fg_hex);
-                changed = true;
+                return bg;
             }
         }
     }
+    "#FFFFFF".to_string()
+}
+
+fn fix_style_block_scope_contrast(block: &str, fallback_bg: Option<&str>) -> (String, bool) {
+    let mut out = block.to_string();
+    let mut changed = false;
+    loop {
+        let lower = out.to_ascii_lowercase();
+        let Some((_token, fg_hex, token_bg, _ratio)) =
+            find_muted_failure_in_css_block(&lower, fallback_bg)
+        else {
+            break;
+        };
+        let Ok(report) = evaluate_oklch_contrast_guard(&fg_hex, &token_bg, WCAG_AA_MIN_CONTRAST)
+        else {
+            break;
+        };
+        if report.adjusted_fg_hex.eq_ignore_ascii_case(&fg_hex) {
+            break;
+        }
+        let next = replace_case_insensitive_attr(&out, &fg_hex, &report.adjusted_fg_hex);
+        if next == out {
+            break;
+        }
+        out = next;
+        changed = true;
+    }
     (out, changed)
+}
+
+fn fix_css_blocks_with_theme_isolation(html: &str) -> (String, bool) {
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::with_capacity(html.len());
+    let mut cursor = 0usize;
+    let mut changed = false;
+    while let Some(rel) = lower[cursor..].find("<style") {
+        let tag_start = cursor + rel;
+        let Some(gt_rel) = lower[tag_start..].find('>') else {
+            break;
+        };
+        let css_start = tag_start + gt_rel + 1;
+        let Some(close_rel) = lower[css_start..].find("</style>") else {
+            break;
+        };
+        let css_end = css_start + close_rel;
+        out.push_str(&html[cursor..css_start]);
+        let css_raw = &html[css_start..css_end];
+        let css_lower = css_raw.to_ascii_lowercase();
+        let dark_ranges = find_dark_css_block_ranges(&css_lower);
+        let mut rebuilt = String::with_capacity(css_raw.len());
+        let mut c = 0usize;
+        for (ds, de) in dark_ranges {
+            if ds > c {
+                let (fixed_base, ch) = fix_style_block_scope_contrast(&css_raw[c..ds], None);
+                rebuilt.push_str(&fixed_base);
+                changed |= ch;
+            }
+            let (fixed_dark, ch) = fix_style_block_scope_contrast(&css_raw[ds..de], None);
+            rebuilt.push_str(&fixed_dark);
+            changed |= ch;
+            c = de;
+        }
+        if c < css_raw.len() {
+            let (fixed_tail, ch) = fix_style_block_scope_contrast(&css_raw[c..], None);
+            rebuilt.push_str(&fixed_tail);
+            changed |= ch;
+        }
+        out.push_str(&rebuilt);
+        cursor = css_end;
+    }
+    out.push_str(&html[cursor..]);
+    (out, changed)
+}
+
+fn fix_inline_style_attrs_contrast(
+    html: &str,
+    base_bg: &str,
+    dark_bg: Option<&str>,
+) -> (String, bool) {
+    let lower = html.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut out = String::with_capacity(html.len());
+    let mut cursor = 0usize;
+    let mut changed = false;
+    while let Some(rel) = lower[cursor..].find('<') {
+        let tag_start = cursor + rel;
+        out.push_str(&html[cursor..tag_start]);
+        if lower[tag_start..].starts_with("<style") {
+            if let Some(end_rel) = lower[tag_start..].find("</style>") {
+                let end = tag_start + end_rel + "</style>".len();
+                out.push_str(&html[tag_start..end]);
+                cursor = end;
+                continue;
+            }
+        }
+        let Some(gt_rel) = lower[tag_start..].find('>') else {
+            out.push_str(&html[tag_start..]);
+            return (out, changed);
+        };
+        let tag_end = tag_start + gt_rel + 1;
+        let tag_orig = &html[tag_start..tag_end];
+        let tag_low = &lower[tag_start..tag_end];
+        let tag_is_dark = is_dark_css_prelude(tag_low);
+        let eff_bg = if tag_is_dark {
+            dark_bg.unwrap_or("#0B0E14")
+        } else {
+            base_bg
+        };
+        if let Some(st_pos) = tag_low.find("style=") {
+            let q_idx = st_pos + 6;
+            let q = bytes.get(tag_start + q_idx).copied().unwrap_or(0);
+            if q == b'"' || q == b'\'' {
+                if let Some(end_val_rel) = tag_low[q_idx + 1..].find(q as char) {
+                    let val_start = q_idx + 1;
+                    let val_end = val_start + end_val_rel;
+                    let mut style_val = tag_orig[val_start..val_end].to_string();
+                    for low_hex in [
+                        "#cccccc", "#bbbbbb", "#aaaaaa", "#d1d5db", "#9ca3af", "#e5e7eb",
+                        "#4b5563", "#64748b", "#334155", "#6b7280",
+                    ] {
+                        if style_val.to_ascii_lowercase().contains(low_hex) {
+                            if let Ok(ratio) = contrast_ratio_hex(low_hex, eff_bg) {
+                                if ratio < WCAG_AA_MIN_CONTRAST {
+                                    if let Ok(report) = evaluate_oklch_contrast_guard(
+                                        low_hex,
+                                        eff_bg,
+                                        WCAG_AA_MIN_CONTRAST,
+                                    ) {
+                                        if !report.adjusted_fg_hex.eq_ignore_ascii_case(low_hex) {
+                                            style_val = replace_case_insensitive_attr(
+                                                &style_val,
+                                                low_hex,
+                                                &report.adjusted_fg_hex,
+                                            );
+                                            changed = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    out.push_str(&tag_orig[..val_start]);
+                    out.push_str(&style_val);
+                    out.push_str(&tag_orig[val_end..]);
+                    cursor = tag_end;
+                    continue;
+                }
+            }
+        }
+        out.push_str(tag_orig);
+        cursor = tag_end;
+    }
+    out.push_str(&html[cursor..]);
+    (out, changed)
+}
+
+fn fix_inline_hex_contrast(html: &str) -> (String, bool) {
+    let (after_css, css_changed) = fix_css_blocks_with_theme_isolation(html);
+    let base_bg = resolve_document_bg_hex(&after_css);
+    let css_lower = extract_style_blocks_text(&after_css).to_ascii_lowercase();
+    let dark_bg = find_dark_css_block_ranges(&css_lower)
+        .into_iter()
+        .find_map(|(s, e)| {
+            let block = &css_lower[s..e];
+            extract_css_var_hex_value(block, "--bg-surface")
+                .or_else(|| extract_css_var_hex_value(block, "--bg-card"))
+                .or_else(|| extract_css_var_hex_value(block, "--bg-canvas"))
+        });
+    let (after_inline, inline_changed) =
+        fix_inline_style_attrs_contrast(&after_css, &base_bg, dark_bg.as_deref());
+    (after_inline, css_changed || inline_changed)
 }
 
 fn fix_outline_none(html: &str) -> (String, bool) {
@@ -1427,6 +2038,25 @@ fn fix_negative_margins(html: &str) -> (String, bool) {
     (out, changed)
 }
 
+fn tag_has_exact_attr(tag_lower: &str, attr_name: &str) -> bool {
+    let bytes = tag_lower.as_bytes();
+    let needle = attr_name.as_bytes();
+    let mut i = 0usize;
+    while let Some(rel) = tag_lower[i..].find(attr_name) {
+        let pos = i + rel;
+        let boundary_ok = pos > 0 && bytes[pos - 1].is_ascii_whitespace();
+        let after = pos + needle.len();
+        if boundary_ok {
+            let rest = tag_lower[after..].trim_start();
+            if rest.starts_with('=') {
+                return true;
+            }
+        }
+        i = pos + 1;
+    }
+    false
+}
+
 fn fix_missing_img_alt(html: &str) -> (String, bool) {
     let lower = html.to_ascii_lowercase();
     if !lower.contains("<img") {
@@ -1441,7 +2071,7 @@ fn fix_missing_img_alt(html: &str) -> (String, bool) {
         if let Some(end_rel) = html[start..].find('>') {
             let end = start + end_rel + 1;
             let tag = &html[start..end];
-            if !tag.to_ascii_lowercase().contains("alt=") {
+            if !tag_has_exact_attr(&tag.to_ascii_lowercase(), "alt") {
                 if let Some(stripped) = tag.strip_suffix("/>") {
                     result.push_str(&format!("{} alt=\"\" />", stripped.trim_end()));
                 } else if let Some(stripped) = tag.strip_suffix('>') {
@@ -1575,6 +2205,14 @@ pub fn apply_deterministic_lint_fix(html: &str, issues: &[QcIssue]) -> Determini
             "R10_TOUCH_TARGET_TOO_SMALL" => {
                 let (h, c) = fix_touch_target_inline(&current);
                 (h, c, "Expanded touch target to >= 44x44px")
+            }
+            "R48_CSS_BACKDROP_ROOT_TRAP" => {
+                let (h, c) = fix_backdrop_root_trap(&current);
+                (
+                    h,
+                    c,
+                    "Removed root/ancestor filter: blur(0px) / will-change: filter blocking backdrop-filter",
+                )
             }
             _ => (current.clone(), false, ""),
         };
@@ -1923,7 +2561,7 @@ pub fn scan_html_static_rules(
             break;
         };
         let tag = &lower[start..start + end_rel + 1];
-        if !tag.contains("alt=") {
+        if !tag_has_exact_attr(tag, "alt") {
             issues.push(QcIssue {
                 id: format!("wcag-img-alt-{viewport_width}-{start}"),
                 rule_id: "R17_MISSING_IMG_ALT".into(),
@@ -2033,7 +2671,7 @@ pub fn scan_html_static_rules(
     }
 
     if target_kind == QcTargetKind::PresentationSlide {
-        let stripped_len = strip_html_tags_len(html);
+        let stripped_len = slide_per_slide_copy_len(html);
         if stripped_len > 900 {
             issues.push(QcIssue {
                 id: format!("slide-density-{viewport_width}"),
@@ -2164,7 +2802,7 @@ pub fn scan_html_static_rules(
             category: "layout".into(),
             severity: QcSeverity::P1,
             message: format!(
-                "SVG <text> '{text_excerpt}' overflows enclosing <rect> bounds (est. right {text_right:.0} > box right {rect_right:.0})"
+                "SVG <text> '{text_excerpt}' overflows enclosing <rect> bounds (est. right {text_right:.1} > box right {rect_right:.1})"
             ),
             viewport_width,
             ff_id: None,
@@ -2194,7 +2832,829 @@ pub fn scan_html_static_rules(
         }
     }
 
+    // R47: Active stage <canvas> CSS/JS readiness class mismatch
+    if let Some(reason) = detect_invisible_canvas_contract_mismatch(html) {
+        issues.push(QcIssue {
+            id: format!("invisible-canvas-static-{viewport_width}"),
+            rule_id: "R47_INVISIBLE_STAGE_CANVAS".into(),
+            category: "runtime".into(),
+            severity: QcSeverity::P0,
+            message: reason,
+            viewport_width,
+            ff_id: None,
+            bbox: None,
+            deterministic_fixable: false,
+            suggested_fix: Some("Ensure JS adds the exact CSS reveal class (e.g. canvas.classList.add('is-ready')) or match both `.is-ready` and `[data-ready=\"true\"]` in CSS, or set `hidden` / `data-static=\"true\"` on static fallback".into()),
+            target_node_id: None,
+        });
+    }
+
+    // R48: CSS Backdrop-Filter Root Trap (root/ancestor filter: blur(0px) / will-change: filter)
+    if let Some(reason) = detect_backdrop_root_trap(html) {
+        issues.push(QcIssue {
+            id: format!("backdrop-root-trap-{viewport_width}"),
+            rule_id: "R48_CSS_BACKDROP_ROOT_TRAP".into(),
+            category: "runtime".into(),
+            severity: QcSeverity::P0,
+            message: reason,
+            viewport_width,
+            ff_id: None,
+            bbox: None,
+            deterministic_fixable: true,
+            suggested_fix: Some("Remove `filter: blur(0px)` / `will-change: filter` from html/body/root wrappers when children use `backdrop-filter`".into()),
+            target_node_id: None,
+        });
+    }
+
+    // R49: Canvas / WebGL Context Budget (<= 2), Cleanup & <img>/2D Fallback (disjoint from R12 CORS)
+    if let Some(reason) = detect_webgl_budget_or_fallback_defect(html) {
+        issues.push(QcIssue {
+            id: format!("webgl-budget-fallback-{viewport_width}"),
+            rule_id: "R49_CANVAS_WEBGL_CLEANUP_AND_FALLBACK".into(),
+            category: "runtime".into(),
+            severity: QcSeverity::P0,
+            message: reason,
+            viewport_width,
+            ff_id: None,
+            bbox: None,
+            deterministic_fixable: false,
+            suggested_fix: Some("Limit WebGL contexts to <= 2, register `webglcontextlost`/`dispose`, and render an `<img>`/Canvas2D fallback inside `<cowok-*>`".into()),
+            target_node_id: None,
+        });
+    }
+
+    // R50: Split-Text Animation A11y Parity
+    if let Some(reason) = detect_split_text_a11y_gap(html) {
+        issues.push(QcIssue {
+            id: format!("split-text-a11y-{viewport_width}"),
+            rule_id: "R50_TEXT_SPLIT_A11Y_PARITY".into(),
+            category: "accessibility".into(),
+            severity: QcSeverity::P1,
+            message: reason,
+            viewport_width,
+            ff_id: None,
+            bbox: None,
+            deterministic_fixable: false,
+            suggested_fix: Some("Add `aria-label` or `.cowok-sr`/`.sr-only` full text and mark visual character spans `aria-hidden=\"true\"`".into()),
+            target_node_id: None,
+        });
+    }
+
+    // R51: GPU-Only Motion Property Lint
+    if let Some(reason) = detect_non_gpu_keyframe_animation(html) {
+        issues.push(QcIssue {
+            id: format!("non-gpu-motion-{viewport_width}"),
+            rule_id: "R51_GPU_ONLY_MOTION_PROPERTY_LINT".into(),
+            category: "motion".into(),
+            severity: QcSeverity::P1,
+            message: reason,
+            viewport_width,
+            ff_id: None,
+            bbox: None,
+            deterministic_fixable: false,
+            suggested_fix: Some("Animate composited properties (`transform`, `opacity`, `clip-path`) instead of `top/left/width/height/margin/padding` inside `@keyframes`".into()),
+            target_node_id: None,
+        });
+    }
+
+    // R52: External CDN Egress Guard (disjoint from R12 canvas CORS)
+    if let Some(reason) = detect_external_cdn_script_or_css(html) {
+        issues.push(QcIssue {
+            id: format!("external-cdn-egress-{viewport_width}"),
+            rule_id: "R52_EXTERNAL_CDN_EGRESS_GUARD".into(),
+            category: "security".into(),
+            severity: QcSeverity::P0,
+            message: reason,
+            viewport_width,
+            ff_id: None,
+            bbox: None,
+            deterministic_fixable: false,
+            suggested_fix: Some("Inline or vendor local scripts/styles instead of referencing remote `https://` CDNs".into()),
+            target_node_id: None,
+        });
+    }
+
+    // R54: Short-Wide 1280x720 Hero Viewport Static Guard
+    if viewport_width == 1280 {
+        let lower_css = extract_style_blocks_text(html).to_ascii_lowercase();
+        if (lower_css.contains(".hero") && lower_css.contains("min-height: 900px"))
+            || (lower_css.contains("min-height:900px") && !lower_css.contains("max-height"))
+        {
+            issues.push(QcIssue {
+                id: "short-wide-static-1280".into(),
+                rule_id: "R54_SHORT_WIDE_VIEWPORT_FIT".into(),
+                category: "layout".into(),
+                severity: QcSeverity::P1,
+                message: "Hero container locks min-height: 900px, pushing primary CTA below 1280x720 fold".into(),
+                viewport_width,
+                ff_id: None,
+                bbox: None,
+                deterministic_fixable: false,
+                suggested_fix: Some("Use responsive `min-height: min(720px, 85svh)` or fluid padding so hero CTA fits inside 1280x720".into()),
+                target_node_id: None,
+            });
+        }
+    }
+
     issues
+}
+
+fn contains_standalone_css_declaration(lower_css: &str, needle: &str) -> bool {
+    let bytes = lower_css.as_bytes();
+    let mut cursor = 0usize;
+    while let Some(rel) = lower_css[cursor..].find(needle) {
+        let idx = cursor + rel;
+        let boundary_ok = idx == 0 || {
+            let prev = bytes[idx - 1];
+            !prev.is_ascii_alphanumeric() && prev != b'-' && prev != b'_'
+        };
+        if boundary_ok {
+            return true;
+        }
+        cursor = idx + needle.len();
+    }
+    false
+}
+
+fn replace_standalone_css_declaration(
+    html: &str,
+    needle_lower: &str,
+    replacement: &str,
+) -> (String, bool) {
+    let lower = html.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut out = String::with_capacity(html.len());
+    let mut last = 0usize;
+    let mut cursor = 0usize;
+    let mut changed = false;
+    while let Some(rel) = lower[cursor..].find(needle_lower) {
+        let idx = cursor + rel;
+        let boundary_ok = idx == 0 || {
+            let prev = bytes[idx - 1];
+            !prev.is_ascii_alphanumeric() && prev != b'-' && prev != b'_'
+        };
+        if boundary_ok
+            && html.is_char_boundary(idx)
+            && html.is_char_boundary(idx + needle_lower.len())
+        {
+            out.push_str(&html[last..idx]);
+            out.push_str(replacement);
+            last = idx + needle_lower.len();
+            cursor = last;
+            changed = true;
+        } else {
+            cursor = idx + needle_lower.len();
+        }
+    }
+    if changed {
+        out.push_str(&html[last..]);
+        (out, true)
+    } else {
+        (html.to_string(), false)
+    }
+}
+
+fn fix_backdrop_root_trap(html: &str) -> (String, bool) {
+    let mut updated = html.to_string();
+    let mut changed = false;
+    for pat in [
+        "filter: blur(0px);",
+        "filter:blur(0px);",
+        "filter: blur(0);",
+        "filter:blur(0);",
+        "will-change: filter;",
+        "will-change:filter;",
+    ] {
+        let (next, did) = replace_standalone_css_declaration(&updated, pat, "/* backdrop-safe */");
+        if did {
+            updated = next;
+            changed = true;
+        }
+    }
+    (updated, changed)
+}
+
+fn detect_backdrop_root_trap(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let has_backdrop =
+        lower.contains("backdrop-filter") || lower.contains("-webkit-backdrop-filter");
+    if !has_backdrop {
+        return None;
+    }
+    let has_filter_zero = contains_standalone_css_declaration(&lower, "filter: blur(0")
+        || contains_standalone_css_declaration(&lower, "filter:blur(0");
+    let has_will_change_filter = contains_standalone_css_declaration(&lower, "will-change: filter")
+        || contains_standalone_css_declaration(&lower, "will-change:filter");
+    if has_filter_zero || has_will_change_filter {
+        Some(
+            "Ancestor/root applies `filter: blur(0px)` or `will-change: filter` alongside descendant `backdrop-filter`, breaking backdrop compositing (R48)"
+                .to_string(),
+        )
+    } else {
+        None
+    }
+}
+
+fn detect_webgl_budget_or_fallback_defect(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let compact_lower: String = lower.chars().filter(|c| !c.is_whitespace()).collect();
+    let webgl_count = compact_lower.matches("getcontext('webgl").count()
+        + compact_lower.matches("getcontext(\"webgl").count();
+    if webgl_count > 2 {
+        return Some(format!(
+            "Document initializes {webgl_count} WebGL contexts (> 2 budget), risking GPU context loss (R49)"
+        ));
+    }
+    if webgl_count > 0
+        && !lower.contains("webglcontextlost")
+        && !lower.contains("disconnectedcallback")
+        && !lower.contains("dispose(")
+    {
+        return Some(
+            "WebGL canvas usage lacks `webglcontextlost`, `disconnectedCallback`, or `dispose()` cleanup handler (R49)"
+                .to_string(),
+        );
+    }
+    for tag in [
+        "<cowok-glass",
+        "<cowok-ascii",
+        "<cowok-relight",
+        "<cowok-cutout",
+        "<cowok-morph",
+        "<cowok-shimmer",
+        "<cowok-parallax",
+    ] {
+        let close_tag = format!("</{}>", &tag[1..]);
+        let mut cursor = 0usize;
+        while let Some(rel) = lower[cursor..].find(tag) {
+            let pos = cursor + rel;
+            if let Some(end_rel) = lower[pos..].find(&close_tag) {
+                let inner = &lower[pos..pos + end_rel];
+                if !inner.contains("<img") && !inner.contains("data-fallback") {
+                    return Some(format!(
+                        "{tag}> wrapper lacks progressive `<img>` or `data-fallback` light-DOM content (R49)"
+                    ));
+                }
+                cursor = pos + end_rel + close_tag.len();
+            } else {
+                break;
+            }
+        }
+    }
+    None
+}
+
+fn find_split_text_element_subtree(stripped_lower: &str, open_start: usize) -> &str {
+    let Some(open_end_rel) = stripped_lower[open_start..].find('>') else {
+        return &stripped_lower[open_start..];
+    };
+    let tag_header = &stripped_lower[open_start + 1..open_start + open_end_rel];
+    let tag_name = tag_header
+        .split(|c: char| c.is_whitespace() || c == '/')
+        .next()
+        .unwrap_or("");
+    if tag_name.is_empty() || stripped_lower[open_start..open_start + open_end_rel].ends_with('/') {
+        return &stripped_lower[open_start..open_start + open_end_rel + 1];
+    }
+    let open_tok = format!("<{tag_name}");
+    let close_tok = format!("</{tag_name}");
+    let mut depth = 1usize;
+    let mut cursor = open_start + open_end_rel + 1;
+    while cursor < stripped_lower.len() && depth > 0 {
+        let next_open = stripped_lower[cursor..].find(&open_tok).map(|r| cursor + r);
+        let next_close = stripped_lower[cursor..]
+            .find(&close_tok)
+            .map(|r| cursor + r);
+        match (next_open, next_close) {
+            (Some(o), Some(c)) if o < c => {
+                let after = stripped_lower
+                    .as_bytes()
+                    .get(o + open_tok.len())
+                    .copied()
+                    .unwrap_or(b' ');
+                if after.is_ascii_whitespace() || after == b'>' || after == b'/' {
+                    depth += 1;
+                }
+                cursor = o + open_tok.len();
+            }
+            (_, Some(c)) => {
+                depth -= 1;
+                let end_gt = stripped_lower[c..]
+                    .find('>')
+                    .map(|r| c + r + 1)
+                    .unwrap_or(stripped_lower.len());
+                cursor = end_gt;
+                if depth == 0 {
+                    return &stripped_lower[open_start..cursor];
+                }
+            }
+            _ => break,
+        }
+    }
+    &stripped_lower[open_start..]
+}
+
+fn detect_split_text_a11y_gap(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let without_styles = strip_html_tag_blocks(&lower, "<style", "</style>");
+    let stripped = strip_html_tag_blocks(&without_styles, "<script", "</script>");
+    let mut cursor = 0usize;
+    while let Some(rel) = stripped[cursor..].find('<') {
+        let tag_start = cursor + rel;
+        let Some(tag_end_rel) = stripped[tag_start..].find('>') else {
+            break;
+        };
+        let open_tag = &stripped[tag_start..tag_start + tag_end_rel + 1];
+        if !open_tag.starts_with("</")
+            && (open_tag.contains("split-char")
+                || open_tag.contains("split-word")
+                || open_tag.contains("data-split-text")
+                || open_tag.contains("data-split-unit"))
+        {
+            let subtree = find_split_text_element_subtree(&stripped, tag_start);
+            let has_sr = subtree.contains("aria-label")
+                || subtree.contains("cowok-sr")
+                || subtree.contains("sr-only");
+            let has_hidden_char =
+                subtree.contains("aria-hidden=\"true\"") || subtree.contains("aria-hidden='true'");
+            if !has_sr || !has_hidden_char {
+                return Some(
+                    "Split-text animation markup must provide full `aria-label`/`.cowok-sr` text AND `aria-hidden=\"true\"` on split character spans (R50)"
+                        .to_string(),
+                );
+            }
+        }
+        cursor = tag_start + tag_end_rel + 1;
+    }
+    None
+}
+
+fn detect_non_gpu_keyframe_animation(html: &str) -> Option<String> {
+    let css = extract_style_blocks_text(html).to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(rel) = css[cursor..].find("@keyframes") {
+        let start = cursor + rel;
+        let Some(open_rel) = css[start..].find('{') else {
+            break;
+        };
+        let mut depth = 1usize;
+        let mut idx = start + open_rel + 1;
+        let bytes = css.as_bytes();
+        while idx < bytes.len() && depth > 0 {
+            if bytes[idx] == b'{' {
+                depth += 1;
+            } else if bytes[idx] == b'}' {
+                depth -= 1;
+            }
+            idx += 1;
+        }
+        let body = &css[start + open_rel..idx.min(css.len())];
+        let body_compact: String = body.chars().filter(|c| !c.is_whitespace()).collect();
+        for prop in [
+            "top:", "left:", "right:", "bottom:", "width:", "height:", "margin:", "padding:",
+        ] {
+            if contains_standalone_css_declaration(&body_compact, prop) {
+                return Some(format!(
+                    "@keyframes animates non-composited layout property `{}` instead of `transform`/`opacity` (R51)",
+                    prop.trim_end_matches(':')
+                ));
+            }
+        }
+        cursor = idx.max(start + 10);
+    }
+    None
+}
+
+fn extract_tag_attr_url<'a>(tag_lower: &'a str, attr: &str) -> Option<&'a str> {
+    let bytes = tag_lower.as_bytes();
+    let mut i = 0usize;
+    while let Some(rel) = tag_lower[i..].find(attr) {
+        let pos = i + rel;
+        let boundary_ok = pos > 0 && bytes[pos - 1].is_ascii_whitespace();
+        let after = pos + attr.len();
+        if boundary_ok {
+            let rest = tag_lower[after..].trim_start();
+            if let Some(val_part) = rest.strip_prefix('=') {
+                let trimmed = val_part.trim_start();
+                if let Some(quote) = trimmed.chars().next().filter(|&q| q == '"' || q == '\'') {
+                    let body = &trimmed[1..];
+                    if let Some(end) = body.find(quote) {
+                        return Some(body[..end].trim());
+                    }
+                }
+            }
+        }
+        i = pos + 1;
+    }
+    None
+}
+
+fn is_external_cdn_url(url_lower: &str) -> bool {
+    let after = if let Some(rest) = url_lower.strip_prefix("https://") {
+        rest
+    } else if let Some(rest) = url_lower.strip_prefix("http://") {
+        rest
+    } else if let Some(rest) = url_lower.strip_prefix("//") {
+        rest
+    } else {
+        return false;
+    };
+    !is_exact_loopback_authority(url_authority(after))
+}
+
+fn detect_external_cdn_script_or_css(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    for marker in ["<script", "<link"] {
+        let mut cursor = 0usize;
+        while let Some(rel) = lower[cursor..].find(marker) {
+            let start = cursor + rel;
+            let Some(end_rel) = lower[start..].find('>') else {
+                break;
+            };
+            let tag = &lower[start..start + end_rel + 1];
+            let is_asset_link = marker == "<script"
+                || tag.contains("rel=\"stylesheet\"")
+                || tag.contains("rel='stylesheet'")
+                || tag.contains("rel=\"modulepreload\"")
+                || tag.contains("rel='modulepreload'");
+            let asset_url =
+                extract_tag_attr_url(tag, "src").or_else(|| extract_tag_attr_url(tag, "href"));
+            if is_asset_link && asset_url.is_some_and(is_external_cdn_url) {
+                return Some(
+                    "External remote HTTP(S) <script>/<link> CDN egress detected; bundle locally for air-gapped compatibility (R52)"
+                        .to_string(),
+                );
+            }
+            cursor = start + end_rel + 1;
+        }
+    }
+    None
+}
+
+fn extract_inline_scripts_text(html: &str) -> (String, bool) {
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::new();
+    let mut has_external_script = false;
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("<script") {
+        let start = cursor + rel;
+        let Some(open_end) = lower[start..].find('>') else {
+            break;
+        };
+        let open_tag = &lower[start..start + open_end + 1];
+        let body_start = start + open_end + 1;
+        let Some(close_rel) = lower[body_start..].find("</script>") else {
+            break;
+        };
+        if open_tag.contains("src=") || open_tag.contains("src =") {
+            has_external_script = true;
+        } else {
+            out.push_str(&html[body_start..body_start + close_rel]);
+            out.push('\n');
+        }
+        cursor = body_start + close_rel + "</script>".len();
+    }
+    (out, has_external_script)
+}
+
+fn css_block_sets_zero_opacity(block_lower: &str) -> bool {
+    for decl in block_lower.split(';') {
+        let Some((prop, val)) = decl.split_once(':') else {
+            continue;
+        };
+        if prop.trim() != "opacity" {
+            continue;
+        }
+        let cleaned = val.trim().split("!important").next().unwrap_or("").trim();
+        if let Ok(parsed) = cleaned.parse::<f64>() {
+            if parsed.is_finite() && parsed <= 0.05 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn css_block_sets_visible_opacity(block_lower: &str) -> bool {
+    for decl in block_lower.split(';') {
+        let Some((prop, val)) = decl.split_once(':') else {
+            continue;
+        };
+        if prop.trim() != "opacity" {
+            continue;
+        }
+        let cleaned = val.trim().split("!important").next().unwrap_or("").trim();
+        if let Ok(parsed) = cleaned.parse::<f64>() {
+            if parsed.is_finite() && parsed >= 0.9 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn strip_css_block_comments(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(start) = rest.find("/*") {
+        out.push_str(&rest[..start]);
+        if let Some(end) = rest[start + 2..].find("*/") {
+            rest = &rest[start + 2 + end + 2..];
+        } else {
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn strip_html_tag_blocks(html_lower: &str, open_prefix: &str, close_tag: &str) -> String {
+    let mut out = String::with_capacity(html_lower.len());
+    let mut cursor = 0usize;
+    while let Some(rel) = html_lower[cursor..].find(open_prefix) {
+        let start = cursor + rel;
+        out.push_str(&html_lower[cursor..start]);
+        if let Some(end_rel) = html_lower[start..].find(close_tag) {
+            cursor = start + end_rel + close_tag.len();
+        } else {
+            cursor = html_lower.len();
+            break;
+        }
+    }
+    out.push_str(&html_lower[cursor..]);
+    out
+}
+
+fn extract_css_leaf_rules(css: &str) -> Vec<(&str, &str)> {
+    let mut rules = Vec::new();
+    let bytes = css.as_bytes();
+    let mut i = 0usize;
+    let mut sel_start = 0usize;
+    let mut stack: Vec<(usize, bool)> = Vec::new();
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => {
+                let sel = css[sel_start..i].trim();
+                let is_at_rule = sel.starts_with('@');
+                stack.push((i + 1, is_at_rule));
+                sel_start = i + 1;
+            }
+            b'}' => {
+                if let Some((body_start, is_at_rule)) = stack.pop() {
+                    if !is_at_rule {
+                        // Reconstruct selector right before opening `{`
+                        let prefix_start = stack.last().map(|(s, _)| *s).unwrap_or(0);
+                        let raw_header = &css[prefix_start..body_start - 1];
+                        let clean_sel = raw_header
+                            .rsplit('}')
+                            .next()
+                            .unwrap_or(raw_header)
+                            .rsplit(';')
+                            .next()
+                            .unwrap_or(raw_header)
+                            .trim();
+                        let body = css[body_start..i].trim();
+                        rules.push((clean_sel, body));
+                    }
+                    sel_start = i + 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    rules
+}
+
+fn extract_quoted_class_tokens(script_lower: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let bytes = script_lower.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\'' || b == b'"' || b == b'`' {
+            let q = b;
+            let start = i + 1;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == q {
+                    break;
+                }
+                i += 1;
+            }
+            let end = i.min(bytes.len());
+            if let Some(lit) = script_lower.get(start..end) {
+                for tok in lit.split_whitespace() {
+                    let trimmed = tok
+                        .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
+                    if !trimmed.is_empty() && !tokens.iter().any(|t| t == trimmed) {
+                        tokens.push(trimmed.to_string());
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    tokens
+}
+
+fn detect_invisible_canvas_contract_mismatch(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    if !lower.contains("<canvas") {
+        return None;
+    }
+
+    let (inline_scripts, has_external_script) = extract_inline_scripts_text(html);
+    if has_external_script {
+        return None;
+    }
+
+    let no_scripts = strip_html_tag_blocks(&lower, "<script", "</script>");
+    let no_styles = strip_html_tag_blocks(&no_scripts, "<style", "</style>");
+    let markup_only = strip_html_tag_blocks(&no_styles, "<!--", "-->");
+    if markup_only.contains("data-static=\"true\"")
+        || markup_only.contains("data-static='true'")
+        || markup_only.contains("data-webgl2=\"unavailable\"")
+        || markup_only.contains("data-webgl2='unavailable'")
+    {
+        return None;
+    }
+
+    let mut canvas_classes: Vec<String> = Vec::new();
+    let mut canvas_ids: Vec<String> = Vec::new();
+    let mut has_unhidden_canvas = false;
+    let mut inline_zero_opacity = false;
+    let mut cursor = 0usize;
+    while let Some(rel) = markup_only[cursor..].find("<canvas") {
+        let start = cursor + rel;
+        let Some(end_rel) = markup_only[start..].find('>') else {
+            break;
+        };
+        let tag = &markup_only[start..start + end_rel + 1];
+        cursor = start + end_rel + 1;
+
+        let is_hidden_attr = tag
+            .trim_end_matches('>')
+            .split_whitespace()
+            .skip(1)
+            .any(|tok| tok == "hidden" || tok.starts_with("hidden="));
+        if is_hidden_attr {
+            continue;
+        }
+        has_unhidden_canvas = true;
+
+        if let Some(style_pos) = tag.find("style=") {
+            let after = &tag[style_pos + 6..];
+            let quote = after.chars().next();
+            if matches!(quote, Some('"') | Some('\'')) {
+                let q = quote.unwrap();
+                if let Some(close_q) = after[1..].find(q) {
+                    let style_val = &after[1..1 + close_q];
+                    if css_block_sets_zero_opacity(style_val) {
+                        inline_zero_opacity = true;
+                    }
+                }
+            }
+        }
+
+        if let Some(id_pos) = tag.find("id=") {
+            let after = &tag[id_pos + 3..];
+            let quote = after.chars().next();
+            if matches!(quote, Some('"') | Some('\'')) {
+                let q = quote.unwrap();
+                if let Some(close_q) = after[1..].find(q) {
+                    let id_tok = after[1..1 + close_q].trim();
+                    if !id_tok.is_empty() && !canvas_ids.iter().any(|x| x == id_tok) {
+                        canvas_ids.push(id_tok.to_string());
+                    }
+                }
+            }
+        }
+
+        if let Some(cls_pos) = tag.find("class=") {
+            let after = &tag[cls_pos + 6..];
+            let quote = after.chars().next();
+            if matches!(quote, Some('"') | Some('\'')) {
+                let q = quote.unwrap();
+                if let Some(close_q) = after[1..].find(q) {
+                    for tok in after[1..1 + close_q].split_whitespace() {
+                        if !tok.is_empty() && !canvas_classes.iter().any(|c| c == tok) {
+                            canvas_classes.push(tok.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !has_unhidden_canvas {
+        return None;
+    }
+    if inline_zero_opacity && inline_scripts.trim().is_empty() {
+        return Some("Stage <canvas> has inline `opacity: 0` with no reveal script".into());
+    }
+
+    let raw_css = extract_style_blocks_text(html).to_ascii_lowercase();
+    let css = strip_css_block_comments(&raw_css);
+    if css.trim().is_empty() {
+        return None;
+    }
+
+    let mut base_selectors: Vec<String> = vec!["canvas".to_string()];
+    for id_tok in &canvas_ids {
+        base_selectors.push(format!("#{id_tok}"));
+    }
+    for cls in &canvas_classes {
+        base_selectors.push(format!(".{cls}"));
+    }
+
+    let mut hidden_by_rule = inline_zero_opacity;
+    let mut reveal_classes: Vec<String> = Vec::new();
+    let mut allows_data_ready_attr = false;
+
+    for (sel_lower, body_lower) in extract_css_leaf_rules(&css) {
+        let mut rule_is_base_canvas = false;
+        let mut rule_has_extra_gate = false;
+        for part in sel_lower.split(',') {
+            let p = part.trim();
+            let last_compound = p.split_whitespace().last().unwrap_or(p);
+            let touches_canvas = base_selectors.iter().any(|bs| {
+                last_compound == bs
+                    || last_compound.starts_with(&format!("{bs}."))
+                    || last_compound.starts_with(&format!("{bs}#"))
+                    || last_compound.starts_with(&format!("{bs}["))
+                    || last_compound.contains(&format!(".{}", bs.trim_start_matches('.')))
+                        && bs.starts_with('.')
+                    || last_compound.contains(&format!("#{}", bs.trim_start_matches('#')))
+                        && bs.starts_with('#')
+            });
+            if !touches_canvas {
+                continue;
+            }
+            let has_attr_gate = last_compound.contains('[');
+            // Collect modifier classes in last_compound that are NOT on the HTML <canvas> tag itself
+            let mut extra_classes: Vec<String> = Vec::new();
+            for seg in last_compound.split('.').skip(1) {
+                let cls_tok: String = seg
+                    .split('#')
+                    .next()
+                    .unwrap_or("")
+                    .split('[')
+                    .next()
+                    .unwrap_or("")
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                    .collect();
+                if !cls_tok.is_empty() && !canvas_classes.iter().any(|c| c == &cls_tok) {
+                    extra_classes.push(cls_tok);
+                }
+            }
+            if has_attr_gate || !extra_classes.is_empty() {
+                rule_has_extra_gate = true;
+                if css_block_sets_visible_opacity(body_lower) {
+                    if last_compound.contains("[data-ready")
+                        || last_compound.contains("[data-loaded")
+                    {
+                        allows_data_ready_attr = true;
+                    }
+                    for rc in extra_classes {
+                        if !reveal_classes.iter().any(|c| c == &rc) {
+                            reveal_classes.push(rc);
+                        }
+                    }
+                }
+            } else {
+                rule_is_base_canvas = true;
+            }
+        }
+
+        if rule_is_base_canvas && !rule_has_extra_gate && css_block_sets_zero_opacity(body_lower) {
+            hidden_by_rule = true;
+        }
+    }
+
+    if !hidden_by_rule || reveal_classes.is_empty() || allows_data_ready_attr {
+        return None;
+    }
+
+    let script_lower = inline_scripts.to_ascii_lowercase();
+    let quoted_tokens = extract_quoted_class_tokens(&script_lower);
+    let any_reveal_class_wired = reveal_classes
+        .iter()
+        .any(|rc| quoted_tokens.iter().any(|qt| qt == rc));
+    if !any_reveal_class_wired {
+        return Some(format!(
+            "CSS hides <canvas> (`opacity: 0`) until reveal class `.{}` sets `opacity: 1`, but <script> never adds `.{}` (CSS/JS readiness contract mismatch)",
+            reveal_classes[0], reveal_classes[0]
+        ));
+    }
+
+    None
 }
 
 fn extract_style_blocks_text(html: &str) -> String {
@@ -2269,27 +3729,44 @@ fn extract_css_var_hex_value(css_lower: &str, var_name: &str) -> Option<String> 
     }
 }
 
-fn detect_muted_token_contrast_failure(html: &str) -> Option<(&'static str, String, String, f64)> {
-    let css = extract_style_blocks_text(html);
-    if css.trim().is_empty() {
-        return None;
-    }
-    let css_lower = css.to_ascii_lowercase();
-    let bg_hex = extract_css_var_hex_value(&css_lower, "--bg-surface")
-        .or_else(|| extract_css_var_hex_value(&css_lower, "--bg-card"))
-        .or_else(|| extract_css_var_hex_value(&css_lower, "--bg-canvas"))?;
+fn find_muted_failure_in_css_block(
+    block_lower: &str,
+    fallback_bg: Option<&str>,
+) -> Option<(&'static str, String, String, f64)> {
+    let bg_hex = extract_css_var_hex_value(block_lower, "--bg-surface")
+        .or_else(|| extract_css_var_hex_value(block_lower, "--bg-card"))
+        .or_else(|| extract_css_var_hex_value(block_lower, "--bg-canvas"))
+        .or_else(|| fallback_bg.map(str::to_string))?;
     for var_name in [
         "--text-muted",
         "--text-secondary",
         "--text-tertiary",
         "--text-subtle",
     ] {
-        if let Some(fg_hex) = extract_css_var_hex_value(&css_lower, var_name) {
+        if let Some(fg_hex) = extract_css_var_hex_value(block_lower, var_name) {
             if let Ok(ratio) = contrast_ratio_hex(&fg_hex, &bg_hex) {
                 if ratio < WCAG_AA_MIN_CONTRAST {
                     return Some((var_name, fg_hex, bg_hex, ratio));
                 }
             }
+        }
+    }
+    None
+}
+
+fn detect_muted_token_contrast_failure(html: &str) -> Option<(&'static str, String, String, f64)> {
+    let css = extract_style_blocks_text(html);
+    if css.trim().is_empty() {
+        return None;
+    }
+    let css_lower = css.to_ascii_lowercase();
+    let base_css = strip_dark_css_blocks(&css_lower);
+    if let Some(hit) = find_muted_failure_in_css_block(&base_css, None) {
+        return Some(hit);
+    }
+    for (ds, de) in find_dark_css_block_ranges(&css_lower) {
+        if let Some(hit) = find_muted_failure_in_css_block(&css_lower[ds..de], None) {
+            return Some(hit);
         }
     }
     None
@@ -2629,7 +4106,7 @@ fn detect_svg_text_rect_overflow(html: &str) -> Option<(String, f64, f64)> {
                 t.x >= rx - 4.0 && t.x <= rx + rw + 4.0 && t.y >= ry - 4.0 && t.y <= ry + rh + 12.0
             }) {
                 let rect_right = rx + rw;
-                if t_right > rect_right - 2.0 || t_left < rx + 2.0 {
+                if t_right > rect_right + 1.0 || t_left < rx - 1.0 {
                     let excerpt: String = trimmed.chars().take(36).collect();
                     return Some((excerpt, t_right, rect_right));
                 }
@@ -2655,11 +4132,16 @@ fn detect_landing_ergonomics_gap(lower_html: &str) -> Option<String> {
     let section_count = lower_html.matches("<section").count();
     let is_long_landing = section_count >= 4 && lower_html.contains("<footer");
     if is_long_landing {
-        let has_sticky_header = (lower_html.contains("<header") || lower_html.contains("<nav"))
-            && (css_lower.contains("position: sticky")
-                || css_lower.contains("position:sticky")
-                || css_lower.contains("position: fixed")
-                || css_lower.contains("position:fixed"));
+        let has_sticky_pos = css_lower.contains("position: sticky")
+            || css_lower.contains("position:sticky")
+            || css_lower.contains("position: fixed")
+            || css_lower.contains("position:fixed")
+            || lower_html.contains("position: sticky")
+            || lower_html.contains("position:sticky")
+            || lower_html.contains("position: fixed")
+            || lower_html.contains("position:fixed");
+        let has_sticky_header =
+            (lower_html.contains("<header") || lower_html.contains("<nav")) && has_sticky_pos;
         if !has_sticky_header {
             return Some(
                 "Long multi-section landing page lacks a sticky `<header>`/`<nav>` navigation bar"
@@ -2769,6 +4251,99 @@ fn strip_html_tags_len(html: &str) -> usize {
     count
 }
 
+fn remove_html_blocks(html: &str, tag_name: &str) -> String {
+    let open_pat = format!("<{tag_name}");
+    let close_pat = format!("</{tag_name}>");
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::with_capacity(html.len());
+    let mut cursor = 0usize;
+    while let Some(rel_start) = lower[cursor..].find(&open_pat) {
+        let abs_start = cursor + rel_start;
+        out.push_str(&html[cursor..abs_start]);
+        if let Some(rel_end) = lower[abs_start..].find(&close_pat) {
+            cursor = abs_start + rel_end + close_pat.len();
+        } else {
+            cursor = html.len();
+            break;
+        }
+    }
+    out.push_str(&html[cursor..]);
+    out
+}
+
+/// Returns `true` if a lowercased opening HTML tag slice marks a slide root element once.
+fn tag_has_slide_marker(tag_lower: &str) -> bool {
+    let has_slide_class = ['"', '\''].into_iter().any(|q| {
+        let pat = format!("class={q}");
+        tag_lower.find(&pat).is_some_and(|pos| {
+            let start = pos + pat.len();
+            tag_lower[start..]
+                .find(q)
+                .map(|end| {
+                    tag_lower[start..start + end]
+                        .split_whitespace()
+                        .any(|tok| tok == "slide")
+                })
+                .unwrap_or(false)
+        })
+    });
+    has_slide_class || tag_lower.contains("data-slide=") || tag_lower.contains("data-cowok-slide=")
+}
+
+/// Counts distinct slide opening tags so overlapping `class="slide"` / `data-slide` attributes count once.
+fn count_distinct_slide_elements(lower_html: &str) -> usize {
+    let bytes = lower_html.as_bytes();
+    let mut cursor = 0usize;
+    let mut count = 0usize;
+    while let Some(rel_lt) = lower_html[cursor..].find('<') {
+        let lt = cursor + rel_lt;
+        let next = bytes.get(lt + 1).copied();
+        if matches!(next, Some(b'/') | Some(b'!') | Some(b'?')) {
+            cursor = lt + 1;
+            continue;
+        }
+        let mut i = lt + 1;
+        let mut quote: Option<u8> = None;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if let Some(q) = quote {
+                if b == q {
+                    quote = None;
+                }
+            } else if b == b'"' || b == b'\'' {
+                quote = Some(b);
+            } else if b == b'>' {
+                break;
+            }
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let tag_slice = &lower_html[lt..=i];
+        if tag_has_slide_marker(tag_slice) {
+            count += 1;
+        }
+        cursor = i + 1;
+    }
+    count
+}
+
+/// Strips `<style>`, `<script>`, and `<svg>` blocks before measuring slide prose copy density
+/// and divides multi-slide HTML decks by detected slide count so multi-slide decks measure per-slide density.
+fn slide_per_slide_copy_len(html: &str) -> usize {
+    let no_style = remove_html_blocks(html, "style");
+    let no_script = remove_html_blocks(&no_style, "script");
+    let no_svg = remove_html_blocks(&no_script, "svg");
+    let total_chars = strip_html_tags_len(&no_svg);
+    let lower = no_svg.to_ascii_lowercase();
+    let mut slide_count = count_distinct_slide_elements(&lower);
+    if slide_count < 2 {
+        slide_count = 1;
+    }
+    total_chars.div_ceil(slide_count)
+}
+
 fn strip_html_tags_text(fragment: &str) -> String {
     let mut in_tag = false;
     let mut out = String::with_capacity(fragment.len());
@@ -2829,7 +4404,8 @@ pub fn evaluate_geometry_rules(
     issues.extend(elements_from_point_occlusion(nodes, viewport_width));
 
     for node in nodes {
-        if !node.is_visible {
+        let is_synthetic_r47 = node.role.as_deref() == Some("r47-invisible-stage-canvas");
+        if !node.is_visible && !is_synthetic_r47 {
             continue;
         }
         if let Some(special_role) = node.role.as_deref() {
@@ -2948,7 +4524,174 @@ pub fn evaluate_geometry_rules(
                         ff_id: Some(node.ff_id.clone()),
                         bbox: Some(node.bbox),
                         deterministic_fixable: false,
-                        suggested_fix: Some("Add sticky top navigation and Back-to-top button".into()),
+                        suggested_fix: Some("Add sticky top or below-hero <nav>/<header> and Back-to-top button".into()),
+                        target_node_id: None,
+                    });
+                    continue;
+                }
+                "r46-runtime-page-error" => {
+                    let kind = node
+                        .dom_ancestors
+                        .first()
+                        .map(String::as_str)
+                        .unwrap_or("runtime");
+                    let msg = node
+                        .dom_ancestors
+                        .get(1)
+                        .map(String::as_str)
+                        .unwrap_or("Uncaught runtime page error");
+                    let loc = node
+                        .dom_ancestors
+                        .get(2)
+                        .map(String::as_str)
+                        .unwrap_or("inline");
+                    issues.push(QcIssue {
+                        id: format!("runtime-err-{viewport_width}-{}", node.ff_id),
+                        rule_id: "R46_RUNTIME_PAGE_ERROR".into(),
+                        category: "runtime".into(),
+                        severity: QcSeverity::P0,
+                        message: format!("Runtime {kind} at {loc}: {msg}"),
+                        viewport_width,
+                        ff_id: Some(node.ff_id.clone()),
+                        bbox: None,
+                        deterministic_fixable: false,
+                        suggested_fix: Some(
+                            "Resolve the uncaught JS error, unhandled promise rejection, or missing local resource (>= 404)"
+                                .into(),
+                        ),
+                        target_node_id: None,
+                    });
+                    continue;
+                }
+                "r47-invisible-stage-canvas" => {
+                    let op = node
+                        .dom_ancestors
+                        .first()
+                        .map(String::as_str)
+                        .unwrap_or("0");
+                    let data_ready = node.dom_ancestors.get(1).map(String::as_str).unwrap_or("");
+                    let class_name = node.dom_ancestors.get(2).map(String::as_str).unwrap_or("");
+                    issues.push(QcIssue {
+                        id: format!("invisible-canvas-{viewport_width}-{}", node.ff_id),
+                        rule_id: "R47_INVISIBLE_STAGE_CANVAS".into(),
+                        category: "runtime".into(),
+                        severity: QcSeverity::P0,
+                        message: format!(
+                            "Stage <canvas> '{}' ({:.0}x{:.0}px) remained invisible at computed opacity={} (class='{}', data-ready='{}') — likely CSS/JS readiness class vs data-attribute mismatch",
+                            node.ff_id,
+                            node.bbox.width,
+                            node.bbox.height,
+                            op,
+                            class_name,
+                            data_ready
+                        ),
+                        viewport_width,
+                        ff_id: Some(node.ff_id.clone()),
+                        bbox: Some(node.bbox),
+                        deterministic_fixable: false,
+                        suggested_fix: Some(
+                            "Ensure JS adds the exact CSS reveal class (e.g. canvas.classList.add('is-ready')) or match both `.is-ready` and `[data-ready=\"true\"]` in CSS, or set `hidden` / `data-static=\"true\"` on static fallback"
+                                .into(),
+                        ),
+                        target_node_id: None,
+                    });
+                    continue;
+                }
+                "r05-choreography-occlusion" => {
+                    let msg = node.dom_ancestors.first().cloned().unwrap_or_else(|| {
+                        "Element occluded or hidden during choreography seek checkpoint".to_string()
+                    });
+                    issues.push(QcIssue {
+                        id: format!("choreography-occlusion-{viewport_width}-{}", node.ff_id),
+                        rule_id: "R05_ELEMENTS_FROM_POINT_OCCLUSION".into(),
+                        category: "occlusion".into(),
+                        severity: QcSeverity::P0,
+                        message: msg,
+                        viewport_width,
+                        ff_id: Some(node.ff_id.clone()),
+                        bbox: Some(node.bbox),
+                        deterministic_fixable: false,
+                        suggested_fix: Some("Ensure key interactive targets remain unoccluded at choreography seek checkpoints 0.0, 0.5, 1.0".into()),
+                        target_node_id: None,
+                    });
+                    continue;
+                }
+                "r48-backdrop-root-trap" => {
+                    let detail = node.dom_ancestors.first().cloned().unwrap_or_else(|| {
+                        "Root/ancestor filter disables descendant backdrop-filter".to_string()
+                    });
+                    issues.push(QcIssue {
+                        id: format!("backdrop-root-trap-rt-{viewport_width}-{}", node.ff_id),
+                        rule_id: "R48_CSS_BACKDROP_ROOT_TRAP".into(),
+                        category: "runtime".into(),
+                        severity: QcSeverity::P0,
+                        message: detail,
+                        viewport_width,
+                        ff_id: Some(node.ff_id.clone()),
+                        bbox: Some(node.bbox),
+                        deterministic_fixable: true,
+                        suggested_fix: Some("Remove `filter: blur(0px)` / `will-change: filter` on backdrop ancestor wrappers".into()),
+                        target_node_id: None,
+                    });
+                    continue;
+                }
+                "r49-webgl-cleanup-fallback" => {
+                    let detail = node.dom_ancestors.first().cloned().unwrap_or_else(|| {
+                        "WebGL context budget or <cowok-*> progressive fallback violation"
+                            .to_string()
+                    });
+                    issues.push(QcIssue {
+                        id: format!("webgl-fallback-rt-{viewport_width}-{}", node.ff_id),
+                        rule_id: "R49_CANVAS_WEBGL_CLEANUP_AND_FALLBACK".into(),
+                        category: "runtime".into(),
+                        severity: QcSeverity::P0,
+                        message: detail,
+                        viewport_width,
+                        ff_id: Some(node.ff_id.clone()),
+                        bbox: Some(node.bbox),
+                        deterministic_fixable: false,
+                        suggested_fix: Some("Keep active WebGL canvases <= 2 and provide an `<img>` fallback inside `<cowok-*>`".into()),
+                        target_node_id: None,
+                    });
+                    continue;
+                }
+                "r53-reduced-motion-active" => {
+                    let detail = node
+                        .dom_ancestors
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| "Active animation continued running under prefers-reduced-motion: reduce".to_string());
+                    issues.push(QcIssue {
+                        id: format!("reduced-motion-rt-{viewport_width}-{}", node.ff_id),
+                        rule_id: "R53_REDUCED_MOTION_ACTIVE_GUARD".into(),
+                        category: "accessibility".into(),
+                        severity: QcSeverity::P1,
+                        message: detail,
+                        viewport_width,
+                        ff_id: Some(node.ff_id.clone()),
+                        bbox: Some(node.bbox),
+                        deterministic_fixable: false,
+                        suggested_fix: Some("Add `@media (prefers-reduced-motion: reduce)` resetting animation-duration/iteration-count".into()),
+                        target_node_id: None,
+                    });
+                    continue;
+                }
+                "r54-short-wide-fit" => {
+                    let detail = node.dom_ancestors.first().cloned().unwrap_or_else(|| {
+                        "Short-wide 1280x720 viewport overflow or primary hero CTA clipped"
+                            .to_string()
+                    });
+                    issues.push(QcIssue {
+                        id: format!("short-wide-rt-{viewport_width}-{}", node.ff_id),
+                        rule_id: "R54_SHORT_WIDE_VIEWPORT_FIT".into(),
+                        category: "layout".into(),
+                        severity: QcSeverity::P1,
+                        message: detail,
+                        viewport_width,
+                        ff_id: Some(node.ff_id.clone()),
+                        bbox: Some(node.bbox),
+                        deterministic_fixable: false,
+                        suggested_fix: Some("Ensure hero primary CTA is visible above 720px fold and document.scrollWidth <= 1280px".into()),
                         target_node_id: None,
                     });
                     continue;
@@ -3018,6 +4761,13 @@ pub fn evaluate_geometry_rules(
         }
 
         if node.client_width > 0.0 && node.scroll_width > node.client_width + 1.0 {
+            let lower_tag = node.tag.trim().to_ascii_lowercase();
+            let is_code_block = matches!(lower_tag.as_str(), "pre" | "code");
+            let fix_hint = if is_code_block {
+                "Add `min-width: 0; overflow-x: auto; max-width: 100%;` on `<pre>`/`<code>` and its parent CSS grid/flex container"
+            } else {
+                "Apply `min-width: 0; overflow-x: auto;` on CSS grid/flex container or `<pre>`/`<code>` child to eliminate horizontal scroll"
+            };
             issues.push(QcIssue {
                 id: format!("ovf-h-{viewport_width}-{}", node.ff_id),
                 rule_id: "R03_HORIZONTAL_OVERFLOW".into(),
@@ -3031,18 +4781,25 @@ pub fn evaluate_geometry_rules(
                 ff_id: Some(node.ff_id.clone()),
                 bbox: Some(node.bbox),
                 deterministic_fixable: false,
-                suggested_fix: Some(
-                    "Apply min-width: 0 / flex-wrap to eliminate horizontal scroll".into(),
-                ),
+                suggested_fix: Some(fix_hint.into()),
                 target_node_id: None,
             });
         }
 
         if node.bbox.right() > f64::from(viewport_width) + 1.0 {
+            let lower_tag = node.tag.trim().to_ascii_lowercase();
+            let is_code_block = matches!(lower_tag.as_str(), "pre" | "code");
             let rule_id = if target_kind == QcTargetKind::PresentationSlide {
                 "R21_SLIDE_ASPECT_RATIO_DRIFT"
             } else {
                 "R20_VIEWPORT_SWEEP_CLIPPING"
+            };
+            let fix_hint = if target_kind == QcTargetKind::PresentationSlide {
+                "Constrain max-width to 100% inside 1920x1080 slide container"
+            } else if is_code_block {
+                "Add `min-width: 0; overflow-x: auto; max-width: 100%;` on `<pre>`/`<code>` and its parent CSS grid/flex container"
+            } else {
+                "Constrain max-width to 100% and add `min-width: 0; overflow-x: auto;` inside CSS grid/flex viewport container"
             };
             issues.push(QcIssue {
                 id: format!("clip-r-{viewport_width}-{}", node.ff_id),
@@ -3063,7 +4820,7 @@ pub fn evaluate_geometry_rules(
                 ff_id: Some(node.ff_id.clone()),
                 bbox: Some(node.bbox),
                 deterministic_fixable: false,
-                suggested_fix: Some("Constrain max-width to 100% inside viewport container".into()),
+                suggested_fix: Some(fix_hint.into()),
                 target_node_id: None,
             });
         }
@@ -3465,6 +5222,104 @@ fn strip_csp_meta_tags_for_probe(html: &str) -> String {
     out
 }
 
+/// Returns `true` when `html` is a static hydrated SPA snapshot (e.g. `<div id="root">` with
+/// rendered DOM children and 0 executable `<script>` elements because external ES module bundle
+/// was excluded), allowing unwired snapshot buttons to downgrade from `P0` to `P1` advisory.
+pub fn is_static_hydrated_spa_snapshot(html: &str) -> bool {
+    use markup5ever_rcdom::{Handle, NodeData};
+
+    let lower = html.to_ascii_lowercase();
+    if has_interactive_cowok_motion_attr(&lower)
+        || lower.contains("data-cowok-tab")
+        || lower.contains("data-cowok-modal-open")
+        || lower.contains("data-cowok-accordion-trigger")
+        || lower.contains("data-cowok-billing")
+    {
+        return false;
+    }
+
+    fn has_element_child(handle: &Handle) -> bool {
+        handle
+            .children
+            .borrow()
+            .iter()
+            .any(|ch| matches!(ch.data, NodeData::Element { .. }) || has_element_child(ch))
+    }
+
+    fn collect_text(handle: &Handle, out: &mut String) {
+        if let NodeData::Text { contents } = &handle.data {
+            out.push_str(&contents.borrow());
+        }
+        for ch in handle.children.borrow().iter() {
+            collect_text(ch, out);
+        }
+    }
+
+    fn attr_val(attrs: &[html5ever::Attribute], name: &str) -> Option<String> {
+        attrs
+            .iter()
+            .find(|a| AsRef::<str>::as_ref(&a.name.local).eq_ignore_ascii_case(name))
+            .map(|a| a.value.to_string())
+    }
+
+    #[derive(Default)]
+    struct SpaState {
+        has_hydrated_root: bool,
+        executable_script_count: usize,
+        has_inline_event_handler: bool,
+    }
+
+    fn walk(handle: &Handle, st: &mut SpaState) {
+        if let NodeData::Element { name, attrs, .. } = &handle.data {
+            let tag = AsRef::<str>::as_ref(&name.local).to_ascii_lowercase();
+            let attrs_ref = attrs.borrow();
+            if attrs_ref.iter().any(|a| {
+                let k = AsRef::<str>::as_ref(&a.name.local).to_ascii_lowercase();
+                k.starts_with("on") && !a.value.trim().is_empty()
+            }) {
+                st.has_inline_event_handler = true;
+            }
+            let id_val = attr_val(&attrs_ref, "id")
+                .map(|s| s.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+            let is_spa_root_attr = matches!(id_val.as_str(), "root" | "app" | "__next" | "svelte")
+                || attr_val(&attrs_ref, "data-reactroot").is_some()
+                || attr_val(&attrs_ref, "data-v-app").is_some();
+            if is_spa_root_attr && has_element_child(handle) {
+                st.has_hydrated_root = true;
+            }
+            if tag == "script" {
+                let ty = attr_val(&attrs_ref, "type")
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .unwrap_or_default();
+                let is_non_exec_type = matches!(
+                    ty.as_str(),
+                    "application/json"
+                        | "application/ld+json"
+                        | "importmap"
+                        | "speculationrules"
+                        | "text/template"
+                );
+                let has_src = attr_val(&attrs_ref, "src").is_some_and(|s| !s.trim().is_empty());
+                let mut body = String::new();
+                collect_text(handle, &mut body);
+                let has_inline_js = !body.trim().is_empty();
+                if !is_non_exec_type && (has_src || has_inline_js) {
+                    st.executable_script_count += 1;
+                }
+            }
+        }
+        for ch in handle.children.borrow().iter() {
+            walk(ch, st);
+        }
+    }
+
+    let dom = crate::patcher::parse_html5_dom(html);
+    let mut st = SpaState::default();
+    walk(&dom.document, &mut st);
+    st.has_hydrated_root && st.executable_script_count == 0 && !st.has_inline_event_handler
+}
+
 /// Returns true when the HTML contains interactive controls worth probing in a browser.
 pub fn has_interactive_controls_in_html(html: &str) -> bool {
     let lower = html.to_ascii_lowercase();
@@ -3644,12 +5499,14 @@ impl BoundedDomExecutionProbe {
   }}
   function snapState(el) {{
     var panels = [];
-    document.querySelectorAll('[data-cowok-tab-panel],[data-cowok-panel],[data-cowok-modal],[data-cowok-accordion-panel],[data-cowok-price],[data-cowok-price-annual],[data-cowok-billing-label],[data-cowok-frame],[data-hf-frame]').forEach(function(n) {{
+    document.querySelectorAll('[data-cowok-tab-panel],[data-cowok-panel],[data-cowok-modal],[data-cowok-accordion-panel],[data-cowok-price],[data-cowok-price-annual],[data-cowok-billing-label],[data-cowok-frame],[data-hf-frame],[role="dialog"],[role="tabpanel"],dialog,[aria-live],[data-surface]').forEach(function(n) {{
       panels.push([
-        n.getAttribute('data-cowok-tab-panel') || n.getAttribute('data-cowok-panel') || n.getAttribute('data-cowok-modal') || n.getAttribute('data-cowok-accordion-panel') || n.getAttribute('data-cowok-frame') || '',
+        n.id || n.getAttribute('data-cowok-tab-panel') || n.getAttribute('data-cowok-panel') || n.getAttribute('data-cowok-modal') || n.getAttribute('data-cowok-accordion-panel') || n.getAttribute('data-cowok-frame') || n.getAttribute('role') || '',
         n.hidden ? '1' : '0',
+        n.open ? '1' : '0',
         n.getAttribute('data-open') || '',
         n.getAttribute('data-active') || '',
+        n.getAttribute('data-surface') || '',
         (n.textContent || '').trim().slice(0, 60)
       ].join(':'));
     }});
@@ -3659,6 +5516,7 @@ impl BoundedDomExecutionProbe {
       ariaSelected: el.getAttribute('aria-selected') || '',
       ariaPressed: el.getAttribute('aria-pressed') || '',
       ariaExpanded: el.getAttribute('aria-expanded') || '',
+      ariaCurrent: el.getAttribute('aria-current') || '',
       ariaNow: el.getAttribute('aria-valuenow') || '',
       dataAnnual: el.getAttribute('data-annual') || '',
       dataPlaying: el.getAttribute('data-playing') || '',
@@ -3679,6 +5537,8 @@ impl BoundedDomExecutionProbe {
     if (m) return el.tagName.toLowerCase() + '[data-cowok-motion="' + m + '"]';
     var t = el.getAttribute('data-cowok-tab');
     if (t) return '[data-cowok-tab="' + t + '"]';
+    var n = el.getAttribute('data-cowok-nav');
+    if (n) return '[data-cowok-nav="' + n + '"]';
     var b = el.getAttribute('data-cowok-billing');
     if (b) return '[data-cowok-billing="' + b + '"]';
     var a = el.getAttribute('data-cowok-accordion-trigger');
@@ -3690,6 +5550,7 @@ impl BoundedDomExecutionProbe {
   function kindFor(el) {{
     return el.getAttribute('data-cowok-motion')
       || (el.hasAttribute('data-cowok-tab') ? 'tabs' : '')
+      || (el.hasAttribute('data-cowok-nav') ? 'nav' : '')
       || (el.hasAttribute('data-cowok-modal-open') ? 'modal-open' : '')
       || (el.hasAttribute('data-cowok-modal-close') ? 'modal-close' : '')
       || (el.hasAttribute('data-cowok-accordion-trigger') ? 'accordion' : '')
@@ -3697,9 +5558,21 @@ impl BoundedDomExecutionProbe {
       || el.getAttribute('role')
       || el.tagName.toLowerCase();
   }}
+  function controlGroupFor(el) {{
+    if (!el || !el.closest) return null;
+    return el.closest('[data-cowok-motion="tabs"]')
+      || el.closest('[data-cowok-motion="pricing-toggle"]')
+      || el.closest('[role="tablist"]')
+      || (el.hasAttribute('data-cowok-nav') ? el.closest('nav,header,aside') : null)
+      || ((el.hasAttribute('aria-pressed') && el.parentElement && el.parentElement.querySelectorAll('[aria-pressed]').length > 1) ? el.parentElement : null);
+  }}
   function isInitiallyActiveControl(el) {{
     if (el.hasAttribute('data-cowok-billing') && el.getAttribute('aria-pressed') === 'true') return true;
     if (el.hasAttribute('data-cowok-tab') && el.getAttribute('aria-selected') === 'true') return true;
+    if (el.hasAttribute('data-cowok-nav') && el.getAttribute('aria-current') === 'page') return true;
+    if (el.getAttribute('aria-selected') === 'true') return true;
+    if (el.getAttribute('aria-current') === 'page' || el.getAttribute('aria-current') === 'true') return true;
+    if (el.getAttribute('aria-pressed') === 'true' && el.parentElement && el.parentElement.querySelector('[aria-pressed="false"]')) return true;
     var li = linkedToggleInput(el);
     if (li && li.type === 'radio' && li.checked) return true;
     return false;
@@ -3707,12 +5580,17 @@ impl BoundedDomExecutionProbe {
   var inactiveCandidates = [];
   var activeCandidates = [];
   var seen = [];
-  var rawList = document.querySelectorAll('[data-cowok-tab],[data-cowok-accordion-trigger],[data-cowok-billing],[data-cowok-motion="pricing-toggle"],[data-cowok-modal-open],[data-cowok-motion="modal-open"],[data-cowok-motion="hyperframes-play"],[data-cowok-motion="hyperframes-scrubber"],[role="slider"],button:not([disabled]),label[for]');
+  var rawList = document.querySelectorAll('[data-cowok-tab],[data-cowok-nav],[data-cowok-accordion-trigger],[data-cowok-billing],[data-cowok-motion="pricing-toggle"],[data-cowok-modal-open],[data-cowok-motion="modal-open"],[data-cowok-motion="hyperframes-play"],[data-cowok-motion="hyperframes-scrubber"],[role="slider"],button:not([disabled]),label[for]');
   for (var i = 0; i < rawList.length; i++) {{
     var cand = rawList[i];
     if (seen.indexOf(cand) !== -1) continue;
     if (cand.tagName === 'LABEL' && !linkedToggleInput(cand)) continue;
     if (cand.closest && cand.closest('[data-cowok-modal]:not([data-open="true"])')) continue;
+    if (cand.hidden || (cand.closest && cand.closest('[hidden]'))) continue;
+    try {{
+      var candSt = window.getComputedStyle(cand);
+      if (candSt && (candSt.display === 'none' || candSt.visibility === 'hidden')) continue;
+    }} catch (_) {{}}
     var candMotion = (cand.getAttribute('data-cowok-motion') || '').trim().toLowerCase();
     if (candMotion === 'pricing-toggle' && cand.querySelector('[data-cowok-billing]')) continue;
     seen.push(cand);
@@ -3724,6 +5602,14 @@ impl BoundedDomExecutionProbe {
   var obs = [];
   for (var j = 0; j < candidates.length; j++) {{
     var el = candidates[j];
+    var modalTargetId = el.getAttribute('data-cowok-modal-open') || ((el.getAttribute('data-cowok-motion') || '') === 'modal-open' ? el.getAttribute('data-cowok-target') : '');
+    if (modalTargetId) {{
+      var existingModal = document.querySelector('[data-cowok-modal="' + modalTargetId.trim() + '"]');
+      if (existingModal) {{
+        existingModal.hidden = true;
+        existingModal.removeAttribute('data-open');
+      }}
+    }}
     var initiallyActive = isInitiallyActiveControl(el);
     var before = snapState(el);
     var beforeObj = JSON.parse(before);
@@ -3741,6 +5627,7 @@ impl BoundedDomExecutionProbe {
       beforeObj.ariaSelected !== afterObj.ariaSelected ||
       beforeObj.ariaPressed !== afterObj.ariaPressed ||
       beforeObj.ariaExpanded !== afterObj.ariaExpanded ||
+      beforeObj.ariaCurrent !== afterObj.ariaCurrent ||
       beforeObj.ariaNow !== afterObj.ariaNow ||
       beforeObj.dataAnnual !== afterObj.dataAnnual ||
       beforeObj.dataPlaying !== afterObj.dataPlaying ||
@@ -3754,14 +5641,21 @@ impl BoundedDomExecutionProbe {
       beforeObj.op !== afterObj.op;
     var transitioned = ariaOrDomChanged || (!reducedActive && visualStyleChanged);
     if (!transitioned && initiallyActive) {{
-      var group = el.closest && (el.closest('[data-cowok-motion="tabs"]') || el.closest('[data-cowok-motion="pricing-toggle"]'));
+      var group = controlGroupFor(el);
       var runtimeMounted = document.documentElement.getAttribute('data-cowok-motion-js') === '1';
-      if (group && runtimeMounted) {{
+      if (group) {{
         var siblingTransitioned = obs.some(function(prev) {{
           return prev.transitioned && prev.groupEl === group;
         }});
-        var siblingCount = group.querySelectorAll(el.hasAttribute('data-cowok-tab') ? '[data-cowok-tab]' : '[data-cowok-billing]').length;
-        if (siblingTransitioned || siblingCount <= 1) {{
+        var sibSel = el.hasAttribute('data-cowok-tab')
+          ? '[data-cowok-tab]'
+          : (el.hasAttribute('data-cowok-nav')
+              ? '[data-cowok-nav]'
+              : (el.hasAttribute('data-cowok-billing')
+                  ? '[data-cowok-billing]'
+                  : (el.getAttribute('role') === 'tab' ? '[role="tab"]' : '[aria-pressed]')));
+        var siblingCount = group.querySelectorAll(sibSel).length;
+        if (siblingTransitioned || (runtimeMounted && siblingCount <= 1)) {{
           ariaOrDomChanged = true;
           transitioned = true;
         }}
@@ -3775,7 +5669,7 @@ impl BoundedDomExecutionProbe {
       visualStyleChanged: visualStyleChanged,
       reducedMotionActive: reducedActive,
       navigationIntercepted: navIntercepted,
-      groupEl: (el.closest && (el.closest('[data-cowok-motion="tabs"]') || el.closest('[data-cowok-motion="pricing-toggle"]'))) || null
+      groupEl: controlGroupFor(el)
     }});
   }}
   var serializedObs = obs.map(function(o) {{
@@ -4151,11 +6045,28 @@ pub struct QcCompiledRuleMeta {
     pub effective_severity: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QcPromotedPatternRule {
+    pub pattern_slug: String,
+    pub title: String,
+    #[serde(default)]
+    pub applies_to: Vec<String>,
+    #[serde(default)]
+    pub spec_excerpt: String,
+    #[serde(default)]
+    pub provenance: String,
+}
+
 /// Wire-compatible projection of `CompiledProjectSpecContract` deserialized from
 /// `VisualQcEvalInput.constraints_json` for Layer-2 Dynamic QC (`R31..R36`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpecCompiledQcContract {
+    #[serde(default)]
+    pub deliverable_kind: Option<String>,
+    #[serde(default)]
+    pub capsule_id: Option<String>,
     #[serde(default)]
     pub declared_modes: Vec<QcDeclaredMode>,
     #[serde(default)]
@@ -4170,6 +6081,8 @@ pub struct SpecCompiledQcContract {
     pub required_data_fields: Vec<String>,
     #[serde(default)]
     pub interaction_contract: QcInteractionContract,
+    #[serde(default)]
+    pub promoted_patterns: Vec<QcPromotedPatternRule>,
     #[serde(default)]
     pub active_waivers: Vec<QcActiveDesignWaiver>,
     #[serde(default)]
@@ -4274,47 +6187,124 @@ fn find_matching_active_waiver<'a>(
     })
 }
 
+fn str_contains_css_hex(s: &str) -> bool {
+    let mut cursor = 0usize;
+    while let Some(rel) = s[cursor..].find('#') {
+        let hash_idx = cursor + rel;
+        let is_url_ref = s[..hash_idx].trim_end().ends_with("url(");
+        let tail = &s[hash_idx + 1..];
+        let hex_len = tail.bytes().take_while(|b| b.is_ascii_hexdigit()).count();
+        let next_ok = tail
+            .as_bytes()
+            .get(hex_len)
+            .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'_' && *b != b'-');
+        if !is_url_ref && next_ok && (hex_len == 3 || hex_len == 6 || hex_len == 8) {
+            return true;
+        }
+        cursor = hash_idx + 1;
+    }
+    false
+}
+
 fn html_contains_raw_inline_hex(html: &str) -> bool {
     let lower = html.to_ascii_lowercase();
     let bytes = lower.as_bytes();
-    let mut cursor = 0usize;
-    while let Some(rel) = lower[cursor..].find("style=") {
-        let start = cursor + rel + 6;
-        let quote = bytes.get(start).copied().unwrap_or(b'"');
-        if quote == b'"' || quote == b'\'' {
-            if let Some(end_rel) = lower[start + 1..].find(quote as char) {
-                let style_body = &lower[start + 1..start + 1 + end_rel];
-                if let Some(hash_idx) = style_body.find('#') {
-                    let tail = &style_body[hash_idx + 1..];
-                    let hex_len = tail.bytes().take_while(|b| b.is_ascii_hexdigit()).count();
-                    if hex_len == 3 || hex_len == 6 || hex_len == 8 {
+    for attr in ["style=", "fill=", "stroke=", "stop-color="] {
+        let mut cursor = 0usize;
+        while let Some(rel) = lower[cursor..].find(attr) {
+            let attr_pos = cursor + rel;
+            let boundary_ok = attr_pos == 0 || bytes[attr_pos - 1].is_ascii_whitespace();
+            let start = attr_pos + attr.len();
+            let quote = bytes.get(start).copied().unwrap_or(0);
+            if boundary_ok && (quote == b'"' || quote == b'\'') {
+                if let Some(end_rel) = lower[start + 1..].find(quote as char) {
+                    let body = &lower[start + 1..start + 1 + end_rel];
+                    if str_contains_css_hex(body) {
                         return true;
                     }
+                    cursor = start + 1 + end_rel + 1;
+                    continue;
                 }
-                cursor = start + 1 + end_rel + 1;
-                continue;
+            }
+            cursor = start + 1;
+        }
+    }
+    let css = strip_css_block_comments(&extract_style_blocks_text(&lower));
+    for chunk in css.split(['{', '}', ';']) {
+        if let Some((prop, val)) = chunk.split_once(':') {
+            if !prop.trim().starts_with("--") && str_contains_css_hex(val) {
+                return true;
             }
         }
-        cursor = start + 1;
+    }
+    false
+}
+
+fn is_tailwind_utility_token(tok: &str, token_count: usize) -> bool {
+    if tok.starts_with("bg-")
+        || tok.starts_with("text-")
+        || tok.starts_with("dark:")
+        || tok.starts_with("hover:")
+        || tok.starts_with("focus:")
+        || tok.starts_with("sm:")
+        || tok.starts_with("md:")
+        || tok.starts_with("lg:")
+        || tok.starts_with("xl:")
+        || tok.starts_with("rounded-")
+        || tok.starts_with("shadow-")
+        || tok.starts_with("border-")
+        || tok.starts_with("grid-cols-")
+        || tok.starts_with("grid-rows-")
+        || tok.starts_with("items-")
+        || tok.starts_with("justify-")
+        || tok.starts_with("font-")
+        || tok.starts_with("tracking-")
+        || tok.starts_with("leading-")
+        || tok.starts_with("space-x-")
+        || tok.starts_with("space-y-")
+        || tok == "grid"
+        || (tok == "flex" && token_count > 1)
+    {
+        return true;
+    }
+    for prefix in [
+        "p-", "px-", "py-", "pt-", "pb-", "pl-", "pr-", "m-", "mx-", "my-", "mt-", "mb-", "ml-",
+        "mr-", "gap-", "w-", "h-", "min-w-", "min-h-", "max-w-", "max-h-",
+    ] {
+        if let Some(rest) = tok.strip_prefix(prefix) {
+            if rest.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                || matches!(rest, "px" | "auto" | "full" | "screen")
+            {
+                return true;
+            }
+        }
     }
     false
 }
 
 fn html_contains_tailwind_utility_classes(html: &str) -> bool {
     let lower = html.to_ascii_lowercase();
-    for pat in [
-        "class=\"bg-",
-        "class=\"text-",
-        "class=\"flex ",
-        " bg-slate-",
-        " text-gray-",
-        " px-4 ",
-        " py-2 ",
-        " dark:",
-    ] {
-        if lower.contains(pat) {
-            return true;
+    let bytes = lower.as_bytes();
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("class=") {
+        let start = cursor + rel + 6;
+        let boundary_ok = cursor + rel == 0 || bytes[cursor + rel - 1].is_ascii_whitespace();
+        let quote = bytes.get(start).copied().unwrap_or(0);
+        if boundary_ok && (quote == b'"' || quote == b'\'') {
+            if let Some(end_rel) = lower[start + 1..].find(quote as char) {
+                let class_body = &lower[start + 1..start + 1 + end_rel];
+                let tokens: Vec<&str> = class_body.split_ascii_whitespace().collect();
+                if tokens
+                    .iter()
+                    .any(|tok| is_tailwind_utility_token(tok, tokens.len()))
+                {
+                    return true;
+                }
+                cursor = start + 1 + end_rel + 1;
+                continue;
+            }
         }
+        cursor = start + 1;
     }
     false
 }
@@ -4566,8 +6556,53 @@ pub fn evaluate_layer2_spec_compiled_rules(
         }
     }
 
-    // R33: Typography & Component Registry Parity (04_DESIGN_TOKENS.md + 07_COMPONENT_REGISTRY.md)
+    // R33: Typography & Component / Promoted Pattern Library Registry Parity (DESIGN_TOKENS.md + PATTERN_LIBRARY.md)
     let r33_prov = rule_provenance(contract, "R33");
+    let active_kind = contract
+        .deliverable_kind
+        .as_deref()
+        .map(str::to_ascii_lowercase);
+    for pat in &contract.promoted_patterns {
+        let matches_kind = pat.applies_to.is_empty()
+            || pat.applies_to.iter().any(|k| {
+                let norm = k.trim().to_ascii_lowercase();
+                norm == "all"
+                    || active_kind
+                        .as_deref()
+                        .is_some_and(|ak| norm == ak || (ak == "website" && norm == "web"))
+            });
+        if !matches_kind {
+            continue;
+        }
+        let slug_lower = pat.pattern_slug.trim().to_ascii_lowercase();
+        if !slug_lower.is_empty() && !lower.contains(&slug_lower) {
+            let eff_prov = if pat.provenance.is_empty() {
+                r33_prov
+            } else {
+                pat.provenance.as_str()
+            };
+            ctx.record_violation(
+                "R33",
+                "R33_TYPOGRAPHY_AND_COMPONENT_REGISTRY",
+                None,
+                Some(&pat.pattern_slug),
+                eff_prov,
+                format!(
+                    "Promoted pattern '{}' ({}) declared in PATTERN_LIBRARY.md is missing from deliverable '{}'",
+                    pat.title, pat.pattern_slug, screen_id
+                ),
+                "Apply promoted pattern marker/implementation or demote pattern to Reference in PATTERN_LIBRARY.md",
+            );
+        } else {
+            ctx.record_pass(
+                "R33",
+                None,
+                Some(&pat.pattern_slug),
+                r33_prov,
+                format!("Promoted pattern '{}' verified", pat.pattern_slug),
+            );
+        }
+    }
     if let Some(ref icon_lib) = contract.semantic_token_contract.icon_library {
         if lower.contains("<svg")
             && icon_lib.eq_ignore_ascii_case("BrandIcon")
@@ -4639,15 +6674,42 @@ pub fn evaluate_layer2_spec_compiled_rules(
         }
     }
 
-    // R35: Interaction State & Multi-FX Contract (08_INTERACTION_STATES.md + V42)
+    // R35: Interaction State & Multi-FX Contract (08_INTERACTION_STATES.md + V42 + Story 17.5 <cowok-*>)
     let r35_prov = rule_provenance(contract, "R35");
+    let has_cowok_fx_elements = [
+        "<cowok-glass",
+        "<cowok-ascii",
+        "<cowok-relight",
+        "<cowok-cutout",
+        "<cowok-morph",
+        "<cowok-shimmer",
+        "<cowok-parallax",
+    ]
+    .iter()
+    .any(|t| lower.contains(t));
+    let missing_seek_hook = has_cowok_fx_elements
+        && (!lower.contains("__cowokseekprogress") && !lower.contains("__cowokseektime"));
     let missing_fx: Vec<&String> = contract
         .interaction_contract
         .registered_fx_kinds
         .iter()
         .filter(|fx| !lower.contains(&fx.to_ascii_lowercase()))
         .collect();
-    if !missing_fx.is_empty() && !contract.interaction_contract.registered_fx_kinds.is_empty() {
+    if missing_seek_hook {
+        ctx.record_violation(
+            "R35",
+            "R35_INTERACTION_STATE_AND_MOTION_CONTRACT",
+            None,
+            Some("ff-cowok-fx-hooks"),
+            r35_prov,
+            format!(
+                "Progressive <cowok-*> FX element in screen '{screen_id}' lacks deterministic __cowokSeekProgress / __cowokSeekTime runtime hook"
+            ),
+            "Include build_cowok_fx_runtime_js() so Visual QC can scrub choreography deterministically",
+        );
+    } else if !missing_fx.is_empty()
+        && !contract.interaction_contract.registered_fx_kinds.is_empty()
+    {
         ctx.record_violation(
             "R35",
             "R35_INTERACTION_STATE_AND_MOTION_CONTRACT",
@@ -4675,18 +6737,25 @@ pub fn evaluate_layer2_spec_compiled_rules(
         );
     }
 
-    // R36: View-State & FE Data Contract Parity (08_INTERACTION_STATES.md + 06_DATA_CONTRACT.md)
+    // R36: View-State & FE Data Contract Parity (CRAFT_AND_INTERACTION.md + DATA_CONTRACT.md)
+    // Deck deliverables do NOT enforce App 4-substates when required_view_states is empty.
     let r36_prov = rule_provenance(contract, "R36");
+    let is_deck_kind = contract
+        .deliverable_kind
+        .as_deref()
+        .is_some_and(|k| k.eq_ignore_ascii_case("deck"));
     let mut required_states: Vec<String> = Vec::new();
     let mut seen_states: HashSet<String> = HashSet::new();
-    for st in contract
-        .required_view_states
-        .iter()
-        .chain(contract.interaction_contract.required_view_states.iter())
-    {
-        let trimmed = st.trim();
-        if !trimmed.is_empty() && seen_states.insert(trimmed.to_ascii_lowercase()) {
-            required_states.push(trimmed.to_string());
+    if !is_deck_kind {
+        for st in contract
+            .required_view_states
+            .iter()
+            .chain(contract.interaction_contract.required_view_states.iter())
+        {
+            let trimmed = st.trim();
+            if !trimmed.is_empty() && seen_states.insert(trimmed.to_ascii_lowercase()) {
+                required_states.push(trimmed.to_string());
+            }
         }
     }
 
@@ -5516,23 +7585,58 @@ impl PooledCdpEvaluator {
             .and_then(|b| b.clone())
             .filter(|p| Path::new(p.trim()).exists());
 
-        if cdp_ready && input.geometry_nodes.is_empty() && !input.html.trim().is_empty() {
+        if cdp_ready && !input.html.trim().is_empty() {
             if let Some(ref bin) = chrome_bin_opt {
                 let mut capture_vps = vec![*viewports.first().unwrap_or(&1440)];
-                if let Some(&mobile_vp) = viewports.iter().find(|&&v| v <= 480) {
-                    if !capture_vps.contains(&mobile_vp) {
-                        capture_vps.push(mobile_vp);
+                if viewports.contains(&1280) && !capture_vps.contains(&1280) {
+                    capture_vps.push(1280);
+                }
+                if input.geometry_nodes.is_empty() {
+                    if let Some(&mobile_vp) = viewports.iter().find(|&&v| v <= 480) {
+                        if !capture_vps.contains(&mobile_vp) {
+                            capture_vps.push(mobile_vp);
+                        }
                     }
                 }
                 for vp in capture_vps {
-                    if let Ok(captured) = capture_dom_geometry_with_chromium(bin, &input.html, vp) {
-                        if !captured.is_empty() {
-                            browser_geometry_captured = true;
-                            issues.extend(evaluate_geometry_rules(
-                                &captured,
-                                input.target_kind,
-                                vp,
-                            ));
+                    if let Ok(captured) = capture_dom_geometry_with_chromium_opts(
+                        bin,
+                        &input.html,
+                        vp,
+                        probe_reduced_motion,
+                    ) {
+                        if input.geometry_nodes.is_empty() {
+                            if !captured.is_empty() {
+                                browser_geometry_captured = true;
+                                issues.extend(evaluate_geometry_rules(
+                                    &captured,
+                                    input.target_kind,
+                                    vp,
+                                ));
+                            }
+                        } else {
+                            let runtime_only: Vec<_> = captured
+                                .into_iter()
+                                .filter(|n| {
+                                    matches!(
+                                        n.role.as_deref(),
+                                        Some("r46-runtime-page-error")
+                                            | Some("r47-invisible-stage-canvas")
+                                            | Some("r05-choreography-occlusion")
+                                            | Some("r48-backdrop-root-trap")
+                                            | Some("r49-webgl-cleanup-fallback")
+                                            | Some("r53-reduced-motion-active")
+                                            | Some("r54-short-wide-fit")
+                                    )
+                                })
+                                .collect();
+                            if !runtime_only.is_empty() {
+                                issues.extend(evaluate_geometry_rules(
+                                    &runtime_only,
+                                    input.target_kind,
+                                    vp,
+                                ));
+                            }
                         }
                     }
                 }
@@ -5604,26 +7708,57 @@ impl PooledCdpEvaluator {
             BoundedDomExecutionProbe::unverified_no_browser(&input.html, probe_reduced_motion)
         };
 
+        let spa_static_snapshot = is_static_hydrated_spa_snapshot(&input.html);
         let primary_vp = *viewports.first().unwrap_or(&1440);
         for (idx, defect) in interactive_qc.defects.iter().enumerate() {
-            let rule_id = match defect.code {
+            let (rule_id, severity, msg) = match defect.code {
                 InteractiveControlDefectCode::DeadInteractiveControl => {
-                    "R27_DEAD_INTERACTIVE_CONTROL"
+                    let sev = if spa_static_snapshot {
+                        QcSeverity::P1
+                    } else {
+                        QcSeverity::P0
+                    };
+                    let suffix = if spa_static_snapshot {
+                        " (advisory: static hydrated SPA snapshot with 0 executable <script> elements)"
+                    } else {
+                        ""
+                    };
+                    (
+                        "R27_DEAD_INTERACTIVE_CONTROL",
+                        sev,
+                        format!(
+                            "{:?} on '{}' ({}): {}{}",
+                            defect.code,
+                            defect.selector,
+                            defect.control_kind,
+                            defect.remediation_hint,
+                            suffix
+                        ),
+                    )
                 }
-                InteractiveControlDefectCode::UnpairedTarget => "R28_UNPAIRED_INTERACTIVE_TARGET",
-                InteractiveControlDefectCode::MissingReducedMotionA11y => {
-                    "R29_MISSING_REDUCED_MOTION_A11Y"
-                }
+                InteractiveControlDefectCode::UnpairedTarget => (
+                    "R28_UNPAIRED_INTERACTIVE_TARGET",
+                    QcSeverity::P0,
+                    format!(
+                        "{:?} on '{}' ({}): {}",
+                        defect.code, defect.selector, defect.control_kind, defect.remediation_hint
+                    ),
+                ),
+                InteractiveControlDefectCode::MissingReducedMotionA11y => (
+                    "R29_MISSING_REDUCED_MOTION_A11Y",
+                    QcSeverity::P0,
+                    format!(
+                        "{:?} on '{}' ({}): {}",
+                        defect.code, defect.selector, defect.control_kind, defect.remediation_hint
+                    ),
+                ),
             };
             issues.push(QcIssue {
                 id: format!("iqc-{primary_vp}-{idx}"),
                 rule_id: rule_id.into(),
                 category: "interactive".into(),
-                severity: QcSeverity::P0,
-                message: format!(
-                    "{:?} on '{}' ({}): {}",
-                    defect.code, defect.selector, defect.control_kind, defect.remediation_hint
-                ),
+                severity,
+                message: msg,
                 viewport_width: primary_vp,
                 ff_id: None,
                 bbox: None,
@@ -5713,7 +7848,8 @@ impl PooledCdpEvaluator {
             || interactive_probe_ran_live;
         let browser_verified = cdp_ready && has_browser_frames;
         let interactive_fail_closed = !interactive_qc.linter_passed
-            || interactive_qc.probe_status == DomProbeStatus::FailedDeadControl;
+            || (!spa_static_snapshot
+                && interactive_qc.probe_status == DomProbeStatus::FailedDeadControl);
 
         let (verdict, used_fallback, fallback_mode) = if interactive_fail_closed {
             self.record_worker_healthy();
@@ -5948,53 +8084,545 @@ pub fn discover_local_chromium_binary() -> Option<String> {
     None
 }
 
+fn inject_early_error_capture_script(html: &str, capture_script: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("<head") {
+        let pos = cursor + rel;
+        let next_ch = lower.as_bytes().get(pos + 5).copied();
+        if matches!(
+            next_ch,
+            Some(b'>') | Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r')
+        ) {
+            if let Some(gt_rel) = lower[pos..].find('>') {
+                let insert_at = pos + gt_rel + 1;
+                return format!(
+                    "{}\n{capture_script}\n{}",
+                    &html[..insert_at],
+                    &html[insert_at..]
+                );
+            }
+        }
+        cursor = pos + 5;
+    }
+    if let Some(body_idx) = lower.find("<body") {
+        return format!(
+            "{}\n{capture_script}\n{}",
+            &html[..body_idx],
+            &html[body_idx..]
+        );
+    }
+    format!("{capture_script}\n{html}")
+}
+
 /// Captures real DOM bounding-box and computed-style geometry via headless Chromium (`--dump-dom`).
 pub fn capture_dom_geometry_with_chromium(
     chrome_bin: &str,
     html: &str,
     viewport_width: u32,
 ) -> Result<Vec<DomGeometryNode>, String> {
+    capture_dom_geometry_with_chromium_opts(chrome_bin, html, viewport_width, false)
+}
+
+pub fn capture_dom_geometry_with_chromium_opts(
+    chrome_bin: &str,
+    html: &str,
+    viewport_width: u32,
+    force_reduced_motion: bool,
+) -> Result<Vec<DomGeometryNode>, String> {
     if !Path::new(chrome_bin).exists() {
         return Err(format!(
             "CHROMIUM_LAUNCH_FAILED: Binary not found at {chrome_bin}"
         ));
     }
-    let measure_script = format!(
-        r##"<script>
-(function(){{
-  try {{
-    var targetVp = {vp};
-    if (document.documentElement && window.innerWidth > targetVp) {{
+    let early_error_script = r##"<script data-cowok-error-capture="true">
+(function(){
+  if (window.__cowokRuntimeErrors) return;
+  var errs = window.__cowokRuntimeErrors = [];
+  function isLocalUrl(u) {
+    if (!u) return false;
+    var s = String(u).trim();
+    var sl = s.toLowerCase();
+    if (!sl || sl.indexOf('data:') === 0 || sl.indexOf('blob:') === 0 || sl.indexOf('about:') === 0 || sl.indexOf('//') === 0) return false;
+    if (sl.indexOf('file://') === 0 || sl.indexOf('/') === 0 || sl.indexOf('./') === 0 || sl.indexOf('../') === 0) return true;
+    if (/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(s)) return true;
+    return !/^[a-z][a-z0-9+.-]*:/i.test(s);
+  }
+  window.__cowokIsLocalUrl = isLocalUrl;
+  window.addEventListener('error', function(ev) {
+    try {
+      var t = ev && ev.target;
+      if (t && t !== window && t.tagName) {
+        var tag = String(t.tagName).toLowerCase();
+        if (tag === 'link') {
+          var rel = String(t.getAttribute && t.getAttribute('rel') || '').toLowerCase();
+          if (rel.indexOf('icon') !== -1) return;
+        }
+        var src = t.currentSrc || t.src || t.href || '';
+        if (isLocalUrl(src)) {
+          errs.push({
+            kind: 'resource',
+            message: 'Failed to load local resource <' + tag + '>: ' + src,
+            location: String(src)
+          });
+        }
+        return;
+      }
+      var msg = (ev && ev.message) ? String(ev.message) : 'Uncaught runtime error';
+      var fn = (ev && ev.filename) ? String(ev.filename) : 'inline';
+      var loc = fn + (ev && ev.lineno ? (':' + ev.lineno + (ev.colno ? ':' + ev.colno : '')) : '');
+      errs.push({ kind: 'error', message: msg, location: loc });
+    } catch (_) {}
+  }, true);
+  window.addEventListener('unhandledrejection', function(ev) {
+    try {
+      var r = ev ? ev.reason : null;
+      var msg = r ? (r.message ? String(r.message) : String(r)) : 'Unhandled promise rejection';
+      errs.push({ kind: 'unhandledrejection', message: msg, location: 'unhandledrejection' });
+    } catch (_) {}
+  });
+  if (typeof window.fetch === 'function') {
+    var origFetch = window.fetch;
+    window.fetch = function(input) {
+      var urlStr = typeof input === 'string'
+        ? input
+        : (typeof URL !== 'undefined' && input instanceof URL
+          ? input.href
+          : (input && (input.url || input.href) ? String(input.url || input.href) : ''));
+      return origFetch.apply(this, arguments).then(function(resp) {
+        try {
+          if (resp && resp.status >= 404 && isLocalUrl(resp.url || urlStr)) {
+            errs.push({
+              kind: 'http-resource',
+              message: 'HTTP ' + resp.status + ' on local resource: ' + (resp.url || urlStr),
+              location: String(resp.url || urlStr)
+            });
+          }
+        } catch (_) {}
+        return resp;
+      }, function(err) {
+        try {
+          if (isLocalUrl(urlStr)) {
+            errs.push({
+              kind: 'http-resource',
+              message: 'Local fetch failed (' + (err && err.message ? err.message : String(err)) + '): ' + urlStr,
+              location: String(urlStr)
+            });
+          }
+        } catch (_) {}
+        throw err;
+      });
+    };
+  }
+})();
+</script>"##;
+
+    let measure_script_template = r##"<script>
+(function(){
+  try {
+    var targetVp = __TARGET_VP__;
+    if (document.documentElement && window.innerWidth > targetVp) {
       document.documentElement.style.width = targetVp + 'px';
       document.documentElement.style.maxWidth = targetVp + 'px';
-    }}
-    function rgbToHex(val) {{
+    }
+    var _colorCtx = null;
+    try {
+      var _probeCanvas = document.createElement('canvas');
+      _probeCanvas.width = 1;
+      _probeCanvas.height = 1;
+      _colorCtx = _probeCanvas.getContext('2d', { willReadFrequently: true });
+    } catch (_) {}
+    function parseRgba(val) {
       if (!val) return null;
-      var m = String(val).match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?/i);
-      if (!m) return null;
-      if (m[4] !== undefined && parseFloat(m[4]) === 0) return null;
-      var h = function(n){{ var s = Math.max(0, Math.min(255, parseInt(n, 10) || 0)).toString(16); return s.length < 2 ? '0' + s : s; }};
-      return ('#' + h(m[1]) + h(m[2]) + h(m[3])).toUpperCase();
-    }}
-    var els = document.querySelectorAll('[data-ff-id],header,nav,main,section,article,aside,footer,h1,h2,h3,p,a,button,input,select,textarea,table,.app-shell,.table-container');
+      var trimmed = String(val).trim();
+      if (!trimmed || trimmed === 'transparent' || trimmed === 'none') return null;
+      var m = trimmed.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/i);
+      if (m) {
+        var a = m[4] !== undefined ? Math.max(0, Math.min(1, parseFloat(m[4]))) : 1.0;
+        if (a <= 0.001) return null;
+        return [parseInt(m[1], 10) || 0, parseInt(m[2], 10) || 0, parseInt(m[3], 10) || 0, a];
+      }
+      if (_colorCtx) {
+        try {
+          _colorCtx.clearRect(0, 0, 1, 1);
+          _colorCtx.fillStyle = 'rgba(1, 2, 3, 0)';
+          _colorCtx.fillStyle = trimmed;
+          var sentinelHit = _colorCtx.fillStyle === 'rgba(1, 2, 3, 0)' &&
+            !/rgba?\(\s*1[\s,]+2[\s,]+3/i.test(trimmed);
+          if (!sentinelHit) {
+            _colorCtx.fillRect(0, 0, 1, 1);
+            var px = _colorCtx.getImageData(0, 0, 1, 1).data;
+            var pa = px[3] / 255;
+            if (pa <= 0.001) return null;
+            return [px[0], px[1], px[2], pa];
+          }
+        } catch (_) {}
+      }
+      return null;
+    }
+    function parseStopRgbaAllowZero(val) {
+      var trimmed = String(val || '').trim();
+      if (!trimmed) return null;
+      if (/^transparent$/i.test(trimmed)) return [0, 0, 0, 0];
+      var m = trimmed.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/i);
+      if (m) {
+        var a = m[4] !== undefined ? Math.max(0, Math.min(1, parseFloat(m[4]))) : 1.0;
+        return [parseInt(m[1], 10) || 0, parseInt(m[2], 10) || 0, parseInt(m[3], 10) || 0, a];
+      }
+      var c = parseRgba(trimmed);
+      if (c) return c;
+      if (/^(?:rgba?|hsla?|oklch|oklab|lab|lch|color)\(/i.test(trimmed)) {
+        return [0, 0, 0, 0];
+      }
+      return null;
+    }
+    function toHexRgb(r, g, b) {
+      var h = function(n){ var s = Math.max(0, Math.min(255, Math.round(n))).toString(16); return s.length < 2 ? '0' + s : s; };
+      return ('#' + h(r) + h(g) + h(b)).toUpperCase();
+    }
+    function rgbToHex(val) {
+      var c = parseRgba(val);
+      return c ? toHexRgb(c[0], c[1], c[2]) : null;
+    }
+    function relLuminance(c) {
+      var ch = [c[0] / 255, c[1] / 255, c[2] / 255];
+      for (var ci = 0; ci < 3; ci++) {
+        ch[ci] = ch[ci] <= 0.03928 ? ch[ci] / 12.92 : Math.pow((ch[ci] + 0.055) / 1.055, 2.4);
+      }
+      return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+    }
+    function extractColorTokens(cssExpr) {
+      var tokens = [];
+      if (!cssExpr) return tokens;
+      var s = String(cssExpr);
+      var i = 0;
+      while (i < s.length) {
+        var sub = s.slice(i);
+        var fm = sub.match(/^(?:rgba?|hsla?|oklch|oklab|lab|lch|color)\(/i);
+        if (fm) {
+          var start = i;
+          var depth = 0;
+          var j = i + fm[0].length - 1;
+          for (; j < s.length; j++) {
+            if (s[j] === '(') depth++;
+            else if (s[j] === ')') {
+              depth--;
+              if (depth === 0) { j++; break; }
+            }
+          }
+          tokens.push(s.slice(start, j));
+          i = j;
+          continue;
+        }
+        var hm = sub.match(/^#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})\b/);
+        if (hm) {
+          tokens.push(hm[0]);
+          i += hm[0].length;
+          continue;
+        }
+        var tm = sub.match(/^transparent\b/i);
+        if (tm) {
+          tokens.push(tm[0]);
+          i += tm[0].length;
+          continue;
+        }
+        i++;
+      }
+      return tokens;
+    }
+    function parseGradientStops(bgImg) {
+      if (!bgImg || bgImg === 'none' || !/gradient\(/i.test(bgImg)) return [];
+      var toks = extractColorTokens(bgImg);
+      var stops = [];
+      for (var ti = 0; ti < toks.length; ti++) {
+        var c = parseStopRgbaAllowZero(toks[ti]);
+        if (c) stops.push(c);
+      }
+      return stops;
+    }
+    function summarizeGradientLayer(stops) {
+      if (!stops || stops.length === 0) return null;
+      var nonZero = stops.filter(function(s) { return s[3] > 0.001; });
+      if (nonZero.length === 0) return null;
+      var sr = 0, sg = 0, sb = 0, sa = 0;
+      for (var si = 0; si < nonZero.length; si++) {
+        sr += nonZero[si][0]; sg += nonZero[si][1]; sb += nonZero[si][2];
+      }
+      for (var ai = 0; ai < stops.length; ai++) {
+        sa += stops[ai][3];
+      }
+      var meanRgba = [sr / nonZero.length, sg / nonZero.length, sb / nonZero.length, sa / stops.length];
+      var isGenuineDarkScrim = relLuminance(meanRgba) < 0.25 && meanRgba[3] >= 0.40;
+      return {
+        rgba: meanRgba,
+        hasDarkScrim: isGenuineDarkScrim
+      };
+    }
+    function rectOverlapRatio(a, b) {
+      var ox = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+      var oy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+      var areaA = Math.max(1, a.width * a.height);
+      return (ox * oy) / areaA;
+    }
+    function isScrimOrOverlayEl(node) {
+      if (!node || node.nodeType !== 1) return false;
+      var cls = typeof node.className === 'string' ? node.className.toLowerCase() : '';
+      if (/(?:^|\s|-)(?:grading|scrim|overlay|vignette|backdrop)(?:\s|$|-)/.test(cls)) return true;
+      var nst = window.getComputedStyle(node);
+      return (nst.position === 'absolute' || nst.position === 'fixed') &&
+        (parseGradientStops(nst.backgroundImage).length > 0 || Boolean(parseRgba(nst.backgroundColor)));
+    }
+    function isBehindInPaintOrder(sib, sibStyle, targetBranch, targetBranchStyle) {
+      var sz = sibStyle.zIndex === 'auto' ? 0 : (parseInt(sibStyle.zIndex, 10) || 0);
+      var tz = targetBranchStyle && targetBranchStyle.zIndex !== 'auto'
+        ? (parseInt(targetBranchStyle.zIndex, 10) || 0)
+        : 0;
+      if (sz !== tz) return sz < tz;
+      if (!targetBranch || !sib.compareDocumentPosition) return false;
+      return Boolean(sib.compareDocumentPosition(targetBranch) & 4);
+    }
+    function isVisualMediaEl(node, nst) {
+      if (!node || node.nodeType !== 1) return false;
+      var t = node.tagName ? node.tagName.toUpperCase() : '';
+      if (t === 'CANVAS' || t === 'IMG' || t === 'VIDEO' || t === 'PICTURE') return true;
+      if (nst && nst.backgroundImage && /url\(/i.test(nst.backgroundImage)) return true;
+      return false;
+    }
+    var hasGlobalFocusVisibleRule = false;
+    try {
+      Array.prototype.forEach.call(document.styleSheets || [], function(sheet) {
+        try {
+          Array.prototype.forEach.call(sheet.cssRules || [], function(rule) {
+            var sel = String(rule.selectorText || '');
+            if (sel.indexOf(':focus-visible') !== -1 || /:focus\b/.test(sel)) {
+              var stText = rule.style ? (rule.style.outline + ' ' + rule.style.boxShadow) : '';
+              if (/px|solid|auto|rgba?|#|var\(/i.test(stText)) hasGlobalFocusVisibleRule = true;
+            }
+          });
+        } catch (_) {}
+      });
+    } catch (_) {}
+    var els = document.querySelectorAll('[data-ff-id],header,nav,main,section,article,aside,footer,h1,h2,h3,p,a,button,input,select,textarea,table,pre,.app-shell,.table-container');
     var nodes = [];
-    function resolveEffectiveBgHex(el) {{
+    function resolveEffectiveBgHex(el) {
+      var layers = [];
+      var darkScrimLayers = [];
+      var base = [255, 255, 255];
+      var mediaBase = null;
+      var mediaFoundDepth = null;
+      var hasVisualMedia = false;
+      var elRect = el.getBoundingClientRect();
+      var elSt = window.getComputedStyle(el);
+      var elBgOwn = parseRgba(elSt.backgroundColor);
+      var hasOwnOpaqueBg = Boolean(elBgOwn && elBgOwn[3] >= 0.999);
       var cur = el;
-      while (cur && cur.nodeType === 1) {{
-        var bg = rgbToHex(window.getComputedStyle(cur).backgroundColor);
-        if (bg) return bg;
+      var prevChild = null;
+      var prevChildStyle = null;
+      var depth = 0;
+      while (cur && cur.nodeType === 1) {
+        var cst = depth === 0 ? elSt : window.getComputedStyle(cur);
+        if (isVisualMediaEl(cur, cst)) {
+          hasVisualMedia = true;
+          if (mediaFoundDepth === null) mediaFoundDepth = depth;
+        }
+        if (depth > 0 && depth <= 4 && prevChild && elRect.width > 0 && elRect.height > 0) {
+          var sibs = cur.children || [];
+          for (var si = 0; si < sibs.length; si++) {
+            var sib = sibs[si];
+            if (sib === prevChild) continue;
+            var sst = window.getComputedStyle(sib);
+            if (sst.display === 'none' || sst.visibility === 'hidden' || parseFloat(sst.opacity || '1') <= 0.01) continue;
+            if (!isBehindInPaintOrder(sib, sst, prevChild, prevChildStyle)) continue;
+            var sRect = sib.getBoundingClientRect();
+            if (sRect.width <= 0 || sRect.height <= 0) continue;
+            if (rectOverlapRatio(elRect, sRect) < 0.75) continue;
+            if (isVisualMediaEl(sib, sst)) {
+              hasVisualMedia = true;
+              if (mediaFoundDepth === null) mediaFoundDepth = depth;
+              var mbg = parseRgba(sst.backgroundColor);
+              if (mbg && mbg[3] >= 0.999) mediaBase = [mbg[0], mbg[1], mbg[2]];
+            } else if (sib.querySelector) {
+              var mediaDesc = sib.querySelector('canvas,img,video,picture');
+              if (mediaDesc) {
+                var mRect = mediaDesc.getBoundingClientRect();
+                if (mRect.width > 0 && mRect.height > 0 && rectOverlapRatio(elRect, mRect) >= 0.75) {
+                  hasVisualMedia = true;
+                  if (mediaFoundDepth === null) mediaFoundDepth = depth;
+                }
+              }
+            }
+            if (isScrimOrOverlayEl(sib)) {
+              var sGrad = summarizeGradientLayer(parseGradientStops(sst.backgroundImage));
+              if (sGrad) {
+                if (sGrad.hasDarkScrim) darkScrimLayers.push(sGrad.rgba);
+                layers.push(sGrad.rgba);
+              }
+              var sBg = parseRgba(sst.backgroundColor);
+              if (sBg) {
+                if (relLuminance(sBg) < 0.25 && sBg[3] >= 0.40) darkScrimLayers.push(sBg);
+                layers.push(sBg);
+              }
+            }
+          }
+        }
+        var cGrad = summarizeGradientLayer(parseGradientStops(cst.backgroundImage));
+        if (cGrad) {
+          if (cGrad.hasDarkScrim) darkScrimLayers.push(cGrad.rgba);
+          if (cGrad.rgba[3] >= 0.999) {
+            base = [cGrad.rgba[0], cGrad.rgba[1], cGrad.rgba[2]];
+            break;
+          }
+          layers.push(cGrad.rgba);
+        }
+        var bg = parseRgba(cst.backgroundColor);
+        if (bg) {
+          if (bg[3] >= 0.999) {
+            var mediaInsideSameFrame = mediaFoundDepth !== null && mediaFoundDepth <= depth;
+            if (!hasOwnOpaqueBg && hasVisualMedia && mediaInsideSameFrame && darkScrimLayers.length > 0) {
+              base = mediaBase || [bg[0], bg[1], bg[2]];
+              break;
+            }
+            base = [bg[0], bg[1], bg[2]];
+            break;
+          }
+          if (relLuminance(bg) < 0.25 && bg[3] >= 0.40) darkScrimLayers.push(bg);
+          layers.push(bg);
+        }
+        prevChild = cur;
+        prevChildStyle = cst;
         cur = cur.parentElement;
-      }}
-      return '#FFFFFF';
-    }}
+        depth++;
+      }
+      var r = base[0], g = base[1], b = base[2];
+      for (var li = layers.length - 1; li >= 0; li--) {
+        var a = layers[li][3];
+        r = a * layers[li][0] + (1 - a) * r;
+        g = a * layers[li][1] + (1 - a) * g;
+        b = a * layers[li][2] + (1 - a) * b;
+      }
+      return toHexRgb(r, g, b);
+    }
+    function hasOpaqueOwnSurface(cst) {
+      if (!cst) return false;
+      var bgc = parseRgba(cst.backgroundColor);
+      if (bgc && bgc[3] >= 0.999) return true;
+      var grad = summarizeGradientLayer(parseGradientStops(cst.backgroundImage));
+      if (grad && grad.rgba && grad.rgba[3] >= 0.999) return true;
+      return false;
+    }
+    function isIsolatedStackingContext(cst) {
+      if (!cst) return false;
+      if (String(cst.isolation || '').toLowerCase() === 'isolate') return true;
+      var op = parseFloat(cst.opacity);
+      if (isFinite(op) && op < 0.999) return true;
+      if (cst.transform && cst.transform !== 'none') return true;
+      if (cst.filter && cst.filter !== 'none') return true;
+      if (cst.backdropFilter && cst.backdropFilter !== 'none') return true;
+      if (cst.clipPath && cst.clipPath !== 'none') return true;
+      var pos = String(cst.position || 'static').toLowerCase();
+      if (pos === 'fixed' || pos === 'sticky') return true;
+      if (pos !== 'static' && String(cst.zIndex || 'auto').toLowerCase() !== 'auto') return true;
+      return false;
+    }
+    function resolveEffectiveBlendMode(el, st) {
+      if (hasOpaqueOwnSurface(st)) return 'normal';
+      var own = String((st && st.mixBlendMode) || 'normal').trim().toLowerCase();
+      if (own && own !== 'normal') {
+        var walk = el.parentElement;
+        var wdepth = 0;
+        while (walk && walk.nodeType === 1 && wdepth < 8) {
+          var wst = window.getComputedStyle(walk);
+          if (hasOpaqueOwnSurface(wst)) return own;
+          if (isIsolatedStackingContext(wst)) return 'normal';
+          var wmode = String(wst.mixBlendMode || 'normal').trim().toLowerCase();
+          if (wmode && wmode !== 'normal') return 'normal';
+          walk = walk.parentElement;
+          wdepth++;
+        }
+        return own;
+      }
+      var cur = el.parentElement;
+      var depth = 0;
+      while (cur && cur.nodeType === 1 && depth < 6) {
+        var cst = window.getComputedStyle(cur);
+        if (hasOpaqueOwnSurface(cst)) break;
+        var mode = String(cst.mixBlendMode || 'normal').trim().toLowerCase();
+        if (mode && mode !== 'normal') return mode;
+        if (isIsolatedStackingContext(cst)) break;
+        cur = cur.parentElement;
+        depth++;
+      }
+      return 'normal';
+    }
+    function resolveBlendCompositeFgHex(el, st, effBgHex) {
+      var fg = parseRgba(st.color);
+      if (!fg) return null;
+      var blendMode = resolveEffectiveBlendMode(el, st);
+      if (blendMode === 'difference' && effBgHex) {
+        var bg = parseRgba(effBgHex);
+        if (bg) {
+          var alpha = fg[3] !== undefined ? Math.max(0, Math.min(1, fg[3])) : 1.0;
+          var dr = Math.abs(bg[0] - fg[0]);
+          var dg = Math.abs(bg[1] - fg[1]);
+          var db = Math.abs(bg[2] - fg[2]);
+          return toHexRgb(
+            (1 - alpha) * bg[0] + alpha * dr,
+            (1 - alpha) * bg[1] + alpha * dg,
+            (1 - alpha) * bg[2] + alpha * db
+          );
+        }
+      }
+      return toHexRgb(fg[0], fg[1], fg[2]);
+    }
     var limit = Math.min(els.length, 140);
-    for (var i = 0; i < limit; i++) {{
+    var ffIdByEl = typeof WeakMap === 'function' ? new WeakMap() : null;
+    for (var fi = 0; fi < limit; fi++) {
+      var fel = els[fi];
+      var ftag = fel.tagName.toLowerCase();
+      var fId = fel.getAttribute('data-ff-id') || fel.id || (ftag + '-' + fi);
+      if (ffIdByEl) ffIdByEl.set(fel, fId);
+    }
+    function isEffectivelyVisible(el) {
+      var cur = el;
+      while (cur && cur.nodeType === 1) {
+        var cst = window.getComputedStyle(cur);
+        if (cst.display === 'none' || cst.visibility === 'hidden' || parseFloat(cst.opacity || '1') <= 0.001) {
+          return false;
+        }
+        cur = cur.parentElement;
+      }
+      return true;
+    }
+    function scrollXAncestorRightBound(el) {
+      var cur = el.parentElement;
+      while (cur && cur.nodeType === 1) {
+        var cst = window.getComputedStyle(cur);
+        if (cst.overflowX === 'auto' || cst.overflowX === 'scroll') {
+          var cr = cur.getBoundingClientRect();
+          if (cr.width > 0 && cr.right <= targetVp + 1) {
+            return cr.right;
+          }
+        }
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+    for (var i = 0; i < limit; i++) {
       var el = els[i];
       var st = window.getComputedStyle(el);
       var rect = el.getBoundingClientRect();
-      var visible = st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity || '1') > 0 && rect.width > 0 && rect.height > 0;
+      var isSrOnlyClip = st.clip === 'rect(0px, 0px, 0px, 0px)' || st.clipPath === 'inset(50%)';
+      var isTinyOrOffscreen = (rect.width <= 1.5 && rect.height <= 1.5) || rect.right <= 0 || rect.bottom <= 0;
+      var visible = isEffectivelyVisible(el) && rect.width > 0 && rect.height > 0 && !isSrOnlyClip && !isTinyOrOffscreen;
       var tag = el.tagName.toLowerCase();
-      var ffId = el.getAttribute('data-ff-id') || el.id || (tag + '-' + i);
+      var ffId = (ffIdByEl && ffIdByEl.get(el)) || el.getAttribute('data-ff-id') || el.id || (tag + '-' + i);
+      var domAncestors = [];
+      var ancCur = el.parentElement;
+      while (ancCur && ancCur.nodeType === 1) {
+        var ancId = (ffIdByEl && ffIdByEl.get(ancCur)) || ancCur.getAttribute('data-ff-id') || ancCur.id;
+        if (ancId) domAncestors.push(ancId);
+        ancCur = ancCur.parentElement;
+      }
       var z = parseInt(st.zIndex, 10);
       var fs = parseFloat(st.fontSize || '16') || 16;
       var lhRaw = parseFloat(st.lineHeight || '');
@@ -6003,15 +8631,23 @@ pub fn capture_dom_geometry_with_chromium(
       var isInteractive = /^(a|button|input|select|textarea)$/i.test(tag) || el.getAttribute('role') === 'button' || el.hasAttribute('tabindex');
       var txt = (el.textContent || '').trim();
       var hasAria = Boolean(el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || txt.length > 0);
-      var effFg = rgbToHex(st.color);
       var effBg = resolveEffectiveBgHex(el);
-      nodes.push({{
+      var effFg = resolveBlendCompositeFgHex(el, st, effBg);
+      var inlineNoOutline = el.style && el.style.outline === 'none';
+      var isScrollXContainer = (st.overflowX === 'auto' || st.overflowX === 'scroll') && rect.right <= targetVp + 1;
+      var scrollParentRight = scrollXAncestorRightBound(el);
+      var reportedWidth = rect.width;
+      if (scrollParentRight !== null && rect.right > scrollParentRight) {
+        reportedWidth = Math.max(1, scrollParentRight - rect.left);
+      }
+      var reportedScrollWidth = isScrollXContainer ? (el.clientWidth || rect.width) : (el.scrollWidth || rect.width);
+      nodes.push({
         ffId: ffId,
         tag: tag,
         role: el.getAttribute('role'),
-        bbox: {{ x: rect.left, y: rect.top, width: rect.width, height: rect.height }},
+        bbox: { x: rect.left, y: rect.top, width: reportedWidth, height: rect.height },
         zIndex: isFinite(z) ? z : 0,
-        scrollWidth: el.scrollWidth || rect.width,
+        scrollWidth: reportedScrollWidth,
         clientWidth: el.clientWidth || rect.width,
         scrollHeight: el.scrollHeight || rect.height,
         clientHeight: el.clientHeight || rect.height,
@@ -6027,21 +8663,22 @@ pub fn capture_dom_geometry_with_chromium(
         pointerEventsNone: st.pointerEvents === 'none',
         textLen: txt.length,
         hasAriaLabel: hasAria,
-        hasFocusRing: st.outlineStyle !== 'none'
-      }});
-      if (visible && targetVp <= 480 && (st.overflowX === 'hidden' || st.overflow === 'hidden')) {{
+        hasFocusRing: (st.outlineStyle !== 'none') || (hasGlobalFocusVisibleRule && !inlineNoOutline),
+        domAncestors: domAncestors
+      });
+      if (visible && targetVp <= 480 && (st.overflowX === 'hidden' || st.overflow === 'hidden')) {
         var maxChildRight = rect.right;
         var children = el.querySelectorAll('table,div,section,article,p,span,button,td,th');
-        for (var ci = 0; ci < Math.min(children.length, 48); ci++) {{
+        for (var ci = 0; ci < Math.min(children.length, 48); ci++) {
           var cr = children[ci].getBoundingClientRect();
           if (cr.right > maxChildRight + 2) maxChildRight = cr.right;
-        }}
-        if (maxChildRight > rect.right + 2 || (el.scrollWidth > (el.clientWidth || rect.width) + 2)) {{
-          nodes.push({{
+        }
+        if (maxChildRight > rect.right + 2 || (el.scrollWidth > (el.clientWidth || rect.width) + 2)) {
+          nodes.push({
             ffId: ffId + '-clip-trap',
             tag: tag,
             role: 'r39-clip-trap',
-            bbox: {{ x: rect.left, y: rect.top, width: rect.width, height: rect.height }},
+            bbox: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
             zIndex: 0,
             scrollWidth: Math.max(el.scrollWidth || 0, maxChildRight - rect.left),
             clientWidth: el.clientWidth || rect.width,
@@ -6060,15 +8697,15 @@ pub fn capture_dom_geometry_with_chromium(
             textLen: 0,
             hasAriaLabel: true,
             hasFocusRing: true
-          }});
-        }}
-      }}
-      if (visible && tag === 'a' && effFg === '#0000EE') {{
-        nodes.push({{
+          });
+        }
+      }
+      if (visible && tag === 'a' && effFg === '#0000EE') {
+        nodes.push({
           ffId: ffId + '-unstyled-link',
           tag: 'a',
           role: 'r40-unstyled-link',
-          bbox: {{ x: rect.left, y: rect.top, width: rect.width, height: rect.height }},
+          bbox: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
           zIndex: 0,
           scrollWidth: rect.width,
           clientWidth: rect.width,
@@ -6087,23 +8724,23 @@ pub fn capture_dom_geometry_with_chromium(
           textLen: txt.length,
           hasAriaLabel: hasAria,
           hasFocusRing: true
-        }});
-      }}
-      if (visible && (tag === 'button' || el.classList.contains('btn') || el.classList.contains('status-tag')) && txt.length > 0 && txt.length <= 30) {{
+        });
+      }
+      if (visible && (tag === 'button' || el.classList.contains('btn') || el.classList.contains('status-tag')) && txt.length > 0 && txt.length <= 30) {
         var wrapped = false;
-        try {{
+        try {
           var rng = document.createRange();
           rng.selectNodeContents(el);
           if (rng.getClientRects().length > 1) wrapped = true;
-        }} catch (e) {{}}
+        } catch (e) {}
         var lhPx = isFinite(lhRaw) ? lhRaw : fs * 1.4;
         if (rect.height > lhPx * 1.85) wrapped = true;
-        if (wrapped) {{
-          nodes.push({{
+        if (wrapped) {
+          nodes.push({
             ffId: ffId + '-wrapped',
             tag: tag,
             role: 'r42-wrapped-control',
-            bbox: {{ x: rect.left, y: rect.top, width: rect.width, height: rect.height }},
+            bbox: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
             zIndex: 0,
             scrollWidth: rect.width,
             clientWidth: rect.width,
@@ -6122,15 +8759,15 @@ pub fn capture_dom_geometry_with_chromium(
             textLen: txt.length,
             hasAriaLabel: hasAria,
             hasFocusRing: true
-          }});
-        }}
-      }}
-      if (visible && (tag === 'a' || tag === 'button') && el.closest('header,nav') && rect.right > targetVp + 1) {{
-        nodes.push({{
+          });
+        }
+      }
+      if (visible && (tag === 'a' || tag === 'button') && el.closest('header,nav') && rect.right > targetVp + 1) {
+        nodes.push({
           ffId: ffId + '-hdr-clip',
           tag: tag,
           role: 'r42-header-clip',
-          bbox: {{ x: rect.left, y: rect.top, width: rect.width, height: rect.height }},
+          bbox: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
           zIndex: 0,
           scrollWidth: rect.width,
           clientWidth: rect.width,
@@ -6149,80 +8786,304 @@ pub fn capture_dom_geometry_with_chromium(
           textLen: txt.length,
           hasAriaLabel: hasAria,
           hasFocusRing: true
-        }});
-      }}
-    }}
-    document.querySelectorAll('svg').forEach(function(svgEl, si){{
+        });
+      }
+    }
+    document.querySelectorAll('svg').forEach(function(svgEl, si){
       var rects = Array.prototype.slice.call(svgEl.querySelectorAll('rect'));
-      svgEl.querySelectorAll('text').forEach(function(txtEl, ti){{
-        try {{
+      svgEl.querySelectorAll('text').forEach(function(txtEl, ti){
+        try {
           var tb = txtEl.getBBox();
-          for (var ri = rects.length - 1; ri >= 0; ri--) {{
+          for (var ri = rects.length - 1; ri >= 0; ri--) {
             var rb = rects[ri].getBBox();
-            if (tb.x >= rb.x - 4 && tb.x <= rb.x + rb.width + 4 && tb.y >= rb.y - 4 && tb.y <= rb.y + rb.height + 12) {{
-              if (tb.x + tb.width > rb.x + rb.width - 4 || tb.x < rb.x + 2) {{
-                nodes.push({{
+            if (tb.x >= rb.x - 4 && tb.x <= rb.x + rb.width + 4 && tb.y >= rb.y - 4 && tb.y <= rb.y + rb.height + 12) {
+              if (tb.x + tb.width > rb.x + rb.width - 4 || tb.x < rb.x + 2) {
+                nodes.push({
                   ffId: 'svg-' + si + '-text-' + ti,
                   tag: 'svg',
                   role: 'r44-svg-text-overflow',
-                  bbox: {{ x: tb.x, y: tb.y, width: tb.width, height: tb.height }},
+                  bbox: { x: tb.x, y: tb.y, width: tb.width, height: tb.height },
                   zIndex: 0, scrollWidth: tb.width, clientWidth: rb.width,
                   scrollHeight: tb.height, clientHeight: rb.height,
                   fontSizePx: 12, lineHeightRatio: 1.2,
                   fgHex: null, bgHex: null, borderRadiusPx: null, parentRadiusPx: null, parentPaddingPx: null,
                   isInteractive: false, isVisible: true, pointerEventsNone: false,
                   textLen: (txtEl.textContent || '').trim().length, hasAriaLabel: true, hasFocusRing: true
-                }});
-              }}
+                });
+              }
               break;
-            }}
-          }}
-        }} catch (e) {{}}
-      }});
-    }});
-    if (document.documentElement && document.documentElement.scrollHeight > 2000) {{
-      var hasSticky = Array.prototype.slice.call(document.querySelectorAll('header,nav')).some(function(h){{
-        var p = window.getComputedStyle(h).position;
-        return p === 'sticky' || p === 'fixed';
-      }});
-      if (!hasSticky) {{
-        nodes.push({{
+            }
+          }
+        } catch (e) {}
+      });
+    });
+    document.querySelectorAll('canvas').forEach(function(canvasEl, ci){
+      if (canvasEl.hidden || canvasEl.hasAttribute('hidden')) return;
+      if (canvasEl.closest('[data-static="true"], [data-webgl2="unavailable"]')) return;
+      var cst = window.getComputedStyle(canvasEl);
+      if (cst.display === 'none' || cst.visibility === 'hidden') return;
+      var anc = canvasEl.parentElement;
+      while (anc && anc.nodeType === 1) {
+        if (anc.hidden || anc.hasAttribute('hidden')) return;
+        var ast = window.getComputedStyle(anc);
+        var aop = parseFloat(ast.opacity || '1');
+        if (ast.display === 'none' || ast.visibility === 'hidden' || (isFinite(aop) && aop <= 0.05)) return;
+        anc = anc.parentElement;
+      }
+      var rect = canvasEl.getBoundingClientRect();
+      if (rect.width < 120 || rect.height < 80) return;
+      var op = parseFloat(cst.opacity || '1');
+      if (isFinite(op) && op <= 0.05) {
+        var cid = canvasEl.getAttribute('data-ff-id') || canvasEl.id || ('canvas-' + ci);
+        nodes.push({
+          ffId: cid + '-invisible-canvas',
+          tag: 'canvas',
+          role: 'r47-invisible-stage-canvas',
+          bbox: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+          zIndex: 0,
+          scrollWidth: rect.width,
+          clientWidth: rect.width,
+          scrollHeight: rect.height,
+          clientHeight: rect.height,
+          fontSizePx: 12,
+          lineHeightRatio: 1.2,
+          fgHex: null,
+          bgHex: null,
+          borderRadiusPx: null,
+          parentRadiusPx: null,
+          parentPaddingPx: null,
+          isInteractive: false,
+          isVisible: false,
+          pointerEventsNone: cst.pointerEvents === 'none',
+          textLen: 0,
+          hasAriaLabel: true,
+          hasFocusRing: true,
+          domAncestors: [
+            String(cst.opacity || '0'),
+            String(canvasEl.getAttribute('data-ready') || ''),
+            String(canvasEl.className || '')
+          ]
+        });
+      }
+    });
+    if (document.documentElement && document.documentElement.scrollHeight > 2000) {
+      var vpH = window.innerHeight || 900;
+      var scrollY = window.scrollY || window.pageYOffset || 0;
+      var hasSticky = Array.prototype.slice.call(document.querySelectorAll('header,nav')).some(function(h){
+        var hst = window.getComputedStyle(h);
+        var p = hst.position;
+        if (p !== 'sticky' && p !== 'fixed') return false;
+        if (!isEffectivelyVisible(h)) return false;
+        var hr = h.getBoundingClientRect();
+        var docTop = hr.top + scrollY;
+        return hr.top <= vpH * 1.15 || docTop <= vpH * 1.15 || (typeof h.offsetTop === 'number' && h.offsetTop <= vpH * 1.15);
+      });
+      if (!hasSticky) {
+        nodes.push({
           ffId: 'landing-sticky-nav', tag: 'header', role: 'r45-missing-sticky-nav',
-          bbox: {{ x: 0, y: 0, width: targetVp, height: 48 }},
+          bbox: { x: 0, y: 0, width: targetVp, height: 48 },
           zIndex: 0, scrollWidth: targetVp, clientWidth: targetVp, scrollHeight: 48, clientHeight: 48,
           fontSizePx: 16, lineHeightRatio: 1.5, fgHex: null, bgHex: null,
           borderRadiusPx: null, parentRadiusPx: null, parentPaddingPx: null,
           isInteractive: false, isVisible: true, pointerEventsNone: false, textLen: 0, hasAriaLabel: true, hasFocusRing: true
-        }});
-      }}
+        });
+      }
       var hasBackTop = Boolean(document.querySelector('[href="#top"], .back-to-top, [data-back-to-top]')) ||
-        Array.prototype.slice.call(document.querySelectorAll('a,button')).some(function(b){{
+        Array.prototype.slice.call(document.querySelectorAll('a,button')).some(function(b){
           var lbl = ((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')).toLowerCase();
           return /back[- ]?to[- ]?top|lên đầu/.test(lbl);
-        }});
-      if (!hasBackTop) {{
-        nodes.push({{
+        });
+      if (!hasBackTop) {
+        nodes.push({
           ffId: 'landing-back-to-top', tag: 'button', role: 'r45-missing-back-to-top',
-          bbox: {{ x: 0, y: 0, width: 48, height: 48 }},
+          bbox: { x: 0, y: 0, width: 48, height: 48 },
           zIndex: 0, scrollWidth: 48, clientWidth: 48, scrollHeight: 48, clientHeight: 48,
           fontSizePx: 16, lineHeightRatio: 1.5, fgHex: null, bgHex: null,
           borderRadiusPx: null, parentRadiusPx: null, parentPaddingPx: null,
           isInteractive: false, isVisible: true, pointerEventsNone: false, textLen: 0, hasAriaLabel: true, hasFocusRing: true
-        }});
-      }}
-    }}
+        });
+      }
+    }
+    // Story 17.5: Multi-timestamp deterministic seek (R05), R48 backdrop trap, R49 WebGL budget, R53 reduced-motion, R54 1280x720 fit
+    var seekHook = typeof window.__cowokSeekProgress === 'function'
+      ? function(p) { window.__cowokSeekProgress(p); }
+      : (typeof window.__cowokSeekTime === 'function' ? function(p) { window.__cowokSeekTime(p * 1000); } : null);
+    if (seekHook) {
+      var checkpoints = [0.0, 0.5, 1.0];
+      for (var cpi = 0; cpi < checkpoints.length; cpi++) {
+        var cp = checkpoints[cpi];
+        try { seekHook(cp); } catch (_) {}
+        var btns = document.querySelectorAll('a.cta, button.cta, [data-ff-id*="cta"], main button, main a[href]');
+        for (var bi = 0; bi < Math.min(btns.length, 6); bi++) {
+          var bEl = btns[bi];
+          if (!isEffectivelyVisible(bEl)) continue;
+          var br = bEl.getBoundingClientRect();
+          if (br.width < 12 || br.height < 12) continue;
+          var cx = br.left + br.width * 0.5;
+          var cy = br.top + br.height * 0.5;
+          if (cx > 0 && cx < window.innerWidth && cy > 0 && cy < window.innerHeight && document.elementFromPoint) {
+            var hit = document.elementFromPoint(cx, cy);
+            if (hit && hit !== bEl && !bEl.contains(hit) && !hit.contains(bEl)) {
+              var bid = bEl.getAttribute('data-ff-id') || bEl.id || ('cta-' + bi);
+              nodes.push({
+                ffId: bid + '-seek-' + cpi,
+                tag: String(bEl.tagName || 'button').toLowerCase(),
+                role: 'r05-choreography-occlusion',
+                bbox: { x: br.left, y: br.top, width: br.width, height: br.height },
+                zIndex: 0, scrollWidth: br.width, clientWidth: br.width, scrollHeight: br.height, clientHeight: br.height,
+                fontSizePx: 14, lineHeightRatio: 1.4, fgHex: null, bgHex: null,
+                borderRadiusPx: null, parentRadiusPx: null, parentPaddingPx: null,
+                isInteractive: true, isVisible: true, pointerEventsNone: false,
+                textLen: 4, hasAriaLabel: true, hasFocusRing: true,
+                domAncestors: ['Element obscured at choreography seek progress ' + cp + ' by <' + String(hit.tagName || 'div').toLowerCase() + '>']
+              });
+              break;
+            }
+          }
+        }
+      }
+      try { seekHook(1.0); } catch (_) {}
+    }
+    if (window.getComputedStyle) {
+      var glassAll = document.querySelectorAll('*');
+      var trapEmitted = false;
+      for (var gi = 0; gi < Math.min(glassAll.length, 250) && !trapEmitted; gi++) {
+        var gel = glassAll[gi];
+        var gcs = window.getComputedStyle(gel);
+        var bf = gcs.backdropFilter || gcs.webkitBackdropFilter || 'none';
+        if (bf !== 'none' && isEffectivelyVisible(gel)) {
+          var anc = gel.parentElement;
+          while (anc) {
+            var acs = window.getComputedStyle(anc);
+            var af = acs.filter || 'none';
+            var awc = acs.willChange || '';
+            if (af !== 'none' || awc.indexOf('filter') !== -1) {
+              var gr = gel.getBoundingClientRect();
+              nodes.push({
+                ffId: gel.getAttribute('data-ff-id') || 'r48-backdrop-trap',
+                tag: String(gel.tagName || 'div').toLowerCase(),
+                role: 'r48-backdrop-root-trap',
+                bbox: { x: gr.left, y: gr.top, width: Math.max(1, gr.width), height: Math.max(1, gr.height) },
+                zIndex: 0, scrollWidth: gr.width, clientWidth: gr.width, scrollHeight: gr.height, clientHeight: gr.height,
+                fontSizePx: 14, lineHeightRatio: 1.4, fgHex: null, bgHex: null,
+                borderRadiusPx: null, parentRadiusPx: null, parentPaddingPx: null,
+                isInteractive: false, isVisible: true, pointerEventsNone: false,
+                textLen: 0, hasAriaLabel: true, hasFocusRing: true,
+                domAncestors: ['Ancestor <' + String(anc.tagName || 'div').toLowerCase() + '> sets filter/will-change disabling backdrop-filter (R48)']
+              });
+              trapEmitted = true;
+              break;
+            }
+            anc = anc.parentElement;
+          }
+        }
+      }
+    }
+    var canvasCount = document.querySelectorAll('canvas').length;
+    if (canvasCount > 2) {
+      nodes.push({
+        ffId: 'r49-canvas-budget', tag: 'canvas', role: 'r49-webgl-cleanup-fallback',
+        bbox: { x: 0, y: 0, width: 100, height: 100 }, zIndex: 0, scrollWidth: 100, clientWidth: 100, scrollHeight: 100, clientHeight: 100,
+        fontSizePx: 14, lineHeightRatio: 1.4, fgHex: null, bgHex: null, borderRadiusPx: null, parentRadiusPx: null, parentPaddingPx: null,
+        isInteractive: false, isVisible: true, pointerEventsNone: false, textLen: 0, hasAriaLabel: true, hasFocusRing: true,
+        domAncestors: ['Active canvas count ' + canvasCount + ' exceeds WebGL budget (<= 2) (R49)']
+      });
+    }
+    if (targetVp === 1280) {
+      var shortWideOverflow = document.documentElement && document.documentElement.scrollWidth > window.innerWidth + 1;
+      var ctaBelowFold = false;
+      var heroCtas = document.querySelectorAll('a.cta, button.cta, [data-ff-id*="cta"]');
+      for (var hci = 0; hci < Math.min(heroCtas.length, 4); hci++) {
+        var hc = heroCtas[hci];
+        if (!isEffectivelyVisible(hc)) continue;
+        var hcr = hc.getBoundingClientRect();
+        if (hcr.height > 8 && hcr.bottom > 720) { ctaBelowFold = true; break; }
+      }
+      if (shortWideOverflow || ctaBelowFold) {
+        nodes.push({
+          ffId: 'r54-short-wide-overflow', tag: 'html', role: 'r54-short-wide-fit',
+          bbox: { x: 0, y: 0, width: document.documentElement ? document.documentElement.scrollWidth : 1280, height: 720 },
+          zIndex: 0, scrollWidth: document.documentElement ? document.documentElement.scrollWidth : 1280, clientWidth: window.innerWidth, scrollHeight: 720, clientHeight: 720,
+          fontSizePx: 16, lineHeightRatio: 1.5, fgHex: null, bgHex: null, borderRadiusPx: null, parentRadiusPx: null, parentPaddingPx: null,
+          isInteractive: false, isVisible: true, pointerEventsNone: false, textLen: 0, hasAriaLabel: true, hasFocusRing: true,
+          domAncestors: ['1280x720 short-wide check failed (overflow=' + Boolean(shortWideOverflow) + ', ctaBelowFold=' + ctaBelowFold + ')']
+        });
+      }
+    }
+    var reduceMatches = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduceMatches && document.getAnimations) {
+      var runningAnims = document.getAnimations().filter(function(a){ return a.playState === 'running' && a.effect && a.effect.getTiming && a.effect.getTiming().iterations === Infinity; });
+      if (runningAnims.length > 0) {
+        nodes.push({
+          ffId: 'r53-reduced-motion-running', tag: 'body', role: 'r53-reduced-motion-active',
+          bbox: { x: 0, y: 0, width: targetVp, height: 60 },
+          zIndex: 0, scrollWidth: targetVp, clientWidth: targetVp, scrollHeight: 60, clientHeight: 60,
+          fontSizePx: 16, lineHeightRatio: 1.5, fgHex: null, bgHex: null, borderRadiusPx: null, parentRadiusPx: null, parentPaddingPx: null,
+          isInteractive: false, isVisible: true, pointerEventsNone: false, textLen: 0, hasAriaLabel: true, hasFocusRing: true,
+          domAncestors: ['Running infinite animation count=' + runningAnims.length + ' under prefers-reduced-motion: reduce (R53)']
+        });
+      }
+    }
+    var rtErrs = Array.isArray(window.__cowokRuntimeErrors) ? window.__cowokRuntimeErrors.slice() : [];
+    try {
+      var perfEntries = (window.performance && window.performance.getEntriesByType) ? window.performance.getEntriesByType('resource') : [];
+      for (var pei = 0; pei < perfEntries.length; pei++) {
+        var pe = perfEntries[pei];
+        if (pe && typeof pe.responseStatus === 'number' && pe.responseStatus >= 404 && window.__cowokIsLocalUrl && window.__cowokIsLocalUrl(pe.name)) {
+          var dup = rtErrs.some(function(x){ return x && x.location === pe.name; });
+          if (!dup) {
+            rtErrs.push({ kind: 'http-resource', message: 'HTTP ' + pe.responseStatus + ' on local resource: ' + pe.name, location: String(pe.name) });
+          }
+        }
+      }
+    } catch (_) {}
+    for (var rei = 0; rei < Math.min(rtErrs.length, 24); rei++) {
+      var rErr = rtErrs[rei] || {};
+      nodes.push({
+        ffId: 'r46-err-' + rei,
+        tag: 'script',
+        role: 'r46-runtime-page-error',
+        bbox: { x: 0, y: 0, width: 0, height: 0 },
+        zIndex: 0, scrollWidth: 0, clientWidth: 0, scrollHeight: 0, clientHeight: 0,
+        fontSizePx: 16, lineHeightRatio: 1.5, fgHex: null, bgHex: null,
+        borderRadiusPx: null, parentRadiusPx: null, parentPaddingPx: null,
+        isInteractive: false, isVisible: true, pointerEventsNone: false,
+        textLen: 0, hasAriaLabel: true, hasFocusRing: true,
+        domAncestors: [String(rErr.kind || 'error'), String(rErr.message || 'Uncaught runtime error'), String(rErr.location || 'inline')]
+      });
+    }
     var out = document.createElement('script');
     out.id = 'cowok-geom-output';
     out.type = 'application/json';
     out.textContent = JSON.stringify(nodes).replace(/<\//g, '<\\/');
     document.body.appendChild(out);
-  }} catch (e) {{}}
-}})();
-</script>"##,
-        vp = viewport_width.max(320)
-    );
+  } catch (e) {
+    try {
+      var errOut = document.createElement('script');
+      errOut.id = 'cowok-geom-output';
+      errOut.type = 'application/json';
+      errOut.textContent = JSON.stringify([{
+        ffId: 'r46-probe-err',
+        tag: 'script',
+        role: 'r46-runtime-page-error',
+        bbox: { x: 0, y: 0, width: 0, height: 0 },
+        zIndex: 0, scrollWidth: 0, clientWidth: 0, scrollHeight: 0, clientHeight: 0,
+        fontSizePx: 16, lineHeightRatio: 1.5, fgHex: null, bgHex: null,
+        borderRadiusPx: null, parentRadiusPx: null, parentPaddingPx: null,
+        isInteractive: false, isVisible: true, pointerEventsNone: false,
+        textLen: 0, hasAriaLabel: true, hasFocusRing: true,
+        domAncestors: ['probe-error', String(e && e.message ? e.message : e || 'Probe error'), 'cowok-dom-probe']
+      }]);
+      (document.body || document.documentElement).appendChild(errOut);
+    } catch (_) {}
+  }
+})();
+</script>"##;
+    let measure_script =
+        measure_script_template.replace("__TARGET_VP__", &viewport_width.max(320).to_string());
 
-    let base_html = strip_csp_meta_tags_for_probe(html);
+    let base_html =
+        inject_early_error_capture_script(&strip_csp_meta_tags_for_probe(html), early_error_script);
     let html_lower = base_html.to_ascii_lowercase();
     let wrapped_html = if let Some(idx) = html_lower.rfind("</body>") {
         format!(
@@ -6234,20 +9095,23 @@ pub fn capture_dom_geometry_with_chromium(
         format!("<!DOCTYPE html><html><body>{base_html}{measure_script}</body></html>")
     };
 
+    static PROBE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let seq = PROBE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let pid = std::process::id();
     let tmp_dir = std::env::temp_dir();
-    let html_path = tmp_dir.join(format!("cowok_geom_probe_{pid}_{nonce}.html"));
-    let prof_dir = tmp_dir.join(format!("cowok_geom_probe_prof_{pid}_{nonce}"));
+    let html_path = tmp_dir.join(format!("cowok_geom_probe_{pid}_{seq}_{nonce}.html"));
+    let prof_dir = tmp_dir.join(format!("cowok_geom_probe_prof_{pid}_{seq}_{nonce}"));
     std::fs::write(&html_path, wrapped_html.as_bytes())
         .map_err(|e| format!("CHROMIUM_LAUNCH_FAILED: Failed to stage geometry HTML: {e}"))?;
 
     let file_url = format!("file://{}", html_path.to_string_lossy());
     let prof_arg = format!("--user-data-dir={}", prof_dir.to_string_lossy());
-    let win_arg = format!("--window-size={},900", viewport_width.max(320));
+    let vp_spec = viewport_spec_for_width(viewport_width);
+    let win_arg = format!("--window-size={},{}", vp_spec.width, vp_spec.height);
     let mut cmd = std::process::Command::new(chrome_bin);
     cmd.args([
         "--headless=new",
@@ -6263,6 +9127,9 @@ pub fn capture_dom_geometry_with_chromium(
         &prof_arg,
         &file_url,
     ]);
+    if force_reduced_motion {
+        cmd.arg("--force-prefers-reduced-motion");
+    }
     cmd.stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
 
@@ -6391,6 +9258,7 @@ mod story_17_3_layer2_tests {
             text_len: 16,
             has_aria_label: true,
             has_focus_ring: true,
+            dom_ancestors: Vec::new(),
         }
     }
 
@@ -6429,6 +9297,8 @@ mod story_17_3_layer2_tests {
 
         // 1. Without waiver: CONFIRMED R32 (forbidRawHex=true) fails across all 4 modes
         let base_contract = SpecCompiledQcContract {
+            deliverable_kind: None,
+            capsule_id: None,
             declared_modes: four_modes.clone(),
             asset_variant_matrix: asset_matrix.clone(),
             semantic_token_contract: QcSemanticTokenContract {
@@ -6451,6 +9321,7 @@ mod story_17_3_layer2_tests {
             ],
             required_data_fields: Vec::new(),
             interaction_contract: QcInteractionContract::default(),
+            promoted_patterns: Vec::new(),
             active_waivers: Vec::new(),
             active_waivers_sha256: "0".repeat(64),
             rules: vec![
@@ -6807,6 +9678,28 @@ mod story_17_3_layer2_tests {
             .iter()
             .any(|i| i.rule_id == "R44_SVG_TEXT_OVERFLOW_RECT"));
 
+        // R44 false-positive guard: short text comfortably within rect right bound (235.1 <= 236)
+        let svg_fit_html = r#"<svg viewBox="0 0 400 120"><rect x="20" y="10" width="216" height="40"/><text x="36" y="34" font-size="12">Tier 2 · Weather Simulation</text></svg>"#;
+        let r44_fit = scan_html_static_rules(svg_fit_html, QcTargetKind::AppScreen, 1440);
+        assert!(
+            !r44_fit
+                .iter()
+                .any(|i| i.rule_id == "R44_SVG_TEXT_OVERFLOW_RECT"),
+            "text inside enclosing rect right bound must not trigger R44: {r44_fit:?}"
+        );
+
+        // R22 density count guard: class="slide" + data-slide="N" on one slide must count once, not twice
+        let dense_copy = "Word ".repeat(260); // 1,040 non-whitespace chars per slide (> 900 budget; if miscounted as 4/6 -> <= 520)
+        let two_slide_html = format!(
+            r#"<section class="slide" data-slide="1" data-cowok-slide="true"><p>{dense_copy}</p></section><section class="slide" data-slide="2" data-cowok-slide="true"><p>{dense_copy}</p></section>"#
+        );
+        let r22 = scan_html_static_rules(&two_slide_html, QcTargetKind::PresentationSlide, 1920);
+        assert!(
+            r22.iter()
+                .any(|i| i.rule_id == "R22_SLIDE_TEXT_DENSITY_OVERLOAD"),
+            "two 1050-char slides with overlapping slide markers must still trigger R22: {r22:?}"
+        );
+
         // R45: long landing missing sticky header / back-to-top
         let landing_html = r##"<style>.topbar { position: sticky; top: 0; }</style><div class="nav-inner"><a href="#a">A</a></div><section>1</section><section>2</section><section>3</section><section>4</section><footer>End</footer>"##;
         let r45 = scan_html_static_rules(landing_html, QcTargetKind::AppScreen, 1440);
@@ -6846,5 +9739,905 @@ mod story_17_3_layer2_tests {
         assert!(issues
             .iter()
             .any(|i| i.rule_id == "R45_LONG_LANDING_ERGONOMICS"));
+    }
+
+    #[test]
+    fn r46_runtime_page_error_catalog_cdp_payload_and_live_chromium_capture() {
+        let def = registered_qc_rules()
+            .iter()
+            .find(|r| r.rule_id == "R46_RUNTIME_PAGE_ERROR")
+            .expect("R46_RUNTIME_PAGE_ERROR must be registered");
+        assert_eq!(def.default_severity, QcSeverity::P0);
+        assert_eq!(def.category, "runtime");
+        assert!(!def.deterministic_fixable);
+
+        let exc_payload = serde_json::json!({
+            "exceptionDetails": {
+                "text": "Uncaught",
+                "url": "http://127.0.0.1:4170/app.js",
+                "lineNumber": 11,
+                "columnNumber": 4,
+                "exception": { "description": "ReferenceError: missingSymbol is not defined" }
+            }
+        });
+        let ev1 =
+            cdp_payload_to_runtime_error(&exc_payload).expect("parses Runtime.exceptionThrown");
+        let res_404_local = serde_json::json!({
+            "response": { "status": 404, "url": "http://127.0.0.1:4170/assets/missing.js" }
+        });
+        let ev2 = cdp_payload_to_runtime_error(&res_404_local).expect("parses local 404");
+        let res_404_ext = serde_json::json!({
+            "response": { "status": 404, "url": "https://cdn.example.com/blocked.js" }
+        });
+        assert!(
+            cdp_payload_to_runtime_error(&res_404_ext).is_none(),
+            "external blocked host must not emit local resource R46"
+        );
+
+        let issues = runtime_page_error_events_to_issues(&[ev1, ev2], 1440);
+        assert_eq!(issues.len(), 2);
+        assert!(issues
+            .iter()
+            .all(|i| i.rule_id == "R46_RUNTIME_PAGE_ERROR" && i.severity == QcSeverity::P0));
+        assert!(issues[0].message.contains("missingSymbol is not defined"));
+        assert!(issues[0].message.contains("app.js:12:5"));
+        assert!(issues[1].message.contains("404"));
+
+        if let Some(chrome_bin) = discover_local_chromium_binary() {
+            let clean_html = "<!DOCTYPE html><html><body style='background:#fff;color:#111'><main data-ff-id='ok'><h1>Clean</h1></main></body></html>";
+            let clean_nodes = capture_dom_geometry_with_chromium(&chrome_bin, clean_html, 1440)
+                .expect("clean dom");
+            let clean_issues = evaluate_geometry_rules(&clean_nodes, QcTargetKind::AppScreen, 1440);
+            assert!(
+                !clean_issues
+                    .iter()
+                    .any(|i| i.rule_id == "R46_RUNTIME_PAGE_ERROR"),
+                "clean page must produce 0 R46 errors: {clean_issues:?}"
+            );
+
+            let broken_html = "<!DOCTYPE html><html><head><script>throw new Error('boom-r46-sync');</script></head><body><main data-ff-id='ok'><h1>Err</h1></main></body></html>";
+            let broken_nodes = capture_dom_geometry_with_chromium(&chrome_bin, broken_html, 1440)
+                .expect("broken dom");
+            let broken_issues =
+                evaluate_geometry_rules(&broken_nodes, QcTargetKind::AppScreen, 1440);
+            let r46 = broken_issues
+                .iter()
+                .find(|i| i.rule_id == "R46_RUNTIME_PAGE_ERROR")
+                .expect("uncaught JS error must trigger R46 P0");
+            assert_eq!(r46.severity, QcSeverity::P0);
+            assert!(
+                r46.message.contains("boom-r46-sync"),
+                "expected exact error message in R46, got: {}",
+                r46.message
+            );
+        }
+    }
+
+    #[test]
+    fn r47_invisible_stage_canvas_catches_css_js_readiness_split_brain_and_passes_visible_canvas() {
+        let def = registered_qc_rules()
+            .iter()
+            .find(|r| r.rule_id == "R47_INVISIBLE_STAGE_CANVAS")
+            .expect("R47_INVISIBLE_STAGE_CANVAS must be registered");
+        assert_eq!(def.default_severity, QcSeverity::P0);
+        assert_eq!(def.category, "runtime");
+        assert!(!def.deterministic_fixable);
+        assert!(is_layer1_non_waivable_rule("R47_INVISIBLE_STAGE_CANVAS"));
+
+        // 1. Static inline CSS/JS readiness split-brain (Case 2 v2 pattern)
+        let broken_inline = r#"<!DOCTYPE html><html><head><style>
+        .wl-stage-canvas { opacity: 0; transition: opacity 320ms ease; }
+        .wl-stage-canvas.is-ready { opacity: 1; }
+        </style></head><body>
+        <main id="hero"><canvas id="wl-canvas" class="wl-stage-canvas" style="width:640px;height:360px"></canvas></main>
+        <script>document.getElementById('wl-canvas').dataset.ready = 'true';</script>
+        </body></html>"#;
+        let static_broken = scan_html_static_rules(broken_inline, QcTargetKind::AppScreen, 1440);
+        assert!(
+            static_broken
+                .iter()
+                .any(|i| i.rule_id == "R47_INVISIBLE_STAGE_CANVAS" && i.severity == QcSeverity::P0),
+            "static check must flag CSS .is-ready vs JS dataset.ready split-brain: {static_broken:?}"
+        );
+
+        // 2. Fixed via CSS attribute selector OR JS classList.add('is-ready')
+        let fixed_css = r#"<!DOCTYPE html><html><head><style>
+        .wl-stage-canvas { opacity: 0; }
+        .wl-stage-canvas.is-ready, .wl-stage-canvas[data-ready="true"] { opacity: 1; }
+        </style></head><body>
+        <main id="hero"><canvas id="wl-canvas" class="wl-stage-canvas" style="width:640px;height:360px"></canvas></main>
+        <script>document.getElementById('wl-canvas').dataset.ready = 'true';</script>
+        </body></html>"#;
+        assert!(
+            !scan_html_static_rules(fixed_css, QcTargetKind::AppScreen, 1440)
+                .iter()
+                .any(|i| i.rule_id == "R47_INVISIBLE_STAGE_CANVAS"),
+            "CSS supporting [data-ready=\"true\"] must not trigger R47"
+        );
+
+        let fixed_js = r#"<!DOCTYPE html><html><head><style>
+        .wl-stage-canvas { opacity: 0; }
+        .wl-stage-canvas.is-ready { opacity: 1; }
+        </style></head><body>
+        <main id="hero"><canvas id="wl-canvas" class="wl-stage-canvas" style="width:640px;height:360px"></canvas></main>
+        <script>var c = document.getElementById('wl-canvas'); c.dataset.ready = 'true'; c.classList.add('is-ready');</script>
+        </body></html>"#;
+        assert!(
+            !scan_html_static_rules(fixed_js, QcTargetKind::AppScreen, 1440)
+                .iter()
+                .any(|i| i.rule_id == "R47_INVISIBLE_STAGE_CANVAS"),
+            "JS adding .is-ready must not trigger R47"
+        );
+
+        // 3. External <script src="./app.js"> produces zero static false positives
+        let external_script_html = r#"<!DOCTYPE html><html><head><style>
+        .wl-stage-canvas { opacity: 0; }
+        .wl-stage-canvas.is-ready { opacity: 1; }
+        </style></head><body>
+        <main id="hero"><canvas id="wl-canvas" class="wl-stage-canvas" style="width:640px;height:360px"></canvas></main>
+        <script defer src="./app.js"></script>
+        </body></html>"#;
+        assert!(
+            !scan_html_static_rules(external_script_html, QcTargetKind::AppScreen, 1440)
+                .iter()
+                .any(|i| i.rule_id == "R47_INVISIBLE_STAGE_CANVAS"),
+            "external <script src> must defer canvas readiness verification to live Chromium probe"
+        );
+
+        // 3b. Script referencing data-static="true", compound canvas.class + .ready vs dataset.ready, and @media block must all be caught
+        let script_mentions_static = r#"<!DOCTYPE html><html><head><style>
+        /* stage layer defaults hidden */
+        @media screen {
+          canvas.wl-stage-canvas { opacity: 0.0; }
+          canvas.wl-stage-canvas.ready { opacity: 1; }
+        }
+        </style></head><body>
+        <main id="hero"><canvas id="wl-canvas" class="wl-stage-canvas" style="width:640px;height:360px"></canvas></main>
+        <script>if (!gl) { document.getElementById('hero').setAttribute('data-static', "true"); } else { document.getElementById('wl-canvas').dataset.ready = 'true'; }</script>
+        </body></html>"#;
+        assert!(
+            scan_html_static_rules(script_mentions_static, QcTargetKind::AppScreen, 1440)
+                .iter()
+                .any(|i| i.rule_id == "R47_INVISIBLE_STAGE_CANVAS"),
+            "compound canvas.class + .ready vs dataset.ready + @media + JS fallback string must still trigger static R47"
+        );
+
+        let id_selector_split = r#"<!DOCTYPE html><html><head><style>
+        #stage-canvas { opacity: 0.02; }
+        #stage-canvas.is-ready { opacity: 1; }
+        </style></head><body>
+        <main id="hero"><canvas id="stage-canvas" style="width:640px;height:360px"></canvas></main>
+        <script>document.getElementById('stage-canvas').dataset.ready = 'true';</script>
+        </body></html>"#;
+        assert!(
+            scan_html_static_rules(id_selector_split, QcTargetKind::AppScreen, 1440)
+                .iter()
+                .any(|i| i.rule_id == "R47_INVISIBLE_STAGE_CANVAS"),
+            "#id canvas selector split-brain must also trigger static R47"
+        );
+
+        // 4. Live Chromium DOM probe verification
+        if let Some(chrome_bin) = discover_local_chromium_binary() {
+            let broken_nodes = capture_dom_geometry_with_chromium(&chrome_bin, broken_inline, 1440)
+                .expect("broken canvas dom");
+            let broken_issues =
+                evaluate_geometry_rules(&broken_nodes, QcTargetKind::AppScreen, 1440);
+            let r47 = broken_issues
+                .iter()
+                .find(|i| i.rule_id == "R47_INVISIBLE_STAGE_CANVAS")
+                .expect("Chromium probe must detect invisible stage canvas at opacity=0");
+            assert_eq!(r47.severity, QcSeverity::P0);
+            assert!(
+                r47.message.contains("opacity=0") && r47.message.contains("data-ready='true'"),
+                "expected opacity=0 and data-ready='true' in R47 message, got: {}",
+                r47.message
+            );
+
+            let fixed_nodes = capture_dom_geometry_with_chromium(&chrome_bin, fixed_js, 1440)
+                .expect("fixed canvas dom");
+            let fixed_issues = evaluate_geometry_rules(&fixed_nodes, QcTargetKind::AppScreen, 1440);
+            assert!(
+                !fixed_issues
+                    .iter()
+                    .any(|i| i.rule_id == "R47_INVISIBLE_STAGE_CANVAS"),
+                "visible stage canvas must pass R47 cleanly: {fixed_issues:?}"
+            );
+
+            let static_fallback = r#"<!DOCTYPE html><html><body style="margin:0;background:#fff">
+            <main data-static="true"><canvas id="wl-canvas" style="opacity:0;width:640px;height:360px"></canvas></main>
+            <section style="position:relative"><canvas id="hidden-canvas" hidden style="opacity:0;width:640px;height:360px"></canvas></section>
+            </body></html>"#;
+            let fallback_nodes =
+                capture_dom_geometry_with_chromium(&chrome_bin, static_fallback, 1440)
+                    .expect("fallback canvas dom");
+            let fallback_issues =
+                evaluate_geometry_rules(&fallback_nodes, QcTargetKind::AppScreen, 1440);
+            assert!(
+                !fallback_issues
+                    .iter()
+                    .any(|i| i.rule_id == "R47_INVISIBLE_STAGE_CANVAS"),
+                "data-static=\"true\" and hidden canvas must be skipped cleanly: {fallback_issues:?}"
+            );
+
+            // 5. Hybrid PooledCdpEvaluator::evaluate_with_dom_probe retains R47 even when geometry_nodes is pre-populated
+            let ext_hybrid_html = r#"<!DOCTYPE html><html><head><style>
+            .wl-stage-canvas { opacity: 0; }
+            .wl-stage-canvas.is-ready { opacity: 1; }
+            </style></head><body style="margin:0;background:#fff">
+            <main id="hero"><canvas id="wl-canvas" class="wl-stage-canvas" style="width:640px;height:360px"></canvas></main>
+            <script src="./missing-external-app.js"></script>
+            </body></html>"#;
+            let eval_out = PooledCdpEvaluator::default().evaluate_with_dom_probe(
+                &VisualQcEvalInput {
+                    target_kind: QcTargetKind::AppScreen,
+                    target_id: "r47-hybrid".into(),
+                    html: ext_hybrid_html.to_string(),
+                    viewports: vec![1440],
+                    geometry_nodes: vec![sample_clean_node("hero")],
+                    ..VisualQcEvalInput::default()
+                },
+                false,
+                false,
+                &[],
+            );
+            assert!(
+                eval_out
+                    .issues
+                    .iter()
+                    .any(|i| i.rule_id == "R47_INVISIBLE_STAGE_CANVAS" && i.severity == QcSeverity::P0),
+                "PooledCdpEvaluator hybrid path with geometry_nodes must preserve R47 Chromium detection: {:?}",
+                eval_out.issues
+            );
+        }
+    }
+
+    #[test]
+    fn r07_gradient_scrim_over_media_resolves_scrim_while_solid_flat_fails_strictly() {
+        let Some(chrome_bin) = discover_local_chromium_binary() else {
+            return;
+        };
+        let scrim_hero_html = r##"<!DOCTYPE html><html><body style="margin:0;background:#ffffff">
+        <section style="position:relative;width:1200px;height:600px;background:#BAE6FD;">
+          <canvas style="position:absolute;inset:0;width:1200px;height:600px;"></canvas>
+          <div class="grading" aria-hidden="true" style="position:absolute;inset:0;width:1200px;height:600px;background:linear-gradient(to top, rgba(10,14,24,0.82), rgba(10,14,24,0.58));"></div>
+          <p data-ff-id="hero-sub" style="position:relative;z-index:2;color:#FFFFFF;font-size:16px;margin:0;padding:24px;">Readable white copy over canvas and dark scrim</p>
+        </section>
+        </body></html>"##;
+        let scrim_nodes = capture_dom_geometry_with_chromium(&chrome_bin, scrim_hero_html, 1440)
+            .expect("scrim dom");
+        let scrim_issues = evaluate_geometry_rules(&scrim_nodes, QcTargetKind::AppScreen, 1440);
+        assert!(
+            !scrim_issues
+                .iter()
+                .any(|i| i.rule_id == "R07_WCAG_AA_TEXT_CONTRAST"
+                    && i.ff_id.as_deref() == Some("hero-sub")),
+            "white text over canvas + dark gradient scrim must pass R07: {scrim_issues:?}"
+        );
+
+        let flat_bad_html = r##"<!DOCTYPE html><html><body style="margin:0;background:#ffffff">
+        <section style="width:1200px;height:200px;background:#BAE6FD;">
+          <p data-ff-id="flat-sub" style="color:#FFFFFF;font-size:16px;margin:0;padding:24px;">Unreadable white text on flat sky blue</p>
+        </section>
+        </body></html>"##;
+        let flat_nodes =
+            capture_dom_geometry_with_chromium(&chrome_bin, flat_bad_html, 1440).expect("flat dom");
+        let flat_issues = evaluate_geometry_rules(&flat_nodes, QcTargetKind::AppScreen, 1440);
+        assert!(
+            flat_issues
+                .iter()
+                .any(|i| i.rule_id == "R07_WCAG_AA_TEXT_CONTRAST"
+                    && i.ff_id.as_deref() == Some("flat-sub")
+                    && i.severity == QcSeverity::P0),
+            "solid flat low-contrast surface must still strictly fail R07 P0: {flat_issues:?}"
+        );
+    }
+
+    #[test]
+    fn r45_accepts_sticky_nav_directly_beneath_full_bleed_hero() {
+        let below_hero_html = r##"<!DOCTYPE html><html><head><style>
+          body { margin: 0; color: #111827; background: #ffffff; }
+          .hero { height: 780px; background: #0f172a; color: #ffffff; }
+          nav.below-hero { position: sticky; top: 0; height: 56px; background: #ffffff; }
+          section.band { height: 600px; }
+        </style></head><body>
+          <section class="hero"><h1>Full Bleed Hero</h1></section>
+          <nav class="below-hero" data-ff-id="sticky-nav"><a href="#s1">Overview</a></nav>
+          <section id="s1" class="band">Band 1</section>
+          <section class="band">Band 2</section>
+          <section class="band">Band 3</section>
+          <footer><a href="#top" class="back-to-top">Back to top</a></footer>
+        </body></html>"##;
+
+        let static_issues = scan_html_static_rules(below_hero_html, QcTargetKind::AppScreen, 1440);
+        assert!(
+            !static_issues
+                .iter()
+                .any(|i| i.rule_id == "R45_LONG_LANDING_ERGONOMICS"),
+            "static scan must accept sticky <nav> beneath full-bleed hero: {static_issues:?}"
+        );
+
+        if let Some(chrome_bin) = discover_local_chromium_binary() {
+            let nodes = capture_dom_geometry_with_chromium(&chrome_bin, below_hero_html, 1440)
+                .expect("below-hero dom");
+            let geom_issues = evaluate_geometry_rules(&nodes, QcTargetKind::AppScreen, 1440);
+            assert!(
+                !geom_issues
+                    .iter()
+                    .any(|i| i.rule_id == "R45_LONG_LANDING_ERGONOMICS"),
+                "live Chromium probe must accept sticky <nav> directly beneath full-bleed hero (rect.top <= vp*1.15): {geom_issues:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn r27_downgrades_static_hydrated_spa_snapshot_to_p1_and_keeps_p0_with_active_js() {
+        let spa_snapshot_html = r##"<!DOCTYPE html><html><body style="background:#fff;color:#111">
+          <div id="root"><main data-ff-id="spa-main"><button id="snap-btn" style="min-height:44px">Save Draft</button></main></div>
+        </body></html>"##;
+        assert!(is_static_hydrated_spa_snapshot(spa_snapshot_html));
+
+        let spa_with_inline_js = r##"<!DOCTYPE html><html><body style="background:#fff;color:#111">
+          <div id="root"><main data-ff-id="spa-main"><button id="live-btn" style="min-height:44px">Save Draft</button></main></div>
+          <script>window.__hydrated = true;</script>
+        </body></html>"##;
+        assert!(!is_static_hydrated_spa_snapshot(spa_with_inline_js));
+
+        let evaluator = PooledCdpEvaluator::new(Some("/mock/chromium".into()));
+        let dead_obs = vec![DomProbeControlObservation {
+            selector: "#snap-btn".to_string(),
+            control_kind: "button".to_string(),
+            transitioned: false,
+            aria_or_dom_changed: false,
+            visual_style_changed: false,
+            reduced_motion_active: false,
+            navigation_intercepted: false,
+        }];
+
+        let snapshot_res = evaluator.evaluate_with_dom_probe(
+            &VisualQcEvalInput {
+                target_kind: QcTargetKind::AppScreen,
+                target_id: "spa-snapshot".into(),
+                html: spa_snapshot_html.into(),
+                viewports: vec![1440],
+                geometry_nodes: vec![sample_clean_node("spa-main")],
+                ..VisualQcEvalInput::default()
+            },
+            true,
+            false,
+            &dead_obs,
+        );
+        assert_eq!(snapshot_res.verdict, QcVerdict::Pass);
+        assert_eq!(snapshot_res.p0_count, 0);
+        let r27_snap = snapshot_res
+            .issues
+            .iter()
+            .find(|i| i.rule_id == "R27_DEAD_INTERACTIVE_CONTROL")
+            .expect("snapshot must emit P1 advisory R27");
+        assert_eq!(r27_snap.severity, QcSeverity::P1);
+
+        let active_js_res = evaluator.evaluate_with_dom_probe(
+            &VisualQcEvalInput {
+                target_kind: QcTargetKind::AppScreen,
+                target_id: "spa-active-js".into(),
+                html: spa_with_inline_js.into(),
+                viewports: vec![1440],
+                geometry_nodes: vec![sample_clean_node("spa-main")],
+                ..VisualQcEvalInput::default()
+            },
+            true,
+            false,
+            &dead_obs,
+        );
+        assert_eq!(active_js_res.verdict, QcVerdict::Fail);
+        assert!(active_js_res
+            .issues
+            .iter()
+            .any(|i| i.rule_id == "R27_DEAD_INTERACTIVE_CONTROL" && i.severity == QcSeverity::P0));
+    }
+
+    #[test]
+    fn r03_r20_pre_code_overflow_includes_min_width_and_overflow_x_auto_hint() {
+        let mut pre_node = sample_clean_node("code-sample");
+        pre_node.tag = "pre".into();
+        pre_node.scroll_width = 960.0;
+        pre_node.client_width = 360.0;
+        pre_node.bbox = QcBoundingBox {
+            x: 0.0,
+            y: 0.0,
+            width: 420.0,
+            height: 120.0,
+        };
+        let issues = evaluate_geometry_rules(&[pre_node], QcTargetKind::AppScreen, 390);
+        let r03 = issues
+            .iter()
+            .find(|i| i.rule_id == "R03_HORIZONTAL_OVERFLOW")
+            .expect("R03 emitted");
+        let r20 = issues
+            .iter()
+            .find(|i| i.rule_id == "R20_VIEWPORT_SWEEP_CLIPPING")
+            .expect("R20 emitted");
+        assert!(r03
+            .suggested_fix
+            .as_deref()
+            .unwrap()
+            .contains("min-width: 0; overflow-x: auto;"));
+        assert!(r20
+            .suggested_fix
+            .as_deref()
+            .unwrap()
+            .contains("min-width: 0; overflow-x: auto;"));
+    }
+
+    #[test]
+    fn p0_contrast_bypass_and_r46_cdp_wrapping_hardening_checks() {
+        assert!(!is_local_resource_url("//cdn.example.com/script.js"));
+        assert!(is_local_resource_url("/assets/app.js"));
+
+        let wrapped_cdp = serde_json::json!({
+            "method": "Runtime.exceptionThrown",
+            "params": {
+                "exceptionDetails": {
+                    "text": "Uncaught TypeError",
+                    "url": "http://127.0.0.1:4170/main.js",
+                    "lineNumber": 2,
+                    "columnNumber": 1
+                }
+            }
+        });
+        let parsed = cdp_payload_to_runtime_error(&wrapped_cdp).expect("unwraps CDP params");
+        assert!(parsed.location.as_deref().unwrap().contains("main.js:3:2"));
+
+        let net_failed = serde_json::json!({
+            "method": "Network.loadingFailed",
+            "params": { "url": "/missing-shader.glsl", "errorText": "net::ERR_ABORTED" }
+        });
+        let net_ev =
+            cdp_payload_to_runtime_error(&net_failed).expect("captures local loadingFailed");
+        assert!(net_ev.message.contains("net::ERR_ABORTED"));
+
+        if let Some(chrome_bin) = discover_local_chromium_binary() {
+            // 1. White text over #FFFFFF card next to <img> + faint text-shadow MUST FAIL R07 P0
+            let white_on_white_img_html = r##"<!DOCTYPE html><html><body style="margin:0;background:#ffffff">
+            <main style="position:relative;width:800px;height:400px;background:#ffffff">
+              <img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="width:320px;height:120px;display:block;" />
+              <p data-ff-id="white-on-white" style="color:#ffffff;text-shadow:0 0 1px rgba(0,0,0,0.25);background:#ffffff;font-size:16px;margin:0;padding:12px;">Hidden white text</p>
+            </main>
+            </body></html>"##;
+            let nodes =
+                capture_dom_geometry_with_chromium(&chrome_bin, white_on_white_img_html, 1440)
+                    .expect("dom");
+            let issues = evaluate_geometry_rules(&nodes, QcTargetKind::AppScreen, 1440);
+            assert!(
+                issues
+                    .iter()
+                    .any(|i| i.rule_id == "R07_WCAG_AA_TEXT_CONTRAST"
+                        && i.ff_id.as_deref() == Some("white-on-white")),
+                "white-on-white with faint shadow next to img MUST fail R07: {issues:?}"
+            );
+
+            // 2. CSS Color 4 oklch white-on-white MUST be parsed and fail R07 P0
+            let oklch_bad = r##"<!DOCTYPE html><html><body style="margin:0;background:oklch(0.99 0 0)">
+              <p data-ff-id="oklch-low" style="color:oklch(0.98 0 0);font-size:16px;padding:12px;">OKLCH low contrast</p>
+            </body></html>"##;
+            let oklch_nodes = capture_dom_geometry_with_chromium(&chrome_bin, oklch_bad, 1440)
+                .expect("oklch dom");
+            let oklch_issues = evaluate_geometry_rules(&oklch_nodes, QcTargetKind::AppScreen, 1440);
+            assert!(
+                oklch_issues
+                    .iter()
+                    .any(|i| i.rule_id == "R07_WCAG_AA_TEXT_CONTRAST"
+                        && i.ff_id.as_deref() == Some("oklch-low")),
+                "oklch white-on-white must fail R07: {oklch_issues:?}"
+            );
+
+            // 3. mix-blend-mode: difference exact channel composite (|bg - fg|)
+            //    #FFFFFF over #FFFFFF composites to #000000 on #FFFFFF (21:1 -> PASS R07)
+            //    #808080 over #404040 composites to #404040 on #404040 (1:1 -> FAIL R07 P0)
+            let diff_html = r##"<!DOCTYPE html><html><body style="margin:0;background:#ffffff">
+              <div style="background:#ffffff;padding:16px;">
+                <a data-ff-id="diff-pass" href="#ok" style="mix-blend-mode:difference;color:#ffffff;font-size:16px;">Inverted Header Link</a>
+              </div>
+              <header style="mix-blend-mode:difference;background:transparent;">
+                <span data-ff-id="diff-inherited-pass" style="color:#ffffff;font-size:16px;">Inherited Difference Link</span>
+              </header>
+              <div style="background:#404040;padding:16px;">
+                <p data-ff-id="diff-fail" style="mix-blend-mode:difference;color:#808080;font-size:16px;margin:0;">Midgray Difference Collapse</p>
+              </div>
+            </body></html>"##;
+            let diff_nodes =
+                capture_dom_geometry_with_chromium(&chrome_bin, diff_html, 1440).expect("diff dom");
+            let diff_issues = evaluate_geometry_rules(&diff_nodes, QcTargetKind::AppScreen, 1440);
+            assert!(
+                !diff_issues.iter().any(|i| i.rule_id == "R07_WCAG_AA_TEXT_CONTRAST" && i.ff_id.as_deref() == Some("diff-pass")),
+                "#FFFFFF with mix-blend-mode:difference over #FFFFFF renders #000000 and must PASS R07: {diff_issues:?}"
+            );
+            assert!(
+                !diff_issues.iter().any(|i| i.rule_id == "R07_WCAG_AA_TEXT_CONTRAST" && i.ff_id.as_deref() == Some("diff-inherited-pass")),
+                "inherited mix-blend-mode:difference from transparent header must PASS R07: {diff_issues:?}"
+            );
+            assert!(
+                diff_issues.iter().any(|i| i.rule_id == "R07_WCAG_AA_TEXT_CONTRAST" && i.ff_id.as_deref() == Some("diff-fail")),
+                "#808080 with mix-blend-mode:difference over #404040 collapses to #404040 (1:1) and MUST fail R07 P0: {diff_issues:?}"
+            );
+
+            // 4. P1 stacking-context / opaque-ancestor group isolation bypass regression proofs:
+            //    4a. Opaque ancestor with mix-blend-mode:difference + #ffffff bg + #ffffff child text -> 1:1 inside group MUST FAIL R07 P0
+            //    4b. Isolated transform ancestor wrapping transparent p[mix-blend-mode:difference;color:#fff] over #fff body -> 1:1 MUST FAIL R07 P0
+            let diff_isolation_html = r##"<!DOCTYPE html><html><body style="margin:0;background:#ffffff">
+              <div style="background:#000000;padding:8px;">
+                <div style="mix-blend-mode:difference;background:#ffffff;padding:12px;">
+                  <span data-ff-id="diff-opaque-ancestor" style="color:#ffffff;font-size:16px;">Invisible Inside Opaque Blend Ancestor</span>
+                </div>
+                <button data-ff-id="diff-self-opaque" style="mix-blend-mode:difference;background:#ffffff;color:#ffffff;font-size:16px;padding:8px;">Invisible Self Opaque</button>
+                <button data-ff-id="diff-self-opaque-ok" style="mix-blend-mode:difference;background:#ffffff;color:#000000;font-size:16px;padding:8px;">Readable Self Opaque</button>
+              </div>
+              <div style="transform:translateY(0);padding:12px;">
+                <p data-ff-id="diff-isolated-transform" style="mix-blend-mode:difference;color:#ffffff;font-size:16px;margin:0;">Invisible Inside Isolated Transform</p>
+              </div>
+            </body></html>"##;
+            let iso_nodes =
+                capture_dom_geometry_with_chromium(&chrome_bin, diff_isolation_html, 1440)
+                    .expect("iso diff dom");
+            let iso_issues = evaluate_geometry_rules(&iso_nodes, QcTargetKind::AppScreen, 1440);
+            assert!(
+                iso_issues.iter().any(|i| i.rule_id == "R07_WCAG_AA_TEXT_CONTRAST" && i.ff_id.as_deref() == Some("diff-opaque-ancestor")),
+                "opaque blend ancestor with matching #fff child text is 1:1 invisible and MUST fail R07 P0: {iso_issues:?}"
+            );
+            assert!(
+                iso_issues.iter().any(|i| i.rule_id == "R07_WCAG_AA_TEXT_CONTRAST" && i.ff_id.as_deref() == Some("diff-self-opaque")),
+                "self-opaque button[mix-blend-mode:difference;background:#fff;color:#fff] is 1:1 inside button and MUST fail R07 P0: {iso_issues:?}"
+            );
+            assert!(
+                !iso_issues.iter().any(|i| i.rule_id == "R07_WCAG_AA_TEXT_CONTRAST" && i.ff_id.as_deref() == Some("diff-self-opaque-ok")),
+                "self-opaque button[mix-blend-mode:difference;background:#fff;color:#000] is 21:1 inside button and MUST PASS R07: {iso_issues:?}"
+            );
+            assert!(
+                iso_issues.iter().any(|i| i.rule_id == "R07_WCAG_AA_TEXT_CONTRAST" && i.ff_id.as_deref() == Some("diff-isolated-transform")),
+                "transform-isolated transparent wrapper prevents difference against outer #fff body and MUST fail R07 P0: {iso_issues:?}"
+            );
+
+            // 5. BoundedDomExecutionProbe WAI-ARIA active-tab ordering + conditional [hidden] skip + unwired P0 check
+            let wai_html = r##"<!DOCTYPE html><html><body style="margin:0;padding:24px;background:#ffffff;color:#111111;">
+              <div role="tablist" aria-label="Surface tabs">
+                <button id="t-rain" role="tab" aria-selected="true">Rain</button>
+                <button id="t-frost" role="tab" aria-selected="false">Frost</button>
+              </div>
+              <div role="group" aria-label="Mode toggles">
+                <button id="p-a" aria-pressed="true">Mode A</button>
+                <button id="p-b" aria-pressed="false">Mode B</button>
+                <button id="cond-reset" hidden>Conditional Reset</button>
+              </div>
+              <button id="open-dialog-std">Open Spec Dialog</button>
+              <aside id="std-dialog" role="dialog" hidden><h2 id="std-dialog-title">Closed</h2></aside>
+              <button id="dead-unwired">Dead Button</button>
+              <script>
+                document.querySelectorAll('[role="tab"]').forEach(function(btn) {
+                  btn.addEventListener('click', function() {
+                    document.querySelectorAll('[role="tab"]').forEach(function(b) { b.setAttribute('aria-selected', String(b === btn)); });
+                  });
+                });
+                ['#p-a', '#p-b'].forEach(function(sel) {
+                  var el = document.querySelector(sel);
+                  el.addEventListener('click', function() {
+                    document.querySelector('#p-a').setAttribute('aria-pressed', String(el.id === 'p-a'));
+                    document.querySelector('#p-b').setAttribute('aria-pressed', String(el.id === 'p-b'));
+                  });
+                });
+                document.getElementById('open-dialog-std').addEventListener('click', function() {
+                  document.getElementById('std-dialog').hidden = false;
+                  document.getElementById('std-dialog-title').textContent = 'Opened Hallstatt';
+                });
+              </script>
+            </body></html>"##;
+            let probe = BoundedDomExecutionProbe::run_with_chromium(&chrome_bin, wai_html, false)
+                .expect("bounded dom probe runs");
+            let dead_selectors: Vec<&str> = probe
+                .defects
+                .iter()
+                .filter(|d| d.code == InteractiveControlDefectCode::DeadInteractiveControl)
+                .map(|d| d.selector.as_str())
+                .collect();
+            assert!(
+                !dead_selectors.contains(&"#t-rain")
+                    && !dead_selectors.contains(&"#t-frost")
+                    && !dead_selectors.contains(&"#p-a")
+                    && !dead_selectors.contains(&"#p-b")
+                    && !dead_selectors.contains(&"#cond-reset")
+                    && !dead_selectors.contains(&"#open-dialog-std"),
+                "wired WAI-ARIA tabs/pressed buttons, std role=dialog openers, and [hidden] conditional control must pass R27 cleanly: {dead_selectors:?}"
+            );
+            assert!(
+                dead_selectors.contains(&"#dead-unwired"),
+                "genuinely unwired visible button MUST still fail R27 P0: {dead_selectors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn story_17_5_rules_r48_through_r54_and_1280x720_viewport_contract() {
+        let rules = registered_qc_rules();
+        for expected_id in [
+            "R48_CSS_BACKDROP_ROOT_TRAP",
+            "R49_CANVAS_WEBGL_CLEANUP_AND_FALLBACK",
+            "R50_TEXT_SPLIT_A11Y_PARITY",
+            "R51_GPU_ONLY_MOTION_PROPERTY_LINT",
+            "R52_EXTERNAL_CDN_EGRESS_GUARD",
+            "R53_REDUCED_MOTION_ACTIVE_GUARD",
+            "R54_SHORT_WIDE_VIEWPORT_FIT",
+        ] {
+            assert!(
+                rules.iter().any(|r| r.rule_id == expected_id),
+                "{expected_id} must be registered in QC_RULE_CATALOG"
+            );
+        }
+        assert!(CANONICAL_APP_VIEWPORTS.contains(&1280));
+        let spec_1280 = viewport_spec_for_width(1280);
+        assert_eq!((spec_1280.width, spec_1280.height), (1280, 720));
+
+        // Negative trap fixtures for R48..R52
+        let trap_html = r#"<!doctype html>
+        <html>
+          <head>
+            <script src="https://cdn.example.com/lib.js"></script>
+            <style>
+              body { filter: blur(0px); }
+              .card { backdrop-filter: blur(12px); }
+              .hero { min-height: 900px; }
+              @keyframes slideBad { from { left: 0px; } to { left: 40px; } }
+            </style>
+          </head>
+          <body>
+            <h1 class="split-char"><span>H</span><span>i</span></h1>
+            <cowok-glass data-ff-id="fx-no-img"></cowok-glass>
+          </body>
+        </html>"#;
+        let trap_issues = scan_html_static_rules(trap_html, QcTargetKind::AppScreen, 1280);
+        for rule in [
+            "R48_CSS_BACKDROP_ROOT_TRAP",
+            "R49_CANVAS_WEBGL_CLEANUP_AND_FALLBACK",
+            "R50_TEXT_SPLIT_A11Y_PARITY",
+            "R51_GPU_ONLY_MOTION_PROPERTY_LINT",
+            "R52_EXTERNAL_CDN_EGRESS_GUARD",
+            "R54_SHORT_WIDE_VIEWPORT_FIT",
+        ] {
+            assert!(
+                trap_issues.iter().any(|i| i.rule_id == rule),
+                "expected trap HTML to fail {rule}: {trap_issues:?}"
+            );
+        }
+        let unit_split_html = r#"<div data-split-unit="char"><span>H</span><span>i</span></div>"#;
+        let unit_issues = scan_html_static_rules(unit_split_html, QcTargetKind::AppScreen, 1280);
+        assert!(
+            unit_issues
+                .iter()
+                .any(|i| i.rule_id == "R50_TEXT_SPLIT_A11Y_PARITY"),
+            "data-split-unit without aria-label/.cowok-sr must fire R50: {unit_issues:?}"
+        );
+        let multi_el_bypass_html = r#"<button aria-label="Menu"><svg aria-hidden="true"></svg></button><h1 class="split-char"><span>H</span><span>i</span></h1>"#;
+        let multi_el_issues =
+            scan_html_static_rules(multi_el_bypass_html, QcTargetKind::AppScreen, 1280);
+        assert!(
+            multi_el_issues.iter().any(|i| i.rule_id == "R50_TEXT_SPLIT_A11Y_PARITY"),
+            "unrelated aria-label + aria-hidden outside split-text subtree must NOT bypass R50: {multi_el_issues:?}"
+        );
+        let css_only_split_html = r#"<style>.split-char span { opacity: 1; }</style><div>ok</div>"#;
+        let css_only_issues =
+            scan_html_static_rules(css_only_split_html, QcTargetKind::AppScreen, 1280);
+        assert!(
+            !css_only_issues.iter().any(|i| i.rule_id == "R50_TEXT_SPLIT_A11Y_PARITY"),
+            "CSS .split-char selector in <style> must NOT false-positive on R50: {css_only_issues:?}"
+        );
+
+        // Deterministic R48 auto-fix removes filter: blur(0px) WITHOUT corrupting backdrop-filter: blur(0px)
+        let fix_res = apply_deterministic_lint_fix(trap_html, &trap_issues);
+        assert!(!fix_res.patched_html.contains("filter: blur(0px)"));
+
+        let safe_backdrop_zero = r#"<style>.glass { backdrop-filter: blur(0px); -webkit-backdrop-filter: blur(0px); } @keyframes safeGlow { to { border-top: 1px solid #fff; max-width: 100%; transform: translateY(0); } }</style><div class="glass">ok</div>"#;
+        let safe_zero_issues =
+            scan_html_static_rules(safe_backdrop_zero, QcTargetKind::AppScreen, 1280);
+        assert!(
+            !safe_zero_issues.iter().any(|i| i.rule_id == "R48_CSS_BACKDROP_ROOT_TRAP" || i.rule_id == "R51_GPU_ONLY_MOTION_PROPERTY_LINT"),
+            "backdrop-filter: blur(0px) and border-top/max-width must NOT false-positive on R48/R51: {safe_zero_issues:?}"
+        );
+        let unchanged = fix_backdrop_root_trap(safe_backdrop_zero);
+        assert!(!unchanged.1 && unchanged.0.contains("backdrop-filter: blur(0px);"));
+
+        let proto_cdn_html = r#"<html><head><script src="//cdn.example.com/lib.js"></script></head><body></body></html>"#;
+        let cdn_issues = scan_html_static_rules(proto_cdn_html, QcTargetKind::AppScreen, 1280);
+        assert!(
+            cdn_issues
+                .iter()
+                .any(|i| i.rule_id == "R52_EXTERNAL_CDN_EGRESS_GUARD"),
+            "protocol-relative //cdn must trigger R52: {cdn_issues:?}"
+        );
+
+        // Clean HTML passes R48..R52 + R54 cleanly
+        let clean_html = r#"<!doctype html>
+        <html>
+          <head>
+            <style>
+              .card { backdrop-filter: blur(12px); }
+              .hero { min-height: min(680px, 85svh); }
+              @keyframes slideGood { from { transform: translateX(0); } to { transform: translateX(24px); } }
+            </style>
+          </head>
+          <body>
+            <h1 aria-label="Hi" data-split-text="true"><span aria-hidden="true">H</span><span aria-hidden="true">i</span></h1>
+            <cowok-glass data-ff-id="fx-ok"><img src="./hero.webp" alt="Hero"></cowok-glass>
+          </body>
+        </html>"#;
+        let clean_issues = scan_html_static_rules(clean_html, QcTargetKind::AppScreen, 1280);
+        for rule in [
+            "R48_CSS_BACKDROP_ROOT_TRAP",
+            "R49_CANVAS_WEBGL_CLEANUP_AND_FALLBACK",
+            "R50_TEXT_SPLIT_A11Y_PARITY",
+            "R51_GPU_ONLY_MOTION_PROPERTY_LINT",
+            "R52_EXTERNAL_CDN_EGRESS_GUARD",
+            "R54_SHORT_WIDE_VIEWPORT_FIT",
+        ] {
+            assert!(
+                !clean_issues.iter().any(|i| i.rule_id == rule),
+                "clean HTML must not fail {rule}: {clean_issues:?}"
+            );
+        }
+
+        // Runtime R53 reduced-motion guard check via geometry evaluator
+        let r53_node = DomGeometryNode {
+            ff_id: "r53-reduced-motion-running".into(),
+            tag: "body".into(),
+            role: Some("r53-reduced-motion-active".into()),
+            bbox: QcBoundingBox {
+                x: 0.0,
+                y: 0.0,
+                width: 1280.0,
+                height: 60.0,
+            },
+            z_index: 0,
+            scroll_width: 1280.0,
+            client_width: 1280.0,
+            scroll_height: 60.0,
+            client_height: 60.0,
+            font_size_px: 16.0,
+            line_height_ratio: 1.5,
+            fg_hex: None,
+            bg_hex: None,
+            border_radius_px: None,
+            parent_radius_px: None,
+            parent_padding_px: None,
+            is_interactive: false,
+            is_visible: true,
+            pointer_events_none: false,
+            text_len: 0,
+            has_aria_label: true,
+            has_focus_ring: true,
+            dom_ancestors: vec![
+                "Running infinite animation under prefers-reduced-motion: reduce".into(),
+            ],
+        };
+        let geom_issues = evaluate_geometry_rules(&[r53_node], QcTargetKind::AppScreen, 1280);
+        assert!(
+            geom_issues
+                .iter()
+                .any(|i| i.rule_id == "R53_REDUCED_MOTION_ACTIVE_GUARD"),
+            "R53_REDUCED_MOTION_ACTIVE_GUARD must trigger from runtime reduced-motion node"
+        );
+    }
+
+    #[test]
+    fn p1_a5_dark_mode_r41_cdn_authority_tailwind_quotes_and_img_alt() {
+        // 1. Dark-mode R41 must preserve light text (#cccccc) on dark background (#0B0E14) and fix dark text (#334155) on dark bg
+        let dark_html = r##"<!DOCTYPE html><html><head><style>:root{--bg-surface:#0B0E14;--text-muted:#334155;}</style></head><body style="background:#0B0E14;color:#F8FAFC">
+            <p style="color:#cccccc">Readable dark-mode copy</p>
+            <span style="color:#334155">Illegible dark text</span>
+        </body></html>"##;
+        let dark_issues = scan_html_static_rules(dark_html, QcTargetKind::AppScreen, 1440);
+        assert!(
+            dark_issues
+                .iter()
+                .any(|i| i.rule_id == "R41_TEXT_MUTED_CONTRAST_FAIL"),
+            "muted #334155 on #0B0E14 must trigger R41: {dark_issues:?}"
+        );
+        let r41_fix = apply_deterministic_lint_fix(dark_html, &dark_issues);
+        assert!(
+            r41_fix.patched_html.contains("#cccccc"),
+            "readable light gray on dark bg must not be clamped against #FFFFFF: {}",
+            r41_fix.patched_html
+        );
+        assert!(
+            !r41_fix.patched_html.contains("#334155"),
+            "low-contrast dark text on dark bg must be fixed: {}",
+            r41_fix.patched_html
+        );
+
+        // 2. Local URL authority check rejects localhost.evil.com & ?localhost
+        assert!(is_local_resource_url("http://localhost:3000/app.js"));
+        assert!(is_local_resource_url("http://127.0.0.1:4170/style.css"));
+        assert!(is_local_resource_url("http://[::1]:8080/chunk.js"));
+        assert!(!is_local_resource_url("http://localhost.evil.com/pwn.js"));
+        assert!(!is_local_resource_url(
+            "https://cdn.evil.com/lib.js?localhost"
+        ));
+        assert!(!is_local_resource_url("http://user@localhost/pwn.js"));
+        let evil_cdn = r#"<script src="http://localhost.evil.com/pwn.js"></script>"#;
+        let cdn_issues = scan_html_static_rules(evil_cdn, QcTargetKind::AppScreen, 1440);
+        assert!(
+            cdn_issues
+                .iter()
+                .any(|i| i.rule_id == "R52_EXTERNAL_CDN_EGRESS_GUARD"),
+            "localhost.evil.com must trigger R52: {cdn_issues:?}"
+        );
+
+        // 3. Single-quoted and double-quoted Tailwind classes are detected
+        assert!(html_contains_tailwind_utility_classes(
+            r#"<div class='bg-slate-900 text-white px-4'>Single quoted</div>"#
+        ));
+        assert!(html_contains_tailwind_utility_classes(
+            r#"<div class="flex gap-4 items-center">Double quoted</div>"#
+        ));
+
+        // 4. <img data-alt="decoy"> is not mistaken for alt=
+        let img_html = r#"<img src="/hero.png" data-alt="decoy">"#;
+        let img_issues = scan_html_static_rules(img_html, QcTargetKind::AppScreen, 1440);
+        assert!(
+            img_issues
+                .iter()
+                .any(|i| i.rule_id == "R17_MISSING_IMG_ALT"),
+            "img with only data-alt must trigger R17_MISSING_IMG_ALT: {img_issues:?}"
+        );
+        let img_fix = apply_deterministic_lint_fix(img_html, &img_issues);
+        assert!(
+            img_fix.patched_html.contains(" alt=\"\""),
+            "deterministic fix must add real alt=\"\": {}",
+            img_fix.patched_html
+        );
+    }
+
+    #[test]
+    fn r3_dark_mode_css_scope_isolation_prose_bg_tailwind_and_raw_hex() {
+        // 1. Light :root failure must NOT mutate [data-theme="dark"] or @media(prefers-color-scheme: dark) hexes
+        let dual_theme_html = r##"<!DOCTYPE html><html><head><style>
+            :root { --bg-surface: #FFFFFF; --text-muted: #cccccc; }
+            [data-theme="dark"] { --bg-surface: #0B0E14; --text-muted: #94A3B8; }
+            @media (prefers-color-scheme: dark) { :root { --bg-surface: #0B0E14; --text-muted: #cccccc; } }
+        </style></head><body><p>background:#000000 prose decoy must not alter bg</p></body></html>"##;
+        assert_eq!(resolve_document_bg_hex(dual_theme_html), "#FFFFFF");
+        let issues = scan_html_static_rules(dual_theme_html, QcTargetKind::AppScreen, 1440);
+        assert!(issues
+            .iter()
+            .any(|i| i.rule_id == "R41_TEXT_MUTED_CONTRAST_FAIL"));
+        let fixed = apply_deterministic_lint_fix(dual_theme_html, &issues);
+        // Dark media block keeps #cccccc untouched; [data-theme="dark"] keeps #94A3B8; light :root gets fixed
+        assert!(fixed.patched_html.contains("--text-muted: #94A3B8;"));
+        assert!(fixed
+            .patched_html
+            .contains("@media (prefers-color-scheme: dark) { :root { --bg-surface: #0B0E14; --text-muted: #cccccc; } }"));
+        let light_root_line = fixed
+            .patched_html
+            .lines()
+            .find(|l| l.contains(":root { --bg-surface: #FFFFFF"))
+            .unwrap();
+        assert!(
+            !light_root_line.contains("#cccccc"),
+            "light :root #cccccc must be fixed: {light_root_line}"
+        );
+
+        // 2. Expanded Tailwind utilities
+        assert!(html_contains_tailwind_utility_classes(
+            r#"<div class="p-4 gap-6 grid">Grid</div>"#
+        ));
+        assert!(!html_contains_tailwind_utility_classes(
+            r#"<div class="hero-card page-shell">Semantic</div>"#
+        ));
+
+        // 3. Raw inline hex checks inline <style> rules & SVG fill/stroke while allowing :root CSS vars & url(#ref)
+        assert!(!html_contains_raw_inline_hex(
+            r##"<style>:root{--bg-surface:#FDFBF7;}</style><svg><path fill="url(#grad)"/></svg>"##
+        ));
+        assert!(html_contains_raw_inline_hex(
+            r##"<style>.badge{color:#ff00aa;}</style>"##
+        ));
+        assert!(html_contains_raw_inline_hex(
+            r##"<svg><rect fill="#ff00aa"/></svg>"##
+        ));
     }
 }

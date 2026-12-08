@@ -216,6 +216,26 @@ pub const COWOK_PARITY_MOTION_KINDS: &[&str] = &[
     "modal-close",
     "hyperframes-play",
     "hyperframes-scrubber",
+    "char-blur-reveal",
+    "mask-gradient-sweep",
+    "seeded-tile-dissolve",
+    "svg-ring-arc-draw",
+    "canvas-destination-out-wipe",
+    "scroll-nav-theme-crossfade",
+    "sticky-scroll-progress-chapter",
+    "lens-refraction-card",
+    "ascii-glyph-matrix",
+    "kinetic-skew-velocity",
+    "depth-relight-cursor",
+    "viewport-capped-fluid-scale",
+    "aurora-silk-mesh",
+    "nebula-domain-warp",
+    "thermal-iridescent-field",
+    "chromatic-caustics-glass",
+    "anisotropic-brushed-foil",
+    "sdf-metaball-telemetry",
+    "kinetic-torus-wireframe",
+    "faceted-prism-orbit",
 ];
 
 /// Story 17.2 additive offline CSS (`<= 6KB` combined with `COWOK_MICRO_AND_ROLLING_JS`) covering:
@@ -289,7 +309,26 @@ html[data-cowok-motion-js='1'] [data-cowok-motion='scale-in']:not(.cowok-in-view
 @keyframes cowok-exp-beam{0%,100%{opacity:.78;transform:translateY(0)}50%{opacity:1;transform:translateY(-2px)}}
 @keyframes cowok-exp-svg-flow{0%{stroke-dashoffset:28}100%{stroke-dashoffset:0}}
 @keyframes cowok-exp-marquee{0%{transform:translateX(0)}100%{transform:translateX(-50%)}}
-@media (prefers-reduced-motion:reduce){[data-cowok-motion],[data-cowok-motion] *{animation:none!important;transition:none!important;transform:none!important;opacity:1!important}}
+[data-cowok-motion='char-blur-reveal']:not(.cowok-in-view){opacity:0.01;filter:blur(var(--cowok-fx-blur,14px));transform:translateY(8px)}
+[data-cowok-motion='char-blur-reveal'].cowok-in-view{opacity:1;filter:none;will-change:auto;transform:none;transition:opacity var(--cowok-fx-dur,650ms) ease,filter var(--cowok-fx-dur,650ms) ease,transform var(--cowok-fx-dur,650ms) cubic-bezier(.16,1,.3,1)}
+[data-cowok-motion='mask-gradient-sweep']:not(.cowok-in-view){opacity:0.01;clip-path:inset(0 100% 0 0)}
+[data-cowok-motion='mask-gradient-sweep'].cowok-in-view{opacity:1;clip-path:inset(0 0 0 0);transition:clip-path var(--cowok-fx-dur,700ms) cubic-bezier(.16,1,.3,1),opacity 320ms ease}
+[data-cowok-motion='seeded-tile-dissolve']:not(.cowok-in-view){opacity:0.01;filter:contrast(1.08);transform:scale(0.985)}
+[data-cowok-motion='seeded-tile-dissolve'].cowok-in-view{opacity:1;filter:none;transform:none;transition:opacity var(--cowok-fx-dur,900ms) ease,transform var(--cowok-fx-dur,900ms) cubic-bezier(.16,1,.3,1)}
+[data-cowok-motion='canvas-destination-out-wipe']{position:relative;overflow:hidden;transition:opacity var(--cowok-fx-dur,1200ms) ease}
+[data-cowok-motion='scroll-nav-theme-crossfade']{transition:background-color var(--cowok-fx-dur,240ms) ease,color var(--cowok-fx-dur,240ms) ease,border-color var(--cowok-fx-dur,240ms) ease}
+[data-cowok-motion='sticky-scroll-progress-chapter']{position:sticky;top:var(--cowok-stack-top,48px);transition:transform var(--cowok-fx-dur,600ms) cubic-bezier(.16,1,.3,1)}
+[data-cowok-motion='lens-refraction-card']{backdrop-filter:blur(var(--cowok-fx-blur,18px));box-shadow:inset 0 1px 0 rgba(255,255,255,var(--cowok-fx-specular,0.35))}
+[data-cowok-motion='ascii-glyph-matrix']{font-variant-ligatures:none;letter-spacing:0.04em;opacity:var(--cowok-fx-intensity,0.85)}
+[data-cowok-motion='kinetic-skew-velocity']{transition:transform var(--cowok-fx-dur,360ms) cubic-bezier(.16,1,.3,1);transform:skewY(calc(var(--cowok-scroll-vel,0) * 1deg))}
+[data-cowok-motion='depth-relight-cursor']{background-image:radial-gradient(280px circle at var(--cowok-spot-x,50%) var(--cowok-spot-y,40%),rgba(255,255,255,calc(0.14 * var(--cowok-fx-intensity,1))),transparent 70%)}
+[data-cowok-motion='viewport-capped-fluid-scale']{--cu:min(100vw,calc(100vh * (1440 / 820)));font-size:clamp(14px,calc(var(--cu,100vw) * 0.011),20px)}
+[data-cowok-motion='svg-ring-arc-draw'] circle,[data-cowok-motion='svg-ring-arc-draw'] path{transition:stroke-dashoffset var(--cowok-fx-dur,850ms) cubic-bezier(.16,1,.3,1)}
+[data-cowok-motion='aurora-silk-mesh'],[data-cowok-motion='nebula-domain-warp'],[data-cowok-motion='thermal-iridescent-field']{background-image:radial-gradient(circle at 22% 28%,color-mix(in srgb,var(--action-primary,#0057FF) 18%,transparent),transparent 62%),radial-gradient(circle at 78% 72%,color-mix(in srgb,var(--agent-accent,#6C5CE7) 16%,transparent),transparent 60%);opacity:var(--cowok-fx-intensity,0.85)}
+[data-cowok-motion='chromatic-caustics-glass'],[data-cowok-motion='anisotropic-brushed-foil']{backdrop-filter:blur(12px);background-image:linear-gradient(125deg,rgba(255,255,255,0.12),transparent 48%,rgba(255,255,255,0.08));opacity:var(--cowok-fx-intensity,0.85)}
+[data-cowok-motion='sdf-metaball-telemetry'],[data-cowok-motion='kinetic-torus-wireframe'],[data-cowok-motion='faceted-prism-orbit']{background-image:radial-gradient(circle at 50% 45%,rgba(99,102,241,0.18),transparent 65%);opacity:var(--cowok-fx-intensity,0.9)}
+[style*='--cowok-fx-scrub']{animation-delay:calc(-1 * var(--cowok-fx-scrub,0) * var(--cowok-fx-dur,650ms) / 100);transition-delay:0ms}
+@media (prefers-reduced-motion:reduce){[data-cowok-motion],[data-cowok-motion] *{animation:none!important;transition:none!important;transform:none!important;filter:none!important;will-change:auto!important;opacity:1!important}}
 @media print{html [data-cowok-motion],html [data-cowok-motion]>*,html [data-cowok-motion] *,[data-hf-reveal]{opacity:1!important;transform:none!important;transition:none!important;animation:none!important}[data-cowok-modal]{display:none!important}}
 "#;
 
@@ -620,11 +659,16 @@ pub const COWOK_MOTION_RUNTIME_JS: &str = r#"
     if (navEl && navEl.tagName !== 'A') {
       var navId = String(navEl.getAttribute('data-cowok-nav') || '').replace(/^#/, '').trim();
       if (navId) {
+        var navScope = (navEl.closest && navEl.closest('nav,header,aside')) || navEl.parentElement || document;
+        navScope.querySelectorAll('[data-cowok-nav]').forEach(function(sib) {
+          if (sib === navEl) sib.setAttribute('aria-current', 'page');
+          else sib.removeAttribute('aria-current');
+        });
         var escNav = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
           ? CSS.escape(navId)
           : navId.replace(/(["\\])/g, '\\$1');
         var navModal = document.querySelector('[data-cowok-modal="' + escNav + '"]');
-        var dest = document.getElementById(navId);
+        var dest = document.getElementById(navId) || document.querySelector('[data-cowok-screen="' + escNav + '"]');
         if (navModal) {
           navModal.removeAttribute('hidden');
           navModal.setAttribute('data-open', 'true');
@@ -633,8 +677,9 @@ pub const COWOK_MOTION_RUNTIME_JS: &str = r#"
           dest.removeAttribute('hidden');
           dest.setAttribute('data-open', 'true');
           dest.setAttribute('aria-hidden', 'false');
-        } else if (dest && dest.scrollIntoView) {
-          dest.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth' });
+        } else if (dest) {
+          dest.setAttribute('data-active', 'true');
+          if (dest.scrollIntoView) dest.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth' });
         }
       }
     }
@@ -1114,6 +1159,20 @@ pub fn build_offline_csp_header_full(
     enable_motion_runtime: bool,
     enable_micro_runtime: bool,
 ) -> String {
+    build_offline_csp_header_with_fx(
+        enable_presenter,
+        enable_motion_runtime,
+        enable_micro_runtime,
+        false,
+    )
+}
+
+pub fn build_offline_csp_header_with_fx(
+    enable_presenter: bool,
+    enable_motion_runtime: bool,
+    enable_micro_runtime: bool,
+    enable_fx_runtime: bool,
+) -> String {
     let mut script_hashes: Vec<String> = Vec::new();
     if enable_presenter {
         let digest = sha256_bytes(STAGESHOW_PRESENTER_JS.as_bytes());
@@ -1125,6 +1184,11 @@ pub fn build_offline_csp_header_full(
     }
     if enable_micro_runtime {
         let digest = sha256_bytes(COWOK_MICRO_AND_ROLLING_JS.as_bytes());
+        script_hashes.push(format!("'sha256-{}'", encode_base64(&digest)));
+    }
+    if enable_fx_runtime {
+        let fx_js = crate::fx_wrapper_emitter::build_cowok_fx_runtime_js();
+        let digest = sha256_bytes(fx_js.as_bytes());
         script_hashes.push(format!("'sha256-{}'", encode_base64(&digest)));
     }
     if script_hashes.is_empty() {
@@ -2149,10 +2213,14 @@ pub fn bundle_offline_html(
         && input
             .enable_motion_runtime
             .unwrap_or(input.enable_presenter);
-    let csp_header = build_offline_csp_header_full(
+    let has_cowok_fx_elements = crate::fx_wrapper_emitter::COWOK_FX_ELEMENTS
+        .iter()
+        .any(|tag| doc_lower.contains(&format!("<{tag}")));
+    let csp_header = build_offline_csp_header_with_fx(
         enable_presenter,
         inject_motion_runtime,
         inject_micro_runtime,
+        has_cowok_fx_elements,
     );
     let csp_meta =
         format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{csp_header}\">");
@@ -2202,6 +2270,12 @@ pub fn bundle_offline_html(
     if inject_micro_runtime {
         body_injection.push_str(&format!(
             "\n<script data-cowok-micro-runtime=\"true\">{COWOK_MICRO_AND_ROLLING_JS}</script>"
+        ));
+    }
+    if has_cowok_fx_elements {
+        let fx_runtime_js = crate::fx_wrapper_emitter::build_cowok_fx_runtime_js();
+        body_injection.push_str(&format!(
+            "\n<script data-cowok-fx-runtime=\"true\">{fx_runtime_js}</script>"
         ));
     }
 
@@ -3287,7 +3361,7 @@ html, body {
   max-width: 1440px !important;
   margin: 0 !important;
   padding: 0 !important;
-  background: var(--bg-canvas, #F7F5F0) !important;
+  background: var(--bg-canvas, #F7F5F0);
 }
 canvas[data-cowok-motion], .hero-canvas, .scroll-progress, [data-cowok-motion="marquee"], .marquee-wrap, [data-cowok-modal] {
   display: none !important;
@@ -3720,6 +3794,23 @@ pub fn build_developer_handoff(
         byte_size: total_bytes,
         files,
     })
+}
+
+/// Generates `ExtraHandoffFile` entries for a `<cowok-*>` progressive FX wrapper package (`5+3` matrix).
+pub fn build_fx_handoff_extra_files(
+    req: &crate::fx_wrapper_emitter::FxWrapperEmitRequest,
+) -> Result<Vec<ExtraHandoffFile>, ExportBundlerError> {
+    let pkg = crate::fx_wrapper_emitter::emit_fx_export_package(req)
+        .map_err(ExportBundlerError::InvalidInput)?;
+    Ok(pkg
+        .files
+        .into_iter()
+        .map(|f| ExtraHandoffFile {
+            path: f.path,
+            mime_type: f.mime_type,
+            content: f.content,
+        })
+        .collect())
 }
 
 #[cfg(test)]

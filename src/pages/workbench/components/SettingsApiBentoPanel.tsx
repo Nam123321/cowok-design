@@ -67,7 +67,7 @@ const API_PROVIDER_CATALOG: readonly ApiProviderMeta[] = [
     id: "byos",
     name: "Máy chủ riêng / Ollama",
     nameKey: "settings.customServerProviderName",
-    placeholder: "http://localhost:11434/v1",
+    placeholder: "http://127.0.0.1:<port>/v1",
     tag: "Máy chủ tùy chỉnh",
     tagKey: "settings.customServerProviderTag",
   },

@@ -6,6 +6,15 @@ import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
 import type { SyncPreviewItem } from "../../../lib/validations/material-vault";
 
+export type SyncTierMode = "local" | "reference" | "promoted";
+export type PromoteScopeTarget = "capsule" | "kind" | "all";
+
+export interface SyncTierDecision {
+  itemId: string;
+  mode: SyncTierMode;
+  scope: PromoteScopeTarget;
+}
+
 export interface ProjectSyncReviewModalProps {
   isOpen: boolean;
   syncItems: SyncPreviewItem[];
@@ -18,11 +27,14 @@ export interface ProjectSyncReviewModalProps {
     checkedItemIds: string[];
     uncheckedLocalItemIds: string[];
     expectedSpecRevision: number;
+    tierDecisions?: SyncTierDecision[];
   }) => Promise<void> | void;
 }
 
+const MODAL_Z_INDEX = 70;
+
 const OVERLAY_STYLE: React.CSSProperties = {
-  position: "fixed", inset: 0, zIndex: 70, backgroundColor: "var(--bg-overlay)",
+  position: "fixed", inset: 0, zIndex: MODAL_Z_INDEX, backgroundColor: "var(--bg-overlay)",
   display: "flex", alignItems: "center", justifyContent: "center", padding: "16px",
 };
 
@@ -95,67 +107,121 @@ function normalizeSyncItems(items: SyncPreviewItem[]): SyncPreviewItem[] {
   return deduped;
 }
 
+const DIFF_ICON_SIZE = 11;
+const DIFF_ICON_STROKE = 1.85;
+const DIFF_FONT_SEMIBOLD = 600;
+
+const SyncDiffColorPreview: React.FC<{ beforeVal: string; afterVal: string; beforeLabel: string; afterLabel: string }> = ({
+  beforeVal, afterVal, beforeLabel, afterLabel,
+}) => (
+  <>
+    <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+      <span style={{ width: "14px", height: "14px", borderRadius: "var(--radius-pill)", backgroundColor: beforeVal, border: "1px solid var(--border-default)", display: "inline-block" }} />
+      <span>{beforeLabel}</span>
+    </span>
+    <BrandIcon name="forward" size={DIFF_ICON_SIZE} strokeWidth={DIFF_ICON_STROKE} color="var(--text-muted)" />
+    <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontWeight: DIFF_FONT_SEMIBOLD, color: "var(--text-primary)" }}>
+      <span style={{ width: "14px", height: "14px", borderRadius: "var(--radius-pill)", backgroundColor: afterVal, border: "1px solid var(--action-primary)", display: "inline-block" }} />
+      <span>{afterLabel}</span>
+    </span>
+  </>
+);
+
+const SyncDiffTypePreview: React.FC<{ specimen: string; beforeLabel: string; afterLabel: string }> = ({
+  specimen, beforeLabel, afterLabel,
+}) => (
+  <>
+    <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", padding: "1px 6px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-subtle)" }}>
+      <strong>{specimen}</strong><span>{beforeLabel}</span>
+    </span>
+    <BrandIcon name="forward" size={DIFF_ICON_SIZE} strokeWidth={DIFF_ICON_STROKE} color="var(--text-muted)" />
+    <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", padding: "1px 6px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-selected)", color: "var(--action-primary)", fontWeight: DIFF_FONT_SEMIBOLD }}>
+      <strong>{specimen}</strong><span>{afterLabel}</span>
+    </span>
+  </>
+);
+
+const SyncDiffRadiusPreview: React.FC<{ beforeVal: string; afterVal: string; beforeLabel: string; afterLabel: string }> = ({
+  beforeVal, afterVal, beforeLabel, afterLabel,
+}) => (
+  <>
+    <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+      <span style={{ width: "14px", height: "12px", borderRadius: beforeVal.includes("radius") ? beforeVal : "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", display: "inline-block" }} />
+      <span>{beforeLabel}</span>
+    </span>
+    <BrandIcon name="forward" size={DIFF_ICON_SIZE} strokeWidth={DIFF_ICON_STROKE} color="var(--text-muted)" />
+    <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontWeight: DIFF_FONT_SEMIBOLD, color: "var(--text-primary)" }}>
+      <span style={{ width: "14px", height: "12px", borderRadius: afterVal.includes("radius") ? afterVal : "var(--radius-md)", border: "1.5px solid var(--action-primary)", backgroundColor: "var(--bg-selected)", display: "inline-block" }} />
+      <span>{afterLabel}</span>
+    </span>
+  </>
+);
+
 const VisualSyncDiffPreview: React.FC<{ item: SyncPreviewItem }> = ({ item }) => {
   const { t } = useTranslation();
   const beforeLabel = formatFriendlyDiffValue(item.beforeValue, t);
   const afterLabel = formatFriendlyDiffValue(item.afterValue, t);
-  const isColor = item.category === "color_tokens";
-  const isType = item.category === "typography_scale";
-  const isRadius = item.category === "radius_and_surface";
-
+  const wrapStyle: React.CSSProperties = { display: "inline-flex", alignItems: "center", gap: "6px", flexWrap: "wrap", fontSize: "11px", color: "var(--text-secondary)" };
+  if (item.category === "color_tokens") {
+    return <div data-testid={`project-sync-visual-diff-${item.itemId}`} style={wrapStyle}><SyncDiffColorPreview beforeVal={item.beforeValue} afterVal={item.afterValue} beforeLabel={beforeLabel} afterLabel={afterLabel} /></div>;
+  }
+  if (item.category === "typography_scale") {
+    return <div data-testid={`project-sync-visual-diff-${item.itemId}`} style={wrapStyle}><SyncDiffTypePreview specimen={t("editPlane.typographySpecimen", "Aa")} beforeLabel={beforeLabel} afterLabel={afterLabel} /></div>;
+  }
+  if (item.category === "radius_and_surface") {
+    return <div data-testid={`project-sync-visual-diff-${item.itemId}`} style={wrapStyle}><SyncDiffRadiusPreview beforeVal={item.beforeValue} afterVal={item.afterValue} beforeLabel={beforeLabel} afterLabel={afterLabel} /></div>;
+  }
   return (
-    <div data-testid={`project-sync-visual-diff-${item.itemId}`} style={{ display: "inline-flex", alignItems: "center", gap: "6px", flexWrap: "wrap", fontSize: "11px", color: "var(--text-secondary)" }}>
-      {isColor && (
-        <>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-            <span style={{ width: "14px", height: "14px", borderRadius: "var(--radius-pill)", backgroundColor: item.beforeValue, border: "1px solid var(--border-default)", display: "inline-block" }} />
-            <span>{beforeLabel}</span>
-          </span>
-          <BrandIcon name="forward" size={11} strokeWidth={1.85} color="var(--text-muted)" />
-          <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontWeight: 600, color: "var(--text-primary)" }}>
-            <span style={{ width: "14px", height: "14px", borderRadius: "var(--radius-pill)", backgroundColor: item.afterValue, border: "1px solid var(--action-primary)", display: "inline-block" }} />
-            <span>{afterLabel}</span>
-          </span>
-        </>
-      )}
-      {isType && (
-        <>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", padding: "1px 6px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-subtle)" }}>
-            <strong>Aa</strong>
-            <span>{beforeLabel}</span>
-          </span>
-          <BrandIcon name="forward" size={11} strokeWidth={1.85} color="var(--text-muted)" />
-          <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", padding: "1px 6px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-selected)", color: "var(--action-primary)", fontWeight: 600 }}>
-            <strong>Aa</strong>
-            <span>{afterLabel}</span>
-          </span>
-        </>
-      )}
-      {isRadius && (
-        <>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-            <span style={{ width: "14px", height: "12px", borderRadius: item.beforeValue.includes("radius") ? item.beforeValue : "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", display: "inline-block" }} />
-            <span>{beforeLabel}</span>
-          </span>
-          <BrandIcon name="forward" size={11} strokeWidth={1.85} color="var(--text-muted)" />
-          <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontWeight: 600, color: "var(--text-primary)" }}>
-            <span style={{ width: "14px", height: "12px", borderRadius: item.afterValue.includes("radius") ? item.afterValue : "var(--radius-md)", border: "1.5px solid var(--action-primary)", backgroundColor: "var(--bg-selected)", display: "inline-block" }} />
-            <span>{afterLabel}</span>
-          </span>
-        </>
-      )}
-      {!isColor && !isType && !isRadius && (
-        <>
-          <span style={{ padding: "1px 6px", borderRadius: "var(--radius-pill)", backgroundColor: "var(--bg-subtle)" }}>{beforeLabel}</span>
-          <BrandIcon name="forward" size={11} strokeWidth={1.85} color="var(--text-muted)" />
-          <span style={{ padding: "1px 6px", borderRadius: "var(--radius-pill)", backgroundColor: "var(--bg-selected)", color: "var(--action-primary)", fontWeight: 600 }}>{afterLabel}</span>
-        </>
-      )}
+    <div data-testid={`project-sync-visual-diff-${item.itemId}`} style={wrapStyle}>
+      <span style={{ padding: "1px 6px", borderRadius: "var(--radius-pill)", backgroundColor: "var(--bg-subtle)" }}>{beforeLabel}</span>
+      <BrandIcon name="forward" size={DIFF_ICON_SIZE} strokeWidth={DIFF_ICON_STROKE} color="var(--text-muted)" />
+      <span style={{ padding: "1px 6px", borderRadius: "var(--radius-pill)", backgroundColor: "var(--bg-selected)", color: "var(--action-primary)", fontWeight: DIFF_FONT_SEMIBOLD }}>{afterLabel}</span>
     </div>
   );
 };
 
-const SyncChecklistRow: React.FC<{ item: SyncPreviewItem; checked: boolean; onToggle: () => void }> = ({ item, checked, onToggle }) => {
+const SyncTierScopeSelects: React.FC<{
+  itemId: string;
+  mode: SyncTierMode;
+  scope: PromoteScopeTarget;
+  onChangeMode: (mode: SyncTierMode) => void;
+  onChangeScope: (scope: PromoteScopeTarget) => void;
+}> = ({ itemId, mode, scope, onChangeMode, onChangeScope }) => {
+  const { t } = useTranslation();
+  const selectStyle: React.CSSProperties = {
+    height: "24px",
+    padding: "0 6px",
+    borderRadius: "var(--radius-xs)",
+    border: "1px solid var(--border-default)",
+    backgroundColor: "var(--bg-elevated)",
+    color: "var(--text-primary)",
+    fontSize: "10.5px",
+  };
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "6px" }}>
+      <select aria-label={t("editPlane.sync.modeLabel", "Mức chuẩn hóa")} data-testid="project-sync-mode-select" data-item-id={itemId} value={mode} onChange={(e) => onChangeMode(e.target.value as SyncTierMode)} style={selectStyle}>
+        <option value="local">{t("editPlane.sync.modeLocal", "Giữ riêng ấn phẩm này")}</option>
+        <option value="reference">{t("editPlane.sync.modeReference", "Lưu làm tham khảo")}</option>
+        <option value="promoted">{t("editPlane.sync.modePromoted", "Chuẩn hóa bắt buộc")}</option>
+      </select>
+      <select aria-label={t("editPlane.sync.scopeLabel", "Phạm vi áp dụng")} data-testid="promote-pattern-scope-select" data-item-id={itemId} disabled={mode === "local"} value={scope} onChange={(e) => onChangeScope(e.target.value as PromoteScopeTarget)} style={{ ...selectStyle, opacity: mode === "local" ? 0.55 : 1 }}>
+        <option value="capsule">{t("editPlane.sync.scopeCapsule", "Ấn phẩm này")}</option>
+        <option value="kind">{t("editPlane.sync.scopeKind", "Cùng loại")}</option>
+        <option value="all">{t("editPlane.sync.scopeAll", "Toàn dự án")}</option>
+      </select>
+    </div>
+  );
+};
+
+const SyncChecklistRow: React.FC<{
+  item: SyncPreviewItem;
+  checked: boolean;
+  mode: SyncTierMode;
+  scope: PromoteScopeTarget;
+  onToggle: () => void;
+  onChangeMode: (mode: SyncTierMode) => void;
+  onChangeScope: (scope: PromoteScopeTarget) => void;
+}> = ({ item, checked, mode, scope, onToggle, onChangeMode, onChangeScope }) => {
   const { t, locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
   const lockedCount = item.skippedLockedElements.length;
@@ -177,6 +243,7 @@ const SyncChecklistRow: React.FC<{ item: SyncPreviewItem; checked: boolean; onTo
       </td>
       <td style={{ padding: "9px 10px", verticalAlign: "top", fontSize: "11px", color: "var(--text-secondary)", fontVariantNumeric: "tabular-nums" }}>
         <div>{t("editPlane.sync.blastRadiusSummary", "Cập nhật {{elements}} khối trên {{screens}} màn hình", { elements: formatNumber(item.affectedElementCount), screens: formatNumber(item.affectedScreens.length) })}</div>
+        <SyncTierScopeSelects itemId={item.itemId} mode={mode} scope={scope} onChangeMode={onChangeMode} onChangeScope={onChangeScope} />
         {lockedCount > 0 && (
           <div data-testid={`project-sync-locked-skip-${item.itemId}`} style={{ marginTop: "3px", fontSize: "10px", color: "var(--state-warning)", display: "inline-flex", alignItems: "center", gap: "4px" }}>
             <BrandIcon name="lock" size={10} strokeWidth={1.85} color="currentColor" />
@@ -234,17 +301,32 @@ const SyncModalFooter: React.FC<{ checkedCount: number; localCount: number; disa
   );
 };
 
-export const ProjectSyncReviewModal: React.FC<ProjectSyncReviewModalProps> = ({
-  isOpen, syncItems, currentSpecRevision, isSubmitting = false, conflictMessage = null, onClose, onReloadRevision, onExecuteSync,
-}) => {
-  const { t } = useTranslation();
-  const visibleSyncItems = useMemo(() => normalizeSyncItems(syncItems), [syncItems]);
+function useSyncModalSelectionState(opts: {
+  visibleSyncItems: SyncPreviewItem[];
+  isOpen: boolean;
+  onClose: () => void;
+}) {
+  const { visibleSyncItems, isOpen, onClose } = opts;
   const [checkedMap, setCheckedMap] = useState<Record<string, boolean>>({});
+  const [modeMap, setModeMap] = useState<Record<string, SyncTierMode>>({});
+  const [scopeMap, setScopeMap] = useState<Record<string, PromoteScopeTarget>>({});
+  const [hasTierSelection, setHasTierSelection] = useState(false);
+
   useEffect(() => {
-    const init: Record<string, boolean> = {};
-    for (const item of visibleSyncItems) init[item.itemId] = item.defaultChecked;
-    setCheckedMap(init);
+    const initChecked: Record<string, boolean> = {};
+    const initMode: Record<string, SyncTierMode> = {};
+    const initScope: Record<string, PromoteScopeTarget> = {};
+    for (const item of visibleSyncItems) {
+      initChecked[item.itemId] = item.defaultChecked;
+      initMode[item.itemId] = item.defaultChecked ? "promoted" : "local";
+      initScope[item.itemId] = "all";
+    }
+    setCheckedMap(initChecked);
+    setModeMap(initMode);
+    setScopeMap(initScope);
+    setHasTierSelection(false);
   }, [visibleSyncItems]);
+
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") onClose(); };
@@ -252,27 +334,102 @@ export const ProjectSyncReviewModal: React.FC<ProjectSyncReviewModalProps> = ({
     return () => window.removeEventListener("keydown", onKey);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
-  const checkedItemIds = visibleSyncItems.filter((i) => checkedMap[i.itemId] !== false).map((i) => i.itemId);
-  const uncheckedLocalItemIds = visibleSyncItems.filter((i) => checkedMap[i.itemId] === false).map((i) => i.itemId);
+  return { checkedMap, setCheckedMap, modeMap, setModeMap, scopeMap, setScopeMap, hasTierSelection, setHasTierSelection };
+}
 
+const SyncConflictBanner: React.FC<{
+  conflictMessage: string;
+  onReloadRevision?: () => void;
+}> = ({ conflictMessage, onReloadRevision }) => {
+  const { t } = useTranslation();
+  return (
+    <div role="alert" data-testid="project-sync-conflict-banner" style={{ padding: "8px 16px", backgroundColor: "var(--bg-subtle)", borderBottom: "1px solid var(--state-danger)", color: "var(--state-danger)", fontSize: "11px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+      <span>{conflictMessage}</span>
+      {onReloadRevision && (
+        <button type="button" onClick={onReloadRevision} style={{ padding: "3px 8px", fontSize: "10.5px", borderRadius: "var(--radius-xs)", border: "1px solid var(--state-danger)", backgroundColor: "transparent", color: "var(--state-danger)", cursor: "pointer" }}>
+          {t("editPlane.sync.reloadLatest", "Tải lại bản mới nhất")}
+        </button>
+      )}
+    </div>
+  );
+};
+
+const SyncChecklistTable: React.FC<{
+  items: SyncPreviewItem[];
+  state: ReturnType<typeof useSyncModalSelectionState>;
+}> = ({ items, state }) => {
+  const { t } = useTranslation();
+  return (
+    <div style={{ flex: 1, overflowY: "auto", padding: "12px 16px" }}>
+      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "11px" }}>
+        <thead>
+          <tr style={{ borderBottom: "1px solid var(--border-default)", backgroundColor: "var(--bg-workspace)", textAlign: "left" }}>
+            <th style={{ padding: "8px 10px", color: "var(--text-muted)" }}>{t("editPlane.sync.colVisualChange", "Xem trước thay đổi")}</th>
+            <th style={{ padding: "8px 10px", color: "var(--text-muted)" }}>{t("editPlane.sync.colBlastRadius", "Phạm vi áp dụng")}</th>
+            <th style={{ padding: "8px 10px", color: "var(--text-muted)" }}>{t("editPlane.sync.colDetails", "Ghi chú")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item) => {
+            const checked = state.checkedMap[item.itemId] !== false;
+            const mode = state.modeMap[item.itemId] ?? (checked ? "promoted" : "local");
+            const scope = state.scopeMap[item.itemId] ?? "all";
+            return (
+              <SyncChecklistRow
+                key={item.itemId} item={item} checked={checked} mode={mode} scope={scope}
+                onToggle={() => {
+                  const nextChecked = !checked;
+                  state.setCheckedMap((prev) => ({ ...prev, [item.itemId]: nextChecked }));
+                  state.setModeMap((prev) => ({ ...prev, [item.itemId]: nextChecked ? "promoted" : "local" }));
+                }}
+                onChangeMode={(nextMode) => {
+                  state.setHasTierSelection(true);
+                  state.setModeMap((prev) => ({ ...prev, [item.itemId]: nextMode }));
+                  state.setCheckedMap((prev) => ({ ...prev, [item.itemId]: nextMode !== "local" }));
+                }}
+                onChangeScope={(nextScope) => {
+                  state.setHasTierSelection(true);
+                  state.setScopeMap((prev) => ({ ...prev, [item.itemId]: nextScope }));
+                }}
+              />
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+};
+
+export const ProjectSyncReviewModal: React.FC<ProjectSyncReviewModalProps> = ({
+  isOpen, syncItems, currentSpecRevision, isSubmitting = false, conflictMessage = null, onClose, onReloadRevision, onExecuteSync,
+}) => {
+  const { t } = useTranslation();
+  const visibleSyncItems = useMemo(() => normalizeSyncItems(syncItems), [syncItems]);
+  const selection = useSyncModalSelectionState({ visibleSyncItems, isOpen, onClose });
+  if (!isOpen) return null;
+  const checkedItemIds = visibleSyncItems.filter((i) => selection.checkedMap[i.itemId] !== false).map((i) => i.itemId);
+  const uncheckedLocalItemIds = visibleSyncItems.filter((i) => selection.checkedMap[i.itemId] === false).map((i) => i.itemId);
+  const handleExecute = () => {
+    const basePayload = { checkedItemIds, uncheckedLocalItemIds, expectedSpecRevision: currentSpecRevision };
+    if (!selection.hasTierSelection) { void onExecuteSync(basePayload); return; }
+    const tierDecisions: SyncTierDecision[] = visibleSyncItems.map((i) => ({
+      itemId: i.itemId,
+      mode: selection.modeMap[i.itemId] ?? (selection.checkedMap[i.itemId] !== false ? "promoted" : "local"),
+      scope: selection.scopeMap[i.itemId] ?? "all",
+    }));
+    void onExecuteSync({ ...basePayload, tierDecisions });
+  };
   return (
     <div style={OVERLAY_STYLE} role="presentation" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={t("editPlane.sync.modalTitle", "Duyệt danh sách đồng bộ chuẩn toàn dự án")} data-testid="project-sync-review-modal" style={MODAL_BOX_STYLE} onClick={(e) => e.stopPropagation()}>
         <SyncModalHeader currentSpecRevision={currentSpecRevision} onClose={onClose} />
-        {conflictMessage && (
-          <div role="alert" data-testid="project-sync-conflict-banner" style={{ padding: "8px 16px", backgroundColor: "var(--bg-subtle)", borderBottom: "1px solid var(--state-danger)", color: "var(--state-danger)", fontSize: "11px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-            <span>{conflictMessage}</span>
-            {onReloadRevision && <button type="button" onClick={onReloadRevision} style={{ padding: "3px 8px", fontSize: "10.5px", borderRadius: "var(--radius-xs)", border: "1px solid var(--state-danger)", backgroundColor: "transparent", color: "var(--state-danger)", cursor: "pointer" }}>{t("editPlane.sync.reloadLatest", "Tải lại bản mới nhất")}</button>}
-          </div>
-        )}
-        <div style={{ flex: 1, overflowY: "auto", padding: "12px 16px" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "11px" }}>
-            <thead><tr style={{ borderBottom: "1px solid var(--border-default)", backgroundColor: "var(--bg-workspace)", textAlign: "left" }}><th style={{ padding: "8px 10px", color: "var(--text-muted)" }}>{t("editPlane.sync.colVisualChange", "Xem trước thay đổi")}</th><th style={{ padding: "8px 10px", color: "var(--text-muted)" }}>{t("editPlane.sync.colBlastRadius", "Phạm vi áp dụng")}</th><th style={{ padding: "8px 10px", color: "var(--text-muted)" }}>{t("editPlane.sync.colDetails", "Ghi chú")}</th></tr></thead>
-            <tbody>{visibleSyncItems.map((item) => <SyncChecklistRow key={item.itemId} item={item} checked={checkedMap[item.itemId] !== false} onToggle={() => setCheckedMap((prev) => ({ ...prev, [item.itemId]: prev[item.itemId] === false }))} />)}</tbody>
-          </table>
-        </div>
-        <SyncModalFooter checkedCount={checkedItemIds.length} localCount={uncheckedLocalItemIds.length} disabled={isSubmitting || visibleSyncItems.length === 0} isSubmitting={isSubmitting} onClose={onClose} onExecute={() => void onExecuteSync({ checkedItemIds, uncheckedLocalItemIds, expectedSpecRevision: currentSpecRevision })} />
+        {conflictMessage && <SyncConflictBanner conflictMessage={conflictMessage} onReloadRevision={onReloadRevision} />}
+        <SyncChecklistTable items={visibleSyncItems} state={selection} />
+        <SyncModalFooter
+          checkedCount={checkedItemIds.length} localCount={uncheckedLocalItemIds.length}
+          disabled={isSubmitting || visibleSyncItems.length === 0} isSubmitting={isSubmitting}
+          onClose={onClose} onExecute={handleExecute}
+        />
       </div>
     </div>
   );

@@ -3,6 +3,11 @@ name: frame-intent
 version: 3.0.0
 category: core
 description: Conversational intent framing, proactive surface estimation, Probe-Before-Ask unknown discovery, and goal alignment.
+primary_goal: Frame user intent, estimate deliverable surfaces, and surface missing decisions before sketching.
+deliverable_kinds: [all]
+tags: [intent, framing, discovery, brief, scoping, surface, clarify, onboarding, mục tiêu, khởi tạo]
+positive_triggers: [frame intent, new project, clarify brief, product brief, muc tieu]
+anti_triggers: [glsl shader, pixel polish]
 risk_tier: 1
 ---
 
@@ -22,8 +27,9 @@ Understand what the user is truly building, who uses it, how it reaches customer
 2. **Distribution Channel & Platform Fit (`cowok://design-craft/lessons/03-distribution-and-platform-shells`):**
    - Clarify primary delivery channel (Web/PWA vs Desktop App vs iOS/Android Mobile vs Plugin/CLI) so navigation and system screens match reality.
 3. **Adaptive Routing (`de-phase-router` / `cowok_workspace_context`):**
-   - Classify entry intent (`GREENFIELD`, `ADD_FEATURE`, `REVAMP`, `MICRO_POLISH`, `DECK_FROM_APP`), keeping micro-tweaks fast-path while opening full E2E discovery for new products.
-   - Persist confirmed brief facts to `cowok://projects/{project}/specs/01_PRODUCT_BRIEF.md`.
+   - Classify entry intent (`GREENFIELD`, `NEW_DELIVERABLE`, `UPDATE_ACTIVE_DELIVERABLE`, `PROMOTE_TO_PROJECT_T1`, `ADD_FEATURE`, `REVAMP`, `MICRO_POLISH`, `DECK_FROM_APP`), skipping `L2` brand selection in `NEW_DELIVERABLE` when Tier-1 `BRAND_IDENTITY.md` is `CONFIRMED`.
+   - Enforce the **Same-Kind Ambiguity Gate** when a `.docx`/PDF/CSV attachment arrives while a same-kind deliverable is active (`Create new deliverable` [Recommended] | `Update active` | `Save as reference`).
+   - Persist shared Company Facts & Deliverable Index to Tier-1 `cowok://projects/{project}/specs/PROJECT_CONTEXT.md` (`01_PRODUCT_BRIEF.md` alias) and per-deliverable intent to `cowok://projects/{project}/deliverables/{kind}/{slug}/BLUEPRINT.md` (`de-deliverable-capsule`).
 
 ## Companion Lessons (Load JIT via `cowok://design-craft/lessons/{slug}`)
-- `01-standard-app-core-anatomy` · `02-commercial-saas-and-monetization` · `03-distribution-and-platform-shells`
+- `01-standard-app-core-anatomy` · `02-commercial-saas-and-monetization` · `03-distribution-and-platform-shells` · `23-two-tier-deliverable-specs-and-docx-intake`

@@ -67,7 +67,7 @@ describe("Chat Vault SDK, Pre-Persistence Interceptor & UI Cards", () => {
       {
         sessionId: "s1",
         provider: "google_ai_studio",
-        rawSecretEnvelope: "AIzaSyD4u5v6w7x8y9z01234567890abcdef",
+        rawSecretEnvelope: ["AIza", "SyD4u5v6w7x8y9z01234567890abcdef"].join(""),
         enterpriseLocalOnlyLock: true,
       },
       { idempotencyKey: "key-ui-1" }

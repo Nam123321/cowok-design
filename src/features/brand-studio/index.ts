@@ -4,6 +4,7 @@ export { BrandVisualStudioModal, type BrandVisualStudioModalProps } from "./Bran
 export { SharedComponentGallery, type SharedComponentGalleryProps } from "./SharedComponentGallery";
 export { PopularComponentAuditTable, type PopularComponentAuditTableProps } from "./PopularComponentAuditTable";
 export { HiddenSpecDrawer, type HiddenSpecDrawerProps } from "./HiddenSpecDrawer";
+export { SpecHierarchyTree, type SpecHierarchyTreeProps } from "./SpecHierarchyTree";
 export { HeritagePackPicker, type HeritagePackPickerProps } from "./HeritagePackPicker";
 export {
   useBrandStudioController,

@@ -15,6 +15,7 @@ use crate::routes::context_assemble::{handle_context_assemble, handle_get_contex
 use crate::routes::de_runtime::build_de_runtime_router;
 use crate::routes::decision::build_decision_router;
 use crate::routes::deck_generation::build_deck_generation_router;
+use crate::routes::deliverables::deliverables_router;
 use crate::routes::design_tournament::design_tournament_router;
 use crate::routes::eval_certification::eval_certification_router;
 use crate::routes::fleet_swarm::fleet_swarm_router;
@@ -301,6 +302,9 @@ pub(crate) fn build_protected_legacy_router(state: DaemonAppState) -> Router<Dae
         .merge(fleet_swarm_router())
         .merge(design_tournament_router())
         .merge(materials_router())
+        .merge(deliverables_router())
+        .merge(super::prep_lab::prep_lab_router())
+        .merge(super::choreography::choreography_router())
         .merge(brand_assets_and_waivers_router())
         .merge(eval_certification_router())
         .merge(mcp_gateway_router())

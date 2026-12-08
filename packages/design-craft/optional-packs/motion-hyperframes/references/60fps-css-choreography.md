@@ -56,4 +56,4 @@ Every generated stylesheet for `motion-hyperframes` must include BOTH `@media (p
 ```
 
 ## 4. Offline-Only CSP Purity (`EC-E15-01`, `EC-E15-03`)
-All fragments must pass `plugin_host::motion_qc` and `html_forge::sanitize_html_with_profile` with zero script elements, zero `on*` inline handlers, zero script-scheme URIs, zero `foreignObject` elements, zero external stylesheet links or CSS `@-import` rules, and zero remote `https` URLs.
+All fragments must pass `qc-live-motion` and offline HTML/CSS sanitization with zero script elements, zero `on*` inline handlers, zero script-scheme URIs, zero `foreignObject` elements, zero external stylesheet links or CSS `@-import` rules, and zero remote `https` URLs.

@@ -1,13 +1,73 @@
 id: cognitive-progressive
-version: "2.0.0"
+version: "2.3.0"
 name: Cognitive Progressive Design & Presentation Workflow
-description: Readiness-level adaptive workflow (L0..L4) with verb-first skills, non-overlapping quality triad, Async HITL gates, disjoint multi-agent ownership, and sub-millisecond MICRO_POLISH fast-path.
+description: 6-agent staged readiness-level workflow (L0..L4 with 2-Tier 4+5 Living Specs, NEW_DELIVERABLE brand-inheriting fast-track, L1 Content Blueprint, L2.4 HITL Media Intake, L2.5 Shared Spine Lock, and Bounded L3<->L4 Design Loop) enforcing cross-surface reuse, parametric motion/shader craft, harness-native live verify, and Multi-IDE portability.
 
 logical_uris:
   project_specs: "cowok://projects/{project}/specs/{specKey}"
+  deliverable_specs: "cowok://projects/{project}/deliverables/{kind}/{slug}/{specKey}"
   craft_lessons: "cowok://design-craft/lessons/{slug}"
   skills: "cowok://skills/{slug}"
   workspace_specs_dir: ".cowok-design/specs/"
+  workspace_deliverables_dir: ".cowok-design/deliverables/{kind}/{slug}/"
+
+living_spec_architecture:
+  model: two-tier-4-plus-5
+  tier_1_universal:
+    dir: ".cowok-design/specs/"
+    files:
+      - key: PROJECT_CONTEXT.md
+        legacy_alias: 01_PRODUCT_BRIEF.md
+        role: Product positioning, general personas, shared Company Facts, and Deliverable Index
+      - key: BRAND_IDENTITY.md
+        legacy_alias: 02_BRAND_IDENTITY.md
+        role: Brand identity, Light/Dark logos, voice and tone, brand guardrails
+      - key: DESIGN_TOKENS.md
+        legacy_alias: 04_DESIGN_TOKENS.md
+        role: OKLCH palette, requested themeModes, typography, spacing/radius, WCAG AA
+      - key: PATTERN_LIBRARY.md
+        legacy_alias: 07_COMPONENT_REGISTRY.md
+        role: Promoted mandatory standards (with applies_to) separated from collected advisory references
+  tier_2_deliverable_capsule:
+    dir: ".cowok-design/deliverables/<kind>/<slug>/"
+    kinds: [app, website, deck]
+    manifest: artifact.json
+    files:
+      - key: BLUEPRINT.md
+        legacy_alias: 03_UX_FLOW.md
+        role: App IA + Userflow DAG, Website Section Narrative Script, or Deck Storyboard (SLD-01..N, audience, goal, .docx/PDF/CSV sources)
+      - key: SURFACE_SPECS.md
+        legacy_alias: 05_SCREEN_SPECS.md
+        role: Screens, sections, or slides, L2.4 media slots, speaker notes
+      - key: DATA_CONTRACT.md
+        legacy_alias: 06_DATA_CONTRACT.md
+        role: Mandatory for app (FE ViewModel/Actions/4 SubStates); conditional for deck (ChartSpec/tables) and website (pricing/forms)
+      - key: CRAFT_AND_INTERACTION.md
+        legacy_alias: 08_INTERACTION_STATES.md
+        role: Audience-specific creative direction, 2D/WebGL/Three.js motion, micro-interactions, WAAPI transitions
+      - key: QA_AND_BINDING.md
+        legacy_alias: 09_QA_ACCEPTANCE.md
+        role: R34..R36 & E3 QC receipts, local waivers, and 1:1:1 binding (BLUEPRINT.md <-> <slug>.html <-> deck/CAS IDs)
+  spec_aliases:
+    01_PRODUCT_BRIEF.md: PROJECT_CONTEXT.md
+    02_BRAND_IDENTITY.md: BRAND_IDENTITY.md
+    03_UX_FLOW.md: BLUEPRINT.md
+    04_DESIGN_TOKENS.md: DESIGN_TOKENS.md
+    05_SCREEN_SPECS.md: SURFACE_SPECS.md
+    06_DATA_CONTRACT.md: DATA_CONTRACT.md
+    07_COMPONENT_REGISTRY.md: PATTERN_LIBRARY.md
+    08_INTERACTION_STATES.md: CRAFT_AND_INTERACTION.md
+    09_QA_ACCEPTANCE.md: QA_AND_BINDING.md
+
+pattern_library_governance:
+  three_tier_enforcement:
+    - local: Scoped only to the active deliverable capsule; never promoted to Tier 1
+    - reference: "COLLECTED / REFERENCE — non-normative inspiration written by Auto-Collect; never blocks creative freedom"
+    - promoted: "PROMOTED / MANDATORY — human-locked project standard enforced across matching applies_to targets"
+  zero_auto_promote: true
+  auto_collect_target_status: COLLECTED
+  human_only_promotion_tool: de-promote-pattern
+  applies_to_values: [all, app, website, deck, capsule]
 
 governance:
   disjoint_file_ownership: true
@@ -26,27 +86,46 @@ governance:
     hardcoded_defaults: false
     user_driven_only: true
     pattern: "^[a-z0-9][a-z0-9-]{0,31}$"
+  verify_precedence:
+    - "Native Browser"
+    - "chrome-devtools-mcp"
+    - "CLI fallback (serve-preview + detect-3d + qc-live-motion)"
+
+gate_aliases:
+  GATE_1_SKETCH: GATE_1_CONTENT_AND_FLOW
+  GATE_2_BRAND: GATE_2_BRAND_AND_CREATIVE
 
 entry_modes:
   GREENFIELD:
     start_phase: 0
-    phases: [0, 1, 2, 3, 4]
+    phases: [0, 1, 2, 2.4, 2.5, 3, 4]
     spawn_subagents: true
-    max_agents: 5
-    gates: [GATE_1_SKETCH, GATE_2_BRAND, GATE_3_APPROVE_V1]
+    max_agents: 6
+    gates: [GATE_1_CONTENT_AND_FLOW, GATE_2_BRAND_AND_CREATIVE, GATE_3_APPROVE_V1]
+  NEW_DELIVERABLE:
+    start_phase: 0
+    phases: [0, 1, 2.4, 3, 4]
+    phases_if_brand_unconfirmed: [0, 1, 2, 2.4, 2.5, 3, 4]
+    skips_phases_when_brand_confirmed: [2]
+    requires_existing_tier1_brand_for_skip: true
+    inherits_tier1_specs: [PROJECT_CONTEXT.md, BRAND_IDENTITY.md, DESIGN_TOKENS.md, PATTERN_LIBRARY.md]
+    creates_tier2_capsule: true
+    spawn_subagents: true
+    max_agents: 4
+    gates: [GATE_1_CONTENT_AND_FLOW, GATE_3_APPROVE_V1]
   ADD_FEATURE:
     start_phase: 1
-    phases: [1, 3, 4]
+    phases: [1, 2.4, 2.5, 3, 4]
     spawn_subagents: true
     max_agents: 3
     requires_existing_brand: true
-    gates: [GATE_1_SKETCH, GATE_3_APPROVE_V1]
+    gates: [GATE_1_CONTENT_AND_FLOW, GATE_3_APPROVE_V1]
   REVAMP:
     start_phase: 2
-    phases: [2, 3, 4]
+    phases: [2, 2.4, 2.5, 3, 4]
     spawn_subagents: true
     max_agents: 4
-    gates: [GATE_2_BRAND, GATE_3_APPROVE_V1]
+    gates: [GATE_2_BRAND_AND_CREATIVE, GATE_3_APPROVE_V1]
   MICRO_POLISH:
     start_phase: 3
     phases: [3]
@@ -58,33 +137,54 @@ entry_modes:
     gates: []
   DECK_FROM_APP:
     start_phase: 0
-    phases: [0, 2, 3, 4]
+    phases: [0, 1, 2, 2.4, 2.5, 3, 4]
     output_track: presentation-16-9
     spawn_subagents: true
     max_agents: 4
-    gates: [GATE_2_BRAND, GATE_3_APPROVE_V1]
+    gates: [GATE_1_CONTENT_AND_FLOW, GATE_2_BRAND_AND_CREATIVE, GATE_3_APPROVE_V1]
 
 hitl_gates:
-  GATE_1_SKETCH:
+  GATE_1_CONTENT_AND_FLOW:
+    legacy_alias: GATE_1_SKETCH
     after_readiness: L1
     mode: async_suspend_resume
-    prompt: "Review monochrome structural sketch, E2E user flows, early simulate-user findings, and microcopy before brand styling."
+    prompt: "Review Content & Narrative Blueprint in BLUEPRINT.md (03_UX_FLOW.md alias: Website section script, App IA + Userflow DAG, or 16:9 Presentation slide-by-slide storyboard with slide count, Action Titles, metrics, and chart types), early SURFACE_SPECS.md (05_SCREEN_SPECS.md) media slots, conditional DATA_CONTRACT.md (06_DATA_CONTRACT.md) canonical KPIs, and monochrome sketch before rendering."
     skippable_only_with: "--auto-pilot + heritagePackId"
-  GATE_2_BRAND:
-    after_readiness: L2
+  GATE_2_BRAND_AND_CREATIVE:
+    legacy_alias: GATE_2_BRAND
+    after_readiness: L2.5
     mode: async_suspend_resume
-    prompt: "Review custom themeModes OKLCH palette, typography, locked UX patterns, and reference design contract."
+    prompt: "Review Tier-1 BRAND_IDENTITY.md & DESIGN_TOKENS.md OKLCH palette, typography, promoted PATTERN_LIBRARY.md standards, Wave 1.5 Visual Stop-Gate, motion-spine.json, and L2.4 media-manifest.json before multi-surface Wave 2 rollout."
     skippable_only_with: "--auto-pilot + heritagePackId"
   GATE_3_APPROVE_V1:
     after_readiness: L4
     mode: async_suspend_resume
-    prompt: "Review 6-tool QC audit report, nonlinear user simulation, E1..E6 edge-case checks, and final handoff package."
+    prompt: "Review all 7 QC tools, adapter-neutral live verification (Native Browser > chrome-devtools-mcp > CLI serve-preview/detect-3d fallback), bounded L3<->L4 design loop receipts (QUALITY_BAR.json, ISSUES.json, LOOP_STATE.json), E1..E6 edge-case checks, 1:1:1 BLUEPRINT.md<->HTML binding in QA_AND_BINDING.md, and the 'Make It Your Own' handoff package."
     skippable_only_with: "--auto-pilot + heritagePackId"
+
+bounded_design_loop:
+  enabled: true
+  max_iterations: 3
+  link: "L3 <-> L4"
+  builder_agent: ui-crafter
+  critic_agent: design-auditor
+  builder_critic_separation: strict
+  prioritization: top_impact_first
+  regression_check: true
+  halt_on_regression: true
+  halt_on_max_iterations: true
+  tool: de-design-loop
+  cli_command: "design-loop"
+  lesson_ref: "cowok://design-craft/lessons/22-bounded-visual-design-loop-and-live-verify"
+  artifacts:
+    - ".cowok-design/design-loop/QUALITY_BAR.json"
+    - ".cowok-design/design-loop/ISSUES.json"
+    - ".cowok-design/design-loop/LOOP_STATE.json"
 
 readiness_levels:
   - id: L0
     index: 0
-    title: Frame Intent & Surface Unknowns
+    title: Frame Intent, Deliverable Kind & Surface Unknowns
     owner_agent: flow-architect
     skills:
       - frame-intent
@@ -93,15 +193,24 @@ readiness_levels:
     tools:
       - de-phase-router
       - de-intake
+      - de-deliverable-capsule
     write_scope:
+      - "cowok://projects/{project}/specs/PROJECT_CONTEXT.md"
       - "cowok://projects/{project}/specs/01_PRODUCT_BRIEF.md"
+      - ".cowok-design/specs/PROJECT_CONTEXT.md"
       - ".cowok-design/specs/01_PRODUCT_BRIEF.md"
+      - ".cowok-design/deliverables/{kind}/{slug}/artifact.json"
     hitl_gate_after: NONE
 
   - id: L1
     index: 1
-    title: Map Userflow, Simulate Users & Guard Edge Cases
+    title: Content, IA & Narrative Blueprint, Flow & Sketch
     owner_agent: flow-architect
+    narrative_blueprint:
+      locks:
+        - "BLUEPRINT.md (03_UX_FLOW.md): Website Section Narrative Script / App IA + Userflow DAG / Presentation Slide-by-Slide Storyboard (slide count, Action Title, metrics, chart types, .docx/PDF/CSV intake)"
+        - "SURFACE_SPECS.md (05_SCREEN_SPECS.md early structured draft): Content & Media Slots"
+        - "DATA_CONTRACT.md (06_DATA_CONTRACT.md conditional): Canonical KPIs, Entities & Chart Datasets (mandatory for app; created for deck/website only when charts, tables, pricing, or form schemas exist)"
     skills:
       - map-userflow
       - surface-unknowns
@@ -109,17 +218,29 @@ readiness_levels:
       - guard-edge-cases
       - sketch-monochrome
       - ux-microcopy-and-i18n
+      - archify-diagram
     tools:
       - de-scan-sketch
+      - de-deliverable-capsule
     write_scope:
+      - "cowok://projects/{project}/deliverables/{kind}/{slug}/BLUEPRINT.md"
+      - "cowok://projects/{project}/deliverables/{kind}/{slug}/SURFACE_SPECS.md"
+      - "cowok://projects/{project}/deliverables/{kind}/{slug}/DATA_CONTRACT.md"
+      - ".cowok-design/deliverables/{kind}/{slug}/BLUEPRINT.md"
+      - ".cowok-design/deliverables/{kind}/{slug}/SURFACE_SPECS.md"
+      - ".cowok-design/deliverables/{kind}/{slug}/DATA_CONTRACT.md"
       - "cowok://projects/{project}/specs/03_UX_FLOW.md"
+      - "cowok://projects/{project}/specs/05_SCREEN_SPECS.md"
+      - "cowok://projects/{project}/specs/06_DATA_CONTRACT.md"
       - ".cowok-design/specs/03_UX_FLOW.md"
+      - ".cowok-design/specs/05_SCREEN_SPECS.md"
+      - ".cowok-design/specs/06_DATA_CONTRACT.md"
       - "sketches/**"
-    hitl_gate_after: GATE_1_SKETCH
+    hitl_gate_after: GATE_1_CONTENT_AND_FLOW
 
   - id: L2
     index: 2
-    title: Direct Brand Style & Lock UX Patterns
+    title: Direct Brand Style & Lock UX Patterns (Skipped in NEW_DELIVERABLE when Tier-1 BRAND_IDENTITY.md is CONFIRMED)
     owner_agent: brand-stylist
     skills:
       - direct-brand-style
@@ -132,21 +253,94 @@ readiness_levels:
       - de-tokens-oklch
       - de-brand-preview
       - de-extract-contract
+      - de-promote-pattern
     write_scope:
+      - "cowok://projects/{project}/specs/BRAND_IDENTITY.md"
+      - "cowok://projects/{project}/specs/DESIGN_TOKENS.md"
+      - "cowok://projects/{project}/specs/PATTERN_LIBRARY.md"
+      - ".cowok-design/specs/BRAND_IDENTITY.md"
+      - ".cowok-design/specs/DESIGN_TOKENS.md"
+      - ".cowok-design/specs/PATTERN_LIBRARY.md"
       - "cowok://projects/{project}/specs/02_BRAND_IDENTITY.md"
       - "cowok://projects/{project}/specs/04_DESIGN_TOKENS.md"
       - ".cowok-design/specs/02_BRAND_IDENTITY.md"
       - ".cowok-design/specs/04_DESIGN_TOKENS.md"
       - ".cowok-design/tokens/**"
-    hitl_gate_after: GATE_2_BRAND
+    hitl_gate_after: NONE
+
+  - id: L2.4
+    index: 2.4
+    title: HITL Media Asset Intake Gate
+    owner_agent: creative-motion-agent
+    prompt_protocol: "Unified Inline Ask"
+    reads_from:
+      - ".cowok-design/deliverables/{kind}/{slug}/SURFACE_SPECS.md"
+      - "cowok://projects/{project}/deliverables/{kind}/{slug}/SURFACE_SPECS.md"
+      - ".cowok-design/specs/05_SCREEN_SPECS.md"
+      - "cowok://projects/{project}/specs/05_SCREEN_SPECS.md"
+    intake_policy:
+      provenance_options:
+        - "user-supplied -> de-prep-media"
+        - "ai-generated"
+        - "procedural-code / shader-realtime (ONLY for geometric, optical, or abstract subjects)"
+      photorealism_boundary: "Warn and reject procedural-code / Python PIL raster synthesis for photorealistic human portraits."
+      lesson_ref: "cowok://design-craft/lessons/21-python-raster-and-hybrid-media-pipeline"
+    skills:
+      - surface-unknowns
+      - creative-direction
+      - surface-shader-fx
+    tools:
+      - de-prep-media
+      - de-catalog-lookup
+    write_scope:
+      - ".cowok-design/media-manifest.json"
+      - "media-manifest.json"
+      - ".cowok-design/spine/assets/**"
+      - ".cowok-design/deliverables/{kind}/{slug}/SURFACE_SPECS.md"
+      - ".cowok-design/specs/05_SCREEN_SPECS.md"
+      - "cowok://projects/{project}/specs/05_SCREEN_SPECS.md"
+    hitl_gate_after: NONE
+
+  - id: L2.5
+    index: 2.5
+    title: Creative Motion, Shader, Asset & Shared Spine Lock (Wave 1)
+    owner_agent: creative-motion-agent
+    references:
+      - "optional-packs/3d-shader/references/r3f-webgl-hygiene.md"
+      - "catalogs/surface-fx-uniforms.json"
+      - "cowok://design-craft/lessons/21-python-raster-and-hybrid-media-pipeline"
+      - "cowok://design-craft/lessons/23-two-tier-deliverable-specs-and-docx-intake"
+    skills:
+      - creative-direction
+      - parametric-motion-choreography
+      - surface-shader-fx
+    tools:
+      - de-catalog-lookup
+      - de-compile-motion
+      - de-prep-media
+      - de-detect-3d
+      - de-lock-spine
+      - de-emit-make-it-yours
+      - de-promote-pattern
+    write_scope:
+      - ".cowok-design/spine/**"
+      - ".cowok-design/make-it-yours.json"
+      - ".cowok-design/media-manifest.json"
+      - ".cowok-design/deliverables/{kind}/{slug}/CRAFT_AND_INTERACTION.md"
+      - "cowok://projects/{project}/deliverables/{kind}/{slug}/CRAFT_AND_INTERACTION.md"
+      - ".cowok-design/specs/08_INTERACTION_STATES.md"
+      - "cowok://projects/{project}/specs/08_INTERACTION_STATES.md"
+      - "motion/**"
+      - "fx/**"
+      - "shaders/**"
+    hitl_gate_after: GATE_2_BRAND_AND_CREATIVE
 
   - id: L3
     index: 3
-    title: Craft Screen, Tactile Polish & Responsive Proof
+    title: Craft Multi-Surface Screens & Decks (Wave 2 Inheritance)
     owner_agent: ui-crafter
     skills:
       - craft-screen
-      - creative-direction
       - guard-edge-cases
       - impeccable-polish
       - dashboard-ux
@@ -155,15 +349,25 @@ readiness_levels:
       - data-viz-storyteller
     tools:
       - de-patch-dom
+      - de-detect-3d
+      - de-serve-preview
+      - de-design-loop
+      - de-deliverable-capsule
+      - de-promote-pattern
     write_scope:
+      - "cowok://projects/{project}/deliverables/{kind}/{slug}/SURFACE_SPECS.md"
+      - "cowok://projects/{project}/deliverables/{kind}/{slug}/DATA_CONTRACT.md"
+      - "cowok://projects/{project}/deliverables/{kind}/{slug}/CRAFT_AND_INTERACTION.md"
+      - ".cowok-design/deliverables/{kind}/{slug}/SURFACE_SPECS.md"
+      - ".cowok-design/deliverables/{kind}/{slug}/DATA_CONTRACT.md"
+      - ".cowok-design/deliverables/{kind}/{slug}/CRAFT_AND_INTERACTION.md"
+      - ".cowok-design/specs/PATTERN_LIBRARY.md"
       - "cowok://projects/{project}/specs/05_SCREEN_SPECS.md"
       - "cowok://projects/{project}/specs/06_DATA_CONTRACT.md"
       - "cowok://projects/{project}/specs/07_COMPONENT_REGISTRY.md"
-      - "cowok://projects/{project}/specs/08_INTERACTION_STATES.md"
       - ".cowok-design/specs/05_SCREEN_SPECS.md"
       - ".cowok-design/specs/06_DATA_CONTRACT.md"
       - ".cowok-design/specs/07_COMPONENT_REGISTRY.md"
-      - ".cowok-design/specs/08_INTERACTION_STATES.md"
       - "screens/**"
       - "slides/**"
       - "components/**"
@@ -171,9 +375,12 @@ readiness_levels:
 
   - id: L4
     index: 4
-    title: Verify Handoff & Independent Audit
+    title: Verify Handoff & Live Motion Gate (Independent Audit)
     owner_agent: design-auditor
     read_only: true
+    references:
+      - "cowok://design-craft/lessons/22-bounded-visual-design-loop-and-live-verify"
+      - "cowok://design-craft/lessons/23-two-tier-deliverable-specs-and-docx-intake"
     skills:
       - verify-handoff
       - simulate-user
@@ -186,5 +393,9 @@ readiness_levels:
       - qc-chart-and-data
       - qc-spec-parity
       - qc-popular-coverage
+      - qc-live-motion
+      - de-detect-3d
+      - de-serve-preview
+      - de-design-loop
     write_scope: []
     hitl_gate_after: GATE_3_APPROVE_V1

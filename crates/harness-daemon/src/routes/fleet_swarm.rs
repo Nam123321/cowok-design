@@ -778,6 +778,10 @@ pub async fn handle_dispatch_fleet_swarm(
         return resp;
     }
 
+    let dispatch_started = std::time::Instant::now();
+    let dispatch_in_tokens = std::str::from_utf8(&body)
+        .map(domain::token_budget::count_exact_bpe_tokens)
+        .unwrap_or(0) as i64;
     let req: DispatchFleetSwarmRequest = match parse_bounded_json(&body, &request_id) {
         Ok(v) => v,
         Err(resp) => return resp,
@@ -966,9 +970,31 @@ pub async fn handle_dispatch_fleet_swarm(
 
     let (reaped_expired_count, issued_leases) = match acquired_res {
         Ok(Ok(Ok(pair))) => pair,
-        Ok(Ok(Err(lease_err))) => return map_lease_error(lease_err, &request_id),
-        Ok(Err(actor_err)) => return map_actor_err(actor_err, &request_id),
+        Ok(Ok(Err(lease_err))) => {
+            super::support_telemetry::record_daemon_crash_nonblocking(
+                state.registry.pool(),
+                "FLEET_SWARM_LEASE_CONFLICT",
+                "Fleet swarm dispatch lease conflict",
+                &lease_err.to_string(),
+            );
+            return map_lease_error(lease_err, &request_id);
+        }
+        Ok(Err(actor_err)) => {
+            super::support_telemetry::record_daemon_crash_nonblocking(
+                state.registry.pool(),
+                "FLEET_SWARM_ACTOR_ERR",
+                "Fleet swarm dispatch actor error",
+                &format!("{actor_err}"),
+            );
+            return map_actor_err(actor_err, &request_id);
+        }
         Err(join_err) => {
+            super::support_telemetry::record_daemon_crash_nonblocking(
+                state.registry.pool(),
+                "FLEET_SWARM_JOIN_ERR",
+                "Fleet swarm dispatch worker panicked",
+                &format!("{join_err}"),
+            );
             return json_err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "INTERNAL_ERROR",
@@ -976,7 +1002,7 @@ pub async fn handle_dispatch_fleet_swarm(
                 None,
                 None,
                 request_id,
-            )
+            );
         }
     };
 
@@ -1087,19 +1113,39 @@ pub async fn handle_dispatch_fleet_swarm(
         })
         .collect();
 
-    json_ok(
-        DispatchFleetSwarmData {
-            dispatch_id: Uuid::new_v4().to_string(),
+    let payload = DispatchFleetSwarmData {
+        dispatch_id: Uuid::new_v4().to_string(),
+        project_id: project_id.clone(),
+        session_id: session_id.clone(),
+        concurrency_limit,
+        clamped_on_429,
+        backoff_ms,
+        reaped_expired_count,
+        assignments,
+    };
+    let dispatch_out_tokens = serde_json::to_string(&payload)
+        .map(|s| domain::token_budget::count_exact_bpe_tokens(&s))
+        .unwrap_or(0) as i64;
+    super::support_telemetry::record_harness_usage_events_nonblocking(
+        state.registry.pool(),
+        vec![super::support_telemetry::HarnessUsageEventInput {
+            tenant_id: project_tenant,
             project_id,
-            session_id,
-            concurrency_limit,
-            clamped_on_429,
-            backoff_ms,
-            reaped_expired_count,
-            assignments,
-        },
-        request_id,
-    )
+            session_id: format!("fleet_swarm:{session_id}"),
+            stage_name: "fleet_swarm".to_string(),
+            entity_kind: "tool".to_string(),
+            entity_id: "fleet_dispatch".to_string(),
+            visibility_bucket: "official_catalog".to_string(),
+            jit_hit_kind: "first_try_hit".to_string(),
+            applied_to_output: 1,
+            tokens_in: dispatch_in_tokens,
+            tokens_out: dispatch_out_tokens,
+            cached_tokens: 0,
+            latency_ms: dispatch_started.elapsed().as_millis() as i64,
+        }],
+        None,
+    );
+    json_ok(payload, request_id)
 }
 
 #[derive(Debug)]
@@ -1125,6 +1171,10 @@ pub async fn handle_evaluate_design_jury(
         return resp;
     }
 
+    let jury_started = std::time::Instant::now();
+    let jury_in_tokens = std::str::from_utf8(&body)
+        .map(domain::token_budget::count_exact_bpe_tokens)
+        .unwrap_or(0) as i64;
     let req: EvaluateDesignJuryRequest = match parse_bounded_json(&body, &request_id) {
         Ok(v) => v,
         Err(resp) => return resp,
@@ -1203,6 +1253,7 @@ pub async fn handle_evaluate_design_jury(
     };
 
     let project_id = req.project_id.trim().to_string();
+    let project_tenant_for_telemetry = project_tenant.clone();
     let write_res = tokio::task::spawn_blocking(move || {
         actor.execute_immediate(
             move |tx| -> Result<Result<EvaluateDesignJuryData, JuryPersistError>, rusqlite::Error> {
@@ -1404,17 +1455,70 @@ pub async fn handle_evaluate_design_jury(
     .await;
 
     match write_res {
-        Ok(Ok(Ok(data))) => json_ok(data, request_id),
-        Ok(Ok(Err(JuryPersistError::Domain(err)))) => map_jury_error(err, &request_id),
-        Ok(Err(actor_err)) => map_actor_err(actor_err, &request_id),
-        Err(join_err) => json_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "INTERNAL_ERROR",
-            format!("Design Jury evaluation task failed: {join_err}"),
-            None,
-            None,
-            request_id,
-        ),
+        Ok(Ok(Ok(data))) => {
+            let jury_out_tokens = serde_json::to_string(&data)
+                .map(|s| domain::token_budget::count_exact_bpe_tokens(&s))
+                .unwrap_or(0) as i64;
+            let jury_fail = data.verdict != JuryVerdictStatus::Pass;
+            super::support_telemetry::record_harness_usage_events_nonblocking(
+                state.registry.pool(),
+                vec![super::support_telemetry::HarnessUsageEventInput {
+                    tenant_id: project_tenant_for_telemetry,
+                    project_id: data.project_id.clone(),
+                    session_id: format!("design_jury:{}", data.verdict_id),
+                    stage_name: "design_jury".to_string(),
+                    entity_kind: "tool".to_string(),
+                    entity_id: "design_jury".to_string(),
+                    visibility_bucket: "official_catalog".to_string(),
+                    jit_hit_kind: if jury_fail {
+                        "re_requested".to_string()
+                    } else {
+                        "first_try_hit".to_string()
+                    },
+                    applied_to_output: 1,
+                    tokens_in: jury_in_tokens,
+                    tokens_out: jury_out_tokens,
+                    cached_tokens: 0,
+                    latency_ms: jury_started.elapsed().as_millis() as i64,
+                }],
+                None,
+            );
+            json_ok(data, request_id)
+        }
+        Ok(Ok(Err(JuryPersistError::Domain(err)))) => {
+            super::support_telemetry::record_daemon_crash_nonblocking(
+                state.registry.pool(),
+                "DESIGN_JURY_REJECTED",
+                "Design jury evaluation domain rejection",
+                &err.to_string(),
+            );
+            map_jury_error(err, &request_id)
+        }
+        Ok(Err(actor_err)) => {
+            super::support_telemetry::record_daemon_crash_nonblocking(
+                state.registry.pool(),
+                "DESIGN_JURY_ACTOR_ERR",
+                "Design jury write actor failed",
+                &format!("{actor_err}"),
+            );
+            map_actor_err(actor_err, &request_id)
+        }
+        Err(join_err) => {
+            super::support_telemetry::record_daemon_crash_nonblocking(
+                state.registry.pool(),
+                "DESIGN_JURY_JOIN_ERR",
+                "Design jury task panicked",
+                &format!("{join_err}"),
+            );
+            json_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                format!("Design Jury evaluation task failed: {join_err}"),
+                None,
+                None,
+                request_id,
+            )
+        }
     }
 }
 

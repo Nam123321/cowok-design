@@ -2989,6 +2989,34 @@ pub struct SuperadminSessionSignatureDto {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SuperadminAiOpsWiringChecksDto {
+    pub craft_recipes_indexed: bool,
+    pub reference_archetypes_healthy: bool,
+    pub de_tool_bridge_ready: bool,
+    pub bot_fleet_telemetry_wired: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuperadminAiOpsHealthDto {
+    pub bot_fleet_events: u64,
+    pub de_runtime_events: u64,
+    pub fleet_swarm_events: u64,
+    pub jit_unused_rate: f64,
+    pub groping_error_count: u64,
+    pub avg_prompt_tokens_in: f64,
+    pub context_assemblies_total: u64,
+    pub avg_context_assembly_tokens: f64,
+    pub decision_audit_total: u64,
+    pub qc_gate_runs_total: u64,
+    pub eval_benchmark_runs_total: u64,
+    pub open_crash_groups_count: u64,
+    pub dropped_telemetry_events: u64,
+    pub wiring_checks: SuperadminAiOpsWiringChecksDto,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SuperadminHarnessDiagnosticsData {
     pub k_anonymity_min: usize,
     pub suppressed_below_k_count: usize,
@@ -2996,6 +3024,8 @@ pub struct SuperadminHarnessDiagnosticsData {
     pub cohorts: Vec<SuperadminHarnessCohortDto>,
     pub session_signatures: Vec<SuperadminSessionSignatureDto>,
     pub canary_experiments: Vec<EvalCanaryExperimentDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ai_ops_health: Option<SuperadminAiOpsHealthDto>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -3371,6 +3401,8 @@ fn query_superadmin_harness_diagnostics_db(
         rolled_back_canary_count,
     };
 
+    let ai_ops_health = Some(compute_ai_ops_health(&conn, pool.workspace_root()));
+
     Ok(SuperadminHarnessDiagnosticsData {
         k_anonymity_min: K_ANONYMITY_MIN,
         suppressed_below_k_count,
@@ -3378,7 +3410,165 @@ fn query_superadmin_harness_diagnostics_db(
         cohorts,
         session_signatures,
         canary_experiments,
+        ai_ops_health,
     })
+}
+
+fn check_design_craft_catalogs(repo_root: &std::path::Path) -> (bool, bool) {
+    let craft_root = repo_root.join("packages").join("design-craft");
+    let recipes_ok = std::fs::read_to_string(craft_root.join("catalogs/craft-recipes.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .is_some_and(|val| {
+            val.get("items")
+                .and_then(Value::as_array)
+                .or_else(|| val.as_array())
+                .is_some_and(|arr| {
+                    !arr.is_empty()
+                        && arr.iter().all(|item| {
+                            item.get("slug")
+                                .or_else(|| item.get("id"))
+                                .and_then(Value::as_str)
+                                .is_some_and(|s| !s.trim().is_empty())
+                        })
+                })
+        });
+    let archetypes_ok =
+        std::fs::read_to_string(craft_root.join("catalogs/reference-archetypes.json"))
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .is_some_and(|val| {
+                let arch_ok = val
+                    .get("archetypes")
+                    .and_then(Value::as_array)
+                    .or_else(|| val.as_array())
+                    .is_some_and(|arr| {
+                        !arr.is_empty()
+                            && arr.iter().all(|item| {
+                                item.get("label")
+                                    .or_else(|| item.get("title"))
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|s| !s.trim().is_empty())
+                            })
+                    });
+                let sources_ok = val
+                    .get("inspirationSources")
+                    .and_then(Value::as_array)
+                    .is_some_and(|arr| !arr.is_empty());
+                arch_ok && sources_ok
+            });
+    (recipes_ok, archetypes_ok)
+}
+
+fn compute_ai_ops_health(
+    conn: &rusqlite::Connection,
+    workspace_root: &std::path::Path,
+) -> SuperadminAiOpsHealthDto {
+    let (
+        bot_fleet_events,
+        de_runtime_events,
+        fleet_swarm_events,
+        total_events,
+        unused_events,
+        groping_error_count,
+        avg_prompt_tokens_in,
+    ) = conn
+        .query_row(
+            "SELECT
+                COALESCE(SUM(CASE WHEN UPPER(stage_name) = 'BOT_FLEET' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN LOWER(stage_name) = 'de_runtime' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN LOWER(stage_name) IN ('fleet_swarm', 'design_jury') THEN 1 ELSE 0 END), 0),
+                COUNT(*),
+                COALESCE(SUM(CASE WHEN jit_hit_kind = 'injected_unused' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN jit_hit_kind = 'groping_error' THEN 1 ELSE 0 END), 0),
+                COALESCE(AVG(CASE WHEN tokens_in > 0 THEN CAST(tokens_in AS REAL) END), 0.0)
+             FROM harness_plugin_usage_events",
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?.max(0) as u64,
+                    r.get::<_, i64>(1)?.max(0) as u64,
+                    r.get::<_, i64>(2)?.max(0) as u64,
+                    r.get::<_, i64>(3)?.max(0) as u64,
+                    r.get::<_, i64>(4)?.max(0) as u64,
+                    r.get::<_, i64>(5)?.max(0) as u64,
+                    r.get::<_, f64>(6)?,
+                ))
+            },
+        )
+        .unwrap_or((0, 0, 0, 0, 0, 0, 0.0));
+
+    let jit_unused_rate = if total_events > 0 {
+        round_4((unused_events as f64) / (total_events as f64))
+    } else {
+        0.0
+    };
+
+    let (context_assemblies_total, avg_context_assembly_tokens) = conn
+        .query_row(
+            "SELECT COUNT(*), COALESCE(AVG(CAST(total_text_tokens AS REAL)), 0.0)
+             FROM context_assembly_telemetry",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, f64>(1)?)),
+        )
+        .unwrap_or((0, 0.0));
+
+    let decision_audit_total: u64 = conn
+        .query_row("SELECT COUNT(*) FROM decision_audit_log", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .map(|v| v.max(0) as u64)
+        .unwrap_or(0);
+    let qc_gate_runs_total: u64 = conn
+        .query_row("SELECT COUNT(*) FROM qc_gate_runs", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .map(|v| v.max(0) as u64)
+        .unwrap_or(0);
+    let eval_benchmark_runs_total: u64 = conn
+        .query_row("SELECT COUNT(*) FROM eval_benchmark_runs", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .map(|v| v.max(0) as u64)
+        .unwrap_or(0);
+    let open_crash_groups_count: u64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM cloud_crash_groups WHERE status = 'open'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|v| v.max(0) as u64)
+        .unwrap_or(0);
+
+    let resolved = super::bot_fleet::resolve_design_craft_cli_script(workspace_root);
+    let de_tool_bridge_ready = resolved.is_some();
+    let repo_root = resolved
+        .map(|(root, _)| root)
+        .unwrap_or_else(|| super::plugins::resolve_builtin_skills_repo_root(workspace_root));
+    let (craft_recipes_indexed, reference_archetypes_healthy) =
+        check_design_craft_catalogs(&repo_root);
+
+    SuperadminAiOpsHealthDto {
+        bot_fleet_events,
+        de_runtime_events,
+        fleet_swarm_events,
+        jit_unused_rate,
+        groping_error_count,
+        avg_prompt_tokens_in: round_2(avg_prompt_tokens_in),
+        context_assemblies_total,
+        avg_context_assembly_tokens: round_2(avg_context_assembly_tokens),
+        decision_audit_total,
+        qc_gate_runs_total,
+        eval_benchmark_runs_total,
+        open_crash_groups_count,
+        dropped_telemetry_events: super::support_telemetry::dropped_telemetry_events_count(),
+        wiring_checks: SuperadminAiOpsWiringChecksDto {
+            craft_recipes_indexed,
+            reference_archetypes_healthy,
+            de_tool_bridge_ready,
+            bot_fleet_telemetry_wired: true,
+        },
+    }
 }
 
 /// `GET /api/v1/superadmin/telemetry/harness-diagnostics`

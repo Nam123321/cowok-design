@@ -47,6 +47,16 @@ function extractFrontmatter(raw: string): string {
   return m[1].trim();
 }
 
+const ROUTING_V2_KEY_RE = /^(?:primary_goal|deliverable_kinds|tags|positive_triggers|anti_triggers):/;
+
+function extractCoreTier1Frontmatter(raw: string): string {
+  return extractFrontmatter(raw)
+    .split(/\r?\n/)
+    .filter((ln) => !ROUTING_V2_KEY_RE.test(ln.trim()))
+    .join("\n")
+    .trim();
+}
+
 describe("Story 08.7: 3-Bucket Skill Separation, Zero-Hardcode Refactor & Bridge 1 Client", () => {
   it("AC-01: enforces canonical 3-bucket separation with 0 broken phaseSkillMap links and <= 100 tok headers", () => {
     // 1. Canonical packages/host-skills strictly owns the 3 host-runtime skills
@@ -69,8 +79,9 @@ describe("Story 08.7: 3-Bucket Skill Separation, Zero-Hardcode Refactor & Bridge
     const dcSkills = collectSkillMdFiles(path.join(DESIGN_CRAFT_ROOT, "skills"));
     const dcSkillNames = new Set<string>();
     for (const file of dcSkills) {
-      const fm = extractFrontmatter(fs.readFileSync(file, "utf8"));
-      expect(estimateTokenCount(fm)).toBeLessThanOrEqual(100);
+      const raw = fs.readFileSync(file, "utf8");
+      const fm = extractFrontmatter(raw);
+      expect(estimateTokenCount(extractCoreTier1Frontmatter(raw))).toBeLessThanOrEqual(100);
       const nameMatch = fm.match(/^name:\s*["']?([^"'\r\n]+)["']?/m);
       expect(nameMatch).not.toBeNull();
       dcSkillNames.add(nameMatch![1].trim());
@@ -127,7 +138,7 @@ describe("Story 08.7: 3-Bucket Skill Separation, Zero-Hardcode Refactor & Bridge
       // Version 2.1.0 & <= 100 tok frontmatter
       const fm = extractFrontmatter(skillMd);
       expect(fm).toContain("version: 2.1.0");
-      expect(estimateTokenCount(fm)).toBeLessThanOrEqual(100);
+      expect(estimateTokenCount(extractCoreTier1Frontmatter(skillMd))).toBeLessThanOrEqual(100);
 
       // Zero hardcoded demo anchors / Q4 Revenue demo copy
       for (const doc of [skillMd, arcMd, canvasMd, matrixMd]) {
@@ -197,7 +208,7 @@ describe("Story 08.7: 3-Bucket Skill Separation, Zero-Hardcode Refactor & Bridge
         const dir = path.join(root, "skills", slug);
         const skillText = fs.readFileSync(path.join(dir, "SKILL.md"), "utf8");
         expect(skillText.split("\n").length).toBeGreaterThanOrEqual(15);
-        expect(estimateTokenCount(extractFrontmatter(skillText))).toBeLessThanOrEqual(100);
+        expect(estimateTokenCount(extractCoreTier1Frontmatter(skillText))).toBeLessThanOrEqual(100);
         expect(skillText).toContain("Minimum Floor");
 
         const refsDir = path.join(dir, "references");

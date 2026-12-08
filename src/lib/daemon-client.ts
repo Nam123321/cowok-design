@@ -12,9 +12,15 @@ import {
   stripSpoofedHeaders,
   type DaemonLockRecord,
 } from "./daemon-hmac";
+import { sendDaemonTransportRequest } from "./daemon-node-http-transport.ts";
 import { getOrInitWorkbenchHumanSecret } from "./daemon-secret.ts";
+import {
+  hasCachedWorkbenchSession,
+  invalidateCachedWorkbenchSession,
+  resolveHumanSessionHeader,
+} from "./daemon-workbench-session.ts";
 import { logger } from "./logger.ts";
-import { clearBffSessionHumanToken, setBffSessionHumanToken } from "./api-guard-session.ts";
+import { clearBffSessionHumanToken } from "./api-guard-session.ts";
 
 export { buildCanonicalHmacHeaders, stripSpoofedHeaders };
 
@@ -45,9 +51,7 @@ export function resolveChromeCdpBin(
   return undefined;
 }
 
-/**
- * Optional local workspace bootstrap IDs (env-configured only; zero hardcoded demo UUIDs).
- */
+/** Optional local workspace bootstrap IDs (env-configured only; zero hardcoded demo UUIDs). */
 const LOCAL_BOOTSTRAP_DEFAULTS = {
   flowProjectId: process.env.COWOK_DEFAULT_PROJECT_ID?.trim() || "",
   cowokAiProjectId: process.env.COWOK_DEFAULT_COWOK_AI_PROJECT_ID?.trim() || "",
@@ -90,15 +94,11 @@ function readValidLock(workspaceRoot: string): DaemonLockRecord | null {
   try {
     if (fs.lstatSync(lockPath).isSymbolicLink()) return null;
     const parsed = JSON.parse(fs.readFileSync(lockPath, "utf8")) as DaemonLockRecord;
-    if (
-      parsed.host !== "127.0.0.1" ||
-      !isPidAlive(parsed.pid) ||
-      !parsed.daemon_nonce ||
-      !parsed.hmac_key_hex ||
-      typeof parsed.schema_version !== "number" ||
-      !Number.isFinite(parsed.schema_version) ||
-      parsed.schema_version < DAEMON_MIN_SCHEMA_VERSION
-    ) {
+    const validSchema =
+      typeof parsed.schema_version === "number" &&
+      Number.isFinite(parsed.schema_version) &&
+      parsed.schema_version >= DAEMON_MIN_SCHEMA_VERSION;
+    if (parsed.host !== "127.0.0.1" || !isPidAlive(parsed.pid) || !parsed.daemon_nonce || !parsed.hmac_key_hex || !validSchema) {
       return null;
     }
     return parsed;
@@ -152,6 +152,34 @@ async function verifyHealthAndSeedDefaultProject(lock: DaemonLockRecord, workspa
   await seeding;
 }
 
+async function spawnAndWaitForDaemon(wsRoot: string): Promise<DaemonLockRecord> {
+  const humanSecret = getOrInitWorkbenchHumanSecret(wsRoot);
+  const chromeBin = resolveChromeCdpBin();
+  const child = spawn(resolveDaemonBinaryPath(), [], {
+    cwd: wsRoot,
+    env: {
+      ...process.env,
+      UXUI_OS_WORKSPACE_ROOT: wsRoot,
+      UXUI_OS_DAEMON_PORT: "0",
+      COWOK_WORKBENCH_HUMAN_SECRET: humanSecret,
+      ...(chromeBin ? { COWOK_CDP_CHROME_BIN: chromeBin } : {}),
+    },
+    detached: true,
+    stdio: "ignore",
+  });
+  child.unref();
+  const deadline = Date.now() + DAEMON_STARTUP_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    const lock = readValidLock(wsRoot);
+    if (lock) {
+      await verifyHealthAndSeedDefaultProject(lock, wsRoot);
+      return lock;
+    }
+    await new Promise((r) => setTimeout(r, DAEMON_POLL_INTERVAL_MS));
+  }
+  throw new Error("Timed out waiting for harness-daemon lockfile startup");
+}
+
 export async function ensureRunningDaemon(): Promise<DaemonLockRecord> {
   const wsRoot = resolveWorkspaceRoot();
   const existing = readValidLock(wsRoot);
@@ -161,85 +189,10 @@ export async function ensureRunningDaemon(): Promise<DaemonLockRecord> {
     return existing;
   }
   if (spawningPromise) return spawningPromise;
-  spawningPromise = (async () => {
-    try {
-      const humanSecret = getOrInitWorkbenchHumanSecret(wsRoot);
-      const chromeBin = resolveChromeCdpBin();
-      const child = spawn(resolveDaemonBinaryPath(), [], {
-        cwd: wsRoot,
-        env: {
-          ...process.env,
-          UXUI_OS_WORKSPACE_ROOT: wsRoot,
-          UXUI_OS_DAEMON_PORT: "0",
-          COWOK_WORKBENCH_HUMAN_SECRET: humanSecret,
-          ...(chromeBin ? { COWOK_CDP_CHROME_BIN: chromeBin } : {}),
-        },
-        detached: true,
-        stdio: "ignore",
-      });
-      child.unref();
-      const deadline = Date.now() + DAEMON_STARTUP_TIMEOUT_MS;
-      while (Date.now() < deadline) {
-        const lock = readValidLock(wsRoot);
-        if (lock) {
-          await verifyHealthAndSeedDefaultProject(lock, wsRoot);
-          return lock;
-        }
-        await new Promise((r) => setTimeout(r, DAEMON_POLL_INTERVAL_MS));
-      }
-      throw new Error("Timed out waiting for harness-daemon lockfile startup");
-    } finally {
-      spawningPromise = null;
-    }
-  })();
-  return spawningPromise;
-}
-
-async function resolveHumanSessionHeader(
-  lock: DaemonLockRecord,
-  opts: {
-    method?: string;
-    bffSessionToken?: string;
-    isHumanWorkbench?: boolean;
-    humanSessionToken?: string;
-    principal: { tenantId: string; userId: string; role: "viewer" | "editor" | "admin" };
-  }
-): Promise<string | undefined> {
-  if (opts.humanSessionToken?.trim()) return opts.humanSessionToken.trim();
-  if (!opts.isHumanWorkbench || opts.principal.role === "viewer") return undefined;
-  const secret = getOrInitWorkbenchHumanSecret(resolveWorkspaceRoot());
-  if (!secret) {
-    throw new Error("HUMAN_AUTH_MISCONFIGURED: Missing shared workbench human secret");
-  }
-  const res = await fetch(`http://127.0.0.1:${lock.port}/api/v1/auth/workbench-session`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Host: `127.0.0.1:${lock.port}`,
-      "X-Cowok-Workbench-Secret": secret,
-    },
-    body: JSON.stringify({
-      tenantId: opts.principal.tenantId,
-      userId: opts.principal.userId,
-      role: opts.principal.role,
-    }),
+  spawningPromise = spawnAndWaitForDaemon(wsRoot).finally(() => {
+    spawningPromise = null;
   });
-  if (!res.ok) {
-    const isWrite = opts.method && opts.method !== "GET" && opts.method !== "HEAD";
-    if (isWrite) {
-      throw new Error(`HUMAN_AUTH_MISCONFIGURED: Daemon workbench-session rejected (${res.status})`);
-    }
-    return undefined;
-  }
-  const data = (await res.json()) as { sessionToken?: string };
-  const tok = data.sessionToken?.trim();
-  if (!tok) {
-    throw new Error("HUMAN_AUTH_MISCONFIGURED: Daemon returned empty workbench session token");
-  }
-  if (opts.bffSessionToken) {
-    setBffSessionHumanToken(opts.bffSessionToken, tok);
-  }
-  return tok;
+  return spawningPromise;
 }
 
 interface DaemonForwardOpts {
@@ -268,7 +221,7 @@ async function fetchDaemonOnce(params: {
   correlationId: string;
 }): Promise<Response> {
   const { lock, opts, safeInbound, rawQuery, rawBody, correlationId } = params;
-  const resolvedHumanTok = await resolveHumanSessionHeader(lock, opts);
+  const resolvedHumanTok = await resolveHumanSessionHeader(lock, resolveWorkspaceRoot(), opts);
   const signedHeaders = buildCanonicalHmacHeaders({
     daemonNonce: lock.daemon_nonce, hmacKeyHex: lock.hmac_key_hex,
     method: opts.method, canonicalPath: opts.daemonPath, rawQuery,
@@ -281,25 +234,12 @@ async function fetchDaemonOnce(params: {
   headers["X-Cowok-Role"] = opts.principal.role;
   const targetUrl = `http://127.0.0.1:${lock.port}${opts.daemonPath}${rawQuery ? `?${rawQuery}` : ""}`;
   logger.info("bff_forward_daemon", { method: opts.method, path: opts.daemonPath, correlationId });
-  // Only propagate AbortSignal in Node server runtimes (jsdom swaps global AbortSignal across realms).
-  const serverSignal = typeof window === "undefined" ? opts.signal : undefined;
-  const emptyBody = typeof rawBody === "string" ? rawBody === "" : rawBody.byteLength === 0;
-  const hasBody = !["GET", "HEAD"].includes(opts.method) && !emptyBody;
-  return fetch(targetUrl, {
-    method: opts.method,
-    headers,
-    body: hasBody ? (rawBody as BodyInit) : undefined,
-    ...(serverSignal ? { signal: serverSignal } : {}),
-  });
+  return sendDaemonTransportRequest({ targetUrl, method: opts.method, daemonPath: opts.daemonPath, headers, rawBody, signal: opts.signal });
 }
 
 function resolveForwardRawBody(opts: DaemonForwardOpts): string | Uint8Array {
-  if (opts.rawBodyBytes !== undefined) {
-    return opts.rawBodyBytes;
-  }
-  if (opts.body !== undefined) {
-    return JSON.stringify(opts.body);
-  }
+  if (opts.rawBodyBytes !== undefined) return opts.rawBodyBytes;
+  if (opts.body !== undefined) return JSON.stringify(opts.body);
   return "";
 }
 
@@ -309,14 +249,15 @@ export async function forwardToDaemonFlow(opts: DaemonForwardOpts): Promise<Resp
   const rawQuery = (opts.rawQuery || "").replace(/^\?/, "");
   const rawBody = resolveForwardRawBody(opts);
   const correlationId = opts.correlationId || crypto.randomUUID();
+  const usedCachedToken = !opts.humanSessionToken && hasCachedWorkbenchSession(lock, opts.principal, opts.bffSessionToken);
   let upstream = await fetchDaemonOnce({ lock, opts, safeInbound, rawQuery, rawBody, correlationId });
   if (
     [HTTP_UNAUTHORIZED, HTTP_FORBIDDEN].includes(upstream.status) &&
     opts.isHumanWorkbench &&
-    opts.humanSessionToken &&
-    opts.bffSessionToken
+    ((opts.humanSessionToken && opts.bffSessionToken) || usedCachedToken)
   ) {
-    clearBffSessionHumanToken(opts.bffSessionToken);
+    invalidateCachedWorkbenchSession(lock, opts.principal, opts.bffSessionToken);
+    if (opts.bffSessionToken) clearBffSessionHumanToken(opts.bffSessionToken);
     upstream = await fetchDaemonOnce({
       lock,
       opts: { ...opts, humanSessionToken: undefined },

@@ -51,6 +51,12 @@ export interface StageProps extends CompanionCanvasTabProps {
   onWalkthroughNext?: () => void;
   onExitWalkthrough?: () => void;
   snapshotsCount?: number;
+  activeCapsuleId?: string;
+  activeDeliverableKind?: "app" | "website" | "deck";
+  activeBlueprintRevision?: number;
+  onBlueprintRevisionUpdated?: (nextRevision: number) => void;
+  hasActiveCapsule?: boolean;
+  onOpenBlueprint?: () => void;
   onOpenVersionHistory?: () => void;
   onOpenExportSection?: (section: ExportInitialSection) => void;
   isDesignerTalkOpen: boolean;
@@ -144,7 +150,7 @@ function buildLiveRightPaneProps(opts: { p: StageProps; model: ReturnType<typeof
     onToggleWalkthroughAutoPlay: p.onToggleWalkthroughAutoPlay, onWalkthroughPrev: p.onWalkthroughPrev, onWalkthroughNext: p.onWalkthroughNext,
     onExitWalkthrough: p.onExitWalkthrough, deckAutoPlay: p.deckAutoPlay, onToggleDeckAutoPlay: p.onToggleDeckAutoPlay, onDeckPrev: p.onDeckPrev,
     onDeckNext: p.onDeckNext, onExitPresent: p.onExitPresent, slidesCount: vp.slides.length, activeSlideIndex: vp.activeSlideIndex,
-    snapshotsCount: p.snapshotsCount, onOpenVersionHistory: p.onOpenVersionHistory, onOpenExportSection: p.onOpenExportSection,
+    snapshotsCount: p.snapshotsCount, onOpenVersionHistory: p.onOpenVersionHistory, onOpenBlueprint: p.onOpenBlueprint, hasActiveCapsule: p.hasActiveCapsule, onOpenExportSection: p.onOpenExportSection,
     isLeftStructureHidden: vp.isLeftStructureHidden, onToggleLeftStructureHidden: () => vp.setIsLeftStructureHidden((prev) => !prev),
     versionMenuNode: p.versionMenuNode, isReadOnly: isInlineReadOnly, onRegisterDeckKeyNav: p.onRegisterDeckKeyNav, onChangeSlideIndex: vp.setActiveSlideIndex,
     highlightedRegionId: vp.highlightedRegionId, customRawHtml, onApplyHtml: editor.handleApplyHtml, onQuoteText: p.onQuoteText, onRegionClick: editor.handleRegionClick,
@@ -180,7 +186,7 @@ function useStageCmsBindings(p: StageProps, isDeckTab: boolean) {
   const { vp } = p;
   const isHistoricalReadOnly = isHistoricalPreviewReadOnly(p.historicalPreviewTurn?.id);
   const [deckReloadToken, setDeckReloadToken] = useState(0);
-  const { deckId: persistedDeckId, isDeckResolving, snapshotsBySlide } = usePersistedPresentationDeck({ projectId: p.projectId, enabled: isDeckTab && vp.structureLens === "slide-cms", slides: vp.slides, setSlides: vp.setSlides, reloadToken: deckReloadToken });
+  const { deckId: persistedDeckId, isDeckResolving, snapshotsBySlide } = usePersistedPresentationDeck({ projectId: p.projectId, enabled: isDeckTab && vp.structureLens === "slide-cms", slides: vp.slides, setSlides: vp.setSlides, reloadToken: deckReloadToken, preferredDeckId: p.activeTab.deckId });
   const isCmsReadOnly = isHistoricalReadOnly || (isDeckTab && isDeckResolving);
   const activeSlide = vp.slides[vp.activeSlideIndex] || vp.slides[0];
   const postPatchByFfIdRef = useRef<PostPatchByFfIdFn | null>(null);

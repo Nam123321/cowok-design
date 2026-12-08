@@ -249,3 +249,33 @@ fn test_contract_v1_fixtures_parity() {
     let err_stale: HarnessError = serde_json::from_value(err_stale_json["data"].clone()).unwrap();
     assert_eq!(err_stale.kind_str(), "STALE_FILE");
 }
+
+#[test]
+fn test_two_tier_spec_keys_roundtrip_story_17_9() {
+    for kind in DeliverableKind::ALL {
+        let json = serde_json::to_string(&kind).unwrap();
+        let parsed: DeliverableKind = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, kind);
+    }
+
+    for k in ProjectSpecKey::ALL {
+        let json = serde_json::to_string(&k).unwrap();
+        assert_eq!(json, format!("\"{}\"", k.as_str()));
+        let parsed: ProjectSpecKey = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, k);
+        // Legacy alias deserializes cleanly into unnumbered ProjectSpecKey
+        let via_legacy: ProjectSpecKey =
+            serde_json::from_str(&format!("\"{}\"", k.to_canonical().as_str())).unwrap();
+        assert_eq!(via_legacy, k);
+    }
+
+    for k in DeliverableSpecKey::ALL {
+        let json = serde_json::to_string(&k).unwrap();
+        assert_eq!(json, format!("\"{}\"", k.as_str()));
+        let parsed: DeliverableSpecKey = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, k);
+        let via_legacy: DeliverableSpecKey =
+            serde_json::from_str(&format!("\"{}\"", k.to_canonical().as_str())).unwrap();
+        assert_eq!(via_legacy, k);
+    }
+}

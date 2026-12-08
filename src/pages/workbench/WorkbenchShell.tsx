@@ -30,6 +30,10 @@ import {
 } from "./components/ContextualStageToolbar";
 import type { LegacySettingsTabId, SettingsTabId } from "../../lib/validations/settings-workspace";
 import { apiBrandAssets } from "../../api/brand-assets";
+import { apiDeliverables } from "../../api/deliverables";
+import { waitForPendingSessionCreation } from "./hooks/useWorkbenchProjectCreation";
+import { sharedChatStore, toSessionChatKey } from "../../features/flow/store/shared-chat-sync";
+import { useFormatter } from "../../hooks/useFormatter";
 import {
   resolveEffectiveSeverityForProvenance,
   type DeclaredDisplayMode,
@@ -240,9 +244,73 @@ const WorkbenchConnectedBody: React.FC<{
   resolvedProjectId,
   defaultSessionTitle,
 }) => {
+  const { t, locale } = useTranslation();
+  const { formatTime } = useFormatter({ locale });
   const { settings, sessionManager: sm, store, state } = shell;
   const anyShellModalOpen = Boolean(
     settings.isSettingsOpen || sm.isNewConvoModalOpen || sm.pickerState.isOpen || isOnboardingOpen || isSupportDrawerOpen || isTournamentOpen || isCertificationOpen
+  );
+  const handleCreateDeliverableSession = React.useCallback(
+    (opts: {
+      kind: "app" | "website" | "deck";
+      sessionMode: "new_clean" | "new_carryover";
+      carryoverSummary?: string;
+      draftText?: string;
+    }) => {
+      const titleByKind = {
+        deck: t("chat.newDeliverable.sessionDeckTitle", "Presentation mới"),
+        website: t("chat.newDeliverable.sessionWebsiteTitle", "Website mới"),
+        app: t("chat.newDeliverable.sessionAppTitle", "Web App mới"),
+      } as const;
+      const sessionTitle = titleByKind[opts.kind];
+      const entryKind = opts.kind === "deck" ? "presentation" : "fe-dag";
+      const newSessionId = sm.handleCreateInProject(resolvedProjectId, sessionTitle, entryKind);
+      const targetKey = toSessionChatKey(resolvedProjectId, newSessionId);
+      if (opts.draftText) {
+        sharedChatStore.setDraft(targetKey, opts.draftText);
+      }
+      if (opts.carryoverSummary) {
+        const nowMs = Date.now();
+        sharedChatStore.appendMessage(targetKey, {
+          id: `carryover-${nowMs}`,
+          sender: "agent",
+          text: `${t("chat.newDeliverable.carryoverBanner", "Tóm tắt ý tưởng chuyển tiếp (kế thừa Brand dự án)")}:\n${opts.carryoverSummary}`,
+          timestamp: formatTime(nowMs),
+          createdAtMs: nowMs,
+        });
+      }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("cowok:deliverable-intent-selected", {
+            detail: { sessionId: newSessionId, kind: opts.kind },
+          })
+        );
+      }
+      const isUuidProj = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(resolvedProjectId);
+      if (isUuidProj) {
+        void waitForPendingSessionCreation(newSessionId)
+          .then(() =>
+            apiDeliverables.createDeliverable(resolvedProjectId, {
+              kind: opts.kind,
+              title: sessionTitle,
+              sessionMode: opts.sessionMode,
+              carryoverSummary: opts.carryoverSummary,
+              sessionId: newSessionId,
+            })
+          )
+          .then((res) => {
+            if (typeof window !== "undefined") {
+              window.dispatchEvent(
+                new CustomEvent("cowok:open-deliverable-tab", {
+                  detail: { projectId: resolvedProjectId, capsule: res.capsule },
+                })
+              );
+            }
+          })
+          .catch(() => undefined);
+      }
+    },
+    [formatTime, resolvedProjectId, sm, t]
   );
   return (
     <WorkbenchBodyLayout
@@ -253,6 +321,7 @@ const WorkbenchConnectedBody: React.FC<{
       isSidebarCollapsed={shell.isSidebarCollapsed} onToggleSidebar={shell.toggleSidebar}
       onToggleProjectFolder={sm.toggleProjectFolder}
       onCreateSessionInProject={(id, customTitle, entryKind) => sm.handleCreateInProject(id, customTitle || defaultSessionTitle, entryKind)}
+      onCreateDeliverableSession={handleCreateDeliverableSession}
       onTogglePinSession={sm.handleTogglePinSession} onRenameSession={sm.handleRenameSession}
       onDeleteSession={sm.handleDeleteSession} onRenameProject={sm.handleRenameProject}
       onDeleteProject={sm.handleDeleteProject}
@@ -426,7 +495,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const proj = resolveActiveProject(shell, projectId, projectName);
   const onboarding = useOnboardingBootstrap();
   const settingsUrl = useSettingsUrlSync(settings);
-  const overlays = useWorkbenchDrawerOverlays(proj.resolvedProjectId, shell.activeTabId);
+  const overlays = useWorkbenchDrawerOverlays(proj.resolvedProjectId, shell.activeTabId, shell.activeSession?.id);
   const activeTabKind = resolveStageTabKind(shell.activeTabId, shell.state.activeFormatTab);
   const activeTabTitle = resolveStageTabTitle(shell.activeTabId, shell.state.activeFormatTab);
 

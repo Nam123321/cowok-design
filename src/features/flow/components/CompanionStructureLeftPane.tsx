@@ -80,6 +80,41 @@ const SlideListItemCard: React.FC<{
   );
 };
 
+const StructureLensTabs: React.FC<{
+  structureLens: "userflow" | "slide-cms";
+  isDeckTab: boolean;
+  onSetLens: (lens: "userflow" | "slide-cms") => void;
+}> = ({ structureLens, isDeckTab, onSetLens }) => {
+  const { t } = useTranslation();
+  const slideLensLabel = isDeckTab
+    ? t("canvas.slideEditLens", "Biên tập Slide")
+    : t("canvas.visualEditLens", "Biên tập trực quan");
+  return (
+    <div className="btn-1click-view-toggle" role="tablist" style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexWrap: "nowrap", minWidth: 0 }}>
+      {!isDeckTab && (
+        <button
+          type="button" role="tab" aria-selected={structureLens === "userflow"} data-testid="lens-userflow-btn"
+          title={t("canvas.userflowLensTooltip", "Sơ đồ luồng người dùng 2D (Userflow DAG): thiết kế cấu trúc màn hình, điều kiện rẽ nhánh và luồng chuyển trạng thái.")}
+          onClick={() => onSetLens("userflow")} style={buildLensButtonStyle(structureLens === "userflow")}
+        >
+          <BrandIcon name="workflow" size={ICON_SIZE_MD} color="currentColor" />
+          <span>{t("canvas.userflowLens", "Luồng người dùng")}</span>
+        </button>
+      )}
+      <span data-testid="lens-slide-cms" style={{ display: "inline-flex" }}>
+        <button
+          type="button" role="tab" aria-selected={structureLens === "slide-cms"} data-testid="lens-slide-cms-btn"
+          title={t("canvas.slideEditLensTooltip", "Biên tập trực quan: chỉnh sửa khối nội dung, kiểu chữ, màu sắc và hiệu ứng chuyển động không cần viết mã.")}
+          onClick={() => onSetLens("slide-cms")} style={buildLensButtonStyle(structureLens === "slide-cms")}
+        >
+          <BrandIcon name="layers" size={ICON_SIZE_MD} color="currentColor" />
+          <span>{slideLensLabel}</span>
+        </button>
+      </span>
+    </div>
+  );
+};
+
 const StructurePaneHeader: React.FC<{
   structureLens: "userflow" | "slide-cms";
   isDeckTab?: boolean;
@@ -91,46 +126,11 @@ const StructurePaneHeader: React.FC<{
   const toggleTitle = isRightPreviewHidden
     ? t("canvas.restoreSplitView", "Thu gọn về chế độ Chia đôi (Hiện lại Live HTML Preview)")
     : t("canvas.expandStructurePane", "Mở rộng toàn khung Cấu trúc (Thu gọn Live HTML Preview)");
-  const slideLensLabel = isDeckTab
-    ? t("canvas.slideEditLens", "Biên tập Slide")
-    : t("canvas.visualEditLens", "Biên tập trực quan");
-
   return (
     <div className="structure-pane-header" style={{ height: "35px", minHeight: "35px", padding: "0 8px", backgroundColor: "var(--bg-surface)", borderBottom: "1px solid var(--border-default)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
-      <div className="btn-1click-view-toggle" role="tablist" style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexWrap: "nowrap", minWidth: 0 }}>
-        {!isDeckTab && (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={structureLens === "userflow"}
-            data-testid="lens-userflow-btn"
-            title={t("canvas.userflowLensTooltip", "Sơ đồ luồng người dùng 2D (Userflow DAG): thiết kế cấu trúc màn hình, điều kiện rẽ nhánh và luồng chuyển trạng thái.")}
-            onClick={() => onSetLens("userflow")}
-            style={buildLensButtonStyle(structureLens === "userflow")}
-          >
-            <BrandIcon name="workflow" size={ICON_SIZE_MD} color="currentColor" />
-            <span>{t("canvas.userflowLens", "Luồng người dùng")}</span>
-          </button>
-        )}
-        <span data-testid="lens-slide-cms" style={{ display: "inline-flex" }}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={structureLens === "slide-cms"}
-            data-testid="lens-slide-cms-btn"
-            title={t("canvas.slideEditLensTooltip", "Biên tập trực quan: chỉnh sửa khối nội dung, kiểu chữ, màu sắc và hiệu ứng chuyển động không cần viết mã.")}
-            onClick={() => onSetLens("slide-cms")}
-            style={buildLensButtonStyle(structureLens === "slide-cms")}
-          >
-            <BrandIcon name="layers" size={ICON_SIZE_MD} color="currentColor" />
-            <span>{slideLensLabel}</span>
-          </button>
-        </span>
-      </div>
+      <StructureLensTabs structureLens={structureLens} isDeckTab={isDeckTab} onSetLens={onSetLens} />
       <button
-        type="button"
-        onClick={onToggleRightPreviewHidden}
-        title={toggleTitle}
+        type="button" onClick={onToggleRightPreviewHidden} title={toggleTitle}
         aria-label={t("canvas.expandStructurePane", "Thu gọn / Mở rộng khung Cấu trúc")}
         className="cowok-btn cowok-btn-ghost"
         style={{ width: "28px", height: "28px", padding: 0, borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: isRightPreviewHidden ? "var(--bg-selected)" : "var(--bg-workspace)", color: isRightPreviewHidden ? "var(--text-primary)" : "var(--text-secondary)" }}

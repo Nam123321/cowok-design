@@ -83,7 +83,7 @@ export const CasDropzonePanel: React.FC<CasDropzonePanelProps> = (props) => {
       }}
       style={{ ...DROPZONE_BASE_STYLE, cursor: busy ? "wait" : "pointer" }}
     >
-      <span>{busy ? t("cas.uploading", "Uploading to CAS...") : t("cas.prompt", "Attach .csv / .tsv / .xlsx / .fig / .pdf / .png / .svg / .txt")}</span>
+      <span>{busy ? t("cas.uploading", "Uploading to CAS...") : t("cas.prompt", "Attach .csv / .tsv / .xlsx / .docx / .fig / .pdf / .png / .svg / .txt")}</span>
       <input
         type="file"
         multiple

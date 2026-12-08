@@ -6,19 +6,21 @@ use constraint_engine::{
 };
 
 #[test]
-fn test_flagship_icon_manifest_loads_and_verifies_143_icons() {
+fn test_flagship_icon_manifest_loads_and_verifies_144_icons() {
     let manifest = IconValidator::get_flagship_manifest();
     assert_eq!(manifest.name, "cowok.ai Iconography v2");
-    assert_eq!(manifest.count, 143);
-    assert_eq!(manifest.icons.len(), 143);
+    assert_eq!(manifest.count, 144);
+    assert_eq!(manifest.icons.len(), 144);
 
     // Verify key flagship icons exist
     let icon_names: Vec<&str> = manifest.icons.iter().map(|i| i.name.as_str()).collect();
     assert!(icon_names.contains(&"activity"));
     assert!(icon_names.contains(&"ai-agent"));
+    assert!(icon_names.contains(&"deliverable-grid-plus"));
     assert!(icon_names.contains(&"settings"));
     assert!(icon_names.contains(&"bell"));
     assert!(icon_names.contains(&"search"));
+    assert!(IconValidator::validate_icon(&manifest, "deliverable-grid-plus").is_valid);
 }
 
 #[test]
@@ -32,8 +34,8 @@ fn test_load_manifest_from_file() {
     );
     let crate_loaded = IconValidator::load_from_file(&crate_asset)
         .expect("Should load crate-local flagship manifest");
-    assert_eq!(crate_loaded.count, 143);
-    assert_eq!(crate_loaded.icons.len(), 143);
+    assert_eq!(crate_loaded.count, 144);
+    assert_eq!(crate_loaded.icons.len(), 144);
 
     let brand_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
         "../../Brand-guideline/cowok-brand-product-system-v4.3/iconography/icon-manifest.json",

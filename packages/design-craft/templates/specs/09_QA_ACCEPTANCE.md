@@ -4,3 +4,4 @@
 - **8D Nonlinear User Simulation (`simulate-user`) & `E1..E6` Edge-Case Audit:**
 - **Approved User Design Exceptions (`PASS_WITH_USER_WAIVER` Ledger):**
 - **HITL Gate 3 (`GATE_3_APPROVE_V1`) Decision, Heritage Pack & Engineering Handoff Notes:**
+- **Backward-Compatibility Alias:** Legacy alias for Tier-2 `QA_AND_BINDING.md` inside `.cowok-design/deliverables/<kind>/<slug>/`.

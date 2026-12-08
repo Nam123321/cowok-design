@@ -124,4 +124,49 @@ describe("Story 16.3 SuperAdmin HarnessDiagnosticsTab", () => {
     expect(screen.getByTestId("superadmin-harness-rbac-notice")).toBeTruthy();
     expect(screen.queryByTestId("superadmin-canary-table")).toBeNull();
   });
+
+  it("renders AiOpsHealthCard with live metrics and wiring checks when aiOpsHealth is provided", () => {
+    const withAiOps: SuperadminHarnessDiagnosticsData = {
+      ...SAMPLE_DIAGNOSTICS,
+      aiOpsHealth: {
+        botFleetEvents: 14,
+        deRuntimeEvents: 6,
+        fleetSwarmEvents: 3,
+        jitUnusedRate: 0.12,
+        gropingErrorCount: 1,
+        avgPromptTokensIn: 1420,
+        contextAssembliesTotal: 9,
+        avgContextAssemblyTokens: 2150,
+        decisionAuditTotal: 11,
+        qcGateRunsTotal: 5,
+        evalBenchmarkRunsTotal: 2,
+        openCrashGroupsCount: 0,
+        droppedTelemetryEvents: 0,
+        wiringChecks: {
+          craftRecipesIndexed: true,
+          referenceArchetypesHealthy: true,
+          deToolBridgeReady: true,
+          botFleetTelemetryWired: true,
+        },
+      },
+    };
+    expect(() => SuperadminHarnessDiagnosticsDataSchema.parse(withAiOps)).not.toThrow();
+    render(
+      <HarnessDiagnosticsTab
+        diagnostics={withAiOps}
+        operatorRole="SUPER_ADMIN"
+        loading={false}
+        submitting={false}
+        error={null}
+        onRefresh={vi.fn()}
+        onUpsertCanary={vi.fn()}
+        onEvaluateCanary={vi.fn()}
+      />
+    );
+    expect(screen.getByTestId("superadmin-ai-ops-health")).toBeTruthy();
+    expect(screen.getByTestId("superadmin-ai-ops-check-recipes").textContent).toMatch(/OK|Khớp/);
+    expect(screen.getByTestId("superadmin-ai-ops-check-archetypes").textContent).toMatch(/OK|Khớp/);
+    expect(screen.getByTestId("superadmin-ai-ops-check-de-bridge").textContent).toMatch(/OK|Khớp/);
+    expect(screen.getByTestId("superadmin-ai-ops-check-bot-telemetry").textContent).toMatch(/OK|Khớp/);
+  });
 });

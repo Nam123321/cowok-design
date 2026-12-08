@@ -27,6 +27,9 @@ export const BotFleetExecuteRequestSchema = z
       .regex(SAFE_SESSION_ID_RE, "sessionId must contain only [A-Za-z0-9._-]")
       .refine((v) => !v.includes(".."), "sessionId must not contain '..'"),
     nodeId: z.string().trim().min(1).max(MAX_NODE_ID_LEN).optional(),
+    capsuleId: z.string().trim().min(1).max(MAX_NODE_ID_LEN).optional(),
+    toolMode: z.enum(["auto", "none", "tools"]).optional(),
+    persistHistory: z.boolean().optional(),
     mode: BotFleetModeSchema.default("auto"),
     providerId: z.string().trim().min(1).max(MAX_PROVIDER_ID_LEN).optional(),
     adapterId: z.string().trim().min(1).max(MAX_PROVIDER_ID_LEN).optional(),
@@ -76,18 +79,41 @@ export const SkillTraceSummarySchema = z
     historyTurns: z.number().int().min(0),
     compactionApplied: z.boolean(),
     promptMode: z.string().min(1),
+    jitBytes: z.number().int().min(0).optional(),
+    jitPhase: z.string().optional(),
   })
   .strict();
 
 export const ReactTraceStepSchema = z
   .object({
     step: z.number().int().min(1),
-    phase: z.enum(["thought", "action", "observation", "verify"]),
+    phase: z.enum(["thought", "action", "observation", "verify", "error"]),
     toolName: z.string().nullable().optional(),
     summary: z.string(),
     durationMs: z.number().int().min(0),
   })
   .strict();
+
+export type BotFleetJsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | BotFleetJsonValue[]
+  | { [key: string]: BotFleetJsonValue };
+
+const BotFleetJsonValueSchema: z.ZodType<BotFleetJsonValue> = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.array(BotFleetJsonValueSchema),
+    z.record(z.string(), BotFleetJsonValueSchema),
+  ]),
+);
+
+const BotFleetUiEventSchema = z.record(z.string(), BotFleetJsonValueSchema);
 
 export const BotFleetExecuteDataSchema = z
   .object({
@@ -97,7 +123,7 @@ export const BotFleetExecuteDataSchema = z
     providerId: z.string().nullable(),
     modelId: z.string().nullable(),
     normalizedContent: z.string(),
-    extractedJson: z.unknown().nullable().optional(),
+    extractedJson: BotFleetJsonValueSchema.nullable().optional(),
     ansiSequencesStripped: z.number().int().min(0),
     jsonBlocksExtracted: z.number().int().min(0),
     svgViewboxesInjected: z.number().int().min(0),
@@ -110,7 +136,7 @@ export const BotFleetExecuteDataSchema = z
     skillTrace: SkillTraceSummarySchema.nullable().optional(),
     reactTrace: z.array(ReactTraceStepSchema).optional(),
     previewHtml: z.string().nullable().optional(),
-    uiEvents: z.array(z.record(z.unknown())).optional(),
+    uiEvents: z.array(BotFleetUiEventSchema).optional(),
   })
   .strict();
 

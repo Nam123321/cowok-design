@@ -192,7 +192,6 @@ export class DistributionClient extends HarnessDaemonTransport {
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
     const trimmed = opts.sessionToken?.trim();
     if (trimmed) {
-      headers["X-Admin-Session"] = trimmed;
       headers.Authorization = `Bearer ${trimmed}`;
     }
     const init: RequestInit = {

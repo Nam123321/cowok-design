@@ -36,6 +36,12 @@ export interface WorkbenchBodyLayoutProps {
   onToggleSidebar: () => void;
   onToggleProjectFolder: (projId: string) => void;
   onCreateSessionInProject?: (projId: string, title?: string, entryKind?: "fe-dag" | "presentation") => void;
+  onCreateDeliverableSession?: (opts: {
+    kind: "app" | "website" | "deck";
+    sessionMode: "new_clean" | "new_carryover";
+    carryoverSummary?: string;
+    draftText?: string;
+  }) => void;
   onTogglePinSession?: (sessionId: string) => void;
   onRenameSession?: (sessionId: string, newTitle: string) => void;
   onDeleteSession?: (sessionId: string) => void;
@@ -82,13 +88,6 @@ function useWorkbenchBodyController(p: WorkbenchBodyLayoutProps) {
     projectId: resolvedProjectId, selectedNodeId: p.state.selectedNodeId,
     selectedNodeKey: primaryNode?.screenKey || null, isModalOpen: Boolean(p.isModalOpen), isInlineCodeOpen: false,
   });
-  const isChatShortened = p.splitter.isChatShortened;
-  const toggleShortenChat = p.splitter.handleToggleShortenChat;
-  React.useEffect(() => {
-    const onSlideStudioEntered = () => { if (!isChatShortened) toggleShortenChat(); };
-    window.addEventListener("cowok:slide-studio-entered", onSlideStudioEntered);
-    return () => window.removeEventListener("cowok:slide-studio-entered", onSlideStudioEntered);
-  }, [isChatShortened, toggleShortenChat]);
   return { resolvedProjectId, focusNode, handleSelectNodeSubSession, selectedScopeNodes, primaryNode, proposalCtrl };
 }
 
@@ -134,6 +133,7 @@ export const WorkbenchBodyLayout: React.FC<WorkbenchBodyLayoutProps> = (p) => {
           attachmentSnippets={p.attachments.attachmentSnippets}
           onRemoveAttachmentChip={p.attachments.handleRemoveAttachmentChip} onAttachFiles={p.attachments.handleAddFileChips}
           onClearAttachments={p.attachments.handleClearAttachments} onOpenSettings={p.onOpenSettings}
+          onCreateDeliverableSession={p.onCreateDeliverableSession}
           proposalControls={{ selectedNodeId: p.state.selectedNodeId, selectedNodeKey: primaryNode?.screenKey || null, proposalsCount: proposalCtrl.proposalsCount, isDesignerTalkOpen: proposalCtrl.isDesignerTalkOpen, isDrawerOpen: proposalCtrl.isDrawerOpen, onToggleDesignerTalk: () => proposalCtrl.setIsDesignerTalkOpen((prev) => !prev), onToggleDrawer: () => proposalCtrl.setIsDrawerOpen((prev) => !prev) }}
         />
         <WorkbenchSplitterDivider isDragging={p.splitter.isDraggingSplitter} onMouseDown={p.splitter.handleSplitterMouseDown} />

@@ -346,8 +346,49 @@ fn legacy_epic08_v9_to_v11_slots_rekey_to_v12_to_v14_and_backfill_epic05() {
             (45, spec_registry::pool::V45_MIGRATION_NAME.to_string()),
             (46, spec_registry::pool::V46_MIGRATION_NAME.to_string()),
             (47, spec_registry::pool::V47_MIGRATION_NAME.to_string()),
+            (48, spec_registry::pool::V48_MIGRATION_NAME.to_string()),
+            (49, spec_registry::pool::V49_MIGRATION_NAME.to_string()),
+            (50, spec_registry::pool::V50_MIGRATION_NAME.to_string()),
         ]
     );
+}
+
+#[test]
+fn v49_parametric_fx_and_prep_lab_migration_enforces_open_mode_and_producer_kind() {
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join("cowok-design.sqlite3");
+    let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path())).expect("genesis");
+    let conn = pool.connection().expect("conn");
+
+    // Open prep_mode slug + agent_custom_script producer_kind must succeed
+    conn.execute(
+        "INSERT INTO prep_lab_assets
+         (id, tenant_id, project_id, capsule_id, prep_mode, producer_kind, source_sha256, output_sha256, output_relative_path, mime_type, width_px, height_px, byte_size, focal_anchor_json, params_json, created_at, updated_at)
+         VALUES ('asset-1', 'local-default', 'proj-1', NULL, 'normal_map_procedural', 'agent_custom_script', 'src1', 'out1', '.cowok-design/assets/prep-lab/out1.png', 'image/png', 256, 256, 1024, '{\"x\":0.5,\"y\":0.5,\"radius\":0.25}', '{}', '2026-12-08T00:00:00Z', '2026-12-08T00:00:00Z')",
+        [],
+    )
+    .expect("open prep_mode + agent_custom_script must insert cleanly");
+
+    // Invalid producer_kind must be rejected by CHECK constraint
+    let invalid_res = conn.execute(
+        "INSERT INTO prep_lab_assets
+         (id, tenant_id, project_id, prep_mode, producer_kind, source_sha256, output_sha256, output_relative_path, mime_type, width_px, height_px, byte_size, created_at, updated_at)
+         VALUES ('asset-2', 'local-default', 'proj-1', 'cutout', 'unknown_producer', 'src2', 'out2', '.cowok-design/assets/prep-lab/out2.png', 'image/png', 256, 256, 1024, '2026-12-08T00:00:00Z', '2026-12-08T00:00:00Z')",
+        [],
+    );
+    assert!(
+        invalid_res.is_err(),
+        "invalid producer_kind must fail CHECK constraint"
+    );
+
+    // Timeline upsert + surface check
+    conn.execute(
+        "INSERT INTO scene_choreography_timelines
+         (id, tenant_id, project_id, capsule_id, surface, screen_key, timeline_json, duration_ms, seek_checkpoints_json, schema_version, created_at, updated_at)
+         VALUES ('tl-1', 'local-default', 'proj-1', NULL, 'website', 'landing-hero', '[]', 1200, '[0.0,0.5,1.0]', 1, '2026-12-08T00:00:00Z', '2026-12-08T00:00:00Z')",
+        [],
+    )
+    .expect("scene_choreography_timelines insert must succeed");
 }
 
 #[test]

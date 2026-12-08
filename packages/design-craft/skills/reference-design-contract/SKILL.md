@@ -3,6 +3,11 @@ name: reference-design-contract
 version: 2.0.0
 category: craft
 description: Audits UI references with observed/provided/inferred evidence and IP-safe Keep, Change, Do-Not-Copy matrices.
+primary_goal: Audit reference URLs or screenshots into IP-safe Keep, Change, and Do-Not-Copy design matrices.
+deliverable_kinds: [all]
+tags: [reference, benchmark, audit, inspiration, teardown, clone, comparison, evidence, tham khảo, đối chiếu]
+positive_triggers: [reference, inspiration, teardown, benchmark, like this site, tham khao]
+anti_triggers: [crud form, pitch deck]
 risk_tier: 1
 ---
 

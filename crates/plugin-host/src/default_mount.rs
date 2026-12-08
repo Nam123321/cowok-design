@@ -1,6 +1,6 @@
 //! Default built-in plugin mount for the standalone `design-craft` 4-pillar repo.
-//! Validates `plugin.json`, upstream REA `optionalPeers`, 7 Builder + 6 QC tools,
-//! 5 agent contracts (including read-only `design-auditor`), and agentskills.io
+//! Validates `plugin.json`, upstream REA `optionalPeers`, 11 Builder + 7 QC tools,
+//! 6 agent contracts (including read-only `design-auditor`), and agentskills.io
 //! `<= 100`-token `SKILL.md` frontmatter caps.
 
 // @story 08.6
@@ -34,6 +34,10 @@ pub const REQUIRED_BUILDER_TOOLS: &[&str] = &[
     "de-brand-preview",
     "de-extract-contract",
     "de-patch-dom",
+    "de-catalog-lookup",
+    "de-compile-motion",
+    "de-lock-spine",
+    "de-emit-make-it-yours",
 ];
 
 pub const REQUIRED_QC_AUDIT_TOOLS: &[&str] = &[
@@ -43,12 +47,14 @@ pub const REQUIRED_QC_AUDIT_TOOLS: &[&str] = &[
     "qc-chart-and-data",
     "qc-spec-parity",
     "qc-popular-coverage",
+    "qc-live-motion",
 ];
 
 pub const REQUIRED_AGENTS: &[&str] = &[
     "design-orchestrator",
     "flow-architect",
     "brand-stylist",
+    "creative-motion-agent",
     "ui-crafter",
     "design-auditor",
 ];

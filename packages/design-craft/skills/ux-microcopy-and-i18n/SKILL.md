@@ -3,6 +3,11 @@ name: ux-microcopy-and-i18n
 version: 2.0.0
 category: domain
 description: Crafts plain-language UX microcopy, actionable error recovery, and i18n/RTL/CJK-resilient layouts.
+primary_goal: Craft plain-language UX microcopy, error recovery messages, and RTL/CJK/Vietnamese i18n layouts.
+deliverable_kinds: [all]
+tags: [microcopy, copywriting, i18n, localization, vietnamese, rtl, cjk, labels, ngôn từ, việt hóa]
+positive_triggers: [microcopy, i18n, localization, copywriting, viet hoa, ngon tu]
+anti_triggers: [webgl, glsl]
 risk_tier: 1
 ---
 

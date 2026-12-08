@@ -22,6 +22,7 @@ user_guide_visible: true
 
 ## 3. Lưới Khoảng cách 4px/8px & Bo góc Đồng tâm (`Concentric Radii`)
 - Card lồng nhau phải tuân theo công thức `R_trong = max(4, R_ngoai - Padding / 2)` và giới hạn **tối đa 2 lớp card lồng nhau** để giao diện thoáng, sạch, không "đóng hộp" ngột ngạt.
-## 4. Guardrails KPI Unit, Dấu Tiếng Việt & Anchor Contrast (`R40, R41`)
-- **R41 Số liệu + Đơn vị luôn đứng cùng dòng:** Nhóm giá trị KPI và đơn vị tiền tệ (`3,120,000,000 đ`, `+18.4B`, `99.9%`) phải dùng `white-space: nowrap`, `font-variant-numeric: tabular-nums` và cỡ chữ `clamp()` co giãn để ký hiệu `đ` / `%` không bị rớt xuống dòng lẻ loi.
+## 4. Guardrails Muted-Text Contrast, Single-Line KPI Units & Anchor Links (`R40, R41, R42`)
+- **R41 Tương phản chữ phụ (`--text-muted`):** Giữ `--text-muted` đạt chuẩn WCAG AA `>= 4.5:1` trên mọi nền card và workspace.
+- **R42 Số liệu + Đơn vị & Pill luôn đứng cùng dòng:** Nhóm giá trị KPI và đơn vị tiền tệ (`3,120,000,000 đ`, `+18.4B`, `99.9%`) hoặc compact badge/control phải dùng `white-space: nowrap`, `font-variant-numeric: tabular-nums` và cỡ chữ `clamp()` co giãn để ký hiệu `đ` / `%` không bị rớt xuống dòng lẻ loi.
 - **R40 Chủ động định nghĩa CSS cho `a`:** Định nghĩa màu rõ ràng cho thẻ `<a>` trên cả nền sáng và nền tối để không rò rỉ màu xanh/tím mặc định của trình duyệt.

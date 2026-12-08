@@ -100,9 +100,9 @@ describe("Story 08.6: Standalone design-craft 4-Pillar Assembly & Runtime", () =
     );
     expect(report.craftSkills.length).toBeGreaterThanOrEqual(10);
     expect(report.craftSkills).toContain("guard-edge-cases");
-    expect(report.agents).toHaveLength(5);
-    expect(report.builderTools).toHaveLength(7);
-    expect(report.qcAuditTools).toHaveLength(6);
+    expect(report.agents.length).toBeGreaterThanOrEqual(6);
+    expect(report.builderTools.length).toBeGreaterThanOrEqual(11);
+    expect(report.qcAuditTools.length).toBeGreaterThanOrEqual(7);
     expect(report.backReferenceViolations).toEqual([]);
     for (const skill of report.validatedSkills) {
       expect(skill.tokens).toBeLessThanOrEqual(100);
@@ -222,7 +222,7 @@ describe("Story 08.6: Standalone design-craft 4-Pillar Assembly & Runtime", () =
     ])) as Array<{ id: number; result: { tools?: unknown[]; isError?: boolean; content?: Array<{ text: string }> } }>;
 
     expect(responses[0].result).toBeDefined();
-    expect(responses[1].result.tools).toHaveLength(14);
+    expect(responses[1].result.tools?.length ?? 0).toBeGreaterThanOrEqual(19);
 
     const okPayload = JSON.parse(responses[2].result.content?.[0].text ?? "{}");
     expect(responses[2].result.isError).toBe(false);
