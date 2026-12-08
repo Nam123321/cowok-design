@@ -299,12 +299,23 @@ test.describe("Story 09.1: Full-Flow Click-Every-Button E2E Verification & Video
 
       await recordStep(auditLog, "6b. Stage Toolbar: Click Substates EMPTY/LOADING/ERROR/DEFAULT", async () => {
         const clicked: string[] = [];
+        const substateDropdown = page.getByTestId("fixture-substate-dropdown");
         for (const label of ["EMPTY", "LOADING", "ERROR", "DEFAULT"]) {
-          const btn = page.getByRole("button", { name: label, exact: true }).first();
-          if (await btn.isVisible().catch(() => false)) {
-            await btn.click({ timeout: 5000 });
-            await page.waitForTimeout(200);
-            clicked.push(label);
+          if (await substateDropdown.isVisible().catch(() => false)) {
+            await substateDropdown.click({ timeout: 5000 });
+            const item = page.getByTestId(`fixture-variant-${label}`);
+            if (await item.isVisible().catch(() => false)) {
+              await item.click({ timeout: 5000 });
+              await page.waitForTimeout(200);
+              clicked.push(label);
+            }
+          } else {
+            const btn = page.getByRole("button", { name: label, exact: true }).first();
+            if (await btn.isVisible().catch(() => false)) {
+              await btn.click({ timeout: 5000 });
+              await page.waitForTimeout(200);
+              clicked.push(label);
+            }
           }
         }
         expect(clicked.length).toBeGreaterThanOrEqual(4);

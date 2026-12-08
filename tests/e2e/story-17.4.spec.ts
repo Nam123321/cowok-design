@@ -240,26 +240,29 @@ test.describe("Story 17.4: Parametric Multi-FX, Motion Compiler API & Toolbar Pr
       expect(compileJson.data.linearEasingCss).toContain("linear(");
       expect(compileJson.data.waapiOrRafRuntime).toContain("__cowokMotionRuntime");
 
-      // 4. Live Browser UI: Slide / Preview Toolbar Pro Controls (Live Compare + Reduced Motion)
+      // 4. Live Browser UI: Slide / Preview Toolbar Pro Controls (Live Compare + Reduced Motion via Overflow Menu)
       const slideTab = page.getByTestId("canvas-tab-tab-slide");
       await expect(slideTab).toBeVisible({ timeout: 15000 });
       await slideTab.click();
 
+      const moreBtn = page.getByTestId("toolbar-more-actions-btn");
+      await expect(moreBtn).toBeVisible({ timeout: 15000 });
+      await moreBtn.click();
+      await page.getByTestId("overflow-live-compare-btn").click();
       const liveCompareBtn = page.getByTestId("toolbar-live-compare-btn");
       await expect(liveCompareBtn).toBeVisible({ timeout: 15000 });
-      await expect(liveCompareBtn).toHaveAttribute("aria-pressed", "false");
-      await liveCompareBtn.click();
       await expect(liveCompareBtn).toHaveAttribute("aria-pressed", "true");
       await expect(page.getByTestId("live-compare-split-pane")).toBeVisible();
       await liveCompareBtn.click();
-      await expect(liveCompareBtn).toHaveAttribute("aria-pressed", "false");
+      await expect(page.getByTestId("live-compare-split-pane")).toHaveCount(0);
+      await expect(liveCompareBtn).toHaveCount(0);
 
-      const reducedMotionBtn = page.getByTestId("toolbar-reduced-motion-btn");
-      await expect(reducedMotionBtn).toBeVisible();
-      await reducedMotionBtn.click();
-      await expect(reducedMotionBtn).toHaveAttribute("aria-pressed", "true");
-      await reducedMotionBtn.click();
-      await expect(reducedMotionBtn).toHaveAttribute("aria-pressed", "false");
+      await moreBtn.click();
+      await page.getByTestId("overflow-reduced-motion-btn").click();
+      await expect(page.locator('[data-reduced-motion="true"]').first()).toBeVisible({ timeout: 10000 });
+      await moreBtn.click();
+      await page.getByTestId("overflow-reduced-motion-btn").click();
+      await expect(page.locator('[data-reduced-motion="false"]').first()).toBeVisible({ timeout: 10000 });
 
       // 5. Open Edit Plane Tab 2 -> verify Simple Default -> Live Motion Proof -> Expandable Advanced View
       const slideLensBtn = page.getByTestId("lens-slide-cms-btn");
@@ -271,6 +274,7 @@ test.describe("Story 17.4: Parametric Multi-FX, Motion Compiler API & Toolbar Pr
       await firstSlideCard.click();
 
       await page.getByTestId("uep-tab-effects").click();
+      await page.getByTestId("uep-how-it-works-btn").click();
       await expect(page.getByTestId("uep-how-it-works-tip")).toBeVisible({ timeout: 10000 });
       await page.getByTestId("uep-dismiss-how-it-works-btn").click();
       await expect(page.getByTestId("uep-how-it-works-tip")).toHaveCount(0);

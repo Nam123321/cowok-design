@@ -607,6 +607,10 @@ test.describe("Story 17.3 Exhaustive Live Browser QA", () => {
       ["S17.3-01"],
       async (clicks, shots) => {
         try {
+          if (!(await page.getByTestId("stage-skin-popover").isVisible().catch(() => false))) {
+            await page.getByTestId("stage-skin-toggle-btn").click();
+            await expect(page.getByTestId("stage-skin-popover")).toBeVisible({ timeout: 5000 });
+          }
           await clickAndLog(
             clicks,
             "Open 9 Living Specs Drawer",
@@ -676,6 +680,10 @@ test.describe("Story 17.3 Exhaustive Live Browser QA", () => {
           );
 
           // Brand Visual Studio
+          if (!(await page.getByTestId("stage-skin-popover").isVisible().catch(() => false))) {
+            await page.getByTestId("stage-skin-toggle-btn").click();
+            await expect(page.getByTestId("stage-skin-popover")).toBeVisible({ timeout: 5000 });
+          }
           if (await page.getByTestId("open-brand-studio-btn").isVisible().catch(() => false)) {
             await clickAndLog(
               clicks,
@@ -757,9 +765,16 @@ test.describe("Story 17.3 Exhaustive Live Browser QA", () => {
       async (clicks, shots) => {
         await clickAndLog(
           clicks,
+          "Open Stage Toolbar Overflow Menu",
+          "[data-testid='toolbar-more-actions-btn']",
+          page.getByTestId("toolbar-more-actions-btn"),
+          "toolbar-more-actions-menu opens"
+        );
+        await clickAndLog(
+          clicks,
           "Open Version History Drawer",
-          "[data-testid='toggle-version-history-btn']",
-          page.getByTestId("toggle-version-history-btn"),
+          "[data-testid='overflow-version-history-btn']",
+          page.getByTestId("overflow-version-history-btn"),
           "version-history-drawer opens",
           {
             verify: async () => {

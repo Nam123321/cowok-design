@@ -52,7 +52,7 @@ export const CompanionLiveHtmlRightPane: React.FC<CompanionLiveHtmlRightPaneProp
         <PaneStageViewportBody
           props={props} activeSubState={c.activeSubState} htmlEditorError={c.htmlEditorError} setHtmlEditorError={c.setHtmlEditorError}
           handleApplyInlineHtml={c.handleApplyInlineHtml} routeBadge={c.routeBadge} bridge={c.bridge} wrappedSrcDoc={c.wrappedSrcDoc}
-          baselineSrcDoc={c.baselineSrcDoc} isLiveCompareSplit={c.isLiveCompareSplit} isComparingOriginal={c.isComparingOriginal}
+          baselineSrcDoc={c.baselineSrcDoc} isLiveCompareSplit={c.isLiveCompareSplit} isComparingOriginal={c.isComparingOriginal} isReducedMotionEmulated={c.isReducedMotionEmulated}
           visiblePins={c.visiblePins} isCommentsDrawerOpen={c.isCommentsDrawerOpen} setIsCommentsDrawerOpen={c.setIsCommentsDrawerOpen}
           actions={c.actions} spatial={c.spatial} live3d={c.live3d} rawHtml={c.rawHtml}
           appliedWebglStageFx={c.appliedWebglStageFx} onDismissWebglStageFx={c.dismissWebglStageFx}

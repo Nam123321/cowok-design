@@ -150,7 +150,11 @@ export const ActiveFxStackPanel: React.FC<{
   const webglUniforms = useMemo(() => resolveWebGlUniforms(primaryEntry, primaryCatalogItem, p.speedMs), [p.speedMs, primaryCatalogItem, primaryEntry]);
 
   useEffect(() => {
-    if (!showWebGlStage || !primaryEntry || typeof window === "undefined") return;
+    if (typeof window === "undefined") return;
+    if (!showWebGlStage || !primaryEntry) {
+      window.dispatchEvent(new CustomEvent("cowok:apply-webgl-stage-fx", { detail: { fxId: null } }));
+      return;
+    }
     window.dispatchEvent(new CustomEvent("cowok:apply-webgl-stage-fx", {
       detail: {
         fxId: primaryEntry.fxId,
@@ -164,6 +168,12 @@ export const ActiveFxStackPanel: React.FC<{
       },
     }));
   }, [p.activeStack, p.elementFfId, primaryCatalogItem, primaryEntry, showWebGlStage, webglUniforms]);
+
+  useEffect(() => () => {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("cowok:apply-webgl-stage-fx", { detail: { fxId: null } }));
+    }
+  }, []);
 
   return (
     <div data-testid="uep-active-fx-stack" style={{ padding: "8px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-surface)", display: "flex", flexDirection: "column", gap: "6px" }}>

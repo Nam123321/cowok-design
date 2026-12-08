@@ -364,25 +364,26 @@ export const StageSkinToggleBar: React.FC<StageSkinToggleBarProps> = ({
       setPopoverOpen(false);
     };
     const onKeyDown = (evt: KeyboardEvent) => {
+      if (evt.defaultPrevented) return;
       if (evt.key === "Escape") {
-        evt.stopPropagation();
         setPopoverOpen(false);
       }
     };
     document.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keydown", onKeyDown);
     };
   }, [popoverOpen]);
 
   const togglePopover = () => {
     if (!popoverOpen && triggerRef.current && typeof window !== "undefined") {
       const rect = triggerRef.current.getBoundingClientRect();
+      const maxRight = Math.max(8, window.innerWidth - 328);
       setCoords({
         top: Math.round(rect.bottom + 6),
-        right: Math.max(8, Math.round(window.innerWidth - rect.right)),
+        right: Math.min(Math.max(8, Math.round(window.innerWidth - rect.right)), maxRight),
       });
     }
     setPopoverOpen((prev) => !prev);
@@ -440,7 +441,7 @@ export const StageSkinToggleBar: React.FC<StageSkinToggleBarProps> = ({
             gap: "8px",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
             <CognitivePhaseStepper phase={effectivePhase} onSelectPhase={onSelectPhase} />
             <PhaseActionControls
               phase={effectivePhase}

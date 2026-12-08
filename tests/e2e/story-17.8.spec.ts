@@ -341,7 +341,9 @@ test.describe("Story 17.8: Live 3D Proxy, React Fiber Bridge & 1-Context WebGL2 
       }
       await expect(page.getByTestId("uep-gpu-stage-applied-banner")).toBeVisible({ timeout: 10000 });
       await expect(page.getByTestId("uep-open-live-3d-from-fx-btn")).toBeVisible();
-      expect(await page.locator('[data-testid="webgl-shader-canvas"]').count()).toBe(0);
+      await expect(page.getByTestId("uep-effects-tab-body").locator('[data-testid="webgl-shader-canvas"]')).toHaveCount(0);
+      await expect(page.getByTestId("right-stage-webgl-shader-dock").locator('[data-testid="webgl-shader-canvas"]')).toHaveCount(1);
+      expect(await page.locator('[data-testid="webgl-shader-canvas"]').count()).toBeLessThanOrEqual(1);
       await page.getByTestId("uep-shader-code-popover-btn").click();
       await expect(page.getByTestId("uep-shader-code-popover")).toBeVisible();
       await page.getByTestId("uep-shader-code-popover-btn").click();

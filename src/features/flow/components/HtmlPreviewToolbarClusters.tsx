@@ -244,9 +244,12 @@ export const StageBarRightCluster: React.FC<{
       <OverflowActionsDropdown
         isInlineCodeOpen={p.isInlineCodeOpen} dirtyBuffer={p.dirtyBuffer} isSampleDataOpen={p.isSampleDataOpen}
         isLiveCompareSplit={effectiveLiveCompareSplit} isComparingOriginal={effectiveComparingOriginal}
+        isReducedMotionEmulated={p.isReducedMotionEmulated}
         snapshotsCount={p.snapshotsCount} isReadOnly={p.isReadOnly}
         onToggleInlineCode={p.onToggleInlineCode} onToggleSampleData={p.onToggleSampleData} onToggleLiveCompare={onToggleLiveCompare}
-        onOpenVersionHistory={p.onOpenVersionHistory} onOpenBlueprint={p.onOpenBlueprint} hasActiveCapsule={p.hasActiveCapsule}
+        onToggleReducedMotion={p.onToggleReducedMotion}
+        onOpenVersionHistory={p.onOpenVersionHistory} onOpenExportSection={p.onOpenExportSection}
+        onOpenBlueprint={p.onOpenBlueprint} hasActiveCapsule={p.hasActiveCapsule}
         slideCsvMenuNode={isSlideLens ? <SlideDeckCsvMenuItem hasProject={hasProject} onOpen={onOpenSlideDeckGenerator} onCloseMenu={() => undefined} /> : undefined}
       />
       <ExpandHtmlPaneButton isHidden={p.isLeftStructureHidden} onToggle={p.onToggleLeftStructureHidden} />

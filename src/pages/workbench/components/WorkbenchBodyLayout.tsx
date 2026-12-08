@@ -67,7 +67,16 @@ const VIEWPORT_FOCUS_OFFSET_Y = 200;
 const QUOTE_PILL_Z_INDEX = 100;
 const FONT_WEIGHT_SEMIBOLD = 600;
 
+function useSlideStudioAutoCollapse(isChatShortened: boolean, toggleShortenChat: () => void) {
+  React.useEffect(() => {
+    const onSlideStudioEntered = () => { if (!isChatShortened) toggleShortenChat(); };
+    window.addEventListener("cowok:slide-studio-entered", onSlideStudioEntered);
+    return () => window.removeEventListener("cowok:slide-studio-entered", onSlideStudioEntered);
+  }, [isChatShortened, toggleShortenChat]);
+}
+
 function useWorkbenchBodyController(p: WorkbenchBodyLayoutProps) {
+  useSlideStudioAutoCollapse(p.splitter.isChatShortened, p.splitter.handleToggleShortenChat);
   const resolvedProjectId = p.projectId || DEFAULT_FLOW_PROJECT_ID;
   const focusNode = (nodeId: string) => {
     const target = p.state.nodes.find((n) => n.id === nodeId);

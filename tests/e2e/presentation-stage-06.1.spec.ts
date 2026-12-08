@@ -66,8 +66,8 @@ test.describe("Story 06.1: HTML Slide Studio 16:9 / 16:10 / Auto Stage & HostRun
 
     await expect(page.getByTestId("walkthrough-playback-btn")).toBeVisible();
     await expect(page.getByTestId("btn-present-deck")).toHaveCount(0);
-    await expect(page.getByTestId("aspect-ratio-pill-group")).toBeVisible();
-    await expect(page.getByTestId("zoom-pill-group")).toBeVisible();
+    await expect(page.getByTestId("aspect-ratio-dropdown")).toBeVisible();
+    await expect(page.getByTestId("zoom-pill-scale")).toBeVisible();
 
     const frame = page.locator(".live-html-frame");
     await expect(frame).toHaveAttribute("data-slide-stage", "true");
@@ -81,29 +81,34 @@ test.describe("Story 06.1: HTML Slide Studio 16:9 / 16:10 / Auto Stage & HostRun
     expect(slideScale).toBeLessThan(1.0);
     await maybeCaptureScreenshot(page, "01-presentation-stage-16-9.png");
 
-    // Switch 16:10 and Auto
+    // Switch 16:10 and Auto via compacted SlideFrameMenu dropdown
+    await page.getByTestId("aspect-ratio-dropdown").click();
+    await expect(page.getByTestId("slide-frame-menu")).toBeVisible();
     await page.getByTestId("aspect-pill-16-10").click();
     await expect(frame).toHaveAttribute("data-aspect", "16-10");
+    await page.getByTestId("aspect-ratio-dropdown").click();
     await page.getByTestId("aspect-pill-auto").click();
     await expect(frame).toHaveAttribute("data-aspect", "auto");
 
-    // Zoom 100% Pan & back to Fit
+    // Zoom 100% Pan & back to Fit via compacted SlideFrameMenu dropdown
+    await page.getByTestId("aspect-ratio-dropdown").click();
     await page.getByTestId("zoom-pill-pan-100").click();
     await expect(frame).toHaveAttribute("data-zoom-mode", "pan-100");
+    await page.getByTestId("aspect-ratio-dropdown").click();
     await page.getByTestId("zoom-pill-fit").click();
     await expect(frame).toHaveAttribute("data-zoom-mode", "fit");
 
-    // Narrow viewport collapses Row 2 multi-option pill groups into compact dropdown selectors (FE viewport hidden in Presentation)
+    // Narrow viewport preserves compact aspect/zoom dropdown & hides FE viewport in Presentation
     await page.setViewportSize({ width: 880, height: 900 });
-    await expect(page.getByTestId("fixture-substate-dropdown")).toBeVisible();
     await expect(page.getByTestId("viewport-preset-dropdown")).toHaveCount(0);
     await expect(page.getByTestId("aspect-ratio-dropdown")).toBeVisible();
-    await expect(page.getByTestId("zoom-mode-dropdown")).toBeVisible();
+    await expect(page.getByTestId("zoom-pill-scale")).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // Switch back to Userflow app tab keeps FE stage functional
     await page.getByTestId("canvas-tab-tab-userflow").click();
-    await expect(page.getByTestId("aspect-ratio-toggle-btn")).toBeVisible();
+    await expect(page.getByTestId("viewport-preset-dropdown")).toBeVisible();
+    await expect(page.getByTestId("fixture-substate-dropdown")).toBeVisible();
   });
 
   test("E2E-03 & E2E-04: Present vs Walkthrough mutual exclusivity, floating bar parity (without Dual Screen toggle), Esc exit, and Dark-in-Warm isolation", async ({

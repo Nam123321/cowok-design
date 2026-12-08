@@ -4,6 +4,7 @@ import React, { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { useTranslation } from "../../../hooks/useTranslation";
+import type { ExportInitialSection } from "../../snapshots/components/ExportBundleModal";
 import {
   COMPACT_CHECK_PX,
   COMPACT_ICON_PX,
@@ -25,12 +26,15 @@ export interface OverflowActionsProps {
   isSampleDataOpen?: boolean;
   isLiveCompareSplit?: boolean;
   isComparingOriginal?: boolean;
+  isReducedMotionEmulated?: boolean;
   snapshotsCount?: number;
   isReadOnly?: boolean;
   onToggleInlineCode?: () => void;
   onToggleSampleData?: () => void;
   onToggleLiveCompare?: () => void;
+  onToggleReducedMotion?: () => void;
   onOpenVersionHistory?: () => void;
+  onOpenExportSection?: (section: ExportInitialSection) => void;
   onOpenBlueprint?: () => void;
   hasActiveCapsule?: boolean;
   slideCsvMenuNode?: React.ReactNode;
@@ -88,6 +92,14 @@ const OverflowEditItems: React.FC<OverflowActionsProps & { onClose: () => void }
           onClick={() => { p.onClose(); p.onToggleLiveCompare?.(); }}
         />
       )}
+      {p.onToggleReducedMotion && (
+        <OverflowMenuRow
+          testId="overflow-reduced-motion-btn" icon="eye" label={t("editPlane.fx.reducedMotionToggle", "Giả lập giảm chuyển động (A11y)")}
+          disabled={p.isReadOnly} active={p.isReducedMotionEmulated} accentText={p.isReducedMotionEmulated}
+          trailing={p.isReducedMotionEmulated ? <BrandIcon name="check" size={COMPACT_CHECK_PX} strokeWidth={TOOLBAR_ICON_STROKE} color="currentColor" /> : undefined}
+          onClick={() => { p.onClose(); p.onToggleReducedMotion?.(); }}
+        />
+      )}
       {p.onToggleSampleData && (
         <OverflowMenuRow
           testId="overflow-sample-data-btn" icon="database" label={t("canvas.sampleDataLabel", "Dữ liệu mẫu")}
@@ -109,6 +121,14 @@ const OverflowEditItems: React.FC<OverflowActionsProps & { onClose: () => void }
         />
       )}
       {p.slideCsvMenuNode && <div role="none" onClick={p.onClose}>{p.slideCsvMenuNode}</div>}
+      {p.onOpenExportSection && (
+        <>
+          <div role="separator" style={{ height: "1px", backgroundColor: "var(--border-subtle)", margin: "2px 4px" }} />
+          <OverflowMenuRow testId="overflow-export-zip" icon="zip" label={t("snapshots.downloadZipBtn", "Tải ZIP Full Repo")} onClick={() => { p.onClose(); p.onOpenExportSection?.("zip"); }} />
+          <OverflowMenuRow testId="overflow-export-github" icon="handoff" label={t("snapshots.pushGithubPrMenu", "Đẩy GitHub PR")} onClick={() => { p.onClose(); p.onOpenExportSection?.("github-pr"); }} />
+          <OverflowMenuRow testId="overflow-export-ide" icon="terminal" label={t("snapshots.ideHandoffTitle", "Mở trong IDE")} onClick={() => { p.onClose(); p.onOpenExportSection?.("ide-handoff"); }} />
+        </>
+      )}
     </>
   );
 };

@@ -93,7 +93,7 @@ export interface PaneStageViewportBodyProps {
   props: CompanionLiveHtmlRightPaneProps; activeSubState: FixtureVariant; htmlEditorError: string | null;
   setHtmlEditorError: (v: string | null) => void; handleApplyInlineHtml: () => void; routeBadge: string;
   bridge: ReturnType<typeof useSandboxedIframeBridge>; wrappedSrcDoc: string; baselineSrcDoc: string;
-  isLiveCompareSplit: boolean; isComparingOriginal: boolean; visiblePins: ElementCommentResponse[];
+  isLiveCompareSplit: boolean; isComparingOriginal: boolean; isReducedMotionEmulated?: boolean; visiblePins: ElementCommentResponse[];
   isCommentsDrawerOpen: boolean; setIsCommentsDrawerOpen: (v: boolean) => void;
   actions: ReturnType<typeof usePreviewPaneActions>; spatial: ReturnType<typeof useStageSpatialController>;
   live3d: ReturnType<typeof useLive3dPreviewController>; rawHtml: string;
@@ -139,9 +139,10 @@ const PreviewStageDeviceColumn: React.FC<{
             uniforms={p.appliedWebglStageFx.uniforms}
             glslFragment={p.appliedWebglStageFx.glslFragment}
             threeTslSnippet={p.appliedWebglStageFx.threeTslSnippet}
+            reducedMotionOverride={p.isReducedMotionEmulated}
           />
           {p.onDismissWebglStageFx && (
-            <button type="button" aria-label={t("common.close", "Đóng")} onClick={p.onDismissWebglStageFx} style={{ position: "absolute", top: "4px", right: "4px", border: "none", background: "transparent", color: "var(--text-muted)", cursor: "pointer", fontSize: "11px" }}>×</button>
+            <button type="button" aria-label={t("common.close", "Đóng")} onClick={p.onDismissWebglStageFx} style={{ position: "absolute", bottom: "6px", right: "6px", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-surface)", color: "var(--text-muted)", cursor: "pointer", fontSize: "11px", lineHeight: 1, padding: "2px 6px" }}>×</button>
           )}
         </div>
       )}

@@ -80,6 +80,10 @@ export function ArrowDownIcon({ size = 24, strokeWidth = 1.8, ...props }: CowokI
   return <svg viewBox="0 0 24 24" width={size} height={size} {...base} strokeWidth={strokeWidth} {...props}><line x1="12" y1="5" x2="12" y2="19" /><polyline points="19 12 12 19 5 12" /></svg>;
 }
 
+export function ArrowUpIcon({ size = 24, strokeWidth = 1.8, ...props }: CowokIconProps) {
+  return <svg viewBox="0 0 24 24" width={size} height={size} {...base} strokeWidth={strokeWidth} {...props}><line x1="12" y1="19" x2="12" y2="5" /><polyline points="5 12 12 5 19 12" /></svg>;
+}
+
 export function ExternalLinkIcon({ size = 24, strokeWidth = 1.8, ...props }: CowokIconProps) {
   return <svg viewBox="0 0 24 24" width={size} height={size} {...base} strokeWidth={strokeWidth} {...props}><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></svg>;
 }
@@ -119,5 +123,6 @@ export const NAV_ICON_COMPONENTS = {
   close: XIcon,
   x: XIcon,
   "arrow-down": ArrowDownIcon,
+  "arrow-up": ArrowUpIcon,
   "external-link": ExternalLinkIcon,
 };
