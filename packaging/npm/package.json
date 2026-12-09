@@ -15,7 +15,7 @@
     "bin/cowok-design.mjs"
   ],
   "dependencies": {},
-  "cowokReleaseBaseUrl": "https://github.com/cowok-ai/cowok-design/releases/download",
+  "cowokReleaseBaseUrl": "https://github.com/Nam123321/cowok-design/releases/download",
   "cowokChecksums": {
     "darwin-arm64": {
       "triple": "aarch64-apple-darwin",
@@ -36,6 +36,11 @@
       "triple": "x86_64-unknown-linux-gnu",
       "asset": "cowok-design-v1.0.0-rc.1-x86_64-unknown-linux-gnu",
       "sha256": "REPLACE_WITH_RELEASE_SHA256_X86_64_UNKNOWN_LINUX_GNU"
+    },
+    "win32-x64": {
+      "triple": "x86_64-pc-windows-msvc",
+      "asset": "cowok-design-v1.0.0-rc.1-x86_64-pc-windows-msvc.exe",
+      "sha256": "REPLACE_WITH_RELEASE_SHA256_X86_64_PC_WINDOWS_MSVC"
     }
   }
 }

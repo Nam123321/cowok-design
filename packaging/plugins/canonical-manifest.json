@@ -209,6 +209,18 @@
       "displayName": "Cursor",
       "emittedManifest": ".cursor/rules/cowok-design.mdc",
       "mcpConfig": ".cursor/mcp.json"
+    },
+    "vscode": {
+      "channel": "cli",
+      "displayName": "VS Code Copilot",
+      "emittedManifest": ".github/agents/design-orchestrator.agent.md",
+      "mcpConfig": ".vscode/mcp.json"
+    },
+    "openclaw": {
+      "channel": "cli",
+      "displayName": "OpenClaw",
+      "emittedManifest": ".openclaw/plugin.json",
+      "mcpConfig": ".openclaw/mcp.json"
     }
   },
   "securityInvariants": [

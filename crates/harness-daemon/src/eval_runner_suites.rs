@@ -1322,11 +1322,11 @@ fn evaluate_single_sim_probe(probe_kind: &str, ctx: &SimEvalContext<'_>) -> (boo
             let manifest_ok = crate::plugin_pack::load_canonical_manifest().is_ok_and(|m| {
                 crate::plugin_pack::validate_canonical_manifest(&m).is_ok()
                     && m.human_only_tools.len() >= 4
-                    && crate::plugin_pack::PluginHostTarget::ALL.len() == 5
+                    && crate::plugin_pack::PluginHostTarget::ALL.len() == 7
             });
             (
                 manifest_ok,
-                "Universal Multi-Harness 5-host plugin pack manifest & HUMAN_ONLY invariants verified"
+                "Universal Multi-Harness 7-host plugin pack manifest & HUMAN_ONLY invariants verified"
                     .to_string(),
             )
         }

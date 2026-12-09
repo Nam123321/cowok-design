@@ -4,7 +4,7 @@
 
 services:
   uiux-os-daemon:
-    image: ghcr.io/cowok-ai/uiux-os:latest
+    image: ghcr.io/nam123321/cowok-design:latest
     build:
       context: ../..
       dockerfile: packaging/docker/Dockerfile
@@ -48,7 +48,7 @@ services:
 
   uiux-os-ci-gate:
     profiles: ["ci"]
-    image: ghcr.io/cowok-ai/uiux-os:latest
+    image: ghcr.io/nam123321/cowok-design:latest
     build:
       context: ../..
       dockerfile: packaging/docker/Dockerfile

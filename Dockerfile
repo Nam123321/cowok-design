@@ -1,100 +1,109 @@
-# syntax=docker/dockerfile:1.7-labs
-# ========================================================
-# cowok-design (UI/UX OS - FlowForge Harness OS)
-# Multi-Stage Production OCI Container
-# Stage 1: Build Rust Axum Daemon (harness-daemon)
-# Stage 2: Build React 19 / Vite Web Frontend
-# Stage 3: Minimal, Hardened Production Runtime
-# ========================================================
+# syntax=docker/dockerfile:1.7
+# Canonical Root Mirror of packaging/docker/Dockerfile (Story 12.3 Multi-Arch Hardened OCI Image)
+# Keeps `docker build .` and `docker build -f packaging/docker/Dockerfile .` 100% identical (Zero-SuperAdmin + Embed SPA + Pooled 1-Chromium CDP).
 
-# --------------------------------------------------------
-# STAGE 1: Rust Harness Daemon Builder
-# --------------------------------------------------------
-FROM rust:1.85-slim-bookworm AS rust-builder
+FROM --platform=$TARGETPLATFORM node:22-slim AS frontend-builder
+ARG TARGETPLATFORM
+ARG TARGETARCH
+WORKDIR /frontend
 
-WORKDIR /usr/src/cowok-design
-
-# Install build dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    pkg-config \
-    libssl-dev \
-    sqlite3 \
-    libsqlite3-dev \
-    && rm -rf /var/lib/apt/lists/*
-
-# Copy Rust workspace definitions and manifests
-COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
-COPY crates ./crates
-
-# Build release binary for harness-daemon
-RUN cargo build --release --bin harness-daemon \
-    && strip target/release/harness-daemon
-
-# --------------------------------------------------------
-# STAGE 2: React 19 Frontend Builder
-# --------------------------------------------------------
-FROM node:22-bookworm-slim AS web-builder
-
-WORKDIR /app
-
-# Enable pnpm via corepack
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
 
-# Copy package manifests and lockfiles
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY packages ./packages
+COPY packages/shared-types/package.json ./packages/shared-types/
+COPY packages/ui-shell/package.json ./packages/ui-shell/
+COPY packages/builtin-skills/package.json ./packages/builtin-skills/
+COPY packages/design-craft/package.json ./packages/design-craft/
 
-# Install dependencies (frozen lockfile for reproducible builds)
 RUN pnpm install --frozen-lockfile
 
-# Copy source and configuration files
-COPY tsconfig*.json vite.config.ts index.html ./
-COPY src ./src
+COPY index.html tsconfig.json tsconfig.flow.json vite.config.ts ./
 COPY public ./public
-
-# Build frontend production bundle
-RUN pnpm run build
-
-# --------------------------------------------------------
-# STAGE 3: Hardened Production Runtime
-# --------------------------------------------------------
-FROM node:22-bookworm-slim AS runner
-
-WORKDIR /app
-
-ENV NODE_ENV=production \
-    UXUI_OS_DAEMON_BIN=/usr/local/bin/harness-daemon \
-    UXUI_OS_WORKSPACE_ROOT=/app/workspace \
-    PORT=4173 \
-    HOST=0.0.0.0
-
-# Install runtime utilities (curl for healthchecks, ca-certificates)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && corepack enable && corepack prepare pnpm@9.15.4 --activate
-
-# Copy compiled Rust daemon from stage 1
-COPY --from=rust-builder /usr/src/cowok-design/target/release/harness-daemon /usr/local/bin/harness-daemon
-
-# Copy production web assets and dependencies from stage 2
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml vite.config.ts tsconfig*.json ./
-COPY packages ./packages
+COPY packages/shared-types ./packages/shared-types
+COPY packages/ui-shell ./packages/ui-shell
+COPY packages/builtin-skills ./packages/builtin-skills
+COPY packages/design-craft ./packages/design-craft
 COPY src ./src
-COPY --from=web-builder /app/dist ./dist
-COPY --from=web-builder /app/node_modules ./node_modules
 
-# Prepare persistent workspace directory with proper permissions
-RUN mkdir -p /app/workspace /app/.cowok-design && chown -R node:node /app
+ENV VITE_ENABLE_CLOUD_ADMIN=false
+RUN VITE_ENABLE_CLOUD_ADMIN=false pnpm run build
 
-USER node
+FROM --platform=$TARGETPLATFORM rust:1-slim-bookworm AS builder
+ARG TARGETPLATFORM
+ARG TARGETARCH
+WORKDIR /build
 
-EXPOSE 4173 3000
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        pkg-config \
+    && rm -rf /var/lib/apt/lists/*
 
-# Container healthcheck
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD curl -fsS http://127.0.0.1:4173/ || exit 1
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+COPY packages/builtin-skills ./packages/builtin-skills
+COPY packages/design-craft ./packages/design-craft
+COPY packaging/plugins ./packaging/plugins
+COPY --from=frontend-builder /frontend/dist ./dist
 
-# Start Vite preview server serving compiled SPA and proxying to loopback harness-daemon
-CMD ["pnpm", "run", "preview", "--host", "0.0.0.0", "--port", "4173"]
+RUN cargo build --release --locked --features embed-spa --bin cowok-design --manifest-path Cargo.toml \
+    && strip /build/target/release/cowok-design
+
+FROM --platform=$TARGETPLATFORM debian:bookworm-slim AS runtime
+ARG TARGETPLATFORM
+ARG TARGETARCH
+
+LABEL org.opencontainers.image.title="nam123321/cowok-design" \
+      org.opencontainers.image.description="Multi-Arch Design Harness Daemon, Embedded Zero-SuperAdmin Workbench, Universal MCP Gateway & Pooled 1-Chromium CDP" \
+      org.opencontainers.image.source="https://github.com/Nam123321/cowok-design" \
+      org.opencontainers.image.vendor="Nam123321" \
+      io.cowok.story="12.3" \
+      io.cowok.adr="ADR-006"
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        chromium \
+        curl \
+        fonts-liberation \
+        fonts-noto-core \
+        libsqlite3-0 \
+        libssl3 \
+        tini \
+    && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+
+RUN groupadd --gid 10001 --system cowok \
+    && useradd --uid 10001 --gid 10001 --system --home-dir /tmp/cowok-runtime --shell /usr/sbin/nologin cowok \
+    && mkdir -p /workspace /tmp/cowok-runtime/data /tmp/cowok-runtime/state /tmp/cowok-runtime/cache /tmp/cowok-runtime/chrome \
+    && chown -R 10001:10001 /workspace /tmp/cowok-runtime \
+    && chmod 0700 /tmp/cowok-runtime /tmp/cowok-runtime/data /tmp/cowok-runtime/state /tmp/cowok-runtime/cache /tmp/cowok-runtime/chrome
+
+COPY --from=builder --chmod=0755 /build/target/release/cowok-design /usr/local/bin/cowok-design
+RUN ln -sf /usr/local/bin/cowok-design /usr/local/bin/uiux-os \
+    && ln -sf /usr/local/bin/cowok-design /usr/local/bin/harness-daemon
+
+COPY --chmod=0755 packaging/docker/entrypoint.sh /usr/local/bin/cowok-entrypoint.sh
+
+ENV COWOK_CDP_CHROME_BIN=/usr/bin/chromium \
+    COWOK_CONTAINER_MODE=1 \
+    COWOK_CHROMIUM_NO_SANDBOX=1 \
+    UXUI_OS_WORKSPACE_ROOT=/workspace \
+    UXUI_OS_DAEMON_PORT=4170 \
+    XDG_DATA_HOME=/tmp/cowok-runtime/data \
+    XDG_STATE_HOME=/tmp/cowok-runtime/state \
+    XDG_CACHE_HOME=/tmp/cowok-runtime/cache \
+    COWOK_MAX_MEMORY_MB=512 \
+    HOME=/tmp/cowok-runtime
+
+WORKDIR /workspace
+USER 10001:10001
+
+EXPOSE 4170
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -fsS "http://127.0.0.1:${UXUI_OS_DAEMON_PORT:-4170}/api/v1/health" >/dev/null || exit 1
+
+ENTRYPOINT ["/usr/bin/tini", "-s", "--", "/usr/local/bin/cowok-entrypoint.sh"]
+CMD ["up", "--port", "4170", "--no-open"]

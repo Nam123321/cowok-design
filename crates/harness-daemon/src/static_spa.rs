@@ -67,6 +67,11 @@ const SKILL_VERIFY_HANDOFF: &str =
 
 const MAX_STATIC_ASSET_BYTES: u64 = 16 * 1024 * 1024;
 
+#[cfg(feature = "embed-spa")]
+#[derive(rust_embed::Embed)]
+#[folder = "../../dist"]
+struct EmbeddedWorkbenchDist;
+
 /// Embedded offline React 19 Workbench HTML shell fallback used when no prebuilt `dist/`
 /// directory exists (clean checkouts, `cargo test`, or standalone cold start).
 pub const EMBEDDED_WORKBENCH_SHELL_HTML: &str = r#"<!DOCTYPE html>
@@ -481,6 +486,11 @@ fn serve_checked_file(full_path: &Path, method: &Method, immutable: bool) -> Res
 }
 
 fn serve_embedded_shell(method: &Method, rel: &str) -> Response {
+    #[cfg(feature = "embed-spa")]
+    if let Some(resp) = try_serve_embedded_dist(method, rel) {
+        return resp;
+    }
+
     if !rel.is_empty() && Path::new(rel).extension().is_some() {
         return (StatusCode::NOT_FOUND, "Static asset not found").into_response();
     }
@@ -493,6 +503,58 @@ fn serve_embedded_shell(method: &Method, rel: &str) -> Response {
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
         .header(header::CACHE_CONTROL, "no-cache")
+        .body(body)
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+#[cfg(feature = "embed-spa")]
+fn try_serve_embedded_dist(method: &Method, rel: &str) -> Option<Response> {
+    EmbeddedWorkbenchDist::get("index.html")?;
+    let rel_path = Path::new(rel);
+    if !rel.is_empty() {
+        if let Some(asset) = EmbeddedWorkbenchDist::get(rel) {
+            let is_immutable = rel.starts_with("assets/");
+            return Some(build_embedded_bytes_response(
+                asset.data.into_owned(),
+                mime_for_path(rel_path),
+                method,
+                is_immutable,
+            ));
+        }
+        if rel_path.extension().is_some() {
+            return Some((StatusCode::NOT_FOUND, "Static asset not found").into_response());
+        }
+    }
+    let idx = EmbeddedWorkbenchDist::get("index.html")?;
+    Some(build_embedded_bytes_response(
+        idx.data.into_owned(),
+        "text/html; charset=utf-8",
+        method,
+        false,
+    ))
+}
+
+#[cfg(feature = "embed-spa")]
+fn build_embedded_bytes_response(
+    bytes: Vec<u8>,
+    mime: &'static str,
+    method: &Method,
+    immutable: bool,
+) -> Response {
+    let cache = if immutable {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    let body = if *method == Method::HEAD {
+        Body::empty()
+    } else {
+        Body::from(bytes)
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CACHE_CONTROL, cache)
         .body(body)
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
@@ -518,5 +580,24 @@ pub fn mime_for_path(path: &Path) -> &'static str {
         Some("wasm") => "application/wasm",
         Some("txt") => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
+    }
+}
+
+#[cfg(all(test, feature = "embed-spa"))]
+mod embed_spa_tests {
+    use super::*;
+
+    #[test]
+    fn embedded_spa_serves_index_and_404_for_missing_extension() {
+        if EmbeddedWorkbenchDist::get("index.html").is_none() {
+            return;
+        }
+        let handler = StaticSpaHandler::embedded_fallback();
+        let root_resp = handler.handle_request(&Method::GET, "/");
+        assert_eq!(root_resp.status(), StatusCode::OK);
+        let spa_resp = handler.handle_request(&Method::GET, "/workbench/project-1");
+        assert_eq!(spa_resp.status(), StatusCode::OK);
+        let missing_asset = handler.handle_request(&Method::GET, "/assets/does-not-exist.js");
+        assert_eq!(missing_asset.status(), StatusCode::NOT_FOUND);
     }
 }

@@ -63,6 +63,8 @@ pub enum PluginHostTarget {
     Codex,
     Antigravity,
     Cursor,
+    Vscode,
+    Openclaw,
 }
 
 pub type UniversalPluginHost = PluginHostTarget;
@@ -74,6 +76,8 @@ impl PluginHostTarget {
         Self::Codex,
         Self::Antigravity,
         Self::Cursor,
+        Self::Vscode,
+        Self::Openclaw,
     ];
 
     pub fn parse(raw: &str) -> Result<Vec<Self>, PluginPackError> {
@@ -83,6 +87,8 @@ impl PluginHostTarget {
             "codex" | "openai-codex" => Ok(vec![Self::Codex]),
             "antigravity" | "google-antigravity" => Ok(vec![Self::Antigravity]),
             "cursor" => Ok(vec![Self::Cursor]),
+            "vscode" | "vs-code" | "vs_code" => Ok(vec![Self::Vscode]),
+            "openclaw" | "open_claw" | "open-claw" => Ok(vec![Self::Openclaw]),
             "all" => Ok(Self::ALL.to_vec()),
             other => Err(PluginPackError::UnsupportedTarget(other.to_string())),
         }
@@ -95,6 +101,8 @@ impl PluginHostTarget {
             Self::Codex => "codex",
             Self::Antigravity => "antigravity",
             Self::Cursor => "cursor",
+            Self::Vscode => "vscode",
+            Self::Openclaw => "openclaw",
         }
     }
 
@@ -106,6 +114,8 @@ impl PluginHostTarget {
             Self::Codex => "codex",
             Self::Antigravity => "antigravity",
             Self::Cursor => "cursor",
+            Self::Vscode => "cli",
+            Self::Openclaw => "cli",
         }
     }
 
@@ -116,6 +126,8 @@ impl PluginHostTarget {
             Self::Codex => "OpenAI Codex CLI",
             Self::Antigravity => "Google Antigravity IDE",
             Self::Cursor => "Cursor",
+            Self::Vscode => "VS Code Copilot",
+            Self::Openclaw => "OpenClaw",
         }
     }
 
@@ -126,6 +138,8 @@ impl PluginHostTarget {
             Self::Codex => HostClientId::Codex,
             Self::Antigravity => HostClientId::Antigravity,
             Self::Cursor => HostClientId::Cursor,
+            Self::Vscode => HostClientId::VsCode,
+            Self::Openclaw => HostClientId::CowokAi,
         }
     }
 
@@ -250,7 +264,7 @@ impl fmt::Display for PluginPackError {
         match self {
             Self::UnsupportedTarget(t) => write!(
                 f,
-                "Unsupported install target '{t}'; expected one of: cowok, claude, codex, antigravity, cursor, all"
+                "Unsupported install target '{t}'; expected one of: cowok, claude, codex, antigravity, cursor, vscode, openclaw, all"
             ),
             Self::InvalidInput(msg) => write!(f, "Invalid install input: {msg}"),
             Self::InvalidCanonicalManifest(msg) => {
@@ -722,6 +736,61 @@ fn install_single_host(
             )?);
             skills_registry.skills().len()
         }
+        PluginHostTarget::Vscode => {
+            let mcp_out = write_merged_json_mcp_config(
+                canon_install_root,
+                ".vscode/mcp.json",
+                host,
+                manifest,
+                command_str,
+                &workspace_str,
+                backup_root,
+            )?;
+            absorb_outcome(mcp_out);
+
+            let count = emit_embedded_skills(
+                canon_install_root,
+                ".github/skills",
+                skills_registry,
+                &mut files_written,
+            )?;
+            emit_embedded_vscode_agents(canon_install_root, ".github/agents", &mut files_written)?;
+            count
+        }
+        PluginHostTarget::Openclaw => {
+            let plugin_out = write_merged_json_manifest(
+                canon_install_root,
+                ".openclaw/plugin.json",
+                host,
+                manifest,
+                command_str,
+                &workspace_str,
+                "skills",
+                Some("agents"),
+                backup_root,
+            )?;
+            absorb_outcome(plugin_out);
+
+            let mcp_out = write_merged_json_mcp_config(
+                canon_install_root,
+                ".openclaw/mcp.json",
+                host,
+                manifest,
+                command_str,
+                &workspace_str,
+                backup_root,
+            )?;
+            absorb_outcome(mcp_out);
+
+            let count = emit_embedded_skills(
+                canon_install_root,
+                ".openclaw/skills",
+                skills_registry,
+                &mut files_written,
+            )?;
+            emit_embedded_agents(canon_install_root, ".openclaw/agents", &mut files_written)?;
+            count
+        }
     };
 
     Ok(InstallTargetReport {
@@ -851,25 +920,48 @@ fn emit_pack_craft_extras(
     Ok(())
 }
 
+const EMBEDDED_AGENT_SOURCES: [(&str, &str); 6] = [
+    ("design-orchestrator", AGENT_DESIGN_ORCHESTRATOR),
+    ("flow-architect", AGENT_FLOW_ARCHITECT),
+    ("brand-stylist", AGENT_BRAND_STYLIST),
+    ("creative-motion-agent", AGENT_CREATIVE_MOTION),
+    ("ui-crafter", AGENT_UI_CRAFTER),
+    ("design-auditor", AGENT_DESIGN_AUDITOR),
+];
+
+fn emit_embedded_agents_with_suffix(
+    canon_install_root: &Path,
+    agents_prefix: &str,
+    suffix: &str,
+    files_written: &mut Vec<EmittedFileReceipt>,
+) -> Result<(), PluginPackError> {
+    for (stem, content) in EMBEDDED_AGENT_SOURCES {
+        let rel = format!("{agents_prefix}/{stem}{suffix}");
+        let receipt = write_static_pack_file(canon_install_root, &rel, content.as_bytes())?;
+        files_written.push(receipt);
+    }
+    Ok(())
+}
+
 fn emit_embedded_agents(
     canon_install_root: &Path,
     agents_prefix: &str,
     files_written: &mut Vec<EmittedFileReceipt>,
 ) -> Result<(), PluginPackError> {
-    let agents: [(&str, &str); 6] = [
-        ("design-orchestrator.md", AGENT_DESIGN_ORCHESTRATOR),
-        ("flow-architect.md", AGENT_FLOW_ARCHITECT),
-        ("brand-stylist.md", AGENT_BRAND_STYLIST),
-        ("creative-motion-agent.md", AGENT_CREATIVE_MOTION),
-        ("ui-crafter.md", AGENT_UI_CRAFTER),
-        ("design-auditor.md", AGENT_DESIGN_AUDITOR),
-    ];
-    for (filename, content) in agents {
-        let rel = format!("{agents_prefix}/{filename}");
-        let receipt = write_static_pack_file(canon_install_root, &rel, content.as_bytes())?;
-        files_written.push(receipt);
-    }
-    Ok(())
+    emit_embedded_agents_with_suffix(canon_install_root, agents_prefix, ".md", files_written)
+}
+
+fn emit_embedded_vscode_agents(
+    canon_install_root: &Path,
+    agents_prefix: &str,
+    files_written: &mut Vec<EmittedFileReceipt>,
+) -> Result<(), PluginPackError> {
+    emit_embedded_agents_with_suffix(
+        canon_install_root,
+        agents_prefix,
+        ".agent.md",
+        files_written,
+    )
 }
 
 fn read_existing_utf8_nofollow(path: &Path) -> Result<Option<String>, PluginPackError> {

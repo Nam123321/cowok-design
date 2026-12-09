@@ -26,6 +26,8 @@ const REQUIRED_HOSTS = {
   codex: "codex",
   antigravity: "antigravity",
   cursor: "cursor",
+  vscode: "cli",
+  openclaw: "cli",
 };
 const FORBIDDEN_CAPABILITY_IDS = new Set([
   "shell:allow-open",
@@ -311,7 +313,7 @@ function checkManifestMode({ sidecarBinaryPath, releaseMode }) {
       fail("HOST_CHANNEL_MISMATCH", `Host '${hostKey}' must declare channel '${expectedChannel}'`);
     }
   }
-  checks.push(`canonical_manifest.5_hosts+${canonical.skillIds.length}_skills+${canonical.deTools.length}_de_tools+4_human_only`);
+  checks.push(`canonical_manifest.7_hosts+${canonical.skillIds.length}_skills+${canonical.deTools.length}_de_tools+4_human_only`);
 
   // 6. Optional binary size budget check (~25MB desktop target)
   let sidecarSizeBytes = null;

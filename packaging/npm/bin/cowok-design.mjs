@@ -27,7 +27,7 @@ export function loadManifest() {
     releaseBaseUrl:
       process.env.COWOK_RELEASE_BASE_URL ||
       pkg.cowokReleaseBaseUrl ||
-      "https://github.com/cowok-ai/cowok-design/releases/download",
+      "https://github.com/Nam123321/cowok-design/releases/download",
     checksums: pkg.cowokChecksums || {},
   };
 }
@@ -370,7 +370,8 @@ async function ensureVerifiedBinary(manifest) {
 
   const cacheDir = resolveCacheDir(manifest.version);
   fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
-  const binPath = path.join(cacheDir, "cowok-design");
+  const binName = process.platform === "win32" ? "cowok-design.exe" : "cowok-design";
+  const binPath = path.join(cacheDir, binName);
 
   if (fs.existsSync(binPath)) {
     const cachedCheck = verifyFileSha256(binPath, target.sha256, {
@@ -396,7 +397,9 @@ async function ensureVerifiedBinary(manifest) {
     err.exitCode = 3;
     throw err;
   }
-  fs.chmodSync(tmpPath, 0o755);
+  if (process.platform !== "win32") {
+    fs.chmodSync(tmpPath, 0o755);
+  }
   fs.renameSync(tmpPath, binPath);
   return binPath;
 }

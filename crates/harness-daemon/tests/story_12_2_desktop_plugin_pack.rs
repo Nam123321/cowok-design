@@ -439,8 +439,8 @@ fn ut_12_2_06_universal_pack_emits_all_five_hosts_from_canonical_manifest() {
     fs::create_dir_all(&workspace).expect("create workspace");
 
     let report = install_universal_pack("all", &install_root, &workspace, None)
-        .expect("install all 5 hosts");
-    assert_eq!(report.targets.len(), 5);
+        .expect("install all 7 hosts");
+    assert_eq!(report.targets.len(), 7);
     assert!(report.total_files_written >= 35);
 
     // 1. Cowok.ai
@@ -494,6 +494,22 @@ fn ut_12_2_06_universal_pack_emits_all_five_hosts_from_canonical_manifest() {
         .is_file());
     assert!(install_root
         .join(".cursor/rules/cowok-security-human-only.mdc")
+        .is_file());
+
+    // 6. VS Code Copilot
+    assert!(install_root.join(".vscode/mcp.json").is_file());
+    assert!(install_root
+        .join(".github/agents/design-orchestrator.agent.md")
+        .is_file());
+    assert!(install_root
+        .join(".github/skills/frame-intent/SKILL.md")
+        .is_file());
+
+    // 7. OpenClaw
+    assert!(install_root.join(".openclaw/mcp.json").is_file());
+    assert!(install_root.join(".openclaw/plugin.json").is_file());
+    assert!(install_root
+        .join(".openclaw/skills/frame-intent/SKILL.md")
         .is_file());
 
     for target in &report.targets {
@@ -700,7 +716,7 @@ fn ut_12_2_09_cli_install_subcommand_json_envelope_and_symlink_fail_closed() {
     let envelope_json = format_json_success(&batch);
     let parsed: Value = serde_json::from_str(&envelope_json).expect("parse success envelope");
     assert_eq!(parsed["ok"], true);
-    assert_eq!(parsed["data"]["targets"].as_array().map(Vec::len), Some(5));
+    assert_eq!(parsed["data"]["targets"].as_array().map(Vec::len), Some(7));
     assert!(parsed["requestId"].as_str().is_some_and(|s| !s.is_empty()));
 
     // Invalid target fails closed

@@ -786,8 +786,17 @@ fn ut_12_1_08_npx_wrapper_sha256_verification() {
         String::from_utf8_lossy(&print_out.stderr)
     );
     let manifest_json: serde_json::Value = serde_json::from_slice(&print_out.stdout).unwrap();
-    for key in ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"] {
-        assert!(manifest_json["checksums"][key]["sha256"].is_string());
+    for key in [
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "win32-x64",
+    ] {
+        assert!(
+            manifest_json["checksums"][key]["sha256"].is_string(),
+            "missing sha256 entry for {key}"
+        );
     }
 
     // 3. Create executable fake binary, verify matching SHA-256 succeeds & forwards args

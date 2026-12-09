@@ -476,6 +476,95 @@ jobs:
   fs.writeFileSync(path.join(workflowDir, "semver-gate.yml"), workflowYaml, "utf8");
 }
 
+function writeReleaseDesignCraftWorkflow(outputDir: string): void {
+  const workflowDir = path.join(outputDir, ".github", "workflows");
+  fs.mkdirSync(workflowDir, { recursive: true });
+  const releaseYaml = `name: Release design-craft (npm & GitHub Releases)
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  verify-and-release:
+    name: Verify, Pack & Publish design-craft
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout design-craft
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Verify SemVer Tag Parity & Standalone Runtime Smoke Checks
+        env:
+          REF_TYPE: \${{ github.ref_type }}
+          REF_NAME: \${{ github.ref_name }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const plugin = JSON.parse(fs.readFileSync("plugin.json", "utf8"));
+            if (pkg.version !== plugin.version) {
+              throw new Error("Version mismatch package.json=" + pkg.version + " plugin.json=" + plugin.version);
+            }
+            if (process.env.REF_TYPE === "tag") {
+              const expected = process.env.REF_NAME.replace(/^v/, "");
+              if (pkg.version !== expected) {
+                throw new Error("Tag version " + expected + " !== package.json " + pkg.version);
+              }
+            }
+            console.log("Verified design-craft version:", pkg.version);
+          '
+          node bin/design-craft.mjs list-tools >/dev/null
+          node -e '
+            const fs = require("node:fs");
+            const suite = JSON.parse(fs.readFileSync("evals/routing-eval.json", "utf8"));
+            const cases = Array.isArray(suite.cases) ? suite.cases : [];
+            if (cases.length < 24) throw new Error("Expected >=24 routing eval cases, got " + cases.length);
+            console.log("Verified routing eval cases:", cases.length);
+          '
+
+      - name: Pack Tarball & Generate SHA256SUMS.txt
+        run: |
+          mkdir -p release-assets
+          TARBALL=$(npm pack --pack-destination release-assets)
+          (
+            cd release-assets
+            sha256sum "$TARBALL" > SHA256SUMS.txt
+          )
+
+      - name: Upload Release Tarball Artifact
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: design-craft-release-assets
+          path: release-assets/*
+          retention-days: 14
+
+      - name: Create GitHub Release (on Tag Push)
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@c95fe1489396fe8a9eb87c0abf8aa5b2ef267fda # v2.2.1
+        with:
+          files: release-assets/*
+
+      - name: Publish to npm (when NPM_TOKEN configured on Tag Push)
+        if: github.ref_type == 'tag' && secrets.NPM_TOKEN != ''
+        env:
+          NODE_AUTH_TOKEN: \${{ secrets.NPM_TOKEN }}
+        run: npm publish --provenance --access public
+`;
+  fs.writeFileSync(path.join(workflowDir, "release-design-craft.yml"), releaseYaml, "utf8");
+}
+
 function makeExecutablesRunnable(outputDir: string): void {
   for (const rel of ["bin/design-craft.mjs", "mcp/server.mjs"]) {
     const abs = path.join(outputDir, rel);
@@ -499,6 +588,7 @@ export function assembleDesignCraftRepo(options: AssembleOptions): AssembleRepor
   writeStandalonePackageJson(resolvedOut, manifest);
   syncMultiHostManifests(resolvedOut, manifest);
   writeSemverGateWorkflow(resolvedOut);
+  writeReleaseDesignCraftWorkflow(resolvedOut);
   makeExecutablesRunnable(resolvedOut);
 
   const skillMdFiles = collectFilesRecursive(resolvedOut, "skills").filter((f) => path.basename(f) === "SKILL.md");

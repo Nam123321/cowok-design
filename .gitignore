@@ -24,6 +24,10 @@ _iwish-output/
 *.lock
 !Cargo.lock
 !pnpm-lock.yaml
+!packaging/tauri/Cargo.lock
+packaging/tauri/binaries/
+packaging/tauri/gen/
+packaging/tauri/target/
 dev.db
 *.db
 *.db-journal
