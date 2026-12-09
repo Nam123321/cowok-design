@@ -10,8 +10,19 @@
 | :--- | :--- | :--- |
 | **Rust Core Harness** | `crates/*` (12 crates) | Loopback Axum HTTP daemon (`harness-daemon`), SQLite WAL spec registry (`spec-registry`), 2D Userflow DAG engine (`flow-graph`), HTML/OKLCH forge (`html-forge`), plugin host & 4-Gate `CapabilityEnforcer` (`plugin-host`), MCP gateway (`mcp-gateway`), and unified CLI (`cowok-design`). |
 | **React 19 Hybrid Workbench** | `src/` | Interactive 2D Userflow DAG, Live HTML Preview Sandbox, Slide Deck CMS, Brand & Token Studio, Plugin Center, and 9-locale i18n (`vi, en, zh, ja, ko, fr, es, pt, it`). |
-| **Standalone `design-craft` Kit** | `packages/design-craft/` | Zero-dependency, multi-host `agentskills.io/v1` skill catalog (flat 1-level `skills/<slug>/SKILL.md`), 5 role agents, 14-tool Zero-Shell stdio MCP server, and multi-host installer (`claude`, `cursor`, `codex`, `antigravity`, `cowok`, `openclaw`). |
+| **Standalone `design-craft` Kit** | `packages/design-craft/` | Zero-dependency, multi-host `agentskills.io/v1` skill catalog (flat 1-level `skills/<slug>/SKILL.md`), 6 role agents, 23 craft lessons, 26+ Zero-Shell stdio MCP tools, and multi-host installer (`cowok`, `claude`, `codex`, `cursor`, `vscode`, `antigravity`, `openclaw`). |
 | **Shared Workspace Packages** | `packages/shared-types`, `packages/ui-shell`, `packages/host-skills`, `packages/builtin-skills` | Generated TypeScript contracts, shared UI shell primitives, and host runtime integration bridges. |
+
+---
+
+## 4+1 Channel Distribution Matrix
+
+| Channel | Target Users | Packaging & Artifacts | Verification Contract |
+| :--- | :--- | :--- | :--- |
+| **Channel 1: Single-Binary CLI** | Terminal / Local Web | Single Rust binary `cowok-design` (`--features embed-spa` embeds Zero-SuperAdmin React 19 Workbench), `@cowok-design/cli` (`npx`, SHA-256 verified), Homebrew formula (`packaging/homebrew/cowok-design.rb`) | `cargo test --test story_12_1_cli_parity`, `node scripts/release-version-sync.mjs --check` |
+| **Channel 2: Desktop App (Tauri v2)** | Non-Tech / Creative Teams | `.dmg` (macOS Apple Silicon + Intel), `.msi` (Windows x64), `.AppImage` (Linux x64) with bundled `cowok-design` sidecar & Ed25519 signed updater (`packaging/tauri/`) | `node packaging/tauri/scripts/verify-desktop-bundle.mjs`, `cargo check --manifest-path packaging/tauri/Cargo.toml` |
+| **Channel 3: Universal Plugin Pack + Standalone `design-craft`** | IDE / Agent Harness Users | Compiled 7-host pack (`cowok`, `claude`, `codex`, `cursor`, `vscode`, `antigravity`, `openclaw`) + standalone Model C repo [`Nam123321/design-craft`](https://github.com/Nam123321/design-craft) | `node scripts/verify-github-repo-packaging.mjs`, `cargo test --test story_12_2_desktop_plugin_pack` |
+| **Channel 4: Multi-Arch OCI Container** | CI/CD & Self-Hosted Teams | Hardened non-root (`uid 10001`) `linux/amd64` + `linux/arm64` image (`packaging/docker/Dockerfile`) with Embedded Workbench SPA, Pooled 1-Chromium CDP & zero LibreOffice | `node packaging/docker/verify-oci-contract.mjs`, `cargo test --test story_12_3_oci_ci_gate` |
 
 ---
 

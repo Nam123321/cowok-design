@@ -117,7 +117,8 @@ function setAllVersions(nextVersion) {
   npmPkg.version = nextVersion;
   for (const entry of Object.values(npmPkg.cowokChecksums ?? {})) {
     if (entry && typeof entry === "object" && typeof entry.triple === "string") {
-      entry.asset = `cowok-design-v${nextVersion}-${entry.triple}`;
+      const ext = entry.triple.includes("windows") ? ".exe" : "";
+      entry.asset = `cowok-design-v${nextVersion}-${entry.triple}${ext}`;
     }
   }
   writeText("packaging/npm/package.json", `${JSON.stringify(npmPkg, null, 2)}\n`);

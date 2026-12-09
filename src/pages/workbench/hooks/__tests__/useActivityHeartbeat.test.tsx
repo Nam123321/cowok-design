@@ -20,6 +20,8 @@ import {
 const MOCK_NOW_MS = 1_760_000_000_000;
 const LICENSE_FUTURE_MS = MOCK_NOW_MS + 86_400_000;
 const SHORT_ACTIVE_WINDOW_MS = 12_000;
+const WAIT_DEADLINE_MS = 3_000;
+const NS_PER_MS = 1_000_000n;
 
 function HeartbeatHarness(): React.ReactElement {
   useActivityHeartbeat();
@@ -42,11 +44,18 @@ async function flushAsyncWork(): Promise<void> {
   });
 }
 
-async function waitForImmediate(condition: () => boolean, maxTicks = 120): Promise<void> {
-  for (let i = 0; i < maxTicks && !condition(); i += 1) {
+async function waitForImmediate(
+  condition: () => boolean,
+  timeoutMs = WAIT_DEADLINE_MS
+): Promise<void> {
+  const deadlineNs = process.hrtime.bigint() + BigInt(timeoutMs) * NS_PER_MS;
+  while (!condition() && process.hrtime.bigint() < deadlineNs) {
     await new Promise<void>((resolve) => {
       setImmediate(resolve);
     });
+  }
+  if (!condition()) {
+    throw new Error(`waitForImmediate timed out after ${timeoutMs}ms`);
   }
 }
 

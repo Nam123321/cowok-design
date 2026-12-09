@@ -1,7 +1,34 @@
 # syntax=docker/dockerfile:1.7
 # Story 12.3: Multi-Arch Hardened OCI Image (`linux/amd64`, `linux/arm64`)
-# Rust Core Daemon + Universal MCP Gateway + Pooled 1-Chromium CDP (ADR-006)
+# React 19 Zero-SuperAdmin Workbench + Rust Core Daemon (--features embed-spa) + Universal MCP Gateway + Pooled 1-Chromium CDP (ADR-006)
 # Release CI pins base images by @sha256:... digest via `docker buildx bake` (reproducible builds).
+
+FROM --platform=$TARGETPLATFORM node:22-slim AS frontend-builder
+ARG TARGETPLATFORM
+ARG TARGETARCH
+WORKDIR /frontend
+
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/shared-types/package.json ./packages/shared-types/
+COPY packages/ui-shell/package.json ./packages/ui-shell/
+COPY packages/builtin-skills/package.json ./packages/builtin-skills/
+COPY packages/design-craft/package.json ./packages/design-craft/
+
+RUN pnpm install --frozen-lockfile
+
+COPY index.html tsconfig.json tsconfig.flow.json vite.config.ts ./
+COPY public ./public
+COPY packages/shared-types ./packages/shared-types
+COPY packages/ui-shell ./packages/ui-shell
+COPY packages/builtin-skills ./packages/builtin-skills
+COPY packages/design-craft ./packages/design-craft
+COPY src ./src
+
+ENV VITE_ENABLE_CLOUD_ADMIN=false
+RUN VITE_ENABLE_CLOUD_ADMIN=false pnpm run build
 
 FROM --platform=$TARGETPLATFORM rust:1-slim-bookworm AS builder
 ARG TARGETPLATFORM
@@ -18,19 +45,21 @@ RUN apt-get update \
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY packages/builtin-skills ./packages/builtin-skills
+COPY packages/design-craft ./packages/design-craft
 COPY packaging/plugins ./packaging/plugins
+COPY --from=frontend-builder /frontend/dist ./dist
 
-RUN cargo build --release --locked --bin cowok-design --manifest-path Cargo.toml \
+RUN cargo build --release --locked --features embed-spa --bin cowok-design --manifest-path Cargo.toml \
     && strip /build/target/release/cowok-design
 
 FROM --platform=$TARGETPLATFORM debian:bookworm-slim AS runtime
 ARG TARGETPLATFORM
 ARG TARGETARCH
 
-LABEL org.opencontainers.image.title="cowok-ai/uiux-os" \
-      org.opencontainers.image.description="Multi-Arch Design Harness Daemon, Universal MCP Gateway & Pooled 1-Chromium CDP for CI/CD" \
-      org.opencontainers.image.source="https://github.com/cowok-ai/uiux-os" \
-      org.opencontainers.image.vendor="cowok-ai" \
+LABEL org.opencontainers.image.title="nam123321/cowok-design" \
+      org.opencontainers.image.description="Multi-Arch Design Harness Daemon, Embedded Zero-SuperAdmin Workbench, Universal MCP Gateway & Pooled 1-Chromium CDP" \
+      org.opencontainers.image.source="https://github.com/Nam123321/cowok-design" \
+      org.opencontainers.image.vendor="Nam123321" \
       io.cowok.story="12.3" \
       io.cowok.adr="ADR-006"
 

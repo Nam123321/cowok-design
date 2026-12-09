@@ -2,7 +2,7 @@
   "schemaVersion": "1.0.0",
   "storyId": "12.3",
   "adrRef": "ADR-006",
-  "image": "ghcr.io/cowok-ai/uiux-os",
+  "image": "ghcr.io/nam123321/cowok-design",
   "platforms": [
     "linux/amd64",
     "linux/arm64"

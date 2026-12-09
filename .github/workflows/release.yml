@@ -121,6 +121,10 @@ jobs:
             target: x86_64-unknown-linux-gnu
             ext: ""
             archive: tar.gz
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            ext: ""
+            archive: tar.gz
           - os: macos-latest
             target: aarch64-apple-darwin
             ext: ""
@@ -149,16 +153,34 @@ jobs:
         with:
           workspaces: "."
 
-      - name: Build Unified Single-Binary CLI (cowok-design)
-        run: cargo build --release --locked --bin cowok-design --target ${{ matrix.target }}
+      - name: Install pnpm
+        uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4.0.0
+        with:
+          version: 9
 
-      - name: Stage Raw Binary, Archive & SHA-256 Checksums
+      - name: Setup Node.js 22
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+        with:
+          node-version: 22
+          cache: "pnpm"
+
+      - name: Build Zero-SuperAdmin React 19 Workbench (for embed-spa)
+        shell: bash
+        run: |
+          pnpm install --frozen-lockfile
+          VITE_ENABLE_CLOUD_ADMIN=false pnpm run build
+          node scripts/verify-release-no-superadmin.mjs
+
+      - name: Build Unified Single-Binary CLI (cowok-design with embed-spa)
+        run: cargo build --release --locked --features embed-spa --bin cowok-design --target ${{ matrix.target }}
+
+      - name: Stage Raw Binary, Archive, Checksums & Ed25519 Signature
         shell: bash
         env:
           REL_VER: ${{ needs.release-verify.outputs.release_version }}
           IS_PRERELEASE: ${{ needs.release-verify.outputs.is_prerelease }}
           IS_TAG_RELEASE: ${{ needs.release-verify.outputs.is_tag_release }}
-          SIGNING_KEY_PRESENT: ${{ secrets.COWOK_RELEASE_ED25519_PRIVATE_KEY != '' }}
+          COWOK_RELEASE_ED25519_PRIVATE_KEY: ${{ secrets.COWOK_RELEASE_ED25519_PRIVATE_KEY }}
         run: |
           mkdir -p dist-bin stage-pkg
           BIN_NAME="cowok-design${{ matrix.ext }}"
@@ -188,8 +210,12 @@ jobs:
             fi
           )
 
-          if [ "$SIGNING_KEY_PRESENT" = "true" ]; then
-            echo "✅ Ed25519 signing key detected for ${{ matrix.target }} checksums."
+          if [ -n "${COWOK_RELEASE_ED25519_PRIVATE_KEY}" ]; then
+            node scripts/release-sign-ed25519.mjs \
+              --sign-checksums \
+              --key-env COWOK_RELEASE_ED25519_PRIVATE_KEY \
+              --dir dist-bin
+            echo "✅ Ed25519 signature emitted for ${{ matrix.target }} checksums."
           elif [ "$IS_TAG_RELEASE" = "true" ] && [ "$IS_PRERELEASE" = "false" ]; then
             echo "::error::GA tag v${REL_VER} requires COWOK_RELEASE_ED25519_PRIVATE_KEY secret for strict signing."
             exit 1
@@ -282,7 +308,9 @@ jobs:
         shell: bash
         run: |
           pnpm install --frozen-lockfile
-          cargo build --release --locked --bin cowok-design --target ${{ matrix.target }}
+          VITE_ENABLE_CLOUD_ADMIN=false pnpm run build
+          node scripts/verify-release-no-superadmin.mjs
+          cargo build --release --locked --features embed-spa --bin cowok-design --target ${{ matrix.target }}
           mkdir -p packaging/tauri/binaries
           cp "target/${{ matrix.target }}/release/cowok-design${{ matrix.ext }}" \
             "packaging/tauri/binaries/cowok-design-${{ matrix.target }}${{ matrix.ext }}"
@@ -322,8 +350,15 @@ jobs:
       - name: Build Tauri v2 Desktop Installer
         shell: bash
         env:
+          COWOK_RELEASE_ED25519_PUBKEY_B64: ${{ secrets.COWOK_RELEASE_ED25519_PUBKEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           pnpm dlx @tauri-apps/cli@2 build --config packaging/tauri/tauri.conf.json --target ${{ matrix.target }}
 
@@ -342,10 +377,10 @@ jobs:
           files: ${{ matrix.bundle_glob }}
 
   # ==========================================
-  # CHANNEL 3: 5-HOST PLUGIN PACK & DESIGN-CRAFT MODEL C BUNDLE
+  # CHANNEL 3: 7-HOST PLUGIN PACK & DESIGN-CRAFT MODEL C BUNDLE
   # ==========================================
   release-plugins:
-    name: Channel 3 Universal 5-Host Plugin Pack & design-craft Bundle
+    name: Channel 3 Universal 7-Host Plugin Pack & design-craft Bundle
     needs: release-verify
     runs-on: ubuntu-latest
     permissions:
@@ -453,3 +488,88 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # ==========================================
+  # FINALIZE: STAMP CHECKSUMS, SIGN LATEST.JSON & PUBLISH NPM
+  # ==========================================
+  release-finalize:
+    name: Stamp npm/Homebrew Checksums, Sign Updater Manifest & Publish
+    needs: [release-verify, release-cli, release-desktop, release-plugins]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Download All CLI & Desktop Artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: collected-artifacts
+
+      - name: Stamp Real SHA-256 into npm Package & Homebrew Formula
+        env:
+          REL_VER: ${{ needs.release-verify.outputs.release_version }}
+        run: |
+          mkdir -p final-release stage-npm
+          cp -R packaging/npm/. stage-npm/
+          node scripts/release-stamp-checksums.mjs \
+            --checksums-dir collected-artifacts \
+            --npm-out stage-npm/package.json \
+            --homebrew-out final-release/cowok-design.rb \
+            --version "${REL_VER}"
+          (
+            cd stage-npm
+            npm pack --pack-destination ../final-release
+          )
+
+      - name: Emit Signed Desktop Updater Manifest (when Ed25519 Key Configured)
+        env:
+          REL_VER: ${{ needs.release-verify.outputs.release_version }}
+          RUN_NUMBER: ${{ github.run_number }}
+          COWOK_RELEASE_ED25519_PRIVATE_KEY: ${{ secrets.COWOK_RELEASE_ED25519_PRIVATE_KEY }}
+        run: |
+          if [ -n "${COWOK_RELEASE_ED25519_PRIVATE_KEY}" ]; then
+            node scripts/release-sign-ed25519.mjs \
+              --emit-latest-manifest \
+              --key-env COWOK_RELEASE_ED25519_PRIVATE_KEY \
+              --dir collected-artifacts \
+              --version "${REL_VER}" \
+              --seq "${RUN_NUMBER}" \
+              --out final-release/latest.json
+          else
+            echo "::notice::Skipping latest.json Ed25519 manifest emission (COWOK_RELEASE_ED25519_PRIVATE_KEY not configured)."
+          fi
+
+      - name: Upload Finalized Stamped Manifests
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: finalized-manifests
+          path: final-release/*
+          retention-days: 14
+
+      - name: Attach Stamped Manifests & Signed latest.json to GitHub Release
+        if: needs.release-verify.outputs.is_tag_release == 'true'
+        uses: softprops/action-gh-release@c95fe1489396fe8a9eb87c0abf8aa5b2ef267fda # v2.2.1
+        with:
+          prerelease: ${{ needs.release-verify.outputs.is_prerelease == 'true' }}
+          files: final-release/*
+
+      - name: Publish @cowok-design/cli to npm (when NPM_TOKEN Configured on Tag Push)
+        if: needs.release-verify.outputs.is_tag_release == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "${NODE_AUTH_TOKEN}" ]; then
+            echo "::notice::Skipping @cowok-design/cli npm publish (NPM_TOKEN secret not configured)."
+            exit 0
+          fi
+          cd stage-npm
+          npm publish --provenance --access public

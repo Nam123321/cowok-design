@@ -94,24 +94,84 @@ async function resolveSyncedRevision(
   return parseActualRevisionFromError(err);
 }
 
+interface DraftPersistenceRefs {
+  revisionRef: React.MutableRefObject<number>;
+  lastPersistedJsonRef: React.MutableRefObject<string>;
+  activeScopeRef: React.MutableRefObject<string>;
+}
+
+function recordSavedDraftRevision(
+  refs: DraftPersistenceRefs,
+  revision: number,
+  nextJson: string,
+  scopeKey: string,
+  signal: AbortSignal
+): void {
+  if (refs.activeScopeRef.current !== scopeKey) return;
+  refs.revisionRef.current = Math.max(refs.revisionRef.current, revision);
+  if (!signal.aborted) {
+    refs.lastPersistedJsonRef.current = nextJson;
+  }
+}
+
+async function executeSerializedChartDraftSave(opts: {
+  refs: DraftPersistenceRefs;
+  projectId: string;
+  draftKey: string;
+  scopeKey: string;
+  payload: Record<string, unknown>;
+  nextJson: string;
+  signal: AbortSignal;
+}): Promise<void> {
+  const { refs, projectId, draftKey, scopeKey, payload, nextJson, signal } = opts;
+  if (signal.aborted || refs.activeScopeRef.current !== scopeKey) return;
+  try {
+    const saved = await apiWorkbenchPersistence.putChartDraft(projectId, draftKey, {
+      payload,
+      expectedRevision: refs.revisionRef.current,
+    });
+    recordSavedDraftRevision(refs, saved.draft.revision, nextJson, scopeKey, signal);
+  } catch (err) {
+    if (refs.activeScopeRef.current !== scopeKey || isAbortError(err)) return;
+    if (!isStaleRevisionError(err)) return;
+    const syncedRev = await resolveSyncedRevision(projectId, draftKey, err, signal);
+    if (syncedRev === null || signal.aborted || refs.activeScopeRef.current !== scopeKey) return;
+    refs.revisionRef.current = Math.max(refs.revisionRef.current, syncedRev);
+    try {
+      const retried = await apiWorkbenchPersistence.putChartDraft(projectId, draftKey, {
+        payload,
+        expectedRevision: syncedRev,
+      });
+      recordSavedDraftRevision(refs, retried.draft.revision, nextJson, scopeKey, signal);
+    } catch {
+      /* keep synced revision for next edit */
+    }
+  }
+}
+
 export function useStudioDraftPersistence(params: StudioDraftPersistenceParams): void {
   const { isOpen, projectId, draftKey, initialSnapshot, snapshot, resetSnapshot, setSourceRows } = params;
   const revisionRef = useRef<number>(0);
   const isHydratedRef = useRef<boolean>(false);
   const lastPersistedJsonRef = useRef<string>(JSON.stringify(initialSnapshot));
   const saveAbortRef = useRef<AbortController | null>(null);
+  const inFlightSaveRef = useRef<Promise<void>>(Promise.resolve());
+  const activeScopeRef = useRef<string>("");
 
   useEffect(() => {
     if (!isOpen || !UUID_RE.test(projectId)) {
+      activeScopeRef.current = "";
       isHydratedRef.current = false;
       return;
     }
+    const scopeKey = `${projectId}:${draftKey}`;
+    activeScopeRef.current = scopeKey;
     const controller = new AbortController();
     isHydratedRef.current = false;
     void apiWorkbenchPersistence
       .getChartDraft(projectId, draftKey)
       .then((res) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || activeScopeRef.current !== scopeKey) return;
         if (res.draft) {
           revisionRef.current = res.draft.revision;
           const restored = extractSnapshotFromDraftPayload(res.draft.payload, initialSnapshot);
@@ -136,6 +196,7 @@ export function useStudioDraftPersistence(params: StudioDraftPersistenceParams):
 
   useEffect(() => {
     if (!isOpen || !UUID_RE.test(projectId) || !isHydratedRef.current) return;
+    const scopeKey = `${projectId}:${draftKey}`;
     const nextJson = JSON.stringify(snapshot);
     if (nextJson === lastPersistedJsonRef.current) return;
 
@@ -144,36 +205,20 @@ export function useStudioDraftPersistence(params: StudioDraftPersistenceParams):
     saveAbortRef.current = controller;
 
     const timer = globalThis.setTimeout(() => {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || activeScopeRef.current !== scopeKey) return;
       const payload = snapshot as unknown as Record<string, unknown>;
-      void apiWorkbenchPersistence
-        .putChartDraft(projectId, draftKey, {
+      const refs: DraftPersistenceRefs = { revisionRef, lastPersistedJsonRef, activeScopeRef };
+      const runSave = () =>
+        executeSerializedChartDraftSave({
+          refs,
+          projectId,
+          draftKey,
+          scopeKey,
           payload,
-          expectedRevision: revisionRef.current,
-        })
-        .then((saved) => {
-          if (controller.signal.aborted) return;
-          revisionRef.current = saved.draft.revision;
-          lastPersistedJsonRef.current = nextJson;
-        })
-        .catch(async (err) => {
-          if (isAbortError(err) || controller.signal.aborted) return;
-          if (!isStaleRevisionError(err)) return;
-          const syncedRev = await resolveSyncedRevision(projectId, draftKey, err, controller.signal);
-          if (syncedRev === null || controller.signal.aborted) return;
-          revisionRef.current = syncedRev;
-          try {
-            const retried = await apiWorkbenchPersistence.putChartDraft(projectId, draftKey, {
-              payload,
-              expectedRevision: syncedRev,
-            });
-            if (controller.signal.aborted) return;
-            revisionRef.current = retried.draft.revision;
-            lastPersistedJsonRef.current = nextJson;
-          } catch {
-            /* keep synced revision for next edit */
-          }
+          nextJson,
+          signal: controller.signal,
         });
+      inFlightSaveRef.current = inFlightSaveRef.current.then(runSave, runSave);
     }, DRAFT_SAVE_DEBOUNCE_MS);
 
     return () => {

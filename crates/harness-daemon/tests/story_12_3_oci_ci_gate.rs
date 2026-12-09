@@ -67,7 +67,7 @@ fn ut_12_3_01_oci_contract_multiarch_nonroot_zero_libreoffice() {
 
     let contract: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&contract_path).unwrap()).unwrap();
-    assert_eq!(contract["image"], "ghcr.io/cowok-ai/uiux-os");
+    assert_eq!(contract["image"], "ghcr.io/nam123321/cowok-design");
     assert_eq!(contract["user"]["uid"], EXPECTED_CONTAINER_UID);
     assert_eq!(contract["user"]["gid"], EXPECTED_CONTAINER_UID);
     assert_eq!(contract["user"]["nonRootRequired"], true);
@@ -92,9 +92,13 @@ fn ut_12_3_01_oci_contract_multiarch_nonroot_zero_libreoffice() {
     assert!(platforms.iter().any(|p| p == "linux/arm64"));
 
     let dockerfile = fs::read_to_string(&dockerfile_path).unwrap();
+    assert!(dockerfile.contains("FROM --platform=$TARGETPLATFORM node:22-slim"));
+    assert!(dockerfile.contains("VITE_ENABLE_CLOUD_ADMIN=false"));
     assert!(dockerfile.contains("FROM --platform=$TARGETPLATFORM rust:1-slim-bookworm"));
     assert!(dockerfile.contains("COPY packages/builtin-skills ./packages/builtin-skills"));
+    assert!(dockerfile.contains("COPY packages/design-craft ./packages/design-craft"));
     assert!(dockerfile.contains("COPY packaging/plugins ./packaging/plugins"));
+    assert!(dockerfile.contains("--features embed-spa"));
     assert!(dockerfile.contains("--locked"));
     assert!(dockerfile.contains("COWOK_CONTAINER_MODE=1"));
     assert!(dockerfile.contains("COWOK_CHROMIUM_NO_SANDBOX=1"));

@@ -74,8 +74,8 @@ function main() {
   // 1. Contract JSON invariants
   check(
     "contract.image",
-    contract.image === "ghcr.io/cowok-ai/uiux-os",
-    `expected ghcr.io/cowok-ai/uiux-os, got ${contract.image}`,
+    contract.image === "ghcr.io/nam123321/cowok-design",
+    `expected ghcr.io/nam123321/cowok-design, got ${contract.image}`,
   );
   check(
     "contract.platforms",
@@ -126,8 +126,15 @@ function main() {
   check(
     "dockerfile.include_str_assets",
     /COPY\s+packages\/builtin-skills\s+\.\/packages\/builtin-skills/.test(dockerfile) &&
+      /COPY\s+packages\/design-craft\s+\.\/packages\/design-craft/.test(dockerfile) &&
       /COPY\s+packaging\/plugins\s+\.\/packaging\/plugins/.test(dockerfile),
-    "Dockerfile must COPY packages/builtin-skills and packaging/plugins for compile-time include_str! assets",
+    "Dockerfile must COPY packages/builtin-skills, packages/design-craft, and packaging/plugins for compile-time include_str! assets",
+  );
+  check(
+    "dockerfile.embed_spa_zero_superadmin",
+    /VITE_ENABLE_CLOUD_ADMIN=false/.test(dockerfile) &&
+      /cargo\s+build[^\n]*--features\s+embed-spa\b/.test(dockerfile),
+    "Dockerfile must build React SPA with VITE_ENABLE_CLOUD_ADMIN=false and compile cowok-design with --features embed-spa",
   );
   check(
     "dockerfile.cargo_locked",

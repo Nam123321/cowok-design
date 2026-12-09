@@ -757,4 +757,57 @@ describe("Story 06.5 — Option D v2 Chart & Dashboard Studio (Data Storytelling
       expect(screen.getByTestId("copilot-harness-msgs").textContent).toContain("job-cop-99");
     });
   });
+
+  it("UT-13: serializes overlapping chart-draft PUT saves and advances revision across aborted debounce effects (zero 409 conflict)", async () => {
+    const projectUuid = "44444444-4444-4444-8444-444444444444";
+    vi.spyOn(apiWorkbenchPersistence, "getChartDraft").mockResolvedValue({
+      projectId: projectUuid,
+      draftKey: "default",
+      draft: null,
+    });
+
+    let resolveFirstPut!: (value: Awaited<ReturnType<typeof apiWorkbenchPersistence.putChartDraft>>) => void;
+    const putDraftSpy = vi
+      .spyOn(apiWorkbenchPersistence, "putChartDraft")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirstPut = resolve;
+          })
+      )
+      .mockResolvedValueOnce({
+        projectId: projectUuid,
+        draftKey: "default",
+        draft: { projectId: projectUuid, draftKey: "default", payload: {}, revision: 2, updatedAt: Date.now() },
+      });
+
+    render(<DeckCsvGeneratorModal isOpen={true} projectId={projectUuid} onClose={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("studio-chart-picker-btn")).toBeTruthy();
+    });
+
+    // Trigger mutation #1 -> debounced PUT #1 starts in-flight with expectedRevision=0
+    fireEvent.click(screen.getByTestId("studio-chart-picker-btn"));
+    fireEvent.click(screen.getByTestId("studio-chart-type-line"));
+    await waitFor(() => expect(putDraftSpy).toHaveBeenCalledTimes(1), { timeout: 1500 });
+    expect(putDraftSpy.mock.calls[0][2].expectedRevision).toBe(0);
+
+    // Mutate again while PUT #1 is still in-flight (aborts effect #1 before resolution)
+    fireEvent.click(screen.getByTestId("studio-chart-picker-btn"));
+    fireEvent.click(screen.getByTestId("studio-chart-type-pie"));
+
+    // Resolve PUT #1 with revision 1 after debounce window starts queued PUT #2
+    await new Promise((r) => setTimeout(r, 600));
+    expect(putDraftSpy).toHaveBeenCalledTimes(1);
+
+    resolveFirstPut({
+      projectId: projectUuid,
+      draftKey: "default",
+      draft: { projectId: projectUuid, draftKey: "default", payload: {}, revision: 1, updatedAt: Date.now() },
+    });
+
+    await waitFor(() => expect(putDraftSpy).toHaveBeenCalledTimes(2), { timeout: 1500 });
+    expect(putDraftSpy.mock.calls[1][2].expectedRevision).toBe(1);
+  });
 });

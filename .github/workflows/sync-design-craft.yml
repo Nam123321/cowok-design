@@ -1,0 +1,82 @@
+name: Sync Standalone design-craft Repo
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "packages/design-craft/**"
+      - "scripts/assemble-design-craft-repo.ts"
+      - "scripts/verify-github-repo-packaging.mjs"
+      - ".github/workflows/sync-design-craft.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-design-craft-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  assemble-and-sync:
+    name: Assemble Clean-Room design-craft & Open Sync PR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout cowok-design
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4.0.0
+        with:
+          version: 9
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+        with:
+          node-version: 22
+          cache: "pnpm"
+
+      - name: Install Workspace Dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Clean-Room Assemble & Verify design-craft
+        run: |
+          rm -rf /tmp/design-craft-dist
+          npx tsx scripts/assemble-design-craft-repo.ts --out /tmp/design-craft-dist
+          node scripts/verify-github-repo-packaging.mjs --design-craft-only --design-craft-dir /tmp/design-craft-dist
+
+      - name: Open Sync PR on Standalone design-craft Repo (when DESIGN_CRAFT_SYNC_TOKEN configured)
+        env:
+          GH_TOKEN: ${{ secrets.DESIGN_CRAFT_SYNC_TOKEN }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::notice::Skipping automated sync PR (DESIGN_CRAFT_SYNC_TOKEN secret not configured)."
+            exit 0
+          fi
+          TARGET_REPO="${DESIGN_CRAFT_TARGET_REPO:-Nam123321/design-craft}"
+          BRANCH="sync/cowok-design-${SOURCE_SHA:0:8}"
+          rm -rf /tmp/design-craft-clone
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/${TARGET_REPO}.git" /tmp/design-craft-clone
+          cd /tmp/design-craft-clone
+          git config user.name "cowok-design-bot"
+          git config user.email "bot@cowok.ai"
+          git checkout -b "${BRANCH}"
+          # Replace tracked content cleanly while preserving .git
+          find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          cp -R /tmp/design-craft-dist/. .
+          git add -A
+          if git diff --cached --quiet; then
+            echo "design-craft is already up to date with cowok-design@${SOURCE_SHA:0:8}."
+            exit 0
+          fi
+          git commit -m "chore(sync): clean-room sync from cowok-design@${SOURCE_SHA:0:8}"
+          git push --force-with-lease -u origin "${BRANCH}"
+          gh pr create \
+            --repo "${TARGET_REPO}" \
+            --base main \
+            --head "${BRANCH}" \
+            --title "chore(sync): sync design-craft from cowok-design@${SOURCE_SHA:0:8}" \
+            --body "Automated clean-room sync from \`cowok-design@${SOURCE_SHA}\` verified with \`verify-github-repo-packaging.mjs --design-craft-only\`." \
+            || echo "::notice::Sync PR already open for branch ${BRANCH}."
