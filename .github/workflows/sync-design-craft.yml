@@ -46,12 +46,15 @@ jobs:
           node scripts/verify-github-repo-packaging.mjs --design-craft-only --design-craft-dir /tmp/design-craft-dist
 
       - name: Open Sync PR on Standalone design-craft Repo (when DESIGN_CRAFT_SYNC_TOKEN configured)
-        if: secrets.DESIGN_CRAFT_SYNC_TOKEN != ''
         env:
           GH_TOKEN: ${{ secrets.DESIGN_CRAFT_SYNC_TOKEN }}
           SOURCE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::notice::Skipping automated sync PR (DESIGN_CRAFT_SYNC_TOKEN secret not configured)."
+            exit 0
+          fi
           TARGET_REPO="${DESIGN_CRAFT_TARGET_REPO:-Nam123321/design-craft}"
           BRANCH="sync/cowok-design-${SOURCE_SHA:0:8}"
           rm -rf /tmp/design-craft-clone

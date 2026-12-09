@@ -557,10 +557,15 @@ jobs:
           files: release-assets/*
 
       - name: Publish to npm (when NPM_TOKEN configured on Tag Push)
-        if: github.ref_type == 'tag' && secrets.NPM_TOKEN != ''
+        if: github.ref_type == 'tag'
         env:
           NODE_AUTH_TOKEN: \${{ secrets.NPM_TOKEN }}
-        run: npm publish --provenance --access public
+        run: |
+          if [ -z "\${NODE_AUTH_TOKEN}" ]; then
+            echo "::notice::Skipping design-craft npm publish (NPM_TOKEN secret not configured)."
+            exit 0
+          fi
+          npm publish --provenance --access public
 `;
   fs.writeFileSync(path.join(workflowDir, "release-design-craft.yml"), releaseYaml, "utf8");
 }

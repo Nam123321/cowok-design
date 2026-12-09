@@ -563,9 +563,13 @@ jobs:
           files: final-release/*
 
       - name: Publish @cowok-design/cli to npm (when NPM_TOKEN Configured on Tag Push)
-        if: needs.release-verify.outputs.is_tag_release == 'true' && secrets.NPM_TOKEN != ''
+        if: needs.release-verify.outputs.is_tag_release == 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          if [ -z "${NODE_AUTH_TOKEN}" ]; then
+            echo "::notice::Skipping @cowok-design/cli npm publish (NPM_TOKEN secret not configured)."
+            exit 0
+          fi
           cd stage-npm
           npm publish --provenance --access public
