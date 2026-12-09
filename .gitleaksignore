@@ -18,6 +18,12 @@
 4de23b829d84cd5ddf05b068b271f31a870b8430:crates/harness-daemon/tests/story_04_6_chat_cas_vault.rs:generic-api-key:272
 4de23b829d84cd5ddf05b068b271f31a870b8430:crates/harness-daemon/tests/story_04_6_chat_cas_vault.rs:generic-api-key:468
 
+# False-positive synthetic test fixtures & SHA-256 idempotency_key from Story 04.6 PR #15 squash commit 4a2a702e (zero real credentials)
+4a2a702e481a29d87e46a0f5e6636d669ae7c252:_iwish-output/3. Development/1. Epic & Story/VS-02. Flow-First Executable Design Workbench & SDI Engine/Epic-04/Story-04.6/qa-approved-evidence.json:generic-api-key:7
+4a2a702e481a29d87e46a0f5e6636d669ae7c252:crates/harness-daemon/tests/story_04_6_chat_cas_vault.rs:generic-api-key:392
+4a2a702e481a29d87e46a0f5e6636d669ae7c252:crates/harness-daemon/tests/story_04_6_chat_cas_vault.rs:generic-api-key:661
+4a2a702e481a29d87e46a0f5e6636d669ae7c252:src/features/chat-vault/chat-vault.test.ts:generic-api-key:70
+
 # False-positive synthetic redaction test fixture from PR #17 commit 4f39622 (replaced with runtime-joined fixture in follow-up commit; zero real credentials)
 4f3962254ddb66ce86f1c4b8b2f133cfd55ac8c9:crates/bot-fleet/tests/story_11_1_sandbox_and_gateway.rs:generic-api-key:128
 
