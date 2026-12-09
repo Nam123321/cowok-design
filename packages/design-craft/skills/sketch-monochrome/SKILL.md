@@ -3,6 +3,11 @@ name: sketch-monochrome
 version: 2.0.0
 category: craft
 description: Draws monochrome structural wireframes focused on hierarchy, spatial rhythm, landmarks, and interaction states.
+primary_goal: Draw monochrome structural wireframes focused on layout hierarchy, landmarks, and states.
+deliverable_kinds: [app, website]
+tags: [sketch, wireframe, monochrome, layout, structure, low-fidelity, landmarks, grid, phác thảo, khung sườn]
+positive_triggers: [sketch, wireframe, monochrome, low fidelity, phac thao]
+anti_triggers: [pitch deck, glsl shader, glassmorphism, wcag, accessibility, contrast]
 risk_tier: 1
 ---
 

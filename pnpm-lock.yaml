@@ -80,6 +80,8 @@ importers:
         specifier: ^2.1.4
         version: 2.1.9(@types/node@26.6.6)(jsdom@29.1.1)(lightningcss@1.33.0)
 
+  packages/design-craft: {}
+
   packages/shared-types:
     dependencies:
       zod:

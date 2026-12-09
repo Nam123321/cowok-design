@@ -3,6 +3,11 @@ name: business-requirements-distiller
 version: 1.0.0
 category: domain
 description: Distills raw product prompts into actors, jobs-to-be-done, KPIs, and scope boundaries.
+primary_goal: Distill raw product prompts into actors, jobs-to-be-done, KPIs, and scope boundaries.
+deliverable_kinds: [all]
+tags: [requirements, prd, jtbd, actors, kpi, scope, domain, personas, yêu cầu, nghiệp vụ]
+positive_triggers: [requirements, prd, jtbd, scope, business model, nghiep vu, yeu cau]
+anti_triggers: [shader, glsl, typography scale]
 risk_tier: 1
 ---
 

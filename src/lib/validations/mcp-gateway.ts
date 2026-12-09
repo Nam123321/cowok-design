@@ -38,6 +38,7 @@ export const McpHostIdSchema = z.enum([
   "codex",
   "cursor",
   "opencode",
+  "vscode",
 ]);
 export type McpHostId = z.infer<typeof McpHostIdSchema>;
 

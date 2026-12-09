@@ -3,6 +3,11 @@ name: simulate-user
 version: 3.0.0
 category: domain
 description: Simulates 8 nonlinear REAL-USER dimensions (JUMP/ABANDON/COPY-PASTE, privacy, batch) across map-userflow and verify-handoff.
+primary_goal: Simulate 8 nonlinear real-user behaviors including jump, abandon, privacy, and repeat workflows.
+deliverable_kinds: [all]
+tags: [simulate, persona, usability, journey, friction, abandon, privacy, testing, người dùng, mô phỏng]
+positive_triggers: [simulate user, usability, user testing, persona friction, mo phong, nguoi dung]
+anti_triggers: [shader, glsl]
 risk_tier: 1
 ---
 
@@ -23,7 +28,7 @@ The **8 nonlinear `REAL-USER` dimensions** below form the mandatory Minimum Floo
 6. **Mobile Thumb-Zone & One-Handed Reach (`390px`):** Are primary actions comfortably reachable (`>= 44x44px` hit areas) without cramped tap targets or horizontal drift?
 7. **High-Stress Mistake & Destructive Recovery:** When a user misclicks a destructive action or encounters a failure mid-task, is their work preserved with calm, actionable recovery (Undo, draft restore, clear next step)?
 8. **Executive Skimmer & Skeptical Buyer Trust:** Are conclusions legible in 3 seconds from Action Titles and KPIs, and are permissions, pricing, provenance, and irreversible consequences transparent and honest?
-9. **Custom Domain Personas (Open-Ended):** Add domain-specific personas grounded in `cowok://projects/{project}/specs/01_PRODUCT_BRIEF.md`.
+9. **Custom Domain Personas & Multi-Deliverable Context:** Add domain-specific personas grounded in Tier-1 `cowok://projects/{project}/specs/PROJECT_CONTEXT.md` (`01_PRODUCT_BRIEF.md`) and the active capsule's Tier-2 `BLUEPRINT.md` audience (`app` operator vs `website` buyer vs `deck` investor/board), verifying that creating a new deliverable never silently overwrites or pollutes an existing deliverable's context.
 
 ## Output Contract
 Emit concise friction findings mapped to specific screen/node IDs (`SCR-*`) and actionable redesign recommendations — zero internal engineering jargon in user-facing copy.

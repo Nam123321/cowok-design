@@ -51,6 +51,12 @@ export interface StageProps extends CompanionCanvasTabProps {
   onWalkthroughNext?: () => void;
   onExitWalkthrough?: () => void;
   snapshotsCount?: number;
+  activeCapsuleId?: string;
+  activeDeliverableKind?: "app" | "website" | "deck";
+  activeBlueprintRevision?: number;
+  onBlueprintRevisionUpdated?: (nextRevision: number) => void;
+  hasActiveCapsule?: boolean;
+  onOpenBlueprint?: () => void;
   onOpenVersionHistory?: () => void;
   onOpenExportSection?: (section: ExportInitialSection) => void;
   isDesignerTalkOpen: boolean;
@@ -144,7 +150,7 @@ function buildLiveRightPaneProps(opts: { p: StageProps; model: ReturnType<typeof
     onToggleWalkthroughAutoPlay: p.onToggleWalkthroughAutoPlay, onWalkthroughPrev: p.onWalkthroughPrev, onWalkthroughNext: p.onWalkthroughNext,
     onExitWalkthrough: p.onExitWalkthrough, deckAutoPlay: p.deckAutoPlay, onToggleDeckAutoPlay: p.onToggleDeckAutoPlay, onDeckPrev: p.onDeckPrev,
     onDeckNext: p.onDeckNext, onExitPresent: p.onExitPresent, slidesCount: vp.slides.length, activeSlideIndex: vp.activeSlideIndex,
-    snapshotsCount: p.snapshotsCount, onOpenVersionHistory: p.onOpenVersionHistory, onOpenExportSection: p.onOpenExportSection,
+    snapshotsCount: p.snapshotsCount, onOpenVersionHistory: p.onOpenVersionHistory, onOpenBlueprint: p.onOpenBlueprint, hasActiveCapsule: p.hasActiveCapsule, onOpenExportSection: p.onOpenExportSection,
     isLeftStructureHidden: vp.isLeftStructureHidden, onToggleLeftStructureHidden: () => vp.setIsLeftStructureHidden((prev) => !prev),
     versionMenuNode: p.versionMenuNode, isReadOnly: isInlineReadOnly, onRegisterDeckKeyNav: p.onRegisterDeckKeyNav, onChangeSlideIndex: vp.setActiveSlideIndex,
     highlightedRegionId: vp.highlightedRegionId, customRawHtml, onApplyHtml: editor.handleApplyHtml, onQuoteText: p.onQuoteText, onRegionClick: editor.handleRegionClick,
@@ -180,7 +186,7 @@ function useStageCmsBindings(p: StageProps, isDeckTab: boolean) {
   const { vp } = p;
   const isHistoricalReadOnly = isHistoricalPreviewReadOnly(p.historicalPreviewTurn?.id);
   const [deckReloadToken, setDeckReloadToken] = useState(0);
-  const { deckId: persistedDeckId, isDeckResolving, snapshotsBySlide } = usePersistedPresentationDeck({ projectId: p.projectId, enabled: isDeckTab && vp.structureLens === "slide-cms", slides: vp.slides, setSlides: vp.setSlides, reloadToken: deckReloadToken });
+  const { deckId: persistedDeckId, isDeckResolving, snapshotsBySlide } = usePersistedPresentationDeck({ projectId: p.projectId, enabled: isDeckTab && vp.structureLens === "slide-cms", slides: vp.slides, setSlides: vp.setSlides, reloadToken: deckReloadToken, preferredDeckId: p.activeTab.deckId });
   const isCmsReadOnly = isHistoricalReadOnly || (isDeckTab && isDeckResolving);
   const activeSlide = vp.slides[vp.activeSlideIndex] || vp.slides[0];
   const postPatchByFfIdRef = useRef<PostPatchByFfIdFn | null>(null);
@@ -372,7 +378,7 @@ export function DualPaneHtmlStage(p: StageProps) {
       <StageLeftStructureSection p={p} isDeckTab={isDeckTab} cmsController={cmsController} appCms={appCms} copilot={copilot} isDeckResolving={isDeckResolving} cmsFilterFfIds={cmsFilterFfIds} onClearCmsFilter={() => setCmsFilterFfIds([])} onRenderChartStage={(ffId, spec, ariaLabel) => render2DChartRef.current?.({ slideUid: cmsController.slideUid, ffId, spec, ariaLabel })} />
       {showSplitter && <StageSplitter isDragging={vp.isDraggingInternalSplit} onDragStart={() => vp.setIsDraggingInternalSplit(true)} />}
       {!vp.isRightPreviewHidden && (
-        <DualPaneRightStage p={p} isDeckTab={isDeckTab} selectedNode={selectedNode} baseScreenData={baseScreenData} cmsController={cmsController} appCms={appCms} copilot={copilot} onRegisterPatchByFfId={onRegisterPatchByFfId} onRegisterRender2DChart={onRegisterRender2DChart} pinnedSlideIds={pinnedSlideIds} isDeckResolving={isDeckResolving} onOpenRegionCmsEdit={(ids) => { vp.setIsLeftStructureHidden(false); vp.setStructureLens("slide-cms"); vp.setIsCmsDrawerOpen(true); setCmsFilterFfIds(ids); }} paneProps={paneProps} isHistoricalReadOnly={model.isHistoricalReadOnly} slideCode={model.activeSlide.code} onApplyHtmlWithCms={handleApplyHtmlWithCms} onReloadDeck={onDiscardReloadDeck} blackoutMode={presenter.blackoutMode} isPresenterActive={presenter.isPresenterActive} onOpenPresenter={presenter.openPresenterView} onRegisterDeckBlackout={onRegisterDeckBlackout} presenterToastNode={presenterToastNode} />
+        <DualPaneRightStage p={p} isDeckTab={isDeckTab} selectedNode={selectedNode} baseScreenData={baseScreenData} selectedElementFfId={cmsFilterFfIds[0] || (isDeckTab ? cmsController.slots : appCms.slots)[0]?.ffId} cmsController={cmsController} appCms={appCms} copilot={copilot} onRegisterPatchByFfId={onRegisterPatchByFfId} onRegisterRender2DChart={onRegisterRender2DChart} pinnedSlideIds={pinnedSlideIds} isDeckResolving={isDeckResolving} onOpenRegionCmsEdit={(ids) => { vp.setIsLeftStructureHidden(false); vp.setStructureLens("slide-cms"); vp.setIsCmsDrawerOpen(true); setCmsFilterFfIds(ids); }} paneProps={paneProps} isHistoricalReadOnly={model.isHistoricalReadOnly} slideCode={model.activeSlide.code} onApplyHtmlWithCms={handleApplyHtmlWithCms} onReloadDeck={onDiscardReloadDeck} blackoutMode={presenter.blackoutMode} isPresenterActive={presenter.isPresenterActive} onOpenPresenter={presenter.openPresenterView} onRegisterDeckBlackout={onRegisterDeckBlackout} presenterToastNode={presenterToastNode} />
       )}
       <StageInlinePresenterDock p={p} presenter={presenter} />
     </div>

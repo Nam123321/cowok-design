@@ -1348,7 +1348,7 @@ async fn test_icon_manifest_and_validation_routes() {
     assert_eq!(status, StatusCode::OK);
     let manifest: constraint_engine::IconManifest =
         serde_json::from_value(manifest_val).expect("manifest json");
-    assert_eq!(manifest.count, 143);
+    assert_eq!(manifest.count, 144);
 
     // 2. POST /api/v1/projects/:id/validate-icon with valid icon
     let (status, valid_val) = send_json_request(
@@ -1389,7 +1389,7 @@ async fn test_icon_manifest_and_validation_routes() {
     let client_manifest = client
         .get_icon_manifest(proj.id)
         .expect("client get manifest");
-    assert_eq!(client_manifest.count, 143);
+    assert_eq!(client_manifest.count, 144);
     let client_report = client
         .validate_icon(proj.id, "ai-agent")
         .expect("client validate");

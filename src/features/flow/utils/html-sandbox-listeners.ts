@@ -43,6 +43,7 @@ function buildPortOnMessageSnippet(): string {
       if (pe.data.type === "STAGE_SKIN_SWAP") applyStageSkinSwap(pe.data.skin, pe.data.cssVars);
       if (pe.data.type === "ACTIVATE_LIVE_STATE" && typeof applyActivateLiveState === "function") applyActivateLiveState(pe.data.kind, pe.data.targetId);
       if (pe.data.type === "SET_DENSITY_SCALE" && typeof applyDensityScale === "function") applyDensityScale(pe.data.densityScale);
+      if (pe.data.type === "SET_REDUCED_MOTION" && typeof applyReducedMotion === "function") applyReducedMotion(Boolean(pe.data.reducedMotion));
     };
     if (typeof ResizeObserver === "function") {
       try {

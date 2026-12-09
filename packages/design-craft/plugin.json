@@ -2,7 +2,10 @@
   "name": "design-craft",
   "version": "1.0.0",
   "specStandard": "agentskills.io/v1",
-  "description": "Cognitive Progressive Design & Presentation Operating Kit for AI Agents (Verb-First Workflow, Non-Overlapping Triad, Business & Craft Skills, Portable Builder & QC/Audit Tools, Multi-Agent Pack & MCP)",
+  "skillsCount": 24,
+  "lessonsCount": 23,
+  "agentsCount": 6,
+  "description": "Cognitive Progressive Design & Presentation Operating Kit for AI Agents (24 Verb-First Skills, 23 Craft Lessons, 6 Agents, 26+ MCP Tools)",
   "defaultForHosts": [
     "cowok-design"
   ],
@@ -18,7 +21,8 @@
       "simulate-user",
       "guard-edge-cases",
       "sketch-monochrome",
-      "ux-microcopy-and-i18n"
+      "ux-microcopy-and-i18n",
+      "archify-diagram"
     ],
     "L2": [
       "direct-brand-style",
@@ -28,9 +32,18 @@
       "reference-design-contract",
       "creative-direction"
     ],
+    "L2.4": [
+      "surface-unknowns",
+      "creative-direction",
+      "surface-shader-fx"
+    ],
+    "L2.5": [
+      "creative-direction",
+      "parametric-motion-choreography",
+      "surface-shader-fx"
+    ],
     "L3": [
       "craft-screen",
-      "creative-direction",
       "guard-edge-cases",
       "impeccable-polish",
       "dashboard-ux",
@@ -238,7 +251,7 @@
         "sceneview"
       ],
       "defaultOptIn": false,
-      "purpose": "Interactive Three.js, React Three Fiber, and GLSL shader pack with pre-flight dependency checks, SSR guards, <= 2 WebGL context cap, deep .dispose() cleanup, and print fallback",
+      "purpose": "Interactive Three.js, React Three Fiber, and GLSL shader pack with pre-flight dependency checks, SSR guards, Single Shared Context (<View>/setScissor) or IntersectionObserver virtualization (internal workbench ref <= 2), deep .dispose() cleanup, and print fallback",
       "fallback": "skills/impeccable-polish/SKILL.md"
     },
     {
@@ -366,6 +379,9 @@
     }
   ],
   "capabilities": {
+    "discoveryTools": [
+      "cowok_discover"
+    ],
     "builderTools": [
       "de-phase-router",
       "de-intake",
@@ -373,7 +389,19 @@
       "de-tokens-oklch",
       "de-brand-preview",
       "de-extract-contract",
-      "de-patch-dom"
+      "de-patch-dom",
+      "de-catalog-lookup",
+      "de-compile-motion",
+      "de-lock-spine",
+      "de-emit-make-it-yours",
+      "de-detect-3d",
+      "de-serve-preview",
+      "de-prep-media",
+      "de-design-loop",
+      "de-deliverable-capsule",
+      "de-promote-pattern",
+      "de-chart-scaffold",
+      "de-diagram-scaffold"
     ],
     "qcAuditTools": [
       "qc-a11y-contrast",
@@ -381,7 +409,9 @@
       "qc-layout-overflow",
       "qc-chart-and-data",
       "qc-spec-parity",
-      "qc-popular-coverage"
+      "qc-popular-coverage",
+      "qc-live-motion",
+      "qc-fx-runtime-parity"
     ],
     "hostUpgradeMap": {
       "de-phase-router": "cowok-design::plugin-host::phase_router",
@@ -391,18 +421,33 @@
       "de-brand-preview": "cowok-design::html-forge::brand_preview",
       "de-extract-contract": "cowok-design::spec-registry::extract_contract",
       "de-patch-dom": "cowok-design::html-forge::reconcile_ff_ids",
+      "de-catalog-lookup": "cowok-design::plugin-host::catalog_lookup",
+      "de-compile-motion": "cowok-design::html-forge::motion_compiler",
+      "de-lock-spine": "cowok-design::spec-registry::lock_spine",
+      "de-emit-make-it-yours": "cowok-design::spec-registry::make_it_yours",
+      "de-detect-3d": "cowok-design::plugin-host::detect_3d",
+      "de-serve-preview": "cowok-design::plugin-host::serve_preview",
+      "de-prep-media": "cowok-design::plugin-host::prep_media",
+      "de-design-loop": "cowok-design::plugin-host::design_loop",
+      "de-deliverable-capsule": "cowok-design::spec-registry::deliverable_capsule",
+      "de-promote-pattern": "cowok-design::spec-registry::promote_pattern",
+      "de-chart-scaffold": "cowok-design::html-forge::chart_scaffold",
+      "de-diagram-scaffold": "cowok-design::html-forge::diagram_scaffold",
       "qc-a11y-contrast": "cowok-design::plugin-host::wcag_contrast",
       "qc-anti-slop-linter": "cowok-design::plugin-host::triangle_linter",
       "qc-layout-overflow": "cowok-design::cdp-visual-qc",
       "qc-chart-and-data": "cowok-design::cdp-visual-qc::chart_data",
       "qc-spec-parity": "cowok-design::spec-registry::spec_parity",
-      "qc-popular-coverage": "cowok-design::spec-registry::popular_coverage"
+      "qc-popular-coverage": "cowok-design::spec-registry::popular_coverage",
+      "qc-live-motion": "cowok-design::cdp-visual-qc::live_motion",
+      "qc-fx-runtime-parity": "cowok-design::cdp-visual-qc::fx_runtime_parity"
     }
   },
   "agents": [
     "design-orchestrator",
     "flow-architect",
     "brand-stylist",
+    "creative-motion-agent",
     "ui-crafter",
     "design-auditor"
   ],

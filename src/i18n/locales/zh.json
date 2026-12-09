@@ -189,7 +189,26 @@
     "vaultComposerPlaceholder": "向 cowok Agent 提问或粘贴 API 密钥...",
     "botFleetExecutedPrefix": "通过 {{engine}} 执行完成 ({{ms}}ms)",
     "processingPrompt": "智能体处理中...（悬停可停止）",
-    "stopGenerating": "停止生成"
+    "stopGenerating": "停止生成",
+    "newDeliverable": {
+      "triggerBtn": "新建交付物",
+      "triggerTooltip": "基于项目品牌创建新交付物（演示文稿 / 网站 / Web 应用）",
+      "kindDeck": "演示文稿",
+      "kindWebsite": "网站",
+      "kindApp": "Web 应用",
+      "chipDeck": "新建演示文稿（继承品牌）",
+      "chipWebsite": "新建网站（继承品牌）",
+      "chipApp": "新建 Web 应用（继承品牌）",
+      "smartSessionTitle": "选择如何开始此交付物",
+      "smartNewClean": "打开全新对话（继承项目品牌）",
+      "smartRecommendedBadge": "推荐 · 避免旧上下文干扰",
+      "smartCarryover": "新对话 + 携带近期讨论想法摘要",
+      "smartStayCurrent": "直接在当前对话中创建",
+      "sessionDeckTitle": "新建演示文稿",
+      "sessionWebsiteTitle": "新建网站",
+      "sessionAppTitle": "新建 Web 应用",
+      "carryoverBanner": "已延续的想法摘要（继承项目品牌）"
+    }
   },
   "canvas": {
     "userflowLens": "用户流程",
@@ -338,7 +357,45 @@
     "viewportFoldOuter": "折叠屏外屏",
     "slideEditLens": "编辑幻灯片",
     "visualEditLens": "可视化编辑",
-    "slideEditLensTooltip": "可视化编辑器：免代码修改内容块、字体、配色与动效。"
+    "slideEditLensTooltip": "可视化编辑器：免代码修改内容块、字体、配色与动效。",
+    "viewportLaptopShortWide": "笔记本 1280×720",
+    "liveCompareBtn": "对比",
+    "liveCompareSplitActive": "分屏",
+    "liveCompareOriginalHold": "原版",
+    "reducedMotionBtn": "减弱动态",
+    "reducedMotionActive": "已减弱动态",
+    "live3d": {
+      "toggleBtn": "3D 预览",
+      "toggleTooltip": "启动带 React Fiber 检查器的实时代理 3D/WebGL 预览",
+      "liveBadge": "3D 实时",
+      "inspectBtn": "检查组件",
+      "inspectTooltip": "点击任意渲染元素以检查其 React 组件和源文件",
+      "verifyBtn": "Chrome 验证",
+      "verifyTooltip": "使用本地 Chrome 运行无头验证",
+      "verifying": "验证中...",
+      "openBrowserBtn": "在浏览器中打开",
+      "backTo2dBtn": "返回 2D",
+      "linkLocalhostBtn": "关联 Localhost",
+      "externalUrlPlaceholder": "示例: http://127.0.0.1:5173",
+      "connectUrlBtn": "连接",
+      "forwardToChatBtn": "发送到聊天",
+      "selectedComponent": "已选组件",
+      "iframeTitle": "实时代理 3D 预览",
+      "starting": "正在启动实时 3D 代理...",
+      "invalidLoopbackUrl": "仅允许非禁用端口的回环 URL（http://127.0.0.1:<port> 或 http://localhost:<port>）。",
+      "verifyPass": "验证通过 PASS（熵 {{entropy}}，{{passed}}/{{total}} 按钮）",
+      "verifyFail": "验证 {{status}}：{{errors}} 个控制台错误",
+      "browserMissing": "未找到 Chrome 可执行文件 — 请安装 Chrome 以运行实时验证。",
+      "previewBtn": "实时 3D 预览",
+      "actionsMenuAria": "实时 3D 选项"
+    },
+    "viewHtmlLabel": "查看 HTML",
+    "viewHtmlTooltip": "查看或编辑 HTML/CSS 源码 (E)",
+    "moreActionsAria": "画布工具选项",
+    "stageModeInspect3d": "检查组件",
+    "aspectAndZoomLabel": "幻灯片画框",
+    "openBlueprintLabel": "查看蓝图脚本 (Blueprint)",
+    "liveCompareOverflowLabel": "对比原稿 (Space)"
   },
   "settings": {
     "title": "系统设置与偏好",
@@ -557,7 +614,10 @@
     "decisionUpdateFailed": "更新决策引擎配置失败 — 已回滚至上一状态。",
     "licenseNoTrustedKeyNotice": "未配置官方发行商公钥（安全拒止）",
     "licensePinnedKeyHint": "使用内置官方 Ed25519 发行商公钥进行验证。",
-    "testingShort": "测试中..."
+    "testingShort": "测试中...",
+    "byokCooldownManualOnly": "提供商处于 HTTP 429 冷却中 — 仅在手动开启跨提供商故障转移时切换账户 ({{secs}}s)。",
+    "crossProviderFailoverOptIn": "允许在遇到 HTTP 429 时跨提供商故障转移（默认关闭）",
+    "byokGatewayManualOnlyNote": "API 密钥网关已启用 — 从 0o600 保险库读取密钥；保持手动单账号策略，仅在开启后跨提供商切换。"
   },
   "flow": {
     "dagCanvas": "DAG 2D 画布",
@@ -618,7 +678,9 @@
     "delete": "删除",
     "send": "发送",
     "copied": "已复制",
-    "retry": "重试"
+    "retry": "重试",
+    "on": "开",
+    "off": "关"
   },
   "floatingChat": {
     "reviewSummaryAria": "节点任务概要",
@@ -1333,7 +1395,7 @@
   "cas": {
     "uploadFailed": "上传文件到 CAS 存储失败。",
     "uploading": "正在将二进制资源上传到 CAS...",
-    "prompt": "附件 .csv / .tsv / .xlsx / .fig / .pdf / .png / .svg / .txt"
+    "prompt": "附加 .csv / .tsv / .xlsx / .docx / .fig / .pdf / .png / .svg / .txt"
   },
   "vault": {
     "onboardingTitle": "Decision Engine API 密钥引导 (Zero-Leak 密钥库)",
@@ -1476,7 +1538,19 @@
     "compEmptyError": "空状态 / 错误状态",
     "dirSketchRationale": "灵感来源：Notion 与极简编辑工作台",
     "dirPolishRationale": "灵感来源：Linear 与 Stripe 控制台",
-    "steeringPopoverBtn": "微调"
+    "steeringPopoverBtn": "微调",
+    "stageMenuLabel": "阶段",
+    "phaseSketchV3": "1. 流程线框",
+    "phaseStyleV3": "2. 风格竞赛",
+    "phasePolishV3": "4–5. 品牌与预览",
+    "phaseApprovedV3": "6. 规格与前端契约",
+    "promoteToStyleBtnV3": "2. 探索风格竞赛",
+    "patternLockAria": "第 3 步 · 锁定 UX 模式",
+    "patternLockStepTitle": "第 3 步 · 确定导航与 UX 模式",
+    "patternLockNavShellLabel": "主导航外壳框架",
+    "savingBtn": "正在保存...",
+    "saveAndLockPatternBtn": "确认并锁定 UX 模式",
+    "chooseStyleBtnV3": "风格对话与竞赛"
   },
   "deRuntime": {
     "repoImportTitle": "仓库与自定义技能自动打包器",
@@ -1656,7 +1730,8 @@
     "heatmapColGrowth": "增长率",
     "heatmapColTarget": "目标达成",
     "storyArcPill": "第一幕：背景 → 第二幕：动因 → 第三幕：行动",
-    "studioTitle": "图表与仪表盘工作室"
+    "studioTitle": "图表与仪表盘工作室",
+    "openGeneratorMenuLabel": "从 CSV/PDF 生成演示文稿"
   },
   "support": {
     "navButton": "帮助与反馈",
@@ -1818,7 +1893,10 @@
       "colField": "字段",
       "colType": "类型",
       "revLabel": "版本"
-    }
+    },
+    "loadingHiddenSpecs": "正在加载隐藏规格文档...",
+    "openStudioBtnV3": "4. 品牌工作室",
+    "openHiddenSpecsBtnV3": "6. 规格与前端契约"
   },
   "studioDrawer": {
     "askAi": "询问 AI",
@@ -1901,7 +1979,21 @@
     "actionHtmlCheck": "运行 HTML 快速检查",
     "addToCommentBtn": "请 Agent 处理",
     "addedToCommentBtn": "已添加到对话",
-    "promptFix": "修复质检问题 {{rule}}：{{title}}。{{hint}}"
+    "promptFix": "修复质检问题 {{rule}}：{{title}}。{{hint}}",
+    "ruleR48Title": "根级滤镜禁用了 backdrop-filter 玻璃效果 (R48)",
+    "ruleR48Hint": "祖先容器设置了 filter: blur(0px) 或 will-change: filter，导致子级 backdrop-filter 失效，请移除。",
+    "ruleR49Title": "WebGL 上下文超限或缺少降级图像 (R49)",
+    "ruleR49Hint": "保持活跃 WebGL 上下文 <= 2 个，卸载时销毁并在 <cowok-*> 内提供 <img> 回退。",
+    "ruleR50Title": "拆分文本缺少无障碍读屏标签 (R50)",
+    "ruleR50Hint": "提供完整 aria-label 或 .cowok-sr 文本，并为视觉字符 span 添加 aria-hidden=\"true\"。",
+    "ruleR51Title": "动画使用了非 GPU 合成的布局属性 (R51)",
+    "ruleR51Hint": "请将 @keyframes 中的 top/left/width/height 替换为 transform 或 opacity 以启用 GPU 合成。",
+    "ruleR52Title": "离线产物包含被拦截的外部 CDN 请求 (R52)",
+    "ruleR52Hint": "请将脚本和样式表打包到本地，而非加载远程 https:// CDN。",
+    "ruleR53Title": "减弱动态效果下动画仍在运行 (R53)",
+    "ruleR53Hint": "添加 @media (prefers-reduced-motion: reduce) 以安全冻结运行中的动画。",
+    "ruleR54Title": "1280x720 矮宽屏视口溢出或主按钮被裁切 (R54)",
+    "ruleR54Hint": "使用自适应 svh/dvh 高度，确保主行动按钮在 1280x720 视口内完整可见。"
   },
   "mcpGateway": {
     "hostInstallerTitle": "外部宿主一键 MCP 安装器",
@@ -2444,7 +2536,26 @@
       "colPct": "灰度 %",
       "colStatus": "状态",
       "colActions": "门禁操作",
-      "vsSeparator": "对比"
+      "vsSeparator": "对比",
+      "aiOpsTitle": "AI 架构与 Harness 运行健康度",
+      "aiOpsBotFleetEvents": "Bot-Fleet 事件",
+      "aiOpsDeRuntimeEvents": "DE 运行时事件",
+      "aiOpsSwarmEvents": "Swarm / 评审事件",
+      "aiOpsJitUnusedRate": "JIT 未使用率",
+      "aiOpsGropingErrors": "摸索错误",
+      "aiOpsAvgPromptTokens": "平均输入 Token",
+      "aiOpsContextAssemblies": "上下文装配",
+      "aiOpsDecisionAudit": "决策审计",
+      "aiOpsQcRuns": "QC 门禁运行",
+      "aiOpsEvalRuns": "Eval 基准运行",
+      "aiOpsOpenCrashes": "未关闭崩溃",
+      "aiOpsDroppedTelemetry": "丢失遥测",
+      "aiOpsWiringOk": "正常",
+      "aiOpsWiringWarn": "检查",
+      "aiOpsCheckRecipes": "工艺配方目录 (Craft Recipes)",
+      "aiOpsCheckArchetypes": "参考原型 v1.1",
+      "aiOpsCheckDeBridge": "DE CLI 工具桥接",
+      "aiOpsCheckBotTelemetry": "Bot-Fleet V39 遥测"
     },
     "executive": {
       "bandLifecycle": "用户、安装与登录生命周期",
@@ -3196,7 +3307,8 @@
       "compact": "紧凑 0.8×",
       "dialAria": "页面密度与阅读节奏",
       "dialTooltip": "页面密度（宽松 1.25× | 标准 1.0× | 紧凑 0.8×）",
-      "standard": "标准 1.0×"
+      "standard": "标准 1.0×",
+      "sectionLabel": "页面密度"
     },
     "directCanvasTextHint": "在画布上双击或按回车键即可就地编辑文字（输入时自动暂停滚动）。",
     "drawerLabel": "双标签统一编辑面板",
@@ -3407,6 +3519,54 @@
         "skeleton-wave": {
           "title": "骨架加载波",
           "desc": "加载时柔和微光波纹"
+        },
+        "text-char-blur-reveal": {
+          "title": "逐字模糊显现",
+          "desc": "按字符错落模糊渐显"
+        },
+        "mask-gradient-sweep": {
+          "title": "渐变遮罩扫光",
+          "desc": "方向性透明遮罩擦除"
+        },
+        "seeded-tile-dissolve": {
+          "title": "固定种子分格消融",
+          "desc": "确定性伪随机马赛克显现"
+        },
+        "svg-ring-arc-draw": {
+          "title": "SVG 圆弧描边",
+          "desc": "环形清晰度进度绘制"
+        },
+        "canvas-destination-out-wipe": {
+          "title": "画布雾层擦除",
+          "desc": "半分辨率 Canvas 2D 擦除显影"
+        },
+        "scroll-nav-theme-crossfade": {
+          "title": "滚动导航明暗渐变",
+          "desc": "随滚动切换顶部极性主题"
+        },
+        "sticky-scroll-progress-chapter": {
+          "title": "粘性滚动章节",
+          "desc": "随滚动固定的叙事舞台"
+        },
+        "lens-refraction-card": {
+          "title": "透镜折射卡片",
+          "desc": "磨砂折射玻璃高光边框"
+        },
+        "ascii-glyph-matrix": {
+          "title": "ASCII 字形矩阵",
+          "desc": "纯净字形抖动明暗场"
+        },
+        "kinetic-skew-velocity": {
+          "title": "速度动态倾斜",
+          "desc": "随速度变化倾斜动效"
+        },
+        "depth-relight-cursor": {
+          "title": "光标深度打光",
+          "desc": "跟随光标的法线浮雕光照"
+        },
+        "viewport-capped-fluid-scale": {
+          "title": "720p 流体比例锁定",
+          "desc": "适配宽扁屏幕的视口缩放"
         }
       },
       "ruleSingle": "单选 1",
@@ -3416,7 +3576,98 @@
       "selectBtn": "选择",
       "limitBtn": "已达 3 项",
       "replaceTip": "选择此项将替换同一通道中的 {{current}}",
-      "limitTip": "同一区块最多组合 3 项微交互效果"
+      "limitTip": "同一区块最多组合 3 项微交互效果",
+      "howItWorksTitle": "02 · 工作原理",
+      "howItWorksBody": "每个主通道选 1 个效果并可叠加 3 个微交互，再用参数滑块实时微调。",
+      "dismissTip": "隐藏提示",
+      "parametricTitle": "效果参数",
+      "advancedToggle": "高级",
+      "timelineScrubberLabel": "时间轴拖动",
+      "params": {
+        "intensity": "强度 (K)",
+        "duration": "时长",
+        "stagger": "交错延迟",
+        "blurRadius": "模糊半径",
+        "angle": "角度",
+        "tileColumns": "网格列数",
+        "seed": "种子",
+        "progress": "进度",
+        "brushWidth": "笔刷宽度",
+        "resolutionScale": "渲染缩放",
+        "specular": "高光",
+        "density": "字符密度",
+        "edgeBoost": "边缘增强",
+        "lightRadius": "光照半径",
+        "relief": "浮雕深度",
+        "ambient": "环境光",
+        "radius": "半径",
+        "delay": "延迟",
+        "flowSpeed": "Flow speed",
+        "foldScale": "Fold scale",
+        "warpAmount": "Warp amount",
+        "turbulence": "Turbulence",
+        "spectrumShift": "Spectrum shift",
+        "contourDensity": "Contour density",
+        "dispersion": "Dispersion",
+        "ior": "Refractive IOR",
+        "grainFreq": "Grain frequency",
+        "sheenSharpness": "Sheen sharpness",
+        "smoothK": "Blend factor",
+        "orbScale": "Orb scale",
+        "tubeRadius": "Tube radius",
+        "wireDensity": "Wire density",
+        "facetCount": "Facet count",
+        "orbitSpeed": "Orbit speed"
+      },
+      "customizeAdvanced": "高级微调",
+      "webgl": {
+        "stageTitle": "WebGL2 实时着色器舞台",
+        "reducedMotionPaused": "减弱动态：暂停于第 0 帧",
+        "fallbackLabel": "静态 CSS 回退（WebGL 不可用或上下文丢失）",
+        "copyInline": "复制 WebGL2 代码",
+        "copyTsl": "复制 Three.js TSL",
+        "copied": "已复制",
+        "loading": "正在加载 WebGL2 着色器舞台..."
+      },
+      "items": {
+        "auroraSilkMesh": {
+          "title": "Aurora Silk Mesh (WebGL2)",
+          "desc": "Fluid atmospheric ribbon mesh gradient"
+        },
+        "nebulaDomainWarp": {
+          "title": "Nebula Domain Warp (WebGL2)",
+          "desc": "FBM domain-warped atmospheric backdrop"
+        },
+        "thermalIridescentField": {
+          "title": "Thermal Iridescent Field",
+          "desc": "Spectral iridescent contour wave field"
+        },
+        "chromaticCausticsGlass": {
+          "title": "Chromatic Caustics Glass",
+          "desc": "Pointer-reactive optical dispersion lens"
+        },
+        "anisotropicBrushedFoil": {
+          "title": "Anisotropic Brushed Foil",
+          "desc": "Pointer-tracked brushed metallic sheen"
+        },
+        "sdfMetaballTelemetry": {
+          "title": "SDF Metaball Telemetry",
+          "desc": "Smooth-minimum WebGL2 metaball stage"
+        },
+        "kineticTorusWireframe": {
+          "title": "Kinetic Torus Wireframe 3D",
+          "desc": "Three.js WebGL2 procedural torus wireframe"
+        },
+        "facetedPrismOrbit": {
+          "title": "Faceted Prism Orbit 3D",
+          "desc": "Three.js pointer-steered faceted prism"
+        }
+      },
+      "gpuAppliedBanner": "已将 3D GPU 效果直接应用到画布",
+      "openLive3dCta": "查看 3D 实时预览",
+      "codeSnippetBtn": "查看/复制着色器代码 (开发)",
+      "reducedMotionToggle": "模拟减弱动画 (无障碍 A11y)",
+      "howItWorksTooltip": "每个主通道最多选 1 个效果 + 最多 3 个微交互，然后调节参数。"
     },
     "harmony": {
       "autoHarmonize": "自动协调对齐",
@@ -3451,7 +3702,7 @@
       "logoMono": "单色标志",
       "scopeBrand": "品牌",
       "scopeSystem": "系统",
-      "searchPlaceholder": "搜索 143 个品牌与系统图标...",
+      "searchPlaceholder": "搜索 144 个品牌与系统图标...",
       "sectionTitle": "图标与品牌资产",
       "sizeLabel": "图标尺寸",
       "suggestThreeBtn": "缺少图标？生成 3 款建议",
@@ -3578,7 +3829,15 @@
         "scalein": "轻柔缩放",
         "glowpulse": "脉冲光边",
         "hoverlift": "悬停抬升"
-      }
+      },
+      "modeLabel": "标准化级别",
+      "modeLocal": "仅保留在此交付物中",
+      "modeReference": "保存为参考",
+      "modePromoted": "提升为强制规范",
+      "scopeLabel": "适用范围",
+      "scopeCapsule": "当前交付物",
+      "scopeKind": "同类型",
+      "scopeAll": "整个项目"
     },
     "table": {
       "cycleAlign": "切换列对齐方式",
@@ -3598,7 +3857,10 @@
       "snapshotDesc": "来自编辑工作室的局部更新",
       "badgeEditStudio": "可视化编辑",
       "badgeProjectSync": "项目同步"
-    }
+    },
+    "previewHeadline": "示例标题",
+    "typographySpecimen": "Aa",
+    "saveFailed": "无法保存编辑平面更改。"
   },
   "specQc": {
     "sha256ReceiptLabel": "SHA-256 摘要",
@@ -3620,7 +3882,7 @@
     "severityInfo": "探索提示",
     "passWithUserWaiver": "已获用户豁免通过",
     "viewWaiverAuditTrail": "查看豁免审计记录",
-    "layer1Title": "第 1 层 — 通用技术标准 (R01–R38)",
+    "layer1Title": "第 1 层 — 通用技术与运行时标准 (R01–R54)",
     "layer2Title": "第二层 — 规范编译项目规则 (R31–R36)",
     "activeWaiversUnit": "项生效豁免",
     "snapshotWaiversUnit": "项豁免",
@@ -3652,5 +3914,96 @@
     "msgMotionFail": "{{mode}} 模式缺少有效的动效或减弱动态声明。",
     "msgStatePass": "{{mode}} 模式的 4 种视图状态与数据契约全部通过。",
     "msgStateFail": "{{mode}} 模式缺少必需的视图状态 (DEFAULT/LOADING/EMPTY/ERROR)。"
+  },
+  "deliverables": {
+    "patternPromotedBadge": "强制规范 (已提升)",
+    "patternReferenceBadge": "仅供参考",
+    "blueprintSyncFailed": "无法同步 BLUEPRINT.md — 请重新加载最新版本。"
+  },
+  "specs": {
+    "tier1": {
+      "heading": "项目基础规范 — 第 1 层（4 个文件）"
+    },
+    "tier2": {
+      "heading": "交付物规范 — 第 2 层",
+      "groupApps": "应用",
+      "groupWebsites": "网站",
+      "groupPresentations": "演示文稿",
+      "legacyFallbackLabel": "旧版 01..09 交付物规范"
+    }
+  },
+  "stageSkin": {
+    "switcherLabel": "切换 OKLCH 材质皮肤",
+    "original": "原生质感",
+    "paper": "纸张质感",
+    "dots": "点阵网格",
+    "cables": "线缆纹理",
+    "ferro": "拉丝金属",
+    "tactile": "触感材质",
+    "glow": "柔光氛围",
+    "glass": "磨砂玻璃"
+  },
+  "prepLab": {
+    "openButton": "素材与特效工坊",
+    "openButtonTooltip": "打开资源与特效处理工坊 v2（7种模式）",
+    "drawerTitle": "素材与特效准备工坊",
+    "modesLabel": "图像处理模式",
+    "modeMediaFocalCrop": "焦点裁切",
+    "modeGlass": "玻璃折射",
+    "modeAscii": "字符矩阵",
+    "modeDepthRelight": "深度重打光",
+    "modeCutout": "智能抠图",
+    "focalX": "焦点水平位置 X",
+    "focalY": "焦点垂直位置 Y",
+    "featherLabel": "边缘羽化",
+    "silhouetteToggle": "明暗背景切换",
+    "toneDark": "深色画布",
+    "toneLight": "浅色画布",
+    "loupeLabel": "像素放大镜",
+    "exportTargetLabel": "导出目标",
+    "exportAction": "导出 <cowok-*>",
+    "saveToProject": "保存到项目",
+    "saving": "正在保存...",
+    "savedManifestSync": "已保存到项目并同步至 media-manifest.json",
+    "saveError": "保存素材失败 — 请检查后台守护进程连接",
+    "exportError": "生成 <cowok-*> 导出包失败",
+    "savedAssetsTitle": "已准备素材",
+    "mobileControls": "控制面板",
+    "mobilePreview": "实时预览",
+    "activeModeLabel": "当前模式",
+    "undoDepthLabel": "256px 撤销深度",
+    "uploadLabel": "上传待处理图片",
+    "uploadPlaceholder": "尚未加载图片 — 拖放或上传 PNG/JPG/WebP",
+    "uploadButton": "上传图片",
+    "loadedFile": "已将真实图片加载到 Prep Lab",
+    "loadFileError": "无法解码图片 — 请使用 <= 10MB 的 PNG/JPEG/WebP/AVIF",
+    "loadedSavedAsset": "已从项目重新加载资源到画布",
+    "loadAssetHint": "点击重新加载到画布",
+    "focalRadius": "焦点半径",
+    "outputFormatLabel": "图像格式",
+    "glassRefraction": "玻璃折射步长",
+    "asciiDensity": "ASCII 列密度",
+    "relightAngle": "深度光源角度",
+    "modeDitherHalftone": "抖动与半色调",
+    "modeDuotoneGrain": "双色调与胶片颗粒",
+    "aspectPresetLabel": "纵横比",
+    "aspectAuto": "自动",
+    "glassStyleLabel": "玻璃样式",
+    "glassChromaLabel": "RGB 色散",
+    "asciiCharsetLabel": "ASCII 字符集",
+    "asciiInvertLabel": "反转明暗",
+    "asciiColorLabel": "保留原色",
+    "relightElevationLabel": "光源仰角",
+    "relightOutputLabel": "输出贴图",
+    "cutoutMethodLabel": "抠图方法",
+    "variantToneLabel": "文字墨色变体",
+    "chromaThresholdLabel": "色键阈值",
+    "invertCutoutLabel": "反转选区",
+    "ditherAlgorithmLabel": "抖动 / 半色调算法",
+    "ditherCellLabel": "网点大小",
+    "duotonePresetLabel": "双色调色板",
+    "grainIntensityLabel": "胶片颗粒",
+    "chromaticShiftLabel": "RGB 偏移",
+    "crtScanlinesLabel": "CRT 扫描线"
   }
 }

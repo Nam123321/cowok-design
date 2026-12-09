@@ -174,8 +174,12 @@ test.describe("Story 05.5: Button-Exhaustive 3-Tier Interactive Flow DAG E2E", (
     const stripBox = await polishStrip.boundingBox();
     expect(stripBox).not.toBeNull();
     expect(stripBox!.height).toBeLessThanOrEqual(44);
+    await page.getByTestId("stage-skin-toggle-btn").click();
+    await expect(page.getByTestId("stage-skin-popover")).toBeVisible();
     await page.getByTestId("cognitive-phase-dropdown").click();
     await expect(page.getByTestId("phase-step-polish")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
     await page.getByTestId("steering-chips-popover-btn").click();
     await page.keyboard.press("Escape");
 

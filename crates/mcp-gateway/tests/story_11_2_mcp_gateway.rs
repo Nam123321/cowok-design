@@ -853,7 +853,7 @@ fn t15_sync_tool_policies_with_empty_descriptions_preserves_canonical_descriptio
 fn t16_antigravity_host_installer_targets_agy_cli_mcp_config_and_omits_url_conflict() {
     assert_eq!(
         HostClientId::Antigravity.default_relative_path(),
-        ".gemini/config/mcp_config.json"
+        ".gemini/antigravity/mcp_config.json"
     );
     let merged = merge_json_host_config(
         "{}",
@@ -869,4 +869,39 @@ fn t16_antigravity_host_installer_targets_agy_cli_mcp_config_and_omits_url_confl
     assert_eq!(entry["command"], "cowok-design");
     assert_eq!(entry["disabled"], false);
     assert!(entry.get("url").is_none());
+}
+
+#[test]
+fn t17_vscode_host_installer_uses_servers_container_and_vscode_mcp_path() {
+    assert!(HostClientId::ALL.contains(&HostClientId::VsCode));
+    assert_eq!(HostClientId::parse("vscode").unwrap(), HostClientId::VsCode);
+    assert_eq!(
+        HostClientId::parse("vs-code").unwrap(),
+        HostClientId::VsCode
+    );
+    assert_eq!(
+        HostClientId::parse("vs_code").unwrap(),
+        HostClientId::VsCode
+    );
+    assert_eq!(HostClientId::VsCode.as_str(), "vscode");
+    assert_eq!(HostClientId::VsCode.display_name(), "VS Code");
+    assert_eq!(
+        HostClientId::VsCode.default_relative_path(),
+        ".vscode/mcp.json"
+    );
+    assert_eq!(HostClientId::VsCode.json_servers_container_key(), "servers");
+
+    let merged = merge_json_host_config(
+        "{}",
+        HostClientId::VsCode,
+        "cowok-design",
+        &["mcp".into(), "serve".into()],
+        "http://127.0.0.1:4170/api/v1/mcp/rpc",
+        "vscode",
+    )
+    .expect("merge vscode json");
+    let parsed: serde_json::Value = serde_json::from_str(&merged).expect("valid json");
+    let entry = &parsed["servers"]["cowok-design"];
+    assert_eq!(entry["command"], "cowok-design");
+    assert_eq!(entry["transport"], "stdio");
 }

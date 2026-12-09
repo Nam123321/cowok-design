@@ -11,6 +11,8 @@ pub mod export_bundler;
 pub mod fe_contract;
 pub mod figma_scene;
 pub mod fx_catalog_manifest;
+pub mod fx_wrapper_emitter;
+pub mod motion_compiler;
 pub mod oklch;
 pub mod patcher;
 pub mod pptx_ir;
@@ -46,8 +48,17 @@ pub use figma_scene::{
     FIGMA_PREFLIGHT_PROBE_JS, FIGMA_SCENE_SCHEMA_VERSION,
 };
 pub use fx_catalog_manifest::{
-    build_fx_catalog_manifest, filter_fx_catalog_manifest, FxCatalogItem, FxUiGroup,
-    MIN_FX_MANIFEST_ITEMS, MIT_MICRO_INTERACTION_COUNT,
+    build_fx_catalog_manifest, filter_fx_catalog_manifest, FxCatalogItem, FxParamSpec, FxParamTier,
+    FxUiGroup, CORE_PARAM_SLIDERS_LIMIT, MIN_FX_MANIFEST_ITEMS, MIT_MICRO_INTERACTION_COUNT,
+};
+pub use fx_wrapper_emitter::{
+    build_cowok_fx_runtime_js, emit_fx_export_package, is_valid_cowok_fx_tag, FxExportFile,
+    FxExportPackage, FxExportTarget, FxWrapperEmitRequest, COWOK_FX_ELEMENTS,
+};
+pub use motion_compiler::{
+    compile_motion_bundle, cubic_bezier_linear_css, hash_rand, park_miller_lcg_order,
+    spring_ease_samples, MotionCompileRequest, MotionCompileResponse, MotionStageSpec,
+    ParametricFxOverride, SpringParams,
 };
 pub use oklch::{
     contrast_ratio_hex, evaluate_oklch_contrast_guard, hex_to_oklch, oklch_to_hex, OklchColor,
@@ -63,9 +74,10 @@ pub use patcher::{
 pub use project_sync_refactor::{
     atomic_write_file_rename, execute_project_sync, preview_project_sync, project_sync_mutex,
     AffectedScreenSummary, ExecuteProjectSyncInput, LockedSkipReason, NoopSpecCompilerHook,
-    PendingSyncChange, ProjectSyncError, ProjectSyncExecutionResult, ProjectSyncPreviewResult,
-    ProjectSyncScreenInput, RefactoredScreenOutput, SkippedLockedElement, SpecCompilerHook,
-    SpecSyncRouter, SyncChangeCategory, SyncPreviewItem,
+    PatternLibrarySyncUpdate, PendingSyncChange, ProjectSyncError, ProjectSyncExecutionResult,
+    ProjectSyncPreviewResult, ProjectSyncScreenInput, RefactoredScreenOutput, SkippedLockedElement,
+    SpecCompilerHook, SpecSyncRouter, SyncChangeCategory, SyncDecisionTier, SyncItemDecision,
+    SyncPreviewItem,
 };
 pub use reconcile::{reconcile_ff_ids, ReconcileReport, DEFAULT_RECONCILE_MIN_CONFIDENCE};
 pub use sketch_scanner::{

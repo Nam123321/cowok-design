@@ -37,21 +37,26 @@ describe("Story 04.5: State-Hydrated Live Preview, Option CSP-B CSPRNG Bridge & 
     fireEvent.keyDown(window, { key: "C" });
     expect(modeToggleBtn.getAttribute("aria-pressed")).toBe("false");
 
-    // All 4 uppercase SubState pills present and interactive
+    // All 4 uppercase SubState options work via compact dropdown
     for (const v of ["DEFAULT", "LOADING", "EMPTY", "ERROR"]) {
+      fireEvent.click(getByTestId("fixture-substate-dropdown"));
       const btn = getByTestId(`fixture-variant-${v}`);
       expect(btn.textContent).toBe(v);
       fireEvent.click(btn);
-      expect(btn.getAttribute("aria-pressed")).toBe("true");
+      expect(getByTestId("fixture-substate-dropdown").textContent).toContain(v);
     }
 
-    // Inline editor dirty_buffer lock guard
-    fireEvent.click(getByTestId("canvas-mode-inline-editor"));
+    // Inline editor dirty_buffer lock guard via overflow Xem HTML menu item
+    const openHtmlView = () => {
+      fireEvent.click(getByTestId("toolbar-more-actions-btn"));
+      fireEvent.click(getByTestId("overflow-edit-html-btn"));
+    };
+    openHtmlView();
     const textarea = getByTestId("inline-html-textarea") as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: "<main><h1>Modified HTML</h1></main>" } });
     expect(getByTestId("inline-html-dirty-badge")).toBeTruthy();
 
-    fireEvent.click(getByTestId("canvas-mode-inline-editor"));
+    openHtmlView();
     expect(getByTestId("dirty-buffer-guard-banner")).toBeTruthy();
     expect(getByTestId("inline-code-editor-panel")).toBeTruthy();
 
@@ -59,7 +64,7 @@ describe("Story 04.5: State-Hydrated Live Preview, Option CSP-B CSPRNG Bridge & 
     expect(queryByTestId("inline-code-editor-panel")).toBeNull();
 
     // Editing and clicking Apply closes inline editor immediately without getting trapped on dirty guard
-    fireEvent.click(getByTestId("canvas-mode-inline-editor"));
+    openHtmlView();
     fireEvent.change(getByTestId("inline-html-textarea"), { target: { value: "<main><h1>Applied HTML</h1></main>" } });
     fireEvent.click(getByTestId("apply-inline-html-btn"));
     expect(queryByTestId("inline-code-editor-panel")).toBeNull();
@@ -152,6 +157,7 @@ describe("Story 04.5: State-Hydrated Live Preview, Option CSP-B CSPRNG Bridge & 
       expect(closeSpy).toHaveBeenCalledTimes(2);
 
       // Sub-state change hydrates in place over the pooled MessagePort with bound epoch (LRU-5 avoids iframe reload)
+      fireEvent.click(getByTestId("fixture-substate-dropdown"));
       fireEvent.click(getByTestId("fixture-variant-LOADING"));
       expect(port1PostMessageSpy).toHaveBeenCalledWith(
         expect.objectContaining({

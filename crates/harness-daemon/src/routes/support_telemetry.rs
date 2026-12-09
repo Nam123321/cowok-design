@@ -1,6 +1,7 @@
 // @story 14.1
 // @implements AC-01, AC-02, AC-03, AC-04 (Daemon HTTP routes for /api/v1/support/tickets, /api/v1/telemetry/events, /api/v1/telemetry/preferences)
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use axum::{
     body::Bytes,
@@ -25,10 +26,10 @@ use crate::daemon_auth::{
 use crate::routes::DaemonAppState;
 use crate::support_edge::{
     create_support_ticket_for_tenant, enqueue_telemetry_event_for_tenant,
-    get_telemetry_preferences_for_tenant, list_support_tickets, read_support_ticket_attachment,
-    scrub_json_value, scrub_zero_pii, set_telemetry_preferences_for_tenant,
-    CreateSupportTicketInput, EnqueueTelemetryInput, LocalSupportTicketDto, SupportEdgeError,
-    TelemetryEnvOverride,
+    get_telemetry_preferences_for_tenant, list_support_tickets_for_tenant,
+    read_support_ticket_attachment_for_tenant, scrub_json_value, scrub_zero_pii,
+    set_telemetry_preferences_for_tenant, CreateSupportTicketInput, EnqueueTelemetryInput,
+    LocalSupportTicketDto, SupportEdgeError, TelemetryEnvOverride,
 };
 
 const MAX_SUPPORT_TICKET_BODY_BYTES: usize = 8 * 1024 * 1024;
@@ -252,15 +253,19 @@ pub async fn handle_list_support_tickets(
     legacy_ingress: Option<Extension<VerifiedLegacyIngress>>,
 ) -> Response {
     let request_id = extract_request_id(&headers);
-    if let Err(resp) =
-        extract_principal_strict(&headers, flow_principal, legacy_ingress, &request_id)
-    {
-        return resp;
-    }
+    let principal =
+        match extract_principal_strict(&headers, flow_principal, legacy_ingress, &request_id) {
+            Ok(p) => p,
+            Err(resp) => return resp,
+        };
 
     let pool = state.registry.pool().clone();
+    let tenant_id = principal.tenant_id;
     let limit = query.limit.clamp(1, 200);
-    let res = tokio::task::spawn_blocking(move || list_support_tickets(&pool, limit)).await;
+    let res = tokio::task::spawn_blocking(move || {
+        list_support_tickets_for_tenant(&pool, &tenant_id, limit)
+    })
+    .await;
     match res {
         Ok(Ok(tickets)) => json_ok(
             StatusCode::OK,
@@ -287,16 +292,18 @@ pub async fn handle_get_support_ticket_attachment(
     legacy_ingress: Option<Extension<VerifiedLegacyIngress>>,
 ) -> Response {
     let request_id = extract_request_id(&headers);
-    if let Err(resp) =
-        extract_principal_strict(&headers, flow_principal, legacy_ingress, &request_id)
-    {
-        return resp;
-    }
+    let principal =
+        match extract_principal_strict(&headers, flow_principal, legacy_ingress, &request_id) {
+            Ok(p) => p,
+            Err(resp) => return resp,
+        };
 
     let pool = state.registry.pool().clone();
-    let res =
-        tokio::task::spawn_blocking(move || read_support_ticket_attachment(&pool, &ticket_id))
-            .await;
+    let tenant_id = principal.tenant_id;
+    let res = tokio::task::spawn_blocking(move || {
+        read_support_ticket_attachment_for_tenant(&pool, &tenant_id, &ticket_id)
+    })
+    .await;
     match res {
         Ok(Ok(Some((bytes, content_type)))) => (
             StatusCode::OK,
@@ -559,6 +566,10 @@ const OFFICIAL_CATALOG_ENTITY_IDS: &[&str] = &[
     "motion-hyperframes",
     "3d-shader",
     "sprite-pixel",
+    "surface-shader-fx",
+    "parametric-motion-choreography",
+    "de-prep-media",
+    "surface-skins-oklch",
     "dashboard-design",
     "rea-upstream",
     "visual_qc",
@@ -583,6 +594,13 @@ const OFFICIAL_DESIGN_LESSON_SLUGS: &[&str] = &[
     "14-creative-direction-and-anti-template-craft",
     "15-combinatorial-brainstorming-and-kinetic-choreography",
     "16-tactile-microinteractions",
+    "17-cognitive-ux-laws-and-component-heuristics",
+    "18-parametric-motion-and-kinetic-type",
+    "19-webgl-canvas-shaders-and-media-prep",
+    "20-short-wide-viewport-and-backdrop-hygiene",
+    "21-python-raster-and-hybrid-media-pipeline",
+    "22-bounded-visual-design-loop-and-live-verify",
+    "23-two-tier-deliverable-specs-and-docx-intake",
 ];
 
 pub(crate) fn classify_visibility_bucket(entity_id: &str) -> &'static str {
@@ -652,18 +670,144 @@ pub(crate) fn increment_learn_cards_applied_count_nonblocking(
     let tid = tenant_id.to_string();
     let pid = project_id.to_string();
     let ids = card_ids.to_vec();
-    let _ = actor.try_enqueue_immediate(move |tx| {
-        for raw_id in ids {
-            let card_id = raw_id.strip_prefix("learn:").unwrap_or(&raw_id);
+    let event_drop_weight = ids.len().max(1) as u64;
+    if actor
+        .try_enqueue_immediate(move |tx| {
+            for raw_id in ids {
+                let card_id = raw_id.strip_prefix("learn:").unwrap_or(&raw_id);
+                tx.execute(
+                    "UPDATE knowledge_cards
+                     SET applied_count = applied_count + 1
+                     WHERE tenant_id = ?1 AND project_id = ?2 AND id = ?3 AND status = 'ACCEPTED'",
+                    params![tid, pid, card_id],
+                )?;
+            }
+            Ok(())
+        })
+        .is_err()
+    {
+        DROPPED_TELEMETRY_EVENTS.fetch_add(event_drop_weight, Ordering::Relaxed);
+    }
+}
+
+static DROPPED_TELEMETRY_EVENTS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(feature = "cloud-control-plane")]
+pub(crate) fn dropped_telemetry_events_count() -> u64 {
+    DROPPED_TELEMETRY_EVENTS.load(Ordering::Relaxed)
+}
+
+/// Deterministically scores whether a JIT-injected skill, lesson, or recipe produced observable
+/// grounding in the turn's synthesized output (`first_try_hit`, 1) vs remained unused (`injected_unused`, 0).
+pub fn classify_jit_skill_hit(
+    entity_id: &str,
+    output_text: &str,
+    explicitly_requested: bool,
+) -> (&'static str, i64) {
+    if explicitly_requested {
+        return ("first_try_hit", 1);
+    }
+    let out_low = output_text.to_ascii_lowercase();
+    if out_low.trim().len() < 40 {
+        return ("injected_unused", 0);
+    }
+    let id_low = entity_id.to_ascii_lowercase();
+    let grounded = if id_low.contains("shader") || id_low.contains("19-webgl") {
+        out_low.contains("webgl")
+            || out_low.contains("gl_")
+            || out_low.contains("<canvas")
+            || out_low.contains("requestanimationframe")
+            || out_low.contains("shader")
+    } else if id_low.contains("motion") || id_low.contains("08-web-motion") {
+        out_low.contains("transition")
+            || out_low.contains("transform")
+            || out_low.contains("@keyframes")
+            || out_low.contains("data-cowok-motion")
+            || out_low.contains("prefers-reduced-motion")
+    } else if id_low.contains("data-viz") || id_low.contains("11-dashboard") {
+        out_low.contains("<svg")
+            || out_low.contains("viewbox")
+            || out_low.contains("tabular-nums")
+            || out_low.contains("data-ff-role")
+            || out_low.contains("chart")
+    } else if id_low.contains("responsive")
+        || id_low.contains("a11y")
+        || id_low.contains("12-responsive")
+        || id_low.contains("20-short-wide")
+    {
+        out_low.contains("@media")
+            || out_low.contains("aria-")
+            || out_low.contains("100dvh")
+            || out_low.contains("box-sizing")
+            || out_low.contains("flex-wrap")
+    } else if id_low.contains("creative-direction") || id_low.contains("14-creative") {
+        out_low.contains("visual thesis")
+            || out_low.contains("craft_and_interaction")
+            || out_low.contains("data-surface")
+            || out_low.contains("backdrop-filter")
+            || out_low.contains("oklch(")
+            || out_low.contains("var(--")
+    } else if id_low.contains("craft-screen") || id_low.contains("stageshow") {
+        out_low.contains("<section")
+            || out_low.contains("<main")
+            || out_low.contains("data-slide-id")
+            || out_low.contains("<!doctype")
+    } else {
+        // Check token overlap for remaining skills/lessons/learn cards
+        let core = id_low
+            .trim_start_matches("learn:")
+            .trim_start_matches("plugin:")
+            .trim_start_matches("optional-pack:");
+        core.split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| w.len() >= 4)
+            .any(|tok| out_low.contains(tok))
+    };
+    if grounded {
+        ("first_try_hit", 1)
+    } else {
+        ("injected_unused", 0)
+    }
+}
+
+/// Non-blocking zero-PII daemon crash / operational failure recorder targeting `cloud_crash_groups`.
+pub fn record_daemon_crash_nonblocking(
+    pool: &SqlitePool,
+    fingerprint: &str,
+    signature: &str,
+    sanitized_detail: &str,
+) {
+    let Ok(actor) = shared_write_actor_for_pool(pool) else {
+        DROPPED_TELEMETRY_EVENTS.fetch_add(1, Ordering::Relaxed);
+        return;
+    };
+    let fp: String = fingerprint.chars().take(96).collect();
+    let sig: String = signature.chars().take(160).collect();
+    let detail: String = scrub_server_pii(sanitized_detail)
+        .0
+        .chars()
+        .take(360)
+        .collect();
+    let now_ms = Utc::now().timestamp_millis();
+    let app_ver = env!("CARGO_PKG_VERSION").to_string();
+    if actor
+        .try_enqueue_immediate(move |tx| {
             tx.execute(
-                "UPDATE knowledge_cards
-                 SET applied_count = applied_count + 1
-                 WHERE tenant_id = ?1 AND project_id = ?2 AND id = ?3 AND status = 'ACCEPTED'",
-                params![tid, pid, card_id],
+                "INSERT INTO cloud_crash_groups (
+                    fingerprint, app_version, error_signature, sample_stack_sanitized,
+                    occurrence_count, affected_installs, status, first_seen_at, last_seen_at
+                 ) VALUES (?1, ?2, ?3, ?4, 1, 1, 'open', ?5, ?5)
+                 ON CONFLICT(fingerprint) DO UPDATE SET
+                    occurrence_count = cloud_crash_groups.occurrence_count + 1,
+                    sample_stack_sanitized = excluded.sample_stack_sanitized,
+                    last_seen_at = excluded.last_seen_at",
+                params![fp, app_ver, sig, detail, now_ms],
             )?;
-        }
-        Ok(())
-    });
+            Ok(())
+        })
+        .is_err()
+    {
+        DROPPED_TELEMETRY_EVENTS.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// Non-blocking V39 harness telemetry writer routed strictly through `SqliteWriteActor`.
@@ -675,11 +819,13 @@ pub(crate) fn record_harness_usage_events_nonblocking(
     if events.is_empty() && session_diag.is_none() {
         return;
     }
+    let event_drop_weight = (events.len() + usize::from(session_diag.is_some())) as u64;
     let Ok(actor) = shared_write_actor_for_pool(pool) else {
+        DROPPED_TELEMETRY_EVENTS.fetch_add(event_drop_weight, Ordering::Relaxed);
         return;
     };
     let now_ms = Utc::now().timestamp_millis();
-    let _ = actor.try_enqueue_immediate(move |tx| {
+    if actor.try_enqueue_immediate(move |tx| {
         for ev in events {
             let pid = if ev.project_id.trim().is_empty() {
                 "__global__".to_string()
@@ -753,7 +899,9 @@ pub(crate) fn record_harness_usage_events_nonblocking(
             )?;
         }
         Ok(())
-    });
+    }).is_err() {
+        DROPPED_TELEMETRY_EVENTS.fetch_add(event_drop_weight, Ordering::Relaxed);
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1737,5 +1885,34 @@ pub async fn handle_submit_sanitized_ticket(
             None,
             request_id,
         ),
+    }
+}
+
+#[cfg(test)]
+mod visibility_catalog_tests {
+    use super::classify_visibility_bucket;
+
+    #[test]
+    fn built_in_design_craft_skills_and_lessons_classify_as_official_catalog() {
+        for official_id in [
+            "surface-shader-fx",
+            "parametric-motion-choreography",
+            "de-prep-media",
+            "surface-skins-oklch",
+            "creative-direction",
+            "21-python-raster-and-hybrid-media-pipeline",
+            "22-bounded-visual-design-loop-and-live-verify",
+            "23-two-tier-deliverable-specs-and-docx-intake",
+        ] {
+            assert_eq!(
+                classify_visibility_bucket(official_id),
+                "official_catalog",
+                "expected {official_id} to classify as official_catalog"
+            );
+        }
+        assert_eq!(
+            classify_visibility_bucket("org-private-custom-skill"),
+            "custom_private"
+        );
     }
 }

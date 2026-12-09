@@ -70,6 +70,11 @@ export const WorkspaceCanvasTabItemSchema = z.object({
   defaultLens: z.enum(["userflow", "slide-cms"]).optional(),
   filePath: z.string().max(MAX_TAB_FILEPATH_LEN).optional(),
   isClosable: z.boolean().optional(),
+  capsuleId: z.string().max(MAX_TAB_ID_LEN).optional(),
+  deliverableKind: z.enum(["app", "website", "deck"]).optional(),
+  deckId: z.string().max(MAX_TAB_ID_LEN).optional(),
+  blueprintRelpath: z.string().max(MAX_TAB_FILEPATH_LEN).optional(),
+  markdownContent: z.string().optional(),
 });
 export type WorkspaceCanvasTabItem = z.infer<typeof WorkspaceCanvasTabItemSchema>;
 

@@ -1,0 +1,778 @@
+{
+  "schemaVersion": "1.0",
+  "count": 23,
+  "lessons": [
+    {
+      "id": "01",
+      "slug": "01-standard-app-core-anatomy",
+      "file": "01-standard-app-core-anatomy.md",
+      "title": "Standard App Core Anatomy",
+      "description": "Baseline lifecycle screens (onboarding, auth, lists, detail, settings, 4 states) before detailed sketching.",
+      "phases": [
+        "L0",
+        "L1",
+        "L3"
+      ],
+      "agents": [
+        "flow-architect",
+        "ui-crafter"
+      ],
+      "triggers": [
+        "onboarding",
+        "auth",
+        "app anatomy",
+        "core screens",
+        "settings",
+        "4 states"
+      ],
+      "mandatoryForWaves": [
+        "wave-2b-app"
+      ],
+      "deliverableKinds": [
+        "app"
+      ],
+      "antiTriggers": [
+        "editorial",
+        "observatory",
+        "portfolio",
+        "museum",
+        "pitch deck"
+      ]
+    },
+    {
+      "id": "02",
+      "slug": "02-commercial-saas-and-monetization",
+      "file": "02-commercial-saas-and-monetization.md",
+      "title": "Commercial SaaS, Billing & Marketplace Surfaces",
+      "description": "Proactive SaaS, billing, tenant workspace, and marketplace surface discovery for commercial apps.",
+      "phases": [
+        "L0",
+        "L1"
+      ],
+      "agents": [
+        "flow-architect",
+        "ui-crafter"
+      ],
+      "triggers": [
+        "saas",
+        "billing",
+        "pricing",
+        "marketplace",
+        "tenant",
+        "subscription"
+      ],
+      "mandatoryForWaves": [],
+      "deliverableKinds": [
+        "app"
+      ],
+      "antiTriggers": [
+        "editorial",
+        "observatory",
+        "portfolio",
+        "museum",
+        "exhibition",
+        "architectural",
+        "art"
+      ]
+    },
+    {
+      "id": "03",
+      "slug": "03-distribution-and-platform-shells",
+      "file": "03-distribution-and-platform-shells.md",
+      "title": "Distribution & Platform Shells",
+      "description": "Platform shell, onboarding, and navigation architecture shaped by web, desktop, mobile, or CLI distribution.",
+      "phases": [
+        "L0",
+        "L1"
+      ],
+      "agents": [
+        "flow-architect",
+        "ui-crafter"
+      ],
+      "triggers": [
+        "platform shell",
+        "navigation",
+        "web",
+        "desktop",
+        "mobile",
+        "cli"
+      ],
+      "mandatoryForWaves": [],
+      "deliverableKinds": [
+        "app",
+        "website"
+      ],
+      "antiTriggers": [
+        "pitch deck",
+        "slide deck"
+      ]
+    },
+    {
+      "id": "04",
+      "slug": "04-e2e-flow-closure-and-overlays",
+      "file": "04-e2e-flow-closure-and-overlays.md",
+      "title": "E2E Flow Closure & Overlay Separation",
+      "description": "Multi-page E2E userflow graph rules with terminal leaf closure and popup or overlay node separation.",
+      "phases": [
+        "L1"
+      ],
+      "agents": [
+        "flow-architect",
+        "design-auditor"
+      ],
+      "triggers": [
+        "userflow",
+        "dag",
+        "leaf closure",
+        "modal",
+        "overlay",
+        "drawer"
+      ],
+      "mandatoryForWaves": [],
+      "deliverableKinds": [
+        "app",
+        "website"
+      ],
+      "antiTriggers": [
+        "pitch deck",
+        "slide deck"
+      ]
+    },
+    {
+      "id": "05",
+      "slug": "05-conversational-taste-and-tournament",
+      "file": "05-conversational-taste-and-tournament.md",
+      "title": "Conversational Taste Discovery & Design Tournament",
+      "description": "Two-beat conversational taste discovery leading into a 4-axis contrasting Design Tournament.",
+      "phases": [
+        "L2"
+      ],
+      "agents": [
+        "brand-stylist",
+        "design-orchestrator"
+      ],
+      "triggers": [
+        "taste",
+        "tournament",
+        "brand discovery",
+        "variant",
+        "direction"
+      ],
+      "mandatoryForWaves": [],
+      "deliverableKinds": [
+        "all"
+      ],
+      "antiTriggers": [
+        "sql schema",
+        "database migration"
+      ]
+    },
+    {
+      "id": "06",
+      "slug": "06-ux-patterns-and-navigation-coherence",
+      "file": "06-ux-patterns-and-navigation-coherence.md",
+      "title": "UX Patterns & Navigation Coherence",
+      "description": "Locking consistent cross-screen UX conventions for CRUD surfaces, modals, drawers, filters, and feedback.",
+      "phases": [
+        "L2",
+        "L3"
+      ],
+      "agents": [
+        "brand-stylist",
+        "ui-crafter"
+      ],
+      "triggers": [
+        "ux patterns",
+        "crud",
+        "filter",
+        "drawer",
+        "navigation",
+        "consistency"
+      ],
+      "mandatoryForWaves": [
+        "wave-2b-app"
+      ],
+      "deliverableKinds": [
+        "app"
+      ],
+      "antiTriggers": [
+        "editorial",
+        "observatory",
+        "pitch deck",
+        "museum"
+      ]
+    },
+    {
+      "id": "07",
+      "slug": "07-high-converting-landing-storytelling",
+      "file": "07-high-converting-landing-storytelling.md",
+      "title": "High-Converting Landing Storytelling & Anti-Slop",
+      "description": "High-converting landing page storytelling, design read framing, and anti-generic-template discipline.",
+      "phases": [
+        "L2",
+        "L3"
+      ],
+      "agents": [
+        "ui-crafter",
+        "creative-motion-agent"
+      ],
+      "triggers": [
+        "landing page",
+        "hero",
+        "storytelling",
+        "conversion",
+        "anti-slop"
+      ],
+      "mandatoryForWaves": [],
+      "deliverableKinds": [
+        "website"
+      ],
+      "antiTriggers": [
+        "pitch deck",
+        "slide deck",
+        "admin table",
+        "crud"
+      ]
+    },
+    {
+      "id": "08",
+      "slug": "08-web-motion-choreography-and-scroll",
+      "file": "08-web-motion-choreography-and-scroll.md",
+      "title": "Web Motion Choreography & Scroll Physics",
+      "description": "GPU-composited 60fps web motion curves, spring physics, and purposeful scroll choreography.",
+      "phases": [
+        "L2.5",
+        "L3"
+      ],
+      "agents": [
+        "creative-motion-agent",
+        "ui-crafter"
+      ],
+      "triggers": [
+        "scroll",
+        "motion",
+        "spring",
+        "60fps",
+        "choreography",
+        "gpu"
+      ],
+      "mandatoryForWaves": [],
+      "deliverableKinds": [
+        "website",
+        "app"
+      ],
+      "antiTriggers": [
+        "pitch deck",
+        "static table"
+      ]
+    },
+    {
+      "id": "09",
+      "slug": "09-visual-signatures-svg-canvas-3d",
+      "file": "09-visual-signatures-svg-canvas-3d.md",
+      "title": "Visual Signatures: SVG Beams, Film Grain, Canvas & 3D",
+      "description": "Studio visual depth using animated SVG data beams, SVG noise filters, CSS grids, and lightweight 3D.",
+      "phases": [
+        "L2.5",
+        "L3"
+      ],
+      "agents": [
+        "creative-motion-agent",
+        "ui-crafter"
+      ],
+      "triggers": [
+        "svg beam",
+        "noise",
+        "grain",
+        "canvas",
+        "3d",
+        "visual depth"
+      ],
+      "mandatoryForWaves": [],
+      "deliverableKinds": [
+        "all"
+      ],
+      "antiTriggers": [
+        "crud",
+        "login form"
+      ]
+    },
+    {
+      "id": "10",
+      "slug": "10-typography-color-and-spatial-rhythm",
+      "file": "10-typography-color-and-spatial-rhythm.md",
+      "title": "Typography, OKLCH Color & Spatial Rhythm",
+      "description": "Expressive multi-role typography pairings, OKLCH color contrast, and balanced spatial rhythm.",
+      "phases": [
+        "L2",
+        "L3"
+      ],
+      "agents": [
+        "brand-stylist",
+        "ui-crafter"
+      ],
+      "triggers": [
+        "typography",
+        "oklch",
+        "color",
+        "contrast",
+        "spacing",
+        "rhythm"
+      ],
+      "mandatoryForWaves": [],
+      "deliverableKinds": [
+        "all"
+      ],
+      "antiTriggers": []
+    },
+    {
+      "id": "11",
+      "slug": "11-dashboard-and-data-viz-storytelling",
+      "file": "11-dashboard-and-data-viz-storytelling.md",
+      "title": "Dashboard & Data-Viz Storytelling",
+      "description": "Three-second executive dashboard scannability with tabular metric lines and focused data stories.",
+      "phases": [
+        "L3"
+      ],
+      "agents": [
+        "ui-crafter"
+      ],
+      "triggers": [
+        "dashboard",
+        "kpi",
+        "chart",
+        "data viz",
+        "tabular",
+        "telemetry",
+        "bieu do",
+        "so lieu",
+        "doanh thu"
+      ],
+      "mandatoryForWaves": [
+        "wave-2b-app"
+      ],
+      "deliverableKinds": [
+        "all"
+      ],
+      "antiTriggers": [
+        "login form",
+        "auth screen"
+      ]
+    },
+    {
+      "id": "12",
+      "slug": "12-responsive-a11y-and-complete-handoff",
+      "file": "12-responsive-a11y-and-complete-handoff.md",
+      "title": "Responsive 390..1440, Accessibility & Complete Handoff",
+      "description": "Zero-horizontal-overflow responsive breakpoints (390px to 1440px), accessibility, and handoff checks.",
+      "phases": [
+        "L3",
+        "L4"
+      ],
+      "agents": [
+        "design-auditor",
+        "ui-crafter"
+      ],
+      "triggers": [
+        "responsive",
+        "a11y",
+        "wcag",
+        "overflow",
+        "390px",
+        "handoff"
+      ],
+      "mandatoryForWaves": [
+        "wave-3-audit"
+      ],
+      "deliverableKinds": [
+        "all"
+      ],
+      "antiTriggers": []
+    },
+    {
+      "id": "13",
+      "slug": "13-generative-ui-and-interactive-proof",
+      "file": "13-generative-ui-and-interactive-proof.md",
+      "title": "Generative UI & Interactive Execution Proof",
+      "description": "Show-and-play interactive micro-sandboxes and live visual proof instead of static text walls.",
+      "phases": [
+        "L3",
+        "L4"
+      ],
+      "agents": [
+        "ui-crafter",
+        "design-auditor"
+      ],
+      "triggers": [
+        "genui",
+        "interactive proof",
+        "sandbox",
+        "live motion",
+        "qc"
+      ],
+      "mandatoryForWaves": [
+        "wave-3-audit"
+      ],
+      "deliverableKinds": [
+        "all"
+      ],
+      "antiTriggers": []
+    },
+    {
+      "id": "14",
+      "slug": "14-creative-direction-and-anti-template-craft",
+      "file": "14-creative-direction-and-anti-template-craft.md",
+      "title": "Creative Direction & Anti-Template Craft",
+      "description": "Format-matched opening compositions and unmistakable visual direction breaking generic 50/50 templates.",
+      "phases": [
+        "L2",
+        "L2.5"
+      ],
+      "agents": [
+        "brand-stylist",
+        "creative-motion-agent"
+      ],
+      "triggers": [
+        "creative direction",
+        "anti-template",
+        "composition",
+        "opening",
+        "visual direction",
+        "editorial",
+        "portfolio",
+        "exhibition",
+        "museum",
+        "showcase"
+      ],
+      "mandatoryForWaves": [
+        "wave-1"
+      ],
+      "deliverableKinds": [
+        "all"
+      ],
+      "antiTriggers": [
+        "crud admin"
+      ]
+    },
+    {
+      "id": "15",
+      "slug": "15-combinatorial-brainstorming-and-kinetic-choreography",
+      "file": "15-combinatorial-brainstorming-and-kinetic-choreography.md",
+      "title": "Combinatorial Brainstorming & Kinetic Choreography",
+      "description": "Four contrasting creative lanes anchored to the brief paired with bounded kinetic choreography.",
+      "phases": [
+        "L2",
+        "L2.5"
+      ],
+      "agents": [
+        "brand-stylist",
+        "creative-motion-agent"
+      ],
+      "triggers": [
+        "brainstorming",
+        "creative lanes",
+        "kinetic",
+        "choreography",
+        "spine"
+      ],
+      "mandatoryForWaves": [
+        "wave-1"
+      ],
+      "deliverableKinds": [
+        "all"
+      ],
+      "antiTriggers": [
+        "crud admin"
+      ]
+    },
+    {
+      "id": "16",
+      "slug": "16-tactile-microinteractions",
+      "file": "16-tactile-microinteractions.md",
+      "title": "Tactile Micro-Interactions & Physics",
+      "description": "Clean-room MIT micro-interaction physics, 120-480ms durations, 1.85px icon cues, and reduced-motion guards.",
+      "phases": [
+        "L2.5",
+        "L3"
+      ],
+      "agents": [
+        "creative-motion-agent",
+        "ui-crafter"
+      ],
+      "triggers": [
+        "tactile",
+        "microinteraction",
+        "press",
+        "hover",
+        "reduced-motion",
+        "spring"
+      ],
+      "mandatoryForWaves": [
+        "wave-1",
+        "wave-2a-web",
+        "wave-2b-app"
+      ],
+      "deliverableKinds": [
+        "all"
+      ],
+      "antiTriggers": []
+    },
+    {
+      "id": "17",
+      "slug": "17-cognitive-ux-laws-and-component-heuristics",
+      "file": "17-cognitive-ux-laws-and-component-heuristics.md",
+      "title": "Cognitive UX Laws & Component Heuristics",
+      "description": "Clean-room cognitive HCI heuristics mapping 15 UI component types to quantitative thresholds (Fitts, Hick/Miller, Doherty, Gestalt, Peak-End, Postel, Tesler).",
+      "phases": [
+        "L1",
+        "L3"
+      ],
+      "agents": [
+        "ui-crafter",
+        "flow-architect"
+      ],
+      "triggers": [
+        "fitts",
+        "hick",
+        "miller",
+        "doherty",
+        "gestalt",
+        "heuristics",
+        "cognitive ux"
+      ],
+      "mandatoryForWaves": [
+        "wave-2a-web",
+        "wave-2b-app"
+      ],
+      "deliverableKinds": [
+        "app",
+        "website"
+      ],
+      "antiTriggers": [
+        "pitch deck"
+      ]
+    },
+    {
+      "id": "18",
+      "slug": "18-parametric-motion-and-kinetic-type",
+      "file": "18-parametric-motion-and-kinetic-type.md",
+      "title": "Parametric Motion, Kinetic Typography & Font/Backdrop Safety",
+      "description": "Font-load gating, grapheme-safe splitting, clearProps filter safety, 1-rAF scroll, and Python curve LUT synthesis for 60fps motion.",
+      "phases": [
+        "L2",
+        "L2.5",
+        "L3",
+        "L4"
+      ],
+      "agents": [
+        "brand-stylist",
+        "creative-motion-agent",
+        "ui-crafter",
+        "design-auditor"
+      ],
+      "triggers": [
+        "parametric motion",
+        "kinetic type",
+        "font-load",
+        "backdrop",
+        "waapi",
+        "flip"
+      ],
+      "mandatoryForWaves": [
+        "wave-1",
+        "wave-2a-web",
+        "wave-2c-deck",
+        "wave-3-audit"
+      ],
+      "deliverableKinds": [
+        "all"
+      ],
+      "antiTriggers": [
+        "crud table"
+      ]
+    },
+    {
+      "id": "19",
+      "slug": "19-webgl-canvas-shaders-and-media-prep",
+      "file": "19-webgl-canvas-shaders-and-media-prep.md",
+      "title": "WebGL, Canvas 2D, Procedural 3D & Offline Asset Prep",
+      "description": "4-tier medium selection, Canvas 2D destination-out half-res fog, shared WebGL <=2 pooling, StrictMode cleanup, and offline prep.",
+      "phases": [
+        "L2",
+        "L2.5",
+        "L3"
+      ],
+      "agents": [
+        "brand-stylist",
+        "creative-motion-agent",
+        "ui-crafter"
+      ],
+      "triggers": [
+        "webgl",
+        "canvas2d",
+        "shader",
+        "glsl",
+        "particles",
+        "particle",
+        "ambient",
+        "optics",
+        "refraction",
+        "frost",
+        "blur",
+        "glassmorphism",
+        "3d"
+      ],
+      "mandatoryForWaves": [
+        "wave-1"
+      ],
+      "deliverableKinds": [
+        "all"
+      ],
+      "antiTriggers": [
+        "crud",
+        "admin table",
+        "invoice list",
+        "login form"
+      ]
+    },
+    {
+      "id": "20",
+      "slug": "20-short-wide-viewport-and-backdrop-hygiene",
+      "file": "20-short-wide-viewport-and-backdrop-hygiene.md",
+      "title": "Cinematic Pacing, 6-Viewport Fluid Scaling & Build-Order Hygiene",
+      "description": "Cinematic pacing split, fluid --u/--cu scaling across 6 viewports incl. 1280x720 and foldables, Static-Visible-First order, and hygiene.",
+      "phases": [
+        "L2",
+        "L2.5",
+        "L3",
+        "L4"
+      ],
+      "agents": [
+        "brand-stylist",
+        "creative-motion-agent",
+        "ui-crafter",
+        "design-auditor"
+      ],
+      "triggers": [
+        "16:9",
+        "short-wide",
+        "1280x720",
+        "viewport",
+        "pacing",
+        "fluid scale",
+        "backdrop",
+        "full-bleed",
+        "hero",
+        "390px",
+        "mobile",
+        "website"
+      ],
+      "mandatoryForWaves": [
+        "wave-1",
+        "wave-2a-web",
+        "wave-2c-deck",
+        "wave-3-audit"
+      ],
+      "deliverableKinds": [
+        "all"
+      ],
+      "antiTriggers": []
+    },
+    {
+      "id": "21",
+      "slug": "21-python-raster-and-hybrid-media-pipeline",
+      "file": "21-python-raster-and-hybrid-media-pipeline.md",
+      "title": "Python Raster & Hybrid Media Pipeline (L2.4 Intake Gate)",
+      "description": "L2.4 HITL Media Asset Intake Gate, media-manifest.json focal anchors, Python Pillow/numpy prep, and photorealism boundary.",
+      "phases": [
+        "L2.4",
+        "L2.5",
+        "L3"
+      ],
+      "agents": [
+        "creative-motion-agent",
+        "ui-crafter"
+      ],
+      "triggers": [
+        "media intake",
+        "prep-media",
+        "media-manifest",
+        "focalAnchor",
+        "photorealism",
+        "python raster"
+      ],
+      "mandatoryForWaves": [],
+      "deliverableKinds": [
+        "all"
+      ],
+      "antiTriggers": [
+        "crud table"
+      ]
+    },
+    {
+      "id": "22",
+      "slug": "22-bounded-visual-design-loop-and-live-verify",
+      "file": "22-bounded-visual-design-loop-and-live-verify.md",
+      "title": "Bounded Visual Design Loop & Harness-Native Live Verify",
+      "description": "Harness-native live verify precedence, detect-3d/serve-preview loopback, forensic QC gates, and bounded L3<->L4 design loop.",
+      "phases": [
+        "L3",
+        "L4"
+      ],
+      "agents": [
+        "ui-crafter",
+        "design-auditor",
+        "design-orchestrator"
+      ],
+      "triggers": [
+        "design-loop",
+        "serve-preview",
+        "detect-3d",
+        "live verify",
+        "shannon entropy",
+        "regression"
+      ],
+      "mandatoryForWaves": [],
+      "deliverableKinds": [
+        "all"
+      ],
+      "antiTriggers": []
+    },
+    {
+      "id": "23",
+      "slug": "23-two-tier-deliverable-specs-and-docx-intake",
+      "file": "23-two-tier-deliverable-specs-and-docx-intake.md",
+      "title": "Two-Tier Living Specs (4+5), Deliverable Capsules & .docx Intake",
+      "description": "2-tier 4+5 Living Specs, Deliverable Capsules, .docx intake, NEW_DELIVERABLE routing, and PATTERN_LIBRARY Zero Auto-Promote.",
+      "phases": [
+        "L0",
+        "L1",
+        "L2.5",
+        "L3",
+        "L4"
+      ],
+      "agents": [
+        "design-orchestrator",
+        "flow-architect",
+        "brand-stylist",
+        "creative-motion-agent",
+        "ui-crafter",
+        "design-auditor"
+      ],
+      "triggers": [
+        "two-tier",
+        "deliverable capsule",
+        "new deliverable",
+        "docx",
+        "blueprint",
+        "pattern library",
+        "zero auto-promote"
+      ],
+      "mandatoryForWaves": [],
+      "deliverableKinds": [
+        "all"
+      ],
+      "antiTriggers": []
+    }
+  ]
+}

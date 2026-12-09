@@ -19,6 +19,7 @@ import {
 
 const SLIDE_VIEWPORT_PX = 1920;
 const DESKTOP_VIEWPORT_PX = 1440;
+const SHORT_WIDE_VIEWPORT_PX = 1280;
 const LAPTOP_VIEWPORT_PX = 1024;
 const TABLET_VIEWPORT_PX = 768;
 const MOBILE_VIEWPORT_PX = 390;
@@ -37,6 +38,7 @@ export interface UseVisualQcControllerParams {
   html: string;
   constraintsJson?: string;
   fixtureRef?: string;
+  sessionId?: string;
   flowNodes?: FlowAuditNode[];
   flowEdges?: FlowAuditEdge[];
   onHtmlPatched?: (nextHtml: string) => void;
@@ -70,7 +72,13 @@ export interface VisualQcControllerState {
 
 function defaultViewportsForKind(kind: QcTargetKind): number[] {
   if (kind === "PRESENTATION_SLIDE") return [SLIDE_VIEWPORT_PX];
-  return [DESKTOP_VIEWPORT_PX, LAPTOP_VIEWPORT_PX, TABLET_VIEWPORT_PX, MOBILE_VIEWPORT_PX];
+  return [
+    DESKTOP_VIEWPORT_PX,
+    SHORT_WIDE_VIEWPORT_PX,
+    LAPTOP_VIEWPORT_PX,
+    TABLET_VIEWPORT_PX,
+    MOBILE_VIEWPORT_PX,
+  ];
 }
 
 function extractErrorMessage(err: unknown, fallback: string): string {
@@ -146,6 +154,7 @@ function useRunQcAction(args: {
           constraintsJson: args.params.constraintsJson ?? "{}",
           viewports: defaultViewportsForKind(args.targetKind),
           fixtureRef: args.params.fixtureRef ?? "default",
+          ...(args.params.sessionId ? { sessionId: args.params.sessionId } : {}),
           flowNodes: args.params.flowNodes ?? [],
           flowEdges: args.params.flowEdges ?? [],
           forceRefresh: opts?.forceRefresh ?? false,

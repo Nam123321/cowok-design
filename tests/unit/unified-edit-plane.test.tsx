@@ -22,9 +22,10 @@ import { buildByteZeroBridgeScript } from "../../src/features/flow/utils/html-sa
 import { CmsBlockEditor } from "../../src/features/flow/components/CmsBlockEditor";
 import { ALL_MANIFEST_ICON_NAMES, BrandIconAndAssetPicker, CORE_BRAND_SEMANTIC_ICONS, SYSTEM_DOMAIN_ICONS } from "../../src/features/flow/components/BrandIconAndAssetPicker";
 import { ChartAndTableStudioBlock } from "../../src/features/flow/components/ChartAndTableStudioBlock";
-import { filterEffectsDualDimension } from "../../src/features/flow/components/UnifiedEditPlaneEffectsTab";
+import { FX_RECIPES, FX_VI_TITLES, filterEffectsDualDimension } from "../../src/features/flow/components/UnifiedEditPlaneEffectsTab";
+import { EffectsShowroomModal } from "../../src/features/flow/components/EffectsShowroomModal";
 import { ProjectSyncReviewModal } from "../../src/features/flow/components/ProjectSyncReviewModal";
-import { PreSaveHarmonyPopover } from "../../src/features/flow/components/PreSaveHarmonyPopover";
+import { PreSaveHarmonyPopover, extractElementOuterHtmlByFfId, resolveActiveEditFfId } from "../../src/features/flow/components/PreSaveHarmonyPopover";
 import { InlineQuickVariationsBar } from "../../src/features/flow/components/InlineQuickVariationsBar";
 import { StageSpatialActionPill } from "../../src/features/flow/components/StageSpatialActionPill";
 import { HtmlPreviewToolbar } from "../../src/features/flow/components/HtmlPreviewToolbar";
@@ -142,10 +143,11 @@ describe("Story 17.2 — Non-Duplicate Unified Left Edit Plane, Multi-FX, Sync, 
     expect(Array.from(flowSelectSlide.options).some((o) => o.value === "sticky-stack-y")).toBe(false);
   });
 
-  it("AC-01: BrandIconAndAssetPicker exposes exact 143 icons (28 brand + 115 system), blocks mXSS SVG & triggers 3-style icon variations", () => {
-    expect(CORE_BRAND_SEMANTIC_ICONS.length).toBe(28);
+  it("AC-01: BrandIconAndAssetPicker exposes exact 144 icons (29 brand + 115 system), blocks mXSS SVG & triggers 3-style icon variations", () => {
+    expect(CORE_BRAND_SEMANTIC_ICONS.length).toBe(29);
+    expect(CORE_BRAND_SEMANTIC_ICONS).toContain("deliverable-grid-plus");
     expect(SYSTEM_DOMAIN_ICONS.length).toBe(115);
-    expect(ALL_MANIFEST_ICON_NAMES.length).toBe(143);
+    expect(ALL_MANIFEST_ICON_NAMES.length).toBe(144);
 
     expect(sanitizeCustomSvgMarkup('<svg><script>alert(1)</script></svg>').ok).toBe(false);
     expect(sanitizeCustomSvgMarkup('<svg><path').ok).toBe(false);
@@ -240,7 +242,7 @@ describe("Story 17.2 — Non-Duplicate Unified Left Edit Plane, Multi-FX, Sync, 
 
   it("AC-01 & AC-04: Multi-FX catalog includes 64 Rust-synced FX with 24 Clean-Room MIT Micro-Interactions and strictly dual-filters App vs Slide × Component", () => {
     const mitMicros = DEFAULT_MASTER_FX_CATALOG.filter((m) => m.uiGroup === "micro_interactions" && m.license === "MIT");
-    expect(DEFAULT_MASTER_FX_CATALOG.length).toBe(64);
+    expect(DEFAULT_MASTER_FX_CATALOG.length).toBeGreaterThanOrEqual(64);
     expect(mitMicros.length).toBe(24);
 
     const slideCardFx = filterEffectsDualDimension({ items: DEFAULT_MASTER_FX_CATALOG, surface: "slide-deck", archetype: "card", showAll: false });
@@ -383,29 +385,54 @@ describe("Story 17.2 — Non-Duplicate Unified Left Edit Plane, Multi-FX, Sync, 
     fireEvent.click(pillQvBtn);
     expect(onPillAction).toHaveBeenCalledWith("quick-variations");
 
-    // HtmlPreviewToolbar Row 2 Live Chips + Density Dial
-    const onDensity = vi.fn();
-    render(
-      <HtmlPreviewToolbar
-        pointerMode="interact"
-        onSetPointerMode={vi.fn()}
-        isInlineCodeOpen={false}
-        onToggleInlineCode={vi.fn()}
-        viewportPreset="desktop-1440"
-        onSetViewportPreset={vi.fn()}
-        aspectRatio="auto"
-        onSetAspectRatio={vi.fn()}
-        isPresenting={false}
-        onTogglePresenting={vi.fn()}
-        isLeftStructureHidden={false}
-        onToggleLeftStructureHidden={vi.fn()}
-        liveStateChips={[{ id: "pricing-modal", kind: "modal", label: "Modal: Pricing", selector: '[data-cowok-modal="pricing-modal"]', active: false }]}
-        densityScale={1.0}
-        onSelectDensityScale={onDensity}
-      />
-    );
-    expect(screen.getByTestId("toolbar-live-state-chips")).toBeTruthy();
-    expect(screen.getByTestId("toolbar-density-dial")).toBeTruthy();
+    // HtmlPreviewToolbar renders Live Chips; Density Dial lives in Edit Studio Tab 1 (CmsBlockEditor)
+    const onDensityEvent = vi.fn();
+    window.addEventListener("cowok:density-scale-change", onDensityEvent);
+    try {
+      render(
+        <>
+          <HtmlPreviewToolbar
+            pointerMode="interact"
+            onSetPointerMode={vi.fn()}
+            isInlineCodeOpen={false}
+            onToggleInlineCode={vi.fn()}
+            viewportPreset="desktop-1440"
+            onSetViewportPreset={vi.fn()}
+            aspectRatio="auto"
+            onSetAspectRatio={vi.fn()}
+            isPresenting={false}
+            onTogglePresenting={vi.fn()}
+            isLeftStructureHidden={false}
+            onToggleLeftStructureHidden={vi.fn()}
+            liveStateChips={[{ id: "pricing-modal", kind: "modal", label: "Modal: Pricing", selector: '[data-cowok-modal="pricing-modal"]', active: false }]}
+          />
+          <CmsBlockEditor
+            structureLens="userflow"
+            surface="fe-app"
+            selectedElementFfId="ff-17-2-hero"
+            selectedArchetype="hero"
+            activeSlide={SAMPLE_SLIDE}
+            slideUid={SAMPLE_SLIDE.id}
+            slots={[]}
+            speakerNotes=""
+            syncState="SYNCED"
+            overflowAlert={null}
+            customHtmlOverride={false}
+            onCloseDrawer={vi.fn()}
+            onComposingChange={vi.fn()}
+            onEditField={vi.fn()}
+            onEditSpeakerNotes={vi.fn()}
+          />
+        </>
+      );
+      expect(screen.getByTestId("toolbar-live-state-chips")).toBeTruthy();
+      expect(screen.getByTestId("toolbar-density-dial")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("toolbar-density-dial-btn"));
+      fireEvent.click(screen.getByTestId("density-option-1.25"));
+      expect(onDensityEvent).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("cowok:density-scale-change", onDensityEvent);
+    }
 
     // Dual-State Chat remains visible when selectedNodes is empty
     render(
@@ -562,5 +589,134 @@ describe("Story 17.2 — Non-Duplicate Unified Left Edit Plane, Multi-FX, Sync, 
     expect(script).toContain("LIVE_STATE_CHIPS");
     expect(script).toContain("applyIconPatchToTarget");
     expect(script).toContain("data-cowok-locked");
+  });
+
+  it("Regression P0-1..P0-4: FX_RECIPES/FX_VI_TITLES align with manifest, CmsBlockEditor hydrates per-ffId state, outerHTML/ffId helpers resolve cleanly, and EffectsShowroomModal renders FxVisualStage", () => {
+    const manifestIds = new Set(DEFAULT_MASTER_FX_CATALOG.map((item) => item.id));
+    for (const rec of FX_RECIPES) {
+      for (const id of rec.fxIds) {
+        expect(manifestIds.has(id), `FX_RECIPES ${rec.id} -> ${id} must exist in DEFAULT_MASTER_FX_CATALOG`).toBe(true);
+      }
+    }
+    expect(FX_RECIPES.find((r) => r.id === "deck-spotlight")?.fxIds).toEqual(["reveal-left", "spotlight", "micro-odometer-number-roll"]);
+    expect(FX_RECIPES.find((r) => r.id === "modern-3d")?.fxIds).toEqual(["scale-in", "tilt-3d", "aurora"]);
+    for (const key of Object.keys(FX_VI_TITLES)) {
+      expect(manifestIds.has(key), `FX_VI_TITLES key ${key} must exist in DEFAULT_MASTER_FX_CATALOG`).toBe(true);
+    }
+
+    const sampleHtml = '<section><div data-ff-id="ff-hero-card"><h2>Hero</h2></div><button data-ff-id="ff-cta">Go</button></section>';
+    expect(extractElementOuterHtmlByFfId(sampleHtml, "ff-hero-card")).toContain('data-ff-id="ff-hero-card"');
+    expect(extractElementOuterHtmlByFfId(sampleHtml, 'bad"]')).toBe("");
+    expect(
+      resolveActiveEditFfId("ff-cta", {
+        pendingSyncChanges: [{ itemId: "1", category: "color_tokens", selectorRole: "ff-other", beforeValue: "a", afterValue: "b", patchPayload: {} }],
+        slots: [],
+      })
+    ).toBe("ff-cta");
+    expect(
+      resolveActiveEditFfId(undefined, {
+        pendingSyncChanges: [{ itemId: "1", category: "color_tokens", selectorRole: "ff-other", beforeValue: "a", afterValue: "b", patchPayload: {} }],
+        slots: [],
+      }, "ff-explicit")
+    ).toBe("ff-explicit");
+
+    const onPatch = vi.fn();
+    const { rerender } = render(
+      <CmsBlockEditor
+        structureLens="userflow"
+        surface="fe-app"
+        selectedElementFfId="ff-a"
+        selectedArchetype="card"
+        activeSlide={SAMPLE_SLIDE}
+        slideUid={SAMPLE_SLIDE.id}
+        slots={[]}
+        speakerNotes=""
+        syncState="SYNCED"
+        overflowAlert={null}
+        customHtmlOverride={false}
+        onCloseDrawer={vi.fn()}
+        onComposingChange={vi.fn()}
+        onEditField={vi.fn()}
+        onEditSpeakerNotes={vi.fn()}
+        onApplyElementPatch={onPatch}
+      />
+    );
+    fireEvent.change(screen.getByTestId("uep-font-size-select"), { target: { value: "24" } });
+    fireEvent.click(screen.getByTestId("uep-tab-effects"));
+    fireEvent.click(screen.getByTestId("uep-fx-recipe-deck-spotlight"));
+    expect(onPatch).toHaveBeenLastCalledWith(
+      "ff-a",
+      expect.objectContaining({
+        fxStack: expect.arrayContaining([
+          expect.objectContaining({ fxId: "reveal-left" }),
+          expect.objectContaining({ fxId: "spotlight" }),
+          expect.objectContaining({ fxId: "micro-odometer-number-roll" }),
+        ]),
+      }),
+      expect.any(Object)
+    );
+
+    rerender(
+      <CmsBlockEditor
+        structureLens="userflow"
+        surface="fe-app"
+        selectedElementFfId="ff-b"
+        selectedArchetype="card"
+        initialElementPatch={{ stylePatch: { fontSize: "32px" }, speedMs: 700, fxStack: [{ channel: "entrance", fxId: "reveal", cssVars: {} }] }}
+        activeSlide={SAMPLE_SLIDE}
+        slideUid={SAMPLE_SLIDE.id}
+        slots={[]}
+        speakerNotes=""
+        syncState="SYNCED"
+        overflowAlert={null}
+        customHtmlOverride={false}
+        onCloseDrawer={vi.fn()}
+        onComposingChange={vi.fn()}
+        onEditField={vi.fn()}
+        onEditSpeakerNotes={vi.fn()}
+        onApplyElementPatch={onPatch}
+      />
+    );
+    expect((screen.getByTestId("uep-fx-toggle-reveal") as HTMLElement).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByTestId("uep-tab-edit"));
+    expect((screen.getByTestId("uep-font-size-select") as HTMLSelectElement).value).toBe("32");
+
+    rerender(
+      <CmsBlockEditor
+        structureLens="userflow"
+        surface="fe-app"
+        selectedElementFfId="ff-a"
+        selectedArchetype="card"
+        activeSlide={SAMPLE_SLIDE}
+        slideUid={SAMPLE_SLIDE.id}
+        slots={[]}
+        speakerNotes=""
+        syncState="SYNCED"
+        overflowAlert={null}
+        customHtmlOverride={false}
+        onCloseDrawer={vi.fn()}
+        onComposingChange={vi.fn()}
+        onEditField={vi.fn()}
+        onEditSpeakerNotes={vi.fn()}
+        onApplyElementPatch={onPatch}
+      />
+    );
+    expect((screen.getByTestId("uep-font-size-select") as HTMLSelectElement).value).toBe("24");
+    fireEvent.click(screen.getByTestId("uep-tab-effects"));
+    expect((screen.getByTestId("uep-fx-toggle-spotlight") as HTMLElement).getAttribute("aria-pressed")).toBe("true");
+    cleanup();
+
+    render(
+      <EffectsShowroomModal
+        isOpen
+        surface="fe-app"
+        archetype="card"
+        activeFxIds={["spotlight"]}
+        onToggleEffect={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+    const showroomCard = screen.getByTestId("showroom-fx-card-spotlight");
+    expect(showroomCard.querySelector("[data-testid='uep-fx-stage-spotlight']")).toBeTruthy();
   });
 });

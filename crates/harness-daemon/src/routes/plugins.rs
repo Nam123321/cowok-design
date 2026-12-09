@@ -28,6 +28,7 @@ use plugin_host::{
     StorageConstraintError, StorageConstraintTarget, TriangleLinter, VideoIntakeProcessor,
     WorkspaceRole, MAX_LEARN_PROMPT_TOKENS,
 };
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use spec_registry::plugin_store::{
@@ -2638,6 +2639,10 @@ pub fn compile_skill_prompt_bundle_for_principal_sync(
             project_id,
             &learn_pack.card_ids,
         );
+        let staged_catalog_tokens = staged_items
+            .iter()
+            .map(|(m, _)| domain::token_budget::count_exact_bpe_tokens(&m.description))
+            .sum::<usize>() as i64;
         let events: Vec<super::support_telemetry::HarnessUsageEventInput> = learn_pack
             .card_ids
             .iter()
@@ -2654,11 +2659,11 @@ pub fn compile_skill_prompt_bundle_for_principal_sync(
                     jit_hit_kind: "first_try_hit".to_string(),
                     applied_to_output: 1,
                     tokens_in: if idx == 0 {
-                        learn_pack.total_tokens as i64
+                        (learn_pack.total_tokens as i64).max(1)
                     } else {
                         0
                     },
-                    tokens_out: 0,
+                    tokens_out: if idx == 0 { staged_catalog_tokens } else { 0 },
                     cached_tokens: 0,
                     latency_ms: 0,
                 },
@@ -3657,6 +3662,39 @@ fn capability_forbidden_response(err: &plugin_host::CapabilityDenied) -> Respons
         .into_response()
 }
 
+fn verify_workspace_belongs_to_tenant(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    workspace_id: &str,
+) -> Result<String, Response> {
+    if workspace_id == "default" {
+        return Ok("default".to_string());
+    }
+    let found: Option<(String, String)> = conn
+        .query_row(
+            "SELECT id, tenant_id FROM projects WHERE (id = ?1 OR slug = ?1) AND trash_deleted_at IS NULL LIMIT 1",
+            rusqlite::params![workspace_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+    let Some((resolved_id, owner_tenant)) = found else {
+        return Err(err_resp(
+            StatusCode::NOT_FOUND,
+            "WORKSPACE_NOT_FOUND",
+            format!("Workspace '{workspace_id}' not found"),
+        ));
+    };
+    if owner_tenant.trim() != tenant_id.trim() {
+        return Err(err_resp(
+            StatusCode::FORBIDDEN,
+            "WORKSPACE_TENANT_MISMATCH",
+            "Cross-tenant workspace access forbidden",
+        ));
+    }
+    Ok(resolved_id)
+}
+
 /// `GET /api/v1/plugins/effective-state`:
 /// Returns unified `V41 effective_plugin_states` rows merged with 4-Gate `CapabilityEnforcer`
 /// authorization decisions. Strictly derives principal role, license tier, and scoped leases
@@ -3750,6 +3788,8 @@ pub async fn handle_get_effective_plugin_state(
             .connection()
             .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
 
+        let workspace_id = verify_workspace_belongs_to_tenant(&conn, &tenant_id, &workspace_id)?;
+
         let auth_tier = resolve_server_license_tier(&conn, &tenant_id);
         let license_tier = match requested_tier {
             Some(req_tier) if req_tier > auth_tier => {
@@ -3803,8 +3843,8 @@ pub async fn handle_get_effective_plugin_state(
                         quarantine_reason, min_license_tier, min_workspace_role,
                         allowed_commands_json, pinned_commit_sha, updated_by, updated_at
                  FROM effective_plugin_states
-                 WHERE tenant_id = ?1 AND workspace_id = ?2
-                 ORDER BY plugin_id ASC",
+                 WHERE tenant_id = ?1 AND workspace_id IN (?2, 'default')
+                 ORDER BY CASE WHEN workspace_id = ?2 THEN 0 ELSE 1 END, plugin_id ASC",
             )
             .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
 
@@ -3850,7 +3890,9 @@ pub async fn handle_get_effective_plugin_state(
             ) = row.map_err(|e| {
                 err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string())
             })?;
-            seen_plugins.insert(plugin_id.clone());
+            if !seen_plugins.insert(plugin_id.clone()) {
+                continue;
+            }
             let allowed_commands: Vec<String> =
                 serde_json::from_str(&allowed_commands_json).unwrap_or_default();
             let auth_res = enforcer.authorize(&cap_ctx, &plugin_id);
@@ -4100,6 +4142,7 @@ pub async fn handle_put_plugin_rbac_policy(
         let mut conn = pool
             .connection()
             .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+        let workspace_id = verify_workspace_belongs_to_tenant(&conn, &tenant_id, &workspace_id)?;
         let now_ms = Utc::now().timestamp_millis();
         let row_id = format!("eps_{}", Uuid::new_v4().simple());
         let tx = conn

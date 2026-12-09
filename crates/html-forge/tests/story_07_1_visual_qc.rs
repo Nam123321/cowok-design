@@ -49,6 +49,7 @@ fn sample_node(ff_id: &str, x: f64, y: f64, width: f64, height: f64) -> DomGeome
         text_len: 24,
         has_aria_label: true,
         has_focus_ring: true,
+        dom_ancestors: Vec::new(),
     }
 }
 
@@ -613,4 +614,108 @@ fn ut_17_3_real_chromium_geometry_capture_evaluates_html_without_mock() {
         res.issues
     );
     assert!(!res.used_fallback);
+}
+
+#[test]
+fn ut_17_9_r05_r01_dom_ancestors_and_r22_style_stripping_prevent_false_positives() {
+    // 1. Ancestor header with z-index 50 MUST NOT report R05 occlusion on its own child link,
+    //    whereas an unrelated sibling overlay with z-index 100 MUST still trigger R05.
+    let mut header = sample_node("header-1", 0.0, 0.0, 1440.0, 64.0);
+    header.z_index = 50;
+    let mut nav_link = sample_node("a-nav", 120.0, 16.0, 96.0, 32.0);
+    nav_link.is_interactive = true;
+    nav_link.z_index = 0;
+    nav_link.dom_ancestors = vec!["header-1".into()];
+    assert!(
+        elements_from_point_occlusion(&[header.clone(), nav_link.clone()], 1440).is_empty(),
+        "ancestor container must not occlude its own descendant"
+    );
+
+    let mut cookie_overlay = sample_node("cookie-banner", 0.0, 0.0, 1440.0, 80.0);
+    cookie_overlay.z_index = 100;
+    let occ = elements_from_point_occlusion(&[header, nav_link, cookie_overlay], 1440);
+    assert_eq!(occ.len(), 1);
+    assert_eq!(occ[0].rule_id, "R05_ELEMENTS_FROM_POINT_OCCLUSION");
+
+    // 2. Parent container whose child overflows horizontally MUST NOT fire sibling R01 overlap,
+    //    while true overlapping sibling boxes MUST still fire R01.
+    let parent = sample_node("section-product", 0.0, 100.0, 390.0, 400.0);
+    let mut overflowing_child = sample_node("child-link", 300.0, 150.0, 140.0, 44.0);
+    overflowing_child.dom_ancestors = vec!["section-product".into()];
+    let sibling_a = sample_node("card-a", 40.0, 600.0, 200.0, 100.0);
+    let sibling_b = sample_node("card-b", 60.0, 610.0, 200.0, 100.0);
+    let eval = PooledCdpEvaluator::new(Some("/mock/chromium".into()));
+    let r01_res = eval.evaluate(&VisualQcEvalInput {
+        target_kind: QcTargetKind::AppScreen,
+        target_id: "r01-ancestry-check".into(),
+        html: "<main><h1>Header</h1></main>".into(),
+        geometry_nodes: vec![parent, overflowing_child, sibling_a, sibling_b],
+        viewports: vec![390],
+        ..VisualQcEvalInput::default()
+    });
+    let r01_msgs: Vec<&str> = r01_res
+        .issues
+        .iter()
+        .filter(|i| i.rule_id == "R01_RTREE_ELEMENT_OVERLAP")
+        .map(|i| i.message.as_str())
+        .collect();
+    assert_eq!(
+        r01_msgs.len(),
+        1,
+        "expected only sibling overlap, got {r01_msgs:?}"
+    );
+    assert!(r01_msgs[0].contains("card-a") && r01_msgs[0].contains("card-b"));
+
+    // 3. Large <style> + <svg> CSS inside a 6-slide presentation deck must NOT trigger R22.
+    let css_noise = ".card{color:var(--text);padding:16px;}".repeat(80);
+    let slides: String = (1..=6)
+        .map(|n| format!("<section class=\"slide\"><h2>Slide {n}</h2><p>Concise KPI metric {n}: $6.8M ARR.</p></section>"))
+        .collect();
+    let deck_html = format!(
+        "<!DOCTYPE html><html><head><style>{css_noise}</style></head><body>{slides}</body></html>"
+    );
+    let r22_issues = scan_html_static_rules(&deck_html, QcTargetKind::PresentationSlide, 1920);
+    assert!(
+        !r22_issues
+            .iter()
+            .any(|i| i.rule_id == "R22_SLIDE_TEXT_DENSITY_OVERLOAD"),
+        "style/svg noise or multi-slide budget must not false-fail R22: {r22_issues:?}"
+    );
+
+    // 4. If Chromium is present, verify live probe respects:
+    //    (a) opacity:0 ancestor hiding children from R01 overlap,
+    //    (b) responsive overflow-x:auto wrapper protecting wide table from R03/R20,
+    //    (c) [data-cowok-nav] updating aria-current cleanly (0 R27 errors).
+    if let Some(chrome_bin) = html_forge::visual_qc::discover_local_chromium_binary() {
+        let probe_html = r#"<!DOCTYPE html><html><head><style>
+            :focus-visible { outline: 2px solid #7C6CF6; }
+            .hidden-slide { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+            .table-container { width: 100%; overflow-x: auto; max-width: 100%; }
+            table { width: 720px; border-collapse: collapse; }
+        </style></head><body style="background:#07080F;color:#F4F6FB;margin:0;padding:16px">
+            <nav><button type="button" data-cowok-nav="sec-a" aria-current="page">Sec A</button>
+                 <button type="button" data-cowok-nav="sec-b">Sec B</button></nav>
+            <main id="sec-a"><aside style="width:200px;height:80px">Active</aside></main>
+            <section id="sec-b" class="hidden-slide"><article style="width:200px;height:80px">Hidden</article></section>
+            <div class="table-container"><table><tr><td>Wide Table Cell</td></tr></table></div>
+        </body></html>"#;
+        let eval_res = PooledCdpEvaluator::new(Some(chrome_bin)).evaluate(&VisualQcEvalInput {
+            target_kind: QcTargetKind::AppScreen,
+            target_id: "story-17-9-probe-parity".into(),
+            html: probe_html.into(),
+            viewports: vec![1440, 390],
+            ..VisualQcEvalInput::default()
+        });
+        let p0_rules: Vec<&str> = eval_res
+            .issues
+            .iter()
+            .filter(|i| i.severity == QcSeverity::P0)
+            .map(|i| i.rule_id.as_str())
+            .collect();
+        assert!(
+            p0_rules.is_empty(),
+            "expected 0 P0 issues for opacity:0 slide + overflow-x:auto + data-cowok-nav, got: {:?}",
+            eval_res.issues
+        );
+    }
 }

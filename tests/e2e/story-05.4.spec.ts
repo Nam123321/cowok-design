@@ -174,13 +174,22 @@ test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
       }
       await expect(bar).toBeVisible({ timeout: 10000 });
     };
+    const ensureStageSkinPopoverOpen = async () => {
+      const pop = page.getByTestId("stage-skin-popover");
+      if (!(await pop.isVisible().catch(() => false))) {
+        await page.getByTestId("stage-skin-toggle-btn").click();
+      }
+      await expect(pop).toBeVisible({ timeout: 10000 });
+    };
 
     await expect(page.locator("[data-ff-id='stage-skin-toggle']")).toBeVisible({ timeout: 15000 });
     await expect(page.getByTestId("steering-chips-popover-btn")).toBeVisible({ timeout: 10000 });
-    await ensureSteeringPopoverOpen();
+    await ensureStageSkinPopoverOpen();
     await expect(page.getByTestId("cognitive-phase-stepper")).toBeVisible();
     await expect(page.getByTestId("promote-sketch-to-style-btn")).toBeVisible();
     await expect(page.getByTestId("toggle-sketch-lens-btn")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await ensureSteeringPopoverOpen();
 
     const iframeSandbox = await page.locator("iframe[sandbox]").first().getAttribute("sandbox");
     if (iframeSandbox) {
@@ -224,6 +233,7 @@ test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
 
     // STEP 3 (Phase 2 — Promote Sketch -> Choose Style, Reference Apps, Custom Theme Modes & Popular Components)
     await setWorkspaceTheme(page, "warm");
+    await ensureStageSkinPopoverOpen();
     await page.getByTestId("promote-sketch-to-style-btn").click();
     const clarifyModal = page.locator("[data-ff-id='visual-clarification-modal']");
     await expect(clarifyModal).toBeVisible({ timeout: 5000 });
@@ -253,6 +263,7 @@ test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
     await page.getByTestId("clarify-confirm-btn").click();
     await expect(clarifyModal).toBeHidden({ timeout: 5000 });
     await expect(htmlPane).toHaveAttribute("data-stage-skin", "brand-color");
+    await ensureStageSkinPopoverOpen();
     await expect(page.getByTestId("toggle-sketch-lens-btn")).toBeVisible();
     await expect(page.getByTestId("approve-v1-btn")).toBeVisible();
     await expect(page.getByTestId("skin-swap-latency")).toBeVisible();
@@ -260,11 +271,14 @@ test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
     await page.screenshot({ path: path.join(EVIDENCE_DIR, "04-phase3-polish-brand-official.png"), fullPage: false });
 
     // Exercise secondary <16ms Sketch Lens toggle in Phase 3 -> back to Brand Color
+    await ensureStageSkinPopoverOpen();
     await page.getByTestId("toggle-sketch-lens-btn").click();
     await expect(htmlPane).toHaveAttribute("data-stage-skin", "sketch-paper");
     await page.waitForTimeout(350);
+    await ensureStageSkinPopoverOpen();
     await page.getByTestId("toggle-sketch-lens-btn").click();
     await expect(htmlPane).toHaveAttribute("data-stage-skin", "brand-color");
+    await page.keyboard.press("Escape");
     await page.waitForTimeout(350);
 
     // STEP 5 (Phase 3 — Plain-Language Tier-2 AppShell Lock Receipt Card)
@@ -370,8 +384,11 @@ test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
     );
 
     // STEP 6 (Phase 4 — Approve 1st Official Version v1)
+    await ensureStageSkinPopoverOpen();
     await page.getByTestId("approve-v1-btn").click();
+    await ensureStageSkinPopoverOpen();
     await expect(page.getByTestId("approved-v1-badge")).toBeVisible({ timeout: 5000 });
+    await page.keyboard.press("Escape");
     await page.waitForTimeout(700);
     await page.screenshot({ path: path.join(EVIDENCE_DIR, "06-phase4-approved-v1.png"), fullPage: false });
 

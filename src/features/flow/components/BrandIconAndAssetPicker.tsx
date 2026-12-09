@@ -1,5 +1,5 @@
 // @story 17.2
-// @implements AC-01, AC-03, AC-04 (143-Icon BrandIcon Picker, mXSS-Sanitized Custom SVG & 3-Style Icon Variations)
+// @implements AC-01, AC-03, AC-04 (144-Icon BrandIcon Picker, mXSS-Sanitized Custom SVG & 3-Style Icon Variations)
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { useFormatter } from "../../../hooks/useFormatter";
@@ -8,8 +8,8 @@ import { sanitizeCustomSvgMarkup, type CatalogMaterialItem } from "../../../lib/
 import type { IconPatchPayload } from "../utils/sandbox-bridge-protocol";
 
 export const CORE_BRAND_SEMANTIC_ICONS: readonly string[] = [
-  "activity", "ai-agent", "ai-evolution", "approval", "automation", "connector", "department",
-  "execution-pipeline", "handoff", "human-staff", "integration", "knowledge-base", "progress",
+  "activity", "ai-agent", "ai-evolution", "approval", "automation", "connector", "deliverable-grid-plus",
+  "department", "execution-pipeline", "handoff", "human-staff", "integration", "knowledge-base", "progress",
   "project", "proposal", "review-required", "role", "security", "shared-cowok", "skill",
   "status", "supervisor", "task", "team", "tool", "wiki", "workflow", "workspace",
 ];

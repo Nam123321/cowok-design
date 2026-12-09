@@ -8,6 +8,7 @@ pub mod chat_cas_archive;
 pub mod chat_cas_storage;
 pub mod chat_cas_upload_handler;
 pub mod chat_cas_vault;
+pub mod choreography;
 #[cfg(feature = "cloud-control-plane")]
 pub mod cloud_admin;
 #[cfg(feature = "cloud-control-plane")]
@@ -19,6 +20,7 @@ pub mod context_assemble;
 pub mod de_runtime;
 pub mod decision;
 pub mod deck_generation;
+pub mod deliverables;
 pub mod design_tournament;
 pub mod distribution_ops;
 pub mod distribution_ops_crypto;
@@ -43,6 +45,7 @@ pub mod legacy_sdi;
 pub mod legacy_sessions;
 pub mod legacy_specs;
 pub mod legacy_workbench_v6;
+pub mod live_preview_proxy;
 pub mod materials;
 pub mod mcp_gateway;
 pub mod mcp_sqlite_backend;
@@ -51,6 +54,7 @@ pub mod multi_tool_export;
 pub mod orchestrator;
 pub mod plugins;
 pub mod plugins_cron;
+pub mod prep_lab;
 pub mod presentation;
 pub mod presentation_cms_routes;
 pub mod presentation_copilot;
@@ -114,6 +118,7 @@ pub struct DaemonAppState {
         Arc<tokio::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>>,
     pub byos_install_jobs:
         Arc<tokio::sync::RwLock<std::collections::HashMap<String, byos_setup::ByosInstallJobDto>>>,
+    pub live_preview_sessions: live_preview_proxy::LivePreviewSessionStore,
 }
 
 impl DaemonAppState {
@@ -139,6 +144,7 @@ impl DaemonAppState {
                 std::collections::HashMap::new(),
             )),
             byos_install_jobs: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
+            live_preview_sessions: live_preview_proxy::LivePreviewSessionStore::new(),
         }
     }
 
@@ -165,6 +171,7 @@ impl DaemonAppState {
                 std::collections::HashMap::new(),
             )),
             byos_install_jobs: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
+            live_preview_sessions: live_preview_proxy::LivePreviewSessionStore::new(),
         }
     }
 
@@ -250,6 +257,11 @@ pub fn build_router(state: DaemonAppState) -> Router {
     }
     let flow_router = build_flow_subrouter(state.clone());
     let protected_legacy_router = legacy_router::build_protected_legacy_router(state.clone());
+    let live_preview_project_router = live_preview_proxy::live_preview_project_router()
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::daemon_auth::legacy_project_auth_middleware,
+        ));
     let cors_state = state.clone();
     let router = Router::new()
         .route("/api/v1/health", get(handle_health))
@@ -262,12 +274,16 @@ pub fn build_router(state: DaemonAppState) -> Router {
             post(handle_issue_human_workbench_session),
         )
         .merge(protected_legacy_router)
+        .merge(live_preview_project_router)
+        .merge(live_preview_proxy::live_preview_frame_router())
         .merge(flow_router)
         .merge(distribution_ops::distribution_ops_client_router());
     #[cfg(feature = "cloud-control-plane")]
     let router = router
         .merge(cloud_admin::cloud_admin_router())
         .merge(distribution_ops::distribution_ops_admin_router());
+    #[cfg(not(feature = "cloud-control-plane"))]
+    let router = router.merge(telemetry_pii::activity_heartbeat_client_router());
     router
         .layer(middleware::from_fn_with_state(
             cors_state,

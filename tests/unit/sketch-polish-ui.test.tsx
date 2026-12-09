@@ -32,6 +32,7 @@ describe("Story 05.4 Cognitive Sketch-to-Polish UI Contracts", () => {
       />
     );
     expect(document.querySelector("[data-ff-id='stage-skin-toggle']")).not.toBeNull();
+    fireEvent.click(screen.getByTestId("stage-skin-toggle-btn"));
     expect(screen.getByTestId("cognitive-phase-stepper")).toBeTruthy();
     expect(screen.getByTestId("oklch-contrast-warning")).toBeTruthy();
     expect(screen.queryByTestId("toggle-sketch-lens-btn")).toBeNull();
@@ -49,6 +50,9 @@ describe("Story 05.4 Cognitive Sketch-to-Polish UI Contracts", () => {
         lastSwapMs={0.4}
       />
     );
+    if (!screen.queryByTestId("stage-skin-popover")) {
+      fireEvent.click(screen.getByTestId("stage-skin-toggle-btn"));
+    }
     fireEvent.click(screen.getByTestId("toggle-sketch-lens-btn"));
     expect(onToggleSketchLens).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByTestId("approve-v1-btn"));
@@ -62,6 +66,9 @@ describe("Story 05.4 Cognitive Sketch-to-Polish UI Contracts", () => {
         onToggleSketchLens={onToggleSketchLens}
       />
     );
+    if (!screen.queryByTestId("stage-skin-popover")) {
+      fireEvent.click(screen.getByTestId("stage-skin-toggle-btn"));
+    }
     expect(screen.getByTestId("approved-v1-badge")).toBeTruthy();
 
     const sketchCheck = evaluateClientContrast("#2E2D2B", "#FAF9F6");

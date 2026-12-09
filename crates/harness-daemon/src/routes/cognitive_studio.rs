@@ -2322,8 +2322,8 @@ pub(crate) fn synthesize_project_hidden_spec(
                 components.len()
             )
         }
-        "08_INTERACTION_STATES" => format!(
-            "# {title}\n\n- **Required Sub-States per Screen:** `DEFAULT`, `EMPTY`, `LOADING`, `ERROR`\n- **Graph Screen Count:** {}\n- **Popup / Modal Nodes Tracked:** {}\n- **Interactive Sandbox Navigation:** `data-cowok-nav=\"<screen_id_or_route>\"` dispatches `NAVIGATE_SCREEN` safely across sandbox boundaries.\n",
+        "08_INTERACTION_STATES" | "CRAFT_AND_INTERACTION" => format!(
+            "# {title}\n\n- **Visual Thesis (Art Direction Brief <= 40 lines):**\n- **3-Layer Kinetic Scene Map:** Layer 1 Environment (autonomous ambient motion) | Layer 2 Focal Subject (scale & kinetic restraint) | Layer 3 Interactive Surface\n- **Per-Effect Craft Recipes & Rejected Clichés (>= 3):**\n- **2D / Canvas / WebGL2 / Three.js Motion & Shader Plan:**\n- **Required Sub-States per Screen:** `DEFAULT`, `EMPTY`, `LOADING`, `ERROR`\n- **Visual State Critique States (`requiredVisualStates`):**\n- **Graph Screen Count:** {}\n- **Popup / Modal Nodes Tracked:** {}\n- **Interactive Sandbox Navigation:** `data-cowok-nav=\"<screen_id_or_route>\"` dispatches `NAVIGATE_SCREEN` safely across sandbox boundaries.\n",
             flow_nodes.len(),
             popup_nodes.len()
         ),

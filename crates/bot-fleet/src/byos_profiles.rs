@@ -335,12 +335,38 @@ pub fn ensure_safe_profile_dir_for_tenant(
             "Provider '{canon}' profile '{safe_key}' does not use an isolated profile directory"
         )));
     }
+    ensure_profile_dir_for_tenant_internal(home_dir, tenant_id, &canon, &safe_key)
+}
+
+/// Safely creates `~/.cowok-design/byos-profiles/<tenant_slug>/<provider>/default` with `0o700`
+/// and `O_NOFOLLOW`/canonicalization containment when isolating non-`"local-default"` tenants.
+pub fn ensure_default_tenant_profile_dir(
+    home_dir: &Path,
+    tenant_id: &str,
+    provider_id: &str,
+) -> Result<PathBuf, BotFleetError> {
+    let canon = canonical_byos_flagship_provider_id(provider_id);
+    if !matches!(canon.as_str(), "claude" | "codex" | "agy") {
+        return Err(BotFleetError::InvalidPath(format!(
+            "Provider '{canon}' does not support isolated default tenant directory"
+        )));
+    }
+    let (dir, _) = ensure_profile_dir_for_tenant_internal(home_dir, tenant_id, &canon, "default")?;
+    Ok(dir)
+}
+
+fn ensure_profile_dir_for_tenant_internal(
+    home_dir: &Path,
+    tenant_id: &str,
+    canon: &str,
+    safe_key: &str,
+) -> Result<(PathBuf, bool), BotFleetError> {
     let t_slug = tenant_profile_slug(tenant_id);
     let cowok_dir = home_dir.join(COWOK_DESIGN_DIR);
     let profiles_root = cowok_dir.join(BYOS_PROFILES_DIR);
     let tenant_dir = profiles_root.join(&t_slug);
-    let provider_dir = tenant_dir.join(&canon);
-    let target_dir = provider_dir.join(&safe_key);
+    let provider_dir = tenant_dir.join(canon);
+    let target_dir = provider_dir.join(safe_key);
 
     for seg in [&cowok_dir, &profiles_root, &tenant_dir, &provider_dir] {
         let _ = ensure_dir_0700_nofollow(seg)?;

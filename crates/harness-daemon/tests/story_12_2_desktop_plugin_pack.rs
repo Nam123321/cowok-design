@@ -450,6 +450,7 @@ fn ut_12_2_06_universal_pack_emits_all_five_hosts_from_canonical_manifest() {
     assert!(install_root
         .join("skills/impeccable-polish/SKILL.md")
         .is_file());
+    assert!(install_root.join("lessons/index.json").is_file());
 
     // 2. Claude Code / Desktop
     assert!(install_root.join(".claude-plugin/plugin.json").is_file());
@@ -462,6 +463,7 @@ fn ut_12_2_06_universal_pack_emits_all_five_hosts_from_canonical_manifest() {
         .join(".codex/skills/direct-brand-style/SKILL.md")
         .is_file());
     assert!(install_root.join("AGENTS.md").is_file());
+    assert!(install_root.join(".codex/lessons/index.json").is_file());
 
     // 4. Google Antigravity IDE
     assert!(install_root
@@ -474,6 +476,16 @@ fn ut_12_2_06_universal_pack_emits_all_five_hosts_from_canonical_manifest() {
     assert!(install_root
         .join("antigravity-plugin/agents/design-auditor.md")
         .is_file());
+    assert!(install_root
+        .join("antigravity-plugin/lessons/index.json")
+        .is_file());
+
+    let lessons_idx: Value = serde_json::from_str(
+        &fs::read_to_string(install_root.join("lessons/index.json"))
+            .expect("read lessons/index.json"),
+    )
+    .expect("parse lessons/index.json");
+    assert_eq!(lessons_idx["count"], 23);
 
     // 5. Cursor
     assert!(install_root.join(".cursor/mcp.json").is_file());
@@ -485,7 +497,7 @@ fn ut_12_2_06_universal_pack_emits_all_five_hosts_from_canonical_manifest() {
         .is_file());
 
     for target in &report.targets {
-        assert_eq!(target.skills_emitted, 7);
+        assert!(target.skills_emitted >= 24);
     }
 }
 

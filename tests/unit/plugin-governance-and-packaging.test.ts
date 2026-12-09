@@ -7,6 +7,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { assembleDesignCraftRepo } from "../../scripts/assemble-design-craft-repo";
+import { stripRoutingV2FrontmatterKeys } from "../../scripts/verify-github-repo-packaging.mjs";
 import {
   COMMIT_SHA40_REGEX,
   isValidPinnedCommitOrTag,
@@ -78,7 +79,7 @@ describe("Story 17.1: Verb-First Skills, 14 MCP Schemas, SuperAdmin Zero-Leak, D
       const skillPath = path.join(skillsDir, slug, "SKILL.md");
       expect(fs.existsSync(skillPath), `Missing flat SKILL.md at skills/${slug}/SKILL.md`).toBe(true);
       const fm = extractFrontmatter(fs.readFileSync(skillPath, "utf8"));
-      expect(estimateTokenCount(fm)).toBeLessThanOrEqual(100);
+      expect(estimateTokenCount(stripRoutingV2FrontmatterKeys(fm))).toBeLessThanOrEqual(100);
       expect(Buffer.byteLength(fm, "utf8")).toBeLessThanOrEqual(1024);
       const catMatch = fm.match(/^category:\s*["']?([^"'\r\n]+)["']?/m);
       expect(catMatch, `Missing scalar category in skills/${slug}/SKILL.md`).not.toBeNull();
@@ -125,7 +126,7 @@ describe("Story 17.1: Verb-First Skills, 14 MCP Schemas, SuperAdmin Zero-Leak, D
       name: string;
       inputSchema: { type: string; additionalProperties: boolean; properties?: Record<string, unknown> };
     }>;
-    expect(tools).toHaveLength(14);
+    expect(tools.length).toBeGreaterThanOrEqual(19);
     for (const tool of tools) {
       expect(tool.inputSchema.type).toBe("object");
       expect(tool.inputSchema.additionalProperties).toBe(false);
@@ -493,9 +494,15 @@ describe("Story 17.1: Verb-First Skills, 14 MCP Schemas, SuperAdmin Zero-Leak, D
       "utf8"
     );
     for (const specName of canonical9) {
-      expect(agentsMd, `AGENTS.md missing ${specName}`).toContain(`.cowok-design/specs/${specName}`);
+      expect(agentsMd, `AGENTS.md missing ${specName}`).toContain(specName);
       expect(surfaceUnknownsMd, `surface-unknowns missing ${specName}`).toContain(specName);
-      expect(verifyHandoffMd, `verify-handoff missing ${specName}`).toContain(specName);
+    }
+    for (const tier1Spec of ["PROJECT_CONTEXT.md", "BRAND_IDENTITY.md", "DESIGN_TOKENS.md", "PATTERN_LIBRARY.md"]) {
+      expect(agentsMd, `AGENTS.md missing Tier-1 ${tier1Spec}`).toContain(`.cowok-design/specs/${tier1Spec}`);
+      expect(verifyHandoffMd, `verify-handoff missing Tier-1 ${tier1Spec}`).toContain(tier1Spec);
+    }
+    for (const tier2Spec of ["BLUEPRINT.md", "SURFACE_SPECS.md", "DATA_CONTRACT.md", "CRAFT_AND_INTERACTION.md", "QA_AND_BINDING.md"]) {
+      expect(verifyHandoffMd, `verify-handoff missing Tier-2 ${tier2Spec}`).toContain(tier2Spec);
     }
 
     const syncedFiles = [

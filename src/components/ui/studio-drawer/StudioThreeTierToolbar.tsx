@@ -3,6 +3,7 @@
 import React from "react";
 import { BrandIcon } from "../BrandIcon";
 import { useTranslation } from "../../../hooks/useTranslation";
+import { useFormatter } from "../../../hooks/useFormatter";
 import {
   STUDIO_FONT_BOLD,
   STUDIO_FONT_MEDIUM,
@@ -15,6 +16,7 @@ import {
 } from "./types";
 
 const VP_DESKTOP_PX = 1440;
+const VP_LAPTOP_PX = 1280;
 const VP_TABLET_PX = 768;
 const VP_FOLD_INNER_PX = 712;
 const VP_MOBILE_PX = 390;
@@ -29,6 +31,7 @@ const VIEWPORT_OPTIONS: ReadonlyArray<{
   pxWidth: number;
 }> = [
   { id: "desktop-1440", icon: "monitor", i18nKey: "canvas.viewportDesktop", defaultLabel: "Desktop", pxWidth: VP_DESKTOP_PX },
+  { id: "laptop-1280x720", icon: "monitor", i18nKey: "canvas.viewportLaptopShortWide", defaultLabel: "Laptop 1280×720", pxWidth: VP_LAPTOP_PX },
   { id: "tablet-768", icon: "tablet", i18nKey: "canvas.viewportTablet", defaultLabel: "Tablet", pxWidth: VP_TABLET_PX },
   { id: "fold-inner-712", icon: "fold-inner", i18nKey: "canvas.viewportFoldInner", defaultLabel: "Màn hình mở gập", pxWidth: VP_FOLD_INNER_PX },
   { id: "mobile-390", icon: "smartphone", i18nKey: "canvas.viewportMobile", defaultLabel: "Mobile", pxWidth: VP_MOBILE_PX },
@@ -75,8 +78,9 @@ const CommentsBadgeButton: React.FC<{
   highlighted?: boolean;
   onClick: () => void;
 }> = ({ pinCount, highlighted, onClick }) => {
-  const { t } = useTranslation();
-  const title = `${t("comments.drawerTitle", "Bình luận ghim trên phần tử")} (${pinCount})`;
+  const { t, locale } = useTranslation();
+  const { formatNumber } = useFormatter({ locale });
+  const title = `${t("comments.drawerTitle", "Bình luận ghim trên phần tử")} (${formatNumber(pinCount)})`;
   return (
     <button
       type="button" data-testid="studio-comments-toggle-btn" aria-pressed={Boolean(highlighted)} aria-label={title} title={title} onClick={onClick}
@@ -91,7 +95,7 @@ const CommentsBadgeButton: React.FC<{
       <BrandIcon name="message-square" size={STUDIO_ICON_SM} strokeWidth={STUDIO_STROKE_MONO} color="currentColor" />
       {pinCount > 0 && (
         <span data-testid="studio-mode-pin-count" style={{ position: "absolute", top: "-4px", right: "-4px", minWidth: "13px", height: "13px", padding: "0 3px", borderRadius: "999px", fontSize: "8.5px", fontWeight: STUDIO_FONT_BOLD, backgroundColor: "var(--action-primary)", color: "var(--action-primary-fg)", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
-          {pinCount}
+          {formatNumber(pinCount)}
         </span>
       )}
     </button>
@@ -133,12 +137,13 @@ const MergedPointerControls: React.FC<{
 };
 
 const ViewportSelectorGroup: React.FC<{ viewportPreset: StudioViewportPreset; onChange: (vp: StudioViewportPreset) => void }> = ({ viewportPreset, onChange }) => {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const { formatNumber } = useFormatter({ locale });
   return (
     <div role="radiogroup" aria-label={t("canvas.viewportSwitcherAria", "Kích thước màn hình")} data-testid="studio-viewport-selector" style={PILL_GROUP_STYLE}>
       {VIEWPORT_OPTIONS.map((item) => {
         const active = viewportPreset === item.id;
-        const label = `${t(item.i18nKey, item.defaultLabel)} (${item.pxWidth}px)`;
+        const label = `${t(item.i18nKey, item.defaultLabel)} (${formatNumber(item.pxWidth)}px)`;
         return (
           <button
             key={item.id} type="button" role="radio" aria-checked={active} data-testid={`studio-viewport-${item.id}`} title={label} aria-label={label} onClick={() => onChange(item.id)}

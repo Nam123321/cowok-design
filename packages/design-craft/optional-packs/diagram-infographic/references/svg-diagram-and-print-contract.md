@@ -7,7 +7,7 @@
 - Use `font-variant-numeric: tabular-nums` on all KPI counters, step indices, and metrics.
 
 ## 2. Security & Offline-Only Guardrails (`EC-E15-01`, `EC-E15-03`)
-All generated fragments pass `html_forge::sanitize_html_with_profile` and `plugin_host::genui_guard` with zero tolerance for:
+All generated fragments must pass strict offline HTML/SVG sanitization with zero tolerance for:
 - Script elements or inline `on*` event attributes
 - `foreignObject` elements inside SVG
 - Script-scheme URIs or `svg+xml` data URIs

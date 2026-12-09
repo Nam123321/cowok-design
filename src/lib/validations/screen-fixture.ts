@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const CanonicalViewportPresetSchema = z.enum([
   "desktop-1440",
+  "laptop-1280x720",
   "tablet-768",
   "fold-inner-712",
   "mobile-390",
@@ -11,6 +12,7 @@ export const ViewportPresetSchema = z.preprocess((val) => {
   if (typeof val !== "string") return val;
   const v = val.trim().toLowerCase();
   if (!v || v === "desktop" || v === "desktop-1440") return "desktop-1440";
+  if (v === "laptop" || v === "laptop-1280" || v === "laptop-1280x720" || v === "1280x720") return "laptop-1280x720";
   if (v === "tablet" || v === "tablet-768") return "tablet-768";
   if (v === "fold-inner" || v === "fold-inner-712") return "fold-inner-712";
   if (v === "mobile" || v === "mobile-390") return "mobile-390";
@@ -23,6 +25,10 @@ const DESKTOP_WIDTH = 1440;
 const DESKTOP_HEIGHT = 900;
 const DESKTOP_SCALE = 0.55;
 const MIN_BOOT_SECRET_LEN = 16;
+
+const LAPTOP_WIDTH = 1280;
+const LAPTOP_HEIGHT = 720;
+const LAPTOP_SCALE = 0.62;
 
 const TABLET_WIDTH = 768;
 const TABLET_HEIGHT = 1024;
@@ -56,6 +62,13 @@ export const VIEWPORT_PRESETS: Record<ViewportPreset, ViewportConfig> = {
     height: DESKTOP_HEIGHT,
     scale: DESKTOP_SCALE,
   },
+  "laptop-1280x720": {
+    preset: "laptop-1280x720",
+    label: "Laptop 1280×720",
+    width: LAPTOP_WIDTH,
+    height: LAPTOP_HEIGHT,
+    scale: LAPTOP_SCALE,
+  },
   "tablet-768": {
     preset: "tablet-768",
     label: "Tablet",
@@ -88,6 +101,7 @@ export const VIEWPORT_PRESETS: Record<ViewportPreset, ViewportConfig> = {
 
 export function normalizeViewportPreset(raw?: string | null): ViewportPreset {
   const val = (raw ?? "").trim().toLowerCase();
+  if (val === "laptop" || val === "laptop-1280" || val === "laptop-1280x720" || val === "1280x720") return "laptop-1280x720";
   if (val === "tablet" || val === "tablet-768") return "tablet-768";
   if (val === "fold-inner" || val === "fold-inner-712") return "fold-inner-712";
   if (val === "mobile" || val === "mobile-390") return "mobile-390";

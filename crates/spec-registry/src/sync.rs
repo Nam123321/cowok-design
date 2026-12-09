@@ -2,7 +2,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
-use domain::{CanonicalSpecKey, HarnessError};
+use domain::{CanonicalSpecKey, DeliverableKind, DeliverableSpecKey, HarnessError, ProjectSpecKey};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -15,6 +15,7 @@ use std::os::unix::io::{FromRawFd, RawFd};
 
 const CANONICAL_ROOT_DIR: &str = ".cowok-design";
 const CANONICAL_SPECS_DIR: &str = "specs";
+const CANONICAL_DELIVERABLES_DIR: &str = "deliverables";
 const LEGACY_ROOT_DIR: &str = "product";
 
 /// Computes the lowercase 64-character hex SHA-256 digest of raw bytes.
@@ -841,6 +842,21 @@ pub fn read_jailed_spec_bytes(
             return Ok(Some(bytes));
         }
 
+        // Story 17.9 unnumbered Tier-1 / Tier-2 fallback inside `.cowok-design/specs/`
+        let unnumbered_display = workspace_root
+            .join(CANONICAL_ROOT_DIR)
+            .join(CANONICAL_SPECS_DIR)
+            .join(spec_key.unnumbered_filename())
+            .display()
+            .to_string();
+        if let Some(bytes) = read_file_in_dir_nofollow(
+            specs_guard.0,
+            spec_key.unnumbered_filename(),
+            &unnumbered_display,
+        )? {
+            return Ok(Some(bytes));
+        }
+
         // Non-destructive read-compat fallback for pre-existing `product/specs/` workspaces.
         let legacy_root_cstr = CString::new(LEGACY_ROOT_DIR).unwrap();
         let Some(product_guard) = open_dir_nofollow_optional(
@@ -1034,5 +1050,320 @@ pub fn delete_jailed_spec_file(
             reason: format!("JAILED_DELETE_FAILED [{}]: {e}", spec_key.as_str()),
         })?;
         Ok(true)
+    }
+}
+
+/// Validates a deliverable capsule slug (`[a-z0-9][a-z0-9_-]{0,63}`, no traversal).
+pub fn validate_deliverable_slug(raw: &str) -> Result<&str, HarnessError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 {
+        return Err(HarnessError::ValidationFailed {
+            reason: format!("INVALID_DELIVERABLE_SLUG: '{raw}' must be 1..=64 chars"),
+        });
+    }
+    let bytes = trimmed.as_bytes();
+    if !(bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        || !bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-' || *b == b'_')
+    {
+        return Err(HarnessError::ValidationFailed {
+            reason: format!("INVALID_DELIVERABLE_SLUG: '{raw}' must match ^[a-z0-9][a-z0-9_-]*$"),
+        });
+    }
+    Ok(trimmed)
+}
+
+/// Resolves `<workspace_root>/.cowok-design/specs/<ProjectSpecKey>` inside the workspace jail.
+pub fn resolve_jailed_project_spec_path(
+    workspace_root: &Path,
+    spec_key: ProjectSpecKey,
+) -> Result<PathBuf, HarnessError> {
+    let canonical_root =
+        workspace_root
+            .canonicalize()
+            .map_err(|_| HarnessError::PathTraversalDenied {
+                path: workspace_root.display().to_string(),
+            })?;
+    let cowok_dir = canonical_root.join(CANONICAL_ROOT_DIR);
+    ensure_non_symlink_dir(&cowok_dir, &canonical_root)?;
+    let specs_dir = cowok_dir.join(CANONICAL_SPECS_DIR);
+    ensure_non_symlink_dir(&specs_dir, &canonical_root)?;
+    let target = specs_dir.join(spec_key.as_str());
+    reject_if_existing_symlink(&target)?;
+    Ok(target)
+}
+
+/// Atomically writes a Tier-1 unnumbered spec file `.cowok-design/specs/<ProjectSpecKey>`.
+pub fn atomic_write_project_spec_file(
+    workspace_root: &Path,
+    spec_key: ProjectSpecKey,
+    operation_id: Uuid,
+    content: &[u8],
+) -> Result<PathBuf, HarnessError> {
+    let target_path = resolve_jailed_project_spec_path(workspace_root, spec_key)?;
+    let parent = target_path
+        .parent()
+        .ok_or_else(|| HarnessError::PathTraversalDenied {
+            path: target_path.display().to_string(),
+        })?;
+    atomic_write_named_in_jailed_dir(parent, spec_key.as_str(), operation_id, content)?;
+    Ok(target_path)
+}
+
+/// Reads a Tier-1 spec from `.cowok-design/specs/<ProjectSpecKey>` with fallback to legacy `01..09_*.md`.
+pub fn read_jailed_project_spec_bytes(
+    workspace_root: &Path,
+    spec_key: ProjectSpecKey,
+) -> Result<Option<Vec<u8>>, HarnessError> {
+    let _ = resolve_jailed_project_spec_path(workspace_root, spec_key)?;
+    #[cfg(unix)]
+    {
+        let (_root_guard, specs_guard) = open_canonical_specs_dir_nofollow(workspace_root)?;
+        let primary_display = workspace_root
+            .join(CANONICAL_ROOT_DIR)
+            .join(CANONICAL_SPECS_DIR)
+            .join(spec_key.as_str())
+            .display()
+            .to_string();
+        if let Some(bytes) =
+            read_file_in_dir_nofollow(specs_guard.0, spec_key.as_str(), &primary_display)?
+        {
+            return Ok(Some(bytes));
+        }
+        read_jailed_spec_bytes(workspace_root, spec_key.to_canonical())
+    }
+    #[cfg(not(unix))]
+    {
+        Err(HarnessError::ValidationFailed {
+            reason: "LOCK_UNAVAILABLE: O_NOFOLLOW jailed read unsupported".to_string(),
+        })
+    }
+}
+
+/// Resolves `<workspace_root>/.cowok-design/deliverables/<kind.dir_segment()>/<slug>` inside the workspace jail.
+pub fn resolve_jailed_deliverable_dir(
+    workspace_root: &Path,
+    kind: DeliverableKind,
+    slug: &str,
+) -> Result<PathBuf, HarnessError> {
+    let valid_slug = validate_deliverable_slug(slug)?;
+    let canonical_root =
+        workspace_root
+            .canonicalize()
+            .map_err(|_| HarnessError::PathTraversalDenied {
+                path: workspace_root.display().to_string(),
+            })?;
+    let cowok_dir = canonical_root.join(CANONICAL_ROOT_DIR);
+    ensure_non_symlink_dir(&cowok_dir, &canonical_root)?;
+    let deliv_root = cowok_dir.join(CANONICAL_DELIVERABLES_DIR);
+    ensure_non_symlink_dir(&deliv_root, &canonical_root)?;
+    let kind_dir = deliv_root.join(kind.dir_segment());
+    ensure_non_symlink_dir(&kind_dir, &canonical_root)?;
+    let capsule_dir = kind_dir.join(valid_slug);
+    ensure_non_symlink_dir(&capsule_dir, &canonical_root)?;
+    Ok(capsule_dir)
+}
+
+/// Atomically writes `<DeliverableSpecKey>.md` or `artifact.json` inside `.cowok-design/deliverables/<kind>/<slug>/`.
+pub fn atomic_write_deliverable_file(
+    workspace_root: &Path,
+    kind: DeliverableKind,
+    slug: &str,
+    file_name: &str,
+    operation_id: Uuid,
+    content: &[u8],
+) -> Result<PathBuf, HarnessError> {
+    if file_name.is_empty()
+        || file_name.contains('/')
+        || file_name.contains('\\')
+        || file_name.contains('\0')
+        || file_name == "."
+        || file_name == ".."
+    {
+        return Err(HarnessError::PathTraversalDenied {
+            path: file_name.to_string(),
+        });
+    }
+    let dir = resolve_jailed_deliverable_dir(workspace_root, kind, slug)?;
+    let target = dir.join(file_name);
+    reject_if_existing_symlink(&target)?;
+    atomic_write_named_in_jailed_dir(&dir, file_name, operation_id, content)?;
+    Ok(target)
+}
+
+/// Atomically writes a Tier-2 spec document for a deliverable capsule.
+pub fn atomic_write_deliverable_spec_file(
+    workspace_root: &Path,
+    kind: DeliverableKind,
+    slug: &str,
+    spec_key: DeliverableSpecKey,
+    operation_id: Uuid,
+    content: &[u8],
+) -> Result<PathBuf, HarnessError> {
+    atomic_write_deliverable_file(
+        workspace_root,
+        kind,
+        slug,
+        spec_key.as_str(),
+        operation_id,
+        content,
+    )
+}
+
+/// Reads a file from `.cowok-design/deliverables/<kind>/<slug>/<file_name>` using `O_NOFOLLOW`.
+pub fn read_jailed_deliverable_file(
+    workspace_root: &Path,
+    kind: DeliverableKind,
+    slug: &str,
+    file_name: &str,
+) -> Result<Option<Vec<u8>>, HarnessError> {
+    if file_name.is_empty()
+        || file_name.contains('/')
+        || file_name.contains('\\')
+        || file_name.contains('\0')
+    {
+        return Err(HarnessError::PathTraversalDenied {
+            path: file_name.to_string(),
+        });
+    }
+    let dir = resolve_jailed_deliverable_dir(workspace_root, kind, slug)?;
+    #[cfg(unix)]
+    {
+        let dir_cstr = CString::new(dir.as_os_str().as_bytes()).map_err(|_| {
+            HarnessError::PathTraversalDenied {
+                path: dir.display().to_string(),
+            }
+        })?;
+        let dir_fd = unsafe {
+            libc::open(
+                dir_cstr.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if dir_fd < 0 {
+            return Err(HarnessError::PathTraversalDenied {
+                path: dir.display().to_string(),
+            });
+        }
+        let guard = OwnedFdGuard(dir_fd);
+        let disp = dir.join(file_name).display().to_string();
+        read_file_in_dir_nofollow(guard.0, file_name, &disp)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Err(HarnessError::ValidationFailed {
+            reason: "LOCK_UNAVAILABLE: O_NOFOLLOW jailed read unsupported".to_string(),
+        })
+    }
+}
+
+fn atomic_write_named_in_jailed_dir(
+    dir: &Path,
+    file_name: &str,
+    operation_id: Uuid,
+    content: &[u8],
+) -> Result<(), HarnessError> {
+    #[cfg(unix)]
+    {
+        let dir_cstr = CString::new(dir.as_os_str().as_bytes()).map_err(|_| {
+            HarnessError::PathTraversalDenied {
+                path: dir.display().to_string(),
+            }
+        })?;
+        let dir_fd = unsafe {
+            libc::open(
+                dir_cstr.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if dir_fd < 0 {
+            return Err(HarnessError::PathTraversalDenied {
+                path: dir.display().to_string(),
+            });
+        }
+        let dir_guard = OwnedFdGuard(dir_fd);
+        let target_cstr = CString::new(file_name).map_err(|_| HarnessError::InvalidSpecKey {
+            key: file_name.to_string(),
+        })?;
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        let stat_rc = unsafe {
+            libc::fstatat(
+                dir_guard.0,
+                target_cstr.as_ptr(),
+                &mut st,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        if stat_rc == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFLNK {
+            return Err(HarnessError::PathTraversalDenied {
+                path: dir.join(file_name).display().to_string(),
+            });
+        }
+
+        let tmp_name = format!(".{file_name}.tmp.{operation_id}");
+        let tmp_cstr =
+            CString::new(tmp_name.as_str()).map_err(|_| HarnessError::PathTraversalDenied {
+                path: dir.join(&tmp_name).display().to_string(),
+            })?;
+        let tmp_fd = unsafe {
+            libc::openat(
+                dir_guard.0,
+                tmp_cstr.as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                0o644,
+            )
+        };
+        if tmp_fd < 0 {
+            let err = std::io::Error::last_os_error();
+            return Err(HarnessError::ValidationFailed {
+                reason: format!("ATOMIC_WRITE_OPENAT_FAILED [{file_name}]: {err}"),
+            });
+        }
+        let mut tmp_file = unsafe { File::from_raw_fd(tmp_fd) };
+        let write_res = (|| -> Result<(), std::io::Error> {
+            tmp_file.write_all(content)?;
+            tmp_file.flush()?;
+            tmp_file.sync_all()?;
+            Ok(())
+        })();
+        drop(tmp_file);
+        if let Err(err) = write_res {
+            unsafe {
+                libc::unlinkat(dir_guard.0, tmp_cstr.as_ptr(), 0);
+            }
+            return Err(HarnessError::ValidationFailed {
+                reason: format!("ATOMIC_WRITE_FAILED [{file_name}]: {err}"),
+            });
+        }
+        let ren_rc = unsafe {
+            libc::renameat(
+                dir_guard.0,
+                tmp_cstr.as_ptr(),
+                dir_guard.0,
+                target_cstr.as_ptr(),
+            )
+        };
+        if ren_rc != 0 {
+            let err = std::io::Error::last_os_error();
+            unsafe {
+                libc::unlinkat(dir_guard.0, tmp_cstr.as_ptr(), 0);
+            }
+            return Err(HarnessError::ValidationFailed {
+                reason: format!("ATOMIC_RENAMEAT_FAILED [{file_name}]: {err}"),
+            });
+        }
+        unsafe {
+            libc::fsync(dir_guard.0);
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (dir, file_name, operation_id, content);
+        Err(HarnessError::ValidationFailed {
+            reason: "LOCK_UNAVAILABLE: O_NOFOLLOW atomic write unsupported".to_string(),
+        })
     }
 }

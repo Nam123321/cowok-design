@@ -3,6 +3,11 @@ name: direct-brand-style
 version: 3.0.0
 category: core
 description: Conversational taste discovery, creative direction, visual Design Tournament, UX Pattern Lock, and OKLCH brand tokens.
+primary_goal: Guide conversational taste discovery, design tournaments, UX pattern locking, and brand tokens.
+deliverable_kinds: [all]
+tags: [brand, style, taste, tournament, identity, tokens, palette, direction, thương hiệu, phong cách]
+positive_triggers: [brand, taste, tournament, identity, style direction, thuong hieu, phong cach]
+anti_triggers: [database migration, crud table]
 risk_tier: 1
 ---
 
@@ -22,6 +27,7 @@ Help the user discover their true visual aesthetic and interaction conventions *
 2. **Launch Live Visual Design Tournament (`cowok_design_tournament`, `creative-direction`):**
    - Translate conversational signals into **3–4 contrasting visual candidates** rendered live on the primary screen (`Monumental Clarity` vs `Living GenUI` vs `Kinetic Choreography` vs `Calm Workspace`).
    - Invite the user to react visually, extract Design-Only reference DNA (`de-extract-contract`) when URLs/apps are shared, and iterate until they crown a winner.
-3. **Lock UX Patterns & OKLCH Brand Tokens (`cowok_brand_and_ux_patterns`, `cowok://design-craft/lessons/06-ux-patterns-and-navigation-coherence`):**
-   - Confirm cross-screen **UX Patterns** (App Shell, Table vs Card Grid, RightDrawer vs Modal, Filter/Search, Validation/Toast/Undo, 1.85px monoline iconography) and synthesize perceptual OKLCH `tokens.css` variables exclusively for requested `themeModes`, synced to `cowok://projects/{project}/specs/02_BRAND_IDENTITY.md` and `cowok://projects/{project}/specs/04_DESIGN_TOKENS.md`.
-4. **Async Gate (`GATE_2_BRAND`):** Confirm Brand Direction + Locked UX Patterns before rolling out polish across all screens.
+3. **Lock UX Patterns & OKLCH Brand Tokens (`cowok_brand_and_ux_patterns`, `de-promote-pattern`, `cowok://design-craft/lessons/06-ux-patterns-and-navigation-coherence`):**
+   - Confirm cross-screen **UX Patterns** (App Shell, Table vs Card Grid, RightDrawer vs Modal, Filter/Search, Validation/Toast/Undo, 1.85px monoline iconography) and synthesize perceptual OKLCH `tokens.css` variables exclusively for requested `themeModes`, synced to Tier-1 `cowok://projects/{project}/specs/BRAND_IDENTITY.md` (`02_BRAND_IDENTITY.md` alias), `DESIGN_TOKENS.md` (`04_DESIGN_TOKENS.md` alias), and `PATTERN_LIBRARY.md` (`07_COMPONENT_REGISTRY.md` alias).
+   - Enforce **Zero Auto-Promote**: Auto-Collect writes strictly `[COLLECTED / REFERENCE]`; only Human promotion writes `[PROMOTED / MANDATORY]` with `applies_to` (`all | app | website | deck | capsule`).
+4. **Async Gate (`GATE_2_BRAND_AND_CREATIVE` / `GATE_2_BRAND`):** Confirm Brand Direction + Locked UX Patterns in `GREENFIELD`/`REVAMP`; automatically skipped in `NEW_DELIVERABLE` mode when Tier-1 `BRAND_IDENTITY.md` is already `CONFIRMED`.

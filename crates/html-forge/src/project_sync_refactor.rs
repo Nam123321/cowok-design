@@ -222,6 +222,37 @@ pub struct ProjectSyncPreviewResult {
     pub sync_items: Vec<SyncPreviewItem>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncDecisionTier {
+    Local,
+    Reference,
+    Promoted,
+}
+
+fn default_applies_to_all() -> Vec<String> {
+    vec!["all".to_string()]
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncItemDecision {
+    pub item_id: String,
+    pub tier: SyncDecisionTier,
+    #[serde(default = "default_applies_to_all")]
+    pub applies_to: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatternLibrarySyncUpdate {
+    pub item_id: String,
+    pub pattern_slug: String,
+    pub enforcement: String,
+    pub applies_to: Vec<String>,
+    pub summary: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecuteProjectSyncInput {
@@ -235,6 +266,8 @@ pub struct ExecuteProjectSyncInput {
     pub pending_changes: Vec<PendingSyncChange>,
     pub checked_item_ids: Vec<String>,
     pub unchecked_local_item_ids: Vec<String>,
+    #[serde(default)]
+    pub item_decisions: Vec<SyncItemDecision>,
     #[serde(default)]
     pub local_waiver_note: Option<String>,
 }
@@ -262,6 +295,10 @@ pub struct ProjectSyncExecutionResult {
     pub refactored_elements_count: usize,
     pub skipped_locked_count: usize,
     pub local_only_count: usize,
+    #[serde(default)]
+    pub reference_only_count: usize,
+    #[serde(default)]
+    pub pattern_library_updates: Vec<PatternLibrarySyncUpdate>,
     pub compiler_hook_notes: Vec<String>,
 }
 
@@ -434,7 +471,7 @@ pub fn preview_project_sync(
                 // Root CSS token update affects the screen stylesheet + checks for local overrides
                 let m_clone = Rc::clone(&matched);
                 let s_clone = Rc::clone(&skipped);
-                let _ = rewrite_str(
+                rewrite_str(
                     &screen.html,
                     RewriteStrSettings::new().append_element_content_handler(element!(
                         "[data-ff-id]",
@@ -461,7 +498,13 @@ pub fn preview_project_sync(
                             Ok(())
                         }
                     )),
-                );
+                )
+                .map_err(|e| {
+                    ProjectSyncError::HtmlRewrite(format!(
+                        "preview_project_sync rewrite failed on screen '{}': {e}",
+                        screen.screen_id
+                    ))
+                })?;
                 let mut m_val = *matched.borrow();
                 if m_val == 0 {
                     // Screen root itself still receives updated :root tokens
@@ -477,7 +520,7 @@ pub fn preview_project_sync(
             } else {
                 let m_clone = Rc::clone(&matched);
                 let s_clone = Rc::clone(&skipped);
-                let _ = rewrite_str(
+                rewrite_str(
                     &screen.html,
                     RewriteStrSettings::new().append_element_content_handler(element!(
                         "*",
@@ -509,7 +552,13 @@ pub fn preview_project_sync(
                             Ok(())
                         }
                     )),
-                );
+                )
+                .map_err(|e| {
+                    ProjectSyncError::HtmlRewrite(format!(
+                        "preview_project_sync rewrite failed on screen '{}': {e}",
+                        screen.screen_id
+                    ))
+                })?;
                 let m_val = *matched.borrow();
                 if m_val > 0 {
                     affected_element_count += m_val;
@@ -1027,6 +1076,11 @@ pub fn execute_project_sync_unlocked(
         }
     }
 
+    let decision_map: HashMap<&str, &SyncItemDecision> = input
+        .item_decisions
+        .iter()
+        .map(|d| (d.item_id.as_str(), d))
+        .collect();
     let checked_set: HashSet<&str> = input.checked_item_ids.iter().map(String::as_str).collect();
     let unchecked_set: HashSet<&str> = input
         .unchecked_local_item_ids
@@ -1034,16 +1088,30 @@ pub fn execute_project_sync_unlocked(
         .map(String::as_str)
         .collect();
 
-    let checked_changes: Vec<&PendingSyncChange> = input
-        .pending_changes
-        .iter()
-        .filter(|c| checked_set.contains(c.item_id.as_str()))
-        .collect();
-    let unchecked_changes: Vec<&PendingSyncChange> = input
-        .pending_changes
-        .iter()
-        .filter(|c| unchecked_set.contains(c.item_id.as_str()))
-        .collect();
+    let mut checked_changes: Vec<&PendingSyncChange> = Vec::new();
+    let mut reference_changes: Vec<(&PendingSyncChange, Vec<String>)> = Vec::new();
+    let mut unchecked_changes: Vec<&PendingSyncChange> = Vec::new();
+
+    for ch in &input.pending_changes {
+        if let Some(dec) = decision_map.get(ch.item_id.as_str()) {
+            match dec.tier {
+                SyncDecisionTier::Promoted => checked_changes.push(ch),
+                SyncDecisionTier::Reference => {
+                    let applies = if dec.applies_to.is_empty() {
+                        default_applies_to_all()
+                    } else {
+                        dec.applies_to.clone()
+                    };
+                    reference_changes.push((ch, applies));
+                }
+                SyncDecisionTier::Local => unchecked_changes.push(ch),
+            }
+        } else if checked_set.contains(ch.item_id.as_str()) {
+            checked_changes.push(ch);
+        } else if unchecked_set.contains(ch.item_id.as_str()) {
+            unchecked_changes.push(ch);
+        }
+    }
 
     // Pre-validate all CSS tokens & data attributes fail-closed before touching any screen
     type RolePatchEntry = (String, BTreeMap<String, String>, BTreeMap<String, String>);
@@ -1180,7 +1248,7 @@ pub fn execute_project_sync_unlocked(
                     if !filtered_vars.is_empty() {
                         let merged =
                             merge_inline_style_vars(el.get_attribute("style"), &filtered_vars);
-                        let _ = el.set_attribute("style", &merged);
+                        el.set_attribute("style", &merged)?;
                         touched = true;
                     }
                 }
@@ -1188,7 +1256,7 @@ pub fn execute_project_sync_unlocked(
                     if is_source_target && has_unchecked && local_attrs_clone.contains_key(k) {
                         continue;
                     }
-                    let _ = el.set_attribute(k, v);
+                    el.set_attribute(k, v)?;
                     touched = true;
                 }
                 if touched {
@@ -1199,14 +1267,14 @@ pub fn execute_project_sync_unlocked(
             // 2. Local-only unchecked items apply strictly to source_ff_id on source_screen_id
             //    AFTER checked role patches so unchecked local overrides win on colliding properties.
             if is_source_target && has_unchecked {
-                let _ = el.set_attribute("data-cowok-local-override", "true");
+                el.set_attribute("data-cowok-local-override", "true")?;
                 if !local_vars_clone.is_empty() {
                     let merged =
                         merge_inline_style_vars(el.get_attribute("style"), &local_vars_clone);
-                    let _ = el.set_attribute("style", &merged);
+                    el.set_attribute("style", &merged)?;
                 }
                 for (k, v) in &local_attrs_clone {
-                    let _ = el.set_attribute(k, v);
+                    el.set_attribute(k, v)?;
                 }
                 *m_el.borrow_mut() += 1;
             }
@@ -1244,26 +1312,83 @@ pub fn execute_project_sync_unlocked(
         }
     }
 
-    // Build Multi-Spec SSOT updates across 02..09_*.md
+    // Build Multi-Spec SSOT updates across 02..09_*.md & PATTERN_LIBRARY.md (Story 17.9 3-Tier)
     let mut spec_key_set: BTreeSet<String> = BTreeSet::new();
     let mut spec_markdown_sections: BTreeMap<String, String> = BTreeMap::new();
+    let mut pattern_library_updates: Vec<PatternLibrarySyncUpdate> = Vec::new();
 
     for ch in &checked_changes {
+        let applies = decision_map
+            .get(ch.item_id.as_str())
+            .map(|d| d.applies_to.clone())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(default_applies_to_all);
+        let slug = format!(
+            "sync-{}-{}",
+            ch.category.as_str().replace('_', "-"),
+            ch.item_id.to_ascii_lowercase().replace('_', "-")
+        );
+        let summary = format!(
+            "`{}` (`{}`): `{}` -> `{}` (appliesTo: `{}`)",
+            ch.category.as_str(),
+            if ch.selector_role.is_empty() {
+                ":root"
+            } else {
+                ch.selector_role.as_str()
+            },
+            ch.before_value,
+            ch.after_value,
+            applies.join(", ")
+        );
+        pattern_library_updates.push(PatternLibrarySyncUpdate {
+            item_id: ch.item_id.clone(),
+            pattern_slug: slug,
+            enforcement: "promoted".to_string(),
+            applies_to: applies,
+            summary: summary.clone(),
+        });
         for key in SpecSyncRouter::target_spec_keys(ch.category) {
             spec_key_set.insert(key.clone());
             let entry = spec_markdown_sections.entry(key).or_default();
-            entry.push_str(&format!(
-                "- [CONFIRMED] `{}` (`{}`): `{}` -> `{}`\n",
-                ch.category.as_str(),
-                if ch.selector_role.is_empty() {
-                    ":root"
-                } else {
-                    ch.selector_role.as_str()
-                },
-                ch.before_value,
-                ch.after_value
-            ));
+            entry.push_str(&format!("- [CONFIRMED] {summary}\n"));
         }
+    }
+
+    for (ch, applies) in &reference_changes {
+        spec_key_set.insert("PATTERN_LIBRARY".to_string());
+        let slug = format!(
+            "ref-{}-{}",
+            ch.category.as_str().replace('_', "-"),
+            ch.item_id.to_ascii_lowercase().replace('_', "-")
+        );
+        let summary = format!(
+            "`{}` (`{}`): `{}` -> `{}` (appliesTo: `{}`)",
+            ch.category.as_str(),
+            if ch.selector_role.is_empty() {
+                ":root"
+            } else {
+                ch.selector_role.as_str()
+            },
+            ch.before_value,
+            ch.after_value,
+            applies.join(", ")
+        );
+        pattern_library_updates.push(PatternLibrarySyncUpdate {
+            item_id: ch.item_id.clone(),
+            pattern_slug: slug.clone(),
+            enforcement: "reference".to_string(),
+            applies_to: applies.clone(),
+            summary: summary.clone(),
+        });
+        let entry = spec_markdown_sections
+            .entry("PATTERN_LIBRARY".to_string())
+            .or_default();
+        entry.push_str(&format!(
+            "- [COLLECTED] **{}** (`{}`) — appliesTo: `{}` | {summary}\n",
+            ch.category.as_str(),
+            slug,
+            applies.join(", ")
+        ));
     }
 
     if !unchecked_changes.is_empty() {
@@ -1304,6 +1429,8 @@ pub fn execute_project_sync_unlocked(
         refactored_elements_count,
         skipped_locked_count,
         local_only_count: unchecked_changes.len(),
+        reference_only_count: reference_changes.len(),
+        pattern_library_updates,
         compiler_hook_notes,
     })
 }
@@ -1389,6 +1516,7 @@ mod tests {
                 pending_changes: changes,
                 checked_item_ids: vec!["chg-color".to_string(), "chg-fx".to_string()],
                 unchecked_local_item_ids: Vec::new(),
+                item_decisions: Vec::new(),
                 local_waiver_note: None,
             },
             &screens,
@@ -1449,6 +1577,7 @@ mod tests {
                 pending_changes: Vec::new(),
                 checked_item_ids: Vec::new(),
                 unchecked_local_item_ids: Vec::new(),
+                item_decisions: Vec::new(),
                 local_waiver_note: None,
             },
             &screens,
@@ -1508,6 +1637,7 @@ mod tests {
                 pending_changes: changes,
                 checked_item_ids: vec!["chg-checked".to_string()],
                 unchecked_local_item_ids: vec!["chg-unchecked-local".to_string()],
+                item_decisions: Vec::new(),
                 local_waiver_note: Some("Hero CTA keeps custom magenta".to_string()),
             },
             &screens,
@@ -1602,6 +1732,7 @@ mod tests {
                 pending_changes: unsafe_change,
                 checked_item_ids: vec!["chg-evil".to_string()],
                 unchecked_local_item_ids: Vec::new(),
+                item_decisions: Vec::new(),
                 local_waiver_note: None,
             },
             &screens,
@@ -1636,6 +1767,7 @@ mod tests {
                 pending_changes: changes,
                 checked_item_ids: vec!["chg-root-color".to_string()],
                 unchecked_local_item_ids: Vec::new(),
+                item_decisions: Vec::new(),
                 local_waiver_note: None,
             },
             &screens,

@@ -419,6 +419,26 @@ pub fn is_valid_ff_id(value: &str) -> bool {
         .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+/// Returns `true` for safe local sibling asset paths under `./` without traversal or URI schemes.
+fn is_safe_relative_sibling_asset(compact_lower: &str) -> bool {
+    let Some(rest) = compact_lower.strip_prefix("./") else {
+        return false;
+    };
+    !rest.is_empty()
+        && !rest.starts_with('/')
+        && !rest.starts_with('.')
+        && !rest.contains('\\')
+        && !rest.contains(':')
+        && !rest.contains('<')
+        && !rest.contains('>')
+        && !rest.contains('"')
+        && !rest.contains('\'')
+        && rest
+            .as_bytes()
+            .first()
+            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+}
+
 /// Strict fail-closed URL allowlist for `img[src]` and `a[href]`.
 pub fn is_safe_asset_url(raw: &str) -> bool {
     let trimmed = raw.trim();
@@ -448,6 +468,7 @@ pub fn is_safe_asset_url(raw: &str) -> bool {
         || compact_lower.starts_with("presentations/")
         || compact_lower.starts_with("slides/")
         || compact_lower.starts_with('#')
+        || is_safe_relative_sibling_asset(&compact_lower)
 }
 
 pub fn strip_css_comments_fail_closed(input: &str) -> Result<String, HtmlForgeError> {
@@ -658,6 +679,24 @@ fn is_valid_bounded_px_dimension(val: &str) -> bool {
         .is_ok_and(|px| (1..=4096).contains(&px))
 }
 
+fn is_valid_css_angle_token(val: &str) -> bool {
+    let low = val.trim().to_ascii_lowercase();
+    for (suffix, limit) in [
+        ("deg", 3600.0_f64),
+        ("grad", 4000.0_f64),
+        ("rad", 64.0_f64),
+        ("turn", 10.0_f64),
+    ] {
+        if let Some(num) = low.strip_suffix(suffix) {
+            return !num.is_empty()
+                && num
+                    .parse::<f64>()
+                    .is_ok_and(|v| v.is_finite() && (-limit..=limit).contains(&v));
+        }
+    }
+    false
+}
+
 fn is_valid_css_time_token(val: &str) -> bool {
     let low = val.trim().to_ascii_lowercase();
     if let Some(num) = low.strip_suffix("ms") {
@@ -826,9 +865,11 @@ fn is_valid_css_value(prop: &str, raw_val: &str) -> bool {
     if is_valid_css_var_name(prop) {
         return val == "transparent"
             || val == "inherit"
+            || matches!(low_check.as_str(), "start" | "center" | "end" | "none")
             || is_valid_hex_color(val)
             || is_valid_rgb_color(val)
             || is_valid_css_length_token(val)
+            || is_valid_css_angle_token(val)
             || is_valid_css_time_token(val)
             || is_valid_css_easing_token(val)
             || val.parse::<f64>().is_ok_and(f64::is_finite);
@@ -1739,6 +1780,14 @@ mod tests {
             scrubbed.contains("--cowok-fx-ease: cubic-bezier(.16,1,.3,1)"),
             "got: {scrubbed}"
         );
+        let param_scrubbed = validate_and_scrub_css_tokens(
+            "--cowok-fx-intensity: 0.75; --cowok-fx-blur: 14px; --cowok-fx-stagger: 22ms",
+            true,
+        )
+        .expect("Story 17.4 parametric --cowok-fx-* CSS vars must pass patcher sanitizer");
+        assert!(param_scrubbed.contains("--cowok-fx-intensity: 0.75"));
+        assert!(param_scrubbed.contains("--cowok-fx-blur: 14px"));
+        assert!(param_scrubbed.contains("--cowok-fx-stagger: 22ms"));
 
         for blocked in [
             "--cowok-fx-dur: url(https://evil.test/x)",
@@ -1797,5 +1846,65 @@ mod tests {
         assert!(per_decl.contains("overflow-y: auto"), "got: {per_decl}");
         assert!(per_decl.contains("white-space: nowrap"), "got: {per_decl}");
         assert!(!per_decl.contains("evil.test"), "got: {per_decl}");
+    }
+
+    #[test]
+    fn is_safe_asset_url_allows_safe_relative_sibling_assets_and_blocks_traversal_or_schemes() {
+        for allowed in [
+            "./silver-lake.webp",
+            "./waterline-mark.png",
+            "./licenses/GSAP.txt",
+            "./assets/hero.png",
+            "https://example.com/a.png",
+            "/assets/a.png",
+            "assets/a.png",
+            "#hero-window",
+        ] {
+            assert!(
+                is_safe_asset_url(allowed),
+                "expected safe asset url to pass: {allowed}"
+            );
+        }
+        for blocked in [
+            "./",
+            ".//evil.com/x.png",
+            "./../secret.txt",
+            "./javascript:alert(1)",
+            "./foo\\bar.png",
+            "./<script>.png",
+            "data:image/png;base64,iVBOR",
+            "http://example.com/a.png",
+            "javascript:alert(1)",
+        ] {
+            assert!(
+                !is_safe_asset_url(blocked),
+                "expected unsafe asset url to remain blocked: {blocked}"
+            );
+        }
+    }
+
+    #[test]
+    fn custom_css_var_allows_bounded_angles_and_snap_tokens() {
+        let valid = validate_and_scrub_css_tokens(
+            "--cowok-tilt-max: 11deg; --cowok-fx-angle: 90deg; --cowok-carousel-snap: start; --cowok-fx-tx: -16px",
+            true,
+        )
+        .expect("bounded custom property angles, snap tokens, and negative px lengths must pass");
+        assert!(valid.contains("--cowok-tilt-max: 11deg"), "got: {valid}");
+        assert!(
+            valid.contains("--cowok-carousel-snap: start"),
+            "got: {valid}"
+        );
+        assert!(valid.contains("--cowok-fx-tx: -16px"), "got: {valid}");
+
+        for blocked in [
+            "--cowok-tilt-max: 11deg url(evil)",
+            "--cowok-tilt-max: 99999deg",
+        ] {
+            assert!(
+                validate_and_scrub_css_tokens(blocked, true).is_err(),
+                "unsafe or out-of-range angle value must remain blocked: {blocked}"
+            );
+        }
     }
 }

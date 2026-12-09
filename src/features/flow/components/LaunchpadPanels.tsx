@@ -316,6 +316,27 @@ const LaunchpadFileDropzone: React.FC<{
   );
 };
 
+function processPrdFileSelection(opts: {
+  file: File | undefined;
+  tooLargeMsg: string;
+  setUploadError: (msg: string | null) => void;
+  onSelectFile: (fileName: string, content: string) => void;
+  uploadBinary: (file: File) => Promise<void>;
+}) {
+  const { file, tooLargeMsg, setUploadError, onSelectFile, uploadBinary } = opts;
+  if (!file) return;
+  if (file.size > MAX_UPLOAD_BYTES) {
+    setUploadError(tooLargeMsg);
+    return;
+  }
+  setUploadError(null);
+  if (TEXT_SPEC_FILE_PATTERN.test(file.name) && !BINARY_BRAND_FILE_PATTERN.test(file.name)) {
+    readTextSpecFile(file, onSelectFile);
+    return;
+  }
+  void uploadBinary(file);
+}
+
 export const LaunchpadPrdPanel: React.FC<LaunchpadPrdPanelProps> = (props) => {
   const { t } = useTranslation();
   const upload = useBrandBinaryUpload({
@@ -326,22 +347,14 @@ export const LaunchpadPrdPanel: React.FC<LaunchpadPrdPanelProps> = (props) => {
     ingestBrandAssetFn: props.ingestBrandAssetFn,
     genericError: t("specQc.brandIngestError", "Không thể tải tệp tài sản thương hiệu."),
   });
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > MAX_UPLOAD_BYTES) {
-      upload.setUploadError(t("specQc.brandUploadTooLarge", "Tệp vượt quá giới hạn tải lên cho phép."));
-      return;
-    }
-    upload.setUploadError(null);
-    if (TEXT_SPEC_FILE_PATTERN.test(file.name) && !BINARY_BRAND_FILE_PATTERN.test(file.name)) {
-      readTextSpecFile(file, props.onSelectFile);
-      return;
-    }
-    void upload.uploadBinary(file);
-  };
-
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) =>
+    processPrdFileSelection({
+      file: e.target.files?.[0],
+      tooLargeMsg: t("specQc.brandUploadTooLarge", "Tệp vượt quá giới hạn tải lên cho phép."),
+      setUploadError: upload.setUploadError,
+      onSelectFile: (fn, c) => props.onSelectFile?.(fn, c),
+      uploadBinary: upload.uploadBinary,
+    });
   return (
     <div data-testid="launchpad-panel-prd" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
       <LocalFolderCard localFolderPath={props.localFolderPath ?? ""} onChangeFolderPath={props.onChangeFolderPath} />

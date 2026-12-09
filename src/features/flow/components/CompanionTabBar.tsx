@@ -145,6 +145,7 @@ export const CompanionTabBar: React.FC<{
   tabs: CanvasTabItem[];
   activeTabId: string;
   isNewTabMenuOpen: boolean;
+  stagePhaseNode?: React.ReactNode;
   onToggleNewTabMenu: () => void;
   onTabSelect: (tabId: string, format: CanvasTabItem["format"]) => void;
   onCloseTab: (e: React.MouseEvent, tabId: string) => void;
@@ -161,6 +162,7 @@ export const CompanionTabBar: React.FC<{
         ))}
       </div>
       <div className="canvas-tabbar-frozen-actions" style={FROZEN_ACTIONS_STYLE}>
+        {props.stagePhaseNode}
         <button
           type="button"
           onClick={props.onToggleNewTabMenu}

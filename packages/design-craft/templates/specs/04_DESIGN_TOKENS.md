@@ -5,3 +5,4 @@
 - **Spacing Grid (`4px`), Radii, Elevation & Reduced-Motion Tokens:**
 - **WCAG AA Contrast Verification (>= 4.5:1 Normal / >= 3.0:1 Large & UI):**
 - **HITL Gate 2 (`GATE_2_BRAND`) Readiness Checklist:**
+- **Backward-Compatibility Alias:** Legacy alias for Tier-1 `DESIGN_TOKENS.md`.

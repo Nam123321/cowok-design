@@ -189,7 +189,26 @@
     "vaultComposerPlaceholder": "cowok Agent에게 질문하거나 API 키를 붙여넣으세요...",
     "botFleetExecutedPrefix": "{{engine}} 실행 완료 ({{ms}}ms)",
     "processingPrompt": "에이전트 작업 중...(마우스를 올려 중지)",
-    "stopGenerating": "응답 중지"
+    "stopGenerating": "응답 중지",
+    "newDeliverable": {
+      "triggerBtn": "새 산출물",
+      "triggerTooltip": "프로젝트 브랜드를 상속하여 새 산출물 만들기 (프레젠테이션 / 웹사이트 / 웹 앱)",
+      "kindDeck": "프레젠테이션",
+      "kindWebsite": "웹사이트",
+      "kindApp": "웹 앱",
+      "chipDeck": "새 프레젠테이션 (브랜드 상속)",
+      "chipWebsite": "새 웹사이트 (브랜드 상속)",
+      "chipApp": "새 웹 앱 (브랜드 상속)",
+      "smartSessionTitle": "새 산출물 시작 방식 선택",
+      "smartNewClean": "깨끗한 새 채팅 열기 (프로젝트 브랜드 상속)",
+      "smartRecommendedBadge": "권장 · 이전 대화 맥락 분리",
+      "smartCarryover": "새 세션 + 최근 논의 아이디어 요약 전달",
+      "smartStayCurrent": "현재 채팅 세션에서 바로 만들기",
+      "sessionDeckTitle": "새 프레젠테이션",
+      "sessionWebsiteTitle": "새 웹사이트",
+      "sessionAppTitle": "새 웹 앱",
+      "carryoverBanner": "전달된 아이디어 요약 (프로젝트 브랜드 상속)"
+    }
   },
   "canvas": {
     "userflowLens": "사용자 흐름",
@@ -338,7 +357,45 @@
     "viewportFoldOuter": "폴더블 외부",
     "slideEditLens": "슬라이드 편집",
     "visualEditLens": "비주얼 편집",
-    "slideEditLensTooltip": "비주얼 편집기: 코드 없이 블록, 타이포그래피, 색상 및 모션 효과를 편집합니다."
+    "slideEditLensTooltip": "비주얼 편집기: 코드 없이 블록, 타이포그래피, 색상 및 모션 효과를 편집합니다.",
+    "viewportLaptopShortWide": "노트북 1280×720",
+    "liveCompareBtn": "비교",
+    "liveCompareSplitActive": "분할",
+    "liveCompareOriginalHold": "원본",
+    "reducedMotionBtn": "모션 감소",
+    "reducedMotionActive": "동작 줄이기",
+    "live3d": {
+      "toggleBtn": "3D 미리보기",
+      "toggleTooltip": "React Fiber 검사기가 포함된 실시간 프록시 3D/WebGL 미리보기 시작",
+      "liveBadge": "3D 라이브",
+      "inspectBtn": "컴포넌트 검사",
+      "inspectTooltip": "렌더링된 요소를 클릭하여 React 컴포넌트와 소스 파일을 확인하세요",
+      "verifyBtn": "Chrome 검증",
+      "verifyTooltip": "로컬 Chrome을 사용하여 헤드리스 검증 실행",
+      "verifying": "검증 중...",
+      "openBrowserBtn": "브라우저에서 열기",
+      "backTo2dBtn": "2D로 돌아가기",
+      "linkLocalhostBtn": "Localhost 연결",
+      "externalUrlPlaceholder": "예: http://127.0.0.1:5173",
+      "connectUrlBtn": "연결",
+      "forwardToChatBtn": "채팅으로 보내기",
+      "selectedComponent": "선택된 컴포넌트",
+      "iframeTitle": "실시간 프록시 3D 미리보기",
+      "starting": "실시간 3D 프록시 시작 중...",
+      "invalidLoopbackUrl": "금지된 포트를 제외한 루프백 URL(http://127.0.0.1:<port> 또는 http://localhost:<port>)만 허용됩니다.",
+      "verifyPass": "검증 PASS(엔트로피 {{entropy}}, 버튼 {{passed}}/{{total}})",
+      "verifyFail": "검증 {{status}}: 콘솔 오류 {{errors}}건",
+      "browserMissing": "Chrome 바이너리를 찾을 수 없습니다 — 실시간 검증을 실행하려면 Chrome을 설치하세요.",
+      "previewBtn": "실시간 3D 미리보기",
+      "actionsMenuAria": "실시간 3D 옵션"
+    },
+    "viewHtmlLabel": "HTML 보기",
+    "viewHtmlTooltip": "HTML/CSS 소스 보기 및 편집 (E)",
+    "moreActionsAria": "스테이지 유틸리티",
+    "stageModeInspect3d": "컴포넌트 검사",
+    "aspectAndZoomLabel": "슬라이드 프레임",
+    "openBlueprintLabel": "블루프린트 시나리오 보기 (Blueprint)",
+    "liveCompareOverflowLabel": "원본과 비교 (Space)"
   },
   "settings": {
     "title": "시스템 설정 및 환경설정",
@@ -557,7 +614,10 @@
     "decisionUpdateFailed": "Decision Engine 구성을 업데이트하지 못해 이전 상태로 복원했습니다.",
     "licenseNoTrustedKeyNotice": "공식 벤더 공개 키가 설정되지 않았습니다 (Fail-Closed)",
     "licensePinnedKeyHint": "고정된 공식 Ed25519 벤더 공개 키로 검증합니다.",
-    "testingShort": "확인 중..."
+    "testingShort": "확인 중...",
+    "byokCooldownManualOnly": "공급자가 HTTP 429 대기 중입니다 — 수동 계정을 유지하며 옵트인 시에만 교차 전환합니다 ({{secs}}s).",
+    "crossProviderFailoverOptIn": "HTTP 429 시 다른 공급자로 교차 장애 조치 허용(기본값 꺼짐)",
+    "byokGatewayManualOnlyNote": "API 키 게이트웨이 활성 — 0o600 금고에서 키를 읽고 동일 공급자 계정을 유지하며 옵트인 시에만 교차 전환합니다."
   },
   "flow": {
     "dagCanvas": "DAG 2D 캔버스",
@@ -618,7 +678,9 @@
     "delete": "삭제",
     "send": "전송",
     "copied": "복사됨",
-    "retry": "다시 시도"
+    "retry": "다시 시도",
+    "on": "켜짐",
+    "off": "꺼짐"
   },
   "floatingChat": {
     "reviewSummaryAria": "노드 작업 요약",
@@ -1333,7 +1395,7 @@
   "cas": {
     "uploadFailed": "CAS 스토리지에 파일을 업로드하지 못했습니다.",
     "uploading": "CAS에 바이너리 자산 업로드 중...",
-    "prompt": "첨부 .csv / .tsv / .xlsx / .fig / .pdf / .png / .svg / .txt"
+    "prompt": "첨부 .csv / .tsv / .xlsx / .docx / .fig / .pdf / .png / .svg / .txt"
   },
   "vault": {
     "onboardingTitle": "Decision Engine API 키 등록 (Zero-Leak 볼트)",
@@ -1476,7 +1538,19 @@
     "compEmptyError": "빈 상태 / 오류 상태",
     "dirSketchRationale": "영감: Notion 및 에디토리얼 워크스페이스",
     "dirPolishRationale": "영감: Linear 및 Stripe 대시보드",
-    "steeringPopoverBtn": "미세 조정"
+    "steeringPopoverBtn": "미세 조정",
+    "stageMenuLabel": "단계",
+    "phaseSketchV3": "1. 플로우 스케치",
+    "phaseStyleV3": "2. 스타일 토너먼트",
+    "phasePolishV3": "4–5. 브랜드 및 프리뷰",
+    "phaseApprovedV3": "6. 사양 및 FE 계약",
+    "promoteToStyleBtnV3": "2. 스타일 토너먼트 탐색",
+    "patternLockAria": "3단계 · UX 패턴 잠금",
+    "patternLockStepTitle": "3단계 · 내비게이션 및 UX 패턴 확정",
+    "patternLockNavShellLabel": "기본 내비게이션 셸",
+    "savingBtn": "저장 중...",
+    "saveAndLockPatternBtn": "UX 패턴 확정 및 잠금",
+    "chooseStyleBtnV3": "스타일 대화 및 토너먼트"
   },
   "deRuntime": {
     "repoImportTitle": "저장소 및 사용자 스킬 자동 패키저",
@@ -1656,7 +1730,8 @@
     "heatmapColGrowth": "성장률",
     "heatmapColTarget": "목표 달성",
     "storyArcPill": "1막: 배경 → 2막: 원인 → 3막: 실행",
-    "studioTitle": "차트 & 대시보드 스튜디오"
+    "studioTitle": "차트 & 대시보드 스튜디오",
+    "openGeneratorMenuLabel": "CSV/PDF로 덱 생성"
   },
   "support": {
     "navButton": "도움말 및 피드백",
@@ -1818,7 +1893,10 @@
       "colField": "필드",
       "colType": "유형",
       "revLabel": "리비전"
-    }
+    },
+    "loadingHiddenSpecs": "숨겨진 사양 문서를 불러오는 중...",
+    "openStudioBtnV3": "4. 브랜드 스튜디오",
+    "openHiddenSpecsBtnV3": "6. 사양 및 프론트엔드 계약"
   },
   "studioDrawer": {
     "askAi": "AI 질문",
@@ -1901,7 +1979,21 @@
     "actionHtmlCheck": "빠른 HTML 검사 실행",
     "addToCommentBtn": "Agent에 수정 요청",
     "addedToCommentBtn": "채팅에 추가됨",
-    "promptFix": "QC 검사 {{rule}} 해결: {{title}}. {{hint}}"
+    "promptFix": "QC 검사 {{rule}} 해결: {{title}}. {{hint}}",
+    "ruleR48Title": "루트 필터가 backdrop-filter를 비활성화함 (R48)",
+    "ruleR48Hint": "상위 요소의 filter: blur(0px) 또는 will-change: filter를 제거해 backdrop-filter를 복원하세요.",
+    "ruleR49Title": "WebGL 컨텍스트 한도 초과 또는 대체 누락 (R49)",
+    "ruleR49Hint": "활성 WebGL 컨텍스트를 2개 이하로 유지하고 언마운트 시 정리하며 <cowok-*>에 <img> 대체를 제공하세요.",
+    "ruleR50Title": "분할 텍스트에 스크린 리더 라벨이 없음 (R50)",
+    "ruleR50Hint": "전체 aria-label 또는 .cowok-sr 텍스트를 제공하고 문자 스팬에 aria-hidden=\"true\"를 지정하세요.",
+    "ruleR51Title": "비-GPU 레이아웃 속성이 애니메이션됨 (R51)",
+    "ruleR51Hint": "GPU 합성을 위해 @keyframes의 top/left/width/height를 transform 또는 opacity로 교체하세요.",
+    "ruleR52Title": "오프라인에서 외부 CDN 요청이 차단됨 (R52)",
+    "ruleR52Hint": "원격 https:// CDN을 로드하지 말고 스크립트와 스타일시트를 로컬로 번들링하세요.",
+    "ruleR53Title": "동작 줄이기 설정에서도 애니메이션이 실행됨 (R53)",
+    "ruleR53Hint": "@media (prefers-reduced-motion: reduce)를 추가해 애니메이션을 안전하게 정지하세요.",
+    "ruleR54Title": "1280x720 와이드 화면 오버플로 또는 CTA 잘림 (R54)",
+    "ruleR54Hint": "1280x720에서도 기본 CTA가 보이도록 유동적인 svh/dvh 높이를 사용하세요."
   },
   "mcpGateway": {
     "hostInstallerTitle": "외부 호스트 원클릭 MCP 설치기",
@@ -2444,7 +2536,26 @@
       "colPct": "배포율 %",
       "colStatus": "상태",
       "colActions": "게이트 작업",
-      "vsSeparator": "대비"
+      "vsSeparator": "대비",
+      "aiOpsTitle": "AI 아키텍처 및 Harness 운영 상태",
+      "aiOpsBotFleetEvents": "Bot-Fleet 이벤트",
+      "aiOpsDeRuntimeEvents": "DE 런타임 이벤트",
+      "aiOpsSwarmEvents": "Swarm / 심사 이벤트",
+      "aiOpsJitUnusedRate": "JIT 미사용률",
+      "aiOpsGropingErrors": "탐색 오류",
+      "aiOpsAvgPromptTokens": "평균 프롬프트 토큰",
+      "aiOpsContextAssemblies": "컨텍스트 어셈블리",
+      "aiOpsDecisionAudit": "결정 감사",
+      "aiOpsQcRuns": "QC 게이트 실행",
+      "aiOpsEvalRuns": "Eval 벤치마크 실행",
+      "aiOpsOpenCrashes": "미해결 크래시",
+      "aiOpsDroppedTelemetry": "누락 텔레메트리",
+      "aiOpsWiringOk": "정상",
+      "aiOpsWiringWarn": "점검",
+      "aiOpsCheckRecipes": "크래프트 레시피 카탈로그",
+      "aiOpsCheckArchetypes": "참조 아키타입 v1.1",
+      "aiOpsCheckDeBridge": "DE CLI 도구 브리지",
+      "aiOpsCheckBotTelemetry": "Bot-Fleet V39 텔레메트리"
     },
     "executive": {
       "bandLifecycle": "사용자·설치·로그인 라이프사이클",
@@ -3196,7 +3307,8 @@
       "compact": "조밀하게 0.8×",
       "dialAria": "페이지 밀도 및 가독 리듬",
       "dialTooltip": "페이지 밀도 (여유 1.25× | 표준 1.0× | 조밀 0.8×)",
-      "standard": "표준 1.0×"
+      "standard": "표준 1.0×",
+      "sectionLabel": "레이아웃 밀도"
     },
     "directCanvasTextHint": "캔버스에서 더블클릭하거나 Enter를 눌러 바로 텍스트를 편집하세요(입력 중 자동 흐름 일시 정지).",
     "drawerLabel": "2탭 통합 편집 패널",
@@ -3407,6 +3519,54 @@
         "skeleton-wave": {
           "title": "스켈레톤 웨이브",
           "desc": "로딩 중 은은한 반짝임"
+        },
+        "text-char-blur-reveal": {
+          "title": "문자 블러 순차 등장",
+          "desc": "글자별 부드러운 블러 시차 전환"
+        },
+        "mask-gradient-sweep": {
+          "title": "그라디언트 마스크 스윕",
+          "desc": "방향성 알파 마스크 전환"
+        },
+        "seeded-tile-dissolve": {
+          "title": "시드 타일 디졸브",
+          "desc": "결정론적 모자이크 등장"
+        },
+        "svg-ring-arc-draw": {
+          "title": "SVG 링 호 그리기",
+          "desc": "선 획 오프셋 원형 게이지"
+        },
+        "canvas-destination-out-wipe": {
+          "title": "캔버스 안개 닦기",
+          "desc": "반해상도 Canvas 2D 지우기 전환"
+        },
+        "scroll-nav-theme-crossfade": {
+          "title": "스크롤 내비 테마 교차",
+          "desc": "스크롤 연동 상단 명암 전환"
+        },
+        "sticky-scroll-progress-chapter": {
+          "title": "고정 스크롤 챕터",
+          "desc": "스크롤 진행도 고정 섹션"
+        },
+        "lens-refraction-card": {
+          "title": "렌즈 굴절 카드",
+          "desc": "프로스트 유리 반사 테두리"
+        },
+        "ascii-glyph-matrix": {
+          "title": "ASCII 글리프 행렬",
+          "desc": "깔끔한 문자 디더 음영 필드"
+        },
+        "kinetic-skew-velocity": {
+          "title": "속도 연동 기울기",
+          "desc": "스크롤 속도에 따른 기울기 모션"
+        },
+        "depth-relight-cursor": {
+          "title": "깊이 커서 재조명",
+          "desc": "커서 추적 법선 입체 조명"
+        },
+        "viewport-capped-fluid-scale": {
+          "title": "720p 유체 비율 잠금",
+          "desc": "낮은 와이드 화면용 안전 스케일"
         }
       },
       "ruleSingle": "1개 선택",
@@ -3416,7 +3576,98 @@
       "selectBtn": "선택",
       "limitBtn": "최대 3개",
       "replaceTip": "선택 시 동일 채널의 {{current}} 항목을 대체합니다",
-      "limitTip": "블록당 최대 3개의 마이크로 인터랙션만 조합 가능"
+      "limitTip": "블록당 최대 3개의 마이크로 인터랙션만 조합 가능",
+      "howItWorksTitle": "02 · 작동 방식",
+      "howItWorksBody": "기본 채널당 1개와 마이크로 인터랙션 최대 3개를 조합하고 슬라이더로 즉시 조정하세요.",
+      "dismissTip": "안내 닫기",
+      "parametricTitle": "효과 매개변수",
+      "advancedToggle": "고급",
+      "timelineScrubberLabel": "타임라인 스크럽",
+      "params": {
+        "intensity": "강도 (K)",
+        "duration": "지속시간",
+        "stagger": "시차",
+        "blurRadius": "흐림 반경",
+        "angle": "각도",
+        "tileColumns": "타일 열",
+        "seed": "시드",
+        "progress": "진행률",
+        "brushWidth": "브러시 너비",
+        "resolutionScale": "해상도 배율",
+        "specular": "반사광",
+        "density": "글리프 밀도",
+        "edgeBoost": "윤곽 강조",
+        "lightRadius": "광원 반경",
+        "relief": "입체 깊이",
+        "ambient": "주변광",
+        "radius": "반경",
+        "delay": "지연",
+        "flowSpeed": "Flow speed",
+        "foldScale": "Fold scale",
+        "warpAmount": "Warp amount",
+        "turbulence": "Turbulence",
+        "spectrumShift": "Spectrum shift",
+        "contourDensity": "Contour density",
+        "dispersion": "Dispersion",
+        "ior": "Refractive IOR",
+        "grainFreq": "Grain frequency",
+        "sheenSharpness": "Sheen sharpness",
+        "smoothK": "Blend factor",
+        "orbScale": "Orb scale",
+        "tubeRadius": "Tube radius",
+        "wireDensity": "Wire density",
+        "facetCount": "Facet count",
+        "orbitSpeed": "Orbit speed"
+      },
+      "customizeAdvanced": "고급 조정",
+      "webgl": {
+        "stageTitle": "WebGL2 실시간 셰이더 스테이지",
+        "reducedMotionPaused": "동작 줄이기: 프레임 0에서 일시 정지",
+        "fallbackLabel": "정적 CSS 폴백(WebGL 미지원 또는 컨텍스트 손실)",
+        "copyInline": "WebGL2 코드 복사",
+        "copyTsl": "Three.js TSL 복사",
+        "copied": "복사됨",
+        "loading": "WebGL2 셰이더 스테이지 로드 중..."
+      },
+      "items": {
+        "auroraSilkMesh": {
+          "title": "Aurora Silk Mesh (WebGL2)",
+          "desc": "Fluid atmospheric ribbon mesh gradient"
+        },
+        "nebulaDomainWarp": {
+          "title": "Nebula Domain Warp (WebGL2)",
+          "desc": "FBM domain-warped atmospheric backdrop"
+        },
+        "thermalIridescentField": {
+          "title": "Thermal Iridescent Field",
+          "desc": "Spectral iridescent contour wave field"
+        },
+        "chromaticCausticsGlass": {
+          "title": "Chromatic Caustics Glass",
+          "desc": "Pointer-reactive optical dispersion lens"
+        },
+        "anisotropicBrushedFoil": {
+          "title": "Anisotropic Brushed Foil",
+          "desc": "Pointer-tracked brushed metallic sheen"
+        },
+        "sdfMetaballTelemetry": {
+          "title": "SDF Metaball Telemetry",
+          "desc": "Smooth-minimum WebGL2 metaball stage"
+        },
+        "kineticTorusWireframe": {
+          "title": "Kinetic Torus Wireframe 3D",
+          "desc": "Three.js WebGL2 procedural torus wireframe"
+        },
+        "facetedPrismOrbit": {
+          "title": "Faceted Prism Orbit 3D",
+          "desc": "Three.js pointer-steered faceted prism"
+        }
+      },
+      "gpuAppliedBanner": "3D GPU 효과가 캔버스에 적용되었습니다",
+      "openLive3dCta": "3D 라이브 보기",
+      "codeSnippetBtn": "셰이더 코드 보기/복사 (개발자)",
+      "reducedMotionToggle": "모션 감소 시뮬레이션 (A11y)",
+      "howItWorksTooltip": "주 채널당 최대 1개 + 마이크로 인터랙션 3개까지 선택 후 매개변수를 조정하세요."
     },
     "harmony": {
       "autoHarmonize": "자동으로 조화 맞추기",
@@ -3451,7 +3702,7 @@
       "logoMono": "단색 로고",
       "scopeBrand": "브랜드",
       "scopeSystem": "시스템",
-      "searchPlaceholder": "143개 브랜드 및 시스템 아이콘 검색...",
+      "searchPlaceholder": "144개 브랜드 및 시스템 아이콘 검색...",
       "sectionTitle": "아이콘 및 브랜드 자산",
       "sizeLabel": "아이콘 크기",
       "suggestThreeBtn": "원하는 아이콘이 없나요? 3안 그리기",
@@ -3578,7 +3829,15 @@
         "scalein": "부드러운 확대",
         "glowpulse": "발광 펄스",
         "hoverlift": "호버 리프트"
-      }
+      },
+      "modeLabel": "표준화 수준",
+      "modeLocal": "이 산출물에만 유지",
+      "modeReference": "참고용으로 저장",
+      "modePromoted": "필수 규칙으로 승격",
+      "scopeLabel": "적용 범위",
+      "scopeCapsule": "이 산출물",
+      "scopeKind": "동일 유형",
+      "scopeAll": "프로젝트 전체"
     },
     "table": {
       "cycleAlign": "열 정렬 전환",
@@ -3598,7 +3857,10 @@
       "snapshotDesc": "편집 스튜디오 로컬 변경 저장",
       "badgeEditStudio": "편집 스튜디오",
       "badgeProjectSync": "프로젝트 동기화"
-    }
+    },
+    "previewHeadline": "샘플 제목",
+    "typographySpecimen": "Aa",
+    "saveFailed": "편집 평면 변경 사항을 저장하지 못했습니다."
   },
   "specQc": {
     "sha256ReceiptLabel": "SHA-256 해시",
@@ -3620,7 +3882,7 @@
     "severityInfo": "탐색 안내",
     "passWithUserWaiver": "사용자 예외 승인으로 통과",
     "viewWaiverAuditTrail": "예외 감사 기록 보기",
-    "layer1Title": "레이어 1 — 공통 기술 표준 (R01–R38)",
+    "layer1Title": "레이어 1 — 공통 기술 및 런타임 표준 (R01–R54)",
     "layer2Title": "2계층 — 스펙 컴파일 동적 규칙 (R31–R36)",
     "activeWaiversUnit": "건의 활성 예외",
     "snapshotWaiversUnit": "건의 예외",
@@ -3652,5 +3914,96 @@
     "msgMotionFail": "{{mode}} 모드에 유효한 모션 또는 reduced-motion 선언이 없습니다.",
     "msgStatePass": "{{mode}} 모드의 4개 화면 상태 및 데이터 계약 검사가 통과했습니다.",
     "msgStateFail": "{{mode}} 모드에 필수 화면 상태(DEFAULT/LOADING/EMPTY/ERROR)가 누락되었습니다."
+  },
+  "deliverables": {
+    "patternPromotedBadge": "필수 규칙 (승격됨)",
+    "patternReferenceBadge": "참고용만",
+    "blueprintSyncFailed": "BLUEPRINT.md를 동기화할 수 없습니다 — 최신 리비전을 다시 불러오세요."
+  },
+  "specs": {
+    "tier1": {
+      "heading": "프로젝트 기반 — 1계층 (4개 파일)"
+    },
+    "tier2": {
+      "heading": "산출물 명세 — 2계층",
+      "groupApps": "앱",
+      "groupWebsites": "웹사이트",
+      "groupPresentations": "프레젠테이션",
+      "legacyFallbackLabel": "기존 01..09 산출물 명세"
+    }
+  },
+  "stageSkin": {
+    "switcherLabel": "OKLCH 표면 스킨 선택",
+    "original": "오리지널",
+    "paper": "페이퍼",
+    "dots": "도트 그리드",
+    "cables": "케이블",
+    "ferro": "페로 메탈",
+    "tactile": "택타일",
+    "glow": "글로우",
+    "glass": "글래스"
+  },
+  "prepLab": {
+    "openButton": "에셋·FX 랩",
+    "openButtonTooltip": "에셋 & FX Prep Lab v2 열기 (7가지 모드)",
+    "drawerTitle": "에셋 및 FX 랩",
+    "modesLabel": "이미지 처리 모드",
+    "modeMediaFocalCrop": "미디어·초점 크롭",
+    "modeGlass": "글래스 굴절",
+    "modeAscii": "ASCII 변환",
+    "modeDepthRelight": "심도 리라이트",
+    "modeCutout": "배경 컷아웃",
+    "focalX": "초점 X",
+    "focalY": "초점 Y",
+    "featherLabel": "경계 페더",
+    "silhouetteToggle": "밝은/어두운 배경",
+    "toneDark": "다크 캔버스",
+    "toneLight": "라이트 캔버스",
+    "loupeLabel": "픽셀 루페",
+    "exportTargetLabel": "내보내기 대상",
+    "exportAction": "<cowok-*> 내보내기",
+    "saveToProject": "프로젝트에 저장",
+    "saving": "저장 중...",
+    "savedManifestSync": "프로젝트에 저장되고 media-manifest.json과 동기화됨",
+    "saveError": "에셋 저장 실패 — 데몬 연결을 확인하세요",
+    "exportError": "<cowok-*> 내보내기 패키지 생성 실패",
+    "savedAssetsTitle": "준비된 에셋",
+    "mobileControls": "컨트롤",
+    "mobilePreview": "미리보기",
+    "activeModeLabel": "모드",
+    "undoDepthLabel": "256px 실행 취소",
+    "uploadLabel": "처리할 이미지 업로드",
+    "uploadPlaceholder": "이미지 없음 — PNG/JPG/WebP 드래그 또는 업로드",
+    "uploadButton": "이미지 업로드",
+    "loadedFile": "실제 이미지를 Prep Lab에 불러왔습니다",
+    "loadFileError": "이미지를 디코딩할 수 없습니다 — 10MB 이하 PNG/JPEG/WebP/AVIF 사용",
+    "loadedSavedAsset": "저장된 자산을 캔버스로 다시 불러왔습니다",
+    "loadAssetHint": "클릭하여 캔버스에 다시 불러오기",
+    "focalRadius": "초점 반경",
+    "outputFormatLabel": "이미지 형식",
+    "glassRefraction": "유리 굴절 단계",
+    "asciiDensity": "ASCII 열 밀도",
+    "relightAngle": "깊이 조명 각도",
+    "modeDitherHalftone": "디더 및 하프톤",
+    "modeDuotoneGrain": "듀오톤 및 그레인",
+    "aspectPresetLabel": "화면 비율",
+    "aspectAuto": "자동",
+    "glassStyleLabel": "유리 스타일",
+    "glassChromaLabel": "RGB 분산",
+    "asciiCharsetLabel": "ASCII 문자셋",
+    "asciiInvertLabel": "톤 반전",
+    "asciiColorLabel": "원본 색상 유지",
+    "relightElevationLabel": "조명 고도각",
+    "relightOutputLabel": "출력 맵",
+    "cutoutMethodLabel": "누끼 방식",
+    "variantToneLabel": "잉크 변형",
+    "chromaThresholdLabel": "키 임계값",
+    "invertCutoutLabel": "마스크 반전",
+    "ditherAlgorithmLabel": "디더 / 하프톤 알고리즘",
+    "ditherCellLabel": "셀 크기",
+    "duotonePresetLabel": "듀오톤 팔레트",
+    "grainIntensityLabel": "필름 그레인",
+    "chromaticShiftLabel": "RGB 시프트",
+    "crtScanlinesLabel": "CRT 스캔라인"
   }
 }

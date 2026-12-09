@@ -1,0 +1,48 @@
+{
+  "name": "design-craft",
+  "version": "1.0.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Standalone Cognitive Progressive Design & Presentation Operating Kit (agentskills.io/v1)",
+  "bin": {
+    "design-craft": "./bin/design-craft.mjs",
+    "design-craft-mcp": "./mcp/server.mjs"
+  },
+  "exports": {
+    ".": "./plugin.json",
+    "./plugin.json": "./plugin.json",
+    "./builder-tools": "./engine/builder-tools.mjs",
+    "./qc-tools": "./engine/qc-tools.mjs",
+    "./mcp": "./mcp/server.mjs",
+    "./cli": "./bin/design-craft.mjs"
+  },
+  "files": [
+    "README.md",
+    "LICENSE",
+    "SECURITY.md",
+    "THIRD_PARTY_NOTICES.md",
+    "CHANGELOG.md",
+    "plugin.json",
+    "server.json",
+    "gemini-extension.json",
+    "GEMINI.md",
+    "manifest.mcpb.json",
+    ".mcp.json",
+    "agents",
+    "bin",
+    "catalogs",
+    "engine",
+    "flows",
+    "lessons",
+    "mcp",
+    "optional-packs",
+    "references",
+    "rubrics",
+    "skills",
+    "templates"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {}
+}

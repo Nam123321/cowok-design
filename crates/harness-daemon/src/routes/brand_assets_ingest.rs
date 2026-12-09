@@ -1297,6 +1297,11 @@ pub async fn handle_ingest_brand_asset(
     let req_id_clone = request_id.clone();
     let res =
         tokio::task::spawn_blocking(move || -> Result<BrandAssetIngestResponseData, Response> {
+            let asset_target_abs = canon_project_root
+                .join(".cowok-design")
+                .join("brand-assets")
+                .join(&stored_filename);
+            let asset_existed_before = std::fs::symlink_metadata(&asset_target_abs).is_ok();
             let relative_path = write_jailed_brand_asset_nofollow(
                 &canon_project_root,
                 &stored_filename,
@@ -1313,333 +1318,362 @@ pub async fn handle_ingest_brand_asset(
                 )
             })?;
 
-            let mut conn = pool.connection().map_err(|_| {
-                err_resp(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "STORAGE_BUSY",
-                    "Storage connection unavailable",
-                    None,
-                    None,
-                    req_id_clone.clone(),
-                )
-            })?;
-            ensure_v43_tables(&conn).map_err(|e| {
-                err_resp(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "DB_SCHEMA_FAILED",
-                    &format!("Failed ensuring V43 brand asset tables: {e}"),
-                    None,
-                    None,
-                    req_id_clone.clone(),
-                )
-            })?;
-
             let now_ms = Utc::now().timestamp_millis();
             let asset_id = Uuid::new_v4().to_string();
             let byte_size = safe_bytes.len() as i64;
+            let mut merged_constraints_json = String::new();
+            let mut conn_opt: Option<rusqlite::Connection> = None;
 
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(|e| {
-                    err_resp(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "STORAGE_BUSY",
-                        &format!("Begin IMMEDIATE failed: {e}"),
-                        None,
-                        None,
-                        req_id_clone.clone(),
-                    )
-                })?;
-
-            let existing_02_db: Option<String> = tx
-                .query_row(
-                    "SELECT content_markdown FROM hidden_spec_documents
-                 WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '02_BRAND_IDENTITY'",
-                    params![tenant_id, project_id],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(|e| {
-                    err_resp(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "DB_READ_FAILED",
-                        &format!("Failed reading existing 02_BRAND_IDENTITY: {e}"),
-                        None,
-                        None,
-                        req_id_clone.clone(),
-                    )
-                })?;
-            let existing_02_disk: Option<String> = if existing_02_db
-                .as_deref()
-                .is_some_and(|s| !s.trim().is_empty())
-            {
-                None
-            } else {
-                spec_registry::read_jailed_spec_bytes(
-                    &canon_project_root,
-                    CanonicalSpecKey::BRAND_IDENTITY,
-                )
-                .ok()
-                .flatten()
-                .and_then(|b| String::from_utf8(b).ok())
-            };
-            let existing_02 = existing_02_db.or(existing_02_disk);
-
-            // Merge declared modes from existing project_brand_assets + existing 02_BRAND_IDENTITY + current upload
-            let mut merged_modes_set: BTreeSet<String> = declared_modes.iter().cloned().collect();
-            if let Some(ref md) = existing_02 {
-                for mode in extract_declared_modes_from_brand_markdown(md) {
-                    merged_modes_set.insert(mode);
-                }
-            }
-            {
-                let mut prev_stmt = tx
-                    .prepare(
-                        "SELECT display_mode_id, constraints_json
-                     FROM project_brand_assets
-                     WHERE tenant_id = ?1 AND project_id = ?2",
-                    )
-                    .map_err(|e| {
+            let db_res: Result<(Vec<ProjectBrandAssetDto>, Vec<String>, String, String), Response> =
+                (|| {
+                    let conn = pool.connection().map_err(|_| {
                         err_resp(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            "DB_READ_FAILED",
-                            &format!("Failed preparing existing brand modes query: {e}"),
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "STORAGE_BUSY",
+                            "Storage connection unavailable",
                             None,
                             None,
                             req_id_clone.clone(),
                         )
                     })?;
-                let prev_rows = prev_stmt
-                    .query_map(params![tenant_id, project_id], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-                    })
-                    .map_err(|e| {
+                    ensure_v43_tables(&conn).map_err(|e| {
                         err_resp(
                             StatusCode::INTERNAL_SERVER_ERROR,
-                            "DB_READ_FAILED",
-                            &format!("Failed querying existing brand modes: {e}"),
+                            "DB_SCHEMA_FAILED",
+                            &format!("Failed ensuring V43 brand asset tables: {e}"),
                             None,
                             None,
                             req_id_clone.clone(),
                         )
                     })?;
-                for row in prev_rows {
-                    let (m_raw, cfg_raw) = row.map_err(|e| {
-                        err_resp(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            "DB_READ_FAILED",
-                            &format!("Failed reading existing brand mode row: {e}"),
-                            None,
-                            None,
-                            req_id_clone.clone(),
+                    conn_opt = Some(conn);
+                    let conn_ref = conn_opt.as_mut().expect("conn stored");
+
+                    let tx = conn_ref
+                        .transaction_with_behavior(TransactionBehavior::Immediate)
+                        .map_err(|e| {
+                            err_resp(
+                                StatusCode::SERVICE_UNAVAILABLE,
+                                "STORAGE_BUSY",
+                                &format!("Begin IMMEDIATE failed: {e}"),
+                                None,
+                                None,
+                                req_id_clone.clone(),
+                            )
+                        })?;
+
+                    let existing_02_db: Option<String> = tx
+                        .query_row(
+                            "SELECT content_markdown FROM hidden_spec_documents
+                     WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '02_BRAND_IDENTITY'",
+                            params![tenant_id, project_id],
+                            |r| r.get(0),
                         )
-                    })?;
-                    let m = m_raw.trim().to_ascii_lowercase();
-                    if is_valid_theme_mode_id(&m) {
-                        merged_modes_set.insert(m);
+                        .optional()
+                        .map_err(|e| {
+                            err_resp(
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                "DB_READ_FAILED",
+                                &format!("Failed reading existing 02_BRAND_IDENTITY: {e}"),
+                                None,
+                                None,
+                                req_id_clone.clone(),
+                            )
+                        })?;
+                    let existing_02_disk: Option<String> = if existing_02_db
+                        .as_deref()
+                        .is_some_and(|s| !s.trim().is_empty())
+                    {
+                        None
+                    } else {
+                        spec_registry::read_jailed_spec_bytes(
+                            &canon_project_root,
+                            CanonicalSpecKey::BRAND_IDENTITY,
+                        )
+                        .ok()
+                        .flatten()
+                        .and_then(|b| String::from_utf8(b).ok())
+                    };
+                    let existing_02 = existing_02_db.or(existing_02_disk);
+
+                    let mut merged_modes_set: BTreeSet<String> =
+                        declared_modes.iter().cloned().collect();
+                    if let Some(ref md) = existing_02 {
+                        for mode in extract_declared_modes_from_brand_markdown(md) {
+                            merged_modes_set.insert(mode);
+                        }
                     }
-                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&cfg_raw) {
-                        if let Some(arr) = val.get("declaredModes").and_then(|v| v.as_array()) {
-                            for item in arr {
-                                if let Some(s) = item.as_str() {
-                                    let slug = s.trim().to_ascii_lowercase();
-                                    if is_valid_theme_mode_id(&slug) {
-                                        merged_modes_set.insert(slug);
+                    {
+                        let mut prev_stmt = tx
+                            .prepare(
+                                "SELECT display_mode_id, constraints_json
+                         FROM project_brand_assets
+                         WHERE tenant_id = ?1 AND project_id = ?2",
+                            )
+                            .map_err(|e| {
+                                err_resp(
+                                    StatusCode::INTERNAL_SERVER_ERROR,
+                                    "DB_READ_FAILED",
+                                    &format!("Failed preparing existing brand modes query: {e}"),
+                                    None,
+                                    None,
+                                    req_id_clone.clone(),
+                                )
+                            })?;
+                        let prev_rows = prev_stmt
+                            .query_map(params![tenant_id, project_id], |r| {
+                                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                            })
+                            .map_err(|e| {
+                                err_resp(
+                                    StatusCode::INTERNAL_SERVER_ERROR,
+                                    "DB_READ_FAILED",
+                                    &format!("Failed querying existing brand modes: {e}"),
+                                    None,
+                                    None,
+                                    req_id_clone.clone(),
+                                )
+                            })?;
+                        for row in prev_rows {
+                            let (m_raw, cfg_raw) = row.map_err(|e| {
+                                err_resp(
+                                    StatusCode::INTERNAL_SERVER_ERROR,
+                                    "DB_READ_FAILED",
+                                    &format!("Failed reading existing brand mode row: {e}"),
+                                    None,
+                                    None,
+                                    req_id_clone.clone(),
+                                )
+                            })?;
+                            let m = m_raw.trim().to_ascii_lowercase();
+                            if is_valid_theme_mode_id(&m) {
+                                merged_modes_set.insert(m);
+                            }
+                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&cfg_raw) {
+                                if let Some(arr) =
+                                    val.get("declaredModes").and_then(|v| v.as_array())
+                                {
+                                    for item in arr {
+                                        if let Some(s) = item.as_str() {
+                                            let slug = s.trim().to_ascii_lowercase();
+                                            if is_valid_theme_mode_id(&slug) {
+                                                merged_modes_set.insert(slug);
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-            }
-            let merged_declared_modes: Vec<String> = merged_modes_set.into_iter().collect();
-            let merged_constraints_json = serde_json::json!({
-                "minClearspacePx": min_clearspace_px,
-                "minWidthPx": min_width_px,
-                "declaredModes": merged_declared_modes,
-            })
-            .to_string();
-
-            tx.execute(
-                "INSERT INTO project_brand_assets (
-                id, tenant_id, project_id, asset_slot, display_mode_id,
-                relative_path, mime_type, byte_size, sha256_hex,
-                provenance_status, constraints_json, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)
-             ON CONFLICT(tenant_id, project_id, asset_slot, display_mode_id) DO UPDATE SET
-                relative_path = excluded.relative_path,
-                mime_type = excluded.mime_type,
-                byte_size = excluded.byte_size,
-                sha256_hex = excluded.sha256_hex,
-                provenance_status = excluded.provenance_status,
-                constraints_json = excluded.constraints_json,
-                updated_at = excluded.updated_at",
-                params![
-                    asset_id,
-                    tenant_id,
-                    project_id,
-                    asset_slot,
-                    display_mode_id,
-                    relative_path,
-                    mime_type,
-                    byte_size,
-                    sha256,
-                    provenance_status,
-                    merged_constraints_json,
-                    now_ms,
-                ],
-            )
-            .map_err(|e| {
-                err_resp(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "DB_WRITE_FAILED",
-                    &format!("Failed persisting project_brand_assets: {e}"),
-                    None,
-                    None,
-                    req_id_clone.clone(),
-                )
-            })?;
-
-            let all_assets: Vec<ProjectBrandAssetDto> = {
-                let mut stmt = tx
-                    .prepare(
-                        "SELECT id, tenant_id, project_id, asset_slot, display_mode_id,
-                            relative_path, mime_type, byte_size, sha256_hex,
-                            provenance_status, constraints_json, created_at, updated_at
-                     FROM project_brand_assets
-                     WHERE tenant_id = ?1 AND project_id = ?2
-                     ORDER BY display_mode_id ASC, asset_slot ASC",
-                    )
-                    .map_err(|e| {
-                        err_resp(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            "DB_READ_FAILED",
-                            &format!("Failed preparing brand asset matrix query: {e}"),
-                            None,
-                            None,
-                            req_id_clone.clone(),
-                        )
-                    })?;
-                let rows = stmt
-                    .query_map(params![tenant_id, project_id], |r| {
-                        Ok(ProjectBrandAssetDto {
-                            id: r.get(0)?,
-                            tenant_id: r.get(1)?,
-                            project_id: r.get(2)?,
-                            asset_slot: r.get(3)?,
-                            display_mode_id: r.get(4)?,
-                            relative_path: r.get(5)?,
-                            mime_type: r.get(6)?,
-                            byte_size: r.get(7)?,
-                            sha256_hex: r.get(8)?,
-                            provenance_status: r.get(9)?,
-                            constraints_json: r.get(10)?,
-                            created_at: r.get(11)?,
-                            updated_at: r.get(12)?,
-                        })
+                    let merged_declared_modes: Vec<String> = merged_modes_set.into_iter().collect();
+                    merged_constraints_json = serde_json::json!({
+                        "minClearspacePx": min_clearspace_px,
+                        "minWidthPx": min_width_px,
+                        "declaredModes": merged_declared_modes,
                     })
+                    .to_string();
+
+                    tx.execute(
+                        "INSERT INTO project_brand_assets (
+                    id, tenant_id, project_id, asset_slot, display_mode_id,
+                    relative_path, mime_type, byte_size, sha256_hex,
+                    provenance_status, constraints_json, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)
+                 ON CONFLICT(tenant_id, project_id, asset_slot, display_mode_id) DO UPDATE SET
+                    relative_path = excluded.relative_path,
+                    mime_type = excluded.mime_type,
+                    byte_size = excluded.byte_size,
+                    sha256_hex = excluded.sha256_hex,
+                    provenance_status = excluded.provenance_status,
+                    constraints_json = excluded.constraints_json,
+                    updated_at = excluded.updated_at",
+                        params![
+                            asset_id,
+                            tenant_id,
+                            project_id,
+                            asset_slot,
+                            display_mode_id,
+                            relative_path,
+                            mime_type,
+                            byte_size,
+                            sha256,
+                            provenance_status,
+                            merged_constraints_json,
+                            now_ms,
+                        ],
+                    )
                     .map_err(|e| {
                         err_resp(
                             StatusCode::INTERNAL_SERVER_ERROR,
-                            "DB_READ_FAILED",
-                            &format!("Failed querying brand asset matrix: {e}"),
+                            "DB_WRITE_FAILED",
+                            &format!("Failed persisting project_brand_assets: {e}"),
                             None,
                             None,
                             req_id_clone.clone(),
                         )
                     })?;
-                rows.collect::<Result<Vec<_>, _>>().map_err(|e| {
-                    err_resp(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "DB_READ_FAILED",
-                        &format!("Failed decoding brand asset matrix row: {e}"),
-                        None,
-                        None,
-                        req_id_clone.clone(),
+
+                    let all_assets: Vec<ProjectBrandAssetDto> = {
+                        let mut stmt = tx
+                            .prepare(
+                                "SELECT id, tenant_id, project_id, asset_slot, display_mode_id,
+                                relative_path, mime_type, byte_size, sha256_hex,
+                                provenance_status, constraints_json, created_at, updated_at
+                         FROM project_brand_assets
+                         WHERE tenant_id = ?1 AND project_id = ?2
+                         ORDER BY display_mode_id ASC, asset_slot ASC",
+                            )
+                            .map_err(|e| {
+                                err_resp(
+                                    StatusCode::INTERNAL_SERVER_ERROR,
+                                    "DB_READ_FAILED",
+                                    &format!("Failed preparing brand asset matrix query: {e}"),
+                                    None,
+                                    None,
+                                    req_id_clone.clone(),
+                                )
+                            })?;
+                        let rows = stmt
+                            .query_map(params![tenant_id, project_id], |r| {
+                                Ok(ProjectBrandAssetDto {
+                                    id: r.get(0)?,
+                                    tenant_id: r.get(1)?,
+                                    project_id: r.get(2)?,
+                                    asset_slot: r.get(3)?,
+                                    display_mode_id: r.get(4)?,
+                                    relative_path: r.get(5)?,
+                                    mime_type: r.get(6)?,
+                                    byte_size: r.get(7)?,
+                                    sha256_hex: r.get(8)?,
+                                    provenance_status: r.get(9)?,
+                                    constraints_json: r.get(10)?,
+                                    created_at: r.get(11)?,
+                                    updated_at: r.get(12)?,
+                                })
+                            })
+                            .map_err(|e| {
+                                err_resp(
+                                    StatusCode::INTERNAL_SERVER_ERROR,
+                                    "DB_READ_FAILED",
+                                    &format!("Failed querying brand asset matrix: {e}"),
+                                    None,
+                                    None,
+                                    req_id_clone.clone(),
+                                )
+                            })?;
+                        rows.collect::<Result<Vec<_>, _>>().map_err(|e| {
+                            err_resp(
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                "DB_READ_FAILED",
+                                &format!("Failed decoding brand asset matrix row: {e}"),
+                                None,
+                                None,
+                                req_id_clone.clone(),
+                            )
+                        })?
+                    };
+
+                    let mut final_modes_set: BTreeSet<String> =
+                        merged_declared_modes.into_iter().collect();
+                    for m in extract_declared_modes_from_assets(&all_assets) {
+                        final_modes_set.insert(m);
+                    }
+                    let declared_modes: Vec<String> = final_modes_set.into_iter().collect();
+
+                    let existing_04: Option<String> = tx
+                        .query_row(
+                            "SELECT content_markdown FROM hidden_spec_documents
+                     WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '04_DESIGN_TOKENS'",
+                            params![tenant_id, project_id],
+                            |r| r.get(0),
+                        )
+                        .optional()
+                        .map_err(|e| {
+                            err_resp(
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                "DB_READ_FAILED",
+                                &format!("Failed reading existing 04_DESIGN_TOKENS: {e}"),
+                                None,
+                                None,
+                                req_id_clone.clone(),
+                            )
+                        })?;
+
+                    let brand_md = render_brand_identity_with_asset_matrix(
+                        existing_02.as_deref(),
+                        &declared_modes,
+                        &all_assets,
+                    );
+                    let tokens_md = ensure_design_tokens_modes_markdown(
+                        existing_04.as_deref(),
+                        &declared_modes,
+                    );
+
+                    upsert_hidden_spec_doc_tx(
+                        &tx,
+                        &tenant_id,
+                        &project_id,
+                        CanonicalSpecKey::BRAND_IDENTITY,
+                        &brand_md,
+                        now_ms,
                     )
-                })?
+                    .map_err(|e| {
+                        err_resp(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "DB_WRITE_FAILED",
+                            &format!(
+                                "Failed syncing 02_BRAND_IDENTITY to hidden_spec_documents: {e}"
+                            ),
+                            None,
+                            None,
+                            req_id_clone.clone(),
+                        )
+                    })?;
+                    upsert_hidden_spec_doc_tx(
+                        &tx,
+                        &tenant_id,
+                        &project_id,
+                        CanonicalSpecKey::DESIGN_TOKENS,
+                        &tokens_md,
+                        now_ms,
+                    )
+                    .map_err(|e| {
+                        err_resp(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "DB_WRITE_FAILED",
+                            &format!(
+                                "Failed syncing 04_DESIGN_TOKENS to hidden_spec_documents: {e}"
+                            ),
+                            None,
+                            None,
+                            req_id_clone.clone(),
+                        )
+                    })?;
+
+                    tx.commit().map_err(|e| {
+                        err_resp(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "DB_COMMIT_FAILED",
+                            &format!("Failed committing brand asset ingest tx: {e}"),
+                            None,
+                            None,
+                            req_id_clone.clone(),
+                        )
+                    })?;
+
+                    Ok((all_assets, declared_modes, brand_md, tokens_md))
+                })();
+
+            let (all_assets, declared_modes, brand_md, tokens_md) = match db_res {
+                Ok(v) => v,
+                Err(resp) => {
+                    if !asset_existed_before {
+                        let _ = std::fs::remove_file(&asset_target_abs);
+                    }
+                    return Err(resp);
+                }
             };
-
-            let mut final_modes_set: BTreeSet<String> = merged_declared_modes.into_iter().collect();
-            for m in extract_declared_modes_from_assets(&all_assets) {
-                final_modes_set.insert(m);
-            }
-            let declared_modes: Vec<String> = final_modes_set.into_iter().collect();
-
-            let existing_04: Option<String> = tx
-                .query_row(
-                    "SELECT content_markdown FROM hidden_spec_documents
-                 WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '04_DESIGN_TOKENS'",
-                    params![tenant_id, project_id],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(|e| {
-                    err_resp(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "DB_READ_FAILED",
-                        &format!("Failed reading existing 04_DESIGN_TOKENS: {e}"),
-                        None,
-                        None,
-                        req_id_clone.clone(),
-                    )
-                })?;
-
-            let brand_md = render_brand_identity_with_asset_matrix(
-                existing_02.as_deref(),
-                &declared_modes,
-                &all_assets,
-            );
-            let tokens_md =
-                ensure_design_tokens_modes_markdown(existing_04.as_deref(), &declared_modes);
-
-            upsert_hidden_spec_doc_tx(
-                &tx,
-                &tenant_id,
-                &project_id,
-                CanonicalSpecKey::BRAND_IDENTITY,
-                &brand_md,
-                now_ms,
-            )
-            .map_err(|e| {
-                err_resp(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "DB_WRITE_FAILED",
-                    &format!("Failed syncing 02_BRAND_IDENTITY to hidden_spec_documents: {e}"),
-                    None,
-                    None,
-                    req_id_clone.clone(),
-                )
-            })?;
-            upsert_hidden_spec_doc_tx(
-                &tx,
-                &tenant_id,
-                &project_id,
-                CanonicalSpecKey::DESIGN_TOKENS,
-                &tokens_md,
-                now_ms,
-            )
-            .map_err(|e| {
-                err_resp(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "DB_WRITE_FAILED",
-                    &format!("Failed syncing 04_DESIGN_TOKENS to hidden_spec_documents: {e}"),
-                    None,
-                    None,
-                    req_id_clone.clone(),
-                )
-            })?;
-
-            tx.commit().map_err(|e| {
-                err_resp(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "DB_COMMIT_FAILED",
-                    &format!("Failed committing brand asset ingest tx: {e}"),
-                    None,
-                    None,
-                    req_id_clone.clone(),
-                )
-            })?;
+            let mut conn = conn_opt.expect("conn populated on Ok");
 
             write_jailed_spec_doc_nofollow(
                 &canon_project_root,
@@ -2059,6 +2093,19 @@ pub async fn handle_create_design_waiver(
         Err(resp) => return resp,
     };
 
+    let principal_actor = {
+        let uid = verified.principal.user_id.trim();
+        if !uid.is_empty() {
+            uid.to_string()
+        } else {
+            let role = verified.principal.role.trim();
+            if !role.is_empty() {
+                role.to_string()
+            } else {
+                "human".to_string()
+            }
+        }
+    };
     let pool = state.registry.pool().clone();
     let req_id_clone = request_id.clone();
     let res = tokio::task::spawn_blocking(move || -> Result<CreateDesignWaiverResponseData, Response> {
@@ -2096,11 +2143,7 @@ pub async fn handle_create_design_waiver(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(String::from);
-        let created_by = if req.created_by.trim().is_empty() {
-            "human".to_string()
-        } else {
-            req.created_by.trim().to_string()
-        };
+        let created_by = principal_actor;
 
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)

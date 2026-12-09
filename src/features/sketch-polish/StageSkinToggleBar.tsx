@@ -1,7 +1,9 @@
 // @story 05.4
 // @implements AC-01, AC-02 (Cognitive Progressive Phase Stepper + <16ms Designer Wireframe Lens + OKLCH AA Guard)
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { BrandIcon } from "../../components/ui/BrandIcon";
+import { useFormatter } from "../../hooks/useFormatter";
 import { useTranslation } from "../../hooks/useTranslation";
 
 export type StageSkinMode = "sketch-paper" | "brand-color";
@@ -11,7 +13,7 @@ const ICON_SIZE_SM = 13;
 const ICON_SIZE_XS = 11;
 const STROKE_WIDTH_MONO = 1.85;
 const FONT_WEIGHT_SEMIBOLD = 600;
-const PHASE_MENU_Z_INDEX = 45;
+const PHASE_MENU_Z_INDEX = 1200;
 
 const PHASE_ORDER: readonly CognitivePhase[] = ["sketch", "style", "polish", "approved"];
 
@@ -297,7 +299,9 @@ const StageSkinStatusBadges: React.FC<{
   oklchWarning: string | null;
   lastSwapMs: number | null;
 }> = ({ showBrandBypass, oklchWarning, lastSwapMs }) => {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const { formatNumber } = useFormatter({ locale });
+  const formattedSwapMs = typeof lastSwapMs === "number" ? `${formatNumber(lastSwapMs, 1)}ms` : "";
   return (
     <>
       {showBrandBypass && (
@@ -316,10 +320,10 @@ const StageSkinStatusBadges: React.FC<{
         <span
           data-testid="skin-swap-latency"
           aria-label="skin-swap-latency"
-          title={`${lastSwapMs.toFixed(1)}ms`}
+          title={formattedSwapMs}
           style={{ fontSize: "10.5px", color: "var(--text-muted)", padding: "0 4px" }}
         >
-          {`${lastSwapMs.toFixed(1)}ms`}
+          {formattedSwapMs}
         </span>
       )}
     </>
@@ -344,69 +348,162 @@ export const StageSkinToggleBar: React.FC<StageSkinToggleBarProps> = ({
   uxPatternsNode,
 }) => {
   const { t } = useTranslation();
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const [coords, setCoords] = useState({ top: 44, right: 16 });
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const isSketch = skin === "sketch-paper";
   const effectivePhase: CognitivePhase = cognitivePhase ?? (isSketch ? "sketch" : "polish");
   const handleToggleLens = onToggleSketchLens ?? (() => onChangeSkin(isSketch ? "brand-color" : "sketch-paper"));
+
+  useEffect(() => {
+    if (!popoverOpen) return;
+    const onPointerDown = (evt: MouseEvent) => {
+      const target = evt.target as Node | null;
+      if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) return;
+      setPopoverOpen(false);
+    };
+    const onKeyDown = (evt: KeyboardEvent) => {
+      if (evt.defaultPrevented) return;
+      if (evt.key === "Escape") {
+        setPopoverOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [popoverOpen]);
+
+  const togglePopover = () => {
+    if (!popoverOpen && triggerRef.current && typeof window !== "undefined") {
+      const rect = triggerRef.current.getBoundingClientRect();
+      const maxRight = Math.max(8, window.innerWidth - 328);
+      setCoords({
+        top: Math.round(rect.bottom + 6),
+        right: Math.min(Math.max(8, Math.round(window.innerWidth - rect.right)), maxRight),
+      });
+    }
+    setPopoverOpen((prev) => !prev);
+  };
+
+  const phaseLabel = getPhaseLabel(effectivePhase, t);
 
   return (
     <div
       className="sp-toolbar-group"
       data-ff-id="stage-skin-toggle"
       data-testid="stage-skin-toggle"
-      style={{ display: "inline-flex", flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: "4px", flex: "1 1 auto", minWidth: 0, overflowX: "auto", overflowY: "hidden" }}
+      style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexShrink: 0 }}
     >
-      <CognitivePhaseStepper phase={effectivePhase} onSelectPhase={onSelectPhase} />
-      <PhaseActionControls
-        phase={effectivePhase}
-        isSketchLens={isSketch}
-        onAdvanceToStyle={onAdvanceToStyle}
-        onOpenClarify={onOpenClarify}
-        onApproveV1={onApproveV1}
-        onToggleSketchLens={effectivePhase === "polish" || effectivePhase === "approved" ? handleToggleLens : undefined}
-      />
-      {uxPatternsNode}
-      {onOpenBrandStudio && (
-        <button
-          type="button"
-          className="sp-chip-btn"
-          data-testid="open-brand-studio-btn"
-          title={t("brandStudio.openStudioBtnV3", "4. Brand Studio")}
-          onClick={onOpenBrandStudio}
-          style={COMPACT_STUDIO_CHIP_STYLE}
+      <button
+        ref={triggerRef}
+        type="button"
+        data-testid="stage-skin-toggle-btn"
+        aria-haspopup="dialog"
+        aria-expanded={popoverOpen}
+        title={`${t("sketchPolish.stageMenuLabel", "Giai đoạn")}: ${phaseLabel}`}
+        onClick={togglePopover}
+        style={{
+          ...PHASE_DROPDOWN_BTN_STYLE,
+          backgroundColor: popoverOpen ? "var(--bg-selected)" : "var(--bg-surface)",
+          color: popoverOpen ? "var(--action-primary)" : "var(--text-primary)",
+          borderColor: popoverOpen ? "var(--action-primary)" : "var(--border-default)",
+        }}
+      >
+        <BrandIcon name="layers" size={ICON_SIZE_XS} strokeWidth={STROKE_WIDTH_MONO} color={effectivePhase === "approved" ? "var(--state-success)" : "var(--action-primary)"} />
+        <span style={{ maxWidth: "150px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{phaseLabel}</span>
+        {oklchWarning && <BrandIcon name="shield-alert" size={ICON_SIZE_XS} strokeWidth={STROKE_WIDTH_MONO} color="var(--state-warning)" />}
+        <BrandIcon name="chevron-down" size={ICON_SIZE_XS} strokeWidth={STROKE_WIDTH_MONO} color="var(--text-secondary)" />
+      </button>
+      {popoverOpen && typeof document !== "undefined" && createPortal(
+        <div
+          ref={panelRef}
+          role="dialog"
+          aria-label={t("sketchPolish.phaseStepperLabel", "Tiến trình thiết kế")}
+          data-testid="stage-skin-popover"
+          style={{
+            position: "fixed",
+            top: `${coords.top}px`,
+            right: `${coords.right}px`,
+            width: "320px",
+            maxWidth: "calc(100vw - 16px)",
+            padding: "10px",
+            borderRadius: "var(--radius-md)",
+            backgroundColor: "var(--bg-surface)",
+            border: "1px solid var(--border-default)",
+            boxShadow: "var(--shadow-lg)",
+            zIndex: PHASE_MENU_Z_INDEX,
+            display: "flex",
+            flexDirection: "column",
+            gap: "8px",
+          }}
         >
-          <BrandIcon name="layers" size={ICON_SIZE_SM} strokeWidth={STROKE_WIDTH_MONO} />
-          <span style={ELLIPSIS_LABEL_STYLE}>{t("brandStudio.openStudioBtnV3", "4. Brand Studio")}</span>
-        </button>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+            <CognitivePhaseStepper phase={effectivePhase} onSelectPhase={onSelectPhase} />
+            <PhaseActionControls
+              phase={effectivePhase}
+              isSketchLens={isSketch}
+              onAdvanceToStyle={() => { setPopoverOpen(false); (onAdvanceToStyle ?? onOpenClarify)?.(); }}
+              onOpenClarify={() => { setPopoverOpen(false); onOpenClarify?.(); }}
+              onApproveV1={() => { setPopoverOpen(false); onApproveV1?.(); }}
+              onToggleSketchLens={effectivePhase === "polish" || effectivePhase === "approved" ? handleToggleLens : undefined}
+            />
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
+            {uxPatternsNode}
+            {onOpenBrandStudio && (
+              <button
+                type="button"
+                className="sp-chip-btn"
+                data-testid="open-brand-studio-btn"
+                title={t("brandStudio.openStudioBtnV3", "4. Brand Studio")}
+                onClick={() => { setPopoverOpen(false); onOpenBrandStudio(); }}
+                style={COMPACT_STUDIO_CHIP_STYLE}
+              >
+                <BrandIcon name="layers" size={ICON_SIZE_SM} strokeWidth={STROKE_WIDTH_MONO} />
+                <span style={ELLIPSIS_LABEL_STYLE}>{t("brandStudio.openStudioBtnV3", "4. Brand Studio")}</span>
+              </button>
+            )}
+            {onOpenHiddenSpecs && (
+              <button
+                type="button"
+                className="sp-chip-btn"
+                data-testid="open-hidden-specs-btn"
+                title={t("brandStudio.openHiddenSpecsBtnV3", "6. Specs & FE Contract")}
+                onClick={() => { setPopoverOpen(false); onOpenHiddenSpecs(); }}
+                style={COMPACT_SPECS_CHIP_STYLE}
+              >
+                <BrandIcon name="file-text" size={ICON_SIZE_SM} strokeWidth={STROKE_WIDTH_MONO} />
+                <span>{t("brandStudio.openHiddenSpecsBtnV3", "6. Specs & FE")}</span>
+              </button>
+            )}
+          </div>
+          {(flowClosureSummary || oklchWarning || hasExistingBrandTokens || typeof lastSwapMs === "number") && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center", borderTop: "1px solid var(--border-subtle)", paddingTop: "6px" }}>
+              {flowClosureSummary && (
+                <span
+                  className="sp-chip-btn"
+                  data-testid="e2e-flow-closure-badge"
+                  title={`Flow E2E: ${flowClosureSummary.screenCount} màn hình, ${flowClosureSummary.popupCount} popup/modal, ${flowClosureSummary.terminalLeafCount} điểm kết thúc`}
+                  style={{ whiteSpace: "nowrap", fontSize: "10.5px", color: "var(--text-secondary)" }}
+                >
+                  <BrandIcon name="git-branch" size={ICON_SIZE_XS} strokeWidth={STROKE_WIDTH_MONO} />
+                  <span>{`${flowClosureSummary.screenCount} trang · ${flowClosureSummary.popupCount} popup · ${flowClosureSummary.terminalLeafCount} lá E2E`}</span>
+                </span>
+              )}
+              <StageSkinStatusBadges
+                showBrandBypass={hasExistingBrandTokens && !isSketch}
+                oklchWarning={oklchWarning}
+                lastSwapMs={lastSwapMs}
+              />
+            </div>
+          )}
+        </div>,
+        document.body
       )}
-      {onOpenHiddenSpecs && (
-        <button
-          type="button"
-          className="sp-chip-btn"
-          data-testid="open-hidden-specs-btn"
-          title={t("brandStudio.openHiddenSpecsBtnV3", "6. Specs & FE Contract")}
-          onClick={onOpenHiddenSpecs}
-          style={COMPACT_SPECS_CHIP_STYLE}
-        >
-          <BrandIcon name="file-text" size={ICON_SIZE_SM} strokeWidth={STROKE_WIDTH_MONO} />
-          <span>{t("brandStudio.openHiddenSpecsBtnV3", "6. Specs & FE")}</span>
-        </button>
-      )}
-      {flowClosureSummary && (
-        <span
-          className="sp-chip-btn"
-          data-testid="e2e-flow-closure-badge"
-          title={`Flow E2E: ${flowClosureSummary.screenCount} màn hình, ${flowClosureSummary.popupCount} popup/modal, ${flowClosureSummary.terminalLeafCount} điểm kết thúc`}
-          style={{ whiteSpace: "nowrap", fontSize: "10.5px", color: "var(--text-secondary)" }}
-        >
-          <BrandIcon name="git-branch" size={ICON_SIZE_XS} strokeWidth={STROKE_WIDTH_MONO} />
-          <span>{`${flowClosureSummary.screenCount} trang · ${flowClosureSummary.popupCount} popup · ${flowClosureSummary.terminalLeafCount} lá E2E`}</span>
-        </span>
-      )}
-      <StageSkinStatusBadges
-        showBrandBypass={hasExistingBrandTokens && !isSketch}
-        oklchWarning={oklchWarning}
-        lastSwapMs={lastSwapMs}
-      />
     </div>
   );
 };

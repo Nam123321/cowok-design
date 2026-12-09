@@ -338,6 +338,9 @@ fn tc_17_3_03_spec_constraint_compiler_1mode_vs_4mode_isolation_and_provenance_g
             provenance: ProvenanceStatus::Confirmed,
         }],
         compiled_at: now_ms,
+        deliverable_kind: None,
+        capsule_id: None,
+        pattern_entries: Vec::new(),
     };
     let contract_a =
         SpecConstraintCompiler::compile_and_persist(&mut conn, &input_a).expect("compile A");
@@ -365,6 +368,9 @@ fn tc_17_3_03_spec_constraint_compiler_1mode_vs_4mode_isolation_and_provenance_g
         registered_fx_kinds: Vec::new(),
         explicit_declared_modes: modes_b,
         compiled_at: now_ms,
+        deliverable_kind: None,
+        capsule_id: None,
+        pattern_entries: Vec::new(),
     };
     let contract_b =
         SpecConstraintCompiler::compile_and_persist(&mut conn, &input_b).expect("compile B");
@@ -415,12 +421,16 @@ fn tc_17_3_03_spec_constraint_compiler_1mode_vs_4mode_isolation_and_provenance_g
 
 #[test]
 fn tc_17_3_04_two_layer_visual_qc_r31_r36_waiver_pass_non_waivable_layer1_and_cache_bust() {
-    // 1. All 45 catalog rules registered (R01..R30 Layer 1 + R31..R36 Layer 2 + R37..R45 Cognitive & Visual Heuristics)
-    assert_eq!(QC_RULE_CATALOG.len(), 45);
+    // 1. All 54 catalog rules registered (R01..R30 Layer 1 + R31..R36 Layer 2 + R37..R54 Cognitive, Visual & Runtime Heuristics)
+    assert_eq!(QC_RULE_CATALOG.len(), 54);
     assert!(is_layer1_non_waivable_rule("R03"));
     assert!(is_layer1_non_waivable_rule(
         "R11_CROSS_ORIGIN_IFRAME_SANDBOX"
     ));
+    assert!(is_layer1_non_waivable_rule("R46_RUNTIME_PAGE_ERROR"));
+    assert!(is_layer1_non_waivable_rule("R47_INVISIBLE_STAGE_CANVAS"));
+    assert!(is_layer1_non_waivable_rule("R48_CSS_BACKDROP_ROOT_TRAP"));
+    assert!(is_layer1_non_waivable_rule("R54_SHORT_WIDE_VIEWPORT_FIT"));
     assert!(!is_layer1_non_waivable_rule("R31"));
     assert!(!is_layer1_non_waivable_rule("R36"));
 
@@ -489,6 +499,9 @@ fn tc_17_3_04_two_layer_visual_qc_r31_r36_waiver_pass_non_waivable_layer1_and_ca
             },
         ],
         screen_patch_sha256: Some(html_sha.clone()),
+        deliverable_kind: None,
+        capsule_id: None,
+        promoted_patterns: Vec::new(),
     };
 
     let (issues_no_waiver, verdicts_no_waiver) =

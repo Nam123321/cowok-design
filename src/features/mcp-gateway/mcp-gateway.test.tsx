@@ -201,9 +201,24 @@ describe("Story 11.2 Open MCP Gateway UI & Contracts", () => {
 
   it("validates strict boundary Zod schemas for install, toggle, RPC, and activity responses", () => {
     expect(McpHostInstallRequestSchema.parse({ hostId: "cursor", action: "install" }).hostId).toBe("cursor");
+    expect(McpHostInstallRequestSchema.parse({ hostId: "vscode", action: "install" }).hostId).toBe("vscode");
     expect(() => McpHostInstallRequestSchema.parse({ hostId: "evil_host" })).toThrow();
     expect(McpToolToggleRequestSchema.parse({ toolName: "banner_solver", enabled: false }).enabled).toBe(false);
     expect(McpJsonRpcRequestSchema.parse({ jsonrpc: "2.0", id: 1, method: "tools/list" }).method).toBe("tools/list");
+    const hostsWithVsCode = [
+      ...SAMPLE_HOSTS,
+      {
+        hostId: "vscode" as const,
+        displayName: "VS Code",
+        configFormat: "json" as const,
+        defaultRelativePath: ".vscode/mcp.json",
+        detected: true,
+        installed: false,
+        latestBackupId: null,
+        latestAfterSha256: null,
+        lastInstalledAt: null,
+      },
+    ];
     expect(
       McpExternalActivityResponseSchema.parse({
         ok: true,
@@ -211,7 +226,7 @@ describe("Story 11.2 Open MCP Gateway UI & Contracts", () => {
         data: {
           policies: SAMPLE_POLICIES,
           activities: SAMPLE_ACTIVITIES,
-          hosts: SAMPLE_HOSTS,
+          hosts: hostsWithVsCode,
           backups: [],
           serverUrl: "http://127.0.0.1:4171/api/v1/mcp/rpc",
           generatedAt: "2026-11-24T00:00:00Z",

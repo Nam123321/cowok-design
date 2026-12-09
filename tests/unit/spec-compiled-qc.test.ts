@@ -456,8 +456,10 @@ describe("Story 17.3: Brand Binary Ingest, Persona DAG Lens Bar, 2-Layer R31..R3
     expect(instructions).toContain("Confirmed Project Spec SSOT > User Locked Receipt > creative-direction Baseline");
     expect(instructions).toContain("Probe-Before-Ask");
     expect(instructions).toContain("cowok://projects/{project}/specs/{specKey}");
-    expect(instructions).toContain(".cowok-design/specs/01_PRODUCT_BRIEF.md");
-    expect(instructions).toContain(".cowok-design/specs/09_QA_ACCEPTANCE.md");
+    expect(instructions).toContain("PROJECT_CONTEXT.md");
+    expect(instructions).toContain("01_PRODUCT_BRIEF.md");
+    expect(instructions).toContain("QA_AND_BINDING.md");
+    expect(instructions).toContain("09_QA_ACCEPTANCE.md");
     expect(instructions).toContain("guard-edge-cases");
     expect(instructions).toContain("simulate-user");
     expect(instructions).toContain("R01..R36");

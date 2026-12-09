@@ -3,6 +3,11 @@ name: responsive-and-a11y-craft
 version: 2.0.0
 category: domain
 description: Enforces WCAG 2.1 AA+ accessibility, fluid responsive baseline viewports, and adaptive slide framing.
+primary_goal: Enforce WCAG AA contrast, keyboard focus, and zero-overflow responsive layouts from 344px to 1440px.
+deliverable_kinds: [all]
+tags: [responsive, a11y, wcag, accessibility, mobile, 390px, overflow, keyboard, truy cập, di động]
+positive_triggers: [responsive, a11y, wcag, accessibility, 390px, mobile, overflow, truy cap]
+anti_triggers: [backend api, sql]
 risk_tier: 1
 ---
 
@@ -12,7 +17,10 @@ risk_tier: 1
 Guarantees layouts remain crisp, usable, and accessible across fluid web viewports and adaptive presentation frames while satisfying WCAG 2.1 AA (and AAA where feasible) across every user-requested `themeMode`.
 
 ## Minimum Floor, Never Maximum Ceiling
-Test at minimum across the baseline viewport floor (**Desktop `>= 1440px`**, **Tablet `768px`**, **Mobile `390px`**, and adaptive presentation frames **`16:9` / `16:10` / `Auto`**). Freely verify additional breakpoints (ultra-wide `1920px+`, compact `320px`, landscape mobile, or split-pane embedded canvases) whenever the product context demands it.
+Test at minimum across the **5-Device / 6-Viewport Floor** plus adaptive slide frames (`16:9` / `16:10` / `Auto`):
+1. **Desktop `1440×900` (`desktop-1440`) & Short-Wide Laptop `1280×720` (`laptop-1280x720`):** Protect vertical hero/CTA fit using viewport-capped fluid units (`--u: min(100vw / 1440, 100svh / 800)` and container units `--cu: calc(100cqw / 448)`, `cowok://design-craft/lessons/20-short-wide-viewport-and-backdrop-hygiene`).
+2. **Tablet `768×1024` (`tablet-768`) & Foldable Dual/Inner `712×884` (`fold-inner-712`):** Keep primary headings, action buttons, and 3D/shader focal objects off the central `50%` hinge seam or split symmetrically across `>= 24px` center gutter.
+3. **Mobile `390×844` (`mobile-390`) & Foldable Outer Cover `344×882` (`fold-outer-344`):** Clamp display headings (`clamp()`), wrap pill strips cleanly (`flex-wrap: wrap`), keep KPI unit badges `white-space: nowrap`, and verify `scrollWidth <= 344` with `>= 44x44px` touch targets and `HOLD_MS=160` touch-vs-scroll disambiguation.
 
 ## Requirements
 - **Zero Unintended Overflow:** Prevent horizontal clipping/scrolling across web viewports and vertical overflow across adaptive slide frames (`qc-layout-overflow`).

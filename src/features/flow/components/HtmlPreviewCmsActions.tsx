@@ -88,16 +88,13 @@ export const HtmlPreviewCmsActions: React.FC<{
   const isDirtyOrRetry = actions.hasPendingSave || actions.syncState === "FLUSH_FAILED_RETRY";
   const isSaveDisabled = Boolean(actions.isReadOnly) || actions.syncState === "COMMITTING" || !isDirtyOrRetry;
 
+  const saveTooltip = fullStatusSummary ? `${saveTitle} · ${fullStatusSummary}` : saveTitle;
+
   return (
     <div className="ff-cms-toolbar-group" data-density={density} data-testid="toolbar-cms-actions">
-      {(density === "wide" || density === "medium") && (
-        <span className="ff-metric-line ff-cms-toolbar-rev" data-testid="cms-telemetry-rev" data-state={actions.syncState} title={fullStatusSummary}>
-          {buildRevisionBadgeText(density, revPrefix, revNum, statusLabel)}
-        </span>
-      )}
       <CmsIconButton testId="cms-undo-btn" icon="undo" label={undoLabel} title={`${undoLabel} (⌘Z)`} disabled={!actions.canUndo || Boolean(actions.isReadOnly)} onClick={actions.onUndo} />
       <CmsIconButton testId="cms-redo-btn" icon="redo" label={redoLabel} title={`${redoLabel} (⇧⌘Z)`} disabled={!actions.canRedo || Boolean(actions.isReadOnly)} onClick={actions.onRedo} />
-      <CmsIconButton testId="cms-save-btn" icon="save" label={saveTitle} title={saveTitle} disabled={isSaveDisabled} isPrimary={isDirtyOrRetry} extraClass="ff-cms-toolbar-save-btn" dataDirty={isDirtyOrRetry ? "true" : "false"} dataState={actions.syncState} showDirtyDot={isDirtyOrRetry} onClick={actions.onSave} />
+      <CmsIconButton testId="cms-save-btn" icon="save" label={saveTitle} title={saveTooltip} disabled={isSaveDisabled} isPrimary={isDirtyOrRetry} extraClass="ff-cms-toolbar-save-btn" dataDirty={isDirtyOrRetry ? "true" : "false"} dataState={actions.syncState} showDirtyDot={isDirtyOrRetry} onClick={actions.onSave} />
     </div>
   );
 };

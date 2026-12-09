@@ -2,10 +2,10 @@
 // @implements AC-02, AC-04 (Chat File Intake Helper for Text Snippets & Binary CAS Files)
 const MAX_TEXT_SNIPPET_CHARS = 8000;
 const TEXT_READABLE_EXT_RE = /\.(md|markdown|txt|html|htm|css|json|svg|csv|tsv|ts|tsx|js|jsx|yaml|yml)$/i;
-const CAS_SUPPORTED_EXT_RE = /\.(csv|tsv|xlsx|fig|pdf|png|svg|txt|md|markdown)$/i;
+const CAS_SUPPORTED_EXT_RE = /\.(csv|tsv|xlsx|docx|fig|pdf|png|svg|txt|md|markdown)$/i;
 
 export const ALLOWED_CHAT_ATTACHMENT_ACCEPT =
-  ".csv,.tsv,.xlsx,.fig,.pdf,.png,.svg,.txt,.md,.markdown";
+  ".csv,.tsv,.xlsx,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.fig,.pdf,.png,.svg,.txt,.md,.markdown";
 
 const DDE_TRIGGER_CHARS = new Set(["=", "+", "-", "@", "\t", "\r"]);
 

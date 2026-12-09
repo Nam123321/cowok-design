@@ -126,7 +126,15 @@ pub struct UnifiedSkillEntry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub host_css_vars: Vec<String>,
     pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_goal: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deliverable_kinds: Vec<String>,
     pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub positive_triggers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub anti_triggers: Vec<String>,
     pub reference_paths: Vec<String>,
     pub tier1_token_estimate: usize,
     pub content_sha256: String,
@@ -1070,7 +1078,17 @@ fn scan_directory_bucket(
             .unwrap_or("unnamed-skill")
             .to_string();
 
-        let (name, version, raw_description, mut tags, category) = if strict_frontmatter {
+        let (
+            name,
+            version,
+            raw_description,
+            mut tags,
+            category,
+            primary_goal,
+            deliverable_kinds,
+            positive_triggers,
+            anti_triggers,
+        ) = if strict_frontmatter {
             match parse_and_validate_skill_frontmatter(&raw) {
                 Ok(fm) => (
                     truncate_chars(&fm.name, MAX_SKILL_NAME_LEN),
@@ -1085,6 +1103,10 @@ fn scan_directory_bucket(
                         .take(MAX_SKILL_TAGS)
                         .collect(),
                     fm.category,
+                    fm.primary_goal,
+                    fm.deliverable_kinds,
+                    fm.positive_triggers,
+                    fm.anti_triggers,
                 ),
                 Err(e) => {
                     warnings.push(format!("Isolated invalid frontmatter in '{rel}': {e}"));
@@ -1093,7 +1115,31 @@ fn scan_directory_bucket(
             }
         } else {
             let (n, v, d, t) = parse_lenient_upstream_frontmatter(&raw, &fallback_name);
-            (n, v, d, t, None)
+            let is_dashboard_peer = matches!(
+                n.trim().to_ascii_lowercase().as_str(),
+                "dashboard-design" | "dashboard-design-upstream"
+            );
+            let (dk, anti) = if is_dashboard_peer {
+                (
+                    vec!["app".to_string()],
+                    vec![
+                        "pitch deck".to_string(),
+                        "slide deck".to_string(),
+                        "keynote".to_string(),
+                        "editorial showcase".to_string(),
+                        "observatory".to_string(),
+                        "portfolio".to_string(),
+                        "museum".to_string(),
+                        "exhibition".to_string(),
+                        "landing page".to_string(),
+                        "sequence diagram".to_string(),
+                        "topology".to_string(),
+                    ],
+                )
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            (n, v, d, t, None, None, dk, Vec::new(), anti)
         };
 
         let skill_id = truncate_chars(&name, MAX_SKILL_ID_LEN);
@@ -1148,7 +1194,11 @@ fn scan_directory_bucket(
                 namespace,
                 host_css_vars,
                 description,
+                primary_goal,
+                deliverable_kinds,
                 tags,
+                positive_triggers,
+                anti_triggers,
                 reference_paths,
                 tier1_token_estimate: tier1_tokens,
                 content_sha256,
@@ -1264,7 +1314,11 @@ fn load_sqlite_active_plugins_and_learn_cards(
                                 namespace: None,
                                 host_css_vars: Vec::new(),
                                 description: fitted_desc,
+                                primary_goal: None,
+                                deliverable_kinds: Vec::new(),
                                 tags,
+                                positive_triggers: Vec::new(),
+                                anti_triggers: Vec::new(),
                                 reference_paths: Vec::new(),
                                 tier1_token_estimate: tier1_tokens,
                                 content_sha256,
@@ -1345,7 +1399,11 @@ fn load_sqlite_active_plugins_and_learn_cards(
                                 namespace: None,
                                 host_css_vars: Vec::new(),
                                 description: desc,
+                                primary_goal: None,
+                                deliverable_kinds: Vec::new(),
                                 tags: vec!["learn".to_string(), category.to_ascii_lowercase()],
+                                positive_triggers: Vec::new(),
+                                anti_triggers: Vec::new(),
                                 reference_paths: Vec::new(),
                                 tier1_token_estimate: tier1_tokens,
                                 content_sha256: digest,
@@ -1448,7 +1506,11 @@ fn load_sqlite_user_skills_and_global_materials(
                                 namespace: Some("user".to_string()),
                                 host_css_vars: Vec::new(),
                                 description: desc,
+                                primary_goal: None,
+                                deliverable_kinds: Vec::new(),
                                 tags: vec!["user-skill".to_string(), safe_slug],
+                                positive_triggers: Vec::new(),
+                                anti_triggers: Vec::new(),
                                 reference_paths: Vec::new(),
                                 tier1_token_estimate: tok_est,
                                 content_sha256: digest,
@@ -1551,7 +1613,11 @@ fn load_sqlite_user_skills_and_global_materials(
                                 namespace: Some("user-material".to_string()),
                                 host_css_vars: Vec::new(),
                                 description: desc,
+                                primary_goal: None,
+                                deliverable_kinds: Vec::new(),
                                 tags,
+                                positive_triggers: Vec::new(),
+                                anti_triggers: Vec::new(),
                                 reference_paths: Vec::new(),
                                 tier1_token_estimate: tok_est,
                                 content_sha256: digest,
@@ -1703,6 +1769,110 @@ fn expand_multilingual_query_terms(query: &str) -> Vec<String> {
             "ceo",
             &["executive", "storyteller", "slide", "dashboard", "kpi"],
         ),
+        (
+            "chuyen dong",
+            &[
+                "motion",
+                "animation",
+                "choreography",
+                "spring",
+                "transition",
+            ],
+        ),
+        (
+            "hieu ung",
+            &[
+                "fx",
+                "shader",
+                "motion",
+                "animation",
+                "glsl",
+                "canvas",
+                "blur",
+            ],
+        ),
+        (
+            "chuyen canh",
+            &[
+                "transition",
+                "motion",
+                "choreography",
+                "slide",
+                "flip",
+                "wipe",
+            ],
+        ),
+        (
+            "cuon trang",
+            &["scroll", "motion", "reveal", "choreography", "timeline"],
+        ),
+        (
+            "shader",
+            &["shader", "glsl", "webgl", "threejs", "fx", "sdf"],
+        ),
+        ("kinh mo", &["glassmorphism", "blur", "shader", "fx"]),
+        ("3d", &["threejs", "webgl", "shader", "fx"]),
+        (
+            "website sang tao",
+            &["creative", "direction", "website", "motion", "editorial"],
+        ),
+        (
+            "landing page",
+            &["website", "creative", "direction", "motion", "hero"],
+        ),
+        (
+            "motion",
+            &[
+                "motion",
+                "choreography",
+                "spring",
+                "waapi",
+                "flip",
+                "animation",
+            ],
+        ),
+        (
+            "transition",
+            &["transition", "motion", "choreography", "slide", "flip"],
+        ),
+        (
+            "animation",
+            &["animation", "motion", "choreography", "spring", "shader"],
+        ),
+        ("glassmorphism", &["glassmorphism", "blur", "shader", "fx"]),
+        (
+            "scroll",
+            &["scroll", "motion", "choreography", "reveal", "timeline"],
+        ),
+        ("optics", &["optics", "refraction", "shader", "webgl", "fx"]),
+        (
+            "refraction",
+            &["refraction", "optics", "shader", "webgl", "glsl", "fx"],
+        ),
+        ("frost", &["frost", "glassmorphism", "blur", "shader", "fx"]),
+        (
+            "khuc xa",
+            &["refraction", "optics", "shader", "webgl", "fx"],
+        ),
+        (
+            "pitch deck",
+            &["deck", "slide", "stageshow", "presentation"],
+        ),
+        (
+            "observatory",
+            &[
+                "observatory",
+                "website",
+                "editorial",
+                "creative",
+                "showcase",
+            ],
+        ),
+        (
+            "crm",
+            &["crm", "saas", "dashboard", "table", "drawer", "kpi"],
+        ),
+        ("saas", &["saas", "dashboard", "table", "kpi", "drawer"]),
     ];
 
     for (phrase, expansions) in PHRASE_MAP {
@@ -2664,16 +2834,63 @@ impl UnifiedSkillCatalog {
         Ok(content)
     }
 
-    /// Multilingual VI/EN BM25-style routing over all dynamically discovered skills.
+    /// Strips pasted code blocks (```` ```...``` ````) and long raw HTML/CSS payloads so BM25/keyword
+    /// skill & lesson routers inspect the caller's natural-language intent rather than pasted code identifiers.
+    pub fn extract_routing_intent(raw_turn: &str) -> String {
+        let mut out = String::with_capacity(raw_turn.len().min(2400));
+        let mut in_fence = false;
+        for line in raw_turn.lines() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("```") {
+                in_fence = !in_fence;
+                continue;
+            }
+            if in_fence {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(line);
+            if out.chars().count() >= 2400 {
+                break;
+            }
+        }
+        let cleaned = out.trim();
+        if cleaned.is_empty() {
+            raw_turn.chars().take(2400).collect()
+        } else {
+            cleaned.chars().take(2400).collect()
+        }
+    }
+
+    /// Multilingual VI/EN BM25-style routing over all dynamically discovered skills,
+    /// inferring deliverable kind from the query when omitted.
     pub fn route_skills_multilingual(
         &self,
         query: &str,
         max_results: usize,
     ) -> Vec<SkillMatchResult> {
-        let query_terms = expand_multilingual_query_terms(query);
+        self.route_skills_for_deliverable(query, None, max_results)
+    }
+
+    /// Deliverable-aware multilingual VI/EN BM25-style routing with `positive_triggers`,
+    /// `anti_triggers`, and `deliverable_kinds` conflict filtering/penalization.
+    pub fn route_skills_for_deliverable(
+        &self,
+        query: &str,
+        deliverable_kind: Option<&str>,
+        max_results: usize,
+    ) -> Vec<SkillMatchResult> {
+        let routing_intent = Self::extract_routing_intent(query);
+        let query_terms = expand_multilingual_query_terms(&routing_intent);
         if query_terms.is_empty() || self.entries.is_empty() || max_results == 0 {
             return Vec::new();
         }
+        let folded_query = fold_vietnamese_ascii(&routing_intent);
+        let resolved_kind = deliverable_kind
+            .and_then(normalize_deliverable_kind)
+            .or_else(|| infer_deliverable_kind_from_query(&folded_query));
 
         // Precompute document token bags & document frequencies for BM25
         let n_docs = self.entries.len() as f64;
@@ -2684,16 +2901,34 @@ impl UnifiedSkillCatalog {
 
         for entry in &self.entries {
             let mut bag = Vec::new();
-            // Weight skill_id and tags strongly by repeating them in the lexical bag
             let id_toks = tokenize_folded(&entry.skill_id);
             bag.extend(id_toks.iter().cloned());
             bag.extend(id_toks);
+
+            let mut unique_tag_toks = BTreeSet::new();
             for tag in &entry.tags {
-                let tag_toks = tokenize_folded(tag);
-                bag.extend(tag_toks.iter().cloned());
-                bag.extend(tag_toks);
+                for tok in tokenize_folded(tag) {
+                    unique_tag_toks.insert(tok);
+                }
+            }
+            for tok in &unique_tag_toks {
+                bag.push(tok.clone());
+                bag.push(tok.clone());
+            }
+
+            let mut unique_pos_toks = BTreeSet::new();
+            for trig in &entry.positive_triggers {
+                for tok in tokenize_folded(trig) {
+                    unique_pos_toks.insert(tok);
+                }
+            }
+            bag.extend(unique_pos_toks);
+
+            if let Some(ref pg) = entry.primary_goal {
+                bag.extend(tokenize_folded(pg));
             }
             bag.extend(tokenize_folded(&entry.description));
+
             total_len += bag.len().max(1);
             let unique: BTreeSet<String> = bag.iter().cloned().collect();
             for t in &unique {
@@ -2709,6 +2944,37 @@ impl UnifiedSkillCatalog {
         let mut scored: Vec<SkillMatchResult> = Vec::new();
 
         for (idx, entry) in self.entries.iter().enumerate() {
+            // Exclude skills whose explicit deliverable_kinds conflict with the resolved target kind.
+            let mut kind_affinity_boost = 0.0_f64;
+            if let Some(target_kind) = resolved_kind {
+                if !entry.deliverable_kinds.is_empty() {
+                    let is_all = entry
+                        .deliverable_kinds
+                        .iter()
+                        .any(|k| k.eq_ignore_ascii_case("all"));
+                    let is_exact = entry
+                        .deliverable_kinds
+                        .iter()
+                        .any(|k| normalize_deliverable_kind(k) == Some(target_kind));
+                    if !is_all && !is_exact {
+                        continue;
+                    }
+                    if is_exact && !is_all {
+                        kind_affinity_boost = 2.0;
+                    }
+                }
+            }
+
+            // Strong negative penalty / exclusion when anti_triggers match the query.
+            let anti_hits = entry
+                .anti_triggers
+                .iter()
+                .filter(|anti| contains_folded_phrase(&folded_query, anti))
+                .count();
+            if anti_hits > 0 {
+                continue;
+            }
+
             let (ref bag, _) = doc_tokens[idx];
             let dl = bag.len().max(1) as f64;
             let mut tf_map: HashMap<&str, usize> = HashMap::new();
@@ -2727,7 +2993,22 @@ impl UnifiedSkillCatalog {
                     matched.push(qt.clone());
                 }
             }
-            if score > 0.0 {
+
+            let mut pos_hits = 0usize;
+            for trig in &entry.positive_triggers {
+                if contains_folded_phrase(&folded_query, trig) {
+                    pos_hits += 1;
+                    let folded_trig = fold_vietnamese_ascii(trig);
+                    if !matched.contains(&folded_trig) {
+                        matched.push(folded_trig);
+                    }
+                }
+            }
+            if pos_hits > 0 {
+                score += (pos_hits.min(4) as f64) * 2.5;
+            }
+            if score >= 1.2 || pos_hits > 0 {
+                score += kind_affinity_boost;
                 scored.push(SkillMatchResult {
                     skill_id: entry.skill_id.clone(),
                     bucket: entry.bucket,
@@ -2745,6 +3026,72 @@ impl UnifiedSkillCatalog {
         });
         scored.truncate(max_results);
         scored
+    }
+}
+
+fn normalize_deliverable_kind(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "deck" | "slide" | "slides" | "presentation" | "stageshow" | "pitch_deck"
+        | "pitch-deck" => Some("deck"),
+        "website" | "web" | "landing" | "editorial" | "showcase" | "marketing" => Some("website"),
+        "app" | "saas" | "dashboard" | "webapp" | "web_app" | "web-app" | "crm" | "admin" => {
+            Some("app")
+        }
+        _ => None,
+    }
+}
+
+fn infer_deliverable_kind_from_query(folded_query: &str) -> Option<&'static str> {
+    let is_deck = [
+        "pitch deck",
+        "slide deck",
+        "keynote",
+        "powerpoint",
+        "thuyet trinh",
+        "trinh chieu",
+        "stageshow",
+        "16:9 slide",
+    ]
+    .iter()
+    .any(|p| contains_folded_phrase(folded_query, p))
+        || (contains_folded_phrase(folded_query, "deck")
+            && !contains_folded_phrase(folded_query, "website")
+            && !contains_folded_phrase(folded_query, "landing"));
+
+    let is_website = [
+        "website",
+        "landing page",
+        "landing",
+        "observatory",
+        "editorial showcase",
+        "portfolio",
+        "trang web",
+        "trang gioi thieu",
+    ]
+    .iter()
+    .any(|p| contains_folded_phrase(folded_query, p));
+
+    let is_app = [
+        "saas",
+        "crm",
+        "admin panel",
+        "web app",
+        "dashboard app",
+        "bang dieu khien",
+        "operational dashboard",
+        "ung dung",
+    ]
+    .iter()
+    .any(|p| contains_folded_phrase(folded_query, p));
+
+    if is_website && !is_deck {
+        Some("website")
+    } else if is_deck && !is_website {
+        Some("deck")
+    } else if is_app && !is_website && !is_deck {
+        Some("app")
+    } else {
+        None
     }
 }
 
@@ -2968,5 +3315,206 @@ mod tests {
             UnifiedSkillCatalog::discover(&workspace_root(), Some(&conn), "tenant-other", None);
         assert!(other_tenant.user_skills().is_empty());
         assert!(other_tenant.user_global_materials().is_empty());
+    }
+
+    #[test]
+    fn routes_motion_shader_and_creative_website_intents_into_top_five() {
+        let catalog = UnifiedSkillCatalog::discover(&workspace_root(), None, "tenant-17-4", None);
+        let vi_matches = catalog.route_skills_multilingual(
+            "Thiết kế website sáng tạo có hiệu ứng chuyển động mượt mà khi cuộn trang, shader kính mờ và 3D",
+            5,
+        );
+        let vi_ids: Vec<&str> = vi_matches.iter().map(|m| m.skill_id.as_str()).collect();
+        assert!(
+            vi_ids.contains(&"parametric-motion-choreography"),
+            "expected parametric-motion-choreography in top-5 VI matches, got {vi_ids:?}"
+        );
+        assert!(
+            vi_ids.contains(&"surface-shader-fx"),
+            "expected surface-shader-fx in top-5 VI matches, got {vi_ids:?}"
+        );
+
+        let en_matches = catalog.route_skills_multilingual(
+            "Build an editorial creative website with spring scroll transition, WebGL GLSL shader and glassmorphism fx",
+            5,
+        );
+        let en_ids: Vec<&str> = en_matches.iter().map(|m| m.skill_id.as_str()).collect();
+        assert!(
+            en_ids.contains(&"parametric-motion-choreography"),
+            "expected parametric-motion-choreography in top-5 EN matches, got {en_ids:?}"
+        );
+        assert!(
+            en_ids.contains(&"surface-shader-fx"),
+            "expected surface-shader-fx in top-5 EN matches, got {en_ids:?}"
+        );
+    }
+
+    #[test]
+    fn routes_alpine_glass_webgl_website_without_stageshow_or_dashboard() {
+        let catalog = UnifiedSkillCatalog::discover(&workspace_root(), None, "tenant-17-10", None);
+        let query = "Alpine Glass WebGL observatory website with frosted refraction optics, blur particles, telemetry comparison matrix, and refined aesthetic polish";
+        let matches = catalog.route_skills_multilingual(query, 5);
+        let ids: Vec<&str> = matches.iter().map(|m| m.skill_id.as_str()).collect();
+        assert!(
+            ids.contains(&"surface-shader-fx"),
+            "expected surface-shader-fx, got {ids:?}"
+        );
+        assert!(
+            ids.contains(&"data-viz-storyteller"),
+            "expected data-viz-storyteller, got {ids:?}"
+        );
+        assert!(
+            ids.contains(&"impeccable-polish"),
+            "expected impeccable-polish, got {ids:?}"
+        );
+        assert!(
+            !ids.contains(&"stageshow-slide"),
+            "stageshow-slide must not match Alpine Glass WebGL Website, got {ids:?}"
+        );
+        assert!(
+            !ids.contains(&"dashboard-ux"),
+            "dashboard-ux must not match editorial observatory website, got {ids:?}"
+        );
+
+        let explicit_web = catalog.route_skills_for_deliverable(query, Some("website"), 5);
+        let web_ids: Vec<&str> = explicit_web.iter().map(|m| m.skill_id.as_str()).collect();
+        assert!(!web_ids.contains(&"stageshow-slide"));
+    }
+
+    #[test]
+    fn routes_b2b_saas_crm_to_dashboard_ux_without_stageshow() {
+        let catalog = UnifiedSkillCatalog::discover(&workspace_root(), None, "tenant-17-10", None);
+        let matches = catalog.route_skills_for_deliverable(
+            "Build a B2B SaaS CRM operational workspace with KPI metric lines, filterable data table, and detail drawer",
+            Some("app"),
+            5,
+        );
+        let ids: Vec<&str> = matches.iter().map(|m| m.skill_id.as_str()).collect();
+        assert!(
+            ids.contains(&"dashboard-ux"),
+            "expected dashboard-ux for B2B SaaS CRM, got {ids:?}"
+        );
+        assert!(
+            !ids.contains(&"stageshow-slide"),
+            "stageshow-slide must be excluded from B2B SaaS CRM, got {ids:?}"
+        );
+    }
+
+    #[test]
+    fn routes_pitch_deck_to_stageshow_slide_without_dashboard_ux() {
+        let catalog = UnifiedSkillCatalog::discover(&workspace_root(), None, "tenant-17-10", None);
+        let matches = catalog.route_skills_multilingual(
+            "Create a Series A executive pitch deck with 16:9 keynote slides and milestone storyboard",
+            5,
+        );
+        let ids: Vec<&str> = matches.iter().map(|m| m.skill_id.as_str()).collect();
+        assert!(
+            ids.contains(&"stageshow-slide"),
+            "expected stageshow-slide for pitch deck, got {ids:?}"
+        );
+        assert!(
+            !ids.contains(&"dashboard-ux"),
+            "dashboard-ux must be excluded from pitch deck, got {ids:?}"
+        );
+    }
+
+    #[test]
+    fn routes_vietnamese_chart_prompt_to_data_viz_storyteller_without_stageshow() {
+        let catalog = UnifiedSkillCatalog::discover(&workspace_root(), None, "tenant-17-10", None);
+        let matches = catalog.route_skills_multilingual(
+            "Tạo biểu đồ so sánh số liệu telemetry doanh thu theo quý bằng SVG",
+            5,
+        );
+        let ids: Vec<&str> = matches.iter().map(|m| m.skill_id.as_str()).collect();
+        assert!(
+            ids.contains(&"data-viz-storyteller"),
+            "expected data-viz-storyteller, got {ids:?}"
+        );
+        assert!(!ids.contains(&"stageshow-slide"));
+    }
+
+    #[test]
+    fn explicit_deliverable_kind_overrides_and_isolates_deck_vs_website() {
+        let catalog = UnifiedSkillCatalog::discover(&workspace_root(), None, "tenant-17-10", None);
+        let web = catalog.route_skills_for_deliverable(
+            "Executive telemetry showcase with motion transitions",
+            Some("website"),
+            5,
+        );
+        let web_ids: Vec<&str> = web.iter().map(|m| m.skill_id.as_str()).collect();
+        assert!(!web_ids.contains(&"stageshow-slide"));
+        assert!(!web_ids.contains(&"dashboard-ux"));
+
+        let deck = catalog.route_skills_for_deliverable(
+            "Executive telemetry presentation storyboard",
+            Some("deck"),
+            5,
+        );
+        let deck_ids: Vec<&str> = deck.iter().map(|m| m.skill_id.as_str()).collect();
+        assert!(
+            deck_ids.contains(&"stageshow-slide"),
+            "expected stageshow-slide when deliverable_kind=deck, got {deck_ids:?}"
+        );
+    }
+
+    #[test]
+    fn all_24_design_craft_skills_expose_frontmatter_v2_and_art_direction_principles() {
+        let catalog = UnifiedSkillCatalog::discover(&workspace_root(), None, "tenant-17-10", None);
+        let dc_skills: Vec<&UnifiedSkillEntry> = catalog
+            .entries()
+            .iter()
+            .filter(|e| e.bucket == SkillSourceBucket::DesignCraft)
+            .collect();
+        assert_eq!(dc_skills.len(), 24, "expected 24 design-craft skills");
+        for entry in dc_skills {
+            assert!(
+                entry.primary_goal.is_some(),
+                "{} missing primary_goal",
+                entry.skill_id
+            );
+            assert!(
+                !entry.deliverable_kinds.is_empty(),
+                "{} missing deliverable_kinds",
+                entry.skill_id
+            );
+            assert!(
+                (8..=13).contains(&entry.tags.len()),
+                "{} expected 8..=13 tags (incl. category), got {}",
+                entry.skill_id,
+                entry.tags.len()
+            );
+            let raw_skill = entry
+                .source_root
+                .as_ref()
+                .map(|r| std::fs::read_to_string(r.join("SKILL.md")).expect("read SKILL.md"))
+                .expect("source_root");
+            let fm = parse_and_validate_skill_frontmatter(&raw_skill)
+                .expect("frontmatter v2 must pass validator");
+            assert!(
+                (8..=12).contains(&fm.tags.len()),
+                "{} raw YAML frontmatter expected 8..=12 tags, got {}",
+                entry.skill_id,
+                fm.tags.len()
+            );
+            assert!(
+                !entry.positive_triggers.is_empty(),
+                "{} missing positive_triggers",
+                entry.skill_id
+            );
+            assert!(
+                !entry.anti_triggers.is_empty(),
+                "{} missing anti_triggers",
+                entry.skill_id
+            );
+        }
+        for skill_id in ["creative-direction", "surface-shader-fx"] {
+            let body = catalog
+                .load_tier2_skill_body(skill_id)
+                .expect("load tier2 body");
+            assert!(
+                body.contains("## Universal Art Direction Principles (Domain-Agnostic)"),
+                "{skill_id} missing Universal Art Direction Principles section"
+            );
+        }
     }
 }

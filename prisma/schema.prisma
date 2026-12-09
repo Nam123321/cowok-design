@@ -969,23 +969,27 @@ model GithubPullRequest {
 // ============================================================================
 
 model PresentationDeck {
-  id                  String  @id
-  projectId           String  @map("project_id")
-  title               String
-  themePreset         String  @map("theme_preset")
-  aspectRatio         String  @default("16:9") @map("aspect_ratio")
-  deckProtocolVersion Int     @default(1) @map("deck_protocol_version")
-  deckMode            String  @default("multi-page") @map("deck_mode")
-  slidesCount         Int     @default(0) @map("slides_count")
-  revision            Int     @default(0)
-  lastExportedAt      BigInt? @map("last_exported_at")
-  updatedAt           BigInt  @map("updated_at")
+  id                       String  @id
+  projectId                String  @map("project_id")
+  title                    String
+  themePreset              String  @map("theme_preset")
+  aspectRatio              String  @default("16:9") @map("aspect_ratio")
+  deckProtocolVersion      Int     @default(1) @map("deck_protocol_version")
+  deckMode                 String  @default("multi-page") @map("deck_mode")
+  slidesCount              Int     @default(0) @map("slides_count")
+  revision                 Int     @default(0)
+  capsuleId                String? @map("capsule_id")
+  blueprintSpecRev         BigInt? @default(1) @map("blueprint_spec_rev")
+  sourceAttachmentIdsJson  String  @default("[]") @map("source_attachment_ids_json")
+  lastExportedAt           BigInt? @map("last_exported_at")
+  updatedAt                BigInt  @map("updated_at")
 
   slides DeckSlide[]
 
   projects Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([projectId, revision], map: "idx_presentation_decks_project_rev")
+  @@unique([capsuleId], map: "idx_presentation_decks_capsule_unique")
   @@index([projectId])
   @@map("presentation_decks")
 }
@@ -1203,7 +1207,7 @@ model IdempotencyRecord {
   @@map("idempotency_records")
 }
 
-/// Allowed fileExt values (V44): csv, tsv, xlsx, fig, pdf, png, svg, txt, md
+/// Allowed fileExt values (V48): csv, tsv, xlsx, docx, fig, pdf, png, svg, txt, md
 model CasBlob {
   sha256         String @id
   tenantId       String @default("local-default") @map("tenant_id")
@@ -1528,6 +1532,7 @@ model TelemetryOutbox {
 model LocalSupportTicket {
   id               String  @id
   ticketCode       String  @unique(map: "sqlite_autoindex_local_support_tickets_2") @map("ticket_code")
+  tenantId         String  @default("local-default") @map("tenant_id")
   installId        String  @map("install_id")
   channel          String
   category         String
@@ -1543,6 +1548,7 @@ model LocalSupportTicket {
   updatedAt        BigInt  @map("updated_at")
 
   @@index([status, updatedAt], map: "idx_local_support_tickets_status")
+  @@index([tenantId, createdAt(sort: Desc)], map: "idx_local_support_tickets_tenant_created")
   @@map("local_support_tickets")
 }
 
@@ -1662,6 +1668,7 @@ model QcGateRun {
   ssimScore      Float? @map("ssim_score")
   issuesJson     String @default("[]") @map("issues_json")
   autofixAttempt Int    @default(0) @map("autofix_attempt")
+  metricsJson    String @default("{}") @map("metrics_json")
   createdAt      BigInt @map("created_at")
 
   projects Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
@@ -2372,4 +2379,123 @@ model DesignExceptionWaiver {
   @@unique([tenantId, projectId, screenId, elementFfId, patchSha256], map: "uq_design_exception_waivers_active", where: raw("IQUE INDEX uq_design_exception_waivers_active\n    ON design_exception_waivers(tenant_id, project_id, screen_id, element_ff_id, patch_sha256)\n    WHERE status = 'ACTIVE'"))
   @@index([tenantId, projectId, screenId, status], map: "idx_design_exception_waivers_lookup")
   @@map("design_exception_waivers")
+}
+
+// ============================================================================
+// Bounded Context: two-tier-deliverables-v48 (Story 17.9)
+// ============================================================================
+
+model DeliverableCapsule {
+  id                      String  @id
+  tenantId                String  @default("local-default") @map("tenant_id")
+  projectId               String  @map("project_id")
+  kind                    String
+  slug                    String
+  title                   String
+  audience                String  @default("")
+  goal                    String  @default("")
+  htmlRelpath             String  @map("html_relpath")
+  blueprintRelpath        String  @map("blueprint_relpath")
+  artifactManifestRelpath String  @map("artifact_manifest_relpath")
+  deckId                  String? @map("deck_id")
+  sessionId               String? @map("session_id")
+  sourceAttachmentIdsJson String  @default("[]") @map("source_attachment_ids_json")
+  revision                BigInt  @default(1)
+  createdAt               BigInt  @map("created_at")
+  updatedAt               BigInt  @map("updated_at")
+
+  specDocuments  DeliverableSpecDocument[]
+  patternEntries ProjectPatternEntry[]
+
+  @@unique([tenantId, projectId, kind, slug], map: "sqlite_autoindex_deliverable_capsules_2")
+  @@index([tenantId, projectId, kind, updatedAt(sort: Desc)], map: "idx_deliverable_capsules_proj")
+  @@map("deliverable_capsules")
+}
+
+model DeliverableSpecDocument {
+  id              String @id
+  tenantId        String @default("local-default") @map("tenant_id")
+  capsuleId       String @map("capsule_id")
+  projectId       String @map("project_id")
+  specKey         String @map("spec_key")
+  revision        BigInt @default(1)
+  contentSha256   String @map("content_sha256")
+  contentMarkdown String @default("") @map("content_markdown")
+  updatedAt       BigInt @map("updated_at")
+
+  capsule DeliverableCapsule @relation(fields: [capsuleId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([tenantId, capsuleId, specKey], map: "sqlite_autoindex_deliverable_spec_documents_2")
+  @@index([tenantId, capsuleId, specKey], map: "idx_deliverable_specs_capsule")
+  @@map("deliverable_spec_documents")
+}
+
+model ProjectPatternEntry {
+  id              String  @id
+  tenantId        String  @default("local-default") @map("tenant_id")
+  projectId       String  @map("project_id")
+  sourceCapsuleId String? @map("source_capsule_id")
+  patternSlug     String  @map("pattern_slug")
+  title           String
+  kindCategory    String  @map("kind_category")
+  enforcement     String
+  scopeType       String  @map("scope_type")
+  appliesToJson   String  @default("[\"all\"]") @map("applies_to_json")
+  specExcerpt     String  @default("") @map("spec_excerpt")
+  revision        BigInt  @default(1)
+  createdAt       BigInt  @map("created_at")
+  updatedAt       BigInt  @map("updated_at")
+
+  sourceCapsule DeliverableCapsule? @relation(fields: [sourceCapsuleId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@unique([tenantId, projectId, patternSlug], map: "sqlite_autoindex_project_pattern_entries_2")
+  @@index([tenantId, projectId, enforcement, scopeType], map: "idx_project_pattern_entries_proj")
+  @@map("project_pattern_entries")
+}
+
+// ============================================================================
+// Bounded Context: parametric-fx-and-prep-lab-v49 (Story 17.5)
+// ============================================================================
+
+model SceneChoreographyTimeline {
+  id                  String  @id
+  tenantId            String  @default("local-default") @map("tenant_id")
+  projectId           String  @map("project_id")
+  capsuleId           String? @map("capsule_id")
+  surface             String
+  screenKey           String  @map("screen_key")
+  timelineJson        String  @map("timeline_json")
+  durationMs          Int     @default(1000) @map("duration_ms")
+  seekCheckpointsJson String  @default("[0.0,0.5,1.0]") @map("seek_checkpoints_json")
+  schemaVersion       Int     @default(1) @map("schema_version")
+  createdAt           String  @map("created_at")
+  updatedAt           String  @map("updated_at")
+
+  @@unique([tenantId, projectId, surface, screenKey], map: "sqlite_autoindex_scene_choreography_timelines_2")
+  @@index([tenantId, projectId, capsuleId], map: "idx_scene_choreography_timelines_capsule")
+  @@map("scene_choreography_timelines")
+}
+
+model PrepLabAsset {
+  id                 String  @id
+  tenantId           String  @default("local-default") @map("tenant_id")
+  projectId          String  @map("project_id")
+  capsuleId          String? @map("capsule_id")
+  prepMode           String  @map("prep_mode")
+  producerKind       String  @default("builtin_prep_lab") @map("producer_kind")
+  sourceSha256       String  @map("source_sha256")
+  outputSha256       String  @map("output_sha256")
+  outputRelativePath String  @map("output_relative_path")
+  mimeType           String  @map("mime_type")
+  widthPx            Int     @map("width_px")
+  heightPx           Int     @map("height_px")
+  byteSize           Int     @map("byte_size")
+  focalAnchorJson    String? @map("focal_anchor_json")
+  paramsJson         String  @default("{}") @map("params_json")
+  createdAt          String  @map("created_at")
+  updatedAt          String  @map("updated_at")
+
+  @@index([tenantId, projectId, prepMode], map: "idx_prep_lab_assets_mode")
+  @@index([tenantId, projectId, outputSha256], map: "idx_prep_lab_assets_sha")
+  @@map("prep_lab_assets")
 }

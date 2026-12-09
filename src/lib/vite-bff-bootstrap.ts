@@ -5,7 +5,7 @@ import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { issueBffLoopbackSession } from "./api-guard.ts";
-import { resolveWorkspaceRoot } from "./daemon-client.ts";
+import { ensureRunningDaemon, resolveWorkspaceRoot } from "./daemon-client.ts";
 import { LocalSessionBootstrapInputSchema } from "./validations/harness-daemon.ts";
 import {
   HTTP_BAD_REQUEST,
@@ -146,6 +146,7 @@ export async function handleBootstrapSession(req: IncomingMessage, res: ServerRe
   if (!authorized) return;
 
   const isHumanWorkbench = checkHumanWorkbenchProof(req, authorized.effectiveRole);
+  await ensureRunningDaemon().catch(() => undefined);
   return writeJson(
     res,
     HTTP_OK,

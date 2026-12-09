@@ -151,6 +151,58 @@ export const DomProbeControlObservationSchema = z.object({
   navigationIntercepted: z.boolean().default(false),
 });
 
+export const RuntimePageErrorEventSchema = z.object({
+  kind: z.string().min(1).max(64).default("error"),
+  message: z.string().min(1).max(2000),
+  location: z.string().max(512).nullable().optional(),
+  statusCode: z.number().int().min(0).max(65535).nullable().optional(),
+});
+
+export const CdpExceptionObjectSchema = z.object({
+  description: z.string().max(2000).optional(),
+  value: z.union([z.string().max(2000), z.number(), z.boolean(), z.null()]).optional(),
+  type: z.string().max(64).optional(),
+  className: z.string().max(128).optional(),
+});
+
+export const CdpExceptionDetailsSchema = z.object({
+  text: z.string().max(2000).optional(),
+  url: z.string().max(1024).optional(),
+  lineNumber: z.number().int().nonnegative().optional(),
+  columnNumber: z.number().int().nonnegative().optional(),
+  exception: CdpExceptionObjectSchema.optional(),
+});
+
+export const CdpNetworkResponseSchema = z.object({
+  status: z.number().int().min(0).max(65535).optional(),
+  url: z.string().max(1024).optional(),
+  statusText: z.string().max(256).optional(),
+});
+
+export const CdpNetworkRequestSchema = z.object({
+  url: z.string().max(1024).optional(),
+  method: z.string().max(32).optional(),
+});
+
+export const CdpExceptionInnerSchema = z.object({
+  exceptionDetails: CdpExceptionDetailsSchema.optional(),
+  response: CdpNetworkResponseSchema.optional(),
+  request: CdpNetworkRequestSchema.optional(),
+  statusCode: z.number().int().min(0).max(65535).optional(),
+  url: z.string().max(1024).optional(),
+  location: z.string().max(1024).optional(),
+  errorText: z.string().max(512).optional(),
+  blockedReason: z.string().max(256).optional(),
+  type: z.string().max(64).optional(),
+  requestId: z.string().max(128).optional(),
+  timestamp: z.number().nonnegative().optional(),
+});
+
+export const CdpExceptionPayloadSchema = CdpExceptionInnerSchema.extend({
+  method: z.string().max(128).optional(),
+  params: CdpExceptionInnerSchema.optional(),
+});
+
 export const QcRunRequestSchema = z.object({
   projectId: z.string().min(1),
   targetKind: QcTargetKindSchema.default("APP_SCREEN"),
@@ -170,7 +222,10 @@ export const QcRunRequestSchema = z.object({
   forceRefresh: z.boolean().optional(),
   forceNoBrowser: z.boolean().optional(),
   probeReducedMotion: z.boolean().optional(),
+  sessionId: z.string().trim().min(1).max(128).optional(),
   probeObservations: z.array(DomProbeControlObservationSchema).max(MAX_PROBE_OBSERVATIONS).optional(),
+  runtimeErrors: z.array(RuntimePageErrorEventSchema).max(64).optional(),
+  cdpExceptions: z.array(CdpExceptionPayloadSchema).max(64).optional(),
 });
 
 export const QcRunResponseDataSchema = z.object({

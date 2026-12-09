@@ -19,7 +19,14 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
-pub const MAX_CONCURRENT_TOURNAMENT_WEBGL_CANVASES: usize = 2;
+/// Non-normative internal workbench reference budget for multi-pane Tournament and Edit Studio
+/// shells (not an industry cap for generated apps; generated apps should prefer Single Shared
+/// WebGL Context via `setScissor` / R3F `<View>` or `IntersectionObserver` viewport virtualization).
+pub const WORKBENCH_PANE_WEBGL_REFERENCE_BUDGET: usize = 2;
+
+/// Backwards-compatible alias for [`WORKBENCH_PANE_WEBGL_REFERENCE_BUDGET`] retained for
+/// Story 15.4 multi-pane Tournament checks.
+pub const MAX_CONCURRENT_TOURNAMENT_WEBGL_CANVASES: usize = WORKBENCH_PANE_WEBGL_REFERENCE_BUDGET;
 pub const MAX_WEBGL_DPR: f64 = 2.0;
 pub const REQUIRED_R3F_PACKAGES: &[&str] =
     &["react", "three", "@react-three/fiber", "@react-three/drei"];
@@ -59,6 +66,10 @@ pub struct ThreeDShaderQcReport {
     pub has_dpr_cap: bool,
     pub has_print_fallback: bool,
     pub canvas_count: usize,
+    #[serde(default)]
+    pub uses_single_shared_context: bool,
+    #[serde(default)]
+    pub uses_viewport_virtualization: bool,
     pub has_remote_https_asset: bool,
     pub violations: Vec<CreativeQcViolation>,
 }
@@ -102,6 +113,21 @@ pub struct SpritePixelQcReport {
     pub has_print_and_reduced_motion_frame0_freeze: bool,
     pub has_remote_https_asset: bool,
     pub violations: Vec<CreativeQcViolation>,
+}
+
+fn single_shared_webgl_context_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?:\bsetScissor(?:Test)?\s*\(|<\s*View(?:\.Port)?\b)")
+            .expect("valid single shared webgl context regex")
+    })
+}
+
+fn viewport_virtualization_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"\bIntersectionObserver\b").expect("valid IntersectionObserver regex")
+    })
 }
 
 fn canvas_tag_regex() -> &'static Regex {
@@ -1497,13 +1523,19 @@ pub fn validate_3d_shader_source(source: &str) -> ThreeDShaderQcReport {
         });
     }
 
-    // 9. Concurrent `<Canvas>` count <= 2
+    // 9. Concurrent `<Canvas>` contexts vs Single Shared Context (`setScissor` / `<View>`) or
+    // `IntersectionObserver` viewport virtualization (Story 17.8 AC-04).
+    let uses_single_shared_context = single_shared_webgl_context_regex().is_match(&code_only);
+    let uses_viewport_virtualization = viewport_virtualization_regex().is_match(&code_only);
     let canvas_count = canvas_tag_regex().find_iter(&clean_source).count();
-    if canvas_count > MAX_CONCURRENT_TOURNAMENT_WEBGL_CANVASES {
+    if canvas_count > WORKBENCH_PANE_WEBGL_REFERENCE_BUDGET
+        && !uses_single_shared_context
+        && !uses_viewport_virtualization
+    {
         violations.push(CreativeQcViolation {
             code: "WEBGL_CONCURRENT_CANVAS_CAP_EXCEEDED".to_string(),
             message: format!(
-                "Found {canvas_count} `<Canvas>` elements; max concurrent WebGL contexts is {MAX_CONCURRENT_TOURNAMENT_WEBGL_CANVASES}"
+                "Found {canvas_count} `<Canvas>` elements without Single Shared WebGL Context (`setScissor` / `<View>`) or `IntersectionObserver` virtualization; workbench reference budget is {WORKBENCH_PANE_WEBGL_REFERENCE_BUDGET}"
             ),
             severity: CreativeQcSeverity::Error,
         });
@@ -1523,6 +1555,8 @@ pub fn validate_3d_shader_source(source: &str) -> ThreeDShaderQcReport {
         has_dpr_cap,
         has_print_fallback,
         canvas_count,
+        uses_single_shared_context,
+        uses_viewport_virtualization,
         has_remote_https_asset,
         violations,
     }
@@ -1548,16 +1582,17 @@ pub fn validate_3d_shader_with_package_json(
 }
 
 /// Validates multi-pane Tournament/Preview WebGL context budgeting (`AC-04`, `BS-05`):
-/// limits active `<Canvas>` WebGL panes to `<= 2` and requires static poster/SVG fallbacks on all inactive panes.
+/// uses non-normative `WORKBENCH_PANE_WEBGL_REFERENCE_BUDGET` (`2`) for internal multi-pane shells
+/// and requires static poster/SVG fallbacks on all inactive panes.
 pub fn validate_tournament_webgl_pane_cap(panes: &[WebGlPaneSample]) -> WebGlMultiPaneReport {
     let mut violations = Vec::new();
     let active_webgl_count = panes.iter().filter(|p| p.active_webgl_canvas).count();
 
-    if active_webgl_count > MAX_CONCURRENT_TOURNAMENT_WEBGL_CANVASES {
+    if active_webgl_count > WORKBENCH_PANE_WEBGL_REFERENCE_BUDGET {
         violations.push(CreativeQcViolation {
             code: "WEBGL_TOURNAMENT_CONTEXT_CAP_EXCEEDED".to_string(),
             message: format!(
-                "Multi-pane Tournament mounted {active_webgl_count} active WebGL <Canvas> contexts; hard cap is {MAX_CONCURRENT_TOURNAMENT_WEBGL_CANVASES}"
+                "Multi-pane Tournament mounted {active_webgl_count} active WebGL <Canvas> contexts; workbench reference budget is {WORKBENCH_PANE_WEBGL_REFERENCE_BUDGET}"
             ),
             severity: CreativeQcSeverity::Error,
         });
@@ -1583,7 +1618,7 @@ pub fn validate_tournament_webgl_pane_cap(panes: &[WebGlPaneSample]) -> WebGlMul
     WebGlMultiPaneReport {
         passed,
         active_webgl_count,
-        max_allowed: MAX_CONCURRENT_TOURNAMENT_WEBGL_CANVASES,
+        max_allowed: WORKBENCH_PANE_WEBGL_REFERENCE_BUDGET,
         violations,
     }
 }
@@ -2031,5 +2066,71 @@ mod tests {
         assert!(!sp3.has_ssr_guard);
         assert!(!sp3.has_webgl_availability_guard);
         assert!(!sp3.has_deep_dispose);
+    }
+
+    #[test]
+    fn unit_recognizes_single_shared_context_and_intersection_observer_virtualization() {
+        let base_prefix = r#"
+        const LazyStage = React.lazy(() => import('./Stage'));
+        const hasGl = typeof window !== 'undefined' && typeof WebGLRenderingContext !== 'undefined';
+        useEffect(() => {
+          canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
+          return () => {
+            geometry.dispose();
+            material.dispose();
+            texture.dispose();
+            renderer.dispose();
+          };
+        }, []);
+        const printCss = `@media print { canvas { display: none; } .poster-fallback { display: block; } }`;
+        "#;
+
+        // 1. Single Shared WebGL Context with <View> and setScissor allows >2 viewports cleanly
+        let shared_ctx = format!(
+            r#"
+            {base_prefix}
+            function setupScissor(renderer) {{ renderer.setScissor(0, 0, 100, 100); }}
+            export const Grid = () => (
+              <Suspense fallback={{<div/>}}>
+                <Canvas dpr={{[1, 2]}}><View /><View /><View /><View.Port /></Canvas>
+                <Canvas dpr={{[1, 2]}} />
+                <Canvas dpr={{[1, 2]}} />
+              </Suspense>
+            );
+            "#
+        );
+        let rep_shared = validate_3d_shader_source(&shared_ctx);
+        assert!(
+            rep_shared.passed,
+            "expected shared context to pass: {:?}",
+            rep_shared.violations
+        );
+        assert!(rep_shared.uses_single_shared_context);
+        assert_eq!(
+            WORKBENCH_PANE_WEBGL_REFERENCE_BUDGET,
+            MAX_CONCURRENT_TOURNAMENT_WEBGL_CANVASES
+        );
+
+        // 2. IntersectionObserver viewport virtualization allows >2 conditional <Canvas> mounts
+        let virtualized = format!(
+            r#"
+            {base_prefix}
+            const observer = new IntersectionObserver(() => {{}});
+            export const Gallery = () => (
+              <Suspense fallback={{<div/>}}>
+                <Canvas dpr={{[1, 2]}} />
+                <Canvas dpr={{[1, 2]}} />
+                <Canvas dpr={{[1, 2]}} />
+              </Suspense>
+            );
+            "#
+        );
+        let rep_virt = validate_3d_shader_source(&virtualized);
+        assert!(
+            rep_virt.passed,
+            "expected IntersectionObserver virtualization to pass: {:?}",
+            rep_virt.violations
+        );
+        assert!(rep_virt.uses_viewport_virtualization);
     }
 }

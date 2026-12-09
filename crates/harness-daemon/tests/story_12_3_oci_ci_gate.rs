@@ -805,6 +805,7 @@ async fn ut_12_3_09_live_pooled_chromium_capture_wires_flags_and_passes_fail_on_
                 text_len: html.len().min(200),
                 has_aria_label: true,
                 has_focus_ring: true,
+                dom_ancestors: Vec::new(),
             }],
             captured_dom_bytes: html.len(),
         })

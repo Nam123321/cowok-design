@@ -30,7 +30,9 @@ pub use model_adapter::{
 pub use models::*;
 pub use prompt_compiler::{CompilationInput, CompiledPromptPayload, DeterministicPromptCompiler};
 pub use safe_integer::{SafeJsInteger, MAX_SAFE_INTEGER, MIN_SAFE_INTEGER};
-pub use spec_key::CanonicalSpecKey;
+pub use spec_key::{
+    CanonicalSpecKey, DeliverableKind, DeliverableSpecKey, ProjectSpecKey, SpecTier,
+};
 pub use task_horizon::{
     AuthorizedContextSlice, ContextSliceDecision, ContextSliceRequest, Department, Portal,
     ReasonCode, SpecSlice, TaskHorizon, TaskHorizonRouter, VisibilityPolicy,

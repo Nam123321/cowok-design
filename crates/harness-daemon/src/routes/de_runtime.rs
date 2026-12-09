@@ -319,6 +319,21 @@ pub async fn handle_run_builtin_de(
     let pool = state.registry.pool().clone();
     let daemon_root = pool.workspace_root().to_path_buf();
     let tenant_id = principal.tenant_id.clone();
+    let de_started = std::time::Instant::now();
+    let de_tools_label = body
+        .tools
+        .iter()
+        .map(|t| format!("{t:?}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let de_in_tokens = body
+        .content_override
+        .as_deref()
+        .map(domain::token_budget::count_exact_bpe_tokens)
+        .unwrap_or(0) as i64
+        + domain::token_budget::count_exact_bpe_tokens(&body.target_artifact_path) as i64;
+    let telemetry_tid = tenant_id.clone();
+    let telemetry_pid = project_id.clone();
 
     let run_res = tokio::task::spawn_blocking(
         move || -> Result<DeRunReport, Result<domain::HarnessError, ArchifyBfsError>> {
@@ -337,6 +352,46 @@ pub async fn handle_run_builtin_de(
         },
     )
     .await;
+
+    let de_elapsed_ms = de_started.elapsed().as_millis() as i64;
+    let de_succeeded = matches!(run_res, Ok(Ok(_)));
+    let de_out_tokens = match &run_res {
+        Ok(Ok(report)) => serde_json::to_string(report)
+            .map(|s| domain::token_budget::count_exact_bpe_tokens(&s))
+            .unwrap_or(0) as i64,
+        _ => 0,
+    };
+    super::support_telemetry::record_harness_usage_events_nonblocking(
+        state.registry.pool(),
+        vec![super::support_telemetry::HarnessUsageEventInput {
+            tenant_id: telemetry_tid,
+            project_id: telemetry_pid,
+            session_id: format!("de-runtime:{request_id}"),
+            stage_name: "de_runtime".to_string(),
+            entity_kind: "tool".to_string(),
+            entity_id: format!("de_tool:{de_tools_label}"),
+            visibility_bucket: "official_catalog".to_string(),
+            jit_hit_kind: if de_succeeded {
+                "first_try_hit".to_string()
+            } else {
+                "groping_error".to_string()
+            },
+            applied_to_output: i64::from(de_succeeded),
+            tokens_in: de_in_tokens,
+            tokens_out: de_out_tokens,
+            cached_tokens: 0,
+            latency_ms: de_elapsed_ms,
+        }],
+        None,
+    );
+    if !de_succeeded {
+        super::support_telemetry::record_daemon_crash_nonblocking(
+            state.registry.pool(),
+            "DE_RUNTIME_EXECUTION_FAILED",
+            "Built-in DE suite execution failed",
+            &format!("tools={de_tools_label}"),
+        );
+    }
 
     match run_res {
         Ok(Ok(report)) => ok_resp(report, request_id),

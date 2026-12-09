@@ -6,6 +6,7 @@ import { useFormatter } from "../../hooks/useFormatter";
 import { useTranslation } from "../../hooks/useTranslation";
 import type { FeDataContractDraft, HiddenSpecKey } from "../../lib/validations/cognitive-studio";
 import type { useBrandStudioController } from "./useBrandStudioController";
+import { SpecHierarchyTree } from "./SpecHierarchyTree";
 
 type DrawerTab = "specs" | "fe-contract";
 type Controller = ReturnType<typeof useBrandStudioController>;
@@ -31,7 +32,7 @@ const FeContractFieldsTable: React.FC<{ draft: FeDataContractDraft }> = ({ draft
           <tr style={{ backgroundColor: "var(--bg-elevated)", borderBottom: "1px solid var(--border-default)", textAlign: "left" }}>
             <th style={{ padding: "6px 8px" }}>{t("brandStudio.hiddenSpec.colField", "Trường dữ liệu")}</th>
             <th style={{ padding: "6px 8px" }}>{t("brandStudio.hiddenSpec.colType", "Kiểu")}</th>
-            <th style={{ padding: "6px 8px" }}>ff-id</th>
+            <th style={{ padding: "6px 8px" }}><code>ff-id</code></th>
           </tr>
         </thead>
         <tbody>
@@ -94,7 +95,7 @@ const FeContractActionsRow: React.FC<{
   return (
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
       <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-        <span style={{ fontSize: "11.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>fe-data-contract.draft.ts</span>
+        <span style={{ fontSize: "11.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}><code>fe-data-contract.draft.ts</code></span>
         <span data-testid="fe-contract-disk-path" style={{ fontSize: "10.5px", fontFamily: "var(--font-mono)", color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {folderStatus ?? diskPath}
         </span>
@@ -299,6 +300,16 @@ const HiddenSpecsEditorPane: React.FC<{ hiddenSpec: Controller["hiddenSpec"] }> 
   });
   return (
     <>
+      <SpecHierarchyTree
+        specs={hiddenSpec.specs}
+        capsules={hiddenSpec.capsules}
+        selectedTier1Key={hiddenSpec.selectedSpecKey}
+        selectedTier2={hiddenSpec.selectedTier2}
+        onSelectTier1Spec={(key) => hiddenSpec.selectSpecKey(key)}
+        onSelectTier2Spec={(capsuleId, specKey) => {
+          void hiddenSpec.selectTier2Spec(capsuleId, specKey);
+        }}
+      />
       <select
         aria-label={t("brandStudio.selectSpecLabel", "Chọn tài liệu đặc tả")}
         aria-busy={hiddenSpec.isLoadingSpecs ? "true" : undefined}
@@ -343,7 +354,7 @@ const HiddenSpecsEditorPane: React.FC<{ hiddenSpec: Controller["hiddenSpec"] }> 
             {t("brandStudio.viewModeMarkdown", "Sửa Markdown")}
           </button>
         </div>
-        <span style={{ fontSize: "10.5px", color: "var(--text-muted)" }}>{`${t("brandStudio.hiddenSpec.revLabel", "pb")} ${formatNumber(activeDoc?.revision ?? 0)}`}</span>
+        <span style={{ fontSize: "10.5px", color: "var(--text-muted)" }}>{`${t("brandStudio.hiddenSpec.revLabel", "pb")} ${formatNumber(hiddenSpec.selectedTier2?.revision ?? activeDoc?.revision ?? 0)}`}</span>
       </div>
       {hiddenSpec.occConflict && (
         <div role="alert" data-testid="hidden-spec-occ-conflict-banner" style={{ padding: "8px 10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--state-error)", backgroundColor: "var(--bg-elevated)", color: "var(--state-error)", fontSize: "11.5px", display: "flex", flexDirection: "column", gap: "6px" }}>
@@ -354,7 +365,7 @@ const HiddenSpecsEditorPane: React.FC<{ hiddenSpec: Controller["hiddenSpec"] }> 
         </div>
       )}
       {viewMode === "friendly" ? (
-        <FriendlySpecReader markdown={hiddenSpec.draftMarkdown} specTitle={activeDoc?.title ?? hiddenSpec.selectedSpecKey} onSwitchToEdit={() => setViewMode("markdown")} />
+        <FriendlySpecReader markdown={hiddenSpec.draftMarkdown} specTitle={hiddenSpec.selectedTier2?.specKey ?? activeDoc?.title ?? hiddenSpec.selectedSpecKey} onSwitchToEdit={() => setViewMode("markdown")} />
       ) : (
         <>
           <textarea data-testid="hidden-spec-markdown-editor" value={hiddenSpec.draftMarkdown} onChange={(e) => hiddenSpec.setDraftMarkdown(e.target.value)} rows={EDITOR_ROWS} style={{ width: "100%", flex: 1, minHeight: "280px", padding: "10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-canvas)", color: "var(--text-primary)", fontFamily: "var(--font-mono, monospace)", fontSize: "12px", boxSizing: "border-box" }} />

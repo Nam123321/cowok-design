@@ -159,6 +159,162 @@ impl<'a> ContextSlicer<'a> {
         })
     }
 
+    /// Story 17.9 2-Tier Context Slicer: loads Tier-1 universal specs (`PROJECT_CONTEXT`,
+    /// `BRAND_IDENTITY`, `DESIGN_TOKENS`, `PATTERN_LIBRARY` w/ legacy `01..09` fallback) plus
+    /// Tier-2 `deliverable_spec_documents` for `capsule_id` when specified, applying the same
+    /// VisibilityPolicy redaction & token ceiling governor.
+    pub fn slice_context_with_deliverable(
+        &self,
+        project_id: Uuid,
+        request: &ContextSliceRequest,
+        capsule_id: Option<&str>,
+    ) -> Result<AuthorizedContextSlice, HarnessError> {
+        let Some(cid) = capsule_id.map(str::trim).filter(|s| !s.is_empty()) else {
+            return self.slice_context(project_id, request);
+        };
+        let workspace_root = self.registry.verify_project_scope(project_id)?;
+        let active_constraints = self.load_active_constraints(project_id)?;
+        constraint_engine::ConstraintEvaluator::evaluate_slice_constraints(
+            &active_constraints,
+            request.department,
+            request.portal,
+        )?;
+        let horizon = TaskHorizonRouter::classify(
+            &request.task_input,
+            request.override_horizon,
+            request.affected_artifacts.len(),
+        );
+        let token_ceiling = horizon.default_token_ceiling();
+        let (allowed_keys, denied_keys) =
+            VisibilityPolicy::evaluate(request.department, request.portal);
+        if allowed_keys.is_empty() {
+            return Ok(AuthorizedContextSlice {
+                project_id,
+                decision: ContextSliceDecision {
+                    horizon,
+                    department: request.department,
+                    portal: request.portal,
+                    allowed_spec_keys: allowed_keys,
+                    denied_spec_keys: denied_keys,
+                    token_ceiling,
+                    primary_reason: ReasonCode::NoEligibleSpecs,
+                },
+                slices: Vec::new(),
+                total_estimated_tokens: 0,
+                atomic_complete: true,
+            });
+        }
+
+        let conn = self.registry.pool().connection()?;
+        let capsule_row: Option<(String, String)> = conn
+            .query_row(
+                "SELECT kind, slug FROM deliverable_capsules WHERE id = ?1 AND project_id = ?2",
+                rusqlite::params![cid, project_id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
+
+        let mut raw_slices = Vec::new();
+        for key in &allowed_keys {
+            let content_opt = match key.tier() {
+                domain::SpecTier::ProjectUniversal => {
+                    if let Some((_title, md)) =
+                        self.query_spec_with_backoff(project_id, *key, &workspace_root)?
+                    {
+                        Some(md)
+                    } else if let Ok(p_key) =
+                        domain::ProjectSpecKey::parse(key.unnumbered_filename())
+                    {
+                        crate::sync::read_jailed_project_spec_bytes(&workspace_root, p_key)?
+                            .map(|b| String::from_utf8_lossy(&b).into_owned())
+                    } else {
+                        None
+                    }
+                }
+                domain::SpecTier::DeliverableCapsule => {
+                    let db_md: Option<String> = conn
+                        .query_row(
+                            "SELECT content_markdown FROM deliverable_spec_documents
+                             WHERE capsule_id = ?1 AND project_id = ?2 AND spec_key = ?3",
+                            rusqlite::params![
+                                cid,
+                                project_id.to_string(),
+                                key.unnumbered_filename()
+                            ],
+                            |r| r.get(0),
+                        )
+                        .ok()
+                        .filter(|s: &String| !s.trim().is_empty());
+                    if db_md.is_some() {
+                        db_md
+                    } else if let Some((ref kind_s, ref slug)) = capsule_row {
+                        if let (Ok(kind), Ok(d_key)) = (
+                            domain::DeliverableKind::parse(kind_s),
+                            domain::DeliverableSpecKey::parse(key.unnumbered_filename()),
+                        ) {
+                            crate::sync::read_jailed_deliverable_file(
+                                &workspace_root,
+                                kind,
+                                slug,
+                                d_key.as_str(),
+                            )?
+                            .map(|b| String::from_utf8_lossy(&b).into_owned())
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                }
+            };
+
+            if let Some(content) = content_opt {
+                let safe_content =
+                    VisibilityPolicy::apply_terminal_redaction(&content, request.portal)?;
+                let tokens = estimate_tokens(&safe_content);
+                let priority = self.spec_priority_rank(*key);
+                raw_slices.push(SpecSlice {
+                    spec_key: *key,
+                    title: key.unnumbered_filename().to_string(),
+                    content: safe_content,
+                    estimated_tokens: tokens,
+                    priority_rank: priority,
+                });
+            }
+        }
+
+        raw_slices.sort_by(|a, b| {
+            a.priority_rank
+                .cmp(&b.priority_rank)
+                .then_with(|| a.spec_key.as_str().cmp(b.spec_key.as_str()))
+        });
+        let final_slices = self.prune_to_token_ceiling(raw_slices, token_ceiling);
+        let total_tokens: usize = final_slices.iter().map(|s| s.estimated_tokens).sum();
+        let was_truncated = final_slices
+            .iter()
+            .any(|s| s.content.contains("<!-- [TRUNCATED_BY_TOKEN_GOVERNOR] -->"));
+
+        Ok(AuthorizedContextSlice {
+            project_id,
+            decision: ContextSliceDecision {
+                horizon,
+                department: request.department,
+                portal: request.portal,
+                allowed_spec_keys: allowed_keys,
+                denied_spec_keys: denied_keys,
+                token_ceiling,
+                primary_reason: if was_truncated {
+                    ReasonCode::TokenBudgetExceeded
+                } else {
+                    ReasonCode::Success
+                },
+            },
+            slices: final_slices,
+            total_estimated_tokens: total_tokens,
+            atomic_complete: !was_truncated,
+        })
+    }
+
     /// Queries SQLite WAL for a single spec record with exponential backoff on busy lock.
     fn query_spec_with_backoff(
         &self,

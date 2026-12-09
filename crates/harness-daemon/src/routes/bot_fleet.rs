@@ -21,6 +21,7 @@ use chrono::Utc;
 use domain::HarnessError;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -29,8 +30,12 @@ use super::chat_cas_storage::default_project_id_for_tenant;
 use super::legacy_specs::verify_anti_idor_with_caller;
 use super::models_registry::load_tenant_model_registry;
 use super::orchestrator::{
-    compile_orchestrator_turn_prompt_with_trace, load_session_conversation_history,
-    SkillTraceSummary,
+    compile_orchestrator_turn_prompt_with_trace, infer_turn_phase,
+    load_session_conversation_history, shared_write_actor_for_pool, SkillTraceSummary,
+};
+use super::support_telemetry::{
+    classify_jit_skill_hit, classify_visibility_bucket, record_daemon_crash_nonblocking,
+    record_harness_usage_events_nonblocking, HarnessSessionDiagDelta, HarnessUsageEventInput,
 };
 use super::DaemonAppState;
 use crate::daemon_auth::{
@@ -58,10 +63,19 @@ fn byos_concurrency_semaphore() -> Arc<Semaphore> {
 /// Per-CLI BYOS compliance mutex (`concurrency = 1` per local CLI subscription adapter) so personal
 /// CLI subscriptions (`claude`, `codex`, `gemini`, `copilot`) never fire parallel bursts that risk
 /// provider anti-abuse throttling while still allowing local user-initiated subprocess execution.
-fn byos_per_adapter_semaphore(adapter_id: &str) -> Arc<Semaphore> {
+fn byos_per_adapter_semaphore(
+    tenant_id: &str,
+    profile_key: &str,
+    adapter_id: &str,
+) -> Arc<Semaphore> {
     static MAP: OnceLock<std::sync::Mutex<BTreeMap<String, Arc<Semaphore>>>> = OnceLock::new();
     let map = MAP.get_or_init(|| std::sync::Mutex::new(BTreeMap::new()));
-    let key = adapter_id.trim().to_ascii_lowercase();
+    let key = format!(
+        "{}::{}::{}",
+        tenant_id.trim().to_ascii_lowercase(),
+        profile_key.trim().to_ascii_lowercase(),
+        adapter_id.trim().to_ascii_lowercase()
+    );
     let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
     Arc::clone(
         guard
@@ -107,6 +121,12 @@ pub struct BotFleetExecuteRequest {
     pub session_id: String,
     #[serde(default)]
     pub node_id: Option<String>,
+    #[serde(default)]
+    pub capsule_id: Option<String>,
+    #[serde(default)]
+    pub tool_mode: Option<String>,
+    #[serde(default)]
+    pub persist_history: Option<bool>,
     #[serde(default = "default_exec_mode")]
     pub mode: String,
     #[serde(default)]
@@ -794,6 +814,66 @@ pub(crate) fn load_tenant_byok_credentials(
     (dedup_creds.into_values().collect(), configured_names)
 }
 
+/// Extracts `conversation_id` from `agy --output-format stream-json` `{"event":"init","conversation_id":"..."}` NDJSON line.
+pub(crate) fn extract_agy_conversation_id(raw_stdout: &str) -> Option<String> {
+    for line in raw_stdout.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('{') {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            continue;
+        };
+        if val.get("event").and_then(|v| v.as_str()) == Some("init") {
+            if let Some(cid) = val
+                .get("conversation_id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| {
+                    !s.is_empty()
+                        && s.len() <= 128
+                        && s.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                })
+            {
+                return Some(cid.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Builds a structured HTTP 504 (`EXECUTION_TIMEOUT`) JSON error when `agy` times out
+/// before producing a valid assistant response, preventing raw NDJSON leaks.
+pub(crate) fn build_agy_timeout_error_response(
+    chosen_adapter: &str,
+    duration_ms: u64,
+    pgid_reaped: bool,
+    conversation_id: Option<&str>,
+    skill_trace: Option<&SkillTraceSummary>,
+    request_id: String,
+) -> Response {
+    error_response(
+        StatusCode::GATEWAY_TIMEOUT,
+        "EXECUTION_TIMEOUT",
+        &format!(
+            "BYOS CLI adapter '{chosen_adapter}' timed out after {duration_ms}ms before producing an assistant response"
+        ),
+        Some("timeoutMs".to_string()),
+        Some(serde_json::json!({
+            "reason": "BYOS_CLI_TIMEOUT",
+            "adapterId": chosen_adapter,
+            "durationMs": duration_ms,
+            "pgidReaped": pgid_reaped,
+            "timedOut": true,
+            "conversationId": conversation_id,
+            "skillTrace": skill_trace,
+        })),
+        request_id,
+    )
+}
+
 /// Extracts assistant response text (and detects ERROR status) from `agy --output-format stream-json` NDJSON lines.
 pub(crate) fn parse_agy_stream_json_output(raw_stdout: &str) -> (Option<String>, Option<String>) {
     let mut final_response: Option<String> = None;
@@ -905,12 +985,28 @@ fn extract_and_verify_preview_html(
     }
 }
 
-/// Reads active project hidden specs (`01_PROJECT_BRIEF`, `02_BRAND_IDENTITY`) and 2D DAG node titles
-/// from SQLite so the ReAct loop starts grounded in real project truth.
+fn truncate_spec_excerpt_cleanly(text: &str, max_chars: usize) -> String {
+    let Some((byte_end, _)) = text.char_indices().nth(max_chars) else {
+        return text.to_string();
+    };
+    let prefix = &text[..byte_end];
+    if let Some(nl) = prefix.rfind('\n') {
+        if nl >= byte_end / 2 {
+            return prefix[..nl].trim_end().to_string();
+        }
+    }
+    prefix.to_string()
+}
+
+/// Reads Tier-1 hidden specs, Tier-2 deliverable capsule specs (`CRAFT_AND_INTERACTION.md`,
+/// `BLUEPRINT.md`, `DATA_CONTRACT.md`), unified promoted patterns (`project_pattern_entries` +
+/// `project_ux_patterns`), and 2D DAG node titles from SQLite with phase-aware char budgets.
 fn observe_project_state_and_specs(
     state: &DaemonAppState,
     tenant_id: &str,
     project_id: &str,
+    capsule_id: Option<&str>,
+    phase: &str,
 ) -> (String, ReactTraceStep) {
     let t0 = std::time::Instant::now();
     let Ok(conn) = state.registry.pool().connection() else {
@@ -926,35 +1022,148 @@ fn observe_project_state_and_specs(
         );
     };
 
+    let compact_phase = matches!(phase, "heal" | "css_fix");
+    let tier1_cap = if compact_phase { 1200 } else { 3200 };
     let mut specs_summary = Vec::new();
     let mut loaded_keys = Vec::new();
     if let Ok(mut stmt) = conn.prepare(
         "SELECT spec_key, content_markdown FROM hidden_spec_documents
          WHERE tenant_id = ?1 AND project_id = ?2
-         AND spec_key IN ('01_PRODUCT_BRIEF', '02_BRAND_IDENTITY')
+         AND spec_key IN ('01_PRODUCT_BRIEF', '02_BRAND_IDENTITY', '04_DESIGN_TOKENS', '07_COMPONENT_REGISTRY')
          ORDER BY spec_key ASC",
     ) {
         if let Ok(rows) = stmt.query_map(params![tenant_id, project_id], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         }) {
             for row in rows.flatten() {
+                if compact_phase
+                    && !matches!(row.0.as_str(), "02_BRAND_IDENTITY" | "04_DESIGN_TOKENS")
+                {
+                    continue;
+                }
                 let trimmed = row.1.trim();
                 if !trimmed.is_empty() {
                     loaded_keys.push(row.0.clone());
-                    let excerpt: String = trimmed.chars().take(1600).collect();
+                    let excerpt = truncate_spec_excerpt_cleanly(trimmed, tier1_cap);
                     specs_summary.push(format!("[HIDDEN_SPEC: {}]\n{}", row.0, excerpt));
                 }
             }
         }
     }
 
+    // Load Tier-2 Per-Deliverable Capsule Specs (`CRAFT_AND_INTERACTION.md`, `BLUEPRINT.md`, `DATA_CONTRACT.md`)
+    let target_capsule_id: Option<String> = capsule_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            conn.query_row(
+                "SELECT id FROM deliverable_capsules
+                 WHERE tenant_id = ?1 AND project_id = ?2
+                 ORDER BY updated_at DESC LIMIT 1",
+                params![tenant_id, project_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+        });
+    if let Some(ref cap_id) = target_capsule_id {
+        let tier2_cap = if compact_phase { 900 } else { 2400 };
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT spec_key, content_markdown FROM deliverable_spec_documents
+             WHERE tenant_id = ?1 AND capsule_id = ?2 AND project_id = ?3
+             AND spec_key IN ('CRAFT_AND_INTERACTION.md', 'BLUEPRINT.md', 'DATA_CONTRACT.md')
+             ORDER BY spec_key ASC",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![tenant_id, cap_id, project_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            }) {
+                for row in rows.flatten() {
+                    let trimmed = row.1.trim();
+                    if !trimmed.is_empty() {
+                        loaded_keys.push(format!("T2:{}", row.0));
+                        let excerpt = truncate_spec_excerpt_cleanly(trimmed, tier2_cap);
+                        specs_summary.push(format!("[DELIVERABLE_SPEC: {}]\n{}", row.0, excerpt));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut seen_pattern_slugs = std::collections::HashSet::new();
+    let mut promoted_lines = Vec::new();
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT pattern_slug, title, kind_category, applies_to_json, spec_excerpt
+         FROM project_pattern_entries
+         WHERE tenant_id = ?1 AND project_id = ?2 AND enforcement = 'promoted'
+         ORDER BY updated_at DESC LIMIT 20",
+    ) {
+        if let Ok(rows) = stmt.query_map(params![tenant_id, project_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        }) {
+            for (slug, title, kind_cat, applies_json, excerpt) in rows.flatten() {
+                seen_pattern_slugs.insert(slug.clone());
+                let compact_excerpt: String = excerpt
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(180)
+                    .collect();
+                promoted_lines.push(format!(
+                    "- pattern_slug=`{slug}` | title=\"{title}\" | category={kind_cat} | applies_to={applies_json} | rule={compact_excerpt}"
+                ));
+            }
+        }
+    }
+    // Also read active MCP/Cognitive Studio UX patterns from `project_ux_patterns` to prevent split-brain
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT pattern_id, category, pattern_json
+         FROM project_ux_patterns
+         WHERE tenant_id = ?1 AND project_id = ?2
+         ORDER BY locked_at DESC LIMIT 12",
+    ) {
+        if let Ok(rows) = stmt.query_map(params![tenant_id, project_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        }) {
+            for (pid, cat, pjson) in rows.flatten() {
+                if !seen_pattern_slugs.insert(pid.clone()) {
+                    continue;
+                }
+                let compact: String = pjson
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(140)
+                    .collect();
+                promoted_lines.push(format!(
+                    "- pattern_slug=`{pid}` | category={cat} | source=ux_pattern | spec={compact}"
+                ));
+            }
+        }
+    }
+
     let mut node_titles = Vec::new();
     if let Ok(mut stmt) = conn.prepare(
-        "SELECT title, route_path FROM flow_nodes
-         WHERE project_id = ?1
-         ORDER BY rowid ASC LIMIT 12",
+        "SELECT f.title, f.route_path
+         FROM flow_nodes f
+         JOIN projects p ON p.id = f.project_id
+         WHERE f.project_id = ?1 AND p.tenant_id = ?2
+         ORDER BY f.rowid ASC LIMIT 12",
     ) {
-        if let Ok(rows) = stmt.query_map(params![project_id], |r| {
+        if let Ok(rows) = stmt.query_map(params![project_id, tenant_id], |r| {
             Ok((
                 r.get::<_, String>(0).unwrap_or_default(),
                 r.get::<_, String>(1).unwrap_or_default(),
@@ -969,7 +1178,7 @@ fn observe_project_state_and_specs(
     }
 
     let mut obs_block = String::new();
-    if !specs_summary.is_empty() || !node_titles.is_empty() {
+    if !specs_summary.is_empty() || !node_titles.is_empty() || !promoted_lines.is_empty() {
         obs_block.push_str("\n\n[LIVE_PROJECT_OBSERVATION]\n");
         if !node_titles.is_empty() {
             obs_block.push_str(&format!(
@@ -982,16 +1191,25 @@ fn observe_project_state_and_specs(
             obs_block.push_str(&specs_summary.join("\n\n"));
             obs_block.push('\n');
         }
+        if !promoted_lines.is_empty() {
+            obs_block.push_str("\n[PROMOTED_PATTERNS_MANDATORY]\n");
+            obs_block.push_str(
+                "For any deliverable matching `applies_to` (or `all`), you MUST implement the pattern and include `data-pattern-id=\"<pattern_slug>\"` on its container element so R33 pattern compliance verifies it:\n",
+            );
+            obs_block.push_str(&promoted_lines.join("\n"));
+            obs_block.push('\n');
+        }
     }
 
     let summary = format!(
-        "Loaded {} hidden specs ({}) and {} DAG screens from SQLite",
+        "Loaded {} specs ({}), {} unified promoted patterns, and {} DAG screens from SQLite",
         loaded_keys.len(),
         if loaded_keys.is_empty() {
             "none".to_string()
         } else {
             loaded_keys.join(", ")
         },
+        promoted_lines.len(),
         node_titles.len()
     );
     (
@@ -1004,6 +1222,229 @@ fn observe_project_state_and_specs(
             duration_ms: t0.elapsed().as_millis() as u64,
         },
     )
+}
+
+fn should_disable_react_tools(tool_mode: Option<&str>, prompt: &str) -> bool {
+    if tool_mode
+        .map(str::trim)
+        .is_some_and(|m| m.eq_ignore_ascii_case("none"))
+    {
+        return true;
+    }
+    let low = prompt.to_ascii_lowercase();
+    low.contains("no tool calls")
+        || low.contains("do not call tools")
+        || low.contains("without calling tools")
+}
+
+fn persist_bot_fleet_turn_to_session_messages(
+    state: &DaemonAppState,
+    tenant_id: &str,
+    project_id: &str,
+    session_id: &str,
+    user_prompt: &str,
+    assistant_reply: &str,
+) {
+    if project_id == "standalone" {
+        return;
+    }
+    let Ok(actor) = shared_write_actor_for_pool(state.registry.pool()) else {
+        return;
+    };
+    let tid = tenant_id.to_string();
+    let pid = project_id.to_string();
+    let sid = session_id.to_string();
+    let sid_log = sid.clone();
+    let u_prose: String = user_prompt.chars().take(2400).collect();
+    let a_prose: String = assistant_reply.chars().take(6000).collect();
+    let now_ms = Utc::now().timestamp_millis();
+    if let Err(err) = actor.try_enqueue_immediate(move |tx| {
+        let owns_session: bool = tx
+            .query_row(
+                "SELECT 1 FROM chat_sessions cs
+                 JOIN projects p ON p.id = cs.project_id
+                 WHERE cs.id = ?1 AND cs.project_id = ?2 AND p.tenant_id = ?3",
+                params![sid, pid, tid],
+                |_| Ok(true),
+            )
+            .optional()?
+            .unwrap_or(false);
+        if owns_session {
+            let next_seq: i64 = tx.query_row(
+                "SELECT COALESCE(MAX(seq_no), 0) + 1 FROM chat_messages WHERE session_id = ?1",
+                params![sid],
+                |r| r.get(0),
+            )?;
+            tx.execute(
+                "INSERT INTO chat_messages (id, tenant_id, session_id, role, prose_markdown, seq_no, created_at)
+                 VALUES (?1, ?2, ?3, 'user', ?4, ?5, ?6)",
+                params![Uuid::new_v4().to_string(), tid, sid, u_prose, next_seq, now_ms],
+            )?;
+            tx.execute(
+                "INSERT INTO chat_messages (id, tenant_id, session_id, role, prose_markdown, seq_no, created_at)
+                 VALUES (?1, ?2, ?3, 'assistant', ?4, ?5, ?6)",
+                params![Uuid::new_v4().to_string(), tid, sid, a_prose, next_seq + 1, now_ms + 1],
+            )?;
+        }
+        Ok(())
+    }) {
+        eprintln!("[bot-fleet] failed enqueuing chat_messages write for session {sid_log}: {err}");
+    }
+}
+
+struct BotFleetTelemetryParams<'a> {
+    tenant_id: &'a str,
+    project_id: &'a str,
+    session_id: &'a str,
+    adapter_kind: &'a str,
+    model_family: &'a str,
+    prompt_text: &'a str,
+    output_text: &'a str,
+    skill_trace: Option<&'a SkillTraceSummary>,
+    react_trace: &'a [ReactTraceStep],
+    cached_tokens: i64,
+    latency_ms: i64,
+    had_drift: bool,
+    is_stateless_cli_probe: bool,
+}
+
+fn emit_bot_fleet_v39_telemetry(state: &DaemonAppState, p: BotFleetTelemetryParams<'_>) {
+    let BotFleetTelemetryParams {
+        tenant_id,
+        project_id,
+        session_id,
+        adapter_kind,
+        model_family,
+        prompt_text,
+        output_text,
+        skill_trace,
+        react_trace,
+        cached_tokens,
+        latency_ms,
+        had_drift,
+        is_stateless_cli_probe,
+    } = p;
+    let tok_in = domain::token_budget::count_exact_bpe_tokens(prompt_text) as i64;
+    let tok_out = domain::token_budget::count_exact_bpe_tokens(output_text) as i64;
+    let groping_errors = react_trace
+        .iter()
+        .filter(|s| {
+            s.phase == "observation"
+                && (s.summary.contains("unsupported_tool") || s.summary.contains("\"error\""))
+        })
+        .count() as i64;
+    let qc_retries = react_trace
+        .iter()
+        .filter(|s| s.phase == "verify" && s.summary.contains("defect"))
+        .count() as i64;
+
+    let mut events = Vec::new();
+    if let Some(st) = skill_trace {
+        for (idx, sk) in st.activated_skills.iter().enumerate() {
+            let (hit_kind, applied) = if groping_errors > 0 {
+                ("groping_error", 0)
+            } else {
+                classify_jit_skill_hit(&sk.skill_id, output_text, false)
+            };
+            let kind = if sk.skill_id.starts_with("learn:") {
+                "lesson"
+            } else {
+                "skill"
+            };
+            events.push(HarnessUsageEventInput {
+                tenant_id: tenant_id.to_string(),
+                project_id: project_id.to_string(),
+                session_id: session_id.to_string(),
+                stage_name: "BOT_FLEET".to_string(),
+                entity_kind: kind.to_string(),
+                entity_id: sk.skill_id.clone(),
+                visibility_bucket: classify_visibility_bucket(&sk.skill_id).to_string(),
+                jit_hit_kind: hit_kind.to_string(),
+                applied_to_output: applied,
+                tokens_in: if idx == 0 { tok_in } else { 0 },
+                tokens_out: if idx == 0 { tok_out } else { 0 },
+                cached_tokens: if idx == 0 { cached_tokens } else { 0 },
+                latency_ms,
+            });
+        }
+        let skills_empty = st.activated_skills.is_empty();
+        for (l_idx, lesson_slug) in st.lessons_loaded.iter().enumerate() {
+            let (hit_kind, applied) = classify_jit_skill_hit(lesson_slug, output_text, false);
+            let emit_lesson_tok = skills_empty && l_idx == 0;
+            events.push(HarnessUsageEventInput {
+                tenant_id: tenant_id.to_string(),
+                project_id: project_id.to_string(),
+                session_id: session_id.to_string(),
+                stage_name: "BOT_FLEET".to_string(),
+                entity_kind: "lesson".to_string(),
+                entity_id: lesson_slug.clone(),
+                visibility_bucket: classify_visibility_bucket(lesson_slug).to_string(),
+                jit_hit_kind: hit_kind.to_string(),
+                applied_to_output: applied,
+                tokens_in: if emit_lesson_tok { tok_in } else { 0 },
+                tokens_out: if emit_lesson_tok { tok_out } else { 0 },
+                cached_tokens: if emit_lesson_tok { cached_tokens } else { 0 },
+                latency_ms,
+            });
+        }
+    }
+    if events.is_empty() {
+        events.push(HarnessUsageEventInput {
+            tenant_id: tenant_id.to_string(),
+            project_id: project_id.to_string(),
+            session_id: session_id.to_string(),
+            stage_name: "BOT_FLEET".to_string(),
+            entity_kind: "tool".to_string(),
+            entity_id: adapter_kind.to_string(),
+            visibility_bucket: "official_catalog".to_string(),
+            jit_hit_kind: if groping_errors > 0 {
+                "groping_error"
+            } else if had_drift {
+                "re_requested"
+            } else {
+                "first_try_hit"
+            }
+            .to_string(),
+            applied_to_output: i64::from(!had_drift && output_text.trim().len() >= 16),
+            tokens_in: tok_in,
+            tokens_out: tok_out,
+            cached_tokens,
+            latency_ms,
+        });
+    }
+    record_context_assembly_telemetry_nonblocking(
+        state.registry.pool(),
+        tenant_id,
+        project_id,
+        prompt_text,
+        skill_trace,
+        latency_ms,
+    );
+    let cache_bp = if !is_stateless_cli_probe && tok_in > 0 {
+        ((cached_tokens.saturating_mul(10_000)) / tok_in).clamp(0, 10_000)
+    } else {
+        0
+    };
+    record_harness_usage_events_nonblocking(
+        state.registry.pool(),
+        events,
+        Some(HarnessSessionDiagDelta {
+            session_id: session_id.to_string(),
+            tenant_id: tenant_id.to_string(),
+            project_id: project_id.to_string(),
+            adapter_kind: adapter_kind.to_string(),
+            model_family: model_family.to_string(),
+            decision_tier_used: "TWO_BREAKPOINT_JIT".to_string(),
+            delta_turns: 1,
+            delta_drift_turns: i64::from(had_drift),
+            delta_drift_steps: groping_errors + qc_retries,
+            delta_groping_count: groping_errors,
+            delta_user_correction_turns: 0,
+            delta_qc_retry_count: qc_retries,
+            cache_hit_ratio_bp: cache_bp,
+            is_stateless_cli_probe,
+        }),
+    );
 }
 
 /// Extracts an explicit fenced ```tool_call { "tool": "...", "args": {...} } ``` request emitted by the LLM.
@@ -1022,6 +1463,198 @@ fn extract_react_tool_call(raw: &str) -> Option<(String, serde_json::Value)> {
         .cloned()
         .unwrap_or_else(|| serde_json::json!({}));
     Some((tool, args))
+}
+
+pub fn resolve_design_craft_cli_script(
+    workspace_root: &std::path::Path,
+) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    let mut candidates = vec![workspace_root.to_path_buf()];
+    if let Ok(env_root) = std::env::var("COWOK_REPO_ROOT") {
+        candidates.push(std::path::PathBuf::from(env_root));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd);
+    }
+    if let Some(root) = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(std::path::Path::parent)
+    {
+        candidates.push(root.to_path_buf());
+    }
+    for base in candidates {
+        let cli = base.join("packages/design-craft/bin/design-craft.mjs");
+        if cli.is_file() {
+            return Some((base, cli));
+        }
+    }
+    None
+}
+
+/// Persists context assembly telemetry rows into `context_assembly_telemetry` for SuperAdmin tracking.
+pub fn record_context_assembly_telemetry_nonblocking(
+    pool: &spec_registry::SqlitePool,
+    tenant_id: &str,
+    project_id: &str,
+    prompt_text: &str,
+    skill_trace: Option<&SkillTraceSummary>,
+    latency_ms: i64,
+) {
+    let trimmed_pid = project_id.trim();
+    let Some(st) = skill_trace else {
+        return;
+    };
+    if trimmed_pid.is_empty() || trimmed_pid == "standalone" {
+        return;
+    }
+    let Ok(actor) = shared_write_actor_for_pool(pool) else {
+        return;
+    };
+    let id = Uuid::new_v4().to_string();
+    let tid = tenant_id.to_string();
+    let pid = trimmed_pid.to_string();
+    let req_fp = format!("{:x}", Sha256::digest(prompt_text.as_bytes()));
+    let prefix_sha = if st.zone1_prefix_sha256.trim().is_empty() {
+        req_fp.clone()
+    } else {
+        st.zone1_prefix_sha256.clone()
+    };
+    let total_tok = (domain::token_budget::count_exact_bpe_tokens(prompt_text) as i64).max(0);
+    let dyn_tok = ((st.jit_bytes / 4) as i64).clamp(0, total_tok);
+    let static_tok = total_tok.saturating_sub(dyn_tok);
+    let src_cnt = (st.activated_skills.len() + st.lessons_loaded.len()) as i64;
+    let lat = latency_ms.max(0);
+    let now_ms = Utc::now().timestamp_millis();
+    let _ = actor.try_enqueue_immediate(move |tx| {
+        tx.execute(
+            "INSERT OR IGNORE INTO context_assembly_telemetry (
+                id, tenant_id, project_id, request_fingerprint_sha256,
+                portal_id, horizon, model_profile, adapter_mode, prefix_sha256,
+                static_prefix_tokens, dynamic_tail_tokens, outline_tokens, total_text_tokens,
+                sources_requested, sources_included, sources_pruned, reason_code,
+                response_json, latency_ms, created_at
+             ) VALUES (
+                ?1, ?2, ?3, ?4,
+                'MarketingWeb', 'short', 'ProfileA_Frontier', 'frontier_full', ?5,
+                ?6, ?7, 0, ?8,
+                ?9, ?9, 0, 'atomic_complete',
+                '{}', ?10, ?11
+             )",
+            params![
+                id, tid, pid, req_fp, prefix_sha, static_tok, dyn_tok, total_tok, src_cnt, lat,
+                now_ms
+            ],
+        )?;
+        Ok(())
+    });
+}
+
+/// Canonical registry of `design-craft` CLI tools exposed via the ReAct bridge and `cowok_discover(category="tools")`.
+pub(crate) const DESIGN_CRAFT_REACT_TOOLS: &[(&str, &str, &str)] = &[
+    (
+        "de-catalog-lookup",
+        "Search design-craft skills, craft recipes, reference archetypes, and inspiration sources.",
+        r#"{"query":"string","kind":"skills|recipes|references|all"}"#,
+    ),
+    (
+        "de-chart-scaffold",
+        "Generate zero-CDN concentric HTML+SVG bar/comparison chart inheriting CSS tokens and tabular numerals.",
+        r#"{"id":"string","title":"string","kind":"bar|comparison","items":[{"label":"string","value":78,"note":"string"}]}"#,
+    ),
+    (
+        "de-diagram-scaffold",
+        "Generate zero-CDN responsive viewBox SVG architecture or flow diagram with CSS tokens and arrow markers.",
+        r#"{"id":"string","title":"string","kind":"architecture|flow","direction":"LR|TD","nodes":[{"id":"string","label":"string","sublabel":"string"}],"edges":[{"from":"string","to":"string","label":"string"}]}"#,
+    ),
+    (
+        "qc-anti-slop-linter",
+        "Lint HTML/CSS for internal jargon (BYOS, CRDT, SSOT), placeholders, raw Tailwind dark:, and broken tokens.",
+        r#"{"html":"string"}"#,
+    ),
+    (
+        "de-design-loop",
+        "Run bounded visual design critique & refinement checks for target surfaces.",
+        r#"{"target":"string","notes":"string"}"#,
+    ),
+    (
+        "de-detect-3d",
+        "Inspect Three.js / WebGL2 readiness, fallback guards, and GPU resource disposal.",
+        r#"{"code":"string"}"#,
+    ),
+    (
+        "de-tokens-oklch",
+        "Validate or derive perceptual OKLCH CSS custom property palettes and WCAG AA contrast pairs.",
+        r#"{"baseHex":"string","accentHex":"string"}"#,
+    ),
+    (
+        "de-prep-media",
+        "Normalize L2.4 media slots, procedural surface maps, focalAnchor {x,y,radius}, and .cowok-design/media-manifest.json.",
+        r#"{"project":"string","slots":[{"slotId":"string","kind":"product-studio|optical-layers|abstract-shader|ui-mockup|photorealistic-human","provenance":"user-supplied|ai-generated|procedural-code|shader-realtime","assetPath":"string","focalAnchor":{"x":0.5,"y":0.5,"radius":0.25}}]}"#,
+    ),
+];
+
+fn run_design_craft_cli_tool(
+    state: &DaemonAppState,
+    tool_name: &str,
+    args: &serde_json::Value,
+) -> String {
+    if !DESIGN_CRAFT_REACT_TOOLS
+        .iter()
+        .any(|(name, _, _)| *name == tool_name)
+    {
+        return format!("{{\"error\":\"unsupported_tool\",\"tool\":\"{tool_name}\"}}");
+    }
+    let ws_root = state.registry.pool().workspace_root();
+    let Some((repo_root, cli_script)) = resolve_design_craft_cli_script(ws_root) else {
+        return "{\"error\":\"design_craft_cli_missing\"}".to_string();
+    };
+    let effective_root = if ws_root.exists() {
+        ws_root
+    } else {
+        repo_root.as_path()
+    };
+    let input_json = serde_json::to_string(args).unwrap_or_else(|_| "{}".to_string());
+    let mut cmd = std::process::Command::new("node");
+    cmd.env_clear();
+    if let Ok(path_env) = std::env::var("PATH") {
+        cmd.env("PATH", path_env);
+    }
+    if let Ok(home_env) = std::env::var("HOME") {
+        cmd.env("HOME", home_env);
+    }
+    cmd.current_dir(&repo_root)
+        .arg(&cli_script)
+        .arg("run")
+        .arg(tool_name)
+        .arg("--root")
+        .arg(effective_root)
+        .arg("--input")
+        .arg(input_json);
+    match cmd.output() {
+        Ok(out) if out.status.success() => {
+            let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if txt.is_empty() {
+                "{\"ok\":true}".to_string()
+            } else {
+                txt
+            }
+        }
+        Ok(out) => {
+            let stderr_s = String::from_utf8_lossy(&out.stderr);
+            serde_json::json!({
+                "error": "design_craft_tool_failed",
+                "tool": tool_name,
+                "exitCode": out.status.code(),
+                "detail": stderr_s.chars().take(240).collect::<String>()
+            })
+            .to_string()
+        }
+        Err(e) => serde_json::json!({
+            "error": "design_craft_spawn_failed",
+            "tool": tool_name,
+            "detail": e.to_string()
+        })
+        .to_string(),
+    }
 }
 
 /// Executes a single deterministic ReAct tool call requested by the LLM.
@@ -1063,7 +1696,8 @@ fn execute_react_tool(
 
     match tool_name {
         "get_app_state" | "read_hidden_spec" => {
-            let (obs, _) = observe_project_state_and_specs(state, tenant_id, project_id);
+            let (obs, _) =
+                observe_project_state_and_specs(state, tenant_id, project_id, None, "design");
             let out = if obs.trim().is_empty() {
                 "{\"status\":\"empty\",\"note\":\"No hidden specs or DAG nodes yet\"}".to_string()
             } else {
@@ -1093,6 +1727,17 @@ fn execute_react_tool(
                 Vec::new(),
             )
         }
+        "de-catalog-lookup"
+        | "de-chart-scaffold"
+        | "de-diagram-scaffold"
+        | "qc-anti-slop-linter"
+        | "de-design-loop"
+        | "de-detect-3d"
+        | "de-tokens-oklch"
+        | "de-prep-media" => (
+            run_design_craft_cli_tool(state, tool_name, args),
+            Vec::new(),
+        ),
         other => (
             format!("{{\"error\":\"unsupported_tool\",\"tool\":\"{other}\"}}"),
             Vec::new(),
@@ -1102,28 +1747,119 @@ fn execute_react_tool(
 
 const MAX_REACT_ROUNDS: u8 = 4;
 
-fn build_autonomous_react_contract() -> &'static str {
-    "\n\n[REACT_TOOL_CONTRACT]\n\
-     You are inside `cowok-design` with live workspace MCP tools (the user does NOT know tool names — invoke them proactively whenever helpful).\n\
-     EAGER TOOLS (compact JSON):\n\
-     - `cowok_discover`: {\"query\":\"landing|motion|taste|pricing|saas|canvas|dashboard\",\"category\":\"all|lessons|recipes|awesome-re|references|tools\",\"slug\":\"optional-slug\"}\n\
-     - `cowok_project_context`: {\"includeSpecs\":true}\n\
-     - `cowok_userflow_graph`: {\"action\":\"get|validate_closure|upsert\",\"nodes\":[{\"screenKey\":\"...\",\"title\":\"...\",\"nodeType\":\"screen|modal|condition|action\",\"routePath\":\"/...\"}],\"edges\":[{\"source\":\"<screenKey>\",\"target\":\"<screenKey>\",\"triggerEvent\":\"onClick...\"}]}\n\
-     - `cowok_screen_studio`: {\"action\":\"list|get|upsert_screen\",\"nodeId\":\"...\",\"title\":\"...\",\"html\":\"<!DOCTYPE html>...\",\"kind\":\"page|modal|drawer|terminal\"}\n\
-     - `cowok_brand_and_patterns`: {\"action\":\"get|launch_tournament|lock_ux_patterns\",\"selectedNavigation\":\"...\",\"patterns\":[...],\"prompt\":\"...\"}\n\
-     DEFERRED / QC TOOLS: `cowok_qc_audit`, `cowok_export_and_specs`, `cowok_submit_feedback`, `audit_html_qc`, `list_skills`.\n\
-     To call a tool before answering, emit a single block and STOP immediately to wait for `[TOOL_OBSERVATION]`:\n\
-     ```tool_call\n{\"tool\":\"...\",\"args\":{...}}\n```\n\
-     CREATIVE MOTION, PRIOR-ART & HTML5 CRAFT RULES:\n\
-     1. Write crisp natural prose for humans first; put each `- ` bullet or `1.` numbered step on its own line (`\\n`). Never expose SSOT/OKLCH/WCAG/BYOS jargon in user-facing copy.\n\
-     2. For flagship showcases, landing pages, or new app architectures, proactively invoke `cowok_discover` for BOTH design lessons/recipes (`08-web-motion-choreography-and-scroll`, `09-visual-signatures-svg-canvas-3d`, `14-creative-direction-and-anti-template-craft`, `15-combinatorial-brainstorming-and-kinetic-choreography`) AND `awesome-re` / `references` prior-art inspirations before sketching or rendering.\n\
-     3. Keep complete HTML5 prototypes concise (`<= 28 KiB`, ~450-600 lines max, single-line CSS rules, concise inline SVGs) inside one ```html ... ``` fenced block that MUST finish cleanly with `</html>` and closing ```` ``` ```` without truncation, zero `<script>`, zero inline `on*`. For multi-slide Presentations / Pitch Decks, wrap EVERY slide in its own `<section class=\"slide\" data-slide-id=\"slide-N\"><h2>...</h2>...</section>` element inside the HTML document so all slides render cleanly across HTML/PDF/PPTX exports.\n\
-     4. INTERACTIVE PAIRING & MOBILE NAV CONTRACTS (ENFORCED BY QC LINTER):\n\
-        - Every `[data-cowok-tab=\"id\"]` MUST have a matching `[data-cowok-tab-panel=\"id\"]` inside the same `[data-cowok-motion=\"tabs\"]` container.\n\
-        - Every `[data-cowok-modal-open=\"id\"]` MUST have a matching `<div data-cowok-modal=\"id\" hidden>` with a `[data-cowok-modal-close]` button.\n\
-        - `button[data-cowok-motion=\"hyperframes-play\"]` MUST be paired with `<input type=\"range\" data-cowok-motion=\"hyperframes-scrubber\" role=\"slider\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"0\">` and >= 2 `[data-cowok-frame]` panels.\n\
-        - Topbar `.nav-links` MUST wrap cleanly (`flex-wrap: wrap`) or collapse cleanly under `@media (max-width: 900px)` so mobile `390px` has `scrollWidth <= clientWidth` (`0px` horizontal overflow).\n\
-     5. Build expressive kinetic craft using `<div data-cowok-motion=\"scroll-progress\">`, hero `<canvas data-cowok-motion=\"constellation|aurora\">`, SVG animated data-flow `<svg data-cowok-motion=\"beam\">` (`<marker>` arrows + `stroke-dasharray`), `<section data-cowok-motion=\"tilt-3d\">` flagship stage, `<article data-cowok-motion=\"spotlight|glow-border\">` Bento cards, `reveal-up` / `stagger`, animated `counter` (`data-cowok-target`), `parallax`, seamless `marquee`, `tabs`, and `pricing-toggle` inside Warm Paper Light Mode (`--bg-canvas:#F7F5F0; --bg-surface:#FFFDFC; --text-primary:#081E3A; --text-secondary:#475569; --border-default:#E2DDD3; --action-primary:#0057FF; --action-agent:#0EA5E9`) unless Dark/Night requested, with `@media (max-width: 900px)` zero horizontal overflow."
+fn contains_ascii_word(haystack_lower: &str, word: &str) -> bool {
+    let bytes = haystack_lower.as_bytes();
+    let wbytes = word.as_bytes();
+    if wbytes.is_empty() || bytes.len() < wbytes.len() {
+        return false;
+    }
+    let mut start = 0usize;
+    while let Some(rel) = haystack_lower[start..].find(word) {
+        let idx = start + rel;
+        let end = idx + wbytes.len();
+        let left_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+        let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
+/// Detects whether a user prompt asks for full web engineering deliverables (React/TSX, WebGL/GLSL
+/// shaders, separate `styles.css`/`app.js`/JavaScript code blocks, or multi-section websites)
+/// versus a static single-block AppPreview prototype.
+pub(crate) fn is_full_web_deliverable_prompt(prompt: &str) -> bool {
+    let lower = prompt.to_ascii_lowercase();
+    const WORDS: [&str; 14] = [
+        "tsx",
+        "jsx",
+        "react",
+        "webgl",
+        "webgl2",
+        "glsl",
+        "shader",
+        "shaders",
+        "javascript",
+        "threejs",
+        "three.js",
+        "next.js",
+        "nextjs",
+        "r3f",
+    ];
+    if WORDS.iter().any(|w| contains_ascii_word(&lower, w)) {
+        return true;
+    }
+    const PATTERNS: [&str; 22] = [
+        ".tsx",
+        ".jsx",
+        "styles.css",
+        "style.css",
+        "app.js",
+        "main.js",
+        "index.js",
+        "```tsx",
+        "```jsx",
+        "```css",
+        "```js",
+        "```javascript",
+        "```typescript",
+        "separate css",
+        "separate js",
+        "separate code block",
+        "html/css/js",
+        "html + css + js",
+        "html, css, js",
+        "multi-section website",
+        "website engineering",
+        "requestanimationframe",
+    ];
+    PATTERNS.iter().any(|p| lower.contains(p))
+}
+
+pub(crate) fn build_autonomous_react_contract(full_web_mode: bool) -> &'static str {
+    if full_web_mode {
+        "\n\n[REACT_TOOL_CONTRACT]\n\
+         You are inside `cowok-design` with live workspace MCP tools (the user does NOT know tool names — invoke them proactively whenever helpful).\n\
+         EAGER TOOLS (compact JSON):\n\
+         - `cowok_discover`: {\"query\":\"landing|motion|taste|pricing|saas|canvas|dashboard\",\"category\":\"all|lessons|recipes|awesome-re|references|tools\",\"slug\":\"optional-slug\"}\n\
+         - `cowok_project_context`: {\"includeSpecs\":true}\n\
+         - `cowok_userflow_graph`: {\"action\":\"get|validate_closure|upsert\",\"nodes\":[{\"screenKey\":\"...\",\"title\":\"...\",\"nodeType\":\"screen|modal|condition|action\",\"routePath\":\"/...\"}],\"edges\":[{\"source\":\"<screenKey>\",\"target\":\"<screenKey>\",\"triggerEvent\":\"onClick...\"}]}\n\
+         - `cowok_screen_studio`: {\"action\":\"list|get|upsert_screen\",\"nodeId\":\"...\",\"title\":\"...\",\"html\":\"<!DOCTYPE html>...\",\"kind\":\"page|modal|drawer|terminal\"}\n\
+         - `cowok_brand_and_patterns`: {\"action\":\"get|launch_tournament|lock_ux_patterns\",\"selectedNavigation\":\"...\",\"patterns\":[...],\"prompt\":\"...\"}\n\
+         DEFERRED / QC TOOLS: `cowok_qc_audit`, `cowok_export_and_specs`, `cowok_submit_feedback`, `audit_html_qc`, `list_skills`.\n\
+         To call a tool before answering, emit a single block and STOP immediately to wait for `[TOOL_OBSERVATION]`:\n\
+         ```tool_call\n{\"tool\":\"...\",\"args\":{...}}\n```\n\
+         FULL WEB ENGINEERING & ART DIRECTION RULES:\n\
+         1. Write crisp natural prose for humans first; put each `- ` bullet or `1.` numbered step on its own line (`\\n`). Never expose SSOT/OKLCH/WCAG/BYOS jargon in user-facing copy.\n\
+         2. For flagship websites, interactive experiences, or new architectures, proactively invoke `cowok_discover` for BOTH design lessons/recipes (`08-web-motion-choreography-and-scroll`, `09-visual-signatures-svg-canvas-3d`, `14-creative-direction-and-anti-template-craft`, `15-combinatorial-brainstorming-and-kinetic-choreography`) AND `awesome-re` / `references` prior-art inspirations before sketching or coding.\n\
+         3. Deliver complete, production-grade code in the exact format requested (React/TSX modules, WebGL2/GLSL shaders, or clean `index.html` + `styles.css` + `app.js` code blocks, or a full interactive HTML5 document) with zero placeholder stubs or truncation.\n\
+         4. Honor project Tier-1 `BRAND_IDENTITY`, `DESIGN_TOKENS`, and `creative-direction` Art Direction principles (derive colors, typography, and motion choreography from the project's brand identity and brief; use accessible neutral contrast only when no project tokens exist).\n\
+         5. Ensure clean responsive layout (`@media (max-width: 900px)` zero horizontal overflow `scrollWidth <= clientWidth`), accessible semantic markup, and clean GPU-accelerated motion."
+    } else {
+        "\n\n[REACT_TOOL_CONTRACT]\n\
+         You are inside `cowok-design` with live workspace MCP tools (the user does NOT know tool names — invoke them proactively whenever helpful).\n\
+         EAGER TOOLS (compact JSON):\n\
+         - `cowok_discover`: {\"query\":\"landing|motion|taste|pricing|saas|canvas|dashboard\",\"category\":\"all|lessons|recipes|awesome-re|references|tools\",\"slug\":\"optional-slug\"}\n\
+         - `cowok_project_context`: {\"includeSpecs\":true}\n\
+         - `cowok_userflow_graph`: {\"action\":\"get|validate_closure|upsert\",\"nodes\":[{\"screenKey\":\"...\",\"title\":\"...\",\"nodeType\":\"screen|modal|condition|action\",\"routePath\":\"/...\"}],\"edges\":[{\"source\":\"<screenKey>\",\"target\":\"<screenKey>\",\"triggerEvent\":\"onClick...\"}]}\n\
+         - `cowok_screen_studio`: {\"action\":\"list|get|upsert_screen\",\"nodeId\":\"...\",\"title\":\"...\",\"html\":\"<!DOCTYPE html>...\",\"kind\":\"page|modal|drawer|terminal\"}\n\
+         - `cowok_brand_and_patterns`: {\"action\":\"get|launch_tournament|lock_ux_patterns\",\"selectedNavigation\":\"...\",\"patterns\":[...],\"prompt\":\"...\"}\n\
+         DEFERRED / QC TOOLS: `cowok_qc_audit`, `cowok_export_and_specs`, `cowok_submit_feedback`, `audit_html_qc`, `list_skills`.\n\
+         To call a tool before answering, emit a single block and STOP immediately to wait for `[TOOL_OBSERVATION]`:\n\
+         ```tool_call\n{\"tool\":\"...\",\"args\":{...}}\n```\n\
+         CREATIVE MOTION, PRIOR-ART & HTML5 CRAFT RULES:\n\
+         1. Write crisp natural prose for humans first; put each `- ` bullet or `1.` numbered step on its own line (`\\n`). Never expose SSOT/OKLCH/WCAG/BYOS jargon in user-facing copy.\n\
+         2. For flagship showcases, landing pages, or new app architectures, proactively invoke `cowok_discover` for BOTH design lessons/recipes (`08-web-motion-choreography-and-scroll`, `09-visual-signatures-svg-canvas-3d`, `14-creative-direction-and-anti-template-craft`, `15-combinatorial-brainstorming-and-kinetic-choreography`) AND `awesome-re` / `references` prior-art inspirations before sketching or rendering.\n\
+         3. Keep complete HTML5 prototypes concise (`<= 28 KiB`, ~450-600 lines max, single-line CSS rules, concise inline SVGs) inside one ```html ... ``` fenced block that MUST finish cleanly with `</html>` and closing ```` ``` ```` without truncation, zero `<script>`, zero inline `on*`. For multi-slide Presentations / Pitch Decks, wrap EVERY slide in its own `<section class=\"slide\" data-slide-id=\"slide-N\"><h2>...</h2>...</section>` element inside the HTML document so all slides render cleanly across HTML/PDF/PPTX exports.\n\
+         4. INTERACTIVE PAIRING & MOBILE NAV CONTRACTS (ENFORCED BY QC LINTER):\n\
+            - Every `[data-cowok-tab=\"id\"]` MUST have a matching `[data-cowok-tab-panel=\"id\"]` inside the same `[data-cowok-motion=\"tabs\"]` container.\n\
+            - Every `[data-cowok-modal-open=\"id\"]` MUST have a matching `<div data-cowok-modal=\"id\" hidden>` with a `[data-cowok-modal-close]` button.\n\
+            - `button[data-cowok-motion=\"hyperframes-play\"]` MUST be paired with `<input type=\"range\" data-cowok-motion=\"hyperframes-scrubber\" role=\"slider\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"0\">` and >= 2 `[data-cowok-frame]` panels.\n\
+            - Topbar `.nav-links` MUST wrap cleanly (`flex-wrap: wrap`) or collapse cleanly under `@media (max-width: 900px)` so mobile `390px` has `scrollWidth <= clientWidth` (`0px` horizontal overflow).\n\
+         5. Honor project Tier-1 `BRAND_IDENTITY`, `DESIGN_TOKENS`, and `creative-direction` Art Direction principles (using accessible neutral contrast only when no project tokens exist). Use declarative `data-cowok-motion` attributes (`scroll-progress`, `reveal-up`, `stagger`, `counter`, `tabs`) where appropriate and enforce `@media (max-width: 900px)` zero horizontal overflow."
+    }
 }
 
 fn is_unclosed_html_fence(raw: &str) -> bool {
@@ -1165,10 +1901,16 @@ fn sanitize_raw_tool_call_only_reply(raw: &str, react_trace: &[ReactTraceStep]) 
     }
 }
 
-fn wrap_agy_stream_json_prompt(text: &str) -> String {
-    let wrapped = format!(
-        "[HEADLESS_WORKBENCH_MODE] Do NOT invoke IDE filesystem, terminal shell, or host browser tools. For `cowok-design` workspace actions (discovering 12 design lessons / motion recipes, reading brief/context, upserting 2D DAG screens, locking UX patterns, or saving prototype screens), emit ```tool_call\\n{{\"tool\":\"...\",\"args\":{{}}}}\\n``` blocks per `[REACT_TOOL_CONTRACT]` and wait for `[TOOL_OBSERVATION]`.\n\n{text}"
-    );
+fn wrap_agy_stream_json_prompt(text: &str, disable_react_tools: bool) -> String {
+    let wrapped = if disable_react_tools {
+        format!(
+            "[HEADLESS_DIRECT_SYNTHESIS] Do NOT invoke IDE filesystem, terminal shell, host browser tools, or emit ```tool_call``` blocks. Answer directly in the exact requested output format.\n\n{text}"
+        )
+    } else {
+        format!(
+            "[HEADLESS_WORKBENCH_MODE] Do NOT invoke IDE filesystem, terminal shell, or host browser tools. For `cowok-design` workspace actions (discovering 23 design lessons / craft-recipes / references, calling `de-chart-scaffold` / `de-diagram-scaffold`, reading brief/context, or saving prototype screens), emit ```tool_call\\n{{\"tool\":\"...\",\"args\":{{}}}}\\n``` blocks per `[REACT_TOOL_CONTRACT]` and wait for `[TOOL_OBSERVATION]`.\n\n{text}"
+        )
+    };
     format!(
         "{}\n",
         serde_json::json!({
@@ -1178,22 +1920,44 @@ fn wrap_agy_stream_json_prompt(text: &str) -> String {
     )
 }
 
+fn wrap_agy_stream_json_delta(delta: &str) -> String {
+    format!(
+        "{}\n",
+        serde_json::json!({
+            "event": "user",
+            "message": { "content": delta }
+        })
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn execute_byos_adapter(
     state: &DaemonAppState,
     tenant_id: &str,
     project_id: &str,
+    capsule_id: Option<String>,
     execution_id: String,
     session_id: String,
     chosen_adapter: String,
     model_id: Option<String>,
     reasoning_effort: Option<String>,
+    raw_user_prompt: String,
     prompt: String,
+    phase: String,
+    full_web_mode: bool,
+    disable_react_tools: bool,
+    persist_history: bool,
     timeout_ms: u64,
     skill_trace: Option<SkillTraceSummary>,
     request_id: String,
 ) -> Response {
     let Ok(_permit) = byos_concurrency_semaphore().try_acquire_owned() else {
+        record_daemon_crash_nonblocking(
+            state.registry.pool(),
+            "BOT_FLEET_CONCURRENCY_SATURATED",
+            "BYOS execution concurrency limit reached",
+            &format!("adapter={chosen_adapter}"),
+        );
         let mut resp = error_response(
             StatusCode::SERVICE_UNAVAILABLE,
             "STORAGE_BUSY",
@@ -1208,29 +1972,6 @@ async fn execute_byos_adapter(
             .insert("retry-after", "5".parse().expect("valid retry-after"));
         return resp;
     };
-    let adapter_sem = byos_per_adapter_semaphore(&chosen_adapter);
-    let _adapter_permit = match tokio::time::timeout(
-        std::time::Duration::from_millis(timeout_ms.min(5000)),
-        adapter_sem.acquire_owned(),
-    )
-    .await
-    {
-        Ok(Ok(p)) => p,
-        _ => {
-            let mut resp = error_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "STORAGE_BUSY",
-                "BYOS local CLI adapter is busy with an active single-user request (concurrency=1 compliance guard); retry shortly",
-                Some("adapterId".to_string()),
-                Some(serde_json::json!({ "reason": "BYOS_ADAPTER_SERIAL_BUSY", "adapterId": chosen_adapter })),
-                request_id,
-            );
-            resp.headers_mut()
-                .insert("retry-after", "3".parse().expect("valid retry-after"));
-            return resp;
-        }
-    };
-
     let st_acct = state.clone();
     let tid_acct = tenant_id.to_string();
     let adapter_acct = chosen_adapter.clone();
@@ -1240,6 +1981,39 @@ async fn execute_byos_adapter(
     .await
     .ok()
     .flatten();
+
+    let sem_profile_key = active_byos_account
+        .as_ref()
+        .map(|a| a.profile_key.as_str())
+        .unwrap_or("default");
+    let adapter_sem = byos_per_adapter_semaphore(tenant_id, sem_profile_key, &chosen_adapter);
+    let _adapter_permit = match tokio::time::timeout(
+        std::time::Duration::from_millis(timeout_ms.min(5000)),
+        adapter_sem.acquire_owned(),
+    )
+    .await
+    {
+        Ok(Ok(p)) => p,
+        _ => {
+            record_daemon_crash_nonblocking(
+                state.registry.pool(),
+                "BYOS_ADAPTER_SERIAL_BUSY",
+                "BYOS per-adapter semaphore starved after 5000ms",
+                &format!("adapter={chosen_adapter}"),
+            );
+            let mut resp = error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "STORAGE_BUSY",
+                "BYOS local CLI adapter is busy with an active request for this tenant profile (concurrency=1 compliance guard); retry shortly",
+                Some("adapterId".to_string()),
+                Some(serde_json::json!({ "reason": "BYOS_ADAPTER_SERIAL_BUSY", "adapterId": chosen_adapter })),
+                request_id,
+            );
+            resp.headers_mut()
+                .insert("retry-after", "3".parse().expect("valid retry-after"));
+            return resp;
+        }
+    };
 
     if let Some(ref acc) = active_byos_account {
         let now_ms = Utc::now().timestamp_millis();
@@ -1273,14 +2047,22 @@ async fn execute_byos_adapter(
     let mut react_trace: Vec<ReactTraceStep> = Vec::new();
     let mut collected_ui_events: Vec<serde_json::Value> = Vec::new();
     let mut active_prompt = prompt;
-    let enable_react = chosen_adapter != "echo-test";
-    if enable_react {
+    let enable_react = chosen_adapter != "echo-test" && !disable_react_tools;
+    if chosen_adapter != "echo-test" {
         if project_id != "standalone" {
             let st_obs = state.clone();
             let tid_obs = tenant_id.to_string();
             let pid_obs = project_id.to_string();
+            let cap_obs = capsule_id.clone();
+            let ph_obs = phase.clone();
             if let Ok((obs_block, obs_step)) = tokio::task::spawn_blocking(move || {
-                observe_project_state_and_specs(&st_obs, &tid_obs, &pid_obs)
+                observe_project_state_and_specs(
+                    &st_obs,
+                    &tid_obs,
+                    &pid_obs,
+                    cap_obs.as_deref(),
+                    &ph_obs,
+                )
             })
             .await
             {
@@ -1290,7 +2072,9 @@ async fn execute_byos_adapter(
                 }
             }
         }
-        active_prompt.push_str(build_autonomous_react_contract());
+        if !disable_react_tools {
+            active_prompt.push_str(build_autonomous_react_contract(full_web_mode));
+        }
     }
 
     let resolved_model_id: Option<String> = if chosen_adapter == "echo-test" {
@@ -1432,7 +2216,11 @@ async fn execute_byos_adapter(
     let mut raw_text_owned = String::new();
     let mut verified_preview_html: Option<String> = None;
 
-    for round in 0..max_rounds {
+    let mut agy_conversation_id: Option<String> = None;
+    let mut agy_pending_delta_prompt: Option<String> = None;
+    let mut agy_resume_disabled = false;
+
+    'round_loop: for round in 0..max_rounds {
         let elapsed_ms = loop_start.elapsed().as_millis() as u64;
         let remaining_ms = total_budget_ms.saturating_sub(elapsed_ms);
         if round > 0 && remaining_ms < 20_000 {
@@ -1443,175 +2231,301 @@ async fn execute_byos_adapter(
         } else {
             remaining_ms.max(20_000)
         };
-        let transport_prompt = if chosen_adapter == "agy" {
-            wrap_agy_stream_json_prompt(&active_prompt)
-        } else {
-            active_prompt.clone()
-        };
 
-        let mut spec = match CliAdapterRegistry::build_sandbox_spec(
-            &chosen_adapter,
-            transport_prompt,
-            resolved_model_id.as_deref(),
-            round_timeout,
-            None,
-        ) {
-            Ok(s) => s,
-            Err(BotFleetError::InvalidModelId(msg)) => {
-                return error_response(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "INVALID_REQUEST",
-                    &msg,
-                    Some("modelId".to_string()),
-                    None,
-                    request_id,
-                );
-            }
-            Err(e) => {
-                return error_response(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "INVALID_REQUEST",
-                    &e.to_string(),
-                    Some("adapterId".to_string()),
-                    Some(
-                        serde_json::json!({ "reason": "BINARY_NOT_INSTALLED", "adapterId": chosen_adapter }),
-                    ),
-                    request_id,
-                );
-            }
-        };
+        let mut try_resume = chosen_adapter == "agy"
+            && round > 0
+            && !agy_resume_disabled
+            && agy_conversation_id.is_some()
+            && agy_pending_delta_prompt.is_some();
 
-        // Forward explicit reasoning effort using each official CLI's native documented flags
-        if let Some(eff_raw) = reasoning_effort
-            .as_deref()
-            .map(|s| s.trim().to_ascii_lowercase())
-            .filter(|s| !s.is_empty() && s != "auto" && s != "default")
-        {
-            match chosen_adapter.as_str() {
-                "claude"
-                    if matches!(
-                        eff_raw.as_str(),
-                        "low" | "medium" | "high" | "xhigh" | "max"
-                    ) =>
-                {
-                    spec.args.push("--effort".to_string());
-                    spec.args.push(eff_raw);
+        let (output, parsed_agy_response, agy_err) = loop {
+            let resume_cid = if try_resume {
+                agy_conversation_id.clone()
+            } else {
+                None
+            };
+            let transport_prompt = if chosen_adapter == "agy" {
+                if resume_cid.is_some() {
+                    wrap_agy_stream_json_delta(
+                        agy_pending_delta_prompt
+                            .as_deref()
+                            .unwrap_or(&active_prompt),
+                    )
+                } else {
+                    wrap_agy_stream_json_prompt(&active_prompt, disable_react_tools)
                 }
-                "agy"
-                    if matches!(
-                        eff_raw.as_str(),
-                        "low" | "medium" | "high" | "xhigh" | "max"
-                    ) =>
-                {
-                    let model_lower = resolved_model_id
-                        .as_deref()
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    let already_has_effort = model_lower.ends_with("-low")
-                        || model_lower.ends_with("-medium")
-                        || model_lower.ends_with("-high")
-                        || model_lower.ends_with("-xhigh")
-                        || model_lower.contains("orchestrator");
-                    if !already_has_effort {
+            } else {
+                active_prompt.clone()
+            };
+
+            let mut spec = match CliAdapterRegistry::build_sandbox_spec(
+                &chosen_adapter,
+                transport_prompt,
+                resolved_model_id.as_deref(),
+                round_timeout,
+                None,
+            ) {
+                Ok(s) => s,
+                Err(BotFleetError::InvalidModelId(msg)) => {
+                    return error_response(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "INVALID_REQUEST",
+                        &msg,
+                        Some("modelId".to_string()),
+                        None,
+                        request_id,
+                    );
+                }
+                Err(e) => {
+                    return error_response(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "INVALID_REQUEST",
+                        &e.to_string(),
+                        Some("adapterId".to_string()),
+                        Some(
+                            serde_json::json!({ "reason": "BINARY_NOT_INSTALLED", "adapterId": chosen_adapter }),
+                        ),
+                        request_id,
+                    );
+                }
+            };
+            if let Some(ref cid) = resume_cid {
+                spec.args.push("--resume".to_string());
+                spec.args.push(cid.clone());
+            }
+
+            // Forward explicit reasoning effort using each official CLI's native documented flags
+            if let Some(eff_raw) = reasoning_effort
+                .as_deref()
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty() && s != "auto" && s != "default")
+            {
+                match chosen_adapter.as_str() {
+                    "claude"
+                        if matches!(
+                            eff_raw.as_str(),
+                            "low" | "medium" | "high" | "xhigh" | "max"
+                        ) =>
+                    {
                         spec.args.push("--effort".to_string());
                         spec.args.push(eff_raw);
                     }
+                    "agy"
+                        if matches!(
+                            eff_raw.as_str(),
+                            "low" | "medium" | "high" | "xhigh" | "max"
+                        ) =>
+                    {
+                        let model_lower = resolved_model_id
+                            .as_deref()
+                            .unwrap_or("")
+                            .to_ascii_lowercase();
+                        let already_has_effort = model_lower.ends_with("-low")
+                            || model_lower.ends_with("-medium")
+                            || model_lower.ends_with("-high")
+                            || model_lower.ends_with("-xhigh")
+                            || model_lower.contains("orchestrator");
+                        if !already_has_effort {
+                            spec.args.push("--effort".to_string());
+                            spec.args.push(eff_raw);
+                        }
+                    }
+                    "codex"
+                        if matches!(
+                            eff_raw.as_str(),
+                            "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
+                        ) =>
+                    {
+                        spec.args.push("-c".to_string());
+                        spec.args
+                            .push(format!("model_reasoning_effort=\"{eff_raw}\""));
+                    }
+                    _ => {}
                 }
-                "codex"
-                    if matches!(
-                        eff_raw.as_str(),
-                        "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
-                    ) =>
-                {
-                    spec.args.push("-c".to_string());
-                    spec.args
-                        .push(format!("model_reasoning_effort=\"{eff_raw}\""));
-                }
-                _ => {}
             }
-        }
 
-        if let Some(ref acc) = active_byos_account {
-            spec.extra_env.push((
-                "COWOK_BYOS_ACCOUNT_ID".to_string(),
-                Zeroizing::new(acc.id.clone()),
-            ));
-            spec.extra_env.push((
-                "COWOK_BYOS_ACCOUNT_LABEL".to_string(),
-                Zeroizing::new(acc.account_label.clone()),
-            ));
-            spec.extra_env.push((
-                "COWOK_BYOS_PROFILE_KEY".to_string(),
-                Zeroizing::new(acc.profile_key.clone()),
-            ));
-            spec.extra_env.push((
-                "COWOK_BYOS_ISOLATION_MODE".to_string(),
-                Zeroizing::new(acc.profile_isolation_mode.clone()),
-            ));
-            spec.extra_env.push((
-                "COWOK_BYOS_CREDENTIAL_REF".to_string(),
-                Zeroizing::new(acc.credential_ref.clone()),
-            ));
+            if let Some(ref acc) = active_byos_account {
+                spec.extra_env.push((
+                    "COWOK_BYOS_ACCOUNT_ID".to_string(),
+                    Zeroizing::new(acc.id.clone()),
+                ));
+                spec.extra_env.push((
+                    "COWOK_BYOS_ACCOUNT_LABEL".to_string(),
+                    Zeroizing::new(acc.account_label.clone()),
+                ));
+                spec.extra_env.push((
+                    "COWOK_BYOS_PROFILE_KEY".to_string(),
+                    Zeroizing::new(acc.profile_key.clone()),
+                ));
+                spec.extra_env.push((
+                    "COWOK_BYOS_ISOLATION_MODE".to_string(),
+                    Zeroizing::new(acc.profile_isolation_mode.clone()),
+                ));
+                spec.extra_env.push((
+                    "COWOK_BYOS_CREDENTIAL_REF".to_string(),
+                    Zeroizing::new(acc.credential_ref.clone()),
+                ));
+            }
+            let active_profile_key = active_byos_account
+                .as_ref()
+                .map(|acc| acc.profile_key.as_str())
+                .unwrap_or("default");
             if let Some(home_dir) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
-                if let Ok(Some((env_k, env_v))) = bot_fleet::runtime_profile_env_override_for_tenant(
-                    &home_dir,
-                    tenant_id,
-                    &chosen_adapter,
-                    &acc.profile_key,
-                ) {
+                let normalized_tid = tenant_id.trim();
+                let is_non_default_tenant =
+                    !normalized_tid.is_empty() && normalized_tid != "local-default";
+                if is_non_default_tenant
+                    && active_profile_key == "default"
+                    && matches!(chosen_adapter.as_str(), "agy" | "claude" | "codex")
+                {
+                    match bot_fleet::ensure_default_tenant_profile_dir(
+                        &home_dir,
+                        normalized_tid,
+                        &chosen_adapter,
+                    ) {
+                        Ok(tenant_home) => {
+                            let val = tenant_home.to_string_lossy().to_string();
+                            let env_k = match chosen_adapter.as_str() {
+                                "claude" => "CLAUDE_CONFIG_DIR",
+                                "codex" => "CODEX_HOME",
+                                _ => "HOME",
+                            };
+                            spec.extra_env
+                                .push((env_k.to_string(), Zeroizing::new(val.clone())));
+                            spec.extra_env
+                                .push(("HOME".to_string(), Zeroizing::new(val)));
+                        }
+                        Err(e) => {
+                            return error_response(
+                                StatusCode::FORBIDDEN,
+                                "BYOS_PROFILE_ISOLATION_FAILED",
+                                &format!("Failed isolating default tenant CLI directory: {e}"),
+                                Some("tenantId".to_string()),
+                                None,
+                                request_id,
+                            );
+                        }
+                    }
+                } else if let Ok(Some((env_k, env_v))) =
+                    bot_fleet::runtime_profile_env_override_for_tenant(
+                        &home_dir,
+                        tenant_id,
+                        &chosen_adapter,
+                        active_profile_key,
+                    )
+                {
                     spec.extra_env
                         .push((env_k.to_string(), Zeroizing::new(env_v)));
                 }
             }
-        } else if let Some(home_dir) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
-            if let Ok(Some((env_k, env_v))) = bot_fleet::runtime_profile_env_override_for_tenant(
-                &home_dir,
-                tenant_id,
-                &chosen_adapter,
-                "default",
-            ) {
-                spec.extra_env
-                    .push((env_k.to_string(), Zeroizing::new(env_v)));
-            }
-        }
 
-        let round_session_id = if round == 0 {
-            session_id.clone()
-        } else {
-            format!("{session_id}-r{round}")
-        };
-        struct ByosInferenceGuard(Arc<std::sync::atomic::AtomicUsize>);
-        impl Drop for ByosInferenceGuard {
-            fn drop(&mut self) {
-                self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-            }
-        }
-        state
-            .byos_active_inferences
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let _byos_inf_guard = ByosInferenceGuard(Arc::clone(&state.byos_active_inferences));
-        let output = match PgidProcessSupervisor::execute_ephemeral(round_session_id, spec).await {
-            Ok(out) => out,
-            Err(e) => {
-                if round > 0 && !raw_text_owned.is_empty() {
-                    break;
+            let round_session_id = if round == 0 {
+                session_id.clone()
+            } else if resume_cid.is_some() {
+                format!("{session_id}-r{round}-res")
+            } else {
+                format!("{session_id}-r{round}")
+            };
+            struct ByosInferenceGuard(Arc<std::sync::atomic::AtomicUsize>);
+            impl Drop for ByosInferenceGuard {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                 }
-                return error_response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "INTERNAL_ERROR",
-                    &e.to_string(),
-                    None,
-                    None,
-                    request_id,
-                );
             }
+            state
+                .byos_active_inferences
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _byos_inf_guard = ByosInferenceGuard(Arc::clone(&state.byos_active_inferences));
+            let output =
+                match PgidProcessSupervisor::execute_ephemeral(round_session_id, spec).await {
+                    Ok(out) => out,
+                    Err(e) => {
+                        if resume_cid.is_some() {
+                            agy_resume_disabled = true;
+                            agy_conversation_id = None;
+                            try_resume = false;
+                            continue;
+                        }
+                        if round > 0 && !raw_text_owned.is_empty() {
+                            break 'round_loop;
+                        }
+                        return error_response(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "INTERNAL_ERROR",
+                            &e.to_string(),
+                            None,
+                            None,
+                            request_id,
+                        );
+                    }
+                };
+
+            if chosen_adapter == "agy" {
+                if let Some(cid) = extract_agy_conversation_id(&output.stdout) {
+                    agy_conversation_id = Some(cid);
+                }
+            }
+            let (parsed_agy_response, agy_err) = if chosen_adapter == "agy" {
+                parse_agy_stream_json_output(&output.stdout)
+            } else {
+                (None, None)
+            };
+
+            let resume_non_429_failed = resume_cid.is_some()
+                && !output.timed_out
+                && parsed_agy_response.is_none()
+                && !agy_err.as_deref().is_some_and(is_rate_limit_error_text);
+            if resume_non_429_failed {
+                react_trace.push(ReactTraceStep {
+                    step: (react_trace.len() as u8).saturating_add(1),
+                    phase: "verify".to_string(),
+                    tool_name: Some("byos_agy_resume".to_string()),
+                    summary: "agy --resume failed; falling back cleanly to full-context turn"
+                        .to_string(),
+                    duration_ms: output.duration_ms,
+                });
+                agy_resume_disabled = true;
+                agy_conversation_id = None;
+                try_resume = false;
+                continue;
+            }
+            break (output, parsed_agy_response, agy_err);
         };
 
-        let (parsed_agy_response, agy_err) = if chosen_adapter == "agy" {
-            parse_agy_stream_json_output(&output.stdout)
-        } else {
-            (None, None)
-        };
+        if chosen_adapter == "agy" && output.timed_out && parsed_agy_response.is_none() {
+            record_daemon_crash_nonblocking(
+                state.registry.pool(),
+                "BYOS_AGY_TIMEOUT",
+                "agy CLI timed out without assistant response",
+                &format!("durationMs={}, phase={phase}", output.duration_ms),
+            );
+            emit_bot_fleet_v39_telemetry(
+                state,
+                BotFleetTelemetryParams {
+                    tenant_id,
+                    project_id,
+                    session_id: &session_id,
+                    adapter_kind: &chosen_adapter,
+                    model_family: resolved_model_id.as_deref().unwrap_or("agy"),
+                    prompt_text: &active_prompt,
+                    output_text: "",
+                    skill_trace: skill_trace.as_ref(),
+                    react_trace: &react_trace,
+                    cached_tokens: 0,
+                    latency_ms: output.duration_ms as i64,
+                    had_drift: true,
+                    is_stateless_cli_probe: true,
+                },
+            );
+            return build_agy_timeout_error_response(
+                &chosen_adapter,
+                output.duration_ms,
+                output.pgid_reaped,
+                agy_conversation_id.as_deref(),
+                skill_trace.as_ref(),
+                request_id,
+            );
+        }
         if let Some(err_detail) = agy_err {
             if parsed_agy_response.is_none() {
                 if is_rate_limit_error_text(&err_detail) {
@@ -1670,6 +2584,37 @@ async fn execute_byos_adapter(
                     request_id,
                 );
             }
+        }
+
+        if chosen_adapter == "agy" && parsed_agy_response.is_none() {
+            if round > 0 && !raw_text_owned.is_empty() {
+                react_trace.push(ReactTraceStep {
+                    step: (react_trace.len() as u8).saturating_add(1),
+                    phase: "verify".to_string(),
+                    tool_name: Some("byos_agy".to_string()),
+                    summary: format!(
+                        "Round {} returned no assistant response in NDJSON output",
+                        round + 1
+                    ),
+                    duration_ms: output.duration_ms,
+                });
+                break;
+            }
+            return error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "UPSTREAM_PROVIDER_ERROR",
+                "BYOS CLI adapter 'agy' returned no assistant response before exiting",
+                Some("adapterId".to_string()),
+                Some(serde_json::json!({
+                    "reason": "BYOS_CLI_EMPTY_RESPONSE",
+                    "adapterId": chosen_adapter,
+                    "exitCode": output.exit_code,
+                    "durationMs": output.duration_ms,
+                    "conversationId": agy_conversation_id,
+                    "skillTrace": skill_trace,
+                })),
+                request_id,
+            );
         }
 
         let round_text = parsed_agy_response.unwrap_or_else(|| {
@@ -1794,63 +2739,103 @@ async fn execute_byos_adapter(
                 let next_hint = if round + 2 >= max_rounds {
                     "This is your final synthesis round. Reply cleanly for the user without emitting another tool_call."
                 } else {
-                    "You may call one more `cowok_*` tool if needed, or synthesize your final natural-language answer with an HTML5 ```html ... ``` prototype."
+                    "You may call one more `cowok_*` tool if needed, or synthesize your final natural-language answer with the requested deliverable."
                 };
-                active_prompt.push_str(&format!(
-                    "\n\n[TOOL_OBSERVATION round={}]\n{}\n\n{}",
+                let delta_msg = format!(
+                    "[TOOL_OBSERVATION round={}]\n{}\n\n{}",
                     round + 1,
                     tool_out.chars().take(4000).collect::<String>(),
                     next_hint
-                ));
+                );
+                active_prompt.push_str("\n\n");
+                active_prompt.push_str(&delta_msg);
+                agy_pending_delta_prompt = Some(delta_msg);
                 continue;
             }
         }
 
-        let verify_step_num = (react_trace.len() as u8).saturating_add(1);
-        let (preview_opt, verify_step) =
-            extract_and_verify_preview_html(&raw_text_owned, verify_step_num);
-        if preview_opt.is_none()
-            && is_unclosed_html_fence(&raw_text_owned)
-            && enable_react
-            && round + 1 < max_rounds
-            && total_budget_ms.saturating_sub(loop_start.elapsed().as_millis() as u64) > 25_000
-        {
-            react_trace.push(ReactTraceStep {
-                step: verify_step_num,
-                phase: "verify".to_string(),
-                tool_name: Some("audit_html_qc".to_string()),
-                summary: "HTML prototype truncated before </html>; requesting concise <= 24 KiB re-synthesis".to_string(),
-                duration_ms: 0,
-            });
-            active_prompt.push_str(
-                "\n\n[PREVIEW_TRUNCATED_FEEDBACK]\nYour previous ```html block was truncated before closing `</html>` and closing ```` ``` ````.\nEmit a sleek, compact HTML5 prototype strictly <= 24 KiB (~350-500 lines using concise single-line CSS classes) so the complete document finishes cleanly with `</html>` and closing ```` ``` ````.",
-            );
-            continue;
-        }
-        let sanitizer_failed = preview_opt.is_none()
-            && verify_step
-                .as_ref()
-                .is_some_and(|s| s.summary.contains("skipped by AppPreview sanitizer"));
-        if let Some(vs) = verify_step {
-            react_trace.push(vs.clone());
-            if sanitizer_failed
+        if !full_web_mode {
+            let verify_step_num = (react_trace.len() as u8).saturating_add(1);
+            let (preview_opt, verify_step) =
+                extract_and_verify_preview_html(&raw_text_owned, verify_step_num);
+            if preview_opt.is_none()
+                && is_unclosed_html_fence(&raw_text_owned)
                 && enable_react
                 && round + 1 < max_rounds
                 && total_budget_ms.saturating_sub(loop_start.elapsed().as_millis() as u64) > 25_000
             {
-                active_prompt.push_str(&format!(
-                    "\n\n[PREVIEW_SANITIZER_FEEDBACK]\nYour HTML prototype failed Live Preview sanitization: {}.\nRemove forbidden constructs/tags (no `<script>`, no `on*`, keep valid semantic SVG/CSS) and emit your fixed complete response now.",
-                    vs.summary
-                ));
+                react_trace.push(ReactTraceStep {
+                    step: verify_step_num,
+                    phase: "verify".to_string(),
+                    tool_name: Some("audit_html_qc".to_string()),
+                    summary: "HTML prototype truncated before </html>; requesting concise <= 24 KiB re-synthesis".to_string(),
+                    duration_ms: 0,
+                });
+                let delta_msg = "[PREVIEW_TRUNCATED_FEEDBACK]\nYour previous ```html block was truncated before closing `</html>` and closing ```` ``` ````.\nEmit a sleek, compact HTML5 prototype strictly <= 24 KiB (~350-500 lines using concise single-line CSS classes) so the complete document finishes cleanly with `</html>` and closing ```` ``` ````.".to_string();
+                active_prompt.push_str("\n\n");
+                active_prompt.push_str(&delta_msg);
+                agy_pending_delta_prompt = Some(delta_msg);
                 continue;
             }
+            let sanitizer_failed = preview_opt.is_none()
+                && verify_step
+                    .as_ref()
+                    .is_some_and(|s| s.summary.contains("skipped by AppPreview sanitizer"));
+            if let Some(vs) = verify_step {
+                react_trace.push(vs.clone());
+                if sanitizer_failed
+                    && enable_react
+                    && round + 1 < max_rounds
+                    && total_budget_ms.saturating_sub(loop_start.elapsed().as_millis() as u64)
+                        > 25_000
+                {
+                    let delta_msg = format!(
+                        "[PREVIEW_SANITIZER_FEEDBACK]\nYour HTML prototype failed Live Preview sanitization: {}.\nRemove forbidden constructs/tags (no `<script>`, no `on*`, keep valid semantic SVG/CSS) and emit your fixed complete response now.",
+                        vs.summary
+                    );
+                    active_prompt.push_str("\n\n");
+                    active_prompt.push_str(&delta_msg);
+                    agy_pending_delta_prompt = Some(delta_msg);
+                    continue;
+                }
+            }
+            verified_preview_html = preview_opt;
         }
-        verified_preview_html = preview_opt;
         break;
     }
 
     let safe_reply_raw = sanitize_raw_tool_call_only_reply(&raw_text_owned, &react_trace);
     let norm = PostExecutionNormalizer::normalize(&safe_reply_raw);
+    let byos_elapsed_ms = loop_start.elapsed().as_millis() as u64;
+    let byos_had_drift = last_timed_out || norm.normalized_content.trim().is_empty();
+    emit_bot_fleet_v39_telemetry(
+        state,
+        BotFleetTelemetryParams {
+            tenant_id,
+            project_id,
+            session_id: &session_id,
+            adapter_kind: &chosen_adapter,
+            model_family: resolved_model_id.as_deref().unwrap_or(&chosen_adapter),
+            prompt_text: &active_prompt,
+            output_text: &norm.normalized_content,
+            skill_trace: skill_trace.as_ref(),
+            react_trace: &react_trace,
+            cached_tokens: 0,
+            latency_ms: byos_elapsed_ms as i64,
+            had_drift: byos_had_drift,
+            is_stateless_cli_probe: false,
+        },
+    );
+    if persist_history {
+        persist_bot_fleet_turn_to_session_messages(
+            state,
+            tenant_id,
+            project_id,
+            &session_id,
+            &raw_user_prompt,
+            &norm.normalized_content,
+        );
+    }
     ok_response(
         BotFleetExecuteData {
             execution_id,
@@ -1867,7 +2852,7 @@ async fn execute_byos_adapter(
             failover_providers: Vec::new(),
             pgid_reaped: last_pgid_reaped,
             timed_out: last_timed_out,
-            duration_ms: loop_start.elapsed().as_millis() as u64,
+            duration_ms: byos_elapsed_ms,
             executed_at: Utc::now().timestamp_millis(),
             skill_trace,
             react_trace,
@@ -2116,6 +3101,12 @@ pub async fn handle_bot_fleet_execute(
     let pid_meta = resolved_project_id.clone();
     let sid_meta = safe_session_id.clone();
     let prompt_meta = prompt.to_string();
+    let raw_user_prompt = prompt.to_string();
+    let disable_react_tools = should_disable_react_tools(req.tool_mode.as_deref(), prompt);
+    let persist_history = req.persist_history.unwrap_or(false);
+    let routing_intent = plugin_host::UnifiedSkillCatalog::extract_routing_intent(prompt);
+    let computed_phase = infer_turn_phase(&routing_intent).to_string();
+
     let (
         model_registry,
         cache_hints,
@@ -2123,7 +3114,7 @@ pub async fn handle_bot_fleet_execute(
         compiled_byos_prompt,
         skill_trace,
         allow_cross_provider_failover,
-    ) = tokio::task::spawn_blocking(move || {
+    ) = match tokio::task::spawn_blocking(move || {
         let models = load_tenant_model_registry(&state_meta, &tid_meta);
         let history =
             load_session_conversation_history(&state_meta, &tid_meta, &pid_meta, &sid_meta);
@@ -2158,17 +3149,27 @@ pub async fn handle_bot_fleet_execute(
         )
     })
     .await
-    .unwrap_or_else(|_| {
-        (
-            Vec::new(),
-            PromptCacheHints::default(),
-            prompt.to_string(),
-            prompt.to_string(),
-            None,
-            false,
-        )
-    });
+    {
+        Ok(tuple) => tuple,
+        Err(join_err) => {
+            record_daemon_crash_nonblocking(
+                state.registry.pool(),
+                "BOT_FLEET_PROMPT_COMPILE_PANIC",
+                "spawn_blocking prompt compiler worker failed",
+                &join_err.to_string(),
+            );
+            (
+                Vec::new(),
+                PromptCacheHints::default(),
+                prompt.to_string(),
+                prompt.to_string(),
+                None,
+                false,
+            )
+        }
+    };
 
+    let full_web_mode = is_full_web_deliverable_prompt(prompt);
     let explicit_byos = mode == "byos" || (mode == "auto" && req.adapter_id.is_some());
 
     if explicit_byos {
@@ -2212,12 +3213,18 @@ pub async fn handle_bot_fleet_execute(
             &state,
             &tenant_id,
             &resolved_project_id,
+            req.capsule_id.clone(),
             execution_id,
             safe_session_id,
             chosen_adapter,
             cleaned_model_id,
             req.reasoning_effort,
+            raw_user_prompt,
             byos_payload,
+            computed_phase,
+            full_web_mode,
+            disable_react_tools,
+            persist_history,
             effective_byos_timeout,
             skill_trace,
             request_id,
@@ -2228,10 +3235,22 @@ pub async fn handle_bot_fleet_execute(
     // Load tenant-scoped BYOK credentials from encrypted VaultStore + RAM-only VaultStore
     let state_clone = state.clone();
     let tid_clone = tenant_id.clone();
-    let (creds, _) =
-        tokio::task::spawn_blocking(move || load_tenant_byok_credentials(&state_clone, &tid_clone))
-            .await
-            .unwrap_or_else(|_| (Vec::new(), Vec::new()));
+    let (creds, _) = match tokio::task::spawn_blocking(move || {
+        load_tenant_byok_credentials(&state_clone, &tid_clone)
+    })
+    .await
+    {
+        Ok(res) => res,
+        Err(join_err) => {
+            record_daemon_crash_nonblocking(
+                state.registry.pool(),
+                "BOT_FLEET_VAULT_LOAD_PANIC",
+                "load_tenant_byok_credentials worker panicked",
+                &join_err.to_string(),
+            );
+            (Vec::new(), Vec::new())
+        }
+    };
 
     // If caller explicitly selected a BYOS CLI-prefixed model (e.g. `codex:gpt-5.6-luna`) and no BYOK
     // credential exists for that provider in `auto` mode, dispatch directly to the matching BYOS CLI adapter.
@@ -2273,12 +3292,18 @@ pub async fn handle_bot_fleet_execute(
                         &state,
                         &tenant_id,
                         &resolved_project_id,
+                        req.capsule_id.clone(),
                         execution_id,
                         safe_session_id,
                         chosen_adapter,
                         cleaned_model_id,
                         req.reasoning_effort,
+                        raw_user_prompt,
                         byos_payload,
+                        computed_phase,
+                        full_web_mode,
+                        disable_react_tools,
+                        persist_history,
                         effective_byos_timeout,
                         skill_trace,
                         request_id,
@@ -2375,12 +3400,18 @@ pub async fn handle_bot_fleet_execute(
                     &state,
                     &tenant_id,
                     &resolved_project_id,
+                    req.capsule_id.clone(),
                     execution_id,
                     safe_session_id,
                     chosen_adapter,
                     cleaned_model_id,
                     req.reasoning_effort,
+                    raw_user_prompt,
                     byos_payload,
+                    computed_phase,
+                    full_web_mode,
+                    disable_react_tools,
+                    persist_history,
                     effective_byos_timeout,
                     skill_trace,
                     request_id,
@@ -2405,13 +3436,21 @@ pub async fn handle_bot_fleet_execute(
     let mut collected_ui_events: Vec<serde_json::Value> = Vec::new();
     let mut active_zone2 = compiled_zone2_dynamic;
 
-    // Step 1 (Real Project Observation): preload live hidden specs + DAG screens for project-scoped turns
+    // Step 1 (Real Project Observation): preload Tier-1 + Tier-2 specs + unified promoted patterns
     if resolved_project_id != "standalone" {
         let st_obs = state.clone();
         let tid_obs = tenant_id.clone();
         let pid_obs = resolved_project_id.clone();
+        let cap_obs = req.capsule_id.clone();
+        let ph_obs = computed_phase.clone();
         if let Ok((obs_block, obs_step)) = tokio::task::spawn_blocking(move || {
-            observe_project_state_and_specs(&st_obs, &tid_obs, &pid_obs)
+            observe_project_state_and_specs(
+                &st_obs,
+                &tid_obs,
+                &pid_obs,
+                cap_obs.as_deref(),
+                &ph_obs,
+            )
         })
         .await
         {
@@ -2420,7 +3459,9 @@ pub async fn handle_bot_fleet_execute(
                 active_zone2.push_str(&obs_block);
             }
         }
-        active_zone2.push_str(build_autonomous_react_contract());
+        if !disable_react_tools {
+            active_zone2.push_str(build_autonomous_react_contract(full_web_mode));
+        }
     }
 
     let loop_start = std::time::Instant::now();
@@ -2428,8 +3469,13 @@ pub async fn handle_bot_fleet_execute(
     let mut final_res: Option<bot_fleet::ByokExecutionResult> = None;
     let mut verified_preview_html: Option<String> = None;
     let mut last_err: Option<BotFleetError> = None;
+    let byok_max_rounds = if disable_react_tools {
+        1
+    } else {
+        MAX_REACT_ROUNDS
+    };
 
-    for round in 0..MAX_REACT_ROUNDS {
+    for round in 0..byok_max_rounds {
         let remaining_ms = timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64);
         if round > 0 && remaining_ms < 8_000 {
             let step_num = (react_trace.len() as u8).saturating_add(1);
@@ -2518,69 +3564,75 @@ pub async fn handle_bot_fleet_execute(
                     }
                 }
                 final_res = Some(res.clone());
-                let verify_step_num = (react_trace.len() as u8).saturating_add(1);
-                let (preview_opt, verify_step) =
-                    extract_and_verify_preview_html(&res.raw_content, verify_step_num);
-                let sanitizer_failed = preview_opt.is_none()
-                    && verify_step
-                        .as_ref()
-                        .is_some_and(|s| s.summary.contains("skipped by AppPreview sanitizer"));
-                if let Some(vs) = verify_step {
-                    react_trace.push(vs.clone());
-                    if sanitizer_failed
-                        && round + 1 < MAX_REACT_ROUNDS
-                        && timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64)
-                            > 20_000
-                    {
-                        active_zone2.push_str(&format!(
-                            "\n\n[PREVIEW_SANITIZER_FEEDBACK]\nYour HTML prototype failed Live Preview sanitization: {}.\nFix the disallowed construct (no `<script>`, no `on*`, valid semantic SVG/CSS) and emit your complete fixed response now.",
-                            vs.summary
-                        ));
-                        continue;
+                if !full_web_mode {
+                    let verify_step_num = (react_trace.len() as u8).saturating_add(1);
+                    let (preview_opt, verify_step) =
+                        extract_and_verify_preview_html(&res.raw_content, verify_step_num);
+                    let sanitizer_failed = preview_opt.is_none()
+                        && verify_step
+                            .as_ref()
+                            .is_some_and(|s| s.summary.contains("skipped by AppPreview sanitizer"));
+                    if let Some(vs) = verify_step {
+                        react_trace.push(vs.clone());
+                        if sanitizer_failed
+                            && round + 1 < MAX_REACT_ROUNDS
+                            && timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64)
+                                > 20_000
+                        {
+                            active_zone2.push_str(&format!(
+                                "\n\n[PREVIEW_SANITIZER_FEEDBACK]\nYour HTML prototype failed Live Preview sanitization: {}.\nFix the disallowed construct (no `<script>`, no `on*`, valid semantic SVG/CSS) and emit your complete fixed response now.",
+                                vs.summary
+                            ));
+                            continue;
+                        }
                     }
-                }
-                if let Some(ref clean_html) = preview_opt {
-                    let contract_defects =
-                        html_forge::export_bundler::check_export_interactive_contracts(clean_html);
-                    if !contract_defects.is_empty()
-                        && round + 1 < MAX_REACT_ROUNDS
-                        && timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64)
-                            > 20_000
-                    {
-                        let t0_ic = std::time::Instant::now();
-                        let defects_summary: Vec<String> = contract_defects
-                            .iter()
-                            .take(6)
-                            .map(|d| format!("{} ({}): {}", d.selector, d.control_kind, d.message))
-                            .collect();
-                        react_trace.push(ReactTraceStep {
-                            step: (react_trace.len() as u8).saturating_add(1),
-                            phase: "verify".to_string(),
-                            tool_name: Some("check_export_interactive_contracts".to_string()),
-                            summary: format!(
-                                "Found {} interactive pairing defect(s): {}",
+                    if let Some(ref clean_html) = preview_opt {
+                        let contract_defects =
+                            html_forge::export_bundler::check_export_interactive_contracts(
+                                clean_html,
+                            );
+                        if !contract_defects.is_empty()
+                            && round + 1 < MAX_REACT_ROUNDS
+                            && timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64)
+                                > 20_000
+                        {
+                            let t0_ic = std::time::Instant::now();
+                            let defects_summary: Vec<String> = contract_defects
+                                .iter()
+                                .take(6)
+                                .map(|d| {
+                                    format!("{} ({}): {}", d.selector, d.control_kind, d.message)
+                                })
+                                .collect();
+                            react_trace.push(ReactTraceStep {
+                                step: (react_trace.len() as u8).saturating_add(1),
+                                phase: "verify".to_string(),
+                                tool_name: Some("check_export_interactive_contracts".to_string()),
+                                summary: format!(
+                                    "Found {} interactive pairing defect(s): {}",
+                                    contract_defects.len(),
+                                    defects_summary
+                                        .join(" | ")
+                                        .chars()
+                                        .take(200)
+                                        .collect::<String>()
+                                ),
+                                duration_ms: t0_ic.elapsed().as_millis() as u64,
+                            });
+                            verified_preview_html = Some(clean_html.clone());
+                            active_zone2.push_str(&format!(
+                                "\n\n[PREVIEW_INTERACTIVE_CONTRACT_FEEDBACK]\n\
+                                 Your HTML prototype failed interactive control pairing & mobile 390px readiness checks ({} defect(s)):\n- {}\n\
+                                 Also verify mobile `@media (max-width: 900px)` sets `flex-wrap: wrap` on `.nav-links`/header so 390px viewport has 0px horizontal overflow.\n\
+                                 Repair every missing `[data-cowok-tab-panel]`, `[data-cowok-modal]`, or `hyperframes-scrubber` + `[data-cowok-frame]` target and emit your complete updated ```html ... ``` prototype now.",
                                 contract_defects.len(),
-                                defects_summary
-                                    .join(" | ")
-                                    .chars()
-                                    .take(200)
-                                    .collect::<String>()
-                            ),
-                            duration_ms: t0_ic.elapsed().as_millis() as u64,
-                        });
-                        verified_preview_html = Some(clean_html.clone());
-                        active_zone2.push_str(&format!(
-                            "\n\n[PREVIEW_INTERACTIVE_CONTRACT_FEEDBACK]\n\
-                             Your HTML prototype failed interactive control pairing & mobile 390px readiness checks ({} defect(s)):\n- {}\n\
-                             Also verify mobile `@media (max-width: 900px)` sets `flex-wrap: wrap` on `.nav-links`/header so 390px viewport has 0px horizontal overflow.\n\
-                             Repair every missing `[data-cowok-tab-panel]`, `[data-cowok-modal]`, or `hyperframes-scrubber` + `[data-cowok-frame]` target and emit your complete updated ```html ... ``` prototype now.",
-                            contract_defects.len(),
-                            defects_summary.join("\n- ")
-                        ));
-                        continue;
+                                defects_summary.join("\n- ")
+                            ));
+                            continue;
+                        }
                     }
+                    verified_preview_html = preview_opt;
                 }
-                verified_preview_html = preview_opt;
                 break;
             }
             Err(e) => {
@@ -2611,6 +3663,35 @@ pub async fn handle_bot_fleet_execute(
                 res.raw_content
             };
             let norm = PostExecutionNormalizer::normalize(&safe_content);
+            let final_dur = total_duration_ms.max(res.duration_ms);
+            emit_bot_fleet_v39_telemetry(
+                &state,
+                BotFleetTelemetryParams {
+                    tenant_id: &tenant_id,
+                    project_id: &resolved_project_id,
+                    session_id: &safe_session_id,
+                    adapter_kind: &format!("byok:{}", res.provider_id),
+                    model_family: &res.model_id,
+                    prompt_text: &active_zone2,
+                    output_text: &norm.normalized_content,
+                    skill_trace: skill_trace.as_ref(),
+                    react_trace: &react_trace,
+                    cached_tokens: res.cache_telemetry.cache_read_tokens as i64,
+                    latency_ms: final_dur as i64,
+                    had_drift: norm.normalized_content.trim().is_empty(),
+                    is_stateless_cli_probe: false,
+                },
+            );
+            if persist_history {
+                persist_bot_fleet_turn_to_session_messages(
+                    &state,
+                    &tenant_id,
+                    &resolved_project_id,
+                    &safe_session_id,
+                    &raw_user_prompt,
+                    &norm.normalized_content,
+                );
+            }
             ok_response(
                 BotFleetExecuteData {
                     execution_id,
@@ -2627,7 +3708,7 @@ pub async fn handle_bot_fleet_execute(
                     failover_providers: res.failover_providers,
                     pgid_reaped: false,
                     timed_out: false,
-                    duration_ms: total_duration_ms.max(res.duration_ms),
+                    duration_ms: final_dur,
                     executed_at: Utc::now().timestamp_millis(),
                     skill_trace,
                     react_trace,
@@ -2637,50 +3718,59 @@ pub async fn handle_bot_fleet_execute(
                 request_id,
             )
         }
-        None => match last_err.unwrap_or_else(|| {
-            BotFleetError::NoConfiguredProvider("BYOK execution returned no result".into())
-        }) {
-            BotFleetError::RateLimitedOrUnavailable {
-                message,
-                cooldown_applied,
-                failover_providers,
-                retry_after_secs,
-            } => {
-                if cooldown_applied {
-                    persist_live_gateway_cooldowns_for_tenant(&state, &tenant_id);
+        None => {
+            let err_obj = last_err.unwrap_or_else(|| {
+                BotFleetError::NoConfiguredProvider("BYOK execution returned no result".into())
+            });
+            record_daemon_crash_nonblocking(
+                state.registry.pool(),
+                "BOT_FLEET_BYOK_FAILED",
+                "BYOK execution failed",
+                &err_obj.to_string(),
+            );
+            match err_obj {
+                BotFleetError::RateLimitedOrUnavailable {
+                    message,
+                    cooldown_applied,
+                    failover_providers,
+                    retry_after_secs,
+                } => {
+                    if cooldown_applied {
+                        persist_live_gateway_cooldowns_for_tenant(&state, &tenant_id);
+                    }
+                    let err_code = if cooldown_applied {
+                        "STORAGE_BUSY"
+                    } else {
+                        "UPSTREAM_PROVIDER_ERROR"
+                    };
+                    let retry_hdr = retry_after_secs.unwrap_or(5).max(1).to_string();
+                    let mut resp = error_response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        err_code,
+                        &message,
+                        Some("providerId".to_string()),
+                        Some(serde_json::json!({
+                            "reason": if cooldown_applied { "RATE_LIMITED_OR_UNAVAILABLE" } else { "UPSTREAM_PROVIDER_ERROR" },
+                            "cooldownApplied": cooldown_applied,
+                            "failoverProviders": failover_providers,
+                        })),
+                        request_id,
+                    );
+                    if let Ok(hv) = retry_hdr.parse() {
+                        resp.headers_mut().insert("retry-after", hv);
+                    }
+                    resp
                 }
-                let err_code = if cooldown_applied {
-                    "STORAGE_BUSY"
-                } else {
-                    "UPSTREAM_PROVIDER_ERROR"
-                };
-                let retry_hdr = retry_after_secs.unwrap_or(5).max(1).to_string();
-                let mut resp = error_response(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    err_code,
-                    &message,
-                    Some("providerId".to_string()),
-                    Some(serde_json::json!({
-                        "reason": if cooldown_applied { "RATE_LIMITED_OR_UNAVAILABLE" } else { "UPSTREAM_PROVIDER_ERROR" },
-                        "cooldownApplied": cooldown_applied,
-                        "failoverProviders": failover_providers,
-                    })),
+                e => error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "INTERNAL_ERROR",
+                    &e.to_string(),
+                    None,
+                    None,
                     request_id,
-                );
-                if let Ok(hv) = retry_hdr.parse() {
-                    resp.headers_mut().insert("retry-after", hv);
-                }
-                resp
+                ),
             }
-            e => error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "INTERNAL_ERROR",
-                &e.to_string(),
-                None,
-                None,
-                request_id,
-            ),
-        },
+        }
     }
 }
 
@@ -2698,14 +3788,122 @@ pub fn build_bot_fleet_router() -> Router<DaemonAppState> {
 #[cfg(test)]
 mod t7_and_cooldown_tests {
     use super::*;
+    use http_body_util::BodyExt;
 
     #[test]
-    fn t7_autonomous_react_contract_has_no_hardcoded_amber_e89a35() {
-        let contract = build_autonomous_react_contract();
-        assert!(
-            !contract.contains("#E89A35") && !contract.contains("#e89a35"),
-            "bot_fleet autonomous contract must not hardcode amber #E89A35"
+    fn t7_autonomous_react_contract_has_no_hardcoded_amber_or_saas_slop_defaults() {
+        for full_web in [false, true] {
+            let contract = build_autonomous_react_contract(full_web);
+            for forbidden in [
+                "#E89A35",
+                "#e89a35",
+                "#F7F5F0",
+                "#FFFDFC",
+                "#081E3A",
+                "#0057FF",
+                "#0EA5E9",
+                "constellation|aurora",
+                "tilt-3d",
+                "Bento cards",
+                "pricing-toggle",
+            ] {
+                assert!(
+                    !contract.contains(forbidden),
+                    "bot_fleet autonomous contract (full_web={full_web}) must not hardcode '{forbidden}'"
+                );
+            }
+            assert!(
+                contract.contains("BRAND_IDENTITY") && contract.contains("DESIGN_TOKENS"),
+                "contract must instruct model to honor project Tier-1 BRAND_IDENTITY & DESIGN_TOKENS"
+            );
+        }
+    }
+
+    #[test]
+    fn full_web_mode_detection_and_contract_omits_static_preview_restrictions() {
+        assert!(is_full_web_deliverable_prompt(
+            "Build an interactive WebGL2 fragment shader portfolio with separate styles.css and app.js"
+        ));
+        assert!(is_full_web_deliverable_prompt(
+            "Generate a React TSX dashboard component using framer-motion"
+        ));
+        assert!(is_full_web_deliverable_prompt(
+            "Write multi-section website engineering with html, css, js code blocks"
+        ));
+        assert!(!is_full_web_deliverable_prompt(
+            "Sketch a clean onboarding flow prototype with accessible contrast"
+        ));
+        assert!(!is_full_web_deliverable_prompt(
+            "Design a reaction timeline card"
+        ));
+
+        let full_web_contract = build_autonomous_react_contract(true);
+        assert!(!full_web_contract.contains("<= 28 KiB"));
+        assert!(!full_web_contract.contains("zero `<script>`"));
+        assert!(!full_web_contract.contains("zero inline `on*`"));
+        assert!(!full_web_contract.contains("#0057FF"));
+        assert!(!full_web_contract.contains("Bento cards"));
+
+        let preview_contract = build_autonomous_react_contract(false);
+        assert!(preview_contract.contains("<= 28 KiB"));
+        assert!(preview_contract.contains("zero `<script>`"));
+    }
+
+    #[tokio::test]
+    async fn agy_stream_json_extracts_conversation_id_and_timeout_returns_504_without_ndjson_leak()
+    {
+        let init_only_ndjson = concat!(
+            r#"{"event":"init","conversation_id":"conv-9f8e7d6c-1234"}"#,
+            "\n",
+            r#"{"event":"step_update","step_update":{"text_delta":"   "}}"#,
+            "\n"
         );
-        assert!(contract.contains("--action-agent:#0EA5E9"));
+        assert_eq!(
+            extract_agy_conversation_id(init_only_ndjson).as_deref(),
+            Some("conv-9f8e7d6c-1234")
+        );
+        let (parsed, err) = parse_agy_stream_json_output(init_only_ndjson);
+        assert!(parsed.is_none(), "init + blank delta must parse as None");
+        assert!(err.is_none());
+
+        let resp = build_agy_timeout_error_response(
+            "agy",
+            180_000,
+            true,
+            extract_agy_conversation_id(init_only_ndjson).as_deref(),
+            None,
+            "req-timeout-1".to_string(),
+        );
+        assert_eq!(resp.status(), StatusCode::GATEWAY_TIMEOUT);
+        let bytes = resp.into_body().collect().await.expect("body").to_bytes();
+        let body_str = String::from_utf8_lossy(&bytes);
+        let json: serde_json::Value = serde_json::from_str(&body_str).expect("valid json error");
+        assert_eq!(json["error"]["code"], "EXECUTION_TIMEOUT");
+        assert_eq!(
+            json["error"]["details"]["conversationId"],
+            "conv-9f8e7d6c-1234"
+        );
+        assert!(
+            !body_str.contains(r#""event":"init""#) && !body_str.contains("step_update"),
+            "timeout response must never leak raw NDJSON lines: {body_str}"
+        );
+    }
+
+    #[test]
+    fn truncate_spec_excerpt_cleanly_raises_cap_to_3200_on_line_boundary() {
+        let mut long_spec = String::new();
+        for i in 0..80 {
+            long_spec.push_str(&format!(
+                "Line {i:02}: Brand token specification and typographic scale definition.\n"
+            ));
+        }
+        let excerpt = truncate_spec_excerpt_cleanly(&long_spec, 3200);
+        assert!(excerpt.chars().count() > 1200, "cap should exceed old 1200");
+        assert!(excerpt.chars().count() <= 3200);
+        assert!(
+            excerpt.ends_with('.'),
+            "should truncate cleanly at line boundary: tail={:?}",
+            &excerpt[excerpt.len().saturating_sub(40)..]
+        );
     }
 }

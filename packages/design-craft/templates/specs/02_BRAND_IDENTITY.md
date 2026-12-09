@@ -8,3 +8,4 @@
   - **Keep | Change | Do-Not-Copy Matrix:**
 - **UX Microcopy & Domain Glossary (0 Internal Jargon Leaks):**
 - **Locked Rules (`LOCKED_RULE_RECEIPT`):**
+- **Backward-Compatibility Alias:** Legacy alias for Tier-1 `BRAND_IDENTITY.md`.

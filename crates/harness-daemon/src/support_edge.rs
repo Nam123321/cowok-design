@@ -1,6 +1,5 @@
 // @story 14.1
 // @implements AC-02, AC-03, AC-04 (Zero-PII Diagnostic Scrubber, SQLite FIFO-500 Telemetry Outbox, Async Reqwest Flusher & Non-Tech Local Support Tickets)
-use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read as _, Write as _};
@@ -130,6 +129,7 @@ CREATE INDEX IF NOT EXISTS idx_telemetry_outbox_created_at
 CREATE TABLE IF NOT EXISTS local_support_tickets (
     id TEXT PRIMARY KEY NOT NULL,
     ticket_code TEXT NOT NULL UNIQUE,
+    tenant_id TEXT NOT NULL DEFAULT 'local-default',
     install_id TEXT NOT NULL,
     channel TEXT NOT NULL CHECK (
         channel IN ('cli','desktop','claude_code','codex','antigravity','cursor','cowok_ai','docker')
@@ -154,6 +154,8 @@ CREATE TABLE IF NOT EXISTS local_support_tickets (
 );
 CREATE INDEX IF NOT EXISTS idx_local_support_tickets_status
     ON local_support_tickets(status, updated_at);
+CREATE INDEX IF NOT EXISTS idx_local_support_tickets_tenant_created
+    ON local_support_tickets(tenant_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS telemetry_preferences (
     id TEXT PRIMARY KEY NOT NULL,
     install_id TEXT NOT NULL,
@@ -495,245 +497,13 @@ fn default_true() -> bool {
     true
 }
 
-fn is_secret_token_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'+' | b'/' | b'=')
-}
-
-fn is_jwt_segment_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')
-}
-
-fn is_path_segment_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')
-}
-
-fn is_boundary_before(bytes: &[u8], idx: usize) -> bool {
-    if idx == 0 {
-        return true;
-    }
-    !bytes[idx - 1].is_ascii_alphanumeric()
-}
-
-fn match_ascii_ci(bytes: &[u8], idx: usize, pat: &[u8]) -> bool {
-    if idx + pat.len() > bytes.len() {
-        return false;
-    }
-    bytes[idx..idx + pat.len()].eq_ignore_ascii_case(pat)
-}
-
-fn try_match_cookie_header(
-    bytes: &[u8],
-    idx: usize,
-) -> Option<(usize, &'static str, &'static str)> {
-    if !is_boundary_before(bytes, idx) {
-        return None;
-    }
-    let prefix = if match_ascii_ci(bytes, idx, b"set-cookie:") {
-        "Set-Cookie: "
-    } else if match_ascii_ci(bytes, idx, b"cookie:") {
-        "Cookie: "
-    } else {
-        return None;
-    };
-    let mut end = idx + prefix.trim_end().len();
-    while end < bytes.len() && bytes[end] != b'\n' && bytes[end] != b'\r' {
-        end += 1;
-    }
-    if end <= idx + prefix.trim_end().len() {
-        return None;
-    }
-    Some((end, prefix, "cookie_header"))
-}
-
-fn try_match_bearer(bytes: &[u8], idx: usize) -> Option<usize> {
-    if !is_boundary_before(bytes, idx) || !match_ascii_ci(bytes, idx, b"bearer") {
-        return None;
-    }
-    let mut pos = idx + 6;
-    if pos >= bytes.len() || !matches!(bytes[pos], b' ' | b'\t') {
-        return None;
-    }
-    while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
-        pos += 1;
-    }
-    let start_tok = pos;
-    while pos < bytes.len() && is_secret_token_char(bytes[pos]) {
-        pos += 1;
-    }
-    if pos - start_tok >= 8 {
-        Some(pos)
-    } else {
-        None
-    }
-}
-
-fn try_match_jwt(bytes: &[u8], idx: usize) -> Option<usize> {
-    if !is_boundary_before(bytes, idx) || idx + 3 >= bytes.len() || &bytes[idx..idx + 3] != b"eyJ" {
-        return None;
-    }
-    let mut pos = idx;
-    let mut seg1 = 0usize;
-    while pos < bytes.len() && is_jwt_segment_char(bytes[pos]) {
-        pos += 1;
-        seg1 += 1;
-    }
-    if seg1 < 6 || pos >= bytes.len() || bytes[pos] != b'.' {
-        return None;
-    }
-    pos += 1;
-    if pos + 3 > bytes.len() || &bytes[pos..pos + 3] != b"eyJ" {
-        return None;
-    }
-    let mut seg2 = 0usize;
-    while pos < bytes.len() && is_jwt_segment_char(bytes[pos]) {
-        pos += 1;
-        seg2 += 1;
-    }
-    if seg2 < 6 || pos >= bytes.len() || bytes[pos] != b'.' {
-        return None;
-    }
-    pos += 1;
-    let mut seg3 = 0usize;
-    while pos < bytes.len() && is_jwt_segment_char(bytes[pos]) {
-        pos += 1;
-        seg3 += 1;
-    }
-    if seg3 >= 6 {
-        Some(pos)
-    } else {
-        None
-    }
-}
-
-fn try_match_api_key(bytes: &[u8], idx: usize) -> Option<(usize, &'static str)> {
-    if !is_boundary_before(bytes, idx) {
-        return None;
-    }
-    let tail = &bytes[idx..];
-    let (prefix_len, min_body, cat) = if tail.starts_with(b"sk-") {
-        (3, 8, "api_key")
-    } else if tail.starts_with(b"AIza") {
-        (4, 16, "api_key")
-    } else if tail.starts_with(b"ghp_")
-        || tail.starts_with(b"gho_")
-        || tail.starts_with(b"ghu_")
-        || tail.starts_with(b"ghs_")
-        || tail.starts_with(b"ghr_")
-    {
-        (4, 12, "api_key")
-    } else if tail.len() >= 5
-        && &tail[..3] == b"xox"
-        && matches!(tail[3], b'b' | b'a' | b'p' | b'r' | b's')
-        && tail[4] == b'-'
-    {
-        (5, 10, "api_key")
-    } else if tail.starts_with(b"AKIA") {
-        (4, 16, "api_key")
-    } else {
-        return None;
-    };
-
-    let mut pos = idx + prefix_len;
-    while pos < bytes.len()
-        && (bytes[pos].is_ascii_alphanumeric() || matches!(bytes[pos], b'_' | b'-'))
-    {
-        pos += 1;
-    }
-    if pos - (idx + prefix_len) >= min_body {
-        Some((pos, cat))
-    } else {
-        None
-    }
-}
-
-fn try_match_home_path(bytes: &[u8], idx: usize) -> Option<usize> {
-    let tail = &bytes[idx..];
-    let prefix_len = if match_ascii_ci(bytes, idx, b"/users/") {
-        7
-    } else if match_ascii_ci(bytes, idx, b"/home/") {
-        6
-    } else if is_boundary_before(bytes, idx)
-        && tail.len() >= 9
-        && tail[0].is_ascii_alphabetic()
-        && tail[1] == b':'
-        && matches!(tail[2], b'\\' | b'/')
-        && tail[3..8].eq_ignore_ascii_case(b"users")
-        && matches!(tail[8], b'\\' | b'/')
-    {
-        9
-    } else {
-        return None;
-    };
-
-    let mut pos = idx + prefix_len;
-    let user_start = pos;
-    while pos < bytes.len() && is_path_segment_char(bytes[pos]) {
-        pos += 1;
-    }
-    if pos > user_start {
-        Some(pos)
-    } else {
-        None
-    }
-}
-
-/// Deterministic Zero-PII scrubber (AC-02): removes API keys (`sk-*`, `AIza*`, `ghp_*`, `gho_*`,
-/// `xox[baprs]-*`, `AKIA*`), `Bearer` tokens (spaces/tabs), `Cookie`/`Set-Cookie` headers,
-/// 3-segment JWTs, and OS home paths (POSIX + Windows backslash & forward-slash, case-insensitive).
+/// Deterministic Zero-PII scrubber (AC-02): delegates to canonical shared scrubber in `telemetry_pii`.
 pub fn scrub_zero_pii(input: &str) -> ScrubResult {
-    let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
-    let mut redaction_count = 0usize;
-    let mut categories = BTreeSet::new();
-    let mut idx = 0usize;
-
-    while idx < bytes.len() {
-        if let Some((end, prefix, cat)) = try_match_cookie_header(bytes, idx) {
-            out.push_str(prefix);
-            out.push_str(REDACTED_SECRET);
-            redaction_count += 1;
-            categories.insert(cat.to_string());
-            idx = end;
-            continue;
-        }
-        if let Some(end) = try_match_bearer(bytes, idx) {
-            out.push_str("Bearer ");
-            out.push_str(REDACTED_SECRET);
-            redaction_count += 1;
-            categories.insert("bearer_token".to_string());
-            idx = end;
-            continue;
-        }
-        if let Some(end) = try_match_jwt(bytes, idx) {
-            out.push_str(REDACTED_SECRET);
-            redaction_count += 1;
-            categories.insert("jwt".to_string());
-            idx = end;
-            continue;
-        }
-        if let Some((end, cat)) = try_match_api_key(bytes, idx) {
-            out.push_str(REDACTED_SECRET);
-            redaction_count += 1;
-            categories.insert(cat.to_string());
-            idx = end;
-            continue;
-        }
-        if let Some(end) = try_match_home_path(bytes, idx) {
-            out.push_str(REDACTED_HOME);
-            redaction_count += 1;
-            categories.insert("home_path".to_string());
-            idx = end;
-            continue;
-        }
-        let ch = input[idx..].chars().next().unwrap_or('\0');
-        out.push(ch);
-        idx += ch.len_utf8();
-    }
-
+    let res = crate::routes::telemetry_pii::scrub_pii_canonical(input);
     ScrubResult {
-        scrubbed: out,
-        redaction_count,
-        redacted_categories: categories.into_iter().collect(),
+        scrubbed: res.scrubbed,
+        redaction_count: res.redaction_count,
+        redacted_categories: res.redacted_categories,
     }
 }
 
@@ -1191,10 +961,11 @@ fn detect_attachment_mime(workspace_root: &Path, sha256: Option<&str>) -> Option
     None
 }
 
-/// Reads the persisted local image/video attachment for a support ticket by ticket ID.
-/// Returns `Ok(None)` when the ticket does not exist or has no persisted attachment file.
-pub fn read_support_ticket_attachment(
+/// Reads the persisted local image/video attachment for a support ticket strictly scoped to `tenant_id`.
+/// Returns `Ok(None)` when the ticket does not exist in tenant scope or has no persisted attachment file.
+pub fn read_support_ticket_attachment_for_tenant(
     pool: &SqlitePool,
+    tenant_id: &str,
     ticket_id: &str,
 ) -> Result<Option<(Vec<u8>, &'static str)>, SupportEdgeError> {
     let trimmed_id = ticket_id.trim();
@@ -1206,8 +977,8 @@ pub fn read_support_ticket_attachment(
         .map_err(|e| storage_err("support_attachment_read_connect", e))?;
     let sha_opt: Option<Option<String>> = conn
         .query_row(
-            "SELECT screenshot_sha256 FROM local_support_tickets WHERE id = ?1",
-            params![trimmed_id],
+            "SELECT screenshot_sha256 FROM local_support_tickets WHERE id = ?1 AND tenant_id = ?2",
+            params![trimmed_id, tenant_id],
             |r| r.get(0),
         )
         .optional()
@@ -1267,14 +1038,36 @@ pub fn read_support_ticket_attachment(
     Ok(None)
 }
 
+pub fn read_support_ticket_attachment(
+    pool: &SqlitePool,
+    ticket_id: &str,
+) -> Result<Option<(Vec<u8>, &'static str)>, SupportEdgeError> {
+    read_support_ticket_attachment_for_tenant(pool, "local-default", ticket_id)
+}
+
 /// Optional explicit DDL initializer for legacy pools opened without V23 migrations.
-/// Normal daemon traffic relies on V23 migration applied at `SqlitePool::open_wal` (zero per-request DDL).
+/// Normal daemon traffic relies on V23/V50 migration applied at `SqlitePool::open_wal` (zero per-request DDL).
 pub fn ensure_support_edge_tables(pool: &SqlitePool) -> Result<(), SupportEdgeError> {
     let conn = pool
         .connection()
         .map_err(|e| storage_err("support_edge_schema_connect", e))?;
     retry_on_busy("ensure_support_edge_tables", || {
-        conn.execute_batch(ENSURE_V23_SQL)
+        conn.execute_batch(ENSURE_V23_SQL)?;
+        let has_tenant: bool = {
+            let mut stmt = conn.prepare("PRAGMA table_info(local_support_tickets)")?;
+            let cols: Vec<String> = stmt
+                .query_map([], |r| r.get::<_, String>(1))?
+                .filter_map(Result::ok)
+                .collect();
+            cols.iter().any(|c| c == "tenant_id")
+        };
+        if !has_tenant {
+            conn.execute_batch(
+                "ALTER TABLE local_support_tickets ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'local-default';
+                 CREATE INDEX IF NOT EXISTS idx_local_support_tickets_tenant_created ON local_support_tickets(tenant_id, created_at DESC);",
+            )?;
+        }
+        Ok(())
     })
     .map_err(|e| storage_err("support_edge_schema_init", e))
 }
@@ -2133,17 +1926,22 @@ fn create_support_ticket_scoped_with_env(
         "queued"
     };
 
+    let ticket_tenant_id = tenant_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("local-default");
     let mut ticket_code = generate_ticket_code();
     for attempt in 0..MAX_TICKET_CODE_RETRIES {
         let insert_res = retry_on_busy("insert_local_support_ticket", || {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
             tx.execute(
                 "INSERT INTO local_support_tickets
-                    (id, ticket_code, install_id, channel, category, title, description, contact_email, screenshot_sha256, diagnostics_json, status, admin_replies_json, sync_status, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'submitted', '[]', ?11, ?12, ?12)",
+                    (id, ticket_code, tenant_id, install_id, channel, category, title, description, contact_email, screenshot_sha256, diagnostics_json, status, admin_replies_json, sync_status, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'submitted', '[]', ?12, ?13, ?13)",
                 params![
                     id,
                     ticket_code,
+                    ticket_tenant_id,
                     install_id,
                     channel,
                     category,
@@ -2208,8 +2006,9 @@ fn create_support_ticket_scoped_with_env(
     })
 }
 
-pub fn list_support_tickets(
+pub fn list_support_tickets_for_tenant(
     pool: &SqlitePool,
+    tenant_id: &str,
     limit: usize,
 ) -> Result<Vec<LocalSupportTicketDto>, SupportEdgeError> {
     let conn = pool
@@ -2219,13 +2018,14 @@ pub fn list_support_tickets(
         .prepare(
             "SELECT id, ticket_code, install_id, channel, category, title, description, contact_email, screenshot_sha256, diagnostics_json, status, admin_replies_json, sync_status, created_at, updated_at
              FROM local_support_tickets
+             WHERE tenant_id = ?1
              ORDER BY created_at DESC, rowid DESC
-             LIMIT ?1",
+             LIMIT ?2",
         )
         .map_err(|e| storage_err("support_ticket_list_prepare", e))?;
 
     let rows = stmt
-        .query_map(params![limit.clamp(1, 200) as i64], |r| {
+        .query_map(params![tenant_id, limit.clamp(1, 200) as i64], |r| {
             let diagnostics_raw: String = r.get(9)?;
             let replies_raw: String = r.get(11)?;
             let channel: String = r.get(3)?;
@@ -2273,6 +2073,13 @@ pub fn list_support_tickets(
         out.push(row.map_err(|e| storage_err("support_ticket_row_decode", e))?);
     }
     Ok(out)
+}
+
+pub fn list_support_tickets(
+    pool: &SqlitePool,
+    limit: usize,
+) -> Result<Vec<LocalSupportTicketDto>, SupportEdgeError> {
+    list_support_tickets_for_tenant(pool, "local-default", limit)
 }
 
 #[cfg(test)]
@@ -2357,5 +2164,41 @@ mod tests {
         let c_check = get_telemetry_preferences_for_tenant_with_env(&pool, "tenant-c", &env)
             .expect("tenant-c fallback");
         assert!(c_check.telemetry_enabled);
+    }
+
+    #[test]
+    fn unit_p1_a11_unified_secret_scrubbing_parity() {
+        let gh_pat = ["github", "_pat_", "11ABCDEFG0123456789abcdef"].concat();
+        let ghr_tok = ["ghr", "_9876543210ABCDEFabcdef"].concat();
+        let xoxb_tok = ["xoxb", "-123456-789012-abcdef"].concat();
+        let akia_tok = ["AKIA", "IOSFODNN7EXAMPLE"].concat();
+        let aiza_tok = ["AIza", "SyDaGm0123456789abcd"].concat();
+        let bearer_tok = ["Bearer ", "tok_live_secret_987654"].concat();
+        let sample = format!(
+            "x-api-key: topsecret-key-999\n{gh_pat}\n{ghr_tok}\n{xoxb_tok}\n{akia_tok}\n{aiza_tok}\n{bearer_tok}\nalice@example.com"
+        );
+        let client = scrub_zero_pii(&sample);
+        let (server, server_count) = crate::routes::telemetry_pii::scrub_server_pii(&sample);
+        assert_eq!(
+            client.scrubbed, server,
+            "client and server scrubbers must share canonical redaction"
+        );
+        assert_eq!(client.redaction_count, server_count);
+        for secret in [
+            "topsecret-key-999",
+            &gh_pat,
+            &ghr_tok,
+            &xoxb_tok,
+            &akia_tok,
+            &aiza_tok,
+            "tok_live_secret_987654",
+            "alice@example.com",
+        ] {
+            assert!(
+                !client.scrubbed.contains(secret),
+                "secret leaked: {secret} in {}",
+                client.scrubbed
+            );
+        }
     }
 }

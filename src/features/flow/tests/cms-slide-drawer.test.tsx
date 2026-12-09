@@ -510,15 +510,17 @@ describe("Story 06.2 — Slide-Over CMS Drawer, MessageChannel & Zero-Fetch SDK"
         />
       );
 
-      // Wide (>=740px): Full telemetry pill + Export + Save text
+      // Wide (>=740px): Undo/Redo/Save visible on Stage Bar with telemetry in Save tooltip (no visible pb pill or duplicate Export)
       const group = screen.getByTestId("toolbar-cms-actions");
       expect(group.getAttribute("data-density")).toBe("wide");
-      expect(screen.getByTestId("toolbar-export-btn")).toBeTruthy();
-      expect(screen.getByTestId("cms-telemetry-rev")).toBeTruthy();
-      expect(screen.getByTestId("cms-save-btn").getAttribute("data-dirty")).toBe("true");
+      expect(screen.queryByTestId("toolbar-export-btn")).toBeNull();
+      expect(screen.queryByTestId("cms-telemetry-rev")).toBeNull();
+      const saveBtnWide = screen.getByTestId("cms-save-btn");
+      expect(saveBtnWide.getAttribute("data-dirty")).toBe("true");
+      expect(saveBtnWide.getAttribute("title")).toContain("3");
       expect(group.querySelectorAll('[data-icon-fallback="true"]').length).toBe(0);
 
-      // Medium (560px): Export collapses to overflow, CMS rev/Undo/Redo/Save remain on Line 1
+      // Medium (560px): Overflow & CMS Undo/Redo/Save remain on Stage Bar
       observedWidth = 560;
       await act(async () => {
         roCallbacks.forEach((fn) => fn());

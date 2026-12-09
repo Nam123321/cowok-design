@@ -32,12 +32,16 @@ const AGENT_FLOW_ARCHITECT: &str =
 const AGENT_BRAND_STYLIST: &str =
     include_str!("../../../packages/design-craft/agents/brand-stylist.md");
 const AGENT_UI_CRAFTER: &str = include_str!("../../../packages/design-craft/agents/ui-crafter.md");
+const AGENT_CREATIVE_MOTION: &str =
+    include_str!("../../../packages/design-craft/agents/creative-motion-agent.md");
 const AGENT_DESIGN_AUDITOR: &str =
     include_str!("../../../packages/design-craft/agents/design-auditor.md");
 const MCP_INSTRUCTIONS_MD: &str =
     include_str!("../../../packages/design-craft/mcp/instructions.md");
 const GEMINI_EXT_JSON: &str = include_str!("../../../packages/design-craft/gemini-extension.json");
 const GEMINI_EXT_MD: &str = include_str!("../../../packages/design-craft/GEMINI.md");
+const EMBEDDED_LESSONS_INDEX_JSON: &str =
+    include_str!("../../../packages/design-craft/lessons/index.json");
 
 pub const AGENTS_MD_BEGIN_MARKER: &str = "<!-- BEGIN COWOK-DESIGN-PACK -->";
 pub const AGENTS_MD_END_MARKER: &str = "<!-- END COWOK-DESIGN-PACK -->";
@@ -124,6 +128,10 @@ impl PluginHostTarget {
             Self::Cursor => HostClientId::Cursor,
         }
     }
+
+    pub fn json_servers_container_key(&self) -> &'static str {
+        self.mcp_host_client_id().json_servers_container_key()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,6 +142,13 @@ pub struct CanonicalMcpToolEntry {
     pub mcp_callable: bool,
     pub locked_human_only: bool,
     pub description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanonicalSkillEntry {
+    pub id: String,
+    pub category: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,9 +168,13 @@ pub struct UniversalPluginPackManifest {
     pub human_only_tools: Vec<String>,
     #[serde(default)]
     pub de_tools: Vec<String>,
+    #[serde(default)]
+    pub qc_audit_tools: Vec<String>,
     pub mcp_tools: Vec<CanonicalMcpToolEntry>,
     pub agents: Vec<String>,
     pub skill_ids: Vec<String>,
+    #[serde(default)]
+    pub skills: Vec<CanonicalSkillEntry>,
     pub security_invariants: Vec<String>,
 }
 
@@ -258,7 +277,7 @@ impl From<TrustBoundaryError> for PluginPackError {
 }
 
 /// Loads and validates the compiled-in canonical Universal Plugin Pack manifest,
-/// cross-checking all 7 built-in craft skills, 7 DE tools, 4 immutable `HUMAN_ONLY` locks,
+/// cross-checking all 24 built-in craft skills, 11 DE + 7 QC tools, 4 immutable `HUMAN_ONLY` locks,
 /// and `cowok_submit_feedback` exposure.
 pub fn load_canonical_manifest() -> Result<UniversalPluginPackManifest, PluginPackError> {
     let mut manifest: UniversalPluginPackManifest =
@@ -271,6 +290,16 @@ pub fn load_canonical_manifest() -> Result<UniversalPluginPackManifest, PluginPa
             .skills()
             .iter()
             .map(|s| s.id.clone())
+            .collect();
+    }
+    if manifest.skills.is_empty() {
+        manifest.skills = embedded_skills
+            .skills()
+            .iter()
+            .map(|s| CanonicalSkillEntry {
+                id: s.id.clone(),
+                category: s.family.clone(),
+            })
             .collect();
     }
     if manifest.de_tools.is_empty() {
@@ -369,9 +398,10 @@ pub fn validate_canonical_manifest(
 
     let embedded_skills = EmbeddedBuiltinSkillsRegistry::load();
     if manifest.skill_ids.len() < embedded_skills.skills().len() {
-        return Err(PluginPackError::InvalidCanonicalManifest(
-            "canonical manifest must include all 7 embedded craft skills".to_string(),
-        ));
+        return Err(PluginPackError::InvalidCanonicalManifest(format!(
+            "canonical manifest must include all {} embedded craft skills",
+            embedded_skills.skills().len()
+        )));
     }
     Ok(())
 }
@@ -762,6 +792,7 @@ fn emit_pack_craft_extras(
         GEMINI_EXT_MD.as_bytes(),
     )?);
 
+    let mut emitted_lessons_index = false;
     let craft_src = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
@@ -777,7 +808,10 @@ fn emit_pack_craft_extras(
                     .by_ref()
                     .flatten()
                     .map(|e| e.path())
-                    .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("md"))
+                    .filter(|p| {
+                        let ext = p.extension().and_then(|x| x.to_str());
+                        ext == Some("md") || (sub_dir == "lessons" && ext == Some("json"))
+                    })
                     .collect();
                 paths.sort();
                 for path in paths {
@@ -792,6 +826,9 @@ fn emit_pack_craft_extras(
                         .file_name()
                         .and_then(|n| n.to_str())
                         .unwrap_or("asset.md");
+                    if sub_dir == "lessons" && fname == "index.json" {
+                        emitted_lessons_index = true;
+                    }
                     let bytes = fs::read(&path)
                         .map_err(|e| PluginPackError::Io(format!("read pack asset: {e}")))?;
                     let target_rel = rel_with_base(&format!("{sub_dir}/{fname}"));
@@ -804,6 +841,13 @@ fn emit_pack_craft_extras(
             }
         }
     }
+    if !emitted_lessons_index {
+        files_written.push(write_static_pack_file(
+            canon_install_root,
+            &rel_with_base("lessons/index.json"),
+            EMBEDDED_LESSONS_INDEX_JSON.as_bytes(),
+        )?);
+    }
     Ok(())
 }
 
@@ -812,10 +856,11 @@ fn emit_embedded_agents(
     agents_prefix: &str,
     files_written: &mut Vec<EmittedFileReceipt>,
 ) -> Result<(), PluginPackError> {
-    let agents: [(&str, &str); 5] = [
+    let agents: [(&str, &str); 6] = [
         ("design-orchestrator.md", AGENT_DESIGN_ORCHESTRATOR),
         ("flow-architect.md", AGENT_FLOW_ARCHITECT),
         ("brand-stylist.md", AGENT_BRAND_STYLIST),
+        ("creative-motion-agent.md", AGENT_CREATIVE_MOTION),
         ("ui-crafter.md", AGENT_UI_CRAFTER),
         ("design-auditor.md", AGENT_DESIGN_AUDITOR),
     ];
@@ -986,7 +1031,7 @@ fn write_merged_json_manifest(
         }
     }
 
-    let managed_keys: [&str; 15] = [
+    let managed_keys: [&str; 16] = [
         "schemaVersion",
         "packId",
         "name",
@@ -998,6 +1043,7 @@ fn write_merged_json_manifest(
         "agentsDir",
         "skillIds",
         "deTools",
+        "qcAuditTools",
         "agents",
         "feedbackTool",
         "humanOnlyTools",
@@ -1040,6 +1086,7 @@ fn write_merged_json_manifest(
     }
     root_map.insert("skillIds".to_string(), json!(manifest.skill_ids));
     root_map.insert("deTools".to_string(), json!(manifest.de_tools));
+    root_map.insert("qcAuditTools".to_string(), json!(manifest.qc_audit_tools));
     root_map.insert("agents".to_string(), json!(manifest.agents));
     root_map.insert(
         "feedbackTool".to_string(),
@@ -1102,6 +1149,8 @@ fn write_merged_json_mcp_config(
     let target = canon_install_root.join(&rel);
     let existing = read_existing_utf8_nofollow(&target)?;
     let existing_raw = existing.as_deref().unwrap_or("");
+    let client_id = host.mcp_host_client_id();
+    let container_key = host.json_servers_container_key();
 
     let mut had_managed_entry = false;
     let mut preserved_keys_count = 0usize;
@@ -1122,11 +1171,11 @@ fn write_merged_json_mcp_config(
                     reason: "root JSON config must be an object".to_string(),
                 })?;
         for (k, _) in root_obj {
-            if k != "mcpServers" {
+            if k != container_key {
                 preserved_keys_count += 1;
             }
         }
-        if let Some(servers) = root_obj.get("mcpServers").and_then(Value::as_object) {
+        if let Some(servers) = root_obj.get(container_key).and_then(Value::as_object) {
             for (srv_key, srv_val) in servers {
                 if srv_key == COWOK_SERVER_KEY {
                     had_managed_entry = true;
@@ -1147,7 +1196,7 @@ fn write_merged_json_mcp_config(
 
     let base_merged = merge_json_host_config(
         existing_raw,
-        host.mcp_host_client_id(),
+        client_id,
         command_str,
         &manifest.mcp_args,
         &manifest.default_daemon_url,
@@ -1166,7 +1215,7 @@ fn write_merged_json_mcp_config(
     })?;
 
     if let Some(entry_obj) = root_val
-        .get_mut("mcpServers")
+        .get_mut(container_key)
         .and_then(Value::as_object_mut)
         .and_then(|s| s.get_mut(COWOK_SERVER_KEY))
         .and_then(Value::as_object_mut)
@@ -1663,8 +1712,12 @@ fn render_codex_agents_md_block(
         .collect::<Vec<_>>()
         .join("\n");
     format!(
-        "{AGENTS_MD_BEGIN_MARKER}\n## Cowok Design — Universal Multi-Harness Pack (Codex CLI)\n\n- **Pack ID:** `{}` (`v{}`)\n- **Telemetry Channel:** `codex`\n- **MCP Server:** `[mcp_servers.cowok_design]` (`stdio`)\n- **Workspace Root:** `{safe_workspace}`\n- **Feedback Tool:** `{}` (`mcpCallable: true`, Zero-PII scrubbed)\n- **7 Rust DE Tools:** {de_tools_list}\n\n### Embedded Craft Skills (7)\n{skills_list}\n\n### Immutable HUMAN_ONLY Gates (Never Bypassed via MCP)\n{human_only_list}\n{AGENTS_MD_END_MARKER}",
-        manifest.pack_id, manifest.version, manifest.feedback_tool_name
+        "{AGENTS_MD_BEGIN_MARKER}\n## Cowok Design — Universal Multi-Harness Pack (Codex CLI)\n\n- **Pack ID:** `{}` (`v{}`)\n- **Telemetry Channel:** `codex`\n- **MCP Server:** `[mcp_servers.cowok_design]` (`stdio`)\n- **Workspace Root:** `{safe_workspace}`\n- **Feedback Tool:** `{}` (`mcpCallable: true`, Zero-PII scrubbed)\n- **{} Rust DE Tools:** {de_tools_list}\n\n### Embedded Craft Skills ({})\n{skills_list}\n\n### Immutable HUMAN_ONLY Gates (Never Bypassed via MCP)\n{human_only_list}\n{AGENTS_MD_END_MARKER}",
+        manifest.pack_id,
+        manifest.version,
+        manifest.feedback_tool_name,
+        manifest.de_tools.len(),
+        manifest.skill_ids.len()
     )
 }
 
@@ -1686,12 +1739,14 @@ fn render_cursor_craft_rule_mdc(
         .collect::<Vec<_>>()
         .join("\n");
     format!(
-        "---\ndescription: Cowok Design Universal Multi-Harness Design-Craft & MCP Rule\nalwaysApply: true\ntelemetryChannel: cursor\npackId: {}\npackVersion: {}\nfeedbackTool: {}\n---\n\n# Cowok Design Craft Operating Rules (Cursor)\n\n- **MCP Server:** `cowok-design` (`stdio` via `.cursor/mcp.json`, channel `cursor`)\n- **Feedback Tool:** Invoke `{}` (`mcpCallable: true`) to submit Zero-PII support tickets or template requests.\n- **7 Rust DE Tools:** {}\n\n## Embedded Craft Skills (7)\n{}\n",
+        "---\ndescription: Cowok Design Universal Multi-Harness Design-Craft & MCP Rule\nalwaysApply: true\ntelemetryChannel: cursor\npackId: {}\npackVersion: {}\nfeedbackTool: {}\n---\n\n# Cowok Design Craft Operating Rules (Cursor)\n\n- **MCP Server:** `cowok-design` (`stdio` via `.cursor/mcp.json`, channel `cursor`)\n- **Feedback Tool:** Invoke `{}` (`mcpCallable: true`) to submit Zero-PII support tickets or template requests.\n- **{} Rust DE Tools:** {}\n\n## Embedded Craft Skills ({})\n{}\n",
         manifest.pack_id,
         manifest.version,
         manifest.feedback_tool_name,
         manifest.feedback_tool_name,
+        manifest.de_tools.len(),
         manifest.de_tools.join(", "),
+        skills_registry.skills().len(),
         skills_summary
     )
 }

@@ -3,6 +3,11 @@ name: guard-edge-cases
 version: 3.0.0
 category: craft
 description: Enforces DAG leaf closure, overlay separation, >=4 SubStates, and 6 UX/Data FMEA classes (E1..E6) across flows and screens.
+primary_goal: Enforce DAG leaf closure, overlay separation, 4 UI states, and 6 UX/data edge-case classes.
+deliverable_kinds: [all]
+tags: [edge-case, fmea, empty, loading, error, overlay, closure, states, trạng thái, ngoại lệ]
+positive_triggers: [edge case, empty state, loading state, error state, fmea, trang thai]
+anti_triggers: [brand moodboard, pitch deck]
 risk_tier: 2
 ---
 

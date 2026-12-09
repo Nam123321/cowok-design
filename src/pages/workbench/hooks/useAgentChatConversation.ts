@@ -19,6 +19,7 @@ import {
   type SendSdiCompileParams,
 } from "@/features/flow/utils/agent-chat-actions";
 import type { NodeSubSessionItem } from "../types";
+import { waitForPendingSessionCreation } from "./useWorkbenchProjectCreation";
 import {
   changeDecisionModelSelection,
   createRandomMsgSuffix,
@@ -70,11 +71,31 @@ function usePrefillChatPromptListener(setInputValue: (val: string) => void) {
   }, [setInputValue]);
 }
 
+function appendHydratedVaultMessages(
+  sessionKey: string,
+  messages: Array<{ id: string; role: string; proseMarkdown: string; createdAt: number; seqNo: number; vaultReceipt?: ChatMessage["vaultReceipt"] }>,
+  formatTime: (v: number) => string
+): void {
+  for (const m of messages) {
+    sharedChatStore.appendMessage(sessionKey, {
+      id: m.id,
+      sender: m.role === "user" ? "human" : "agent",
+      text: m.proseMarkdown,
+      timestamp: formatTime(m.createdAt),
+      createdAtMs: m.createdAt,
+      projectSeq: m.seqNo,
+      vaultReceipt: m.vaultReceipt ?? null,
+    });
+  }
+}
+
 function useSessionVaultHydration(
   activeSessionId: string | undefined,
   sessionKey: string,
   formatTime: (v: number) => string
 ) {
+  const hydrationErrorRef = useRef<string | null>(null);
+
   useEffect(() => {
     const sid = activeSessionId?.trim();
     if (!sid || typeof window === "undefined") return;
@@ -85,20 +106,29 @@ function useSessionVaultHydration(
 
   useEffect(() => {
     if (!activeSessionId) return;
-    let active = true;
-    void apiChatVault
-      .getMessages(activeSessionId)
-      .then((res) => {
-        if (!active) return;
-        for (const m of res.messages) {
-          sharedChatStore.appendMessage(sessionKey, {
-            id: m.id, sender: m.role === "user" ? "human" : "agent", text: m.proseMarkdown,
-            timestamp: formatTime(m.createdAt), createdAtMs: m.createdAt, projectSeq: m.seqNo, vaultReceipt: m.vaultReceipt ?? null,
-          });
+    const sid = activeSessionId;
+    let cancelled = false;
+    async function hydrateVaultMessages() {
+      let messagesPromise: ReturnType<typeof apiChatVault.getMessages> | null = null;
+      try {
+        await waitForPendingSessionCreation(sid);
+        if (cancelled) return;
+        messagesPromise = apiChatVault.getMessages(sid);
+        const res = await messagesPromise;
+        if (!cancelled && res) {
+          hydrationErrorRef.current = null;
+          appendHydratedVaultMessages(sessionKey, res.messages, formatTime);
         }
-      })
-      .catch(() => { /* ignore when offline or unprovisioned */ });
-    return () => { active = false; };
+      } catch (err) {
+        if (!cancelled) {
+          hydrationErrorRef.current = err instanceof Error ? err.message : "vault_hydrate_failed";
+        }
+      } finally {
+        messagesPromise = null;
+      }
+    }
+    void hydrateVaultMessages();
+    return () => { cancelled = true; };
   }, [activeSessionId, sessionKey, formatTime]);
 }
 

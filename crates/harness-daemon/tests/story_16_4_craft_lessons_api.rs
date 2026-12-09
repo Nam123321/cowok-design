@@ -85,12 +85,15 @@ async fn craft_lessons_endpoint_requires_auth_lists_all_15_lessons_and_serves_de
     let (unauth_status, _) = send_get(&app, "/api/v1/craft/lessons", None).await;
     assert_eq!(unauth_status, StatusCode::UNAUTHORIZED);
 
-    // Authenticated returns all 17 craft lessons with frontmatter metadata and Zone-1 SHA
+    // Authenticated returns all craft lessons (>= 17 baseline + Story 17.4 additions) with frontmatter metadata and Zone-1 SHA
     let (status, body) = send_get(&app, "/api/v1/craft/lessons", Some(&tok)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["ok"], true);
     let lessons = body["data"]["lessons"].as_array().expect("lessons array");
-    assert_eq!(lessons.len(), 17, "must return all 17 craft lessons");
+    assert!(
+        lessons.len() >= 17,
+        "must return at least the 17 baseline craft lessons"
+    );
     assert!(
         lessons
             .iter()

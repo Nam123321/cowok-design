@@ -24,5 +24,11 @@ When generating product showcases, storefronts, or landing pages, avoid the defa
 ## 3. Surface-Driven Color & Sustained Ambition
 - Derive palette, contrast, and texture from the subject's real materials and audience rather than defaulting to warm beige/terracotta or dark slate with neon purple glow.
 - Carry the same visual conviction and bespoke interactivity all the way to the footer instead of collapsing into generic 3-column card rows after screen one.
-## 4. Bền vững Thủ công tới Tận Chân trang (`R39, R40, R43, R45`)
-- Không chấp nhận "đầu voi đuôi chuột": chân trang (`<footer>`) phải giữ cùng đẳng cấp typography, độ tương phản và style liên kết (`a { color: ... }`, **R40**) như Hero trên cùng; không bỏ mặc liên kết thô, không cắt chữ vì `overflow: hidden` (**R39**), và không dùng câu chữ placeholder chung chung (**R43**).
+
+## 4. Sustained Craft Through the Footer (`R39`, `R40`, `R45`, `qc-anti-slop-linter`)
+- Never let quality collapse below the fold: the `<footer>` must preserve the same typographic hierarchy, surface contrast, and explicit link styling (`a { color: ... }`, **R40**) as the opening hero, avoid clipped labels under `overflow: hidden` (**R39**), keep sticky navigation/back-to-top ergonomics intact on long landings (**R45**), and emit zero generic placeholder copy (`qc-anti-slop-linter`).
+
+## 5. Art Direction Research, 3-Layer Kinetic Map & Composable Craft Recipes
+- **Break LLM Statistical Mode Collapse Before Coding:** Expand 3–4 project-adaptive aesthetic keywords, run 1–2 focused prior-art searches referencing `catalogs/reference-archetypes.json` (`inspirationSources`) when online or `de-catalog-lookup` (`reference-archetypes` + `craft-recipes`) offline, brainstorm 2–3 contrasting visual theses, and lock one `<= 40-line` Art Direction Contract inside `CRAFT_AND_INTERACTION.md`.
+- **3-Layer Kinetic Scene Map:** Explicitly plan autonomous **Environment / Backdrop** motion (subtle fluid perspective waves, aerial haze drift, tactile grain), **Focal Subject** scale/restraint, and **Interactive Surface** physics separately so ambient scenes never accidentally render frozen.
+- **Composable Craft Recipes & Rejected Clichés:** Compose MIT idioms from `catalogs/craft-recipes.json` (anisotropic backlit crystal ridges instead of flat milky FBM haze; perspective-foreshortened multi-wave displacement + specular glint instead of 1px frozen sine strips) and ban `>= 3` project-specific clichés explicitly before writing code.

@@ -98,7 +98,10 @@ test.describe("Story 06.5: Button-Exhaustive AI Multi-Slide Deck Gen & ChartSpec
     await expect(slideTab).toBeVisible({ timeout: NAV_TIMEOUT_MS });
     await slideTab.click();
 
-    // 2. Open AI Deck CSV Generator modal via real toolbar trigger
+    // 2. Open AI Deck CSV Generator modal via compacted toolbar overflow trigger
+    const moreActionsBtn = page.getByTestId("toolbar-more-actions-btn");
+    await expect(moreActionsBtn).toBeVisible({ timeout: ACTION_TIMEOUT_MS });
+    await moreActionsBtn.click();
     const openDeckGenBtn = page.getByTestId("open-deck-csv-generator-btn");
     await expect(openDeckGenBtn).toBeVisible({ timeout: ACTION_TIMEOUT_MS });
     await expect(openDeckGenBtn).toBeEnabled();

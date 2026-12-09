@@ -214,6 +214,13 @@ pub fn validate_cas_magic_and_ext(
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             )
         }
+        "docx" if bytes.starts_with(b"PK\x03\x04") => {
+            validate_zip_archive_limits(bytes)?;
+            (
+                "docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        }
         "fig" if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"fig-kiwi") => {
             if bytes.starts_with(b"PK\x03\x04") {
                 validate_zip_archive_limits(bytes)?;

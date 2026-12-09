@@ -135,7 +135,7 @@ const PathAddressBar: React.FC<{
             onSubmitPath();
           }
         }}
-        placeholder={t("workbench.pickerPathPlaceholder", "~/Desktop/my-project hoặc /Users/...")}
+        placeholder={t("workbench.pickerPathPlaceholder", "~/workspace/my-project")}
         className="cowok-input"
         style={{ flex: 1, fontSize: "11px", fontFamily: "var(--font-mono)", padding: "4px 8px" }}
       />

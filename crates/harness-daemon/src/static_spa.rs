@@ -1,5 +1,5 @@
 // @story 12.1
-// @implements AC-01 (Embedded React 19 Workbench SPA Resolution & 7 Built-in Craft Skills + 7 DE Tools Registry)
+// @implements AC-01 (Embedded React 19 Workbench SPA Resolution & 24 Built-in Craft Skills + 7 DE Tools Registry)
 use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -16,20 +16,54 @@ use sha2::{Digest, Sha256};
 pub const EMBEDDED_DESIGN_CRAFT_PLUGIN_JSON: &str =
     include_str!("../../../packages/design-craft/plugin.json");
 
-const SKILL_FRAME_INTENT: &str =
-    include_str!("../../../packages/design-craft/skills/frame-intent/SKILL.md");
-const SKILL_MAP_USERFLOW: &str =
-    include_str!("../../../packages/design-craft/skills/map-userflow/SKILL.md");
-const SKILL_DIRECT_BRAND_STYLE: &str =
-    include_str!("../../../packages/design-craft/skills/direct-brand-style/SKILL.md");
+const SKILL_ARCHIFY_DIAGRAM: &str =
+    include_str!("../../../packages/design-craft/skills/archify-diagram/SKILL.md");
+const SKILL_BUSINESS_REQUIREMENTS_DISTILLER: &str =
+    include_str!("../../../packages/design-craft/skills/business-requirements-distiller/SKILL.md");
 const SKILL_CRAFT_SCREEN: &str =
     include_str!("../../../packages/design-craft/skills/craft-screen/SKILL.md");
+const SKILL_CREATIVE_DIRECTION: &str =
+    include_str!("../../../packages/design-craft/skills/creative-direction/SKILL.md");
+const SKILL_DASHBOARD_UX: &str =
+    include_str!("../../../packages/design-craft/skills/dashboard-ux/SKILL.md");
+const SKILL_DATA_VIZ_STORYTELLER: &str =
+    include_str!("../../../packages/design-craft/skills/data-viz-storyteller/SKILL.md");
+const SKILL_DIRECT_BRAND_STYLE: &str =
+    include_str!("../../../packages/design-craft/skills/direct-brand-style/SKILL.md");
+const SKILL_FRAME_INTENT: &str =
+    include_str!("../../../packages/design-craft/skills/frame-intent/SKILL.md");
+const SKILL_GUARD_EDGE_CASES: &str =
+    include_str!("../../../packages/design-craft/skills/guard-edge-cases/SKILL.md");
+const SKILL_IMPECCABLE_POLISH: &str =
+    include_str!("../../../packages/design-craft/skills/impeccable-polish/SKILL.md");
+const SKILL_MAP_USERFLOW: &str =
+    include_str!("../../../packages/design-craft/skills/map-userflow/SKILL.md");
+const SKILL_OKLCH_PALETTE: &str =
+    include_str!("../../../packages/design-craft/skills/oklch-palette/SKILL.md");
+const SKILL_PARAMETRIC_MOTION_CHOREOGRAPHY: &str =
+    include_str!("../../../packages/design-craft/skills/parametric-motion-choreography/SKILL.md");
+const SKILL_REFERENCE_DESIGN_CONTRACT: &str =
+    include_str!("../../../packages/design-craft/skills/reference-design-contract/SKILL.md");
+const SKILL_RESPONSIVE_AND_A11Y_CRAFT: &str =
+    include_str!("../../../packages/design-craft/skills/responsive-and-a11y-craft/SKILL.md");
+const SKILL_SELF_HEALING_EVAL_GATE: &str =
+    include_str!("../../../packages/design-craft/skills/self-healing-eval-gate/SKILL.md");
+const SKILL_SIMULATE_USER: &str =
+    include_str!("../../../packages/design-craft/skills/simulate-user/SKILL.md");
+const SKILL_SKETCH_MONOCHROME: &str =
+    include_str!("../../../packages/design-craft/skills/sketch-monochrome/SKILL.md");
+const SKILL_STAGESHOW_SLIDE: &str =
+    include_str!("../../../packages/design-craft/skills/stageshow-slide/SKILL.md");
+const SKILL_SURFACE_SHADER_FX: &str =
+    include_str!("../../../packages/design-craft/skills/surface-shader-fx/SKILL.md");
+const SKILL_SURFACE_UNKNOWNS: &str =
+    include_str!("../../../packages/design-craft/skills/surface-unknowns/SKILL.md");
+const SKILL_TYPOGRAPHY: &str =
+    include_str!("../../../packages/design-craft/skills/typography/SKILL.md");
+const SKILL_UX_MICROCOPY_AND_I18N: &str =
+    include_str!("../../../packages/design-craft/skills/ux-microcopy-and-i18n/SKILL.md");
 const SKILL_VERIFY_HANDOFF: &str =
     include_str!("../../../packages/design-craft/skills/verify-handoff/SKILL.md");
-const SKILL_CRAFT_IMPECCABLE: &str =
-    include_str!("../../../packages/design-craft/skills/impeccable-polish/SKILL.md");
-const SKILL_DOMAIN_BUSINESS: &str =
-    include_str!("../../../packages/design-craft/skills/business-requirements-distiller/SKILL.md");
 
 const MAX_STATIC_ASSET_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -57,7 +91,7 @@ pub const EMBEDDED_WORKBENCH_SHELL_HTML: &str = r#"<!DOCTYPE html>
     <div id="root" data-cowok-standalone="true" data-api-base="/api">
       <main>
         <h1>cowok-design Standalone Local Workbench</h1>
-        <p>Loopback Axum daemon active with standalone <code>/api/* -&gt; /api/v1/*</code> parity alias, 7 built-in craft skill families, and 7 Rust DE tools.</p>
+        <p>Loopback Axum daemon active with standalone <code>/api/* -&gt; /api/v1/*</code> parity alias, 24 built-in craft skill families, and 7 Rust DE tools.</p>
         <ul>
           <li>Health endpoint: <code>GET /api/health</code></li>
           <li>CLI Doctor matrix: <code>GET /api/doctor/cli-matrix</code></li>
@@ -97,21 +131,58 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 impl EmbeddedBuiltinSkillsRegistry {
-    /// Loads the compiled-in 7 Built-in Craft Skills families + 7 Rust DE tools with
+    /// Loads the compiled-in 24 Built-in Craft Skills families + 7 Rust DE tools with
     /// deterministic SHA-256 digests and zero filesystem I/O.
     pub fn load() -> Self {
-        let raw_entries: [(&str, &str, &'static str); 7] = [
+        let raw_entries: [(&str, &str, &'static str); 24] = [
             ("frame-intent", "core", SKILL_FRAME_INTENT),
             ("map-userflow", "core", SKILL_MAP_USERFLOW),
             ("direct-brand-style", "core", SKILL_DIRECT_BRAND_STYLE),
             ("craft-screen", "core", SKILL_CRAFT_SCREEN),
             ("verify-handoff", "core", SKILL_VERIFY_HANDOFF),
-            ("impeccable-polish", "craft", SKILL_CRAFT_IMPECCABLE),
             (
                 "business-requirements-distiller",
                 "domain",
-                SKILL_DOMAIN_BUSINESS,
+                SKILL_BUSINESS_REQUIREMENTS_DISTILLER,
             ),
+            ("data-viz-storyteller", "domain", SKILL_DATA_VIZ_STORYTELLER),
+            (
+                "responsive-and-a11y-craft",
+                "domain",
+                SKILL_RESPONSIVE_AND_A11Y_CRAFT,
+            ),
+            ("simulate-user", "domain", SKILL_SIMULATE_USER),
+            ("surface-unknowns", "domain", SKILL_SURFACE_UNKNOWNS),
+            (
+                "ux-microcopy-and-i18n",
+                "domain",
+                SKILL_UX_MICROCOPY_AND_I18N,
+            ),
+            ("archify-diagram", "craft", SKILL_ARCHIFY_DIAGRAM),
+            ("creative-direction", "craft", SKILL_CREATIVE_DIRECTION),
+            ("dashboard-ux", "craft", SKILL_DASHBOARD_UX),
+            ("guard-edge-cases", "craft", SKILL_GUARD_EDGE_CASES),
+            ("impeccable-polish", "craft", SKILL_IMPECCABLE_POLISH),
+            ("oklch-palette", "craft", SKILL_OKLCH_PALETTE),
+            (
+                "parametric-motion-choreography",
+                "craft",
+                SKILL_PARAMETRIC_MOTION_CHOREOGRAPHY,
+            ),
+            (
+                "reference-design-contract",
+                "craft",
+                SKILL_REFERENCE_DESIGN_CONTRACT,
+            ),
+            (
+                "self-healing-eval-gate",
+                "craft",
+                SKILL_SELF_HEALING_EVAL_GATE,
+            ),
+            ("sketch-monochrome", "craft", SKILL_SKETCH_MONOCHROME),
+            ("stageshow-slide", "craft", SKILL_STAGESHOW_SLIDE),
+            ("surface-shader-fx", "craft", SKILL_SURFACE_SHADER_FX),
+            ("typography", "craft", SKILL_TYPOGRAPHY),
         ];
 
         let skills = raw_entries

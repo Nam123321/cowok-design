@@ -40,8 +40,8 @@ pub use byok_gateway::{
 };
 pub use byos_profiles::{
     canonical_byos_flagship_provider_id, default_isolation_mode_for_provider,
-    ensure_safe_profile_dir, ensure_safe_profile_dir_for_tenant, extract_safe_oauth_url,
-    format_scoped_login_command, format_scoped_login_command_for_tenant,
+    ensure_default_tenant_profile_dir, ensure_safe_profile_dir, ensure_safe_profile_dir_for_tenant,
+    extract_safe_oauth_url, format_scoped_login_command, format_scoped_login_command_for_tenant,
     is_allowed_official_installer_url, resolve_provider_profile_dir,
     resolve_provider_profile_dir_for_tenant, runtime_profile_env_override,
     runtime_profile_env_override_for_tenant, slugify_account_label_to_profile_key,

@@ -294,6 +294,13 @@ export const WAVE_D_ROUTES: RouteEntry[] = [
     (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/specs/execute-sync`
   ),
 
+  // Story 17.4 — Deterministic Motion Compiler
+  entryDynamic(
+    "POST",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/motion\/compile$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/motion/compile`
+  ),
+
   // Story 17.3 — Brand Binary Ingest, Spec-Compiled Constraints (R31..R36) & Design Waivers
   entryDynamic(
     "POST",
@@ -315,5 +322,114 @@ export const WAVE_D_ROUTES: RouteEntry[] = [
     "POST",
     /^\/api\/(?:v1\/)?projects\/([^/]+)\/waivers$/,
     (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/waivers`
+  ),
+
+  // Story 17.8 — Conditional Live 3D Proxy, Detection & Verification
+  entryDynamic(
+    "POST",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/screens\/([^/]+)\/detect-3d$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/screens/${safeEncodeSegment(m[2])}/detect-3d`
+  ),
+  entryDynamic(
+    "POST",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/screens\/([^/]+)\/live-preview\/start$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/screens/${safeEncodeSegment(m[2])}/live-preview/start`
+  ),
+  entryDynamic(
+    "DELETE",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/screens\/([^/]+)\/live-preview\/stop$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/screens/${safeEncodeSegment(m[2])}/live-preview/stop`
+  ),
+  entryDynamic(
+    "POST",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/screens\/([^/]+)\/verify-live$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/screens/${safeEncodeSegment(m[2])}/verify-live`
+  ),
+
+  // Story 17.9 — 2-Tier Deliverable Capsules, .docx Intake & 3-Tier Pattern Library
+  entryDynamic(
+    "GET",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/deliverables$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/deliverables`
+  ),
+  entryDynamic(
+    "POST",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/deliverables$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/deliverables`
+  ),
+  entryDynamic(
+    "GET",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/deliverables\/([^/]+)\/specs\/([^/]+)$/,
+    (m) =>
+      `/api/v1/projects/${safeEncodeSegment(m[1])}/deliverables/${safeEncodeSegment(m[2])}/specs/${safeEncodeSegment(m[3])}`
+  ),
+  entryDynamic(
+    "PUT",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/deliverables\/([^/]+)\/specs\/([^/]+)$/,
+    (m) =>
+      `/api/v1/projects/${safeEncodeSegment(m[1])}/deliverables/${safeEncodeSegment(m[2])}/specs/${safeEncodeSegment(m[3])}`
+  ),
+  entryDynamic(
+    "POST",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/deliverables\/([^/]+)\/sync-blueprint$/,
+    (m) =>
+      `/api/v1/projects/${safeEncodeSegment(m[1])}/deliverables/${safeEncodeSegment(m[2])}/sync-blueprint`
+  ),
+  entryDynamic(
+    "GET",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/patterns$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/patterns`
+  ),
+  entryDynamic(
+    "POST",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/patterns\/collect$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/patterns/collect`
+  ),
+  entryDynamic(
+    "POST",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/patterns\/promote$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/patterns/promote`
+  ),
+  entryDynamic(
+    "POST",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/patterns\/demote$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/patterns/demote`
+  ),
+  entry(
+    "POST",
+    /^\/api\/(?:v1\/)?materials\/docx-intake$/,
+    "/api/v1/materials/docx-intake"
+  ),
+
+  // Story 17.5 — Prep Lab Assets, Choreography Timeline & 5+3 <cowok-*> FX Export
+  entryDynamic(
+    "GET",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/prep-lab\/assets$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/prep-lab/assets`
+  ),
+  entryDynamic(
+    "POST",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/prep-lab\/assets$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/prep-lab/assets`
+  ),
+  entryDynamic(
+    "GET",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/prep-lab\/assets\/([^/]+)\/content$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/prep-lab/assets/${safeEncodeSegment(m[2])}/content`
+  ),
+  entryDynamic(
+    "GET",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/choreography\/timeline$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/choreography/timeline`
+  ),
+  entryDynamic(
+    "POST",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/choreography\/timeline$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/choreography/timeline`
+  ),
+  entryDynamic(
+    "POST",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/export\/fx-package$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/export/fx-package`
   ),
 ];

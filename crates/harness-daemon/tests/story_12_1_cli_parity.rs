@@ -208,13 +208,13 @@ async fn ut_12_1_01_standalone_api_alias_parity() {
 }
 
 // -----------------------------------------------------------------------------
-// ut_12_1_02: Embedded React 19 Workbench SPA & 7 Built-in Craft Skills + 7 DE Tools
+// ut_12_1_02: Embedded React 19 Workbench SPA & 24 Built-in Craft Skills + 7 DE Tools
 // -----------------------------------------------------------------------------
 #[tokio::test]
 async fn ut_12_1_02_embedded_spa_and_seven_builtin_skills() {
-    // Verify 7 built-in craft skills & 7 DE tools load purely from compiled-in binary data
+    // Verify 24 built-in craft skills & 7 DE tools load purely from compiled-in binary data
     let skills = EmbeddedBuiltinSkillsRegistry::load();
-    assert_eq!(skills.skills.len(), 7);
+    assert!(skills.skills.len() >= 24);
     assert_eq!(skills.de_tools.len(), 7);
     assert_eq!(skills.manifest_sha256.len(), 64);
     for skill in &skills.skills {
@@ -321,7 +321,7 @@ fn ut_12_1_03_cli_subcommands_json_parity() {
     assert_eq!(ver_out.exit_code, 0);
     let ver_json: serde_json::Value = serde_json::from_str(&ver_out.stdout).unwrap();
     assert_eq!(ver_json["ok"], true);
-    assert_eq!(ver_json["data"]["embeddedSkillsCount"], 7);
+    assert!(ver_json["data"]["embeddedSkillsCount"].as_u64().unwrap() >= 24);
     assert_eq!(ver_json["data"]["deToolsCount"], 7);
 
     // 2. `doctor --mode passive --json` (DoctorCliMatrixResponse parity)

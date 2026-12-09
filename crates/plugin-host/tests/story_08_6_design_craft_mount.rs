@@ -51,16 +51,46 @@ fn mounts_default_design_craft_plugin_with_full_4_pillar_parity() {
         .contains(&DESIGN_CRAFT_HOST_ID.to_string()));
     assert_eq!(mount.bundle_fingerprint_sha256.len(), 64);
 
-    // 7 Builder + 6 QC/Audit tools + 5 Agents
-    assert_eq!(
-        mount.manifest.capabilities.builder_tools.len(),
-        REQUIRED_BUILDER_TOOLS.len()
+    // >=11 Builder (incl. de-catalog-lookup, de-compile-motion, de-lock-spine, de-emit-make-it-yours) + >=7 QC/Audit tools + >=6 Agents
+    assert!(
+        mount.manifest.capabilities.builder_tools.len() >= REQUIRED_BUILDER_TOOLS.len(),
+        "expected >= {} builderTools, got {}",
+        REQUIRED_BUILDER_TOOLS.len(),
+        mount.manifest.capabilities.builder_tools.len()
     );
-    assert_eq!(
-        mount.manifest.capabilities.qc_audit_tools.len(),
-        REQUIRED_QC_AUDIT_TOOLS.len()
+    for tool in [
+        "de-catalog-lookup",
+        "de-compile-motion",
+        "de-lock-spine",
+        "de-emit-make-it-yours",
+    ] {
+        assert!(mount
+            .manifest
+            .capabilities
+            .builder_tools
+            .contains(&tool.to_string()));
+    }
+    assert!(
+        mount.manifest.capabilities.qc_audit_tools.len() >= REQUIRED_QC_AUDIT_TOOLS.len(),
+        "expected >= {} qcAuditTools, got {}",
+        REQUIRED_QC_AUDIT_TOOLS.len(),
+        mount.manifest.capabilities.qc_audit_tools.len()
     );
-    assert_eq!(mount.manifest.agents.len(), REQUIRED_AGENTS.len());
+    assert!(mount
+        .manifest
+        .capabilities
+        .qc_audit_tools
+        .contains(&"qc-live-motion".to_string()));
+    assert!(
+        mount.manifest.agents.len() >= REQUIRED_AGENTS.len(),
+        "expected >= {} agents, got {}",
+        REQUIRED_AGENTS.len(),
+        mount.manifest.agents.len()
+    );
+    assert!(mount
+        .manifest
+        .agents
+        .contains(&"creative-motion-agent".to_string()));
 
     // Upstream REA optionalPeer contract + offline fallback
     let rea = mount

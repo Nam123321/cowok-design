@@ -12,8 +12,10 @@ If any package is absent, do not emit unguarded runtime imports; declare the mis
 - Gate browser/WebGL mounting behind `typeof window !== 'undefined'` and `typeof WebGLRenderingContext !== 'undefined'`.
 - Wrap the 3D scene module in `React.lazy(() => import('./SceneCanvas'))` and `<Suspense fallback={<StaticScenePoster />}>`.
 
-## 3. WebGL Context Cap, DPR Lock & Context-Lost Recovery (`AC-04`, `BS-05`)
-- **Multi-Pane Tournament Cap:** Never mount more than `2` active `<Canvas>` WebGL contexts simultaneously across multi-pane views; background or inactive panes must render a static inline SVG/poster fallback.
+## 3. Industry-Standard WebGL Pooling, DPR Lock & Context-Lost Recovery (`AC-04`, `BS-05`)
+- **Single Shared Context (Preferred Industry Standard):** For multi-card galleries, bento grids, and hero + secondary views on generated sites, mount **one shared WebGL context** via `gl.setScissor()` / `gl.setViewport()` or React Three Fiber `<View>` portals (and render thumbnail cards as CSS/SVG `0`-context previews).
+- **Viewport Virtualization Fallback:** When independent contexts are unavoidable, virtualize active mounts with `IntersectionObserver` so off-screen canvases release or pause rendering, and run `detect-3d` / `serve-preview` before live verification.
+- **Non-Normative Internal Workbench Reference (`workbenchPaneReferenceBudget = 2`):** The value `2` is strictly a non-normative internal workbench pane reference budget for split-pane previews; it is NOT a normative site-wide cap when using a Single Shared WebGL Context (`setScissor` / R3F `<View>`).
 - **DPR Lock:** Clamp pixel ratio strictly to `<= 2` via `dpr={[1, 2]}` or `renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))`.
 - **Context Lost Listener:** Attach `canvas.addEventListener('webglcontextlost', handleLost)` where `handleLost` calls `event.preventDefault()` and switches React state to the static SVG fallback.
 - **`@media print` Fallback:** Hide the live `.webgl-canvas-shell` and show `.webgl-print-fallback` inside `@media print` with `animation: none !important; transition: none !important;`.

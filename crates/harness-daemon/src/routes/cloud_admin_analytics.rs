@@ -554,23 +554,7 @@ fn sanitize_host_client(raw: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
         .take(MAX_HOST_CLIENT_LEN)
         .collect();
-    if cleaned.is_empty() {
-        DEFAULT_HOST_CLIENT.to_string()
-    } else {
-        cleaned
-    }
-}
-
-#[allow(dead_code)]
-pub(crate) fn resolve_telemetry_host_client(headers: &HeaderMap, fallback: &str) -> String {
-    let raw = headers
-        .get("x-cowok-host-client")
-        .or_else(|| headers.get("x-mcp-host-client"))
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(fallback);
-    sanitize_host_client(raw)
+    cleaned
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -620,27 +604,6 @@ fn record_activity_rollup_sync(
         occurred_at_ms: Some(now_ms),
     };
     let _ = persist_activity_heartbeat(pool, &req);
-}
-
-#[allow(dead_code)]
-pub(crate) fn record_activity_rollup_for_tenant_nonblocking(
-    pool: &SqlitePool,
-    tenant_id: &str,
-    transaction_type: &'static str,
-    turns_count: i64,
-    latency_ms: i64,
-    had_error: bool,
-    host_client: &str,
-) {
-    spawn_activity_rollup_nonblocking(
-        pool,
-        Some(tenant_id.to_string()),
-        transaction_type,
-        turns_count,
-        latency_ms,
-        had_error,
-        host_client,
-    );
 }
 
 pub(crate) fn record_activity_rollup_nonblocking(

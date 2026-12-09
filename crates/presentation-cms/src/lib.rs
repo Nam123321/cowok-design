@@ -4,6 +4,7 @@ pub mod chart_normalizer;
 pub mod charts_2d;
 pub mod cms_patcher;
 pub mod deck_generator;
+pub mod docx_intake;
 pub mod protocol;
 pub mod tabular_intake;
 pub mod templates;
@@ -32,6 +33,11 @@ pub use deck_generator::{
     GeneratedSlideArtifact, GeneratedWordingSlot, SlideRewriteInput, SlideRewriteOutput,
     StageshowFramePreset, MAX_GENERATED_SLIDES, STAGESHOW_MAX_BULLET_WORDS,
     STAGESHOW_MAX_HEADLINE_WORDS, STAGESHOW_MAX_WORDS_PER_SLIDE, STAGESHOW_MIN_BULLET_WORDS,
+};
+pub use docx_intake::{
+    parse_docx_bytes, strip_raw_script_tags, DocxExtractedTable, DocxHeading, DocxIntakeError,
+    DocxIntakeResult, DocxSection, MAX_DOCX_ARCHIVE_ENTRIES, MAX_DOCX_COMPRESSED_BYTES,
+    MAX_DOCX_DOCUMENT_XML_BYTES,
 };
 
 pub use cms_patcher::{

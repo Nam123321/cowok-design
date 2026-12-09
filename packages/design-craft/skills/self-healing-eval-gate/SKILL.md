@@ -3,6 +3,11 @@ name: self-healing-eval-gate
 version: 2.0.0
 category: craft
 description: Runs 3-layer design evaluation (Hallmark Floor, Impeccable Audit, State Coverage) with bounded self-healing.
+primary_goal: Run bounded 3-layer design evaluation across hallmark floor, craft audit, and state coverage.
+deliverable_kinds: [all]
+tags: [eval, gate, audit, self-healing, qc, score, hallmark, verification, kiểm định, đánh giá]
+positive_triggers: [eval gate, self-healing, design audit, qc gate, kiem dinh]
+anti_triggers: [moodboard, ideation]
 risk_tier: 2
 ---
 

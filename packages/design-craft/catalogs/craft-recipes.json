@@ -1,0 +1,95 @@
+{
+  "schemaVersion": "1.0",
+  "purpose": "Domain-agnostic, composable MIT optical, environmental-motion, texture, and data-UI micro-recipes preventing statistical-average LLM defaults.",
+  "license": "MIT",
+  "items": [
+    {
+      "id": "perspective-fluid-surface",
+      "family": "environment-motion",
+      "medium": "webgl2",
+      "solvesCliche": "Single-axis tiny sin(uv.y * 150) * 0.0015 offset where fluid backdrop appears frozen",
+      "artPrinciple": "Foreshorten wave frequency with perspective depth (dense at horizon, broad in foreground) and add grazing specular glint bands across darkened troughs.",
+      "mechanism": "Combine 2–3 directional wave octaves scaled by depthRatio = clamp((uv.y - horizonY) / (1.0 - horizonY), 0.0, 1.0), compute analytical wave slope normal for displacement + shoreline Fresnel shimmer.",
+      "composableSnippet": "float dRatio = clamp((uv.y - horizonY) / max(0.01, 1.0 - horizonY), 0.0, 1.0);\nfloat freq = mix(180.0, 42.0, dRatio);\nfloat w1 = sin(uv.y * freq - uTime * 1.65 + sin(uv.x * 14.0 + uTime * 0.45) * 1.8);\nfloat w2 = sin(uv.y * freq * 1.73 - uTime * 2.25 - uv.x * 9.5);\nfloat waveSlope = (w1 * 0.65 + w2 * 0.35) * smoothstep(0.0, 0.08, dRatio);\nvec2 dispUv = vec2(waveSlope * 0.0042 * dRatio, waveSlope * 0.0024 * dRatio);\nfloat glint = pow(max(0.0, waveSlope), 4.0) * smoothstep(0.02, 0.35, dRatio) * 0.14;",
+      "rejectedDefault": "Single static horizontal sin() strip < 2px amplitude without specular contrast or perspective scaling",
+      "tags": ["water", "fluid", "ripple", "lake", "ocean", "backdrop", "environment", "glint", "caustics"]
+    },
+    {
+      "id": "anisotropic-crystalline-edge",
+      "family": "optical-surface",
+      "medium": "webgl2",
+      "solvesCliche": "Flat isotropic white fbm() + radial vignette blur that reads as chalky fog instead of crystalline frost",
+      "artPrinciple": "Style frost as directional feathery ice dendrites with backlit crystalline edge refraction, micro-facet sparkle, and luminous ice-blue shadows preserving clear breathing depth.",
+      "mechanism": "Pair cellular Voronoi F2-F1 edge ridges with warped domain noise for feathery needle clustering; displace backdrop UVs along ridge gradient before mixing grazing cyan-white rim highlights.",
+      "composableSnippet": "// Directional cellular facet gradient + fine dendritic feathering\nvec2 warp = vec2(fbm(uv * 10.0), fbm(uv * 10.0 + 5.2)) * 0.32;\nfloat ridge = 1.0 - abs(fbm((uv + warp) * vec2(26.0, 16.0)) * 2.0 - 1.0);\nfloat needles = pow(clamp(ridge, 0.0, 1.0), 3.0);\nfloat crystal = smoothstep(0.32, 0.86, needles * 0.72 + fbm(uv * 48.0) * 0.36);\nvec2 iceRefract = vec2(dFdx(crystal), dFdy(crystal)) * 0.024 * frostMask;\nfloat rimSpark = pow(max(0.0, crystal - 0.55) * 2.2, 2.5) * frostMask;",
+      "rejectedDefault": "Uniform smoothstep vignette filled with flat milky white FBM haze without sharp refractive crystal edges",
+      "tags": ["frost", "ice", "crystal", "dendrite", "voronoi", "refraction", "shader", "optical"]
+    },
+    {
+      "id": "refractive-bead-lensing",
+      "family": "optical-surface",
+      "medium": "webgl2",
+      "solvesCliche": "Opaque white dots stamped over an image with zero optical lensing or contact rim",
+      "artPrinciple": "Real water beads act as miniature convex lenses—inverting/magnifying background contrast inside the bead while catching an upper sky rim and soft dark belly shadow.",
+      "mechanism": "Encode normalized droplet normal gradient (RG) + bead coverage (B) + wet runner corridor (A) in an offscreen/procedural buffer, distort scene UV along normal, then add subtle top Fresnel highlight.",
+      "composableSnippet": "vec2 beadN = (dropData.rg - 0.5) * 2.0;\nvec2 lensUv = clamp(uv - beadN * 0.028 * activeDrop, 0.001, 0.999);\nfloat skyRim = pow(max(0.0, dot(normalize(vec3(beadN, 0.45)), normalize(vec3(-0.35, 0.75, 0.55)))), 8.0);\nfloat bellyShade = smoothstep(0.25, 0.95, length(beadN)) * 0.16;\ncol = sampleScene(lensUv) * (1.0 - bellyShade * activeDrop) + vec3(0.84, 0.90, 0.96) * skyRim * activeDrop * 0.45;",
+      "rejectedDefault": "Semi-transparent white circles drawn directly over photography without UV refraction",
+      "tags": ["rain", "droplets", "beads", "lens", "refraction", "condensation", "optical"]
+    },
+    {
+      "id": "layered-atmospheric-depth",
+      "family": "environment-motion",
+      "medium": "webgl2",
+      "solvesCliche": "Uniform alpha tint overlay flattening sky, midground, and foreground into one plane",
+      "artPrinciple": "Apply aerial perspective so haze/mist scatters softly along distance gradients and bright highlights bloom gently while dark foreground anchors keep contrast.",
+      "mechanism": "Drive mist optical scattering with low-frequency drifting FBM curls + luminance-weighted blur, keeping cleared pointer corridors sharp to contrast crisp optical depth against diffusion.",
+      "composableSnippet": "float curl = fbm(uv * vec2(4.2, 3.4) + vec2(uTime * 0.018, -uTime * 0.011));\nfloat veil = clamp((0.38 + curl * 0.34) * uDensity * (1.0 - wipeClear), 0.0, 0.84);\nvec3 scatterTint = mix(vec3(0.84, 0.87, 0.89), vec3(0.93, 0.95, 0.96), clamp(dot(softCol, vec3(0.299, 0.587, 0.114)), 0.0, 1.0));\ncol = mix(sharpCol, mix(softCol, scatterTint, 0.52), veil);",
+      "rejectedDefault": "Constant rgba(230,235,240,0.5) screen wash erasing depth cues",
+      "tags": ["mist", "fog", "atmosphere", "depth", "aerial-perspective", "diffusion"]
+    },
+    {
+      "id": "tactile-film-grain-and-paper",
+      "family": "editorial-texture",
+      "medium": "css-svg",
+      "solvesCliche": "Sterile clinical #ffffff flat surfaces devoid of tactile warmth or print grain",
+      "artPrinciple": "Use barely perceptible high-frequency tonal texture (3%–6% modulation) preserving crisp typography and full WCAG contrast.",
+      "mechanism": "Composite deterministic hash noise or SVG feTurbulence overlay with pointer-events: none over editorial grounds and warm optical materials.",
+      "composableSnippet": "/* CSS tactile grain overlay: pointer-events: none; subtle opacity <= 0.045 */\n.editorial-grain::after { content: ''; position: fixed; inset: 0; pointer-events: none; opacity: 0.038; background-image: radial-gradient(rgba(32,36,35,0.22) 0.5px, transparent 0.5px); background-size: 3px 3px; }",
+      "rejectedDefault": "Heavy murky sepia grunge texture lowering text contrast below 4.5:1",
+      "tags": ["grain", "editorial", "print", "texture", "paper", "film"]
+    },
+    {
+      "id": "scroll-coupled-camera-parallax",
+      "family": "kinetic-choreography",
+      "medium": "css-waapi",
+      "solvesCliche": "Static stacked sections or chaotic jittery scroll listeners mutating top/left layout properties",
+      "artPrinciple": "Separate backdrop, focal plate, and foreground annotations across restrained GPU transform depth ratios so scrolling feels like drifting past a physical lens.",
+      "mechanism": "Translate strictly via CSS transform/opacity clamped in [0, 1] section progress and bypass instantaneously when prefers-reduced-motion: reduce matches.",
+      "composableSnippet": "const p = Math.max(0, Math.min(1, progress));\nif (!reducedMotion) { backdropEl.style.transform = `translate3d(0, ${(p * -24).toFixed(1)}px, 0)`; focalEl.style.transform = `translate3d(0, ${(p * 12).toFixed(1)}px, 0)`; }",
+      "rejectedDefault": "Animating layout top/margin properties on every scroll event or ignoring reduced motion",
+      "tags": ["parallax", "scroll", "camera", "depth", "motion", "waapi"]
+    },
+    {
+      "id": "concentric-editorial-chart-card",
+      "family": "data-ui-craft",
+      "medium": "svg-css",
+      "solvesCliche": "Raw unstyled inline <svg> bars or boxes dropped directly on page canvas without framing or concentric geometry",
+      "artPrinciple": "Every analytical visual sits inside a semantic surface card whose outer radius matches inner track radii (R_outer = R_inner + padding), spotlighting 1 insight series against muted peers.",
+      "mechanism": "Use responsive viewBox SVG without invalid HTML height='auto' attribute (rely on CSS height: auto), zero-baseline bar widths, tabular numerals, and provenance footnote.",
+      "composableSnippet": "<figure class=\"chart-card\" style=\"background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:14px;padding:20px;\">\n  <svg viewBox=\"0 0 640 220\" style=\"display:block;width:100%;height:auto;\" role=\"img\">...</svg>\n</figure>",
+      "rejectedDefault": "Raw unframed <svg height='auto'> polygons with missing units, clipped text, and rainbow palettes",
+      "tags": ["chart", "diagram", "svg", "concentric", "spotlight", "data-viz"]
+    },
+    {
+      "id": "kinetic-typographic-stagger",
+      "family": "editorial-type",
+      "medium": "css-waapi",
+      "solvesCliche": "Abrupt hero text pop-in or clipped display descenders under tight line-height: 1",
+      "artPrinciple": "Sequence character or line arrivals with decelerating ease-out curves and generous vertical head/descender clearance so display typography settles like ink.",
+      "mechanism": "Set line-height >= 1.15 on staggered char spans, drive transform/opacity only, keep accessible screen-reader H1 intact, and freeze immediately under reduced-motion/print.",
+      "composableSnippet": ".title-char { display: inline-block; line-height: 1.18; transition: transform 360ms cubic-bezier(0.16, 1, 0.3, 1) calc(var(--i, 0) * 26ms), opacity 280ms ease calc(var(--i, 0) * 26ms); }",
+      "rejectedDefault": "line-height: 0.98 causing R02 vertical overflow clipping on display glyphs",
+      "tags": ["typography", "stagger", "display", "editorial", "motion", "hero"]
+    }
+  ]
+}

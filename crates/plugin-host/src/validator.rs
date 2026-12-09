@@ -41,6 +41,10 @@ pub struct FrontmatterMetadata {
     pub capabilities_required: Vec<String>,
     pub risk_tier: Option<u8>,
     pub tags: Vec<String>,
+    pub primary_goal: Option<String>,
+    pub deliverable_kinds: Vec<String>,
+    pub positive_triggers: Vec<String>,
+    pub anti_triggers: Vec<String>,
     pub tokens: usize,
     pub bytes: usize,
 }
@@ -166,7 +170,7 @@ fn reject_unsafe_yaml_tokens(yaml_body: &str) -> Result<(), ValidationError> {
 }
 
 fn check_duplicate_top_level_keys(yaml_body: &str) -> Result<(), ValidationError> {
-    let mut seen = BTreeSet::new();
+    let mut scope_stack: Vec<(usize, BTreeSet<String>)> = vec![(0, BTreeSet::new())];
     let mut in_single = false;
     let mut in_double = false;
     let mut block_indent: Option<usize> = None;
@@ -180,7 +184,10 @@ fn check_duplicate_top_level_keys(yaml_body: &str) -> Result<(), ValidationError
         }
         let was_in_quoted = in_single || in_double;
         let mut esc = false;
-        for b in line.bytes() {
+        let bytes = line.as_bytes();
+        let mut idx = 0usize;
+        while idx < bytes.len() {
+            let b = bytes[idx];
             if in_double {
                 if esc {
                     esc = false;
@@ -191,15 +198,20 @@ fn check_duplicate_top_level_keys(yaml_body: &str) -> Result<(), ValidationError
                 }
             } else if in_single {
                 if b == b'\'' {
+                    if idx + 1 < bytes.len() && bytes[idx + 1] == b'\'' {
+                        idx += 2;
+                        continue;
+                    }
                     in_single = false;
                 }
             } else if b == b'"' {
                 in_double = true;
             } else if b == b'\'' {
                 in_single = true;
-            } else if b == b'#' {
+            } else if b == b'#' && (idx == 0 || bytes[idx - 1].is_ascii_whitespace()) {
                 break;
             }
+            idx += 1;
         }
         if was_in_quoted {
             continue;
@@ -213,8 +225,14 @@ fn check_duplicate_top_level_keys(yaml_body: &str) -> Result<(), ValidationError
             let mut flow_seen = BTreeSet::new();
             for pair in inner.split(',') {
                 if let Some((raw_k, _)) = pair.split_once(':') {
-                    let fk = raw_k.trim().trim_matches('"').trim_matches('\'');
-                    if !fk.is_empty() && !flow_seen.insert(fk.to_string()) {
+                    let fk = serde_yaml::from_str::<String>(raw_k.trim()).unwrap_or_else(|_| {
+                        raw_k
+                            .trim()
+                            .trim_matches('"')
+                            .trim_matches('\'')
+                            .to_string()
+                    });
+                    if !fk.is_empty() && !flow_seen.insert(fk.clone()) {
                         return Err(ValidationError::YamlParseError(format!(
                             "Duplicate YAML flow key '{fk}'"
                         )));
@@ -223,15 +241,51 @@ fn check_duplicate_top_level_keys(yaml_body: &str) -> Result<(), ValidationError
             }
             continue;
         }
-        if line.starts_with(char::is_whitespace) {
+        if trimmed.starts_with("- ") || trimmed == "-" {
+            while scope_stack.len() > 1 && scope_stack.last().is_some_and(|(si, _)| *si > indent) {
+                scope_stack.pop();
+            }
+            // Start a fresh item key scope under list item indent + 2
+            scope_stack.push((indent + 2, BTreeSet::new()));
+            let after_dash = trimmed.strip_prefix('-').unwrap_or("").trim_start();
+            if let Some((raw_k, rest)) = after_dash.split_once(':') {
+                if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+                    let k = serde_yaml::from_str::<String>(raw_k.trim()).unwrap_or_else(|_| {
+                        raw_k
+                            .trim()
+                            .trim_matches('"')
+                            .trim_matches('\'')
+                            .to_string()
+                    });
+                    if let Some((_, set)) = scope_stack.last_mut() {
+                        if !k.is_empty() && !set.insert(k.clone()) {
+                            return Err(ValidationError::YamlParseError(format!(
+                                "Duplicate YAML key '{k}'"
+                            )));
+                        }
+                    }
+                }
+            }
             continue;
         }
-        if let Some((key, rest)) = line.split_once(':') {
-            let k = key.trim().trim_matches('"').trim_matches('\'');
-            if !k.is_empty() && !seen.insert(k.to_string()) {
-                return Err(ValidationError::YamlParseError(format!(
-                    "Duplicate YAML key '{k}'"
-                )));
+        while scope_stack.len() > 1 && scope_stack.last().is_some_and(|(si, _)| *si > indent) {
+            scope_stack.pop();
+        }
+        if scope_stack.last().is_some_and(|(si, _)| *si < indent) {
+            scope_stack.push((indent, BTreeSet::new()));
+        }
+        if let Some((key, rest)) = trimmed.split_once(':') {
+            if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                continue;
+            }
+            let k = serde_yaml::from_str::<String>(key.trim())
+                .unwrap_or_else(|_| key.trim().trim_matches('"').trim_matches('\'').to_string());
+            if let Some((_, seen)) = scope_stack.last_mut() {
+                if !k.is_empty() && !seen.insert(k.clone()) {
+                    return Err(ValidationError::YamlParseError(format!(
+                        "Duplicate YAML key '{k}'"
+                    )));
+                }
             }
             let rtrim = rest.trim();
             if rtrim.starts_with('|') || rtrim.starts_with('>') {
@@ -368,13 +422,60 @@ fn validate_frontmatter_header(
 pub fn parse_and_validate_skill_frontmatter(
     raw_content: &str,
 ) -> Result<FrontmatterMetadata, ValidationError> {
-    let (yaml_body, tokens, _chars, bytes) = validate_frontmatter_header(raw_content, false)?;
+    let yaml_body = extract_bounded_frontmatter(raw_content)?;
+    let bytes = yaml_body.len();
+    if bytes > MAX_FRONTMATTER_BYTES {
+        return Err(ValidationError::FrontmatterExceedsByteBudget {
+            bytes,
+            limit: MAX_FRONTMATTER_BYTES,
+        });
+    }
+    reject_unsafe_yaml_tokens(yaml_body)?;
+    check_duplicate_top_level_keys(yaml_body)?;
 
     let parsed: serde_yaml::Value = serde_yaml::from_str(yaml_body)
         .map_err(|e| ValidationError::YamlParseError(e.to_string()))?;
     let map = parsed.as_mapping().ok_or_else(|| {
         ValidationError::YamlParseError("Frontmatter must be a YAML mapping".to_string())
     })?;
+
+    const ROUTING_V2_KEYS: &[&str] = &[
+        "primary_goal",
+        "deliverable_kinds",
+        "tags",
+        "positive_triggers",
+        "anti_triggers",
+    ];
+    let has_routing_v2_keys = ROUTING_V2_KEYS
+        .iter()
+        .any(|k| map.contains_key(serde_yaml::Value::String((*k).to_string())));
+
+    let core_yaml_owned;
+    let token_check_yaml = if has_routing_v2_keys {
+        let mut core_map = map.clone();
+        for k in ROUTING_V2_KEYS {
+            core_map.remove(serde_yaml::Value::String((*k).to_string()));
+        }
+        let serialized = serde_yaml::to_string(&serde_yaml::Value::Mapping(core_map))
+            .map_err(|e| ValidationError::YamlParseError(e.to_string()))?;
+        core_yaml_owned = serialized
+            .strip_prefix("---\n")
+            .unwrap_or(&serialized)
+            .trim()
+            .to_string();
+        core_yaml_owned.as_str()
+    } else {
+        yaml_body
+    };
+
+    let bpe_tokens = count_exact_bpe_tokens(token_check_yaml);
+    let tokens = std::cmp::max(bpe_tokens, estimate_token_count(token_check_yaml));
+    if tokens > MAX_FRONTMATTER_TOKENS {
+        return Err(ValidationError::FrontmatterExceedsTokenBudget {
+            tokens,
+            limit: MAX_FRONTMATTER_TOKENS,
+        });
+    }
 
     let name = mapping_str(map, &["name", "id", "title"])?
         .ok_or_else(|| ValidationError::MissingRequiredField("name".to_string()))?
@@ -415,6 +516,17 @@ pub fn parse_and_validate_skill_frontmatter(
 
     let capabilities_required = mapping_string_list(map, "capabilities_required")?;
     let tags = mapping_string_list(map, "tags")?;
+    let primary_goal = mapping_str(map, &["primary_goal"])?.map(|s| s.to_string());
+    if let Some(ref pg) = primary_goal {
+        if pg.chars().count() > 240 {
+            return Err(ValidationError::YamlParseError(
+                "Field 'primary_goal' exceeds 240-char ceiling".to_string(),
+            ));
+        }
+    }
+    let deliverable_kinds = mapping_string_list(map, "deliverable_kinds")?;
+    let positive_triggers = mapping_string_list(map, "positive_triggers")?;
+    let anti_triggers = mapping_string_list(map, "anti_triggers")?;
 
     let top_category = mapping_str(map, &["category"])?;
     let nested_category = if top_category.is_none() {
@@ -453,6 +565,10 @@ pub fn parse_and_validate_skill_frontmatter(
         capabilities_required,
         risk_tier,
         tags,
+        primary_goal,
+        deliverable_kinds,
+        positive_triggers,
+        anti_triggers,
         tokens,
         bytes,
     })
@@ -586,5 +702,46 @@ tags: [test]
             err,
             ValidationError::MissingRequiredField("name".to_string())
         );
+    }
+
+    #[test]
+    fn test_frontmatter_v2_fields_and_backward_compat() {
+        let v1_fm = r#"---
+name: legacy-skill
+version: 1.0.0
+description: Legacy v1 skill without routing v2 metadata
+risk_tier: 1
+---
+# Legacy"#;
+        let v1 = parse_and_validate_skill_frontmatter(v1_fm).expect("v1 frontmatter must pass");
+        assert!(v1.primary_goal.is_none());
+        assert!(v1.deliverable_kinds.is_empty());
+        assert!(v1.positive_triggers.is_empty());
+        assert!(v1.anti_triggers.is_empty());
+
+        let v2_fm = r#"---
+name: shader-craft
+version: 2.0.0
+category: craft
+description: Guides 4-tier optical FX engineering from CSS glass to GLSL shaders.
+primary_goal: Engineer fast optical refraction and procedural 3D FX without CDN lock-in.
+deliverable_kinds: [all]
+tags: [shader, glsl, webgl, optics, refraction, frost, blur, particle, kính mờ, hiệu ứng]
+positive_triggers: [shader, webgl, refraction, optics, frost]
+anti_triggers: [crud table, login form]
+risk_tier: 1
+---
+# Body"#;
+        let v2 = parse_and_validate_skill_frontmatter(v2_fm).expect("v2 frontmatter must pass");
+        assert_eq!(
+            v2.primary_goal.as_deref(),
+            Some("Engineer fast optical refraction and procedural 3D FX without CDN lock-in.")
+        );
+        assert_eq!(v2.deliverable_kinds, vec!["all".to_string()]);
+        assert_eq!(v2.tags.len(), 10);
+        assert_eq!(v2.positive_triggers.len(), 5);
+        assert_eq!(v2.anti_triggers, vec!["crud table", "login form"]);
+        assert!(v2.tokens <= MAX_FRONTMATTER_TOKENS);
+        assert!(v2.bytes <= MAX_FRONTMATTER_BYTES);
     }
 }

@@ -229,7 +229,7 @@ test.describe("Story 05.3 Live E2E Acceptance Suite", () => {
       await expect(page.getByTestId("toggle-change-proposal-drawer-btn")).toBeVisible();
       await expect(page.getByTestId("pointer-mode-toggle")).toBeVisible();
       await expect(page.getByTestId("walkthrough-playback-btn")).toBeVisible();
-      await expect(page.getByTestId("toggle-version-history-btn")).toBeVisible();
+      await expect(page.getByTestId("toolbar-more-actions-btn")).toBeVisible();
       await expect(page.getByTestId("version-history-drawer")).toBeHidden();
       await saveShot("01-story-05-3-canvas-snapshot-controls-closed.png");
 
@@ -240,8 +240,10 @@ test.describe("Story 05.3 Live E2E Acceptance Suite", () => {
       await expect(page.getByTestId("chat-collapsed-rail").getByTestId("toggle-change-proposal-drawer-btn")).toBeVisible();
       await page.locator(".btn-shorten-chat").first().click();
 
-      // Open Version History Drawer directly from Row 2 history icon button & check Night semantic tokens
-      await page.getByTestId("toggle-version-history-btn").click();
+      // Open Version History Drawer via Stage Toolbar Overflow Menu & check Night semantic tokens
+      await page.getByTestId("toolbar-more-actions-btn").click();
+      await expect(page.getByTestId("overflow-version-history-btn")).toBeVisible();
+      await page.getByTestId("overflow-version-history-btn").click();
       await expect(page.getByTestId("version-history-drawer")).toBeVisible();
       const nightCheck = await page.evaluate(() => {
         const cs = getComputedStyle(document.documentElement);

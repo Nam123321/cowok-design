@@ -32,12 +32,12 @@ describe("Story 03.2 Remediation: Constraints SDK, Registry Integrity & BrandIco
     expect(shadowedKeys).toEqual([]);
   });
 
-  it("registers icons referenced across workbench UI components and all 143 flagship icons", () => {
-    for (const required of ["play", "refresh-cw", "globe", "panel-left-close", "activity", "sparkles"]) {
+  it("registers icons referenced across workbench UI components and all 144 flagship icons", () => {
+    for (const required of ["play", "refresh-cw", "globe", "panel-left-close", "activity", "sparkles", "deliverable-grid-plus"]) {
       expect(isRegisteredIcon(required)).toBe(true);
       expect(ALL_REGISTERED_ICON_NAMES).toContain(required);
     }
-    expect(DEFAULT_SEEDED_ICON_MANIFEST.count).toBe(143);
+    expect(DEFAULT_SEEDED_ICON_MANIFEST.count).toBe(144);
     for (const entry of DEFAULT_SEEDED_ICON_MANIFEST.icons) {
       expect(isRegisteredIcon(entry.name)).toBe(true);
     }

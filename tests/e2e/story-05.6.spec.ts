@@ -152,6 +152,8 @@ test.describe("Story 05.6 Full E2E Brand Visual Studio & Hidden Spec Userflow", 
     const box = await toolbar.boundingBox();
     expect(box?.height ?? 0).toBeLessThanOrEqual(36);
 
+    await page.getByTestId("stage-skin-toggle-btn").click();
+    await expect(page.getByTestId("stage-skin-popover")).toBeVisible({ timeout: 5000 });
     await page.getByTestId("open-brand-studio-btn").click();
     await expect(page.getByTestId("brand-visual-studio-modal")).toBeVisible({ timeout: 10000 });
     // Single mode default -> dynamic Light/Dark switcher hidden
@@ -199,6 +201,8 @@ test.describe("Story 05.6 Full E2E Brand Visual Studio & Hidden Spec Userflow", 
 
     // 6. Open Bidirectional Hidden Spec Drawer + FE Data Contract + OCC 409 verification
     await setWorkspaceTheme(page, "warm");
+    await page.getByTestId("stage-skin-toggle-btn").click();
+    await expect(page.getByTestId("stage-skin-popover")).toBeVisible({ timeout: 5000 });
     await page.getByTestId("open-hidden-specs-btn").click();
     await expect(page.getByTestId("hidden-spec-drawer")).toBeVisible({ timeout: 5000 });
     await page.getByTestId("drawer-tab-fe-contract").click();

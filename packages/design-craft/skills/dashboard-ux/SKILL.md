@@ -3,6 +3,11 @@ name: dashboard-ux
 version: 2.0.0
 category: craft
 description: Structures calm operational dashboards with KPI metric lines, progressive filters, data tables, and detail drawers.
+primary_goal: Structure calm operational SaaS dashboards with KPI lines, filters, tables, and detail drawers.
+deliverable_kinds: [app]
+tags: [dashboard, saas, crm, admin, kpi, table, drawer, filter, operational, bảng điều khiển]
+positive_triggers: [dashboard, saas, crm, admin, kpi, table, drawer, bang dieu khien]
+anti_triggers: [pitch deck, slide deck, keynote, editorial showcase, observatory, portfolio, exhibition, museum, landing page]
 risk_tier: 1
 ---
 
@@ -20,7 +25,7 @@ Start from the calm structural floor below (top KPI metric line, progressive fil
 3. **Calm Visual Grid:** Use an adaptive 12-column responsive grid collapsing cleanly across desktop, tablet, and mobile viewports; preserve generous breathing space (`>= 24px` section rhythm) and semantic CSS tokens (`var(--bg-surface)`, `var(--bg-workspace)`, `var(--border-default)`).
 4. **Non-Disruptive Detail Inspection:** Route row drill-downs and record edits into a slide-over `RightDrawer` instead of jarring page jumps that lose table scroll and filter state.
 5. **Deep Reference:** Load [references/operational-layout-patterns.md](references/operational-layout-patterns.md) for density modes, table anatomy, empty/loading states, and drawer composition.
-## Visual QC Craft Guardrails (R39–R42)
+## Visual QC Craft Guardrails (`R39`, `R41` & `R42`)
 - **R39 No Clipping Traps:** Wrap wide KPI strips or tables in `overflow-x: auto` containers; NEVER set `overflow: hidden` / `overflow-x: hidden` on navbars, toolbars, or metric grids where text/actions can clip off-edge.
-- **R41 Single-Line KPI Units & Numerals:** Keep currency/unit symbols (`đ`, `₫`, `USD`, `%`) inline with numeric values (`white-space: nowrap`, `font-variant-numeric: tabular-nums`, fluid `clamp()` font sizing) so units never orphan onto a second line.
-- **R42 Table Cell & Footer Spacing:** Give status pills, risk badges, and action buttons clean `padding` and `gap`; separate adjacent table/footer spans and links cleanly instead of concatenating phrases.
+- **R41 Muted-Text Contrast Floor:** Keep `--text-muted` labels and secondary KPI units at `>= 4.5:1` WCAG AA contrast against card and workspace surfaces.
+- **R42 Single-Line KPI Units, Compact Controls & Table Spacing:** Keep currency/unit symbols (`đ`, `₫`, `USD`, `%`), status pills, risk badges, and action buttons inline with `white-space: nowrap`, `font-variant-numeric: tabular-nums`, clean `padding`/`gap`, and fluid `clamp()` sizing so units and compact controls never wrap or clip.

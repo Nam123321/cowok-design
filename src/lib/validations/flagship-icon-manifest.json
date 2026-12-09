@@ -1,9 +1,9 @@
 {
   "name": "cowok.ai Iconography v2",
   "status": "APPROVED",
-  "count": 143,
+  "count": 144,
   "architecture": {
-    "coreBrandSemantic": 28,
+    "coreBrandSemantic": 29,
     "systemDomain": 115
   },
   "exactSourceExceptions": [
@@ -52,6 +52,12 @@
       "tier": "core-brand-semantic",
       "file": "svg/connector.svg",
       "source": "exact uploaded source"
+    },
+    {
+      "name": "deliverable-grid-plus",
+      "tier": "core-brand-semantic",
+      "file": "svg/deliverable-grid-plus.svg",
+      "source": "cowok v2 custom"
     },
     {
       "name": "department",

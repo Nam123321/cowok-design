@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "1.0",
+  "purpose": "Clean-room parametric motion archetypes, spring physics ranges, Bezier lookup curves, and surface-aware starter pairings for creative choreography (Minimum Floor, Never Maximum Ceiling).",
+  "paramRanges": {
+    "duration": { "min": 0.12, "max": 3.2, "step": 0.02, "unit": "s" },
+    "delay": { "min": 0, "max": 2.4, "step": 0.02, "unit": "s" },
+    "stagger": { "min": 0, "max": 0.25, "step": 0.005, "unit": "s" },
+    "distanceEm": { "min": -3.0, "max": 3.0, "step": 0.05, "unit": "em" },
+    "blurPx": { "min": 0, "max": 32, "step": 1, "unit": "px" },
+    "seed": { "min": 1, "max": 2147483647, "step": 1, "unit": "" }
+  },
+  "springRanges": {
+    "stiffness": { "min": 80, "max": 520, "default": 240 },
+    "damping": { "min": 10, "max": 48, "default": 24 },
+    "mass": { "min": 0.4, "max": 3.0, "default": 1.0 }
+  },
+  "bezierTable": {
+    "snappy": [0.2, 0.8, 0.2, 1.0],
+    "editorialOut": [0.16, 1.0, 0.3, 1.0],
+    "cinematic": [0.22, 1.0, 0.36, 1.0],
+    "expoInOut": [0.87, 0.0, 0.13, 1.0],
+    "tactileSnap": [0.32, 0.72, 0.0, 1.0]
+  },
+  "archetypes": [
+    { "id": "text-char-blur-reveal", "group": "Character & Word", "unit": "chars", "cssCapable": false, "defaults": { "k": 0.7, "p1": 650, "p2": 22, "p3": 14 }, "reducedMotionMode": "instant-final", "allowedSurfaces": ["website", "fe-app", "slide-deck"] },
+    { "id": "mask-gradient-sweep", "group": "Mask & Reveal", "unit": "lines", "cssCapable": true, "defaults": { "k": 0.85, "p1": 700, "p2": 0, "p3": 0 }, "reducedMotionMode": "instant-final", "allowedSurfaces": ["website", "fe-app", "slide-deck"] },
+    { "id": "seeded-tile-dissolve", "group": "Experimental", "unit": "block", "cssCapable": false, "defaults": { "k": 0.8, "p1": 900, "p2": 24, "p3": 7 }, "reducedMotionMode": "instant-final", "allowedSurfaces": ["website", "fe-app", "slide-deck"] },
+    { "id": "svg-ring-arc-draw", "group": "Entrance", "unit": "block", "cssCapable": true, "defaults": { "k": 0.9, "p1": 850, "p2": 84, "p3": 0 }, "reducedMotionMode": "instant-final", "allowedSurfaces": ["website", "fe-app", "slide-deck"] },
+    { "id": "canvas-destination-out-wipe", "group": "Mask & Reveal", "unit": "block", "cssCapable": false, "defaults": { "k": 1.0, "p1": 1200, "p2": 48, "p3": 0.5 }, "reducedMotionMode": "instant-final", "allowedSurfaces": ["website", "fe-app"] },
+    { "id": "scroll-nav-theme-crossfade", "group": "Entrance", "unit": "block", "cssCapable": false, "defaults": { "k": 0.5, "p1": 240, "p2": 0, "p3": 0 }, "reducedMotionMode": "instant-final", "allowedSurfaces": ["website", "fe-app"] },
+    { "id": "sticky-scroll-progress-chapter", "group": "Entrance", "unit": "block", "cssCapable": false, "defaults": { "k": 0.75, "p1": 600, "p2": 0, "p3": 60 }, "reducedMotionMode": "instant-final", "allowedSurfaces": ["website", "fe-app"] },
+    { "id": "kinetic-skew-velocity", "group": "Experimental", "unit": "words", "cssCapable": false, "defaults": { "k": 0.6, "p1": 360, "p2": 280, "p3": 0 }, "reducedMotionMode": "instant-final", "allowedSurfaces": ["website", "fe-app"] },
+    { "id": "viewport-capped-fluid-scale", "group": "Entrance", "unit": "block", "cssCapable": true, "defaults": { "k": 0.75, "p1": 240, "p2": 0, "p3": 60 }, "reducedMotionMode": "instant-final", "allowedSurfaces": ["website", "fe-app", "slide-deck"] },
+    { "id": "reveal-up", "group": "Entrance", "unit": "lines", "cssCapable": true, "defaults": { "k": 0.75, "p1": 480, "p2": 0, "p3": 60 }, "reducedMotionMode": "instant-final", "allowedSurfaces": ["website", "fe-app", "slide-deck"] },
+    { "id": "blur-fade-in", "group": "Blur & Focus", "unit": "words", "cssCapable": true, "defaults": { "k": 0.75, "p1": 520, "p2": 0, "p3": 60 }, "reducedMotionMode": "instant-final", "allowedSurfaces": ["website", "fe-app", "slide-deck"] },
+    { "id": "micro-odometer-number-roll", "group": "Character & Word", "unit": "chars", "cssCapable": true, "defaults": { "k": 0.8, "p1": 320, "p2": 0, "p3": 0 }, "reducedMotionMode": "instant-final", "allowedSurfaces": ["website", "fe-app", "slide-deck"] }
+  ],
+  "pairings": [
+    { "id": "editorial-hero", "surface": "website", "archetype": "mask-gradient-sweep", "ease": "editorialOut", "unit": "lines" },
+    { "id": "minimal-portfolio", "surface": "website", "archetype": "text-char-blur-reveal", "ease": "cinematic", "unit": "chars" },
+    { "id": "saas-command-kpi", "surface": "fe-app", "archetype": "micro-odometer-number-roll", "ease": "snappy", "unit": "chars" },
+    { "id": "clarity-dawn-scroll", "surface": "website", "archetype": "canvas-destination-out-wipe", "ease": "expoInOut", "unit": "block" },
+    { "id": "futuristic-telemetry", "surface": "fe-app", "archetype": "svg-ring-arc-draw", "ease": "tactileSnap", "unit": "block" },
+    { "id": "luxury-serif-reveal", "surface": "website", "archetype": "blur-fade-in", "ease": "cinematic", "unit": "words" },
+    { "id": "keynote-chapter-step", "surface": "slide-deck", "archetype": "reveal-up", "ease": "editorialOut", "unit": "lines" },
+    { "id": "executive-metric-proof", "surface": "slide-deck", "archetype": "svg-ring-arc-draw", "ease": "snappy", "unit": "block" }
+  ]
+}

@@ -189,7 +189,26 @@
     "vaultComposerPlaceholder": "Hỏi cowok Agent hoặc dán API key...",
     "botFleetExecutedPrefix": "Thực thi qua {{engine}} ({{ms}}ms)",
     "processingPrompt": "Agent đang xử lý... (Di chuột để dừng)",
-    "stopGenerating": "Dừng phản hồi"
+    "stopGenerating": "Dừng phản hồi",
+    "newDeliverable": {
+      "triggerBtn": "Ấn phẩm mới",
+      "triggerTooltip": "Tạo ấn phẩm mới cùng Brand dự án (Presentation / Website / Web App)",
+      "kindDeck": "Bài thuyết trình",
+      "kindWebsite": "Trang web",
+      "kindApp": "Ứng dụng web",
+      "chipDeck": "Presentation mới (kế thừa Brand)",
+      "chipWebsite": "Website mới (kế thừa Brand)",
+      "chipApp": "Web App mới (kế thừa Brand)",
+      "smartSessionTitle": "Chọn cách bắt đầu ấn phẩm mới",
+      "smartNewClean": "Mở phiên Chat mới sạch (kế thừa Brand dự án)",
+      "smartRecommendedBadge": "Khuyên dùng · Không lẫn ngữ cảnh cũ",
+      "smartCarryover": "Phiên mới + Mang theo tóm tắt ý tưởng vừa bàn",
+      "smartStayCurrent": "Tạo ngay tại phiên chat này",
+      "sessionDeckTitle": "Presentation mới",
+      "sessionWebsiteTitle": "Website mới",
+      "sessionAppTitle": "Web App mới",
+      "carryoverBanner": "Tóm tắt ý tưởng chuyển tiếp (kế thừa Brand dự án)"
+    }
   },
   "canvas": {
     "userflowLens": "Luồng người dùng",
@@ -338,7 +357,45 @@
     "viewportFoldOuter": "Màn hình ngoài gập",
     "slideEditLens": "Biên tập Slide",
     "visualEditLens": "Biên tập trực quan",
-    "slideEditLensTooltip": "Biên tập trực quan: chỉnh sửa khối nội dung, kiểu chữ, màu sắc và hiệu ứng chuyển động không cần viết mã."
+    "slideEditLensTooltip": "Biên tập trực quan: chỉnh sửa khối nội dung, kiểu chữ, màu sắc và hiệu ứng chuyển động không cần viết mã.",
+    "viewportLaptopShortWide": "Máy tính 1280×720",
+    "liveCompareBtn": "So sánh",
+    "liveCompareSplitActive": "Chia đôi",
+    "liveCompareOriginalHold": "Bản gốc",
+    "reducedMotionBtn": "Giảm CĐ",
+    "reducedMotionActive": "Giảm chuyển động",
+    "live3d": {
+      "toggleBtn": "Xem 3D Live",
+      "toggleTooltip": "Mở bản xem trước 3D/WebGL trực tiếp qua proxy kèm bộ soi React Fiber",
+      "liveBadge": "3D Trực tiếp",
+      "inspectBtn": "Soi Component",
+      "inspectTooltip": "Nhấn vào phần tử đang chạy để lấy tên React component và đường dẫn tệp nguồn",
+      "verifyBtn": "Kiểm tra Chrome",
+      "verifyTooltip": "Chạy kiểm chứng không giao diện bằng Chrome cục bộ",
+      "verifying": "Đang kiểm tra...",
+      "openBrowserBtn": "Mở trình duyệt",
+      "backTo2dBtn": "Về khung 2D",
+      "linkLocalhostBtn": "Gắn Localhost",
+      "externalUrlPlaceholder": "Ví dụ: http://127.0.0.1:5173",
+      "connectUrlBtn": "Kết nối",
+      "forwardToChatBtn": "Gửi vào Chat",
+      "selectedComponent": "Component đã chọn",
+      "iframeTitle": "Khung Xem Trước 3D Trực Tiếp",
+      "starting": "Đang khởi chạy proxy 3D trực tiếp...",
+      "invalidLoopbackUrl": "Chỉ cho phép URL loopback http://127.0.0.1:<port> hoặc http://localhost:<port> (không thuộc cổng cấm).",
+      "verifyPass": "Đạt kiểm chứng PASS (Entropy {{entropy}}, {{passed}}/{{total}} nút)",
+      "verifyFail": "Kết quả {{status}}: {{errors}} lỗi console",
+      "browserMissing": "Chưa tìm thấy Chrome — hãy cài Chrome để chạy kiểm chứng trực tiếp.",
+      "previewBtn": "Xem 3D Live",
+      "actionsMenuAria": "Tùy chọn 3D Live"
+    },
+    "viewHtmlLabel": "Xem HTML",
+    "viewHtmlTooltip": "Xem hoặc chỉnh mã nguồn HTML/CSS (E)",
+    "moreActionsAria": "Tùy chọn khung hiển thị",
+    "stageModeInspect3d": "Soi Component",
+    "aspectAndZoomLabel": "Khung trình chiếu",
+    "openBlueprintLabel": "Xem kịch bản (Blueprint)",
+    "liveCompareOverflowLabel": "So sánh bản gốc (Space)"
   },
   "settings": {
     "title": "Cài đặt & Tùy biến Hệ thống",
@@ -557,7 +614,10 @@
     "decisionUpdateFailed": "Không thể cập nhật cấu hình Decision Engine — đã hoàn tác về trạng thái trước.",
     "licenseNoTrustedKeyNotice": "Chưa cấu hình khóa công khai chính thức của nhà phát hành (Fail-Closed)",
     "licensePinnedKeyHint": "Xác thực bằng khóa công khai Ed25519 chính thức được ghim sẵn từ nhà phát hành.",
-    "testingShort": "Đang thử..."
+    "testingShort": "Đang thử...",
+    "byokCooldownManualOnly": "Nhà cung cấp đang tạm nghỉ HTTP 429 — giữ nguyên tài khoản (ManualOnly), chỉ chuyển sang nhà cung cấp khác nếu bạn bật dự phòng chéo ({{secs}}s).",
+    "crossProviderFailoverOptIn": "Cho phép dự phòng chéo sang nhà cung cấp khác khi gặp HTTP 429 (Opt-in; mặc định tắt)",
+    "byokGatewayManualOnlyNote": "Cổng kết nối Khóa API đang hoạt động — đọc khóa từ Két an toàn 0o600; giữ nguyên tài khoản cùng nhà cung cấp (ManualOnly) và chỉ failover chéo nhà cung cấp khi bạn opt-in."
   },
   "flow": {
     "dagCanvas": "Khung đồ thị DAG 2D",
@@ -618,7 +678,9 @@
     "delete": "Xóa",
     "send": "Gửi",
     "copied": "Đã sao chép",
-    "retry": "Thử lại"
+    "retry": "Thử lại",
+    "on": "Bật",
+    "off": "Tắt"
   },
   "floatingChat": {
     "reviewSummaryAria": "Tóm tắt công việc Node",
@@ -1333,7 +1395,7 @@
   "cas": {
     "uploadFailed": "Tải tệp lên kho lưu trữ CAS thất bại.",
     "uploading": "Đang tải tệp nhị phân lên CAS...",
-    "prompt": "Đính kèm .csv / .tsv / .xlsx / .fig / .pdf / .png / .svg / .txt"
+    "prompt": "Đính kèm .csv / .tsv / .xlsx / .docx / .fig / .pdf / .png / .svg / .txt"
   },
   "vault": {
     "onboardingTitle": "Nạp khóa Decision Engine (Kho Zero-Leak)",
@@ -1476,7 +1538,19 @@
     "compEmptyError": "Trạng thái rỗng / lỗi",
     "dirSketchRationale": "Cảm hứng: Notion & Editorial Workspace",
     "dirPolishRationale": "Cảm hứng: Linear & Stripe Dashboard",
-    "steeringPopoverBtn": "Tinh chỉnh"
+    "steeringPopoverBtn": "Tinh chỉnh",
+    "stageMenuLabel": "Giai đoạn",
+    "phaseSketchV3": "1. Phác thảo Flow",
+    "phaseStyleV3": "2. Gu & Tournament",
+    "phasePolishV3": "4–5. Brand & Preview",
+    "phaseApprovedV3": "6. Đặc tả & Hợp đồng FE",
+    "promoteToStyleBtnV3": "2. Khám phá Gu & Tournament",
+    "patternLockAria": "Bước 3 · Khóa UX Pattern",
+    "patternLockStepTitle": "Bước 3 · Chốt Navigation & UX Patterns",
+    "patternLockNavShellLabel": "Khung điều hướng chính (Navigation Shell)",
+    "savingBtn": "Đang lưu...",
+    "saveAndLockPatternBtn": "Chốt & Khóa UX Pattern",
+    "chooseStyleBtnV3": "Hội thoại Gu & Tournament"
   },
   "deRuntime": {
     "repoImportTitle": "Tự động đóng gói Repo & Kỹ năng người dùng",
@@ -1656,7 +1730,8 @@
     "heatmapColGrowth": "Tăng trưởng",
     "heatmapColTarget": "Đạt mục tiêu",
     "storyArcPill": "Hồi 1: Bối cảnh → Hồi 2: Động lực → Hồi 3: Hành động",
-    "studioTitle": "Studio Biểu đồ & Dashboard"
+    "studioTitle": "Studio Biểu đồ & Dashboard",
+    "openGeneratorMenuLabel": "Tạo Deck từ CSV/PDF"
   },
   "support": {
     "navButton": "Trợ giúp & Góp ý",
@@ -1818,7 +1893,10 @@
       "colField": "Trường dữ liệu",
       "colType": "Kiểu",
       "revLabel": "pb"
-    }
+    },
+    "loadingHiddenSpecs": "Đang tải danh sách đặc tả 01..09...",
+    "openStudioBtnV3": "4. Studio Thương hiệu",
+    "openHiddenSpecsBtnV3": "6. Đặc tả & FE"
   },
   "studioDrawer": {
     "askAi": "Hỏi AI",
@@ -1901,7 +1979,21 @@
     "actionHtmlCheck": "Chạy kiểm tra nhanh HTML",
     "addToCommentBtn": "Yêu cầu Agent xử lý",
     "addedToCommentBtn": "Đã thêm vào Chat",
-    "promptFix": "Xử lý lỗi kiểm tra {{rule}}: {{title}}. {{hint}}"
+    "promptFix": "Xử lý lỗi kiểm tra {{rule}}: {{title}}. {{hint}}",
+    "ruleR48Title": "Bộ lọc gốc vô hiệu hóa kính mờ (R48)",
+    "ruleR48Hint": "Phần tử cha đang đặt filter: blur(0px) hoặc will-change: filter làm backdrop-filter ở phần tử con bị tắt — hãy gỡ khỏi thẻ bao ngoài.",
+    "ruleR49Title": "Ngân sách WebGL / thiếu fallback ảnh (R49)",
+    "ruleR49Hint": "Giữ tối đa 2 WebGL context hoạt động đồng thời, đăng ký dọn dẹp khi unmount và đặt thẻ <img> dự phòng bên trong <cowok-*>.",
+    "ruleR50Title": "Tách chữ động thiếu nhãn trình đọc màn hình (R50)",
+    "ruleR50Hint": "Thêm aria-label hoặc văn bản ẩn .cowok-sr và đánh dấu các ký tự tách chữ bằng aria-hidden=\"true\".",
+    "ruleR51Title": "Animation động chạm thuộc tính bố cục (R51)",
+    "ruleR51Hint": "Thay top/left/width/height trong @keyframes bằng transform hoặc opacity để chạy trên GPU.",
+    "ruleR52Title": "Chặn rò rỉ CDN ngoài chế độ ngoại tuyến (R52)",
+    "ruleR52Hint": "Đóng gói script và stylesheet cục bộ thay vì tải từ CDN https:// bên ngoài.",
+    "ruleR53Title": "Hiệu ứng vẫn chạy khi bật Reduced Motion (R53)",
+    "ruleR53Hint": "Bổ sung @media (prefers-reduced-motion: reduce) để đưa animation về trạng thái nghỉ an toàn.",
+    "ruleR54Title": "Khung laptop thấp 1280×720 bị tràn hoặc cắt nút chính (R54)",
+    "ruleR54Hint": "Dùng min-height thích ứng (svh/dvh) để nút CTA chính hiển thị trọn vẹn trong vùng 1280×720."
   },
   "mcpGateway": {
     "hostInstallerTitle": "Cài đặt MCP 1 chạm cho Ứng dụng Ngoài",
@@ -2444,7 +2536,26 @@
       "colPct": "Tỷ lệ Canary %",
       "colStatus": "Trạng thái",
       "colActions": "Thao tác cổng",
-      "vsSeparator": "so với"
+      "vsSeparator": "so với",
+      "aiOpsTitle": "Sức khỏe Kiến trúc AI & Vận hành Harness",
+      "aiOpsBotFleetEvents": "Sự kiện Bot-Fleet",
+      "aiOpsDeRuntimeEvents": "Sự kiện DE Runtime",
+      "aiOpsSwarmEvents": "Sự kiện Swarm / Jury",
+      "aiOpsJitUnusedRate": "Tỷ lệ JIT dư thừa",
+      "aiOpsGropingErrors": "Lỗi mò đường",
+      "aiOpsAvgPromptTokens": "Token Prompt TB",
+      "aiOpsContextAssemblies": "Tổ hợp Context",
+      "aiOpsDecisionAudit": "Decision Audit",
+      "aiOpsQcRuns": "Lượt QC Gate",
+      "aiOpsEvalRuns": "Lượt Eval Benchmark",
+      "aiOpsOpenCrashes": "Crash chưa xử lý",
+      "aiOpsDroppedTelemetry": "Telemetry bị rơi",
+      "aiOpsWiringOk": "Khớp",
+      "aiOpsWiringWarn": "Cần kiểm",
+      "aiOpsCheckRecipes": "Danh mục Craft Recipes",
+      "aiOpsCheckArchetypes": "Nguyên mẫu Tham chiếu v1.1",
+      "aiOpsCheckDeBridge": "Cầu nối DE CLI Tool",
+      "aiOpsCheckBotTelemetry": "Bot-Fleet V39 Telemetry"
     },
     "executive": {
       "bandLifecycle": "Vòng đời Người dùng, Cài đặt & Đăng nhập",
@@ -3196,7 +3307,8 @@
       "compact": "Cô đọng 0.8×",
       "dialAria": "Mật độ & nhịp đọc toàn trang",
       "dialTooltip": "Mật độ trang (Thoáng 1.25× | Chuẩn 1.0× | Cô đọng 0.8×)",
-      "standard": "Chuẩn 1.0×"
+      "standard": "Chuẩn 1.0×",
+      "sectionLabel": "Mật độ giao diện"
     },
     "directCanvasTextHint": "Click đúp hoặc nhấn Enter trực tiếp trên Canvas để sửa chữ ngay tại chỗ (tự tạm dừng băng chuyền khi gõ).",
     "drawerLabel": "Khung biên tập hợp nhất 2 Tab",
@@ -3407,6 +3519,54 @@
         "skeleton-wave": {
           "title": "Sóng chờ tải",
           "desc": "Nhấp nháy nhẹ lúc tải"
+        },
+        "text-char-blur-reveal": {
+          "title": "Hiện từng ký tự mờ",
+          "desc": "Tách ký tự lộ nét mượt"
+        },
+        "mask-gradient-sweep": {
+          "title": "Quét mặt nạ sáng",
+          "desc": "Mở dần theo góc gradient"
+        },
+        "seeded-tile-dissolve": {
+          "title": "Tan rã ô ngẫu nhiên",
+          "desc": "Khử hạt theo seed ổn định"
+        },
+        "svg-ring-arc-draw": {
+          "title": "Vẽ vòng tiến độ SVG",
+          "desc": "Kéo nét vòng cung số liệu"
+        },
+        "canvas-destination-out-wipe": {
+          "title": "Lau màn sương Canvas",
+          "desc": "Xóa lớp sương mở cảnh nền"
+        },
+        "scroll-nav-theme-crossfade": {
+          "title": "Đổi cực thanh điều hướng",
+          "desc": "Chuyển sáng tối theo cuộn"
+        },
+        "sticky-scroll-progress-chapter": {
+          "title": "Ghim chương kể chuyện",
+          "desc": "Neo khung theo nhịp cuộn"
+        },
+        "lens-refraction-card": {
+          "title": "Thấu kính khúc xạ",
+          "desc": "Bề mặt kính mờ viền sáng"
+        },
+        "ascii-glyph-matrix": {
+          "title": "Ma trận ký tự ASCII",
+          "desc": "Lưới ký tự chuyển sắc"
+        },
+        "kinetic-skew-velocity": {
+          "title": "Nghiêng động theo tốc độ",
+          "desc": "Phản hồi độ nghiêng khi cuộn"
+        },
+        "depth-relight-cursor": {
+          "title": "Chiếu sáng chiều sâu",
+          "desc": "Ánh sáng nổi khối theo chuột"
+        },
+        "viewport-capped-fluid-scale": {
+          "title": "Co giãn an toàn 720p",
+          "desc": "Khóa tỉ lệ theo chiều cao"
         }
       },
       "ruleSingle": "Chọn 1",
@@ -3416,7 +3576,98 @@
       "selectBtn": "Chọn",
       "limitBtn": "Đã đủ 3",
       "replaceTip": "Chọn hiệu ứng này sẽ thay thế {{current}} trong cùng kênh",
-      "limitTip": "Tối đa 3 hiệu ứng vi mô kết hợp trên cùng một khối"
+      "limitTip": "Tối đa 3 hiệu ứng vi mô kết hợp trên cùng một khối",
+      "howItWorksTitle": "02 · CÁCH HOẠT ĐỘNG",
+      "howItWorksBody": "Chọn tối đa 1 hiệu ứng/kênh chính + 3 phản hồi vi mô, sau đó tinh chỉnh trực tiếp qua thanh trượt tham số.",
+      "dismissTip": "Ẩn hướng dẫn",
+      "parametricTitle": "Tham số hiệu ứng",
+      "advancedToggle": "Nâng cao",
+      "timelineScrubberLabel": "Kéo mốc nhịp",
+      "params": {
+        "intensity": "Cường độ (K)",
+        "duration": "Thời lượng",
+        "stagger": "Nhịp lệch",
+        "blurRadius": "Độ mờ",
+        "angle": "Góc quét",
+        "tileColumns": "Số cột ô",
+        "seed": "Hạt giống",
+        "progress": "Tiến độ",
+        "brushWidth": "Cỡ cọ",
+        "resolutionScale": "Tỉ lệ Render",
+        "specular": "Viền phản chiếu",
+        "density": "Mật độ ký tự",
+        "edgeBoost": "Tăng nét cạnh",
+        "lightRadius": "Bán kính sáng",
+        "relief": "Độ nổi 3D",
+        "ambient": "Ánh sáng nền",
+        "radius": "Bán kính",
+        "delay": "Độ trễ",
+        "flowSpeed": "Tốc độ dòng",
+        "foldScale": "Độ gấp nếp",
+        "warpAmount": "Độ xoáy",
+        "turbulence": "Độ nhiễu hạt",
+        "spectrumShift": "Dịch quang phổ",
+        "contourDensity": "Mật độ vân",
+        "dispersion": "Độ tán sắc",
+        "ior": "Chiết suất IOR",
+        "grainFreq": "Độ mịn xước",
+        "sheenSharpness": "Độ sắc ánh kim",
+        "smoothK": "Độ hòa mượt",
+        "orbScale": "Kích thước hạt",
+        "tubeRadius": "Độ dày vòng",
+        "wireDensity": "Mật độ lưới",
+        "facetCount": "Số mặt cạnh",
+        "orbitSpeed": "Tốc độ xoay"
+      },
+      "customizeAdvanced": "Tùy chỉnh nâng cao",
+      "webgl": {
+        "stageTitle": "Sân khấu Shader WebGL2 Trực tiếp",
+        "reducedMotionPaused": "Giảm chuyển động: Tạm dừng tại Frame 0",
+        "fallbackLabel": "Dự phòng CSS tĩnh (WebGL không khả dụng hoặc mất ngữ cảnh)",
+        "copyInline": "Chép mã WebGL2",
+        "copyTsl": "Chép mã Three.js",
+        "copied": "Đã chép",
+        "loading": "Đang tải sân khấu WebGL2..."
+      },
+      "items": {
+        "auroraSilkMesh": {
+          "title": "Lưới lụa cực quang WebGL2",
+          "desc": "Dải màu cực quang chuyển động mượt"
+        },
+        "nebulaDomainWarp": {
+          "title": "Xoáy tinh vân Domain Warp",
+          "desc": "Nền chiều sâu FBM biến dạng mượt"
+        },
+        "thermalIridescentField": {
+          "title": "Trường nhiễu xạ ngũ sắc",
+          "desc": "Đường đồng mức ánh sáng quang phổ"
+        },
+        "chromaticCausticsGlass": {
+          "title": "Kính tụ quang tán sắc",
+          "desc": "Khúc xạ ánh sáng phản hồi con trỏ"
+        },
+        "anisotropicBrushedFoil": {
+          "title": "Kim loại xước phản quang",
+          "desc": "Ánh kim đẳng hướng quét theo chuột"
+        },
+        "sdfMetaballTelemetry": {
+          "title": "Giọt năng lượng SDF WebGL2",
+          "desc": "Hợp nhất mượt giọt sáng dữ liệu"
+        },
+        "kineticTorusWireframe": {
+          "title": "Vòng xuyến 3D Wireframe",
+          "desc": "Khối torus Three.js tương tác không gian"
+        },
+        "facetedPrismOrbit": {
+          "title": "Lăng trụ đa diện 3D",
+          "desc": "Tinh thể Three.js xoay theo con trỏ"
+        }
+      },
+      "gpuAppliedBanner": "Hiệu ứng GPU 3D đang áp dụng lên Canvas",
+      "openLive3dCta": "Xem 3D Live",
+      "codeSnippetBtn": "Xem / Chép mã Shader (Dev)",
+      "reducedMotionToggle": "Giả lập giảm chuyển động (A11y)",
+      "howItWorksTooltip": "Chọn tối đa 1 hiệu ứng/kênh chính + 3 phản hồi vi mô rồi tinh chỉnh thông số."
     },
     "harmony": {
       "autoHarmonize": "Tự chỉnh cho hài hòa",
@@ -3451,7 +3702,7 @@
       "logoMono": "Logo đơn sắc",
       "scopeBrand": "Thương hiệu",
       "scopeSystem": "Hệ thống",
-      "searchPlaceholder": "Tìm trong 143 icon thương hiệu & hệ thống...",
+      "searchPlaceholder": "Tìm trong 144 icon thương hiệu & hệ thống...",
       "sectionTitle": "Icon & Tài sản thương hiệu",
       "sizeLabel": "Cỡ icon",
       "suggestThreeBtn": "Thiếu icon? Vẽ gợi ý 3 mẫu",
@@ -3578,7 +3829,15 @@
         "scalein": "Phóng nhẹ",
         "glowpulse": "Viền phát sáng",
         "hoverlift": "Nâng thẻ nhẹ"
-      }
+      },
+      "modeLabel": "Mức chuẩn hóa",
+      "modeLocal": "Giữ riêng ấn phẩm này",
+      "modeReference": "Lưu làm tham khảo",
+      "modePromoted": "Chuẩn hóa bắt buộc",
+      "scopeLabel": "Phạm vi áp dụng",
+      "scopeCapsule": "Ấn phẩm này",
+      "scopeKind": "Cùng loại",
+      "scopeAll": "Toàn dự án"
     },
     "table": {
       "cycleAlign": "Đổi căn lề cột",
@@ -3598,7 +3857,10 @@
       "snapshotDesc": "Cập nhật cục bộ từ Edit Studio",
       "badgeEditStudio": "Biên tập trực quan",
       "badgeProjectSync": "Đồng bộ dự án"
-    }
+    },
+    "previewHeadline": "Tiêu đề mẫu",
+    "typographySpecimen": "Aa",
+    "saveFailed": "Không thể lưu thay đổi Edit Plane."
   },
   "specQc": {
     "sha256ReceiptLabel": "Mã băm SHA-256",
@@ -3620,7 +3882,7 @@
     "severityInfo": "Gợi ý bổ sung",
     "passWithUserWaiver": "Đạt với ngoại lệ người dùng duyệt",
     "viewWaiverAuditTrail": "Xem biên bản ngoại lệ",
-    "layer1Title": "Tầng 1 — Chuẩn kỹ thuật chung (R01–R38)",
+    "layer1Title": "Tầng 1 — Chuẩn kỹ thuật & Runtime (R01–R54)",
     "layer2Title": "Tầng 2 — Luật động biên dịch từ Spec (R31–R36)",
     "activeWaiversUnit": "ngoại lệ đang hiệu lực",
     "snapshotWaiversUnit": "ngoại lệ",
@@ -3652,5 +3914,96 @@
     "msgMotionFail": "Chế độ {{mode}} thiếu khai báo hiệu ứng / reduced-motion hợp lệ.",
     "msgStatePass": "Đầy đủ 4 trạng thái hiển thị & hợp đồng dữ liệu ở chế độ {{mode}}.",
     "msgStateFail": "Chế độ {{mode}} thiếu trạng thái dữ liệu (DEFAULT/LOADING/EMPTY/ERROR)."
+  },
+  "deliverables": {
+    "patternPromotedBadge": "Bắt buộc (Promoted)",
+    "patternReferenceBadge": "Tham khảo (Reference)",
+    "blueprintSyncFailed": "Không thể đồng bộ BLUEPRINT.md — vui lòng tải lại phiên bản mới nhất."
+  },
+  "specs": {
+    "tier1": {
+      "heading": "Nền tảng Dự án — Tầng 1 (4 file)"
+    },
+    "tier2": {
+      "heading": "Ấn phẩm — Tầng 2",
+      "groupApps": "Ứng dụng (Apps)",
+      "groupWebsites": "Trang web (Websites)",
+      "groupPresentations": "Bài thuyết trình (Presentations)",
+      "legacyFallbackLabel": "Đặc tả Ấn phẩm 01..09 cũ"
+    }
+  },
+  "stageSkin": {
+    "switcherLabel": "Chọn chất liệu bề mặt OKLCH",
+    "original": "Nguyên bản",
+    "paper": "Chất giấy",
+    "dots": "Lưới chấm",
+    "cables": "Mạch dây",
+    "ferro": "Kim loại xước",
+    "tactile": "Nổi khối êm",
+    "glow": "Phát sáng dịu",
+    "glass": "Kính mờ"
+  },
+  "prepLab": {
+    "openButton": "Xưởng xử lý",
+    "openButtonTooltip": "Mở Asset & FX Prep Lab v2 (7 chế độ xử lý)",
+    "drawerTitle": "Xưởng xử lý Ảnh & FX",
+    "modesLabel": "Chế độ xử lý ảnh",
+    "modeMediaFocalCrop": "Cắt khung tâm",
+    "modeGlass": "Kính khúc xạ",
+    "modeAscii": "Ký tự ASCII",
+    "modeDepthRelight": "Ánh sáng chiều sâu",
+    "modeCutout": "Tách nền",
+    "focalX": "Điểm nhấn X",
+    "focalY": "Điểm nhấn Y",
+    "featherLabel": "Độ mượt viền (Feather)",
+    "silhouetteToggle": "Kiểm tra nền Sáng / Tối",
+    "toneDark": "Nền Tối",
+    "toneLight": "Nền Sáng",
+    "loupeLabel": "Kính lúp Pixel",
+    "exportTargetLabel": "Định dạng xuất",
+    "exportAction": "Xuất <cowok-*>",
+    "saveToProject": "Lưu vào Dự án",
+    "saving": "Đang lưu...",
+    "savedManifestSync": "Đã lưu vào Dự án & đồng bộ media-manifest.json",
+    "saveError": "Không thể lưu tài nguyên Prep Lab — kiểm tra kết nối daemon",
+    "exportError": "Không thể tạo gói mã <cowok-*>",
+    "savedAssetsTitle": "Tài nguyên đã chuẩn hóa",
+    "mobileControls": "Thông số",
+    "mobilePreview": "Xem trước",
+    "activeModeLabel": "Chế độ",
+    "undoDepthLabel": "Undo 256px",
+    "uploadLabel": "Tải ảnh để xử lý",
+    "uploadPlaceholder": "Chưa nạp ảnh — kéo thả hoặc tải PNG/JPG/WebP",
+    "uploadButton": "Tải ảnh lên",
+    "loadedFile": "Đã nạp ảnh thực vào Prep Lab",
+    "loadFileError": "Không thể đọc tệp ảnh — kiểm tra định dạng PNG/JPEG/WebP/AVIF <= 10MB",
+    "loadedSavedAsset": "Đã nạp lại tài nguyên từ dự án vào Canvas",
+    "loadAssetHint": "Bấm để nạp lại vào Canvas",
+    "focalRadius": "Bán kính vùng nét",
+    "outputFormatLabel": "Định dạng ảnh",
+    "glassRefraction": "Bước khúc xạ Glass",
+    "asciiDensity": "Mật độ cột ASCII",
+    "relightAngle": "Góc chiếu sáng Depth",
+    "modeDitherHalftone": "Tạo hạt & Halftone",
+    "modeDuotoneGrain": "Duotone & Nhiễu phim",
+    "aspectPresetLabel": "Tỷ lệ khung hình",
+    "aspectAuto": "Tự động",
+    "glassStyleLabel": "Kiểu kính",
+    "glassChromaLabel": "Tán sắc RGB",
+    "asciiCharsetLabel": "Bộ ký tự ASCII",
+    "asciiInvertLabel": "Đảo ngược nền",
+    "asciiColorLabel": "Giữ màu gốc",
+    "relightElevationLabel": "Độ cao nguồn sáng",
+    "relightOutputLabel": "Bản đồ xuất",
+    "cutoutMethodLabel": "Phương pháp tách nền",
+    "variantToneLabel": "Biến thể chữ",
+    "chromaThresholdLabel": "Ngưỡng tách nền",
+    "invertCutoutLabel": "Đảo vùng tách",
+    "ditherAlgorithmLabel": "Thuật toán Dither / Halftone",
+    "ditherCellLabel": "Kích thước hạt lưới",
+    "duotonePresetLabel": "Bảng màu Duotone",
+    "grainIntensityLabel": "Hạt nhiễu phim",
+    "chromaticShiftLabel": "Lệch kênh RGB",
+    "crtScanlinesLabel": "Quét dòng CRT"
   }
 }

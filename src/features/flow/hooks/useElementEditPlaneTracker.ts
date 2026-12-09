@@ -1,0 +1,234 @@
+// @story 04.1, 05.1, 05.4, 06.2
+// @implements AC-03, AC-05, AC-07 (Element-level Edit Plane State & Harmony Tracker)
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { enqueueSerializedScreenPatch } from "../../../lib/sketch-polish-occ-store";
+import type { PostPatchByFfIdFn } from "./useCmsSlideEditorController";
+import type { ElementDirtyRecord, ExtendedFfPatchPayload } from "../utils/sandbox-bridge-protocol";
+import {
+  classifyChangeScope,
+  runPreSaveHarmonyAudit,
+  type HarmonyAuditResult,
+  type PendingSyncChange,
+} from "../../../lib/validations/material-vault";
+import {
+  buildAppCmsStorageKey,
+  FORBIDDEN_RECORD_KEYS,
+  readPersistedAppCmsState,
+  writePersistedAppCmsState,
+} from "./appScreenCmsHelpers";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SAFE_FF_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+function mergeElementDirtyRecord(
+  prev: ElementDirtyRecord | undefined,
+  isLocked: boolean,
+  syncChange?: PendingSyncChange
+): ElementDirtyRecord {
+  const cur = prev ?? { hasElementChanges: false, hasPromotableChanges: false, isLocked, pendingChanges: [] };
+  const nextChanges = syncChange ? [...cur.pendingChanges.filter((c) => c.itemId !== syncChange.itemId), syncChange] : cur.pendingChanges;
+  const scope = classifyChangeScope(nextChanges);
+  return { hasElementChanges: true, hasPromotableChanges: scope.hasPromotable, isLocked, pendingChanges: nextChanges };
+}
+
+function mergeElementPatchMap(
+  prev: Record<string, ExtendedFfPatchPayload>,
+  ffId: string,
+  patch: ExtendedFfPatchPayload
+): Record<string, ExtendedFfPatchPayload> {
+  const existing = prev[ffId] ?? {};
+  return {
+    ...prev,
+    [ffId]: {
+      ...existing,
+      ...patch,
+      stylePatch: patch.stylePatch ? { ...(existing.stylePatch ?? {}), ...patch.stylePatch } : existing.stylePatch,
+    },
+  };
+}
+
+function postElementBridgePatch(
+  postPatchByFfIdRef: React.MutableRefObject<PostPatchByFfIdFn | null>,
+  ffId: string,
+  patch: ExtendedFfPatchPayload
+): void {
+  (postPatchByFfIdRef.current as ((id: string, p: ExtendedFfPatchPayload) => void) | null)?.(ffId, patch);
+}
+
+function persistElementFlagPatch(opts: {
+  projectId?: string;
+  screenId: string;
+  ffId: string;
+  payloadJson: Record<string, unknown>;
+  onError?: (message: string) => void;
+}): void {
+  if (!opts.projectId || !UUID_RE.test(opts.projectId) || !SAFE_FF_ID_RE.test(opts.ffId) || typeof fetch !== "function") return;
+  void enqueueSerializedScreenPatch({
+    projectId: opts.projectId,
+    screenId: opts.screenId,
+    ffId: opts.ffId,
+    opKind: "TOKEN_SWAP",
+    payloadJson: opts.payloadJson,
+  }).catch((err: unknown) => {
+    opts.onError?.(err instanceof Error ? err.message : "Failed to persist element flag change");
+  });
+}
+
+function useElementFlagCallbacks(opts: {
+  projectId?: string;
+  activeScreenKey: string;
+  isReadOnly: boolean;
+  postPatchByFfIdRef: React.MutableRefObject<PostPatchByFfIdFn | null>;
+  lockedRef: React.MutableRefObject<Record<string, boolean>>;
+  setLockedByFfId: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+  onPersistError: (message: string | null) => void;
+}) {
+  const { projectId, activeScreenKey, isReadOnly, postPatchByFfIdRef, lockedRef, setLockedByFfId, onPersistError } = opts;
+
+  const toggleElementLock = useCallback((ffId: string) => {
+    if (isReadOnly || FORBIDDEN_RECORD_KEYS.has(ffId.toLowerCase())) return;
+    const nextLocked = !lockedRef.current[ffId];
+    onPersistError(null);
+    setLockedByFfId((prev) => ({ ...prev, [ffId]: nextLocked }));
+    postElementBridgePatch(postPatchByFfIdRef, ffId, { locked: nextLocked });
+    persistElementFlagPatch({ projectId, screenId: activeScreenKey, ffId, payloadJson: { locked: nextLocked, dataCowokLocked: nextLocked }, onError: onPersistError });
+  }, [activeScreenKey, isReadOnly, lockedRef, onPersistError, postPatchByFfIdRef, projectId, setLockedByFfId]);
+
+  const applyLocalWaiver = useCallback((ffId: string, note: string) => {
+    if (isReadOnly || !ffId || FORBIDDEN_RECORD_KEYS.has(ffId.toLowerCase())) return;
+    onPersistError(null);
+    postElementBridgePatch(postPatchByFfIdRef, ffId, { localOverride: true });
+    persistElementFlagPatch({ projectId, screenId: activeScreenKey, ffId, payloadJson: { localOverride: true, waiverNote: note }, onError: onPersistError });
+  }, [activeScreenKey, isReadOnly, onPersistError, postPatchByFfIdRef, projectId]);
+
+  return { toggleElementLock, applyLocalWaiver };
+}
+
+async function flushDirtyElementPatches(opts: {
+  tenantId?: string;
+  projectId?: string;
+  screenId: string;
+  patches: Record<string, ExtendedFfPatchPayload>;
+}): Promise<{ flushedIds: string[]; persistedLocally: boolean }> {
+  const entries = Object.entries(opts.patches).filter(
+    ([ffId]) => SAFE_FF_ID_RE.test(ffId) && !FORBIDDEN_RECORD_KEYS.has(ffId.toLowerCase())
+  );
+  if (entries.length === 0) return { flushedIds: [], persistedLocally: false };
+  const canSyncBackend = Boolean(opts.projectId && UUID_RE.test(opts.projectId) && typeof fetch === "function");
+  if (!canSyncBackend) {
+    writePersistedAppCmsState({ tenantId: opts.tenantId, projectId: opts.projectId, elementPatches: opts.patches });
+    return { flushedIds: [], persistedLocally: true };
+  }
+  const flushedIds: string[] = [];
+  for (const [ffId, patch] of entries) {
+    await enqueueSerializedScreenPatch({
+      projectId: opts.projectId!,
+      screenId: opts.screenId,
+      ffId,
+      opKind: "TOKEN_SWAP",
+      payloadJson: patch as Record<string, unknown>,
+    });
+    flushedIds.push(ffId);
+  }
+  return { flushedIds, persistedLocally: false };
+}
+
+function useElementPatchScopeEffect(opts: {
+  tenantId?: string;
+  projectId?: string;
+  setElementPatchByFfId: React.Dispatch<React.SetStateAction<Record<string, ExtendedFfPatchPayload>>>;
+  setDirtyByFfId: React.Dispatch<React.SetStateAction<Record<string, ElementDirtyRecord>>>;
+  setElementPersistError: React.Dispatch<React.SetStateAction<string | null>>;
+}) {
+  const { tenantId, projectId, setElementPatchByFfId, setDirtyByFfId, setElementPersistError } = opts;
+  const storageKey = buildAppCmsStorageKey({ tenantId, projectId });
+  const prevKeyRef = useRef(storageKey);
+  useEffect(() => {
+    if (prevKeyRef.current === storageKey) return;
+    prevKeyRef.current = storageKey;
+    const restored = readPersistedAppCmsState({ tenantId, projectId });
+    setElementPatchByFfId(restored.elementPatches);
+    setDirtyByFfId({});
+    setElementPersistError(null);
+  }, [projectId, setDirtyByFfId, setElementPatchByFfId, setElementPersistError, storageKey, tenantId]);
+}
+
+export function useElementEditPlaneTracker(opts: {
+  tenantId?: string;
+  projectId?: string;
+  activeScreenKey: string;
+  isReadOnly: boolean;
+  postPatchByFfIdRef: React.MutableRefObject<PostPatchByFfIdFn | null>;
+}) {
+  const [dirtyByFfId, setDirtyByFfId] = useState<Record<string, ElementDirtyRecord>>({});
+  const [lockedByFfId, setLockedByFfId] = useState<Record<string, boolean>>({});
+  const [copiedStyle, setCopiedStyle] = useState<Record<string, string> | null>(null);
+  const [activeFxCountByFfId, setActiveFxCountByFfId] = useState<Record<string, number>>({});
+  const [elementPatchByFfId, setElementPatchByFfId] = useState<Record<string, ExtendedFfPatchPayload>>(
+    () => readPersistedAppCmsState({ tenantId: opts.tenantId, projectId: opts.projectId }).elementPatches
+  );
+  const [elementPersistError, setElementPersistError] = useState<string | null>(null);
+  const lockedRef = useRef(lockedByFfId);
+  lockedRef.current = lockedByFfId;
+  const elementPatchRef = useRef(elementPatchByFfId);
+  elementPatchRef.current = elementPatchByFfId;
+  useElementPatchScopeEffect({
+    tenantId: opts.tenantId, projectId: opts.projectId, setElementPatchByFfId, setDirtyByFfId, setElementPersistError,
+  });
+
+  const applyElementPatch = useCallback(
+    (ffId: string, patch: ExtendedFfPatchPayload, syncChange?: PendingSyncChange) => {
+      if (opts.isReadOnly || FORBIDDEN_RECORD_KEYS.has(ffId.toLowerCase())) return;
+      setElementPersistError(null);
+      postElementBridgePatch(opts.postPatchByFfIdRef, ffId, patch);
+      if (Array.isArray(patch.fxStack)) setActiveFxCountByFfId((prev) => ({ ...prev, [ffId]: patch.fxStack!.length }));
+      setElementPatchByFfId((prev) => mergeElementPatchMap(prev, ffId, patch));
+      setDirtyByFfId((prev) => ({ ...prev, [ffId]: mergeElementDirtyRecord(prev[ffId], Boolean(lockedRef.current[ffId]), syncChange) }));
+    },
+    [opts.isReadOnly, opts.postPatchByFfIdRef]
+  );
+
+  const previewElementPatch = useCallback(
+    (ffId: string, patch: ExtendedFfPatchPayload) => {
+      if (opts.isReadOnly || FORBIDDEN_RECORD_KEYS.has(ffId.toLowerCase())) return;
+      postElementBridgePatch(opts.postPatchByFfIdRef, ffId, patch);
+    },
+    [opts.isReadOnly, opts.postPatchByFfIdRef]
+  );
+
+  const flushElementPatches = useCallback(async (): Promise<boolean> => {
+    setElementPersistError(null);
+    try {
+      const { flushedIds } = await flushDirtyElementPatches({
+        tenantId: opts.tenantId, projectId: opts.projectId, screenId: opts.activeScreenKey, patches: elementPatchRef.current,
+      });
+      if (flushedIds.length > 0) {
+        setElementPatchByFfId((prev) => {
+          const next = { ...prev };
+          for (const id of flushedIds) delete next[id];
+          writePersistedAppCmsState({ tenantId: opts.tenantId, projectId: opts.projectId, elementPatches: next });
+          return next;
+        });
+      }
+      return true;
+    } catch (err) {
+      setElementPersistError(err instanceof Error ? err.message : "Failed to persist Edit Plane changes");
+      return false;
+    }
+  }, [opts.activeScreenKey, opts.projectId, opts.tenantId]);
+
+  const { toggleElementLock, applyLocalWaiver } = useElementFlagCallbacks({ ...opts, lockedRef, setLockedByFfId, onPersistError: setElementPersistError });
+  const clearElementDirty = useCallback(() => setDirtyByFfId({}), []);
+  const pendingSyncChanges = useMemo(() => Object.values(dirtyByFfId).flatMap((r) => r.pendingChanges), [dirtyByFfId]);
+  const evaluateHarmony = useCallback(
+    (ffId?: string, contrastRatio?: number): HarmonyAuditResult =>
+      runPreSaveHarmonyAudit({ changes: pendingSyncChanges, activeFxCount: ffId ? (activeFxCountByFfId[ffId] ?? 0) : 0, contrastRatio }),
+    [activeFxCountByFfId, pendingSyncChanges]
+  );
+
+  return {
+    dirtyByFfId, lockedByFfId, copiedStyle, setCopiedStyle, elementPatchByFfId, elementPersistError,
+    clearElementPersistError: () => setElementPersistError(null), pendingSyncChanges, applyElementPatch,
+    previewElementPatch, flushElementPatches, toggleElementLock, applyLocalWaiver, clearElementDirty, evaluateHarmony,
+  };
+}

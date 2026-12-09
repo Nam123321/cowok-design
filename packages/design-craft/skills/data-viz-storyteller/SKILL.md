@@ -3,6 +3,11 @@ name: data-viz-storyteller
 version: 2.1.0
 category: domain
 description: Designs insight-led charts, executive data stories, interactive narrative lenses, spotlight callouts, and honest HTML/SVG dashboards.
+primary_goal: Transform metrics into honest, insight-led HTML/SVG charts, lenses, and visual narratives.
+deliverable_kinds: [all]
+tags: [chart, graph, bar, telemetry, comparison, matrix, kpi, data-viz, svg, storytelling, biểu đồ, số liệu]
+positive_triggers: [chart, graph, telemetry, comparison, matrix, kpi, data-viz, bieu do, so lieu]
+anti_triggers: [login form, auth modal]
 risk_tier: 1
 ---
 

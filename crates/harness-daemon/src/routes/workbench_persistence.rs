@@ -426,8 +426,8 @@ pub async fn handle_create_standalone_session(
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let existing: Option<String> = tx
             .query_row(
-                "SELECT id FROM chat_sessions WHERE id = ?1",
-                params![session_id],
+                "SELECT id FROM chat_sessions WHERE id = ?1 AND tenant_id = ?2",
+                params![session_id, tenant_id],
                 |r| r.get(0),
             )
             .optional()?;

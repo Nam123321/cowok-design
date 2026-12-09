@@ -30,11 +30,18 @@ pub use errors::{is_sqlite_busy_or_locked, map_sqlite_error, retry_on_busy};
 pub use lock::SpecLockGuard;
 pub use pool::{SqlitePool, SqliteWalConfig};
 pub use recovery::recover_pending_spec;
-pub use registry::{SpecRecord, SpecRegistry, SpecRevisionRecord, SyncOutcome, UpsertSpecInput};
+pub use registry::{
+    render_pattern_library_markdown, DeliverableCapsuleRecord, DeliverableSpecDocRecord,
+    ProjectPatternEntryRecord, SpecRecord, SpecRegistry, SpecRevisionRecord, SyncOutcome,
+    UpsertSpecInput,
+};
 pub use sync::{
-    atomic_write_spec_file, compute_sha256_hex, compute_summary_digest, delete_jailed_spec_file,
-    read_jailed_spec_bytes, remove_jailed_temp_file, resolve_jailed_spec_path,
-    validate_candidate_spec_path,
+    atomic_write_deliverable_file, atomic_write_deliverable_spec_file,
+    atomic_write_project_spec_file, atomic_write_spec_file, compute_sha256_hex,
+    compute_summary_digest, delete_jailed_spec_file, read_jailed_deliverable_file,
+    read_jailed_project_spec_bytes, read_jailed_spec_bytes, remove_jailed_temp_file,
+    resolve_jailed_deliverable_dir, resolve_jailed_project_spec_path, resolve_jailed_spec_path,
+    validate_candidate_spec_path, validate_deliverable_slug,
 };
 pub use version_snapshot_store::{
     create_sync_snapshot, create_sync_snapshot_in_tx, get_sync_snapshot, CreateSyncSnapshotInput,

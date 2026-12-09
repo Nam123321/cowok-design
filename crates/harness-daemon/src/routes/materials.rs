@@ -24,9 +24,10 @@ use axum::{
 use chrono::Utc;
 use html_forge::project_sync_refactor::{execute_project_sync_unlocked, project_sync_mutex};
 use html_forge::{
-    atomic_write_file_rename, compute_sha256_hex, filter_fx_catalog_manifest, preview_project_sync,
-    ExecuteProjectSyncInput, FxCatalogItem, NoopSpecCompilerHook, PendingSyncChange,
-    ProjectSyncError, ProjectSyncScreenInput,
+    atomic_write_file_rename, compile_motion_bundle, compute_sha256_hex,
+    filter_fx_catalog_manifest, preview_project_sync, ExecuteProjectSyncInput, FxCatalogItem,
+    MotionCompileRequest, MotionStageSpec, NoopSpecCompilerHook, ParametricFxOverride,
+    PendingSyncChange, ProjectSyncError, ProjectSyncScreenInput, SpringParams, SyncItemDecision,
 };
 use plugin_host::{
     ensure_v42_tables, list_project_materials, list_user_global_materials, upsert_project_material,
@@ -450,6 +451,102 @@ pub struct CreateUserGlobalMaterialRequest {
 
 pub type UpsertUserGlobalMaterialHttpRequest = CreateUserGlobalMaterialRequest;
 
+fn validate_single_parametric_override(
+    preset_id: &str,
+    over_map: &serde_json::Map<String, serde_json::Value>,
+    manifest: &[html_forge::fx_catalog_manifest::FxCatalogItem],
+) -> Result<(), String> {
+    let trimmed_id = preset_id.trim();
+    let Some(item) = manifest.iter().find(|m| m.id == trimmed_id) else {
+        return Err(format!("Unknown FX preset '{trimmed_id}'"));
+    };
+    if over_map.len() > 16 {
+        return Err(format!("Too many parameter overrides for '{trimmed_id}'"));
+    }
+    for (k, v) in over_map {
+        let Some(num) = v.as_f64().filter(|n| n.is_finite()) else {
+            return Err(format!("Non-finite parameter override '{trimmed_id}.{k}'"));
+        };
+        let Some(spec) = item.param_specs.iter().find(|s| s.key == *k) else {
+            return Err(format!("Unknown parameter key '{k}' for '{trimmed_id}'"));
+        };
+        if num < spec.min || num > spec.max {
+            return Err(format!(
+                "Parameter '{trimmed_id}.{k}' ({num}) out of bounds [{}, {}]",
+                spec.min, spec.max
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_material_parametric_payload(payload: &serde_json::Value) -> Result<(), String> {
+    let Some(obj) = payload.as_object() else {
+        return Ok(());
+    };
+    let manifest = html_forge::fx_catalog_manifest::build_fx_catalog_manifest();
+    if let Some(ov) = obj.get("parametricOverride") {
+        let Some(ov_obj) = ov.as_object() else {
+            return Err("parametricOverride must be an object".to_string());
+        };
+        let preset_id = ov_obj
+            .get("presetId")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "parametricOverride.presetId is required".to_string())?;
+        if let Some(over_val) = ov_obj.get("over") {
+            let Some(over_map) = over_val.as_object() else {
+                return Err("parametricOverride.over must be an object".to_string());
+            };
+            validate_single_parametric_override(preset_id, over_map, &manifest)?;
+        } else {
+            validate_single_parametric_override(preset_id, &serde_json::Map::new(), &manifest)?;
+        }
+    }
+    if let Some(fx_stack) = obj.get("fxStack") {
+        let Some(arr) = fx_stack.as_array() else {
+            return Err("fxStack must be an array".to_string());
+        };
+        for entry in arr {
+            let Some(entry_obj) = entry.as_object() else {
+                return Err("fxStack entries must be objects".to_string());
+            };
+            let fx_id = entry_obj
+                .get("fxId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "fxStack[*].fxId is required".to_string())?;
+            let over_map = match entry_obj.get("over") {
+                Some(v) => v
+                    .as_object()
+                    .ok_or_else(|| format!("fxStack[{fx_id}].over must be an object"))?,
+                None => &serde_json::Map::new(),
+            };
+            validate_single_parametric_override(fx_id, over_map, &manifest)?;
+            if let Some(css_obj) = entry_obj.get("cssVars").and_then(|v| v.as_object()) {
+                for (ck, cv) in css_obj {
+                    if !ck.starts_with("--cowok-") {
+                        return Err(format!("Disallowed FX CSS var '{ck}'"));
+                    }
+                    let val_s = cv
+                        .as_str()
+                        .ok_or_else(|| format!("cssVars.{ck} must be string"))?;
+                    let low = val_s.to_ascii_lowercase();
+                    if val_s.len() > 96
+                        || val_s.contains(';')
+                        || val_s.contains('{')
+                        || val_s.contains('}')
+                        || val_s.contains('<')
+                        || low.contains("url(")
+                        || low.contains("expression(")
+                    {
+                        return Err(format!("Unsafe FX CSS var value for '{ck}'"));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub async fn handle_post_project_material(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
@@ -489,6 +586,16 @@ pub async fn handle_post_project_material(
             );
         }
     };
+    if let Err(msg) = validate_material_parametric_payload(&req.payload) {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_PARAMETRIC_OVERRIDE",
+            msg,
+            None,
+            None,
+            request_id,
+        );
+    }
 
     let mut conn = match state.registry.pool().connection() {
         Ok(c) => c,
@@ -584,6 +691,16 @@ pub async fn handle_post_user_global_material(
             );
         }
     };
+    if let Err(msg) = validate_material_parametric_payload(&req.payload) {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_PARAMETRIC_OVERRIDE",
+            msg,
+            None,
+            None,
+            request_id,
+        );
+    }
 
     let mut conn = match state.registry.pool().connection() {
         Ok(c) => c,
@@ -1024,6 +1141,8 @@ pub struct ExecuteProjectSyncHttpRequest {
     pub checked_item_ids: Vec<String>,
     #[serde(default)]
     pub unchecked_local_item_ids: Vec<String>,
+    #[serde(default)]
+    pub item_decisions: Vec<SyncItemDecision>,
     pub expected_spec_revision: i64,
     #[serde(default)]
     pub screen_ast_revisions: BTreeMap<String, i64>,
@@ -1186,7 +1305,9 @@ fn mirror_specs_atomically_to_workspace(
                 continue;
             }
         }
-        let _ = atomic_write_file_rename(&specs_dir, &fname, markdown.as_bytes());
+        if let Err(e) = atomic_write_file_rename(&specs_dir, &fname, markdown.as_bytes()) {
+            eprintln!("[materials] failed mirroring spec '{fname}' to disk: {e}");
+        }
     }
 }
 
@@ -1341,6 +1462,7 @@ pub async fn handle_post_execute_project_sync(
             pending_changes: req.pending_changes,
             checked_item_ids: req.checked_item_ids,
             unchecked_local_item_ids: req.unchecked_local_item_ids,
+            item_decisions: req.item_decisions,
             local_waiver_note: req.local_waiver_note,
         };
 
@@ -1629,7 +1751,7 @@ pub async fn handle_post_execute_project_sync(
                     req.source_screen_id, req.source_ff_id, exec_res.local_only_count
                 );
                 // Supersede any identical active waiver for idempotency before inserting new active row
-                let _ = tx.execute(
+                tx.execute(
                     "UPDATE design_exception_waivers SET status = 'SUPERSEDED'
                      WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
                        AND element_ff_id = ?4 AND patch_sha256 = ?5 AND status = 'ACTIVE'",
@@ -1640,7 +1762,8 @@ pub async fn handle_post_execute_project_sync(
                         req.source_ff_id,
                         patch_sha,
                     ],
-                );
+                )
+                .map_err(|e| TxSyncErr::Storage(format!("supersede waiver: {e}")))?;
                 tx.execute(
                     "INSERT INTO design_exception_waivers (
                         id, tenant_id, project_id, screen_id, element_ff_id,
@@ -1729,14 +1852,23 @@ pub async fn handle_post_execute_project_sync(
         } else {
             state.registry.pool().workspace_root().to_path_buf()
         };
-        let _ = constraint_engine::spec_compiler::SpecConstraintCompiler::compile_from_specs(
+        if let Err(e) = constraint_engine::spec_compiler::SpecConstraintCompiler::compile_from_specs(
             &mut conn,
             &ws_for_compile,
             &principal.tenant_id,
             &project_id,
             Vec::new(),
             now_ms,
-        );
+        ) {
+            return json_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "SPEC_COMPILE_FAILED",
+                format!("Failed recompiling spec constraints after project sync: {e}"),
+                None,
+                None,
+                request_id,
+            );
+        }
 
         json_ok(
             ExecuteProjectSyncResponseData {
@@ -1766,7 +1898,109 @@ pub async fn handle_post_execute_project_sync(
     }
 }
 
-/// Mountable Axum sub-router for Story 17.2 Material Vault, Tabular Intake, and Project Sync routes.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompileMotionHttpRequest {
+    pub surface: String,
+    #[serde(default)]
+    pub reduced_motion: bool,
+    #[serde(default = "default_compile_seed")]
+    pub seed: u64,
+    #[serde(default)]
+    pub spring_preset: Option<SpringParams>,
+    #[serde(default)]
+    pub timeline_stages: Vec<MotionStageSpec>,
+    #[serde(default)]
+    pub element_overrides: Vec<ParametricFxOverride>,
+}
+
+fn default_compile_seed() -> u64 {
+    7
+}
+
+pub async fn handle_post_compile_project_motion(
+    State(state): State<DaemonAppState>,
+    AxumPath(project_id): AxumPath<String>,
+    headers: HeaderMap,
+    flow_principal: Option<Extension<FlowPrincipal>>,
+    legacy_ingress: Option<Extension<VerifiedLegacyIngress>>,
+    body: Bytes,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let principal =
+        match extract_principal_strict(&headers, flow_principal, legacy_ingress, &request_id) {
+            Ok(p) => p,
+            Err(resp) => return resp,
+        };
+    if let Err(resp) = require_editor_role(&principal) {
+        return resp;
+    }
+    if body.len() > MAX_MATERIALS_BODY_BYTES {
+        return json_err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+            "Request body exceeds maximum materials limit",
+            None,
+            None,
+            request_id,
+        );
+    }
+    let req: CompileMotionHttpRequest = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                "INVALID_JSON",
+                format!("Invalid JSON payload: {e}"),
+                None,
+                None,
+                request_id,
+            );
+        }
+    };
+
+    let conn = match state.registry.pool().connection() {
+        Ok(c) => c,
+        Err(e) => {
+            return json_err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "STORAGE_BUSY",
+                format!("Storage unavailable: {e}"),
+                None,
+                None,
+                request_id,
+            );
+        }
+    };
+    if let Err(resp) =
+        verify_project_owned_by_tenant(&conn, &principal.tenant_id, &project_id, &request_id)
+    {
+        return resp;
+    }
+
+    let compiled = compile_motion_bundle(&MotionCompileRequest {
+        project_id,
+        surface: req.surface,
+        reduced_motion: req.reduced_motion,
+        seed: req.seed,
+        spring_preset: req.spring_preset,
+        timeline_stages: req.timeline_stages,
+        element_overrides: req.element_overrides,
+    });
+    match compiled {
+        Ok(data) => json_ok(data, request_id),
+        Err(msg) => json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "MOTION_COMPILE_INVALID",
+            msg,
+            None,
+            None,
+            request_id,
+        ),
+    }
+}
+
+/// Mountable Axum sub-router for Story 17.2 Material Vault, Tabular Intake, Project Sync, and Story 17.4 Motion Compile routes.
 pub fn materials_router() -> Router<DaemonAppState> {
     Router::new()
         .route(
@@ -1792,6 +2026,10 @@ pub fn materials_router() -> Router<DaemonAppState> {
         .route(
             "/api/v1/projects/:id/specs/execute-sync",
             post(handle_post_execute_project_sync),
+        )
+        .route(
+            "/api/v1/projects/:id/motion/compile",
+            post(handle_post_compile_project_motion),
         )
 }
 

@@ -968,3 +968,125 @@ async fn it_14_1_attachment_persist_list_mime_and_serve_route() {
     .await;
     assert_eq!(st_missing_att, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn p0_a2_support_tickets_strict_tenant_isolation() {
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join(".cowok-design/p0-a2-tickets.db");
+    let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path())).expect("wal");
+    let reg = Arc::new(SpecRegistry::new(pool));
+    let state = Arc::new(harness_daemon::DaemonAppState::new(
+        reg,
+        "127.0.0.1".into(),
+        4171,
+    ));
+
+    let tok_a = format!("sess-p0a2-a-{}", uuid::Uuid::new_v4());
+    let tok_b = format!("sess-p0a2-b-{}", uuid::Uuid::new_v4());
+    state.auth.insert_session(
+        tok_a.clone(),
+        harness_daemon::daemon_auth::FlowPrincipal {
+            tenant_id: "tenant-alpha".into(),
+            user_id: "user-alpha".into(),
+            role: "editor".into(),
+        },
+        Utc::now().timestamp() + 3600,
+    );
+    state.auth.insert_session(
+        tok_b.clone(),
+        harness_daemon::daemon_auth::FlowPrincipal {
+            tenant_id: "tenant-beta".into(),
+            user_id: "user-beta".into(),
+            role: "editor".into(),
+        },
+        Utc::now().timestamp() + 3600,
+    );
+
+    let app = harness_daemon::build_router((*state).clone());
+    use base64::Engine;
+    let png_bytes: Vec<u8> = vec![137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82];
+    let png_data_url = format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&png_bytes)
+    );
+
+    let (st_ca, body_ca) = send_req(
+        &app,
+        Method::POST,
+        "/api/v1/support/tickets",
+        Some(&tok_a),
+        Some(json!({
+            "category": "bug_report",
+            "title": "Alpha secret crash",
+            "description": "Alpha tenant diagnostic details.",
+            "screenshotDataUrl": png_data_url,
+            "channel": "desktop",
+            "locale": "en-US"
+        })),
+    )
+    .await;
+    assert_eq!(st_ca, StatusCode::CREATED, "alpha create={body_ca}");
+    let ticket_a_id = body_ca["data"]["id"].as_str().expect("alpha ticket id");
+
+    let (st_cb, body_cb) = send_req(
+        &app,
+        Method::POST,
+        "/api/v1/support/tickets",
+        Some(&tok_b),
+        Some(json!({
+            "category": "bug_report",
+            "title": "Beta isolated issue",
+            "description": "Beta tenant diagnostic details.",
+            "channel": "desktop",
+            "locale": "en-US"
+        })),
+    )
+    .await;
+    assert_eq!(st_cb, StatusCode::CREATED, "beta create={body_cb}");
+    let ticket_b_id = body_cb["data"]["id"].as_str().expect("beta ticket id");
+
+    let (st_a, list_a) = send_req(
+        &app,
+        Method::GET,
+        "/api/v1/support/tickets",
+        Some(&tok_a),
+        None,
+    )
+    .await;
+    assert_eq!(st_a, StatusCode::OK);
+    let arr_a = list_a["data"]["tickets"].as_array().unwrap();
+    assert_eq!(arr_a.len(), 1);
+    assert_eq!(arr_a[0]["id"], json!(ticket_a_id));
+
+    let (st_b, list_b) = send_req(
+        &app,
+        Method::GET,
+        "/api/v1/support/tickets",
+        Some(&tok_b),
+        None,
+    )
+    .await;
+    assert_eq!(st_b, StatusCode::OK);
+    let arr_b = list_b["data"]["tickets"].as_array().unwrap();
+    assert_eq!(arr_b.len(), 1);
+    assert_eq!(arr_b[0]["id"], json!(ticket_b_id));
+
+    // Tenant B cannot read Tenant A's attachment (IDOR blocked with 404)
+    let (st_idor, _, _) = send_raw_get(
+        &app,
+        &format!("/api/v1/support/tickets/{ticket_a_id}/attachment"),
+        Some(&tok_b),
+    )
+    .await;
+    assert_eq!(st_idor, StatusCode::NOT_FOUND);
+
+    // Tenant A can read its own attachment
+    let (st_ok, _, body_ok) = send_raw_get(
+        &app,
+        &format!("/api/v1/support/tickets/{ticket_a_id}/attachment"),
+        Some(&tok_a),
+    )
+    .await;
+    assert_eq!(st_ok, StatusCode::OK);
+    assert_eq!(body_ok, png_bytes);
+}
