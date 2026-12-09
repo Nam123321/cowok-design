@@ -1,6 +1,6 @@
 // @story 06.2, 06.3
 // @implements AC-01, AC-03, AC-06
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CANONICAL_SLIDE_UID_REGEX,
   DEFAULT_FALLBACK_SLIDE_UID,
@@ -65,6 +65,19 @@ function sliceFromSnapshotSeed(seed: SlideSlotsSnapshotResponse): SlideCmsSlice 
     lastFlushError: null,
     isHydrating: false,
   };
+}
+
+function mergeSpeakerNotesWithSeeds(
+  isRemoteBacked: boolean,
+  initialSnapshotsBySlide: Record<string, SlideSlotsSnapshotResponse> | undefined,
+  speakerNotesBySlide: Record<string, string>
+): Record<string, string> {
+  if (!isRemoteBacked || !initialSnapshotsBySlide) return speakerNotesBySlide;
+  const merged: Record<string, string> = {};
+  for (const [uid, snap] of Object.entries(initialSnapshotsBySlide)) {
+    if (typeof snap.speakerNotes === "string") merged[uid] = snap.speakerNotes;
+  }
+  return { ...merged, ...speakerNotesBySlide };
 }
 
 function useCmsPerSlideStore(
@@ -154,7 +167,11 @@ export function useCmsSlideEditorController(params: UseCmsSlideEditorControllerP
   const flusher = useCmsBatchFlusher({ projectId, deckId, slideUid, isReadOnly, isRemoteBacked, deckModeRef: s.deckModeRef, isComposingRef: s.isComposingRef, revisionBySlideRef: s.revisionBySlideRef, contentSha256BySlideRef: s.contentSha256BySlideRef, pendingBySlideRef: s.pendingBySlideRef, updateSlideSlice: s.updateSlideSlice, onDiscardReload });
   const replayRef = useRef<(entry: CmsUndoEntry, dir: "undo" | "redo") => void>(() => {});
   const history = useCmsUndoRedoHistory({ isDrawerOpen, isReadOnly, isComposingRef: s.isComposingRef, onReplayFieldRef: replayRef });
-  const edits = useCmsEditMutations({ deckId, slideUid, activeSlideId: activeSlide.id, speakerNotesBySlide: s.speakerNotesBySlide, slicesBySlide: s.slicesBySlide, isReadOnly, revisionBySlideRef: s.revisionBySlideRef, editSeqRef: s.editSeqRef, isComposingRef: s.isComposingRef, patchSentAtRef: s.patchSentAtRef, pendingBySlideRef: s.pendingBySlideRef, postPatchByFfIdRef, onUpdateActiveSlide, onUpdateSlideById, updateSlideSlice: s.updateSlideSlice, setSpeakerNotesBySlide: s.setSpeakerNotesBySlide, pushUndoEntry: history.pushUndoEntry, scheduleDebouncedFlush: flusher.scheduleDebouncedFlush });
+  const mergedSpeakerNotesBySlide = useMemo(
+    () => mergeSpeakerNotesWithSeeds(isRemoteBacked, initialSnapshotsBySlide, s.speakerNotesBySlide),
+    [initialSnapshotsBySlide, isRemoteBacked, s.speakerNotesBySlide]
+  );
+  const edits = useCmsEditMutations({ deckId, slideUid, activeSlideId: activeSlide.id, speakerNotesBySlide: mergedSpeakerNotesBySlide, slicesBySlide: s.slicesBySlide, isReadOnly, revisionBySlideRef: s.revisionBySlideRef, editSeqRef: s.editSeqRef, isComposingRef: s.isComposingRef, patchSentAtRef: s.patchSentAtRef, pendingBySlideRef: s.pendingBySlideRef, postPatchByFfIdRef, onUpdateActiveSlide, onUpdateSlideById, updateSlideSlice: s.updateSlideSlice, setSpeakerNotesBySlide: s.setSpeakerNotesBySlide, pushUndoEntry: history.pushUndoEntry, scheduleDebouncedFlush: flusher.scheduleDebouncedFlush });
   replayRef.current = (entry, dir) => replayCmsUndoEntry(entry, dir, edits);
   const effectiveSlice: SlideCmsSlice = s.slicesBySlide[slideUid]
     ?? (seedSnap
@@ -169,9 +186,7 @@ export function useCmsSlideEditorController(params: UseCmsSlideEditorControllerP
           isHydrating: false,
         }
       : s.activeSlice);
-  const effectiveSpeakerNotes = Object.prototype.hasOwnProperty.call(s.speakerNotesBySlide, activeSlide.id)
-    ? s.speakerNotes
-    : (seedSnap?.speakerNotes ?? s.speakerNotes);
+  const effectiveSpeakerNotes = mergedSpeakerNotesBySlide[activeSlide.id] ?? seedSnap?.speakerNotes ?? "";
   const draft = useCmsDraftRecovery({ deckId, slideUid, activeSlide, slots: effectiveSlice.slots, updateSlideSlice: s.updateSlideSlice, clearOverflowAlert: telemetry.clearOverflowAlert, edits });
   const override = useCmsCustomHtmlOverrideActions({ projectId, deckId, slideUid, isRemoteBacked, deckModeRef: s.deckModeRef, revisionBySlideRef: s.revisionBySlideRef, contentSha256BySlideRef: s.contentSha256BySlideRef, updateSlideSlice: s.updateSlideSlice });
   const setComposing = useCallback((val: boolean) => { s.isComposingRef.current = val; if (!val && s.pendingBySlideRef.current.has(slideUid)) flusher.scheduleDebouncedFlush(slideUid); }, [flusher, s.isComposingRef, s.pendingBySlideRef, slideUid]);

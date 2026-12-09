@@ -24,6 +24,8 @@ export { handleBootstrapSession, issueBootCapToken, revokeBootCapToken } from ".
 export { closePreviewBffServer } from "./vite-bff-middleware.ts";
 
 const PREVIEW_REQUEST_TIMEOUT_MS = 660_000;
+const PREVIEW_KEEP_ALIVE_TIMEOUT_MS = 65_000;
+const PREVIEW_HEADERS_TIMEOUT_MS = 66_000;
 
 function pipeWebStreamToNodeResponse(
   res: ServerResponse,
@@ -161,6 +163,12 @@ function bindServerPortLifecycle(
 ): void {
   if (httpServer && "requestTimeout" in httpServer) {
     (httpServer as { requestTimeout: number }).requestTimeout = PREVIEW_REQUEST_TIMEOUT_MS;
+  }
+  if (httpServer && "keepAliveTimeout" in httpServer) {
+    (httpServer as { keepAliveTimeout: number }).keepAliveTimeout = PREVIEW_KEEP_ALIVE_TIMEOUT_MS;
+  }
+  if (httpServer && "headersTimeout" in httpServer) {
+    (httpServer as { headersTimeout: number }).headersTimeout = PREVIEW_HEADERS_TIMEOUT_MS;
   }
   httpServer?.once("listening", () => {
     const addr = httpServer?.address();

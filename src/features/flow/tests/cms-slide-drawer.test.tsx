@@ -552,4 +552,57 @@ describe("Story 06.2 — Slide-Over CMS Drawer, MessageChannel & Zero-Fetch SDK"
       else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
     }
   });
+
+  it("records seeded speakerNotes as previousValue so Undo before remote hydration finishes restores seeded notes instead of empty string", () => {
+    const postPatchByFfIdRef = { current: null };
+    const seededNotes = "Ghi chú thuyết trình riêng tư cho diễn giả.";
+    vi.spyOn(PresentationClient.prototype, "listSlideSlots").mockImplementation(() => new Promise(() => {}));
+
+    const SeededUndoHarness: React.FC = () => {
+      const cms = useCmsSlideEditorController({
+        projectId: "11111111-1111-4111-8111-111111111111",
+        deckId: "d114aa58-9a3b-4fe2-9c10-62438a1b89a7",
+        activeSlide: SAMPLE_SLIDES[0],
+        isDrawerOpen: true,
+        initialSnapshotsBySlide: {
+          [SAMPLE_SLIDES[0].id]: {
+            deckId: "d114aa58-9a3b-4fe2-9c10-62438a1b89a7",
+            deckMode: "multi-page",
+            layoutKind: "hero",
+            slideUid: SAMPLE_SLIDES[0].id,
+            revision: 1,
+            contentSha256: "a".repeat(64),
+            slots: [],
+            customHtmlOverride: false,
+            unmappedSlotIds: [],
+            speakerNotes: seededNotes,
+          },
+        },
+        onUpdateActiveSlide: vi.fn(),
+        postPatchByFfIdRef,
+      });
+      return (
+        <div>
+          <textarea
+            data-testid="seeded-notes-input"
+            value={cms.speakerNotes}
+            onChange={(e) => cms.applySpeakerNotesEdit(e.target.value)}
+          />
+          <button data-testid="seeded-undo-btn" type="button" onClick={cms.undo}>
+            Undo
+          </button>
+        </div>
+      );
+    };
+
+    render(<SeededUndoHarness />);
+    const input = screen.getByTestId("seeded-notes-input") as HTMLTextAreaElement;
+    expect(input.value).toBe(seededNotes);
+
+    fireEvent.change(input, { target: { value: "Temporary Live Notes 06.2" } });
+    expect(input.value).toBe("Temporary Live Notes 06.2");
+
+    fireEvent.click(screen.getByTestId("seeded-undo-btn"));
+    expect(input.value).toBe(seededNotes);
+  });
 });

@@ -100,7 +100,11 @@ function runNotesMutation(c: CmsMutationCtx, nextNotes: string, recordUndo: bool
   if (c.isReadOnly) return;
   const sid = targetSlideId || c.activeSlideId;
   const targetUid = CANONICAL_SLIDE_UID_REGEX.test(sid) ? sid : c.slideUid;
-  const previousValue = c.speakerNotesBySlide[sid] ?? "";
+  const previousValue =
+    c.pendingBySlideRef.current.get(targetUid)?.notes?.value ??
+    c.speakerNotesBySlide[sid] ??
+    c.speakerNotesBySlide[targetUid] ??
+    "";
   c.setSpeakerNotesBySlide((prev) => ({ ...prev, [sid]: nextNotes }));
   const buf: PendingSlideBuffer = c.pendingBySlideRef.current.get(targetUid) ?? { patches: new Map() };
   c.editSeqRef.current += 1;

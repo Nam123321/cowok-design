@@ -8,6 +8,7 @@ import { Readable } from "node:stream";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup, renderHook, act } from "@testing-library/react";
 import { issueBffLoopbackSession, setBoundBffPort } from "../src/lib/api-guard";
+import { cowokLoopbackBffPlugin } from "../src/lib/vite-bff-plugin";
 import { ensureRunningDaemon, resolveChromeCdpBin } from "../src/lib/daemon-client";
 import { matchBffRoute } from "../src/lib/vite-bff-routes";
 import { HarnessDaemonApiError, HarnessDaemonClient } from "../src/api/harness-daemon";
@@ -741,5 +742,32 @@ describe("Story 04.2: Workbench Slug, Daemon Picker, Trash Drawer & F5 Hydration
       ).toBe(true)
     );
     unmount();
+  });
+
+  it("configures Node HTTP keepAliveTimeout (65s) and headersTimeout (66s) on dev & preview servers to prevent keep-alive ECONNRESET", () => {
+    const plugin = cowokLoopbackBffPlugin();
+    const createFakeServer = () => ({
+      httpServer: {
+        requestTimeout: 300_000,
+        keepAliveTimeout: 5_000,
+        headersTimeout: 60_000,
+        once: vi.fn(),
+        address: () => ({ port: 4174 }),
+      },
+      middlewares: { use: vi.fn() },
+      config: { root: process.cwd(), build: { outDir: "dist" } },
+    });
+
+    const devServer = createFakeServer();
+    (plugin.configureServer as (server: unknown) => void)(devServer);
+    expect(devServer.httpServer.keepAliveTimeout).toBe(65_000);
+    expect(devServer.httpServer.headersTimeout).toBe(66_000);
+    expect(devServer.httpServer.requestTimeout).toBe(660_000);
+
+    const previewServer = createFakeServer();
+    (plugin.configurePreviewServer as (server: unknown) => void)(previewServer);
+    expect(previewServer.httpServer.keepAliveTimeout).toBe(65_000);
+    expect(previewServer.httpServer.headersTimeout).toBe(66_000);
+    expect(previewServer.httpServer.requestTimeout).toBe(660_000);
   });
 });
