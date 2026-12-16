@@ -23,13 +23,14 @@ export { useWorkbenchProjectsAndSessions, useWorkbenchSettings };
 // @transient-algorithm singleflight in-flight GET promise deduplication map
 const inFlightSnapshotRequests = new Map<string, ReturnType<typeof apiFlowWorkbench.getSnapshot>>();
 
-function fetchSnapshotSingleflight(projectId: string) {
-  const existing = inFlightSnapshotRequests.get(projectId);
+function fetchSnapshotSingleflight(projectId: string, portalKey?: string) {
+  const cacheKey = `${projectId}::${portalKey || ""}`;
+  const existing = inFlightSnapshotRequests.get(cacheKey);
   if (existing) return existing;
-  const request = apiFlowWorkbench.getSnapshot(projectId).finally(() => {
-    inFlightSnapshotRequests.delete(projectId);
+  const request = apiFlowWorkbench.getSnapshot(projectId, portalKey).finally(() => {
+    inFlightSnapshotRequests.delete(cacheKey);
   });
-  inFlightSnapshotRequests.set(projectId, request);
+  inFlightSnapshotRequests.set(cacheKey, request);
   return request;
 }
 
@@ -69,7 +70,10 @@ function useRemoteProjectHydration(
 
     let cancelled = false;
     setIsFlowHydrated(false);
-    void fetchSnapshotSingleflight(resolvedProjectId)
+    const snapState = store.getState();
+    const activePortal =
+      snapState.projectId === resolvedProjectId ? snapState.activePortalKey : undefined;
+    void fetchSnapshotSingleflight(resolvedProjectId, activePortal)
       .then((remoteSnap) => {
         if (cancelled) return;
         hydratedProjectRef.current = resolvedProjectId;
@@ -142,21 +146,22 @@ export function useWorkbenchShellState(
   const state: FlowWorkbenchState = useSyncExternalStore(store.subscribe, store.getState);
   const settings = useWorkbenchSettings();
   const sessionManager = useWorkbenchProjectsAndSessions();
+  const activeSession = useMemo(
+    () => sessionManager.sessions.find((s) => s.id === sessionManager.activeSessionId),
+    [sessionManager.sessions, sessionManager.activeSessionId]
+  );
+  const resolvedProjectId = activeSession?.projectId || sessionManager.activeProjectId || initialProjectId;
   const splitter = useWorkbenchSplitter();
-  const attachments = useWorkbenchAttachments(sessionManager.activeProjectId || initialProjectId);
+  const attachments = useWorkbenchAttachments(resolvedProjectId);
   const graphHandlers = useWorkbenchGraphHandlers(store, state.nodes.length);
   const [isSidebarCollapsed, toggleSidebar] = useResponsiveSidebarCollapse();
   const [activeTabId, setActiveTabId] = useState("tab-userflow");
 
-  const isFlowHydrated = useRemoteProjectHydration(sessionManager.activeProjectId || initialProjectId, store);
+  const isFlowHydrated = useRemoteProjectHydration(resolvedProjectId, store);
 
   const metrics = useMemo(
     () => calculateGraphMetrics(state.nodes.map((n) => ({ id: n.id })), state.transitions.map((t) => ({ source: t.sourceNodeId, target: t.targetNodeId }))),
     [state.nodes, state.transitions]
-  );
-  const activeSession = useMemo(
-    () => sessionManager.sessions.find((s) => s.id === sessionManager.activeSessionId),
-    [sessionManager.sessions, sessionManager.activeSessionId]
   );
 
   return {

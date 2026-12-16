@@ -24,117 +24,36 @@ import {
   UpdateFlowTransitionInput,
   UpdateFlowTransitionPayloadSchema,
 } from "../lib/validations/flow-workbench";
-import { readBootCapHeaders } from "./harness-daemon-transport";
+import {
+  CreateFlowPortalInput,
+  CreateFlowPortalPayloadSchema,
+  CreateFlowPortalResponseDTOSchema,
+} from "../lib/validations/flow-portal";
+import { ApiClientConfig, FlowApiError, FlowWorkbenchTransport } from "./flow-workbench-client";
 
-export interface ApiClientConfig {
-  baseUrl?: string;
-  getSessionToken?: () => string | null;
-  role?: "viewer" | "editor" | "admin";
-  tenantId?: string;
-  userId?: string;
+export type { ApiClientConfig };
+export { FlowApiError };
+
+function buildIfMatchHeaders(explicitIfMatch?: string | number, expectedRevision?: number): Record<string, string> {
+  if (explicitIfMatch !== undefined) return { "If-Match": String(explicitIfMatch) };
+  if (expectedRevision !== undefined) return { "If-Match": String(expectedRevision) };
+  return {};
 }
 
-export class FlowApiError extends Error {
-  readonly status: number;
-  readonly code: string;
-
-  constructor(status: number, code: string, message: string) {
-    super(message);
-    this.name = "FlowApiError";
-    this.status = status;
-    this.code = code;
-  }
-}
-
-function nextCorrelationId(): string {
-  if (typeof globalThis.crypto?.randomUUID === "function") {
-    return globalThis.crypto.randomUUID();
-  }
-  const bytes = new Uint8Array(8);
-  if (typeof globalThis.crypto?.getRandomValues === "function") {
-    globalThis.crypto.getRandomValues(bytes);
-  }
-  return `corr-${Date.now()}-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
-}
-
-export class FlowWorkbenchClient {
-  private readonly baseUrl: string;
-  private readonly getSessionToken?: () => string | null;
-  private readonly role?: "viewer" | "editor" | "admin";
-  private readonly tenantId?: string;
-  private readonly userId?: string;
-  private cachedToken: string | null = null;
-  private inflightBootstrap: Promise<string> | null = null;
-
-  constructor(config: ApiClientConfig = {}) {
-    this.baseUrl = config.baseUrl || "";
-    this.getSessionToken = config.getSessionToken;
-    this.role = config.role;
-    this.tenantId = config.tenantId;
-    this.userId = config.userId;
-  }
-
-  private async ensureSessionToken(forceRefresh = false): Promise<string> {
-    if (this.getSessionToken) {
-      const injected = this.getSessionToken();
-      if (injected) return injected;
-    }
-    if (!forceRefresh && this.cachedToken) return this.cachedToken;
-    if (!forceRefresh && this.inflightBootstrap) return this.inflightBootstrap;
-
-    this.inflightBootstrap = (async () => {
-      try {
-        const res = await fetch(`${this.baseUrl}/api/auth/local-session`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...readBootCapHeaders() },
-          body: JSON.stringify({
-            tenantId: this.tenantId,
-            userId: this.userId,
-            role: this.role || "editor",
-          }),
-        });
-        if (!res.ok) {
-          throw new FlowApiError(res.status, "SESSION_BOOTSTRAP_FAILED", `Bootstrap failed: ${res.status}`);
-        }
-        const json = (await res.json()) as { sessionToken?: string };
-        const tok = json.sessionToken || "";
-        this.cachedToken = tok;
-        return tok;
-      } finally {
-        this.inflightBootstrap = null;
-      }
-    })();
-
-    return this.inflightBootstrap;
-  }
-
-  private async request<T>(path: string, options: RequestInit = {}, retried = false): Promise<T> {
-    const token = await this.ensureSessionToken(false);
-    const headers = new Headers(options.headers || {});
-    headers.set("Content-Type", "application/json");
-    headers.set("X-Cowok-Session-Token", token);
-    headers.set("X-Correlation-Id", nextCorrelationId());
-
-    const response = await fetch(`${this.baseUrl}${path}`, { ...options, headers });
-    if (response.status === 401 && !retried && !this.getSessionToken) {
-      await this.ensureSessionToken(true);
-      return this.request<T>(path, options, true);
-    }
-
-    if (!response.ok) {
-      const errBody = (await response.json().catch(() => ({}))) as { code?: string; error?: string; message?: string };
-      throw new FlowApiError(
-        response.status,
-        errBody.code || errBody.error || "API_ERROR",
-        errBody.message || errBody.error || `HTTP ${response.status}`
-      );
-    }
-    return response.json() as Promise<T>;
-  }
-
-  async getSnapshot(projectId: string): Promise<FlowGraphSnapshot> {
-    const raw = await this.request<unknown>(`/api/projects/${encodeURIComponent(projectId)}/flow/snapshot`);
+export class FlowWorkbenchClient extends FlowWorkbenchTransport {
+  async getSnapshot(projectId: string, portalKey?: string): Promise<FlowGraphSnapshot> {
+    const qs = portalKey && portalKey.trim().length > 0 ? `?portalKey=${encodeURIComponent(portalKey.trim())}` : "";
+    const raw = await this.request<unknown>(`/api/projects/${encodeURIComponent(projectId)}/flow/snapshot${qs}`);
     return FlowGraphSnapshotDTOSchema.parse(raw);
+  }
+
+  async createPortal(projectId: string, input: CreateFlowPortalInput) {
+    const validated = CreateFlowPortalPayloadSchema.parse(input);
+    const raw = await this.request<unknown>(`/api/projects/${encodeURIComponent(projectId)}/flow/portals`, {
+      method: "POST",
+      body: JSON.stringify(validated),
+    });
+    return CreateFlowPortalResponseDTOSchema.parse(raw);
   }
 
   async getNodes(projectId: string): Promise<FlowNodeResponse[]> {
@@ -158,19 +77,10 @@ export class FlowWorkbenchClient {
     options?: { ifMatch?: string | number }
   ): Promise<FlowNodeResponse> {
     const validated = UpdateFlowNodePayloadSchema.parse(input);
-    const headers: Record<string, string> = {};
-    if (options?.ifMatch !== undefined) {
-      headers["If-Match"] = String(options.ifMatch);
-    } else if (validated.expectedRevision !== undefined) {
-      headers["If-Match"] = String(validated.expectedRevision);
-    }
+    const headers = buildIfMatchHeaders(options?.ifMatch, validated.expectedRevision);
     const raw = await this.request<unknown>(
       `/api/projects/${encodeURIComponent(projectId)}/flow/nodes/${encodeURIComponent(nodeId)}`,
-      {
-        method: "PATCH",
-        headers,
-        body: JSON.stringify(validated),
-      }
+      { method: "PATCH", headers, body: JSON.stringify(validated) }
     );
     return FlowNodeResponseDTOSchema.parse(raw);
   }
@@ -217,19 +127,10 @@ export class FlowWorkbenchClient {
     options?: { ifMatch?: string | number }
   ): Promise<FlowTransitionResponse> {
     const validated = UpdateFlowTransitionPayloadSchema.parse(input);
-    const headers: Record<string, string> = {};
-    if (options?.ifMatch !== undefined) {
-      headers["If-Match"] = String(options.ifMatch);
-    } else if (validated.expectedRevision !== undefined) {
-      headers["If-Match"] = String(validated.expectedRevision);
-    }
+    const headers = buildIfMatchHeaders(options?.ifMatch, validated.expectedRevision);
     const raw = await this.request<unknown>(
       `/api/projects/${encodeURIComponent(projectId)}/flow/transitions/${encodeURIComponent(transitionId)}`,
-      {
-        method: "PATCH",
-        headers,
-        body: JSON.stringify(validated),
-      }
+      { method: "PATCH", headers, body: JSON.stringify(validated) }
     );
     return FlowTransitionResponseDTOSchema.parse(raw);
   }
@@ -249,12 +150,7 @@ export class FlowWorkbenchClient {
     options?: { ifMatch?: string | number; idempotencyKey?: string }
   ): Promise<FlowGraphSnapshot> {
     const validated = DeployFlowDraftPayloadSchema.parse(input);
-    const headers: Record<string, string> = {};
-    if (options?.ifMatch !== undefined) {
-      headers["If-Match"] = String(options.ifMatch);
-    } else if (validated.expectedRevision !== undefined) {
-      headers["If-Match"] = String(validated.expectedRevision);
-    }
+    const headers = buildIfMatchHeaders(options?.ifMatch, validated.expectedRevision);
     if (options?.idempotencyKey) {
       headers["Idempotency-Key"] = options.idempotencyKey;
     }
@@ -270,7 +166,8 @@ export class FlowWorkbenchClient {
 const defaultFlowClient = new FlowWorkbenchClient();
 
 export const apiFlowWorkbench = {
-  getSnapshot: (projectId: string) => defaultFlowClient.getSnapshot(projectId),
+  getSnapshot: (projectId: string, portalKey?: string) => defaultFlowClient.getSnapshot(projectId, portalKey),
+  createPortal: (projectId: string, input: CreateFlowPortalInput) => defaultFlowClient.createPortal(projectId, input),
   getNodes: (projectId: string) => defaultFlowClient.getNodes(projectId),
   createNode: (projectId: string, input: CreateFlowNodeInput) => defaultFlowClient.createNode(projectId, input),
   updateNode: (

@@ -1,10 +1,8 @@
 // @story 04.3, 11.1, 16.2
 // @implements Unified Block 1 Local BYOS Provider Hub (5 Flagship Providers + Brand Logos + Multi-Account Manual Switch + Non-Tech Installer)
 import React, { useEffect, useMemo, useState } from "react";
-import { apiBotFleet } from "../../../api/bot-fleet";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { LlmProviderLogo } from "../../../components/ui/LlmProviderLogo";
-import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
 import type { BotFleetProvidersStatusData } from "../../../lib/validations/bot-fleet";
 import type { ByosAccountDto, ByosFlagshipProviderId } from "../../../lib/validations/decision";
@@ -42,28 +40,14 @@ const SECONDARY_LOGO_SIZE = 14;
 const WEIGHT_SEMIBOLD = 600;
 const WEIGHT_MEDIUM = 500;
 const FLAGSHIP_SECONDARY_EXCLUDE_IDS = new Set([
-  "agy", "claude", "codex", "copilot", "github-copilot", "ollama", "gemini",
+  "agy", "claude", "codex", "copilot", "github-copilot", "opencode", "ollama", "gemini",
 ]);
 
 function normalizeFlagshipAccountPid(pid: string): ByosFlagshipProviderId | null {
   const low = pid.trim().toLowerCase();
   if (low === "copilot" || low === "github-copilot") return "github-copilot";
-  if (low === "agy" || low === "claude" || low === "codex" || low === "ollama") return low;
+  if (low === "agy" || low === "claude" || low === "codex" || low === "opencode" || low === "ollama") return low;
   return null;
-}
-
-function useLiveBotFleetStatus(
-  overrideStatus: BotFleetProvidersStatusData | null | undefined,
-  refreshTrigger: boolean
-): BotFleetProvidersStatusData | null {
-  const [liveStatus, setLiveStatus] = useState<BotFleetProvidersStatusData | null>(overrideStatus ?? null);
-  useEffect(() => {
-    if (overrideStatus !== undefined) { setLiveStatus(overrideStatus); return undefined; }
-    let active = true;
-    apiBotFleet.getProvidersStatus().then((res) => { if (active) setLiveStatus(res.data); }, () => undefined);
-    return () => { active = false; };
-  }, [overrideStatus, refreshTrigger]);
-  return liveStatus;
 }
 
 const DetectedPanelHeader: React.FC<{ loading: boolean; onRecheckAll: () => void; onOpenAddDrawer: () => void }> = ({ loading, onRecheckAll, onOpenAddDrawer }) => {
@@ -88,22 +72,6 @@ const DetectedPanelHeader: React.FC<{ loading: boolean; onRecheckAll: () => void
           <span>{loading ? t("settings.checkingProviders", "Đang quét...") : t("settings.checkAgain", "Kiểm tra lại")}</span>
         </button>
       </div>
-    </div>
-  );
-};
-
-const SandboxStatusStrip: React.FC<{ status: BotFleetProvidersStatusData }> = ({ status }) => {
-  const { t } = useTranslation();
-  const { formatNumber } = useFormatter();
-  return (
-    <div data-testid="byos-sandbox-status-badge" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "5px 8px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--state-success-soft)", border: "1px solid var(--state-success)", fontSize: "10px", color: "var(--text-primary)" }}>
-      <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontWeight: WEIGHT_SEMIBOLD }}>
-        <BrandIcon name="security" size={ICON_SIZE_SM} color="var(--state-success)" />
-        <span>{t("settings.sandboxBadgeLabel", "Hộp cát POSIX 0o600 FD + -PGID")} · {formatNumber(status.adapterCount)} {t("settings.adaptersCountLabel", "bộ điều hợp CLI")}</span>
-      </span>
-      <span style={{ color: "var(--state-success)", fontWeight: WEIGHT_SEMIBOLD }}>
-        {formatNumber(status.readyAdapterCount)}/{formatNumber(status.adapterCount)} {t("settings.sandboxReadyShort", "sẵn sàng")}
-      </span>
     </div>
   );
 };
@@ -221,7 +189,6 @@ export const SettingsDetectedProvidersPanel: React.FC<SettingsDetectedProvidersP
   const [showSecondary, setShowSecondary] = useState(false);
   const [selectedId, setSelectedId] = useState<ByosFlagshipProviderId | null>(null);
   const [drawerProviderId, setDrawerProviderId] = useState<ByosFlagshipProviderId | null>(null);
-  const fleetStatus = useLiveBotFleetStatus(p.botFleetStatus, p.loading);
   const allTools = useMemo(() => [...p.readyTools, ...p.setupTools, ...p.moreTools], [p.readyTools, p.setupTools, p.moreTools]);
   const { toolByFlagshipId, accountsByFlagshipId, multiAccountProviderId } = useUnifiedFlagshipState(allTools, p.byosAccounts);
 
@@ -235,12 +202,34 @@ export const SettingsDetectedProvidersPanel: React.FC<SettingsDetectedProvidersP
   return (
     <div data-testid="detected-byos-panel" style={{ padding: "10px 12px", borderRadius: "var(--radius-sm)", backgroundColor: "var(--bg-subtle)", border: "1px solid var(--border-subtle)", display: "flex", flexDirection: "column", gap: "9px" }}>
       <DetectedPanelHeader loading={p.loading} onRecheckAll={p.onRecheckAll} onOpenAddDrawer={openDrawerForDefault} />
-      {fleetStatus && <SandboxStatusStrip status={fleetStatus} />}
       <div data-testid="byos-manual-account-switcher" data-switch-policy="manual_only" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
         <div data-testid="byos-unified-bento-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "7px" }}>
           {resolveFlagshipCardsRow(toolByFlagshipId, accountsByFlagshipId, activeManageId, (id) => setSelectedId((cur) => (cur === id ? null : id)))}
         </div>
-        {activeManageMeta && <ByosProviderManagePanel meta={activeManageMeta} unifiedState={resolveFlagshipUnifiedState(toolByFlagshipId.get(activeManageMeta.id), accountsByFlagshipId.get(activeManageMeta.id) ?? []).state} accounts={accountsByFlagshipId.get(activeManageMeta.id) ?? []} probing={p.probingId === activeManageMeta.id} onProbeNow={() => p.onProbeTool(activeManageMeta.id === "github-copilot" ? "copilot" : activeManageMeta.id)} onRefreshAccounts={handleRefreshAll} onSwitchAccount={p.onSwitchByosAccount} onOpenAddDrawer={setDrawerProviderId} onClose={() => setSelectedId(null)} externalNotice={p.byosSetupNotice} />}
+        {activeManageMeta && (() => {
+          const activeTool = toolByFlagshipId.get(activeManageMeta.id);
+          const isEnabled = activeTool ? p.connectedIds.includes(activeTool.id) : true;
+          return (
+            <ByosProviderManagePanel
+              key={activeManageMeta.id}
+              meta={activeManageMeta}
+              unifiedState={resolveFlagshipUnifiedState(activeTool, accountsByFlagshipId.get(activeManageMeta.id) ?? []).state}
+              detectedTool={activeTool}
+              accounts={accountsByFlagshipId.get(activeManageMeta.id) ?? []}
+              isProviderEnabled={isEnabled}
+              onToggleProviderEnabled={activeTool ? () => p.onToggleConnect(activeTool) : undefined}
+              probing={p.probingId === activeManageMeta.id || (activeManageMeta.id === "github-copilot" && p.probingId === "copilot")}
+              onProbeNow={() => p.onProbeTool(activeManageMeta.id === "github-copilot" ? "copilot" : activeManageMeta.id)}
+              onRefreshAccounts={handleRefreshAll}
+              onSwitchAccount={p.onSwitchByosAccount}
+              onRenameAccount={p.onRenameByosAccount}
+              onDisconnectAccount={p.onDisconnectByosAccount}
+              onOpenAddDrawer={setDrawerProviderId}
+              onClose={() => setSelectedId(null)}
+              externalNotice={p.byosSetupNotice}
+            />
+          );
+        })()}
       </div>
       <div style={{ fontSize: "10px", color: "var(--text-muted)" }}>{t("byos.manualSwitchFooterNote", "Luôn duy trì 1 tài khoản hoạt động cho mỗi nhà cung cấp và chỉ chuyển thủ công — tuyệt đối không tự xoay vòng tài khoản.")}</div>
       <SecondaryToolsDrawer tools={secondaryTools} expanded={showSecondary} probingId={p.probingId} onToggleExpand={() => setShowSecondary((v) => !v)} onToggleConnect={p.onToggleConnect} onProbe={p.onProbeTool} />

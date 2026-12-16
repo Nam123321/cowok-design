@@ -1,6 +1,7 @@
 // @story 04.5, 05.1, 06.2
 // @implements AC-05, AC-10, AC-07 (Spatial Action Pill, CommentPod Structured Envelope & Dual-Mode Edit Draft Controller)
 import { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "../../../hooks/useTranslation";
 import { StructuredCommentEnvelopeSchema } from "../../../lib/validations/element-comment";
 import { shouldShowLinkToDagAction, type SpatialActionKind } from "../components/StageSpatialActionPill";
 import type { ActiveSpatialTool } from "../components/StageSpatialOverlaysLayer";
@@ -102,6 +103,7 @@ function useSpatialCommentAndInlineHandlers(opts: {
   closeSpatialOverlay: () => void;
 }) {
   const { p, activeTarget, closeSpatialOverlay } = opts;
+  const { t } = useTranslation();
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
 
   const handleSubmitComment = useCallback(
@@ -115,7 +117,19 @@ function useSpatialCommentAndInlineHandlers(opts: {
           regionRect: activeTarget.targetType === "spatial_region" ? activeTarget.rect : undefined,
           coveredFfIds: activeTarget.coveredFfIds,
         });
-        if (created && sendToAgent) emitStructuredCommentEnvelope({ p, target: activeTarget, body, created });
+        if (sendToAgent) {
+          const effectiveCreated = created ?? {
+            id: `local-comment-${Date.now()}`,
+            domHash: activeTarget.domHash,
+            artifactSha256: p.artifactSha256,
+          };
+          emitStructuredCommentEnvelope({ p, target: activeTarget, body, created: effectiveCreated });
+          if (!created) {
+            p.actions.setStaleToastMessage?.(
+              t("spatial.commentPod.attachedOfflineFallback", "Đã đính kèm nhận xét vào Chat (lưu tạm cục bộ).")
+            );
+          }
+        }
         closeSpatialOverlay();
       } finally { setIsSubmittingComment(false); }
     },

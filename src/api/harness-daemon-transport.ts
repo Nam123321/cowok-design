@@ -94,6 +94,13 @@ async function parseErrorResponse(res: Response): Promise<HarnessDaemonApiError>
   return new HarnessDaemonApiError(res.status, code, message);
 }
 
+interface SharedBootstrapEntry {
+  token: string | null;
+  inflight: Promise<string> | null;
+}
+
+const sharedBootstrapCache = new Map<string, SharedBootstrapEntry>();
+
 export class HarnessDaemonTransport {
   private readonly baseUrl: string;
   private readonly getSessionToken?: () => string | null;
@@ -117,9 +124,42 @@ export class HarnessDaemonTransport {
     return this.fetchImpl || globalThis.fetch.bind(globalThis);
   }
 
+  private usesSharedBootstrapCache(): boolean {
+    return !this.fetchImpl && !this.getSessionToken;
+  }
+
+  private sharedCacheKey(): string {
+    return `${this.baseUrl}|${this.tenantId ?? ""}|${this.userId ?? ""}|${this.role}`;
+  }
+
+  private getSharedEntry(): SharedBootstrapEntry {
+    const key = this.sharedCacheKey();
+    let entry = sharedBootstrapCache.get(key);
+    if (!entry) {
+      entry = { token: null, inflight: null };
+      sharedBootstrapCache.set(key, entry);
+    }
+    return entry;
+  }
+
+  private clearCachedToken(): void {
+    this.cachedToken = null;
+    if (this.usesSharedBootstrapCache()) {
+      const entry = sharedBootstrapCache.get(this.sharedCacheKey());
+      if (entry) entry.token = null;
+    }
+  }
+
   resetSessionCache(): void {
     this.cachedToken = null;
     this.inflightBootstrap = null;
+    if (this.usesSharedBootstrapCache()) {
+      const entry = sharedBootstrapCache.get(this.sharedCacheKey());
+      if (entry) {
+        entry.token = null;
+        entry.inflight = null;
+      }
+    }
   }
 
   private async bootstrapToken(): Promise<string> {
@@ -146,6 +186,9 @@ export class HarnessDaemonTransport {
       );
     }
     this.cachedToken = tok;
+    if (this.usesSharedBootstrapCache()) {
+      this.getSharedEntry().token = tok;
+    }
     return tok;
   }
 
@@ -153,6 +196,25 @@ export class HarnessDaemonTransport {
     if (!forceRefresh && this.getSessionToken) {
       const injected = this.getSessionToken();
       if (injected) return injected;
+    }
+    if (this.usesSharedBootstrapCache()) {
+      const shared = this.getSharedEntry();
+      if (!forceRefresh && shared.token) {
+        this.cachedToken = shared.token;
+        return shared.token;
+      }
+      if (forceRefresh) {
+        this.cachedToken = null;
+        shared.token = null;
+      }
+      if (shared.inflight) return shared.inflight;
+      const pending = this.bootstrapToken().finally(() => {
+        if (shared.inflight === pending) {
+          shared.inflight = null;
+        }
+      });
+      shared.inflight = pending;
+      return pending;
     }
     if (!forceRefresh && this.cachedToken) return this.cachedToken;
     if (this.inflightBootstrap) return this.inflightBootstrap;
@@ -190,7 +252,7 @@ export class HarnessDaemonTransport {
     const res = await doFetch(`${this.baseUrl}${path}`, { ...options, headers });
 
     if (res.status === HTTP_STATUS_UNAUTHORIZED && !retried) {
-      this.cachedToken = null;
+      this.clearCachedToken();
       return this.request(path, schema, options, true);
     }
     if (!res.ok) {
@@ -227,7 +289,7 @@ export class HarnessDaemonTransport {
       if (await isUpstreamConnectorAuthError(res)) {
         return res;
       }
-      this.cachedToken = null;
+      this.clearCachedToken();
       return this.fetchAuthedResponse(path, options, true);
     }
     return res;
@@ -244,7 +306,7 @@ export class HarnessDaemonTransport {
     const doFetch = this.resolveFetch();
     const res = await doFetch(`${this.baseUrl}${path}`, { method: "GET", headers, signal });
     if (res.status === HTTP_STATUS_UNAUTHORIZED && !retried) {
-      this.cachedToken = null;
+      this.clearCachedToken();
       return this.openEventStream(path, signal, true);
     }
     if (!res.ok || !res.body) {

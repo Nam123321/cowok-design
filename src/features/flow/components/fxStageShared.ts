@@ -32,6 +32,14 @@ export const FX_STAGE_CSS = `
 @keyframes cowokFxStageFloat { 0%,100% { transform: translateY(3px) scale(0.94); opacity: 0.6; } 50% { transform: translateY(-4px) scale(1.06); opacity: 1; } }
 @keyframes cowokFxStageRipple { 0% { transform: scale(0.45); opacity: 0.85; } 100% { transform: scale(2.0); opacity: 0; } }
 @keyframes cowokFxStagePulse { 0%,100% { transform: scale(0.95); opacity: 0.82; } 50% { transform: scale(1.05); opacity: 1; } }
+@keyframes cowokFxStageSpin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+@keyframes cowokFxStageShake { 0%,100% { transform: translateX(0); } 20%,60% { transform: translateX(-5px); } 40%,80% { transform: translateX(5px); } }
+@keyframes cowokFxStageScrub { 0%,100% { transform: translateX(-26px); } 50% { transform: translateX(26px); } }
+@keyframes cowokFxStageSwitch { 0%,40% { transform: translateX(0); } 60%,100% { transform: translateX(16px); } }
+@keyframes cowokFxStageWave { 0%,100% { transform: translateY(2px); opacity: 0.45; } 50% { transform: translateY(-5px); opacity: 1; } }
+@keyframes cowokFxStageBell { 0%,100% { transform: rotate(0deg); } 20% { transform: rotate(15deg); } 40% { transform: rotate(-14deg); } 60% { transform: rotate(9deg); } 80% { transform: rotate(-6deg); } }
+@keyframes cowokFxStageHeart { 0%,100% { transform: scale(1); } 22% { transform: scale(1.26); } 42% { transform: scale(0.96); } 62% { transform: scale(1.18); } }
+@keyframes cowokFxStageSwipe { 0%,30% { transform: translateX(0); opacity: 1; } 80% { transform: translateX(26px); opacity: 0.25; } 100% { transform: translateX(0); opacity: 1; } }
 .cowok-fx-stage-box {
   position: relative; height: 74px; width: 100%; border-radius: var(--radius-xs);
   border: 1px solid var(--border-subtle);
@@ -67,6 +75,14 @@ export const FX_STAGE_CSS = `
 .cowok-fx-stage-box .cowok-fx-anim-float { animation: cowokFxStageFloat 2.6s ease-in-out infinite; }
 .cowok-fx-stage-box .cowok-fx-anim-ripple { animation: cowokFxStageRipple 2.4s ease-out infinite; }
 .cowok-fx-stage-box .cowok-fx-anim-pulse { animation: cowokFxStagePulse 2.6s ease-in-out infinite; }
+.cowok-fx-stage-box .cowok-fx-anim-spin { animation: cowokFxStageSpin 2.6s linear infinite; }
+.cowok-fx-stage-box .cowok-fx-anim-shake { animation: cowokFxStageShake 2.2s ease-in-out infinite; }
+.cowok-fx-stage-box .cowok-fx-anim-scrub { animation: cowokFxStageScrub 2.4s ease-in-out infinite; }
+.cowok-fx-stage-box .cowok-fx-anim-switch { animation: cowokFxStageSwitch 2.2s cubic-bezier(.34,1.56,.64,1) infinite; }
+.cowok-fx-stage-box .cowok-fx-anim-wave { animation: cowokFxStageWave 1.2s ease-in-out infinite; }
+.cowok-fx-stage-box .cowok-fx-anim-bell { transform-origin: top center; animation: cowokFxStageBell 2s ease-in-out infinite; }
+.cowok-fx-stage-box .cowok-fx-anim-heart { animation: cowokFxStageHeart 1.8s ease-in-out infinite; }
+.cowok-fx-stage-box .cowok-fx-anim-swipe { animation: cowokFxStageSwipe 2.4s cubic-bezier(.16,1,.3,1) infinite; }
 .cowok-fx-card:hover .cowok-fx-anim-right, .cowok-fx-card:focus-within .cowok-fx-anim-right, .cowok-fx-card[data-active="true"] .cowok-fx-anim-right,
 .cowok-fx-card:hover .cowok-fx-anim-left, .cowok-fx-card:focus-within .cowok-fx-anim-left, .cowok-fx-card[data-active="true"] .cowok-fx-anim-left,
 .cowok-fx-card:hover .cowok-fx-anim-up, .cowok-fx-card:focus-within .cowok-fx-anim-up, .cowok-fx-card[data-active="true"] .cowok-fx-anim-up,
@@ -83,6 +99,9 @@ export const FX_STAGE_CSS = `
 .cowok-fx-card:hover .cowok-fx-anim-ripple, .cowok-fx-card:focus-within .cowok-fx-anim-ripple, .cowok-fx-card[data-active="true"] .cowok-fx-anim-ripple,
 .cowok-fx-card:hover .cowok-fx-anim-pulse, .cowok-fx-card:focus-within .cowok-fx-anim-pulse, .cowok-fx-card[data-active="true"] .cowok-fx-anim-pulse {
   animation-duration: 1.4s;
+}
+[data-reduced-motion="true"] .cowok-fx-stage-box * {
+  animation: none !important; transition: none !important;
 }
 @media (prefers-reduced-motion: reduce) {
   .cowok-fx-stage-box * { animation: none !important; transition: none !important; }

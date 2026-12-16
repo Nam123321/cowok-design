@@ -64,6 +64,8 @@ export function buildStrictOfflineCsp(scriptNonce: string): string {
 export const STRICT_OFFLINE_CSP =
   "default-src 'none'; base-uri 'none'; connect-src 'none'; form-action 'none'; style-src 'none'; img-src data: blob:; font-src data:; script-src 'none';";
 
+export type IsolatedPreviewThemeMode = "sketch-paper" | "neutral-light" | "neutral-dark" | "inherit-host";
+
 export interface WrapUserHtmlOptions {
   epoch?: number;
   bootSecret?: string;
@@ -72,29 +74,140 @@ export interface WrapUserHtmlOptions {
   domAnchorHash?: string;
   parentOrigin?: string;
   subStateLabels?: SandboxSubStateLabels;
+  isolatedThemeMode?: IsolatedPreviewThemeMode;
 }
 
-const SANDBOX_PROPAGATED_COLOR_TOKENS = [
+const ISOLATED_THEME_TOKEN_MAP: Record<Exclude<IsolatedPreviewThemeMode, "inherit-host">, Record<string, string>> = {
+  "sketch-paper": {
+    "--bg-surface": "#FFFFFF",
+    "--bg-canvas": "#FAF9F6",
+    "--bg-subtle": "#F3F1EC",
+    "--bg-selected": "#E8F0FE",
+    "--bg-workspace": "#FAF9F6",
+    "--text-primary": "#2E2D2B",
+    "--text-secondary": "#5C5852",
+    "--text-muted": "#736F68",
+    "--action-primary": "#2563EB",
+    "--action-primary-fg": "#FFFFFF",
+    "--text-on-action": "#FFFFFF",
+    "--border-default": "#D4D0C8",
+    "--border-subtle": "#E6E3DC",
+    "--human-accent": "#2563EB",
+    "--agent-accent": "#7C3AED",
+    "--state-success": "#15803D",
+    "--state-info": "#1D4ED8",
+    "--state-warning": "#B45309",
+    "--state-danger": "#B91C1C",
+    "--radius-none": "0px",
+    "--radius-xs": "4px",
+    "--radius-sm": "6px",
+    "--radius-md": "10px",
+    "--radius-pill": "9999px",
+  },
+  "neutral-light": {
+    "--bg-surface": "#FFFFFF",
+    "--bg-canvas": "#F8FAFC",
+    "--bg-subtle": "#F1F5F9",
+    "--bg-selected": "#EFF6FF",
+    "--bg-workspace": "#FFFFFF",
+    "--text-primary": "#0F172A",
+    "--text-secondary": "#475569",
+    "--text-muted": "#64748B",
+    "--action-primary": "#2563EB",
+    "--action-primary-fg": "#FFFFFF",
+    "--text-on-action": "#FFFFFF",
+    "--border-default": "#CBD5E1",
+    "--border-subtle": "#E2E8F0",
+    "--human-accent": "#2563EB",
+    "--agent-accent": "#7C3AED",
+    "--state-success": "#16A34A",
+    "--state-info": "#2563EB",
+    "--state-warning": "#D97706",
+    "--state-danger": "#DC2626",
+    "--radius-none": "0px",
+    "--radius-xs": "4px",
+    "--radius-sm": "6px",
+    "--radius-md": "10px",
+    "--radius-pill": "9999px",
+  },
+  "neutral-dark": {
+    "--bg-surface": "#111827",
+    "--bg-canvas": "#090D16",
+    "--bg-subtle": "#1E293B",
+    "--bg-selected": "#1E3A5F",
+    "--bg-workspace": "#0F172A",
+    "--text-primary": "#F8FAFC",
+    "--text-secondary": "#CBD5E1",
+    "--text-muted": "#94A3B8",
+    "--action-primary": "#3B82F6",
+    "--action-primary-fg": "#FFFFFF",
+    "--text-on-action": "#FFFFFF",
+    "--border-default": "#334155",
+    "--border-subtle": "#1E293B",
+    "--human-accent": "#60A5FA",
+    "--agent-accent": "#A78BFA",
+    "--state-success": "#22C55E",
+    "--state-info": "#60A5FA",
+    "--state-warning": "#F59E0B",
+    "--state-danger": "#EF4444",
+    "--radius-none": "0px",
+    "--radius-xs": "4px",
+    "--radius-sm": "6px",
+    "--radius-md": "10px",
+    "--radius-pill": "9999px",
+  },
+};
+
+const SANDBOX_PROPAGATED_THEME_TOKENS = [
+  "--bg-surface",
+  "--bg-canvas",
+  "--bg-subtle",
+  "--bg-selected",
+  "--bg-workspace",
+  "--text-primary",
+  "--text-secondary",
+  "--text-muted",
+  "--action-primary",
+  "--action-primary-fg",
+  "--text-on-action",
+  "--border-default",
+  "--border-subtle",
   "--human-accent",
   "--agent-accent",
   "--state-success",
   "--state-info",
   "--state-warning",
   "--state-danger",
-  "--text-secondary",
+  "--radius-none",
+  "--radius-xs",
+  "--radius-sm",
+  "--radius-md",
+  "--radius-pill",
+  "--shadow-sm",
+  "--shadow-md",
+  "--font-heading",
+  "--font-sans",
 ] as const;
 
-const SAFE_CSS_COLOR_RE = /^(#[0-9a-fA-F]{3,8}|rgba?\(\s*[\d.\s,%]+\s*\)|hsla?\(\s*[\d.\s,%deg]+\s*\))$/;
-
-function buildHostThemeTokenStyle(scriptNonce: string): string {
+function buildPreviewThemeTokenStyle(
+  scriptNonce: string,
+  isolatedThemeMode: IsolatedPreviewThemeMode = "neutral-light",
+): string {
+  if (isolatedThemeMode !== "inherit-host") {
+    const preset = ISOLATED_THEME_TOKEN_MAP[isolatedThemeMode];
+    const colorScheme = isolatedThemeMode === "neutral-dark" ? "dark" : "light";
+    const decls = Object.entries(preset).map(([k, v]) => `${k}:${v}`);
+    decls.push(`color-scheme:${colorScheme}`);
+    return `<style nonce="${escapeHtmlAttr(scriptNonce)}">:root{${decls.join(";")}}</style>`;
+  }
   if (typeof document === "undefined" || typeof getComputedStyle !== "function" || !document.documentElement) {
     return "";
   }
   const style = getComputedStyle(document.documentElement);
   const decls: string[] = [];
-  for (const token of SANDBOX_PROPAGATED_COLOR_TOKENS) {
+  for (const token of SANDBOX_PROPAGATED_THEME_TOKENS) {
     const val = style.getPropertyValue(token).trim();
-    if (val && SAFE_CSS_COLOR_RE.test(val) && sanitizeCssContent(val)) {
+    if (val && val.length <= 160 && !/[;{}]/.test(val) && sanitizeCssContent(val)) {
       decls.push(`${token}:${val}`);
     }
   }
@@ -124,7 +237,9 @@ export function wrapUserHtmlSrcDoc(rawHtml: string, opts?: WrapUserHtmlOptions):
     subStateLabels: opts?.subStateLabels,
   });
   const cspDirective = buildStrictOfflineCsp(scriptNonce);
-  const themeStyle = buildHostThemeTokenStyle(scriptNonce);
+  const themeStyle = opts?.isolatedThemeMode
+    ? buildPreviewThemeTokenStyle(scriptNonce, opts.isolatedThemeMode)
+    : "";
   const headPrefix = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${escapeHtmlAttr(cspDirective)}">${themeStyle}${bridgeScript}`;
   return sanitizeViaDomParser(rawHtml, headPrefix, scriptNonce);
 }

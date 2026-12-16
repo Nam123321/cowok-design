@@ -36,7 +36,10 @@ describe("i18n 9-locale parity and completeness", () => {
       "yaml", "url", "uri", "cowok", "slack", "github", "gitlab", "jira",
       "notion", "hubspot", "lark", "google", "onedrive", "s3", "gcs", "pdf",
       "csv", "sso", "oauth", "jwt", "tls", "mtls", "sql", "ui", "ux", "ai",
-      "diff", "manifest", "semver", "v{{ver}}", "rev {{rev}}", "git"
+      "diff", "manifest", "semver", "v{{ver}}", "rev {{rev}}", "git",
+      "markdown", "+ markdown", "anthropic claude", "deepseek", "google gemini",
+      "openai", "openrouter", "google ai studio · gemini-decision-1",
+      "saas", "fintech", "devtools"
     ]);
 
     for (const section of Object.keys(en) as (keyof typeof en)[]) {
@@ -44,7 +47,7 @@ describe("i18n 9-locale parity and completeness", () => {
         if (typeof enVal !== "string") continue;
         const trimmedEn = enVal.trim();
         const stripped = trimmedEn.replace(/\{\{[^}]+\}\}/g, "").replace(/[ ():•↑↓◀▶✓●-]/g, "").trim();
-        if (!stripped || universalTerms.has(stripped.toLowerCase())) continue;
+        if (!stripped || universalTerms.has(trimmedEn.toLowerCase()) || universalTerms.has(stripped.toLowerCase())) continue;
         if (!/[A-Za-z]{4,}/.test(stripped)) continue;
 
         for (const locCode of nonEnglishLocales) {

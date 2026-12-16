@@ -67,8 +67,28 @@ pub struct FlowTransitionDto {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct FlowPortalSummaryDto {
+    pub portal_key: String,
+    pub title: String,
+    pub graph_id: String,
+    pub node_count: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateFlowPortalInput {
+    pub portal_key: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FlowGraphSnapshotDto {
     pub graph_id: String,
+    #[serde(default = "default_portal")]
+    pub portal_key: String,
+    #[serde(default)]
+    pub available_portals: Vec<FlowPortalSummaryDto>,
     pub graph_version: i64,
     pub layout_version: i64,
     #[serde(default = "default_revision")]
@@ -77,10 +97,41 @@ pub struct FlowGraphSnapshotDto {
     pub transitions: Vec<FlowTransitionDto>,
 }
 
+pub fn validate_portal_key(raw: &str) -> Result<String, FlowServiceError> {
+    let norm = raw.trim().to_ascii_lowercase();
+    if norm.is_empty()
+        || norm.len() > 48
+        || norm == "all"
+        || !norm
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        || !norm
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+    {
+        return Err(FlowServiceError::new(
+            400,
+            "VALIDATION_ERROR",
+            format!("Invalid portalKey '{raw}' (expected 1..48 lowercase alphanumeric/-/_ chars, not 'all')"),
+        ));
+    }
+    Ok(norm)
+}
+
+pub fn validate_write_portal_key(raw: Option<&str>) -> Result<Option<String>, FlowServiceError> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    validate_portal_key(trimmed).map(Some)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateFlowNodeInput {
     pub id: Option<String>,
+    #[serde(default)]
+    pub portal_key: Option<String>,
     #[serde(default = "default_portal")]
     pub portal_id: String,
     pub screen_key: String,
@@ -147,9 +198,11 @@ pub struct BatchPositionItem {
     pub expected_layout_version: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchUpdatePositionsInput {
+    #[serde(default)]
+    pub portal_key: Option<String>,
     pub positions: Vec<BatchPositionItem>,
 }
 
@@ -181,6 +234,8 @@ pub struct DeleteFlowTransitionResult {
 #[serde(rename_all = "camelCase")]
 pub struct CreateFlowTransitionInput {
     pub id: Option<String>,
+    #[serde(default)]
+    pub portal_key: Option<String>,
     pub source_node_id: String,
     pub target_node_id: String,
     #[serde(default = "default_flow_type")]
@@ -242,6 +297,8 @@ pub struct DraftTransitionDeleteItem {
 #[serde(rename_all = "camelCase")]
 pub struct DeployFlowDraftInput {
     pub draft_id: String,
+    #[serde(default)]
+    pub portal_key: Option<String>,
     pub expected_graph_version: i64,
     #[serde(default)]
     pub created_nodes: Vec<CreateFlowNodeInput>,
@@ -382,6 +439,7 @@ impl Default for CreateFlowNodeInput {
     fn default() -> Self {
         Self {
             id: None,
+            portal_key: None,
             portal_id: default_portal(),
             screen_key: String::new(),
             title: String::new(),
@@ -407,6 +465,7 @@ impl Default for CreateFlowTransitionInput {
     fn default() -> Self {
         Self {
             id: None,
+            portal_key: None,
             source_node_id: String::new(),
             target_node_id: String::new(),
             flow_type: default_flow_type(),
@@ -424,6 +483,7 @@ impl Default for DeployFlowDraftInput {
     fn default() -> Self {
         Self {
             draft_id: String::new(),
+            portal_key: None,
             expected_graph_version: 1,
             created_nodes: Vec::new(),
             updated_nodes: Vec::new(),

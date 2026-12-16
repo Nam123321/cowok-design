@@ -144,6 +144,29 @@ function useSessionRenameDeleteActions(deps: SessionCrudDeps, notifyErr: (err: u
   return { handleTogglePinSession, handleRenameSession, handleDeleteSession };
 }
 
+const ARCHIVED_PROJECTS_STORAGE_KEY = "cowok:archived-projects:v1";
+const ARCHIVED_SESSIONS_STORAGE_KEY = "cowok:archived-sessions:v1";
+
+function loadArchivedIdSet(storageKey: string): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveArchivedIdSet(storageKey: string, ids: string[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(storageKey, JSON.stringify(ids));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 function useSessionCrudActions(deps: SessionCrudDeps) {
   const { projectsRef, setProjects, showToast, t } = deps;
   const notifyErr = useCallback((err: unknown) => {
@@ -295,9 +318,66 @@ export function useWorkbenchProjectsAndSessions() {
   }, []);
   const creation = useProjectCreationActions({ justNowText, sessionsRef, activeSessionIdRef, activeProjectIdRef, setProjects, setSessions, setActiveProjectId, setActiveSessionIdState, showToast, t });
   const crud = useSessionCrudActions({ projectsRef, sessionsRef, activeSessionIdRef, activeProjectIdRef, setActiveSessionIdState, setActiveProjectId, setSessions, setProjects, showToast, addTrashedProject: trash.addTrashedProject, t });
+  const [archivedProjectIds, setArchivedProjectIds] = useState<string[]>(() => loadArchivedIdSet(ARCHIVED_PROJECTS_STORAGE_KEY));
+  const [archivedSessionIds, setArchivedSessionIds] = useState<string[]>(() => loadArchivedIdSet(ARCHIVED_SESSIONS_STORAGE_KEY));
+
+  const handleArchiveProject = useCallback((id: string) => {
+    setArchivedProjectIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id];
+      saveArchivedIdSet(ARCHIVED_PROJECTS_STORAGE_KEY, next);
+      if (activeProjectIdRef.current === id) {
+        const nextActiveProj = projectsRef.current.find((p) => p.id !== id && !next.includes(p.id));
+        const nextProjId = nextActiveProj?.id || "";
+        setActiveProjectId(nextProjId);
+        const nextSess = sessionsRef.current.find((s) => s.projectId === nextProjId);
+        setActiveSessionIdState(nextSess?.id ?? "");
+      }
+      return next;
+    });
+    const name = projectsRef.current.find((p) => p.id === id)?.name || id;
+    showToast({ kind: "success", message: `${t("workbench.projectArchivedToast", "Đã lưu trữ dự án")}: ${name}` });
+  }, [setActiveProjectId, showToast, t]);
+
+  const handleUnarchiveProject = useCallback((id: string) => {
+    setArchivedProjectIds((prev) => {
+      const next = prev.filter((x) => x !== id);
+      saveArchivedIdSet(ARCHIVED_PROJECTS_STORAGE_KEY, next);
+      return next;
+    });
+    if (!activeProjectIdRef.current) {
+      setActiveProjectId(id);
+    }
+  }, [setActiveProjectId]);
+
+  const handleArchiveSession = useCallback((id: string) => {
+    setArchivedSessionIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id];
+      saveArchivedIdSet(ARCHIVED_SESSIONS_STORAGE_KEY, next);
+      if (activeSessionIdRef.current === id) {
+        const nextSess = sessionsRef.current.find((s) => s.id !== id && !next.includes(s.id));
+        setActiveSessionIdState(nextSess?.id ?? "");
+      }
+      return next;
+    });
+    const title = sessionsRef.current.find((s) => s.id === id)?.title || id;
+    showToast({ kind: "success", message: `${t("workbench.sessionArchivedToast", "Đã lưu trữ hội thoại")}: ${title}` });
+  }, [showToast, t]);
+
+  const handleUnarchiveSession = useCallback((id: string) => {
+    setArchivedSessionIds((prev) => {
+      const next = prev.filter((x) => x !== id);
+      saveArchivedIdSet(ARCHIVED_SESSIONS_STORAGE_KEY, next);
+      return next;
+    });
+  }, []);
 
   return {
     projects, sessions, activeSessionId, setActiveSessionId, activeProjectId, setActiveProjectId,
-    isNewConvoModalOpen, setIsNewConvoModalOpen, toggleProjectFolder, ...creation, ...crud, ...trash,
+    isNewConvoModalOpen, setIsNewConvoModalOpen, toggleProjectFolder,
+    archivedProjectIds, archivedSessionIds,
+    handleArchiveProject, handleUnarchiveProject, handleArchiveSession, handleUnarchiveSession,
+    ...creation, ...crud, ...trash,
   };
 }

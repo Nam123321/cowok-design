@@ -15,6 +15,8 @@ interface ElementRectEntry {
   top: number;
   width: number;
   height: number;
+  text?: string;
+  tagName?: string;
 }
 
 export function findDeepestElementAtPoint(
@@ -121,6 +123,26 @@ export const MarqueeSelectionOverlay: React.FC<{
           elementFfId: hitId,
           coveredFfIds: [hitId],
           rect: hitRect,
+          metadata: { tagName: hitRect.tagName ?? "div", textContent: hitRect.text },
+        });
+      }}
+      onDoubleClick={(e) => {
+        const bounds = e.currentTarget.getBoundingClientRect();
+        const x = Math.round(e.clientX - bounds.left);
+        const y = Math.round(e.clientY - bounds.top);
+        const hitId = findDeepestElementAtPoint(x, y, elementRects) || Object.keys(elementRects || {})[0] || "sec-header";
+        const hitRect = elementRects?.[hitId] ?? { left: x, top: y, width: FALLBACK_CLICK_BOX_PX, height: FALLBACK_CLICK_BOX_PX };
+        const label = `@[Element ${nodeLabel} • #${hitId}]`;
+        onSpatialTargetSelect?.({
+          targetType: "html_element",
+          triggerSource: "select-click",
+          selector: `[data-ff-id="${hitId}"]`,
+          label,
+          elementFfId: hitId,
+          coveredFfIds: [hitId],
+          rect: hitRect,
+          metadata: { tagName: hitRect.tagName ?? "div", textContent: hitRect.text },
+          modifiers: { shiftKey: true },
         });
       }}
       onMouseDown={(e) => {
@@ -178,6 +200,7 @@ export const MarqueeSelectionOverlay: React.FC<{
               elementFfId: hitId,
               coveredFfIds: [hitId],
               rect: hitRect,
+              metadata: { tagName: hitRect.tagName ?? "div", textContent: hitRect.text },
               modifiers,
             });
           } else {

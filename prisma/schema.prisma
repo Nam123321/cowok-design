@@ -477,7 +477,6 @@ model FlowNode {
 
   @@unique([id, tenantId, projectId], map: "sqlite_autoindex_flow_nodes_4")
   @@unique([graphId, screenKey], map: "sqlite_autoindex_flow_nodes_3")
-  @@unique([projectId, screenKey], map: "sqlite_autoindex_flow_nodes_2")
   @@index([projectId])
   @@index([graphId], map: "idx_flow_nodes_graph")
   @@index([tenantId, projectId], map: "idx_flow_nodes_tenant_project")
@@ -2498,4 +2497,22 @@ model PrepLabAsset {
   @@index([tenantId, projectId, prepMode], map: "idx_prep_lab_assets_mode")
   @@index([tenantId, projectId, outputSha256], map: "idx_prep_lab_assets_sha")
   @@map("prep_lab_assets")
+}
+
+model LocalAccountProfile {
+  id             String  @id
+  tenantId       String  @default("local-default") @map("tenant_id")
+  email          String
+  displayName    String  @map("display_name")
+  salutation     String  @default("")
+  workspaceRole  String  @default("owner") @map("workspace_role")
+  signedIn       Int     @default(1) @map("signed_in")
+  authProvider   String  @default("local_email") @map("auth_provider")
+  lastSignedInAt BigInt? @map("last_signed_in_at")
+  createdAt      BigInt  @map("created_at")
+  updatedAt      BigInt  @map("updated_at")
+
+  @@unique([tenantId, email])
+  @@index([tenantId, signedIn], map: "idx_local_account_profiles_tenant_signed_in")
+  @@map("local_account_profiles")
 }

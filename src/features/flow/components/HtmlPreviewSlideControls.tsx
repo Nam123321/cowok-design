@@ -97,8 +97,9 @@ export const ViewportSwitcherControl: React.FC<{
   activePreset: ViewportPreset;
   isReadOnly?: boolean;
   isCompact: boolean;
+  isIconOnly?: boolean;
   onSetViewportPreset: (vp: ViewportPreset) => void;
-}> = ({ activePreset, isReadOnly, isCompact, onSetViewportPreset }) => {
+}> = ({ activePreset, isReadOnly, isCompact, isIconOnly = false, onSetViewportPreset }) => {
   const { t, locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
   const currentItem = VIEWPORT_ITEMS.find((item) => item.preset === activePreset) ?? VIEWPORT_ITEMS[0];
@@ -112,6 +113,7 @@ export const ViewportSwitcherControl: React.FC<{
       ariaLabel={aria}
       title={`${t(currentItem.i18nKey, currentItem.defaultLabel)} (${formatNumber(currentItem.pxWidth)}px)`}
       activeLabel={currentItem.shortLabel}
+      hideLabel={isIconOnly}
       activeIcon={currentItem.icon}
       disabled={isReadOnly}
       value={activePreset}
@@ -257,20 +259,23 @@ export const SlideAspectAndZoomControls: React.FC<{
     { value: "pan-100" as const, label: `${formatNumber(PAN_SCALE_PCT)}%`, testId: "zoom-pill-pan-100" },
   ];
   const zoomLabel = zoomOptions.find((z) => z.value === activeZoom)?.label ?? zoomOptions[0].label;
-  const triggerLabel = p.onSetZoomMode ? `${aspectLabels[p.aspectRatio]} · ${zoomLabel}` : aspectLabels[p.aspectRatio];
-  const aria = `${t("canvas.aspectRatio", "Tỷ lệ khung hình")} · ${t("presentation.zoomGroupAria", "Tỷ lệ hiển thị")}`;
+  const fullTriggerLabel = p.onSetZoomMode ? `${aspectLabels[p.aspectRatio]} · ${zoomLabel}` : aspectLabels[p.aspectRatio];
+  const triggerLabel = p.isCompact && p.onSetZoomMode
+    ? `${aspectLabels[p.aspectRatio]}${activeZoom === "pan-100" ? ` · ${formatNumber(PAN_SCALE_PCT)}%` : ""}`
+    : fullTriggerLabel;
+  const aria = `${t("canvas.aspectRatio", "Tỷ lệ khung hình")} · ${fullTriggerLabel}`;
 
   return (
-    <div data-testid="zoom-pill-scale" style={{ display: "inline-flex" }}>
+    <div data-testid="zoom-pill-scale" style={{ display: "inline-flex", minWidth: 0, maxWidth: "100%" }}>
       <button
         ref={anchorRef} type="button" data-testid="aspect-ratio-dropdown" className="toolbar-compact-select-btn"
         aria-haspopup="menu" aria-expanded={open} aria-label={aria} title={aria}
         onClick={() => { setCoords(measureAnchorCoords(anchorRef.current)); setOpen((v) => !v); }}
-        style={{ fontFamily: "var(--font-mono)" }}
+        style={{ fontFamily: "var(--font-mono)", maxWidth: "100%", overflow: "hidden" }}
       >
-        <BrandIcon name="frame" size={COMPACT_ICON_PX} strokeWidth={STROKE_DEFAULT} color="currentColor" />
-        <span>{triggerLabel}</span>
-        <BrandIcon name="chevron-down" size={COMPACT_CHEVRON_PX} strokeWidth={STROKE_DEFAULT} color="currentColor" />
+        <BrandIcon name="frame" size={COMPACT_ICON_PX} strokeWidth={STROKE_DEFAULT} color="currentColor" style={{ flexShrink: 0 }} />
+        <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{triggerLabel}</span>
+        <BrandIcon name="chevron-down" size={COMPACT_CHEVRON_PX} strokeWidth={STROKE_DEFAULT} color="currentColor" style={{ flexShrink: 0 }} />
       </button>
       {open && typeof document !== "undefined" && (
         <SlideFrameMenuPortal

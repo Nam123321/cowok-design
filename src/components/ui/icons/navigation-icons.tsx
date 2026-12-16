@@ -48,6 +48,10 @@ export function SwitchIcon({ size = 24, strokeWidth = 1.8, ...props }: CowokIcon
   return <svg viewBox="0 0 24 24" width={size} height={size} {...base} strokeWidth={strokeWidth} {...props}><path d="m16 3 4 4-4 4M20 7H4m4 14-4-4 4-4M4 17h16" /></svg>;
 }
 
+export function ChevronUpIcon({ size = 24, strokeWidth = 1.8, ...props }: CowokIconProps) {
+  return <svg viewBox="0 0 24 24" width={size} height={size} {...base} strokeWidth={strokeWidth} {...props}><path d="m18 15-6-6-6 6" /></svg>;
+}
+
 export function ChevronDownIcon({ size = 24, strokeWidth = 1.8, ...props }: CowokIconProps) {
   return <svg viewBox="0 0 24 24" width={size} height={size} {...base} strokeWidth={strokeWidth} {...props}><path d="m6 9 6 6 6-6" /></svg>;
 }
@@ -111,6 +115,7 @@ export const NAV_ICON_COMPONENTS = {
   switch: SwitchIcon,
   play: PlayIcon,
   pause: PauseIcon,
+  "chevron-up": ChevronUpIcon,
   "chevron-down": ChevronDownIcon,
   "chevron-right": ChevronRightIcon,
   "panel-close": PanelLeftCloseIcon,

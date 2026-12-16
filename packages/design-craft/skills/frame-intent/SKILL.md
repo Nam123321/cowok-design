@@ -33,3 +33,7 @@ Understand what the user is truly building, who uses it, how it reaches customer
 
 ## Companion Lessons (Load JIT via `cowok://design-craft/lessons/{slug}`)
 - `01-standard-app-core-anatomy` · `02-commercial-saas-and-monetization` · `03-distribution-and-platform-shells` · `23-two-tier-deliverable-specs-and-docx-intake`
+
+## Living Spec Sync Targets (2-Tier 4+5)
+- **Tier 1 (`cowok://projects/{project}/specs/PROJECT_CONTEXT.md`, alias `01_PRODUCT_BRIEF.md`):** Product mission, personas, Company Facts, and Deliverable Index.
+- **Tier 2 (`cowok://projects/{project}/deliverables/{kind}/{slug}/BLUEPRINT.md`, alias `03_UX_FLOW.md`):** Active deliverable goal, target audience, and adaptive routing mode (`de-phase-router` / `de-deliverable-capsule`).

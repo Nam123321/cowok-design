@@ -32,6 +32,10 @@ The **8 nonlinear `REAL-USER` dimensions** below form the mandatory Minimum Floo
 
 ## Output Contract
 Emit concise friction findings mapped to specific screen/node IDs (`SCR-*`) and actionable redesign recommendations — zero internal engineering jargon in user-facing copy.
+
+## Living Spec Sync Targets (2-Tier 4+5)
+- **Tier 1 (`PROJECT_CONTEXT.md`):** Personas & Company Facts grounding without cross-deliverable pollution.
+- **Tier 2 (`BLUEPRINT.md`, `QA_AND_BINDING.md`, aliases `03_UX_FLOW.md`, `09_QA_ACCEPTANCE.md`):** Upfront & final REAL-USER friction audit findings bound per deliverable.
 ## Interactive Flow & Visual Defect Probe (`R39–R45`)
 - Verify every primary header nav link, CTA, table filter/action, and footer legal link is visible and clickable (never clipped by `R39` `overflow: hidden` or broken onto awkward micro-wraps `R41`/`R42`) at both `1440px` Desktop and `390px` Mobile.
 - Verify dark/light theme transitions keep all links (`R40`) and SVG labels (`R44`) legible with zero horizontal scroll (`scrollWidth <= clientWidth`).

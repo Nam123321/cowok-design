@@ -58,6 +58,7 @@ function postElementBridgePatch(
 function persistElementFlagPatch(opts: {
   projectId?: string;
   screenId: string;
+  portalKey?: string;
   ffId: string;
   payloadJson: Record<string, unknown>;
   onError?: (message: string) => void;
@@ -66,6 +67,7 @@ function persistElementFlagPatch(opts: {
   void enqueueSerializedScreenPatch({
     projectId: opts.projectId,
     screenId: opts.screenId,
+    portalKey: opts.portalKey,
     ffId: opts.ffId,
     opKind: "TOKEN_SWAP",
     payloadJson: opts.payloadJson,
@@ -76,6 +78,7 @@ function persistElementFlagPatch(opts: {
 
 function useElementFlagCallbacks(opts: {
   projectId?: string;
+  portalKey?: string;
   activeScreenKey: string;
   isReadOnly: boolean;
   postPatchByFfIdRef: React.MutableRefObject<PostPatchByFfIdFn | null>;
@@ -83,7 +86,7 @@ function useElementFlagCallbacks(opts: {
   setLockedByFfId: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
   onPersistError: (message: string | null) => void;
 }) {
-  const { projectId, activeScreenKey, isReadOnly, postPatchByFfIdRef, lockedRef, setLockedByFfId, onPersistError } = opts;
+  const { projectId, portalKey, activeScreenKey, isReadOnly, postPatchByFfIdRef, lockedRef, setLockedByFfId, onPersistError } = opts;
 
   const toggleElementLock = useCallback((ffId: string) => {
     if (isReadOnly || FORBIDDEN_RECORD_KEYS.has(ffId.toLowerCase())) return;
@@ -91,15 +94,15 @@ function useElementFlagCallbacks(opts: {
     onPersistError(null);
     setLockedByFfId((prev) => ({ ...prev, [ffId]: nextLocked }));
     postElementBridgePatch(postPatchByFfIdRef, ffId, { locked: nextLocked });
-    persistElementFlagPatch({ projectId, screenId: activeScreenKey, ffId, payloadJson: { locked: nextLocked, dataCowokLocked: nextLocked }, onError: onPersistError });
-  }, [activeScreenKey, isReadOnly, lockedRef, onPersistError, postPatchByFfIdRef, projectId, setLockedByFfId]);
+    persistElementFlagPatch({ projectId, screenId: activeScreenKey, portalKey, ffId, payloadJson: { locked: nextLocked, dataCowokLocked: nextLocked }, onError: onPersistError });
+  }, [activeScreenKey, isReadOnly, lockedRef, onPersistError, portalKey, postPatchByFfIdRef, projectId, setLockedByFfId]);
 
   const applyLocalWaiver = useCallback((ffId: string, note: string) => {
     if (isReadOnly || !ffId || FORBIDDEN_RECORD_KEYS.has(ffId.toLowerCase())) return;
     onPersistError(null);
     postElementBridgePatch(postPatchByFfIdRef, ffId, { localOverride: true });
-    persistElementFlagPatch({ projectId, screenId: activeScreenKey, ffId, payloadJson: { localOverride: true, waiverNote: note }, onError: onPersistError });
-  }, [activeScreenKey, isReadOnly, onPersistError, postPatchByFfIdRef, projectId]);
+    persistElementFlagPatch({ projectId, screenId: activeScreenKey, portalKey, ffId, payloadJson: { localOverride: true, waiverNote: note }, onError: onPersistError });
+  }, [activeScreenKey, isReadOnly, onPersistError, portalKey, postPatchByFfIdRef, projectId]);
 
   return { toggleElementLock, applyLocalWaiver };
 }
@@ -107,6 +110,7 @@ function useElementFlagCallbacks(opts: {
 async function flushDirtyElementPatches(opts: {
   tenantId?: string;
   projectId?: string;
+  portalKey?: string;
   screenId: string;
   patches: Record<string, ExtendedFfPatchPayload>;
 }): Promise<{ flushedIds: string[]; persistedLocally: boolean }> {
@@ -124,6 +128,7 @@ async function flushDirtyElementPatches(opts: {
     await enqueueSerializedScreenPatch({
       projectId: opts.projectId!,
       screenId: opts.screenId,
+      portalKey: opts.portalKey,
       ffId,
       opKind: "TOKEN_SWAP",
       payloadJson: patch as Record<string, unknown>,
@@ -136,46 +141,71 @@ async function flushDirtyElementPatches(opts: {
 function useElementPatchScopeEffect(opts: {
   tenantId?: string;
   projectId?: string;
+  portalKey?: string;
   setElementPatchByFfId: React.Dispatch<React.SetStateAction<Record<string, ExtendedFfPatchPayload>>>;
   setDirtyByFfId: React.Dispatch<React.SetStateAction<Record<string, ElementDirtyRecord>>>;
   setElementPersistError: React.Dispatch<React.SetStateAction<string | null>>;
 }) {
-  const { tenantId, projectId, setElementPatchByFfId, setDirtyByFfId, setElementPersistError } = opts;
-  const storageKey = buildAppCmsStorageKey({ tenantId, projectId });
+  const { tenantId, projectId, portalKey, setElementPatchByFfId, setDirtyByFfId, setElementPersistError } = opts;
+  const storageKey = buildAppCmsStorageKey({ tenantId, projectId, portalKey });
   const prevKeyRef = useRef(storageKey);
   useEffect(() => {
     if (prevKeyRef.current === storageKey) return;
     prevKeyRef.current = storageKey;
-    const restored = readPersistedAppCmsState({ tenantId, projectId });
+    const restored = readPersistedAppCmsState({ tenantId, projectId, portalKey });
     setElementPatchByFfId(restored.elementPatches);
     setDirtyByFfId({});
     setElementPersistError(null);
-  }, [projectId, setDirtyByFfId, setElementPatchByFfId, setElementPersistError, storageKey, tenantId]);
+  }, [portalKey, projectId, setDirtyByFfId, setElementPatchByFfId, setElementPersistError, storageKey, tenantId]);
 }
 
-export function useElementEditPlaneTracker(opts: {
+function useFlushElementPatches(opts: {
   tenantId?: string;
   projectId?: string;
+  portalKey?: string;
+  activeScreenKey: string;
+  elementPatchRef: React.MutableRefObject<Record<string, ExtendedFfPatchPayload>>;
+  setElementPatchByFfId: React.Dispatch<React.SetStateAction<Record<string, ExtendedFfPatchPayload>>>;
+  setElementPersistError: React.Dispatch<React.SetStateAction<string | null>>;
+}) {
+  const { setElementPatchByFfId, setElementPersistError } = opts;
+  return useCallback(async (): Promise<boolean> => {
+    setElementPersistError(null);
+    try {
+      const { flushedIds } = await flushDirtyElementPatches({
+        tenantId: opts.tenantId, projectId: opts.projectId, portalKey: opts.portalKey, screenId: opts.activeScreenKey, patches: opts.elementPatchRef.current,
+      });
+      if (flushedIds.length > 0) {
+        setElementPatchByFfId((prev) => {
+          const next = { ...prev };
+          for (const id of flushedIds) delete next[id];
+          writePersistedAppCmsState({ tenantId: opts.tenantId, projectId: opts.projectId, portalKey: opts.portalKey, elementPatches: next });
+          return next;
+        });
+      }
+      return true;
+    } catch (err) {
+      setElementPersistError(err instanceof Error ? err.message : "Failed to persist Edit Plane changes");
+      return false;
+    }
+  }, [opts.activeScreenKey, opts.elementPatchRef, opts.portalKey, opts.projectId, opts.tenantId, setElementPatchByFfId, setElementPersistError]);
+}
+
+function useElementPatchSyncActions(opts: {
+  tenantId?: string;
+  projectId?: string;
+  portalKey?: string;
   activeScreenKey: string;
   isReadOnly: boolean;
   postPatchByFfIdRef: React.MutableRefObject<PostPatchByFfIdFn | null>;
+  lockedRef: React.MutableRefObject<Record<string, boolean>>;
+  elementPatchRef: React.MutableRefObject<Record<string, ExtendedFfPatchPayload>>;
+  setElementPatchByFfId: React.Dispatch<React.SetStateAction<Record<string, ExtendedFfPatchPayload>>>;
+  setDirtyByFfId: React.Dispatch<React.SetStateAction<Record<string, ElementDirtyRecord>>>;
+  setActiveFxCountByFfId: React.Dispatch<React.SetStateAction<Record<string, number>>>;
+  setElementPersistError: React.Dispatch<React.SetStateAction<string | null>>;
 }) {
-  const [dirtyByFfId, setDirtyByFfId] = useState<Record<string, ElementDirtyRecord>>({});
-  const [lockedByFfId, setLockedByFfId] = useState<Record<string, boolean>>({});
-  const [copiedStyle, setCopiedStyle] = useState<Record<string, string> | null>(null);
-  const [activeFxCountByFfId, setActiveFxCountByFfId] = useState<Record<string, number>>({});
-  const [elementPatchByFfId, setElementPatchByFfId] = useState<Record<string, ExtendedFfPatchPayload>>(
-    () => readPersistedAppCmsState({ tenantId: opts.tenantId, projectId: opts.projectId }).elementPatches
-  );
-  const [elementPersistError, setElementPersistError] = useState<string | null>(null);
-  const lockedRef = useRef(lockedByFfId);
-  lockedRef.current = lockedByFfId;
-  const elementPatchRef = useRef(elementPatchByFfId);
-  elementPatchRef.current = elementPatchByFfId;
-  useElementPatchScopeEffect({
-    tenantId: opts.tenantId, projectId: opts.projectId, setElementPatchByFfId, setDirtyByFfId, setElementPersistError,
-  });
-
+  const { setElementPersistError, setElementPatchByFfId, setDirtyByFfId, setActiveFxCountByFfId } = opts;
   const applyElementPatch = useCallback(
     (ffId: string, patch: ExtendedFfPatchPayload, syncChange?: PendingSyncChange) => {
       if (opts.isReadOnly || FORBIDDEN_RECORD_KEYS.has(ffId.toLowerCase())) return;
@@ -183,9 +213,9 @@ export function useElementEditPlaneTracker(opts: {
       postElementBridgePatch(opts.postPatchByFfIdRef, ffId, patch);
       if (Array.isArray(patch.fxStack)) setActiveFxCountByFfId((prev) => ({ ...prev, [ffId]: patch.fxStack!.length }));
       setElementPatchByFfId((prev) => mergeElementPatchMap(prev, ffId, patch));
-      setDirtyByFfId((prev) => ({ ...prev, [ffId]: mergeElementDirtyRecord(prev[ffId], Boolean(lockedRef.current[ffId]), syncChange) }));
+      setDirtyByFfId((prev) => ({ ...prev, [ffId]: mergeElementDirtyRecord(prev[ffId], Boolean(opts.lockedRef.current[ffId]), syncChange) }));
     },
-    [opts.isReadOnly, opts.postPatchByFfIdRef]
+    [opts.isReadOnly, opts.lockedRef, opts.postPatchByFfIdRef, setActiveFxCountByFfId, setDirtyByFfId, setElementPatchByFfId, setElementPersistError]
   );
 
   const previewElementPatch = useCallback(
@@ -196,26 +226,38 @@ export function useElementEditPlaneTracker(opts: {
     [opts.isReadOnly, opts.postPatchByFfIdRef]
   );
 
-  const flushElementPatches = useCallback(async (): Promise<boolean> => {
-    setElementPersistError(null);
-    try {
-      const { flushedIds } = await flushDirtyElementPatches({
-        tenantId: opts.tenantId, projectId: opts.projectId, screenId: opts.activeScreenKey, patches: elementPatchRef.current,
-      });
-      if (flushedIds.length > 0) {
-        setElementPatchByFfId((prev) => {
-          const next = { ...prev };
-          for (const id of flushedIds) delete next[id];
-          writePersistedAppCmsState({ tenantId: opts.tenantId, projectId: opts.projectId, elementPatches: next });
-          return next;
-        });
-      }
-      return true;
-    } catch (err) {
-      setElementPersistError(err instanceof Error ? err.message : "Failed to persist Edit Plane changes");
-      return false;
-    }
-  }, [opts.activeScreenKey, opts.projectId, opts.tenantId]);
+  const flushElementPatches = useFlushElementPatches(opts);
+
+  return { applyElementPatch, previewElementPatch, flushElementPatches };
+}
+
+export function useElementEditPlaneTracker(opts: {
+  tenantId?: string;
+  projectId?: string;
+  portalKey?: string;
+  activeScreenKey: string;
+  isReadOnly: boolean;
+  postPatchByFfIdRef: React.MutableRefObject<PostPatchByFfIdFn | null>;
+}) {
+  const [dirtyByFfId, setDirtyByFfId] = useState<Record<string, ElementDirtyRecord>>({});
+  const [lockedByFfId, setLockedByFfId] = useState<Record<string, boolean>>({});
+  const [copiedStyle, setCopiedStyle] = useState<Record<string, string> | null>(null);
+  const [activeFxCountByFfId, setActiveFxCountByFfId] = useState<Record<string, number>>({});
+  const [elementPatchByFfId, setElementPatchByFfId] = useState<Record<string, ExtendedFfPatchPayload>>(
+    () => readPersistedAppCmsState({ tenantId: opts.tenantId, projectId: opts.projectId, portalKey: opts.portalKey }).elementPatches
+  );
+  const [elementPersistError, setElementPersistError] = useState<string | null>(null);
+  const lockedRef = useRef(lockedByFfId);
+  lockedRef.current = lockedByFfId;
+  const elementPatchRef = useRef(elementPatchByFfId);
+  elementPatchRef.current = elementPatchByFfId;
+  useElementPatchScopeEffect({
+    tenantId: opts.tenantId, projectId: opts.projectId, portalKey: opts.portalKey, setElementPatchByFfId, setDirtyByFfId, setElementPersistError,
+  });
+
+  const { applyElementPatch, previewElementPatch, flushElementPatches } = useElementPatchSyncActions({
+    ...opts, lockedRef, elementPatchRef, setElementPatchByFfId, setDirtyByFfId, setActiveFxCountByFfId, setElementPersistError,
+  });
 
   const { toggleElementLock, applyLocalWaiver } = useElementFlagCallbacks({ ...opts, lockedRef, setLockedByFfId, onPersistError: setElementPersistError });
   const clearElementDirty = useCallback(() => setDirtyByFfId({}), []);

@@ -2,7 +2,7 @@
 // @implements AC-01, AC-04 (Tauri v2 Desktop Sidecar Lifecycle, Rust-Main-Mediated Folder Picker & Drag-and-Drop HMAC Capability Preload Bridge, Compile-Time Pinned Ed25519 Updater Gate)
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
@@ -42,6 +42,8 @@ fn load_pinned_updater_verifying_key() -> Option<VerifyingKey> {
 pub struct DesktopHostState {
     pub capability_registry: Arc<WorkspaceCapabilityRegistry>,
     pub sidecar_loopback_url: Mutex<Option<String>>,
+    pub sidecar_daemon_nonce: Mutex<Option<String>>,
+    pub sidecar_human_session_token: Mutex<Option<String>>,
     pub sidecar_child: Mutex<Option<CommandChild>>,
     pub last_applied_updater_seq: Mutex<i64>,
     pub dropped_capabilities: Mutex<Vec<HmacCapabilityToken>>,
@@ -53,6 +55,8 @@ impl Default for DesktopHostState {
         Self {
             capability_registry: Arc::new(WorkspaceCapabilityRegistry::new()),
             sidecar_loopback_url: Mutex::new(None),
+            sidecar_daemon_nonce: Mutex::new(None),
+            sidecar_human_session_token: Mutex::new(None),
             sidecar_child: Mutex::new(None),
             last_applied_updater_seq: Mutex::new(0),
             dropped_capabilities: Mutex::new(Vec::new()),
@@ -65,12 +69,22 @@ impl Default for DesktopHostState {
 #[serde(rename_all = "camelCase")]
 struct SidecarReadyPayload {
     sidecar_url: String,
+    sidecar_daemon_nonce: Option<String>,
+    sidecar_human_session_token: Option<String>,
 }
 
-/// Validates and extracts a strict `http://127.0.0.1:<port>` loopback URL from pretty-printed
-/// or single-line JSON emitted by `cowok-design up --port 0 --no-open --json`.
-/// Non-loopback or malformed URLs are rejected.
-pub(crate) fn parse_sidecar_startup_url(raw: &str) -> Option<String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SidecarStartupInfo {
+    pub url: String,
+    pub port: u16,
+    pub lock_path: Option<PathBuf>,
+    pub workspace_root: Option<PathBuf>,
+}
+
+/// Validates and extracts strict `http://127.0.0.1:<port>` loopback info plus optional
+/// `lockPath` and `workspaceRoot` from pretty-printed or single-line JSON emitted by
+/// `cowok-design up --port 0 --no-open --json`. Non-loopback or malformed URLs are rejected.
+pub(crate) fn parse_sidecar_startup_info(raw: &str) -> Option<SidecarStartupInfo> {
     let mut scan_from = 0usize;
     while let Some(rel_start) = raw[scan_from..].find('{') {
         let start = scan_from + rel_start;
@@ -89,7 +103,26 @@ pub(crate) fn parse_sidecar_startup_url(raw: &str) -> Option<String> {
                 if let Some(rest) = trimmed.strip_prefix("http://127.0.0.1:") {
                     if let Ok(port) = rest.parse::<u16>() {
                         if port > 0 {
-                            return Some(format!("http://127.0.0.1:{port}"));
+                            let lock_path = parsed
+                                .pointer("/data/lockPath")
+                                .or_else(|| parsed.get("lockPath"))
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(PathBuf::from);
+                            let workspace_root = parsed
+                                .pointer("/data/workspaceRoot")
+                                .or_else(|| parsed.get("workspaceRoot"))
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(PathBuf::from);
+                            return Some(SidecarStartupInfo {
+                                url: format!("http://127.0.0.1:{port}"),
+                                port,
+                                lock_path,
+                                workspace_root,
+                            });
                         }
                     }
                 }
@@ -100,11 +133,78 @@ pub(crate) fn parse_sidecar_startup_url(raw: &str) -> Option<String> {
     None
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn parse_sidecar_startup_url(raw: &str) -> Option<String> {
+    parse_sidecar_startup_info(raw).map(|info| info.url)
+}
+
+/// Reads the per-process ephemeral `daemon_nonce` from a non-symlink `daemon.lock` file
+/// strictly inside Rust main so the desktop WebView can exchange an editor local session.
+pub(crate) fn read_daemon_nonce_from_lock(path: &Path) -> Option<String> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return None;
+    }
+    let raw = std::fs::read_to_string(path).ok()?;
+    let parsed: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    parsed
+        .get("daemon_nonce")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Exchanges the out-of-workspace `0o600` interactive workbench secret strictly over
+/// `127.0.0.1:<port>` inside Rust main for a short-lived `HumanWorkbenchSession` token.
+/// The raw secret never leaves Rust main.
+pub(crate) fn mint_desktop_human_session_token(port: u16, workbench_secret: &str) -> Option<String> {
+    use std::io::{Read, Write};
+    use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream};
+    use std::time::Duration;
+
+    if port == 0 || workbench_secret.trim().is_empty() {
+        return None;
+    }
+    let addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
+    let body = r#"{"role":"editor"}"#;
+    let req = format!(
+        "POST /api/v1/auth/workbench-session HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nX-Cowok-Workbench-Secret: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        workbench_secret.trim(),
+        body.len(),
+    );
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+    stream.write_all(req.as_bytes()).ok()?;
+    let mut raw_resp = String::new();
+    stream.read_to_string(&mut raw_resp).ok()?;
+    let (head, resp_body) = raw_resp.split_once("\r\n\r\n")?;
+    let status_line = head.lines().next()?;
+    if !status_line.contains(" 200 ") {
+        return None;
+    }
+    let json_slice = match (resp_body.find('{'), resp_body.rfind('}')) {
+        (Some(s), Some(e)) if e >= s => &resp_body[s..=e],
+        _ => resp_body.trim(),
+    };
+    let parsed: serde_json::Value = serde_json::from_str(json_slice).ok()?;
+    parsed
+        .get("sessionToken")
+        .or_else(|| parsed.get("session_token"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopBootStatus {
     pub channel: &'static str,
     pub sidecar_url: Option<String>,
+    pub sidecar_daemon_nonce: Option<String>,
+    pub sidecar_human_session_token: Option<String>,
     pub drag_drop_enabled: bool,
     pub support_drawer_enabled: bool,
     pub updater_verification: &'static str,
@@ -121,15 +221,20 @@ pub struct SupportDrawerDesktopPayload {
     pub pii_scrubbed: bool,
 }
 
-/// Opens the native OS folder picker strictly inside Rust main and mints a least-privilege
-/// `WorkspaceRead` opaque HMAC capability token. WebView NEVER supplies a raw host path or
-/// chooses an elevated scope; only the opaque `HmacCapabilityToken` crosses IPC.
+/// Opens the native OS folder picker strictly inside Rust main without blocking the
+/// WebView or AppKit run loop and mints a least-privilege `WorkspaceRead` capability token.
+/// WebView NEVER supplies a raw host path or chooses an elevated scope; only the opaque
+/// `HmacCapabilityToken` crosses IPC.
 #[tauri::command]
-fn pick_workspace_capability(
+async fn pick_workspace_capability(
     app: tauri::AppHandle,
     state: tauri::State<'_, DesktopHostState>,
 ) -> Result<Option<HmacCapabilityToken>, String> {
-    let Some(picked_folder) = app.dialog().file().blocking_pick_folder() else {
+    let (tx, mut rx) = tauri::async_runtime::channel(1);
+    app.dialog().file().pick_folder(move |picked| {
+        let _ = tx.try_send(picked);
+    });
+    let Some(picked_folder) = rx.recv().await.flatten() else {
         return Ok(None);
     };
     let selected_path = picked_folder
@@ -249,6 +354,83 @@ fn verify_updater_manifest(
     Ok(receipts)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct NativeFolderPickResult {
+    cancelled: bool,
+    path: Option<String>,
+    is_git_repo: bool,
+}
+
+fn resolve_initial_picker_dir(raw: Option<&str>) -> Option<PathBuf> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let expanded = if trimmed == "~" {
+        PathBuf::from(std::env::var_os("HOME")?)
+    } else if let Some(rest) = trimmed.strip_prefix("~/") {
+        PathBuf::from(std::env::var_os("HOME")?).join(rest)
+    } else {
+        PathBuf::from(trimmed)
+    };
+    expanded.is_dir().then_some(expanded)
+}
+
+#[tauri::command]
+async fn pick_project_folder_native(
+    app: tauri::AppHandle,
+    initial_path: Option<String>,
+    prompt: Option<String>,
+) -> Result<NativeFolderPickResult, String> {
+    let mut builder = app.dialog().file();
+    if let Some(title) = prompt.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        builder = builder.set_title(title);
+    }
+    if let Some(dir) = resolve_initial_picker_dir(initial_path.as_deref()) {
+        builder = builder.set_directory(dir);
+    }
+    let (tx, mut rx) = tauri::async_runtime::channel(1);
+    builder.pick_folder(move |picked| {
+        let _ = tx.try_send(picked);
+    });
+    let Some(picked_folder) = rx.recv().await.flatten() else {
+        return Ok(NativeFolderPickResult {
+            cancelled: true,
+            path: None,
+            is_git_repo: false,
+        });
+    };
+    let selected_path = picked_folder
+        .into_path()
+        .map_err(|_| "UNSUPPORTED_FOLDER_SELECTION".to_string())?;
+    let is_git_repo = selected_path.join(".git").exists();
+    Ok(NativeFolderPickResult {
+        cancelled: false,
+        path: Some(selected_path.display().to_string()),
+        is_git_repo,
+    })
+}
+
+pub(crate) fn validate_safe_external_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return Err("INVALID_EXTERNAL_URL".to_string());
+    }
+    if trimmed.chars().any(char::is_whitespace) || trimmed.chars().any(char::is_control) {
+        return Err("INVALID_EXTERNAL_URL".to_string());
+    }
+    if trimmed.starts_with("https://") || trimmed.starts_with("http://127.0.0.1:") {
+        return Ok(trimmed.to_string());
+    }
+    Err("UNSAFE_EXTERNAL_URL_SCHEME".to_string())
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let safe_url = validate_safe_external_url(&url)?;
+    open::that_detached(&safe_url).map_err(|err| format!("OPEN_EXTERNAL_URL_FAILED: {err}"))
+}
+
 #[tauri::command]
 fn get_desktop_boot_status(
     state: tauri::State<'_, DesktopHostState>,
@@ -258,9 +440,21 @@ fn get_desktop_boot_status(
         .lock()
         .map_err(|_| "DESKTOP_STATE_LOCK_POISONED".to_string())?
         .clone();
+    let sidecar_daemon_nonce = state
+        .sidecar_daemon_nonce
+        .lock()
+        .map_err(|_| "DESKTOP_STATE_LOCK_POISONED".to_string())?
+        .clone();
+    let sidecar_human_session_token = state
+        .sidecar_human_session_token
+        .lock()
+        .map_err(|_| "DESKTOP_STATE_LOCK_POISONED".to_string())?
+        .clone();
     Ok(DesktopBootStatus {
         channel: "desktop",
         sidecar_url,
+        sidecar_daemon_nonce,
+        sidecar_human_session_token,
         drag_drop_enabled: true,
         support_drawer_enabled: true,
         updater_verification: "ed25519+sha256+o_nofollow+nlink1",
@@ -331,16 +525,46 @@ fn spawn_sidecar_daemon(app: &tauri::App) {
                         let drain_to = stdout_buf.len() - 32 * 1024;
                         stdout_buf.drain(..drain_to);
                     }
-                    if let Some(url) = parse_sidecar_startup_url(&stdout_buf) {
+                    if let Some(info) = parse_sidecar_startup_info(&stdout_buf) {
                         resolved = true;
                         stdout_buf.clear();
+                        let nonce = info
+                            .lock_path
+                            .as_deref()
+                            .and_then(read_daemon_nonce_from_lock);
+                        let human_session_token = info.workspace_root.as_deref().and_then(|ws| {
+                            let secret = harness_daemon::vault::VaultStore::from_workspace_root(ws)
+                                .load_or_init_workbench_human_secret()
+                                .ok()?;
+                            for attempt in 0..5 {
+                                if let Some(tok) =
+                                    mint_desktop_human_session_token(info.port, secret.as_str())
+                                {
+                                    return Some(tok);
+                                }
+                                if attempt < 4 {
+                                    std::thread::sleep(std::time::Duration::from_millis(120));
+                                }
+                            }
+                            None
+                        });
                         let st = handle.state::<DesktopHostState>();
                         if let Ok(mut url_guard) = st.sidecar_loopback_url.lock() {
-                            *url_guard = Some(url.clone());
+                            *url_guard = Some(info.url.clone());
+                        }
+                        if let Ok(mut nonce_guard) = st.sidecar_daemon_nonce.lock() {
+                            *nonce_guard = nonce.clone();
+                        }
+                        if let Ok(mut human_guard) = st.sidecar_human_session_token.lock() {
+                            *human_guard = human_session_token.clone();
                         }
                         let _ = handle.emit(
                             SIDECAR_READY_EVENT,
-                            SidecarReadyPayload { sidecar_url: url },
+                            SidecarReadyPayload {
+                                sidecar_url: info.url,
+                                sidecar_daemon_nonce: nonce,
+                                sidecar_human_session_token: human_session_token,
+                            },
                         );
                     }
                 }
@@ -381,6 +605,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_desktop_boot_status,
             pick_workspace_capability,
+            pick_project_folder_native,
+            open_external_url,
             list_dropped_capabilities,
             open_support_drawer_payload,
             revoke_workspace_capability,
@@ -398,14 +624,39 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_sidecar_startup_url;
+    use super::{
+        mint_desktop_human_session_token, parse_sidecar_startup_info, parse_sidecar_startup_url,
+        read_daemon_nonce_from_lock, validate_safe_external_url,
+    };
+
+    #[test]
+    fn validates_external_url_scheme_strictly() {
+        assert_eq!(
+            validate_safe_external_url(" https://aistudio.google.com/app/apikey ").unwrap(),
+            "https://aistudio.google.com/app/apikey"
+        );
+        assert!(validate_safe_external_url("javascript:alert(1)").is_err());
+        assert!(validate_safe_external_url("file:///etc/passwd").is_err());
+        assert!(validate_safe_external_url("https://example.com/a b").is_err());
+    }
 
     #[test]
     fn accepts_strict_loopback_sidecar_startup_json() {
-        let single_line = r#"{"ok":true,"data":{"status":"ok","url":"http://127.0.0.1:49152/"}}"#;
+        let single_line = r#"{"ok":true,"data":{"status":"ok","url":"http://127.0.0.1:49152/","lockPath":"/tmp/daemon.lock","workspaceRoot":"/tmp/ws"}}"#;
         assert_eq!(
             parse_sidecar_startup_url(single_line).as_deref(),
             Some("http://127.0.0.1:49152")
+        );
+        let info = parse_sidecar_startup_info(single_line).unwrap();
+        assert_eq!(info.url, "http://127.0.0.1:49152");
+        assert_eq!(info.port, 49152);
+        assert_eq!(
+            info.lock_path.as_deref(),
+            Some(std::path::Path::new("/tmp/daemon.lock"))
+        );
+        assert_eq!(
+            info.workspace_root.as_deref(),
+            Some(std::path::Path::new("/tmp/ws"))
         );
 
         let pretty_multiline = "{\n  \"ok\": true,\n  \"data\": {\n    \"status\": \"ok\",\n    \"url\": \"http://127.0.0.1:51234\"\n  },\n  \"requestId\": \"req-1\"\n}\n";
@@ -413,6 +664,45 @@ mod tests {
             parse_sidecar_startup_url(pretty_multiline).as_deref(),
             Some("http://127.0.0.1:51234")
         );
+    }
+
+    #[test]
+    fn mints_human_session_token_over_loopback_tcp() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            assert!(req.contains("POST /api/v1/auth/workbench-session HTTP/1.1"));
+            assert!(req.contains("X-Cowok-Workbench-Secret: sec-test-123"));
+            let body = r#"{"sessionToken":"cwk_human_test_123","role":"editor"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        });
+        let token = mint_desktop_human_session_token(port, "sec-test-123");
+        handle.join().unwrap();
+        assert_eq!(token.as_deref(), Some("cwk_human_test_123"));
+    }
+
+    #[test]
+    fn reads_daemon_nonce_from_regular_lockfile() {
+        let dir = std::env::temp_dir().join(format!("cowok-tauri-lock-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let lock_file = dir.join("daemon.lock");
+        std::fs::write(&lock_file, r#"{"pid":1,"daemon_nonce":"nonce-abc-123"}"#).unwrap();
+        assert_eq!(
+            read_daemon_nonce_from_lock(&lock_file).as_deref(),
+            Some("nonce-abc-123")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -426,5 +716,27 @@ mod tests {
             None
         );
         assert_eq!(parse_sidecar_startup_url("not-json"), None);
+    }
+
+    #[test]
+    fn ut_native_folder_pick_result_serializes_for_fe_schema() {
+        let picked = crate::NativeFolderPickResult {
+            cancelled: false,
+            path: Some("/Users/demo/cowok-brand-product-system".to_string()),
+            is_git_repo: true,
+        };
+        let json_val = serde_json::to_value(&picked).unwrap();
+        assert_eq!(json_val["cancelled"], false);
+        assert_eq!(json_val["path"], "/Users/demo/cowok-brand-product-system");
+        assert_eq!(json_val["is_git_repo"], true);
+
+        let dir = std::env::temp_dir().join(format!("cowok-pick-init-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        assert_eq!(
+            crate::resolve_initial_picker_dir(Some(&dir.display().to_string())).as_deref(),
+            Some(dir.as_path())
+        );
+        assert!(crate::resolve_initial_picker_dir(Some("")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

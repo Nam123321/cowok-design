@@ -854,4 +854,202 @@ async fn ac03_put_models_registry_persists_visibility_and_include_disabled_retur
         .find(|m| m["modelId"] == "gemini-3.8-flash")
         .expect("includeDisabled=true must return disabled models");
     assert_eq!(disabled_back["enabled"], json!(false));
+
+    // 4. Batch clear-all (enabled: false for all models) and atomic keep-modern mixed batch
+    let (clr_st, clr_body) = send_json(
+        &router,
+        "PUT",
+        "/api/v1/models/registry",
+        &[("x-cowok-session-token", &human_tok)],
+        Some(json!({
+            "updates": [
+                { "providerId": "byok-gemini", "modelId": "gemini:gemini-4-argon", "enabled": false },
+                { "providerId": "google", "modelId": "gemini-3.1-pro-preview", "enabled": false },
+                { "providerId": "gemini", "modelId": "gemini-3.8-flash", "enabled": false }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(clr_st, StatusCode::OK, "PUT clear-all failed: {clr_body}");
+    let after_clear = clr_body["data"]["models"].as_array().expect("models");
+    for mid in [
+        "gemini-4-argon",
+        "gemini-3.1-pro-preview",
+        "gemini-3.8-flash",
+    ] {
+        let row = after_clear
+            .iter()
+            .find(|m| m["providerId"] == "gemini" && m["modelId"] == mid)
+            .expect("cleared gemini row present");
+        assert_eq!(
+            row["enabled"],
+            json!(false),
+            "{mid} must be disabled after clear-all"
+        );
+    }
+
+    let (mix_st, mix_body) = send_json(
+        &router,
+        "PUT",
+        "/api/v1/models/registry",
+        &[("x-cowok-session-token", &human_tok)],
+        Some(json!({
+            "updates": [
+                { "providerId": "gemini", "modelId": "gemini-4-argon", "enabled": true },
+                { "providerId": "gemini", "modelId": "gemini-3.8-flash", "enabled": false }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(
+        mix_st,
+        StatusCode::OK,
+        "PUT mixed keep-modern failed: {mix_body}"
+    );
+    let after_mix = mix_body["data"]["models"].as_array().expect("models");
+    let argon = after_mix
+        .iter()
+        .find(|m| m["providerId"] == "gemini" && m["modelId"] == "gemini-4-argon")
+        .expect("argon");
+    let flash = after_mix
+        .iter()
+        .find(|m| m["providerId"] == "gemini" && m["modelId"] == "gemini-3.8-flash")
+        .expect("flash");
+    assert_eq!(argon["enabled"], json!(true));
+    assert_eq!(flash["enabled"], json!(false));
+}
+
+#[tokio::test]
+async fn vault_key_active_inactive_toggle_and_real_sqlite_account_crud() {
+    let (_dir, pool, _project_id, _project_b) = setup_pool_with_v24();
+    let registry = Arc::new(SpecRegistry::new(pool));
+    let state = DaemonAppState::new(registry, "127.0.0.1".into(), 4170);
+    let human_tok = state.auth.issue_human_workbench_session(
+        FlowPrincipal {
+            tenant_id: "tenant-087".into(),
+            user_id: "human-designer".into(),
+            role: "editor".into(),
+        },
+        Utc::now().timestamp() + 3600,
+    );
+    let router = build_router(state);
+
+    // 1. Account starts completely empty (no hardcoded dummy account)
+    let (me0_st, me0_body) = send_json(
+        &router,
+        "GET",
+        "/api/v1/account/me",
+        &[("x-cowok-session-token", &human_tok)],
+        None,
+    )
+    .await;
+    assert_eq!(me0_st, StatusCode::OK, "{me0_body}");
+    assert_eq!(me0_body["signedIn"], json!(false));
+    assert_eq!(me0_body["hasRegisteredAccount"], json!(false));
+    assert!(me0_body["account"].is_null());
+
+    // 2. Sign in with real email & display name
+    let (in_st, in_body) = send_json(
+        &router,
+        "POST",
+        "/api/v1/account/sign-in",
+        &[("x-cowok-session-token", &human_tok)],
+        Some(json!({ "email": "alice@studio.dev", "displayName": "Alice Studio", "workspaceRole": "designer" })),
+    )
+    .await;
+    assert_eq!(in_st, StatusCode::OK, "{in_body}");
+    assert_eq!(in_body["signedIn"], json!(true));
+    assert_eq!(in_body["account"]["email"], "alice@studio.dev");
+    assert_eq!(in_body["account"]["displayName"], "Alice Studio");
+
+    // 3. Edit profile
+    let (ed_st, ed_body) = send_json(
+        &router,
+        "PATCH",
+        "/api/v1/account/me",
+        &[("x-cowok-session-token", &human_tok)],
+        Some(json!({ "displayName": "Alice Lead" })),
+    )
+    .await;
+    assert_eq!(ed_st, StatusCode::OK, "{ed_body}");
+    assert_eq!(ed_body["account"]["displayName"], "Alice Lead");
+
+    // 4. Sign out and verify signedIn == false
+    let (out_st, out_body) = send_json(
+        &router,
+        "POST",
+        "/api/v1/account/sign-out",
+        &[("x-cowok-session-token", &human_tok)],
+        None,
+    )
+    .await;
+    assert_eq!(out_st, StatusCode::OK, "{out_body}");
+    assert_eq!(out_body["signedIn"], json!(false));
+    assert_eq!(out_body["hasRegisteredAccount"], json!(true));
+    assert!(out_body["account"].is_null());
+
+    // 5. Delete account
+    let (del_st, del_body) = send_json(
+        &router,
+        "DELETE",
+        "/api/v1/account/me",
+        &[("x-cowok-session-token", &human_tok)],
+        None,
+    )
+    .await;
+    assert_eq!(del_st, StatusCode::OK, "{del_body}");
+    assert_eq!(del_body["deleted"], json!(true));
+    assert_eq!(del_body["hasRegisteredAccount"], json!(false));
+
+    // 6. Store OpenAI key in ram_only vault, toggle inactive -> hidden from active usage, toggle back -> restored
+    let (vk_st, vk_body) = send_json(
+        &router,
+        "POST",
+        "/api/v1/vault/keys",
+        &[("x-cowok-session-token", &human_tok)],
+        Some(json!({ "providerId": "openai", "apiKey": format!("sk-test-{}", "0".repeat(16)), "vaultMode": "ram_only" })),
+    )
+    .await;
+    assert_eq!(vk_st, StatusCode::OK, "{vk_body}");
+    let key_id = vk_body["id"].as_str().expect("key id").to_string();
+    assert_eq!(vk_body["enabled"], json!(true));
+
+    let (off_st, off_body) = send_json(
+        &router,
+        "PATCH",
+        &format!("/api/v1/vault/keys/{key_id}"),
+        &[("x-cowok-session-token", &human_tok)],
+        Some(json!({ "enabled": false })),
+    )
+    .await;
+    assert_eq!(off_st, StatusCode::OK, "{off_body}");
+    assert_eq!(off_body["status"], "inactive");
+    assert_eq!(off_body["enabled"], json!(false));
+
+    let (u_off_st, u_off_body) = send_json(
+        &router,
+        "GET",
+        "/api/v1/doctor/usage",
+        &[("x-cowok-session-token", &human_tok)],
+        None,
+    )
+    .await;
+    assert_eq!(u_off_st, StatusCode::OK);
+    let providers_off = u_off_body["providers"].as_array().expect("providers");
+    assert!(
+        !providers_off.iter().any(|p| p["id"] == "byok-openai"),
+        "Inactive BYOK key must NOT be active in doctor/usage"
+    );
+
+    let (on_st, on_body) = send_json(
+        &router,
+        "PATCH",
+        &format!("/api/v1/vault/keys/{key_id}"),
+        &[("x-cowok-session-token", &human_tok)],
+        Some(json!({ "enabled": true })),
+    )
+    .await;
+    assert_eq!(on_st, StatusCode::OK, "{on_body}");
+    assert_eq!(on_body["status"], "configured");
+    assert_eq!(on_body["enabled"], json!(true));
 }

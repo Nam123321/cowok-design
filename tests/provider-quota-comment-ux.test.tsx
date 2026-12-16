@@ -16,14 +16,16 @@ describe("UX Alignment: Dark Monochrome Tokens, Comment Draft Guard, Auto-Detect
     vi.restoreAllMocks();
   });
 
-  it("defines dark-theme --state-*-soft and --state-* tokens under monochrome theme in tokens.css", () => {
+  it("defines dark-theme --state-*-soft and pure zero-chroma tokens under monochrome theme in tokens.css distinct from night", () => {
     const css = fs.readFileSync(path.resolve(process.cwd(), "src/styles/tokens.css"), "utf-8");
     const monoStart = css.indexOf('html[data-theme="monochrome"]');
     expect(monoStart).toBeGreaterThan(-1);
     const monoBlock = css.slice(monoStart, monoStart + 2500);
-    expect(monoBlock).toContain("--state-warning-soft: rgba(229, 160, 77, 0.18)");
-    expect(monoBlock).toContain("--state-danger-soft: rgba(232, 116, 132, 0.18)");
-    expect(monoBlock).toContain("--state-success-soft: rgba(69, 196, 134, 0.16)");
+    expect(monoBlock).toContain("--bg-canvas: #0C0D0F");
+    expect(monoBlock).not.toContain("#0B1220");
+    expect(monoBlock).toContain("--state-warning-soft: rgba(228, 228, 231, 0.14)");
+    expect(monoBlock).toContain("--state-danger-soft: rgba(244, 244, 245, 0.16)");
+    expect(monoBlock).toContain("--state-success-soft: rgba(212, 212, 216, 0.12)");
   });
 
   it("preserves comment draft on rejected submit and styles danger error distinct from 409 warning", async () => {
@@ -237,7 +239,9 @@ describe("UX Alignment: Dark Monochrome Tokens, Comment Draft Guard, Auto-Detect
         />
       );
 
-      await waitFor(() => expect(screen.getByTestId("composer-quota-pill").textContent).toBe("13%"));
+      await waitFor(() => expect(usageCalls).toBeGreaterThanOrEqual(1));
+      // Compact chat composer trigger hides inline quota pill to preserve space at 340px width
+      expect(screen.queryByTestId("composer-quota-pill")).toBeNull();
       fireEvent.click(screen.getByTestId("composer-model-picker-btn"));
 
       const popover = screen.getByTestId("composer-model-popover");

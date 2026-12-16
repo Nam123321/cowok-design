@@ -11,7 +11,7 @@ import type {
   DecisionModelId,
   UpdateDecisionConfigRequest,
 } from "../../../lib/validations/decision";
-import type { AgentSettingDto } from "../../../lib/validations/workbench-settings";
+import type { AgentSettingDto, VaultKeyDto } from "../../../lib/validations/workbench-settings";
 import type { ApiBentoProviderId, ApiVerifyStatus } from "../components/SettingsApiBentoPanel";
 
 const VALID_VAULT_MODES = new Set<string>(["ram_only", "keychain", "vault_0600"]);
@@ -252,32 +252,161 @@ export function useAgentRuntimePrefsController(
   return { storageMode, permissionLevel, handleStorageModeChange, handlePermissionLevelChange };
 }
 
-export function useApiKeyVerifier(refreshUsage: () => Promise<void>) {
+const BYOK_LLM_PROVIDERS = new Set([
+  "gemini",
+  "google",
+  "claude",
+  "anthropic",
+  "openai",
+  "openrouter",
+  "deepseek",
+  "byos",
+  "ollama",
+]);
+
+function normalizeKeyProviderId(raw: string): string {
+  const base = raw.trim().toLowerCase().split("::")[0] || "";
+  if (base === "anthropic") return "claude";
+  if (base === "google") return "gemini";
+  if (base === "ollama") return "byos";
+  return base;
+}
+
+export function useVaultKeysController(
+  refreshUsage: () => Promise<void>,
+  setDaemonNotice: (msg: string | null) => void
+) {
+  const { t } = useTranslation();
+  const [vaultKeys, setVaultKeys] = useState<VaultKeyDto[]>([]);
+  const [busyKeyId, setBusyKeyId] = useState<string | null>(null);
+
+  const refreshVaultKeys = useCallback(async () => {
+    try {
+      const all = await apiWorkbenchSettings.listVaultKeys();
+      setVaultKeys(
+        all.filter((k) => {
+          const base = k.providerId.trim().toLowerCase().split("::")[0] || "";
+          if (
+            base === "gemini_decision_1" ||
+            base === "gemini-decision-1" ||
+            base === "google_ai_studio" ||
+            base === "typesafe" ||
+            base === "typesafe_jev"
+          ) {
+            return false;
+          }
+          return BYOK_LLM_PROVIDERS.has(normalizeKeyProviderId(k.providerId));
+        })
+      );
+    } catch {
+      // keep previous list if daemon temporarily unavailable
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshVaultKeys();
+  }, [refreshVaultKeys]);
+
+  const toggleVaultKey = useCallback(
+    async (key: VaultKeyDto, enabled: boolean) => {
+      setBusyKeyId(key.id);
+      setDaemonNotice(null);
+      try {
+        const updated = await apiWorkbenchSettings.setVaultKeyEnabled(key.id, enabled);
+        setVaultKeys((prev) => prev.map((it) => (it.id === key.id || it.id === updated.id ? updated : it)));
+        await refreshUsage();
+        if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("cowok:settings-changed"));
+      } catch (err) {
+        setDaemonNotice(resolveErrorMessage(err, t("settings.keyToggleFailed", "Không thể cập nhật trạng thái khóa API.")));
+      } finally {
+        setBusyKeyId(null);
+      }
+    },
+    [refreshUsage, setDaemonNotice, t]
+  );
+
+  const switchVaultKey = useCallback(
+    async (key: VaultKeyDto) => {
+      setBusyKeyId(key.id);
+      setDaemonNotice(null);
+      try {
+        await apiWorkbenchSettings.setVaultKeyEnabled(key.id, true, { exclusive: true });
+        await refreshVaultKeys();
+        await refreshUsage();
+        if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("cowok:settings-changed"));
+      } catch (err) {
+        setDaemonNotice(resolveErrorMessage(err, t("settings.keySwitchFailed", "Không thể chuyển khóa API đang dùng.")));
+      } finally {
+        setBusyKeyId(null);
+      }
+    },
+    [refreshUsage, refreshVaultKeys, setDaemonNotice, t]
+  );
+
+  const deleteVaultKey = useCallback(
+    async (key: VaultKeyDto) => {
+      setBusyKeyId(key.id);
+      setDaemonNotice(null);
+      try {
+        await apiWorkbenchSettings.deleteVaultKey(key.id);
+        setVaultKeys((prev) => prev.filter((it) => it.id !== key.id));
+        await refreshUsage();
+        if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("cowok:settings-changed"));
+      } catch (err) {
+        setDaemonNotice(resolveErrorMessage(err, t("settings.keyDeleteFailed", "Không thể xóa khóa API.")));
+      } finally {
+        setBusyKeyId(null);
+      }
+    },
+    [refreshUsage, setDaemonNotice, t]
+  );
+
+  return { vaultKeys, busyKeyId, refreshVaultKeys, toggleVaultKey, switchVaultKey, deleteVaultKey };
+}
+
+export function useApiKeyVerifier(
+  refreshUsage: () => Promise<void>,
+  vaultMode: "keychain" | "vault_0600" | "ram_only" = "vault_0600",
+  onKeysChanged?: () => Promise<void>
+) {
   const { t } = useTranslation();
   const [verifyStates, setVerifyStates] = useState<Record<string, ApiVerifyStatus>>({});
 
-  const verifyEndpoint = async (provider: ApiBentoProviderId, endpointOrKey: string, optionalToken?: string) => {
+  const verifyEndpoint = async (
+    provider: ApiBentoProviderId,
+    endpointOrKey: string,
+    optionalToken?: string,
+    keyLabel?: string
+  ): Promise<boolean> => {
     if (!endpointOrKey.trim()) {
       setVerifyStates((prev) => ({ ...prev, [provider]: { status: "error", message: t("settings.enterKeyOrEndpoint", "Vui lòng nhập Key hoặc Endpoint") } }));
-      return;
+      return false;
     }
+    const apiKey = provider === "byos" ? (optionalToken ?? "").trim() : endpointOrKey.trim();
+    const endpointUrl = provider === "byos" ? endpointOrKey.trim() : "";
     setVerifyStates((prev) => ({ ...prev, [provider]: { status: "verifying" } }));
     try {
-      const result = await apiWorkbenchSettings.verifyProviderKey({
-        providerId: provider,
-        apiKey: provider === "byos" ? (optionalToken ?? "").trim() : endpointOrKey.trim(),
-        endpointUrl: provider === "byos" ? endpointOrKey.trim() : "",
-      });
+      const result = await apiWorkbenchSettings.verifyProviderKey({ providerId: provider, apiKey, endpointUrl });
+      if (result.valid && apiKey) {
+        const trimmedLabel = keyLabel?.trim() || undefined;
+        await apiWorkbenchSettings.upsertVaultKey({ providerId: provider, apiKey, vaultMode, ...(trimmedLabel ? { keyLabel: trimmedLabel } : {}) }).catch(() => null);
+        await onKeysChanged?.();
+      }
       setVerifyStates((prev) => ({
         ...prev,
         [provider]: { status: result.valid ? "success" : "error", message: result.message || (result.valid ? `OK (${result.status})` : "Verification failed") },
       }));
-      if (result.valid) await refreshUsage();
+      if (result.valid) {
+        await refreshUsage();
+        return true;
+      }
+      return false;
     } catch (err) {
       setVerifyStates((prev) => ({
         ...prev,
         [provider]: { status: "error", message: resolveErrorMessage(err, t("settings.verifyTimeout", "Không thể kết nối tới Gateway")) },
       }));
+      return false;
     }
   };
 

@@ -76,6 +76,17 @@ export function CalendarIcon({ size = 24, strokeWidth = 1.8, ...props }: CowokIc
   return <svg viewBox="0 0 24 24" width={size} height={size} {...base} strokeWidth={strokeWidth} {...props}><rect x="5" y="5" width="14" height="15" rx="2" /><path d="M8 3v4M16 3v4M5 9h14" /></svg>;
 }
 
+/** Opt 4 · Idea-Branch Bulb (Cowok Iconography v2 — 24x24, 1.8px rounded stroke). */
+export function BrainstormIcon({ size = 24, strokeWidth = 1.8, ...props }: CowokIconProps) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} {...base} strokeWidth={strokeWidth} {...props}>
+      <path d="M15 14.5c.2-1 .7-1.7 1.5-2.5 1-1 1.5-2.1 1.5-3.5a6 6 0 1 0-12 0c0 1.4.5 2.5 1.5 3.5.8.8 1.3 1.5 1.5 2.5" />
+      <path d="M12 14.5V10.5M12 10.5 9.5 8M12 10.5 14.5 8" />
+      <path d="M9.5 18h5M10.5 21h3" />
+    </svg>
+  );
+}
+
 export const WORKFLOW_ICON_COMPONENTS = {
   workflow: WorkflowIcon,
   workspace: WorkspaceIcon,
@@ -97,4 +108,5 @@ export const WORKFLOW_ICON_COMPONENTS = {
   bell: BellIcon,
   lock: LockIcon,
   calendar: CalendarIcon,
+  brainstorm: BrainstormIcon,
 };

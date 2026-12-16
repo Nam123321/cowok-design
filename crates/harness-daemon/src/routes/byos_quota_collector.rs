@@ -144,6 +144,32 @@ fn trip_agy_version(version_key: String, now: Instant) {
     }
 }
 
+fn build_enriched_path(home: &Path) -> String {
+    let mut entries: Vec<String> = std::env::var("PATH")
+        .unwrap_or_default()
+        .split(':')
+        .filter(|s| !s.trim().is_empty())
+        .map(ToString::to_string)
+        .collect();
+    let local_bin = home
+        .join(".local")
+        .join("bin")
+        .to_string_lossy()
+        .into_owned();
+    for candidate in [
+        local_bin.as_str(),
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin",
+    ] {
+        if !entries.iter().any(|existing| existing == candidate) {
+            entries.push(candidate.to_string());
+        }
+    }
+    entries.join(":")
+}
+
 fn resolve_agy_cli_version_key(agy_bin: &Path) -> String {
     let meta_sig = std::fs::metadata(agy_bin)
         .map(|m| {
@@ -157,13 +183,18 @@ fn resolve_agy_cli_version_key(agy_bin: &Path) -> String {
         })
         .unwrap_or_else(|_| "unknown".to_string());
 
+    let home_for_path = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
+    let enriched_path = build_enriched_path(&home_for_path);
     let mut cmd = std::process::Command::new(agy_bin);
     cmd.arg("--version")
         .env_clear()
+        .env("PATH", &enriched_path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    for var in ["PATH", "USER", "LOGNAME", "HOME", "TMPDIR"] {
+    for var in ["USER", "LOGNAME", "HOME", "TMPDIR"] {
         if let Ok(v) = std::env::var(var) {
             cmd.env(var, v);
         }
@@ -487,6 +518,7 @@ fn execute_agy_usage_blocking(
     let real_home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/tmp"));
+    let enriched_path = build_enriched_path(&real_home);
     let target_home = if profile_key != "default" {
         match resolve_provider_profile_dir_for_tenant(&real_home, tenant_id, "agy", profile_key) {
             Ok(Some(pdir)) => {
@@ -514,8 +546,9 @@ fn execute_agy_usage_blocking(
 
     let mut cmd = std::process::Command::new(&agy_bin);
     cmd.args(["--output-format", "json", "-p=/usage"])
-        .env_clear();
-    for var in ["PATH", "USER", "LOGNAME", "TERM", "LANG", "TMPDIR", "SHELL"] {
+        .env_clear()
+        .env("PATH", &enriched_path);
+    for var in ["USER", "LOGNAME", "TERM", "LANG", "TMPDIR", "SHELL"] {
         if let Ok(v) = std::env::var(var) {
             cmd.env(var, v);
         }
@@ -897,5 +930,14 @@ mod tests {
         trip_agy_version("agy 1.0.0|100:1".to_string(), t0);
         reset_tripped_agy_versions();
         assert!(!is_agy_version_tripped("agy 1.0.0|100:1", t0));
+    }
+
+    #[test]
+    fn enriched_path_includes_local_bin_and_homebrew() {
+        let joined = build_enriched_path(Path::new("/Users/tester"));
+        assert!(joined.contains("/Users/tester/.local/bin"));
+        assert!(joined.contains("/opt/homebrew/bin"));
+        assert!(joined.contains("/usr/local/bin"));
+        assert!(joined.contains("/usr/bin"));
     }
 }

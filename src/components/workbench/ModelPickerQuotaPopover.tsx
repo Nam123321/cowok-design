@@ -277,23 +277,18 @@ export const ModelPickerQuotaPopover: React.FC<ModelPickerQuotaPopoverProps> = (
   };
 
   return (
-    <div style={{ position: "relative", display: "inline-flex", alignItems: "center", gap: "5px" }}>
+    <div style={{ position: "relative", display: "inline-flex", alignItems: "center", gap: "5px", minWidth: 0, maxWidth: "100%", flexShrink: 1 }}>
       <button
         type="button"
         data-testid="composer-model-picker-btn"
         onClick={() => setOpen((v) => !v)}
         title={t("chat.selectModel", "Chọn mô hình AI đã kết nối")}
         aria-label={t("chat.selectModel", "Chọn mô hình AI đã kết nối")}
-        style={{ height: "24px", padding: "0 8px", display: "flex", alignItems: "center", gap: "5px", fontSize: "11px", fontWeight: 500, borderRadius: "var(--radius-pill)", backgroundColor: "var(--bg-subtle)", border: "1px solid var(--border-subtle)", color: "var(--text-primary)", cursor: "pointer" }}
+        style={{ height: "24px", padding: "0 8px", display: "flex", alignItems: "center", gap: "5px", fontSize: "11px", fontWeight: 500, borderRadius: "var(--radius-pill)", backgroundColor: "var(--bg-subtle)", border: "1px solid var(--border-subtle)", color: "var(--text-primary)", cursor: "pointer", minWidth: 0, maxWidth: "100%" }}
       >
-        <span style={{ maxWidth: "155px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        <span style={{ maxWidth: "128px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {buttonLabel}
         </span>
-        {weeklyLeft !== null && (
-          <span data-testid="composer-quota-pill" style={{ fontSize: "9.5px", fontWeight: 600, padding: "0 4px", borderRadius: "var(--radius-xs)", backgroundColor: weeklyLeft <= 10 ? "var(--state-warning-soft)" : "var(--state-success-soft)", color: weeklyLeft <= 10 ? "var(--state-warning)" : "var(--state-success)" }}>
-            {weeklyLeft}%
-          </span>
-        )}
         <BrandIcon name="chevron-down" size={10} color="var(--text-muted)" />
       </button>
 
@@ -305,6 +300,7 @@ export const ModelPickerQuotaPopover: React.FC<ModelPickerQuotaPopoverProps> = (
             display: "inline-flex",
             alignItems: "center",
             height: "24px",
+            flexShrink: 0,
           }}
         >
           <select

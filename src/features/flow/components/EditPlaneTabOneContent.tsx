@@ -8,8 +8,8 @@ import type { CatalogMaterialItem, ComponentArchetype, EditPlaneSurface, TableSp
 import { UnifiedFormatToolbar } from "./UnifiedFormatToolbar";
 import { BrandIconAndAssetPicker } from "./BrandIconAndAssetPicker";
 import { ChartAndTableStudioBlock } from "./ChartAndTableStudioBlock";
-import { DensityDialControl } from "./HtmlPreviewToolbarControls";
 import { BlockAndRollingStrip } from "./EditPlaneHeaderAndStrip";
+import { EditPlaneProjectAndPageTiers } from "./EditPlanePageTiers";
 import { ICON_STROKE_WIDTH, ICON_XS, MINI_BTN, type CmsBlockEditorProps } from "./editPlaneShared";
 import type { useEditPlaneController } from "./useEditPlaneController";
 
@@ -71,7 +71,7 @@ const NavTargetSection: React.FC<{
   return (
     <div data-testid="uep-nav-target-section" style={{ display: "flex", alignItems: "center", gap: "6px", padding: "6px 8px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-surface)" }}>
       <label htmlFor="uep-nav-target-select" style={{ fontSize: "10.5px", color: "var(--text-secondary)", whiteSpace: "nowrap" }}>{t("editPlane.nav.targetLabel", "Liên kết đích:")}</label>
-      <select id="uep-nav-target-select" disabled={isLocked} value={navTarget} onChange={(e) => onSelect(e.target.value)} style={{ ...MINI_BTN, flex: 1 }}>
+      <select id="uep-nav-target-select" disabled={isLocked} value={navTarget} onChange={(e) => onSelect(e.target.value)} style={{ ...MINI_BTN, flex: 1, minWidth: 0 }}>
         <option value="">{t("editPlane.nav.none", "Không chuyển màn")}</option>
         {(navTargets ?? []).map((n) => <option key={n.id} value={n.id}>{n.label}</option>)}
       </select>
@@ -97,22 +97,37 @@ export const EditPlaneTabOneContent: React.FC<{
   };
   return (
     <>
-      <div data-testid="uep-direct-canvas-text-hint" style={{ padding: "5px 8px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-subtle)", fontSize: "10.5px", color: "var(--text-secondary)" }}>{t("editPlane.directCanvasTextHint", "Click đúp hoặc nhấn Enter trực tiếp trên Canvas để sửa chữ ngay tại chỗ (tự tạm dừng băng chuyền khi gõ).")}</div>
-      <UnifiedFormatToolbar ffId={ffId} archetype={archetype} hasText={archetype !== "icon" && archetype !== "brand_asset"} disabled={isLocked} value={c.formatState} onChange={(next, stylePatch, syncChange) => { c.setFormatState(next); c.dispatchPatch({ stylePatch }, syncChange); }} />
-      <div data-testid="uep-density-row" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "5px 8px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-surface)" }}>
-        <span style={{ fontSize: "10.5px", color: "var(--text-secondary)", fontWeight: 500 }}>{t("editPlane.density.sectionLabel", "Mật độ & Nhịp đọc")}</span>
-        <DensityDialControl densityScale={c.densityScale} isReadOnly={isLocked} onSelectDensityScale={(scale) => { c.setDensityScale(scale); c.dispatchPatch({ densityScale: scale }); if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("cowok:density-scale-change", { detail: { scale } })); }} />
-      </div>
-      <BlockAndRollingStrip surface={surface} flowMode={c.flowMode} gridCols={c.gridCols} disabled={isLocked} hasElementChanges={p.hasElementChanges ?? c.localDirty} hasCopiedStyle={p.hasCopiedStyle ?? Boolean(c.localCopied)} siblingCount={p.siblingCount ?? 2} onBlockOp={(op) => c.dispatchPatch({ blockOp: op })} onChangeFlowMode={(mode) => { c.setFlowMode(mode); c.dispatchPatch({ collectionFlowMode: mode }); }} onCycleGridCols={cycleCols} onCopyStyle={copyStyle} onApplyStyle={() => { if (c.localCopied) { c.dispatchPatch({ stylePatch: c.localCopied }); } else { p.onApplyCopiedStyle?.(ffId); } }} onSyncGroup={() => { c.dispatchPatch({ blockOp: "syncGroupStyle" }); p.onSyncGroupStyle?.(ffId); }} />
-      {surface === "fe-app" && <NavTargetSection isLocked={isLocked} navTarget={c.navTarget} navTargets={p.navTargets} onSelect={(v) => { c.setNavTarget(v); c.dispatchPatch({ navTarget: v }); }} />}
-      <IconPickerSection ffId={ffId} archetype={archetype} isLocked={isLocked} iconPatch={c.iconPatch} projectMaterials={p.projectMaterials} userGlobalMaterials={p.userGlobalMaterials} onApplyIconPatch={emitIconPatch} onQuickVariations={p.onOpenQuickVariations} onSaveProjectMaterial={p.onSaveProjectMaterial} onSaveUserGlobalMaterial={p.onSaveUserGlobalMaterial} />
-      {(CHART_ARCHETYPES.has(archetype) || Boolean(chartSlot)) && <ChartAndTableStudioBlock ffId={chartId} rawChartsJson={chartSlot?.chartsJson || chartSlot?.textValue || ""} disabled={isLocked} localOnly={p.localOnly} externalError={p.chartErrorByFfId?.[chartId]} onChangeChartsJson={(nextJson) => { c.setLocalDirty(true); p.onEditField({ ffId: chartId, fieldKey: "slot", slotKind: "chart_json", nextValue: nextJson, previousValue: chartSlot?.chartsJson || "", chartsJson: nextJson }); }} onChangeTableSpec={(tableSpec: TableSpecV1) => c.dispatchPatch({ tableSpec })} onValidateChartSpec={p.onValidateChartSpec} onRenderChartStage={p.onRenderChartStage} onRetryWithCopilot={p.onRetryChartWithCopilot} onSubmitTabularIntake={p.onSubmitTabularIntake} />}
-      {surface === "slide-deck" && (
-        <div className="ff-cms-notes-tray" data-testid="uep-speaker-notes-tray">
-          <label htmlFor="cms-input-speaker-notes" className="ff-cms-field-label">{t("presentation.cms.speakerNotesLabel", "Ghi chú diễn giả (Speaker Notes)")}</label>
-          <textarea id="cms-input-speaker-notes" data-testid="cms-input-speaker-notes" rows={NOTES_ROWS} disabled={isLocked} placeholder={t("presentation.cms.speakerNotesPlaceholder", "Nhập lời dẫn cần nói khi trình chiếu...")} value={p.speakerNotes} onCompositionStart={() => p.onComposingChange(true)} onCompositionEnd={() => p.onComposingChange(false)} onChange={(e) => p.onEditSpeakerNotes(e.target.value)} className="ff-cms-textarea" />
+      <EditPlaneProjectAndPageTiers
+        densityScale={c.densityScale}
+        isLocked={isLocked}
+        onSelectDensityScale={(scale) => {
+          c.setDensityScale(scale);
+          c.dispatchPatch({ densityScale: scale });
+          if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("cowok:density-scale-change", { detail: { scale } }));
+        }}
+      />
+      <section data-testid="uep-tier3-component" style={{ display: "flex", flexDirection: "column", gap: "6px", padding: "7px 8px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-surface)" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+          <span style={{ fontSize: "10.5px", fontWeight: 600, color: "var(--text-secondary)" }}>
+            {t("editPlane.tier3.title", "Tầng 3 · Phần tử đang chọn")}
+          </span>
+          <span data-testid="uep-selected-element-badge" style={{ fontSize: "10px", fontFamily: "var(--font-mono)", padding: "1px 5px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-workspace)", border: "1px solid var(--border-subtle)", color: "var(--text-muted)" }}>
+            {`${archetype} · ${ffId}`}
+          </span>
         </div>
-      )}
+        <div data-testid="uep-direct-canvas-text-hint" style={{ padding: "5px 8px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-subtle)", fontSize: "10.5px", color: "var(--text-secondary)" }}>{t("editPlane.directCanvasTextHint", "Click đúp hoặc nhấn Enter trực tiếp trên Canvas để sửa chữ ngay tại chỗ (tự tạm dừng băng chuyền khi gõ).")}</div>
+        <UnifiedFormatToolbar ffId={ffId} archetype={archetype} hasText={archetype !== "icon" && archetype !== "brand_asset"} disabled={isLocked} value={c.formatState} onChange={(next, stylePatch, syncChange) => { c.setFormatState(next); c.dispatchPatch({ stylePatch }, syncChange); }} />
+        <BlockAndRollingStrip surface={surface} flowMode={c.flowMode} gridCols={c.gridCols} disabled={isLocked} hasElementChanges={p.hasElementChanges ?? c.localDirty} hasCopiedStyle={p.hasCopiedStyle ?? Boolean(c.localCopied)} siblingCount={p.siblingCount ?? 2} onBlockOp={(op) => c.dispatchPatch({ blockOp: op })} onChangeFlowMode={(mode) => { c.setFlowMode(mode); c.dispatchPatch({ collectionFlowMode: mode }); }} onCycleGridCols={cycleCols} onCopyStyle={copyStyle} onApplyStyle={() => { if (c.localCopied) { c.dispatchPatch({ stylePatch: c.localCopied }); } else { p.onApplyCopiedStyle?.(ffId); } }} onSyncGroup={() => { c.dispatchPatch({ blockOp: "syncGroupStyle" }); p.onSyncGroupStyle?.(ffId); }} />
+        {surface === "fe-app" && <NavTargetSection isLocked={isLocked} navTarget={c.navTarget} navTargets={p.navTargets} onSelect={(v) => { c.setNavTarget(v); c.dispatchPatch({ navTarget: v }); }} />}
+        <IconPickerSection ffId={ffId} archetype={archetype} isLocked={isLocked} iconPatch={c.iconPatch} projectMaterials={p.projectMaterials} userGlobalMaterials={p.userGlobalMaterials} onApplyIconPatch={emitIconPatch} onQuickVariations={p.onOpenQuickVariations} onSaveProjectMaterial={p.onSaveProjectMaterial} onSaveUserGlobalMaterial={p.onSaveUserGlobalMaterial} />
+        {(CHART_ARCHETYPES.has(archetype) || Boolean(chartSlot)) && <ChartAndTableStudioBlock ffId={chartId} rawChartsJson={chartSlot?.chartsJson || chartSlot?.textValue || ""} disabled={isLocked} localOnly={p.localOnly} externalError={p.chartErrorByFfId?.[chartId]} onChangeChartsJson={(nextJson) => { c.setLocalDirty(true); p.onEditField({ ffId: chartId, fieldKey: "slot", slotKind: "chart_json", nextValue: nextJson, previousValue: chartSlot?.chartsJson || "", chartsJson: nextJson }); }} onChangeTableSpec={(tableSpec: TableSpecV1) => c.dispatchPatch({ tableSpec })} onValidateChartSpec={p.onValidateChartSpec} onRenderChartStage={p.onRenderChartStage} onRetryWithCopilot={p.onRetryChartWithCopilot} onSubmitTabularIntake={p.onSubmitTabularIntake} />}
+        {surface === "slide-deck" && (
+          <div className="ff-cms-notes-tray" data-testid="uep-speaker-notes-tray">
+            <label htmlFor="cms-input-speaker-notes" className="ff-cms-field-label">{t("presentation.cms.speakerNotesLabel", "Ghi chú diễn giả (Speaker Notes)")}</label>
+            <textarea id="cms-input-speaker-notes" data-testid="cms-input-speaker-notes" rows={NOTES_ROWS} disabled={isLocked} placeholder={t("presentation.cms.speakerNotesPlaceholder", "Nhập lời dẫn cần nói khi trình chiếu...")} value={p.speakerNotes} onCompositionStart={() => p.onComposingChange(true)} onCompositionEnd={() => p.onComposingChange(false)} onChange={(e) => p.onEditSpeakerNotes(e.target.value)} className="ff-cms-textarea" />
+          </div>
+        )}
+      </section>
     </>
   );
 };

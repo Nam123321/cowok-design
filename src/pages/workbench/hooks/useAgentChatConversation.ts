@@ -1,11 +1,12 @@
 // @story 04.1, 04.4
 // @implements AC-02, AC-04 (Shared Left-Open Chat Conversation & Reactive V7 Node Sub-Sessions Sync)
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { apiChatVault } from "@/api/chat-vault";
 import { apiDecision } from "@/api/decision";
 import { apiFlowExecution } from "@/api/flow-execution";
 import type { DecisionConfigDto, DecisionModelId } from "@/lib/validations/decision";
 import { useFormatter } from "@/hooks/useFormatter";
+import { useLocalAccount } from "@/hooks/useLocalAccount";
 import { useTranslation } from "@/hooks/useTranslation";
 import type { ChatMessage } from "@/components/workbench/ChatPrimitivesBridge";
 import { useKeyedParallelCoordinator } from "@/features/flow/hooks/useKeyedParallelCoordinator";
@@ -20,10 +21,12 @@ import {
 } from "@/features/flow/utils/agent-chat-actions";
 import type { NodeSubSessionItem } from "../types";
 import { waitForPendingSessionCreation } from "./useWorkbenchProjectCreation";
+import { useBotFleetLiveStream } from "./useBotFleetLiveStream";
 import {
   changeDecisionModelSelection,
   createRandomMsgSuffix,
   dispatchConversationTurn,
+  type DispatchTurnOverride,
   GREETING_HOUR,
   mapDaemonStatus,
   replaceChatVaultReceipt,
@@ -174,17 +177,46 @@ function useDecisionConfigController(
 function useSessionMessagesState(
   sessionKey: string,
   t: (k: string, f: string) => string,
-  formatTime: (v: number) => string
+  formatTime: (v: number) => string,
+  userAddressPhrase: string
 ) {
   const snap = useSyncExternalStore(sharedChatStore.subscribe, sharedChatStore.getSnapshot, sharedChatStore.getSnapshot);
-  const initialGreeting = useMemo<ChatMessage>(() => ({
-    id: "msg-1", sender: "agent",
-    text: t("chat.welcomeGreeting", "Chào bạn! Tôi là cowok Agent. Tôi đã sẵn sàng đồng hành cùng bạn xây dựng hệ thống thiết kế và luồng người dùng 2D DAG. Bạn có thể kéo thả đỉnh trên đồ thị, kết nối các màn hình hoặc bôi đen chữ để Quote nhanh vào khung nhập liệu."),
-    timestamp: formatTime(new Date().setHours(GREETING_HOUR, 0, 0, 0)),
-  }), [t, formatTime]);
+  const initialGreeting = useMemo<ChatMessage>(() => {
+    const cleanPhrase = userAddressPhrase.trim();
+    const greetingText = cleanPhrase
+      ? t(
+          "chat.welcomeGreetingPersonalized",
+          "Chào {{user}}! Tôi là cowok Agent. Tôi đã sẵn sàng đồng hành cùng {{user}} xây dựng hệ thống thiết kế và luồng người dùng 2D DAG. Bạn có thể kéo thả đỉnh trên đồ thị, kết nối các màn hình hoặc bôi đen chữ để Quote nhanh vào khung nhập liệu."
+        ).replaceAll("{{user}}", cleanPhrase)
+      : t(
+          "chat.welcomeGreeting",
+          "Chào bạn! Tôi là cowok Agent. Tôi đã sẵn sàng đồng hành cùng bạn xây dựng hệ thống thiết kế và luồng người dùng 2D DAG. Bạn có thể kéo thả đỉnh trên đồ thị, kết nối các màn hình hoặc bôi đen chữ để Quote nhanh vào khung nhập liệu."
+        );
+    const greetingCreatedAtMs = new Date().setHours(GREETING_HOUR, 0, 0, 0);
+    return {
+      id: "msg-1",
+      sender: "agent",
+      text: greetingText,
+      timestamp: formatTime(greetingCreatedAtMs),
+      createdAtMs: greetingCreatedAtMs,
+    };
+  }, [t, formatTime, userAddressPhrase]);
   const shared = sharedChatStore.getMessages(sessionKey);
   const messages = useMemo(
-    () => [initialGreeting, ...shared.map((m) => ({ id: m.id, sender: m.sender, text: m.text, timestamp: m.timestamp, vaultReceipt: m.vaultReceipt ?? null, sdiClarification: m.sdiClarification }))],
+    () => [
+      initialGreeting,
+      ...shared.map((m) => ({
+        id: m.id,
+        sender: m.sender,
+        text: m.text,
+        timestamp: m.timestamp,
+        createdAtMs: m.createdAtMs,
+        vaultReceipt: m.vaultReceipt ?? null,
+        sdiClarification: m.sdiClarification,
+        reactTrace: m.reactTrace ?? null,
+        skillTrace: m.skillTrace ?? null,
+      })),
+    ],
     [initialGreeting, snap.version, sessionKey]
   );
   const inputValue = sharedChatStore.getDraft(sessionKey);
@@ -192,21 +224,48 @@ function useSessionMessagesState(
   return { messages, inputValue, setInputValue };
 }
 
+function useAutoScrollSessionMessages(
+  sessionKey: string,
+  messageCount: number,
+  messagesEndRef: React.RefObject<HTMLDivElement | null>
+) {
+  const prevSessionRef = useRef<string>(sessionKey);
+  const prevMessageCountRef = useRef<number>(messageCount);
+  useEffect(() => {
+    const sessionChanged = prevSessionRef.current !== sessionKey;
+    const messageAppended = messageCount > prevMessageCountRef.current;
+    prevSessionRef.current = sessionKey;
+    prevMessageCountRef.current = messageCount;
+    if (sessionChanged || messageAppended) {
+      messagesEndRef.current?.scrollIntoView?.({ behavior: sessionChanged ? "auto" : "smooth" });
+    }
+  }, [messageCount, messagesEndRef, sessionKey]);
+}
+
+function buildUserAddressPhrase(accountState: ReturnType<typeof useLocalAccount>["state"]): string {
+  if (!accountState.signedIn || !accountState.account) return "";
+  return [accountState.account.salutation, accountState.account.displayName].filter(Boolean).join(" ").trim();
+}
+
 export function useAgentChatConversation(opts: UseAgentChatConversationOpts) {
   const { t, locale } = useTranslation();
   const { formatTime, formatNumber } = useFormatter({ locale });
+  const { state: accountState } = useLocalAccount();
   const coordinator = useKeyedParallelCoordinator();
   const sessionKey = toSessionChatKey(opts.projectId, opts.activeSessionId);
-  const { messages, inputValue, setInputValue } = useSessionMessagesState(sessionKey, t, formatTime);
+  const { messages, inputValue, setInputValue } = useSessionMessagesState(sessionKey, t, formatTime, buildUserAddressPhrase(accountState));
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [chatVaultError, setChatVaultError] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const lastSendRef = useRef<{ at: number; displayMessage: string } | null>(null);
   const activeAbortRef = useRef<AbortController | null>(null);
+  const stoppedManuallyRef = useRef(false);
+  const onSteerInjectedRef = useRef<((steerIds: string[]) => void) | null>(null);
   const decision = useDecisionConfigController(opts.projectId, setChatVaultError, t);
+  const liveStream = useBotFleetLiveStream({ isProcessing, projectId: opts.projectId, activeSessionId: opts.activeSessionId, onSteerInjectedRef });
 
-  useEffect(() => { messagesEndRef.current?.scrollIntoView?.({ behavior: "smooth" }); }, [messages, sessionKey]);
+  useAutoScrollSessionMessages(sessionKey, messages.length, messagesEndRef);
   useSessionVaultHydration(opts.activeSessionId, sessionKey, formatTime);
   useChatReceiptSubscription(opts.projectId, sessionKey, formatTime);
 
@@ -215,16 +274,22 @@ export function useAgentChatConversation(opts: UseAgentChatConversationOpts) {
   const handleScrollMessages = (e: React.UIEvent<HTMLDivElement>) =>
     setShowScrollBottom(e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight > SCROLL_BOTTOM_THRESHOLD_PX);
   const scrollToBottom = () => { messagesEndRef.current?.scrollIntoView?.({ behavior: "smooth" }); setShowScrollBottom(false); };
-  const handleSend = () =>
+  const handleSend = () => {
+    stoppedManuallyRef.current = false;
     dispatchConversationTurn({ sessionKey, inputValue, conv: opts, lastSendRef, clearInput: () => setInputValue(""), enterpriseLocalOnlyLock: decision.enterpriseLocalOnlyLock, setChatVaultError, activeAbortRef, setIsProcessing, coordinator, t, formatTime, formatNumber });
-  const handleStop = () => stopActiveConversationTurn({ activeAbortRef, setIsProcessing, sessionKey, t, formatTime });
+  };
+  const dispatchExplicitTurn = (overrideTurn: DispatchTurnOverride) => {
+    stoppedManuallyRef.current = false;
+    dispatchConversationTurn({ sessionKey, inputValue: overrideTurn.text, conv: opts, lastSendRef, clearInput: () => undefined, enterpriseLocalOnlyLock: decision.enterpriseLocalOnlyLock, setChatVaultError, activeAbortRef, setIsProcessing, coordinator, t, formatTime, formatNumber, overrideTurn });
+  };
+  const handleStop = () => { stoppedManuallyRef.current = true; stopActiveConversationTurn({ activeAbortRef, setIsProcessing, sessionKey, t, formatTime }); };
+  const setSteerInjectedHandler = useCallback((handler: ((steerIds: string[]) => void) | null) => { onSteerInjectedRef.current = handler; }, []);
   const handleForkFromMessage = (msg: ChatMessage) => forkConversationFromMessage({ projectId: opts.projectId, sourceSessionId: opts.activeSessionId, messageId: msg.id });
-  const handleReplaceVaultReceipt = (receiptId: string, nextSecret: string) =>
-    replaceChatVaultReceipt({ sessionKey, receiptId, nextSecret, enterpriseLocalOnlyLock: decision.enterpriseLocalOnlyLock });
+  const handleReplaceVaultReceipt = (receiptId: string, nextSecret: string) => replaceChatVaultReceipt({ sessionKey, receiptId, nextSecret, enterpriseLocalOnlyLock: decision.enterpriseLocalOnlyLock });
   const handleRevokeVaultReceipt = (receiptId: string) => revokeChatVaultReceipt(sessionKey, receiptId);
   usePrefillChatPromptListener(setInputValue);
 
-  return { messages, inputValue, setInputValue, showScrollBottom, messagesEndRef, handleScrollMessages, scrollToBottom, handleSend, handleStop, isProcessing, handleSelectSdiVariant, handleForkFromMessage, handleReplaceVaultReceipt, handleRevokeVaultReceipt, ...decision, chatVaultError, setChatVaultError };
+  return { messages, inputValue, setInputValue, showScrollBottom, messagesEndRef, handleScrollMessages, scrollToBottom, handleSend, dispatchExplicitTurn, handleStop, isProcessing, liveStream, stoppedManuallyRef, setSteerInjectedHandler, handleSelectSdiVariant, handleForkFromMessage, handleReplaceVaultReceipt, handleRevokeVaultReceipt, ...decision, chatVaultError, setChatVaultError };
 }
 
 export function useV7NodeSubSessions(projectId?: string, activeSessionId?: string) {

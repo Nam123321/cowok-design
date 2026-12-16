@@ -84,8 +84,13 @@ export class SketchPolishApiClient extends HarnessDaemonTransport {
     );
   }
 
-  getScreenPatchHistory(projectId: string, screenId: string): Promise<ScreenPatchHistoryResponse> {
-    const qs = new URLSearchParams({ projectId, screenId }).toString();
+  getScreenPatchHistory(projectId: string, screenId: string, portalKey?: string): Promise<ScreenPatchHistoryResponse> {
+    const cleanPortal = portalKey?.trim();
+    const qs = new URLSearchParams({
+      projectId,
+      screenId,
+      ...(cleanPortal && cleanPortal !== "all" ? { portalKey: cleanPortal } : {}),
+    }).toString();
     return this.requestValidated(
       `/api/v1/patch?${qs}`,
       { method: "GET", headers: { Accept: "application/json" } },
@@ -121,9 +126,10 @@ export function postClarifyDirection(
 
 export function getScreenPatchHistory(
   projectId: string,
-  screenId: string
+  screenId: string,
+  portalKey?: string
 ): Promise<ScreenPatchHistoryResponse> {
-  return defaultSketchPolishClient.getScreenPatchHistory(projectId, screenId);
+  return defaultSketchPolishClient.getScreenPatchHistory(projectId, screenId, portalKey);
 }
 
 export function applySurgicalPatch(

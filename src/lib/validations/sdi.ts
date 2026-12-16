@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const MIN_PROMPT_LENGTH = 1;
-export const MAX_PROMPT_LENGTH = 4000;
+export const MAX_PROMPT_LENGTH = 32000;
 export const AMBIGUITY_THRESHOLD = 0.45;
 export const MAX_VARIANTS_COUNT = 3;
 

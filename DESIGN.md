@@ -479,12 +479,12 @@ Vì đầu ra vật lý đều là `.html`, hệ thống định tuyến khung b
 ### 12.3. Cơ chế Interactive Draft-Aware DAG Userflow Studio (`Dirty-State Separation & JSON Diff`)
 1. **Phân tách Thao tác Bố cục (Non-Structural) và Thao tác Cấu trúc (Structural Draft)**:
    - **Thao tác Không tạo Draft (`● Saved` — Giống Excel/Docs khi chỉ cuộn/thu phóng)**: Kéo thả di chuyển vị trí hiển thị của Node trên mặt phẳng, đóng/mở thu gọn cụm khung (`Collapse/Expand Cluster`), phóng to/thu nhỏ (`Zoom - / +`), hoặc bật/tắt `🗺️ Minimap` sẽ lưu bố cục tức thì mà **không** kích hoạt chế độ Draft.
-   - **Thao tác Cấu trúc kích hoạt Chế độ `DRAFT` (`● Unsaved Draft`)**: Thêm Node mới (`+ Node`), kéo nối/đổi dây dẫn, **đảo chiều mũi tên (`⇄`)**, đổi loại luồng (**Luồng chính `Main ───▶`**, **Luồng rẽ nhánh `IF / ELSE - - ▶`**, **Luồng dự phòng `IF NOT / Fallback ···▶`**), nhập/sửa điều kiện (`Condition Input`), hoặc sửa `📝 Note` trên Node sẽ gắn nhãn **`DRAFT`** theo chuẩn tối giản Cowok (**tuyệt đối cấm dùng màu hổ phách/amber tràn nền**; thanh `#dagDraftBar` dùng nền liền mạch `var(--bg-subtle)` cùng nút CTA chính `var(--action-primary)`) và hiển thị thanh **`Triển khai Draft (Gửi JSON → Agent)`** (`#dagDraftBar`).
-2. **Đóng khung Cụm Node theo Luồng (`Cluster Group Frames`) & Bộ công cụ Đầy đủ**:
-   - Đóng khung phân cụm rõ ràng: **`📦 Cụm 1: Luồng Thanh toán Chính (Main Flow)`** và **`🛡️ Cụm 2: Luồng Rẽ nhánh IF/ELSE & Dự phòng (IF NOT / Fallback)`**.
-   - Thanh công cụ DAG hỗ trợ: `↶ Undo`, `↷ Redo`, `Zoom - / +`, `🗺️ Minimap`, `📝 Note` trên từng Node, và nút **`💬` (Comment trên Node)** đẩy trực tiếp chip `[Node SCR-XX]` vào khay đính kèm Chat.
+   - **Thao tác Cấu trúc kích hoạt Chế độ `DRAFT` (`● Unsaved Draft`)**: Thêm Node mới (`+ Node`), kéo nối/đổi dây dẫn, **đảo chiều mũi tên (`⇄`)**, đổi loại luồng (**Luồng chính `Main ───▶`**, **Luồng rẽ nhánh `IF / ELSE - - ▶`**, **Luồng dự phòng `IF NOT / Fallback ···▶`**), nhập/sửa điều kiện (`Condition Input`), hoặc sửa `📝 Note` trên Node sẽ đánh dấu trạng thái nháp ngay trên thanh công cụ dock phải `DagRightVerticalDock` (`Lưu thay đổi DAG` `dag-dock-save-btn` + chấm báo nháp và `Hủy thay đổi nháp DAG` `dag-dock-discard-btn` ngay cạnh `Undo`/`Redo` — xem chi tiết `§20.2`). Thanh `#dagDraftBar` (`DraftDeployBanner` dùng nền `var(--bg-subtle)` cùng nút CTA `var(--action-primary)`, **tuyệt đối cấm dùng màu hổ phách/amber tràn nền**) chỉ hiển thị khi phát sinh xung đột cấu trúc thực sự (`conflictState` Anti-Franken).
+2. **Đóng khung Cụm Node theo Luồng (`Cluster Group Frames`), Minimap Thương hiệu & Bộ công cụ Đầy đủ**:
+   - Đóng khung phân cụm rõ ràng: **`📦 Cụm 1: Luồng Chính (Main Flow)`** và **`🛡️ Cụm 2: Luồng Rẽ nhánh IF/ELSE & Dự phòng (IF NOT / Fallback)`**.
+   - Thanh công cụ DAG (`DagRightVerticalDock`) hỗ trợ: `↶ Undo`, `↷ Redo`, **`Lưu thay đổi DAG` / `Hủy thay đổi nháp DAG`** (đối với structural draft), `Zoom - / +`, `🗺️ Minimap` (phân loại màu node chuẩn Brand `§20.3`: `--human-accent`, `--text-secondary` trung tính, `--state-warning`, nét đứt `--agent-accent`, `--action-primary` — tuyệt đối không dùng màu tím, kèm nút chú giải hover/click `minimap-legend-trigger`), `📝 Note` mở qua menu `...` của từng Node, và nút **`💬` (Comment trên Node)** đẩy trực tiếp chip `[Node SCR-XX]` vào khay đính kèm Chat.
 3. **Triển khai Draft qua Gói `flow-changes-draft.json` & Agent Kiểm tra Xung đột (`Conflict Confirmation`)**:
-   - Khi người dùng hài lòng với bản nháp trên DAG và bấm **`🚀 Triển khai (Gửi JSON → Agent)`**, hệ thống tự động đóng gói các thay đổi cấu trúc thành tệp JSON chuẩn (`schema: "cowok-design.flow-diff.v1"`) gửi sang khung Chat.
+   - Khi người dùng hài lòng với bản nháp trên DAG và bấm nút **`Lưu thay đổi DAG`** trên `DagRightVerticalDock` (hoặc xác nhận trên `DraftDeployBanner` khi có xung đột), hệ thống tự động đóng gói các thay đổi cấu trúc thành tệp JSON chuẩn (`schema: "cowok-design.flow-diff.v1"`) gửi tới `/flow/deploy-draft` và Agent kiểm tra xung đột.
    - Agent phân tích đồ thị AST; nếu phát hiện mâu thuẫn/xung đột (ví dụ: đảo chiều mũi tên tạo vòng lặp về màn hình đầu `SCR-01` hoặc nhánh `IF` chưa định nghĩa nhánh `IF NOT` dự phòng), Agent sẽ **hỏi lại và hiển thị nút xác nhận** để người dùng chốt phương án trước khi thực thi sinh mã HTML.
 
 
@@ -497,9 +497,9 @@ Vì đầu ra vật lý đều là `.html`, hệ thống định tuyến khung b
 2. **Thanh Công cụ Nổi Dọc Lề Bên Phải của Khung DAG (`.dag-right-vertical-dock`)**:
    - Đưa toàn bộ cụm công cụ thao tác đồ thị vào thanh dock dọc nằm sát lề phải của khung DAG (với tooltip mở sang bên trái để không bao giờ bị khuất), bao gồm:
      - `+` (`Thêm Node mới`)
-     - `↶` (`Hoàn tác — ⌘Z`) & `↷` (`Làm lại — ⇧⌘Z`)
+     - `↶` (`Hoàn tác — ⌘Z`), `↷` (`Làm lại — ⇧⌘Z`), **`💾` (`Lưu thay đổi DAG` — `dag-dock-save-btn` kèm chấm báo nháp)** & **`✕` (`Hủy thay đổi nháp DAG` — `dag-dock-discard-btn`)**
      - `🔍+` (`Phóng to — ⌘+`), nút hiển thị **`% Zoom` (`Click để Reset 100% — ⌘0`)**, `🔍-` (`Thu nhỏ — ⌘-`), và `⊡` (`Fit View căn vừa toàn đồ thị — Phím F`)
-     - `🗺️` (`Bật / Tắt 2D DAG Radar Minimap — Phím M`)
+     - `🗺️` (`Bật / Tắt 2D DAG Radar Minimap — Phím M`, kèm phân loại màu theo Brand và chú giải hover/click — xem `§20.3`)
 3. **UX Pattern Phóng to / Thu nhỏ & Di chuyển Kết hợp Bàn phím + Touchpad + Chuột**:
    - **Touchpad Pinch-to-Zoom & `Ctrl / Cmd + Con lăn Chuột`**: Phóng to / thu nhỏ mượt mà lấy tâm ngay tại vị trí con trỏ chuột (`zoomDag(step, e.clientX, e.clientY)`).
    - **Touchpad Vuốt 2 ngón (`2-Finger Scroll`) & Kéo chuột trên nền Canvas / `Space + Drag`**: Trượt (`Pan X, Y`) tự do trên mặt phẳng 2D.
@@ -571,7 +571,7 @@ Không gian cài đặt đầy đủ (`SettingsWorkspacePage` được mount qua
      - **Cột Cấu trúc Trái (`#canvasLeftPane`)**: Nút `#btnToggleLeftPaneFull` đặt ở góc phải `.structure-pane-header`, đồng bộ icon `maximize` $\leftrightarrow$ `minimize`.
      - **Cột Live HTML Preview Phải (`#canvasRightPane`)**: Nút `#btnToggleRightPaneFull` bắt buộc đặt ở **góc phải** của `.html-pane-toolbar` (ngay cạnh nút `▶ Present`, tuyệt đối không đặt ở góc trái), đồng bộ icon `maximize` $\leftrightarrow$ `minimize`.
 3. **Cô lập Nghiêm ngặt Phạm vi Nút Chức năng theo Tab (Strict Tab-Scoped Functional Controls)**:
-   - Các nút chức năng thuộc riêng về tab **DAG Userflow / Slide Deck - HTML** (bao gồm nút ẩn/hiện cột cấu trúc trái, ẩn/hiện cột Live HTML Preview phải, huy hiệu `● DRAFT`, nút `Triển khai Draft (Gửi JSON → Agent)` và `Hủy Draft`) **bắt buộc nằm gọn bên trong phạm vi không gian của tab đó** (`#dagDraftBar`, `.structure-pane-header`, `.html-pane-toolbar`).
+   - Các nút chức năng thuộc riêng về tab **DAG Userflow / Slide Deck - HTML** (bao gồm nút ẩn/hiện cột cấu trúc trái, ẩn/hiện cột Live HTML Preview phải, nút **`Lưu/Hủy nháp DAG`** trên `DagRightVerticalDock`, banner `#dagDraftBar` / `DraftDeployBanner` chỉ hiện khi có `conflictState`, `.structure-pane-header`, `.html-pane-toolbar`) **bắt buộc nằm gọn bên trong phạm vi không gian của tab đó**.
    - **Tuyệt đối cấm** đưa các nút chức năng nội bộ của tab DAG/Slide/HTML lên thanh điều hướng đỉnh của toàn Workbench (`WorkbenchTopNav.tsx`) hoặc thanh chứa danh sách tab chung (`.canvas-tab-bar` của `CompanionCanvasTab.tsx`). Thanh `.canvas-tab-bar` chỉ chứa các thẻ tab đang mở và nút `+` mở/tạo tab mới.
 
 ---
@@ -585,7 +585,7 @@ Không gian cài đặt đầy đủ (`SettingsWorkspacePage` được mount qua
    - **`VaultReceiptCard`**: Thay thế tin nhắn chứa key gốc trên giao diện, tích hợp Presenter Mask, nút `[Replace/Revoke]`, pill trạng thái `429 Rate-Limit Fallback`, cảnh báo high-entropy string, và công tắc `Enterprise Local-Only Lock`.
 3. **Interactive Manipulation & Flow Edge-Case Lens (`Story 05.4`, `05.5`):**
    - **`SteeringChipsBar`** (`impeccable` chips điều hướng sắc thái thiết kế nhanh) & **`DesignerTalkOverlay`** (nối tọa độ live `bridge.elementRects` + `window.__jevFast` + `elementFromPoint`, hiển thị `LockedRuleChangeReceipt` khi chạm rule bị khóa).
-   - **`EdgeCaseFlowLens`** trên `DagCanvas2D`: mặc định giới hạn `<=8` happy-path nodes/cluster; công tắc `[Show Edge-Case Flows]` mở luồng lỗi và 4-SubState pills (`DEFAULT/LOADING/EMPTY/ERROR`).
+   - **`EdgeCaseFlowLens` (`DagEdgeCaseLensBar` & `DagEdgeCaseDetectPopover`) trên `DagCanvas2D`:** Mặc định `8` happy-path nodes/cluster, nâng trần tối đa `64` (`DEFAULT=8, MAX=64`); tách riêng nút **`Quét ngoại lệ`** (mở popover phẳng chuẩn `MENU_PANEL_STYLE`) và công tắc **`Hiện ngoại lệ (N)`** trên **1 hàng responsive duy nhất** (ẩn khi `N === 0`), kết hợp `SubStateSwitcher` trên thanh Preview (`DEFAULT/LOADING/EMPTY/ERROR`, ẩn `EMPTY` trên node `modal`/`condition`/`decision`/`action`) và Shared App Shell sketch (chi tiết tại `§19` & `§20`).
 4. **Anti-Clone Tournament (`CMP-07`), QC Overlay & Split Export (`Story 07.1`, `07.2`, `10.3`, `13.1`):**
    - **`CMP-07 DesignTournamentArena`**: Bao gồm **`Blind Wipe`** split slider desktop/mobile, **`Cross-Variant Borrow`** element picker (`reconcile_ff_ids`), và nút **`/crystallize`**.
    - **`VisualQcOverlay`**: Gắn badge `lib-audit` / `slides-check` (`Pooled 1-Chromium CDP` hoặc `UNVERIFIED_NO_BROWSER`) kèm nút `1-Click Auto-Fix`.
@@ -612,5 +612,82 @@ Không gian cài đặt đầy đủ (`SettingsWorkspacePage` được mount qua
    - **Canvas `1:1:1` Binding & `Xem kịch bản (Blueprint)` (`HtmlPreviewToolbarControls`):** Menu **`⋯`** bổ sung nút **`Xem kịch bản (Blueprint)`** (`overflow-open-blueprint-btn`) khi tab HTML liên kết tới một Deliverable Capsule, mở thẳng `BLUEPRINT.md` của Capsule đó; nút **`Save`** đồng bộ ngược `heading`/`KPI`/`speaker_notes` về `BLUEPRINT.md` (`/sync-blueprint`).
    - **2-Tier `SpecHierarchyTree`:** Chia cây spec thành **Nền tảng Dự án (Tầng 1 — 4 file: `PROJECT_CONTEXT.md`, `BRAND_IDENTITY.md`, `DESIGN_TOKENS.md`, `PATTERN_LIBRARY.md`)** và **Ấn phẩm (Tầng 2 — theo Capsule `Apps / Websites / Presentations` gồm `BLUEPRINT.md`, `SURFACE_SPECS.md`, `DATA_CONTRACT.md` [có điều kiện], `CRAFT_AND_INTERACTION.md`, `QA_AND_BINDING.md`)**, giữ fallback cho workspace `01..09` cũ.
    - **3-Tier Promote / Reference (`ProjectSyncReviewModal` & `UxPatternLockPopover`):** `ProjectSyncReviewModal` cung cấp bộ chọn 3 nấc (`project-sync-mode-select`: `local` | `reference` | `promoted`) kèm phạm vi **`applies_to`** (`promote-pattern-scope-select`: `capsule` | `kind` | `all`). `UxPatternLockPopover` bổ sung tab lọc phạm vi (`ux-pattern-scope-tabs`: `Ấn phẩm này` | `Cùng loại` | `Toàn dự án`), preset theo ngữ cảnh `app/website/deck`, và chuyển đổi 1 chạm **`Tham khảo (Reference) ⇄ Bắt buộc (Promoted)`** (Zero Auto-Promote).
+
+---
+
+## 16. Kiến Trúc Workbench Tái Quy Hoạch — 3-Tab Trái (`Quy trình`), Design System Showcase 134 Hệ & 96 Multi-FX (SSOT v5.9 — Story 17.11 Reconciliation)
+
+1. **Thanh Tab Đỉnh Căn Hộ Canvas (`CompanionTabBar`):**
+   - Toàn bộ thẻ tab (`app-flow.html` và các deliverable) đều đóng được về **`0` tab** (`canvas-empty-tabs-state` — Empty Canvas Launchpad), kèm duy nhất nút **`＋`** và nút **`Xử lý ảnh`** (`PrepLab` — gộp cả mở ảnh + chỉnh sửa).
+   - Loại bỏ `StageSkinToggleBar` và nút `Brainstorm` khỏi thanh tab đỉnh để tránh lẫn lộn scope giữa Global App Bar và tác vụ cục bộ từng dự án/canvas; khi Userflow rỗng chỉ hiện card dẫn hướng sạch (`canvas-empty-stage-card`), không nạp iframe dummy hay báo giả `E_DECK_PROTOCOL_INVALID`.
+2. **Cấu Trúc 3 Tab Trái Thống Nhất (`ProjectLifecyclePane` | `DagCanvas2D` | `UnifiedEditPlane`):**
+   - **Tab 1 — `Quy trình` (`ProjectLifecyclePane`):** 4 bước tất định theo `9/9` Living Specs (`1. Phác thảo` | `2. Phong cách` | `3. Hoàn thiện` | `4. Kiểm định`), tự chuyển layout 2 cột song song khi đủ chiều rộng (`lifecycle-stages-grid`) với trạng thái gọn tối đa 2 chữ trên toàn bộ 9 ngôn ngữ.
+   - **Tab 2 — `Luồng người dùng` (`DagCanvas2D`):** Xuyên suốt mọi giai đoạn (không khóa cứng vào Bước 1).
+   - **Tab 3 — `Biên tập trực quan` (`UnifiedEditPlane`, 2-Tab IA):** Giữ rạch ròi **`Thuộc tính & Dữ liệu`** (chỉnh sửa trực tiếp inline trên Canvas) và **`Hiệu ứng` (`96` Multi-FX gồm `36` Clean-Room MIT Micro-Interactions)**.
+3. **Bước 2 · `DesignSystemExplorer` + Right-Canvas Showcase (`134` Hệ `VoltAgent/awesome-design-md`, MIT):**
+   - **5 Góc nhìn trực quan (`DesignSystemCanvasShowcase`):** `Giao diện mẫu` (category-aware sandbox), `Thư viện UI` (lưới **Bento Grid** responsive `2` cột với thẻ rộng `colSpan: 2` + nút Pin minimalist `24×24` góc trên phải), `Màu & Chữ` (hiển thị cả Semantic Status `success`/`danger`/`warning`/`info` + card `Bo góc, Khoảng cách & Responsive` trích từ `DESIGN.md`), `Nên / Tránh`, và `So sánh` nhiều hệ song song.
+   - **Mode Switcher Độc Lập Theo Template (`DemoModeSwitcher`):** Suy ra chính xác số mode từ `modePalettes` gốc (`90` hệ 1 mode như Spotify `Tối`; `44` hệ 2 mode như Binance `Tối | Sáng`, Anthropic `Sáng | Tối`), hoàn toàn độc lập với `data-theme` của host `cowok-design`.
+   - **Semantic Token Fidelity (`designSystemShowcasePalette.ts`):** Tách `modePalettes[mode]` làm SSOT cho CTA từng chế độ (khắc phục đè `button-primary` ở chế độ đối lập), giữ nút CTA kèm viền guard khi độ tương phản nền-bề mặt `< 1.6`, và tách `statusPositive` (`trading-up`/`success`) + `accentTextOnBg`/`accentTextOnSurface` (`>= 4.5:1`) khỏi màu nền nút CTA.
+   - **Tương thích `BrandVisualStudioModal`:** Full-height starter pack liên kết trực tiếp Design System đang chọn và mở trực tiếp từ Bước 2.
+4. **Kho Hiệu Ứng Chung `96` Multi-FX & `36` MIT Micro-Interactions (`UnifiedEditPlaneEffectsTab`):**
+   - Bổ sung 4 micro-interaction thực dụng khớp các template sản xuất thực tế: `micro-skeleton-shimmer`, `micro-drag-reorder-lift`, `micro-dropdown-scale`, và `micro-view-crossfade` (nâng tổng số MIT Micro-Interactions từ `32 -> 36`, tổng catalog `92 -> 96` đồng bộ Rust `fx_catalog_manifest.rs` + runtime `export_bundler.rs` `<= 6KB` + `material-vault-fx.ts` + 9 ngôn ngữ).
+   - Bổ sung nút **`Giảm chuyển động`** (`uep-fx-reduced-motion-toggle`) ngay trên thanh lọc Tab Hiệu ứng để tạm dừng toàn bộ preview động trong `cowok-fx-stage-box` phục vụ kiểm tra accessibility.
+5. **Làm Sạch Cài Đặt & UX System (`SettingsStudioPanes`):** Cập nhật tên `Cursor -> Grok Build`, thu gọn mô tả MCP/Sandbox, bổ sung nhóm thu gọn theo Provider, hộp thoại chọn file/folder native của hệ điều hành, và tuân thủ 100% biến semantic CSS (`--bg-*`, `--text-*`, `--border-*`).
+
+---
+
+## 17. Kiến Trúc Userflow Compound Layout, Orthogonal Corridor Routing & Responsive Multi-Portal Switcher (SSOT v5.10 — Method A Reconciliation)
+
+1. **Bố Cục 2-Level Compound Sugiyama `280×240` & Modal-Transitive (`dag_compound_layout.rs`, `dag-layout-stages.ts`, `DagNodeCard.tsx`):**
+   - Áp dụng khoảng cách chuẩn `COL_GAP = 380px`, `ROW_GAP = 280px`, `SATELLITE_DY = 260px`, `SATELLITE_DX = 340px`, `SECTION_GAP_Y = 170px`, và vùng va chạm `280×240` để card đang chọn (`zIndex = 10` vs `2`) không đè lên node hoặc modal bên dưới.
+   - Bổ sung phân tầng bắc cầu qua modal (`collect_modal_transitive_pairs` / `collectModalTransitiveEdges`): cạnh `Screen A -> Modal M -> Screen B` đẩy `Screen B` sang cột phải ngang hàng `Screen A` thay vì xếp chồng dọc.
+2. **Định Tuyến Dây Vuông Góc Bo Góc Ngoài Hành Lang (`dag-edge-router.ts`, `dag-edge-path.ts`, `DagSvgEdges.tsx`, `DagEdgeRenderers.tsx`):**
+   - Phân tách tự động 5 kiểu tuyến đường qua thuộc tính `data-route-kind`: `vertical-child`, `horizontal-forward`, hành lang ngoài `corridor-left` / `corridor-right` (đi làn tách biệt ngoài bao card với góc bo tròn `Q` và né card trung gian), và `loopback`.
+   - Quạt đều cổng vào/ra (`srcFanout`/`dstFanout`), giãn nhãn chống chồng (`deoverlapLabelPositions`), và áp dụng **Focus Lifting** (`1.0` cho cạnh đang chọn/hover/nối node đang chọn, `0.85` cạnh nội cụm, `0.42` cạnh chéo cụm nền).
+3. **Thanh Chuyển Cổng Multi-Portal Opt 1 & Responsive Dropdown Card (`DagPortalSwitcherBar.tsx`):**
+   - Ẩn hoàn toàn khi dự án có `< 2` portal; ở dự án đa cổng, chế độ `Liên cổng` (`portalKey = "all"`) ẩn nút `+`, khóa `Undo`/mutation trên canvas và chặn ghi phía backend bằng `403 READ_ONLY_OVERVIEW`.
+   - Dùng callback-ref `ResizeObserver` (`useContainerMeasuredWidth`) để tự động giữ **1 hàng pills** (`data-layout-mode="pills"`, `flexWrap: nowrap`) khi đủ chiều rộng và gộp thành thẻ **Dropdown một dòng** (`data-layout-mode="dropdown"`, `[data-testid="portal-switcher-dropdown-trigger"]` + `[data-testid="portal-switcher-dropdown-menu"]` `role="listbox"`) kèm `flow.switchPortal` đồng bộ **9/9** ngôn ngữ (`vi..it.json`) khi khung DAG hẹp.
+
+## 18. Pilot R24 Workbench Chrome, Project Inputs Vault & Responsive Preview Toolbar (SSOT v5.11)
+
+1. **Multiline Chat Composer Auto-Expand (`ChatComposerControls.tsx`, `ChatPrimitivesBridge.tsx`):**
+   - `useAutoExpandTextarea` (`useLayoutEffect([inputValue])` + `ResizeObserver` + `onInput`) reset `height: "0px"` trước khi clamp trong `[COMPOSER_MIN_HEIGHT_PX=22, COMPOSER_MAX_HEIGHT_PX=168]` với `overflowY` chuyển `"auto"` khi vượt `168px` (hỗ trợ gõ nhiều dòng, dán, Recall và kéo splitter).
+2. **Đính Kèm Nhận Xét Từ Canvas & Chat Header Tối Giản (`useStageSpatialController.ts`, `useWorkbenchAttachments.ts`, `AgentChatPanelRail.tsx`):**
+   - `useStageSpatialController` luôn phát sự kiện `cowok:structured-comment` khi `sendToAgent === true` (dùng fallback `local-comment-${Date.now()}` + toast bản địa hóa nếu API spatial comment trả về `null`), tự động mở rộng khung chat (`cowok:ensure-chat-open`) và focus `[data-testid="chat-composer-textarea"]`.
+   - Loại bỏ hoàn toàn pill `BATCH` / `NODE:` (`canvas-active-scope-pill`) khỏi `AgentChatHeader` và thanh rail thu gọn; thanh `Suggestions | Proposals` ẩn hoàn toàn khi rỗng (`count = 0` và chưa mở drawer) và chỉ hiện badge gọn trong hàng header `34px` khi `proposalsCount > 0 || isDrawerOpen || isDesignerTalkOpen`.
+3. **Kho Tài Liệu Dự Án `.cowok-design/inputs/` & TopNav Pill (`project_inputs_routes.rs`, `SessionOverviewInputsSection.tsx`, `WorkbenchTopNav.tsx`):**
+   - Tệp và thư mục (`folderPath` qua `POST /api/v1/projects/:id/inputs/import-folder` bị giam `O_NOFOLLOW` + chặn đường dẫn hệ thống `fs_jail::is_sensitive_or_system_path`) từ Launchpad được lưu bền vững vào `.cowok-design/inputs/`, chấm dứt spam `[fe-dag:prompt_prd]` trong chat stream.
+   - `nav-session-overview-btn` hiển thị dạng pill `"Tệp & Đặc tả"` (`9/9` locales) kèm badge số lượng từ `useOverviewInputsCount`; `SessionOverviewPanel` quản lý CRUD thật (`GET/POST/DELETE .cowok-design/inputs/`), mở tệp trên tab Canvas, `@` đính kèm vào Chat, và thêm tệp/thư mục.
+4. **Responsive Preview Viewport Switcher (`HtmlPreviewToolbar.tsx`, `HtmlPreviewSlideControls.tsx`, `ToolbarStateControls.tsx`):**
+   - Khi khung preview `< 620px` (`VIEWPORT_ICON_ONLY_BREAKPOINT_PX`), `ViewportSwitcherControl` tự thu về icon + chevron (`hideLabel`) để `SubStateSwitcher` (`DEFAULT ▾`, `flexShrink: 0`) luôn nguyên vẹn không bị cắt chữ; `canvas-mode-group` giữ `overflow: "visible"` trong hàng thanh cuộn ngang ẩn scrollbar.
+
+## 19. Pilot R25 DAG Law-of-Simplicity, Separated Edge-Case HUD & Real FE Preview Hydration (SSOT v5.12)
+
+1. **Tách Tức Thì Tác Vụ Quét & Hiển Thị Ngoại Lệ, Nâng Trần Cụm `8 -> 64` (`edge_case_detector.rs`, `synthesizer.rs`, `DagEdgeCaseLensBar.tsx`, `DagEdgeCaseDetectPopover.tsx`):**
+   - Giữ ngưỡng mặc định `DEFAULT_HAPPY_PATH_CLUSTER_NODES = 8` và nâng trần tối đa `MAX_HAPPY_PATH_CLUSTER_NODES = 64`; bổ sung `POST /api/v1/flows/detect-edge-cases` (diff E1–E6, nhánh `if_not` thiếu, màn hình cô lập) và `POST /api/v1/flows/apply-edge-cases` (gắn vệ tinh không phá hủy, bảo toàn tọa độ & `detected-edge-case` qua lần `re-synthesize`, khử trùng lặp ngữ nghĩa `(source_node_id, edge_case_class)`, kiểm tra độ dài Unicode `.chars().count()`, chặn `403 READ_ONLY_OVERVIEW` trên `"all"` và `400 PORTAL_KEY_REQUIRED` khi đa cổng bỏ trống `portalKey`).
+   - Thanh công cụ DAG gỡ bỏ huy hiệu đếm `1/8` và nút xanh `"Tổng hợp 3 tầng"`; hiển thị tách biệt nút **`Quét ngoại lệ`** (mở popover checkbox + Chọn/Bỏ chọn tất cả + chia lô `<= 64` nút **`"Thêm vào sơ đồ (K)"`** + **`"Nhờ Agent rà sâu theo PRD"`**) và công tắc **`Hiện ngoại lệ (N)`** (tự ẩn khi `N === 0`).
+2. **Thủy Hóa HTML Thật Từ `screen_fixtures` Cho Live Preview (`usePreviewFixtureHtml.ts`, `useLiveHtmlPaneController.ts`, `useSandboxedIframeBridge.ts`):**
+   - Thứ tự ưu tiên: HTML tùy chỉnh hiện tại (`customRawHtml` / `localCustomRawHtml`) -> `screen_fixtures.payloadJson.html` của biến thể đang chọn (dự phòng sang `DEFAULT` nếu biến thể chưa có HTML riêng) -> `buildPreviewDocumentHtml` chỉ khi không có HTML tùy biến; khóa trạng thái `localCustomRawHtml`, `localSubState` và `scopedFixtures` đồng bộ theo `projectId::selectedNodeId` và dùng hash nội dung trong `"userflow"` mode để loại bỏ hoàn toàn nhiễm chéo Keep-Alive pool giữa các node.
+3. **Tối Giản Card DAG 2–3 Dòng & Lọc `SubStateSwitcher` Theo Loại Node (`DagNodeCard.tsx`, `DagNodeHeaderAndPorts.tsx`, `ToolbarStateControls.tsx`):**
+   - `DagNodeCard` (`NODE_HEIGHT = 96px`) chỉ giữ Header (`Bước/Loại + Nháp + ...`) và Body 2–3 dòng (`Title` 2 dòng, `routePath/screenKey + badges`, dòng ghi chú khi có); bỏ `MiniSkeletonWireframe`, nút `Next Step ──▶`, ô `<input>` ghi chú luôn hiển thị và 4 pill substate trong card; trình sửa ghi chú mở qua menu `...` (hỗ trợ gõ khoảng trắng và giữ nguyên metadata `tier:PRIMARY|EDGE_CASE`) và nút `...` hỗ trợ toggle/Escape/outside-click chuẩn mực.
+   - `SubStateSwitcher` (`resolveAvailableSubStates`) tự động ẩn `EMPTY` với các node `modal`, `condition`, `decision`, `action` trừ khi node đã lưu fixture `EMPTY` hoặc đang chọn `EMPTY`.
+4. **Dọn Chip Phạm Vi Đơn & Chuẩn Hóa Nhãn DAG 9 Ngôn Ngữ (`AgentChatPanelRail.tsx`, `flow-workbench-mutations.ts`, `DagSvgEdges.tsx`, `DagRadarMinimap.tsx`, `locales/*.json`):**
+   - `LeftChatScopeChips` ẩn thanh `(◎) hero-studio ×` dư thừa dưới header khi chỉ chọn 1 node và chưa chọn phần tử `#ffId`; chip `#ffId` hoặc nhiều node hiển thị ngay phía trên `AgentChatComposer`.
+   - Chuẩn hóa toàn bộ nhãn DAG trên **9/9** ngôn ngữ (`4116` khóa khớp 100%): `"Luồng chính"`, `"Nhánh ngoại lệ"`, `"Bản đồ"`, `"màn hình"` và nhãn mức độ nghiêm trọng (`flowSynthesize.severity.*`).
+
+## 20. Pilot R26 App-Shell-First Interactive Sketch, Inline Dock Save DAG & Semantic Minimap Legend (SSOT v5.13)
+
+1. **App-Shell-First Interactive Sketch & Modal Backdrop Ngữ Cảnh (`app-shell-preview-composer.ts`, `useLiveHtmlPaneController.ts`, `HtmlPreviewToolbarClusters.tsx`):**
+   - Trong chế độ `"userflow"`, `composeAppShellPreviewHtml` tự động bọc các trang màn hình (`screen`) trong **Shared App Shell** theo Portal (`sidebar-topbar` cho Desktop/Tablet, `mobile-tabs` cho Mobile/Fold-outer, `topbar` khi `sharedAppShellId === "topbar"`, và bỏ qua cho `/login`, `/signup`, `/onboarding`, `chromeless`, hoặc trang đã có `<nav>`/`<aside>`/`data-cowok-app-shell="true"`).
+   - Menu App Shell (`[data-cowok-nav="<screenKey>"]`) và các nút chuyển bước kế tiếp trên topbar đồng bộ điều hướng **2 chiều** trực tiếp giữa khung Preview Sketch và node đang chọn trên `DagCanvas2D`.
+   - Node loại `modal` render đúng ngữ cảnh **Dialog nổi trên nền mờ (backdrop)** phủ trên màn hình cha kèm nút đóng `data-cowok-nav` quay về màn hình nguồn; nút chuyển nhanh `toggle-app-shell-btn` (`Khung App` ↔ `Chỉ trang`) nằm ngay trên toolbar Preview.
+2. **Lưu Nháp DAG Nội Tuyến Trong Dock & Gỡ Floating Pill Đáy DAG (`DagRightVerticalDock.tsx`, `DagCanvas2D.tsx`, `CompanionStructureLeftPane.tsx`):**
+   - Gỡ bỏ pill `DRAFT | Hủy Draft | Triển khai Draft` ở đáy khung DAG khỏi trạng thái bình thường (chỉ hiển thị `DraftDeployBanner` khi thực sự có xung đột `conflictState` Anti-Franken).
+   - Đặt nút **`Lưu thay đổi DAG`** (`dag-dock-save-btn` + chấm báo nháp) và **`Hủy thay đổi nháp DAG`** (`dag-dock-discard-btn`) ngay bên cạnh nút `Undo`/`Redo` trên `DagRightVerticalDock`, tách biệt rõ thao tác lưu cấu trúc DAG với nút lưu HTML trên toolbar Preview.
+3. **Chuẩn Hóa Dropdown `Quét ngoại lệ`, Thanh 1 Hàng & Bảng Màu Minimap Theo Brand (`DagEdgeCaseDetectPopover.tsx`, `DagEdgeCaseLensBar.tsx`, `DagRadarMinimap.tsx`):**
+   - `DagEdgeCaseDetectPopover` dùng hàng phẳng tối giản chuẩn `MENU_PANEL_STYLE` (bỏ khung viền đậm bao từng item); `DagEdgeCaseLensBar` giữ **1 hàng duy nhất** bằng `ResizeObserver` khi cột DAG hẹp (`< 480px`), gộp chi tiết `E1..E6` vào tooltip của `Hiện ngoại lệ (N)`.
+   - `DagRadarMinimap` phân loại màu node nghiêm ngặt theo `DESIGN.md` §3.2 (tuyệt đối không dùng màu tím): `Màn hình chính` (`var(--human-accent)`), `Hộp thoại / Điều kiện` (`var(--text-secondary)` trung tính), `Nhánh ngoại lệ` (`var(--state-warning)`), `Chưa lưu (Nháp)` (nét đứt `var(--agent-accent)`), `Đang chọn` (`var(--action-primary)`), kèm nút chú giải `minimap-legend-trigger` (hover/click).
+
+
 
 

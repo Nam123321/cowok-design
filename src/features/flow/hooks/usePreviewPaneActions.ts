@@ -45,13 +45,16 @@ function useInitialNodePreviewSync(params: {
   setComments: React.Dispatch<React.SetStateAction<ElementCommentResponse[]>>;
   setFixturesByVariant: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   setToastState: React.Dispatch<React.SetStateAction<CommentToastState | null>>;
-  onSelectSubState?: (variant: FixtureVariant) => void;
+  onHydrateSubState?: (variant: FixtureVariant, payloadJson?: string) => void;
 }) {
-  const { canPersist, projectId, selectedNodeId, setComments, setFixturesByVariant, setToastState, onSelectSubState } = params;
-  const onSelectSubStateRef = useRef(onSelectSubState);
-  onSelectSubStateRef.current = onSelectSubState;
+  const { canPersist, projectId, selectedNodeId, setComments, setFixturesByVariant, setToastState, onHydrateSubState } = params;
+  const onHydrateSubStateRef = useRef(onHydrateSubState);
+  onHydrateSubStateRef.current = onHydrateSubState;
 
   useEffect(() => {
+    setComments([]);
+    setFixturesByVariant({});
+    setToastState(null);
     if (!canPersist || !projectId || !selectedNodeId) return;
     let cancelled = false;
     const hydrate = async () => {
@@ -71,7 +74,7 @@ function useInitialNodePreviewSync(params: {
           if (f.isDefault) defaultVar = v;
         }
         setFixturesByVariant(nextMap);
-        if (defaultVar) onSelectSubStateRef.current?.(defaultVar);
+        if (defaultVar) onHydrateSubStateRef.current?.(defaultVar, nextMap[defaultVar]);
       } catch (err) {
         if (!cancelled && err instanceof Error) setToastState({ message: err.message, tone: "danger" });
       }
@@ -222,17 +225,23 @@ export function usePreviewPaneActions(params: {
   elementRects: Record<string, ElementRectBox>;
   postFixtureHydrate: (variant: FixtureVariant, fixtureJson: string) => void;
   onSelectSubState?: (variant: FixtureVariant) => void;
+  onHydrateSubState?: (variant: FixtureVariant, payloadJson?: string) => void;
   onSetViewportPreset: (vp: ViewportPreset) => void;
   isReadOnly?: boolean;
+  fixturesState?: [
+    Record<string, string>,
+    React.Dispatch<React.SetStateAction<Record<string, string>>>,
+  ];
 }) {
   const [comments, setComments] = useState<ElementCommentResponse[]>([]);
-  const [fixturesByVariant, setFixturesByVariant] = useState<Record<string, string>>({});
+  const localFixturesState = useState<Record<string, string>>({});
+  const [fixturesByVariant, setFixturesByVariant] = params.fixturesState ?? localFixturesState;
   const [prefillFfId, setPrefillFfId] = useState<string>("sec-header");
   const [toastState, setToastState] = useState<CommentToastState | null>(null);
-  const { projectId, selectedNodeId, postFixtureHydrate, onSelectSubState, onSetViewportPreset, isReadOnly } = params;
+  const { projectId, selectedNodeId, postFixtureHydrate, onSelectSubState, onHydrateSubState, onSetViewportPreset, isReadOnly } = params;
   const canPersist = Boolean(projectId && UUID_RE.test(projectId) && selectedNodeId);
 
-  useInitialNodePreviewSync({ canPersist, projectId, selectedNodeId, setComments, setFixturesByVariant, setToastState, onSelectSubState });
+  useInitialNodePreviewSync({ canPersist, projectId, selectedNodeId, setComments, setFixturesByVariant, setToastState, onHydrateSubState: onHydrateSubState ?? onSelectSubState });
   useEffect(() => {
     const onResolved = (ev: Event) => {
       const detail = (ev as CustomEvent<{ commentId?: string }>).detail;
@@ -272,6 +281,7 @@ export function usePreviewPaneActions(params: {
     const normalized = normalizeFixtureRef(variant);
     onSelectSubState?.(normalized);
     const payloadJson = fixturesByVariant[normalized] || JSON.stringify({ substate: normalized });
+    setFixturesByVariant((prev) => (prev[normalized] !== undefined ? prev : { ...prev, [normalized]: payloadJson }));
     postFixtureHydrate(normalized, payloadJson);
     if (canPersist && projectId && selectedNodeId) {
       try {
@@ -280,7 +290,7 @@ export function usePreviewPaneActions(params: {
         if (err instanceof Error) setToastState({ message: err.message, tone: "danger" });
       }
     }
-  }, [canPersist, fixturesByVariant, isReadOnly, onSelectSubState, postFixtureHydrate, projectId, selectedNodeId]);
+  }, [canPersist, fixturesByVariant, isReadOnly, onSelectSubState, postFixtureHydrate, projectId, selectedNodeId, setFixturesByVariant]);
 
   const handlePersistViewport = useCallback(async (vp: ViewportPreset) => {
     if (isReadOnly) return;

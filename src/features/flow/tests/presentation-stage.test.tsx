@@ -210,9 +210,14 @@ describe("Story 06.1 Presentation Stage & HostRuntimeContract", () => {
     // Inside an App HTML tab (app-flow.html), toggling Left Lens to Slide/CMS must NOT jump Right Stage to Presentation Deck
     expect(screen.getByTestId("viewport-preset-dropdown")).toBeTruthy();
 
-    // Switching to the Presentation Deck tab activates 16:9 Presentation Stage & Present Walkthrough
-    const deckTab = screen.getByRole("tab", { name: /presentation-deck\.html/i });
-    fireEvent.click(deckTab);
+    // Create/open a Presentation Deck tab via + (initial clean stage starts with only active app-flow.html)
+    const existingDeckTab = screen.queryByRole("tab", { name: /presentation-deck\.html/i });
+    if (existingDeckTab) {
+      fireEvent.click(existingDeckTab);
+    } else {
+      fireEvent.click(screen.getByTestId("canvas-add-tab-btn"));
+      fireEvent.click(screen.getByTestId("new-tab-item-slide-deck"));
+    }
 
     const unifiedWalkthroughBtn = screen.getByTestId("walkthrough-playback-btn");
     expect(unifiedWalkthroughBtn).toBeTruthy();

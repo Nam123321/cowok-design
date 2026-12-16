@@ -21,6 +21,7 @@ import {
   ProbeCliInputSchema,
   SkillPluginDto,
   SkillPluginDtoSchema,
+  UpdateVaultKeyStatusInputSchema,
   UpsertAgentSettingInput,
   UpsertAgentSettingInputSchema,
   UpsertMcpServerInput,
@@ -121,6 +122,21 @@ export class WorkbenchSettingsClient extends HarnessDaemonTransport {
       `/api/vault/keys/${encodeURIComponent(keyId)}`,
       DeleteVaultKeyResponseSchema,
       { method: "DELETE" }
+    );
+  }
+
+  setVaultKeyEnabled(keyId: string, enabled: boolean, opts?: { exclusive?: boolean }): Promise<VaultKeyDto> {
+    const validated = UpdateVaultKeyStatusInputSchema.parse({
+      enabled,
+      ...(opts?.exclusive !== undefined ? { exclusive: opts.exclusive } : {}),
+    });
+    return this.request(
+      `/api/vault/keys/${encodeURIComponent(keyId)}`,
+      VaultKeyDtoSchema,
+      {
+        method: "PATCH",
+        body: JSON.stringify(validated),
+      }
     );
   }
 

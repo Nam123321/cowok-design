@@ -4,6 +4,7 @@ import { z } from "zod";
 
 const MAX_PROJECT_ID_LEN = 128;
 const MAX_SCREEN_ID_LEN = 128;
+const MAX_PORTAL_KEY_LEN = 48;
 const MAX_GOAL_PROMPT_LEN = 4_000;
 const MAX_FF_ID_LEN = 64;
 const MAX_DIRECTION_ID_LEN = 64;
@@ -150,6 +151,7 @@ export const SurgicalPatchRequestSchema = z
     baseHtml: z.string().max(MAX_HTML_SNAPSHOT_CHARS).optional(),
     nextHtml: z.string().max(MAX_HTML_SNAPSHOT_CHARS).optional(),
     portalId: SSOT_PORTAL_ENUM.optional(),
+    portalKey: z.string().trim().min(1).max(MAX_PORTAL_KEY_LEN).optional(),
     confirmLockedRuleOverride: z.boolean().optional(),
   })
   .strict();

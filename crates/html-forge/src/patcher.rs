@@ -1629,6 +1629,28 @@ pub fn patch_html_element(
                 *count_ref.borrow_mut() += 1;
                 match &op_clone {
                     HtmlPatchOperation::TextEdit { text } => {
+                        let tag = el.tag_name().to_ascii_lowercase();
+                        if matches!(
+                            tag.as_str(),
+                            "html"
+                                | "body"
+                                | "main"
+                                | "section"
+                                | "article"
+                                | "aside"
+                                | "header"
+                                | "footer"
+                                | "nav"
+                                | "form"
+                                | "table"
+                                | "ul"
+                                | "ol"
+                        ) {
+                            *err_ref.borrow_mut() = Some(HtmlForgeError::InvalidPayload(format!(
+                                "TEXT_EDIT_CONTAINER_FORBIDDEN: refusing to overwrite <{tag}> container"
+                            )));
+                            return Ok(());
+                        }
                         el.set_inner_content(text, ContentType::Text);
                     }
                     HtmlPatchOperation::TokenSwap { .. }

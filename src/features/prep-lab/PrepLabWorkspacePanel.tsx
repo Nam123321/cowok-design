@@ -61,7 +61,7 @@ export const PrepLabWorkspacePanel: React.FC<PrepLabWorkspacePanelProps> = ({
   return (
     <StudioDrawerShell
       isOpen={isOpen}
-      title={t("prepLab.drawerTitle", "Asset & FX Prep Lab")}
+      title={t("prepLab.drawerTitle", "Xử lý ảnh")}
       titleId="prep-lab-drawer-title"
       testId="prep-lab-drawer"
       titleTestId="prep-lab-drawer-title"

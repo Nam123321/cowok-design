@@ -19,7 +19,7 @@ use rand::RngCore;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use spec_registry::SqlitePool;
+use spec_registry::{retry_on_busy, SqlitePool};
 use uuid::Uuid;
 
 use crate::lockfile::{generate_csprng_hex_32, read_daemon_lock, DaemonLockInfo};
@@ -450,40 +450,54 @@ impl DaemonAuthState {
 
     pub fn record_nonce_once(&self, nonce: &str) -> bool {
         {
-            let mut set = self.nonce_set.lock().unwrap_or_else(|e| e.into_inner());
+            let set = self.nonce_set.lock().unwrap_or_else(|e| e.into_inner());
             if set.contains(nonce) {
                 return false;
             }
-            if let Some(ref pool) = self.pool {
-                let Ok(conn) = pool.connection() else {
+        }
+        if let Some(ref pool) = self.pool {
+            let conn = match pool.connection() {
+                Ok(c) => c,
+                Err(err) => {
+                    eprintln!("[daemon-auth] record_nonce_once connection error: {err}");
                     return false;
-                };
-                let now = Utc::now().timestamp();
-                let expires_at = now.saturating_add(MAX_SKEW_SECS * 2);
+                }
+            };
+            let now = Utc::now().timestamp();
+            let expires_at = now.saturating_add(MAX_SKEW_SECS * 2);
+            let db_res = retry_on_busy("record_nonce_once", || {
+                // Best-effort purge of expired replay nonces; never abort nonce insert on purge contention.
                 let _ = conn.execute(
                     "DELETE FROM daemon_replay_nonces WHERE expires_at < ?1",
                     params![now],
                 );
-                let Ok(inserted) = conn.execute(
+                conn.execute(
                     "INSERT OR IGNORE INTO daemon_replay_nonces (nonce, daemon_nonce, expires_at, seen_at)
                      VALUES (?1, ?2, ?3, ?4)",
                     params![nonce, self.daemon_nonce, expires_at, now],
-                ) else {
-                    return false;
-                };
-                if inserted == 0 {
+                )
+            });
+            match db_res {
+                Ok(0) => return false,
+                Ok(_) => {}
+                Err(err) => {
+                    eprintln!("[daemon-auth] record_nonce_once sqlite error: {err}");
                     return false;
                 }
             }
-            let mut order = self.nonce_order.lock().unwrap_or_else(|e| e.into_inner());
-            if order.len() >= NONCE_LRU_CAPACITY {
-                if let Some(evicted) = order.pop_front() {
-                    set.remove(&evicted);
-                }
-            }
-            set.insert(nonce.to_string());
-            order.push_back(nonce.to_string());
         }
+        let mut set = self.nonce_set.lock().unwrap_or_else(|e| e.into_inner());
+        if set.contains(nonce) {
+            return false;
+        }
+        let mut order = self.nonce_order.lock().unwrap_or_else(|e| e.into_inner());
+        if order.len() >= NONCE_LRU_CAPACITY {
+            if let Some(evicted) = order.pop_front() {
+                set.remove(&evicted);
+            }
+        }
+        set.insert(nonce.to_string());
+        order.push_back(nonce.to_string());
         true
     }
 
@@ -608,24 +622,34 @@ impl DaemonAuthState {
         let token = format!("cwk_human_{}", generate_csprng_hex_32());
         let now = Utc::now().timestamp();
         if let Some(ref pool) = self.pool {
-            if let Ok(conn) = pool.connection() {
-                let _ = conn.execute(
-                    "DELETE FROM daemon_sessions WHERE expires_at < ?1",
-                    params![now],
-                );
-                let token_hash = sha256_hex_token(token.trim());
-                let _ = conn.execute(
-                    "INSERT OR REPLACE INTO daemon_sessions (token_sha256, tenant_id, user_id, role, expires_at, created_at, revoked_at, actor_kind)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, 'HUMAN_WORKBENCH_SESSION')",
-                    params![
-                        token_hash,
-                        principal.tenant_id,
-                        principal.user_id,
-                        principal.role,
-                        expires_at,
-                        now
-                    ],
-                );
+            for attempt in 0..4 {
+                if let Ok(conn) = pool.connection() {
+                    let _ = conn.execute(
+                        "DELETE FROM daemon_sessions WHERE expires_at < ?1",
+                        params![now],
+                    );
+                    let token_hash = sha256_hex_token(token.trim());
+                    if conn
+                        .execute(
+                            "INSERT OR REPLACE INTO daemon_sessions (token_sha256, tenant_id, user_id, role, expires_at, created_at, revoked_at, actor_kind)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, 'HUMAN_WORKBENCH_SESSION')",
+                            params![
+                                token_hash,
+                                principal.tenant_id,
+                                principal.user_id,
+                                principal.role,
+                                expires_at,
+                                now
+                            ],
+                        )
+                        .is_ok()
+                    {
+                        break;
+                    }
+                }
+                if attempt < 3 {
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
             }
         }
         let mut sessions = self
@@ -773,6 +797,14 @@ fn extract_loopback_origin_host(origin: &str) -> Option<&str> {
     }
 }
 
+fn is_allowed_tauri_desktop_origin(origin: &str) -> bool {
+    let normalized = origin.trim().trim_end_matches('/').to_ascii_lowercase();
+    matches!(
+        normalized.as_str(),
+        "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost"
+    )
+}
+
 fn verify_loopback_headers(
     headers: &HeaderMap,
     expected_port: Option<u16>,
@@ -794,10 +826,17 @@ fn verify_loopback_headers(
             "Non-loopback or cross-port Host rejected",
         ));
     }
+    let is_tauri_origin = headers
+        .get("origin")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(is_allowed_tauri_desktop_origin);
     let mut _sec_fetch_site_val: Option<&str> = None;
     if let Some(sfs) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
         let sfs_trimmed = sfs.trim();
-        if sfs_trimmed != "same-origin" && sfs_trimmed != "none" {
+        let allowed_sfs = sfs_trimmed == "same-origin"
+            || sfs_trimmed == "none"
+            || (is_tauri_origin && sfs_trimmed == "cross-site");
+        if !allowed_sfs {
             return Err((
                 StatusCode::FORBIDDEN,
                 "ORIGIN_REJECTED",
@@ -807,19 +846,21 @@ fn verify_loopback_headers(
         _sec_fetch_site_val = Some(sfs_trimmed);
     }
     if let Some(orig) = headers.get("origin").and_then(|v| v.to_str().ok()) {
-        let Some(orig_host) = extract_loopback_origin_host(orig) else {
-            return Err((
-                StatusCode::FORBIDDEN,
-                "ORIGIN_REJECTED",
-                "Non-loopback Origin rejected",
-            ));
-        };
-        if !orig_host.eq_ignore_ascii_case(host) {
-            return Err((
-                StatusCode::FORBIDDEN,
-                "ORIGIN_REJECTED",
-                "Cross-port or mismatched Origin rejected",
-            ));
+        if !is_tauri_origin {
+            let Some(orig_host) = extract_loopback_origin_host(orig) else {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    "ORIGIN_REJECTED",
+                    "Non-loopback Origin rejected",
+                ));
+            };
+            if !orig_host.eq_ignore_ascii_case(host) {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    "ORIGIN_REJECTED",
+                    "Cross-port or mismatched Origin rejected",
+                ));
+            }
         }
     }
     Ok(())
@@ -1241,9 +1282,13 @@ pub async fn cors_and_loopback_middleware(
 fn attach_loopback_cors_headers(headers: &mut HeaderMap, origin: Option<&str>) {
     headers.insert(header::VARY, HeaderValue::from_static("Origin"));
     if let Some(orig) = origin {
-        if extract_loopback_origin_host(orig).is_some() {
+        if extract_loopback_origin_host(orig).is_some() || is_allowed_tauri_desktop_origin(orig) {
             if let Ok(val) = HeaderValue::from_str(orig) {
                 headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, val);
+                headers.insert(
+                    header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+                    HeaderValue::from_static("true"),
+                );
                 headers.insert(
                     header::ACCESS_CONTROL_ALLOW_METHODS,
                     HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
@@ -1251,7 +1296,7 @@ fn attach_loopback_cors_headers(headers: &mut HeaderMap, origin: Option<&str>) {
                 headers.insert(
                     header::ACCESS_CONTROL_ALLOW_HEADERS,
                     HeaderValue::from_static(
-                        "Authorization, Content-Type, X-Cowok-Session-Token, X-Cowok-Human-Session, X-Cowok-Client-Kind, X-Cowok-Workspace-Root, X-Cowok-Actor-Id, X-Cowok-Portal, X-Correlation-Id, X-Admin-Session, X-Cloud-Admin-Oidc-Secret",
+                        "Authorization, Content-Type, X-Cowok-Session-Token, X-Cowok-Human-Session, X-Cowok-Daemon-Nonce, X-Cowok-Boot-Cap, X-Cowok-Client-Kind, X-Cowok-Workspace-Root, X-Cowok-Actor-Id, X-Cowok-Portal, X-Cowok-Role, X-Cowok-Bundle-Sha256, X-Correlation-Id, X-Idempotency-Key, X-Tenant-Id, X-Project-Id, X-Session-Id, X-Filename, X-Admin-Session, X-Cloud-Admin-Oidc-Secret",
                     ),
                 );
             }
@@ -1533,6 +1578,8 @@ pub async fn legacy_project_auth_middleware(
         || path.starts_with("/api/v1/models/registry")
         || path.starts_with("/api/v1/cognitive/")
         || path.starts_with("/api/v1/eval/")
+        || path.starts_with("/api/v1/design-systems")
+        || path.starts_with("/api/v1/account")
         || path.starts_with("/api/v1/chat-sessions/");
 
     if let Some(ref caller) = verified {
@@ -1818,5 +1865,51 @@ mod tests {
         assert!(res.is_err());
         let err_resp = res.unwrap_err();
         assert_eq!(err_resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[test]
+    fn allows_exact_tauri_desktop_origins_and_rejects_spoofed_tauri_origins() {
+        for allowed_origin in [
+            "tauri://localhost",
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("host", HeaderValue::from_static("127.0.0.1:54954"));
+            headers.insert("origin", HeaderValue::from_static(allowed_origin));
+            headers.insert("sec-fetch-site", HeaderValue::from_static("cross-site"));
+            assert!(
+                verify_loopback_headers(&headers, Some(54954)).is_ok(),
+                "expected allowed Tauri origin {allowed_origin}"
+            );
+
+            let mut resp_headers = HeaderMap::new();
+            attach_loopback_cors_headers(&mut resp_headers, Some(allowed_origin));
+            assert_eq!(
+                resp_headers
+                    .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                    .and_then(|v| v.to_str().ok()),
+                Some(allowed_origin)
+            );
+            let allow_headers = resp_headers
+                .get(header::ACCESS_CONTROL_ALLOW_HEADERS)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            assert!(allow_headers.contains("X-Cowok-Daemon-Nonce"));
+        }
+
+        for rejected_origin in [
+            "tauri://evil.example",
+            "https://evil.example",
+            "https://sub.tauri.localhost",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("host", HeaderValue::from_static("127.0.0.1:54954"));
+            headers.insert("origin", HeaderValue::from_static(rejected_origin));
+            headers.insert("sec-fetch-site", HeaderValue::from_static("cross-site"));
+            let err = verify_loopback_headers(&headers, Some(54954)).unwrap_err();
+            assert_eq!(err.0, StatusCode::FORBIDDEN);
+            assert_eq!(err.1, "ORIGIN_REJECTED");
+        }
     }
 }

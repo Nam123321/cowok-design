@@ -25,3 +25,7 @@ Enforce the baseline structural floor below (`>= 24px` lane gutters, directional
 3. **Dynamic Semantic Tokens:** Bind fills, strokes, and text strictly to active `tokens.css` variables (`var(--bg-surface)`, `var(--border-subtle)`, `var(--border-strong)`, `var(--text-primary)`, `var(--action-primary)`). Zero raw hex colors.
 4. **Accessible Vector Output:** Include `<title>`, `<desc>`, explicit `viewBox`, and crisp `1.5px–2px` stroke hierarchy so diagrams scale cleanly in both web portals and slides.
 5. **Deep Reference:** Load [references/svg-topology-patterns.md](references/svg-topology-patterns.md) for lane layouts, arrowhead specs, trust-boundary framing, and sequence swimlanes.
+
+## Living Spec Sync Targets (2-Tier 4+5)
+- **Tier 2 Capsule (`.cowok-design/deliverables/<kind>/<slug>/`):** Sync system architecture / userflow diagrams to `BLUEPRINT.md` (`03_UX_FLOW.md`) and surface visual slots to `SURFACE_SPECS.md` (`05_SCREEN_SPECS.md`).
+- **Tier 1 Project SSOT (`.cowok-design/specs/`):** Inherit semantic stroke/fill variables from `DESIGN_TOKENS.md` (`04_DESIGN_TOKENS.md`).

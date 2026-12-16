@@ -29,3 +29,7 @@ Start from the calm structural floor below (top KPI metric line, progressive fil
 - **R39 No Clipping Traps:** Wrap wide KPI strips or tables in `overflow-x: auto` containers; NEVER set `overflow: hidden` / `overflow-x: hidden` on navbars, toolbars, or metric grids where text/actions can clip off-edge.
 - **R41 Muted-Text Contrast Floor:** Keep `--text-muted` labels and secondary KPI units at `>= 4.5:1` WCAG AA contrast against card and workspace surfaces.
 - **R42 Single-Line KPI Units, Compact Controls & Table Spacing:** Keep currency/unit symbols (`đ`, `₫`, `USD`, `%`), status pills, risk badges, and action buttons inline with `white-space: nowrap`, `font-variant-numeric: tabular-nums`, clean `padding`/`gap`, and fluid `clamp()` sizing so units and compact controls never wrap or clip.
+
+## Living Spec Sync Targets (2-Tier 4+5)
+- **Tier 2 Capsule (`.cowok-design/deliverables/<kind>/<slug>/`):** Sync table/KPI ViewModels to `DATA_CONTRACT.md` (`06_DATA_CONTRACT.md`), drawer/panel layouts to `SURFACE_SPECS.md` (`05_SCREEN_SPECS.md`), and dense state behavior to `CRAFT_AND_INTERACTION.md` (`08_INTERACTION_STATES.md`).
+- **Tier 1 Project SSOT (`.cowok-design/specs/`):** Reuse `[PROMOTED]` table/filter/drawer standards from `PATTERN_LIBRARY.md` (`07_COMPONENT_REGISTRY.md`).

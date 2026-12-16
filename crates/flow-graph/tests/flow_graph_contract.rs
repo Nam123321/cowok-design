@@ -198,6 +198,7 @@ fn it_dag_01_to_05_orthogonal_occ_cycle_check_batch_layout_and_idempotency() {
                     expected_layout_version: 1,
                 },
             ],
+            ..Default::default()
         },
     )
     .expect("batch layout");

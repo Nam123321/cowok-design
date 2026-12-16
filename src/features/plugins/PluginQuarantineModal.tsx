@@ -173,6 +173,7 @@ export const PluginBulkFloatingBar: React.FC<PluginBulkFloatingBarProps> = ({
       <span className="plugin-eco-bulk-count">
         {t("plugins.bulkSelectedCount", "{{count}} kỹ năng đã chọn").replace("{{count}}", formatNumber(selectedPlugins.length))}
       </span>
+      <span className="plugin-eco-bulk-divider" aria-hidden="true" />
       <BulkBarActionButtons
         canActivateCount={canActivateCount}
         canDeactivateCount={canDeactivateCount}

@@ -48,7 +48,7 @@ export const DEFAULT_TABS: CanvasTabItem[] = [
     format: "dag",
     defaultLens: "userflow",
     filePath: "src/pages/app-flow.html",
-    isClosable: false,
+    isClosable: true,
   },
   {
     id: "tab-slide",
@@ -76,6 +76,39 @@ export const DEFAULT_TABS: CanvasTabItem[] = [
     isClosable: true,
   },
 ];
+
+/** Clean single-tab baseline for workspaces with no saved tabs or generated deliverables yet (zero mock file clutter). */
+export const INITIAL_MINIMAL_TABS: CanvasTabItem[] = [DEFAULT_TABS[0]!];
+
+const LEGACY_DUMMY_EXTRA_TABS = [
+  { id: "tab-slide", title: "presentation-deck.html", filePath: "presentations/presentation-deck.html" },
+  { id: "tab-prd", title: "DESIGN.md", filePath: "DESIGN.md" },
+  { id: "tab-code", title: "Screen.tsx", filePath: "src/components/Screen.tsx" },
+] as const;
+
+/** Detects pre-cleanup 4-tab placeholder seeds stored in SQLite so existing workspaces auto-prune unbacked dummy tabs. */
+export function isLegacyDummySeedTabs(tabs: CanvasTabItem[]): boolean {
+  if (tabs.length < 2) return false;
+  const first = tabs[0];
+  if (
+    !first ||
+    first.id !== "tab-userflow" ||
+    first.title !== "app-flow.html" ||
+    first.filePath !== "src/pages/app-flow.html"
+  ) {
+    return false;
+  }
+  return tabs.slice(1).every(
+    (t) =>
+      !t.capsuleId &&
+      LEGACY_DUMMY_EXTRA_TABS.some(
+        (legacy) =>
+          t.id === legacy.id &&
+          t.title === legacy.title &&
+          t.filePath === legacy.filePath
+      )
+  );
+}
 
 export const INITIAL_SLIDES: SlidePhaseItem[] = [
   {
@@ -193,18 +226,53 @@ export function resolveScreenPreviewData(
   };
 }
 
+function normalizeTabFilename(raw: string | undefined, ext: string, fallback: string): string {
+  const cleaned = (raw || "").trim().replace(/[\\/]/g, "-");
+  if (!cleaned) return fallback;
+  return cleaned.includes(".") ? cleaned : `${cleaned}${ext}`;
+}
+
 export function createCanvasTabByKind(
   kind: "app-flow" | "slide-deck" | "md" | "assets" | "code",
   tabsCount: number,
   customTitle?: string
 ): CanvasTabItem {
-  const id = `tab-${Date.now()}`;
+  const id = `tab-${Date.now()}-${tabsCount + 1}`;
+  const seq = tabsCount + 1;
   const presetMap: Record<string, Omit<CanvasTabItem, "id">> = {
-    "app-flow": { title: customTitle || "app-flow.html", iconName: "globe", format: "dag", defaultLens: "userflow", isClosable: true },
-    "slide-deck": { title: customTitle || "presentation-deck.html", iconName: "layers", format: "slide-cms", defaultLens: "slide-cms", isClosable: true },
-    assets: { title: customTitle || "asset-preview.svg", iconName: "image", format: "assets", filePath: "src/assets/asset-preview.svg", isClosable: true },
-    code: { title: customTitle || "Screen.tsx", iconName: "code", format: "code", isClosable: true },
-    md: { title: customTitle || `spec-${tabsCount + 1}.md`, iconName: "wiki", format: "md", isClosable: true },
+    "app-flow": {
+      title: normalizeTabFilename(customTitle, ".html", `app-flow-${seq}.html`),
+      iconName: "globe",
+      format: "dag",
+      defaultLens: "userflow",
+      isClosable: true,
+    },
+    "slide-deck": {
+      title: normalizeTabFilename(customTitle, ".html", `deck-${seq}.html`),
+      iconName: "layers",
+      format: "slide-cms",
+      defaultLens: "slide-cms",
+      isClosable: true,
+    },
+    assets: {
+      title: normalizeTabFilename(customTitle, ".svg", `asset-${seq}.svg`),
+      iconName: "image",
+      format: "assets",
+      isClosable: true,
+    },
+    code: {
+      title: normalizeTabFilename(customTitle, ".tsx", `component-${seq}.tsx`),
+      iconName: "code",
+      format: "code",
+      isClosable: true,
+    },
+    md: {
+      title: normalizeTabFilename(customTitle, ".md", `note-${seq}.md`),
+      iconName: "wiki",
+      format: "md",
+      markdownContent: `# ${normalizeTabFilename(customTitle, ".md", `note-${seq}.md`)}\n\n`,
+      isClosable: true,
+    },
   };
   return { id, ...(presetMap[kind] || presetMap.md) };
 }

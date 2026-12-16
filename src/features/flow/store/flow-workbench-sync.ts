@@ -5,6 +5,7 @@ import type { FlowGraphSnapshot } from "../../../lib/validations/flow-workbench"
 import { normalizeFixtureRef, normalizeViewportPreset } from "../../../lib/validations/screen-fixture";
 import { classifyThreeWayConflict, computeDraftDelta } from "./draft-delta";
 import { cloneStructuralSnapshot, createDefaultClusters } from "./flow-workbench-mutations";
+import { computeTopologicalAutoLayout, isCollapsedOrOverlappingLayout } from "../utils/dag-auto-layout";
 import { clearSessionDraft, generateDraftUuid } from "./session-recovery";
 import { sharedChatStore, toSessionChatKey } from "./shared-chat-sync";
 import {
@@ -31,6 +32,8 @@ export function snapshotDtoToStructural(dto: FlowGraphSnapshot): StructuralSnaps
     posY: n.posY,
     version: n.version,
     layoutVersion: n.layoutVersion,
+    clusterId: n.portalGroup?.trim() || (n.portalId && n.portalId !== "default" ? n.portalId : undefined),
+    sharedAppShellId: n.sharedAppShellId ?? null,
     note: n.note,
     status: "synced",
   }));
@@ -51,6 +54,8 @@ export function snapshotDtoToStructural(dto: FlowGraphSnapshot): StructuralSnaps
 
   return {
     graphId: dto.graphId,
+    portalKey: dto.portalKey || "default",
+    availablePortals: dto.availablePortals || [],
     graphVersion: dto.graphVersion,
     layoutVersion: dto.layoutVersion,
     nodes,
@@ -58,23 +63,54 @@ export function snapshotDtoToStructural(dto: FlowGraphSnapshot): StructuralSnaps
   };
 }
 
-export function applyServerSnapshotToState(state: FlowWorkbenchState, snap: StructuralSnapshot): void {
+export function applyServerSnapshotToState(
+  state: FlowWorkbenchState,
+  snap: StructuralSnapshot,
+  options?: { preserveSessionDraft?: boolean }
+): void {
+  state.activePortalKey = snap.portalKey || state.activePortalKey || "default";
+  if (snap.availablePortals) state.availablePortals = snap.availablePortals;
   state.graphVersion = snap.graphVersion;
   state.layoutVersion = snap.layoutVersion;
-  state.nodes = JSON.parse(JSON.stringify(snap.nodes));
-  state.transitions = JSON.parse(JSON.stringify(snap.transitions));
-  state.persistedNodeIds = snap.nodes.map((n) => n.id);
+  const serverClonedNodes: WorkbenchNode[] = JSON.parse(JSON.stringify(snap.nodes));
+  const serverClonedTransitions: WorkbenchTransition[] = JSON.parse(JSON.stringify(snap.transitions));
+  const layoutInputNodes: WorkbenchNode[] =
+    state.activePortalKey === "all"
+      ? serverClonedNodes.map((n) => ({
+          ...n,
+          clusterId: `${n.clusterId || "default"}`,
+        }))
+      : JSON.parse(JSON.stringify(snap.nodes));
+  const serverBaseSnap = cloneStructuralSnapshot({
+    graphVersion: snap.graphVersion,
+    layoutVersion: snap.layoutVersion,
+    nodes: serverClonedNodes,
+    transitions: serverClonedTransitions,
+    activePortalKey: state.activePortalKey,
+    availablePortals: state.availablePortals,
+  });
+  state.nodes =
+    state.activePortalKey === "all" || isCollapsedOrOverlappingLayout(layoutInputNodes)
+      ? computeTopologicalAutoLayout(layoutInputNodes, serverClonedTransitions)
+      : serverClonedNodes;
+  state.transitions = serverClonedTransitions;
+  state.persistedNodeIds = state.nodes.map((n) => n.id);
   state.ephemeralDraftNodeIds = [];
   state.clusters = createDefaultClusters(state.nodes);
-  state.lastSyncedSnapshot = cloneStructuralSnapshot(state);
+  state.lastSyncedSnapshot = serverBaseSnap;
   state.isDraftDirty = false;
   state.draftId = null;
   state.deployStatus = "idle";
   state.conflictState = null;
   state.undoStack = [];
   state.redoStack = [];
+  state.selectedNodeId = null;
+  state.selectedNodeIds = [];
+  state.selectedTransitionId = null;
   state.lastCoalescedNoteNodeId = null;
-  clearSessionDraft(state.projectId);
+  if (!options?.preserveSessionDraft) {
+    clearSessionDraft(state.projectId, state.activePortalKey || "default");
+  }
 }
 
 export function buildFlowChangesDraftJson(
@@ -103,6 +139,10 @@ export async function runSyncDeployDraft(
   notify: () => void
 ): Promise<{ ok: boolean; status: "synced" | "conflict" | "error"; message?: string; flowChangesDraftJson?: string }> {
   const initial = getState();
+  const targetPortal = (initial.activePortalKey || "default").trim();
+  if (targetPortal === "all") {
+    return { ok: false, status: "error", message: "Overview mode ('all') is read-only" };
+  }
   initial.projectId = projectId;
   const draftId = initial.draftId || generateDraftUuid();
   initial.draftId = draftId;
@@ -114,6 +154,9 @@ export async function runSyncDeployDraft(
     const delta = computeDraftDelta(preSend.lastSyncedSnapshot, preSend, draftId);
     const flowChangesDraftJson = buildFlowChangesDraftJson(projectId, draftId, delta);
     const committed = await apiFlowWorkbench.deployDraft(projectId, delta.payload);
+    if ((getState().activePortalKey || "default") !== targetPortal) {
+      return { ok: true, status: "synced", flowChangesDraftJson };
+    }
     applyServerSnapshotToState(getState(), snapshotDtoToStructural(committed));
     sharedChatStore.appendMessage(toSessionChatKey(projectId, "default-flow"), {
       id: `flow-draft-${draftId}`,
@@ -127,11 +170,17 @@ export async function runSyncDeployDraft(
   } catch (err) {
     if (err instanceof FlowApiError && err.status === 409) {
       const curr = getState();
+      if ((curr.activePortalKey || "default") !== targetPortal) {
+        return { ok: false, status: "conflict", message: err.message };
+      }
       const delta = computeDraftDelta(curr.lastSyncedSnapshot, curr, draftId);
-      const remoteDto = await apiFlowWorkbench.getSnapshot(projectId);
+      const remoteDto = await apiFlowWorkbench.getSnapshot(projectId, targetPortal);
+      const latest = getState();
+      if ((latest.activePortalKey || "default") !== targetPortal) {
+        return { ok: false, status: "conflict", message: err.message };
+      }
       const remoteSnap = snapshotDtoToStructural(remoteDto);
       const classification = classifyThreeWayConflict(curr.lastSyncedSnapshot, remoteSnap, delta);
-      const latest = getState();
       latest.deployStatus = "conflict";
       latest.conflictState = {
         kind: classification.kind,
@@ -143,9 +192,11 @@ export async function runSyncDeployDraft(
       notify();
       return { ok: false, status: "conflict", message: err.message };
     }
-    getState().deployStatus = "error";
+    if ((getState().activePortalKey || "default") === targetPortal) {
+      getState().deployStatus = "error";
+      notify();
+    }
     const msg = err instanceof Error ? err.message : String(err);
-    notify();
     return { ok: false, status: "error", message: msg };
   }
 }

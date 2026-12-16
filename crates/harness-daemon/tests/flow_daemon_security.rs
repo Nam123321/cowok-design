@@ -482,3 +482,519 @@ async fn v8_sessions_and_replay_nonces_persist_across_auth_state_restart() {
         "nonce seen before restart must still be rejected via SQLite V8 daemon_replay_nonces"
     );
 }
+
+#[tokio::test]
+async fn doctor_legacy_and_v1_alias_return_cli_matrix_when_authenticated() {
+    use harness_daemon::routes::legacy_router::wrap_with_standalone_parity;
+    use harness_daemon::routes::{build_router, DaemonAppState};
+    use harness_daemon::static_spa::StaticSpaHandler;
+
+    let tmp = TempDir::new().expect("tmp");
+    let canon_root = tmp.path().canonicalize().expect("canon");
+    let db_path = canon_root.join(".cowok-design/cowok-design.sqlite3");
+    let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, &canon_root)).expect("wal");
+    let registry = Arc::new(SpecRegistry::new(pool));
+    let state = DaemonAppState::new(registry, "127.0.0.1".to_string(), 4170);
+    let router = wrap_with_standalone_parity(
+        build_router(state.clone()),
+        state,
+        StaticSpaHandler::embedded_fallback(),
+    );
+    let bound_host = "127.0.0.1:4170";
+
+    // Unauthenticated call must fail closed (401)
+    let (unauth_st, _) = send_req(
+        &router,
+        "GET",
+        "/api/doctor",
+        &[("host", bound_host)],
+        vec![],
+    )
+    .await;
+    assert_eq!(unauth_st, StatusCode::UNAUTHORIZED);
+
+    // Mint viewer local-session token
+    let viewer_body = serde_json::to_vec(&serde_json::json!({ "role": "viewer" })).unwrap();
+    let (s_st, s_json) = send_req(
+        &router,
+        "POST",
+        "/api/v1/auth/local-session",
+        &[("host", bound_host), ("sec-fetch-site", "same-origin")],
+        viewer_body,
+    )
+    .await;
+    assert_eq!(s_st, StatusCode::OK);
+    let sess_tok = s_json["sessionToken"].as_str().expect("token").to_string();
+
+    for path in ["/api/doctor", "/api/v1/doctor"] {
+        let (st, body) = send_req(
+            &router,
+            "GET",
+            path,
+            &[
+                ("host", bound_host),
+                ("x-cowok-session-token", sess_tok.as_str()),
+            ],
+            vec![],
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "expected 200 for {path}, got {body}");
+        assert!(
+            body["clis"].is_array() || body["data"]["clis"].is_array(),
+            "expected clis array in response for {path}: {body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn decision_config_unlock_requires_human_workbench_session_and_rejects_plain_local_session() {
+    use harness_daemon::routes::legacy_router::wrap_with_standalone_parity;
+    use harness_daemon::routes::{build_router, DaemonAppState};
+    use harness_daemon::static_spa::StaticSpaHandler;
+    use harness_daemon::vault::VaultStore;
+
+    let tmp = TempDir::new().expect("tmp");
+    let canon_root = tmp.path().canonicalize().expect("canon");
+    let db_path = canon_root.join(".cowok-design/cowok-design.sqlite3");
+    let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, &canon_root)).expect("wal");
+    let registry = Arc::new(SpecRegistry::new(pool));
+    let state = DaemonAppState::new(registry, "127.0.0.1".to_string(), 4170);
+    let daemon_nonce = state.auth.daemon_nonce.clone();
+    let router = wrap_with_standalone_parity(
+        build_router(state.clone()),
+        state,
+        StaticSpaHandler::embedded_fallback(),
+    );
+    let bound_host = "127.0.0.1:4170";
+
+    // Mint plain editor local-session token (daemon.lock nonce only, NOT HumanWorkbenchSession)
+    let editor_body = serde_json::to_vec(&serde_json::json!({ "role": "editor" })).unwrap();
+    let (ls_st, ls_json) = send_req(
+        &router,
+        "POST",
+        "/api/v1/auth/local-session",
+        &[
+            ("host", bound_host),
+            ("sec-fetch-site", "same-origin"),
+            ("x-cowok-daemon-nonce", daemon_nonce.as_str()),
+        ],
+        editor_body.clone(),
+    )
+    .await;
+    assert_eq!(ls_st, StatusCode::OK);
+    let local_tok = ls_json["sessionToken"]
+        .as_str()
+        .expect("local token")
+        .to_string();
+
+    let unlock_body = serde_json::to_vec(&serde_json::json!({
+        "decisionMode": "third_party_allowed",
+        "selectedDecisionModel": "gemini_decision_1"
+    }))
+    .unwrap();
+
+    // Plain local-session MUST fail closed (403 HUMAN_APPROVAL_REQUIRED)
+    let (denied_st, denied_json) = send_req(
+        &router,
+        "PUT",
+        "/api/v1/decision/config",
+        &[
+            ("host", bound_host),
+            ("x-cowok-session-token", local_tok.as_str()),
+        ],
+        unlock_body.clone(),
+    )
+    .await;
+    assert_eq!(denied_st, StatusCode::FORBIDDEN);
+    assert_eq!(denied_json["error"]["code"], "HUMAN_APPROVAL_REQUIRED");
+
+    // Mint real HumanWorkbenchSession using out-of-workspace workbench_human_secret
+    let wb_secret = VaultStore::from_workspace_root(&canon_root)
+        .load_or_init_workbench_human_secret()
+        .expect("init workbench secret");
+    let (wb_st, wb_json) = send_req(
+        &router,
+        "POST",
+        "/api/v1/auth/workbench-session",
+        &[
+            ("host", bound_host),
+            ("x-cowok-workbench-secret", wb_secret.as_str()),
+        ],
+        editor_body,
+    )
+    .await;
+    assert_eq!(wb_st, StatusCode::OK);
+    let human_tok = wb_json["sessionToken"]
+        .as_str()
+        .expect("human token")
+        .to_string();
+
+    // Decision config unlock MUST succeed with X-Cowok-Human-Session
+    let (ok_st, ok_json) = send_req(
+        &router,
+        "PUT",
+        "/api/v1/decision/config",
+        &[
+            ("host", bound_host),
+            ("x-cowok-session-token", local_tok.as_str()),
+            ("x-cowok-human-session", human_tok.as_str()),
+        ],
+        unlock_body,
+    )
+    .await;
+    assert_eq!(
+        ok_st,
+        StatusCode::OK,
+        "expected 200 with human session, got {ok_json}"
+    );
+    assert_eq!(ok_json["data"]["decisionMode"], "third_party_allowed");
+    assert_eq!(
+        ok_json["data"]["selectedDecisionModel"],
+        "gemini_decision_1"
+    );
+}
+
+#[tokio::test]
+async fn project_inputs_upload_saves_to_cowok_inputs_and_blocks_traversal() {
+    use harness_daemon::routes::legacy_router::wrap_with_standalone_parity;
+    use harness_daemon::routes::{build_router, DaemonAppState};
+    use harness_daemon::static_spa::StaticSpaHandler;
+
+    let tmp = TempDir::new().expect("tmp");
+    let canon_root = tmp.path().canonicalize().expect("canon");
+    let db_path = canon_root.join(".cowok-design/cowok-design.sqlite3");
+    let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, &canon_root)).expect("wal");
+    let project_id = Uuid::new_v4().to_string();
+    pool.connection()
+        .expect("conn")
+        .execute(
+            "INSERT INTO projects (id, tenant_id, slug, name, product_brief, workspace_root, created_at, updated_at) \
+             VALUES (?1, 'local-default', 'inputs-proj', 'Inputs Proj', 'Brief', ?2, 1700000000000, 1700000000000)",
+            params![project_id, canon_root.display().to_string()],
+        )
+        .expect("seed");
+
+    let registry = Arc::new(SpecRegistry::new(pool));
+    let state = DaemonAppState::new(registry, "127.0.0.1".to_string(), 4170);
+    let daemon_nonce = state.auth.daemon_nonce.clone();
+    let router = wrap_with_standalone_parity(
+        build_router(state.clone()),
+        state,
+        StaticSpaHandler::embedded_fallback(),
+    );
+    let bound_host = "127.0.0.1:4170";
+
+    let editor_body = serde_json::to_vec(&serde_json::json!({ "role": "editor" })).unwrap();
+    let (ls_st, ls_json) = send_req(
+        &router,
+        "POST",
+        "/api/v1/auth/local-session",
+        &[
+            ("host", bound_host),
+            ("sec-fetch-site", "same-origin"),
+            ("x-cowok-daemon-nonce", daemon_nonce.as_str()),
+        ],
+        editor_body,
+    )
+    .await;
+    assert_eq!(ls_st, StatusCode::OK);
+    let local_tok = ls_json["sessionToken"].as_str().expect("token").to_string();
+
+    let uri = format!("/api/v1/projects/{project_id}/inputs/upload");
+    let bad_body = serde_json::to_vec(&serde_json::json!({
+        "fileName": "../escape.md",
+        "contentBase64": B64_STD.encode(b"bad"),
+    }))
+    .unwrap();
+    let (bad_st, _) = send_req(
+        &router,
+        "POST",
+        &uri,
+        &[
+            ("host", bound_host),
+            ("x-cowok-session-token", local_tok.as_str()),
+        ],
+        bad_body,
+    )
+    .await;
+    assert_eq!(bad_st, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let good_body = serde_json::to_vec(&serde_json::json!({
+        "fileName": "brief-v1.md",
+        "contentBase64": B64_STD.encode(b"# Project Brief\nHello"),
+    }))
+    .unwrap();
+    let (ok_st, ok_json) = send_req(
+        &router,
+        "POST",
+        &uri,
+        &[
+            ("host", bound_host),
+            ("x-cowok-session-token", local_tok.as_str()),
+        ],
+        good_body,
+    )
+    .await;
+    assert_eq!(ok_st, StatusCode::CREATED, "expected 201, got {ok_json}");
+    assert_eq!(
+        ok_json["data"]["relPath"],
+        ".cowok-design/inputs/brief-v1.md"
+    );
+    assert!(canon_root
+        .join(".cowok-design/inputs/brief-v1.md")
+        .is_file());
+
+    // Vault CRUD: GET /inputs, GET /inputs/:name, POST /inputs/import-folder, DELETE /inputs/:name
+    let list_uri = format!("/api/v1/projects/{project_id}/inputs");
+    let (list_st, list_json) = send_req(
+        &router,
+        "GET",
+        &list_uri,
+        &[
+            ("host", bound_host),
+            ("x-cowok-session-token", local_tok.as_str()),
+        ],
+        Vec::new(),
+    )
+    .await;
+    assert_eq!(list_st, StatusCode::OK, "list failed: {list_json}");
+    assert_eq!(list_json["data"]["files"][0]["fileName"], "brief-v1.md");
+
+    let read_uri = format!("/api/v1/projects/{project_id}/inputs/brief-v1.md");
+    let (read_st, read_json) = send_req(
+        &router,
+        "GET",
+        &read_uri,
+        &[
+            ("host", bound_host),
+            ("x-cowok-session-token", local_tok.as_str()),
+        ],
+        Vec::new(),
+    )
+    .await;
+    assert_eq!(read_st, StatusCode::OK, "read failed: {read_json}");
+    assert_eq!(read_json["data"]["contentText"], "# Project Brief\nHello");
+
+    let import_src = tmp.path().join("import-src");
+    std::fs::create_dir_all(&import_src).unwrap();
+    std::fs::write(import_src.join("brand-notes.md"), b"# Notes").unwrap();
+    let import_uri = format!("/api/v1/projects/{project_id}/inputs/import-folder");
+    let (imp_st, imp_json) = send_req(
+        &router,
+        "POST",
+        &import_uri,
+        &[
+            ("host", bound_host),
+            ("x-cowok-session-token", local_tok.as_str()),
+        ],
+        serde_json::to_vec(&serde_json::json!({ "folderPath": import_src.to_string_lossy() }))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(imp_st, StatusCode::OK, "import-folder failed: {imp_json}");
+    assert_eq!(
+        imp_json["data"]["imported"][0]["fileName"],
+        "brand-notes.md"
+    );
+
+    let (sys_st, _) = send_req(
+        &router,
+        "POST",
+        &import_uri,
+        &[
+            ("host", bound_host),
+            ("x-cowok-session-token", local_tok.as_str()),
+        ],
+        serde_json::to_vec(&serde_json::json!({ "folderPath": "/etc" })).unwrap(),
+    )
+    .await;
+    assert_eq!(sys_st, StatusCode::FORBIDDEN);
+
+    let del_uri = format!("/api/v1/projects/{project_id}/inputs/brand-notes.md");
+    let (del_st, del_json) = send_req(
+        &router,
+        "DELETE",
+        &del_uri,
+        &[
+            ("host", bound_host),
+            ("x-cowok-session-token", local_tok.as_str()),
+        ],
+        Vec::new(),
+    )
+    .await;
+    assert_eq!(del_st, StatusCode::OK, "delete failed: {del_json}");
+    assert!(!canon_root
+        .join(".cowok-design/inputs/brand-notes.md")
+        .exists());
+
+    // Round 4 F-05: POST /api/v1/patch rejects portalKey = "all" with 403 READ_ONLY_OVERVIEW
+    let all_patch_body = serde_json::to_vec(&serde_json::json!({
+        "projectId": project_id,
+        "screenId": "settings",
+        "portalKey": "all",
+        "baseArtifactSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ffId": "sec-header",
+        "opKind": "TEXT_EDIT",
+        "payloadJson": { "text": "blocked" },
+        "portalId": "DeveloperPortal"
+    }))
+    .unwrap();
+    let (all_st, all_json) = send_req(
+        &router,
+        "POST",
+        "/api/v1/patch",
+        &[
+            ("host", bound_host),
+            ("x-cowok-session-token", local_tok.as_str()),
+        ],
+        all_patch_body,
+    )
+    .await;
+    assert_eq!(
+        all_st,
+        StatusCode::FORBIDDEN,
+        "expected 403, got {all_json}"
+    );
+    assert_eq!(all_json["error"]["code"], "READ_ONLY_OVERVIEW");
+
+    // R25: detect-edge-cases & apply-edge-cases HTTP route security + persistence + 403 on portalKey=all
+    let (node_st, node_json) = send_req(
+        &router,
+        "POST",
+        &format!("/api/projects/{project_id}/flow/nodes"),
+        &[
+            ("host", bound_host),
+            ("x-cowok-session-token", local_tok.as_str()),
+        ],
+        serde_json::to_vec(&serde_json::json!({
+            "screenKey": "studio-render",
+            "title": "Render Studio",
+            "nodeType": "screen",
+            "routePath": "/studio",
+            "posX": 200,
+            "posY": 160
+        }))
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        node_st,
+        StatusCode::CREATED,
+        "create node failed: {node_json}"
+    );
+
+    let (det_st, det_json) = send_req(
+        &router,
+        "POST",
+        "/api/v1/flows/detect-edge-cases?portalKey=default",
+        &[
+            ("host", bound_host),
+            ("x-cowok-session-token", local_tok.as_str()),
+        ],
+        serde_json::to_vec(&serde_json::json!({ "projectId": project_id, "portalKey": "default" }))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        det_st,
+        StatusCode::OK,
+        "detect-edge-cases failed: {det_json}"
+    );
+    let candidates = det_json["data"]["candidates"]
+        .as_array()
+        .expect("candidates array");
+    assert!(
+        !candidates.is_empty(),
+        "expected uncovered edge-case candidates"
+    );
+
+    let (app_all_st, _) = send_req(
+        &router,
+        "POST",
+        "/api/v1/flows/apply-edge-cases?portalKey=all",
+        &[
+            ("host", bound_host),
+            ("x-cowok-session-token", local_tok.as_str()),
+        ],
+        serde_json::to_vec(&serde_json::json!({
+            "projectId": project_id,
+            "portalKey": "all",
+            "candidates": [candidates[0].clone()]
+        }))
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(app_all_st, StatusCode::FORBIDDEN);
+
+    let (app_st, app_json) = send_req(
+        &router,
+        "POST",
+        "/api/v1/flows/apply-edge-cases?portalKey=default",
+        &[
+            ("host", bound_host),
+            ("x-cowok-session-token", local_tok.as_str()),
+        ],
+        serde_json::to_vec(&serde_json::json!({
+            "projectId": project_id,
+            "portalKey": "default",
+            "candidates": [candidates[0].clone()]
+        }))
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        app_st,
+        StatusCode::OK,
+        "apply-edge-cases failed: {app_json}"
+    );
+    assert_eq!(app_json["data"]["addedNodes"].as_array().unwrap().len(), 1);
+    assert_eq!(app_json["data"]["addedEdges"].as_array().unwrap().len(), 2);
+
+    // Unauthenticated detect-edge-cases must reject 401
+    let (unauth_st, _) = send_req(
+        &router,
+        "POST",
+        "/api/v1/flows/detect-edge-cases?portalKey=default",
+        &[("host", bound_host)],
+        serde_json::to_vec(&serde_json::json!({ "projectId": project_id, "portalKey": "default" }))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(unauth_st, StatusCode::UNAUTHORIZED);
+
+    // Conflicting query vs body portalKey must reject 422 INVALID_REQUEST
+    let (conflict_st, conflict_json) = send_req(
+        &router,
+        "POST",
+        "/api/v1/flows/detect-edge-cases?portalKey=default",
+        &[
+            ("host", bound_host),
+            ("x-cowok-session-token", local_tok.as_str()),
+        ],
+        serde_json::to_vec(&serde_json::json!({ "projectId": project_id, "portalKey": "other" }))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(conflict_st, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(conflict_json["error"]["code"], "INVALID_REQUEST");
+
+    // Re-applying same candidate over HTTP is idempotent
+    let (reapp_st, reapp_json) = send_req(
+        &router,
+        "POST",
+        "/api/v1/flows/apply-edge-cases?portalKey=default",
+        &[
+            ("host", bound_host),
+            ("x-cowok-session-token", local_tok.as_str()),
+        ],
+        serde_json::to_vec(&serde_json::json!({
+            "projectId": project_id,
+            "portalKey": "default",
+            "candidates": [candidates[0].clone()]
+        }))
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(reapp_st, StatusCode::OK);
+    assert_eq!(reapp_json["data"]["skippedDuplicateCount"], 1);
+}

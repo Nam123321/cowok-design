@@ -301,6 +301,7 @@ export const ByosFlagshipProviderIdSchema = z.enum([
   "claude",
   "codex",
   "github-copilot",
+  "opencode",
   "ollama",
 ]);
 export type ByosFlagshipProviderId = z.infer<typeof ByosFlagshipProviderIdSchema>;
@@ -314,6 +315,7 @@ export const ByosAccountDtoSchema = z
       "codex",
       "github-copilot",
       "copilot",
+      "opencode",
       "ollama",
       "openai",
       "anthropic",
@@ -335,7 +337,7 @@ export type ByosAccountDto = z.infer<typeof ByosAccountDtoSchema>;
 
 export const ByosSetupRequestSchema = z
   .object({
-    providerId: z.enum(["agy", "claude", "codex", "github-copilot", "copilot", "ollama"]),
+    providerId: z.enum(["agy", "claude", "codex", "github-copilot", "copilot", "opencode", "ollama"]),
     action: z.enum(["detect", "install", "login", "register_account"]).default("detect"),
     accountLabel: z.string().trim().min(1).max(MAX_BYOS_ACCOUNT_LABEL_LEN).optional(),
     profileKey: z.string().trim().min(1).max(MAX_BYOS_PROFILE_KEY_LEN).optional(),
@@ -376,7 +378,7 @@ export type ByosSetupResponse = z.infer<typeof ByosSetupResponseSchema>;
 
 export const ByosInstallStartRequestSchema = z
   .object({
-    providerId: z.enum(["agy", "claude", "codex", "github-copilot", "copilot", "ollama"]),
+    providerId: z.enum(["agy", "claude", "codex", "github-copilot", "copilot", "opencode", "ollama"]),
     confirmed: z.boolean(),
   })
   .strict();
@@ -439,6 +441,7 @@ export const SwitchByosAccountRequestSchema = z
       "codex",
       "github-copilot",
       "copilot",
+      "opencode",
       "ollama",
       "openai",
       "anthropic",

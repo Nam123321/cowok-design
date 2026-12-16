@@ -7,6 +7,7 @@ import { apiPluginCenter } from "../../api/plugin-center";
 import { apiSupport } from "../../api/support";
 import { apiWorkbenchSettings } from "../../api/workbench-settings";
 import { BrandIcon } from "../../components/ui/BrandIcon";
+import { ContextMeterWidget } from "../../features/context-meter/ContextMeterWidget";
 import { useTranslation } from "../../hooks/useTranslation";
 import type { SignedLatestReleaseManifest } from "../../lib/validations/distribution-ops";
 import type { UpdateChannel, VerifiedLicenseSummary } from "../../lib/validations/settings-workspace";
@@ -16,10 +17,14 @@ import { SettingsMcpAutomationsPane } from "../workbench/components/SettingsMcpA
 import { SettingsRuntimeSummaryBento } from "../workbench/components/SettingsRuntimeSummaryBento";
 import type { useSettingsDialogState } from "../workbench/hooks/useSettingsModalState";
 import { normalizeVaultMode } from "./SettingsFooterActions";
+import { AccountSettingsPane } from "./AccountSettingsPane";
 import { LicenseApplicationTab, UsageApplicationTab } from "./SettingsUsageLicensePanes";
+import { SupportSubmitForm, type SupportTicketDraft } from "../../features/support/SupportRequestDrawer";
+import { SupportTicketListPane, formatSupportErrorMessage } from "../../features/support/SupportTicketListPane";
+import { DEFAULT_SUPPORT_TICKETS_LIMIT, type LocalSupportTicket } from "../../lib/validations/support";
 
 export interface SettingsApplicationPanesProps {
-  activeTab: "mcp" | "privacy" | "usage" | "license" | "updates";
+  activeTab: "account" | "mcp" | "privacy" | "usage" | "license" | "support" | "updates";
   projectId: string;
   currentLocale: string;
   updateChannel: UpdateChannel;
@@ -292,7 +297,10 @@ const DiagnosticsBundleCard: React.FC<{ projectId: string; updateChannel: Update
 
   return (
     <div style={CARD_STYLE}>
-      <div style={{ fontSize: "12.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>{t("settings.diagnosticsTitle", "Chẩn đoán Hệ thống & Support Bundle")}</div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
+        <div style={{ fontSize: "12.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>{t("settings.diagnosticsTitle", "Chẩn đoán Hệ thống & Support Bundle")}</div>
+        <ContextMeterWidget projectId={projectId} />
+      </div>
       <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
         <button type="button" data-testid="diagnostics-doctor-btn" onClick={() => { handleRunDoctor().catch(() => undefined); }} className="cowok-btn cowok-btn-secondary" style={{ padding: "6px 12px", fontSize: "11.5px", borderRadius: "var(--radius-xs)", cursor: "pointer" }}>{t("settings.runDoctorBtn", "Chạy Doctor Healthcheck")}</button>
         <button type="button" data-testid="diagnostics-export-bundle-btn" onClick={() => { handleExportSupportBundle().catch(() => undefined); }} className="cowok-btn cowok-btn-secondary" style={{ padding: "6px 12px", fontSize: "11.5px", borderRadius: "var(--radius-xs)", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "6px" }}>
@@ -317,8 +325,78 @@ const UpdatesApplicationTab: React.FC<{ projectId: string; updateChannel: Update
   </div>
 );
 
+const SupportApplicationTab: React.FC<{ locale: string }> = ({ locale }) => {
+  const { t } = useTranslation(locale);
+  const [tickets, setTickets] = useState<LocalSupportTicket[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitNotice, setSubmitNotice] = useState<string | null>(null);
+
+  const loadTickets = async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const resp = await apiSupport.listSupportTickets(DEFAULT_SUPPORT_TICKETS_LIMIT);
+      setTickets(resp.data.tickets);
+    } catch (err) {
+      setLoadError(formatSupportErrorMessage(err, t));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadTickets();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleSubmit = async (draft: SupportTicketDraft): Promise<boolean> => {
+    setIsSubmitting(true);
+    setSubmitNotice(null);
+    try {
+      const resp = await apiSupport.createSupportTicket({
+        ...draft,
+        channel: "desktop",
+        locale,
+        recentErrorCodes: [],
+        activeSkills: ["design-craft"],
+      });
+      setTickets((prev) => [resp.data, ...prev.filter((item) => item.id !== resp.data.id)]);
+      setSubmitNotice(`${t("support.submitSuccessPrefix", "Đã gửi yêu cầu thành công")} (${resp.data.ticketCode})`);
+      return true;
+    } catch (err) {
+      setSubmitNotice(formatSupportErrorMessage(err, t));
+      return false;
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div data-testid="settings-pane-support" style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+      <div style={CARD_STYLE}>
+        <div style={{ fontSize: "13px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>
+          {t("support.tabSubmit", "Gửi phản hồi")}
+        </div>
+        {submitNotice && (
+          <div role="status" data-testid="settings-support-submit-notice" style={{ padding: "8px 10px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-subtle)", fontSize: "11.5px", color: "var(--text-primary)" }}>
+            {submitNotice}
+          </div>
+        )}
+        <SupportSubmitForm locale={locale} activeSkills={["design-craft"]} recentErrorCodes={[]} isSubmitting={isSubmitting} onSubmit={handleSubmit} />
+      </div>
+      <div style={CARD_STYLE}>
+        <SupportTicketListPane locale={locale} tickets={tickets} loading={loading} loadError={loadError} onRefresh={() => void loadTickets()} />
+      </div>
+    </div>
+  );
+};
+
 export const SettingsApplicationPanes: React.FC<SettingsApplicationPanesProps> = (p) => {
   switch (p.activeTab) {
+    case "account":
+      return <AccountSettingsPane onClearLicense={() => p.onVerifiedLicenseChange(null)} />;
     case "mcp":
       return <div data-testid="settings-pane-mcp" style={{ display: "flex", flexDirection: "column", gap: "12px" }}><SettingsMcpAutomationsPane selectedTab="mcp" projectId={p.projectId} /></div>;
     case "privacy":
@@ -327,6 +405,8 @@ export const SettingsApplicationPanes: React.FC<SettingsApplicationPanesProps> =
       return <UsageApplicationTab projectId={p.projectId} locale={p.currentLocale} />;
     case "license":
       return <LicenseApplicationTab locale={p.currentLocale} summary={p.verifiedLicenseSummary} onChange={p.onVerifiedLicenseChange} />;
+    case "support":
+      return <SupportApplicationTab locale={p.currentLocale} />;
     case "updates":
       return <UpdatesApplicationTab projectId={p.projectId} updateChannel={p.updateChannel} onUpdateChannelChange={p.onUpdateChannelChange} />;
   }

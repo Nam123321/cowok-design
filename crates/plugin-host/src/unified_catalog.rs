@@ -1736,8 +1736,43 @@ fn expand_multilingual_query_terms(query: &str) -> Vec<String> {
         ),
         ("slide", &["stageshow", "slide", "presentation", "deck"]),
         (
+            "thiet ke ung dung",
+            &[
+                "map-userflow",
+                "sketch",
+                "monochrome",
+                "wireframe",
+                "craft-screen",
+            ],
+        ),
+        (
+            "luong nguoi dung",
+            &[
+                "userflow",
+                "dag",
+                "navigation",
+                "sketch",
+                "monochrome",
+                "wireframe",
+            ],
+        ),
+        (
+            "userflow",
+            &["userflow", "dag", "navigation", "wireframe", "sketch"],
+        ),
+        (
+            "feature map",
+            &["userflow", "navigation", "sitemap", "sketch"],
+        ),
+        (
             "phac thao",
-            &["sketch", "monochrome", "wireframe", "structural"],
+            &[
+                "sketch",
+                "monochrome",
+                "wireframe",
+                "structural",
+                "map-userflow",
+            ],
         ),
         ("mau sac", &["oklch", "palette", "color", "theme", "token"]),
         ("bang mau", &["oklch", "palette", "color", "theme"]),
@@ -2834,10 +2869,11 @@ impl UnifiedSkillCatalog {
         Ok(content)
     }
 
-    /// Strips pasted code blocks (```` ```...``` ````) and long raw HTML/CSS payloads so BM25/keyword
-    /// skill & lesson routers inspect the caller's natural-language intent rather than pasted code identifiers.
+    /// Strips pasted code blocks (```` ```...``` ````) and attached document payloads (`@[File: ...]`,
+    /// `@[Folder: ...]`) so BM25/keyword skill & lesson routers inspect the caller's primary directive
+    /// rather than domain nouns inside long attached PRDs/documents.
     pub fn extract_routing_intent(raw_turn: &str) -> String {
-        let mut out = String::with_capacity(raw_turn.len().min(2400));
+        let mut out = String::with_capacity(raw_turn.len().min(600));
         let mut in_fence = false;
         for line in raw_turn.lines() {
             let trimmed = line.trim_start();
@@ -2848,19 +2884,36 @@ impl UnifiedSkillCatalog {
             if in_fence {
                 continue;
             }
+            // Stop before attached file bodies once we already have the user's primary directive.
+            if (trimmed.starts_with("@[File:") || trimmed.starts_with("@[Folder:"))
+                && out.trim().chars().count() >= 12
+            {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                if let Some(first_bracket_end) = trimmed.find(']') {
+                    out.push_str(&trimmed[..=first_bracket_end]);
+                }
+                break;
+            }
+            if (trimmed.starts_with("--- ") && trimmed.ends_with(" ---"))
+                && out.trim().chars().count() >= 12
+            {
+                break;
+            }
             if !out.is_empty() {
                 out.push('\n');
             }
             out.push_str(line);
-            if out.chars().count() >= 2400 {
+            if out.chars().count() >= 480 {
                 break;
             }
         }
         let cleaned = out.trim();
         if cleaned.is_empty() {
-            raw_turn.chars().take(2400).collect()
+            raw_turn.chars().take(480).collect()
         } else {
-            cleaned.chars().take(2400).collect()
+            cleaned.chars().take(480).collect()
         }
     }
 
@@ -3516,5 +3569,26 @@ mod tests {
                 "{skill_id} missing Universal Art Direction Principles section"
             );
         }
+    }
+
+    #[test]
+    fn extract_routing_intent_strips_attached_prd_and_prioritizes_map_userflow() {
+        let catalog = UnifiedSkillCatalog::discover(&workspace_root(), None, "local-default", None);
+        let prompt = "tôi muốn thiết kế một ứng dụng về video studio với các tính năng như file mô tả đính kèm, hãy phân tích và tiến hành thiết kế ứng dụng và luồng người dùng.\n\n@[File: mvp-prd-flowops-studio-v2.md]\nMotion Synthesis, Keyframe Generation, Speed Ramping, Flipbook Animatic Preview, Optical Flow.";
+        let intent = UnifiedSkillCatalog::extract_routing_intent(prompt);
+        assert!(
+            !intent.contains("Speed Ramping"),
+            "PRD attachment body must not leak into routing intent: {intent}"
+        );
+        let matches = catalog.route_skills_for_deliverable(prompt, None, 5);
+        let top_ids: Vec<&str> = matches.iter().map(|m| m.skill_id.as_str()).collect();
+        assert!(
+            top_ids.contains(&"map-userflow") || top_ids.contains(&"sketch-monochrome"),
+            "Expected app userflow/sketch skills in top matches, got: {top_ids:?}"
+        );
+        assert!(
+            !top_ids.contains(&"motion-hyperframes"),
+            "motion-hyperframes must not hijack app userflow prompt: {top_ids:?}"
+        );
     }
 }

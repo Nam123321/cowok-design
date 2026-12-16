@@ -8,17 +8,20 @@ use uuid::Uuid;
 
 use crate::cycle_detection::normalize_coord;
 use crate::edge_mutations::{
-    assert_current_graph_acyclic, delete_transition_in_tx, insert_transition_in_tx,
+    assert_graph_acyclic_in_tx, delete_transition_in_tx, insert_transition_in_tx,
     update_transition_in_tx,
 };
 use crate::models::{
-    normalize_fixture_ref, normalize_viewport_preset, DeployFlowDraftInput, FlowGraphSnapshotDto,
-    FlowServiceError, MAX_BATCH_EDGES, MAX_BATCH_NODES,
+    normalize_fixture_ref, normalize_viewport_preset, validate_write_portal_key,
+    DeployFlowDraftInput, FlowGraphSnapshotDto, FlowServiceError, MAX_BATCH_EDGES, MAX_BATCH_NODES,
 };
 use crate::mutations::{
     apply_node_patch_in_tx, batch_positions_in_tx, delete_node_in_tx, insert_node_in_tx,
 };
-use crate::queries::{ensure_project_and_graph, load_snapshot_in_tx};
+use crate::queries::{
+    ensure_project_and_graph_for_portal, list_project_portals_in_tx, load_node_graph_id_in_tx,
+    load_snapshot_for_portal_in_tx, load_transition_graph_id_in_tx,
+};
 
 const DRAFT_TTL_MS: i64 = 24 * 60 * 60 * 1_000;
 
@@ -29,8 +32,13 @@ pub fn compute_canonical_draft_sha256(
 ) -> Result<String, FlowServiceError> {
     let mut normalized = input.clone();
     normalized.draft_id = normalized.draft_id.trim().to_string();
+    normalized.portal_key = normalized
+        .portal_key
+        .as_ref()
+        .map(|v| v.trim().to_ascii_lowercase());
     for n in &mut normalized.created_nodes {
         n.id = n.id.as_ref().map(|v| v.trim().to_string());
+        n.portal_key = n.portal_key.as_ref().map(|v| v.trim().to_ascii_lowercase());
         n.portal_id = n.portal_id.trim().to_string();
         n.screen_key = n.screen_key.trim().to_string();
         n.title = n.title.trim().to_string();
@@ -84,6 +92,7 @@ pub fn compute_canonical_draft_sha256(
     }
     for e in &mut normalized.created_transitions {
         e.id = e.id.as_ref().map(|v| v.trim().to_string());
+        e.portal_key = e.portal_key.as_ref().map(|v| v.trim().to_ascii_lowercase());
         e.source_node_id = e.source_node_id.trim().to_string();
         e.target_node_id = e.target_node_id.trim().to_string();
         e.flow_type = e.flow_type.trim().to_string();
@@ -127,7 +136,41 @@ pub(crate) fn deploy_draft_in_tx(
         ));
     }
 
-    let hdr = ensure_project_and_graph(tx, tenant_id, project_id, true)?;
+    let explicit_portal = validate_write_portal_key(input.portal_key.as_deref())?;
+    let target_portal = match explicit_portal {
+        Some(pk) => pk,
+        None => {
+            let portals = list_project_portals_in_tx(tx, tenant_id, project_id)?;
+            if portals.len() > 1 {
+                return Err(FlowServiceError::new(
+                    400,
+                    "PORTAL_KEY_REQUIRED",
+                    "Multi-portal project requires explicit portalKey when deploying draft",
+                ));
+            }
+            portals
+                .into_iter()
+                .next()
+                .map(|p| p.portal_key)
+                .unwrap_or_else(|| "default".to_string())
+        }
+    };
+    let allow_create = target_portal == "default";
+    let hdr = ensure_project_and_graph_for_portal(
+        tx,
+        tenant_id,
+        project_id,
+        &target_portal,
+        None,
+        allow_create,
+    )?;
+    if hdr.id.starts_with("virtual-") {
+        return Err(FlowServiceError::new(
+            404,
+            "PORTAL_NOT_FOUND",
+            format!("Portal '{target_portal}' was not found in project '{project_id}'"),
+        ));
+    }
     let now_ms = Utc::now().timestamp_millis();
 
     // Prune up to 100 expired idempotency rows (`expires_at < now_ms`)
@@ -191,8 +234,16 @@ pub(crate) fn deploy_draft_in_tx(
         }
     }
 
-    apply_draft_operations(tx, tenant_id, project_id, &hdr.id, input, now_ms)?;
-    assert_current_graph_acyclic(tx, tenant_id, project_id)?;
+    apply_draft_operations(
+        tx,
+        tenant_id,
+        project_id,
+        &hdr.id,
+        &target_portal,
+        input,
+        now_ms,
+    )?;
+    assert_graph_acyclic_in_tx(tx, tenant_id, project_id, &hdr.id)?;
 
     let next_gv = hdr.version + 1;
     let next_lv = if input.updated_node_positions.is_empty() {
@@ -208,7 +259,8 @@ pub(crate) fn deploy_draft_in_tx(
         FlowServiceError::from_harness(map_sqlite_error(e, "commit_draft_graph_version"))
     })?;
 
-    let snapshot = load_snapshot_in_tx(tx, tenant_id, project_id, false)?;
+    let snapshot =
+        load_snapshot_for_portal_in_tx(tx, tenant_id, project_id, Some(&target_portal), false)?;
     let resp_json = serde_json::to_string(&snapshot).map_err(|e| {
         FlowServiceError::new(
             500,
@@ -242,10 +294,25 @@ fn apply_draft_operations(
     tenant_id: &str,
     project_id: &str,
     graph_id: &str,
+    target_portal: &str,
     input: &DeployFlowDraftInput,
     now_ms: i64,
 ) -> Result<(), FlowServiceError> {
     for dt in &input.deleted_transitions {
+        if let Some(gid) =
+            load_transition_graph_id_in_tx(tx, tenant_id, project_id, &dt.transition_id)?
+        {
+            if gid != graph_id {
+                return Err(FlowServiceError::new(
+                    422,
+                    "CROSS_PORTAL_EDGE",
+                    format!(
+                        "Transition '{}' belongs to another portal",
+                        dt.transition_id
+                    ),
+                ));
+            }
+        }
         delete_transition_in_tx(
             tx,
             tenant_id,
@@ -256,6 +323,15 @@ fn apply_draft_operations(
         )?;
     }
     for dn in &input.deleted_nodes {
+        if let Some(gid) = load_node_graph_id_in_tx(tx, tenant_id, project_id, &dn.node_id)? {
+            if gid != graph_id {
+                return Err(FlowServiceError::new(
+                    422,
+                    "CROSS_PORTAL_NODE",
+                    format!("Node '{}' belongs to another portal", dn.node_id),
+                ));
+            }
+        }
         delete_node_in_tx(
             tx,
             tenant_id,
@@ -267,6 +343,17 @@ fn apply_draft_operations(
         )?;
     }
     for cn in &input.created_nodes {
+        if let Some(ref pk) = validate_write_portal_key(cn.portal_key.as_deref())? {
+            if pk != target_portal {
+                return Err(FlowServiceError::new(
+                    422,
+                    "CROSS_PORTAL_NODE",
+                    format!(
+                        "createdNode portalKey '{pk}' does not match draft target portal '{target_portal}'"
+                    ),
+                ));
+            }
+        }
         insert_node_in_tx(tx, tenant_id, project_id, graph_id, cn, now_ms)?;
     }
     for un in &input.updated_nodes {
@@ -277,6 +364,15 @@ fn apply_draft_operations(
                 "updatedNodes requires expectedVersion",
             ));
         }
+        if let Some(gid) = load_node_graph_id_in_tx(tx, tenant_id, project_id, &un.node_id)? {
+            if gid != graph_id {
+                return Err(FlowServiceError::new(
+                    422,
+                    "CROSS_PORTAL_NODE",
+                    format!("Node '{}' belongs to another portal", un.node_id),
+                ));
+            }
+        }
         apply_node_patch_in_tx(tx, tenant_id, project_id, &un.node_id, &un.patch, false)?;
     }
     if !input.updated_node_positions.is_empty() {
@@ -284,12 +380,16 @@ fn apply_draft_operations(
             tx,
             tenant_id,
             project_id,
+            Some(target_portal),
             &input.updated_node_positions,
             false,
         )?;
     }
     for ct in &input.created_transitions {
         let mut ct_clone = ct.clone();
+        if ct_clone.portal_key.is_none() {
+            ct_clone.portal_key = Some(target_portal.to_string());
+        }
         if ct_clone.allow_confirmed_loopback.is_none() {
             ct_clone.allow_confirmed_loopback = input.allow_confirmed_loopback;
         }
@@ -302,6 +402,20 @@ fn apply_draft_operations(
                 "VALIDATION_ERROR",
                 "updatedTransitions requires expectedVersion",
             ));
+        }
+        if let Some(gid) =
+            load_transition_graph_id_in_tx(tx, tenant_id, project_id, &ut.transition_id)?
+        {
+            if gid != graph_id {
+                return Err(FlowServiceError::new(
+                    422,
+                    "CROSS_PORTAL_EDGE",
+                    format!(
+                        "Transition '{}' belongs to another portal",
+                        ut.transition_id
+                    ),
+                ));
+            }
         }
         let mut patch_clone = ut.patch.clone();
         if patch_clone.allow_confirmed_loopback.is_none() {

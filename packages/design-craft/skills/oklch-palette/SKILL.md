@@ -28,3 +28,6 @@ Enforce the perceptual contrast and semantic token naming floor below across eve
 ## Visual QC Craft Guardrails (`R07/R08`, `R32`, `R40` & `R41` Semantic Mode Safety)
 - **R40 Surface-Matched Link Contrast:** Define explicit foreground & hover states for `a` links on dark (`#07090F`..`#141824`) and light surfaces via CSS custom properties (`var(--text-secondary)`, `var(--action-primary)`); never rely on browser default anchor colors.
 - **R07/R08, R32 & R41 Accent & Muted-Text Contrast Discipline:** Maintain WCAG AA (`>= 4.5:1` body & `--text-muted` [R41], `>= 3:1` large UI/icons [R08]) across all `N` declared `themeModes` (`R32`) on gradient fills, hero pills, and CTAs; avoid arbitrary hard-coded light-only/dark-only colors outside semantic theme variables.
+
+## Living Spec Sync Targets (2-Tier 4+5)
+- **Tier 1 Project SSOT (`.cowok-design/specs/`):** Persist the canonical OKLCH palette, declared `themeModes`, and WCAG AA contrast receipts to `DESIGN_TOKENS.md` (`04_DESIGN_TOKENS.md`), aligned with `BRAND_IDENTITY.md` (`02_BRAND_IDENTITY.md`).

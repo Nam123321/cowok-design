@@ -204,6 +204,7 @@ export const VaultKeyDtoSchema = z.object({
   vaultRef: z.string().optional(),
   vaultMode: z.string(),
   status: z.string(),
+  enabled: z.boolean().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -212,6 +213,12 @@ export const UpsertVaultKeyInputSchema = z.object({
   providerId: z.string().min(1),
   apiKey: z.string().min(1),
   vaultMode: z.enum(["keychain", "vault_0600", "ram_only", "ephemeral"]).optional().default("vault_0600"),
+  keyLabel: z.string().trim().max(40).optional(),
+});
+
+export const UpdateVaultKeyStatusInputSchema = z.object({
+  enabled: z.boolean(),
+  exclusive: z.boolean().optional(),
 });
 
 export const DeleteVaultKeyResponseSchema = z.object({
@@ -268,6 +275,7 @@ export type VerifyProviderKeyInput = z.input<typeof VerifyProviderKeyInputSchema
 export type VerifyProviderKeyResponse = z.infer<typeof VerifyProviderKeyResponseSchema>;
 export type VaultKeyDto = z.infer<typeof VaultKeyDtoSchema>;
 export type UpsertVaultKeyInput = z.input<typeof UpsertVaultKeyInputSchema>;
+export type UpdateVaultKeyStatusInput = z.infer<typeof UpdateVaultKeyStatusInputSchema>;
 export type DeleteVaultKeyResponse = z.infer<typeof DeleteVaultKeyResponseSchema>;
 export type VaultConfigInput = z.infer<typeof VaultConfigInputSchema>;
 export type VaultConfigResponse = z.infer<typeof VaultConfigResponseSchema>;

@@ -1,7 +1,8 @@
 // @story 04.1, 06.2
 // @implements AC-01, AC-03, AC-06
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
+import { ProjectLifecyclePane } from "./ProjectLifecyclePane";
 import { useTranslation } from "../../../hooks/useTranslation";
 import type { ConflictState } from "../store/flow-workbench-types";
 import type { SlidePhaseItem } from "./companion-canvas-data";
@@ -83,19 +84,31 @@ const SlideListItemCard: React.FC<{
 const StructureLensTabs: React.FC<{
   structureLens: "userflow" | "slide-cms";
   isDeckTab: boolean;
+  isLifecycleActive: boolean;
+  onSelectLifecycle: () => void;
   onSetLens: (lens: "userflow" | "slide-cms") => void;
-}> = ({ structureLens, isDeckTab, onSetLens }) => {
+}> = ({ structureLens, isDeckTab, isLifecycleActive, onSelectLifecycle, onSetLens }) => {
   const { t } = useTranslation();
   const slideLensLabel = isDeckTab
     ? t("canvas.slideEditLens", "Biên tập Slide")
     : t("canvas.visualEditLens", "Biên tập trực quan");
   return (
-    <div className="btn-1click-view-toggle" role="tablist" style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexWrap: "nowrap", minWidth: 0 }}>
+    <div className="btn-1click-view-toggle" role="tablist" style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexWrap: "nowrap", minWidth: 0, overflowX: "auto", scrollbarWidth: "none" }}>
       {!isDeckTab && (
         <button
-          type="button" role="tab" aria-selected={structureLens === "userflow"} data-testid="lens-userflow-btn"
+          type="button" role="tab" aria-selected={isLifecycleActive} data-testid="lens-lifecycle-btn"
+          title={t("lifecycle.tabTooltip", "Điều phối 4 bước thiết kế dựa trên 9 tài liệu SSOT tất định")}
+          onClick={onSelectLifecycle} style={buildLensButtonStyle(isLifecycleActive)}
+        >
+          <BrandIcon name="task" size={ICON_SIZE_MD} color="currentColor" />
+          <span>{t("lifecycle.tabLabel", "Quy trình")}</span>
+        </button>
+      )}
+      {!isDeckTab && (
+        <button
+          type="button" role="tab" aria-selected={!isLifecycleActive && structureLens === "userflow"} data-testid="lens-userflow-btn"
           title={t("canvas.userflowLensTooltip", "Sơ đồ luồng người dùng 2D (Userflow DAG): thiết kế cấu trúc màn hình, điều kiện rẽ nhánh và luồng chuyển trạng thái.")}
-          onClick={() => onSetLens("userflow")} style={buildLensButtonStyle(structureLens === "userflow")}
+          onClick={() => onSetLens("userflow")} style={buildLensButtonStyle(!isLifecycleActive && structureLens === "userflow")}
         >
           <BrandIcon name="workflow" size={ICON_SIZE_MD} color="currentColor" />
           <span>{t("canvas.userflowLens", "Luồng người dùng")}</span>
@@ -103,9 +116,9 @@ const StructureLensTabs: React.FC<{
       )}
       <span data-testid="lens-slide-cms" style={{ display: "inline-flex" }}>
         <button
-          type="button" role="tab" aria-selected={structureLens === "slide-cms"} data-testid="lens-slide-cms-btn"
+          type="button" role="tab" aria-selected={!isLifecycleActive && structureLens === "slide-cms"} data-testid="lens-slide-cms-btn"
           title={t("canvas.slideEditLensTooltip", "Biên tập trực quan: chỉnh sửa khối nội dung, kiểu chữ, màu sắc và hiệu ứng chuyển động không cần viết mã.")}
-          onClick={() => onSetLens("slide-cms")} style={buildLensButtonStyle(structureLens === "slide-cms")}
+          onClick={() => onSetLens("slide-cms")} style={buildLensButtonStyle(!isLifecycleActive && structureLens === "slide-cms")}
         >
           <BrandIcon name="layers" size={ICON_SIZE_MD} color="currentColor" />
           <span>{slideLensLabel}</span>
@@ -118,17 +131,19 @@ const StructureLensTabs: React.FC<{
 const StructurePaneHeader: React.FC<{
   structureLens: "userflow" | "slide-cms";
   isDeckTab?: boolean;
+  isLifecycleActive: boolean;
+  onSelectLifecycle: () => void;
   onSetLens: (lens: "userflow" | "slide-cms") => void;
   isRightPreviewHidden: boolean;
   onToggleRightPreviewHidden: () => void;
-}> = ({ structureLens, isDeckTab = true, onSetLens, isRightPreviewHidden, onToggleRightPreviewHidden }) => {
+}> = ({ structureLens, isDeckTab = true, isLifecycleActive, onSelectLifecycle, onSetLens, isRightPreviewHidden, onToggleRightPreviewHidden }) => {
   const { t } = useTranslation();
   const toggleTitle = isRightPreviewHidden
     ? t("canvas.restoreSplitView", "Thu gọn về chế độ Chia đôi (Hiện lại Live HTML Preview)")
     : t("canvas.expandStructurePane", "Mở rộng toàn khung Cấu trúc (Thu gọn Live HTML Preview)");
   return (
     <div className="structure-pane-header" style={{ height: "35px", minHeight: "35px", padding: "0 8px", backgroundColor: "var(--bg-surface)", borderBottom: "1px solid var(--border-default)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
-      <StructureLensTabs structureLens={structureLens} isDeckTab={isDeckTab} onSetLens={onSetLens} />
+      <StructureLensTabs structureLens={structureLens} isDeckTab={isDeckTab} isLifecycleActive={isLifecycleActive} onSelectLifecycle={onSelectLifecycle} onSetLens={onSetLens} />
       <button
         type="button" onClick={onToggleRightPreviewHidden} title={toggleTitle}
         aria-label={t("canvas.expandStructurePane", "Thu gọn / Mở rộng khung Cấu trúc")}
@@ -248,7 +263,7 @@ interface SlideCmsStudioBodyProps {
 
 function buildCmsBlockEditorProps(p: SlideCmsStudioBodyProps, backButtonRef: React.RefObject<HTMLButtonElement | null>) {
   const c = p.cmsController;
-  const slideUid = c?.slideUid ?? p.activeSlide.id;
+  const slideUid = c?.slideUid ?? p.activeSlide?.id ?? "screen-default";
   const resolvedSurface: EditPlaneSurface = p.editPlaneProps?.surface ?? (p.isDeckTab === false ? "fe-app" : "slide-deck");
   return {
     ...(p.editPlaneProps ?? {}),
@@ -274,7 +289,7 @@ function buildCmsBlockEditorProps(p: SlideCmsStudioBodyProps, backButtonRef: Rea
     onEditSpeakerNotes: (notes: string) => c?.applySpeakerNotesEdit(notes),
     filterFfIds: p.cmsFilterFfIds,
     onClearFilter: p.onClearCmsFilter,
-    copilotLease: p.copilotLeasesBySlide?.[slideUid] ?? p.copilotLeasesBySlide?.[p.activeSlide.id],
+    copilotLease: p.copilotLeasesBySlide?.[slideUid] ?? p.copilotLeasesBySlide?.[p.activeSlide?.id ?? ""],
     chartErrorByFfId: p.chartErrorByFfId,
     onValidateChartSpec: p.onValidateChartSpec,
     onRenderChartStage: p.onRenderChartStage,
@@ -343,9 +358,28 @@ export const CompanionStructureLeftPane: React.FC<{
 }> = (props) => {
   const { t } = useTranslation();
   const activeSlide = props.slides[props.activeSlideIndex] || props.slides[0];
+  const [isLifecycleOpen, setIsLifecycleOpen] = useState(false);
+  const isLifecycleActive = !props.isDeckTab && isLifecycleOpen;
+
+  useEffect(() => {
+    if (props.isDeckTab) setIsLifecycleOpen(false);
+  }, [props.isDeckTab]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onOpenLifecycle = () => setIsLifecycleOpen(true);
+    window.addEventListener("cowok:open-lifecycle-tab", onOpenLifecycle);
+    return () => window.removeEventListener("cowok:open-lifecycle-tab", onOpenLifecycle);
+  }, []);
+
+  const handleSetToolLens = (lens: "userflow" | "slide-cms") => {
+    setIsLifecycleOpen(false);
+    props.onSetLens(lens);
+  };
+
   return (
     <div id="structureSubPane" className="canvas-structure-left-pane" aria-label={t("canvas.structurePane", "Khung Cấu trúc Userflow & Slide CMS")} style={{ width: props.isRightPreviewHidden ? "100%" : `${props.widthPercent}%`, minWidth: MIN_STRUCTURE_PANE_WIDTH_PX, height: "100%", display: "flex", flexDirection: "column", backgroundColor: "var(--bg-canvas)", overflow: "hidden", position: "relative" }}>
-      <StructurePaneHeader structureLens={props.structureLens} isDeckTab={props.isDeckTab} onSetLens={props.onSetLens} isRightPreviewHidden={props.isRightPreviewHidden} onToggleRightPreviewHidden={props.onToggleRightPreviewHidden} />
+      <StructurePaneHeader structureLens={props.structureLens} isDeckTab={props.isDeckTab} isLifecycleActive={isLifecycleActive} onSelectLifecycle={() => setIsLifecycleOpen(true)} onSetLens={handleSetToolLens} isRightPreviewHidden={props.isRightPreviewHidden} onToggleRightPreviewHidden={props.onToggleRightPreviewHidden} />
       {props.isWalkthroughActive && (
         <div data-testid="walkthrough-dag-sync-banner" style={{ padding: "5px 10px", backgroundColor: "var(--bg-selected)", borderBottom: "1px solid var(--action-primary)", color: "var(--action-primary)", fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD, display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
           <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
@@ -356,10 +390,12 @@ export const CompanionStructureLeftPane: React.FC<{
         </div>
       )}
       <div style={{ flex: 1, position: "relative", overflow: "hidden" }}>
-        {props.structureLens === "userflow" && (
+        {!isLifecycleActive && props.structureLens === "userflow" && Boolean(props.conflictState) && (
           <DraftDeployBanner floatingOnCanvas isDraftDirty={props.isDraftDirty} orphanCount={props.orphanCount} conflictState={props.conflictState} onDeployDraft={props.onDeployDraft} onDiscardDraft={props.onDiscardDraft} onResolveConflict={props.onResolveConflict} />
         )}
-        {props.structureLens === "userflow" ? props.children : (
+        {isLifecycleActive ? (
+          <ProjectLifecyclePane onSwitchToolLens={handleSetToolLens} />
+        ) : props.structureLens === "userflow" ? props.children : (
           <SlideCmsStudioBody
             structureLens={props.structureLens}
             isDeckTab={props.isDeckTab}

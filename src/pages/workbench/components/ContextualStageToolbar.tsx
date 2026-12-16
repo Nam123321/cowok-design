@@ -246,12 +246,9 @@ const TournamentLauncherButton: React.FC<{
 };
 
 const StageMoreToolsMenu: React.FC<{
-  activeTournamentRunCount: number;
-  onOpenTournament?: () => void;
   onOpenCertification?: () => void;
-}> = ({ activeTournamentRunCount, onOpenTournament, onOpenCertification }) => {
-  const { t, locale } = useTranslation();
-  const { formatNumber } = useFormatter({ locale });
+}> = ({ onOpenCertification }) => {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState({ top: 42, right: 16 });
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -275,8 +272,6 @@ const StageMoreToolsMenu: React.FC<{
     };
   }, [open]);
 
-  if (!onOpenTournament && !onOpenCertification) return null;
-
   const label = t("workbench.moreStageTools", "Thêm công cụ");
   const handleToggle = () => {
     if (!open && triggerRef.current && typeof window !== "undefined") {
@@ -287,6 +282,13 @@ const StageMoreToolsMenu: React.FC<{
       });
     }
     setOpen((prev) => !prev);
+  };
+
+  const handleOpenHiddenSpecs = () => {
+    setOpen(false);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("cowok:open-hidden-specs"));
+    }
   };
 
   return (
@@ -308,11 +310,6 @@ const StageMoreToolsMenu: React.FC<{
         }}
       >
         <BrandIcon name="more-horizontal" size={ICON_SIZE_MD} strokeWidth={ICON_STROKE} color="currentColor" />
-        {activeTournamentRunCount > 0 && (
-          <span data-testid="tournament-active-run-badge" style={RUN_COUNT_PILL_STYLE}>
-            {formatNumber(activeTournamentRunCount)}
-          </span>
-        )}
       </button>
       {open && (
         <div
@@ -335,14 +332,17 @@ const StageMoreToolsMenu: React.FC<{
             gap: "4px",
           }}
         >
-          {onOpenTournament && (
-            <TournamentLauncherButton
-              fullWidth
-              label={t("tournament.navButton", "Đấu trường Thiết kế")}
-              activeRunCount={activeTournamentRunCount}
-              onClick={() => { setOpen(false); onOpenTournament(); }}
-            />
-          )}
+          <button
+            type="button"
+            data-testid="nav-hidden-specs-btn"
+            aria-label={t("sketchPolish.hiddenSpecsShort", "Đặc tả dự án")}
+            title={t("sketchPolish.hiddenSpecsShort", "Đặc tả dự án")}
+            onClick={handleOpenHiddenSpecs}
+            style={{ ...ACTION_BTN_STYLE, width: "100%", justifyContent: "flex-start" }}
+          >
+            <BrandIcon name="wiki" size={ICON_SIZE_SM} strokeWidth={ICON_STROKE} color="currentColor" />
+            <span>{t("sketchPolish.hiddenSpecsShort", "Đặc tả dự án")}</span>
+          </button>
           {onOpenCertification && (
             <CertificationLauncherButton
               fullWidth
@@ -443,16 +443,12 @@ export const ContextualStageToolbar: React.FC<ContextualStageToolbarProps> = ({
     <StageToolbarFrame
       tabKind={tabKind}
       variant={variant}
-      leftSlot={<SsotToolbarStrip projectId={projectId} />}
+      leftSlot={variant === "inline" ? null : <SsotToolbarStrip projectId={projectId} />}
       rightSlot={
         <>
           {onOpenVisualQc && <VisualQcTriggerButton label={t("visualQc.navReadinessPill", "Kiểm định QC")} onClick={onOpenVisualQc} />}
           {variant === "inline" ? (
-            <StageMoreToolsMenu
-              activeTournamentRunCount={activeTournamentRunCount}
-              onOpenTournament={onOpenTournament}
-              onOpenCertification={onOpenCertification}
-            />
+            <StageMoreToolsMenu onOpenCertification={onOpenCertification} />
           ) : (
             <>
               {onOpenTournament && <TournamentLauncherButton label={t("tournament.navButton", "Đấu trường Thiết kế")} activeRunCount={activeTournamentRunCount} onClick={onOpenTournament} />}

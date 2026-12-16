@@ -7,6 +7,7 @@ import {
   generateEpochNonce,
   prepareHtmlForApplyBridge,
   wrapUserHtmlSrcDoc,
+  type IsolatedPreviewThemeMode,
   type SandboxSubStateLabels,
 } from "../utils/html-sandbox-wrapper";
 import type { FixtureVariant } from "../../../lib/validations/screen-fixture";
@@ -50,6 +51,8 @@ export interface SandboxedBridgeParams extends BridgeCallbackParams {
   /** Priority slide IDs pinned inside `POOL_MAX_SLOTS = 5` (e.g., audience active, presenter active, presenter next) */
   pinnedSlideIds?: string[];
   subStateLabels?: SandboxSubStateLabels;
+  isolatedThemeMode?: IsolatedPreviewThemeMode;
+  activeFixtureJson?: string;
   onLiveStateChipsChange?: (chips: LiveStageStateChip[]) => void;
 }
 
@@ -61,9 +64,11 @@ function useKeepAlivePoolState(opts: {
   committedSlideCacheKey?: string;
   pinnedSlideIds?: string[];
   activeSubState: FixtureVariant;
+  activeFixtureJson?: string;
   subStateLabels?: SandboxSubStateLabels;
+  isolatedThemeMode?: IsolatedPreviewThemeMode;
 }) {
-  const { projectId, nodeId, rawHtml, structureLens, committedSlideCacheKey, pinnedSlideIds, activeSubState, subStateLabels } = opts;
+  const { projectId, nodeId, rawHtml, structureLens, committedSlideCacheKey, pinnedSlideIds, activeSubState, activeFixtureJson, subStateLabels, isolatedThemeMode = "neutral-light" } = opts;
   const resolvedSha256 = computeArtifactSha256Sync(rawHtml);
   const [slots, setSlots] = useState<IframeKeepAliveSlot[]>([]);
   const [activeSlotKey, setActiveSlotKey] = useState<string>("");
@@ -72,27 +77,27 @@ function useKeepAlivePoolState(opts: {
   slotsRef.current = slots;
 
   const stableCacheSeed = committedSlideCacheKey || (structureLens === "slide-cms" ? "slide-live-stable" : resolvedSha256);
-  const targetCacheKey = `${projectId}::${nodeId}::${stableCacheSeed}`;
+  const targetCacheKey = `${projectId}::${nodeId}::${stableCacheSeed}::${isolatedThemeMode}`;
 
   useEffect(() => {
     const existing = slotsRef.current.find((s) => s.cacheKey === targetCacheKey);
     if (existing) { existing.lastUsedAt = Date.now(); setActiveSlotKey(targetCacheKey); return; }
     const nextSlots = evictOldestSlotIfFull(slotsRef.current, pinnedSlideIds);
-    nextSlots.push(createKeepAliveSlot({ cacheKey: targetCacheKey, projectId, nodeId, artifactSha256: resolvedSha256, rawHtml, subStateLabels }));
+    nextSlots.push(createKeepAliveSlot({ cacheKey: targetCacheKey, projectId, nodeId, artifactSha256: resolvedSha256, rawHtml, subStateLabels, isolatedThemeMode }));
     setSlots(nextSlots);
     setActiveSlotKey(targetCacheKey);
-  }, [nodeId, pinnedSlideIds, projectId, rawHtml, resolvedSha256, subStateLabels, targetCacheKey]);
+  }, [isolatedThemeMode, nodeId, pinnedSlideIds, projectId, rawHtml, resolvedSha256, subStateLabels, targetCacheKey]);
 
   const activeSlot = slots.find((s) => s.cacheKey === activeSlotKey) || slots[0] || null;
   const activeSlotIdRef = useRef<string | null>(null);
   activeSlotIdRef.current = activeSlot?.slotId ?? null;
   useEffect(() => {
-    if (!activeSlot?.port1) return;
+    if (!activeSlot?.port1 || !activeSlot.isPortVerified) return;
     activeSlot.port1.postMessage({
       type: "FLOW_PREVIEW_HYDRATE", epoch: activeSlot.epoch, bootSecret: activeSlot.bootSecret,
-      channelSecret: activeSlot.channelSecret, variant: activeSubState, artifactSha256: activeSlot.artifactSha256, seq: ++seqRef.current,
+      channelSecret: activeSlot.channelSecret, variant: activeSubState, fixtureJson: activeFixtureJson, artifactSha256: activeSlot.artifactSha256, seq: ++seqRef.current,
     });
-  }, [activeSlot?.artifactSha256, activeSlot?.bootSecret, activeSlot?.channelSecret, activeSlot?.epoch, activeSlot?.port1, activeSubState]);
+  }, [activeFixtureJson, activeSlot?.artifactSha256, activeSlot?.bootSecret, activeSlot?.channelSecret, activeSlot?.epoch, activeSlot?.isPortVerified, activeSlot?.port1, activeSubState]);
 
   useEffect(() => () => { slotsRef.current.forEach((s) => s.port1?.close()); }, []);
   return { resolvedSha256, slots, setSlots, slotsRef, seqRef, activeSlot, activeSlotIdRef };
@@ -100,6 +105,7 @@ function useKeepAlivePoolState(opts: {
 
 function advanceSlotBootstrapRetry(
   slot: IframeKeepAliveSlot,
+  isDeckProtocol: boolean,
   setProtocolError: React.Dispatch<React.SetStateAction<string | null>>,
   setSlots: React.Dispatch<React.SetStateAction<IframeKeepAliveSlot[]>>
 ): void {
@@ -119,11 +125,14 @@ function advanceSlotBootstrapRetry(
       scriptNonce: slot.scriptNonce,
       artifactSha256: slot.artifactSha256,
       subStateLabels: slot.subStateLabels,
+      isolatedThemeMode: slot.isolatedThemeMode,
     });
     slot.protocolStatus = "BOOTSTRAPPING";
   } else {
     slot.protocolStatus = "PROTOCOL_FAILED";
-    setProtocolError("E_DECK_PROTOCOL_INVALID");
+    if (isDeckProtocol) {
+      setProtocolError("E_DECK_PROTOCOL_INVALID");
+    }
   }
   setSlots((prev) => [...prev]);
 }
@@ -211,7 +220,7 @@ function useSlotBootstrapHandshake(opts: {
     };
     iframeEl.contentWindow.postMessage({ type: "INIT_PORT", epoch: slot.epoch, bootSecret: slot.bootSecret, channelSecret: slot.channelSecret, artifactSha256: slot.artifactSha256, seq: ++seqRef.current }, "*", [channel.port2]);
     slot.port1 = channel.port1;
-    setSlotRetryTimer(slot.slotId, () => advanceSlotBootstrapRetry(slot, setProtocolError, setSlots));
+    setSlotRetryTimer(slot.slotId, () => advanceSlotBootstrapRetry(slot, latestParamsRef.current.structureLens === "slide-cms", setProtocolError, setSlots));
     refreshSlots();
   }, [activeSlotIdRef, clearSlotRetryTimer, latestParamsRef, nodeLabel, outboundQueueRef, seqRef, setProtocolError, setSlotRetryTimer, setSlots]);
 
@@ -249,7 +258,12 @@ function useBridgePatchAndStateActions(postToPort: (payload: Record<string, unkn
       postToPort({ type: "SET_REDUCED_MOTION", reducedMotion }),
     [postToPort]
   );
-  return { postPatchByFfId, postDensityScale, postActivateLiveState, postReducedMotion };
+  const postSteeringChip = useCallback(
+    (chipId: string | null) =>
+      postToPort({ type: "APPLY_STEERING_CHIP", chipId }),
+    [postToPort]
+  );
+  return { postPatchByFfId, postDensityScale, postActivateLiveState, postReducedMotion, postSteeringChip };
 }
 
 function useBridgePostActions(
@@ -290,12 +304,17 @@ export function useSandboxedIframeBridge(params: SandboxedBridgeParams) {
   const pool = useKeepAlivePoolState({
     projectId, nodeId, rawHtml: params.rawHtml, structureLens: params.structureLens,
     committedSlideCacheKey: params.committedSlideCacheKey, pinnedSlideIds: params.pinnedSlideIds,
-    activeSubState: params.activeSubState, subStateLabels: params.subStateLabels,
+    activeSubState: params.activeSubState, activeFixtureJson: params.activeFixtureJson, subStateLabels: params.subStateLabels,
+    isolatedThemeMode: params.isolatedThemeMode,
   });
   const { activeSlot, activeSlotIdRef, resolvedSha256, slots, setSlots, slotsRef, seqRef } = pool;
   const outboundQueueRef = useRef<Array<Record<string, unknown>>>([]);
   const [protocolError, setProtocolError] = useState<string | null>(null);
   const sendInitPortToSlot = useSlotBootstrapHandshake({ nodeLabel, slotsRef, activeSlotIdRef, latestParamsRef, outboundQueueRef, seqRef, setSlots, setProtocolError });
+  const targetSlotKey = activeSlot?.cacheKey ?? "";
+  useEffect(() => {
+    setProtocolError(null);
+  }, [params.structureLens, targetSlotKey]);
 
   const handleSlotIframeLoad = useCallback((slotId: string, iframeEl: HTMLIFrameElement | null) => {
     const slot = iframeEl ? slotsRef.current.find((s) => s.slotId === slotId) : undefined;

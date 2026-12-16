@@ -8,8 +8,11 @@ import { apiDecision } from "@/api/decision";
 import { apiWorkbenchSettings } from "@/api/workbench-settings";
 import { DecisionEngineOnboardingCard } from "@/features/chat-vault/DecisionEngineOnboardingCard";
 import { ModelVisibilitySelector } from "@/components/workbench/ModelVisibilitySelector";
+import { collectSelectableModels } from "@/hooks/useDoctorProvidersUsage";
+import { setGlobalLocale } from "@/hooks/useTranslation";
 import { useAgentChatConversation } from "@/pages/workbench/hooks/useAgentChatConversation";
 import { OnboardingWizardModal } from "../OnboardingWizardModal";
+import { SettingsApiBentoPanel } from "../SettingsApiBentoPanel";
 import { SettingsGeneralModelsPane } from "../SettingsGeneralModelsPane";
 import { SettingsProviderQuotaPanel } from "../SettingsProviderQuotaPanel";
 
@@ -223,9 +226,10 @@ describe("Story 16.2: Unified 3-Group Provider Frame, 2-Tab Decision Engine Setu
     expect(screen.getAllByTestId("llm-provider-logo-typesafe").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByTestId("llm-provider-logo-google").length).toBeGreaterThanOrEqual(1);
 
-    // Story 16.2 fix: While Local-Only Offline is selected, 2-Tab API Key panel MUST NOT be shown
+    // Story 16.2 fix: While Local-Only Offline is selected, 2-Tab API Key panel and redundant local-only box/lock checkbox MUST NOT be shown
     expect(screen.queryByTestId("decision-engine-2tab-panel")).toBeNull();
-    expect(screen.getByTestId("decision-engine-local-only-panel")).toBeTruthy();
+    expect(screen.queryByTestId("decision-engine-local-only-panel")).toBeNull();
+    expect(screen.queryByTestId("enterprise-local-only-toggle")).toBeNull();
 
     // Selecting Google Decision Engine reveals the cleanly wrapped 2-Tab panel + localized tabs
     fireEvent.click(screen.getByTestId("decision-model-google-btn"));
@@ -255,18 +259,21 @@ describe("Story 16.2: Unified 3-Group Provider Frame, 2-Tab Decision Engine Setu
       })
     );
 
-    // Advance to Step 4 and verify canonical optional packs are NOT pre-checked
+    // Advance to Step 4 and verify built-in counts & opt-in optional packs are NOT pre-checked
     fireEvent.click(screen.getByText(/Tiếp tục/i));
     fireEvent.click(screen.getByText(/Tiếp tục/i));
     fireEvent.click(screen.getByText(/Tiếp tục/i));
-    const hyperframesBox = screen
-      .getByTestId("onboarding-pack-motion-hyperframes")
+    const ecoSection = screen.getByTestId("onboarding-optional-ecosystem-repos");
+    expect(ecoSection.textContent).toContain("23 Lessons");
+    expect(ecoSection.textContent).toContain("24 Skills");
+    const r3fBox = screen
+      .getByTestId("onboarding-pack-react-three-fiber-3d")
       .querySelector("input") as HTMLInputElement;
-    const infographicBox = screen
-      .getByTestId("onboarding-pack-diagram-infographic")
+    const mcpBox = screen
+      .getByTestId("onboarding-pack-auto-install-host-mcp")
       .querySelector("input") as HTMLInputElement;
-    expect(hyperframesBox.checked).toBe(false);
-    expect(infographicBox.checked).toBe(false);
+    expect(r3fBox.checked).toBe(false);
+    expect(mcpBox.checked).toBe(false);
   });
 
   it("verifies and vaults Decision Engine API key in Tab 1 and persists third_party_allowed", async () => {
@@ -371,9 +378,12 @@ describe("Story 16.2: Unified 3-Group Provider Frame, 2-Tab Decision Engine Setu
       })
     );
 
-    // Expand BYOK Bento and verify logos + ManualOnly / opt-in cross-provider toggle defaults OFF
+    // Expand BYOK Bento and verify logos + plain-language failover toggle defaults OFF without jargon
     fireEvent.click(screen.getByTestId("toggle-api-bento-btn"));
-    expect(screen.getByTestId("api-bento-panel").textContent).toContain("ManualOnly");
+    const bentoText = screen.getByTestId("api-bento-panel").textContent || "";
+    expect(bentoText).not.toContain("ManualOnly");
+    expect(bentoText).not.toContain("0o600");
+    expect(bentoText).toContain("Tự chuyển sang nhà cung cấp khác");
     expect(screen.getAllByTestId("llm-provider-logo-openrouter").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByTestId("llm-provider-logo-deepseek").length).toBeGreaterThanOrEqual(1);
     const failoverToggle = screen.getByTestId(
@@ -805,6 +815,8 @@ describe("Story 16.2: Unified 3-Group Provider Frame, 2-Tab Decision Engine Setu
     expect(onRename).toHaveBeenCalledWith("codex-1", "Work Codex Pro");
 
     fireEvent.click(screen.getByTestId("quota-account-disconnect-codex-2"));
+    expect(onDisconnect).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("quota-account-disconnect-confirm-codex-2"));
     expect(onDisconnect).toHaveBeenCalledWith("codex-2");
   });
 
@@ -875,5 +887,313 @@ describe("Story 16.2: Unified 3-Group Provider Frame, 2-Tab Decision Engine Setu
     expect(claudeGroup.style.flexShrink).toBe("0");
     expect(screen.getByTestId("llm-provider-logo-anthropic")).toBeTruthy();
     expect(screen.getByTestId("llm-provider-logo-github-copilot")).toBeTruthy();
+  });
+
+  it("executes atomic keep-latest and clear-all batch callbacks with localized Vietnamese labels (no Collapse all / effort leak)", async () => {
+    setGlobalLocale("vi-VN");
+    const onBatchUpdates = vi.fn();
+    const geminiModels = Array.from({ length: 8 }, (_, idx) => ({
+      id: idx < 6 ? `gemini:gemini-4-m${idx}` : `gemini:gemini-2.0-old-${idx}`,
+      label: idx < 6 ? `Gemini 4 Model ${idx}` : `Gemini 2.0 Old ${idx}`,
+      providerId: "gemini",
+      providerName: "Google Gemini API",
+      complianceLane: "byok_api" as const,
+      ready: true,
+      recommended: idx === 0,
+      supportedEfforts: ["low", "medium", "high"],
+    }));
+    const models = [
+      ...geminiModels,
+      {
+        id: "openai:gpt-5.6-sol",
+        label: "GPT-5.6 Sol",
+        providerId: "openai",
+        providerName: "OpenAI API",
+        complianceLane: "byok_api" as const,
+        ready: true,
+        recommended: true,
+        supportedEfforts: ["medium"],
+      },
+    ];
+
+    render(
+      <ModelVisibilitySelector
+        models={models}
+        disabledIds={new Set()}
+        onToggleModel={vi.fn()}
+        onBatchUpdates={onBatchUpdates}
+        testIdPrefix="batch-models"
+      />
+    );
+
+    const toggleAllBtn = screen.getByTestId("batch-models-toggle-all-groups");
+    expect(toggleAllBtn.textContent).toBe("Thu gọn tất cả");
+    expect(screen.queryByText(/Collapse all/i)).toBeNull();
+    expect(screen.getAllByText(/mức suy luận/).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByTestId("batch-models-clear-all-google-gemini-api"));
+    expect(onBatchUpdates).toHaveBeenCalledTimes(1);
+    expect(onBatchUpdates.mock.calls[0][0]).toHaveLength(8);
+    expect(onBatchUpdates.mock.calls[0][0].every((x: { enabled: boolean }) => x.enabled === false)).toBe(true);
+
+    onBatchUpdates.mockClear();
+    fireEvent.click(screen.getByTestId("batch-models-keep-modern-google-gemini-api"));
+    expect(onBatchUpdates).toHaveBeenCalledTimes(1);
+    const keepCall = onBatchUpdates.mock.calls[0][0];
+    expect(keepCall.filter((x: { enabled: boolean }) => x.enabled)).toHaveLength(6);
+    expect(keepCall.filter((x: { enabled: boolean }) => !x.enabled)).toHaveLength(2);
+  });
+
+  it("renders Saved API Keys management list with active/inactive toggle and delete confirm in SettingsApiBentoPanel", () => {
+    const onToggleVaultKey = vi.fn();
+    const onDeleteVaultKey = vi.fn();
+    const savedKey = {
+      id: "key-gem-1",
+      providerId: "gemini",
+      keyHint: "AIza••••••••abcd",
+      vaultRef: "vault://vault_0600/local-default/gemini",
+      vaultMode: "vault_0600",
+      status: "configured",
+      enabled: true,
+      createdAt: "2026-12-14T00:00:00Z",
+      updatedAt: "2026-12-14T00:00:00Z",
+    };
+
+    render(
+      <SettingsApiBentoPanel
+        ephemeralApiKeys={{ gemini: "", claude: "", openai: "", byosToken: "" }}
+        onEphemeralKeyChange={vi.fn()}
+        byosEndpoint=""
+        onByosEndpointChange={vi.fn()}
+        showKeys={false}
+        onToggleShowKeys={vi.fn()}
+        verifyStates={{}}
+        onVerifyProvider={vi.fn()}
+        byokCooldowns={[]}
+        savedVaultKeys={[savedKey]}
+        onToggleVaultKey={onToggleVaultKey}
+        onDeleteVaultKey={onDeleteVaultKey}
+      />
+    );
+
+    expect(screen.getByTestId("saved-vault-keys-section")).toBeTruthy();
+    expect(screen.getByTestId("vault-key-status-gemini").textContent).toBe("Đang bật");
+    fireEvent.click(screen.getByTestId("vault-key-toggle-gemini"));
+    expect(onToggleVaultKey).toHaveBeenCalledWith(savedKey, false);
+
+    fireEvent.click(screen.getByTestId("vault-key-delete-gemini"));
+    fireEvent.click(screen.getByTestId("vault-key-delete-confirm-gemini"));
+    expect(onDeleteVaultKey).toHaveBeenCalledWith(savedKey);
+  });
+
+  it("unifies disabled registry models under connected providerName and keeps 6 modern models even when legacy models precede them", () => {
+    const unified = collectSelectableModels(
+      [],
+      [
+        {
+          id: "byok-gemini",
+          name: "Google Gemini API",
+          providerGroup: "gemini",
+          status: "ready",
+          ok: true,
+          checkedAt: new Date().toISOString(),
+          checkedAtEpochMs: Date.now(),
+          complianceLane: "byok_api",
+          models: [{ id: "gemini:gemini-4-argon", label: "Gemini 4 Argon", providerId: "gemini", recommended: true, supportedEfforts: [] }],
+        },
+      ],
+      [
+        { id: "gemini:gemini-2.0-flash", label: "Gemini 2.0 Flash", providerId: "gemini", recommended: false, supportedEfforts: [] },
+        { id: "gemini:gemini-2.5-flash", label: "Gemini 2.5 Flash", providerId: "gemini", recommended: false, supportedEfforts: [] },
+        { id: "gemini:gemini-2.5-pro", label: "Gemini 2.5 Pro", providerId: "gemini", recommended: true, supportedEfforts: [] },
+        { id: "gemini:gemini-3.7-flash", label: "Gemini 3.7 Flash", providerId: "gemini", recommended: false, supportedEfforts: [] },
+        { id: "gemini:gemini-3.8-flash", label: "Gemini 3.8 Flash", providerId: "gemini", recommended: false, supportedEfforts: [] },
+        { id: "gemini:gemini-4-argon", label: "Gemini 4 Argon", providerId: "gemini", recommended: true, supportedEfforts: [] },
+        { id: "gemini:gemini-4-carbon", label: "Gemini 4 Carbon", providerId: "gemini", recommended: false, supportedEfforts: [] },
+        { id: "gemini:gemini-4-hydrogen", label: "Gemini 4 Hydrogen", providerId: "gemini", recommended: false, supportedEfforts: [] },
+        { id: "gemini:gemini-4-neon", label: "Gemini 4 Neon", providerId: "gemini", recommended: false, supportedEfforts: [] },
+      ],
+      new Set(["gemini:gemini-2.0-flash"]),
+      { includeDisabled: true }
+    );
+    expect(unified).toHaveLength(9);
+    expect(new Set(unified.map((m) => m.providerName))).toEqual(new Set(["Google Gemini API"]));
+
+    const onBatchUpdates = vi.fn();
+    render(
+      <ModelVisibilitySelector
+        models={unified}
+        disabledIds={new Set()}
+        onToggleModel={vi.fn()}
+        onBatchUpdates={onBatchUpdates}
+        testIdPrefix="unified-keep"
+      />
+    );
+    fireEvent.click(screen.getByTestId("unified-keep-keep-modern-google-gemini-api"));
+    const call = onBatchUpdates.mock.calls[0][0] as Array<{ model: { id: string }; enabled: boolean }>;
+    expect(call.filter((c) => c.enabled)).toHaveLength(6);
+    expect(call.find((c) => c.model.id === "gemini:gemini-2.5-pro")?.enabled).toBe(false);
+    expect(call.find((c) => c.model.id === "gemini:gemini-4-neon")?.enabled).toBe(true);
+  });
+
+  it("keeps gemini_decision_1 excluded from Section 2 while managing Section 2 Gemini multi-keys with icon tooltips", async () => {
+    const onSwitchVaultKey = vi.fn();
+    const onVerifyProvider = vi.fn().mockResolvedValue(true);
+    const isolatedDecKey = {
+      id: "key-dec-1",
+      providerId: "gemini_decision_1",
+      keyHint: "AIza••••••••dec1",
+      vaultRef: "vault://vault_0600/local-default/gemini_decision_1",
+      vaultMode: "vault_0600",
+      status: "configured",
+      enabled: true,
+      createdAt: "2026-12-14T00:00:00Z",
+      updatedAt: "2026-12-14T00:00:00Z",
+    };
+    const primaryGemKey = {
+      id: "key-gem-1",
+      providerId: "gemini",
+      keyHint: "AIza••••••••gem1",
+      vaultRef: "vault://vault_0600/local-default/gemini",
+      vaultMode: "vault_0600",
+      status: "configured",
+      enabled: true,
+      createdAt: "2026-12-14T00:00:00Z",
+      updatedAt: "2026-12-14T00:00:00Z",
+    };
+    const workKey = {
+      id: "key-work-2",
+      providerId: "gemini::work",
+      keyHint: "AIza••••••••wrk2",
+      vaultRef: "vault://vault_0600/local-default/gemini::work",
+      vaultMode: "vault_0600",
+      status: "inactive",
+      enabled: false,
+      createdAt: "2026-12-14T00:00:00Z",
+      updatedAt: "2026-12-14T00:00:00Z",
+    };
+
+    render(
+      <SettingsApiBentoPanel
+        ephemeralApiKeys={{ gemini: "AIzaSyNewThirdKey", claude: "", openai: "", byosToken: "" }}
+        onEphemeralKeyChange={vi.fn()}
+        byosEndpoint=""
+        onByosEndpointChange={vi.fn()}
+        showKeys={false}
+        onToggleShowKeys={vi.fn()}
+        verifyStates={{}}
+        onVerifyProvider={onVerifyProvider}
+        byokCooldowns={[]}
+        savedVaultKeys={[isolatedDecKey, primaryGemKey, workKey]}
+        onToggleVaultKey={vi.fn()}
+        onSwitchVaultKey={onSwitchVaultKey}
+        onDeleteVaultKey={vi.fn()}
+      />
+    );
+
+    const editor = screen.getByTestId("api-editor-gemini");
+    expect(editor.textContent).not.toContain("Decision Engine");
+    expect(editor.textContent).toContain("AIza••••••••gem1");
+    expect(editor.textContent).toContain("Work");
+
+    const switchBtn = screen.getByTestId("vault-key-switch-key-work-2");
+    expect(switchBtn.getAttribute("title")).toBeTruthy();
+    fireEvent.click(switchBtn);
+    expect(onSwitchVaultKey).toHaveBeenCalledWith(workKey);
+
+    const addBtn = screen.getByTestId("api-add-another-key-btn-gemini");
+    expect(addBtn.getAttribute("title")).toBeTruthy();
+    fireEvent.click(addBtn);
+    fireEvent.change(screen.getByTestId("api-bento-label-input"), { target: { value: "Backup" } });
+    const verifyBtn = screen.getByTestId("verify-api-btn-gemini");
+    expect(verifyBtn.getAttribute("title")).toBeTruthy();
+    fireEvent.click(verifyBtn);
+    await waitFor(() =>
+      expect(onVerifyProvider).toHaveBeenCalledWith("gemini", "AIzaSyNewThirdKey", undefined, "Backup")
+    );
+  });
+
+  it("provides inline BYOS Primary CLI toggle plus Switch, Rename, and 2-step Disconnect actions in Section 1", async () => {
+    const onToggleConnect = vi.fn();
+    const onRename = vi.fn().mockResolvedValue(undefined);
+    const onDisconnect = vi.fn().mockResolvedValue(undefined);
+
+    const readyAgy = {
+      id: "agy",
+      name: "Google Antigravity CLI",
+      command: "agy",
+      installed: true,
+      authenticated: true,
+      status: "ready" as const,
+      latencyMs: 12,
+      accountLabel: "namtrongnguyen11@gmail.com",
+      models: [],
+    };
+    const { SettingsDetectedProvidersPanel } = await import("../SettingsDetectedProvidersPanel");
+    const { rerender } = render(
+      <SettingsDetectedProvidersPanel
+        readyTools={[readyAgy]}
+        setupTools={[]}
+        moreTools={[]}
+        connectedIds={["agy"]}
+        loading={false}
+        probingId={null}
+        onToggleConnect={onToggleConnect}
+        onRecheckAll={vi.fn()}
+        onProbeTool={vi.fn()}
+        byosAccounts={[]}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId("byos-1click-setup-agy"));
+    expect(screen.getByTestId("byos-primary-account-row-agy")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("byos-primary-toggle-agy"));
+    expect(onToggleConnect).toHaveBeenCalledWith(readyAgy);
+
+    const acc1 = {
+      id: "acc-1",
+      providerId: "agy" as const,
+      accountLabel: "Personal AGY",
+      profileKey: "default",
+      profileIsolationMode: "ISOLATED_HOME" as const,
+      authMethod: "browser_oauth",
+      isActive: true,
+      switchPolicy: "manual_only" as const,
+      createdAt: "2026-12-14T00:00:00Z",
+      updatedAt: "2026-12-14T00:00:00Z",
+    };
+    const acc2 = {
+      ...acc1,
+      id: "acc-2",
+      accountLabel: "Work AGY",
+      profileKey: "work",
+      isActive: false,
+    };
+
+    rerender(
+      <SettingsDetectedProvidersPanel
+        readyTools={[readyAgy]}
+        setupTools={[]}
+        moreTools={[]}
+        connectedIds={["agy"]}
+        loading={false}
+        probingId={null}
+        onToggleConnect={onToggleConnect}
+        onRecheckAll={vi.fn()}
+        onProbeTool={vi.fn()}
+        byosAccounts={[acc1, acc2]}
+        onRenameByosAccount={onRename}
+        onDisconnectByosAccount={onDisconnect}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId("byos-account-edit-acc-2"));
+    fireEvent.change(screen.getByTestId("byos-account-rename-input-acc-2"), { target: { value: "Studio AGY" } });
+    fireEvent.click(screen.getByTestId("byos-account-save-acc-2"));
+    await waitFor(() => expect(onRename).toHaveBeenCalledWith("acc-2", "Studio AGY"));
+
+    fireEvent.click(screen.getByTestId("byos-account-disconnect-acc-2"));
+    fireEvent.click(screen.getByTestId("byos-account-disconnect-confirm-acc-2"));
+    await waitFor(() => expect(onDisconnect).toHaveBeenCalledWith("acc-2"));
   });
 });

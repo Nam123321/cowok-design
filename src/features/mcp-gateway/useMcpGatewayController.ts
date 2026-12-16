@@ -33,7 +33,6 @@ export interface McpGatewayControllerState {
 }
 
 const DEFAULT_ACTIVITY_LIMIT = 50;
-const SHA_FEEDBACK_LEN = 10;
 
 function formatErr(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
@@ -63,9 +62,8 @@ function useInstallHostAction(deps: ActionDeps, setBusyHostId: (v: McpHostId | n
       try {
         const res = await apiMcpGateway.installOrRollbackHost({ hostId, action: "install" });
         setFeedback(
-          interpolate(t("mcpGateway.installSuccess", "Installed into {{host}} (backup {{sha}})"), {
+          interpolate(t("mcpGateway.installSuccessClean", "Đã kết nối với {{host}}."), {
             host: res.displayName,
-            sha: res.beforeSha256.slice(0, SHA_FEEDBACK_LEN),
           })
         );
         await refresh();
@@ -97,7 +95,7 @@ function useRollbackHostAction(deps: ActionDeps, setBusyHostId: (v: McpHostId | 
           ...(backupId ? { backupId } : {}),
         });
         setFeedback(
-          interpolate(t("mcpGateway.rollbackSuccess", "Rolled back {{host}} config cleanly"), {
+          interpolate(t("mcpGateway.rollbackSuccessClean", "Đã gỡ kết nối {{host}}."), {
             host: res.displayName,
           })
         );

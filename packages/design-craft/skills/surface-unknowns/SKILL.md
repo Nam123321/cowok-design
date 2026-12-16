@@ -35,3 +35,7 @@ Tag every discovered or missing product/UX fact and synchronize it into the 2-Ti
 Audit unknowns systematically across:
 - **Tier 1 (`.cowok-design/specs/`):** `PROJECT_CONTEXT.md` (`01_PRODUCT_BRIEF.md` — personas, Company Facts, Deliverable Index), `BRAND_IDENTITY.md` & `DESIGN_TOKENS.md` (`02_BRAND_IDENTITY.md`, `04_DESIGN_TOKENS.md` — `themeModes`, brand hues, assets), `PATTERN_LIBRARY.md` (`07_COMPONENT_REGISTRY.md` — `PROMOTED` w/ `applies_to` vs `COLLECTED` references).
 - **Tier 2 (`.cowok-design/deliverables/<kind>/<slug>/`):** `BLUEPRINT.md` (`03_UX_FLOW.md` — App DAG / Website Script / Deck Storyboard + `.docx` intake), `SURFACE_SPECS.md` (`05_SCREEN_SPECS.md`), `DATA_CONTRACT.md` (`06_DATA_CONTRACT.md` — mandatory for `app`, conditional for `deck`/`website`), `CRAFT_AND_INTERACTION.md` (`08_INTERACTION_STATES.md`), `QA_AND_BINDING.md` (`09_QA_ACCEPTANCE.md`).
+
+## Living Spec Sync Targets (2-Tier 4+5)
+- **Tier 1 (`PROJECT_CONTEXT.md`, `BRAND_IDENTITY.md`, `DESIGN_TOKENS.md`):** Provenance-tagged (`CONFIRMED | INFERRED | MISSING`) global DNA & brand locks.
+- **Tier 2 (`BLUEPRINT.md`, `SURFACE_SPECS.md`, `DATA_CONTRACT.md`):** Per-deliverable residual unknowns & Same-Kind `.docx` Ambiguity Gate choices.

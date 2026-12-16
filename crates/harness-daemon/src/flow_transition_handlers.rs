@@ -12,19 +12,26 @@ use flow_graph::{
 };
 
 use crate::daemon_auth::FlowPrincipal;
-use crate::flow_routes::{check_uuid, run_blocking, DeleteTransitionQuery};
+use crate::flow_routes::{check_uuid, run_blocking, DeleteTransitionQuery, SnapshotQuery};
 use crate::routes::DaemonAppState;
 
 pub(crate) async fn handle_list_transitions(
     State(state): State<DaemonAppState>,
     Extension(principal): Extension<FlowPrincipal>,
     AxumPath(id): AxumPath<String>,
+    Query(query): Query<SnapshotQuery>,
 ) -> Result<Json<Vec<FlowTransitionDto>>, Response> {
     let pid = check_uuid(&id, "project")?;
     let reg = state.registry.clone();
-    let out =
-        run_blocking(move || flow_graph::list_transitions(reg.pool(), &principal.tenant_id, &pid))
-            .await?;
+    let out = run_blocking(move || {
+        flow_graph::list_transitions_for_portal(
+            reg.pool(),
+            &principal.tenant_id,
+            &pid,
+            query.portal_key.as_deref(),
+        )
+    })
+    .await?;
     Ok(Json(out))
 }
 

@@ -202,7 +202,7 @@ pub struct BotFleetProvidersStatusData {
     pub checked_at: String,
 }
 
-fn extract_request_id(headers: &HeaderMap) -> String {
+pub(super) fn extract_request_id(headers: &HeaderMap) -> String {
     headers
         .get("x-correlation-id")
         .and_then(|v| v.to_str().ok())
@@ -212,7 +212,7 @@ fn extract_request_id(headers: &HeaderMap) -> String {
         .unwrap_or_else(|| Uuid::new_v4().to_string())
 }
 
-fn error_response(
+pub(super) fn error_response(
     status: StatusCode,
     code: &str,
     message: &str,
@@ -235,7 +235,7 @@ fn error_response(
         .into_response()
 }
 
-fn ok_response<T: Serialize>(data: T, request_id: String) -> Response {
+pub(super) fn ok_response<T: Serialize>(data: T, request_id: String) -> Response {
     (
         StatusCode::OK,
         Json(ApiSuccessEnvelope {
@@ -248,7 +248,7 @@ fn ok_response<T: Serialize>(data: T, request_id: String) -> Response {
 }
 
 /// Resolves authenticated principal and explicitly rejects non-superadmin legacy Bearer tokens (defense-in-depth C-01).
-fn resolve_principal<'a>(
+pub(super) fn resolve_principal<'a>(
     caller: Option<&'a VerifiedLegacyIngress>,
     principal_ext: Option<&'a FlowPrincipal>,
     headers: &HeaderMap,
@@ -280,7 +280,10 @@ fn resolve_principal<'a>(
     ))
 }
 
-fn require_write_role(principal: &FlowPrincipal, request_id: &str) -> Result<(), Response> {
+pub(super) fn require_write_role(
+    principal: &FlowPrincipal,
+    request_id: &str,
+) -> Result<(), Response> {
     if !matches!(
         principal.role.trim().to_ascii_lowercase().as_str(),
         "editor" | "admin" | "owner"
@@ -297,7 +300,7 @@ fn require_write_role(principal: &FlowPrincipal, request_id: &str) -> Result<(),
     Ok(())
 }
 
-fn verify_project_access(
+pub(super) fn verify_project_access(
     state: &DaemonAppState,
     project_id: &str,
     headers: &HeaderMap,
@@ -492,8 +495,17 @@ fn ensure_standalone_project_access(
     Ok((tenant_id.to_string(), def_project_id))
 }
 
-fn credential_storage_key(raw: &str) -> String {
-    let low = raw.trim().to_ascii_lowercase();
+pub(crate) fn credential_storage_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some((base, label)) = trimmed.split_once("::") {
+        let base_key = credential_storage_key(base);
+        let clean_lbl = label.trim().to_ascii_lowercase();
+        if !clean_lbl.is_empty() {
+            return format!("{base_key}::{clean_lbl}");
+        }
+        return base_key;
+    }
+    let low = trimmed.to_ascii_lowercase();
     if matches!(
         low.as_str(),
         "gemini_decision_1" | "gemini-decision-1" | "google_ai_studio"
@@ -646,11 +658,15 @@ pub(crate) fn load_tenant_byok_credentials(
     let mut endpoints: BTreeMap<String, (Option<String>, Option<String>)> = BTreeMap::new();
     let mut configured_names: Vec<String> = Vec::new();
     let mut active_byos_labels: BTreeMap<String, String> = BTreeMap::new();
+    let mut active_settings_keys: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
+    let mut disabled_providers: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
     let now_ms = Utc::now().timestamp_millis();
 
     if let Ok(conn) = state.registry.pool().connection() {
         if let Ok(mut stmt) = conn.prepare(
-            "SELECT provider_id, endpoint_url, model_id, credential_ref
+            "SELECT provider_id, endpoint_url, model_id, credential_ref, status
              FROM agent_settings
              WHERE tenant_id = ?1",
         ) {
@@ -660,21 +676,37 @@ pub(crate) fn load_tenant_byok_credentials(
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
                 ))
             }) {
                 for row in rows.flatten() {
-                    let (pid, ep, model, cred_ref) = row;
+                    let (pid, ep, model, cred_ref, status) = row;
                     let storage_key = credential_storage_key(&pid);
                     let canon = canonical_provider_id(&storage_key);
                     if !CANONICAL_BYOK_PROVIDERS.contains(&canon.as_str()) {
                         continue;
                     }
+                    let is_inactive = matches!(
+                        status.trim().to_ascii_lowercase().as_str(),
+                        "inactive" | "disabled"
+                    );
+                    if is_inactive {
+                        disabled_providers.insert(storage_key);
+                        continue;
+                    }
+                    let runtime_key = if storage_key == "gemini_decision_1" {
+                        "gemini_decision_1".to_string()
+                    } else {
+                        canon.clone()
+                    };
                     let ep_opt = (!ep.trim().is_empty()).then(|| ep.trim().to_string());
                     let model_opt = (!model.trim().is_empty()).then(|| model.trim().to_string());
                     if !cred_ref.trim().is_empty() || (canon == "byos" && ep_opt.is_some()) {
-                        configured_names.push(storage_key.clone());
+                        configured_names.push(runtime_key.clone());
+                        active_settings_keys.insert(storage_key.clone());
                     }
-                    endpoints.insert(storage_key, (ep_opt, model_opt));
+                    endpoints.insert(storage_key, (ep_opt.clone(), model_opt.clone()));
+                    endpoints.entry(runtime_key).or_insert((ep_opt, model_opt));
                 }
             }
         }
@@ -713,16 +745,29 @@ pub(crate) fn load_tenant_byok_credentials(
     let mut dedup_creds: BTreeMap<String, ByokCredential> = BTreeMap::new();
     let scoped_prefix = format!("tenant::{}::", tenant_id.trim());
 
-    let resolve_vault_entry_key = |raw_provider: &str| -> Option<(String, bool)> {
+    let resolve_vault_entry_key = |raw_provider: &str| -> Option<(String, String, bool)> {
+        let storage_key = credential_storage_key(raw_provider);
+        let runtime_key = if storage_key == "gemini_decision_1" {
+            "gemini_decision_1".to_string()
+        } else {
+            canonical_provider_id(&storage_key)
+        };
         if let Some((base, acct)) = raw_provider.split_once("::") {
-            let storage_key = credential_storage_key(base);
-            let active_lbl = active_byos_labels.get(&storage_key)?;
-            if active_lbl.eq_ignore_ascii_case(acct.trim()) {
-                return Some((storage_key, true));
+            let base_key = credential_storage_key(base);
+            if let Some(active_lbl) = active_byos_labels.get(&base_key) {
+                if active_lbl.eq_ignore_ascii_case(acct.trim()) {
+                    return Some((storage_key, runtime_key, true));
+                }
+                return None;
+            }
+            if active_settings_keys.contains(&storage_key)
+                && !disabled_providers.contains(&storage_key)
+            {
+                return Some((storage_key, runtime_key, true));
             }
             return None;
         }
-        Some((credential_storage_key(raw_provider), false))
+        Some((storage_key, runtime_key, false))
     };
 
     // 1. Load encrypted 0o600 VaultStore secrets (strict allowlist only; zero internal ring/PAT leakage)
@@ -742,22 +787,29 @@ pub(crate) fn load_tenant_byok_credentials(
             let Some(raw_provider) = provider_opt else {
                 continue;
             };
-            let Some((storage_key, is_active_account_specific)) =
+            let Some((storage_key, runtime_key, is_active_account_specific)) =
                 resolve_vault_entry_key(&raw_provider)
             else {
                 continue;
             };
-            let canon = canonical_provider_id(&storage_key);
+            let canon = canonical_provider_id(&runtime_key);
             if !CANONICAL_BYOK_PROVIDERS.contains(&canon.as_str()) {
                 continue;
             }
-            let (ep_opt, model_opt) = endpoints.get(&storage_key).cloned().unwrap_or((None, None));
-            configured_names.push(storage_key.clone());
-            if is_active_account_specific || !dedup_creds.contains_key(&storage_key) {
+            if disabled_providers.contains(&storage_key) {
+                continue;
+            }
+            let (ep_opt, model_opt) = endpoints
+                .get(&storage_key)
+                .or_else(|| endpoints.get(&runtime_key))
+                .cloned()
+                .unwrap_or((None, None));
+            configured_names.push(runtime_key.clone());
+            if is_active_account_specific || !dedup_creds.contains_key(&runtime_key) {
                 dedup_creds.insert(
-                    storage_key.clone(),
+                    runtime_key.clone(),
                     ByokCredential {
-                        provider_id: storage_key,
+                        provider_id: runtime_key,
                         api_key: Zeroizing::new(trimmed_secret.to_string()),
                         endpoint_url: ep_opt,
                         model_id: model_opt,
@@ -773,22 +825,29 @@ pub(crate) fn load_tenant_byok_credentials(
         if trimmed_secret.is_empty() {
             continue;
         }
-        let Some((storage_key, is_active_account_specific)) =
+        let Some((storage_key, runtime_key, is_active_account_specific)) =
             resolve_vault_entry_key(&raw_provider)
         else {
             continue;
         };
-        let canon = canonical_provider_id(&storage_key);
+        let canon = canonical_provider_id(&runtime_key);
         if !CANONICAL_BYOK_PROVIDERS.contains(&canon.as_str()) {
             continue;
         }
-        let (ep_opt, model_opt) = endpoints.get(&storage_key).cloned().unwrap_or((None, None));
-        configured_names.push(storage_key.clone());
-        if is_active_account_specific || !dedup_creds.contains_key(&storage_key) {
+        if disabled_providers.contains(&storage_key) {
+            continue;
+        }
+        let (ep_opt, model_opt) = endpoints
+            .get(&storage_key)
+            .or_else(|| endpoints.get(&runtime_key))
+            .cloned()
+            .unwrap_or((None, None));
+        configured_names.push(runtime_key.clone());
+        if is_active_account_specific || !dedup_creds.contains_key(&runtime_key) {
             dedup_creds.insert(
-                storage_key.clone(),
+                runtime_key.clone(),
                 ByokCredential {
-                    provider_id: storage_key,
+                    provider_id: runtime_key,
                     api_key: Zeroizing::new(trimmed_secret.to_string()),
                     endpoint_url: ep_opt,
                     model_id: model_opt,
@@ -798,15 +857,17 @@ pub(crate) fn load_tenant_byok_credentials(
     }
 
     // 3. Include BYOS custom gateway when configured with explicit endpointUrl (even without bearer token)
-    if let Some((Some(ep), model_opt)) = endpoints.get("byos") {
-        dedup_creds
-            .entry("byos".to_string())
-            .or_insert_with(|| ByokCredential {
-                provider_id: "byos".to_string(),
-                api_key: Zeroizing::new(String::new()),
-                endpoint_url: Some(ep.clone()),
-                model_id: model_opt.clone(),
-            });
+    if !disabled_providers.contains("byos") {
+        if let Some((Some(ep), model_opt)) = endpoints.get("byos") {
+            dedup_creds
+                .entry("byos".to_string())
+                .or_insert_with(|| ByokCredential {
+                    provider_id: "byos".to_string(),
+                    api_key: Zeroizing::new(String::new()),
+                    endpoint_url: Some(ep.clone()),
+                    model_id: model_opt.clone(),
+                });
+        }
     }
 
     configured_names.sort();
@@ -1155,36 +1216,81 @@ fn observe_project_state_and_specs(
         }
     }
 
-    let mut node_titles = Vec::new();
+    let mut dag_nodes: Vec<(String, String, String, String, String, String, String)> = Vec::new();
     if let Ok(mut stmt) = conn.prepare(
-        "SELECT f.title, f.route_path
+        "SELECT f.id, f.screen_key, f.title, f.portal_id, f.node_type, f.route_path, COALESCE(fg.portal_key, 'default')
          FROM flow_nodes f
          JOIN projects p ON p.id = f.project_id
+         LEFT JOIN flow_graphs fg ON fg.id = f.graph_id
          WHERE f.project_id = ?1 AND p.tenant_id = ?2
-         ORDER BY f.rowid ASC LIMIT 12",
+         ORDER BY COALESCE(fg.portal_key, 'default') ASC, f.rowid ASC LIMIT 128",
     ) {
         if let Ok(rows) = stmt.query_map(params![project_id, tenant_id], |r| {
             Ok((
                 r.get::<_, String>(0).unwrap_or_default(),
                 r.get::<_, String>(1).unwrap_or_default(),
+                r.get::<_, String>(2).unwrap_or_default(),
+                r.get::<_, String>(3).unwrap_or_default(),
+                r.get::<_, String>(4).unwrap_or_default(),
+                r.get::<_, String>(5).unwrap_or_default(),
+                r.get::<_, String>(6).unwrap_or_default(),
             ))
         }) {
-            for (title, route) in rows.flatten() {
-                if !title.trim().is_empty() {
-                    node_titles.push(format!("{title} ({route})"));
+            for (nid, skey, title, group, ntype, route, portal_key) in rows.flatten() {
+                if !skey.trim().is_empty() {
+                    dag_nodes.push((nid, skey, title, group, ntype, route, portal_key));
                 }
             }
         }
     }
 
+    let mut outgoing_by_id: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
+    if !dag_nodes.is_empty() {
+        if let Ok(mut estmt) = conn.prepare(
+            "SELECT fe.source_node_id, dst.screen_key
+             FROM flow_edges fe
+             JOIN flow_nodes dst ON dst.id = fe.target_node_id AND dst.tenant_id = fe.tenant_id
+             WHERE fe.project_id = ?1 AND fe.tenant_id = ?2
+             ORDER BY fe.rowid ASC LIMIT 512",
+        ) {
+            if let Ok(rows) = estmt.query_map(params![project_id, tenant_id], |r| {
+                Ok((
+                    r.get::<_, String>(0).unwrap_or_default(),
+                    r.get::<_, String>(1).unwrap_or_default(),
+                ))
+            }) {
+                for (src_id, dst_key) in rows.flatten() {
+                    if !dst_key.trim().is_empty() {
+                        let list = outgoing_by_id.entry(src_id).or_default();
+                        if !list.contains(&dst_key) {
+                            list.push(dst_key);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut node_lines: Vec<String> = Vec::with_capacity(dag_nodes.len());
+    for (nid, skey, title, group, ntype, route, portal_key) in &dag_nodes {
+        let outs = outgoing_by_id
+            .get(nid)
+            .map(|v| v.join(", "))
+            .unwrap_or_default();
+        node_lines.push(format!(
+            "  - [portal={portal_key}] screenKey=`{skey}` (\"{title}\", type={ntype}, group={group}, route={route}) -> outgoing=[{outs}]"
+        ));
+    }
+
     let mut obs_block = String::new();
-    if !specs_summary.is_empty() || !node_titles.is_empty() || !promoted_lines.is_empty() {
+    if !specs_summary.is_empty() || !node_lines.is_empty() || !promoted_lines.is_empty() {
         obs_block.push_str("\n\n[LIVE_PROJECT_OBSERVATION]\n");
-        if !node_titles.is_empty() {
+        if !node_lines.is_empty() {
             obs_block.push_str(&format!(
-                "Active 2D DAG Screens ({}): {}\n",
-                node_titles.len(),
-                node_titles.join(", ")
+                "Active 2D DAG Screens ({}):\n{}\n",
+                node_lines.len(),
+                node_lines.join("\n")
             ));
         }
         if !specs_summary.is_empty() {
@@ -1210,7 +1316,7 @@ fn observe_project_state_and_specs(
             loaded_keys.join(", ")
         },
         promoted_lines.len(),
-        node_titles.len()
+        node_lines.len()
     );
     (
         obs_block,
@@ -1458,10 +1564,10 @@ fn extract_react_tool_call(raw: &str) -> Option<(String, serde_json::Value)> {
     let json_str = body[..end].trim();
     let parsed: serde_json::Value = serde_json::from_str(json_str).ok()?;
     let tool = parsed.get("tool")?.as_str()?.trim().to_string();
-    let args = parsed
-        .get("args")
-        .cloned()
-        .unwrap_or_else(|| serde_json::json!({}));
+    let args = match parsed.get("args").cloned() {
+        Some(val) if !val.is_null() => val,
+        _ => serde_json::json!({}),
+    };
     Some((tool, args))
 }
 
@@ -1564,6 +1670,11 @@ pub(crate) const DESIGN_CRAFT_REACT_TOOLS: &[(&str, &str, &str)] = &[
         "de-diagram-scaffold",
         "Generate zero-CDN responsive viewBox SVG architecture or flow diagram with CSS tokens and arrow markers.",
         r#"{"id":"string","title":"string","kind":"architecture|flow","direction":"LR|TD","nodes":[{"id":"string","label":"string","sublabel":"string"}],"edges":[{"from":"string","to":"string","label":"string"}]}"#,
+    ),
+    (
+        "de-design-system-audit",
+        "Deterministically audit project HTML/CSS against a selected bundled design system's palette, typography, and DNA rules.",
+        r#"{"slug":"string","html":"string"}"#,
     ),
     (
         "qc-anti-slop-linter",
@@ -1730,6 +1841,7 @@ fn execute_react_tool(
         "de-catalog-lookup"
         | "de-chart-scaffold"
         | "de-diagram-scaffold"
+        | "de-design-system-audit"
         | "qc-anti-slop-linter"
         | "de-design-loop"
         | "de-detect-3d"
@@ -1745,7 +1857,7 @@ fn execute_react_tool(
     }
 }
 
-const MAX_REACT_ROUNDS: u8 = 4;
+const MAX_REACT_ROUNDS: u8 = 8;
 
 fn contains_ascii_word(haystack_lower: &str, word: &str) -> bool {
     let bytes = haystack_lower.as_bytes();
@@ -1825,8 +1937,8 @@ pub(crate) fn build_autonomous_react_contract(full_web_mode: bool) -> &'static s
          EAGER TOOLS (compact JSON):\n\
          - `cowok_discover`: {\"query\":\"landing|motion|taste|pricing|saas|canvas|dashboard\",\"category\":\"all|lessons|recipes|awesome-re|references|tools\",\"slug\":\"optional-slug\"}\n\
          - `cowok_project_context`: {\"includeSpecs\":true}\n\
-         - `cowok_userflow_graph`: {\"action\":\"get|validate_closure|upsert\",\"nodes\":[{\"screenKey\":\"...\",\"title\":\"...\",\"nodeType\":\"screen|modal|condition|action\",\"routePath\":\"/...\"}],\"edges\":[{\"source\":\"<screenKey>\",\"target\":\"<screenKey>\",\"triggerEvent\":\"onClick...\"}]}\n\
-         - `cowok_screen_studio`: {\"action\":\"list|get|upsert_screen\",\"nodeId\":\"...\",\"title\":\"...\",\"html\":\"<!DOCTYPE html>...\",\"kind\":\"page|modal|drawer|terminal\"}\n\
+         - `cowok_userflow_graph`: {\"action\":\"get|validate_closure|upsert\",\"portalKey\":\"default\",\"portalTitle\":\"...\",\"replaceExisting\":false,\"nodes\":[{\"screenKey\":\"...\",\"title\":\"...\",\"nodeType\":\"screen|modal|condition|action\",\"featureGroup\":\"core-workspace|settings|brand-assets|...\",\"routePath\":\"/...\"}],\"edges\":[{\"source\":\"<screenKey>\",\"target\":\"<screenKey>\",\"triggerEvent\":\"onClick...\"}]}\n\
+         - `cowok_screen_studio`: {\"action\":\"list|get|upsert_screen|batch_upsert_screens\",\"portalKey\":\"<optionalPortalKey>\",\"nodeId\":\"<exactDagScreenKey>\",\"title\":\"...\",\"html\":\"<!DOCTYPE html>...\",\"screens\":[{\"nodeId\":\"<exactDagScreenKey>\",\"html\":\"<!DOCTYPE html>...\"}],\"kind\":\"page|modal|drawer|terminal\"}\n\
          - `cowok_brand_and_patterns`: {\"action\":\"get|launch_tournament|lock_ux_patterns\",\"selectedNavigation\":\"...\",\"patterns\":[...],\"prompt\":\"...\"}\n\
          DEFERRED / QC TOOLS: `cowok_qc_audit`, `cowok_export_and_specs`, `cowok_submit_feedback`, `audit_html_qc`, `list_skills`.\n\
          To call a tool before answering, emit a single block and STOP immediately to wait for `[TOOL_OBSERVATION]`:\n\
@@ -1836,15 +1948,16 @@ pub(crate) fn build_autonomous_react_contract(full_web_mode: bool) -> &'static s
          2. For flagship websites, interactive experiences, or new architectures, proactively invoke `cowok_discover` for BOTH design lessons/recipes (`08-web-motion-choreography-and-scroll`, `09-visual-signatures-svg-canvas-3d`, `14-creative-direction-and-anti-template-craft`, `15-combinatorial-brainstorming-and-kinetic-choreography`) AND `awesome-re` / `references` prior-art inspirations before sketching or coding.\n\
          3. Deliver complete, production-grade code in the exact format requested (React/TSX modules, WebGL2/GLSL shaders, or clean `index.html` + `styles.css` + `app.js` code blocks, or a full interactive HTML5 document) with zero placeholder stubs or truncation.\n\
          4. Honor project Tier-1 `BRAND_IDENTITY`, `DESIGN_TOKENS`, and `creative-direction` Art Direction principles (derive colors, typography, and motion choreography from the project's brand identity and brief; use accessible neutral contrast only when no project tokens exist).\n\
-         5. Ensure clean responsive layout (`@media (max-width: 900px)` zero horizontal overflow `scrollWidth <= clientWidth`), accessible semantic markup, and clean GPU-accelerated motion."
+         5. Ensure clean responsive layout (`@media (max-width: 900px)` zero horizontal overflow `scrollWidth <= clientWidth`), accessible semantic markup, and clean GPU-accelerated motion.\n\
+         6. APP ARCHITECTURE & DOMAIN SKETCH PERSISTENCE: Group nodes by explicit `featureGroup` (separating global `settings` like API Keys / CLI Bridge from shared `brand-assets` and core per-project flows; use distinct `portalKey` when designing multi-portal apps; pass `replaceExisting: true` when reorganizing), and ALWAYS persist real domain-authentic HTML wireframes for primary screens via `cowok_screen_studio(action=\"batch_upsert_screens\")`. When calling `cowok_screen_studio`, `nodeId` MUST match an EXACT `screenKey` listed in `[LIVE_PROJECT_OBSERVATION]`, every navigation button `data-cowok-nav=\"<targetScreenKey>\"` MUST match the node's `outgoing=[...]` DAG targets 1:1 (do NOT invent aliases or undocumented jumps to `settings` from workspace pages), and EVERY screen MUST include all 4 states (`data-cowok-tab=\"default|loading|empty|error\"` + matching `data-cowok-tab-panel`). If `[TOOL_OBSERVATION]` reports `parityAudit.allPassed == false`, immediately self-heal by calling `cowok_screen_studio` again with exact keys/CTAs/states before answering."
     } else {
         "\n\n[REACT_TOOL_CONTRACT]\n\
          You are inside `cowok-design` with live workspace MCP tools (the user does NOT know tool names — invoke them proactively whenever helpful).\n\
          EAGER TOOLS (compact JSON):\n\
          - `cowok_discover`: {\"query\":\"landing|motion|taste|pricing|saas|canvas|dashboard\",\"category\":\"all|lessons|recipes|awesome-re|references|tools\",\"slug\":\"optional-slug\"}\n\
          - `cowok_project_context`: {\"includeSpecs\":true}\n\
-         - `cowok_userflow_graph`: {\"action\":\"get|validate_closure|upsert\",\"nodes\":[{\"screenKey\":\"...\",\"title\":\"...\",\"nodeType\":\"screen|modal|condition|action\",\"routePath\":\"/...\"}],\"edges\":[{\"source\":\"<screenKey>\",\"target\":\"<screenKey>\",\"triggerEvent\":\"onClick...\"}]}\n\
-         - `cowok_screen_studio`: {\"action\":\"list|get|upsert_screen\",\"nodeId\":\"...\",\"title\":\"...\",\"html\":\"<!DOCTYPE html>...\",\"kind\":\"page|modal|drawer|terminal\"}\n\
+         - `cowok_userflow_graph`: {\"action\":\"get|validate_closure|upsert\",\"portalKey\":\"default\",\"portalTitle\":\"...\",\"replaceExisting\":false,\"nodes\":[{\"screenKey\":\"...\",\"title\":\"...\",\"nodeType\":\"screen|modal|condition|action\",\"featureGroup\":\"core-workspace|settings|brand-assets|...\",\"routePath\":\"/...\"}],\"edges\":[{\"source\":\"<screenKey>\",\"target\":\"<screenKey>\",\"triggerEvent\":\"onClick...\"}]}\n\
+         - `cowok_screen_studio`: {\"action\":\"list|get|upsert_screen|batch_upsert_screens\",\"portalKey\":\"<optionalPortalKey>\",\"nodeId\":\"<exactDagScreenKey>\",\"title\":\"...\",\"html\":\"<!DOCTYPE html>...\",\"screens\":[{\"nodeId\":\"<exactDagScreenKey>\",\"html\":\"<!DOCTYPE html>...\"}],\"kind\":\"page|modal|drawer|terminal\"}\n\
          - `cowok_brand_and_patterns`: {\"action\":\"get|launch_tournament|lock_ux_patterns\",\"selectedNavigation\":\"...\",\"patterns\":[...],\"prompt\":\"...\"}\n\
          DEFERRED / QC TOOLS: `cowok_qc_audit`, `cowok_export_and_specs`, `cowok_submit_feedback`, `audit_html_qc`, `list_skills`.\n\
          To call a tool before answering, emit a single block and STOP immediately to wait for `[TOOL_OBSERVATION]`:\n\
@@ -1858,7 +1971,8 @@ pub(crate) fn build_autonomous_react_contract(full_web_mode: bool) -> &'static s
             - Every `[data-cowok-modal-open=\"id\"]` MUST have a matching `<div data-cowok-modal=\"id\" hidden>` with a `[data-cowok-modal-close]` button.\n\
             - `button[data-cowok-motion=\"hyperframes-play\"]` MUST be paired with `<input type=\"range\" data-cowok-motion=\"hyperframes-scrubber\" role=\"slider\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"0\">` and >= 2 `[data-cowok-frame]` panels.\n\
             - Topbar `.nav-links` MUST wrap cleanly (`flex-wrap: wrap`) or collapse cleanly under `@media (max-width: 900px)` so mobile `390px` has `scrollWidth <= clientWidth` (`0px` horizontal overflow).\n\
-         5. Honor project Tier-1 `BRAND_IDENTITY`, `DESIGN_TOKENS`, and `creative-direction` Art Direction principles (using accessible neutral contrast only when no project tokens exist). Use declarative `data-cowok-motion` attributes (`scroll-progress`, `reveal-up`, `stagger`, `counter`, `tabs`) where appropriate and enforce `@media (max-width: 900px)` zero horizontal overflow."
+         5. Honor project Tier-1 `BRAND_IDENTITY`, `DESIGN_TOKENS`, and `creative-direction` Art Direction principles (using accessible neutral contrast only when no project tokens exist). Use declarative `data-cowok-motion` attributes (`scroll-progress`, `reveal-up`, `stagger`, `counter`, `tabs`) where appropriate and enforce `@media (max-width: 900px)` zero horizontal overflow.\n\
+         6. APP ARCHITECTURE & DOMAIN SKETCH PERSISTENCE: Group nodes by explicit `featureGroup` (separating global `settings` like API Keys / CLI Bridge from shared `brand-assets` and core per-project flows; use distinct `portalKey` when designing multi-portal apps; pass `replaceExisting: true` when reorganizing), and ALWAYS persist real domain-authentic HTML wireframes for primary screens via `cowok_screen_studio(action=\"batch_upsert_screens\")`. When calling `cowok_screen_studio`, `nodeId` MUST match an EXACT `screenKey` listed in `[LIVE_PROJECT_OBSERVATION]`, every navigation button `data-cowok-nav=\"<targetScreenKey>\"` MUST match the node's `outgoing=[...]` DAG targets 1:1 (do NOT invent aliases or undocumented jumps to `settings` from workspace pages), and EVERY screen MUST include all 4 states (`data-cowok-tab=\"default|loading|empty|error\"` + matching `data-cowok-tab-panel`). If `[TOOL_OBSERVATION]` reports `parityAudit.allPassed == false`, immediately self-heal by calling `cowok_screen_studio` again with exact keys/CTAs/states before answering."
     }
 }
 
@@ -1908,7 +2022,7 @@ fn wrap_agy_stream_json_prompt(text: &str, disable_react_tools: bool) -> String 
         )
     } else {
         format!(
-            "[HEADLESS_WORKBENCH_MODE] Do NOT invoke IDE filesystem, terminal shell, or host browser tools. For `cowok-design` workspace actions (discovering 23 design lessons / craft-recipes / references, calling `de-chart-scaffold` / `de-diagram-scaffold`, reading brief/context, or saving prototype screens), emit ```tool_call\\n{{\"tool\":\"...\",\"args\":{{}}}}\\n``` blocks per `[REACT_TOOL_CONTRACT]` and wait for `[TOOL_OBSERVATION]`.\n\n{text}"
+            "[HEADLESS_WORKBENCH_MODE] Do NOT invoke IDE filesystem, terminal shell, or host browser tools. For `cowok-design` workspace actions (discovering 24 design lessons / 134 design systems / craft-recipes / references, calling `de-chart-scaffold` / `de-diagram-scaffold` / `de-design-system-audit`, reading brief/context, or saving prototype screens), emit ```tool_call\\n{{\"tool\":\"...\",\"args\":{{}}}}\\n``` blocks per `[REACT_TOOL_CONTRACT]` and wait for `[TOOL_OBSERVATION]`.\n\n{text}"
         )
     };
     format!(
@@ -2210,6 +2324,7 @@ async fn execute_byos_adapter(
         timeout_ms
     };
     let loop_start = std::time::Instant::now();
+    let live_scope = super::bot_fleet_stream::live_scope_key(tenant_id, project_id, &session_id);
     let max_rounds = if enable_react { MAX_REACT_ROUNDS } else { 1 };
     let mut last_pgid_reaped = false;
     let mut last_timed_out = false;
@@ -2722,6 +2837,12 @@ async fn execute_byos_adapter(
                 let tid_tool = tenant_id.to_string();
                 let pid_tool = project_id.to_string();
                 let tname_clone = tool_name.clone();
+                let mut ev_start =
+                    build_live_stream_ev("step.tool_start", &execution_id, &session_id, project_id);
+                ev_start.tool_name = Some(tool_name.clone());
+                ev_start.focus = Some(format!("Đang chạy {tool_name}..."));
+                ev_start.summary = Some(format!("Invoke tool '{tool_name}'"));
+                super::bot_fleet_stream::emit_live_event(&live_scope, ev_start);
                 let t0_tool = std::time::Instant::now();
                 let (tool_out, mut new_evts) = tokio::task::spawn_blocking(move || {
                     execute_react_tool(&st_tool, &tid_tool, &pid_tool, &tname_clone, &tool_args)
@@ -2729,23 +2850,39 @@ async fn execute_byos_adapter(
                 .await
                 .unwrap_or_else(|_| ("{\"error\":\"tool_worker_failed\"}".to_string(), Vec::new()));
                 collected_ui_events.append(&mut new_evts);
+                let tool_dur_ms = t0_tool.elapsed().as_millis() as u64;
+                let mut ev_end =
+                    build_live_stream_ev("step.tool_end", &execution_id, &session_id, project_id);
+                ev_end.tool_name = Some(tool_name.clone());
+                ev_end.duration_ms = Some(tool_dur_ms);
+                ev_end.summary = Some(tool_out.chars().take(180).collect());
+                super::bot_fleet_stream::emit_live_event(&live_scope, ev_end);
                 react_trace.push(ReactTraceStep {
                     step: step_idx.saturating_add(1),
                     phase: "observation".to_string(),
                     tool_name: Some(tool_name),
                     summary: tool_out.chars().take(240).collect(),
-                    duration_ms: t0_tool.elapsed().as_millis() as u64,
+                    duration_ms: tool_dur_ms,
                 });
                 let next_hint = if round + 2 >= max_rounds {
                     "This is your final synthesis round. Reply cleanly for the user without emitting another tool_call."
                 } else {
                     "You may call one more `cowok_*` tool if needed, or synthesize your final natural-language answer with the requested deliverable."
                 };
+                let steer_tail = drain_checkpoint_steers_for_round(
+                    &live_scope,
+                    &execution_id,
+                    &session_id,
+                    project_id,
+                )
+                .map(|s| format!("\n\n{s}"))
+                .unwrap_or_default();
                 let delta_msg = format!(
-                    "[TOOL_OBSERVATION round={}]\n{}\n\n{}",
+                    "[TOOL_OBSERVATION round={}]\n{}\n\n{}{}",
                     round + 1,
                     tool_out.chars().take(4000).collect::<String>(),
-                    next_hint
+                    next_hint,
+                    steer_tail
                 );
                 active_prompt.push_str("\n\n");
                 active_prompt.push_str(&delta_msg);
@@ -2836,6 +2973,13 @@ async fn execute_byos_adapter(
             &norm.normalized_content,
         );
     }
+    let mut ev_delta = build_live_stream_ev("text.delta", &execution_id, &session_id, project_id);
+    ev_delta.delta = Some(norm.normalized_content.clone());
+    super::bot_fleet_stream::emit_live_event(&live_scope, ev_delta);
+    let mut ev_done =
+        build_live_stream_ev("turn.completed", &execution_id, &session_id, project_id);
+    ev_done.duration_ms = Some(byos_elapsed_ms);
+    super::bot_fleet_stream::emit_live_event(&live_scope, ev_done);
     ok_response(
         BotFleetExecuteData {
             execution_id,
@@ -3093,6 +3237,8 @@ pub async fn handle_bot_fleet_execute(
     };
 
     let execution_id = Uuid::new_v4().to_string();
+    let live_scope =
+        super::bot_fleet_stream::live_scope_key(&tenant_id, &resolved_project_id, &safe_session_id);
 
     // Compile 2-breakpoint progressive skill context (Tier-1 index + Tier-2 JIT SKILL.md + Tier-3 refs + SQLite history)
     // upfront so BOTH BYOS CLI and BYOK HTTP lanes benefit from UnifiedSkillCatalog and emit skillTrace telemetry.
@@ -3150,7 +3296,25 @@ pub async fn handle_bot_fleet_execute(
     })
     .await
     {
-        Ok(tuple) => tuple,
+        Ok(tuple) => {
+            if let Some(ref tr) = tuple.4 {
+                let skills: Vec<String> = tr
+                    .activated_skills
+                    .iter()
+                    .map(|s| s.skill_id.clone())
+                    .collect();
+                let mut ev_start = build_live_stream_ev(
+                    "turn.started",
+                    &execution_id,
+                    &safe_session_id,
+                    &resolved_project_id,
+                );
+                ev_start.activated_skills = Some(skills);
+                ev_start.focus = Some("Đã nạp ngữ cảnh & kỹ năng thiết kế...".to_string());
+                super::bot_fleet_stream::emit_live_event(&live_scope, ev_start);
+            }
+            tuple
+        }
         Err(join_err) => {
             record_daemon_crash_nonblocking(
                 state.registry.pool(),
@@ -3526,6 +3690,16 @@ pub async fn handle_bot_fleet_execute(
                         let tid_tool = tenant_id.clone();
                         let pid_tool = resolved_project_id.clone();
                         let tname_clone = tool_name.clone();
+                        let mut ev_start = build_live_stream_ev(
+                            "step.tool_start",
+                            &execution_id,
+                            &safe_session_id,
+                            &resolved_project_id,
+                        );
+                        ev_start.tool_name = Some(tool_name.clone());
+                        ev_start.focus = Some(format!("Đang chạy {tool_name}..."));
+                        ev_start.summary = Some(format!("Invoke tool '{tool_name}'"));
+                        super::bot_fleet_stream::emit_live_event(&live_scope, ev_start);
                         let t0_tool = std::time::Instant::now();
                         let (tool_out, mut new_evts) = tokio::task::spawn_blocking(move || {
                             execute_react_tool(
@@ -3541,23 +3715,43 @@ pub async fn handle_bot_fleet_execute(
                             ("{\"error\":\"tool_worker_failed\"}".to_string(), Vec::new())
                         });
                         collected_ui_events.append(&mut new_evts);
+                        let tool_dur_ms = t0_tool.elapsed().as_millis() as u64;
+                        let mut ev_end = build_live_stream_ev(
+                            "step.tool_end",
+                            &execution_id,
+                            &safe_session_id,
+                            &resolved_project_id,
+                        );
+                        ev_end.tool_name = Some(tool_name.clone());
+                        ev_end.duration_ms = Some(tool_dur_ms);
+                        ev_end.summary = Some(tool_out.chars().take(180).collect());
+                        super::bot_fleet_stream::emit_live_event(&live_scope, ev_end);
                         react_trace.push(ReactTraceStep {
                             step: step_idx.saturating_add(1),
                             phase: "observation".to_string(),
                             tool_name: Some(tool_name),
                             summary: tool_out.chars().take(240).collect(),
-                            duration_ms: t0_tool.elapsed().as_millis() as u64,
+                            duration_ms: tool_dur_ms,
                         });
                         let next_hint = if round + 2 >= MAX_REACT_ROUNDS {
                             "This is your final synthesis round. Now synthesize your final response cleanly without emitting another tool_call."
                         } else {
                             "You may call one more tool if needed, or synthesize your final natural-language answer with an HTML5 ```html ... ``` prototype."
                         };
+                        let steer_tail = drain_checkpoint_steers_for_round(
+                            &live_scope,
+                            &execution_id,
+                            &safe_session_id,
+                            &resolved_project_id,
+                        )
+                        .map(|s| format!("\n\n{s}"))
+                        .unwrap_or_default();
                         active_zone2.push_str(&format!(
-                            "\n\n[TOOL_OBSERVATION round={}]\n{}\n\n{}",
+                            "\n\n[TOOL_OBSERVATION round={}]\n{}\n\n{}{}",
                             round + 1,
                             tool_out.chars().take(4000).collect::<String>(),
-                            next_hint
+                            next_hint,
+                            steer_tail
                         ));
                         final_res = Some(res);
                         continue;
@@ -3692,6 +3886,22 @@ pub async fn handle_bot_fleet_execute(
                     &norm.normalized_content,
                 );
             }
+            let mut ev_delta = build_live_stream_ev(
+                "text.delta",
+                &execution_id,
+                &safe_session_id,
+                &resolved_project_id,
+            );
+            ev_delta.delta = Some(norm.normalized_content.clone());
+            super::bot_fleet_stream::emit_live_event(&live_scope, ev_delta);
+            let mut ev_done = build_live_stream_ev(
+                "turn.completed",
+                &execution_id,
+                &safe_session_id,
+                &resolved_project_id,
+            );
+            ev_done.duration_ms = Some(final_dur);
+            super::bot_fleet_stream::emit_live_event(&live_scope, ev_done);
             ok_response(
                 BotFleetExecuteData {
                     execution_id,
@@ -3783,6 +3993,63 @@ pub fn build_bot_fleet_router() -> Router<DaemonAppState> {
             "/api/v1/bot-fleet/providers/status",
             get(handle_get_bot_fleet_providers_status),
         )
+        .route(
+            "/api/v1/bot-fleet/stream",
+            get(super::bot_fleet_stream::handle_stream_bot_fleet_events),
+        )
+        .route(
+            "/api/v1/bot-fleet/steer",
+            post(super::bot_fleet_stream::handle_post_bot_fleet_steer)
+                .delete(super::bot_fleet_stream::handle_delete_bot_fleet_steer),
+        )
+}
+
+fn build_live_stream_ev(
+    event_type: &str,
+    execution_id: &str,
+    session_id: &str,
+    project_id: &str,
+) -> super::bot_fleet_stream::BotFleetStreamEvent {
+    super::bot_fleet_stream::BotFleetStreamEvent {
+        event_type: event_type.to_string(),
+        execution_id: execution_id.to_string(),
+        session_id: session_id.to_string(),
+        project_id: project_id.to_string(),
+        focus: None,
+        tool_name: None,
+        summary: None,
+        delta: None,
+        duration_ms: None,
+        activated_skills: None,
+        steer_ids: None,
+        timestamp_ms: Utc::now().timestamp_millis(),
+    }
+}
+
+fn drain_checkpoint_steers_for_round(
+    scope_key: &str,
+    execution_id: &str,
+    session_id: &str,
+    project_id: &str,
+) -> Option<String> {
+    let items = super::bot_fleet_stream::bot_fleet_live_hub().drain_steer(scope_key);
+    if items.is_empty() {
+        return None;
+    }
+    let mut ids = Vec::with_capacity(items.len());
+    let mut lines = Vec::with_capacity(items.len());
+    for item in items {
+        ids.push(item.id);
+        lines.push(format!("- {}", item.text));
+    }
+    let mut ev = build_live_stream_ev("steer.injected", execution_id, session_id, project_id);
+    ev.steer_ids = Some(ids);
+    ev.focus = Some("Đã tiếp nhận chỉ thị bổ sung tại checkpoint an toàn...".to_string());
+    super::bot_fleet_stream::emit_live_event(scope_key, ev);
+    Some(format!(
+        "[USER_FOLLOWUP_STEER]\nThe user sent follow-up guidance mid-run. Incorporate this right away while continuing:\n{}",
+        lines.join("\n")
+    ))
 }
 
 #[cfg(test)]

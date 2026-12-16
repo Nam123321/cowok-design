@@ -197,10 +197,10 @@ test.describe("Story 04.6 Live Browser Acceptance (HAR + Nonce + Screenshots)", 
 
       await page.reload({ waitUntil: "networkidle" });
       await expect(page.locator("[data-ff-id='chat-composer-input']").first()).toBeVisible({ timeout: 10000 });
-      await page.getByTestId("toggle-vault-onboarding-btn").click();
-      await expect(page.getByTestId("decision-engine-onboarding-card")).toBeVisible({ timeout: 10000 });
-      await page.getByTestId("enterprise-local-only-toggle").click();
-      await expect(page.getByTestId("enterprise-local-only-toggle")).toBeChecked();
+      await page.getByTestId("sidebar-footer-settings-btn").click();
+      await expect(page.getByTestId("decision-mode-local-only-btn")).toBeVisible({ timeout: 10000 });
+      await page.getByTestId("decision-mode-local-only-btn").click();
+      await expect(page.getByTestId("decision-mode-local-only-btn")).toHaveAttribute("aria-pressed", "true");
       fs.writeFileSync(path.join(EVIDENCE_DIR, "dom-snapshot.html"), await page.content(), "utf8");
       await page.screenshot({ path: path.join(EVIDENCE_DIR, "screenshot-final.png"), fullPage: false });
 

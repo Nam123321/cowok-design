@@ -3,9 +3,9 @@
   "version": "1.0.0",
   "specStandard": "agentskills.io/v1",
   "skillsCount": 24,
-  "lessonsCount": 23,
+  "lessonsCount": 24,
   "agentsCount": 6,
-  "description": "Cognitive Progressive Design & Presentation Operating Kit for AI Agents (24 Verb-First Skills, 23 Craft Lessons, 6 Agents, 26+ MCP Tools)",
+  "description": "Cognitive Progressive Design & Presentation Operating Kit for AI Agents (24 Verb-First Skills, 24 Craft Lessons, 6 Agents, 27+ MCP Tools)",
   "defaultForHosts": [
     "cowok-design"
   ],
@@ -401,7 +401,8 @@
       "de-deliverable-capsule",
       "de-promote-pattern",
       "de-chart-scaffold",
-      "de-diagram-scaffold"
+      "de-diagram-scaffold",
+      "de-design-system-audit"
     ],
     "qcAuditTools": [
       "qc-a11y-contrast",
@@ -433,6 +434,7 @@
       "de-promote-pattern": "cowok-design::spec-registry::promote_pattern",
       "de-chart-scaffold": "cowok-design::html-forge::chart_scaffold",
       "de-diagram-scaffold": "cowok-design::html-forge::diagram_scaffold",
+      "de-design-system-audit": "cowok-design::plugin-host::design_system_audit",
       "qc-a11y-contrast": "cowok-design::plugin-host::wcag_contrast",
       "qc-anti-slop-linter": "cowok-design::plugin-host::triangle_linter",
       "qc-layout-overflow": "cowok-design::cdp-visual-qc",

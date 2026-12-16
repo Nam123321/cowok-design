@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-pub const MIN_FX_MANIFEST_ITEMS: usize = 84;
-pub const MIT_MICRO_INTERACTION_COUNT: usize = 24;
+pub const MIN_FX_MANIFEST_ITEMS: usize = 96;
+pub const MIT_MICRO_INTERACTION_COUNT: usize = 36;
 pub const CORE_PARAM_SLIDERS_LIMIT: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1790,6 +1790,174 @@ pub fn build_fx_catalog_manifest() -> Vec<FxCatalogItem> {
             Some("data-cowok-micro=\"swipe-snap\""),
             &[("--cowok-fx-dur", "240ms")],
         ),
+        item(
+            "micro-spring-switch",
+            "microSpringSwitch",
+            "springy toggle switch overshoot detent",
+            "data_interactive",
+            FxUiGroup::MicroInteractions,
+            Some("button_press"),
+            Some("juandinella/microinteractions.dev"),
+            "MIT",
+            fe_only,
+            &["button", "form", "input", "card"],
+            Some("data-cowok-micro=\"spring-switch\""),
+            &[("--cowok-fx-dur", "220ms")],
+        ),
+        item(
+            "micro-magnetic-cta",
+            "microMagneticCta",
+            "subtle magnetic CTA pointer snap detent",
+            "data_interactive",
+            FxUiGroup::MicroInteractions,
+            Some("button_press"),
+            Some("ibelick/motion-primitives"),
+            "MIT",
+            fe_only,
+            &["button", "hero", "card"],
+            Some("data-cowok-micro=\"magnetic-cta\""),
+            &[("--cowok-fx-dur", "200ms")],
+        ),
+        item(
+            "micro-confetti-burst",
+            "microConfettiBurst",
+            "celebratory radial micro-confetti spark burst",
+            "data_interactive",
+            FxUiGroup::MicroInteractions,
+            Some("button_press"),
+            Some("emilkowalski/sonner"),
+            "MIT",
+            both,
+            &["button", "badge", "kpi", "slide"],
+            Some("data-cowok-micro=\"confetti-burst\""),
+            &[("--cowok-fx-dur", "480ms")],
+        ),
+        item(
+            "micro-like-burst",
+            "microLikeBurst",
+            "favorite heart ring burst micro-feedback",
+            "data_interactive",
+            FxUiGroup::MicroInteractions,
+            Some("icon_morph"),
+            Some("pqoqubbw/icons"),
+            "MIT",
+            fe_only,
+            &["button", "icon", "card"],
+            Some("data-cowok-micro=\"like-burst\""),
+            &[("--cowok-fx-dur", "380ms")],
+        ),
+        item(
+            "micro-segmented-pill",
+            "microSegmentedPill",
+            "spring-gliding active segmented switcher indicator",
+            "data_interactive",
+            FxUiGroup::MicroInteractions,
+            Some("button_press"),
+            Some("ibelick/motion-primitives"),
+            "MIT",
+            fe_only,
+            &["nav", "tabs", "button", "pricing"],
+            Some("data-cowok-micro=\"segmented-pill\""),
+            &[("--cowok-fx-dur", "260ms")],
+        ),
+        item(
+            "micro-focus-glow-input",
+            "microFocusGlowInput",
+            "adaptive soft halo focus ring on text fields",
+            "data_interactive",
+            FxUiGroup::MicroInteractions,
+            Some("input_feedback"),
+            Some("ibelick/motion-primitives"),
+            "MIT",
+            fe_only,
+            &["input", "form", "card"],
+            Some("data-cowok-micro=\"focus-glow-input\""),
+            &[("--cowok-fx-dur", "200ms")],
+        ),
+        item(
+            "micro-copy-tooltip-snap",
+            "microCopyTooltipSnap",
+            "instant copy morph with floating confirmation snap",
+            "data_interactive",
+            FxUiGroup::MicroInteractions,
+            Some("input_feedback"),
+            Some("emilkowalski/sonner"),
+            "MIT",
+            fe_only,
+            &["button", "icon", "card"],
+            Some("data-cowok-micro=\"copy-tooltip-snap\""),
+            &[("--cowok-fx-dur", "240ms")],
+        ),
+        item(
+            "micro-loading-dots-wave",
+            "microLoadingDotsWave",
+            "staggered 3-dot rhythmic pulse indicator",
+            "data_interactive",
+            FxUiGroup::MicroInteractions,
+            Some("number_kpi"),
+            Some("barvian/number-flow"),
+            "MIT",
+            both,
+            &["badge", "button", "card", "slide"],
+            Some("data-cowok-micro=\"loading-dots-wave\""),
+            &[("--cowok-fx-dur", "900ms")],
+        ),
+        item(
+            "micro-skeleton-shimmer",
+            "microSkeletonShimmer",
+            "animated card and table skeleton loading shimmer",
+            "data_interactive",
+            FxUiGroup::MicroInteractions,
+            Some("input_feedback"),
+            Some("ibelick/motion-primitives"),
+            "MIT",
+            both,
+            &["card", "table", "list", "kpi", "slide"],
+            Some("data-cowok-micro=\"skeleton-shimmer\""),
+            &[("--cowok-shimmer-dur", "1.6s")],
+        ),
+        item(
+            "micro-drag-reorder-lift",
+            "microDragReorderLift",
+            "elevated drag and drop reorder lift with drop-zone highlight",
+            "data_interactive",
+            FxUiGroup::MicroInteractions,
+            Some("toast_drawer_physics"),
+            Some("emilkowalski/vaul"),
+            "MIT",
+            fe_only,
+            &["list", "card", "table", "section"],
+            Some("data-cowok-micro=\"drag-reorder-lift\""),
+            &[("--cowok-fx-dur", "220ms")],
+        ),
+        item(
+            "micro-dropdown-scale",
+            "microDropdownScale",
+            "origin-aware scale-fade dropdown and popover menu",
+            "entrance",
+            FxUiGroup::MicroInteractions,
+            Some("toast_drawer_physics"),
+            Some("ibelick/motion-primitives"),
+            "MIT",
+            fe_only,
+            &["modal", "nav", "button", "card"],
+            Some("data-cowok-micro=\"dropdown-scale\""),
+            &[("--cowok-fx-dur", "180ms")],
+        ),
+        item(
+            "micro-view-crossfade",
+            "microViewCrossfade",
+            "smooth view and tab panel crossfade transition",
+            "entrance",
+            FxUiGroup::MicroInteractions,
+            Some("toast_drawer_physics"),
+            Some("ibelick/motion-primitives"),
+            "MIT",
+            both,
+            &["section", "tabs", "card", "modal", "slide"],
+            Some("data-cowok-micro=\"view-crossfade\""),
+            &[("--cowok-fx-dur", "260ms")],
+        ),
         // =====================================================================
         // Story 17.4 Choreography & Surface FX (12 Clean-Room Additions)
         // =====================================================================
@@ -2141,7 +2309,7 @@ mod tests {
         assert_eq!(
             mit_micro.len(),
             MIT_MICRO_INTERACTION_COUNT,
-            "Expected exact 24 Clean-Room MIT micro-interactions"
+            "Expected exact 36 Clean-Room MIT micro-interactions"
         );
 
         let repos: HashSet<&str> = mit_micro
@@ -2186,9 +2354,20 @@ mod tests {
     fn parametric_specs_have_at_most_three_core_sliders_and_valid_bounds() {
         let all = build_fx_catalog_manifest();
         assert!(
-            all.len() >= 84,
-            "Expected 76 baseline + 8 Story 17.8 shader presets = 84 FX"
+            all.len() >= 96,
+            "Expected 96 FX including 36 MIT micro-interactions"
         );
+        for new_micro in [
+            "micro-skeleton-shimmer",
+            "micro-drag-reorder-lift",
+            "micro-dropdown-scale",
+            "micro-view-crossfade",
+        ] {
+            assert!(
+                all.iter().any(|i| i.id == new_micro),
+                "Missing new micro-interaction '{new_micro}'"
+            );
+        }
         for item in &all {
             let core_count = item
                 .param_specs

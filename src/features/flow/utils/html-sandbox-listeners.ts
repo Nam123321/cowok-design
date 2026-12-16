@@ -44,6 +44,7 @@ function buildPortOnMessageSnippet(): string {
       if (pe.data.type === "ACTIVATE_LIVE_STATE" && typeof applyActivateLiveState === "function") applyActivateLiveState(pe.data.kind, pe.data.targetId);
       if (pe.data.type === "SET_DENSITY_SCALE" && typeof applyDensityScale === "function") applyDensityScale(pe.data.densityScale);
       if (pe.data.type === "SET_REDUCED_MOTION" && typeof applyReducedMotion === "function") applyReducedMotion(Boolean(pe.data.reducedMotion));
+      if (pe.data.type === "APPLY_STEERING_CHIP" && typeof applySteeringChip === "function") applySteeringChip(pe.data.chipId);
     };
     if (typeof ResizeObserver === "function") {
       try {
@@ -115,6 +116,7 @@ function buildInspectElementHelpersSnippet(): string {
     return { tagName: tag, textContent: txt || undefined, slotKind: slotKind || undefined, cssVariables: cssVars, overflowPx: overflowPx };
   }
   function resolveAnchorElement(target) {
+    if (typeof ensureAutoFfIds === "function") ensureAutoFfIds();
     var el = target && target.closest ? target.closest("[data-ff-id]") : null;
     if (!el && document.querySelector) el = document.querySelector("[data-ff-id]");
     return el;
@@ -220,7 +222,8 @@ function buildClickAccordionPricingModalSnippet(): string {
         var normMid = mid.replace(/^[#.]+/, "");
         var mEl = (mid.charAt(0) === "#" && normMid ? document.getElementById(normMid) : (mid.charAt(0) === "." && normMid ? document.querySelector("." + CSS.escape(normMid)) : null))
           || document.querySelector('[data-cowok-modal="' + CSS.escape(mid) + '"]')
-          || (normMid ? document.querySelector('[data-cowok-modal="' + CSS.escape(normMid) + '"]') : null);
+          || (normMid ? document.querySelector('[data-cowok-modal="' + CSS.escape(normMid) + '"]') : null)
+          || (normMid ? document.getElementById(normMid) : null);
         if (mEl) { mEl.removeAttribute("hidden"); mEl.setAttribute("data-open", "true"); mEl.setAttribute("aria-hidden", "false"); }
       }
     }
@@ -248,6 +251,7 @@ function buildClickAndPointerListenersSnippet(): string {
       var navScreenId = String(navEl.getAttribute("data-cowok-nav") || "").trim().slice(0, 128);
       if (navScreenId) bridgePort.postMessage({ type: "NAVIGATE_SCREEN", epoch: EPOCH, bootSecretAck: BOOT_SECRET, channelSecret: CHANNEL_SECRET, seq: ++localSeq, screenId: navScreenId });
     }
+    if (typeof ensureAutoFfIds === "function") ensureAutoFfIds();
     var el = event.target && event.target.closest ? event.target.closest("[data-ff-id]") : null;
     if (!el) {
       var slideEl = document.querySelector(".slide.active"), uid = slideEl && slideEl.getAttribute ? slideEl.getAttribute("data-slide-uid") : null;
@@ -265,6 +269,60 @@ function buildClickAndPointerListenersSnippet(): string {
     event.preventDefault();
     var id = String(el.getAttribute("data-ff-id") || "").slice(0, 200), r = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
     bridgePort.postMessage({ type: "ELEMENT_CONTEXT_MENU", epoch: EPOCH, bootSecretAck: BOOT_SECRET, channelSecret: CHANNEL_SECRET, seq: ++localSeq, selector: '[data-ff-id="' + id + '"]', elementFfId: id, tagName: String(el.tagName || "DIV").toLowerCase().slice(0, 64), domHash: hashElementDom(el), rect: { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) }, clientX: Math.round(event.clientX || r.left), clientY: Math.round(event.clientY || r.top), metadata: extractElementInspectMeta(el) });
+  }, true);
+  window.addEventListener("dblclick", function(event) {
+    if (!event.isTrusted || !bridgePort) return;
+    if (typeof ensureAutoFfIds === "function") ensureAutoFfIds();
+    var raw = event.target && event.target.closest ? event.target.closest("h1,h2,h3,h4,h5,h6,p,span,button,a,label,li,th,td,blockquote,figcaption,strong,em,small,code,div") : null;
+    if (!raw) return;
+    var tagName = String(raw.tagName || "").toUpperCase();
+    if (/^(BODY|HTML|MAIN|SECTION|ARTICLE|HEADER|FOOTER|NAV|ASIDE|FORM|TABLE|UL|OL)$/.test(tagName)) return;
+    if (raw.closest && raw.closest("svg")) return;
+    if (raw.querySelector && raw.querySelector("main,section,article,header,footer,nav,aside,div,p,h1,h2,h3,h4,h5,h6,ul,ol,table,form")) return;
+    var el = raw;
+    var id = String(el.getAttribute("data-ff-id") || "").trim();
+    if (!id) {
+      id = "ff-inline-" + Date.now().toString(36);
+      el.setAttribute("data-ff-id", id);
+    }
+    var prevText = String(el.textContent || "");
+    var prevEditable = el.getAttribute("contenteditable");
+    var prevOutline = el.style ? el.style.outline : "";
+    var cancelled = false;
+    el.setAttribute("contenteditable", "true");
+    el.setAttribute("data-cowok-editing", "true");
+    if (el.style) el.style.outline = "2px solid var(--action-primary, #3b82f6)";
+    el.focus();
+    var cleanup = function() {
+      el.removeEventListener("blur", onBlur, true);
+      el.removeEventListener("keydown", onKey, true);
+      if (prevEditable === null) el.removeAttribute("contenteditable");
+      else el.setAttribute("contenteditable", prevEditable);
+      el.removeAttribute("data-cowok-editing");
+      if (el.style) el.style.outline = prevOutline;
+    };
+    var onKey = function(kev) {
+      if (kev.key === "Escape") {
+        cancelled = true;
+        kev.preventDefault();
+        el.textContent = prevText;
+        el.blur();
+      } else if (kev.key === "Enter" && !kev.shiftKey) {
+        kev.preventDefault();
+        el.blur();
+      }
+    };
+    var onBlur = function() {
+      cleanup();
+      if (cancelled) return;
+      var nextText = String(el.textContent || "");
+      if (nextText !== prevText && bridgePort) {
+        bridgePort.postMessage({ type: "ELEMENT_INLINE_TEXT_EDITED", epoch: EPOCH, bootSecretAck: BOOT_SECRET, channelSecret: CHANNEL_SECRET, seq: ++localSeq, elementFfId: id, textContent: nextText.slice(0, 8000), previousText: prevText.slice(0, 8000) });
+        if (typeof scheduleElementRectsPublish === "function") scheduleElementRectsPublish();
+      }
+    };
+    el.addEventListener("keydown", onKey, true);
+    el.addEventListener("blur", onBlur, true);
   }, true);
   window.addEventListener("mouseup", function(event) {
     if (!event.isTrusted || !bridgePort || !window.getSelection) return;

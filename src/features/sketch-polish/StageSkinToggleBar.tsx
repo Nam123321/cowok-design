@@ -243,13 +243,6 @@ const COMPACT_CTA_STYLE: React.CSSProperties = {
   flexShrink: 1,
 };
 
-const COMPACT_STUDIO_CHIP_STYLE: React.CSSProperties = {
-  whiteSpace: "nowrap",
-  padding: "0 7px",
-  flexShrink: 1,
-  minWidth: 0,
-};
-
 const COMPACT_SPECS_CHIP_STYLE: React.CSSProperties = {
   whiteSpace: "nowrap",
   padding: "0 7px",
@@ -342,10 +335,8 @@ export const StageSkinToggleBar: React.FC<StageSkinToggleBarProps> = ({
   oklchWarning = null,
   lastSwapMs = null,
   onOpenClarify,
-  onOpenBrandStudio,
   onOpenHiddenSpecs,
   flowClosureSummary,
-  uxPatternsNode,
 }) => {
   const { t } = useTranslation();
   const [popoverOpen, setPopoverOpen] = useState(false);
@@ -452,22 +443,8 @@ export const StageSkinToggleBar: React.FC<StageSkinToggleBarProps> = ({
               onToggleSketchLens={effectivePhase === "polish" || effectivePhase === "approved" ? handleToggleLens : undefined}
             />
           </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
-            {uxPatternsNode}
-            {onOpenBrandStudio && (
-              <button
-                type="button"
-                className="sp-chip-btn"
-                data-testid="open-brand-studio-btn"
-                title={t("brandStudio.openStudioBtnV3", "4. Brand Studio")}
-                onClick={() => { setPopoverOpen(false); onOpenBrandStudio(); }}
-                style={COMPACT_STUDIO_CHIP_STYLE}
-              >
-                <BrandIcon name="layers" size={ICON_SIZE_SM} strokeWidth={STROKE_WIDTH_MONO} />
-                <span style={ELLIPSIS_LABEL_STYLE}>{t("brandStudio.openStudioBtnV3", "4. Brand Studio")}</span>
-              </button>
-            )}
-            {onOpenHiddenSpecs && (
+          {onOpenHiddenSpecs && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
               <button
                 type="button"
                 className="sp-chip-btn"
@@ -479,8 +456,8 @@ export const StageSkinToggleBar: React.FC<StageSkinToggleBarProps> = ({
                 <BrandIcon name="file-text" size={ICON_SIZE_SM} strokeWidth={STROKE_WIDTH_MONO} />
                 <span>{t("brandStudio.openHiddenSpecsBtnV3", "6. Specs & FE")}</span>
               </button>
-            )}
-          </div>
+            </div>
+          )}
           {(flowClosureSummary || oklchWarning || hasExistingBrandTokens || typeof lastSwapMs === "number") && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center", borderTop: "1px solid var(--border-subtle)", paddingTop: "6px" }}>
               {flowClosureSummary && (

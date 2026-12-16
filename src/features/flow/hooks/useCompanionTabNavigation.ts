@@ -4,7 +4,11 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import { apiWorkbenchPersistence } from "../../../api/workbench-persistence";
 import { apiDeliverables } from "../../../api/deliverables";
 import type { DeliverableCapsuleDto } from "../../../lib/validations/deliverables";
-import { DEFAULT_TABS, createCanvasTabByKind } from "../components/companion-canvas-data";
+import {
+  createCanvasTabByKind,
+  INITIAL_MINIMAL_TABS,
+  isLegacyDummySeedTabs,
+} from "../components/companion-canvas-data";
 import type { CanvasTabItem } from "../components/companionCanvasTypes";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -47,25 +51,45 @@ function useLoadWorkspaceTabs(opts: {
     const validProject = Boolean(projectId && UUID_RE.test(projectId));
     hydratedProjectRef.current = null;
     if (!validProject || !projectId) {
-      lastSavedPayloadRef.current = serializeTabsState(DEFAULT_TABS, DEFAULT_TABS[0]!.id);
+      lastSavedPayloadRef.current = serializeTabsState(INITIAL_MINIMAL_TABS, INITIAL_MINIMAL_TABS[0]!.id);
       return;
     }
     const controller = new AbortController();
-    apiWorkbenchPersistence
-      .getWorkspaceTabs(projectId)
-      .then((res) => {
+    Promise.all([
+      apiWorkbenchPersistence.getWorkspaceTabs(projectId).catch(() => ({ tabs: [], activeTabId: undefined })),
+      apiDeliverables.listDeliverables(projectId).catch(() => ({ capsules: [] as DeliverableCapsuleDto[] })),
+    ])
+      .then(([res, delivRes]) => {
         if (controller.signal.aborted) return;
-        const resolvedTabs = res.tabs.length > 0 ? res.tabs : DEFAULT_TABS;
-        const hasActive = res.activeTabId && resolvedTabs.some((t) => t.id === res.activeTabId);
-        const resolvedActiveId = hasActive ? res.activeTabId! : resolvedTabs[0]!.id;
+        const capsuleTabs = (delivRes.capsules ?? []).map(buildTabFromCapsule);
+        const legacyDummySeed = res.tabs.length > 0 && isLegacyDummySeedTabs(res.tabs);
+        const savedTabs = legacyDummySeed ? [] : res.tabs;
+        const rev = "revision" in res && typeof res.revision === "number" ? res.revision : 0;
+        const explicitlyClearedTabs = !legacyDummySeed && rev > 0 && savedTabs.length === 0;
+        const resolvedTabs = explicitlyClearedTabs
+          ? []
+          : savedTabs.length > 0
+            ? savedTabs
+            : capsuleTabs.length > 0
+              ? capsuleTabs
+              : INITIAL_MINIMAL_TABS;
+        const hasActive =
+          !legacyDummySeed &&
+          Boolean(res.activeTabId && resolvedTabs.some((t) => t.id === res.activeTabId));
+        const resolvedActiveId = resolvedTabs.length === 0 ? "" : hasActive ? res.activeTabId! : resolvedTabs[0]!.id;
         lastSavedPayloadRef.current = serializeTabsState(resolvedTabs, resolvedActiveId);
         hydratedProjectRef.current = projectId;
         setTabs(resolvedTabs);
         setInternalActiveTabId(resolvedActiveId);
+        if (legacyDummySeed) {
+          apiWorkbenchPersistence
+            .putWorkspaceTabs(projectId, { tabs: resolvedTabs, activeTabId: resolvedActiveId })
+            .catch(() => {});
+        }
       })
       .catch((err) => {
         if (controller.signal.aborted || isAbortErr(err)) return;
-        lastSavedPayloadRef.current = serializeTabsState(DEFAULT_TABS, DEFAULT_TABS[0]!.id);
+        lastSavedPayloadRef.current = serializeTabsState(INITIAL_MINIMAL_TABS, INITIAL_MINIMAL_TABS[0]!.id);
         hydratedProjectRef.current = projectId;
       });
     return () => controller.abort();
@@ -125,6 +149,54 @@ interface OpenDeliverableDetail {
   capsule?: DeliverableCapsuleDto;
   kind?: "app" | "website" | "deck";
   title?: string;
+}
+
+export interface OpenCanvasFileTabDetail {
+  projectId?: string;
+  tabId: string;
+  title: string;
+  format: "md" | "assets" | "code";
+  filePath?: string;
+  markdownContent?: string;
+  assetUrl?: string;
+  specBinding?: CanvasTabItem["specBinding"];
+}
+
+function useOpenCanvasFileTabListener(opts: {
+  projectId: string | undefined;
+  setTabs: React.Dispatch<React.SetStateAction<CanvasTabItem[]>>;
+  handleTabSelect: (tabId: string, format: CanvasTabItem["format"]) => void;
+}) {
+  const { projectId, setTabs, handleTabSelect } = opts;
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOpenFile = (ev: Event) => {
+      const d = (ev as CustomEvent<OpenCanvasFileTabDetail>).detail;
+      if (!d?.tabId || (d.projectId && projectId && d.projectId !== projectId)) return;
+      const iconName = d.format === "assets" ? "sparkles" : d.format === "code" ? "code" : "wiki";
+      const nextTab: CanvasTabItem = {
+        id: d.tabId,
+        title: d.title,
+        iconName,
+        format: d.format,
+        filePath: d.filePath || d.title,
+        isClosable: true,
+        ...(d.markdownContent !== undefined ? { markdownContent: d.markdownContent } : {}),
+        ...(d.assetUrl !== undefined ? { assetUrl: d.assetUrl } : {}),
+        ...(d.specBinding !== undefined ? { specBinding: d.specBinding } : {}),
+      };
+      setTabs((prev) => {
+        const idx = prev.findIndex((t) => t.id === nextTab.id);
+        if (idx < 0) return [...prev, nextTab];
+        const copy = [...prev];
+        copy[idx] = { ...copy[idx]!, ...nextTab };
+        return copy;
+      });
+      handleTabSelect(nextTab.id, nextTab.format);
+    };
+    window.addEventListener("cowok:open-canvas-file-tab", onOpenFile);
+    return () => window.removeEventListener("cowok:open-canvas-file-tab", onOpenFile);
+  }, [handleTabSelect, projectId, setTabs]);
 }
 
 function useOpenDeliverableTabListener(opts: {
@@ -202,6 +274,57 @@ function useTabLifecycleMutators(opts: {
     handleTabSelect(bpTab.id, "md");
   }, [handleTabSelect, setTabs]);
 
+  const openCapsuleTab = useCallback(
+    (capsule: DeliverableCapsuleDto) => {
+      const nextTab = buildTabFromCapsule(capsule);
+      setTabs((prev) => (prev.some((t) => t.id === nextTab.id || t.capsuleId === capsule.id) ? prev : [...prev, nextTab]));
+      setIsNewTabMenuOpen(false);
+      handleTabSelect(nextTab.id, nextTab.format);
+    },
+    [handleTabSelect, setIsNewTabMenuOpen, setTabs]
+  );
+
+  const openSpecTab = useCallback(
+    (specKey: string, title: string, markdownContent: string) => {
+      const tabId = `tab-spec-${specKey.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+      const nextTab: CanvasTabItem = {
+        id: tabId,
+        title,
+        iconName: "wiki",
+        format: "md",
+        filePath: specKey,
+        isClosable: true,
+        markdownContent,
+      };
+      setTabs((prev) => {
+        const idx = prev.findIndex((t) => t.id === tabId);
+        if (idx < 0) return [...prev, nextTab];
+        const copy = [...prev];
+        copy[idx] = { ...copy[idx]!, markdownContent };
+        return copy;
+      });
+      setIsNewTabMenuOpen(false);
+      handleTabSelect(tabId, "md");
+    },
+    [handleTabSelect, setIsNewTabMenuOpen, setTabs]
+  );
+
+  const updateTabMarkdown = useCallback(
+    (tabId: string, nextMarkdown: string, nextRevision?: number) => {
+      setTabs((prev) =>
+        prev.map((t) => {
+          if (t.id !== tabId) return t;
+          const nextBinding =
+            t.specBinding && typeof nextRevision === "number"
+              ? { ...t.specBinding, revision: nextRevision }
+              : t.specBinding;
+          return { ...t, markdownContent: nextMarkdown, ...(nextBinding ? { specBinding: nextBinding } : {}) };
+        })
+      );
+    },
+    [setTabs]
+  );
+
   const handleCreateTab = (kind: "app-flow" | "slide-deck" | "md" | "assets" | "code", customTitle?: string) => {
     const newTab = createCanvasTabByKind(kind, tabs.length, customTitle);
     setTabs((prev) => [...prev, newTab]);
@@ -210,24 +333,37 @@ function useTabLifecycleMutators(opts: {
   };
   const handleClose = (e: React.MouseEvent, tabId: string) => {
     e.stopPropagation();
-    if (tabs.length <= 1) return;
     const nextTabs = tabs.filter((item) => item.id !== tabId);
     setTabs(nextTabs);
-    if (activeTab.id === tabId) handleTabSelect(nextTabs[0].id, nextTabs[0].format);
+    if (nextTabs.length === 0) {
+      handleTabSelect("", "dag");
+      return;
+    }
+    if (activeTab.id === tabId) handleTabSelect(nextTabs[0]!.id, nextTabs[0]!.format);
   };
-  return { openDeliverableBlueprintTab, handleCreateTab, handleClose };
+  return { openDeliverableBlueprintTab, openCapsuleTab, openSpecTab, updateTabMarkdown, handleCreateTab, handleClose };
 }
+
+const EMPTY_SENTINEL_TAB: CanvasTabItem = {
+  id: "",
+  title: "",
+  iconName: "globe",
+  format: "dag",
+  defaultLens: "userflow",
+  filePath: "",
+  isClosable: true,
+};
 
 export function useTabNavigationState(
   propActiveTabId?: string,
   onTabChange?: (tabId: string, format: CanvasTabItem["format"]) => void,
   projectId?: string
 ) {
-  const [tabs, setTabs] = useState<CanvasTabItem[]>(DEFAULT_TABS);
+  const [tabs, setTabs] = useState<CanvasTabItem[]>(INITIAL_MINIMAL_TABS);
   const [capsules, setCapsules] = useState<DeliverableCapsuleDto[]>([]);
   const [internalActiveTabId, setInternalActiveTabId] = useState<string>("tab-userflow");
   const [isNewTabMenuOpen, setIsNewTabMenuOpen] = useState(false);
-  const activeTab = tabs.find((item) => item.id === (propActiveTabId || internalActiveTabId)) || tabs[0];
+  const activeTab = tabs.find((item) => item.id === (propActiveTabId || internalActiveTabId)) || tabs[0] || EMPTY_SENTINEL_TAB;
 
   useWorkspaceTabsPersistence({ projectId, tabs, activeTabId: activeTab.id, setTabs, setInternalActiveTabId });
   useDeliverableListLoader(projectId, setCapsules);
@@ -238,6 +374,7 @@ export function useTabNavigationState(
   }, [onTabChange]);
 
   useOpenDeliverableTabListener({ projectId, tabsLength: tabs.length, setCapsules, setTabs, handleTabSelect });
+  useOpenCanvasFileTabListener({ projectId, setTabs, handleTabSelect });
   const mutators = useTabLifecycleMutators({ tabs, activeTab, setTabs, setIsNewTabMenuOpen, handleTabSelect });
   return { tabs, capsules, activeTab, isNewTabMenuOpen, setIsNewTabMenuOpen, handleTabSelect, ...mutators };
 }

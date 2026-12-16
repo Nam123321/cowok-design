@@ -20,6 +20,13 @@ function useBrowserAuthController(
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   useEffect(() => {
+    setPhase("idle");
+    setAuthUrl(null);
+    setFallbackCmd(null);
+    setStatusMsg(null);
+  }, [providerId]);
+
+  useEffect(() => {
     if (phase !== "waiting") return undefined;
     let active = true;
     const timer = setInterval(() => {

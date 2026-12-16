@@ -1,6 +1,7 @@
 // @story 06.4, 14.2, 17.1
 // @implements AC-01, AC-04, ADR-008 (Compile-time stripped SuperAdmin Plane 2 entry via VITE_ENABLE_CLOUD_ADMIN)
-import React, { Suspense } from "react";
+import React, { Suspense, useEffect } from "react";
+import { loadPersistedSettings } from "./utils/workbench-settings-storage";
 import { PluginCenterPage } from "./pages/plugins/PluginCenterPage";
 import { SettingsWorkspacePage } from "./pages/settings/SettingsWorkspacePage";
 import { PresenterConsoleWindow } from "./features/flow/components/PresenterConsoleWindow";
@@ -48,7 +49,31 @@ function renderActiveView({
   return <WorkbenchShell />;
 }
 
+function useGlobalThemeSync() {
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const syncGlobalTheme = () => {
+      const persisted = loadPersistedSettings();
+      if (persisted.theme) document.documentElement.dataset.theme = persisted.theme;
+      if (persisted.fontSize) {
+        document.documentElement.dataset.fontSize = persisted.fontSize;
+        document.documentElement.style.setProperty("--app-font-size", persisted.fontSize);
+      }
+      if (persisted.uiDensity) document.documentElement.dataset.density = persisted.uiDensity;
+    };
+    syncGlobalTheme();
+    window.addEventListener("cowok:settings-changed", syncGlobalTheme);
+    window.addEventListener("storage", syncGlobalTheme);
+    return () => {
+      window.removeEventListener("cowok:settings-changed", syncGlobalTheme);
+      window.removeEventListener("storage", syncGlobalTheme);
+    };
+  }, []);
+}
+
 export default function App() {
+  useGlobalThemeSync();
+
   const nonce =
     (typeof import.meta !== "undefined" &&
       import.meta.env &&

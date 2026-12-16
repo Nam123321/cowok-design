@@ -379,7 +379,7 @@ describe("Flow Workbench Core Test Suite (Story 04.1)", () => {
 
       // Deploy draft
       const deployResult = store.deployDraft();
-      expect(deployResult.schema).toBe("cowok-design.flow-diff.v1");
+      expect("schema" in deployResult && deployResult.schema).toBe("cowok-design.flow-diff.v1");
       expect(store.getState().isDraftDirty).toBe(false);
       expect(store.getState().nodes[0].status).toBe("synced");
     });
@@ -558,6 +558,8 @@ describe("Flow Workbench Core Test Suite (Story 04.1)", () => {
           posX: 20,
           posY: 40,
         });
+        expect(ephem).not.toBeNull();
+        if (!ephem) throw new Error("Expected ephem node");
         const pinnedDraftId = store.getState().draftId;
         expect(pinnedDraftId).toBeTruthy();
 

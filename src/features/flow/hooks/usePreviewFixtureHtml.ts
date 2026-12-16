@@ -3,34 +3,52 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
-import type { FixtureVariant } from "../../../lib/validations/screen-fixture";
+import { FIXTURE_VARIANTS, type FixtureVariant } from "../../../lib/validations/screen-fixture";
 import type { ScreenPreviewData, SlidePhaseItem } from "../components/companion-canvas-data";
 import { buildPresentationExportHtml, buildPreviewDocumentHtml } from "../utils/html-sandbox-wrapper";
 export { buildPresentationExportHtml };
 
-const PREVIEW_HOST_TOKEN_KEYS = [
-  "--bg-canvas",
-  "--bg-surface",
-  "--text-primary",
-  "--text-secondary",
-  "--text-muted",
-  "--border-default",
-  "--action-primary",
-  "--text-on-action",
-  "--human-accent",
-  "--state-success",
-  "--font-sans",
-] as const;
-
-export function readHostThemeCssVars(): Record<string, string> | undefined {
-  if (typeof window === "undefined" || typeof document === "undefined" || !document.documentElement) return undefined;
-  const styles = window.getComputedStyle(document.documentElement);
-  const resolved: Record<string, string> = {};
-  for (const key of PREVIEW_HOST_TOKEN_KEYS) {
-    const val = styles.getPropertyValue(key).trim();
-    if (val) resolved[key] = val;
+function tryExtractHtmlString(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith("<")) return trimmed;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const htmlVal = Object.getOwnPropertyDescriptor(parsed, "html")?.value;
+      if (typeof htmlVal === "string" && htmlVal.includes("<")) return htmlVal.trim();
+    }
+  } catch {
+    // Non-JSON payload string; ignore safely.
   }
-  return Object.keys(resolved).length > 0 ? resolved : undefined;
+  return undefined;
+}
+
+export function extractFixturePreviewHtml(
+  fixturesByVariant: Record<string, string>,
+  activeSubState: FixtureVariant
+): string | undefined {
+  return (
+    tryExtractHtmlString(fixturesByVariant[activeSubState]) ??
+    tryExtractHtmlString(fixturesByVariant.DEFAULT)
+  );
+}
+
+export function resolveAvailableSubStates(opts: {
+  nodeType?: string;
+  fixturesByVariant: Record<string, string>;
+  activeSubState: FixtureVariant;
+}): FixtureVariant[] {
+  const { nodeType, fixturesByVariant, activeSubState } = opts;
+  const all = FIXTURE_VARIANTS.map((v) => v.variant);
+  if (!nodeType || nodeType === "screen") return all;
+  return all.filter(
+    (variant) =>
+      variant !== "EMPTY" ||
+      variant === activeSubState ||
+      Boolean(fixturesByVariant[variant])
+  );
 }
 
 export function useRawPreviewHtml(
@@ -63,7 +81,7 @@ export function useRawPreviewHtml(
       activeScreenData: fallbackScreenData,
       formattedAmount,
       subState: activeSubState,
-      cssVars: opts.structureLens === "slide-cms" ? undefined : readHostThemeCssVars(),
+      cssVars: undefined,
       labels: {
         lang: locale,
         kpi1Label: t("canvas.previewKpiLimitLabel", "Transaction Limit"),

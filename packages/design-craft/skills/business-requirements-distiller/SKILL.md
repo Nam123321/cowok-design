@@ -21,3 +21,7 @@ Translates unstructured user ideas or stakeholder notes into a crisp domain mode
 - Define measurable business KPIs (conversion, task completion time, error reduction) and explicit non-goals.
 - Map required domain entities, permissions, and key user journeys using `catalogs/domain-blueprints.json`.
 - Surface hidden edge cases (multi-currency, offline states, approval thresholds, audit trails) early in Phase 0.
+
+## Living Spec Sync Targets (2-Tier 4+5)
+- **Tier 1 Project SSOT (`.cowok-design/specs/`):** Ground shared personas, goals, and non-goals in `PROJECT_CONTEXT.md` (`01_PRODUCT_BRIEF.md`).
+- **Tier 2 Capsule (`.cowok-design/deliverables/<kind>/<slug>/`):** Sync distilled journeys to `BLUEPRINT.md` (`03_UX_FLOW.md`) and ViewModel schemas (mandatory for `app`) to `DATA_CONTRACT.md` (`06_DATA_CONTRACT.md`).

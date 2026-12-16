@@ -31,21 +31,21 @@ const FxQuickActionBar: React.FC<{
     borderColor: p.showAdvancedView ? "var(--action-primary)" : "var(--border-default)",
   };
   return (
-    <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", alignItems: "center" }}>
-      <button type="button" disabled={p.disabled || p.activeCount === 0} data-testid="uep-replay-fx-btn" onClick={p.onReplay} style={MINI_BTN}>
+    <div style={{ display: "flex", flexWrap: "nowrap", gap: "4px", alignItems: "center", minWidth: 0 }}>
+      <button type="button" disabled={p.disabled || p.activeCount === 0} data-testid="uep-replay-fx-btn" onClick={p.onReplay} style={{ ...MINI_BTN, padding: "0 6px", flexShrink: 0, whiteSpace: "nowrap" }}>
         <BrandIcon name="play" size={ICON_XS} strokeWidth={ICON_STROKE_WIDTH} color="currentColor" />
         <span>{t("editPlane.fx.replayBtn", "Chạy thử")}</span>
       </button>
-      <button type="button" disabled={saveDisabled} data-testid="uep-save-fx-combo-btn" title={saveTip} onClick={p.onSaveCombo} style={{ ...MINI_BTN, opacity: saveDisabled ? DISABLED_OPACITY : 1, cursor: saveDisabled ? "not-allowed" : "pointer" }}>
-        <span>{t("editPlane.fx.saveComboBtn", "Lưu Tổ Hợp")}</span>
+      <button type="button" disabled={saveDisabled} data-testid="uep-save-fx-combo-btn" title={saveTip} onClick={p.onSaveCombo} style={{ ...MINI_BTN, padding: "0 6px", flexShrink: 0, whiteSpace: "nowrap", opacity: saveDisabled ? DISABLED_OPACITY : 1, cursor: saveDisabled ? "not-allowed" : "pointer" }}>
+        <span>{t("editPlane.fx.saveShortBtn", "Lưu")}</span>
       </button>
-      <div style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: "4px" }}>
-        <button type="button" data-testid="uep-how-it-works-btn" aria-expanded={p.showHowItWorks} aria-label={helpTip} title={helpTip} onClick={p.onToggleHowItWorks} style={{ ...MINI_BTN, width: "24px", padding: 0, justifyContent: "center", backgroundColor: p.showHowItWorks ? "var(--bg-selected)" : "var(--bg-workspace)", color: p.showHowItWorks ? "var(--action-primary)" : "var(--text-secondary)" }}>
+      <div style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: "4px", flexShrink: 0, minWidth: 0 }}>
+        <button type="button" data-testid="uep-how-it-works-btn" aria-expanded={p.showHowItWorks} aria-label={helpTip} title={helpTip} onClick={p.onToggleHowItWorks} style={{ ...MINI_BTN, width: "24px", padding: 0, justifyContent: "center", flexShrink: 0, backgroundColor: p.showHowItWorks ? "var(--bg-selected)" : "var(--bg-workspace)", color: p.showHowItWorks ? "var(--action-primary)" : "var(--text-secondary)" }}>
           <BrandIcon name="info" size={ICON_XS} strokeWidth={ICON_STROKE_WIDTH} color="currentColor" />
         </button>
-        <button type="button" data-testid="uep-fx-advanced-toggle" aria-expanded={p.showAdvancedView} onClick={p.onToggleAdvancedView} style={advStyle}>
+        <button type="button" data-testid="uep-fx-advanced-toggle" aria-expanded={p.showAdvancedView} title={t("editPlane.fx.customizeAdvanced", "Tùy chỉnh nâng cao")} onClick={p.onToggleAdvancedView} style={{ ...advStyle, padding: "0 6px", whiteSpace: "nowrap", flexShrink: 0 }}>
           <BrandIcon name="sliders" size={ICON_XS} strokeWidth={ICON_STROKE_WIDTH} color="currentColor" />
-          <span>{t("editPlane.fx.customizeAdvanced", "Tùy chỉnh nâng cao")}</span>
+          <span>{t("editPlane.fx.advancedShortBtn", "Nâng cao")}</span>
           <BrandIcon name="chevron-down" size={ICON_XXS} strokeWidth={ICON_STROKE_WIDTH} color="currentColor" style={{ transform: p.showAdvancedView ? "rotate(180deg)" : undefined }} />
         </button>
       </div>
@@ -143,7 +143,10 @@ export const ActiveFxStackPanel: React.FC<{
   const effectiveScrubPct = p.scrubProgress ?? localScrubPct;
   const scrubbedMs = Math.round((effectiveScrubPct / PERCENT_SCALE) * (p.speedMs + p.staggerDelayMs));
   const ffKeyPrefix = p.elementFfId || "default";
-  const primaryEntryRaw = (selectedFxId ? p.activeStack.find((e) => e.fxId === selectedFxId) : undefined) ?? p.activeStack[0];
+  const primaryEntryRaw =
+    (selectedFxId ? p.activeStack.find((e) => e.fxId === selectedFxId) : undefined) ??
+    p.activeStack.find((e) => isWebGlShaderEffect(e.fxId, catalogPool.find((item) => item.id === e.fxId))) ??
+    p.activeStack[0];
   const primaryEntry = primaryEntryRaw ? { ...primaryEntryRaw, over: primaryEntryRaw.over ?? localOverrides[`${ffKeyPrefix}:${primaryEntryRaw.fxId}`] } : undefined;
   const primaryCatalogItem = primaryEntry ? catalogPool.find((item) => item.id === primaryEntry.fxId) : undefined;
   const showWebGlStage = Boolean(primaryEntry && isWebGlShaderEffect(primaryEntry.fxId, primaryCatalogItem));

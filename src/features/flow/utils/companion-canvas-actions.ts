@@ -5,6 +5,7 @@ import { apiScreenFixture } from "../../../api/screen-fixture";
 import { apiVersionSnapshot } from "../../../api/version-snapshot";
 import type { FixtureVariant } from "../../../lib/validations/screen-fixture";
 import type { SampleDataPreset } from "../components/SampleDataStudioModal";
+import { seedReferenceUiUxSpec } from "./launchpad-reference-specs";
 
 const ENTRY_PATH_BY_LAUNCHPAD = {
   prd: "prompt_prd",
@@ -74,85 +75,74 @@ function buildLaunchpadRequest(
   };
 }
 
+async function fileToBase64Browser(file: File): Promise<string> {
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  const CHUNK_SIZE = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += CHUNK_SIZE) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK_SIZE));
+  }
+  return btoa(binary);
+}
+
+async function uploadAttachedInputsToProject(
+  projectId: string,
+  data: Record<string, unknown>
+): Promise<string[]> {
+  if (!UUID_RE.test(projectId)) return [];
+  const rawList = Array.isArray(data.attachedFiles)
+    ? data.attachedFiles.filter((item): item is File => typeof File !== "undefined" && item instanceof File)
+    : [];
+  const savedPaths: string[] = [];
+  for (const file of rawList) {
+    const contentBase64 = await fileToBase64Browser(file);
+    const uploaded = await apiHarnessDaemon.uploadProjectInputFile(projectId, {
+      fileName: file.name,
+      contentBase64,
+    });
+    savedPaths.push(uploaded.relPath);
+  }
+  const folderPath = typeof data.localFolderPath === "string" ? data.localFolderPath.trim() : "";
+  if (folderPath) {
+    try {
+      const folderRes = await apiHarnessDaemon.importProjectInputFolder(projectId, { folderPath });
+      for (const item of folderRes.imported) {
+        if (!savedPaths.includes(item.relPath)) savedPaths.push(item.relPath);
+      }
+    } catch {
+      // Non-blocking: local folder might be unreachable or rejected by system path jail
+    }
+  }
+  return savedPaths;
+}
+
 function summarizeLaunchpadMaterial(
   entryKind: "fe-dag" | "presentation",
   pathType: "prd" | "templates" | "design" | "git",
-  data: Record<string, unknown>
+  data: Record<string, unknown>,
+  savedPaths: string[] = []
 ): string {
+  const label = ENTRY_PATH_BY_LAUNCHPAD[pathType];
+  if (savedPaths.length > 0) {
+    return `[${entryKind}:${label}] Đã lưu ${savedPaths.length} tệp vào .cowok-design/inputs/ (${savedPaths.map((p) => p.split("/").pop()).join(", ")})`;
+  }
   const snippet = firstNonEmptyString(
-    [data.prdText, data.clipboardSnippet, data.designUrl, data.gitRepoUrl, data.templateId],
+    [data.prdFileName, data.designUrl, data.gitRepoUrl, data.templateId],
     ""
   );
-  const label = ENTRY_PATH_BY_LAUNCHPAD[pathType];
   return snippet
     ? `[${entryKind}:${label}] ${snippet.slice(0, MAX_LAUNCHPAD_BRIEF_LEN)}`
-    : `[${entryKind}:${label}] Initialized workspace material`;
+    : `[${entryKind}:${label}] Workspace initialized`;
 }
 
-interface CatalogAppPayload {
-  slug?: string;
-  name?: string;
-  repoUrl?: string;
-  category?: string;
-  stars?: number;
-  licenseSpdx?: string;
-  firewallVerdict?: string;
-  description?: string;
-  layoutArchetype?: string;
-}
-
-function formatCatalogAppSpecMarkdown(app: CatalogAppPayload): string {
-  const archetype = app.layoutArchetype ?? "workspace-dashboard";
-  return [
-    `# UI/UX Reference Contract — ${app.name}`,
-    `- **Upstream Awesome-RE Repo:** ${app.repoUrl} (★ ${app.stars ?? 0})`,
-    `- **Category:** \`${app.category ?? "App"}\` · **Layout Archetype:** \`${archetype}\``,
-    `- **License:** \`${app.licenseSpdx ?? "MIT"}\` · **Firewall Verdict:** \`${app.firewallVerdict ?? "REFERENCE_ONLY"}\``,
-    `\n## Architectural Reference Summary\n${app.description ?? ""}`,
-    `\n## Keep (Layout & Interaction Grammar)\n- Follow the \`${archetype}\` spatial hierarchy and interaction ergonomics`,
-    `\n## Change (Project Brand & Domain)\n- Replace visual palette, typography, and copy with user-defined brand tokens and custom themeModes`,
-    `\n## Do Not Copy (IP & Brand Boundary)\n- Never copy proprietary trademarks, logos, icons, or verbatim product copy`,
-  ].join("\n");
-}
-
-function buildReferenceSpecMarkdown(data: Record<string, unknown>): string | null {
-  const app = data.catalogApp as CatalogAppPayload | null | undefined;
-  if (app && typeof app.name === "string" && typeof app.repoUrl === "string") {
-    return formatCatalogAppSpecMarkdown(app);
-  }
-  const ingested = data.reaIngestOutcome as {
-    record?: { slug?: string; sourceUrl?: string; licenseSpdx?: string; tier1aSummary?: string };
-    firewall?: { verdict?: string };
-  } | null | undefined;
-  if (ingested?.record?.slug) {
-    return [
-      `# UI/UX Reference Contract — ${ingested.record.slug}`,
-      `- **Source URL:** \`${ingested.record.sourceUrl ?? "design-tool"}\` · **License:** \`${ingested.record.licenseSpdx ?? "MIT"}\` · **Firewall Verdict:** \`${ingested.firewall?.verdict ?? "REFERENCE_ONLY"}\``,
-      `\n## Tier-1A Design DNA Summary\n${ingested.record.tier1aSummary ?? ""}`,
-    ].join("\n");
-  }
-  const reaRef = data.reaReference as { slug?: string; sourceUrl?: string; firewallVerdict?: string; tier1aSummary?: string } | null | undefined;
-  if (reaRef && typeof reaRef.slug === "string") {
-    return [
-      `# UI/UX Reference Contract — ${reaRef.slug}`,
-      `- **Source:** \`${reaRef.sourceUrl ?? "local-rea-cache"}\` · **Firewall Verdict:** \`${reaRef.firewallVerdict ?? "REFERENCE_ONLY"}\``,
-      `\n## Tier-1A Design DNA Summary\n${reaRef.tier1aSummary ?? ""}`,
-    ].join("\n");
-  }
-  return null;
-}
-
-async function seedReferenceUiUxSpec(projectId: string, data: Record<string, unknown>): Promise<void> {
-  if (!UUID_RE.test(projectId)) return;
-  const markdown = buildReferenceSpecMarkdown(data);
-  if (!markdown) return;
-  try {
-    await apiHarnessDaemon.putSpec(projectId, "05_SCREEN_SPECS.md", {
-      markdown_content: markdown,
-      change_summary: "Seeded UI/UX Reference Contract from Launchpad awesome-re / rea library",
-    });
-  } catch {
-    // Non-blocking: project creation still succeeds and Chat Agent receives product_brief fallback
+function notifyProjectInputsSaved(projectId: string, count: number): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("cowok:project-inputs-updated", { detail: { projectId, count } }));
+  if (count > 0) {
+    window.dispatchEvent(new CustomEvent("cowok:toast", {
+      detail: { kind: "success", message: `Đã lưu ${count} tài liệu vào kho dự án (.cowok-design/inputs/).` },
+    }));
   }
 }
 
@@ -164,8 +154,9 @@ export async function applyLaunchpadMaterialToProject(
 ): Promise<void> {
   const isDeck = pathType === "templates" && (data.templateId === "tpl-slide-deck" || data.templateId === "awesome-re:executive-keynote-16-9");
   const resolvedKind: "fe-dag" | "presentation" = isDeck ? "presentation" : entryKind;
-  const briefSummary = summarizeLaunchpadMaterial(resolvedKind, pathType, data);
   try {
+    const savedPaths = await uploadAttachedInputsToProject(projectId, data);
+    const briefSummary = summarizeLaunchpadMaterial(resolvedKind, pathType, data, savedPaths);
     if (UUID_RE.test(projectId)) {
       await apiHarnessDaemon.updateProject(projectId, { product_brief: briefSummary });
       await seedReferenceUiUxSpec(projectId, data);
@@ -173,11 +164,7 @@ export async function applyLaunchpadMaterialToProject(
     if (pathType === "git" && typeof data.gitRepoUrl === "string" && data.gitRepoUrl.trim() && UUID_RE.test(projectId)) {
       await apiVersionSnapshot.bindGitRemote(projectId, data.gitRepoUrl.trim());
     }
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("cowok:chat-receipt", {
-        detail: { projectId, text: briefSummary },
-      }));
-    }
+    notifyProjectInputsSaved(projectId, savedPaths.length);
   } catch (err) {
     if (typeof window !== "undefined") {
       const message = err instanceof Error ? err.message : "";
@@ -194,7 +181,9 @@ export async function submitLaunchpadProject(
     const created = await apiHarnessDaemon.createProjectFromLaunchpad(
       buildLaunchpadRequest(pathType, data)
     );
+    const savedPaths = await uploadAttachedInputsToProject(created.id, data);
     await seedReferenceUiUxSpec(created.id, data);
+    notifyProjectInputsSaved(created.id, savedPaths.length);
     const isDeck = pathType === "templates" && (data.templateId === "tpl-slide-deck" || data.templateId === "awesome-re:executive-keynote-16-9");
     const entryKind = isDeck ? "presentation" : "fe-dag";
     window.dispatchEvent(new CustomEvent("cowok:project-created", { detail: { ...created, entryKind } }));

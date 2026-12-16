@@ -7,9 +7,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { DraftDeployBanner } from "../components/DraftDeployBanner";
 import { DagNodeCard } from "../components/DagNodeCard";
 import { WorkbenchShell } from "../../../pages/workbench/WorkbenchShell";
-import { resolveScreenPreviewData } from "../components/companion-canvas-data";
+import { DEFAULT_TABS, resolveScreenPreviewData } from "../components/companion-canvas-data";
 import { useTabNavigationState } from "../hooks/useCompanionCanvasState";
 import { apiWorkbenchPersistence } from "../../../api/workbench-persistence";
+import { apiDeliverables } from "../../../api/deliverables";
 import { resolveStageTabTitle } from "../../../pages/workbench/components/ContextualStageToolbar";
 import { buildUiChangeProposalInput } from "../../proposals/utils/proposal-events";
 import { createDefaultClusters } from "../store/flow-workbench-mutations";
@@ -35,6 +36,7 @@ import {
   buildAdjacencyList,
   classifyHtmlDocument,
   computeTopologicalAutoLayout,
+  isCollapsedOrOverlappingLayout,
 } from "../utils/dag-algorithms";
 import {
   createNewFlowWorkbenchStore,
@@ -927,6 +929,97 @@ describe("Flow Workbench Core Test Suite (Story 04.1)", () => {
         "src/pages/billing/invoices.html"
       );
       expect(buildUiChangeProposalInput({ prompt: "Update spacing" }).files[0]?.path).toBe("src/pages/index.html");
+    });
+
+    it("TEST-24B: prunes legacy 4-tab dummy seed (presentation-deck.html, DESIGN.md, Screen.tsx) on hydration", async () => {
+      const projectId = "44444444-4444-4444-8444-444444444444";
+      const getSpy = vi.spyOn(apiWorkbenchPersistence, "getWorkspaceTabs").mockResolvedValue({
+        projectId,
+        tabs: DEFAULT_TABS,
+        activeTabId: "tab-prd",
+        revision: 11,
+        updatedAt: 1796951314,
+      });
+      const delivSpy = vi.spyOn(apiDeliverables, "listDeliverables").mockResolvedValue({ capsules: [] });
+      const putSpy = vi.spyOn(apiWorkbenchPersistence, "putWorkspaceTabs").mockImplementation(async (pid, req) => ({
+        projectId: pid,
+        tabs: req.tabs,
+        activeTabId: req.activeTabId,
+        revision: 12,
+        updatedAt: 1796951400,
+      }));
+
+      try {
+        const TabHarness: React.FC = () => {
+          const nav = useTabNavigationState(undefined, undefined, projectId);
+          return (
+            <div>
+              <div data-testid="tab-count">{nav.tabs.length}</div>
+              <div data-testid="tab-titles">{nav.tabs.map((t) => t.title).join(",")}</div>
+              <div data-testid="active-tab-id">{nav.activeTab.id}</div>
+            </div>
+          );
+        };
+
+        render(<TabHarness />);
+        await waitFor(() => expect(getSpy).toHaveBeenCalledWith(projectId));
+        await waitFor(() => expect(delivSpy).toHaveBeenCalledWith(projectId));
+        await waitFor(() =>
+          expect(putSpy).toHaveBeenCalledWith(projectId, {
+            tabs: [expect.objectContaining({ id: "tab-userflow", title: "app-flow.html" })],
+            activeTabId: "tab-userflow",
+          })
+        );
+        expect(screen.getByTestId("tab-count").textContent).toBe("1");
+        expect(screen.getByTestId("tab-titles").textContent).toBe("app-flow.html");
+        expect(screen.getByTestId("active-tab-id").textContent).toBe("tab-userflow");
+      } finally {
+        getSpy.mockRestore();
+        delivSpy.mockRestore();
+        putSpy.mockRestore();
+      }
+    });
+
+    it("TEST-18 (Goi A1): computes clean left-to-right layers despite loopback cycles and separates FMEA nodes into lower lane", () => {
+      const collapsedNodes: WorkbenchNode[] = [
+        { id: "n1", screenKey: "scr-onboarding", title: "Onboarding", posX: 80, posY: 100, version: 1, status: "synced", nodeType: "screen" },
+        { id: "n2", screenKey: "scr-studio", title: "ChatOps Studio", posX: 80, posY: 290, version: 1, status: "synced", nodeType: "screen" },
+        { id: "n3", screenKey: "scr-qa", title: "QA Inspector", posX: 80, posY: 480, version: 1, status: "synced", nodeType: "screen" },
+        { id: "f1", screenKey: "fmea-network-retry", title: "Retry Guard", posX: 80, posY: 670, version: 1, status: "synced", nodeType: "condition" },
+      ];
+      const cyclicTransitions: WorkbenchTransition[] = [
+        { id: "e1", sourceNodeId: "n1", targetNodeId: "n2", triggerEvent: "onClick", edgeType: "main", version: 1, status: "synced" },
+        { id: "e2", sourceNodeId: "n2", targetNodeId: "n3", triggerEvent: "onClick", edgeType: "main", version: 1, status: "synced" },
+        { id: "e3", sourceNodeId: "n3", targetNodeId: "n1", triggerEvent: "onClick", edgeType: "loopback", version: 1, status: "synced" },
+        { id: "e4", sourceNodeId: "n2", targetNodeId: "f1", triggerEvent: "onError", edgeType: "fallback", version: 1, status: "synced" },
+      ];
+      expect(isCollapsedOrOverlappingLayout(collapsedNodes)).toBe(true);
+
+      const laidOut = computeTopologicalAutoLayout(collapsedNodes, cyclicTransitions);
+      const outN1 = laidOut.find((n) => n.id === "n1")!;
+      const outN2 = laidOut.find((n) => n.id === "n2")!;
+      const outN3 = laidOut.find((n) => n.id === "n3")!;
+      const outF1 = laidOut.find((n) => n.id === "f1")!;
+      expect(outN1.posX).toBeLessThan(outN2.posX);
+      expect(outN2.posX).toBeLessThan(outN3.posX);
+      expect(outF1.posY).toBeGreaterThan(Math.max(outN1.posY, outN2.posY, outN3.posY));
+      expect(isCollapsedOrOverlappingLayout(laidOut)).toBe(false);
+
+      render(
+        <DagNodeCard
+          node={outN2}
+          isSelected={false}
+          compactMode={true}
+          stepIndex={2}
+          nodeWidth={220}
+          nodeHeight={140}
+          onNodeMouseDown={() => {}}
+          onPortMouseDown={() => {}}
+          onUpdateNote={() => {}}
+        />
+      );
+      expect(screen.getByTestId("dag-node-step-badge-n2").textContent).toContain("Bước 2");
+      expect(screen.queryByTestId("dag-node-mini-skeleton")).toBeNull();
     });
   });
 });

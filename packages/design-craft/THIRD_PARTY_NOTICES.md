@@ -14,6 +14,7 @@
 | **sonner** | `https://github.com/emilkowalski/sonner` | MIT | `2b8e5a194c6f70d3e8a1b5c92f4d67a0e3c81f52` | Clean-room toast stack entrance & depth compression timing (`lessons/16-tactile-microinteractions.md`). |
 | **vaul** | `https://github.com/emilkowalski/vaul` | MIT | `4c9a1f628e3b50d7a4c2f8e16b9d30a5c7e42b81` | Clean-room sheet/drawer snap & velocity dismiss timing (`lessons/16-tactile-microinteractions.md`). |
 | **reverse-engineer-anything** | `https://github.com/nicobailey/reverse-engineer-anything` | MIT | `8b4f2e19c3a7d05e6f1a2b3c4d5e6f708192a3b4` | Optional external MCP peer under Design-Only IP boundary (`plugin.json` `rea-upstream`). |
+| **awesome-design-md** | `https://github.com/VoltAgent/awesome-design-md` | MIT | `69b1e3d195b71f99e6d718c484871cdcc149dd18` | Offline curated library of 134 brand design systems, tokens, typography & Do's/Don'ts specs (`catalogs/design-systems/`). |
 
 ---
 

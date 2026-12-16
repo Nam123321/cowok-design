@@ -180,11 +180,10 @@ describe("Story 04.3: Onboarding Wizard - Prioritize BYOS CLI BEFORE BYOK & Auto
     const codexCard = screen.getByTestId("byos-1click-setup-codex");
     expect(codexCard.textContent).toContain("Đang hoạt động");
 
-    // Non-flagship CLI (opencode) appears in SecondaryToolsDrawer ("Công cụ AI bổ sung khác")
-    fireEvent.click(screen.getByTestId("toggle-unconfigured-tools-btn"));
-    const opencodeRow = screen.getByTestId("provider-row-opencode");
-    expect(opencodeRow.textContent).not.toContain("Đang hoạt động");
-    expect(opencodeRow.textContent).toContain("Thiết lập");
+    // OpenCode CLI is now a Flagship BYOS card directly in Section 1
+    const opencodeCard = screen.getByTestId("byos-1click-setup-opencode");
+    expect(opencodeCard).toBeTruthy();
+    expect(opencodeCard.textContent).not.toContain("Đang hoạt động");
   });
 
   it("probes a CLI tool on demand and auto-connects when probe reports ready", async () => {

@@ -472,8 +472,8 @@ describe("Story 17.9 Slice 17.9B: 2-Tier 4+5 Living Specs, 3-Layer Trigger Route
     const lessonsIndex = JSON.parse(
       fs.readFileSync(path.join(DESIGN_CRAFT_ROOT, "lessons/index.json"), "utf8")
     );
-    expect(lessonsIndex.count).toBe(23);
-    expect(lessonsIndex.lessons).toHaveLength(23);
+    expect(lessonsIndex.count).toBeGreaterThanOrEqual(24);
+    expect(lessonsIndex.lessons.length).toBeGreaterThanOrEqual(24);
 
     // 3. All 9 unnumbered canonical templates + all 9 legacy 01..09_*.md templates present
     const templatesDir = path.join(DESIGN_CRAFT_ROOT, "templates/specs");

@@ -27,6 +27,7 @@ import { useWorkbenchSettings } from "../workbench/hooks/useWorkbenchSettingsSto
 import { SettingsApplicationPanes } from "./SettingsApplicationPanes";
 import { executeWorkspaceSettingsSave, SettingsFooterActions } from "./SettingsFooterActions";
 import { SettingsStudioPanes } from "./SettingsStudioPanes";
+import { isMacTauriOverlay } from "../../utils/desktop-window-chrome";
 
 export interface SettingsWorkspacePageProps {
   projectId?: string;
@@ -68,10 +69,12 @@ const NAV_ITEMS: NavItemMeta[] = [
   { id: "appearance", group: "STUDIO", labelKey: "settings.navAppearance", fallbackLabel: "Giao diện", descKey: "settings.descAppearance", fallbackDesc: "Tùy biến bảng màu Warm/Dim/Night/Monochrome, cỡ chữ và mật độ hiển thị.", icon: "eye" },
   { id: "performance", group: "STUDIO", labelKey: "settings.navPerformance", fallbackLabel: "Hiệu năng & Bộ nhớ", descKey: "settings.descPerformance", fallbackDesc: "Kiểm soát ngân sách ngữ cảnh, số worker Visual QC và dọn bộ nhớ đệm.", icon: "activity" },
   { id: "automations", group: "STUDIO", labelKey: "settings.navAutomations", fallbackLabel: "Tự động hóa", descKey: "settings.descAutomations", fallbackDesc: "Theo dõi daemon loopback, lịch đồng bộ Cron và tác vụ nền.", icon: "automation" },
+  { id: "account", group: "APPLICATION", labelKey: "settings.navAccount", fallbackLabel: "Hồ sơ & Tài khoản", descKey: "settings.descAccount", fallbackDesc: "Thiết lập tên, cách xưng hô cục bộ trong Cowok Design và quản lý hồ sơ trên máy.", icon: "user" },
   { id: "mcp", group: "APPLICATION", labelKey: "settings.navMcp", fallbackLabel: "MCP Access", descKey: "settings.descMcp", fallbackDesc: "Cài đặt MCP Host, quản lý máy chủ tùy chỉnh và phân quyền công cụ.", icon: "plugin" },
   { id: "privacy", group: "APPLICATION", labelKey: "settings.navPrivacy", fallbackLabel: "Quyền riêng tư & Bảo mật", descKey: "settings.descPrivacy", fallbackDesc: "Cơ chế Vault lưu khóa, phê duyệt Sandbox, Telemetry Opt-In và cô lập mạng.", icon: "shield" },
   { id: "usage", group: "APPLICATION", labelKey: "settings.navUsage", fallbackLabel: "Hạn mức & Sử dụng", descKey: "settings.descUsage", fallbackDesc: "Theo dõi hạn mức 5h/Tuần, Cooldown 429 và chỉ số Harness Telemetry cục bộ.", icon: "analytics" },
-  { id: "license", group: "APPLICATION", labelKey: "settings.navLicense", fallbackLabel: "Giấy phép & Tài khoản", descKey: "settings.descLicense", fallbackDesc: "Xem gói sử dụng hiện tại và xác thực Offline License Ed25519.", icon: "key" },
+  { id: "license", group: "APPLICATION", labelKey: "settings.navLicense", fallbackLabel: "Giấy phép", descKey: "settings.descLicense", fallbackDesc: "Quản lý gói sử dụng và xác thực Offline License Ed25519.", icon: "key" },
+  { id: "support", group: "APPLICATION", labelKey: "settings.navSupport", fallbackLabel: "Hỗ trợ & Phản hồi", descKey: "settings.descSupport", fallbackDesc: "Gửi yêu cầu hỗ trợ, báo lỗi và theo dõi phản hồi từ đội ngũ.", icon: "help" },
   { id: "updates", group: "APPLICATION", labelKey: "settings.navUpdates", fallbackLabel: "Cập nhật & Chẩn đoán", descKey: "settings.descUpdates", fallbackDesc: "Chọn kênh phát hành, kiểm tra bản cập nhật, chạy Doctor và xuất Support Bundle.", icon: "refresh-cw" },
 ];
 
@@ -120,7 +123,7 @@ const SettingsMobileNavStrip: React.FC<{
     <div data-testid="settings-mobile-nav-strip" style={{ padding: "10px 12px", borderBottom: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-workspace)", display: "flex", flexDirection: "column", gap: "8px", flexShrink: 0 }}>
       <button type="button" data-testid="settings-back-to-workbench-btn" onClick={onBack} className="cowok-btn cowok-btn-ghost" style={{ alignSelf: "flex-start", display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)", border: "none", background: "transparent", padding: "4px 2px", cursor: "pointer" }}>
         <BrandIcon name="arrow-left" size={ICON_SIZE_LG} color="currentColor" />
-        <span>{t("settings.backToWorkbench", "Quay lại Workbench")}</span>
+        <span>{t("settings.backToWorkbench", "Quay lại")}</span>
       </button>
       <div style={{ display: "flex", gap: "6px", overflowX: "auto", paddingBottom: "4px" }}>
         {NAV_ITEMS.map((item) => {
@@ -164,13 +167,14 @@ const SettingsDesktopSidebar: React.FC<{
   selectedTab: SettingsTabId;
   onSelect: (tab: SettingsTabId) => void;
   onBack: () => void;
-}> = ({ selectedTab, onSelect, onBack }) => {
+  isMacOverlay: boolean;
+}> = ({ selectedTab, onSelect, onBack, isMacOverlay }) => {
   const { t } = useTranslation();
   return (
-    <aside aria-label={t("settings.title", "Cài đặt hệ thống")} style={{ width: "228px", flexShrink: 0, borderRight: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-workspace)", display: "flex", flexDirection: "column", padding: "14px 10px", overflowY: "auto", boxSizing: "border-box" }}>
+    <aside aria-label={t("settings.title", "Cài đặt hệ thống")} style={{ width: "228px", flexShrink: 0, borderRight: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-workspace)", display: "flex", flexDirection: "column", padding: isMacOverlay ? "42px 10px 14px" : "14px 10px", overflowY: "auto", boxSizing: "border-box" }}>
       <button type="button" data-testid="settings-back-to-workbench-btn" onClick={onBack} className="cowok-btn cowok-btn-ghost" style={{ display: "flex", alignItems: "center", gap: "7px", padding: "7px 10px", marginBottom: "14px", fontSize: "12px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-surface)", cursor: "pointer" }}>
         <BrandIcon name="arrow-left" size={ICON_SIZE_MD} color="currentColor" />
-        <span>{t("settings.backToWorkbench", "Quay lại Workbench")}</span>
+        <span>{t("settings.backToWorkbench", "Quay lại")}</span>
       </button>
       <SettingsNavGroup title={t("settings.groupStudio", "STUDIO")} items={NAV_ITEMS.filter((i) => i.group === "STUDIO")} selectedTab={selectedTab} onSelect={onSelect} />
       <SettingsNavGroup title={t("settings.groupApplication", "APPLICATION")} items={NAV_ITEMS.filter((i) => i.group === "APPLICATION")} selectedTab={selectedTab} onSelect={onSelect} />
@@ -310,19 +314,26 @@ export const SettingsWorkspacePage: React.FC<SettingsWorkspacePageProps> = (p) =
   const activeMeta = NAV_ITEMS.find((it) => it.id === effectiveTab) || NAV_ITEMS[0];
   const isStudioTab = (SETTINGS_STUDIO_TABS as readonly string[]).includes(effectiveTab);
   const isApplicationTab = (SETTINGS_APPLICATION_TABS as readonly string[]).includes(effectiveTab);
+  const isMacOverlay = isMacTauriOverlay();
 
   return (
-    <div data-testid="settings-workspace-page" data-theme={ctx.currentTheme} className={`theme-${ctx.currentTheme}`} style={{ display: "flex", flexDirection: compact ? "column" : "row", width: "100%", height: "100vh", backgroundColor: "var(--bg-canvas)", color: "var(--text-primary)", fontFamily: "var(--font-sans)", fontSize: ctx.currentFontSize, overflow: "hidden" }}>
-      {compact ? <SettingsMobileNavStrip selectedTab={effectiveTab} onSelect={handleSelectTab} onBack={handleBack} /> : <SettingsDesktopSidebar selectedTab={effectiveTab} onSelect={handleSelectTab} onBack={handleBack} />}
+    <div data-testid="settings-workspace-page" data-theme={ctx.currentTheme} className={`theme-${ctx.currentTheme}`} style={{ display: "flex", flexDirection: compact ? "column" : "row", width: "100%", height: "100vh", backgroundColor: "var(--bg-canvas)", color: "var(--text-primary)", fontFamily: "var(--font-sans)", fontSize: ctx.currentFontSize, overflow: "hidden", position: "relative" }}>
+      {isMacOverlay && (
+        <div
+          data-tauri-drag-region=""
+          style={{ position: "fixed", top: 0, left: 0, right: 0, height: "32px", zIndex: 55, WebkitAppRegion: "drag" } as React.CSSProperties}
+        />
+      )}
+      {compact ? <SettingsMobileNavStrip selectedTab={effectiveTab} onSelect={handleSelectTab} onBack={handleBack} /> : <SettingsDesktopSidebar selectedTab={effectiveTab} onSelect={handleSelectTab} onBack={handleBack} isMacOverlay={isMacOverlay} />}
       <main style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
         <div style={{ flex: 1, overflowY: "auto", overflowX: "hidden" }}>
           <div style={{ maxWidth: "860px", margin: "0 auto", padding: compact ? "16px" : "28px 36px", display: "flex", flexDirection: "column", gap: "18px", boxSizing: "border-box" }}>
             <SettingsPaneHeader meta={activeMeta} />
             {isStudioTab && <SettingsStudioPanes activeTab={effectiveTab as "agents" | "general" | "appearance" | "performance" | "automations"} projectId={ctx.projectId} currentTheme={ctx.currentTheme} onThemeChange={ctx.onThemeChange} currentLocale={ctx.currentLocale} onLocaleChange={ctx.onLocaleChange} currentFontSize={ctx.currentFontSize} onFontSizeChange={ctx.onFontSizeChange} uiDensity={ctx.uiDensity} onUiDensityChange={ctx.onUiDensityChange} performancePrefs={ctx.performancePrefs} onPerformancePrefsChange={ctx.onPerformancePrefsChange} reasoningEffort={ctx.reasoningEffort} onReasoningEffortChange={ctx.onReasoningEffortChange} defaultExportFormat={ctx.defaultExportFormat} onDefaultExportFormatChange={ctx.onDefaultExportFormatChange} dialogState={s} onSelectTab={handleSelectTab} />}
-            {isApplicationTab && <SettingsApplicationPanes activeTab={effectiveTab as "mcp" | "privacy" | "usage" | "license" | "updates"} projectId={ctx.projectId} currentLocale={ctx.currentLocale} updateChannel={ctx.updateChannel} onUpdateChannelChange={ctx.onUpdateChannelChange} verifiedLicenseSummary={ctx.verifiedLicenseSummary} onVerifiedLicenseChange={ctx.onVerifiedLicenseChange} dialogState={s} onResetLocalPrefs={ctx.resetAll} />}
+            {isApplicationTab && <SettingsApplicationPanes activeTab={effectiveTab as "account" | "mcp" | "privacy" | "usage" | "license" | "support" | "updates"} projectId={ctx.projectId} currentLocale={ctx.currentLocale} updateChannel={ctx.updateChannel} onUpdateChannelChange={ctx.onUpdateChannelChange} verifiedLicenseSummary={ctx.verifiedLicenseSummary} onVerifiedLicenseChange={ctx.onVerifiedLicenseChange} dialogState={s} onResetLocalPrefs={ctx.resetAll} />}
           </div>
         </div>
-        <SettingsFooterActions savedFeedback={s.savedFeedback} isSaving={s.isSaving} syncWarning={s.syncWarning} showSaveButton={SAVEABLE_TABS.has(effectiveTab)} backLabel={t("settings.backToWorkbench", "Quay lại Workbench")} onBack={handleBack} onSave={() => void executeWorkspaceSettingsSave({ currentTheme: ctx.currentTheme, currentLocale: ctx.currentLocale, currentFontSize: ctx.currentFontSize, state: s, onSavedDone: p.isModalWrapper ? handleBack : undefined, closeTimerRef })} />
+        <SettingsFooterActions savedFeedback={s.savedFeedback} isSaving={s.isSaving} syncWarning={s.syncWarning} showSaveButton={SAVEABLE_TABS.has(effectiveTab)} backLabel={t("settings.backToWorkbench", "Quay lại")} onBack={handleBack} onSave={() => void executeWorkspaceSettingsSave({ currentTheme: ctx.currentTheme, currentLocale: ctx.currentLocale, currentFontSize: ctx.currentFontSize, state: s, onSavedDone: p.isModalWrapper ? handleBack : undefined, closeTimerRef })} />
       </main>
     </div>
   );

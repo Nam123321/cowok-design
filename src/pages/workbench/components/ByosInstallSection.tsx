@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { apiDecision } from "@/api/decision";
 import { useTranslation } from "@/hooks/useTranslation";
+import { openExternalUrl } from "@/lib/open-external-url";
 import type { ByosInstallJobDto } from "@/lib/validations/decision";
 import type { FlagshipByosMeta } from "./ByosFlagshipProviderCard";
 
@@ -111,7 +112,15 @@ export const ByosInstallSection: React.FC<{ meta: FlagshipByosMeta; onInstalled:
   const [installError, setInstallError] = useState<string | null>(null);
   const [showManual, setShowManual] = useState(false);
 
-  useInstallJobPolling(installJob, onInstalled, setInstallJob, setInstallError);
+  useEffect(() => {
+    setConfirming(false);
+    setInstallJob(null);
+    setInstallError(null);
+    setShowManual(false);
+  }, [meta.id]);
+
+  const activeInstallJob = installJob && installJob.providerId === meta.id ? installJob : null;
+  useInstallJobPolling(activeInstallJob, onInstalled, setInstallJob, setInstallError);
 
   const handleConfirmInstall = async () => {
     setInstallError(null);
@@ -125,23 +134,36 @@ export const ByosInstallSection: React.FC<{ meta: FlagshipByosMeta; onInstalled:
     }
   };
 
+  const installCompleted = Boolean(activeInstallJob?.phase === "completed" && activeInstallJob.installed);
+
   return (
     <div data-testid={`byos-not-installed-${meta.id}`} style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
       <div style={{ fontSize: "11px", color: "var(--text-secondary)", lineHeight: BODY_LINE_HEIGHT }}>
-        {t("byos.notInstalledExplain", "Công cụ này chưa có trên máy. Hệ thống sẽ tải trực tiếp bộ cài chính chủ từ nhà cung cấp để bạn dùng ngay mà không cần mở Terminal.")}
+        {installCompleted
+          ? t("byos.installCompletedSyncing", "Công cụ đã có sẵn trên máy — đang cập nhật trạng thái kết nối...")
+          : t("byos.notInstalledExplain", "Công cụ này chưa có trên máy. Hệ thống sẽ tải trực tiếp bộ cài chính chủ từ nhà cung cấp để bạn dùng ngay mà không cần mở Terminal.")}
       </div>
-      {!confirming && !installJob && (
+      {!confirming && !activeInstallJob && (
         <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
           <button type="button" data-testid={`byos-start-install-btn-${meta.id}`} onClick={() => setConfirming(true)} style={{ height: "28px", padding: "0 12px", borderRadius: "var(--radius-xs)", border: "none", backgroundColor: "var(--action-primary)", color: "var(--action-primary-fg)", fontSize: "11px", fontWeight: WEIGHT_SEMIBOLD, cursor: "pointer" }}>
             {t("byos.installAndConnectBtn", "Cài đặt & Kết nối")}
           </button>
-          <a href={meta.officialDocsUrl} target="_blank" rel="noopener noreferrer" style={{ fontSize: "11px", color: "var(--action-primary)", textDecoration: "none", fontWeight: WEIGHT_MEDIUM }}>
+          <a
+            href={meta.officialDocsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => {
+              e.preventDefault();
+              void openExternalUrl(meta.officialDocsUrl);
+            }}
+            style={{ fontSize: "11px", color: "var(--action-primary)", textDecoration: "none", fontWeight: WEIGHT_MEDIUM }}
+          >
             {t("byos.officialDocsLink", "Trang chủ nhà cung cấp ↗")}
           </a>
         </div>
       )}
       {confirming && <InstallConfirmBox meta={meta} onConfirm={() => void handleConfirmInstall()} onCancel={() => setConfirming(false)} />}
-      {installJob && <InstallProgressBox job={installJob} />}
+      {activeInstallJob && <InstallProgressBox job={activeInstallJob} />}
       {installError && <div style={{ fontSize: "10.5px", color: "var(--state-danger)" }}>{installError}</div>}
       <ManualInstallSection meta={meta} expanded={showManual} onToggle={() => setShowManual((v) => !v)} />
     </div>

@@ -11,7 +11,8 @@ use crate::models::{
     FlowServiceError, UpdateFlowNodeInput, MAX_FIXTURE_JSON_BYTES,
 };
 use crate::queries::{
-    ensure_project_and_graph, load_node_by_id_in_tx, validate_node_payload, validate_node_type,
+    load_graph_header_by_id_in_tx, load_node_by_id_in_tx, load_node_graph_id_in_tx,
+    validate_node_payload, validate_node_type,
 };
 
 pub(crate) use crate::node_batch::{batch_positions_in_tx, delete_node_in_tx};
@@ -68,7 +69,6 @@ pub(crate) fn apply_node_patch_in_tx(
     input: &UpdateFlowNodeInput,
     bump_graph: bool,
 ) -> Result<FlowNodeDto, FlowServiceError> {
-    let hdr = ensure_project_and_graph(tx, tenant_id, project_id, true)?;
     let existing = load_node_by_id_in_tx(tx, tenant_id, project_id, node_id)?.ok_or_else(|| {
         FlowServiceError::new(
             404,
@@ -76,6 +76,15 @@ pub(crate) fn apply_node_patch_in_tx(
             format!("Node '{node_id}' not found"),
         )
     })?;
+    let node_gid =
+        load_node_graph_id_in_tx(tx, tenant_id, project_id, node_id)?.ok_or_else(|| {
+            FlowServiceError::new(
+                404,
+                "ENTITY_NOT_FOUND",
+                format!("Node '{node_id}' not found"),
+            )
+        })?;
+    let hdr = load_graph_header_by_id_in_tx(tx, tenant_id, project_id, &node_gid)?;
 
     let is_layout_only = input.expected_layout_version.is_some()
         && input.title.is_none()
@@ -86,7 +95,11 @@ pub(crate) fn apply_node_patch_in_tx(
         && input.fixture_ref.is_none()
         && input.fixture_json.is_none()
         && input.note.is_none()
-        && input.viewport_preset.is_none();
+        && input.viewport_preset.is_none()
+        && input.portal_group.is_none()
+        && input.shared_app_shell_id.is_none()
+        && input.mini_skeleton_html.is_none()
+        && input.cta_pills_json.is_none();
 
     let now_ms = Utc::now().timestamp_millis();
     if is_layout_only {
@@ -149,7 +162,7 @@ fn apply_layout_patch(
     .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "update_node_layout")))?;
     if bump_graph {
         tx.execute(
-            "UPDATE flow_graphs SET layout_version = layout_version + 1, updated_at = ?1 WHERE id = ?2",
+            "UPDATE flow_graphs SET layout_version = layout_version + 1, revision = revision + 1, updated_at = ?1 WHERE id = ?2",
             params![now_ms, graph_id],
         )
         .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "bump_graph_lv")))?;
@@ -192,7 +205,7 @@ fn apply_semantic_patch(
         }
     }
     let title = input.title.as_deref().unwrap_or(&existing.title).trim();
-    if title.is_empty() || title.len() > 100 {
+    if title.is_empty() || title.chars().count() > 100 {
         return Err(FlowServiceError::new(
             400,
             "VALIDATION_ERROR",
@@ -292,7 +305,7 @@ fn apply_semantic_patch(
     .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "update_node_semantic")))?;
     if bump_graph {
         tx.execute(
-            "UPDATE flow_graphs SET version = version + 1, updated_at = ?1 WHERE id = ?2",
+            "UPDATE flow_graphs SET version = version + 1, revision = revision + 1, updated_at = ?1 WHERE id = ?2",
             params![now_ms, graph_id],
         )
         .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "bump_graph_v")))?;

@@ -29,3 +29,7 @@ Test at minimum across the **5-Device / 6-Viewport Floor** plus adaptive slide f
 ## Visual QC Craft Guardrails (R39, R40 & Dual-Viewport Fidelity)
 - **R39 Zero `overflow: hidden` Clipping:** Never apply `overflow: hidden` or `overflow-x: hidden` on topbars, navigation bars, horizontal pill rails, or bento containers; prefer `flex-wrap: wrap` or `overflow-x: auto` so items stay reachable at `1440px` and `390px`.
 - **R40 Explicit Anchor Styling Across Modes:** Always define explicit base `a` (`color: inherit` or semantic `var(--text-secondary)` / `var(--action-primary)`, `text-decoration`) for BOTH light and dark surfaces (including `.footer-col a`, bottom legal links, and card anchors) so browser default blue `#0000EE` / purple `#551A8B` never leaks onto dark footers.
+
+## Living Spec Sync Targets (2-Tier 4+5)
+- **Tier 2 Capsule (`.cowok-design/deliverables/<kind>/<slug>/`):** Sync responsive breakpoint rules (`R39`/`R40`), keyboard focus order, touch target constraints, and `prefers-reduced-motion` guarantees to `SURFACE_SPECS.md` (`05_SCREEN_SPECS.md`), `CRAFT_AND_INTERACTION.md` (`08_INTERACTION_STATES.md`), and `QA_AND_BINDING.md` (`09_QA_ACCEPTANCE.md`).
+- **Tier 1 Project SSOT (`.cowok-design/specs/`):** Assert contrast across every declared `themeMode` in `DESIGN_TOKENS.md` (`04_DESIGN_TOKENS.md`).

@@ -137,6 +137,7 @@ interface FlushPatchRequest {
   screenKey: string;
   ffId: string;
   nextValue: string;
+  previousValue?: string;
   opKind: "TEXT_EDIT" | "UNDO";
   onRollback: () => void;
   onApplied: () => void;
@@ -145,16 +146,17 @@ interface FlushPatchRequest {
 function useHydrateAppScreenSqlite(opts: {
   canSync: boolean;
   projectId?: string;
+  portalKey?: string;
   activeScreenKey: string;
   setOverridesByScreen: React.Dispatch<React.SetStateAction<Record<string, Record<string, string>>>>;
   setRevision: React.Dispatch<React.SetStateAction<number>>;
 }) {
-  const { canSync, projectId, activeScreenKey, setOverridesByScreen, setRevision } = opts;
+  const { canSync, projectId, portalKey, activeScreenKey, setOverridesByScreen, setRevision } = opts;
   const syncErrorRef = useRef<string | null>(null);
   useEffect(() => {
     if (!canSync || !projectId) return;
     let cancelled = false;
-    void hydrateScreenOccHistory(projectId, activeScreenKey)
+    void hydrateScreenOccHistory(projectId, activeScreenKey, portalKey)
       .then((res) => {
         if (cancelled) return;
         syncErrorRef.current = null;
@@ -168,11 +170,12 @@ function useHydrateAppScreenSqlite(opts: {
         if (!cancelled) syncErrorRef.current = err instanceof Error ? err.message : "sqlite_hydrate_failed";
       });
     return () => { cancelled = true; };
-  }, [activeScreenKey, canSync, projectId, setOverridesByScreen, setRevision]);
+  }, [activeScreenKey, canSync, portalKey, projectId, setOverridesByScreen, setRevision]);
 }
 
 function useAppScreenSqliteSync(opts: {
   projectId?: string;
+  portalKey?: string;
   activeScreenKey: string;
   isReadOnly: boolean;
   setOverridesByScreen: React.Dispatch<React.SetStateAction<Record<string, Record<string, string>>>>;
@@ -181,25 +184,30 @@ function useAppScreenSqliteSync(opts: {
   setSyncError: React.Dispatch<React.SetStateAction<string | null>>;
   onLockedRuleReceipt?: (notice: LockedRuleReceiptNotice) => void;
 }) {
-  const { projectId, activeScreenKey, isReadOnly, setOverridesByScreen, setDirtyScreens, setRevision, setSyncError, onLockedRuleReceipt } = opts;
+  const { projectId, portalKey, activeScreenKey, isReadOnly, setOverridesByScreen, setDirtyScreens, setRevision, setSyncError, onLockedRuleReceipt } = opts;
   const canSync = Boolean(projectId && UUID_RE.test(projectId) && activeScreenKey && typeof fetch === "function");
-  useHydrateAppScreenSqlite({ canSync, projectId, activeScreenKey, setOverridesByScreen, setRevision });
+  useHydrateAppScreenSqlite({ canSync, projectId, portalKey, activeScreenKey, setOverridesByScreen, setRevision });
 
   const flushPatchToSqlite = useCallback((req: FlushPatchRequest) => {
     if (!canSync || !projectId || isReadOnly) return;
     if (!SAFE_FF_ID_RE.test(req.ffId) || FORBIDDEN_RECORD_KEYS.has(req.ffId.toLowerCase())) return;
-    const payloadJson = { text: req.nextValue };
+    const payloadJson: Record<string, unknown> = req.previousValue !== undefined
+      ? { text: req.nextValue, previousText: req.previousValue }
+      : { text: req.nextValue };
     setSyncError(null);
-    void enqueueSerializedScreenPatch({ projectId, screenId: req.screenKey, ffId: req.ffId, opKind: req.opKind, payloadJson })
+    void enqueueSerializedScreenPatch({ projectId, screenId: req.screenKey, portalKey, ffId: req.ffId, opKind: req.opKind, payloadJson })
       .then((res) => {
         setRevision(res.data.astRevision);
         setDirtyScreens((prev) => ({ ...prev, [req.screenKey]: false }));
+        if (res.data.htmlSnapshot && res.data.htmlSnapshot.trim().length > 0 && typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("cowok:chat-preview-html", { detail: { projectId, html: res.data.htmlSnapshot } }));
+        }
         const receipt = res.data.lockedRuleReceipt;
         if (receipt && !receipt.applied) {
           req.onRollback();
           onLockedRuleReceipt?.({
             receipt,
-            pendingPatch: { projectId, screenId: req.screenKey, ffId: req.ffId, opKind: req.opKind, payloadJson, onApplied: req.onApplied },
+            pendingPatch: { projectId, screenId: req.screenKey, portalKey, ffId: req.ffId, opKind: req.opKind, payloadJson, onApplied: req.onApplied },
           });
         }
       })
@@ -207,7 +215,7 @@ function useAppScreenSqliteSync(opts: {
         req.onRollback();
         setSyncError(err instanceof Error ? err.message : "Failed to persist screen patch");
       });
-  }, [canSync, isReadOnly, onLockedRuleReceipt, projectId, setDirtyScreens, setRevision, setSyncError]);
+  }, [canSync, isReadOnly, onLockedRuleReceipt, portalKey, projectId, setDirtyScreens, setRevision, setSyncError]);
 
   return { flushPatchToSqlite };
 }
@@ -215,6 +223,7 @@ function useAppScreenSqliteSync(opts: {
 function applyClientOverrideAndDom(opts: {
   tenantId?: string;
   projectId?: string;
+  portalKey?: string;
   screenKey: string;
   activeScreenKey: string;
   ffId: string;
@@ -228,7 +237,7 @@ function applyClientOverrideAndDom(opts: {
 }): void {
   opts.setOverridesByScreen((prev) => {
     const updated = applyOverrideUpdate(prev, opts.screenKey, opts.ffId, opts.val);
-    writePersistedAppCmsState({ tenantId: opts.tenantId, projectId: opts.projectId, overrides: updated, notes: opts.notesRef.current });
+    writePersistedAppCmsState({ tenantId: opts.tenantId, projectId: opts.projectId, portalKey: opts.portalKey, overrides: updated, notes: opts.notesRef.current });
     return updated;
   });
   opts.setDirtyScreens((prev) => ({ ...prev, [opts.screenKey]: opts.dirty }));
@@ -241,27 +250,29 @@ function useStorageScopeReloadEffect(opts: {
   storageKey: string;
   tenantId?: string;
   projectId?: string;
+  portalKey?: string;
   setOverridesByScreen: React.Dispatch<React.SetStateAction<Record<string, Record<string, string>>>>;
   setSpeakerNotesByScreen: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   setDirtyScreens: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
   setSyncError: React.Dispatch<React.SetStateAction<string | null>>;
 }) {
-  const { storageKey, tenantId, projectId, setOverridesByScreen, setSpeakerNotesByScreen, setDirtyScreens, setSyncError } = opts;
+  const { storageKey, tenantId, projectId, portalKey, setOverridesByScreen, setSpeakerNotesByScreen, setDirtyScreens, setSyncError } = opts;
   const prevStorageKeyRef = useRef(storageKey);
   useEffect(() => {
     if (prevStorageKeyRef.current === storageKey) return;
     prevStorageKeyRef.current = storageKey;
-    const nextState = readPersistedAppCmsState({ tenantId, projectId });
+    const nextState = readPersistedAppCmsState({ tenantId, projectId, portalKey });
     setOverridesByScreen(nextState.overrides);
     setSpeakerNotesByScreen(nextState.notes);
     setDirtyScreens({});
     setSyncError(null);
-  }, [projectId, setDirtyScreens, setOverridesByScreen, setSpeakerNotesByScreen, setSyncError, storageKey, tenantId]);
+  }, [portalKey, projectId, setDirtyScreens, setOverridesByScreen, setSpeakerNotesByScreen, setSyncError, storageKey, tenantId]);
 }
 
 function useScreenPatchCommitter(opts: {
   tenantId?: string;
   projectId?: string;
+  portalKey?: string;
   activeScreenKey: string;
   overridesRef: React.MutableRefObject<Record<string, Record<string, string>>>;
   notesRef: React.MutableRefObject<Record<string, string>>;
@@ -270,34 +281,35 @@ function useScreenPatchCommitter(opts: {
   setDirtyScreens: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
   flushPatchToSqlite: ReturnType<typeof useAppScreenSqliteSync>["flushPatchToSqlite"];
 }) {
-  const { tenantId, projectId, activeScreenKey, overridesRef, notesRef, postPatchByFfIdRef, setOverridesByScreen, setDirtyScreens, flushPatchToSqlite } = opts;
+  const { tenantId, projectId, portalKey, activeScreenKey, overridesRef, notesRef, postPatchByFfIdRef, setOverridesByScreen, setDirtyScreens, flushPatchToSqlite } = opts;
   return useCallback((screenKey: string, ffId: string, nextValue: string, fallbackPreviousValue?: string) => {
     if (FORBIDDEN_RECORD_KEYS.has(ffId.toLowerCase())) return;
     const prevScreen = overridesRef.current[screenKey] ?? {};
     const previousValue = Object.prototype.hasOwnProperty.call(prevScreen, ffId) ? prevScreen[ffId] : undefined;
     const apply = (val: string | undefined, domVal: string | undefined, dirty: boolean) =>
-      applyClientOverrideAndDom({ tenantId, projectId, screenKey, activeScreenKey, ffId, val, domVal, dirty, notesRef, postPatchByFfIdRef, setOverridesByScreen, setDirtyScreens });
+      applyClientOverrideAndDom({ tenantId, projectId, portalKey, screenKey, activeScreenKey, ffId, val, domVal, dirty, notesRef, postPatchByFfIdRef, setOverridesByScreen, setDirtyScreens });
     apply(nextValue, nextValue, true);
     flushPatchToSqlite({
-      screenKey, ffId, nextValue, opKind: "TEXT_EDIT",
+      screenKey, ffId, nextValue, previousValue: fallbackPreviousValue ?? previousValue, opKind: "TEXT_EDIT",
       onRollback: () => apply(previousValue, previousValue ?? fallbackPreviousValue, false),
       onApplied: () => apply(nextValue, nextValue, false),
     });
-  }, [activeScreenKey, flushPatchToSqlite, notesRef, overridesRef, postPatchByFfIdRef, projectId, setDirtyScreens, setOverridesByScreen, tenantId]);
+  }, [activeScreenKey, flushPatchToSqlite, notesRef, overridesRef, portalKey, postPatchByFfIdRef, projectId, setDirtyScreens, setOverridesByScreen, tenantId]);
 }
 
 function useAppScreenStorageBacking(opts: {
   tenantId?: string;
   projectId?: string;
+  portalKey?: string;
   activeScreenKey: string;
   isReadOnly: boolean;
   postPatchByFfIdRef: React.MutableRefObject<PostPatchByFfIdFn | null>;
   setRevision: React.Dispatch<React.SetStateAction<number>>;
   onLockedRuleReceipt?: (notice: LockedRuleReceiptNotice) => void;
 }) {
-  const { tenantId, projectId, activeScreenKey, isReadOnly, postPatchByFfIdRef, setRevision, onLockedRuleReceipt } = opts;
-  const storageKey = buildAppCmsStorageKey({ tenantId, projectId });
-  const initial = useMemo(() => readPersistedAppCmsState({ tenantId, projectId }), [projectId, tenantId]);
+  const { tenantId, projectId, portalKey, activeScreenKey, isReadOnly, postPatchByFfIdRef, setRevision, onLockedRuleReceipt } = opts;
+  const storageKey = buildAppCmsStorageKey({ tenantId, projectId, portalKey });
+  const initial = useMemo(() => readPersistedAppCmsState({ tenantId, projectId, portalKey }), [portalKey, projectId, tenantId]);
   const [overridesByScreen, setOverridesByScreen] = useState(() => initial.overrides);
   const [speakerNotesByScreen, setSpeakerNotesByScreen] = useState(() => initial.notes);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -306,34 +318,35 @@ function useAppScreenStorageBacking(opts: {
   const notesRef = useRef(speakerNotesByScreen);
   notesRef.current = speakerNotesByScreen;
   const [dirtyScreens, setDirtyScreens] = useState<Record<string, boolean>>({});
-  useStorageScopeReloadEffect({ storageKey, tenantId, projectId, setOverridesByScreen, setSpeakerNotesByScreen, setDirtyScreens, setSyncError });
+  useStorageScopeReloadEffect({ storageKey, tenantId, projectId, portalKey, setOverridesByScreen, setSpeakerNotesByScreen, setDirtyScreens, setSyncError });
   const { flushPatchToSqlite } = useAppScreenSqliteSync({
-    projectId, activeScreenKey, isReadOnly, setOverridesByScreen, setDirtyScreens, setRevision, setSyncError, onLockedRuleReceipt,
+    projectId, portalKey, activeScreenKey, isReadOnly, setOverridesByScreen, setDirtyScreens, setRevision, setSyncError, onLockedRuleReceipt,
   });
   const commitScreenPatch = useScreenPatchCommitter({
-    tenantId, projectId, activeScreenKey, overridesRef, notesRef, postPatchByFfIdRef, setOverridesByScreen, setDirtyScreens, flushPatchToSqlite,
+    tenantId, projectId, portalKey, activeScreenKey, overridesRef, notesRef, postPatchByFfIdRef, setOverridesByScreen, setDirtyScreens, flushPatchToSqlite,
   });
 
   const setSpeakerNotes = useCallback((nextNotes: string) => {
     if (isReadOnly) return;
     setSpeakerNotesByScreen((prev) => {
       const updated = { ...prev, [activeScreenKey]: nextNotes };
-      writePersistedAppCmsState({ tenantId, projectId, overrides: overridesRef.current, notes: updated });
+      writePersistedAppCmsState({ tenantId, projectId, portalKey, overrides: overridesRef.current, notes: updated });
       return updated;
     });
     setDirtyScreens((prev) => ({ ...prev, [activeScreenKey]: true }));
-  }, [activeScreenKey, isReadOnly, projectId, tenantId]);
+  }, [activeScreenKey, isReadOnly, portalKey, projectId, tenantId]);
 
   const clearDirtyAndPersist = useCallback(() => {
-    writePersistedAppCmsState({ tenantId, projectId, overrides: overridesRef.current, notes: notesRef.current });
+    writePersistedAppCmsState({ tenantId, projectId, portalKey, overrides: overridesRef.current, notes: notesRef.current });
     setDirtyScreens({});
-  }, [projectId, tenantId]);
+  }, [portalKey, projectId, tenantId]);
   return { overridesByScreen, speakerNotesByScreen, dirtyScreens, syncError, clearSyncError: () => setSyncError(null), commitScreenPatch, setSpeakerNotes, clearDirtyAndPersist };
 }
 
 export function useAppScreenCmsState(params: {
   tenantId?: string;
   projectId?: string;
+  portalKey?: string;
   nodes?: WorkbenchNode[];
   selectedNodeId?: string | null;
   baseScreenData: ScreenPreviewData;
@@ -341,13 +354,14 @@ export function useAppScreenCmsState(params: {
   postPatchByFfIdRef: React.MutableRefObject<PostPatchByFfIdFn | null>;
   onLockedRuleReceipt?: (notice: LockedRuleReceiptNotice) => void;
 }) {
-  const { tenantId, projectId, nodes = [], selectedNodeId, baseScreenData, isReadOnly = false, postPatchByFfIdRef, onLockedRuleReceipt } = params;
-  const activeScreenKey = selectedNodeId || nodes[0]?.id || "default";
+  const { tenantId, projectId, portalKey, nodes = [], selectedNodeId, baseScreenData, isReadOnly = false, postPatchByFfIdRef, onLockedRuleReceipt } = params;
+  const selectedNodeObj = nodes.find((n) => n.id === selectedNodeId) ?? null;
+  const activeScreenKey = selectedNodeObj?.screenKey || selectedNodeId || nodes[0]?.screenKey || nodes[0]?.id || "default";
   const [revision, setRevision] = useState(1);
-  const storage = useAppScreenStorageBacking({ tenantId, projectId, activeScreenKey, isReadOnly, postPatchByFfIdRef, setRevision, onLockedRuleReceipt });
+  const storage = useAppScreenStorageBacking({ tenantId, projectId, portalKey, activeScreenKey, isReadOnly, postPatchByFfIdRef, setRevision, onLockedRuleReceipt });
   const derived = useAppScreenDerivedView({ nodes, activeScreenKey, baseScreenData, overridesByScreen: storage.overridesByScreen });
   const history = useAppScreenHistoryActions({ activeScreenKey, isReadOnly, commitScreenPatch: storage.commitScreenPatch });
-  const editPlane = useElementEditPlaneTracker({ tenantId, projectId, activeScreenKey, isReadOnly, postPatchByFfIdRef });
+  const editPlane = useElementEditPlaneTracker({ tenantId, projectId, portalKey, activeScreenKey, isReadOnly, postPatchByFfIdRef });
   const markSaved = useCallback(() => {
     storage.clearDirtyAndPersist();
     editPlane.clearElementDirty();

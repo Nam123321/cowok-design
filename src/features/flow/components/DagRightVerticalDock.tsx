@@ -10,12 +10,16 @@ export interface DagRightVerticalDockProps {
   zoom: number;
   canUndo: boolean;
   canRedo: boolean;
+  isDraftDirty?: boolean;
+  orphanCount?: number;
   isMinimapOpen: boolean;
   isReadOnly?: boolean;
   onAddNode: () => void;
   onAutoLayout?: () => void;
   onUndo: () => void;
   onRedo: () => void;
+  onDeployDraft?: () => void;
+  onDiscardDraft?: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onResetZoom: () => void;
@@ -52,10 +56,18 @@ interface DockButtonProps {
   disabled?: boolean;
   title: string;
   ariaLabel: string;
+  testId?: string;
   children: React.ReactNode;
   fontSize?: string;
   fontWeight?: number;
   active?: boolean;
+  primary?: boolean;
+}
+
+function resolveDockButtonColors(primary: boolean, active: boolean): { background: string; color: string } {
+  if (primary) return { background: "var(--action-primary)", color: "var(--action-primary-fg)" };
+  if (active) return { background: "var(--bg-selected)", color: "var(--human-accent)" };
+  return { background: "transparent", color: "var(--text-primary)" };
 }
 
 export const DockButton: React.FC<DockButtonProps> = ({
@@ -63,38 +75,45 @@ export const DockButton: React.FC<DockButtonProps> = ({
   disabled = false,
   title,
   ariaLabel,
+  testId,
   children,
   fontSize = "14px",
   fontWeight,
   active = false,
-}) => (
-  <button
-    type="button"
-    className="dag-dock-btn"
-    onClick={onClick}
-    disabled={disabled}
-    title={title}
-    aria-label={ariaLabel}
-    style={{
-      width: "28px",
-      height: "28px",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      border: "none",
-      background: active ? "var(--bg-selected)" : "transparent",
-      cursor: disabled ? "not-allowed" : "pointer",
-      borderRadius: "var(--radius-xs)",
-      opacity: disabled ? BUTTON_OPACITY_DISABLED : BUTTON_OPACITY_ENABLED,
-      color: active ? "var(--human-accent)" : "var(--text-primary)",
-      fontWeight: fontWeight ?? "normal",
-      fontSize,
-      transition: "all var(--duration-fast) var(--ease-standard)",
-    }}
-  >
-    {children}
-  </button>
-);
+  primary = false,
+}) => {
+  const { background, color } = resolveDockButtonColors(primary, active);
+  return (
+    <button
+      type="button"
+      className="dag-dock-btn"
+      data-testid={testId}
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      aria-label={ariaLabel}
+      style={{
+        position: "relative",
+        width: "28px",
+        height: "28px",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        border: "none",
+        background,
+        cursor: disabled ? "not-allowed" : "pointer",
+        borderRadius: "var(--radius-xs)",
+        opacity: disabled ? BUTTON_OPACITY_DISABLED : BUTTON_OPACITY_ENABLED,
+        color,
+        fontWeight: fontWeight ?? "normal",
+        fontSize,
+        transition: "all var(--duration-fast) var(--ease-standard)",
+      }}
+    >
+      {children}
+    </button>
+  );
+};
 
 export const DockZoomLabel: React.FC<{ zoomPercentage: number; onResetZoom: () => void }> = ({
   zoomPercentage,
@@ -135,14 +154,28 @@ export const DockZoomLabel: React.FC<{ zoomPercentage: number; onResetZoom: () =
 
 const DOCK_ICON_SIZE = 13;
 const DOCK_ICON_SIZE_LG = 14;
+const NOOP_DOCK = () => {};
+
+const DIRTY_DOT_SIZE_PX = 6;
+const DIRTY_DOT_OFFSET_PX = 3;
 
 export const DockHistoryControls: React.FC<{
   canUndo: boolean;
   canRedo: boolean;
+  isDraftDirty?: boolean;
+  orphanCount?: number;
+  isReadOnly?: boolean;
   onUndo: () => void;
   onRedo: () => void;
-}> = ({ canUndo, canRedo, onUndo, onRedo }) => {
-  const { t } = useTranslation();
+  onDeployDraft?: () => void;
+  onDiscardDraft?: () => void;
+}> = ({ canUndo, canRedo, isDraftDirty = false, orphanCount = 0, isReadOnly = false, onUndo, onRedo, onDeployDraft, onDiscardDraft }) => {
+  const { t, locale } = useTranslation();
+  const { formatNumber } = useFormatter({ locale });
+  const saveDisabled = !isDraftDirty || isReadOnly || !onDeployDraft;
+  const saveTitle = isDraftDirty && orphanCount > 0
+    ? `${t("flow.saveDagDraft", "Lưu thay đổi DAG")} (${formatNumber(orphanCount)} ${t("flow.isolatedScreenCountHint", "màn hình chưa nối luồng")})`
+    : t("flow.saveDagDraft", "Lưu thay đổi DAG");
   return (
     <>
       <DockButton onClick={onUndo} disabled={!canUndo} title={t("canvas.undoTitle", "Hoàn tác (⌘Z)")} ariaLabel={t("canvas.undo", "Hoàn tác")}>
@@ -151,6 +184,19 @@ export const DockHistoryControls: React.FC<{
       <DockButton onClick={onRedo} disabled={!canRedo} title={t("canvas.redoTitle", "Làm lại (⇧⌘Z)")} ariaLabel={t("canvas.redo", "Làm lại")}>
         <BrandIcon name="redo" size={DOCK_ICON_SIZE} color="currentColor" />
       </DockButton>
+      {onDeployDraft && (
+        <DockButton testId="dag-dock-save-btn" onClick={onDeployDraft} disabled={saveDisabled} primary={isDraftDirty && !isReadOnly} title={saveTitle} ariaLabel={t("flow.saveDagDraft", "Lưu thay đổi DAG")}>
+          <BrandIcon name="save" size={DOCK_ICON_SIZE} color="currentColor" />
+          {isDraftDirty && !isReadOnly && (
+            <span aria-hidden="true" style={{ position: "absolute", top: `${DIRTY_DOT_OFFSET_PX}px`, right: `${DIRTY_DOT_OFFSET_PX}px`, width: `${DIRTY_DOT_SIZE_PX}px`, height: `${DIRTY_DOT_SIZE_PX}px`, borderRadius: "var(--radius-pill)", backgroundColor: "var(--agent-accent)" }} />
+          )}
+        </DockButton>
+      )}
+      {isDraftDirty && !isReadOnly && onDiscardDraft && (
+        <DockButton testId="dag-dock-discard-btn" onClick={onDiscardDraft} title={t("flow.discardDagDraft", "Hủy thay đổi nháp DAG")} ariaLabel={t("flow.discardDagDraft", "Hủy thay đổi nháp DAG")}>
+          <BrandIcon name="close" size={DOCK_ICON_SIZE} color="currentColor" />
+        </DockButton>
+      )}
     </>
   );
 };
@@ -179,46 +225,37 @@ export const DockZoomControls: React.FC<{
   );
 };
 
-export const DagRightVerticalDock: React.FC<DagRightVerticalDockProps> = ({
-  zoom,
-  canUndo,
-  canRedo,
-  isMinimapOpen,
-  isReadOnly = false,
-  onAddNode,
-  onAutoLayout,
-  onUndo,
-  onRedo,
-  onZoomIn,
-  onZoomOut,
-  onResetZoom,
-  onFitView,
-  onToggleMinimap,
-}) => {
+export const DagRightVerticalDock: React.FC<DagRightVerticalDockProps> = (p) => {
   const { t } = useTranslation();
+  const { zoom, canUndo, canRedo, isDraftDirty = false, orphanCount = 0, isMinimapOpen, isReadOnly = false } = p;
   const zoomPercentage = Math.round(zoom * 100);
-  const addNodeLabel = t("flow.addNodeButton", "Thêm Node mới");
-  const autoLayoutTitle = t("flow.autoLayoutTitle", "Tự động sắp xếp bố cục (Auto-Layout)");
-  const autoLayoutAria = t("flow.autoLayout", "Tự động sắp xếp bố cục");
-  const minimapTitle = t("flow.toggleMinimapTitle", "Bật/Tắt 2D Radar Minimap (Phím M)");
-  const minimapAria = t("flow.toggleMinimap", "Bật/Tắt Minimap");
-
+  const addLabel = t("flow.addNodeButton", "Thêm Node mới");
   return (
     <aside className="dag-right-vertical-dock" aria-label={t("flow.dagDockAria", "Thanh công cụ đồ thị 2D")} style={DOCK_CONTAINER_STYLE}>
-      <DockButton onClick={onAddNode} disabled={isReadOnly} title={addNodeLabel} ariaLabel={addNodeLabel} fontWeight={FONT_WEIGHT_SEMIBOLD}>
+      <DockButton onClick={p.onAddNode} disabled={isReadOnly} title={addLabel} ariaLabel={addLabel} fontWeight={FONT_WEIGHT_SEMIBOLD}>
         <BrandIcon name="plus" size={DOCK_ICON_SIZE_LG} color="currentColor" />
       </DockButton>
-      {onAutoLayout && (
-        <DockButton onClick={onAutoLayout} title={autoLayoutTitle} ariaLabel={autoLayoutAria}>
+      {p.onAutoLayout && (
+        <DockButton onClick={p.onAutoLayout} title={t("flow.autoLayoutTitle", "Tự động sắp xếp bố cục (Auto-Layout)")} ariaLabel={t("flow.autoLayout", "Tự động sắp xếp bố cục")}>
           <BrandIcon name="layout" size={DOCK_ICON_SIZE} color="currentColor" />
         </DockButton>
       )}
       <DockDivider />
-      <DockHistoryControls canUndo={canUndo} canRedo={canRedo} onUndo={onUndo} onRedo={onRedo} />
+      <DockHistoryControls
+        canUndo={canUndo && !isReadOnly}
+        canRedo={canRedo && !isReadOnly}
+        isDraftDirty={isDraftDirty}
+        orphanCount={orphanCount}
+        isReadOnly={isReadOnly}
+        onUndo={isReadOnly ? NOOP_DOCK : p.onUndo}
+        onRedo={isReadOnly ? NOOP_DOCK : p.onRedo}
+        onDeployDraft={isReadOnly ? undefined : p.onDeployDraft}
+        onDiscardDraft={isReadOnly ? undefined : p.onDiscardDraft}
+      />
       <DockDivider />
-      <DockZoomControls zoomPercentage={zoomPercentage} onZoomIn={onZoomIn} onZoomOut={onZoomOut} onResetZoom={onResetZoom} onFitView={onFitView} />
+      <DockZoomControls zoomPercentage={zoomPercentage} onZoomIn={p.onZoomIn} onZoomOut={p.onZoomOut} onResetZoom={p.onResetZoom} onFitView={p.onFitView} />
       <DockDivider />
-      <DockButton onClick={onToggleMinimap} title={minimapTitle} ariaLabel={minimapAria} active={isMinimapOpen}>
+      <DockButton onClick={p.onToggleMinimap} title={t("flow.toggleMinimapTitle", "Bật/Tắt 2D Radar Minimap (Phím M)")} ariaLabel={t("flow.toggleMinimap", "Bật/Tắt Minimap")} active={isMinimapOpen}>
         <BrandIcon name="map" size={DOCK_ICON_SIZE} color="currentColor" />
       </DockButton>
     </aside>

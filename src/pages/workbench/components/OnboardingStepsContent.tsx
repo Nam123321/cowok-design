@@ -3,7 +3,10 @@
 import React from "react";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { LlmProviderLogo } from "../../../components/ui/LlmProviderLogo";
-import { ModelVisibilitySelector } from "../../../components/workbench/ModelVisibilitySelector";
+import {
+  ModelVisibilitySelector,
+  type ModelVisibilityBatchItem,
+} from "../../../components/workbench/ModelVisibilitySelector";
 import { DecisionEngineOnboardingCard } from "../../../features/chat-vault/DecisionEngineOnboardingCard";
 import { SettingsDetectedProvidersPanel } from "./SettingsDetectedProvidersPanel";
 import type { SelectableChatModel } from "../../../hooks/useDoctorProvidersUsage";
@@ -57,6 +60,7 @@ export interface OnboardingStepsContentProps {
   disabledModelIds?: Set<string>;
   onToggleModelVisibility?: (model: SelectableChatModel, enabled: boolean) => void;
   onBatchToggleModels?: (models: SelectableChatModel[], enabled: boolean) => void;
+  onBatchUpdateModels?: (updates: ModelVisibilityBatchItem[]) => void;
   // Step 4 Optional Ecosystem & Motion Repo Setup
   selectedOptionalPacks?: string[];
   onToggleOptionalPack?: (packId: string) => void;
@@ -132,9 +136,12 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
 
         {/* 2. Secondary Section: Multi-Provider BYOK API Keys */}
         <div
+          data-testid="onboarding-byok-card"
           style={{
-            paddingTop: "14px",
-            borderTop: "1px solid var(--border-default)",
+            padding: "12px",
+            borderRadius: "var(--radius-md)",
+            border: "1px solid var(--border-default)",
+            backgroundColor: "var(--bg-surface)",
             display: "flex",
             flexDirection: "column",
             gap: "10px",
@@ -363,6 +370,7 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
           disabledIds={p.disabledModelIds || new Set()}
           onToggleModel={(model, enabled) => p.onToggleModelVisibility?.(model, enabled)}
           onBatchToggle={(models, enabled) => p.onBatchToggleModels?.(models, enabled)}
+          onBatchUpdates={(updates) => p.onBatchUpdateModels?.(updates)}
           testIdPrefix="onboarding-models"
         />
       </div>
@@ -442,19 +450,14 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
     },
   ];
 
+  const builtinPacks = [
+    t("onboarding.builtinPackLessons", "23 Design Lessons & Pattern Library"),
+    t("onboarding.builtinPackSkills", "24 Craft Skills (Design-Craft SSOT)"),
+    t("onboarding.builtinPackMotionSvg", "Motion 60fps & SVG Diagram Recipes"),
+    t("onboarding.builtinPackAwesomeRe", "301 Mẫu tham chiếu Awesome-RE"),
+  ];
+
   const optionalPackItems: Array<{ id: string; title: string; repoLabel: string; desc: string }> = [
-    {
-      id: "motion-hyperframes",
-      title: t("onboarding.packMotionHyperframes", "Hyperframes & Kinetic Motion Runtime"),
-      repoLabel: "cowok-design / motion-hyperframes (Built-in)",
-      desc: t("onboarding.packMotionHyperframesDesc", "Kích hoạt choreography modal & scroll transitions 60fps trong runtime."),
-    },
-    {
-      id: "diagram-infographic",
-      title: t("onboarding.packDiagramInfographic", "SVG Diagram & Infographic Recipes"),
-      repoLabel: "cowok-design / diagram-infographic (Built-in)",
-      desc: t("onboarding.packDiagramInfographicDesc", "Đồng bộ thêm kho sơ đồ hệ thống SVG sắc nét & bento data cards."),
-    },
     {
       id: "react-three-fiber-3d",
       title: t("onboarding.packR3f", "React Three Fiber 3D Stage"),
@@ -463,7 +466,7 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
     },
     {
       id: "auto-install-host-mcp",
-      title: t("onboarding.packAutoMcp", "Tự động cài MCP cho Antigravity / Claude / Codex / Cursor"),
+      title: t("onboarding.packAutoMcp", "Tự động cài MCP cho Antigravity / Claude / Codex / OpenCode / Cursor"),
       repoLabel: "cowok-design mcp install --host ...",
       desc: t("onboarding.packAutoMcpDesc", "Ghi cấu hình MCP có SHA-256 backup để các IDE agent kết nối cowok-design ngay."),
     },
@@ -509,7 +512,7 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
         })}
       </div>
 
-      {/* Optional Ecosystem & Motion Repo Setup */}
+      {/* Built-in Ready Ecosystem & Opt-in Add-ons */}
       <div
         data-testid="onboarding-optional-ecosystem-repos"
         style={{
@@ -520,7 +523,7 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
           backgroundColor: "var(--bg-subtle)",
           display: "flex",
           flexDirection: "column",
-          gap: "8px",
+          gap: "10px",
         }}
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
@@ -537,49 +540,73 @@ export const OnboardingStepsContent: React.FC<OnboardingStepsContentProps> = (p)
               color: "var(--state-success)",
             }}
           >
-            {t("onboarding.builtinReadyPill", "Sẵn có: 12 Lessons · 60fps Motion · 301 Awesome-RE")}
+            {t("onboarding.builtinReadyPill", "Đã cài sẵn: 23 Lessons · 24 Skills · 301 Awesome-RE")}
           </span>
         </div>
-        <div style={{ fontSize: "11px", color: "var(--text-secondary)", lineHeight: 1.4 }}>
-          {t(
-            "onboarding.ecosystemDesc",
-            "Design Craft (12 Lessons + 5 Motion Recipes), Motion Craft 60fps Runtime và 301 mẫu Awesome-RE đã sẵn sàng không cần cài thêm. Chọn thêm repo GitHub nếu muốn dùng cho React Handoff hoặc cài MCP IDE:"
-          )}
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-          {optionalPackItems.map((pack) => {
-            const active = selectedPacks.has(pack.id);
-            return (
-              <label
-                key={pack.id}
-                data-testid={`onboarding-pack-${pack.id}`}
+
+        <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+          <div style={{ fontSize: "11px", color: "var(--text-secondary)", lineHeight: 1.4 }}>
+            {t("onboarding.builtinSectionHint", "Đã tích hợp sẵn trong bộ cài (không cần thao tác thêm):")}
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+            {builtinPacks.map((label) => (
+              <span
+                key={label}
                 style={{
-                  ...cardStyle(active),
-                  padding: "8px 10px",
-                  display: "flex",
-                  alignItems: "flex-start",
-                  gap: "8px",
-                  backgroundColor: active ? "var(--bg-selected)" : "var(--bg-surface)",
+                  fontSize: "10.5px",
+                  fontWeight: 500,
+                  padding: "3px 8px",
+                  borderRadius: "var(--radius-xs)",
+                  backgroundColor: "var(--bg-surface)",
+                  border: "1px solid var(--border-subtle)",
+                  color: "var(--text-primary)",
                 }}
               >
-                <input
-                  type="checkbox"
-                  checked={active}
-                  onChange={() => p.onToggleOptionalPack?.(pack.id)}
-                  style={{ marginTop: "2px" }}
-                />
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: "11.5px", fontWeight: 600, color: "var(--text-primary)" }}>{pack.title}</div>
-                  <div style={{ fontSize: "10px", color: "var(--action-primary)", fontFamily: "var(--font-mono)", marginTop: "2px", wordBreak: "break-word" }}>
-                    {pack.repoLabel}
+                {label}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: "6px", borderTop: "1px solid var(--border-subtle)", paddingTop: "8px" }}>
+          <div style={{ fontSize: "11px", color: "var(--text-secondary)", lineHeight: 1.4 }}>
+            {t("onboarding.optInAddonsHint", "Chọn thêm nếu bạn muốn bật 3D Stage hoặc tự động cấu hình MCP cho IDE:")}
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+            {optionalPackItems.map((pack) => {
+              const active = selectedPacks.has(pack.id);
+              return (
+                <label
+                  key={pack.id}
+                  data-testid={`onboarding-pack-${pack.id}`}
+                  style={{
+                    ...cardStyle(active),
+                    padding: "8px 10px",
+                    display: "flex",
+                    alignItems: "flex-start",
+                    gap: "8px",
+                    backgroundColor: active ? "var(--bg-selected)" : "var(--bg-surface)",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={active}
+                    onChange={() => p.onToggleOptionalPack?.(pack.id)}
+                    style={{ marginTop: "2px", flexShrink: 0 }}
+                  />
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: "11.5px", fontWeight: 600, color: "var(--text-primary)" }}>{pack.title}</div>
+                    <div style={{ fontSize: "10px", color: "var(--action-primary)", fontFamily: "var(--font-mono)", marginTop: "2px", wordBreak: "break-word" }}>
+                      {pack.repoLabel}
+                    </div>
+                    <div style={{ fontSize: "10.5px", color: "var(--text-secondary)", marginTop: "3px", lineHeight: 1.35 }}>
+                      {pack.desc}
+                    </div>
                   </div>
-                  <div style={{ fontSize: "10.5px", color: "var(--text-secondary)", marginTop: "3px", lineHeight: 1.35 }}>
-                    {pack.desc}
-                  </div>
-                </div>
-              </label>
-            );
-          })}
+                </label>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>

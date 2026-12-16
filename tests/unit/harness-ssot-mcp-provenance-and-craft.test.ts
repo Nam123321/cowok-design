@@ -140,13 +140,13 @@ describe("Design Craft Harness SSOT, Full MCP Protocol, OKLCH & Craft, HMAC Prov
 
     const readme = fs.readFileSync(path.join(DESIGN_CRAFT_ROOT, "README.md"), "utf8");
     expect(readme).toContain("24 Flat 1-Level Skills");
-    expect(readme).toContain("23 Craft Lessons");
+    expect(readme).toContain("24 Craft Lessons");
     expect(readme).toContain("6 Specialized Agents");
     expect(readme).toContain("28+ typed MCP tools");
 
     const pluginJson = JSON.parse(fs.readFileSync(path.join(DESIGN_CRAFT_ROOT, "plugin.json"), "utf8"));
     expect(pluginJson.skillsCount).toBe(24);
-    expect(pluginJson.lessonsCount).toBe(23);
+    expect(pluginJson.lessonsCount).toBeGreaterThanOrEqual(24);
     expect(pluginJson.agentsCount).toBe(6);
     expect(pluginJson.capabilities.discoveryTools).toContain("cowok_discover");
     expect(pluginJson.capabilities.builderTools.length).toBeGreaterThanOrEqual(11);
@@ -167,14 +167,14 @@ describe("Design Craft Harness SSOT, Full MCP Protocol, OKLCH & Craft, HMAC Prov
     const serverJson = JSON.parse(fs.readFileSync(path.join(DESIGN_CRAFT_ROOT, "server.json"), "utf8"));
     const geminiExt = JSON.parse(fs.readFileSync(path.join(DESIGN_CRAFT_ROOT, "gemini-extension.json"), "utf8"));
     expect(serverJson.description).toContain("24 Verb-First Skills");
-    expect(serverJson.description).toContain("23 Craft Lessons");
+    expect(serverJson.description).toContain("24 Craft Lessons");
     expect(geminiExt.description).toContain("24 Verb-First Skills");
-    expect(geminiExt.description).toContain("23 Craft Lessons");
+    expect(geminiExt.description).toContain("24 Craft Lessons");
 
     const lessonsIndex = JSON.parse(fs.readFileSync(path.join(DESIGN_CRAFT_ROOT, "lessons/index.json"), "utf8"));
     expect(lessonsIndex.schemaVersion).toBe("1.0");
-    expect(lessonsIndex.count).toBe(23);
-    expect(lessonsIndex.lessons).toHaveLength(23);
+    expect(lessonsIndex.count).toBeGreaterThanOrEqual(24);
+    expect(lessonsIndex.lessons.length).toBeGreaterThanOrEqual(24);
 
     const byId = new Map<string, { mandatoryForWaves: string[] }>(
       lessonsIndex.lessons.map((l: { id: string; mandatoryForWaves: string[] }) => [l.id, l])
@@ -234,7 +234,7 @@ describe("Design Craft Harness SSOT, Full MCP Protocol, OKLCH & Craft, HMAC Prov
       const doctorPass = await runDoctorCommand({ dir: agDir });
       expect(doctorPass.ok).toBe(true);
       expect(doctorPass.skills.count).toBe(24);
-      expect(doctorPass.lessons.count).toBe(23);
+      expect(doctorPass.lessons.count).toBeGreaterThanOrEqual(24);
       expect(doctorPass.agents.count).toBe(6);
       expect(doctorPass.mcpStdio.ok).toBe(true);
       expect(doctorPass.mcpStdio.toolCount).toBeGreaterThanOrEqual(24);

@@ -68,8 +68,17 @@ function collectLeafKeys(obj: Record<string, unknown>, prefix = ""): Set<string>
 }
 
 describe("Story 17.4 — Parametric FX, Pre-V42 Guard, 6 Viewports, Live Compare & Reduced Motion", () => {
-  it("exposes 84 canonical FX items with <= 3 core sliders each and enforces pre-V42 bounds guard", () => {
-    expect(DEFAULT_MASTER_FX_CATALOG.length).toBe(84);
+  it("exposes 96 canonical FX items with <= 3 core sliders each and enforces pre-V42 bounds guard", () => {
+    expect(DEFAULT_MASTER_FX_CATALOG.length).toBe(96);
+    for (const id of [
+      "micro-skeleton-shimmer",
+      "micro-drag-reorder-lift",
+      "micro-dropdown-scale",
+      "micro-view-crossfade",
+    ]) {
+      expect(DEFAULT_MASTER_FX_CATALOG.some((item) => item.id === id), `Missing ${id}`).toBe(true);
+      expect(FX_VI_TITLES[id], `Missing FX_VI_TITLES[${id}]`).toBeDefined();
+    }
 
     const blurItem = DEFAULT_MASTER_FX_CATALOG.find((item) => item.id === "text-char-blur-reveal");
     expect(blurItem).toBeDefined();

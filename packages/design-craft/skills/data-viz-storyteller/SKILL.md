@@ -34,3 +34,7 @@ Every baseline below (`>= 3` AI Narrative Lenses, `>= 5` Core Interactive UX Pat
    - Never hardcode demo identifiers (such as domain-specific revenue card IDs). Bind every canvas node using semantic roles (`data-ff-role`) from [references/html-canvas-contract.md](references/html-canvas-contract.md).
    - Select chart shapes by analytical question via [references/chart-selection-matrix.md](references/chart-selection-matrix.md), escalating gracefully when cardinality grows (`> 6` categories).
    - Run the 5-Rule Honest & Wordless QA gate (zero-baseline bar scale, `100%` proportional share sum, explicit `—` for missing values, small-sample `n < 5` caveat, and Action Title + Spotlight clarity) with 1-click Auto-Fix + Undo before handoff.
+
+## Living Spec Sync Targets (2-Tier 4+5)
+- **Tier 2 Capsule (`.cowok-design/deliverables/<kind>/<slug>/`):** Sync metric series, units, and sample bounds to `DATA_CONTRACT.md` (`06_DATA_CONTRACT.md`) and chart surface slots to `SURFACE_SPECS.md` (`05_SCREEN_SPECS.md`).
+- **Tier 1 Project SSOT (`.cowok-design/specs/`):** Consume categorical tokens from `DESIGN_TOKENS.md` (`04_DESIGN_TOKENS.md`).

@@ -68,6 +68,17 @@ export const FLAGSHIP_BYOS_PROVIDERS: readonly FlagshipByosMeta[] = [
     officialDocsUrl: "https://cli.github.com",
   },
   {
+    id: "opencode",
+    logoId: "opencode",
+    title: "OpenCode CLI",
+    vendorSubtitle: "OpenCode · Multi-Model CLI",
+    command: "opencode",
+    officialInstallUrl: "https://opencode.ai/install",
+    manualUnixCmd: "curl -fsSL https://opencode.ai/install | bash",
+    manualWindowsCmd: "npm i -g opencode-ai",
+    officialDocsUrl: "https://opencode.ai",
+  },
+  {
     id: "ollama",
     logoId: "ollama",
     title: "Ollama",
@@ -96,7 +107,7 @@ export function resolveFlagshipUnifiedState(
 
 function resolveStatusPillVisual(state: FlagshipUnifiedState) {
   if (state === "connected") {
-    return { bg: "var(--state-success-soft)", fg: "var(--state-success)", border: "var(--state-success)" };
+    return { bg: "var(--state-success-soft)", fg: "var(--state-success)", border: "var(--border-subtle)" };
   }
   if (state === "needs_auth") {
     return { bg: "var(--state-warning-soft)", fg: "var(--state-warning)", border: "var(--state-warning)" };
@@ -113,15 +124,12 @@ function resolveStatusLabel(
   return t("byos.statusNotInstalled", "Chưa cài đặt");
 }
 
-function resolveCardFrameStyle(selected: boolean, unifiedState: FlagshipUnifiedState): React.CSSProperties {
+function resolveCardFrameStyle(selected: boolean, _unifiedState: FlagshipUnifiedState): React.CSSProperties {
   let border = "1px solid var(--border-default)";
   let backgroundColor = "var(--bg-workspace)";
   if (selected) {
     border = "1.5px solid var(--action-primary)";
     backgroundColor = "var(--bg-selected)";
-  } else if (unifiedState === "connected") {
-    border = "1px solid var(--state-success)";
-    backgroundColor = "var(--state-success-soft)";
   }
   return {
     padding: "10px",

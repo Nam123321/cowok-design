@@ -903,5 +903,7 @@ fn t17_vscode_host_installer_uses_servers_container_and_vscode_mcp_path() {
     let parsed: serde_json::Value = serde_json::from_str(&merged).expect("valid json");
     let entry = &parsed["servers"]["cowok-design"];
     assert_eq!(entry["command"], "cowok-design");
-    assert_eq!(entry["transport"], "stdio");
+    assert_eq!(entry["type"], "stdio");
+    assert!(entry.get("url").is_none());
+    assert_eq!(HostClientId::Cursor.display_name(), "Grok Build");
 }

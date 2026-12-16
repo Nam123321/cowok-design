@@ -9,8 +9,8 @@ import type {
   DecisionConfigDto,
   DecisionModelId,
 } from "@/lib/validations/decision";
+import type { VaultKeyDto } from "@/lib/validations/workbench-settings";
 import {
-  DecisionLocalOnlyPanel,
   DecisionModeSelector,
   DecisionRoleExplainer,
   DecisionStatusHeader,
@@ -88,10 +88,10 @@ async function saveAndVerifyDecisionKey(
 }
 
 async function revokeDecisionKey(
-  params: Omit<KeyMutationParams, "vaultMode">
+  params: Omit<KeyMutationParams, "vaultMode"> & { keyId?: string }
 ): Promise<{ ok: boolean; text: string }> {
-  const { providerVaultId, effectiveModel, projectId, onConfigUpdated, t } = params;
-  await apiWorkbenchSettings.deleteVaultKey(providerVaultId).catch(() => null);
+  const { providerVaultId, keyId, effectiveModel, projectId, onConfigUpdated, t } = params;
+  await apiWorkbenchSettings.deleteVaultKey(keyId || providerVaultId).catch(() => null);
   const cfgRes = await apiDecision.updateDecisionConfig({
     decisionMode: "local_only",
     selectedDecisionModel: effectiveModel,
@@ -99,6 +99,28 @@ async function revokeDecisionKey(
   });
   onConfigUpdated?.(cfgRes.data);
   return { ok: true, text: t("decision.keyRevoked", "Đã thu hồi khóa và chuyển về chế độ Chỉ cục bộ (Offline).") };
+}
+
+function isDecisionProviderKey(rawProviderId: string): boolean {
+  const base = rawProviderId.trim().toLowerCase().split("::")[0] || "";
+  return (
+    base === "gemini_decision_1" ||
+    base === "gemini-decision-1" ||
+    base === "google_ai_studio" ||
+    base === "typesafe" ||
+    base === "typesafe_jev"
+  );
+}
+
+function matchesSelectedDecisionSlot(
+  rawProviderId: string,
+  slot: "gemini_decision_1" | "typesafe_jev"
+): boolean {
+  const base = rawProviderId.trim().toLowerCase().split("::")[0] || "";
+  if (slot === "gemini_decision_1") {
+    return base === "gemini_decision_1" || base === "gemini-decision-1" || base === "google_ai_studio";
+  }
+  return base === "typesafe_jev" || base === "typesafe";
 }
 
 function useDecisionSelection(props: DecisionEngineOnboardingCardProps) {
@@ -164,12 +186,12 @@ function useDecisionKeyMutations(params: KeyMutationParams) {
     }
   };
 
-  const handleRevokeKey = async () => {
+  const handleRevokeKey = async (keyId?: string) => {
     if (isRevoking) return;
     setIsRevoking(true);
     setProbeMessage(null);
     try {
-      setProbeMessage(await revokeDecisionKey(params));
+      setProbeMessage(await revokeDecisionKey({ ...params, keyId }));
     } catch (err) {
       const msg = err instanceof Error ? err.message : params.t("decision.revokeFailed", "Không thể thu hồi khóa");
       setProbeMessage({ ok: false, text: msg });
@@ -208,11 +230,63 @@ export const DecisionEngineOnboardingCard: React.FC<DecisionEngineOnboardingCard
   } = props;
   const { t } = useTranslation();
   const sel = useDecisionSelection(props);
+  const [decisionVaultKeys, setDecisionVaultKeys] = useState<VaultKeyDto[]>([]);
+  const [busyKeyId, setBusyKeyId] = useState<string | null>(null);
+  const [vaultAvailability, setVaultAvailability] = useState<{ typesafe: boolean; google: boolean }>({
+    typesafe: false,
+    google: false,
+  });
+
+  const refreshDecisionVaultKeys = React.useCallback(async () => {
+    try {
+      const keys = await apiWorkbenchSettings.listVaultKeys();
+      const filtered = keys.filter((k) => isDecisionProviderKey(k.providerId));
+      setDecisionVaultKeys(filtered);
+      const pids = new Set(
+        filtered
+          .filter((k) => k.enabled !== false && k.status !== "inactive" && k.status !== "disabled")
+          .map((k) => k.providerId.trim().toLowerCase())
+      );
+      setVaultAvailability({
+        typesafe: pids.has("typesafe_jev") || pids.has("typesafe"),
+        google: pids.has("gemini_decision_1") || pids.has("google_ai_studio"),
+      });
+    } catch {
+      // keep previous list if daemon temporarily unavailable
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshDecisionVaultKeys();
+  }, [refreshDecisionVaultKeys, hasConfiguredKey, maskedKeyHint, activeStatus]);
+
   const mut = useDecisionKeyMutations({
     providerVaultId: sel.providerVaultId, effectiveModel: sel.effectiveModel,
     vaultMode, projectId, onConfigUpdated, t,
   });
-  const badge = resolveDecisionStatusBadge(activeStatus, enterpriseLocalOnlyLock, hasConfiguredKey, t);
+  const selectedSlotKeys = decisionVaultKeys.filter((k) => matchesSelectedDecisionSlot(k.providerId, sel.providerVaultId));
+  const selectedSlotHasActiveKey = selectedSlotKeys.some(
+    (k) => k.enabled !== false && k.status !== "inactive" && k.status !== "disabled"
+  );
+  const effectiveSlotConfigured =
+    selectedSlotKeys.length > 0 ? selectedSlotHasActiveKey : hasConfiguredKey;
+  const badge = resolveDecisionStatusBadge(activeStatus, enterpriseLocalOnlyLock, effectiveSlotConfigured, t);
+  const typesafeReady = vaultAvailability.typesafe || (sel.effectiveModel === "typesafe_jev" && hasConfiguredKey);
+  const googleReady = vaultAvailability.google || (sel.effectiveModel === "gemini_decision_1" && hasConfiguredKey);
+
+  const handleToggleDecisionKey = async (key: VaultKeyDto, nextEnabled: boolean) => {
+    setBusyKeyId(key.id);
+    mut.setProbeMessage(null);
+    try {
+      await apiWorkbenchSettings.setVaultKeyEnabled(key.id, nextEnabled);
+      await refreshDecisionVaultKeys();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t("settings.toggleKeyFailed", "Không thể cập nhật trạng thái khóa.");
+      mut.setProbeMessage({ ok: false, text: msg });
+    } finally {
+      setBusyKeyId(null);
+    }
+  };
 
   return (
     <section data-ff-id="decision-engine-onboarding-card" data-testid="decision-engine-onboarding-card" style={CARD_STYLE}>
@@ -221,25 +295,24 @@ export const DecisionEngineOnboardingCard: React.FC<DecisionEngineOnboardingCard
       <DecisionModeSelector
         compact={compact}
         selectedOption={sel.selectedOption}
-        onChooseLocalOnly={() => { sel.chooseLocalOnly(); mut.setProbeMessage(null); }}
-        onChooseModel={(m) => { sel.chooseModel(m); mut.setProbeMessage(null); }}
+        typesafeAvailable={typesafeReady}
+        googleAvailable={googleReady}
+        onChooseLocalOnly={() => { sel.chooseLocalOnly(); mut.setApiKeyInput(""); mut.setProbeMessage(null); }}
+        onChooseModel={(m) => { sel.chooseModel(m); mut.setApiKeyInput(""); mut.setProbeMessage(null); }}
       />
-      <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "11px", color: "var(--text-secondary)", cursor: "pointer" }}>
-        <input type="checkbox" data-testid="enterprise-local-only-toggle" checked={enterpriseLocalOnlyLock} onChange={(e) => onToggleLocalOnlyLock(e.target.checked)} />
-        <span>{t("vault.localOnlyLabel", "Khóa chỉ cục bộ (không gửi dữ liệu ra ngoài)")}</span>
-      </label>
-      {sel.selectedOption === "local_only" ? (
-        <DecisionLocalOnlyPanel />
-      ) : (
+      {sel.selectedOption !== "local_only" && (
         <DecisionTwoTabSetupPanel
           activeTab={sel.activeTab} onChangeTab={sel.setActiveTab}
           enterpriseLocalOnlyLock={enterpriseLocalOnlyLock} selectedOption={sel.selectedOption}
           officialUrl={sel.officialUrl} onSelectProviderHint={onSelectProviderHint}
-          hasConfiguredKey={hasConfiguredKey} maskedKeyHint={maskedKeyHint}
+          savedKeys={selectedSlotKeys} busyKeyId={busyKeyId}
+          hasConfiguredKey={selectedSlotKeys.length > 0 || hasConfiguredKey}
+          maskedKeyHint={selectedSlotKeys[0]?.keyHint ?? maskedKeyHint}
           apiKeyInput={mut.apiKeyInput} onApiKeyInputChange={mut.setApiKeyInput}
           isSaving={mut.isSaving} isRevoking={mut.isRevoking}
-          onSaveAndVerifyKey={() => { mut.handleSaveAndVerifyKey().catch(() => undefined); }}
-          onRevokeKey={() => { mut.handleRevokeKey().catch(() => undefined); }}
+          onToggleVaultKey={(key, nextEnabled) => { void handleToggleDecisionKey(key, nextEnabled); }}
+          onSaveAndVerifyKey={() => { void mut.handleSaveAndVerifyKey().then(() => refreshDecisionVaultKeys()).catch(() => undefined); }}
+          onRevokeKey={(keyId) => { void mut.handleRevokeKey(keyId).then(() => refreshDecisionVaultKeys()).catch(() => undefined); }}
           probeMessage={mut.probeMessage}
         />
       )}

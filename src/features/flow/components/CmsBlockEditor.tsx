@@ -31,7 +31,7 @@ export const CmsBlockEditor: React.FC<CmsBlockEditorProps> = (p) => {
   const { t } = useTranslation();
   const surface: EditPlaneSurface = p.surface ?? (p.structureLens === "slide-cms" ? "slide-deck" : "fe-app");
   const archetype: ComponentArchetype = p.selectedArchetype ?? "card";
-  const ffId = p.selectedElementFfId || p.slots[0]?.ffId || p.activeSlide.id || "ff-selected";
+  const ffId = p.selectedElementFfId || p.slots[0]?.ffId || p.activeSlide?.id || "ff-selected";
   const isLocked = Boolean(p.isReadOnly || p.customHtmlOverride || (p.copilotLease && p.copilotLease.leaseState !== "unlocked"));
   const c = useEditPlaneController(p, ffId);
   const elementLocked = p.isElementLocked !== undefined ? p.isElementLocked : c.localLocked;

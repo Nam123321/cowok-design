@@ -155,10 +155,14 @@ export async function decodeImageBlobToRgba(
   return { pixels, width: dims.width, height: dims.height, naturalWidth: natW, naturalHeight: natH };
 }
 
+const B64_SLICE_SIZE = 0x8000;
+
 function uint8ToBase64(bytes: Uint8Array): string {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
-  return btoa(bin);
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += B64_SLICE_SIZE) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + B64_SLICE_SIZE)));
+  }
+  return btoa(parts.join(""));
 }
 
 async function encodeScaledCanvasBlob(opts: {
@@ -194,7 +198,7 @@ export async function encodePreparedAssetBase64(opts: {
   const { pixels, baseW, baseH, format, scaleFactor } = opts;
   const outW = baseW * scaleFactor;
   const outH = baseH * scaleFactor;
-  if (format === "webp" || format === "avif") {
+  if (format === "webp" || format === "avif" || format === "png") {
     const encoded = await encodeScaledCanvasBlob({ pixels, baseW, baseH, outW, outH, mimeType: `image/${format}` });
     if (encoded) return { contentBase64: encoded, widthPx: outW, heightPx: outH, actualFormat: format };
   }

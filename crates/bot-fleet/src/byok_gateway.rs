@@ -52,7 +52,12 @@ const MAX_UPSTREAM_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const DNS_LOOKUP_TIMEOUT_SECS: u64 = 2;
 
 pub fn canonical_provider_id(raw: &str) -> String {
-    match raw.trim().to_ascii_lowercase().as_str() {
+    let trimmed = raw.trim();
+    let base = trimmed
+        .split_once("::")
+        .map(|(head, _)| head.trim())
+        .unwrap_or(trimmed);
+    match base.to_ascii_lowercase().as_str() {
         "anthropic" | "claude" => "claude".to_string(),
         "google" | "gemini" | "gemini_decision_1" | "gemini-decision-1" | "google_ai_studio" => {
             "gemini".to_string()

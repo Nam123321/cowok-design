@@ -1,32 +1,31 @@
 // @story 17.2, 17.4
-// @implements AC-03, AC-06 (Ambient, Particles & Shader CSS-Fallback Mini-Specimens)
+// @implements AC-03, AC-06 (Ambient, Particles & Shader CSS-Fallback Mini-Specimens — Unique Per Preset)
 import React from "react";
-import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
-import { FX_STROKE_MONO } from "./fxStageShared";
+import {
+  DotGridMatrixSpecimen,
+  HyperframesPlaySpecimen,
+  HyperframesScrubberSpecimen,
+  InteractiveTabsSpecimen,
+  ModalOpenSpecimen,
+  OrbitalRingSpecimen,
+  PricingToggleSpecimen,
+  RadarSweepSpecimen,
+  ShaderSurfaceSpecimen,
+} from "./FxAmbientSpecimens";
 
 const SVG_RING_CIRCUMFERENCE = 100.53;
-const SHADER_SPECIMEN_RE = /shader|glsl|three/;
-const SHADER_ICON_PX = 14;
 const RING_PERCENT_SAMPLE = 84;
+const COUNTER_SAMPLE = 1248;
 const ASCII_STEP_MS = 80;
 const BOLD_WEIGHT = 700;
-const DOT_BASE_PX = 6;
-const DOT_ALT_DELTA_PX = 3;
-const AMBIENT_DOTS = [0, 1, 2, 3] as const;
-
-const SHADER_STAGE_STYLE: React.CSSProperties = {
-  width: "96px",
-  height: "44px",
-  borderRadius: "var(--radius-sm)",
-  border: "1px solid var(--border-default)",
-  background:
-    "radial-gradient(circle at 25% 30%, color-mix(in srgb, var(--accent-cyan) 42%, transparent), transparent 60%), radial-gradient(circle at 75% 70%, color-mix(in srgb, var(--action-primary) 42%, transparent), var(--bg-surface))",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-};
+const AMBIENT_PARTICLE_SPOTS = [
+  { x: 14, y: 12, r: 5, c: "var(--accent-cyan)" },
+  { x: 38, y: 28, r: 7, c: "var(--action-primary)" },
+  { x: 64, y: 14, r: 4, c: "var(--accent-cyan)" },
+  { x: 84, y: 30, r: 6, c: "var(--state-info)" },
+] as const;
 
 const SvgRingSpecimen: React.FC<{ formattedPct: string }> = ({ formattedPct }) => (
   <div data-specimen="svg-ring" style={{ position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
@@ -64,28 +63,40 @@ const AsciiMatrixSpecimen: React.FC = () => {
 export const AmbientDarkStage: React.FC<{ id: string }> = ({ id }) => {
   const { locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
-  if (id.includes("svg-ring") || id.includes("orbital")) {
-    return <SvgRingSpecimen formattedPct={`${formatNumber(RING_PERCENT_SAMPLE)}%`} />;
+
+  if (id === "svg-ring-arc-draw") return <SvgRingSpecimen formattedPct={`${formatNumber(RING_PERCENT_SAMPLE)}%`} />;
+  if (id === "orbital-ring") return <OrbitalRingSpecimen />;
+  if (id === "radar-sweep") return <RadarSweepSpecimen />;
+  if (id === "hyperframes-play") return <HyperframesPlaySpecimen />;
+  if (id === "hyperframes-scrubber") return <HyperframesScrubberSpecimen />;
+  if (id === "tabs") return <InteractiveTabsSpecimen />;
+  if (id === "pricing-toggle") return <PricingToggleSpecimen />;
+  if (id === "modal-open") return <ModalOpenSpecimen />;
+  if (id === "dot-grid-pulse") return <DotGridMatrixSpecimen />;
+  if (id === "constellation") return <ConstellationSpecimen />;
+  if (id === "beam") {
+    return <div data-specimen="beam" className="cowok-fx-anim-sweep" style={{ position: "absolute", top: "-10px", bottom: "-10px", width: "36px", transform: "rotate(22deg)", background: "linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent-cyan) 75%, transparent), transparent)" }} />;
   }
-  if (SHADER_SPECIMEN_RE.test(id)) {
+  if (id === "aurora") {
+    return <div data-specimen="aurora" className="cowok-fx-anim-float" style={{ position: "absolute", inset: "6px", borderRadius: "var(--radius-sm)", background: "radial-gradient(circle at 22% 35%, color-mix(in srgb, var(--accent-cyan) 65%, transparent), transparent 55%), radial-gradient(circle at 78% 65%, color-mix(in srgb, var(--action-primary) 60%, transparent), transparent 55%)" }} />;
+  }
+  if (id === "mesh-gradient-drift") {
+    return <div data-specimen="mesh-gradient-drift" className="cowok-fx-anim-pulse" style={{ width: "96px", height: "44px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-default)", background: "linear-gradient(125deg, color-mix(in srgb, var(--action-primary) 55%, transparent), color-mix(in srgb, var(--accent-cyan) 42%, transparent), color-mix(in srgb, var(--state-info) 45%, transparent))" }} />;
+  }
+  if (id === "counter") {
     return (
-      <div data-specimen="shader-css-fallback" className="cowok-fx-anim-pulse" style={SHADER_STAGE_STYLE}>
-        <BrandIcon name="sparkles" size={SHADER_ICON_PX} strokeWidth={FX_STROKE_MONO} color="var(--action-primary)" />
+      <div data-specimen="counter" className="cowok-fx-anim-scale" style={{ padding: "4px 10px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", fontFamily: "var(--font-mono)", fontSize: "13px", fontWeight: BOLD_WEIGHT, fontVariantNumeric: "tabular-nums", color: "var(--accent-cyan)" }}>
+        {formatNumber(COUNTER_SAMPLE)}
       </div>
     );
   }
   if (id.includes("ascii")) return <AsciiMatrixSpecimen />;
-  if (id.includes("aurora")) {
-    return <div className="cowok-fx-anim-float" style={{ position: "absolute", inset: "6px", borderRadius: "var(--radius-sm)", background: "radial-gradient(circle at 22% 35%, color-mix(in srgb, var(--accent-cyan) 65%, transparent), transparent 55%), radial-gradient(circle at 78% 65%, color-mix(in srgb, var(--action-primary) 60%, transparent), transparent 55%)" }} />;
-  }
-  if (id.includes("beam")) {
-    return <div className="cowok-fx-anim-sweep" style={{ position: "absolute", top: "-10px", bottom: "-10px", width: "36px", transform: "rotate(22deg)", background: "linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent-cyan) 75%, transparent), transparent)" }} />;
-  }
-  if (id.includes("constellation")) return <ConstellationSpecimen />;
+  if (/silk|nebula|thermal|metaball|torus|shader|glsl|three/.test(id)) return <ShaderSurfaceSpecimen id={id} />;
+
   return (
-    <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-      {AMBIENT_DOTS.map((idx) => (
-        <span key={idx} className="cowok-fx-anim-float" style={{ width: `${DOT_BASE_PX + (idx % 2) * DOT_ALT_DELTA_PX}px`, height: `${DOT_BASE_PX + (idx % 2) * DOT_ALT_DELTA_PX}px`, borderRadius: "var(--radius-pill)", backgroundColor: idx % 2 === 0 ? "var(--accent-cyan)" : "var(--action-primary)", boxShadow: "var(--shadow-sm)" }} />
+    <div data-specimen="particles" style={{ position: "relative", width: "100px", height: "42px" }}>
+      {AMBIENT_PARTICLE_SPOTS.map((p, idx) => (
+        <span key={idx} className="cowok-fx-anim-float" style={{ position: "absolute", left: `${p.x}px`, top: `${p.y}px`, width: `${p.r}px`, height: `${p.r}px`, borderRadius: "50%", backgroundColor: p.c, animationDelay: `${idx * 220}ms` }} />
       ))}
     </div>
   );

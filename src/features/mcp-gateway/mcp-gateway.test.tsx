@@ -30,7 +30,7 @@ afterEach(() => {
 const SAMPLE_HOSTS: McpHostStatusDto[] = [
   {
     hostId: "cursor",
-    displayName: "Cursor",
+    displayName: "Grok Build",
     configFormat: "json",
     defaultRelativePath: "~/.cursor/mcp.json",
     detected: true,
@@ -116,7 +116,7 @@ const SAMPLE_ACTIVITIES: McpExternalActivityDto[] = [
 ];
 
 describe("Story 11.2 Open MCP Gateway UI & Contracts", () => {
-  it("renders HostInstallerList with 1-click install, SHA-256 backup pill, and rollback actions", () => {
+  it("renders HostInstallerList with 1-click install, clean status pill, zero SHA/format jargon, and rollback actions", () => {
     const onInstall = vi.fn();
     const onRollback = vi.fn();
     render(
@@ -133,7 +133,10 @@ describe("Story 11.2 Open MCP Gateway UI & Contracts", () => {
     const section = document.querySelector("[data-ff-id='mcp-host-installer-list']");
     expect(section).not.toBeNull();
     expect(section?.textContent).not.toContain("O_NOFOLLOW");
-    expect(screen.getByTestId("mcp-backup-pill-cursor").textContent).toContain("abcdef1234");
+    expect(section?.textContent).not.toContain("SHA-256");
+    expect(section?.textContent).not.toContain("http://127.0.0.1:4171/api/v1/mcp/rpc");
+    expect(screen.getByTestId("mcp-status-pill-cursor").textContent).toBeTruthy();
+    expect(screen.getByTestId("mcp-host-card-cursor").textContent).toContain("Grok Build");
 
     fireEvent.click(screen.getByTestId("mcp-install-btn-codex"));
     expect(onInstall).toHaveBeenCalledWith("codex");

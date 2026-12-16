@@ -22,6 +22,7 @@ export const GET = guardedRoute(
     const url = new URL(req.url, "http://127.0.0.1");
     const projectId = url.searchParams.get("projectId")?.trim() ?? "";
     const screenId = url.searchParams.get("screenId")?.trim() ?? "";
+    const portalKey = url.searchParams.get("portalKey")?.trim() ?? "";
     if (!projectId || !screenId) {
       return buildSsotErrorResponse({
         status: HTTP_UNPROCESSABLE,
@@ -31,7 +32,9 @@ export const GET = guardedRoute(
         field: projectId ? "screenId" : "projectId",
       });
     }
-    const qs = new URLSearchParams({ projectId, screenId }).toString();
+    const sp = new URLSearchParams({ projectId, screenId });
+    if (portalKey) sp.set("portalKey", portalKey);
+    const qs = sp.toString();
     return proxyAndValidateSsotDaemon({
       method: "GET",
       daemonPath: "/api/v1/patch",

@@ -192,6 +192,7 @@ describe("Story 04.4 Coordinator, Floating Chat v2, Left-Open Scope Chips & 3-Le
 
   it("renders Left-Open Scope Chips, 3-level V7 node_chat_sessions, and Hybrid Plugin manifest", () => {
     const nodeA = makeNode("node-scr-01", "SCR-01", "Login");
+    const nodeB = makeNode("node-scr-02", "SCR-02", "Dashboard");
     const onDeselect = vi.fn();
     const onSelectSub = vi.fn();
 
@@ -200,7 +201,7 @@ describe("Story 04.4 Coordinator, Floating Chat v2, Left-Open Scope Chips & 3-Le
         <AgentChatPanel
           projectId="proj-local"
           activeSessionId="sess-1"
-          selectedNodes={[nodeA]}
+          selectedNodes={[nodeA, nodeB]}
           onDeselectNode={onDeselect}
           isShortened={false}
           onToggleShorten={vi.fn()}

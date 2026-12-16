@@ -81,7 +81,7 @@ impl HostClientId {
             "antigravity" => Ok(Self::Antigravity),
             "claude_code" | "claude-code" | "claude" => Ok(Self::ClaudeCode),
             "codex" => Ok(Self::Codex),
-            "cursor" => Ok(Self::Cursor),
+            "cursor" | "grok_build" | "grok-build" | "grokbuild" => Ok(Self::Cursor),
             "opencode" | "open_code" | "open-code" => Ok(Self::Opencode),
             "vscode" | "vs-code" | "vs_code" => Ok(Self::VsCode),
             _ => Err(HostInstallError::UnsupportedHost {
@@ -108,7 +108,7 @@ impl HostClientId {
             Self::Antigravity => "Antigravity",
             Self::ClaudeCode => "Claude Code",
             Self::Codex => "Codex",
-            Self::Cursor => "Cursor",
+            Self::Cursor => "Grok Build",
             Self::Opencode => "OpenCode",
             Self::VsCode => "VS Code",
         }
@@ -395,18 +395,25 @@ pub fn merge_json_host_config(
         serde_json::json!({
             "command": server_command,
             "args": server_args,
-            "disabled": false,
-            "managedBy": "cowok-design-mcp-gateway"
+            "disabled": false
+        })
+    } else if host == HostClientId::Opencode {
+        let mut full_cmd = Vec::with_capacity(1 + server_args.len());
+        full_cmd.push(server_command.to_string());
+        full_cmd.extend(server_args.iter().cloned());
+        serde_json::json!({
+            "type": "local",
+            "command": full_cmd,
+            "enabled": true
         })
     } else {
         serde_json::json!({
+            "type": "stdio",
             "command": server_command,
-            "args": server_args,
-            "url": server_url,
-            "transport": "stdio",
-            "managedBy": "cowok-design-mcp-gateway"
+            "args": server_args
         })
     };
+    let _ = server_url;
     servers_obj.insert(COWOK_SERVER_KEY.to_string(), entry);
 
     serde_json::to_string_pretty(&root)
@@ -994,10 +1001,10 @@ fn merge_codex_toml_config_with_path(
         .collect::<Vec<_>>()
         .join(", ");
 
+    let _ = server_url;
     let new_block = format!(
-        "[mcp_servers.{COWOK_TOML_KEY}]\ncommand = \"{}\"\nargs = [{args_formatted}]\nurl = \"{}\"\ntransport = \"stdio\"\n",
+        "[mcp_servers.{COWOK_TOML_KEY}]\ncommand = \"{}\"\nargs = [{args_formatted}]\n",
         escape_toml_string(server_command),
-        escape_toml_string(server_url),
     );
 
     let mut kept = String::with_capacity(existing_raw.len());

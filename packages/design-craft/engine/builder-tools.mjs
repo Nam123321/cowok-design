@@ -1239,6 +1239,8 @@ const CATALOG_FILE_ALLOWLIST = {
   "reference-archetypes": "reference-archetypes.json",
   "awesome-re-ui-catalog": "awesome-re-ui-catalog.json",
   "surface-skins-oklch": "surface-skins-oklch.json",
+  "design-systems": "design-systems/index.json",
+  "design-system-slices": "design-systems/slices.json",
 };
 
 function clampNumber(value, min, max, fallback) {
@@ -1248,8 +1250,7 @@ function clampNumber(value, min, max, fallback) {
 }
 
 function readCatalogJson(fileName) {
-  const filePath = path.join(BUNDLE_ROOT, "catalogs", fileName);
-  return JSON.parse(fs.readFileSync(filePath, "utf8"));
+  return JSON.parse(readJailedFile(BUNDLE_ROOT, `catalogs/${fileName}`));
 }
 
 function extractCatalogItems(catalogKey, data) {
@@ -1259,6 +1260,14 @@ function extractCatalogItems(catalogKey, data) {
       ? data.inspirationSources.map((src) => ({ ...src, kind: "inspiration-source" }))
       : [];
     return [...data.archetypes, ...sources];
+  }
+  if (catalogKey === "design-system-slices" && data && typeof data === "object") {
+    return [
+      ...(Array.isArray(data.components) ? data.components.map((x) => ({ sliceKind: "components", ...x })) : []),
+      ...(Array.isArray(data.typography) ? data.typography.map((x) => ({ sliceKind: "typography", ...x })) : []),
+      ...(Array.isArray(data.palettes) ? data.palettes.map((x) => ({ sliceKind: "palettes", ...x })) : []),
+      ...(Array.isArray(data.qcPrinciples) ? data.qcPrinciples.map((x) => ({ sliceKind: "qcPrinciples", ...x })) : []),
+    ];
   }
   if (Array.isArray(data?.archetypes)) return data.archetypes;
   if (Array.isArray(data?.skins)) return data.skins;
@@ -1330,6 +1339,10 @@ export function deCatalogLookup(args = {}, ctx = {}) {
   }
   const query = typeof args.query === "string" ? args.query.trim().toLowerCase() : "";
   const surface = typeof args.surface === "string" ? args.surface.trim() : "";
+  const categoryFilter = typeof args.category === "string" ? args.category.trim().toLowerCase() : "";
+  const themeModeFilter = typeof args.themeMode === "string" ? args.themeMode.trim().toLowerCase() : "";
+  const sliceKindFilter = typeof args.sliceKind === "string" ? args.sliceKind.trim().toLowerCase() : "";
+  const slugFilter = typeof args.slug === "string" ? args.slug.trim().toLowerCase() : "";
   const limit = Math.trunc(clampNumber(args.limit, 1, 100, 20));
 
   const targetKeys =
@@ -1344,6 +1357,22 @@ export function deCatalogLookup(args = {}, ctx = {}) {
       metadata = rest;
     }
     for (const item of extractCatalogItems(key, data)) {
+      if (categoryFilter && String(item?.category || "").toLowerCase() !== categoryFilter) {
+        continue;
+      }
+      if (
+        themeModeFilter &&
+        (!Array.isArray(item?.themeModes) ||
+          !item.themeModes.some((m) => String(m).toLowerCase() === themeModeFilter))
+      ) {
+        continue;
+      }
+      if (sliceKindFilter && String(item?.sliceKind || "").toLowerCase() !== sliceKindFilter) {
+        continue;
+      }
+      if (slugFilter && String(item?.slug || "").toLowerCase() !== slugFilter) {
+        continue;
+      }
       if (surface) {
         const itemSurface = item?.surface;
         const allowedSurfaces = item?.allowedSurfaces;
@@ -3466,6 +3495,176 @@ export function deDiagramScaffold(args = {}, ctx = {}) {
   };
 }
 
+export function deDesignSystemAudit(rawArgs = {}, ctx = {}) {
+  const args = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
+  const slug = String(args.slug ?? "")
+    .trim()
+    .toLowerCase();
+  if (!/^[a-z0-9-]+$/.test(slug)) {
+    throw new PathJailError(
+      "INVALID_PARAMS",
+      `Invalid design system slug '${slug}': expected lowercase ^[a-z0-9-]+$`,
+    );
+  }
+  const indexData = readCatalogJson(CATALOG_FILE_ALLOWLIST["design-systems"]);
+  const entry = (indexData.items ?? []).find((it) => it.slug === slug);
+  if (!entry) {
+    throw new PathJailError("INVALID_PARAMS", `Unknown design system slug '${slug}'`);
+  }
+
+  let html = typeof args.html === "string" ? args.html : "";
+  if (!html && typeof args.htmlPath === "string" && ctx.rootDir) {
+    html = readJailedFile(ctx.rootDir, args.htmlPath);
+  }
+  if (!html.trim()) {
+    throw new PathJailError("INVALID_PARAMS", "Either 'html' or 'htmlPath' with non-empty content is required.");
+  }
+
+  const lower = html.toLowerCase();
+  const findings = [];
+  let passedChecks = 0;
+  let totalChecks = 0;
+
+  // 1. Palette alignment
+  totalChecks += 1;
+  const keyHexes = [
+    entry.palette?.primaryHex,
+    entry.palette?.backgroundHex,
+    entry.palette?.surfaceHex,
+    entry.palette?.textHex,
+    entry.palette?.accentHex,
+  ]
+    .filter(Boolean)
+    .map((h) => String(h).toLowerCase());
+  const hasCssVars = /--bg-(?:surface|canvas|workspace)|--action-primary|--text-primary/.test(lower);
+  const matchedHexes = keyHexes.filter((h) => lower.includes(h));
+  if (matchedHexes.length > 0 || hasCssVars) {
+    passedChecks += 1;
+  } else {
+    findings.push({
+      rule: "DS-DNA-01-PALETTE",
+      severity: "warning",
+      detail: `Expected palette tokens or ${entry.title} hex anchors (${keyHexes.slice(0, 3).join(", ")}) in output CSS/HTML.`,
+      hint: `Bind --bg-canvas / --bg-surface / --action-primary or align hex anchors for ${entry.title}.`,
+    });
+  }
+
+  // 2. Typography family alignment
+  totalChecks += 1;
+  const headingPrimary = String(entry.typography?.headingFont || "")
+    .split(",")[0]
+    .replace(/['"]/g, "")
+    .trim()
+    .toLowerCase();
+  const bodyPrimary = String(entry.typography?.bodyFont || "")
+    .split(",")[0]
+    .replace(/['"]/g, "")
+    .trim()
+    .toLowerCase();
+  const hasTypographyMatch =
+    (headingPrimary && lower.includes(headingPrimary)) ||
+    (bodyPrimary && lower.includes(bodyPrimary)) ||
+    /--font-(?:heading|sans|body)/.test(lower);
+  if (hasTypographyMatch) {
+    passedChecks += 1;
+  } else {
+    findings.push({
+      rule: "DS-DNA-02-TYPOGRAPHY",
+      severity: "warning",
+      detail: `Expected typography reference for '${entry.typography?.headingFont}' or semantic --font-sans tokens.`,
+      hint: `Apply '${entry.typography?.headingFont}' / '${entry.typography?.bodyFont}' or map --font-heading / --font-sans.`,
+    });
+  }
+
+  // 3. No Tailwind dark: or raw lorem placeholders (Design-System craft floor)
+  totalChecks += 1;
+  const hasForbiddenSlop = /lorem\s+ipsum|placeholder\s+text|\bdark:[a-z0-9-]+/.test(lower);
+  if (!hasForbiddenSlop) {
+    passedChecks += 1;
+  } else {
+    findings.push({
+      rule: "DS-DNA-03-ANTI-SLOP",
+      severity: "error",
+      detail: "Detected placeholder copy or Tailwind 'dark:' class overriding semantic CSS custom properties.",
+      hint: "Replace 'dark:' utilities with [data-theme] semantic variables and authentic domain content.",
+    });
+  }
+
+  // 4. Semantic landmark & heading hierarchy check
+  totalChecks += 1;
+  const hasLandmarks = /<(?:main|header|section|nav|article)\b/.test(lower);
+  const hasHeading = /<h[1-6]\b/.test(lower);
+  if (hasLandmarks && hasHeading) {
+    passedChecks += 1;
+  } else {
+    findings.push({
+      rule: "DS-DNA-04-STRUCTURE",
+      severity: "warning",
+      detail: "Missing semantic HTML landmark containers (<main>, <section>) or heading hierarchy (<h1>..<h6>).",
+      hint: "Wrap primary content bands in semantic landmarks with a clear heading hierarchy.",
+    });
+  }
+
+  // 5. Spacing, radius & elevation token alignment
+  totalChecks += 1;
+  const hasSpacingOrRadius = /--radius-|--space-|\bborder-radius\s*:|\bpadding\s*:|\bgap\s*:/.test(lower);
+  if (hasSpacingOrRadius) {
+    passedChecks += 1;
+  } else {
+    findings.push({
+      rule: "DS-DNA-05-SPACING-RADIUS",
+      severity: "warning",
+      detail: "Expected spacing, padding/gap, or border-radius token discipline matching catalog scale.",
+      hint: "Use --space-* / --radius-* custom properties or explicit padding/gap and border-radius rules.",
+    });
+  }
+
+  // 6. Do/Don't rule guard evaluation
+  totalChecks += 1;
+  const dontsBlob = (entry.donts ?? []).join(" ").toLowerCase();
+  const negClausesBlob = [
+    dontsBlob,
+    ...(entry.dos ?? []).map((s) => s.toLowerCase()),
+  ].join(" ");
+  const dontViolations = [];
+  if (/(?:never|avoid|don't|no)\s+[^.;]*\bshadows?/.test(negClausesBlob) && /\bbox-shadow\s*:/.test(lower)) {
+    dontViolations.push("box-shadow used where catalog rule forbids heavy shadows");
+  }
+  if (/gradients?/.test(dontsBlob) && /(?:linear|radial)-gradient\s*\(/.test(lower)) {
+    dontViolations.push("ungrounded CSS gradient conflicts with catalog restraint");
+  }
+  if (/pure black|#000000/.test(dontsBlob) && /#000000\b/.test(lower)) {
+    dontViolations.push("raw #000000 violates surface ladder neutrality");
+  }
+  if (dontViolations.length === 0) {
+    passedChecks += 1;
+  } else {
+    findings.push({
+      rule: "DS-DNA-06-DONTS-GUARD",
+      severity: "warning",
+      detail: `Violated Design System Don't guard(s): ${dontViolations.join("; ")}.`,
+      hint: "Align surfaces and effects with the selected system's Do/Don't discipline.",
+    });
+  }
+
+  const score = Math.round((passedChecks / totalChecks) * 100);
+  return {
+    ok: true,
+    tool: "de-design-system-audit",
+    slug: entry.slug,
+    title: entry.title,
+    score,
+    passedChecks,
+    totalChecks,
+    matchedHexes,
+    dosApplied: entry.dos ?? [],
+    dontsGuard: entry.donts ?? [],
+    dontsViolated: dontViolations,
+    findings,
+    hostUpgrade: resolveHostUpgrade("de-design-system-audit", ctx.env),
+  };
+}
+
 export const BUILDER_TOOL_REGISTRY = {
   "de-phase-router": dePhaseRouter,
   "de-intake": deIntake,
@@ -3486,4 +3685,5 @@ export const BUILDER_TOOL_REGISTRY = {
   "de-promote-pattern": dePromotePattern,
   "de-chart-scaffold": deChartScaffold,
   "de-diagram-scaffold": deDiagramScaffold,
+  "de-design-system-audit": deDesignSystemAudit,
 };

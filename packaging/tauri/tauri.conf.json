@@ -14,13 +14,15 @@
     "windows": [
       {
         "label": "main",
-        "title": "Cowok Design — Local AI Design Workbench",
+        "title": "Cowok Design",
         "width": 1360,
         "height": 880,
         "minWidth": 1024,
         "minHeight": 680,
         "resizable": true,
-        "dragDropEnabled": true
+        "dragDropEnabled": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
       }
     ],
     "security": {

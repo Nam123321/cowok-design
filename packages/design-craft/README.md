@@ -8,13 +8,13 @@ Standalone Cognitive Progressive Design & Presentation Operating Kit (`agentskil
   - **5 Verb-First Core Workflow Skills (`category: core`):** `frame-intent`, `map-userflow`, `direct-brand-style`, `craft-screen`, `verify-handoff`.
   - **6 Domain Skills (`category: domain`):** `simulate-user` (8 nonlinear `REAL-USER` dimensions), `surface-unknowns` (`Probe-Before-Ask` epistemic provenance), `business-requirements-distiller`, `data-viz-storyteller`, `responsive-and-a11y-craft`, `ux-microcopy-and-i18n`.
   - **13 Craft Skills (`category: craft`):** `guard-edge-cases` (DAG leaf closure + `E1..E6` UX/Data FMEA), `creative-direction`, `parametric-motion-choreography`, `surface-shader-fx`, `archify-diagram`, `dashboard-ux`, `impeccable-polish`, `oklch-palette`, `reference-design-contract`, `self-healing-eval-gate`, `sketch-monochrome`, `stageshow-slide`, `typography`.
-- **23 Craft Lessons (`lessons/01..23`):** Loaded JIT via `cowok://design-craft/lessons/{slug}`, including Lesson 16 clean-room MIT tactile micro-interaction physics, Lesson 17 cognitive UX laws, Lessons 18–20 parametric motion, 4-tier Canvas/GLSL/3D media prep, and 6-viewport hygiene, Lessons 21–22 HITL media intake (`L2.4`), hybrid raster synthesis, and bounded visual design loops (`L3 <-> L4`), and Lesson 23 covering the **2-Tier (`4 + 5`) Living Spec Architecture**, Deliverable Capsules, `.docx` Word intake, `NEW_DELIVERABLE` routing, and `PATTERN_LIBRARY.md` Zero Auto-Promote.
+- **24 Craft Lessons (`lessons/01..24`):** Loaded JIT via `cowok://design-craft/lessons/{slug}`, including Lesson 16 clean-room MIT tactile micro-interaction physics, Lesson 17 cognitive UX laws, Lessons 18–20 parametric motion, 4-tier Canvas/GLSL/3D media prep, and 6-viewport hygiene, Lessons 21–22 HITL media intake (`L2.4`), hybrid raster synthesis, and bounded visual design loops (`L3 <-> L4`), Lesson 23 covering the **2-Tier (`4 + 5`) Living Spec Architecture**, Deliverable Capsules, `.docx` Word intake, `NEW_DELIVERABLE` routing, and `PATTERN_LIBRARY.md` Zero Auto-Promote, and Lesson 24 covering **Design System DNA & Deterministic QC Heuristics**.
 - **2-Tier (`4 + 5`) Living Spec Templates (`templates/specs/`):**
   - **Tier 1 — Project Universal DNA (`.cowok-design/specs/`):** `PROJECT_CONTEXT.md`, `BRAND_IDENTITY.md`, `DESIGN_TOKENS.md`, `PATTERN_LIBRARY.md` (with `01..09_*.md` legacy aliases preserved).
   - **Tier 2 — Per-Deliverable Capsule (`.cowok-design/deliverables/<kind>/<slug>/`):** `BLUEPRINT.md`, `SURFACE_SPECS.md`, `DATA_CONTRACT.md` (mandatory for `app`, conditional for `deck`/`website`), `CRAFT_AND_INTERACTION.md`, `QA_AND_BINDING.md` + `artifact.json`.
 - **Clean-Room Resource Catalogs (`catalogs/*.json`):** Includes `reference-archetypes.json` (`10` multi-disciplinary aesthetic archetypes + `8` curated `inspirationSources`), `craft-recipes.json` (`8` composable MIT optical/environmental-motion/texture/data-UI idioms), `motion-archetypes.json` (`12` archetypes + spring/bezier physics), and `surface-fx-uniforms.json` (12 shader/Canvas2D/WebGL2/Three.js presets & curated looks).
 - **6 Specialized Agents (`agents/*.md`):** `design-orchestrator`, `flow-architect`, `brand-stylist`, `creative-motion-agent`, `ui-crafter`, and strictly read-only `design-auditor` (`product_write_allowed: false`, `write_scope: []`).
-- **Zero-Dependency Portable MCP Server & CLI (`mcp/server.mjs`, `bin/design-craft.mjs`):** 28+ typed MCP tools (`1` Discovery `cowok_discover` + `19` Builder incl. `de-deliverable-capsule`, `de-promote-pattern`, `de-detect-3d`, `de-serve-preview`, `de-prep-media`, `de-design-loop`, `de-chart-scaffold`, `de-diagram-scaffold` + `7` QC/Audit + `cowok_submit_feedback`), 24 skills, 23 craft lessons, and 6 agents protected by Zero-Trust Path Jail and Zero-PII scrubbing.
+- **Zero-Dependency Portable MCP Server & CLI (`mcp/server.mjs`, `bin/design-craft.mjs`):** 28+ typed MCP tools (`1` Discovery `cowok_discover` + `20` Builder incl. `de-deliverable-capsule`, `de-promote-pattern`, `de-detect-3d`, `de-serve-preview`, `de-prep-media`, `de-design-loop`, `de-chart-scaffold`, `de-diagram-scaffold`, `de-design-system-audit` + `7` QC/Audit + `cowok_submit_feedback`), 24 skills, 24 craft lessons, and 6 agents protected by Zero-Trust Path Jail and Zero-PII scrubbing.
 
 ## Quick Start
 
@@ -60,7 +60,7 @@ node ./mcp/server.mjs
 | `de-brand-preview` | Renders an interactive HTML brand token showcase across all requested display modes using semantic OKLCH variables. |
 | `de-extract-contract` | Builds a Keep/Change/Do-Not-Copy design contract from live reference evidence or offline visual archetypes. |
 | `de-patch-dom` | Applies surgical text, inner-HTML, attribute, and class patches to elements by `data-ff-id` inside the path jail. |
-| `de-catalog-lookup` | Queries clean-room motion archetypes, surface FX uniforms, craft micro-recipes, multi-disciplinary aesthetic archetypes, popular component catalogs, and domain blueprints. |
+| `de-catalog-lookup` | Queries clean-room motion archetypes, surface FX uniforms, craft micro-recipes, multi-disciplinary aesthetic archetypes, popular component catalogs, domain blueprints, and 134 bundled design systems (`design-systems` / `design-system-slices`). |
 | `de-compile-motion` | Compiles parametric motion archetypes into deterministic spring/bezier curves, LCG stagger orders, and reduced-motion JS/CSS. |
 | `de-lock-spine` | Locks the Wave 1 Shared Design Spine (`tokens.css`, `shared-components.css`, `motion-spine.json`, `asset-manifest.json`) with a SHA-256 fingerprint. |
 | `de-emit-make-it-yours` | Emits a schema-validated `.cowok-design/make-it-yours.json` customization manifest binding copy, brand, focal, and pacing slots. |
@@ -72,6 +72,7 @@ node ./mcp/server.mjs
 | `de-promote-pattern` | Manages Tier-1 `PATTERN_LIBRARY.md` entries while blocking auto-promotion from reference collection to mandatory standards. |
 | `de-chart-scaffold` | Generates a zero-CDN, concentric-radius HTML+SVG bar, comparison, or telemetry chart inheriting CSS tokens with Pre-Attentive Spotlight and sanitized labels. |
 | `de-diagram-scaffold` | Generates a zero-CDN, responsive `viewBox` SVG architecture, flow, or optical cross-section diagram container with CSS variables, arrow markers, and caption legend. |
+| `de-design-system-audit` | Deterministically audits project HTML/CSS against a selected bundled design system's palette roles, typography stacks, and Do/Don't DNA rules. |
 
 ### QC & Audit MCP Tools
 | Tool | Primary Goal |

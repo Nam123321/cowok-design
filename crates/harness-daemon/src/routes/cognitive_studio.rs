@@ -38,6 +38,9 @@ const ALLOWED_ENTRY_MODES: &[&str] = &[
     "REVAMP",
     "MICRO_POLISH",
     "DECK_FROM_APP",
+    "NEW_DELIVERABLE",
+    "UPDATE_ACTIVE_DELIVERABLE",
+    "PROMOTE_TO_PROJECT_T1",
 ];
 
 pub(crate) const CANONICAL_HIDDEN_SPECS: &[(&str, &str)] = &[
@@ -700,21 +703,124 @@ fn synthesize_project_flow_node_pages(
         .collect()
 }
 
+pub(crate) fn sanitize_starter_brief(raw: &str) -> String {
+    const FALLBACK: &str =
+        "Create your first screen in the Flow or Sketch workspace to preview live project screens.";
+    let mut cleaned_tokens: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed == "---"
+            || trimmed.starts_with("|:")
+            || trimmed.starts_with("|:---")
+            || trimmed.starts_with("| ---")
+        {
+            continue;
+        }
+        let mut s = trimmed.to_string();
+        while let Some(start) = s.find("[fe-dag:") {
+            if let Some(end_rel) = s[start..].find(']') {
+                s.replace_range(start..=start + end_rel, " ");
+            } else {
+                break;
+            }
+        }
+        let stripped = s
+            .replace("##", " ")
+            .replace('#', " ")
+            .replace("**", "")
+            .replace(['*', '`'], "")
+            .replace("|", " ")
+            .replace(":---", " ")
+            .replace("---", " ");
+        for word in stripped.split_whitespace() {
+            if word.chars().all(|c| c == '-' || c == ':') {
+                continue;
+            }
+            cleaned_tokens.push(word.to_string());
+        }
+    }
+    let collapsed = cleaned_tokens.join(" ");
+    let trimmed_final = collapsed.trim();
+    if trimmed_final.is_empty() {
+        return FALLBACK.to_string();
+    }
+    const MAX_BRIEF_CHARS: usize = 160;
+    if trimmed_final.chars().count() <= MAX_BRIEF_CHARS {
+        return trimmed_final.to_string();
+    }
+    let mut out = String::new();
+    for word in trimmed_final.split_whitespace() {
+        let next_len = if out.is_empty() {
+            word.chars().count()
+        } else {
+            out.chars().count() + 1 + word.chars().count()
+        };
+        if next_len > MAX_BRIEF_CHARS - 1 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    if out.is_empty() {
+        trimmed_final
+            .chars()
+            .take(MAX_BRIEF_CHARS - 1)
+            .collect::<String>()
+            + "…"
+    } else {
+        format!("{out}…")
+    }
+}
+
 fn synthesize_project_starter_page(project_name: &str, product_brief: &str) -> SketchPageInput {
     let resolved_name = if project_name.trim().is_empty() {
         "Untitled Project"
     } else {
         project_name.trim()
     };
-    let resolved_brief = if product_brief.trim().is_empty() {
-        "Create your first screen in the Flow or Sketch workspace to preview live project screens."
-    } else {
-        product_brief.trim()
-    };
+    let clean_brief = sanitize_starter_brief(product_brief);
     let safe_name = escape_html_text(resolved_name);
-    let safe_brief = escape_html_text(resolved_brief);
+    let safe_brief = escape_html_text(&clean_brief);
     let html = format!(
-        "<!DOCTYPE html><html><head></head><body><main data-ff-id=\"stage-root\"><section class=\"card\" data-component-kind=\"project-starter\"><h1 data-ff-id=\"ff-project-title\">{safe_name}</h1><p data-ff-id=\"ff-project-brief\">{safe_brief}</p><form data-ff-id=\"ff-starter-action-form\"><input name=\"screenTitle\" placeholder=\"First screen name\" /><button type=\"submit\" data-ff-id=\"ff-starter-primary-btn\">Create First Screen</button></form></section></main></body></html>"
+        "<!DOCTYPE html><html><head><style>\
+         *{{box-sizing:border-box;}}\
+         body{{margin:0;padding:16px;background:var(--bg-canvas,#F7F5F0);color:var(--text-primary,#081E3A);font-family:var(--brand-font-body,Inter,system-ui,sans-serif);font-size:13px;line-height:1.5;}}\
+         main{{max-width:960px;margin:0 auto;display:flex;flex-direction:column;gap:14px;}}\
+         .starter-topbar{{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-radius:var(--brand-radius,10px);border:1px solid var(--border-default,#E2DDD3);background:var(--bg-surface,#FFFDFC);}}\
+         .starter-brand{{display:flex;align-items:center;gap:8px;font-weight:700;font-family:var(--brand-font-heading,Inter,system-ui,sans-serif);}}\
+         .starter-dot{{width:10px;height:10px;border-radius:999px;background:var(--action-primary,#0057FF);display:inline-block;}}\
+         .starter-pill{{font-size:11px;padding:3px 9px;border-radius:999px;border:1px solid var(--border-default,#E2DDD3);color:var(--text-secondary,#475569);background:var(--bg-canvas,#F7F5F0);}}\
+         .starter-hero{{padding:18px;border-radius:var(--brand-radius,10px);border:1px solid var(--border-default,#E2DDD3);background:var(--bg-surface,#FFFDFC);display:flex;flex-direction:column;gap:10px;}}\
+         .starter-hero h1{{margin:0;font-size:20px;font-weight:700;font-family:var(--brand-font-heading,Inter,system-ui,sans-serif);letter-spacing:-0.01em;color:var(--text-primary,#081E3A);}}\
+         .starter-hero p{{margin:0;font-size:13px;color:var(--text-secondary,#475569);max-width:68ch;}}\
+         .starter-kpis{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;}}\
+         .starter-kpi{{padding:12px 14px;border-radius:var(--brand-radius,10px);border:1px solid var(--border-default,#E2DDD3);background:var(--bg-surface,#FFFDFC);}}\
+         .starter-kpi-label{{font-size:10.5px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-secondary,#475569);}}\
+         .starter-kpi-val{{font-size:16px;font-weight:700;color:var(--text-primary,#081E3A);margin-top:4px;}}\
+         .starter-table{{width:100%;border-collapse:collapse;border-radius:var(--brand-radius,10px);overflow:hidden;border:1px solid var(--border-default,#E2DDD3);background:var(--bg-surface,#FFFDFC);font-size:12px;}}\
+         .starter-table th,.starter-table td{{text-align:left;padding:9px 12px;border-bottom:1px solid var(--border-default,#E2DDD3);}}\
+         .starter-table th{{font-size:11px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-secondary,#475569);background:var(--bg-canvas,#F7F5F0);}}\
+         .starter-form{{display:flex;gap:8px;align-items:center;padding:12px 14px;border-radius:var(--brand-radius,10px);border:1px solid var(--border-default,#E2DDD3);background:var(--bg-surface,#FFFDFC);}}\
+         .starter-form input{{flex:1;min-width:0;height:34px;padding:0 12px;font-size:12.5px;border-radius:var(--brand-radius,8px);border:1px solid var(--border-default,#E2DDD3);background:var(--bg-canvas,#F7F5F0);color:var(--text-primary,#081E3A);}}\
+         .starter-form button{{height:34px;padding:0 14px;font-size:12.5px;font-weight:600;border:none;border-radius:var(--brand-radius,8px);background:var(--action-primary,#0057FF);color:var(--action-primary-text,#FFFFFF);cursor:pointer;white-space:nowrap;}}\
+         </style></head><body><main data-ff-id=\"stage-root\">\
+         <header class=\"starter-topbar\" data-component-kind=\"app-topbar\"><span class=\"starter-brand\"><span class=\"starter-dot\"></span>{safe_name}</span><span class=\"starter-pill\">WCAG AA · Token Preview</span></header>\
+         <section class=\"card starter-hero\" data-component-kind=\"project-starter\"><h1 data-ff-id=\"ff-project-title\">{safe_name}</h1><p data-ff-id=\"ff-project-brief\">{safe_brief}</p></section>\
+         <section class=\"starter-kpis\" data-component-kind=\"metric-grid\">\
+         <div class=\"starter-kpi\"><div class=\"starter-kpi-label\">Active Flows</div><div class=\"starter-kpi-val\">Live Token Sync</div></div>\
+         <div class=\"starter-kpi\"><div class=\"starter-kpi-label\">Contrast Gate</div><div class=\"starter-kpi-val\">WCAG AA 4.5:1</div></div>\
+         <div class=\"starter-kpi\"><div class=\"starter-kpi-label\">Workspace Mode</div><div class=\"starter-kpi-val\">Spec-Bound UI</div></div>\
+         </section>\
+         <table class=\"starter-table\" data-component-kind=\"data-table\"><thead><tr><th>Surface</th><th>Token Binding</th><th>Status</th></tr></thead><tbody>\
+         <tr><td>Primary Shell</td><td>--bg-canvas / --bg-surface</td><td>Active</td></tr>\
+         <tr><td>Interactive CTA</td><td>--action-primary</td><td>Verified</td></tr>\
+         <tr><td>Typography Hierarchy</td><td>Heading / Body Scale</td><td>Ready</td></tr>\
+         </tbody></table>\
+         <form class=\"starter-form\" data-ff-id=\"ff-starter-action-form\"><input name=\"screenTitle\" placeholder=\"First screen name\" /><button type=\"submit\" data-ff-id=\"ff-starter-primary-btn\">Create First Screen</button></form>\
+         </main></body></html>"
     );
     SketchPageInput {
         screen_id: "project-starter".into(),
@@ -725,43 +831,112 @@ fn synthesize_project_starter_page(project_name: &str, product_brief: &str) -> S
 }
 
 /// Loads saved project sketch pages from `screen_artifact_patches`, falling back to authentic
-/// project `flow_nodes`, or a project-contextual starter preview (`needs_first_screen = true`)
-/// when the project has neither saved screens nor flow nodes yet.
+/// project `flow_nodes`, or a project-contextual starter preview (`needs_first_screen = true`).
 pub(crate) fn load_project_sketch_pages(
     conn: &rusqlite::Connection,
     tenant_id: &str,
     project_id: &str,
 ) -> (Vec<SketchPageInput>, bool) {
-    if let Ok(mut stmt) = conn.prepare(
-        "SELECT screen_id, html_snapshot
-         FROM screen_artifact_patches
-         WHERE tenant_id = ?1 AND project_id = ?2
-         GROUP BY screen_id
-         HAVING ast_revision = MAX(ast_revision)
-         ORDER BY created_at DESC
-         LIMIT 32",
-    ) {
-        let rows: Vec<SketchPageInput> = stmt
-            .query_map(params![tenant_id, project_id], |r| {
-                let sid: String = r.get(0)?;
-                let html: String = r.get(1)?;
-                Ok(SketchPageInput {
-                    title: sid.clone(),
-                    screen_id: sid,
-                    page_role: String::new(),
-                    html,
-                })
-            })
+    load_project_sketch_pages_for_portal(conn, tenant_id, project_id, None)
+}
+
+pub(crate) fn load_project_sketch_pages_for_portal(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    portal_key: Option<&str>,
+) -> (Vec<SketchPageInput>, bool) {
+    let norm_portal = portal_key
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+        .and_then(|s| flow_graph::models::validate_portal_key(s).ok());
+    let patch_rows: Vec<SketchPageInput> = match norm_portal.as_deref() {
+        Some(pk) if pk != "default" => {
+            let escaped = pk.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+            let like_pat = format!("{escaped}::%");
+            let prefix = format!("{pk}::");
+            conn.prepare(
+                "WITH ranked AS (
+                    SELECT screen_id, html_snapshot, created_at,
+                           ROW_NUMBER() OVER (PARTITION BY screen_id ORDER BY ast_revision DESC, rowid DESC) AS rn
+                    FROM screen_artifact_patches
+                    WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id LIKE ?3 ESCAPE '\\'
+                 )
+                 SELECT screen_id, html_snapshot FROM ranked WHERE rn = 1 ORDER BY created_at DESC LIMIT 32",
+            )
             .ok()
-            .map(|it| {
-                it.flatten()
-                    .filter(|p| !p.html.trim().is_empty())
-                    .collect::<Vec<_>>()
+            .and_then(|mut stmt| {
+                stmt.query_map(params![tenant_id, project_id, like_pat], |r| {
+                    let raw_sid: String = r.get(0)?;
+                    let clean_sid = raw_sid.strip_prefix(&prefix).unwrap_or(&raw_sid).to_string();
+                    let html: String = r.get(1)?;
+                    Ok(SketchPageInput {
+                        title: clean_sid.clone(),
+                        screen_id: clean_sid,
+                        page_role: String::new(),
+                        html,
+                    })
+                })
+                .ok()
+                .map(|it| it.flatten().filter(|p| !p.html.trim().is_empty()).collect())
             })
-            .unwrap_or_default();
-        if !rows.is_empty() {
-            return (rows, false);
+            .unwrap_or_default()
         }
+        Some(_) => conn
+            .prepare(
+                "WITH ranked AS (
+                    SELECT screen_id, html_snapshot, created_at,
+                           ROW_NUMBER() OVER (PARTITION BY screen_id ORDER BY ast_revision DESC, rowid DESC) AS rn
+                    FROM screen_artifact_patches
+                    WHERE tenant_id = ?1 AND project_id = ?2 AND instr(screen_id, '::') = 0
+                 )
+                 SELECT screen_id, html_snapshot FROM ranked WHERE rn = 1 ORDER BY created_at DESC LIMIT 32",
+            )
+            .ok()
+            .and_then(|mut stmt| {
+                stmt.query_map(params![tenant_id, project_id], |r| {
+                    let sid: String = r.get(0)?;
+                    let html: String = r.get(1)?;
+                    Ok(SketchPageInput {
+                        title: sid.clone(),
+                        screen_id: sid,
+                        page_role: String::new(),
+                        html,
+                    })
+                })
+                .ok()
+                .map(|it| it.flatten().filter(|p| !p.html.trim().is_empty()).collect())
+            })
+            .unwrap_or_default(),
+        None => conn
+            .prepare(
+                "WITH ranked AS (
+                    SELECT screen_id, html_snapshot, created_at,
+                           ROW_NUMBER() OVER (PARTITION BY screen_id ORDER BY ast_revision DESC, rowid DESC) AS rn
+                    FROM screen_artifact_patches
+                    WHERE tenant_id = ?1 AND project_id = ?2
+                 )
+                 SELECT screen_id, html_snapshot FROM ranked WHERE rn = 1 ORDER BY created_at DESC LIMIT 32",
+            )
+            .ok()
+            .and_then(|mut stmt| {
+                stmt.query_map(params![tenant_id, project_id], |r| {
+                    let sid: String = r.get(0)?;
+                    let html: String = r.get(1)?;
+                    Ok(SketchPageInput {
+                        title: sid.clone(),
+                        screen_id: sid,
+                        page_role: String::new(),
+                        html,
+                    })
+                })
+                .ok()
+                .map(|it| it.flatten().filter(|p| !p.html.trim().is_empty()).collect())
+            })
+            .unwrap_or_default(),
+    };
+    if !patch_rows.is_empty() {
+        return (patch_rows, false);
     }
 
     let (project_name, product_brief) = conn
@@ -777,28 +952,53 @@ pub(crate) fn load_project_sketch_pages(
         .flatten()
         .unwrap_or_else(|| ("Untitled Project".to_string(), String::new()));
 
-    let flow_nodes: Vec<(String, String, String, String)> = conn
-        .prepare(
-            "SELECT screen_key, title, route_path, COALESCE(note, '')
-             FROM flow_nodes
-             WHERE tenant_id = ?1 AND project_id = ?2
-             ORDER BY updated_at DESC
-             LIMIT 32",
+    let scoped_graph_id: Option<String> = norm_portal.as_deref().and_then(|pk| {
+        conn.query_row(
+            "SELECT id FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND portal_key = ?3 LIMIT 1",
+            params![tenant_id, project_id, pk],
+            |r| r.get(0),
         )
+        .optional()
         .ok()
-        .and_then(|mut stmt| {
-            stmt.query_map(params![tenant_id, project_id], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
-            })
+        .flatten()
+    });
+    let flow_nodes: Vec<(String, String, String, String)> = match scoped_graph_id {
+        Some(gid) => conn
+            .prepare(
+                "SELECT screen_key, title, route_path, COALESCE(note, '')
+                 FROM flow_nodes
+                 WHERE tenant_id = ?1 AND project_id = ?2 AND graph_id = ?3
+                 ORDER BY updated_at DESC
+                 LIMIT 32",
+            )
             .ok()
-            .map(|it| it.flatten().collect())
-        })
-        .unwrap_or_default();
+            .and_then(|mut stmt| {
+                stmt.query_map(params![tenant_id, project_id, gid], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
+                .ok()
+                .map(|it| it.flatten().collect())
+            })
+            .unwrap_or_default(),
+        None if norm_portal.is_some() => Vec::new(),
+        None => conn
+            .prepare(
+                "SELECT screen_key, title, route_path, COALESCE(note, '')
+                 FROM flow_nodes
+                 WHERE tenant_id = ?1 AND project_id = ?2
+                 ORDER BY updated_at DESC
+                 LIMIT 32",
+            )
+            .ok()
+            .and_then(|mut stmt| {
+                stmt.query_map(params![tenant_id, project_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
+                .ok()
+                .map(|it| it.flatten().collect())
+            })
+            .unwrap_or_default(),
+    };
 
     if !flow_nodes.is_empty() {
         return (
@@ -1176,10 +1376,12 @@ fn seed_brand_studio_from_project_specs_and_assets(
         brand_seed.project_name = name;
     }
 
-    // 1. Seed from 04_DESIGN_TOKENS (accent/surface hex + per-mode token overrides)
+    // 1. Seed from DESIGN_TOKENS / 04_DESIGN_TOKENS (accent/surface hex + per-mode token overrides)
     if let Ok(tokens_md) = conn.query_row(
         "SELECT content_markdown FROM hidden_spec_documents
-         WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '04_DESIGN_TOKENS'",
+         WHERE tenant_id = ?1 AND project_id = ?2
+           AND spec_key IN ('DESIGN_TOKENS', 'DESIGN_TOKENS.md', '04_DESIGN_TOKENS', '04_DESIGN_TOKENS.md')
+         ORDER BY updated_at DESC LIMIT 1",
         params![tenant_id, project_id],
         |r| r.get::<_, String>(0),
     ) {
@@ -1219,10 +1421,12 @@ fn seed_brand_studio_from_project_specs_and_assets(
         }
     }
 
-    // 2. Seed from 02_BRAND_IDENTITY (font pairings, confirmed accent/surface hints)
+    // 2. Seed from BRAND_IDENTITY / 02_BRAND_IDENTITY (font pairings, confirmed accent/surface hints)
     if let Ok(brand_md) = conn.query_row(
         "SELECT content_markdown FROM hidden_spec_documents
-         WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '02_BRAND_IDENTITY'",
+         WHERE tenant_id = ?1 AND project_id = ?2
+           AND spec_key IN ('BRAND_IDENTITY', 'BRAND_IDENTITY.md', '02_BRAND_IDENTITY', '02_BRAND_IDENTITY.md')
+         ORDER BY updated_at DESC LIMIT 1",
         params![tenant_id, project_id],
         |r| r.get::<_, String>(0),
     ) {
@@ -1301,6 +1505,82 @@ fn seed_brand_studio_from_project_specs_and_assets(
     brand_seed
 }
 
+fn extract_design_system_slug_from_tokens_md(md: &str) -> Option<String> {
+    for line in md.lines() {
+        let trimmed = line.trim();
+        if trimmed.contains("awesome-design-md") {
+            if let Some(slug) = extract_backtick_after(trimmed, "(`") {
+                if !slug.trim().is_empty() {
+                    return Some(slug.trim().to_string());
+                }
+            }
+        }
+        if trimmed.starts_with("# Design Tokens — ") {
+            if let (Some(open), Some(close)) = (trimmed.rfind('('), trimmed.rfind(')')) {
+                if open + 1 < close {
+                    let candidate = trimmed[open + 1..close].trim();
+                    if !candidate.is_empty() {
+                        return Some(candidate.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn find_ds_by_query(query: &str) -> Option<&'static super::design_systems::DesignSystemEntry> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    let idx = super::design_systems::load_design_system_index();
+    idx.items
+        .iter()
+        .find(|it| it.slug.eq_ignore_ascii_case(&q) || it.title.to_ascii_lowercase() == q)
+        .or_else(|| {
+            idx.items.iter().find(|it| {
+                it.title.to_ascii_lowercase().contains(&q)
+                    || it.slug.to_ascii_lowercase().contains(&q)
+            })
+        })
+}
+
+fn resolve_linked_design_system(
+    conn: Option<&rusqlite::Connection>,
+    tenant_id: &str,
+    project_id: &str,
+    reference_apps: &[String],
+) -> (
+    Option<&'static super::design_systems::DesignSystemEntry>,
+    bool,
+) {
+    for raw in reference_apps {
+        if let Some(found) = find_ds_by_query(raw) {
+            return (Some(found), true);
+        }
+    }
+    if reference_apps.is_empty() {
+        if let Some(c) = conn {
+            if let Ok(tokens_md) = c.query_row(
+                "SELECT content_markdown FROM hidden_spec_documents
+                 WHERE tenant_id = ?1 AND project_id = ?2
+                   AND spec_key IN ('DESIGN_TOKENS', 'DESIGN_TOKENS.md', '04_DESIGN_TOKENS', '04_DESIGN_TOKENS.md')
+                 ORDER BY updated_at DESC LIMIT 1",
+                params![tenant_id, project_id],
+                |r| r.get::<_, String>(0),
+            ) {
+                if let Some(slug) = extract_design_system_slug_from_tokens_md(&tokens_md) {
+                    if let Some(found) = find_ds_by_query(&slug) {
+                        return (Some(found), false);
+                    }
+                }
+            }
+        }
+    }
+    (None, false)
+}
+
 /// `POST /api/v1/cognitive/brand-proposals`
 pub async fn handle_post_brand_proposals(
     State(state): State<DaemonAppState>,
@@ -1343,14 +1623,71 @@ pub async fn handle_post_brand_proposals(
         Err(resp) => return resp,
     };
     let conn_seed = state.registry.pool().connection().ok();
-    let brand_seed = if let Some(ref c) = conn_seed {
+    let mut brand_seed = if let Some(ref c) = conn_seed {
         seed_brand_studio_from_project_specs_and_assets(c, &tenant_id, &req.project_id)
     } else {
         html_forge::brand_studio::SpecBrandSeed::default()
     };
+    let (resolved_ds, explicit_ds_request) = resolve_linked_design_system(
+        conn_seed.as_ref(),
+        &tenant_id,
+        &req.project_id,
+        &req.reference_apps,
+    );
+    let mut effective_refs = req.reference_apps.clone();
+    if let Some(ds) = resolved_ds {
+        let ds_accent = ds
+            .palette
+            .accent_hex
+            .as_deref()
+            .or(ds.palette.primary_hex.as_deref())
+            .and_then(extract_first_hex_color);
+        let ds_surface = ds
+            .palette
+            .surface_hex
+            .as_deref()
+            .or(ds.palette.background_hex.as_deref())
+            .and_then(extract_first_hex_color);
+        if explicit_ds_request {
+            if let Some(hex) = ds_accent {
+                brand_seed.confirmed_accent_hex = Some(hex);
+            }
+            if let Some(hex) = ds_surface {
+                brand_seed.confirmed_surface_hex = Some(hex);
+            }
+            brand_seed.mode_token_overrides.clear();
+            if !ds.typography.heading_font.trim().is_empty() {
+                brand_seed.font_heading = Some(ds.typography.heading_font.clone());
+            }
+            if !ds.typography.body_font.trim().is_empty() {
+                brand_seed.font_body = Some(ds.typography.body_font.clone());
+            }
+            if let Some(ref mono) = ds.typography.mono_font {
+                if !mono.trim().is_empty() {
+                    brand_seed.font_mono = Some(mono.clone());
+                }
+            }
+        } else {
+            if brand_seed.confirmed_accent_hex.is_none() {
+                brand_seed.confirmed_accent_hex = ds_accent;
+            }
+            if brand_seed.confirmed_surface_hex.is_none() {
+                brand_seed.confirmed_surface_hex = ds_surface;
+            }
+            if brand_seed.font_heading.is_none() && !ds.typography.heading_font.trim().is_empty() {
+                brand_seed.font_heading = Some(ds.typography.heading_font.clone());
+            }
+            if brand_seed.font_body.is_none() && !ds.typography.body_font.trim().is_empty() {
+                brand_seed.font_body = Some(ds.typography.body_font.clone());
+            }
+            if effective_refs.is_empty() {
+                effective_refs.push(ds.title.clone());
+            }
+        }
+    }
     let proposals = match html_forge::brand_studio::generate_spec_driven_brand_proposals(
         &brand_seed,
-        &req.reference_apps,
+        &effective_refs,
         &req.theme_modes,
         &req.locale,
     ) {
@@ -3383,4 +3720,32 @@ pub fn build_cognitive_studio_router() -> Router<DaemonAppState> {
             "/api/v1/cognitive/heritage-packs",
             get(handle_get_heritage_packs).post(handle_post_heritage_pack),
         )
+}
+
+#[cfg(test)]
+mod starter_sanitizer_tests {
+    use super::{sanitize_starter_brief, synthesize_project_starter_page};
+
+    #[test]
+    fn sanitize_starter_brief_strips_fe_dag_tags_and_markdown_tables() {
+        let raw = "[fe-dag:prompt_prd] # Product & Technical Blueprint: FlowOps **Trạng thái:** v1\n| :--- | :--- |\n| **Tên dự án** | **FlowOps Studio** | Nền tảng điều phối video AI.\n---";
+        let cleaned = sanitize_starter_brief(raw);
+        assert!(!cleaned.contains("[fe-dag:"));
+        assert!(!cleaned.contains('#'));
+        assert!(!cleaned.contains("**"));
+        assert!(!cleaned.contains("| :---"));
+        assert!(!cleaned.contains("---"));
+        assert!(cleaned.contains("FlowOps Studio"));
+    }
+
+    #[test]
+    fn synthesize_project_starter_page_renders_structured_mockup_without_raw_tags() {
+        let raw = "[fe-dag:prompt_prd] # Blueprint **Status:** Draft";
+        let page = synthesize_project_starter_page("FlowOps", raw);
+        assert_eq!(page.screen_id, "project-starter");
+        assert!(page.html.contains("starter-topbar"));
+        assert!(page.html.contains("starter-kpis"));
+        assert!(page.html.contains("data-ff-id=\"ff-starter-primary-btn\""));
+        assert!(!page.html.contains("[fe-dag:prompt_prd]"));
+    }
 }

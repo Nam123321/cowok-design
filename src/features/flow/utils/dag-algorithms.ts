@@ -8,7 +8,11 @@ export {
   findOrphanNodes,
 } from "./dag-cycle-classifier";
 export type { CycleDetectionResult } from "./dag-cycle-classifier";
-export { computeTopologicalAutoLayout } from "./dag-auto-layout";
+export {
+  computeTopologicalAutoLayout,
+  isCollapsedOrOverlappingLayout,
+  isEdgeCaseLayoutNode,
+} from "./dag-auto-layout";
 export type { AutoLayoutOptions } from "./dag-auto-layout";
 
 export interface Point2D {

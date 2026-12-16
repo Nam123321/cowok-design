@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { LlmProviderLogo } from "@/components/ui/LlmProviderLogo";
 import { useTranslation } from "@/hooks/useTranslation";
 import type { ByosAccountDto } from "@/lib/validations/decision";
+import { ProviderActionIconButton } from "./ProviderActionIconButton";
 
 const LOGO_SIZE = 15;
 const STATUS_DOT_SIZE = 6;
@@ -17,23 +18,11 @@ export interface ByosAccountActionRowProps {
   variant?: "card" | "inline";
   busy?: boolean;
   testIdPrefix?: string;
+  switchBtnTestId?: string;
   onSwitch?: (acc: ByosAccountDto) => void | Promise<void>;
   onRename?: (accountId: string, accountLabel: string) => void | Promise<void>;
   onDisconnect?: (accountId: string) => void | Promise<void>;
 }
-
-const ACTION_BTN_STYLE: React.CSSProperties = {
-  height: "23px",
-  padding: "0 8px",
-  borderRadius: "var(--radius-xs)",
-  border: "1px solid var(--border-default)",
-  backgroundColor: "var(--bg-surface)",
-  color: "var(--text-primary)",
-  fontSize: "10px",
-  fontWeight: WEIGHT_SEMIBOLD,
-  cursor: "pointer",
-  whiteSpace: "nowrap",
-};
 
 const EDIT_INPUT_STYLE: React.CSSProperties = {
   height: "26px",
@@ -84,12 +73,21 @@ const InlineRenameForm: React.FC<{
   return (
     <div style={{ display: "flex", alignItems: "center", gap: "5px", flexWrap: "wrap", width: "100%" }}>
       <input type="text" data-testid={`${prefix}-rename-input-${accountId}`} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={t("byos.aliasInputPlaceholder", "Đặt tên gợi nhớ (vd: Work Claude)")} style={EDIT_INPUT_STYLE} />
-      <button type="button" data-testid={`${prefix}-save-${accountId}`} disabled={busy || !draft.trim()} onClick={() => onSave(draft.trim())} style={{ ...ACTION_BTN_STYLE, border: "none", backgroundColor: "var(--action-primary)", color: "var(--action-primary-fg)" }}>
-        {t("byos.saveBtn", "Lưu")}
-      </button>
-      <button type="button" data-testid={`${prefix}-cancel-${accountId}`} onClick={onCancel} style={ACTION_BTN_STYLE}>
-        {t("byos.cancelBtn", "Hủy")}
-      </button>
+      <ProviderActionIconButton
+        icon="check"
+        variant="confirmPrimary"
+        tooltip={t("byos.saveBtn", "Lưu")}
+        disabled={busy || !draft.trim()}
+        testId={`${prefix}-save-${accountId}`}
+        onClick={() => onSave(draft.trim())}
+      />
+      <ProviderActionIconButton
+        icon="close"
+        variant="neutral"
+        tooltip={t("byos.cancelBtn", "Hủy")}
+        testId={`${prefix}-cancel-${accountId}`}
+        onClick={onCancel}
+      />
     </div>
   );
 };
@@ -100,10 +98,27 @@ const AccountRowView: React.FC<{
   canSwitch: boolean;
   busy: boolean;
   prefix: string;
+  switchBtnTestId?: string;
+  confirmingDisconnect: boolean;
   onSwitch?: () => void;
   onStartEdit?: () => void;
-  onDisconnect?: () => void;
-}> = ({ account, showProviderLogo, canSwitch, busy, prefix, onSwitch, onStartEdit, onDisconnect }) => {
+  onRequestDisconnect?: () => void;
+  onConfirmDisconnect?: () => void;
+  onCancelDisconnect?: () => void;
+}> = ({
+  account,
+  showProviderLogo,
+  canSwitch,
+  busy,
+  prefix,
+  switchBtnTestId,
+  confirmingDisconnect,
+  onSwitch,
+  onStartEdit,
+  onRequestDisconnect,
+  onConfirmDisconnect,
+  onCancelDisconnect,
+}) => {
   const { t } = useTranslation();
   return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
@@ -117,9 +132,54 @@ const AccountRowView: React.FC<{
         <AccountStatusPills account={account} />
       </div>
       <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
-        {canSwitch && <button type="button" data-testid={`${prefix}-switch-${account.id}`} disabled={busy} onClick={onSwitch} style={{ ...ACTION_BTN_STYLE, borderColor: "var(--action-primary)", color: "var(--action-primary)" }}>{busy ? "..." : t("byos.switchBtn", "Chuyển")}</button>}
-        {onStartEdit && <button type="button" data-testid={`${prefix}-edit-${account.id}`} disabled={busy} onClick={onStartEdit} style={ACTION_BTN_STYLE}>{t("byos.editBtn", "Sửa")}</button>}
-        {onDisconnect && <button type="button" data-testid={`${prefix}-disconnect-${account.id}`} disabled={busy} onClick={onDisconnect} style={{ ...ACTION_BTN_STYLE, color: "var(--state-danger)" }}>{t("byos.disconnectBtn", "Ngắt")}</button>}
+        {canSwitch && (
+          <ProviderActionIconButton
+            icon="switch"
+            variant="primary"
+            tooltip={t("byos.switchBtnTooltip", "Chuyển sang dùng tài khoản này")}
+            disabled={busy}
+            testId={switchBtnTestId || `${prefix}-switch-${account.id}`}
+            onClick={onSwitch}
+          />
+        )}
+        {onStartEdit && !confirmingDisconnect && (
+          <ProviderActionIconButton
+            icon="edit"
+            variant="neutral"
+            tooltip={t("byos.editBtnTooltip", "Đổi tên tài khoản")}
+            disabled={busy}
+            testId={`${prefix}-edit-${account.id}`}
+            onClick={onStartEdit}
+          />
+        )}
+        {onRequestDisconnect && !confirmingDisconnect && (
+          <ProviderActionIconButton
+            icon="trash"
+            variant="danger"
+            tooltip={t("byos.disconnectBtnTooltip", "Ngắt kết nối tài khoản")}
+            disabled={busy}
+            testId={`${prefix}-disconnect-${account.id}`}
+            onClick={onRequestDisconnect}
+          />
+        )}
+        {confirmingDisconnect && (
+          <span data-testid={`${prefix}-disconnect-confirm-bar-${account.id}`} style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+            <ProviderActionIconButton
+              icon="check"
+              variant="confirmDanger"
+              tooltip={t("byos.confirmDisconnectTooltip", "Xác nhận ngắt kết nối")}
+              disabled={busy}
+              testId={`${prefix}-disconnect-confirm-${account.id}`}
+              onClick={onConfirmDisconnect}
+            />
+            <ProviderActionIconButton
+              icon="close"
+              variant="neutral"
+              tooltip={t("common.cancel", "Hủy")}
+              onClick={onCancelDisconnect}
+            />
+          </span>
+        )}
       </div>
     </div>
   );
@@ -132,11 +192,13 @@ export const ByosAccountActionRow: React.FC<ByosAccountActionRowProps> = ({
   variant = "card",
   busy = false,
   testIdPrefix = "byos-account",
+  switchBtnTestId,
   onSwitch,
   onRename,
   onDisconnect,
 }) => {
   const [editing, setEditing] = useState(false);
+  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   const canSwitch = sameProviderCount > 1 && !account.isActive && Boolean(onSwitch);
   const containerStyle: React.CSSProperties = variant === "inline"
     ? { padding: "7px 12px", backgroundColor: "transparent" }
@@ -147,7 +209,20 @@ export const ByosAccountActionRow: React.FC<ByosAccountActionRowProps> = ({
       {editing ? (
         <InlineRenameForm initialLabel={account.accountLabel} busy={busy} prefix={testIdPrefix} accountId={account.id} onSave={async (val) => { await onRename?.(account.id, val); setEditing(false); }} onCancel={() => setEditing(false)} />
       ) : (
-        <AccountRowView account={account} showProviderLogo={showProviderLogo} canSwitch={canSwitch} busy={busy} prefix={testIdPrefix} onSwitch={onSwitch ? () => void onSwitch(account) : undefined} onStartEdit={onRename ? () => setEditing(true) : undefined} onDisconnect={onDisconnect ? () => void onDisconnect(account.id) : undefined} />
+        <AccountRowView
+          account={account}
+          showProviderLogo={showProviderLogo}
+          canSwitch={canSwitch}
+          busy={busy}
+          prefix={testIdPrefix}
+          switchBtnTestId={switchBtnTestId}
+          confirmingDisconnect={confirmingDisconnect}
+          onSwitch={onSwitch ? () => void onSwitch(account) : undefined}
+          onStartEdit={onRename ? () => setEditing(true) : undefined}
+          onRequestDisconnect={onDisconnect ? () => setConfirmingDisconnect(true) : undefined}
+          onConfirmDisconnect={onDisconnect ? () => { setConfirmingDisconnect(false); void onDisconnect(account.id); } : undefined}
+          onCancelDisconnect={() => setConfirmingDisconnect(false)}
+        />
       )}
     </div>
   );

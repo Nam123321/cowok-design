@@ -40,27 +40,83 @@ function useFloatingDragListeners(params: {
   width: number;
   isCollapsed: boolean;
   dragStartRef: React.MutableRefObject<{ mouseX: number; mouseY: number; startX: number; startBottom: number }>;
+  cardRef?: React.RefObject<HTMLDivElement | null>;
   setAnchor: (next: { x: number; bottom: number }) => void;
   setIsDragging: (next: boolean) => void;
 }) {
-  const { isDragging, width, isCollapsed, dragStartRef, setAnchor, setIsDragging } = params;
+  const { isDragging, width, isCollapsed, dragStartRef, cardRef, setAnchor, setIsDragging } = params;
   useEffect(() => {
     if (!isDragging) return;
-    const onMouseMove = (e: MouseEvent) => {
-      const rawX = dragStartRef.current.startX + (e.clientX - dragStartRef.current.mouseX);
-      const rawBottom = dragStartRef.current.startBottom - (e.clientY - dragStartRef.current.mouseY);
+    let rafId = 0;
+    let latestDx = 0;
+    let latestDy = 0;
+
+    const computeClamped = (clientX: number, clientY: number) => {
+      const rawX = dragStartRef.current.startX + (clientX - dragStartRef.current.mouseX);
+      const rawBottom = dragStartRef.current.startBottom - (clientY - dragStartRef.current.mouseY);
       const maxX = Math.max(12, window.innerWidth - width - 12);
       const maxBottom = Math.max(12, window.innerHeight - (isCollapsed ? 60 : 220));
-      setAnchor({ x: clampBound(rawX, 12, maxX), bottom: clampBound(rawBottom, 12, maxBottom) });
+      const clampedX = clampBound(rawX, 12, maxX);
+      const clampedBottom = clampBound(rawBottom, 12, maxBottom);
+      return {
+        x: clampedX,
+        bottom: clampedBottom,
+        dx: clampedX - dragStartRef.current.startX,
+        dy: -(clampedBottom - dragStartRef.current.startBottom),
+      };
     };
-    const onMouseUp = () => setIsDragging(false);
-    window.addEventListener("mousemove", onMouseMove);
-    window.addEventListener("mouseup", onMouseUp);
+
+    const flushTransform = () => {
+      rafId = 0;
+      const el = cardRef?.current;
+      if (el) {
+        el.style.transform = `translate3d(${latestDx}px, ${latestDy}px, 0)`;
+      }
+    };
+
+    const onMove = (e: MouseEvent) => {
+      const next = computeClamped(e.clientX, e.clientY);
+      latestDx = next.dx;
+      latestDy = next.dy;
+      if (!cardRef?.current) {
+        setAnchor({ x: next.x, bottom: next.bottom });
+        return;
+      }
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(flushTransform);
+      }
+    };
+
+    const finishDrag = (e?: MouseEvent) => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      const el = cardRef?.current;
+      if (el) {
+        el.style.transform = "";
+      }
+      if (e) {
+        const next = computeClamped(e.clientX, e.clientY);
+        setAnchor({ x: next.x, bottom: next.bottom });
+      } else if (latestDx !== 0 || latestDy !== 0) {
+        setAnchor({
+          x: dragStartRef.current.startX + latestDx,
+          bottom: dragStartRef.current.startBottom - latestDy,
+        });
+      }
+      setIsDragging(false);
+    };
+
+    const onBlur = () => finishDrag();
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", finishDrag);
+    window.addEventListener("blur", onBlur);
     return () => {
-      window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("mouseup", onMouseUp);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (cardRef?.current) cardRef.current.style.transform = "";
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", finishDrag);
+      window.removeEventListener("blur", onBlur);
     };
-  }, [isDragging, width, isCollapsed, dragStartRef, setAnchor, setIsDragging]);
+  }, [isDragging, width, isCollapsed, dragStartRef, cardRef, setAnchor, setIsDragging]);
 }
 
 const FLOATING_CHAT_GEOMETRY_KEY = "cowok_floating_chat_geometry";
@@ -121,7 +177,8 @@ function resolveInitialHeight(storageKey: string): number | null {
 export function useFloatingWindowGeometry(
   isCollapsed: boolean,
   storageKey: string = FLOATING_CHAT_GEOMETRY_KEY,
-  defaultSide: "left" | "right" = "left"
+  defaultSide: "left" | "right" = "left",
+  cardRef?: React.RefObject<HTMLDivElement | null>
 ) {
   const [anchor, setAnchor] = useState<{ x: number; bottom: number } | null>(() => resolveInitialAnchor(storageKey));
   const [width, setWidth] = useState<number>(() => resolveInitialWidth(storageKey));
@@ -138,10 +195,10 @@ export function useFloatingWindowGeometry(
   }, [anchor, defaultSide, width]);
 
   useEffect(() => {
-    if (anchor) writeStoredFloatingGeometry(storageKey, { x: anchor.x, bottom: anchor.bottom, width, height: customHeight });
-  }, [anchor, width, customHeight, storageKey]);
+    if (anchor && !isDragging) writeStoredFloatingGeometry(storageKey, { x: anchor.x, bottom: anchor.bottom, width, height: customHeight });
+  }, [anchor, width, customHeight, storageKey, isDragging]);
 
-  useFloatingDragListeners({ isDragging, width, isCollapsed, dragStartRef, setAnchor, setIsDragging });
+  useFloatingDragListeners({ isDragging, width, isCollapsed, dragStartRef, cardRef, setAnchor, setIsDragging });
 
   const handleHeaderMouseDown = (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest("button")) return;

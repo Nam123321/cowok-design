@@ -1016,24 +1016,60 @@ pub async fn handle_update_viewport(
         verify_project_ownership(&conn, &principal.tenant_id, &pid)?;
         let now_ms = Utc::now().timestamp_millis();
 
-        let changed = retry_on_busy("update_node_viewport", || {
+        enum ViewportUpdateOutcome {
+            Updated,
+            NotFound,
+            AmbiguousScreenKey,
+        }
+        let outcome = retry_on_busy("update_node_viewport", || {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let cnt = tx.execute(
+            let id_cnt = tx.execute(
                 "UPDATE flow_nodes SET viewport_preset = ?1, updated_at = ?2
-                 WHERE tenant_id = ?3 AND project_id = ?4 AND (id = ?5 OR screen_key = ?5)",
+                 WHERE tenant_id = ?3 AND project_id = ?4 AND id = ?5",
                 params![preset, now_ms, principal.tenant_id, pid, nid],
             )?;
+            if id_cnt > 0 {
+                tx.commit()?;
+                return Ok::<ViewportUpdateOutcome, rusqlite::Error>(ViewportUpdateOutcome::Updated);
+            }
+            let match_cnt: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM flow_nodes WHERE tenant_id = ?1 AND project_id = ?2 AND screen_key = ?3",
+                params![principal.tenant_id, pid, nid],
+                |r| r.get(0),
+            )?;
+            if match_cnt > 1 {
+                return Ok::<ViewportUpdateOutcome, rusqlite::Error>(ViewportUpdateOutcome::AmbiguousScreenKey);
+            }
+            let sk_cnt = if match_cnt == 1 {
+                tx.execute(
+                    "UPDATE flow_nodes SET viewport_preset = ?1, updated_at = ?2
+                     WHERE tenant_id = ?3 AND project_id = ?4 AND screen_key = ?5",
+                    params![preset, now_ms, principal.tenant_id, pid, nid],
+                )?
+            } else {
+                0
+            };
             tx.commit()?;
-            Ok::<usize, rusqlite::Error>(cnt)
+            Ok(if sk_cnt > 0 { ViewportUpdateOutcome::Updated } else { ViewportUpdateOutcome::NotFound })
         })
         .map_err(|e| map_harness_resp(e, "update_node_viewport"))?;
 
-        if changed == 0 {
-            return Err(json_err(
-                StatusCode::NOT_FOUND,
-                "NODE_NOT_FOUND",
-                format!("Flow node '{nid}' was not found"),
-            ));
+        match outcome {
+            ViewportUpdateOutcome::AmbiguousScreenKey => {
+                return Err(json_err(
+                    StatusCode::BAD_REQUEST,
+                    "PORTAL_KEY_REQUIRED",
+                    "Multiple portals share this screenKey; update viewport using node UUID",
+                ));
+            }
+            ViewportUpdateOutcome::NotFound => {
+                return Err(json_err(
+                    StatusCode::NOT_FOUND,
+                    "NODE_NOT_FOUND",
+                    format!("Flow node '{nid}' was not found"),
+                ));
+            }
+            ViewportUpdateOutcome::Updated => {}
         }
 
         Ok(UpdateViewportPresetResponse {

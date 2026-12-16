@@ -1,6 +1,8 @@
 // @story 04.1, 04.6
 // @implements AC-01, AC-03, AC-04, AC-06
+pub mod account;
 pub mod bot_fleet;
+pub mod bot_fleet_stream;
 pub mod brand_assets_ingest;
 pub mod byos_quota_collector;
 pub mod byos_setup;
@@ -17,10 +19,12 @@ pub mod cloud_admin_analytics;
 pub mod cloud_admin_auth;
 pub mod cognitive_studio;
 pub mod context_assemble;
+pub mod dag_compound_layout;
 pub mod de_runtime;
 pub mod decision;
 pub mod deck_generation;
 pub mod deliverables;
+pub mod design_systems;
 pub mod design_tournament;
 pub mod distribution_ops;
 pub mod distribution_ops_crypto;
@@ -45,6 +49,7 @@ pub mod legacy_sdi;
 pub mod legacy_sessions;
 pub mod legacy_specs;
 pub mod legacy_workbench_v6;
+pub mod lifecycle_status;
 pub mod live_preview_proxy;
 pub mod materials;
 pub mod mcp_gateway;
@@ -60,6 +65,7 @@ pub mod presentation_cms_routes;
 pub mod presentation_copilot;
 pub mod presentation_presenter;
 pub mod presentation_storage;
+pub mod project_inputs_routes;
 pub mod project_trash;
 pub mod rea_bridge;
 pub mod sketch_polish;

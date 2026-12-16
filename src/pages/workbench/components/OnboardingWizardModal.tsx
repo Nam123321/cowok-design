@@ -395,6 +395,23 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
     });
   };
 
+  const handleBatchUpdateModels = (updates: Array<{ model: SelectableChatModel; enabled: boolean }>) => {
+    setDisabledModelIds((prev) => {
+      const next = new Set(prev);
+      for (const { model, enabled } of updates) {
+        const canon = canonicalModelVisibilityKey(model.id, model.providerId);
+        if (enabled) {
+          next.delete(model.id);
+          next.delete(canon);
+        } else {
+          next.add(model.id);
+          next.add(canon);
+        }
+      }
+      return next;
+    });
+  };
+
   if (!isOpen) return null;
 
   const resolveConnectedModelId = (): string => {
@@ -643,6 +660,7 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
             disabledModelIds={disabledModelIds}
             onToggleModelVisibility={handleToggleModelVisibility}
             onBatchToggleModels={handleBatchToggleModels}
+            onBatchUpdateModels={handleBatchUpdateModels}
             selectedOptionalPacks={selectedOptionalPacks}
             onToggleOptionalPack={handleToggleOptionalPack}
             byosAccounts={byosAccounts}

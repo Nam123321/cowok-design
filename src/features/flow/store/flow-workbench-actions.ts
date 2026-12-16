@@ -10,6 +10,7 @@ import {
   pushHistorySnapshot,
 } from "./flow-workbench-mutations";
 import { applyServerSnapshotToState, snapshotDtoToStructural } from "./flow-workbench-sync";
+import { computeTopologicalAutoLayout, isCollapsedOrOverlappingLayout } from "../utils/dag-algorithms";
 import { capUndoStack, clearSessionDraft, loadSessionDraft } from "./session-recovery";
 import type { FlowWorkbenchState, WorkbenchNode, WorkbenchTransition } from "./flow-workbench-types";
 
@@ -20,6 +21,9 @@ export function createCoordinateSyncTarget(
   return {
     get projectId() {
       return stateRef().projectId;
+    },
+    get activePortalKey() {
+      return stateRef().activePortalKey;
     },
     isDeploying: () => stateRef().deployStatus === "deploying",
     isPersistedNode: (nodeId: string) => stateRef().persistedNodeIds.includes(nodeId),
@@ -33,11 +37,18 @@ export function createCoordinateSyncTarget(
       notify();
     },
     onStaleLayoutResync: async () => {
-      const state = stateRef();
-      const snap = await apiFlowWorkbench.getSnapshot(state.projectId);
+      const initial = stateRef();
+      const targetPortal = (initial.activePortalKey || "default").trim();
+      if (targetPortal === "all" || !initial.projectId) return;
+      const snap = await apiFlowWorkbench.getSnapshot(initial.projectId, targetPortal);
+      const latest = stateRef();
+      if ((latest.activePortalKey || "default").trim() !== targetPortal) return;
+      const serverSnap = snapshotDtoToStructural(snap);
       const byId = new Map(snap.nodes.map((n) => [n.id, n]));
-      state.layoutVersion = snap.layoutVersion;
-      state.nodes = state.nodes.map((n) => {
+      latest.graphVersion = snap.graphVersion;
+      latest.layoutVersion = snap.layoutVersion;
+      latest.lastSyncedSnapshot = serverSnap;
+      latest.nodes = latest.nodes.map((n) => {
         const r = byId.get(n.id);
         return r ? { ...n, posX: r.posX, posY: r.posY, layoutVersion: r.layoutVersion } : n;
       });
@@ -107,22 +118,30 @@ export function applyDeleteNode(state: FlowWorkbenchState, nodeId: string): void
 }
 
 export function applyUndo(state: FlowWorkbenchState): boolean {
-  if (state.undoStack.length === 0) return false;
+  if (state.activePortalKey === "all" || state.undoStack.length === 0) return false;
   state.redoStack = capUndoStack([...state.redoStack, cloneStructuralSnapshot(state)]);
   const prev = state.undoStack.pop()!;
   state.nodes = prev.nodes;
   state.transitions = prev.transitions;
+  state.ephemeralDraftNodeIds = state.nodes
+    .filter((n) => !state.persistedNodeIds.includes(n.id))
+    .map((n) => n.id);
+  state.clusters = createDefaultClusters(state.nodes);
   state.lastCoalescedNoteNodeId = null;
   ensurePinnedDraftSession(state);
   return true;
 }
 
 export function applyRedo(state: FlowWorkbenchState): boolean {
-  if (state.redoStack.length === 0) return false;
+  if (state.activePortalKey === "all" || state.redoStack.length === 0) return false;
   state.undoStack = capUndoStack([...state.undoStack, cloneStructuralSnapshot(state)]);
   const next = state.redoStack.pop()!;
   state.nodes = next.nodes;
   state.transitions = next.transitions;
+  state.ephemeralDraftNodeIds = state.nodes
+    .filter((n) => !state.persistedNodeIds.includes(n.id))
+    .map((n) => n.id);
+  state.clusters = createDefaultClusters(state.nodes);
   state.lastCoalescedNoteNodeId = null;
   ensurePinnedDraftSession(state);
   return true;
@@ -140,7 +159,7 @@ export function applyDiscardDraft(state: FlowWorkbenchState): void {
   state.undoStack = [];
   state.redoStack = [];
   state.lastCoalescedNoteNodeId = null;
-  clearSessionDraft(state.projectId);
+  clearSessionDraft(state.projectId, state.activePortalKey || "default");
 }
 
 export function applyHydrateLocal(
@@ -148,11 +167,14 @@ export function applyHydrateLocal(
   nodes: WorkbenchNode[],
   transitions: WorkbenchTransition[]
 ): void {
-  state.nodes = nodes;
+  const layoutNodes = isCollapsedOrOverlappingLayout(nodes)
+    ? computeTopologicalAutoLayout(nodes, transitions)
+    : nodes;
+  state.nodes = layoutNodes;
   state.transitions = transitions;
-  state.persistedNodeIds = nodes.filter((n) => n.status === "synced").map((n) => n.id);
-  state.ephemeralDraftNodeIds = nodes.filter((n) => n.status === "draft").map((n) => n.id);
-  state.clusters = createDefaultClusters(nodes);
+  state.persistedNodeIds = layoutNodes.filter((n) => n.status === "synced").map((n) => n.id);
+  state.ephemeralDraftNodeIds = layoutNodes.filter((n) => n.status === "draft").map((n) => n.id);
+  state.clusters = createDefaultClusters(layoutNodes);
   state.lastSyncedSnapshot = cloneStructuralSnapshot(state);
   state.isDraftDirty = false;
   state.draftId = null;
@@ -165,17 +187,26 @@ export function applyHydrateFromSnapshotDto(
   dto: FlowGraphSnapshot,
   restoreSessionDraft: boolean
 ): void {
+  const prevPortal = state.activePortalKey || "default";
+  const prevSelectedId = state.selectedNodeId;
+  const targetPortal = dto.portalKey || "default";
+  const saved = restoreSessionDraft && targetPortal !== "all" ? loadSessionDraft(state.projectId, targetPortal) : null;
+  const shouldRestoreDraft = Boolean(saved && saved.baseSnapshot.graphVersion === dto.graphVersion);
   const serverSnap = snapshotDtoToStructural(dto);
-  applyServerSnapshotToState(state, serverSnap);
-  if (restoreSessionDraft) {
-    const saved = loadSessionDraft(state.projectId);
-    if (saved && saved.baseSnapshot.graphVersion === dto.graphVersion) {
-      state.draftId = saved.draftId;
-      state.nodes = saved.nodes;
-      state.transitions = saved.transitions;
-      const baseIds = new Set(serverSnap.nodes.map((n) => n.id));
-      state.ephemeralDraftNodeIds = saved.nodes.filter((n) => !baseIds.has(n.id)).map((n) => n.id);
-      state.isDraftDirty = true;
-    }
+  applyServerSnapshotToState(state, serverSnap, { preserveSessionDraft: shouldRestoreDraft });
+  if (shouldRestoreDraft && saved) {
+    state.draftId = saved.draftId;
+    state.nodes = saved.nodes;
+    state.transitions = saved.transitions;
+    state.clusters = createDefaultClusters(saved.nodes);
+    const baseIds = new Set(serverSnap.nodes.map((n) => n.id));
+    state.ephemeralDraftNodeIds = saved.nodes.filter((n) => !baseIds.has(n.id)).map((n) => n.id);
+    state.isDraftDirty = true;
+  } else if (saved) {
+    clearSessionDraft(state.projectId, targetPortal);
+  }
+  if (prevPortal === targetPortal && prevSelectedId && state.nodes.some((n) => n.id === prevSelectedId)) {
+    state.selectedNodeId = prevSelectedId;
+    state.selectedNodeIds = [prevSelectedId];
   }
 }

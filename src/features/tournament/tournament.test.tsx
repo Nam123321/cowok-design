@@ -1006,4 +1006,36 @@ describe("Story 16.1 Combinatorial Tournament Zod Contracts & Sandbox Motion Par
       expect(scriptHtml).toContain(expected);
     }
   });
+
+  it("reopens a persisted recent tournament run directly into Blind Wipe slider on row click (Goi A3)", async () => {
+    const { port } = createMockPort();
+    port.listRuns = vi.fn(async () => buildRecentRunsResponse());
+    const detailSpy = vi.fn(async (_projectId: string, runId: string) => ({
+      ok: true as const,
+      data: { ...buildSampleRun(), runId },
+      requestId: "req-detail-1",
+    }));
+    port.getRunDetail = detailSpy;
+
+    render(
+      <DesignTournamentStudioDrawer
+        isOpen
+        onClose={vi.fn()}
+        projectId={PROJECT_ID}
+        activeTabTitle="app-flow.html"
+        activeTabKind="html"
+        port={port}
+      />
+    );
+
+    const rowBtn = await screen.findByTestId("tournament-open-recent-run-run-hist-001");
+    fireEvent.click(rowBtn);
+
+    await waitFor(() => expect(detailSpy).toHaveBeenCalledWith(PROJECT_ID, "run-hist-001"));
+    expect(await screen.findByTestId("blind-wipe-range-input")).toBeTruthy();
+    expect(screen.getByTestId("tournament-confirm-winner-btn")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("tournament-back-to-runs-btn"));
+    expect(await screen.findByTestId("tournament-recent-runs-card")).toBeTruthy();
+  });
 });

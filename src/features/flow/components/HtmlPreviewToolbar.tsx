@@ -15,6 +15,7 @@ import type { LiveStageStateChip } from "../utils/sandbox-bridge-protocol";
 type ToolbarViewportPreset = ViewportPreset | "desktop" | "tablet" | "mobile";
 
 const ULTRA_NARROW_TOOLBAR_BREAKPOINT_PX = 580;
+const VIEWPORT_ICON_ONLY_BREAKPOINT_PX = 620;
 
 const ROW_STYLE: React.CSSProperties = {
   minHeight: "34px",
@@ -23,6 +24,8 @@ const ROW_STYLE: React.CSSProperties = {
   justifyContent: "space-between",
   gap: "6px",
   flexWrap: "nowrap",
+  overflowX: "auto",
+  scrollbarWidth: "none",
 };
 
 export interface HtmlPreviewToolbarProps {
@@ -34,7 +37,10 @@ export interface HtmlPreviewToolbarProps {
   pointerMode: "interact" | "click-dom" | "drag-box";
   onSetPointerMode: (mode: "interact" | "click-dom" | "drag-box") => void;
   activeSubState?: FixtureVariant;
+  availableSubStates?: FixtureVariant[];
   onSelectSubState?: (variant: FixtureVariant) => void;
+  isAppShellEnabled?: boolean;
+  onToggleAppShell?: () => void;
   isInlineCodeOpen: boolean;
   dirtyBuffer?: boolean;
   onToggleInlineCode: () => void;
@@ -148,15 +154,16 @@ export const HtmlPreviewToolbar: React.FC<HtmlPreviewToolbarProps> = (props) => 
   useSpacebarCompareHold(props.isReadOnly, setComparingOriginal);
 
   const isUltraNarrow = toolbarWidth > 0 && toolbarWidth < ULTRA_NARROW_TOOLBAR_BREAKPOINT_PX;
+  const isIconOnlyViewport = toolbarWidth > 0 && toolbarWidth < VIEWPORT_ICON_ONLY_BREAKPOINT_PX;
   const cmsDensity = resolveCmsToolbarDensity(toolbarWidth);
   const isSlideLens = props.structureLens === "slide-cms";
 
   return (
     <div ref={toolbarRef} role="toolbar" aria-label={t("canvas.togglePreviewPane", "Preview toolbar")} data-testid="canvas-stage-bar" className="html-pane-toolbar" style={{ padding: "3px 8px", backgroundColor: "var(--bg-surface)", borderBottom: "1px solid var(--border-default)", display: "flex", alignItems: "center" }}>
       <div style={{ ...ROW_STYLE, width: "100%" }}>
-        <div data-testid="canvas-mode-group" style={{ display: "flex", alignItems: "center", gap: "4px", flexWrap: "nowrap", minWidth: 0, overflow: "hidden" }}>
+        <div data-testid="canvas-mode-group" style={{ display: "flex", alignItems: "center", gap: "4px", flexWrap: "nowrap", minWidth: 0, overflow: "visible", flexShrink: 0 }}>
           <StageLeftModeButton p={props} isCompactLabels={isUltraNarrow} />
-          <StageCenterZoneControls p={props} isCompactLabels={isUltraNarrow} />
+          <StageCenterZoneControls p={props} isCompactLabels={isUltraNarrow} isIconOnlyViewport={isIconOnlyViewport} />
         </div>
         <StageBarRightCluster
           p={props} isUltraNarrow={isUltraNarrow} cmsDensity={cmsDensity}

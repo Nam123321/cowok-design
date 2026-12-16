@@ -501,23 +501,21 @@ pub async fn handle_put_models_visibility(
             } else {
                 (raw_provider.to_ascii_lowercase(), raw_model)
             };
-            let normalized_provider = match prov_key.as_str() {
-                "anthropic" => "claude",
-                "google" => "gemini",
-                other => other,
-            };
-            let safe_provider = truncate_bound(normalized_provider, MAX_PROVIDER_ID_LEN);
+            let canonical = bot_fleet::canonical_provider_id(
+                prov_key.strip_prefix("byok-").unwrap_or(&prov_key),
+            );
+            let safe_provider = truncate_bound(&canonical, MAX_PROVIDER_ID_LEN);
             let safe_model = truncate_bound(stripped_model, MAX_MODEL_ID_LEN);
-            let safe_display = truncate_bound(
-                item.display_name.as_deref().unwrap_or(stripped_model),
-                MAX_DISPLAY_NAME_LEN,
-            );
+            let trimmed_display = item
+                .display_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&safe_model);
+            let safe_display = truncate_bound(trimmed_display, MAX_DISPLAY_NAME_LEN);
             let enabled_i64: i64 = if item.enabled { 1 } else { 0 };
-            let row_id = truncate_bound(
-                &format!("vis-{tenant_id}-{safe_provider}-{safe_model}"),
-                MAX_ID_LEN,
-            );
-            let _ = tx.execute(
+            let row_id = format!("vis-{}", Uuid::new_v4());
+            tx.execute(
                 "INSERT INTO model_registry_profiles (
                     id, tenant_id, provider_id, model_id, display_name, tier, context_window,
                     supports_prompt_cache, cache_strategy, is_default, enabled, updated_at
@@ -534,7 +532,8 @@ pub async fn handle_put_models_visibility(
                     enabled_i64,
                     now_ms
                 ],
-            );
+            )
+            .map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(load_model_registry_from_conn_filtered(

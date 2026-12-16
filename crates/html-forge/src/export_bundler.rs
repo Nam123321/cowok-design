@@ -241,7 +241,7 @@ pub const COWOK_PARITY_MOTION_KINDS: &[&str] = &[
 /// Story 17.2 additive offline CSS (`<= 6KB` combined with `COWOK_MICRO_AND_ROLLING_JS`) covering:
 /// - Orthogonal CSS-var Multi-FX transform composition
 /// - `carousel-x` / `marquee-x` (Rolling ngang) & `sticky-stack-y` / `scroll-step-y` (Rolling down)
-/// - 24 Clean-Room MIT `data-cowok-micro` & `data-cowok-icon-anim` primitives
+/// - 36 Clean-Room MIT `data-cowok-micro` & `data-cowok-icon-anim` primitives
 /// - `@media (prefers-reduced-motion: reduce)` and `@media print` unwrap guarantees.
 pub const COWOK_MICRO_AND_ROLLING_CSS: &str = r#"
 [data-cowok-delay]{transition-delay:var(--cowok-fx-delay,0ms);animation-delay:var(--cowok-fx-delay,0ms)}
@@ -256,21 +256,26 @@ pub const COWOK_MICRO_AND_ROLLING_CSS: &str = r#"
 [data-cowok-micro='tactile-press']:active,[data-cowok-micro='ripple-confirm']:active{transform:scale(var(--cowok-press-scale,0.97))}
 [data-cowok-micro='copy-confirm'][data-copied='true']{transform:scale(1.03);transition:transform 200ms ease}
 [data-cowok-micro='hold-confirm']{position:relative;overflow:hidden}
-[data-cowok-micro='pill-glide'],[data-cowok-micro='floating-label'],[data-cowok-micro='disclosure-spring'],[data-cowok-micro='tooltip-pop'],[data-cowok-micro='toast-stack'],[data-cowok-micro='drawer-spring'],[data-cowok-micro='swipe-snap']{transition:transform var(--cowok-fx-dur,240ms) cubic-bezier(.16,1,.3,1),opacity 200ms ease}
+[data-cowok-micro='pill-glide'],[data-cowok-micro='floating-label'],[data-cowok-micro='disclosure-spring'],[data-cowok-micro='tooltip-pop'],[data-cowok-micro='toast-stack'],[data-cowok-micro='drawer-spring'],[data-cowok-micro='swipe-snap'],[data-cowok-micro='view-crossfade'],[data-cowok-micro='dropdown-scale'],[data-cowok-micro='drag-reorder-lift']{transition:transform var(--cowok-fx-dur,240ms) cubic-bezier(.16,1,.3,1),opacity 200ms ease,box-shadow 200ms ease}
+[data-cowok-micro='dropdown-scale']{transform-origin:50% 0}
+[data-cowok-micro='drag-reorder-lift'][data-dragging='true'],[data-cowok-micro='drag-reorder-lift']:active{transform:translateY(-3px) scale(1.015);box-shadow:0 10px 24px #0f172a2e}
+[data-cowok-micro='skeleton-shimmer']{background:linear-gradient(90deg,#94a3b824 25%,#94a3b847 50%,#94a3b824 75%) 0/200% 100%;animation:cowok-m-skel var(--cowok-shimmer-dur,1.6s) linear infinite}
 [data-cowok-micro='odometer-roll']{font-variant-numeric:tabular-nums;transition:transform var(--cowok-fx-dur,420ms) cubic-bezier(.16,1,.3,1),opacity 220ms ease}
 [data-cowok-micro='progress-spring']{transform-origin:0 50%;transition:transform var(--cowok-fx-dur,480ms) cubic-bezier(.16,1,.3,1)}
 [data-cowok-micro='validation-shake'][data-invalid='true']{animation:cowok-m-shake var(--cowok-fx-dur,320ms) ease}
 [data-cowok-micro='text-shimmer']{background-size:200% 100%;animation:cowok-m-shimmer var(--cowok-shimmer-dur,2.2s) linear infinite}
 [data-cowok-micro='delta-flash-up'],[data-cowok-micro='delta-flash-down']{animation:cowok-m-pulse var(--cowok-fx-dur,520ms) ease}
 [data-cowok-micro='status-ping']{animation:cowok-m-pulse var(--cowok-fx-dur,1.8s) ease-in-out infinite}
+[data-cowok-icon-anim] svg{transition:transform var(--cowok-icon-dur,260ms) ease}
 [data-cowok-icon-anim='bell-ring']:hover svg{transform-origin:50% 15%;animation:cowok-i-bell var(--cowok-icon-dur,420ms) ease}
 [data-cowok-icon-anim='check-draw'] path{stroke-dasharray:48;animation:cowok-i-draw var(--cowok-icon-dur,360ms) ease forwards}
-[data-cowok-icon-anim='arrow-nudge']:hover svg{transform:translateX(3px);transition:transform var(--cowok-icon-dur,200ms) ease}
-[data-cowok-icon-anim='sparkle-pop']:hover svg{transform:scale(1.14) rotate(12deg);transition:transform var(--cowok-icon-dur,320ms) ease}
-[data-cowok-icon-anim='refresh-spin']:hover svg{transform:rotate(180deg);transition:transform var(--cowok-icon-dur,460ms) ease}
+[data-cowok-icon-anim='arrow-nudge']:hover svg{transform:translateX(3px)}
+[data-cowok-icon-anim='sparkle-pop']:hover svg{transform:scale(1.14) rotate(12deg)}
+[data-cowok-icon-anim='refresh-spin']:hover svg{transform:rotate(180deg)}
 [data-cowok-icon-anim='heart-pulse']:hover svg{animation:cowok-m-pulse var(--cowok-icon-dur,380ms) ease}
 @keyframes cowok-m-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
 @keyframes cowok-m-shimmer{0%,100%{opacity:.72}50%{opacity:1}}
+@keyframes cowok-m-skel{0%{background-position:200% 0}100%{background-position:-200% 0}}
 @keyframes cowok-m-pulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.06);opacity:.86}}
 @keyframes cowok-i-bell{0%,100%{transform:rotate(0)}25%{transform:rotate(12deg)}75%{transform:rotate(-10deg)}}
 @keyframes cowok-i-draw{from{stroke-dashoffset:48}to{stroke-dashoffset:0}}
@@ -644,7 +649,8 @@ pub const COWOK_MOTION_RUNTIME_JS: &str = r#"
           : String(normMid).replace(/(["\\])/g, '\\$1');
         var mEl = (mid.charAt(0) === '#' && normMid ? document.getElementById(normMid) : (mid.charAt(0) === '.' && normMid ? document.querySelector('.' + escNorm) : null))
           || document.querySelector('[data-cowok-modal="' + escRaw + '"]')
-          || (normMid ? document.querySelector('[data-cowok-modal="' + escNorm + '"]') : null);
+          || (normMid ? document.querySelector('[data-cowok-modal="' + escNorm + '"]') : null)
+          || (normMid ? document.getElementById(normMid) : null);
         if (mEl) { mEl.removeAttribute('hidden'); mEl.setAttribute('data-open', 'true'); mEl.setAttribute('aria-hidden', 'false'); }
       }
     }
@@ -834,7 +840,12 @@ pub fn check_export_interactive_contracts(html: &str) -> Vec<ExportInteractiveCo
                 st.modal_opens.push(tid);
             }
             if let Some(mid) = attr_val(&attrs_ref, "data-cowok-modal") {
-                st.modal_targets.push(mid.trim().to_string());
+                let resolved = if mid.trim().is_empty() {
+                    attr_val(&attrs_ref, "id").unwrap_or_default()
+                } else {
+                    mid
+                };
+                st.modal_targets.push(resolved.trim().to_string());
             }
             if let Some(tid) = attr_val(&attrs_ref, "data-cowok-tab") {
                 st.tab_triggers

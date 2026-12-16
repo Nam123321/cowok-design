@@ -280,7 +280,7 @@ describe("Story 17.9 — 2-Tier Specs, Deliverables SDK, .docx Intake, Chat Trig
         onSelectTier2Spec={onTier2}
       />
     );
-    expect(screen.getByTestId("spec-tier-2-decks")).toBeTruthy();
+    expect(screen.getByTestId("spec-capsule-q4-board-review")).toBeTruthy();
     fireEvent.click(screen.getByTestId("spec-tree-tier2-q4-board-review-BLUEPRINT"));
     expect(onTier2).toHaveBeenCalledWith("cap-deck-1", "BLUEPRINT");
   });

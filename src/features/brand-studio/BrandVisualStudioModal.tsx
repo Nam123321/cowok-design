@@ -1,6 +1,6 @@
 // @story 05.6
 // @implements AC-01, AC-02, AC-03, AC-05, AC-06, [5.26] StudioDrawerShell, PAT-09, CMP-17
-import React, { useCallback, useId, useState } from "react";
+import React, { useCallback, useEffect, useId, useState } from "react";
 import { BrandIcon } from "../../components/ui/BrandIcon";
 import {
   StudioCanvasPinsLayer,
@@ -25,6 +25,7 @@ import { HeritagePackPicker } from "./HeritagePackPicker";
 import { PopularComponentAuditTable } from "./PopularComponentAuditTable";
 import { SharedComponentGallery } from "./SharedComponentGallery";
 import { BrandStandardizeSidebarPanel } from "./BrandStandardizeSidebarPanel";
+import { BrandDesignSystemSelector } from "./BrandDesignSystemSelector";
 import type { useBrandStudioController } from "./useBrandStudioController";
 
 type StudioTab = "sketch-pages" | "component-gallery" | "popular-audit";
@@ -118,7 +119,8 @@ const ProposalCard: React.FC<{
   ].filter(Boolean) as string[];
   const radiusLabel = t(...RADIUS_LABEL_META[proposal.radiusScale]);
   const densityLabel = t(...DENSITY_LABEL_META[proposal.density]);
-  const mappedCopy = PROPOSAL_I18N_MAP[proposal.id];
+  const isCustomGrounded = proposal.brandName.includes("·");
+  const mappedCopy = isCustomGrounded ? undefined : PROPOSAL_I18N_MAP[proposal.id];
   const displayName = mappedCopy ? t(mappedCopy.titleKey, proposal.brandName) : proposal.brandName;
   const displayRationale = mappedCopy ? t(mappedCopy.rationaleKey, proposal.rationale) : proposal.rationale;
   return (
@@ -233,6 +235,7 @@ const BrandMasterSidebar: React.FC<{
       </div>
       {sidebarTab === "proposals" ? (
         <div style={{ flex: 1, overflowY: "auto", padding: "10px 12px", display: "flex", flexDirection: "column", gap: "10px", minHeight: 0 }}>
+          <BrandDesignSystemSelector controller={controller} />
           <BrandModesAndRefsControls controller={controller} />
           <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
             {controller.proposals.map((prop) => (
@@ -320,28 +323,52 @@ const BrandContextualTier3Strip: React.FC<{
   );
 };
 
+const SINGLE_PAGE_IFRAME_HEIGHT = "calc(100vh - 230px)";
+const SINGLE_PAGE_IFRAME_MIN_H = "520px";
+const SINGLE_PAGE_IFRAME_MAX_H = "840px";
+const MULTI_PAGE_IFRAME_HEIGHT = "440px";
+
+function resolveSketchIframeStyle(pageCount: number, pointerMode: StudioPointerMode): React.CSSProperties {
+  const isSingle = pageCount <= 1;
+  return {
+    width: "100%",
+    height: isSingle ? SINGLE_PAGE_IFRAME_HEIGHT : MULTI_PAGE_IFRAME_HEIGHT,
+    minHeight: isSingle ? SINGLE_PAGE_IFRAME_MIN_H : undefined,
+    maxHeight: isSingle ? SINGLE_PAGE_IFRAME_MAX_H : undefined,
+    border: "none",
+    display: "block",
+    pointerEvents: pointerMode === "interact" ? "auto" : "none",
+  };
+}
+
 const SketchPagesGrid: React.FC<{
   pages: TokenizedPagePreview[];
   pointerMode: StudioPointerMode;
   viewportPreset: StudioViewportPreset;
   selectedFfId: string | null;
-}> = ({ pages, pointerMode, viewportPreset, selectedFfId }) => (
-  <div data-testid="sketch-pages-preview-grid" style={VIEWPORT_GRID_STYLES[viewportPreset]}>
-    {pages.map((p) => {
-      const ffId = `sketch-page:${p.screenId}`;
-      const isSel = selectedFfId === ffId;
-      return (
-        <div key={p.screenId} data-ff-id={ffId} data-ff-label={p.title} style={{ border: isSel ? "1.5px solid var(--action-primary)" : "1px solid var(--border-default)", borderRadius: "var(--radius-sm)", overflow: "hidden", backgroundColor: "var(--bg-elevated)", cursor: pointerMode === "select-region" ? "crosshair" : "default" }}>
-          <div style={{ padding: "6px 10px", fontSize: "11.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)", borderBottom: "1px solid var(--border-default)", display: "flex", justifyContent: "space-between" }}>
-            <span>{p.title}</span>
-            <span style={{ color: "var(--text-secondary)", fontSize: "10.5px" }}>{p.pageRole}</span>
+}> = ({ pages, pointerMode, viewportPreset, selectedFfId }) => {
+  const baseGridStyle = VIEWPORT_GRID_STYLES[viewportPreset];
+  const gridStyle: React.CSSProperties =
+    pages.length <= 1 ? { ...baseGridStyle, gridTemplateColumns: "1fr" } : baseGridStyle;
+  const iframeStyle = resolveSketchIframeStyle(pages.length, pointerMode);
+  return (
+    <div data-testid="sketch-pages-preview-grid" style={gridStyle}>
+      {pages.map((p) => {
+        const ffId = `sketch-page:${p.screenId}`;
+        const isSel = selectedFfId === ffId;
+        return (
+          <div key={p.screenId} data-ff-id={ffId} data-ff-label={p.title} style={{ border: isSel ? "1.5px solid var(--action-primary)" : "1px solid var(--border-default)", borderRadius: "var(--radius-sm)", overflow: "hidden", backgroundColor: "var(--bg-elevated)", cursor: pointerMode === "select-region" ? "crosshair" : "default" }}>
+            <div style={{ padding: "6px 10px", fontSize: "11.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)", borderBottom: "1px solid var(--border-default)", display: "flex", justifyContent: "space-between" }}>
+              <span>{p.title}</span>
+              <span style={{ color: "var(--text-secondary)", fontSize: "10.5px" }}>{p.pageRole}</span>
+            </div>
+            <iframe title={p.title} sandbox="" srcDoc={stripScriptsForStaticSandbox(p.renderedHtml)} data-testid={`sketch-preview-iframe-${p.screenId}`} style={iframeStyle} />
           </div>
-          <iframe title={p.title} sandbox="" srcDoc={stripScriptsForStaticSandbox(p.renderedHtml)} data-testid={`sketch-preview-iframe-${p.screenId}`} style={{ width: "100%", height: "240px", border: "none", display: "block", pointerEvents: pointerMode === "interact" ? "auto" : "none" }} />
-        </div>
-      );
-    })}
-  </div>
-);
+        );
+      })}
+    </div>
+  );
+};
 
 const BrandSubStateNotice: React.FC<{ subState: StudioSubState; onReset: () => void }> = ({ subState, onReset }) => {
   const { t } = useTranslation();
@@ -357,9 +384,14 @@ const BrandSubStateNotice: React.FC<{ subState: StudioSubState; onReset: () => v
 
 const StudioToastReceipt: React.FC<{ message: string | null; onDismiss: () => void }> = ({ message, onDismiss }) => {
   const { t } = useTranslation();
+  useEffect(() => {
+    if (!message || typeof window === "undefined") return;
+    const timerId = window.setTimeout(onDismiss, 4000);
+    return () => window.clearTimeout(timerId);
+  }, [message, onDismiss]);
   if (!message) return null;
   return (
-    <div role="status" aria-live="polite" data-testid="brand-studio-toast" style={{ position: "fixed", right: "18px", bottom: "18px", zIndex: TOAST_Z, display: "inline-flex", alignItems: "center", gap: "10px", padding: "8px 12px", borderRadius: "var(--radius-sm)", border: "1px solid var(--action-primary)", backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)", boxShadow: "var(--shadow-lg)", fontSize: "12px", fontWeight: FONT_WEIGHT_SEMIBOLD }}>
+    <div role="status" aria-live="polite" data-testid="brand-studio-toast" style={{ position: "fixed", right: "18px", top: "56px", zIndex: TOAST_Z, display: "inline-flex", alignItems: "center", gap: "10px", padding: "8px 12px", borderRadius: "var(--radius-sm)", border: "1px solid var(--action-primary)", backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)", boxShadow: "var(--shadow-lg)", fontSize: "12px", fontWeight: FONT_WEIGHT_SEMIBOLD }}>
       <BrandIcon name="check-circle" size={ICON_SM} strokeWidth={STROKE_MONO} color="var(--action-primary)" />
       <span>{message}</span>
       <button type="button" aria-label={t("common.close", "Đóng")} data-testid="brand-studio-toast-close" onClick={onDismiss} style={{ border: "none", background: "transparent", color: "var(--text-secondary)", cursor: "pointer", padding: "0 2px" }}>

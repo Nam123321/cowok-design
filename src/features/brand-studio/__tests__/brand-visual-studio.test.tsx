@@ -523,4 +523,98 @@ describe("Story 05.6 — Brand Visual Studio, Dynamic themeModes, Gallery, Hidde
     await waitFor(() => expect(screen.queryByTestId("brand-studio-error-banner")).toBeNull());
     expect(await screen.findByTestId("brand-proposal-card-brand-real-project")).toBeTruthy();
   });
+
+  it("renders full-height starter iframe without 240px clip and switches Design System via BrandDesignSystemSelector", async () => {
+    const proposalRefCalls: string[][] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? "GET";
+      if (url.includes("/api/auth/local-session")) {
+        return new Response(JSON.stringify({ sessionToken: "test-session-token" }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url.includes("/api/v1/design-systems")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            requestId: "req-ds",
+            data: {
+              sourceRepo: "VoltAgent/awesome-design-md",
+              license: "MIT",
+              total: 1,
+              categories: [{ id: "fintech", count: 1 }],
+              items: [
+                {
+                  slug: "stripe",
+                  title: "Stripe",
+                  category: "fintech",
+                  vibeTags: ["clean"],
+                  themeModes: ["light"],
+                  summary: "Fintech clarity",
+                  palette: { primaryHex: "#635BFF", backgroundHex: "#FFFFFF", surfaceHex: "#F6F9FC", accentHex: "#00D4B6", swatches: [] },
+                  typography: { headingFont: "Sohne", bodyFont: "Sohne", monoFont: null, scaleNotes: null },
+                  componentsSummary: [],
+                  dos: [],
+                  donts: [],
+                  layoutRules: [],
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/v1/cognitive/brand-proposals") && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { referenceApps?: string[] };
+        proposalRefCalls.push(body.referenceApps ?? []);
+        const refTitle = body.referenceApps?.[0] || "Spec";
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            requestId: "req-bp-ds",
+            data: {
+              projectId: PROJECT_ID,
+              requestedModes: ["warm"],
+              activeModeId: "warm",
+              selectedProposalId: "brand-spec-primary",
+              proposals: [{ ...SAMPLE_PROPOSAL_WARM, id: "brand-spec-primary", brandName: `${refTitle} · Chuẩn gốc`, inspirationRefs: [refTitle] }],
+              previewBundle: {
+                proposalId: "brand-spec-primary",
+                activeModeId: "warm",
+                requestedModes: ["warm"],
+                totalSketchPages: 1,
+                cappedToRepresentative: false,
+                pages: [
+                  {
+                    screenId: "project-starter",
+                    title: "Project Starter",
+                    pageRole: "hero",
+                    modeId: "warm",
+                    renderedHtml: '<html data-brand-mode="warm"><body><main><h1>Clean Starter</h1></main></body></html>',
+                    contentSha256: "d".repeat(64),
+                    wcagAaVerified: true,
+                    contrastReports: [],
+                    renderTimeMicros: 150,
+                  },
+                ],
+                totalRenderTimeMicros: 150,
+              },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, requestId: "req-other", data: { packs: [], auditItems: [], extractedKinds: [], projectId: PROJECT_ID, portalId: "SalesApp", detectedCount: 0, suggestedCount: 0, notNeededCount: 0, syncedToRegistryCount: 0 } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+
+    render(<StudioHarness initialModes={["warm"]} autoOpenStudio />);
+    const iframe = await screen.findByTestId("sketch-preview-iframe-project-starter");
+    expect(iframe.style.height).not.toBe("240px");
+    expect(iframe.style.minHeight).toBe("520px");
+    expect(iframe.style.maxHeight).toBe("840px");
+
+    fireEvent.click(screen.getByTestId("brand-ds-switch-btn"));
+    fireEvent.click(await screen.findByTestId("brand-ds-option-stripe"));
+    await waitFor(() => expect(proposalRefCalls.some((refs) => refs.includes("Stripe"))).toBe(true));
+    expect(await screen.findByText("Stripe · Chuẩn gốc")).toBeTruthy();
+  });
 });

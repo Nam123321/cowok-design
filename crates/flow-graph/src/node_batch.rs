@@ -6,15 +6,19 @@ use spec_registry::map_sqlite_error;
 
 use crate::cycle_detection::normalize_coord;
 use crate::models::{
-    BatchPositionItem, BatchUpdatePositionsResult, DeleteFlowNodeResult, FlowServiceError,
-    MAX_BATCH_NODES,
+    validate_write_portal_key, BatchPositionItem, BatchUpdatePositionsResult, DeleteFlowNodeResult,
+    FlowServiceError, MAX_BATCH_NODES,
 };
-use crate::queries::{ensure_project_and_graph, load_node_by_id_in_tx, load_nodes_in_tx};
+use crate::queries::{
+    ensure_project_and_graph_for_portal, list_project_portals_in_tx, load_graph_header_by_id_in_tx,
+    load_node_by_id_in_tx, load_node_graph_id_in_tx, load_nodes_for_graph_in_tx,
+};
 
 pub(crate) fn batch_positions_in_tx(
     tx: &Transaction<'_>,
     tenant_id: &str,
     project_id: &str,
+    portal_key: Option<&str>,
     items: &[BatchPositionItem],
     bump_graph: bool,
 ) -> Result<BatchUpdatePositionsResult, FlowServiceError> {
@@ -25,7 +29,43 @@ pub(crate) fn batch_positions_in_tx(
             "Batch exceeds 250 nodes",
         ));
     }
-    let hdr = ensure_project_and_graph(tx, tenant_id, project_id, true)?;
+    let clean_pk = validate_write_portal_key(portal_key)?;
+    let hdr = if let Some(ref pk) = clean_pk {
+        ensure_project_and_graph_for_portal(tx, tenant_id, project_id, pk, None, pk == "default")?
+    } else if let Some(first) = items.first() {
+        let gid = load_node_graph_id_in_tx(tx, tenant_id, project_id, &first.node_id)?.ok_or_else(
+            || {
+                FlowServiceError::new(
+                    404,
+                    "ENTITY_NOT_FOUND",
+                    format!("Node '{}' not found", first.node_id),
+                )
+            },
+        )?;
+        load_graph_header_by_id_in_tx(tx, tenant_id, project_id, &gid)?
+    } else {
+        let portals = list_project_portals_in_tx(tx, tenant_id, project_id)?;
+        let fallback_pk = portals
+            .first()
+            .map(|p| p.portal_key.as_str())
+            .unwrap_or("default");
+        ensure_project_and_graph_for_portal(
+            tx,
+            tenant_id,
+            project_id,
+            fallback_pk,
+            None,
+            fallback_pk == "default",
+        )?
+    };
+    if hdr.id.starts_with("virtual-") {
+        let missing_pk = clean_pk.as_deref().unwrap_or("default");
+        return Err(FlowServiceError::new(
+            404,
+            "PORTAL_NOT_FOUND",
+            format!("Portal '{missing_pk}' was not found in project '{project_id}'"),
+        ));
+    }
     let now_ms = Utc::now().timestamp_millis();
 
     for item in items {
@@ -37,6 +77,24 @@ pub(crate) fn batch_positions_in_tx(
                     format!("Node '{}' not found", item.node_id),
                 )
             })?;
+        let node_gid = load_node_graph_id_in_tx(tx, tenant_id, project_id, &item.node_id)?
+            .ok_or_else(|| {
+                FlowServiceError::new(
+                    404,
+                    "ENTITY_NOT_FOUND",
+                    format!("Node '{}' not found", item.node_id),
+                )
+            })?;
+        if node_gid != hdr.id {
+            return Err(FlowServiceError::new(
+                422,
+                "CROSS_PORTAL_NODE",
+                format!(
+                    "Node '{}' belongs to a different portal graph",
+                    item.node_id
+                ),
+            ));
+        }
         if existing.layout_version != item.expected_layout_version {
             return Err(FlowServiceError::new(
                 409,
@@ -66,7 +124,7 @@ pub(crate) fn batch_positions_in_tx(
     };
     Ok(BatchUpdatePositionsResult {
         layout_version: next_lv,
-        nodes: load_nodes_in_tx(tx, tenant_id, project_id)?,
+        nodes: load_nodes_for_graph_in_tx(tx, tenant_id, project_id, &hdr.id)?,
     })
 }
 
@@ -79,7 +137,22 @@ pub(crate) fn delete_node_in_tx(
     expected_graph_version: Option<i64>,
     bump_graph: bool,
 ) -> Result<DeleteFlowNodeResult, FlowServiceError> {
-    let hdr = ensure_project_and_graph(tx, tenant_id, project_id, true)?;
+    let existing = load_node_by_id_in_tx(tx, tenant_id, project_id, node_id)?.ok_or_else(|| {
+        FlowServiceError::new(
+            404,
+            "ENTITY_NOT_FOUND",
+            format!("Node '{node_id}' not found"),
+        )
+    })?;
+    let node_gid =
+        load_node_graph_id_in_tx(tx, tenant_id, project_id, node_id)?.ok_or_else(|| {
+            FlowServiceError::new(
+                404,
+                "ENTITY_NOT_FOUND",
+                format!("Node '{node_id}' not found"),
+            )
+        })?;
+    let hdr = load_graph_header_by_id_in_tx(tx, tenant_id, project_id, &node_gid)?;
     if let Some(exp_gv) = expected_graph_version {
         if hdr.version != exp_gv {
             return Err(FlowServiceError::new(
@@ -89,13 +162,6 @@ pub(crate) fn delete_node_in_tx(
             ));
         }
     }
-    let existing = load_node_by_id_in_tx(tx, tenant_id, project_id, node_id)?.ok_or_else(|| {
-        FlowServiceError::new(
-            404,
-            "ENTITY_NOT_FOUND",
-            format!("Node '{node_id}' not found"),
-        )
-    })?;
     if let Some(exp_v) = expected_version {
         if existing.version != exp_v {
             return Err(FlowServiceError::new(

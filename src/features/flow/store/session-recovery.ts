@@ -1,4 +1,4 @@
-// @story 04.1
+// @story 04.1, 05.5
 // @implements AC-06, AC-08
 import type { StructuralSnapshot, WorkbenchNode, WorkbenchTransition } from "./flow-workbench-types";
 
@@ -8,6 +8,7 @@ export const MAX_SESSION_DRAFT_BYTES = 1_048_576;
 export interface PersistedDraftEnvelope {
   schema: "cowok-design.draft-session.v2";
   projectId: string;
+  portalKey?: string;
   draftId: string;
   baseSnapshot: StructuralSnapshot;
   nodes: WorkbenchNode[];
@@ -15,8 +16,13 @@ export interface PersistedDraftEnvelope {
   savedAt: number;
 }
 
-function draftStorageKey(projectId: string): string {
-  return `cowok:flow:draft:${projectId}`;
+function normalizePortalKey(portalKey?: string): string {
+  const trimmed = portalKey?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : "default";
+}
+
+function draftStorageKey(projectId: string, portalKey?: string): string {
+  return `cowok:flow:draft:${projectId}:${normalizePortalKey(portalKey)}`;
 }
 
 export function generateDraftUuid(): string {
@@ -40,29 +46,37 @@ export function capUndoStack(stack: StructuralSnapshot[]): StructuralSnapshot[] 
 
 export function saveSessionDraft(envelope: PersistedDraftEnvelope): boolean {
   if (typeof globalThis.sessionStorage === "undefined") return false;
+  const portalKey = normalizePortalKey(envelope.portalKey ?? envelope.baseSnapshot.portalKey);
   try {
-    const raw = JSON.stringify(envelope);
+    const raw = JSON.stringify({ ...envelope, portalKey });
     if (new TextEncoder().encode(raw).length > MAX_SESSION_DRAFT_BYTES) {
       return false;
     }
-    globalThis.sessionStorage.setItem(draftStorageKey(envelope.projectId), raw);
+    globalThis.sessionStorage.setItem(draftStorageKey(envelope.projectId, portalKey), raw);
     return true;
   } catch {
     return false;
   }
 }
 
-export function loadSessionDraft(projectId: string): PersistedDraftEnvelope | null {
+export function loadSessionDraft(projectId: string, portalKey = "default"): PersistedDraftEnvelope | null {
   if (typeof globalThis.sessionStorage === "undefined" || !projectId) return null;
+  const targetPortal = normalizePortalKey(portalKey);
+  const key = draftStorageKey(projectId, targetPortal);
   try {
-    const raw = globalThis.sessionStorage.getItem(draftStorageKey(projectId));
+    const raw = globalThis.sessionStorage.getItem(key);
     if (!raw) return null;
     if (new TextEncoder().encode(raw).length > MAX_SESSION_DRAFT_BYTES) {
-      globalThis.sessionStorage.removeItem(draftStorageKey(projectId));
+      globalThis.sessionStorage.removeItem(key);
       return null;
     }
     const parsed = JSON.parse(raw) as PersistedDraftEnvelope;
-    if (parsed.schema !== "cowok-design.draft-session.v2" || parsed.projectId !== projectId || !parsed.draftId) {
+    if (
+      parsed.schema !== "cowok-design.draft-session.v2" ||
+      parsed.projectId !== projectId ||
+      normalizePortalKey(parsed.portalKey ?? parsed.baseSnapshot?.portalKey) !== targetPortal ||
+      !parsed.draftId
+    ) {
       return null;
     }
     return parsed;
@@ -71,10 +85,10 @@ export function loadSessionDraft(projectId: string): PersistedDraftEnvelope | nu
   }
 }
 
-export function clearSessionDraft(projectId: string): void {
+export function clearSessionDraft(projectId: string, portalKey = "default"): void {
   if (typeof globalThis.sessionStorage === "undefined" || !projectId) return;
   try {
-    globalThis.sessionStorage.removeItem(draftStorageKey(projectId));
+    globalThis.sessionStorage.removeItem(draftStorageKey(projectId, portalKey));
   } catch {
     // ignore storage restriction
   }

@@ -45,3 +45,7 @@ Whenever a design requires procedural coordinates, physics curves, Sobel normal/
 - `cowok://design-craft/lessons/19-webgl-canvas-shaders-and-media-prep`
 - `cowok://design-craft/lessons/22-bounded-visual-design-loop-and-live-verify`
 - Catalog baselines: `catalogs/surface-fx-uniforms.json`, `catalogs/craft-recipes.json`
+
+## Living Spec Sync Targets (2-Tier 4+5)
+- **Tier 2 Capsule (`.cowok-design/deliverables/<kind>/<slug>/`):** Sync shader preset bounds, fallback modes, and kinetic scenes to `CRAFT_AND_INTERACTION.md` (`08_INTERACTION_STATES.md`) and media slots to `SURFACE_SPECS.md` (`05_SCREEN_SPECS.md`).
+- **Tier 1 Project SSOT (`.cowok-design/specs/`):** Consume surface and accent variables from `DESIGN_TOKENS.md` (`04_DESIGN_TOKENS.md`).

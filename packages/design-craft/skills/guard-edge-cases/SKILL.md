@@ -29,3 +29,6 @@ Audit and defend every interactive screen against all 6 boundary classes:
 - **`E4` — Slow 3G, Latency & Double-Submit Safety:** Provide non-shifting skeletons, `aria-busy` disabled submit buttons, idempotent action guards preventing duplicate charges/submissions, and timeout retry affordances.
 - **`E5` — Concurrency Conflict (`409` OCC), `LockedRuleChangeReceipt` & Read-Only History:** Surface clear merge/reload choices on `409` optimistic concurrency conflicts, honor locked brand/pattern receipts without silent overwrites, and render historical snapshots strictly read-only.
 - **`E6` — Constrained Viewport (`344px`), Motion & Hardware Fallbacks:** Hold `0px` horizontal overflow down to `344px–390px` narrow mobile viewports, honor `@media (prefers-reduced-motion: reduce)` and `@media print`, and provide crisp 2D SVG/CSS fallbacks when WebGL contexts are unavailable.
+
+## Living Spec Sync Targets (2-Tier 4+5)
+- **Tier 2 Capsule (`.cowok-design/deliverables/<kind>/<slug>/`):** Record `E1..E6` edge-case defenses, error/empty/offline surface behaviors, and latency/conflict handling in `SURFACE_SPECS.md` (`05_SCREEN_SPECS.md`), `CRAFT_AND_INTERACTION.md` (`08_INTERACTION_STATES.md`), and `DATA_CONTRACT.md` (`06_DATA_CONTRACT.md`).

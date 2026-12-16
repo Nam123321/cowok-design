@@ -14,6 +14,7 @@ import { guardReadOnlyAction, isHistoricalPreviewReadOnly, parseTurnManifestFile
 import type { ScreenPreviewData } from "./companion-canvas-data";
 import { buildPreviewDocumentHtml } from "../utils/html-sandbox-wrapper";
 import type { CanvasTabItem, CompanionCanvasTabProps } from "./CompanionCanvasTab";
+import { hydrateScreenOccHistory } from "../../../lib/sketch-polish-occ-store";
 import { useDualPaneViewportState } from "../hooks/useCompanionCanvasState";
 import { useAppScreenCmsState } from "../hooks/useAppScreenCmsState";
 import { useSlideCopilotController } from "../hooks/useSlideCopilotController";
@@ -26,9 +27,17 @@ import { usePresenterInlineCollapse } from "../hooks/usePresenterInlineCollapse"
 import type { ChartSpecV12 } from "../../../lib/validations/presentation-chart-specs";
 import type { GenerateDeckResponse } from "../../../lib/validations/deck-generation";
 import type { PresenterBlackoutMode } from "../../../lib/validations/presentation-presenter";
-import { sharedChatStore, toSessionChatKey } from "../store/shared-chat-sync";
+import {
+  applyHtmlWithCmsUpdate,
+  buildCustomHtmlSlideMap,
+  buildLiveRightPaneProps,
+  buildSpeakerNotesMap,
+  resolveSnapshotTagFromTurn,
+  syncDashboardSummaryToMainChat,
+} from "./companionStageUtils";
 
 const SPLITTER_Z_INDEX = 15;
+const DRAG_SHIELD_Z_INDEX = 9999;
 
 export interface StageProps extends CompanionCanvasTabProps {
   activeTab: CanvasTabItem;
@@ -100,7 +109,7 @@ function useDualPanePreviewModel(p: StageProps, isSlideLensActive: boolean, sele
   const effectiveStageLens: "userflow" | "slide-cms" = isSlide ? "slide-cms" : "userflow";
   const activeSlide = vp.slides[vp.activeSlideIndex] || vp.slides[0];
   const targetKey = isSlide ? `${activeTab.id}::slide-cms::${activeSlide.id}` : `${activeTab.id}::userflow::${p.selectedNodeId || "default"}::screen`;
-  const isHistoricalReadOnly = isHistoricalPreviewReadOnly(p.historicalPreviewTurn?.id);
+  const isHistoricalReadOnly = isHistoricalPreviewReadOnly(p.historicalPreviewTurn?.id) || p.activePortalKey === "all";
   const historicalHtmlFile = p.historicalPreviewTurn ? parseTurnManifestFiles(p.historicalPreviewTurn.manifestJson).find((f) => f.path.endsWith(".html")) : undefined;
   const customRawHtml = isHistoricalReadOnly ? historicalHtmlFile?.content : vp.customHtmlByTarget[targetKey];
   const rawKpi = isSlide ? activeSlide.kpi1 : activeScreenData.amount;
@@ -128,63 +137,11 @@ function useInlineHtmlEditorActions(p: StageProps, model: ReturnType<typeof useD
   return { handleToggleInlineCode, handleApplyHtml, handleRegionClick: (id: string) => vp.setHighlightedRegionId(id) };
 }
 
-function buildLiveRightPaneProps(opts: { p: StageProps; model: ReturnType<typeof useDualPanePreviewModel>; editor: ReturnType<typeof useInlineHtmlEditorActions>; isDeckResolving: boolean; onDeckGenerated?: (response: GenerateDeckResponse) => void; onSyncToMainChat?: (summaryText: string) => void; onEmbedIntoActiveSlide?: (htmlSnippet: string, title: string) => void }): React.ComponentProps<typeof CompanionLiveHtmlRightPane> {
-  const { p, model, editor, isDeckResolving, onDeckGenerated, onSyncToMainChat, onEmbedIntoActiveSlide } = opts;
-  const { activeTab, vp } = p;
-  const { selectedNode, activeScreenData, activeSlide, isHistoricalReadOnly, customRawHtml, effectiveStageLens } = model;
-  const isInlineReadOnly = isHistoricalReadOnly || isDeckResolving;
-  return {
-    projectId: p.projectId, onDeckGenerated, onSyncToMainChat, onEmbedIntoActiveSlide, activeTab, structureLens: effectiveStageLens, selectedNodeId: p.selectedNodeId, selectedNodeKey: selectedNode?.screenKey || undefined,
-    activeSlide, activeScreenData, activeSubState: normalizeFixtureRef(selectedNode?.activeSubState ?? vp.activeSubState),
-    onSelectSubState: guardReadOnlyAction(isHistoricalReadOnly, p.onGuardedSubStateSelect), pointerMode: vp.pointerMode,
-    onSetPointerMode: (m) => (m === "interact" || !isHistoricalReadOnly) && p.onGuardedModeSelect(m), isInlineCodeOpen: vp.isInlineCodeOpen,
-    dirtyBuffer: vp.dirtyBuffer, showDirtyGuardPrompt: vp.showDirtyGuardPrompt, onToggleInlineCode: guardReadOnlyAction(isInlineReadOnly, editor.handleToggleInlineCode),
-    onConfirmDiscardDirty: () => { vp.setHtmlCodeText(vp.baselineHtmlText); vp.setShowDirtyGuardPrompt(false); vp.setIsInlineCodeOpen(false); },
-    onCancelCloseEditor: () => vp.setShowDirtyGuardPrompt(false), inlineCodeText: vp.htmlCodeText, onChangeInlineCode: guardReadOnlyAction(isInlineReadOnly, vp.setHtmlCodeText),
-    viewportPreset: vp.viewportPreset, onSetViewportPreset: guardReadOnlyAction(isHistoricalReadOnly, (nextVp) => { vp.setViewportPreset(nextVp); if (p.selectedNodeId) p.onUpdateNodeViewport?.(p.selectedNodeId, nextVp); }),
-    aspectRatio: vp.aspectRatio, onSetAspectRatio: vp.setAspectRatio, zoomMode: vp.zoomMode, onSetZoomMode: vp.setZoomMode,
-    isPresenting: vp.isPresenting, onTogglePresenting: p.onTogglePresentDeck ?? (() => vp.setIsPresenting((prev) => !prev)),
-    isSampleDataOpen: p.isSampleDataOpen, onToggleSampleData: p.isSampleDataOpen ? p.onCloseSampleData : p.onOpenSampleData,
-    isWalkthroughActive: p.isWalkthroughActive, onToggleWalkthrough: p.onToggleWalkthrough, walkthroughViewMode: p.walkthroughViewMode,
-    onSetWalkthroughViewMode: p.onSetWalkthroughViewMode, walkthroughStepLabel: p.walkthroughStepLabel, walkthroughAutoPlay: p.walkthroughAutoPlay,
-    onToggleWalkthroughAutoPlay: p.onToggleWalkthroughAutoPlay, onWalkthroughPrev: p.onWalkthroughPrev, onWalkthroughNext: p.onWalkthroughNext,
-    onExitWalkthrough: p.onExitWalkthrough, deckAutoPlay: p.deckAutoPlay, onToggleDeckAutoPlay: p.onToggleDeckAutoPlay, onDeckPrev: p.onDeckPrev,
-    onDeckNext: p.onDeckNext, onExitPresent: p.onExitPresent, slidesCount: vp.slides.length, activeSlideIndex: vp.activeSlideIndex,
-    snapshotsCount: p.snapshotsCount, onOpenVersionHistory: p.onOpenVersionHistory, onOpenBlueprint: p.onOpenBlueprint, hasActiveCapsule: p.hasActiveCapsule, onOpenExportSection: p.onOpenExportSection,
-    isLeftStructureHidden: vp.isLeftStructureHidden, onToggleLeftStructureHidden: () => vp.setIsLeftStructureHidden((prev) => !prev),
-    versionMenuNode: p.versionMenuNode, isReadOnly: isInlineReadOnly, onRegisterDeckKeyNav: p.onRegisterDeckKeyNav, onChangeSlideIndex: vp.setActiveSlideIndex,
-    highlightedRegionId: vp.highlightedRegionId, customRawHtml, onApplyHtml: editor.handleApplyHtml, onQuoteText: p.onQuoteText, onRegionClick: editor.handleRegionClick,
-  };
-}
-
-function syncDashboardSummaryToMainChat(opts: {
-  projectId?: string;
-  chatProjectId?: string;
-  sessionId?: string;
-  summaryText: string;
-  formatTime: (dateInput?: Date | number | string) => string;
-}): void {
-  const scopeKey = toSessionChatKey(opts.chatProjectId ?? opts.projectId, opts.sessionId);
-  const nowMs = Date.now();
-  const msg = {
-    id: `studio-sync-${nowMs}`,
-    sender: "agent" as const,
-    text: opts.summaryText,
-    timestamp: opts.formatTime(nowMs),
-    createdAtMs: nowMs,
-  };
-  if (opts.sessionId) {
-    void sharedChatStore.persistAndAppend(scopeKey, opts.sessionId, msg, opts.projectId).catch(() => {});
-  } else {
-    sharedChatStore.appendMessage(scopeKey, msg);
-  }
-}
-
 function useStageCmsBindings(p: StageProps, isDeckTab: boolean) {
   const { locale } = useTranslation();
   const { formatTime } = useFormatter({ locale });
   const { vp } = p;
-  const isHistoricalReadOnly = isHistoricalPreviewReadOnly(p.historicalPreviewTurn?.id);
+  const isHistoricalReadOnly = isHistoricalPreviewReadOnly(p.historicalPreviewTurn?.id) || p.activePortalKey === "all";
   const [deckReloadToken, setDeckReloadToken] = useState(0);
   const { deckId: persistedDeckId, isDeckResolving, snapshotsBySlide } = usePersistedPresentationDeck({ projectId: p.projectId, enabled: isDeckTab && vp.structureLens === "slide-cms", slides: vp.slides, setSlides: vp.setSlides, reloadToken: deckReloadToken, preferredDeckId: p.activeTab.deckId });
   const isCmsReadOnly = isHistoricalReadOnly || (isDeckTab && isDeckResolving);
@@ -210,23 +167,6 @@ function useStageCmsBindings(p: StageProps, isDeckTab: boolean) {
   }, [cmsController]);
   const pinnedSlideIds = useMemo(() => [activeSlide?.id, vp.slides[vp.activeSlideIndex + 1]?.id].filter((id): id is string => Boolean(id)), [activeSlide?.id, vp.activeSlideIndex, vp.slides]);
   return { cmsController, postPatchByFfIdRef, onRegisterPatchByFfId, pinnedSlideIds, isDeckResolving, isHistoricalReadOnly, onDeckGenerated, onDiscardReloadDeck, onSyncToMainChat, onEmbedIntoActiveSlide };
-}
-
-function buildSpeakerNotesMap(slides: StageProps["vp"]["slides"], isDeckTab: boolean, activeSlideId: string, cmsSpeakerNotes: string) {
-  const entries = slides.filter((sl) => typeof sl.speakerNotes === "string").map((sl) => [sl.id, sl.speakerNotes as string] as const);
-  const map: Record<string, string> = Object.fromEntries(entries);
-  if (isDeckTab && activeSlideId) map[activeSlideId] = cmsSpeakerNotes;
-  return map;
-}
-
-function buildCustomHtmlSlideMap(tabId: string, customHtmlByTarget: Record<string, string>) {
-  const prefix = `${tabId}::slide-cms::`;
-  return Object.fromEntries(Object.entries(customHtmlByTarget).filter(([key]) => key.startsWith(prefix)).map(([key, html]) => [key.slice(prefix.length), html]));
-}
-
-function resolveSnapshotTagFromTurn(turn: ChatArtifactSnapshotResponse | null): string | null {
-  const trimmed = turn?.label?.trim() ?? "";
-  return /^SNAP-[A-Za-z0-9_-]{1,58}$/.test(trimmed) ? trimmed : null;
 }
 
 function renderPresenterToastNode(
@@ -311,31 +251,15 @@ function StageInlinePresenterDock(opts: { p: StageProps; presenter: ReturnType<t
   );
 }
 
-async function applyHtmlWithCmsUpdate(opts: {
-  nextHtml: string;
-  isDeckTab: boolean;
-  isDeckResolving: boolean;
-  isHistoricalReadOnly: boolean;
-  structureLens: string;
-  cmsController: ReturnType<typeof useStageCmsBindings>["cmsController"];
-  editor: ReturnType<typeof useInlineHtmlEditorActions>;
-}): Promise<string | null | void> {
-  if (opts.isHistoricalReadOnly || (opts.isDeckTab && opts.isDeckResolving)) return null;
-  if (!opts.isDeckTab || opts.structureLens !== "slide-cms") { opts.editor.handleApplyHtml(opts.nextHtml); return opts.nextHtml; }
-  const flushed = await opts.cmsController.flushAllPendingNow();
-  const outcome = flushed ? await opts.cmsController.applyInlineCustomHtml(opts.nextHtml, true) : null;
-  if (!outcome?.ok || typeof outcome.appliedHtml !== "string") return null;
-  opts.editor.handleApplyHtml(outcome.appliedHtml);
-  return outcome.appliedHtml;
-}
-
 function useLivePreviewEventListeners(opts: {
   projectId?: string;
+  activePortalKey?: string;
+  activeScreenKey?: string;
   isHistoricalReadOnly: boolean;
   targetKey: string;
   vp: StageProps["vp"];
 }) {
-  const { projectId, isHistoricalReadOnly, targetKey, vp } = opts;
+  const { projectId, activePortalKey, activeScreenKey, isHistoricalReadOnly, targetKey, vp } = opts;
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onEvent = (ev: Event) => {
@@ -345,6 +269,9 @@ function useLivePreviewEventListeners(opts: {
       if (!html?.trim() || isHistoricalReadOnly || wrongProj) return;
       vp.setCustomHtmlForTarget(targetKey, html);
       vp.setBaselineHtmlText(html);
+      if (ev.type === "cowok:tournament-committed" && projectId) {
+        void hydrateScreenOccHistory(projectId, activeScreenKey || "default", activePortalKey).catch(() => {});
+      }
     };
     window.addEventListener("cowok:tournament-committed", onEvent);
     window.addEventListener("cowok:chat-preview-html", onEvent);
@@ -352,7 +279,29 @@ function useLivePreviewEventListeners(opts: {
       window.removeEventListener("cowok:tournament-committed", onEvent);
       window.removeEventListener("cowok:chat-preview-html", onEvent);
     };
-  }, [isHistoricalReadOnly, projectId, targetKey, vp]);
+  }, [activePortalKey, activeScreenKey, isHistoricalReadOnly, projectId, targetKey, vp]);
+}
+
+function useStageSelectedFfId(opts: {
+  selectedNodeId?: string | null;
+  activeSlideIndex: number;
+  structureLens: string;
+  setIsCmsDrawerOpen: (open: boolean) => void;
+}) {
+  const [selectedStageFfId, setSelectedStageFfId] = useState<string | null>(null);
+  useEffect(() => { setSelectedStageFfId(null); }, [opts.selectedNodeId, opts.activeSlideIndex]);
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onSelectFfId = (ev: Event) => {
+      const ffId = (ev as CustomEvent<{ ffId?: string }>).detail?.ffId?.trim();
+      if (!ffId) return;
+      setSelectedStageFfId(ffId);
+      if (opts.structureLens === "slide-cms") opts.setIsCmsDrawerOpen(true);
+    };
+    window.addEventListener("cowok:active-element-selected", onSelectFfId);
+    return () => window.removeEventListener("cowok:active-element-selected", onSelectFfId);
+  }, [opts.structureLens, opts.setIsCmsDrawerOpen]);
+  return selectedStageFfId;
 }
 
 export function DualPaneHtmlStage(p: StageProps) {
@@ -361,26 +310,31 @@ export function DualPaneHtmlStage(p: StageProps) {
   const showSplitter = !vp.isLeftStructureHidden && !vp.isRightPreviewHidden && !vp.isPresenting;
   const { cmsController, postPatchByFfIdRef, onRegisterPatchByFfId, pinnedSlideIds, isDeckResolving, isHistoricalReadOnly, onDeckGenerated, onDiscardReloadDeck, onSyncToMainChat, onEmbedIntoActiveSlide } = useStageCmsBindings(p, isDeckTab);
   const { selectedNode, baseScreenData } = resolveBaseScreenDataForStage(p);
-  const appCms = useAppScreenCmsState({ projectId: p.projectId, nodes: p.nodes, selectedNodeId: p.selectedNodeId, baseScreenData, isReadOnly: isHistoricalReadOnly, postPatchByFfIdRef, onLockedRuleReceipt: p.onLockedRuleReceipt });
+  const appCms = useAppScreenCmsState({ projectId: p.projectId, portalKey: p.activePortalKey, nodes: p.nodes, selectedNodeId: p.selectedNodeId, baseScreenData, isReadOnly: isHistoricalReadOnly, postPatchByFfIdRef, onLockedRuleReceipt: p.onLockedRuleReceipt });
   const [cmsFilterFfIds, setCmsFilterFfIds] = useState<string[]>([]);
+  const selectedStageFfId = useStageSelectedFfId({ selectedNodeId: p.selectedNodeId, activeSlideIndex: vp.activeSlideIndex, structureLens: vp.structureLens, setIsCmsDrawerOpen: vp.setIsCmsDrawerOpen });
   const render2DChartRef = useRef<((opts: { slideUid: string; ffId: string; spec: ChartSpecV12; ariaLabel: string }) => void) | null>(null);
   const onRegisterRender2DChart = useCallback((fn: ((opts: { slideUid: string; ffId: string; spec: ChartSpecV12; ariaLabel: string }) => void) | null) => { render2DChartRef.current = fn; }, []);
   const copilot = useSlideCopilotController({ enabled: isDeckTab && vp.structureLens === "slide-cms", projectId: p.projectId, deckId: cmsController.deckId, slideUid: cmsController.slideUid, isReadOnly: isHistoricalReadOnly || isDeckResolving, isShortcutDisabled: isHistoricalReadOnly, slots: cmsController.slots, flushSlideBeforeDispatch: cmsController.flushPendingBatchNow, getSlideCommitSnapshot: cmsController.getSlideCommitSnapshot, reloadServerRevision: cmsController.reloadServerRevision, applyCopilotBatchCommit: cmsController.applyCopilotBatchCommit });
   const model = useDualPanePreviewModel(p, isDeckTab, selectedNode, isDeckTab ? baseScreenData : appCms.mergedScreenData);
   const editor = useInlineHtmlEditorActions(p, model);
-  useLivePreviewEventListeners({ projectId: p.projectId, isHistoricalReadOnly: model.isHistoricalReadOnly, targetKey: model.targetKey, vp });
+  useLivePreviewEventListeners({ projectId: p.projectId, activePortalKey: p.activePortalKey, activeScreenKey: appCms.activeScreenKey, isHistoricalReadOnly: model.isHistoricalReadOnly, targetKey: model.targetKey, vp });
   const paneProps = buildLiveRightPaneProps({ p, model, editor, isDeckResolving: isDeckTab && isDeckResolving, onDeckGenerated, onSyncToMainChat, onEmbedIntoActiveSlide });
   const { presenter, onRegisterDeckBlackout, presenterToastNode } = useStagePresenterSession({ p, isDeckTab, deckId: cmsController.deckId, activeSlideId: model.activeSlide.id, cmsSpeakerNotes: cmsController.speakerNotes, isHistoricalReadOnly: model.isHistoricalReadOnly });
   usePresenterInlineCollapse(presenter.isInlineFallbackOpen, vp.isLeftStructureHidden, vp.setIsLeftStructureHidden);
   const handleApplyHtmlWithCms = (nextHtml: string) => applyHtmlWithCmsUpdate({ nextHtml, isDeckTab, isDeckResolving, isHistoricalReadOnly: model.isHistoricalReadOnly, structureLens: vp.structureLens, cmsController, editor });
+  const selectedFfId = selectedStageFfId || cmsFilterFfIds[0] || (isDeckTab ? cmsController.slots : appCms.slots)[0]?.ffId;
   return (
     <div ref={splitContainerRef} className="canvas-dual-pane-stage" style={{ flex: 1, display: "flex", width: "100%", height: "100%", overflow: "hidden", position: "relative" }}>
-      <StageLeftStructureSection p={p} isDeckTab={isDeckTab} cmsController={cmsController} appCms={appCms} copilot={copilot} isDeckResolving={isDeckResolving} cmsFilterFfIds={cmsFilterFfIds} onClearCmsFilter={() => setCmsFilterFfIds([])} onRenderChartStage={(ffId, spec, ariaLabel) => render2DChartRef.current?.({ slideUid: cmsController.slideUid, ffId, spec, ariaLabel })} />
+      <StageLeftStructureSection p={p} isDeckTab={isDeckTab} cmsController={cmsController} appCms={appCms} copilot={copilot} isDeckResolving={isDeckResolving} selectedStageFfId={selectedStageFfId} cmsFilterFfIds={cmsFilterFfIds} onClearCmsFilter={() => setCmsFilterFfIds([])} onRenderChartStage={(ffId, spec, ariaLabel) => render2DChartRef.current?.({ slideUid: cmsController.slideUid, ffId, spec, ariaLabel })} />
       {showSplitter && <StageSplitter isDragging={vp.isDraggingInternalSplit} onDragStart={() => vp.setIsDraggingInternalSplit(true)} />}
       {!vp.isRightPreviewHidden && (
-        <DualPaneRightStage p={p} isDeckTab={isDeckTab} selectedNode={selectedNode} baseScreenData={baseScreenData} selectedElementFfId={cmsFilterFfIds[0] || (isDeckTab ? cmsController.slots : appCms.slots)[0]?.ffId} cmsController={cmsController} appCms={appCms} copilot={copilot} onRegisterPatchByFfId={onRegisterPatchByFfId} onRegisterRender2DChart={onRegisterRender2DChart} pinnedSlideIds={pinnedSlideIds} isDeckResolving={isDeckResolving} onOpenRegionCmsEdit={(ids) => { vp.setIsLeftStructureHidden(false); vp.setStructureLens("slide-cms"); vp.setIsCmsDrawerOpen(true); setCmsFilterFfIds(ids); }} paneProps={paneProps} isHistoricalReadOnly={model.isHistoricalReadOnly} slideCode={model.activeSlide.code} onApplyHtmlWithCms={handleApplyHtmlWithCms} onReloadDeck={onDiscardReloadDeck} blackoutMode={presenter.blackoutMode} isPresenterActive={presenter.isPresenterActive} onOpenPresenter={presenter.openPresenterView} onRegisterDeckBlackout={onRegisterDeckBlackout} presenterToastNode={presenterToastNode} />
+        <DualPaneRightStage p={p} isDeckTab={isDeckTab} selectedNode={selectedNode} baseScreenData={baseScreenData} selectedElementFfId={selectedFfId} cmsController={cmsController} appCms={appCms} copilot={copilot} onRegisterPatchByFfId={onRegisterPatchByFfId} onRegisterRender2DChart={onRegisterRender2DChart} pinnedSlideIds={pinnedSlideIds} isDeckResolving={isDeckResolving} onOpenRegionCmsEdit={(ids) => { vp.setIsLeftStructureHidden(false); vp.setStructureLens("slide-cms"); vp.setIsCmsDrawerOpen(true); setCmsFilterFfIds(ids); }} paneProps={paneProps} isHistoricalReadOnly={model.isHistoricalReadOnly} slideCode={model.activeSlide.code} onApplyHtmlWithCms={handleApplyHtmlWithCms} onReloadDeck={onDiscardReloadDeck} blackoutMode={presenter.blackoutMode} isPresenterActive={presenter.isPresenterActive} onOpenPresenter={presenter.openPresenterView} onRegisterDeckBlackout={onRegisterDeckBlackout} presenterToastNode={presenterToastNode} />
       )}
       <StageInlinePresenterDock p={p} presenter={presenter} />
+      {vp.isDraggingInternalSplit && (
+        <div data-testid="stage-splitter-drag-shield" style={{ position: "fixed", inset: 0, zIndex: DRAG_SHIELD_Z_INDEX, cursor: "col-resize", userSelect: "none" }} />
+      )}
     </div>
   );
 }

@@ -175,7 +175,7 @@ fn write_ide_pref(ws_root: &Path, ide: &str) -> Result<(), Response> {
 fn detect_ides() -> Vec<IdeReadinessItem> {
     let catalog = [
         ("antigravity", "Antigravity", "agy", "antigravity://"),
-        ("cursor", "Cursor", "cursor", "cursor://"),
+        ("cursor", "Grok Build", "cursor", "cursor://"),
         ("vscode", "VS Code", "code", "vscode://"),
         ("claude-code", "Claude Code", "claude", "claude-code://"),
     ];
@@ -264,27 +264,32 @@ fn inspect_project_status(
         .find(|a| a.active)
         .cloned()
         .or_else(|| accounts.first().cloned());
-    let remote_out = run_bounded_cmd_with_pgid(
-        "git",
-        &[
-            "-c",
-            "core.hooksPath=/dev/null",
-            "remote",
-            "get-url",
-            "origin",
-        ],
-        project_root,
-        &[],
-    );
-    let remote_url = if remote_out.success && !remote_out.stdout.trim().is_empty() {
-        Some(remote_out.stdout.trim().to_string())
+    let has_git_marker = std::fs::symlink_metadata(project_root.join(".git")).is_ok();
+    let remote_url = if has_git_marker {
+        let remote_out = run_bounded_cmd_with_pgid(
+            "git",
+            &[
+                "-c",
+                "core.hooksPath=/dev/null",
+                "remote",
+                "get-url",
+                "origin",
+            ],
+            project_root,
+            &[],
+        );
+        if remote_out.success && !remote_out.stdout.trim().is_empty() {
+            Some(remote_out.stdout.trim().to_string())
+        } else {
+            None
+        }
     } else {
         None
     };
-    let gh_ver = run_bounded_cmd_with_pgid("gh", &["--version"], project_root, &[]);
+    let gh_ver = run_bounded_cmd_with_pgid("gh", &["--version"], daemon_ws_root, &[]);
     let gh_cli_installed = !gh_ver.not_found && gh_ver.success;
     let gh_cli_authenticated = if gh_cli_installed {
-        run_bounded_cmd_with_pgid("gh", &["auth", "status"], project_root, &[]).success
+        run_bounded_cmd_with_pgid("gh", &["auth", "status"], daemon_ws_root, &[]).success
     } else {
         false
     };

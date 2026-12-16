@@ -1968,6 +1968,9 @@ async fn exec_up(
         Err(msg) => return cli_err(1, "STORAGE_UNAVAILABLE", &msg, None, json),
     };
 
+    let _ = crate::vault::VaultStore::from_workspace_root(&storage.workspace_root)
+        .load_or_init_workbench_human_secret();
+
     let spa = StaticSpaHandler::discover(None, Some(&storage.workspace_root));
     let server = match DaemonServer::bind_standalone_loopback(
         preferred_port,

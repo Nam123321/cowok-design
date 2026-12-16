@@ -291,7 +291,11 @@ export const PluginRegistryPanel: React.FC<PluginRegistryPanelProps> = (props) =
   };
 
   return (
-    <section className="plugin-eco-section" data-ff-id="skill-plugin-manager" data-testid="plugin-registry-panel">
+    <section
+      className={selectedPlugins.length > 0 ? "plugin-eco-section plugin-eco-section--has-bulk" : "plugin-eco-section"}
+      data-ff-id="skill-plugin-manager"
+      data-testid="plugin-registry-panel"
+    >
       <PluginRegistryHeader totalCount={plugins.length} selectableCount={selectablePlugins.length} allSelected={allSelected} loading={loading} onToggleSelectAll={() => setSelectedIds(allSelected ? [] : selectablePlugins.map((p) => p.id))} onRefresh={onRefresh} />
       {actionFeedback && <div className="plugin-eco-badge plugin-eco-badge-active" data-testid="plugin-action-feedback">{actionFeedback}</div>}
       {error && (

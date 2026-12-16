@@ -297,6 +297,21 @@ export const PreviewDeviceFrame: React.FC<{
     : null;
   const pillLabel = buildDeviceStatusLabel({ isSlideStage, scaledViewport, aspectRatio: p.aspectRatio, activeSubState: p.activeSubState, normalizedPreset, isPortVerified: p.isPortVerified, slideScale: p.slideScale, formatNumber });
   const frameStyle = buildPreviewFrameStyle({ isSlideStage, isPan100: isSlideStage && p.zoomMode === "pan-100", viewportPreset: p.viewportPreset, aspectRatio: p.aspectRatio, slideScale: p.slideScale });
+  const previewScale = scaledViewport?.scale ?? 1;
+  const overlayElementRects = React.useMemo(() => {
+    if (previewScale === 1) return p.elementRects;
+    const out: Record<string, ElementRectBox> = {};
+    for (const [k, r] of Object.entries(p.elementRects)) {
+      out[k] = {
+        ...r,
+        left: Math.round(r.left * previewScale),
+        top: Math.round(r.top * previewScale),
+        width: Math.round(r.width * previewScale),
+        height: Math.round(r.height * previewScale),
+      };
+    }
+    return out;
+  }, [p.elementRects, previewScale]);
 
   return (
     <div className="live-html-frame" data-quotable="true" data-project-preview="true" data-slide-stage={isSlideStage ? "true" : undefined} data-aspect={isSlideStage ? p.aspectRatio : undefined} data-zoom-mode={isSlideStage ? p.zoomMode : undefined} style={frameStyle}>
@@ -308,8 +323,8 @@ export const PreviewDeviceFrame: React.FC<{
         ) : (
           <>
             <PreviewIframeLayer title={t("canvas.sandboxIframeTitle", "Sandboxed Live HTML Preview")} isSlideStage={isSlideStage} scaledViewport={scaledViewport} poolSlots={p.poolSlots} activeSlotId={p.activeSlotId} wrappedSrcDoc={p.wrappedSrcDoc} iframeRef={p.iframeRef} onLoad={p.onLoad} onSlotLoad={p.onSlotLoad} />
-            <PreviewCommentPinsLayer visiblePins={p.visiblePins} elementRects={p.elementRects} onOpenComments={p.onOpenComments} />
-            {(p.pointerMode === "click-dom" || p.pointerMode === "drag-box") && <MarqueeSelectionOverlay nodeLabel={p.routeBadge} elementRects={p.elementRects} onRegionClick={p.onRegionClick} onSpatialTargetSelect={p.onSpatialTargetSelect} />}
+            <PreviewCommentPinsLayer visiblePins={p.visiblePins} elementRects={overlayElementRects} onOpenComments={p.onOpenComments} />
+            {(p.pointerMode === "click-dom" || p.pointerMode === "drag-box") && <MarqueeSelectionOverlay nodeLabel={p.routeBadge} elementRects={overlayElementRects} onRegionClick={p.onRegionClick} onSpatialTargetSelect={p.onSpatialTargetSelect} />}
             {stageAreaSize && React.isValidElement<{ stageWidth?: number; stageHeight?: number }>(p.spatialOverlayNode) ? React.cloneElement(p.spatialOverlayNode, { stageWidth: stageAreaSize.width, stageHeight: stageAreaSize.height }) : p.spatialOverlayNode}
           </>
         )}

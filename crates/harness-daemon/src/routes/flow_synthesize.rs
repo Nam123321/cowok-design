@@ -19,8 +19,12 @@ use domain::decision::{
     DecisionTier,
 };
 use domain::{CanonicalSpecKey, HarnessError};
+use flow_graph::edge_case_detector::{
+    apply_selected_edge_cases_for_portal, detect_uncovered_edge_cases_for_portal,
+    ApplyEdgeCasesRequest, DetectEdgeCasesRequest,
+};
 use flow_graph::synthesizer::{
-    list_flow_substates, parse_target_personas_from_brief_markdown, synthesize_and_persist_flow,
+    parse_target_personas_from_brief_markdown, synthesize_and_persist_flow_for_portal,
     validate_synthesize_request, FlowSynthesizeRequest, FlowTier, StoredFlowSubstateDto,
 };
 use rusqlite::{params, TransactionBehavior};
@@ -66,6 +70,8 @@ struct ApiSuccessEnvelope<T: Serialize> {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FlowSubstatesQuery {
     pub project_id: String,
+    #[serde(default)]
+    pub portal_key: Option<String>,
     #[serde(default)]
     pub flow_tier: Option<String>,
 }
@@ -487,6 +493,13 @@ async fn run_verdict_shield_for_synthesis(
     Ok(confidence_kind)
 }
 
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowSynthesizeQuery {
+    #[serde(default)]
+    pub portal_key: Option<String>,
+}
+
 /// `POST /api/v1/flows/synthesize` — Synthesizes 3-Tier Flow DAG (`<= 8` happy-path default clusters),
 /// invokes real `bot_fleet::DecisionCascadeClient` (`VerdictShield`, 0 raw floats) + V21 audit log,
 /// enforces 3-Color DFS guard, and persists atomically in SQLite WAL.
@@ -495,6 +508,7 @@ pub async fn handle_synthesize_flow(
     headers: HeaderMap,
     caller_opt: Option<Extension<VerifiedLegacyIngress>>,
     principal_opt: Option<Extension<FlowPrincipal>>,
+    Query(synth_query): Query<FlowSynthesizeQuery>,
     body: Bytes,
 ) -> Response {
     let request_id = extract_request_id(&headers);
@@ -654,8 +668,15 @@ pub async fn handle_synthesize_flow(
         };
 
     let pool = state.registry.pool().clone();
+    let req_portal_key = synth_query.portal_key.clone();
     let synth_res = tokio::task::spawn_blocking(move || {
-        synthesize_and_persist_flow(&pool, &tenant_id, &req, decision_kind)
+        synthesize_and_persist_flow_for_portal(
+            &pool,
+            &tenant_id,
+            req_portal_key.as_deref(),
+            &req,
+            decision_kind,
+        )
     })
     .await;
 
@@ -738,8 +759,15 @@ pub async fn handle_list_flow_substates(
 
     let pool = state.registry.pool().clone();
     let pid_for_query = normalized_project_id.clone();
+    let portal_key_opt = query.portal_key.clone();
     let list_res = tokio::task::spawn_blocking(move || {
-        list_flow_substates(&pool, &tenant_id, &pid_for_query, parsed_tier)
+        flow_graph::synthesizer::list_flow_substates_for_portal(
+            &pool,
+            &tenant_id,
+            &pid_for_query,
+            portal_key_opt.as_deref(),
+            parsed_tier,
+        )
     })
     .await;
 
@@ -766,8 +794,232 @@ pub async fn handle_list_flow_substates(
     }
 }
 
+fn merge_portal_key_override(
+    body_pk: &mut Option<String>,
+    query_pk: Option<&str>,
+    request_id: &str,
+) -> Result<(), Response> {
+    let body_trimmed = body_pk.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let query_trimmed = query_pk.map(str::trim).filter(|s| !s.is_empty());
+    match (body_trimmed, query_trimmed) {
+        (Some(b), Some(q)) if !b.eq_ignore_ascii_case(q) => Err(error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_REQUEST",
+            "Query portalKey conflicts with request body portalKey",
+            Some("portalKey".to_string()),
+            request_id.to_string(),
+        )),
+        (None, Some(q)) => {
+            *body_pk = Some(q.to_string());
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// `POST /api/v1/flows/detect-edge-cases` — Non-destructively scans active portal screens & edges for uncovered E1..E6 cases.
+pub async fn handle_detect_edge_cases(
+    State(state): State<DaemonAppState>,
+    headers: HeaderMap,
+    caller_opt: Option<Extension<VerifiedLegacyIngress>>,
+    principal_opt: Option<Extension<FlowPrincipal>>,
+    Query(synth_query): Query<FlowSynthesizeQuery>,
+    body: Bytes,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    if body.len() > MAX_SYNTHESIZE_BODY_BYTES {
+        return error_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+            "Request body exceeds 256 KB limit",
+            None,
+            request_id,
+        );
+    }
+    let principal = match resolve_principal(
+        caller_opt.as_ref().map(|e| &e.0),
+        principal_opt.as_ref().map(|e| &e.0),
+        &headers,
+        &request_id,
+    ) {
+        Ok(p) => p.clone(),
+        Err(resp) => return resp,
+    };
+    let mut req: DetectEdgeCasesRequest = match serde_json::from_slice(&body) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            return error_response(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_REQUEST",
+                &format!("Invalid detect-edge-cases payload: {err}"),
+                None,
+                request_id,
+            )
+        }
+    };
+    if let Err(resp) = merge_portal_key_override(
+        &mut req.portal_key,
+        synth_query.portal_key.as_deref(),
+        &request_id,
+    ) {
+        return resp;
+    }
+    let caller_owned = caller_opt.map(|e| e.0);
+    let state_clone = state.clone();
+    let project_id_raw = req.project_id.clone();
+    let headers_clone = headers.clone();
+    let req_id_clone = request_id.clone();
+    let (tenant_id, normalized_project_id) = match tokio::task::spawn_blocking(move || {
+        verify_project_tenant_access(
+            &state_clone,
+            &project_id_raw,
+            &headers_clone,
+            caller_owned.as_ref(),
+            &principal,
+            &req_id_clone,
+        )
+    })
+    .await
+    {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(resp)) => return resp,
+        Err(_) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                "Tenant access check failed unexpectedly",
+                None,
+                request_id,
+            )
+        }
+    };
+    req.project_id = normalized_project_id;
+    let pool = state.registry.pool().clone();
+    match tokio::task::spawn_blocking(move || {
+        detect_uncovered_edge_cases_for_portal(&pool, &tenant_id, &req)
+    })
+    .await
+    {
+        Ok(Ok(plan)) => ok_response(plan, request_id),
+        Ok(Err(err)) => map_flow_service_error(err, request_id),
+        Err(_) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "Edge-case detection worker failed unexpectedly",
+            None,
+            request_id,
+        ),
+    }
+}
+
+/// `POST /api/v1/flows/apply-edge-cases` — Appends user-selected edge-case branches without mutating existing nodes or layout.
+pub async fn handle_apply_edge_cases(
+    State(state): State<DaemonAppState>,
+    headers: HeaderMap,
+    caller_opt: Option<Extension<VerifiedLegacyIngress>>,
+    principal_opt: Option<Extension<FlowPrincipal>>,
+    Query(synth_query): Query<FlowSynthesizeQuery>,
+    body: Bytes,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    if body.len() > MAX_SYNTHESIZE_BODY_BYTES {
+        return error_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+            "Request body exceeds 256 KB limit",
+            None,
+            request_id,
+        );
+    }
+    let principal = match resolve_principal(
+        caller_opt.as_ref().map(|e| &e.0),
+        principal_opt.as_ref().map(|e| &e.0),
+        &headers,
+        &request_id,
+    ) {
+        Ok(p) => p.clone(),
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = require_write_role(&principal, &request_id) {
+        return resp;
+    }
+    let mut req: ApplyEdgeCasesRequest = match serde_json::from_slice(&body) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            return error_response(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_REQUEST",
+                &format!("Invalid apply-edge-cases payload: {err}"),
+                None,
+                request_id,
+            )
+        }
+    };
+    if let Err(resp) = merge_portal_key_override(
+        &mut req.portal_key,
+        synth_query.portal_key.as_deref(),
+        &request_id,
+    ) {
+        return resp;
+    }
+    let caller_owned = caller_opt.map(|e| e.0);
+    let state_clone = state.clone();
+    let project_id_raw = req.project_id.clone();
+    let headers_clone = headers.clone();
+    let req_id_clone = request_id.clone();
+    let (tenant_id, normalized_project_id) = match tokio::task::spawn_blocking(move || {
+        verify_project_tenant_access(
+            &state_clone,
+            &project_id_raw,
+            &headers_clone,
+            caller_owned.as_ref(),
+            &principal,
+            &req_id_clone,
+        )
+    })
+    .await
+    {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(resp)) => return resp,
+        Err(_) => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                "Tenant access check failed unexpectedly",
+                None,
+                request_id,
+            )
+        }
+    };
+    req.project_id = normalized_project_id;
+    let pool = state.registry.pool().clone();
+    match tokio::task::spawn_blocking(move || {
+        apply_selected_edge_cases_for_portal(&pool, &tenant_id, &req)
+    })
+    .await
+    {
+        Ok(Ok(res)) => ok_response(res, request_id),
+        Ok(Err(err)) => map_flow_service_error(err, request_id),
+        Err(_) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "Edge-case apply worker failed unexpectedly",
+            None,
+            request_id,
+        ),
+    }
+}
+
 pub fn build_flow_synthesize_router() -> Router<DaemonAppState> {
     Router::new()
         .route("/api/v1/flows/synthesize", post(handle_synthesize_flow))
+        .route(
+            "/api/v1/flows/detect-edge-cases",
+            post(handle_detect_edge_cases),
+        )
+        .route(
+            "/api/v1/flows/apply-edge-cases",
+            post(handle_apply_edge_cases),
+        )
         .route("/api/v1/flows/substates", get(handle_list_flow_substates))
 }

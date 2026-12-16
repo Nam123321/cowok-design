@@ -4,6 +4,8 @@ import { useState, useCallback, useEffect } from "react";
 import { StructuredCommentEnvelopeSchema } from "../../../lib/validations/element-comment";
 import { MIN_SELECTION_LENGTH } from "../constants";
 
+import { DEFAULT_FLOW_PROJECT_ID } from "../constants";
+
 const MAX_QUOTE_LEN = 90;
 const QUOTE_SLICE_LEN = 87;
 const MAX_COMMENT_CHIP_LEN = 42;
@@ -48,6 +50,23 @@ function useWindowQuoteListener(setQuoteTooltip: React.Dispatch<React.SetStateAc
   }, [setQuoteTooltip]);
 }
 
+function focusComposerTextareaDelayed(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("cowok:ensure-chat-open"));
+  window.setTimeout(() => {
+    if (typeof document === "undefined") return;
+    const el = document.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer-textarea"]');
+    el?.focus();
+  }, 40);
+}
+
+function doesProjectScopeMatch(envProjectId?: string, activeProjectId?: string): boolean {
+  if (!envProjectId || !activeProjectId) return true;
+  if (envProjectId === "default-project" || activeProjectId === "default-project") return true;
+  if (envProjectId === DEFAULT_FLOW_PROJECT_ID || activeProjectId === DEFAULT_FLOW_PROJECT_ID) return true;
+  return envProjectId === activeProjectId;
+}
+
 export function useWorkbenchAttachments(projectId?: string) {
   const [attachmentChips, setAttachmentChips] = useState<string[]>([]);
   const [attachmentSnippets, setAttachmentSnippets] = useState<Record<string, string>>({});
@@ -60,7 +79,7 @@ export function useWorkbenchAttachments(projectId?: string) {
       const parsed = StructuredCommentEnvelopeSchema.safeParse(raw);
       if (!parsed.success) return;
       const env = parsed.data;
-      if (env.projectId && projectId && env.projectId !== projectId) return;
+      if (!doesProjectScopeMatch(env.projectId, projectId)) return;
       const rawBody = env.commentBody.trim().replace(/\s+/g, " ");
       const shortBody =
         rawBody.length > MAX_COMMENT_CHIP_LEN ? `${rawBody.slice(0, COMMENT_CHIP_SLICE_LEN)}...` : rawBody;
@@ -85,6 +104,7 @@ export function useWorkbenchAttachments(projectId?: string) {
       });
       setAttachmentChips((prev) => (prev.includes(chip) ? prev : [...prev, chip]));
       setAttachmentSnippets((prev) => ({ ...prev, [chip]: payload }));
+      focusComposerTextareaDelayed();
     };
     window.addEventListener("cowok:structured-comment", onStructuredComment);
     return () => window.removeEventListener("cowok:structured-comment", onStructuredComment);
@@ -138,6 +158,23 @@ export function useWorkbenchAttachments(projectId?: string) {
       });
     }
   }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onAttachProjectInput = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ fileName?: string; relPath?: string; snippet?: string }>).detail;
+      if (!detail?.fileName) return;
+      const snippets = detail.snippet
+        ? { [detail.fileName]: detail.snippet }
+        : detail.relPath
+          ? { [detail.fileName]: `Path: ${detail.relPath}` }
+          : undefined;
+      handleAddFileChips([detail.fileName], snippets);
+      focusComposerTextareaDelayed();
+    };
+    window.addEventListener("cowok:attach-project-input", onAttachProjectInput);
+    return () => window.removeEventListener("cowok:attach-project-input", onAttachProjectInput);
+  }, [handleAddFileChips]);
 
   const handleClearAttachments = useCallback(() => {
     setAttachmentChips([]);

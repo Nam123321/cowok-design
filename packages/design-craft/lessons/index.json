@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "count": 23,
+  "count": 24,
   "lessons": [
     {
       "id": "01",
@@ -767,6 +767,38 @@
         "blueprint",
         "pattern library",
         "zero auto-promote"
+      ],
+      "mandatoryForWaves": [],
+      "deliverableKinds": [
+        "all"
+      ],
+      "antiTriggers": []
+    },
+    {
+      "id": "24",
+      "slug": "24-design-system-dna-and-qc-heuristics",
+      "file": "24-design-system-dna-and-qc-heuristics.md",
+      "title": "Design System DNA & Deterministic QC Heuristics",
+      "description": "Palette hierarchy, typography pairings, modular radius/elevation rules, and Do/Don't DNA audit heuristics across 134 bundled design systems.",
+      "phases": [
+        "L1",
+        "L2.5",
+        "L3",
+        "L4"
+      ],
+      "agents": [
+        "design-orchestrator",
+        "brand-stylist",
+        "ui-crafter",
+        "design-auditor"
+      ],
+      "triggers": [
+        "design system",
+        "awesome-design-md",
+        "brand dna",
+        "design-system-audit",
+        "palette role",
+        "typography scale"
       ],
       "mandatoryForWaves": [],
       "deliverableKinds": [

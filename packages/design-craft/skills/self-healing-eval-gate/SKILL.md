@@ -24,3 +24,7 @@ Enforce all three baseline verification layers below as a non-negotiable floor; 
 2. **Layer 2 — Impeccable Anti-Slop Audit:** Flag visual clutter, placeholder strings, engine jargon, inconsistent spacing rhythm, and weak hierarchy.
 3. **Layer 3 — State & Spec Parity Coverage:** Confirm every required screen, requested `themeMode`, and `>= 4` core + domain interaction states are present and navigable.
 4. **Bounded Single-Pass Remediation & Receipt:** Route fixable defects back to the builder for surgical DOM/token patches (`de-patch-dom`) and emit a clean structured QC receipt before final human acceptance.
+
+## Living Spec Sync Targets (2-Tier 4+5)
+- **Tier 2 Capsule (`.cowok-design/deliverables/<kind>/<slug>/`):** Sync audit scorecards, QC findings, and active waivers to `QA_AND_BINDING.md` (`09_QA_ACCEPTANCE.md`) and remediate screen/state gaps in `SURFACE_SPECS.md` (`05_SCREEN_SPECS.md`) / `CRAFT_AND_INTERACTION.md` (`08_INTERACTION_STATES.md`).
+- **Tier 1 Project SSOT (`.cowok-design/specs/`):** Validate token & brand fidelity against `DESIGN_TOKENS.md` (`04_DESIGN_TOKENS.md`) and `BRAND_IDENTITY.md` (`02_BRAND_IDENTITY.md`).

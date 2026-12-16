@@ -15,6 +15,8 @@
     "build": "pnpm --filter @cowok-design/shared-types build && pnpm --filter @cowok-design/builtin-skills build && vite build",
     "build:release": "cargo build --release -p plugin-host --bin plugin_host_repackager && pnpm --filter @cowok-design/builtin-skills run pin-bridge && pnpm --filter @cowok-design/builtin-skills run verify-bridge-pin && VITE_ENABLE_CLOUD_ADMIN=false pnpm run build",
     "build:internal-admin": "VITE_ENABLE_CLOUD_ADMIN=true pnpm run build",
+    "admin:portal": "node scripts/launch-superadmin-portal.mjs",
+    "admin:portal:open": "node scripts/launch-superadmin-portal.mjs --open",
     "verify:no-superadmin": "node scripts/verify-release-no-superadmin.mjs",
     "assemble:design-craft": "npx tsx scripts/assemble-design-craft-repo.ts --out _iwish-output/adhoc-workspace/scratch/design-craft-dist",
     "verify:github-packaging": "node scripts/verify-github-repo-packaging.mjs",

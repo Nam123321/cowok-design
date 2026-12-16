@@ -7,12 +7,11 @@ import type { McpHostId, McpHostStatusDto } from "../../lib/validations/mcp-gate
 
 const ICON_SIZE = 13;
 const SMALL_ICON_SIZE = 11;
-const SHA_PREVIEW_LEN = 10;
 const FONT_WEIGHT_SEMIBOLD = 600;
 
 export interface HostInstallerListProps {
   hosts: McpHostStatusDto[];
-  serverUrl: string;
+  serverUrl?: string;
   busyHostId: McpHostId | null;
   loading: boolean;
   onInstall: (hostId: McpHostId) => void;
@@ -32,28 +31,27 @@ const CARD_STYLE: React.CSSProperties = {
   boxSizing: "border-box",
 };
 
-const FORMAT_PILL_STYLE: React.CSSProperties = {
-  fontSize: "9.5px",
+const CONNECTED_BADGE_STYLE: React.CSSProperties = {
+  fontSize: "10px",
   fontWeight: FONT_WEIGHT_SEMIBOLD,
-  padding: "2px 6px",
-  borderRadius: "var(--radius-pill)",
-  backgroundColor: "var(--bg-subtle)",
-  color: "var(--text-secondary)",
-  fontFamily: "var(--font-mono)",
-};
-
-const BACKUP_PILL_STYLE: React.CSSProperties = {
-  fontSize: "9.5px",
   padding: "2px 7px",
   borderRadius: "var(--radius-pill)",
   backgroundColor: "var(--state-success-soft)",
   color: "var(--state-success)",
-  border: "1px solid var(--state-success)",
-  fontFamily: "var(--font-mono)",
   display: "inline-flex",
   alignItems: "center",
   gap: "4px",
-  width: "fit-content",
+  flexShrink: 0,
+};
+
+const IDLE_BADGE_STYLE: React.CSSProperties = {
+  fontSize: "10px",
+  fontWeight: 500,
+  padding: "2px 7px",
+  borderRadius: "var(--radius-pill)",
+  backgroundColor: "var(--bg-subtle)",
+  color: "var(--text-muted)",
+  flexShrink: 0,
 };
 
 const HostCardActions: React.FC<{
@@ -68,11 +66,21 @@ const HostCardActions: React.FC<{
     <div style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "2px" }}>
       <button
         type="button"
-        className="cowok-btn cowok-btn-primary"
+        className="cowok-btn cowok-btn-secondary"
         data-testid={`mcp-install-btn-${host.hostId}`}
         disabled={busy}
         onClick={() => onInstall(host.hostId)}
-        style={{ flex: 1, padding: "5px 8px", fontSize: "10.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, borderRadius: "var(--radius-xs)", cursor }}
+        style={{
+          flex: 1,
+          padding: "5px 8px",
+          fontSize: "10.5px",
+          fontWeight: FONT_WEIGHT_SEMIBOLD,
+          borderRadius: "var(--radius-xs)",
+          border: "1px solid var(--border-default)",
+          backgroundColor: "var(--bg-subtle)",
+          color: "var(--text-primary)",
+          cursor,
+        }}
       >
         {host.installed
           ? t("mcpGateway.reinstallHostBtn", "Cài lại")
@@ -114,39 +122,27 @@ const HostInstallerCard: React.FC<{
   onRollback: (hostId: McpHostId, backupId?: string) => void;
 }> = ({ host, busy, onInstall, onRollback }) => {
   const { t } = useTranslation();
-  const shaShort = host.latestAfterSha256 ? host.latestAfterSha256.slice(0, SHA_PREVIEW_LEN) : null;
   return (
     <div data-testid={`mcp-host-card-${host.hostId}`} style={CARD_STYLE}>
       <div style={{ display: "flex", flexDirection: "column", gap: "6px", minWidth: 0 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }} title={host.defaultRelativePath}>
             <BrandIcon name="hard-drive" size={ICON_SIZE} color="var(--text-secondary)" />
-            <span style={{ fontSize: "11.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            <span style={{ fontSize: "12px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               {host.displayName}
             </span>
           </div>
-          <span style={FORMAT_PILL_STYLE}>{host.configFormat.toUpperCase()}</span>
+          {host.installed ? (
+            <span data-testid={`mcp-status-pill-${host.hostId}`} style={CONNECTED_BADGE_STYLE}>
+              <BrandIcon name="check-circle" size={SMALL_ICON_SIZE} color="var(--state-success)" />
+              <span>{t("mcpGateway.hostConnectedBadge", "Đã kết nối")}</span>
+            </span>
+          ) : (
+            <span data-testid={`mcp-status-pill-${host.hostId}`} style={IDLE_BADGE_STYLE}>
+              {t("mcpGateway.hostNotConnectedBadge", "Chưa kết nối")}
+            </span>
+          )}
         </div>
-        <div
-          title={host.defaultRelativePath}
-          style={{
-            fontSize: "10px",
-            color: "var(--text-muted)",
-            fontFamily: "var(--font-mono)",
-            whiteSpace: "nowrap",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            lineHeight: "16px",
-          }}
-        >
-          {host.defaultRelativePath}
-        </div>
-        {shaShort && (
-          <div data-testid={`mcp-backup-pill-${host.hostId}`} style={BACKUP_PILL_STYLE}>
-            <BrandIcon name="check-circle" size={SMALL_ICON_SIZE} color="var(--state-success)" />
-            <span>{t("mcpGateway.backupChecksumLabel", "Mã kiểm tra bản sao lưu")}: {shaShort}</span>
-          </div>
-        )}
       </div>
       <HostCardActions host={host} busy={busy} onInstall={onInstall} onRollback={onRollback} />
     </div>
@@ -155,7 +151,6 @@ const HostInstallerCard: React.FC<{
 
 export const HostInstallerList: React.FC<HostInstallerListProps> = ({
   hosts,
-  serverUrl,
   busyHostId,
   loading,
   onInstall,
@@ -165,21 +160,16 @@ export const HostInstallerList: React.FC<HostInstallerListProps> = ({
   return (
     <section
       data-ff-id="mcp-host-installer-list"
-      aria-label={t("mcpGateway.hostInstallerTitle", "Cài đặt MCP 1 chạm cho Ứng dụng Ngoài")}
+      aria-label={t("mcpGateway.hostInstallerTitle", "Kết nối nhanh với Ứng dụng AI trên máy")}
       style={{ display: "flex", flexDirection: "column", gap: "8px" }}
     >
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
           <BrandIcon name="execution-pipeline" size={ICON_SIZE} color="var(--text-primary)" />
           <span style={{ fontSize: "12px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>
-            {t("mcpGateway.hostInstallerTitle", "Cài đặt MCP 1 chạm cho Ứng dụng Ngoài")}
+            {t("mcpGateway.hostInstallerTitle", "Kết nối nhanh với Ứng dụng AI trên máy")}
           </span>
         </div>
-        {serverUrl && (
-          <span style={{ fontSize: "10px", color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>
-            {serverUrl}
-          </span>
-        )}
       </div>
       {loading && hosts.length === 0 ? (
         <div style={{ fontSize: "11px", color: "var(--text-muted)", padding: "8px" }}>

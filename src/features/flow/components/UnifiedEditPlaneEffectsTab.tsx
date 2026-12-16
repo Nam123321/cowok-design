@@ -38,8 +38,9 @@ const FxHowItWorksBanner: React.FC<{ onDismiss: () => void }> = ({ onDismiss }) 
 export const UnifiedEditPlaneEffectsTab: React.FC<UnifiedEditPlaneEffectsTabProps> = (p) => {
   const [scopeTab, setScopeTab] = useState<FxScopeTab>("customized");
   const [activeGroup, setActiveGroup] = useState<"all" | FxUiGroup>("all");
-  const [showAllContexts, setShowAllContexts] = useState(false);
+  const [showAllContexts, setShowAllContexts] = useState(true);
   const [showHowItWorks, setShowHowItWorks] = useState(false);
+  const [reducedMotionPreview, setReducedMotionPreview] = useState(false);
   const catalogPool = p.masterCatalog ?? DEFAULT_MASTER_FX_CATALOG;
 
   const scopedItems = useMemo(() => {
@@ -53,12 +54,12 @@ export const UnifiedEditPlaneEffectsTab: React.FC<UnifiedEditPlaneEffectsTabProp
 
   const visibleGroups = activeGroup === "all" ? GROUP_HEADERS : GROUP_HEADERS.filter((g) => g.group === activeGroup);
   return (
-    <div data-testid="uep-effects-tab-body" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+    <div data-testid="uep-effects-tab-body" data-reduced-motion={reducedMotionPreview ? "true" : "false"} style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
       <style>{FX_STAGE_CSS}</style>
       <ActiveFxStackPanel p={p} catalogPool={catalogPool} disabled={Boolean(p.disabled)} showHowItWorks={showHowItWorks} onToggleHowItWorks={() => setShowHowItWorks((v) => !v)} />
       {showHowItWorks && <FxHowItWorksBanner onDismiss={() => setShowHowItWorks(false)} />}
       <FxRecipesStrip catalogPool={catalogPool} disabled={Boolean(p.disabled)} onApplyRecipe={p.onApplyRecipe} />
-      <FxScopeAndFilterHeader surface={p.surface} archetype={p.archetype} showAllContexts={showAllContexts} scopeTab={scopeTab} activeGroup={activeGroup} catalogCount={catalogPool.length} onToggleShowAll={setShowAllContexts} onSelectScope={setScopeTab} onSelectGroup={setActiveGroup} onOpenShowroom={p.onOpenShowroom} />
+      <FxScopeAndFilterHeader surface={p.surface} archetype={p.archetype} showAllContexts={showAllContexts} scopeTab={scopeTab} activeGroup={activeGroup} catalogCount={catalogPool.length} reducedMotionPreview={reducedMotionPreview} onToggleShowAll={setShowAllContexts} onToggleReducedMotion={() => setReducedMotionPreview((v) => !v)} onSelectScope={setScopeTab} onSelectGroup={setActiveGroup} onOpenShowroom={p.onOpenShowroom} />
       {visibleGroups.map((grp) => (
         <FxGroupGridSection
           key={grp.group} grp={grp} items={scopedItems.filter((it) => it.uiGroup === grp.group)}

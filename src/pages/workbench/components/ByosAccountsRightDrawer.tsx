@@ -11,6 +11,7 @@ import type { ByosAccountDto, ByosFlagshipProviderId } from "@/lib/validations/d
 import { ByosAccountActionRow } from "./ByosAccountActionRow";
 import { ByosDrawerTerminalPanel } from "./ByosDrawerTerminalPanel";
 import { FLAGSHIP_BYOS_PROVIDERS } from "./ByosFlagshipProviderCard";
+import { openExternalUrl } from "@/lib/open-external-url";
 
 const DRAWER_Z_INDEX = 10040;
 const LOGO_PREVIEW_SIZE = 18;
@@ -53,7 +54,7 @@ interface RetryConnectState {
 
 function openAuthUrlSafely(url?: string | null) {
   if (!url || typeof window === "undefined") return;
-  try { window.open(url, "_blank", "noopener,noreferrer"); } catch { /* Popup blocked; user can click Reconnect or open Terminal */ }
+  void openExternalUrl(url);
 }
 
 const DrawerHeader: React.FC<{ onClose: () => void }> = ({ onClose }) => {

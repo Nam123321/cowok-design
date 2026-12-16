@@ -28,3 +28,6 @@ Enforce the baseline legibility floor below (coherent modular scale, `tabular-nu
 ## Visual QC Craft Guardrails (R41 & Diacritic Safety)
 - **R41 KPI Unit & Currency Wrapping:** Apply `white-space: nowrap` and `font-variant-numeric: tabular-nums` on KPI value + currency/unit wrappers so symbols (`đ`, `₫`, `%`, `K`) never break awkwardly below the number.
 - **Vietnamese & Diacritic Clearance:** Keep `line-height >= 1.25` on display/headings and `>= 1.5` on body copy to prevent stacked diacritic clipping, and uphold `>= 10pt` (`>= 13.3px`) minimum font size across slides and dense data badges.
+
+## Living Spec Sync Targets (2-Tier 4+5)
+- **Tier 1 Project SSOT (`.cowok-design/specs/`):** Sync font stacks, modular scale ratios, tabular-num rules, and line-height minimums to `DESIGN_TOKENS.md` (`04_DESIGN_TOKENS.md`), honoring voice/typeface choices in `BRAND_IDENTITY.md` (`02_BRAND_IDENTITY.md`).
