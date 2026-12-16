@@ -159,61 +159,6 @@ const AppShellModeToggleBtn: React.FC<{ enabled: boolean; isCompactLabels: boole
   );
 };
 
-const MIN_HTML_ZOOM = 0.25;
-const MAX_HTML_ZOOM = 2.0;
-const ZOOM_PCT_SCALE = 100;
-
-export const HtmlPreviewZoomControls: React.FC<{
-  previewZoom?: number | "fit";
-  onZoomIn?: () => void;
-  onZoomOut?: () => void;
-  onResetZoom?: () => void;
-}> = ({ previewZoom = "fit", onZoomIn, onZoomOut, onResetZoom }) => {
-  const { t, locale } = useTranslation();
-  const { formatNumber } = useFormatter({ locale });
-  if (!onZoomIn && !onZoomOut) return null;
-  const isFit = previewZoom === "fit";
-  const pctLabel = isFit
-    ? t("canvas.zoomFitShort", "Vừa")
-    : `${formatNumber(Math.round(previewZoom * ZOOM_PCT_SCALE))}%`;
-  const atMin = typeof previewZoom === "number" && previewZoom <= MIN_HTML_ZOOM + 0.001;
-  const atMax = typeof previewZoom === "number" && previewZoom >= MAX_HTML_ZOOM - 0.001;
-  return (
-    <div
-      data-testid="html-preview-zoom-controls"
-      style={{
-        display: "inline-flex", alignItems: "center", height: "24px", borderRadius: "var(--radius-xs)",
-        border: "1px solid var(--border-default)", backgroundColor: "var(--bg-workspace)", overflow: "hidden", flexShrink: 0,
-      }}
-    >
-      <button
-        type="button" data-testid="html-preview-zoom-out" disabled={atMin} onClick={onZoomOut}
-        title={t("canvas.zoomOutTooltip", "Thu nhỏ khung xem trước (25%–200%)")}
-        aria-label={t("canvas.zoomOutTooltip", "Thu nhỏ khung xem trước (25%–200%)")}
-        style={{ width: "22px", height: "100%", border: "none", background: "transparent", color: atMin ? "var(--text-muted)" : "var(--text-primary)", cursor: atMin ? "not-allowed" : "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 0 }}
-      >
-        <BrandIcon name="zoom-out" size={ICON_SIZE_SM} strokeWidth={ICON_STROKE} color="currentColor" />
-      </button>
-      <button
-        type="button" data-testid="html-preview-zoom-reset" onClick={onResetZoom}
-        title={t("canvas.zoomResetTooltip", "Chuyển giữa Vừa khung và 100%")}
-        aria-label={t("canvas.zoomResetTooltip", "Chuyển giữa Vừa khung và 100%")}
-        style={{ height: "100%", padding: "0 6px", border: "none", borderLeft: "1px solid var(--border-subtle)", borderRight: "1px solid var(--border-subtle)", background: "transparent", color: isFit ? "var(--text-secondary)" : "var(--action-primary)", fontSize: "10.5px", fontWeight: WEIGHT_SEMIBOLD, fontFamily: "var(--font-mono)", cursor: "pointer", whiteSpace: "nowrap" }}
-      >
-        {pctLabel}
-      </button>
-      <button
-        type="button" data-testid="html-preview-zoom-in" disabled={atMax} onClick={onZoomIn}
-        title={t("canvas.zoomInTooltip", "Phóng to khung xem trước (25%–200%)")}
-        aria-label={t("canvas.zoomInTooltip", "Phóng to khung xem trước (25%–200%)")}
-        style={{ width: "22px", height: "100%", border: "none", background: "transparent", color: atMax ? "var(--text-muted)" : "var(--text-primary)", cursor: atMax ? "not-allowed" : "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 0 }}
-      >
-        <BrandIcon name="zoom-in" size={ICON_SIZE_SM} strokeWidth={ICON_STROKE} color="currentColor" />
-      </button>
-    </div>
-  );
-};
-
 export const StageCenterZoneControls: React.FC<{
   p: HtmlPreviewToolbarProps;
   isCompactLabels: boolean;
@@ -234,7 +179,6 @@ export const StageCenterZoneControls: React.FC<{
   return (
     <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", minWidth: 0, flexShrink: 0 }}>
       {capability.showViewportPresets && <ViewportSwitcherControl activePreset={activePreset} isReadOnly={p.isReadOnly} isCompact isIconOnly={isIconOnlyViewport} onSetViewportPreset={p.onSetViewportPreset} />}
-      <HtmlPreviewZoomControls previewZoom={p.previewZoom} onZoomIn={p.onZoomInPreview} onZoomOut={p.onZoomOutPreview} onResetZoom={p.onResetPreviewZoom} />
       <SubStateSwitcher activeSubState={p.activeSubState} availableVariants={p.availableSubStates} isReadOnly={p.isReadOnly} isCompact onSelectSubState={p.onSelectSubState} />
       {p.onToggleAppShell && <AppShellModeToggleBtn enabled={Boolean(p.isAppShellEnabled)} isCompactLabels={isCompactLabels} onToggle={p.onToggleAppShell} />}
       <LiveStateChipsStrip chips={p.liveStateChips} isReadOnly={p.isReadOnly} onActivateChip={p.onActivateLiveState} />

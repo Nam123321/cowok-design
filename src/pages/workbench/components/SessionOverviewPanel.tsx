@@ -318,7 +318,7 @@ function useOverviewSpecsHydration(isOpen: boolean, projectId?: string, refreshT
     return () => { cancelled = true; };
   }, [isOpen, projectId, refreshTick, loadCapsuleSpecs]);
 
-  return { specs, capsules, tier2Cache, expandedFolders, setExpandedFolders, loading, loadCapsuleSpecs };
+  return { specs, capsules, tier2Cache, setTier2Cache, expandedFolders, setExpandedFolders, loading, loadCapsuleSpecs };
 }
 
 async function resolveTier2SpecMeta(
@@ -448,6 +448,17 @@ export const SessionOverviewPanel: React.FC<SessionOverviewPanelProps> = ({
           onBack={() => setSelectedDetail(null)}
           onClosePanel={onClose}
           onSpecsUpdated={() => setRefreshTick((v) => v + 1)}
+          onTier2Saved={(capsuleId, canonicalKey, contentMarkdown, revision) => {
+            specsData.setTier2Cache((prev) => ({
+              ...prev,
+              [`${capsuleId}::${canonicalKey}`]: { specKey: canonicalKey, revision, contentMarkdown },
+            }));
+            setSelectedDetail((prev) =>
+              prev && prev.kind === "tier2" && prev.capsule.id === capsuleId && prev.slot.canonicalKey === canonicalKey
+                ? { ...prev, contentMarkdown, revision }
+                : prev
+            );
+          }}
         />
       )}
     </aside>

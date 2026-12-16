@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
+import { DockButton } from "./DagRightVerticalDock";
 import { MarqueeSelectionOverlay } from "./MarqueeSelectionOverlay";
 import { CommentPinMarker } from "../../../components/comments/CommentPinMarker";
 import type { ElementCommentResponse } from "../../../lib/validations/element-comment";
@@ -361,10 +362,107 @@ function buildDeviceStatusLabel(opts: {
   return `${opts.normalizedPreset.toUpperCase()} • ${opts.activeSubState} • ${statusTag}`;
 }
 
+const DOCK_Z_INDEX = 20;
+const DOCK_ICON_SIZE = 13;
+const ZOOM_EPSILON = 0.001;
+
+const HtmlPreviewFloatingZoomDock: React.FC<{
+  effectiveScale: number;
+  isFit: boolean;
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
+  onSet100?: () => void;
+  onResetFit?: () => void;
+}> = ({ effectiveScale, isFit, onZoomIn, onZoomOut, onSet100, onResetFit }) => {
+  const { t, locale } = useTranslation();
+  const { formatNumber } = useFormatter({ locale });
+  const zoomPercentage = Math.round(effectiveScale * SCALE_PCT_MULTIPLIER);
+  const atMin = effectiveScale <= PREVIEW_ZOOM_MIN + ZOOM_EPSILON;
+  const atMax = effectiveScale >= PREVIEW_ZOOM_MAX - ZOOM_EPSILON;
+
+  return (
+    <aside
+      className="dag-right-vertical-dock"
+      data-testid="html-preview-zoom-controls"
+      aria-label={t("canvas.zoomResetTooltip", "Đặt lại thu phóng vừa khung")}
+      style={{
+        position: "absolute",
+        right: "12px",
+        top: "12px",
+        display: "flex",
+        flexDirection: "column",
+        gap: "3px",
+        padding: "5px 4px",
+        backgroundColor: "var(--bg-surface)",
+        border: "1px solid var(--border-default)",
+        borderRadius: "var(--radius-md)",
+        boxShadow: "var(--shadow-md)",
+        zIndex: DOCK_Z_INDEX,
+      }}
+    >
+      <DockButton
+        testId="html-preview-zoom-in"
+        onClick={() => onZoomIn?.()}
+        disabled={atMax || !onZoomIn}
+        title={t("canvas.zoomInTooltip", "Phóng to bản xem trước HTML")}
+        ariaLabel={t("canvas.zoomInTooltip", "Phóng to bản xem trước HTML")}
+      >
+        <BrandIcon name="zoom-in" size={DOCK_ICON_SIZE} color="currentColor" />
+      </DockButton>
+      <button
+        type="button"
+        className="dag-dock-btn dag-dock-zoom-label tabular-nums"
+        data-testid="html-preview-zoom-reset"
+        onClick={() => onSet100?.()}
+        title={t("canvas.zoom100Tooltip", "Đặt tỷ lệ 100%")}
+        aria-label={t("canvas.zoom100Tooltip", "Đặt tỷ lệ 100%")}
+        style={{
+          width: "28px",
+          height: "22px",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          border: "1px solid var(--border-default)",
+          background: "var(--bg-subtle)",
+          cursor: "pointer",
+          borderRadius: "3px",
+          color: "var(--text-secondary)",
+          fontSize: "9px",
+          fontWeight: FONT_WEIGHT_SEMIBOLD,
+          fontFamily: "var(--font-mono)",
+          padding: "0 2px",
+        }}
+      >
+        {`${formatNumber(zoomPercentage)}%`}
+      </button>
+      <DockButton
+        testId="html-preview-zoom-out"
+        onClick={() => onZoomOut?.()}
+        disabled={atMin || !onZoomOut}
+        title={t("canvas.zoomOutTooltip", "Thu nhỏ bản xem trước HTML")}
+        ariaLabel={t("canvas.zoomOutTooltip", "Thu nhỏ bản xem trước HTML")}
+      >
+        <BrandIcon name="zoom-out" size={DOCK_ICON_SIZE} color="currentColor" />
+      </DockButton>
+      <DockButton
+        testId="html-preview-zoom-fit"
+        onClick={() => onResetFit?.()}
+        disabled={!onResetFit}
+        active={isFit}
+        title={t("canvas.zoomResetTooltip", "Đặt lại thu phóng vừa khung")}
+        ariaLabel={t("canvas.zoomResetTooltip", "Đặt lại thu phóng vừa khung")}
+      >
+        <BrandIcon name="fit-view" size={DOCK_ICON_SIZE} color="currentColor" />
+      </DockButton>
+    </aside>
+  );
+};
+
 export const PreviewDeviceFrame: React.FC<{
   routeBadge: string; viewportPreset: ViewportPreset | "desktop" | "tablet" | "mobile"; structureLens: "userflow" | "slide-cms";
   zoomMode: "fit" | "pan-100"; slideScale: number;
   previewZoom?: number | "fit"; fitScaleRef?: React.MutableRefObject<number>; onSetPreviewZoom?: (next: number | "fit") => void;
+  onZoomInPreview?: () => void; onZoomOutPreview?: () => void; onResetPreviewZoom?: () => void;
   activeSubState: FixtureVariant; aspectRatio: "auto" | "16-9" | "16-10";
   isPortVerified: boolean; protocolError?: string | null; wrappedSrcDoc: string; iframeRef: React.RefObject<HTMLIFrameElement | null>;
   onLoad: () => void; pointerMode: "interact" | "click-dom" | "drag-box";
@@ -440,6 +538,16 @@ export const PreviewDeviceFrame: React.FC<{
           </>
         )}
       </div>
+      {!isSlideStage && !p.isLive3dActive && (p.onZoomInPreview || p.onZoomOutPreview || p.onResetPreviewZoom || p.onSetPreviewZoom) && (
+        <HtmlPreviewFloatingZoomDock
+          effectiveScale={previewScale}
+          isFit={p.previewZoom === undefined || p.previewZoom === "fit"}
+          onZoomIn={p.onZoomInPreview}
+          onZoomOut={p.onZoomOutPreview}
+          onSet100={() => p.onSetPreviewZoom?.(1)}
+          onResetFit={p.onResetPreviewZoom}
+        />
+      )}
     </div>
   );
 };

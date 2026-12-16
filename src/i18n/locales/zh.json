@@ -489,7 +489,8 @@
     "zoomFitShort": "适应",
     "zoomOutTooltip": "缩小 HTML 预览",
     "zoomResetTooltip": "重置缩放至适应窗口",
-    "zoomInTooltip": "放大 HTML 预览"
+    "zoomInTooltip": "放大 HTML 预览",
+    "zoom100Tooltip": "缩放至 100%"
   },
   "settings": {
     "title": "系统设置与偏好",
@@ -3364,7 +3365,8 @@
     "manageAccountsTooltip": "添加或管理账号",
     "profileKeyOptionalPlaceholder": "配置文件键（可选，留空自动生成）",
     "oauthWaitingHint": "正在等待浏览器登录验证 — 授权完成后将自动连接。",
-    "reopenBrowserBtn": "重新打开浏览器"
+    "reopenBrowserBtn": "重新打开浏览器",
+    "launchingOAuthHint": "正在创建隔离配置文件并打开浏览器登录..."
   },
   "decision": {
     "groupTitle": "3. AI 决策仲裁引擎 (Decision Engine)",
@@ -4564,6 +4566,7 @@
     "previewInDetailTooltip": "查看文档详情",
     "saveFailed": "无法保存文档。",
     "fileReadFallbackHint": "文档尚未保存在项目仓库中，或暂无预览内容。",
-    "backToList": "返回列表"
+    "backToList": "返回列表",
+    "savedSuccess": "已保存"
   }
 }

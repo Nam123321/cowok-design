@@ -489,7 +489,8 @@
     "zoomFitShort": "自動",
     "zoomOutTooltip": "HTML プレビューを縮小",
     "zoomResetTooltip": "表示サイズを枠に合わせる",
-    "zoomInTooltip": "HTML プレビューを拡大"
+    "zoomInTooltip": "HTML プレビューを拡大",
+    "zoom100Tooltip": "100% に設定"
   },
   "settings": {
     "title": "システム設定と環境設定",
@@ -3364,7 +3365,8 @@
     "manageAccountsTooltip": "アカウントを追加・管理",
     "profileKeyOptionalPlaceholder": "プロファイルキー（任意・自動生成）",
     "oauthWaitingHint": "ブラウザでのサインイン完了を待機中 — 認証後に自動接続されます。",
-    "reopenBrowserBtn": "ブラウザを再表示"
+    "reopenBrowserBtn": "ブラウザを再表示",
+    "launchingOAuthHint": "分離プロファイルを作成し、ブラウザでサインインを開いています..."
   },
   "decision": {
     "groupTitle": "3. AI意思決定エンジン (Decision Engine)",
@@ -4564,6 +4566,7 @@
     "previewInDetailTooltip": "ドキュメント詳細を表示",
     "saveFailed": "ドキュメントを保存できませんでした。",
     "fileReadFallbackHint": "ドキュメントはまだプロジェクト保管庫に保存されていないか、プレビュー内容がありません。",
-    "backToList": "一覧へ戻る"
+    "backToList": "一覧へ戻る",
+    "savedSuccess": "保存済み"
   }
 }

@@ -1312,4 +1312,86 @@ describe("Story 16.2: Unified 3-Group Provider Frame, 2-Tab Decision Engine Setu
       openSpy.mockRestore();
     }
   });
+
+  it("allows clicking + Add & Connect Account with empty alias and launches OAuth with auto-generated alias", async () => {
+    setGlobalLocale("vi");
+    const { ByosAccountsRightDrawer } = await import("../ByosAccountsRightDrawer");
+    const onRefreshAccounts = vi.fn().mockResolvedValue(undefined);
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+
+    vi.spyOn(apiDecision, "setupByosCli")
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          providerId: "agy",
+          displayName: "Google Antigravity (agy)",
+          installed: true,
+          authenticated: false,
+          status: "needs_auth",
+          accountLabel: "Google Antigravity",
+          profileKey: "account",
+          profileIsolationMode: "ISOLATED_HOME",
+          switchPolicy: "manual_only",
+          message: "Created",
+          setupSteps: [],
+          accounts: [],
+          alreadyInProgress: false,
+          requiresTerminalInteraction: false,
+        },
+        requestId: "req-empty-reg",
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          providerId: "agy",
+          displayName: "Google Antigravity (agy)",
+          installed: true,
+          authenticated: false,
+          status: "needs_auth",
+          profileKey: "account",
+          profileIsolationMode: "ISOLATED_HOME",
+          switchPolicy: "manual_only",
+          message: "Browser launched",
+          setupSteps: [],
+          accounts: [],
+          alreadyInProgress: false,
+          requiresTerminalInteraction: false,
+          authUrl: "https://accounts.google.com/o/oauth2/v2/auth?empty-alias=1",
+        },
+        requestId: "req-empty-login",
+      });
+
+    try {
+      render(
+        <ByosAccountsRightDrawer
+          isOpen={true}
+          initialProviderId="agy"
+          accounts={[]}
+          onClose={vi.fn()}
+          onRefreshAccounts={onRefreshAccounts}
+        />
+      );
+
+      const btn = screen.getByTestId("byos-drawer-connect-btn");
+      expect(btn.getAttribute("disabled")).toBeNull();
+      fireEvent.click(btn);
+
+      await waitFor(() =>
+        expect(apiDecision.setupByosCli).toHaveBeenCalledWith({
+          providerId: "agy",
+          action: "register_account",
+          accountLabel: "Google Antigravity",
+          profileKey: undefined,
+        })
+      );
+      await waitFor(() => expect(screen.getByTestId("byos-oauth-waiting-banner")).toBeTruthy());
+      expect(openSpy).toHaveBeenCalledWith(
+        "https://accounts.google.com/o/oauth2/v2/auth?empty-alias=1",
+        "_blank",
+        "noopener,noreferrer"
+      );
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
 });

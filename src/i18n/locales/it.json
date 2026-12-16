@@ -489,7 +489,8 @@
     "zoomFitShort": "Adatta",
     "zoomOutTooltip": "Riduci anteprima HTML",
     "zoomResetTooltip": "Ripristina zoom automatico",
-    "zoomInTooltip": "Ingrandisci anteprima HTML"
+    "zoomInTooltip": "Ingrandisci anteprima HTML",
+    "zoom100Tooltip": "Imposta zoom al 100%"
   },
   "settings": {
     "title": "Impostazioni e preferenze di sistema",
@@ -3364,7 +3365,8 @@
     "manageAccountsTooltip": "Aggiungi o gestisci account",
     "profileKeyOptionalPlaceholder": "Chiave profilo (opzionale, auto)",
     "oauthWaitingHint": "In attesa dell'accesso nel browser — l'account si connetterà automaticamente.",
-    "reopenBrowserBtn": "Riapri browser"
+    "reopenBrowserBtn": "Riapri browser",
+    "launchingOAuthHint": "Creazione profilo isolato e apertura del browser..."
   },
   "decision": {
     "groupTitle": "3. Motore Decisionale IA (Decision Engine)",
@@ -4564,6 +4566,7 @@
     "previewInDetailTooltip": "Visualizza dettagli documento",
     "saveFailed": "Impossibile salvare il documento.",
     "fileReadFallbackHint": "Il documento non è ancora archiviato nel progetto o non ha anteprima.",
-    "backToList": "Torna all'elenco"
+    "backToList": "Torna all'elenco",
+    "savedSuccess": "Salvato"
   }
 }

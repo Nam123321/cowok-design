@@ -489,7 +489,8 @@
     "zoomFitShort": "Ajuster",
     "zoomOutTooltip": "Dézoomer l'aperçu HTML",
     "zoomResetTooltip": "Réinitialiser le zoom",
-    "zoomInTooltip": "Zoomer l'aperçu HTML"
+    "zoomInTooltip": "Zoomer l'aperçu HTML",
+    "zoom100Tooltip": "Définir le zoom à 100 %"
   },
   "settings": {
     "title": "Paramètres et préférences système",
@@ -3364,7 +3365,8 @@
     "manageAccountsTooltip": "Ajouter ou gérer des comptes",
     "profileKeyOptionalPlaceholder": "Clé de profil (optionnel, auto)",
     "oauthWaitingHint": "En attente de connexion dans le navigateur — le compte se connectera automatiquement.",
-    "reopenBrowserBtn": "Rouvrir le navigateur"
+    "reopenBrowserBtn": "Rouvrir le navigateur",
+    "launchingOAuthHint": "Création du profil isolé et ouverture du navigateur..."
   },
   "decision": {
     "groupTitle": "3. Moteur de Décision IA (Decision Engine)",
@@ -4564,6 +4566,7 @@
     "previewInDetailTooltip": "Afficher les détails du document",
     "saveFailed": "Impossible d'enregistrer le document.",
     "fileReadFallbackHint": "Le document n'est pas encore stocké dans le projet ou ne contient pas d'aperçu.",
-    "backToList": "Retour à la liste"
+    "backToList": "Retour à la liste",
+    "savedSuccess": "Enregistré"
   }
 }

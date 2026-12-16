@@ -489,7 +489,8 @@
     "zoomFitShort": "Vừa",
     "zoomOutTooltip": "Thu nhỏ bản xem trước HTML",
     "zoomResetTooltip": "Đặt lại thu phóng vừa khung",
-    "zoomInTooltip": "Phóng to bản xem trước HTML"
+    "zoomInTooltip": "Phóng to bản xem trước HTML",
+    "zoom100Tooltip": "Đặt tỷ lệ 100%"
   },
   "settings": {
     "title": "Cài đặt & Tùy biến Hệ thống",
@@ -3364,7 +3365,8 @@
     "manageAccountsTooltip": "Thêm hoặc quản lý tài khoản",
     "profileKeyOptionalPlaceholder": "Mã hồ sơ (tuỳ chọn, tự tạo nếu để trống)",
     "oauthWaitingHint": "Đang chờ xác nhận tài khoản trên trình duyệt — hệ thống sẽ tự động kết nối ngay khi bạn chọn xong.",
-    "reopenBrowserBtn": "Mở lại trình duyệt"
+    "reopenBrowserBtn": "Mở lại trình duyệt",
+    "launchingOAuthHint": "Đang tạo hồ sơ tách biệt và mở trình duyệt đăng nhập..."
   },
   "decision": {
     "groupTitle": "3. Bộ trọng tài AI (Decision Engine)",
@@ -4564,6 +4566,7 @@
     "previewInDetailTooltip": "Xem chi tiết tài liệu",
     "saveFailed": "Không thể lưu tài liệu.",
     "fileReadFallbackHint": "Tài liệu chưa lưu trong kho dự án hoặc chưa có nội dung xem trước.",
-    "backToList": "Danh sách"
+    "backToList": "Danh sách",
+    "savedSuccess": "Đã lưu"
   }
 }

@@ -137,10 +137,23 @@ function useDrawerEscapeListener(isOpen: boolean, onClose: () => void) {
   }, [isOpen, onClose]);
 }
 
+function resolveEffectiveAccountAlias(
+  rawAlias: string,
+  providerId: ByosFlagshipProviderId,
+  existingAccounts: ByosAccountDto[]
+): string {
+  const trimmed = rawAlias.trim();
+  if (trimmed) return trimmed;
+  const providerTitle = ACCOUNT_PROVIDERS.find((m) => m.id === providerId)?.title ?? providerId;
+  const existingCount = existingAccounts.filter((a) => a.providerId === providerId).length;
+  return existingCount === 0 ? providerTitle : `${providerTitle} #${existingCount + 1}`;
+}
+
 async function submitConnectOrRetry(params: {
   providerId: ByosFlagshipProviderId;
   alias: string;
   profileKey: string;
+  existingAccounts: ByosAccountDto[];
   retryState: RetryConnectState | null;
   fallbackErr: string;
 }): Promise<{ retryState: RetryConnectState | null; clearInputs: boolean; shouldRefresh: boolean }> {
@@ -148,12 +161,10 @@ async function submitConnectOrRetry(params: {
     const nextRetry = await retryPendingOrFailedConnect(params.retryState, params.fallbackErr);
     return { retryState: nextRetry, clearInputs: !nextRetry?.isError, shouldRefresh: !nextRetry?.isError };
   }
-  if (!params.alias.trim()) {
-    return { retryState: params.retryState, clearInputs: false, shouldRefresh: false };
-  }
+  const accountLabel = resolveEffectiveAccountAlias(params.alias, params.providerId, params.existingAccounts);
   const res = await registerAndAutoLaunchBrowser({
     providerId: params.providerId,
-    accountLabel: params.alias.trim(),
+    accountLabel,
     profileKey: params.profileKey.trim() || undefined,
     fallbackErr: params.fallbackErr,
   });
@@ -244,16 +255,20 @@ function useSequentialDrawerState(props: ByosAccountsRightDrawerProps) {
 
   const handleSubmitConnect = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting || (!alias.trim() && !retryState)) return;
+    if (submitting) return;
     setSubmitting(true);
-    const out = await submitConnectOrRetry({ providerId, alias, profileKey, retryState, fallbackErr: t("byos.addAccountFailed", "Không thể thêm tài khoản.") });
+    const out = await submitConnectOrRetry({ providerId, alias, profileKey, existingAccounts: props.accounts, retryState, fallbackErr: t("byos.addAccountFailed", "Không thể thêm tài khoản.") });
     setRetryState(out.retryState);
     if (out.clearInputs) { setAliasState(""); setProfileKeyState(""); }
     if (out.shouldRefresh) await props.onRefreshAccounts();
     setSubmitting(false);
   };
 
-  const focusAddAnother = () => { setRetryState(null); aliasInputRef.current?.focus(); };
+  const focusAddAnother = () => {
+    setRetryState(null);
+    aliasInputRef.current?.focus();
+    aliasInputRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  };
   const runRowAction = async (id: string, fn: () => Promise<void>) => {
     setBusyId(id);
     try { await fn(); } catch (err) { setRetryState({ providerId, accountLabel: alias.trim(), isError: true, errorMessage: err instanceof Error ? err.message : "Operation failed" }); }
@@ -317,7 +332,7 @@ const DrawerConnectForm: React.FC<{
   const selectedMeta = ACCOUNT_PROVIDERS.find((m) => m.id === p.providerId) ?? ACCOUNT_PROVIDERS[0];
   const providerOptions: CowokSelectOption[] = ACCOUNT_PROVIDERS.map((m) => ({ value: m.id, label: m.title }));
   const isReconnectMode = Boolean(p.retryState && (p.retryState.isError || !p.alias.trim()));
-  const isDisabled = p.submitting || (!isReconnectMode && !p.alias.trim());
+  const isDisabled = p.submitting;
   const matchedRetry = p.retryState?.providerId === p.providerId ? p.retryState : null;
   const activeProfileHint = p.profileKey.trim() || matchedRetry?.profileKey || "default";
   const ctaBg = isReconnectMode && p.retryState?.isError ? "var(--state-danger)" : "var(--action-primary)";
@@ -335,10 +350,15 @@ const DrawerConnectForm: React.FC<{
         <input ref={p.aliasInputRef} type="text" data-testid="byos-drawer-alias-input" disabled={p.submitting} value={p.alias} onChange={(e) => p.onAliasChange(e.target.value)} placeholder={t("byos.aliasInputPlaceholder", "Đặt tên gợi nhớ (vd: Work Claude)")} style={INPUT_STYLE} />
         <input type="text" data-testid="byos-drawer-profile-input" disabled={p.submitting} value={p.profileKey} onChange={(e) => p.onProfileKeyChange(e.target.value)} placeholder={t("byos.profileKeyOptionalPlaceholder", "Mã hồ sơ (tùy chọn)")} style={INPUT_STYLE} />
       </div>
-      <button type="submit" data-testid="byos-drawer-connect-btn" disabled={isDisabled} style={{ height: "32px", padding: "0 14px", borderRadius: "var(--radius-xs)", border: "none", backgroundColor: ctaBg, color: "var(--action-primary-fg)", fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, cursor: isDisabled ? "not-allowed" : "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "6px" }}>
+      <button type="submit" data-testid="byos-drawer-connect-btn" disabled={isDisabled} style={{ height: "32px", padding: "0 14px", borderRadius: "var(--radius-xs)", border: "none", backgroundColor: ctaBg, color: "var(--action-primary-fg)", fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, opacity: isDisabled ? 0.65 : 1, cursor: isDisabled ? "not-allowed" : "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "6px" }}>
         <BrandIcon name={isReconnectMode ? "refresh" : "plus"} size={ICON_SIZE_SM} color="currentColor" />
         <span>{resolveDrawerCtaLabel(p.submitting, isReconnectMode, t)}</span>
       </button>
+      {p.submitting && (
+        <div role="status" data-testid="byos-oauth-launching-banner" style={{ padding: "7px 9px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", fontSize: "10.5px", color: "var(--text-secondary)", lineHeight: DESC_LINE_HEIGHT }}>
+          {t("byos.launchingOAuthHint", "Đang tạo hồ sơ tách biệt và mở trình duyệt đăng nhập...")}
+        </div>
+      )}
       {matchedRetry && !matchedRetry.isError && (
         <div data-testid="byos-oauth-waiting-banner" style={{ padding: "7px 9px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", fontSize: "10.5px", color: "var(--text-secondary)", lineHeight: DESC_LINE_HEIGHT, display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
           <span>{t("byos.oauthWaitingHint", "Trình duyệt đăng nhập đã mở — hãy chọn tài khoản Google/AI, ứng dụng sẽ tự động nhận diện sau khi hoàn tất.")}</span>

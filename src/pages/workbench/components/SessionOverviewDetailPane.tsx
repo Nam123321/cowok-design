@@ -33,6 +33,7 @@ export interface SessionOverviewDetailPaneProps {
   onBack: () => void;
   onClosePanel: () => void;
   onSpecsUpdated: () => void;
+  onTier2Saved?: (capsuleId: string, canonicalKey: string, contentMarkdown: string, revision: number) => void;
 }
 
 function encodeUtf8Base64(text: string): string {
@@ -84,7 +85,8 @@ const SpecDetailBody: React.FC<{
   specs: HiddenSpecDocument[];
   onClosePanel: () => void;
   onSpecsUpdated: () => void;
-}> = ({ projectId, item, specs, onClosePanel, onSpecsUpdated }) => {
+  onTier2Saved?: (capsuleId: string, canonicalKey: string, contentMarkdown: string, revision: number) => void;
+}> = ({ projectId, item, specs, onClosePanel, onSpecsUpdated, onTier2Saved }) => {
   const { t, locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
   const matchedTier1 = item.kind === "tier1"
@@ -93,20 +95,31 @@ const SpecDetailBody: React.FC<{
   const initialMarkdown = item.kind === "tier1" ? (matchedTier1?.contentMarkdown ?? "") : item.contentMarkdown;
   const currentRev = item.kind === "tier1" ? (matchedTier1?.revision ?? 0) : item.revision;
   const specTitle = item.kind === "tier1" ? item.filename : `${item.capsule.slug}/${item.slot.filename}`;
+  const specIdentity = item.kind === "tier1" ? item.canonicalKey : `${item.capsule.id}:${item.slot.canonicalKey}`;
 
   const [viewMode, setViewMode] = useState<"friendly" | "markdown">("friendly");
   const [draft, setDraft] = useState(initialMarkdown);
   const [saving, setSaving] = useState(false);
   const [saveErr, setSaveErr] = useState<string | null>(null);
+  const [savedRev, setSavedRev] = useState<number | null>(null);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [occConflict, setOccConflict] = useState<{ expectedRevision: number; currentRevision: number } | null>(null);
+
+  useEffect(() => {
+    setSavedRev(null);
+    setSavedNotice(null);
+    setSaveErr(null);
+    setOccConflict(null);
+  }, [specIdentity]);
 
   useEffect(() => {
     setDraft(initialMarkdown);
     setSaveErr(null);
     setOccConflict(null);
-  }, [initialMarkdown, item]);
+  }, [initialMarkdown, specIdentity]);
 
-  const status = classifyLivingSpecStatus({ revision: currentRev, contentMarkdown: draft });
+  const displayedRev = savedRev != null ? Math.max(savedRev, currentRev) : currentRev;
+  const status = classifyLivingSpecStatus({ revision: displayedRev, contentMarkdown: draft });
   const statusMeta = LIVING_SPEC_STATUS_META[status];
   const canPersist = Boolean(projectId && UUID_RE.test(projectId));
 
@@ -114,21 +127,29 @@ const SpecDetailBody: React.FC<{
     if (!projectId || !canPersist || saving) return;
     setSaving(true);
     setSaveErr(null);
+    setSavedNotice(null);
     setOccConflict(null);
     try {
+      let nextRev = displayedRev;
       if (item.kind === "tier1") {
-        await putHiddenSpec({
+        const res = await putHiddenSpec({
           projectId,
           specKey: (matchedTier1?.specKey ?? item.legacyKey) as HiddenSpecKey,
           contentMarkdown: draft,
-          expectedRevision: currentRev,
+          expectedRevision: displayedRev,
         });
+        nextRev = res.data.revision;
       } else {
-        await apiDeliverables.putDeliverableSpec(projectId, item.capsule.id, item.slot.canonicalKey, {
+        const res = await apiDeliverables.putDeliverableSpec(projectId, item.capsule.id, item.slot.canonicalKey, {
           contentMarkdown: draft,
-          expectedRevision: currentRev,
+          expectedRevision: displayedRev,
         });
+        nextRev = res.spec.revision;
+        onTier2Saved?.(item.capsule.id, item.slot.canonicalKey, draft, nextRev);
       }
+      setSavedRev(nextRev);
+      setSavedNotice(`${t("overview.savedSuccess", "Đã lưu")} · ${t("brandStudio.hiddenSpec.revLabel", "pb")} ${formatNumber(nextRev)}`);
+      window.dispatchEvent(new CustomEvent("cowok:specs-updated", { detail: { projectId, revision: nextRev } }));
       onSpecsUpdated();
     } catch (err) {
       const occ = extractOccVersions(err);
@@ -148,7 +169,7 @@ const SpecDetailBody: React.FC<{
       specKey: resolvedSpecKey,
       title: specTitle,
       markdownContent: draft,
-      revision: currentRev,
+      revision: displayedRev,
       capsuleId: item.kind === "tier2" ? item.capsule.id : undefined,
     });
     onClosePanel();
@@ -166,9 +187,9 @@ const SpecDetailBody: React.FC<{
           </button>
         </div>
         <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-          <span style={{ fontSize: "10.5px", color: statusMeta.color, fontWeight: WEIGHT_SEMIBOLD }}>
-            {currentRev > 0
-              ? `${t(statusMeta.labelKey, statusMeta.defaultLabel)} · ${t("brandStudio.hiddenSpec.revLabel", "pb")} ${formatNumber(currentRev)}`
+          <span data-testid="overview-detail-spec-rev" style={{ fontSize: "10.5px", color: statusMeta.color, fontWeight: WEIGHT_SEMIBOLD }}>
+            {displayedRev > 0
+              ? `${t(statusMeta.labelKey, statusMeta.defaultLabel)} · ${t("brandStudio.hiddenSpec.revLabel", "pb")} ${formatNumber(displayedRev)}`
               : t(statusMeta.labelKey, statusMeta.defaultLabel)}
           </span>
           <button type="button" data-testid="overview-detail-open-canvas-btn" onClick={handleOpenInCanvas} style={HEADER_ACTION_BTN_STYLE}>
@@ -195,17 +216,26 @@ const SpecDetailBody: React.FC<{
           <textarea
             data-testid="hidden-spec-markdown-editor"
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => { setDraft(e.target.value); setSavedNotice(null); setSaveErr(null); }}
             rows={EDITOR_ROWS}
             style={{ width: "100%", flex: 1, minHeight: "240px", padding: "10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-canvas)", color: "var(--text-primary)", fontFamily: "var(--font-mono)", fontSize: "11.5px", boxSizing: "border-box", resize: "vertical" }}
           />
-          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+          <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            {savedNotice && (
+              <span role="status" data-testid="spec-save-success-badge" style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "11px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--state-success)" }}>
+                <BrandIcon name="check" size={ICON_SM} color="currentColor" />
+                <span>{savedNotice}</span>
+              </span>
+            )}
+            {saveErr && (
+              <span role="alert" style={{ fontSize: "11px", color: "var(--state-danger)" }}>{saveErr}</span>
+            )}
             <button
               type="button"
               data-testid="save-hidden-spec-btn"
               disabled={!canPersist || saving}
               onClick={() => { void handleSave(); }}
-              style={{ height: "28px", padding: "0 12px", borderRadius: "var(--radius-xs)", border: "1px solid var(--action-primary)", backgroundColor: "var(--action-primary)", color: "var(--action-primary-fg)", fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, cursor: canPersist && !saving ? "pointer" : "not-allowed" }}
+              style={{ height: "28px", padding: "0 12px", borderRadius: "var(--radius-xs)", border: "1px solid var(--action-primary)", backgroundColor: "var(--action-primary)", color: "var(--action-primary-fg)", fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, cursor: canPersist && !saving ? "pointer" : "not-allowed", opacity: !canPersist || saving ? 0.65 : 1 }}
             >
               {saving ? "..." : t("brandStudio.saveSpecBtn", "Lưu đặc tả")}
             </button>
@@ -228,6 +258,8 @@ const InputFileDetailBody: React.FC<{
   const [contentBase64, setContentBase64] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveErr, setSaveErr] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const canUseVault = Boolean(projectId && UUID_RE.test(projectId));
 
@@ -236,6 +268,8 @@ const InputFileDetailBody: React.FC<{
     setContentText(item.snippet ?? "");
     setContentBase64(null);
     setLoadErr(null);
+    setSaveErr(null);
+    setSavedNotice(null);
     if (!canUseVault || !projectId) return undefined;
     setLoading(true);
     void apiHarnessDaemon
@@ -272,12 +306,17 @@ const InputFileDetailBody: React.FC<{
   const handleSaveInputFile = async () => {
     if (!projectId || !canUseVault || saving) return;
     setSaving(true);
+    setSaveErr(null);
+    setSavedNotice(null);
     try {
       await apiHarnessDaemon.uploadProjectInputFile(projectId, {
         fileName: item.fileName,
         contentBase64: encodeUtf8Base64(contentText),
       });
+      setSavedNotice(t("overview.savedSuccess", "Đã lưu"));
       onFilesUpdated();
+    } catch (err) {
+      setSaveErr(err instanceof Error ? err.message : t("overview.saveFailed", "Không thể lưu tài liệu."));
     } finally {
       setSaving(false);
     }
@@ -324,17 +363,24 @@ const InputFileDetailBody: React.FC<{
           <textarea
             data-testid="overview-input-markdown-editor"
             value={contentText}
-            onChange={(e) => setContentText(e.target.value)}
+            onChange={(e) => { setContentText(e.target.value); setSavedNotice(null); setSaveErr(null); }}
             rows={EDITOR_ROWS}
             style={{ width: "100%", flex: 1, minHeight: "240px", padding: "10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-canvas)", color: "var(--text-primary)", fontFamily: "var(--font-mono)", fontSize: "11.5px", boxSizing: "border-box", resize: "vertical" }}
           />
-          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+          <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            {savedNotice && (
+              <span role="status" data-testid="input-file-save-success-badge" style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "11px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--state-success)" }}>
+                <BrandIcon name="check" size={ICON_SM} color="currentColor" />
+                <span>{savedNotice}</span>
+              </span>
+            )}
+            {saveErr && <span role="alert" style={{ fontSize: "11px", color: "var(--state-danger)" }}>{saveErr}</span>}
             <button
               type="button"
               data-testid="overview-detail-save-file-btn"
               disabled={!canUseVault || saving}
               onClick={() => { void handleSaveInputFile(); }}
-              style={{ height: "28px", padding: "0 12px", borderRadius: "var(--radius-xs)", border: "1px solid var(--action-primary)", backgroundColor: "var(--action-primary)", color: "var(--action-primary-fg)", fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, cursor: canUseVault && !saving ? "pointer" : "not-allowed" }}
+              style={{ height: "28px", padding: "0 12px", borderRadius: "var(--radius-xs)", border: "1px solid var(--action-primary)", backgroundColor: "var(--action-primary)", color: "var(--action-primary-fg)", fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, cursor: canUseVault && !saving ? "pointer" : "not-allowed", opacity: !canUseVault || saving ? 0.65 : 1 }}
             >
               {saving ? "..." : t("brandStudio.saveSpecBtn", "Lưu đặc tả")}
             </button>
@@ -390,7 +436,7 @@ function resolveDetailHeaderTitle(item: OverviewDetailItem, t: (k: string, fb: s
 }
 
 export const SessionOverviewDetailPane: React.FC<SessionOverviewDetailPaneProps> = ({
-  projectId, item, specs, isNarrowViewport, onBack, onClosePanel, onSpecsUpdated,
+  projectId, item, specs, isNarrowViewport, onBack, onClosePanel, onSpecsUpdated, onTier2Saved,
 }) => {
   const { t } = useTranslation();
   const title = resolveDetailHeaderTitle(item, t);
@@ -418,7 +464,7 @@ export const SessionOverviewDetailPane: React.FC<SessionOverviewDetailPaneProps>
 
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "12px", display: "flex", flexDirection: "column" }}>
         {(item.kind === "tier1" || item.kind === "tier2") && (
-          <SpecDetailBody projectId={projectId} item={item} specs={specs} onClosePanel={onClosePanel} onSpecsUpdated={onSpecsUpdated} />
+          <SpecDetailBody projectId={projectId} item={item} specs={specs} onClosePanel={onClosePanel} onSpecsUpdated={onSpecsUpdated} onTier2Saved={onTier2Saved} />
         )}
         {item.kind === "input" && (
           <InputFileDetailBody projectId={projectId} item={item} onClosePanel={onClosePanel} onFilesUpdated={onSpecsUpdated} />
