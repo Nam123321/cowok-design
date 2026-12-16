@@ -68,9 +68,15 @@ function buildPortOnMessageSnippet(): string {
 }
 
 function buildInitPortListenerSnippet(): string {
-  return `  window.addEventListener("message", function(event) {
+  return `  var isTauriHost = Boolean(EXPECTED_PARENT_ORIGIN && (/^tauri:\\/\\//i.test(EXPECTED_PARENT_ORIGIN) || /^https?:\\/\\/tauri\\.localhost$/i.test(EXPECTED_PARENT_ORIGIN)));
+  window.addEventListener("message", function(event) {
     if (channelBound || !event || event.source !== window.parent || !event.data || event.data.type !== "INIT_PORT") return;
-    if (!EXPECTED_PARENT_ORIGIN || event.origin !== EXPECTED_PARENT_ORIGIN) return;
+    var evOrigin = String(event.origin || "");
+    var originAllowed = Boolean(EXPECTED_PARENT_ORIGIN && (
+      evOrigin === EXPECTED_PARENT_ORIGIN ||
+      (isTauriHost && (evOrigin === "null" || evOrigin === "" || /^tauri:\\/\\//i.test(evOrigin)))
+    ));
+    if (!originAllowed) return;
     var secret = event.data.bootSecret || event.data.channelSecret;
     var validSecret = (secret === BOOT_SECRET) || (secret === CHANNEL_SECRET);
     if (event.data.epoch !== EPOCH || !validSecret || !event.ports || !event.ports[0]) return;
@@ -83,7 +89,7 @@ ${buildPortOnMessageSnippet()}
 ${buildDeckInitAndPortSnippet()}
   }, true);
   if (EXPECTED_PARENT_ORIGIN && window.parent && window.parent !== window) {
-    try { window.parent.postMessage({ type: "PORT_READY", epoch: EPOCH, bootSecret: BOOT_SECRET }, EXPECTED_PARENT_ORIGIN); } catch (_) {}
+    try { window.parent.postMessage({ type: "PORT_READY", epoch: EPOCH, bootSecret: BOOT_SECRET }, isTauriHost ? "*" : EXPECTED_PARENT_ORIGIN); } catch (_) {}
   }`;
 }
 
@@ -184,6 +190,34 @@ function buildClickMediaAndTabsSnippet(): string {
         if (p.classList) { p.classList.toggle("active", show); p.classList.toggle("is-active", show); }
       });
     }
+    var stdTab = !tabBtn && targetEl && targetEl.closest ? targetEl.closest('[role="tab"]:not([data-cowok-tab]),[data-tab]:not([data-cowok-tab])') : null;
+    if (stdTab) {
+      var tabList = (stdTab.closest && stdTab.closest('[role="tablist"]')) || stdTab.parentElement || document;
+      var siblingTabs = Array.prototype.slice.call(tabList.querySelectorAll('[role="tab"],[data-tab]'));
+      var activeIdx = siblingTabs.indexOf(stdTab);
+      siblingTabs.forEach(function(btn) {
+        var isOn = btn === stdTab;
+        btn.setAttribute("aria-selected", String(isOn));
+        if (btn.classList) { btn.classList.toggle("active", isOn); btn.classList.toggle("is-active", isOn); }
+      });
+      var ctrlId = (stdTab.getAttribute("aria-controls") || stdTab.getAttribute("data-tab") || "").trim();
+      var panelScope = (tabList.parentElement && tabList.parentElement.querySelectorAll('[role="tabpanel"],[data-tab-panel],[data-panel]').length > 0) ? tabList.parentElement : document;
+      var panels = Array.prototype.slice.call(panelScope.querySelectorAll('[role="tabpanel"],[data-tab-panel],[data-panel]'));
+      if (ctrlId) {
+        panels.forEach(function(p) {
+          var pid = p.getAttribute("id") || p.getAttribute("data-tab-panel") || p.getAttribute("data-panel") || "";
+          var show = pid === ctrlId;
+          p.hidden = !show;
+          if (p.classList) { p.classList.toggle("active", show); p.classList.toggle("is-active", show); }
+        });
+      } else if (activeIdx >= 0 && panels.length > activeIdx) {
+        panels.forEach(function(p, idx) {
+          var show = idx === activeIdx;
+          p.hidden = !show;
+          if (p.classList) { p.classList.toggle("active", show); p.classList.toggle("is-active", show); }
+        });
+      }
+    }
   }`;
 }
 
@@ -247,10 +281,15 @@ function buildClickAndPointerListenersSnippet(): string {
     if (targetEl && targetEl.closest && targetEl.closest("[data-cowok-tab],[data-cowok-billing],[data-cowok-modal-open],[data-cowok-modal-close],[data-cowok-modal]") && typeof publishLiveStateChips === "function") publishLiveStateChips();
     if (!event.isTrusted || !bridgePort) return;
     var navEl = targetEl && targetEl.closest ? targetEl.closest("[data-cowok-nav]") : null;
-    if (navEl) {
-      var navScreenId = String(navEl.getAttribute("data-cowok-nav") || "").trim().slice(0, 128);
-      if (navScreenId) bridgePort.postMessage({ type: "NAVIGATE_SCREEN", epoch: EPOCH, bootSecretAck: BOOT_SECRET, channelSecret: CHANNEL_SECRET, seq: ++localSeq, screenId: navScreenId });
+    var navScreenId = navEl ? String(navEl.getAttribute("data-cowok-nav") || "").trim().slice(0, 128) : "";
+    if (!navScreenId && targetEl && targetEl.closest) {
+      var routeLink = targetEl.closest('a[href^="/"],[data-href^="/"]');
+      if (routeLink) {
+        var rawHref = String(routeLink.getAttribute("href") || routeLink.getAttribute("data-href") || "").trim();
+        if (rawHref.charAt(0) === "/" && rawHref.charAt(1) !== "/") navScreenId = rawHref.split("?")[0].slice(0, 128);
+      }
     }
+    if (navScreenId) bridgePort.postMessage({ type: "NAVIGATE_SCREEN", epoch: EPOCH, bootSecretAck: BOOT_SECRET, channelSecret: CHANNEL_SECRET, seq: ++localSeq, screenId: navScreenId });
     if (typeof ensureAutoFfIds === "function") ensureAutoFfIds();
     var el = event.target && event.target.closest ? event.target.closest("[data-ff-id]") : null;
     if (!el) {

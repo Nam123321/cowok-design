@@ -419,7 +419,20 @@ function useWorkbenchStageViewModel(props: WorkbenchCanvasTabAreaProps) {
   const { appliedBrandStage, brandStudio, applyPreviewTokens } = useStageBrandController({ projectId, screenId: resolvedScreenId, locale, polish, onAddQuoteChip });
   useWorkbenchUiEventsBridge(projectId, brandStudio, onOpenTournament, () => setIsComponentGalleryOpen((prev) => !prev));
   const flowClosureSummary = computeFlowClosureSummary(state);
-  const handleNavigateScreen = (screenTarget: string) => { const match = state.nodes.find((n) => [n.id, n.screenKey, n.routePath || ""].some((v) => v.toLowerCase() === screenTarget.trim().toLowerCase())); if (match) store.selectNode(match.id, false); };
+  const handleNavigateScreen = (screenTarget: string) => {
+    const trimmed = screenTarget.trim().replace(/^#/, "");
+    if (!trimmed) return;
+    const lower = trimmed.toLowerCase();
+    const trimmedPath = lower.length > 1 ? lower.replace(/\/+$/, "") : lower;
+    const match =
+      state.nodes.find((n) => [n.id, n.screenKey, n.routePath || ""].some((v) => v.toLowerCase() === lower)) ??
+      state.nodes.find((n) => {
+        const rp = (n.routePath || "").trim().toLowerCase();
+        const normRp = rp.length > 1 ? rp.replace(/\/+$/, "") : rp;
+        return normRp === trimmedPath || n.title.trim().toLowerCase() === lower;
+      });
+    if (match) store.selectNode(match.id, false);
+  };
   const activeDeliverableKind = resolveDeliverableKind(activeTabId);
   const showcase = useDesignSystemShowcaseState({ projectId, activeDeliverableKind, activeCapsuleId: activeCapsuleId ?? props.capsuleId, onRefreshGallery: ssotGallery.refresh, onQuoteToChat: onAddQuoteChip, onSelectBrandRefSystem: brandStudio.setReferenceAppsText });
   const { lifecycleValue, steeringValue } = buildWorkbenchContexts({ props, projectId, activeCapsuleId, activeDeliverableKind, polish, flowClosureSummary, brandStudio, applyPreviewTokens, showcase, setIsComponentGalleryOpen, setIsPrepLabOpen, pageSurfaceToken, setPageSurfaceToken, appliedBrandStage });

@@ -222,6 +222,16 @@ function resolvePortalAndBrandLabels(
   return { brandTitle: projectTitle?.trim() || portalLabelFallback, portalLabel: normalizedPortal };
 }
 
+function injectPrimaryCtaNavAttr(bodyHtml: string, nextScreenKey?: string): string {
+  if (!nextScreenKey || !bodyHtml.includes('data-ff-id="ff-action-cta"') || bodyHtml.includes("data-cowok-nav=")) {
+    return bodyHtml;
+  }
+  return bodyHtml.replace(
+    /data-ff-id="ff-action-cta"/,
+    `data-ff-id="ff-action-cta" data-cowok-nav="${escapeHtmlAttr(nextScreenKey)}"`
+  );
+}
+
 export function composeAppShellPreviewHtml(opts: ComposeAppShellPreviewOpts): string {
   const { enabled, selectedNode, nodes, transitions, viewportPreset, portalKey, projectTitle, rawHtml, parentScreenHtml, labels } = opts;
   if (!enabled || !selectedNode || !rawHtml.trim() || hasExistingAppShellMarkup(rawHtml)) return rawHtml;
@@ -231,8 +241,13 @@ export function composeAppShellPreviewHtml(opts: ComposeAppShellPreviewOpts): st
   if (primaryScreens.length === 0 && selectedNode.nodeType !== "modal") return rawHtml;
   const parentNode = selectedNode.nodeType === "modal" ? resolveParentScreenNode(selectedNode, nodes, transitions, primaryScreens) : null;
   const activeNavScreenId = parentNode?.id ?? (isPrimaryNavScreen(selectedNode) ? selectedNode.id : primaryScreens[0]?.id ?? null);
+  const firstTarget = transitions
+    .filter((tr) => tr.sourceNodeId === selectedNode.id)
+    .map((tr) => nodes.find((n) => n.id === tr.targetNodeId))
+    .find((n): n is WorkbenchNode => Boolean(n));
   const pageParts = extractHtmlDocumentParts(rawHtml);
-  const ctx = renderContextualMainAndModal({ selectedNode, parentNode, pageParts, parentScreenHtml, labels });
+  const enrichedParts = { ...pageParts, bodyInnerHtml: injectPrimaryCtaNavAttr(pageParts.bodyInnerHtml, firstTarget?.screenKey) };
+  const ctx = renderContextualMainAndModal({ selectedNode, parentNode, pageParts: enrichedParts, parentScreenHtml, labels });
   const { brandTitle, portalLabel } = resolvePortalAndBrandLabels(portalKey, projectTitle, labels.portalLabel);
   const shellBody = buildShellBodyMarkup({ variant, brandTitle, portalLabel, selectedNode, activeNavScreenId, primaryScreens, nodes, transitions, mainHtml: ctx.mainHtml, overlayHtml: ctx.overlayHtml, labels });
   const langAttr = labels.lang ? ` lang="${escapeHtmlAttr(labels.lang)}"` : "";

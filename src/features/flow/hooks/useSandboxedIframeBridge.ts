@@ -158,7 +158,7 @@ function useRetryTimersMap() {
 }
 
 function isOriginAllowedForReady(origin: string): boolean {
-  if (origin === "null" || origin === "") return true;
+  if (origin === "null" || origin === "" || /^tauri:\/\//i.test(origin)) return true;
   return typeof window !== "undefined" && origin === window.location.origin;
 }
 
