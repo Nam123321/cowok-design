@@ -25,6 +25,7 @@ export interface ScreenOccState {
 export interface PendingLockedPatchDescriptor {
   projectId: string;
   screenId: string;
+  portalKey?: string;
   ffId: string;
   opKind: PatchOpKind;
   payloadJson: Record<string, unknown>;
@@ -50,8 +51,18 @@ const occMap = new Map<string, ScreenOccState>();
 const queueMap = new Map<string, Promise<unknown>>();
 const baseHtmlProviderMap = new Map<string, () => string | undefined>();
 
-function makeScreenKey(projectId: string, screenId: string): string {
-  return `${projectId}::${screenId}`;
+function normalizePortalScope(portalKey?: string): string {
+  const clean = portalKey?.trim().toLowerCase();
+  return clean && clean !== "all" ? clean : "default";
+}
+
+function makeScreenKey(projectId: string, screenId: string, portalKey?: string): string {
+  return `${projectId}::${normalizePortalScope(portalKey)}::${screenId}`;
+}
+
+function cleanWritePortalKey(portalKey?: string): string | undefined {
+  const clean = portalKey?.trim().toLowerCase();
+  return clean && clean !== "all" ? clean : undefined;
 }
 
 export function registerScreenBaseHtmlProvider(
@@ -89,34 +100,36 @@ export function computeEffectivePatchStack<T extends PatchHistoryEntryLike>(
   return stack;
 }
 
-export function getScreenOccState(projectId: string, screenId: string): ScreenOccState {
-  const key = makeScreenKey(projectId, screenId);
+export function getScreenOccState(projectId: string, screenId: string, portalKey?: string): ScreenOccState {
+  const key = makeScreenKey(projectId, screenId, portalKey);
   return occMap.get(key) ?? { rev: 0, sha: EMPTY_CONTENT_SHA256 };
 }
 
-export function setScreenOccState(projectId: string, screenId: string, state: ScreenOccState): void {
-  occMap.set(makeScreenKey(projectId, screenId), state);
+export function setScreenOccState(projectId: string, screenId: string, state: ScreenOccState, portalKey?: string): void {
+  occMap.set(makeScreenKey(projectId, screenId, portalKey), state);
 }
 
 async function fetchAndStoreScreenOccHistory(
   projectId: string,
-  screenId: string
+  screenId: string,
+  portalKey?: string
 ): Promise<ScreenPatchHistoryResponse> {
-  const res = await getScreenPatchHistory(projectId, screenId);
+  const res = await getScreenPatchHistory(projectId, screenId, cleanWritePortalKey(portalKey));
   setScreenOccState(projectId, screenId, {
     rev: res.data.astRevision,
     sha: res.data.currentArtifactSha256 || EMPTY_CONTENT_SHA256,
-  });
+  }, portalKey);
   return res;
 }
 
 export function hydrateScreenOccHistory(
   projectId: string,
-  screenId: string
+  screenId: string,
+  portalKey?: string
 ): Promise<ScreenPatchHistoryResponse> {
-  const key = makeScreenKey(projectId, screenId);
+  const key = makeScreenKey(projectId, screenId, portalKey);
   const prev = queueMap.get(key) ?? Promise.resolve();
-  const next = prev.catch(() => undefined).then(() => fetchAndStoreScreenOccHistory(projectId, screenId));
+  const next = prev.catch(() => undefined).then(() => fetchAndStoreScreenOccHistory(projectId, screenId, portalKey));
   queueMap.set(key, next);
   return next;
 }
@@ -159,16 +172,21 @@ function normalizeBenignHeadForPatcher(
 async function runSinglePatchWithRetry(opts: {
   projectId: string;
   screenId: string;
+  portalKey?: string;
   ffId: string;
   opKind: PatchOpKind;
   payloadJson: Record<string, unknown>;
   baseHtml?: string;
   confirmLockedRuleOverride?: boolean;
 }): Promise<SurgicalPatchResponse> {
-  const key = makeScreenKey(opts.projectId, opts.screenId);
+  const key = makeScreenKey(opts.projectId, opts.screenId, opts.portalKey);
+  const writePortal = cleanWritePortalKey(opts.portalKey);
   const submit = async () => {
-    const occ = getScreenOccState(opts.projectId, opts.screenId);
-    const provider = baseHtmlProviderMap.get(key) ?? baseHtmlProviderMap.get(makeScreenKey(opts.projectId, "*"));
+    const occ = getScreenOccState(opts.projectId, opts.screenId, opts.portalKey);
+    const provider =
+      baseHtmlProviderMap.get(key) ??
+      baseHtmlProviderMap.get(makeScreenKey(opts.projectId, opts.screenId)) ??
+      baseHtmlProviderMap.get(makeScreenKey(opts.projectId, "*"));
     const rawSeedHtml = occ.rev === 0 ? (opts.baseHtml ?? provider?.()) : opts.baseHtml;
     const seedHtml = normalizeBenignHeadForPatcher(rawSeedHtml, opts.opKind, opts.ffId);
     const res = await applySurgicalPatch({
@@ -180,12 +198,13 @@ async function runSinglePatchWithRetry(opts: {
       payloadJson: opts.payloadJson,
       baseHtml: seedHtml && seedHtml.trim().length > 0 ? seedHtml : undefined,
       expectedAstRevision: occ.rev,
+      portalKey: writePortal,
       confirmLockedRuleOverride: opts.confirmLockedRuleOverride,
     });
     setScreenOccState(opts.projectId, opts.screenId, {
       rev: res.data.astRevision,
       sha: res.data.resultArtifactSha256,
-    });
+    }, opts.portalKey);
     return res;
   };
 
@@ -193,7 +212,7 @@ async function runSinglePatchWithRetry(opts: {
     return await submit();
   } catch (err) {
     if (err instanceof SketchPolishApiError && err.status === HTTP_CONFLICT && err.code === "STALE_MAPPING") {
-      await fetchAndStoreScreenOccHistory(opts.projectId, opts.screenId);
+      await fetchAndStoreScreenOccHistory(opts.projectId, opts.screenId, opts.portalKey);
       return submit();
     }
     throw err;
@@ -203,13 +222,17 @@ async function runSinglePatchWithRetry(opts: {
 export function enqueueSerializedScreenPatch(opts: {
   projectId: string;
   screenId: string;
+  portalKey?: string;
   ffId: string;
   opKind: PatchOpKind;
   payloadJson: Record<string, unknown>;
   baseHtml?: string;
   confirmLockedRuleOverride?: boolean;
 }): Promise<SurgicalPatchResponse> {
-  const key = makeScreenKey(opts.projectId, opts.screenId);
+  if (opts.portalKey?.trim().toLowerCase() === "all") {
+    return Promise.reject(new Error("READ_ONLY_OVERVIEW: cannot apply patches while viewing all portals"));
+  }
+  const key = makeScreenKey(opts.projectId, opts.screenId, opts.portalKey);
   const prev = queueMap.get(key) ?? Promise.resolve();
   const next = prev.catch(() => undefined).then(() => runSinglePatchWithRetry(opts));
   queueMap.set(key, next);

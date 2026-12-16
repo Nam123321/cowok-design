@@ -167,17 +167,91 @@ const TypographyRow: React.FC<{ ffId: string; archetype?: ComponentArchetype; va
   );
 };
 
+const QUICK_TOKEN_SWATCHES: readonly { token: string; titleKey: string; fallback: string }[] = [
+  { token: "var(--action-primary)", titleKey: "editPlane.color.accentPrimary", fallback: "Chính" },
+  { token: "var(--action-link)", titleKey: "editPlane.color.actionLink", fallback: "Liên kết" },
+  { token: "var(--human-accent)", titleKey: "editPlane.color.humanAccent", fallback: "Human Blue" },
+  { token: "var(--agent-accent)", titleKey: "editPlane.color.agentAccent", fallback: "Agent Orange" },
+  { token: "var(--state-success)", titleKey: "editPlane.color.success", fallback: "Tích cực" },
+  { token: "var(--state-warning)", titleKey: "editPlane.color.warning", fallback: "Cảnh báo" },
+  { token: "var(--state-danger)", titleKey: "editPlane.color.danger", fallback: "Lỗi" },
+  { token: "var(--text-primary)", titleKey: "editPlane.color.textPrimary", fallback: "Mực đậm" },
+  { token: "var(--text-secondary)", titleKey: "editPlane.color.textSecondary", fallback: "Mực vừa" },
+  { token: "var(--bg-canvas)", titleKey: "editPlane.color.bgCanvas", fallback: "Nền Canvas" },
+  { token: "var(--bg-surface)", titleKey: "editPlane.color.bgSurface", fallback: "Nền Thẻ" },
+  { token: "var(--bg-selected)", titleKey: "editPlane.color.bgSelected", fallback: "Nền Chọn" },
+];
+
+const RGB_TRIPLE_LEN = 3;
+const BYTE_HEX_PAD = 2;
+
+function resolvePickerHexFromDomOrToken(tokenOrHex: string): string {
+  const trimmed = tokenOrHex.trim();
+  if (/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed;
+  if (typeof document !== "undefined" && typeof getComputedStyle === "function" && trimmed.startsWith("var(")) {
+    const varName = trimmed.slice(4, -1).split(",")[0]?.trim();
+    if (varName) {
+      const resolved = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+      if (/^#[0-9a-f]{6}$/i.test(resolved)) return resolved;
+      const rgbMatch = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i.exec(resolved);
+      if (rgbMatch && rgbMatch.length > RGB_TRIPLE_LEN) {
+        const toHex = (s: string) => Math.max(0, Math.min(255, Number(s))).toString(16).padStart(BYTE_HEX_PAD, "0");
+        return "#" + toHex(rgbMatch[1]!) + toHex(rgbMatch[2]!) + toHex(rgbMatch[3]!);
+      }
+    }
+  }
+  return "";
+}
+
 const ColorSlotPopover: React.FC<{ slot: "text" | "bg" | "border"; activeToken: string; onSelect: (token: string) => void }> = ({ slot, activeToken, onSelect }) => {
   const { t } = useTranslation();
   const list = slot === "text" ? TEXT_SWATCHES : slot === "bg" ? BG_SWATCHES : BORDER_SWATCHES;
+  const pickerVal = resolvePickerHexFromDomOrToken(activeToken);
   return (
-    <div role="listbox" data-testid={`uep-color-popover-${slot}`} style={{ display: "flex", flexWrap: "wrap", gap: "4px", padding: "6px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", marginTop: "4px" }}>
-      {list.map((sw) => (
-        <button key={sw.token} type="button" role="option" aria-selected={activeToken === sw.token} title={t(sw.labelKey, sw.fallback)} data-testid={`uep-swatch-${slot}-${sw.token.replace(/[^a-z0-9]/gi, "")}`} onClick={() => onSelect(sw.token)} style={{ ...BTN_STYLE, height: "22px", borderColor: activeToken === sw.token ? "var(--action-primary)" : "var(--border-default)", backgroundColor: activeToken === sw.token ? "var(--bg-selected)" : "var(--bg-workspace)" }}>
-          <span style={{ width: "10px", height: "10px", borderRadius: "var(--radius-pill)", backgroundColor: sw.token, border: "1px solid var(--border-default)", display: "inline-block" }} />
-          <span>{t(sw.labelKey, sw.fallback)}</span>
-        </button>
-      ))}
+    <div role="listbox" data-testid={`uep-color-popover-${slot}`} style={{ display: "flex", flexDirection: "column", gap: "6px", padding: "6px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", marginTop: "4px" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
+        {list.map((sw) => (
+          <button key={sw.token} type="button" role="option" aria-selected={activeToken === sw.token} title={t(sw.labelKey, sw.fallback)} data-testid={`uep-swatch-${slot}-${sw.token.replace(/[^a-z0-9]/gi, "")}`} onClick={() => onSelect(sw.token)} style={{ ...BTN_STYLE, height: "22px", borderColor: activeToken === sw.token ? "var(--action-primary)" : "var(--border-default)", backgroundColor: activeToken === sw.token ? "var(--bg-selected)" : "var(--bg-workspace)" }}>
+            <span style={{ width: "10px", height: "10px", borderRadius: "var(--radius-pill)", backgroundColor: sw.token, border: "1px solid var(--border-default)", display: "inline-block" }} />
+            <span>{t(sw.labelKey, sw.fallback)}</span>
+          </button>
+        ))}
+      </div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", paddingTop: "4px", borderTop: "1px solid var(--border-subtle)" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "3px", flexWrap: "wrap" }}>
+          {QUICK_TOKEN_SWATCHES.map((sw) => {
+            const label = t(sw.titleKey, sw.fallback);
+            const slug = sw.token.replace(/[^a-z0-9]/gi, "");
+            return (
+              <button
+                key={sw.token}
+                type="button"
+                title={label}
+                aria-label={label}
+                data-testid={`uep-hex-${slot}-${slug}`}
+                onClick={() => onSelect(sw.token)}
+                style={{
+                  width: "16px", height: "16px", padding: 0, borderRadius: "4px",
+                  backgroundColor: sw.token,
+                  border: activeToken === sw.token ? "2px solid var(--action-primary)" : "1px solid var(--border-default)",
+                  cursor: "pointer",
+                }}
+              />
+            );
+          })}
+        </div>
+        <label style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "10px", color: "var(--text-secondary)", cursor: "pointer", flexShrink: 0 }}>
+          <span>{t("editPlane.color.customPicker", "Tùy chọn:")}</span>
+          <input
+            type="color"
+            aria-label={t("editPlane.color.customPicker", "Chọn mã màu tùy chỉnh")}
+            data-testid={`uep-color-native-${slot}`}
+            {...(pickerVal ? { value: pickerVal } : {})}
+            onChange={(e) => onSelect(e.target.value)}
+            style={{ width: "22px", height: "20px", padding: 0, border: "1px solid var(--border-default)", borderRadius: "4px", backgroundColor: "transparent", cursor: "pointer" }}
+          />
+        </label>
+      </div>
     </div>
   );
 };
@@ -219,15 +293,15 @@ const ColorAndBoxTriggerRow: React.FC<{
     <div style={{ display: "flex", alignItems: "center", gap: "4px", flexWrap: "nowrap" }}>
       <button type="button" disabled={disabled} data-testid="uep-color-text-btn" aria-label={t("editPlane.format.textColor", "Màu chữ / Icon")} title={t("editPlane.format.textColor", "Màu chữ / Icon")} onClick={() => onTogglePopover("text")} style={BTN_STYLE}>
         <span style={{ width: "8px", height: "8px", borderRadius: "var(--radius-pill)", backgroundColor: value.textColorToken, border: "1px solid var(--border-default)" }} />
-        <span>A</span>
+        <span>{t("editPlane.format.textColorShort", "Chữ")}</span>
       </button>
       <button type="button" disabled={disabled} data-testid="uep-color-bg-btn" aria-label={t("editPlane.format.bgColor", "Màu nền khung")} title={t("editPlane.format.bgColor", "Màu nền khung")} onClick={() => onTogglePopover("bg")} style={BTN_STYLE}>
         <span style={{ width: "8px", height: "8px", borderRadius: "2px", backgroundColor: value.bgColorToken, border: "1px solid var(--border-default)" }} />
-        <span>{t("editPlane.format.bgShort", "Nền")}</span>
+        <span>{t("editPlane.format.bgShort", "Màu nền")}</span>
       </button>
       <button type="button" disabled={disabled} data-testid="uep-color-border-btn" aria-label={t("editPlane.format.borderColor", "Màu viền")} title={t("editPlane.format.borderColor", "Màu viền")} onClick={() => onTogglePopover("border")} style={BTN_STYLE}>
         <span style={{ width: "8px", height: "8px", borderRadius: "2px", border: `2px solid ${value.borderColorToken}` }} />
-        <span>{t("editPlane.format.borderShort", "Viền")}</span>
+        <span>{t("editPlane.format.borderShort", "Màu viền")}</span>
       </button>
       <button type="button" disabled={disabled} data-testid="uep-box-style-btn" aria-label={t("editPlane.format.boxStyle", "Bề mặt, bo góc & đệm")} title={t("editPlane.format.boxStyle", "Bề mặt, bo góc & đệm")} onClick={() => onTogglePopover("box")} style={{ ...BTN_STYLE, marginLeft: "auto" }}>
         <BrandIcon name="layers" size={11} strokeWidth={1.85} color="currentColor" />

@@ -1,14 +1,17 @@
 // @story 16.2
 // @implements Guided 3-State BYOS Lifecycle Panel (Official Native Install, Browser OAuth, Multi-Account Manual Switch)
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { apiDecision } from "@/api/decision";
 import { BrandIcon } from "@/components/ui/BrandIcon";
 import { LlmProviderLogo } from "@/components/ui/LlmProviderLogo";
 import { useTranslation } from "@/hooks/useTranslation";
 import type { ByosAccountDto, ByosFlagshipProviderId } from "@/lib/validations/decision";
+import type { CliDiagnosticItem } from "@/lib/validations/workbench-settings";
+import { ByosAccountActionRow } from "./ByosAccountActionRow";
 import { ByosBrowserAuthSection } from "./ByosBrowserAuthSection";
 import type { FlagshipByosMeta, FlagshipUnifiedState } from "./ByosFlagshipProviderCard";
 import { ByosInstallSection } from "./ByosInstallSection";
+import { ProviderActionIconButton, SemanticToggleSwitch } from "./ProviderActionIconButton";
 
 const PANEL_LOGO_SIZE = 18;
 const ICON_PLUS_SIZE = 10;
@@ -18,11 +21,16 @@ const FOOTER_LINE_HEIGHT = 1.4;
 export interface ByosProviderManagePanelProps {
   meta: FlagshipByosMeta;
   unifiedState: FlagshipUnifiedState;
+  detectedTool?: CliDiagnosticItem;
   accounts: ByosAccountDto[];
+  isProviderEnabled?: boolean;
+  onToggleProviderEnabled?: () => void;
   probing: boolean;
   onProbeNow: () => void;
   onRefreshAccounts: () => void | Promise<void>;
   onSwitchAccount?: (providerId: ByosAccountDto["providerId"], accountId: string) => void | Promise<void>;
+  onRenameAccount?: (accountId: string, accountLabel: string) => void | Promise<void>;
+  onDisconnectAccount?: (accountId: string) => void | Promise<void>;
   onOpenAddDrawer?: (providerId: ByosFlagshipProviderId) => void;
   onClose?: () => void;
   externalNotice?: string | null;
@@ -48,46 +56,114 @@ function resolveComplianceHint(providerId: string, t: (k: string, fb: string) =>
       return t("byos.complianceAgy", "Mỗi tài khoản Google Antigravity được cách ly qua thư mục HOME riêng biệt, giữ đúng 1 tài khoản đang dùng và luôn chuyển thủ công.");
     case "github-copilot":
       return t("byos.complianceCopilot", "Chuyển đổi tài khoản GitHub Copilot thực hiện trực tiếp qua GitHub CLI chính chủ, giữ đúng 1 tài khoản đang dùng.");
+    case "opencode":
+      return t("byos.complianceOpencode", "OpenCode CLI sử dụng hồ sơ & khóa nhà cung cấp cục bộ tại ~/.local/share/opencode/ và ~/.config/opencode/.");
     default:
       return t("byos.complianceOllama", "Ollama chạy hoàn toàn cục bộ trên thiết bị của bạn (không gửi dữ liệu ra ngoài).");
   }
 }
 
+const PrimaryLocalCliManageRow: React.FC<{
+  meta: FlagshipByosMeta;
+  detectedTool?: CliDiagnosticItem;
+  enabled: boolean;
+  onToggleEnabled?: () => void;
+  onOpenAddDrawer?: (providerId: ByosFlagshipProviderId) => void;
+}> = ({ meta, detectedTool, enabled, onToggleEnabled, onOpenAddDrawer }) => {
+  const { t } = useTranslation();
+  const label = detectedTool?.accountLabel?.trim() || detectedTool?.command || meta.title;
+  const subParts = [detectedTool?.version, detectedTool?.command].filter((v): v is string => Boolean(v && v.trim()));
+  return (
+    <div
+      data-testid={`byos-primary-account-row-${meta.id}`}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: "8px",
+        padding: "7px 9px",
+        borderRadius: "var(--radius-xs)",
+        backgroundColor: "var(--bg-subtle)",
+        border: enabled ? "1px solid var(--state-success)" : "1px solid var(--border-subtle)",
+        opacity: enabled ? 1 : 0.6,
+        flexWrap: "wrap",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: "7px", minWidth: 0, flex: "1 1 200px" }}>
+        <span aria-hidden="true" style={{ width: "6px", height: "6px", borderRadius: "var(--radius-pill)", backgroundColor: enabled ? "var(--state-success)" : "var(--text-muted)", flexShrink: 0 }} />
+        <div style={{ minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "5px", flexWrap: "wrap" }}>
+            <span style={{ fontSize: "11px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
+            <span style={{ fontSize: "9.5px", padding: "1px 6px", borderRadius: "var(--radius-pill)", backgroundColor: "var(--bg-workspace)", border: "1px solid var(--border-subtle)", color: "var(--text-muted)" }}>
+              {t("byos.localCliBadge", "CLI cục bộ")}
+            </span>
+            <span
+              data-testid={`byos-primary-status-${meta.id}`}
+              style={{
+                fontSize: "9.5px",
+                fontWeight: WEIGHT_SEMIBOLD,
+                padding: "1px 6px",
+                borderRadius: "var(--radius-pill)",
+                backgroundColor: enabled ? "var(--state-success-soft)" : "var(--bg-workspace)",
+                color: enabled ? "var(--state-success)" : "var(--text-muted)",
+              }}
+            >
+              {enabled ? t("settings.keyActiveBadge", "Đang bật") : t("settings.keyInactiveBadge", "Tạm tắt")}
+            </span>
+          </div>
+          {subParts.length > 0 && (
+            <div style={{ fontSize: "10px", fontFamily: "var(--font-mono)", color: "var(--text-muted)", marginTop: "1px" }}>
+              {subParts.join(" · ")}
+            </div>
+          )}
+        </div>
+      </div>
+      <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+        {onToggleEnabled && (
+          <SemanticToggleSwitch
+            checked={enabled}
+            tooltip={`${enabled ? t("settings.disableKeyBtn", "Tạm tắt") : t("settings.enableKeyBtn", "Kích hoạt")} ${meta.title}`}
+            testId={`byos-primary-toggle-${meta.id}`}
+            onClick={onToggleEnabled}
+          />
+        )}
+        {meta.id !== "ollama" && onOpenAddDrawer && (
+          <ProviderActionIconButton
+            icon="plus"
+            variant="neutral"
+            tooltip={t("byos.manageAccountsTooltip", "Thêm hoặc quản lý tài khoản")}
+            testId={`byos-manage-accounts-btn-${meta.id}`}
+            onClick={() => onOpenAddDrawer(meta.id)}
+          />
+        )}
+      </div>
+    </div>
+  );
+};
+
 const AccountListSection: React.FC<{
   accounts: ByosAccountDto[];
-  switchingId: string | null;
+  busyId: string | null;
   onSwitch: (acc: ByosAccountDto) => void;
-}> = ({ accounts, switchingId, onSwitch }) => {
-  const { t } = useTranslation();
+  onRename?: (accountId: string, accountLabel: string) => void | Promise<void>;
+  onDisconnect?: (accountId: string) => void | Promise<void>;
+}> = ({ accounts, busyId, onSwitch, onRename, onDisconnect }) => {
   if (accounts.length === 0) return null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-      {accounts.map((acc) => {
-        const isCooling = Boolean(acc.cooldownUntil && acc.cooldownUntil > Date.now());
-        const isPendingAuth = acc.authMethod === "cli_oauth_pending";
-        const rowBorder = acc.isActive ? "1px solid var(--state-success)" : "1px solid var(--border-subtle)";
-        const activeColor = acc.isActive ? "var(--state-success)" : "var(--text-muted)";
-        return (
-          <div key={acc.id} data-testid={`byos-account-row-${acc.id}`} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "6px 8px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-subtle)", border: rowBorder }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0, flexWrap: "wrap" }}>
-              <span style={{ fontSize: "11px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>{acc.accountLabel}</span>
-              {acc.profileKey && acc.profileKey !== "default" && (
-                <span style={{ fontSize: "9.5px", padding: "1px 5px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-workspace)", border: "1px solid var(--border-subtle)", color: "var(--text-muted)" }}>{acc.profileKey}</span>
-              )}
-              <span style={{ fontSize: "9.5px", fontWeight: WEIGHT_SEMIBOLD, color: activeColor }}>
-                {acc.isActive ? t("byos.activeBadge", "Đang dùng") : t("byos.standbyBadge", "Chờ")}
-              </span>
-              {isPendingAuth && <span style={{ fontSize: "9.5px", color: "var(--state-warning)" }}>{t("byos.pendingSignInBadge", "Cần đăng nhập")}</span>}
-              {isCooling && <span style={{ fontSize: "9.5px", color: "var(--state-warning)" }}>{t("byos.cooldown429Badge", "429 Cooldown")}</span>}
-            </div>
-            {!acc.isActive && (
-              <button type="button" data-testid={`byos-switch-account-btn-${acc.id}`} disabled={switchingId === acc.id} onClick={() => onSwitch(acc)} style={{ height: "24px", padding: "0 9px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-workspace)", color: "var(--text-primary)", fontSize: "10.5px", fontWeight: WEIGHT_SEMIBOLD, cursor: switchingId === acc.id ? "wait" : "pointer", flexShrink: 0 }}>
-                {switchingId === acc.id ? "..." : t("byos.switchBtn", "Chuyển")}
-              </button>
-            )}
-          </div>
-        );
-      })}
+      {accounts.map((acc) => (
+        <ByosAccountActionRow
+          key={acc.id}
+          account={acc}
+          sameProviderCount={accounts.length}
+          busy={busyId === acc.id}
+          testIdPrefix="byos-account"
+          switchBtnTestId={`byos-switch-account-btn-${acc.id}`}
+          onSwitch={onSwitch}
+          onRename={onRename}
+          onDisconnect={onDisconnect}
+        />
+      ))}
     </div>
   );
 };
@@ -106,10 +182,22 @@ const ManagePanelHeader: React.FC<{
         <span style={{ fontSize: "12px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>{meta.title}</span>
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-        <button type="button" data-testid={`byos-probe-btn-${meta.id}`} onClick={onProbeNow} disabled={probing} style={{ height: "24px", padding: "0 8px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "transparent", color: "var(--text-primary)", fontSize: "10.5px", cursor: probing ? "wait" : "pointer" }}>
-          {probing ? t("settings.testingShort", "Đang kiểm tra...") : t("settings.verifyConnection", "Kiểm tra kết nối")}
-        </button>
-        {onClose && <button type="button" aria-label="Close" onClick={onClose} style={{ border: "none", background: "transparent", cursor: "pointer", color: "var(--text-muted)", fontSize: "13px" }}>×</button>}
+        <ProviderActionIconButton
+          icon="refresh"
+          variant="neutral"
+          tooltip={probing ? t("settings.testingShort", "Đang kiểm tra...") : t("settings.verifyConnection", "Kiểm tra kết nối")}
+          disabled={probing}
+          testId={`byos-probe-btn-${meta.id}`}
+          onClick={onProbeNow}
+        />
+        {onClose && (
+          <ProviderActionIconButton
+            icon="close"
+            variant="neutral"
+            tooltip={t("common.close", "Đóng")}
+            onClick={onClose}
+          />
+        )}
       </div>
     </div>
   );
@@ -119,6 +207,11 @@ export const ByosProviderManagePanel: React.FC<ByosProviderManagePanelProps> = (
   const { t } = useTranslation();
   const [switchingId, setSwitchingId] = useState<string | null>(null);
   const [localNotice, setLocalNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLocalNotice(null);
+    setSwitchingId(null);
+  }, [p.meta.id]);
 
   const handleManualSwitch = async (acc: ByosAccountDto) => {
     setSwitchingId(acc.id);
@@ -144,9 +237,27 @@ export const ByosProviderManagePanel: React.FC<ByosProviderManagePanelProps> = (
   return (
     <div data-testid="byos-provider-manage-panel" style={CARD_STYLE}>
       <ManagePanelHeader meta={p.meta} probing={p.probing} onProbeNow={p.onProbeNow} onClose={p.onClose} />
-      {p.unifiedState === "not_installed" && <ByosInstallSection meta={p.meta} onInstalled={triggerRefresh} />}
-      {p.unifiedState === "needs_auth" && p.meta.id !== "ollama" && <ByosBrowserAuthSection providerId={p.meta.id} onAuthenticated={triggerRefresh} />}
-      <AccountListSection accounts={p.accounts} switchingId={switchingId} onSwitch={(acc) => void handleManualSwitch(acc)} />
+      {p.unifiedState === "not_installed" && <ByosInstallSection key={p.meta.id} meta={p.meta} onInstalled={triggerRefresh} />}
+      {p.unifiedState === "needs_auth" && p.meta.id !== "ollama" && <ByosBrowserAuthSection key={p.meta.id} providerId={p.meta.id} onAuthenticated={triggerRefresh} />}
+      {p.accounts.length > 0 ? (
+        <AccountListSection
+          accounts={p.accounts}
+          busyId={switchingId}
+          onSwitch={(acc) => void handleManualSwitch(acc)}
+          onRename={p.onRenameAccount}
+          onDisconnect={p.onDisconnectAccount}
+        />
+      ) : (
+        p.unifiedState === "connected" && (
+          <PrimaryLocalCliManageRow
+            meta={p.meta}
+            detectedTool={p.detectedTool}
+            enabled={p.isProviderEnabled ?? true}
+            onToggleEnabled={p.onToggleProviderEnabled}
+            onOpenAddDrawer={p.onOpenAddDrawer}
+          />
+        )
+      )}
       {p.unifiedState !== "not_installed" && p.meta.id !== "ollama" && p.onOpenAddDrawer && (
         <button
           type="button"

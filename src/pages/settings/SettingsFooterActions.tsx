@@ -91,7 +91,7 @@ export async function executeWorkspaceSettingsSave(args: ExecuteSettingsSaveArgs
     defaultModel: s.defaultModel,
     byosEndpoint: s.byosEndpoint,
   });
-  const existingRows = await apiWorkbenchSettings.listAgentSettings().catch(() => []);
+  const existingRows = await apiWorkbenchSettings.listAgentSettings().catch((): AgentSettingDto[] => []);
   const existingRow = existingRows.find((r) => r.isDefault) || existingRows[0];
   try {
     const resolvedVaultMode = normalizeVaultMode(s.vaultMode || "vault_0600");

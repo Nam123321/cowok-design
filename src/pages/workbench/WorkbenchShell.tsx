@@ -3,6 +3,7 @@
 import React from "react";
 import { WorkbenchNode, WorkbenchTransition } from "../../features/flow/store/flow-workbench-store";
 import { WorkbenchTopNav, ThemeMode } from "./components/WorkbenchTopNav";
+import { SessionOverviewPanel } from "./components/SessionOverviewPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { NewConversationModal } from "./components/NewConversationModal";
 import { OnboardingWizardModal } from "./components/OnboardingWizardModal";
@@ -31,6 +32,7 @@ import {
 import type { LegacySettingsTabId, SettingsTabId } from "../../lib/validations/settings-workspace";
 import { apiBrandAssets } from "../../api/brand-assets";
 import { apiDeliverables } from "../../api/deliverables";
+import { useOverviewInputsCount } from "./hooks/useProjectInputsVault";
 import { waitForPendingSessionCreation } from "./hooks/useWorkbenchProjectCreation";
 import { sharedChatStore, toSessionChatKey } from "../../features/flow/store/shared-chat-sync";
 import { useFormatter } from "../../hooks/useFormatter";
@@ -48,12 +50,12 @@ const DEFAULT_TOAST_DURATION_MS = 5000;
 const SPEC_RULE_CODE_LEN = 3;
 const DEFAULT_WAIVER_AUDIT_PATH = ".cowok-design/specs/09_QA_ACCEPTANCE.md#approved-user-design-exceptions";
 const SPEC_RULE_SOURCE_MAP: Record<SpecRuleCode, string> = {
-  R31: "02_BRAND_IDENTITY.md",
-  R32: "04_DESIGN_TOKENS.md",
-  R33: "07_COMPONENT_REGISTRY.md",
-  R34: "05_SCREEN_SPECS.md",
-  R35: "08_INTERACTION_STATES.md",
-  R36: "06_DATA_CONTRACT.md",
+  R31: "BRAND_IDENTITY.md",
+  R32: "DESIGN_TOKENS.md",
+  R33: "PATTERN_LIBRARY.md",
+  R34: "SURFACE_SPECS.md",
+  R35: "CRAFT_AND_INTERACTION.md",
+  R36: "DATA_CONTRACT.md",
 };
 
 function toSpecRuleCode(raw: string): SpecRuleCode | null {
@@ -325,6 +327,12 @@ const WorkbenchConnectedBody: React.FC<{
       onTogglePinSession={sm.handleTogglePinSession} onRenameSession={sm.handleRenameSession}
       onDeleteSession={sm.handleDeleteSession} onRenameProject={sm.handleRenameProject}
       onDeleteProject={sm.handleDeleteProject}
+      archivedProjectIds={sm.archivedProjectIds}
+      archivedSessionIds={sm.archivedSessionIds}
+      onArchiveProject={sm.handleArchiveProject}
+      onUnarchiveProject={sm.handleUnarchiveProject}
+      onArchiveSession={sm.handleArchiveSession}
+      onUnarchiveSession={sm.handleUnarchiveSession}
       onLinkProjectFolder={(id) => {
         const target = sm.projects.find((p) => p.id === id);
         sm.openPromoteFolderPicker(id, target?.name);
@@ -496,6 +504,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const onboarding = useOnboardingBootstrap();
   const settingsUrl = useSettingsUrlSync(settings);
   const overlays = useWorkbenchDrawerOverlays(proj.resolvedProjectId, shell.activeTabId, shell.activeSession?.id);
+  const [isOverviewOpen, setIsOverviewOpen] = React.useState(false);
+  const effectiveOverviewCount = useOverviewInputsCount(proj.resolvedProjectId, shell.attachments.attachmentChips);
   const activeTabKind = resolveStageTabKind(shell.activeTabId, shell.state.activeFormatTab);
   const activeTabTitle = resolveStageTabTitle(shell.activeTabId, shell.state.activeFormatTab);
 
@@ -508,24 +518,34 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         isStandaloneConversation={proj.isStandaloneConversation}
         themeMode={settings.themeMode}
         onOpenSupportDrawer={overlays.openSupport}
+        isSessionOverviewOpen={isOverviewOpen}
+        onToggleSessionOverview={() => setIsOverviewOpen((v) => !v)}
+        overviewCount={effectiveOverviewCount}
         stageToolbarSlot={
-          !proj.isStandaloneConversation ? (
-            <ContextualStageToolbar
-              variant="inline"
-              projectId={proj.resolvedProjectId}
-              activeTabId={shell.activeTabId}
-              activeFormatTab={shell.state.activeFormatTab}
-              onOpenVisualQc={overlays.handleOpenVisualQc}
-              onOpenTournament={overlays.openTournament}
-              onOpenCertification={overlays.openCertification}
-              activeTournamentRunCount={overlays.tournamentRunCount}
-            />
-          ) : undefined
+          <ContextualStageToolbar
+            variant="inline"
+            projectId={proj.resolvedProjectId}
+            activeTabId={shell.activeTabId}
+            activeFormatTab={shell.state.activeFormatTab}
+            onOpenVisualQc={overlays.handleOpenVisualQc}
+            onOpenTournament={overlays.openTournament}
+            onOpenCertification={overlays.openCertification}
+            activeTournamentRunCount={overlays.tournamentRunCount}
+          />
         }
       />
       <WorkbenchConnectedBody shell={shell} isOnboardingOpen={onboarding.isOnboardingOpen} isSupportDrawerOpen={overlays.isSupportDrawerOpen} isTournamentOpen={overlays.isTournamentOpen} isCertificationOpen={overlays.isCertificationOpen} tournamentRunCount={overlays.tournamentRunCount} onOpenVisualQc={overlays.handleOpenVisualQc} onOpenTournament={overlays.openTournament} onOpenCertification={overlays.openCertification} onOpenSettingsWithUrl={settingsUrl.openSettingsWithUrl} resolvedProjectName={proj.resolvedProjectName} resolvedProjectId={proj.resolvedProjectId} defaultSessionTitle={t("workbench.defaultNewSessionTitle", "Phiên thiết kế mới")} />
       <WorkbenchModalsAndToasts shell={shell} resolvedProjectId={proj.resolvedProjectId} isOnboardingOpen={onboarding.isOnboardingOpen} daemonWarning={onboarding.daemonWarning} onCloseOnboarding={onboarding.closeOnboarding} onSetDaemonWarning={onboarding.setDaemonWarning} onCloseSettings={settingsUrl.closeSettingsWithUrl} onSettingsTabChange={settingsUrl.handleSettingsTabChange} />
       <WorkbenchOverlayDrawers overlays={overlays} resolvedProjectId={proj.resolvedProjectId} activeProjectId={proj.activeProjectId} activeTabTitle={activeTabTitle} activeTabKind={activeTabKind} locale={settings.currentLocale} />
+      <SessionOverviewPanel
+        isOpen={isOverviewOpen}
+        onClose={() => setIsOverviewOpen(false)}
+        projectId={proj.resolvedProjectId}
+        activeSessionId={shell.activeSession?.id}
+        attachmentChips={shell.attachments.attachmentChips}
+        attachmentSnippets={shell.attachments.attachmentSnippets}
+        activeTournamentRunCount={overlays.tournamentRunCount}
+      />
     </div>
   );
 };

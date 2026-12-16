@@ -2,6 +2,7 @@
 // @implements AC-01, AC-04, AC-05
 import React, { useState } from "react";
 import { useTranslation } from "../../hooks/useTranslation";
+import { isMacTauriOverlay } from "../../utils/desktop-window-chrome";
 import {
   validateCronSchedules,
   validateLearnCards,
@@ -243,6 +244,7 @@ export const PluginCenterWorkspace: React.FC<PluginCenterWorkspaceProps> = ({
     updateTabQueryParam(next, initialLearnFilter === "PROPOSED");
   };
 
+  const isMacOverlay = isMacTauriOverlay();
   return (
     <main
       className="plugin-eco-section"
@@ -250,8 +252,25 @@ export const PluginCenterWorkspace: React.FC<PluginCenterWorkspaceProps> = ({
       data-host-tabs={headerTabIds.join(",")}
       data-card-schema={cardSchemaVersion}
       data-project-id={projectId}
-      style={{ maxWidth: "1120px", margin: "24px auto" }}
+      style={{
+        maxWidth: "1120px",
+        margin: isMacOverlay ? "38px auto 24px" : "24px auto",
+      }}
     >
+      {isMacOverlay && (
+        <div
+          data-tauri-drag-region=""
+          style={{
+            position: "fixed",
+            top: 0,
+            left: 0,
+            right: 0,
+            height: "32px",
+            zIndex: 55,
+            WebkitAppRegion: "drag",
+          } as React.CSSProperties}
+        />
+      )}
       <PluginCenterHeader scope={scope} onSwitchScope={switchScope} />
       {scope === "mcp" && (
         <PluginCenterMcpContent

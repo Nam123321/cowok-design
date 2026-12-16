@@ -176,25 +176,21 @@ describe("Story 05.1: Frontend Sandbox Hardening, IframeKeepAlivePool & Option 5
     });
   });
 
-  describe("3. Option 5 Storyboard & DagNodeCard", () => {
-    it("renders compact mini-skeleton <= 4KB, 4 substate pills, and outbound vs loopback CTA pills", () => {
+  describe("3. Law-of-Simplicity Compact DagNodeCard", () => {
+    it("renders compact 2-3 row card without skeleton wireframe, Next Step pill, or 4 in-card substate buttons", () => {
       const mockNode: ExtendedWorkbenchNode = {
         id: "node-treasury-01",
         version: 1,
         screenKey: "SCR-TREASURY",
         title: "Treasury Multi-Sig Approval",
+        routePath: "/treasury/sign",
         posX: 100,
         posY: 100,
         status: "synced",
         activeSubState: "DEFAULT",
         clusterId: "Cluster-Treasury",
-        sourceCtaFfId: "cta-return-vault",
-        ctaLabel: "Sign Multi-Sig ──▶",
-        metadata: { appShell: "TreasuryPortal" },
+        note: "Requires dual approval",
       };
-
-      const handleHoverCta = vi.fn();
-      const handleSelectSubState = vi.fn();
 
       render(
         <DagNodeCard
@@ -203,36 +199,20 @@ describe("Story 05.1: Frontend Sandbox Hardening, IframeKeepAlivePool & Option 5
           onNodeMouseDown={vi.fn()}
           onPortMouseDown={vi.fn()}
           onUpdateNote={vi.fn()}
-          onSelectSubState={handleSelectSubState}
-          onHoverCta={handleHoverCta}
-          nodeWidth={260}
-          nodeHeight={180}
+          onRenameNode={vi.fn()}
+          nodeWidth={220}
+          nodeHeight={96}
         />
       );
 
-      expect(screen.getByTestId("dag-node-mini-skeleton")).toBeTruthy();
-      const shellBadgeText = screen.getByTestId(`appshell-badge-${mockNode.id}`).textContent ?? "";
-      expect(shellBadgeText).toContain("Cluster-Treasury");
-      expect(shellBadgeText).toMatch(/Shell|Khung ứng dụng/);
-
-      expect(screen.getByTestId(`dag-substate-default-${mockNode.id}`)).toBeTruthy();
-      expect(screen.getByTestId(`dag-substate-loading-${mockNode.id}`)).toBeTruthy();
-      expect(screen.getByTestId(`dag-substate-empty-${mockNode.id}`)).toBeTruthy();
-      expect(screen.getByTestId(`dag-substate-error-${mockNode.id}`)).toBeTruthy();
-
-      fireEvent.click(screen.getByTestId(`dag-substate-loading-${mockNode.id}`));
-      expect(handleSelectSubState).toHaveBeenCalledWith(mockNode.id, "LOADING");
-
-      const outboundCta = screen.getByTestId(`outbound-cta-pill-${mockNode.id}`);
-      expect(outboundCta.textContent).toContain("Sign Multi-Sig ──▶");
-
-      const loopbackCta = screen.getByTestId(`loopback-cta-pill-${mockNode.id}`);
-      expect(loopbackCta.textContent).toContain("↺ cta-return-vault");
-
-      fireEvent.mouseEnter(outboundCta);
-      expect(handleHoverCta).toHaveBeenCalledWith(expect.any(String), true);
-      fireEvent.mouseLeave(outboundCta);
-      expect(handleHoverCta).toHaveBeenCalledWith(expect.any(String), false);
+      expect(screen.getByText("Treasury Multi-Sig Approval")).toBeTruthy();
+      expect(screen.getByText("/treasury/sign")).toBeTruthy();
+      expect(screen.getByText("Requires dual approval")).toBeTruthy();
+      expect(screen.queryByTestId("dag-node-mini-skeleton")).toBeNull();
+      expect(screen.queryByTestId(`appshell-badge-${mockNode.id}`)).toBeNull();
+      expect(screen.queryByTestId(`dag-substate-default-${mockNode.id}`)).toBeNull();
+      expect(screen.queryByTestId(`outbound-cta-pill-${mockNode.id}`)).toBeNull();
+      expect(document.querySelector(".dag-node-menu-trigger")).toBeTruthy();
     });
   });
 

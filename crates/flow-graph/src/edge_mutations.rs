@@ -7,11 +7,12 @@ use uuid::Uuid;
 
 use crate::cycle_detection::{ensure_not_self_loop, validate_acyclic_dag};
 use crate::models::{
-    CreateFlowTransitionInput, DeleteFlowTransitionResult, FlowServiceError, FlowTransitionDto,
-    UpdateFlowTransitionInput,
+    validate_write_portal_key, CreateFlowTransitionInput, DeleteFlowTransitionResult,
+    FlowServiceError, FlowTransitionDto, UpdateFlowTransitionInput,
 };
 use crate::queries::{
-    ensure_project_and_graph, load_node_by_id_in_tx, load_nodes_in_tx, load_transitions_in_tx,
+    ensure_project_and_graph_for_portal, load_graph_header_by_id_in_tx, load_node_graph_id_in_tx,
+    load_nodes_for_graph_in_tx, load_transition_graph_id_in_tx, load_transitions_for_graph_in_tx,
     map_transition_row, validate_flow_type,
 };
 
@@ -81,16 +82,34 @@ pub(crate) fn insert_transition_in_tx(
         }
     }
 
-    let hdr = ensure_project_and_graph(tx, tenant_id, project_id, true)?;
-    if load_node_by_id_in_tx(tx, tenant_id, project_id, input.source_node_id.trim())?.is_none()
-        || load_node_by_id_in_tx(tx, tenant_id, project_id, input.target_node_id.trim())?.is_none()
-    {
+    let src_gid = load_node_graph_id_in_tx(tx, tenant_id, project_id, input.source_node_id.trim())?;
+    let dst_gid = load_node_graph_id_in_tx(tx, tenant_id, project_id, input.target_node_id.trim())?;
+    let (Some(src_gid), Some(dst_gid)) = (src_gid, dst_gid) else {
         return Err(FlowServiceError::new(
             422,
             "INVALID_NODE_REFERENCE",
             "sourceNodeId and targetNodeId must exist in the same tenant and project",
         ));
+    };
+    if src_gid != dst_gid {
+        return Err(FlowServiceError::new(
+            422,
+            "CROSS_PORTAL_EDGE",
+            "Cannot link nodes belonging to different portals",
+        ));
     }
+    if let Some(ref pk) = validate_write_portal_key(input.portal_key.as_deref())? {
+        let req_hdr =
+            ensure_project_and_graph_for_portal(tx, tenant_id, project_id, pk, None, false)?;
+        if req_hdr.id != src_gid {
+            return Err(FlowServiceError::new(
+                422,
+                "CROSS_PORTAL_EDGE",
+                format!("Endpoints do not belong to portal '{pk}'"),
+            ));
+        }
+    }
+    let hdr = load_graph_header_by_id_in_tx(tx, tenant_id, project_id, &src_gid)?;
 
     let edge_id = match &input.id {
         Some(raw) if !raw.trim().is_empty() => Uuid::parse_str(raw.trim())
@@ -130,7 +149,7 @@ pub(crate) fn insert_transition_in_tx(
     .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "insert_flow_edge")))?;
 
     if verify_dag {
-        assert_current_graph_acyclic(tx, tenant_id, project_id)?;
+        assert_graph_acyclic_in_tx(tx, tenant_id, project_id, &hdr.id)?;
     }
     if bump_graph {
         tx.execute(
@@ -154,7 +173,6 @@ pub(crate) fn update_transition_in_tx(
     verify_dag: bool,
     bump_graph: bool,
 ) -> Result<FlowTransitionDto, FlowServiceError> {
-    let hdr = ensure_project_and_graph(tx, tenant_id, project_id, true)?;
     let existing = load_transition_by_id_in_tx(tx, tenant_id, project_id, transition_id)?
         .ok_or_else(|| {
             FlowServiceError::new(
@@ -163,6 +181,15 @@ pub(crate) fn update_transition_in_tx(
                 format!("Transition '{transition_id}' not found"),
             )
         })?;
+    let edge_gid = load_transition_graph_id_in_tx(tx, tenant_id, project_id, transition_id)?
+        .ok_or_else(|| {
+            FlowServiceError::new(
+                404,
+                "ENTITY_NOT_FOUND",
+                format!("Transition '{transition_id}' not found"),
+            )
+        })?;
+    let hdr = load_graph_header_by_id_in_tx(tx, tenant_id, project_id, &edge_gid)?;
 
     let exp_v = input.expected_version.unwrap_or(existing.version);
     if existing.version != exp_v {
@@ -281,7 +308,7 @@ pub(crate) fn update_transition_in_tx(
     .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "update_flow_edge")))?;
 
     if verify_dag {
-        assert_current_graph_acyclic(tx, tenant_id, project_id)?;
+        assert_graph_acyclic_in_tx(tx, tenant_id, project_id, &hdr.id)?;
     }
     if bump_graph {
         tx.execute(
@@ -303,7 +330,6 @@ pub(crate) fn delete_transition_in_tx(
     expected_version: Option<i64>,
     bump_graph: bool,
 ) -> Result<DeleteFlowTransitionResult, FlowServiceError> {
-    let hdr = ensure_project_and_graph(tx, tenant_id, project_id, true)?;
     let existing = load_transition_by_id_in_tx(tx, tenant_id, project_id, transition_id)?
         .ok_or_else(|| {
             FlowServiceError::new(
@@ -312,6 +338,15 @@ pub(crate) fn delete_transition_in_tx(
                 format!("Transition '{transition_id}' not found"),
             )
         })?;
+    let edge_gid = load_transition_graph_id_in_tx(tx, tenant_id, project_id, transition_id)?
+        .ok_or_else(|| {
+            FlowServiceError::new(
+                404,
+                "ENTITY_NOT_FOUND",
+                format!("Transition '{transition_id}' not found"),
+            )
+        })?;
+    let hdr = load_graph_header_by_id_in_tx(tx, tenant_id, project_id, &edge_gid)?;
 
     if let Some(exp_v) = expected_version {
         if existing.version != exp_v {
@@ -351,13 +386,14 @@ pub(crate) fn delete_transition_in_tx(
     })
 }
 
-pub(crate) fn assert_current_graph_acyclic(
+pub(crate) fn assert_graph_acyclic_in_tx(
     tx: &Transaction<'_>,
     tenant_id: &str,
     project_id: &str,
+    graph_id: &str,
 ) -> Result<(), FlowServiceError> {
-    let nodes = load_nodes_in_tx(tx, tenant_id, project_id)?;
-    let edges = load_transitions_in_tx(tx, tenant_id, project_id)?;
+    let nodes = load_nodes_for_graph_in_tx(tx, tenant_id, project_id, graph_id)?;
+    let edges = load_transitions_for_graph_in_tx(tx, tenant_id, project_id, graph_id)?;
     let node_ids: Vec<String> = nodes.into_iter().map(|n| n.id).collect();
     let edge_pairs: Vec<(String, String)> = edges
         .into_iter()

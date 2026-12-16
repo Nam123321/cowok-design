@@ -1472,10 +1472,14 @@ fn invoke_os_folder_picker(
   set promptText to item 1 of argv
   activate
   if (count of argv) >= 2 then
-    set defaultLoc to POSIX file (item 2 of argv)
-    set chosenFolder to choose folder with prompt promptText default location defaultLoc
+    with timeout of 120 seconds
+      set defaultLoc to POSIX file (item 2 of argv)
+      set chosenFolder to choose folder with prompt promptText default location defaultLoc
+    end timeout
   else
-    set chosenFolder to choose folder with prompt promptText
+    with timeout of 120 seconds
+      set chosenFolder to choose folder with prompt promptText
+    end timeout
   end if
   return POSIX path of chosenFolder
 end run"#;
@@ -1606,98 +1610,134 @@ pub(super) async fn handle_fs_browse(
     let verified_tenant =
         authorize_host_fs_caller(caller.as_ref(), &headers, "Browsing host filesystem")?;
     let registered_roots = load_tenant_registered_roots(&state, &verified_tenant)?;
-    let managed_root = default_managed_root().map_err(map_error_to_response)?;
-    let managed_anchor = provision_dir_zero_toctou(&managed_root).map_err(map_error_to_response)?;
-    let home_canon = resolve_home_canon();
     let requested = query
         .path
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let (current, expected_dev_ino) = match requested {
-        Some(raw) => {
-            let expanded = expand_home_tilde(raw).map_err(map_error_to_response)?;
-            let anchor = inspect_path_jail(&expanded).map_err(map_error_to_response)?;
-            if !is_browse_path_allowed(
-                &anchor.canonical_path,
-                &managed_anchor.canonical_path,
-                home_canon.as_deref(),
-                &registered_roots,
-            ) {
-                return Err(map_error_to_response(HarnessError::BoundaryViolation {
-                    reason: format!(
-                        "FS_JAIL_VIOLATION: Browse path '{}' is outside allowed roots",
-                        anchor.canonical_path.display()
-                    ),
-                }));
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let payload = tokio::task::spawn_blocking(move || -> Result<FsBrowseResponse, HarnessError> {
+        let managed_root = default_managed_root()?;
+        let managed_anchor = provision_dir_zero_toctou(&managed_root)?;
+        let home_canon = resolve_home_canon();
+        let (current, expected_dev_ino) = match requested.as_deref() {
+            Some(raw) => {
+                let expanded = expand_home_tilde(raw)?;
+                let anchor = inspect_path_jail(&expanded)?;
+                if !is_browse_path_allowed(
+                    &anchor.canonical_path,
+                    &managed_anchor.canonical_path,
+                    home_canon.as_deref(),
+                    &registered_roots,
+                ) {
+                    return Err(HarnessError::BoundaryViolation {
+                        reason: format!(
+                            "FS_JAIL_VIOLATION: Browse path '{}' is outside allowed roots",
+                            anchor.canonical_path.display()
+                        ),
+                    });
+                }
+                if !anchor.target_exists {
+                    return Err(HarnessError::ValidationFailed {
+                        reason: format!(
+                            "DIR_NOT_FOUND: Directory '{}' does not exist",
+                            anchor.canonical_path.display()
+                        ),
+                    });
+                }
+                (anchor.canonical_path, anchor.ancestor_dev_ino)
             }
-            if !anchor.target_exists {
-                return Err(map_error_to_response(HarnessError::ValidationFailed {
-                    reason: format!(
-                        "DIR_NOT_FOUND: Directory '{}' does not exist",
-                        anchor.canonical_path.display()
-                    ),
-                }));
-            }
-            (anchor.canonical_path, anchor.ancestor_dev_ino)
-        }
-        None => (
-            managed_anchor.canonical_path.clone(),
-            managed_anchor.ancestor_dev_ino.clone(),
-        ),
-    };
-    let mut entries = Vec::new();
-    let current_fd = open_dir_abs_nofollow(&current).map_err(map_error_to_response)?;
-    let (cur_dev, cur_ino) = fstat_dev_ino(&current_fd).map_err(map_error_to_response)?;
-    if format!("{cur_dev}:{cur_ino}") != expected_dev_ino {
-        return Err(map_error_to_response(HarnessError::BoundaryViolation {
-            reason: "FS_JAIL_VIOLATION: Browse directory inode changed (TOCTOU detected)"
-                .to_string(),
-        }));
-    }
-    let dir_entries =
-        read_dir_fd_nofollow(&current_fd, "fs_browse").map_err(map_error_to_response)?;
-    for item in dir_entries {
-        let name = item.name.to_string_lossy().into_owned();
-        if name.starts_with('.') || !item.is_dir || item.is_symlink {
-            continue;
-        }
-        let p = current.join(&item.name);
-        if is_sensitive_or_system_path(&p) {
-            continue;
-        }
-        if let Ok(Some(child_fd)) = open_child_dir_fd_nofollow(&current_fd, &item.name) {
-            let is_git_repo =
-                check_child_non_symlink_in_dir_fd(&child_fd, std::ffi::OsStr::new(".git"));
-            entries.push(FsBrowseEntry {
-                name,
-                is_git_repo,
-                path: p.display().to_string(),
-                is_dir: true,
+            None => (
+                managed_anchor.canonical_path.clone(),
+                managed_anchor.ancestor_dev_ino.clone(),
+            ),
+        };
+        let mut entries = Vec::new();
+        let current_fd = open_dir_abs_nofollow(&current)?;
+        let (cur_dev, cur_ino) = fstat_dev_ino(&current_fd)?;
+        if format!("{cur_dev}:{cur_ino}") != expected_dev_ino {
+            return Err(HarnessError::BoundaryViolation {
+                reason: "FS_JAIL_VIOLATION: Browse directory inode changed (TOCTOU detected)"
+                    .to_string(),
             });
         }
-    }
-    entries.sort_by_key(|a| a.name.to_lowercase());
-    let parent_path = current
-        .parent()
-        .filter(|p| {
-            is_browse_path_allowed(
-                p,
-                &managed_anchor.canonical_path,
-                home_canon.as_deref(),
-                &registered_roots,
-            )
+        let dir_entries = read_dir_fd_nofollow(&current_fd, "fs_browse")?;
+        let is_browsing_home = home_canon.as_deref() == Some(current.as_path());
+        for item in dir_entries {
+            let name = item.name.to_string_lossy().into_owned();
+            if name.starts_with('.') || !item.is_dir || item.is_symlink {
+                continue;
+            }
+            let p = current.join(&item.name);
+            if is_sensitive_or_system_path(&p) {
+                continue;
+            }
+            // Skip proactive `.git` child open inside macOS TCC-protected folders while listing `~`
+            // so opening the folder browser never triggers repeated OS permission popups.
+            let is_tcc_home_root = is_browsing_home
+                && matches!(
+                    name.as_str(),
+                    "Desktop"
+                        | "Documents"
+                        | "Downloads"
+                        | "Pictures"
+                        | "Movies"
+                        | "Music"
+                        | "Library"
+                );
+            if is_tcc_home_root {
+                entries.push(FsBrowseEntry {
+                    name,
+                    is_git_repo: false,
+                    path: p.display().to_string(),
+                    is_dir: true,
+                });
+                continue;
+            }
+            if let Ok(Some(child_fd)) = open_child_dir_fd_nofollow(&current_fd, &item.name) {
+                let is_git_repo =
+                    check_child_non_symlink_in_dir_fd(&child_fd, std::ffi::OsStr::new(".git"));
+                entries.push(FsBrowseEntry {
+                    name,
+                    is_git_repo,
+                    path: p.display().to_string(),
+                    is_dir: true,
+                });
+            }
+        }
+        entries.sort_by_key(|a| a.name.to_lowercase());
+        let parent_path = current
+            .parent()
+            .filter(|p| {
+                is_browse_path_allowed(
+                    p,
+                    &managed_anchor.canonical_path,
+                    home_canon.as_deref(),
+                    &registered_roots,
+                )
+            })
+            .map(|p| p.display().to_string());
+        let quick_roots =
+            collect_quick_roots(home_canon.as_deref(), &managed_anchor.canonical_path);
+        Ok(FsBrowseResponse {
+            current_path: current.display().to_string(),
+            parent_path,
+            managed_root: managed_anchor.canonical_path.display().to_string(),
+            home_dir: home_canon.map(|p| p.display().to_string()),
+            quick_roots,
+            entries,
         })
-        .map(|p| p.display().to_string());
-    let quick_roots = collect_quick_roots(home_canon.as_deref(), &managed_anchor.canonical_path);
-    Ok(Json(FsBrowseResponse {
-        current_path: current.display().to_string(),
-        parent_path,
-        managed_root: managed_anchor.canonical_path.display().to_string(),
-        home_dir: home_canon.map(|p| p.display().to_string()),
-        quick_roots,
-        entries,
-    }))
+    })
+    .await
+    .map_err(|e| {
+        map_error_to_response(HarnessError::ValidationFailed {
+            reason: format!("FS_BROWSE_JOIN_FAILED: {e}"),
+        })
+    })?
+    .map_err(map_error_to_response)?;
+
+    Ok(Json(payload))
 }
 
 pub(super) async fn handle_issue_path_token_v2(

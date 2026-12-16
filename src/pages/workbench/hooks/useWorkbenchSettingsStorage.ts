@@ -25,7 +25,8 @@ export { WORKBENCH_SETTINGS_STORAGE_KEY, loadPersistedSettings, savePersistedSet
 function useDocumentThemeAndDensityEffect(
   themeMode: ThemeMode,
   uiDensity: UiDensity,
-  reduceMotion: boolean
+  reduceMotion: boolean,
+  currentFontSize: string
 ) {
   useEffect(() => {
     if (typeof document !== "undefined") {
@@ -33,8 +34,10 @@ function useDocumentThemeAndDensityEffect(
       document.documentElement.dataset.theme = themeMode;
       document.documentElement.dataset.density = uiDensity;
       document.documentElement.dataset.reduceMotion = String(reduceMotion);
+      document.documentElement.dataset.fontSize = currentFontSize;
+      document.documentElement.style.setProperty("--app-font-size", currentFontSize);
     }
-  }, [themeMode, uiDensity, reduceMotion]);
+  }, [themeMode, uiDensity, reduceMotion, currentFontSize]);
 }
 
 function useSettingsModalState() {
@@ -75,6 +78,12 @@ export function useWorkbenchSettings() {
 
   const setThemeMode = useCallback((t: ThemeMode) => { setThemeModeState(t); savePersistedSettings({ theme: t }); }, []);
   const setCurrentLocale = useCallback((l: string) => { setCurrentLocaleState(l); setGlobalLocale(l); savePersistedSettings({ locale: l }); }, []);
+
+  useEffect(() => {
+    if (currentLocale && getGlobalLocale() !== currentLocale) {
+      setGlobalLocale(currentLocale);
+    }
+  }, [currentLocale]);
   const setCurrentFontSize = useCallback((s: string) => { setCurrentFontSizeState(s); savePersistedSettings({ fontSize: s }); }, []);
   const setUiDensity = useCallback((d: UiDensity) => { setUiDensityState(d); savePersistedSettings({ uiDensity: d }); }, []);
   const setPerformancePrefs = useCallback((prefs: PerformancePrefs) => {
@@ -87,7 +96,7 @@ export function useWorkbenchSettings() {
     savePersistedSettings({ verifiedLicenseSummary: lic });
   }, []);
 
-  useDocumentThemeAndDensityEffect(themeMode, uiDensity, performancePrefs.reduceMotion);
+  useDocumentThemeAndDensityEffect(themeMode, uiDensity, performancePrefs.reduceMotion, currentFontSize);
 
   return {
     themeMode, setThemeMode, currentLocale, setCurrentLocale, currentFontSize, setCurrentFontSize,

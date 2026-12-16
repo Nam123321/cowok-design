@@ -8,6 +8,8 @@ const LONG_RUNNING_DAEMON_PREFIXES = [
   "/api/v1/bot-fleet/",
   "/api/v1/qc/",
   "/api/v1/decks/",
+  "/api/v1/tournament/",
+  "/api/v1/export/",
 ];
 
 export interface NodeHttpFetchParams {

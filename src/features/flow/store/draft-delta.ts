@@ -27,6 +27,8 @@ function hasSemanticNodeChange(base: WorkbenchNode, curr: WorkbenchNode): boolea
   );
 }
 
+const DEFAULT_MAX_LOOP_ITERATIONS = 3;
+
 function hasSemanticEdgeChange(base: WorkbenchTransition, curr: WorkbenchTransition): boolean {
   return (
     base.sourceNodeId !== curr.sourceNodeId ||
@@ -35,16 +37,16 @@ function hasSemanticEdgeChange(base: WorkbenchTransition, curr: WorkbenchTransit
     base.edgeType !== curr.edgeType ||
     (base.guardCondition || null) !== (curr.guardCondition || null) ||
     (base.sourceCtaFfId || null) !== (curr.sourceCtaFfId || null) ||
-    (base.maxLoopIterations ?? 3) !== (curr.maxLoopIterations ?? 3)
+    (base.maxLoopIterations ?? DEFAULT_MAX_LOOP_ITERATIONS) !== (curr.maxLoopIterations ?? DEFAULT_MAX_LOOP_ITERATIONS)
   );
 }
 
-function buildCreatedNodeDtos(nodes: WorkbenchNode[], baseNodes: Map<string, WorkbenchNode>) {
+function buildCreatedNodeDtos(nodes: WorkbenchNode[], baseNodes: Map<string, WorkbenchNode>, fallbackPortalId: string) {
   return nodes
     .filter((n) => !baseNodes.has(n.id))
     .map((n) => ({
       id: n.id,
-      portalId: "default",
+      portalId: n.clusterId?.trim() || fallbackPortalId,
       screenKey: n.screenKey,
       title: n.title,
       nodeType: normalizeSemanticNodeType(n.nodeType),
@@ -141,15 +143,20 @@ function buildCreatedTransitionDtos(transitions: WorkbenchTransition[], baseEdge
 
 export function computeDraftDelta(
   baseSnapshot: StructuralSnapshot,
-  currentDraft: { nodes: WorkbenchNode[]; transitions: WorkbenchTransition[] },
+  currentDraft: { nodes: WorkbenchNode[]; transitions: WorkbenchTransition[]; activePortalKey?: string },
   draftId: string
 ): DraftDeltaSummary {
   const baseNodes = new Map(baseSnapshot.nodes.map((n) => [n.id, n]));
   const currNodes = new Map(currentDraft.nodes.map((n) => [n.id, n]));
   const baseEdges = new Map(baseSnapshot.transitions.map((e) => [e.id, e]));
   const currEdges = new Map(currentDraft.transitions.map((e) => [e.id, e]));
+  const resolvedPortal = (currentDraft.activePortalKey || baseSnapshot.portalKey || "default").trim();
+  if (resolvedPortal === "all") {
+    throw new Error("Cannot compute write draft delta in read-only overview mode ('all')");
+  }
+  const writePortalKey = resolvedPortal || "default";
 
-  const createdNodes = buildCreatedNodeDtos(currentDraft.nodes, baseNodes);
+  const createdNodes = buildCreatedNodeDtos(currentDraft.nodes, baseNodes, writePortalKey);
   const updatedNodes = buildUpdatedNodeDtos(currentDraft.nodes, baseNodes);
   const deletedNodes = baseSnapshot.nodes
     .filter((n) => !currNodes.has(n.id))
@@ -164,6 +171,7 @@ export function computeDraftDelta(
   return {
     payload: {
       draftId,
+      ...(writePortalKey ? { portalKey: writePortalKey } : {}),
       expectedGraphVersion: Math.max(1, baseSnapshot.graphVersion || 1),
       createdNodes,
       updatedNodes,
@@ -178,38 +186,4 @@ export function computeDraftDelta(
   };
 }
 
-export function classifyThreeWayConflict(
-  baseSnapshot: StructuralSnapshot,
-  remoteSnapshot: StructuralSnapshot,
-  localDelta: DraftDeltaSummary
-): { kind: "NON_OVERLAPPING" | "SEMANTIC_COLLISION"; collidingNodeIds: string[]; collidingEdgeIds: string[] } {
-  const remoteNodes = new Map(remoteSnapshot.nodes.map((n) => [n.id, n]));
-  const remoteEdges = new Map(remoteSnapshot.transitions.map((e) => [e.id, e]));
-  const collidingNodeIds: string[] = [];
-  const collidingEdgeIds: string[] = [];
-
-  for (const bNode of baseSnapshot.nodes) {
-    const rNode = remoteNodes.get(bNode.id);
-    if ((!rNode || rNode.version !== bNode.version) && localDelta.touchedNodeIds.has(bNode.id)) {
-      collidingNodeIds.push(bNode.id);
-    }
-  }
-  const createdIds = new Set((localDelta.payload.createdNodes || []).map((n) => n.id));
-  for (const edge of localDelta.payload.createdTransitions || []) {
-    const srcMissing = !remoteNodes.has(edge.sourceNodeId) && !createdIds.has(edge.sourceNodeId);
-    const dstMissing = !remoteNodes.has(edge.targetNodeId) && !createdIds.has(edge.targetNodeId);
-    if (srcMissing || dstMissing) collidingEdgeIds.push(edge.id || `${edge.sourceNodeId}->${edge.targetNodeId}`);
-  }
-  for (const bEdge of baseSnapshot.transitions) {
-    const rEdge = remoteEdges.get(bEdge.id);
-    if ((!rEdge || rEdge.version !== bEdge.version) && localDelta.touchedEdgeIds.has(bEdge.id)) {
-      collidingEdgeIds.push(bEdge.id);
-    }
-  }
-
-  return {
-    kind: collidingNodeIds.length > 0 || collidingEdgeIds.length > 0 ? "SEMANTIC_COLLISION" : "NON_OVERLAPPING",
-    collidingNodeIds,
-    collidingEdgeIds,
-  };
-}
+export { classifyThreeWayConflict } from "./conflict-classifier";

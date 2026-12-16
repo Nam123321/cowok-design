@@ -85,10 +85,20 @@ export function DeliverableGridPlusIcon({ size = 24, strokeWidth = 1.85, ...prop
   return <svg viewBox="0 0 24 24" width={size} height={size} {...base} strokeWidth={strokeWidth} {...props}><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" /><line x1="17" y1="14" x2="17" y2="20" /><line x1="14" y1="17" x2="20" y2="17" /></svg>;
 }
 
+export function BookmarkIcon({ size = 24, strokeWidth = 1.85, ...props }: CowokIconProps) {
+  return <svg viewBox="0 0 24 24" width={size} height={size} {...base} strokeWidth={strokeWidth} {...props}><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" /></svg>;
+}
+
+export function BookmarkFilledIcon({ size = 24, strokeWidth = 1.85, ...props }: CowokIconProps) {
+  return <svg viewBox="0 0 24 24" width={size} height={size} {...base} fill="currentColor" strokeWidth={strokeWidth} {...props}><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" /></svg>;
+}
+
 export const CORE_ICON_COMPONENTS = {
   pin: PinIcon,
   "pin-off": PinOffIcon,
   pinned: PinIcon,
+  bookmark: BookmarkIcon,
+  "bookmark-filled": BookmarkFilledIcon,
   settings: SettingsIcon,
   setting: SettingsIcon,
   general: SettingsIcon,

@@ -110,9 +110,11 @@ export const POST = guardedRoute(
     );
     if (!parsed.ok) return parsed.response;
 
+    const rawQuery = new URL(req.url, "http://127.0.0.1").search.replace(/^\?/, "");
     const daemonResp = await forwardToDaemonFlow({
       method: "POST",
       daemonPath: "/api/v1/flows/synthesize",
+      ...(rawQuery ? { rawQuery } : {}),
       body: parsed.data,
       inboundHeaders: req.headers,
       principal: {
@@ -158,17 +160,12 @@ export const GET = guardedRoute(
             requestId,
           },
         }),
-        {
-          status: HTTP_UNPROCESSABLE,
-          headers: { "Content-Type": "application/json", "X-Correlation-Id": requestId },
-        }
+        { status: HTTP_UNPROCESSABLE, headers: { "Content-Type": "application/json", "X-Correlation-Id": requestId } }
       );
     }
-
     const canonical = new URLSearchParams({ projectId: parsedQuery.data.projectId });
-    if (parsedQuery.data.flowTier) {
-      canonical.set("flowTier", parsedQuery.data.flowTier);
-    }
+    if (parsedQuery.data.portalKey) canonical.set("portalKey", parsedQuery.data.portalKey);
+    if (parsedQuery.data.flowTier) canonical.set("flowTier", parsedQuery.data.flowTier);
     const daemonResp = await forwardToDaemonFlow({
       method: "GET",
       daemonPath: "/api/v1/flows/substates",

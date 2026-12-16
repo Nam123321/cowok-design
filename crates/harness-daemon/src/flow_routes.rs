@@ -10,7 +10,8 @@ use axum::{
 };
 use flow_graph::{
     BatchUpdatePositionsInput, BatchUpdatePositionsResult, CreateFlowNodeInput,
-    DeleteFlowNodeResult, FlowGraphSnapshotDto, FlowNodeDto, FlowServiceError, UpdateFlowNodeInput,
+    CreateFlowPortalInput, DeleteFlowNodeResult, FlowGraphSnapshotDto, FlowNodeDto,
+    FlowPortalSummaryDto, FlowServiceError, UpdateFlowNodeInput,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -20,10 +21,14 @@ use crate::flow_transition_handlers::{
     handle_create_transition, handle_delete_transition, handle_deploy_draft,
     handle_list_transitions, handle_update_transition,
 };
+use crate::routes::account::{
+    handle_account_sign_in, handle_account_sign_out, handle_delete_account_me,
+    handle_get_account_me, handle_update_account_me,
+};
 use crate::routes::doctor_vault::{
     handle_delete_vault_key, handle_get_doctor_cli_matrix, handle_list_vault_keys,
-    handle_probe_cli_tool, handle_update_vault_settings, handle_upsert_vault_key,
-    handle_verify_provider_key,
+    handle_probe_cli_tool, handle_update_vault_key_status, handle_update_vault_settings,
+    handle_upsert_vault_key, handle_verify_provider_key,
 };
 use crate::routes::execution_coordinator::{
     handle_cancel_node_job, handle_enqueue_node_job, handle_list_node_chat_sessions,
@@ -54,6 +59,12 @@ use crate::routes::{DaemonAppState, HttpErrorBody};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SnapshotQuery {
+    pub portal_key: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DeleteNodeQuery {
     pub expected_version: Option<i64>,
     pub expected_graph_version: Option<i64>,
@@ -70,6 +81,10 @@ fn flow_graph_routes() -> Router<DaemonAppState> {
         .route(
             "/api/v1/projects/:id/flow/snapshot",
             get(handle_get_snapshot),
+        )
+        .route(
+            "/api/v1/projects/:id/flow/portals",
+            post(handle_create_portal),
         )
         .route(
             "/api/v1/projects/:id/flow/nodes",
@@ -175,6 +190,7 @@ fn flow_workbench_routes() -> Router<DaemonAppState> {
             "/api/v1/doctor/verify-key",
             post(handle_verify_provider_key),
         )
+        .route("/api/v1/doctor", get(handle_get_doctor_cli_matrix))
         .route(
             "/api/v1/doctor/cli-matrix",
             get(handle_get_doctor_cli_matrix),
@@ -183,12 +199,20 @@ fn flow_workbench_routes() -> Router<DaemonAppState> {
         .route("/api/v1/doctor/probe-cli", post(handle_probe_cli_tool))
         .route("/api/v1/doctor/usage", get(handle_get_doctor_usage))
         .route(
+            "/api/v1/account/me",
+            get(handle_get_account_me)
+                .patch(handle_update_account_me)
+                .delete(handle_delete_account_me),
+        )
+        .route("/api/v1/account/sign-in", post(handle_account_sign_in))
+        .route("/api/v1/account/sign-out", post(handle_account_sign_out))
+        .route(
             "/api/v1/vault/keys",
             get(handle_list_vault_keys).post(handle_upsert_vault_key),
         )
         .route(
             "/api/v1/vault/keys/:key_id",
-            delete(handle_delete_vault_key),
+            patch(handle_update_vault_key_status).delete(handle_delete_vault_key),
         )
         .route("/api/v1/settings/vault", put(handle_update_vault_settings))
         .route("/api/v1/plugins", get(handle_list_plugins))
@@ -324,25 +348,57 @@ async fn handle_get_snapshot(
     State(state): State<DaemonAppState>,
     Extension(principal): Extension<FlowPrincipal>,
     AxumPath(id): AxumPath<String>,
+    Query(q): Query<SnapshotQuery>,
 ) -> Result<Json<FlowGraphSnapshotDto>, Response> {
     let pid = check_uuid(&id, "project")?;
     let reg = state.registry.clone();
+    let portal_key = q.portal_key.clone();
     Ok(Json(
-        run_blocking(move || flow_graph::get_snapshot(reg.pool(), &principal.tenant_id, &pid))
-            .await?,
+        run_blocking(move || {
+            flow_graph::get_snapshot_for_portal(
+                reg.pool(),
+                &principal.tenant_id,
+                &pid,
+                portal_key.as_deref(),
+            )
+        })
+        .await?,
     ))
+}
+
+async fn handle_create_portal(
+    State(state): State<DaemonAppState>,
+    Extension(principal): Extension<FlowPrincipal>,
+    AxumPath(id): AxumPath<String>,
+    Json(input): Json<CreateFlowPortalInput>,
+) -> Result<(StatusCode, Json<FlowPortalSummaryDto>), Response> {
+    let pid = check_uuid(&id, "project")?;
+    let reg = state.registry.clone();
+    let out = run_blocking(move || {
+        flow_graph::create_portal(reg.pool(), &principal.tenant_id, &pid, &input)
+    })
+    .await?;
+    Ok((StatusCode::CREATED, Json(out)))
 }
 
 async fn handle_list_nodes(
     State(state): State<DaemonAppState>,
     Extension(principal): Extension<FlowPrincipal>,
     AxumPath(id): AxumPath<String>,
+    Query(query): Query<SnapshotQuery>,
 ) -> Result<Json<Vec<FlowNodeDto>>, Response> {
     let pid = check_uuid(&id, "project")?;
     let reg = state.registry.clone();
     Ok(Json(
-        run_blocking(move || flow_graph::list_nodes(reg.pool(), &principal.tenant_id, &pid))
-            .await?,
+        run_blocking(move || {
+            flow_graph::list_nodes_for_portal(
+                reg.pool(),
+                &principal.tenant_id,
+                &pid,
+                query.portal_key.as_deref(),
+            )
+        })
+        .await?,
     ))
 }
 

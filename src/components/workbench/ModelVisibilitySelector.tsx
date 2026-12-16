@@ -38,11 +38,17 @@ interface ProviderModelGroup {
   readonly items: SelectableChatModel[];
 }
 
+export interface ModelVisibilityBatchItem {
+  model: SelectableChatModel;
+  enabled: boolean;
+}
+
 export interface ModelVisibilitySelectorProps {
   models: SelectableChatModel[];
   disabledIds: Set<string>;
   onToggleModel: (model: SelectableChatModel, enabled: boolean) => void;
-  onBatchToggle?: (models: SelectableChatModel[], enabled: boolean) => void;
+  onBatchToggle?: (models: SelectableChatModel[], enabled: boolean) => void | Promise<void>;
+  onBatchUpdates?: (updates: ModelVisibilityBatchItem[]) => void | Promise<void>;
   saving?: boolean;
   compact?: boolean;
   testIdPrefix?: string;
@@ -66,12 +72,27 @@ function laneLabel(lane: string | null | undefined, t: (k: string, fb: string) =
   return "";
 }
 
-function isModernRecommendedModel(model: SelectableChatModel, indexInGroup: number): boolean {
-  const low = model.id.toLowerCase();
-  if (low.includes("gemini-2.5") || low.includes("gemini-2.0") || low.includes("gpt-3.5")) {
-    return false;
-  }
-  return Boolean(model.recommended) || indexInGroup < MODERN_RECOMMENDED_LIMIT;
+function isLegacyModelId(id: string): boolean {
+  const low = id.toLowerCase();
+  return (
+    low.includes("gemini-1.") ||
+    low.includes("gemini-2.0") ||
+    low.includes("gemini-2.5") ||
+    low.includes("gpt-3.5") ||
+    low.includes("gpt-4-turbo") ||
+    low.includes("claude-3-")
+  );
+}
+
+function selectModernModelIds(items: SelectableChatModel[]): Set<string> {
+  const nonLegacy = items.filter((m) => !isLegacyModelId(m.id));
+  const pool = nonLegacy.length > 0 ? nonLegacy : items;
+  const sorted = [...pool].sort((a, b) => {
+    const recDiff = Number(Boolean(b.recommended)) - Number(Boolean(a.recommended));
+    if (recDiff !== 0) return recDiff;
+    return b.id.localeCompare(a.id, undefined, { numeric: true });
+  });
+  return new Set(sorted.slice(0, MODERN_RECOMMENDED_LIMIT).map((m) => m.id));
 }
 
 function buildProviderGroups(filteredModels: SelectableChatModel[]): ProviderModelGroup[] {
@@ -102,7 +123,9 @@ const ModelItemCheckboxRow: React.FC<{
 }> = ({ model, isEnabled, saving, onToggle }) => {
   const { t } = useTranslation();
   const ctxBadge = formatContextCompact(model.contextWindow);
-  const effortBadge = model.supportedEfforts?.length ? `${model.supportedEfforts.length} effort` : null;
+  const effortBadge = model.supportedEfforts?.length
+    ? `${model.supportedEfforts.length} ${t("models.effortUnit", "mức suy luận")}`
+    : null;
 
   return (
     <label
@@ -153,24 +176,53 @@ const ModelProviderGroupCard: React.FC<{
   disabledIds: Set<string>;
   compact: boolean;
   saving: boolean;
+  collapsed: boolean;
   testIdPrefix: string;
+  onToggleCollapse: () => void;
   onToggleModel: (model: SelectableChatModel, enabled: boolean) => void;
-  onBatchToggle?: (models: SelectableChatModel[], enabled: boolean) => void;
-}> = ({ group, disabledIds, compact, saving, testIdPrefix, onToggleModel, onBatchToggle }) => {
+  onBatchToggle?: (models: SelectableChatModel[], enabled: boolean) => void | Promise<void>;
+  onBatchUpdates?: (updates: ModelVisibilityBatchItem[]) => void | Promise<void>;
+}> = ({ group, disabledIds, compact, saving, collapsed, testIdPrefix, onToggleCollapse, onToggleModel, onBatchToggle, onBatchUpdates }) => {
   const { t } = useTranslation();
   const groupEnabled = group.items.filter((m) => !isModelVisibilityDisabled(m, disabledIds)).length;
   const badge = laneLabel(group.complianceLane, t);
-  const keepModern = () => {
-    const keep = group.items.filter((m, idx) => isModernRecommendedModel(m, idx));
-    const hide = group.items.filter((m, idx) => !isModernRecommendedModel(m, idx));
-    if (keep.length > 0) onBatchToggle?.(keep, true);
-    if (hide.length > 0) onBatchToggle?.(hide, false);
+  const canBatch = Boolean(onBatchUpdates || onBatchToggle);
+  const applyGroupSelection = (e: React.MouseEvent, enabled: boolean) => {
+    e.stopPropagation();
+    if (onBatchUpdates) {
+      void onBatchUpdates(group.items.map((model) => ({ model, enabled })));
+      return;
+    }
+    void onBatchToggle?.(group.items, enabled);
+  };
+  const keepModern = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const keepIds = selectModernModelIds(group.items);
+    const mixed: ModelVisibilityBatchItem[] = group.items.map((model) => ({
+      model,
+      enabled: keepIds.has(model.id),
+    }));
+    if (onBatchUpdates) {
+      await onBatchUpdates(mixed);
+      return;
+    }
+    const keep = mixed.filter((x) => x.enabled).map((x) => x.model);
+    const hide = mixed.filter((x) => !x.enabled).map((x) => x.model);
+    if (keep.length > 0) await onBatchToggle?.(keep, true);
+    if (hide.length > 0) await onBatchToggle?.(hide, false);
   };
 
   return (
     <div data-testid={`${testIdPrefix}-group-${group.key}`} style={{ borderRadius: "var(--radius-sm)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-workspace)", overflow: "hidden", flexShrink: 0 }}>
-      <div style={{ padding: "7px 10px", backgroundColor: "var(--bg-subtle)", borderBottom: "1px solid var(--border-subtle)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
-        <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+      <div style={{ padding: "7px 10px", backgroundColor: "var(--bg-subtle)", borderBottom: collapsed ? "none" : "1px solid var(--border-subtle)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+        <button
+          type="button"
+          data-testid={`${testIdPrefix}-toggle-group-${group.key}`}
+          aria-expanded={!collapsed}
+          onClick={onToggleCollapse}
+          style={{ border: "none", background: "transparent", padding: 0, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0, color: "var(--text-primary)", textAlign: "left" }}
+        >
+          <BrandIcon name={collapsed ? "chevron-right" : "chevron-down"} size={11} color="var(--text-muted)" />
           <LlmProviderLogo provider={group.providerId} size={GROUP_LOGO_SIZE} />
           <span style={{ fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>{group.providerName}</span>
           <span style={{ fontSize: "10px", color: "var(--text-muted)" }}>({groupEnabled}/{group.items.length})</span>
@@ -179,28 +231,30 @@ const ModelProviderGroupCard: React.FC<{
               {badge}
             </span>
           )}
-        </div>
-        {onBatchToggle && (
+        </button>
+        {canBatch && (
           <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-            <button type="button" disabled={saving} data-testid={`${testIdPrefix}-select-all-${group.key}`} onClick={() => onBatchToggle(group.items, true)} style={{ border: "none", background: "transparent", color: "var(--action-primary)", fontSize: "10px", fontWeight: WEIGHT_SEMIBOLD, cursor: saving ? "wait" : "pointer", padding: "2px 4px" }}>
+            <button type="button" disabled={saving} data-testid={`${testIdPrefix}-select-all-${group.key}`} onClick={(e) => applyGroupSelection(e, true)} style={{ border: "none", background: "transparent", color: "var(--action-primary)", fontSize: "10px", fontWeight: WEIGHT_SEMIBOLD, cursor: saving ? "wait" : "pointer", padding: "2px 4px" }}>
               {t("models.selectAll", "Chọn tất cả")}
             </button>
             {group.items.length > MODERN_RECOMMENDED_LIMIT && (
-              <button type="button" disabled={saving} data-testid={`${testIdPrefix}-keep-modern-${group.key}`} onClick={keepModern} style={{ border: "none", background: "transparent", color: "var(--text-secondary)", fontSize: "10px", fontWeight: WEIGHT_MEDIUM, cursor: saving ? "wait" : "pointer", padding: "2px 4px" }}>
+              <button type="button" disabled={saving} data-testid={`${testIdPrefix}-keep-modern-${group.key}`} onClick={(e) => { void keepModern(e); }} style={{ border: "none", background: "transparent", color: "var(--text-secondary)", fontSize: "10px", fontWeight: WEIGHT_MEDIUM, cursor: saving ? "wait" : "pointer", padding: "2px 4px" }}>
                 {t("models.keepLatestOnly", "Chỉ giữ bản mới")}
               </button>
             )}
-            <button type="button" disabled={saving} data-testid={`${testIdPrefix}-clear-all-${group.key}`} onClick={() => onBatchToggle(group.items, false)} style={{ border: "none", background: "transparent", color: "var(--text-muted)", fontSize: "10px", fontWeight: WEIGHT_MEDIUM, cursor: saving ? "wait" : "pointer", padding: "2px 4px" }}>
+            <button type="button" disabled={saving} data-testid={`${testIdPrefix}-clear-all-${group.key}`} onClick={(e) => applyGroupSelection(e, false)} style={{ border: "none", background: "transparent", color: "var(--text-muted)", fontSize: "10px", fontWeight: WEIGHT_MEDIUM, cursor: saving ? "wait" : "pointer", padding: "2px 4px" }}>
               {t("models.clearAll", "Bỏ hết")}
             </button>
           </div>
         )}
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: compact ? "1fr" : "repeat(2, minmax(0, 1fr))", gap: "4px", padding: "6px" }}>
-        {group.items.map((m) => (
-          <ModelItemCheckboxRow key={m.id} model={m} isEnabled={!isModelVisibilityDisabled(m, disabledIds)} saving={saving} onToggle={(en) => onToggleModel(m, en)} />
-        ))}
-      </div>
+      {!collapsed && (
+        <div style={{ display: "grid", gridTemplateColumns: compact ? "1fr" : "repeat(2, minmax(0, 1fr))", gap: "4px", padding: "6px" }}>
+          {group.items.map((m) => (
+            <ModelItemCheckboxRow key={m.id} model={m} isEnabled={!isModelVisibilityDisabled(m, disabledIds)} saving={saving} onToggle={(en) => onToggleModel(m, en)} />
+          ))}
+        </div>
+      )}
     </div>
   );
 };
@@ -210,18 +264,34 @@ export const ModelVisibilitySelector: React.FC<ModelVisibilitySelectorProps> = (
   disabledIds,
   onToggleModel,
   onBatchToggle,
+  onBatchUpdates,
   saving = false,
   compact = false,
   testIdPrefix = "model-visibility",
 }) => {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState("");
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const enabledCount = useMemo(() => models.filter((m) => !isModelVisibilityDisabled(m, disabledIds)).length, [models, disabledIds]);
   const groups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = !q ? models : models.filter((m) => m.label.toLowerCase().includes(q) || m.id.toLowerCase().includes(q) || m.providerName.toLowerCase().includes(q));
     return buildProviderGroups(list);
   }, [models, searchQuery]);
+  const isSearching = searchQuery.trim().length > 0;
+  const allCollapsed = groups.length > 0 && groups.every((g) => collapsedGroups.has(g.key));
+  const toggleGroupCollapse = (key: string) => {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+  const toggleAllGroups = () => {
+    if (allCollapsed) setCollapsedGroups(new Set());
+    else setCollapsedGroups(new Set(groups.map((g) => g.key)));
+  };
 
   if (models.length === 0) {
     return (
@@ -239,7 +309,19 @@ export const ModelVisibilitySelector: React.FC<ModelVisibilitySelectorProps> = (
           <span>{t("models.visibilityCounter", "Đang hiển thị")} {enabledCount} / {models.length} {t("models.visibilityModelsUnit", "mô hình trên khung Chat")}</span>
           {saving && <span style={{ fontSize: "10px", color: "var(--text-muted)", fontWeight: WEIGHT_REGULAR }}>({t("common.saving", "Đang lưu...")})</span>}
         </div>
-        <input type="text" data-testid={`${testIdPrefix}-search`} value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder={t("models.visibilitySearchPlaceholder", "Lọc theo tên model hoặc nhà cung cấp...")} style={{ width: compact ? "190px" : "220px", maxWidth: "100%", height: "28px", padding: "0 10px", fontSize: "11px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-workspace)", color: "var(--text-primary)", boxSizing: "border-box" }} />
+        <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+          {groups.length > 1 && !isSearching && (
+            <button
+              type="button"
+              data-testid={`${testIdPrefix}-toggle-all-groups`}
+              onClick={toggleAllGroups}
+              style={{ height: "28px", padding: "0 8px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-workspace)", color: "var(--text-secondary)", fontSize: "10.5px", fontWeight: WEIGHT_MEDIUM, cursor: "pointer", whiteSpace: "nowrap" }}
+            >
+              {allCollapsed ? t("models.expandAllGroups", "Mở rộng tất cả") : t("models.collapseAllGroups", "Thu gọn tất cả")}
+            </button>
+          )}
+          <input type="text" data-testid={`${testIdPrefix}-search`} value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder={t("models.visibilitySearchPlaceholder", "Lọc theo tên mô hình hoặc nhà cung cấp...")} style={{ width: compact ? "225px" : "245px", maxWidth: "100%", height: "28px", padding: "0 10px", fontSize: "11px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-workspace)", color: "var(--text-primary)", boxSizing: "border-box" }} />
+        </div>
       </div>
       {enabledCount === 0 && (
         <div role="status" data-testid={`${testIdPrefix}-zero-warning`} style={{ padding: "6px 10px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--state-warning-soft)", border: "1px solid var(--state-warning)", color: "var(--state-warning)", fontSize: "10.5px" }}>
@@ -248,7 +330,19 @@ export const ModelVisibilitySelector: React.FC<ModelVisibilitySelectorProps> = (
       )}
       <div style={{ display: "flex", flexDirection: "column", gap: "10px", maxHeight: compact ? "290px" : "340px", overflowY: "auto", paddingRight: "2px" }}>
         {groups.map((group) => (
-          <ModelProviderGroupCard key={group.providerName} group={group} disabledIds={disabledIds} compact={compact} saving={saving} testIdPrefix={testIdPrefix} onToggleModel={onToggleModel} onBatchToggle={onBatchToggle} />
+          <ModelProviderGroupCard
+            key={group.providerName}
+            group={group}
+            disabledIds={disabledIds}
+            compact={compact}
+            saving={saving}
+            collapsed={!isSearching && collapsedGroups.has(group.key)}
+            testIdPrefix={testIdPrefix}
+            onToggleCollapse={() => toggleGroupCollapse(group.key)}
+            onToggleModel={onToggleModel}
+            onBatchToggle={onBatchToggle}
+            onBatchUpdates={onBatchUpdates}
+          />
         ))}
       </div>
     </div>

@@ -801,59 +801,118 @@ pub fn generate_spec_driven_brand_proposals(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "JetBrains Mono, monospace".to_string());
 
-    let directions = [
-        (
-            "brand-spec-primary",
-            if is_vi {
-                "Chuẩn Spec Thương Hiệu"
-            } else {
-                "Spec-Aligned Primary"
-            },
-            if is_vi {
-                "Đồng bộ trực tiếp dải màu OKLCH từ Living Spec của dự án, bảo đảm tương phản WCAG AA trên mọi chế độ xem."
-            } else {
-                "Derived directly from project Living Spec OKLCH anchors with WCAG AA contrast verified across all declared modes."
-            },
-            0.0_f64,
-            1.0_f64,
-            RadiusScale::Balanced,
-            DensityScale::Comfortable,
-        ),
-        (
-            "brand-spec-editorial",
-            if is_vi {
-                "Biên Tập Cân Bằng"
-            } else {
-                "Editorial Harmonic"
-            },
-            if is_vi {
-                "Chuyển sắc hài hòa (+32° OKLCH) với khoảng thở rộng cho luồng đọc và trình bày dữ liệu."
-            } else {
-                "Harmonic analogous OKLCH shift (+32°) with airy spatial rhythm for reading and analytical surfaces."
-            },
-            32.0_f64,
-            0.88_f64,
-            RadiusScale::Soft,
-            DensityScale::Airy,
-        ),
-        (
-            "brand-spec-kinetic",
-            if is_vi {
-                "Tương Phản Tác Vụ"
-            } else {
-                "Operational Contrast"
-            },
-            if is_vi {
-                "Chuyển sắc tương phản có kiểm soát (-28° OKLCH), mật độ gọn và góc bo sắc nét cho thao tác nhanh."
-            } else {
-                "Controlled complementary OKLCH accent (-28°), crisp geometry, and compact density for rapid workflows."
-            },
-            332.0_f64,
-            1.05_f64,
-            RadiusScale::Sharp,
-            DensityScale::Compact,
-        ),
-    ];
+    let ds_label: Option<String> = reference_apps
+        .iter()
+        .map(|s| s.trim())
+        .find(|s| !s.is_empty() && !s.eq_ignore_ascii_case("Spec-SSOT"))
+        .map(|s| s.to_string());
+
+    let directions: Vec<(&str, String, String, f64, f64, RadiusScale, DensityScale)> =
+        match ds_label.as_deref() {
+            Some(ds_title) => vec![
+                (
+                    "brand-spec-primary",
+                    format!(
+                        "{ds_title} · {}",
+                        if is_vi { "Chuẩn gốc" } else { "Primary" }
+                    ),
+                    if is_vi {
+                        format!("Đồng bộ dải màu OKLCH và font chữ từ hệ {ds_title}, bảo đảm tương phản WCAG AA trên mọi chế độ xem.")
+                    } else {
+                        format!("Grounded in {ds_title} OKLCH palette and typography with WCAG AA contrast verified across all modes.")
+                    },
+                    0.0_f64,
+                    1.0_f64,
+                    RadiusScale::Balanced,
+                    DensityScale::Comfortable,
+                ),
+                (
+                    "brand-spec-editorial",
+                    format!(
+                        "{ds_title} · {}",
+                        if is_vi { "Biên tập" } else { "Editorial" }
+                    ),
+                    if is_vi {
+                        format!("Biến thể biên tập từ {ds_title} (+32° OKLCH) với khoảng thở rộng cho luồng đọc và bảng dữ liệu.")
+                    } else {
+                        format!("Editorial harmonic shift (+32° OKLCH) derived from {ds_title} with airy spatial rhythm for reading.")
+                    },
+                    32.0_f64,
+                    0.88_f64,
+                    RadiusScale::Soft,
+                    DensityScale::Airy,
+                ),
+                (
+                    "brand-spec-kinetic",
+                    format!(
+                        "{ds_title} · {}",
+                        if is_vi { "Tương phản" } else { "Contrast" }
+                    ),
+                    if is_vi {
+                        format!("Biến thể tương phản cao từ {ds_title} (-28° OKLCH), mật độ gọn và góc bo sắc nét cho thao tác nhanh.")
+                    } else {
+                        format!("Controlled complementary OKLCH shift (-28°) from {ds_title}, crisp geometry, and compact density.")
+                    },
+                    332.0_f64,
+                    1.05_f64,
+                    RadiusScale::Sharp,
+                    DensityScale::Compact,
+                ),
+            ],
+            None => vec![
+                (
+                    "brand-spec-primary",
+                    if is_vi {
+                        "Chuẩn Spec Thương Hiệu".to_string()
+                    } else {
+                        "Spec-Aligned Primary".to_string()
+                    },
+                    if is_vi {
+                        "Đồng bộ trực tiếp dải màu OKLCH từ Living Spec của dự án, bảo đảm tương phản WCAG AA trên mọi chế độ xem.".to_string()
+                    } else {
+                        "Derived directly from project Living Spec OKLCH anchors with WCAG AA contrast verified across all declared modes.".to_string()
+                    },
+                    0.0_f64,
+                    1.0_f64,
+                    RadiusScale::Balanced,
+                    DensityScale::Comfortable,
+                ),
+                (
+                    "brand-spec-editorial",
+                    if is_vi {
+                        "Biên Tập Cân Bằng".to_string()
+                    } else {
+                        "Editorial Harmonic".to_string()
+                    },
+                    if is_vi {
+                        "Chuyển sắc hài hòa (+32° OKLCH) với khoảng thở rộng cho luồng đọc và trình bày dữ liệu.".to_string()
+                    } else {
+                        "Harmonic analogous OKLCH shift (+32°) with airy spatial rhythm for reading and analytical surfaces.".to_string()
+                    },
+                    32.0_f64,
+                    0.88_f64,
+                    RadiusScale::Soft,
+                    DensityScale::Airy,
+                ),
+                (
+                    "brand-spec-kinetic",
+                    if is_vi {
+                        "Tương Phản Tác Vụ".to_string()
+                    } else {
+                        "Operational Contrast".to_string()
+                    },
+                    if is_vi {
+                        "Chuyển sắc tương phản có kiểm soát (-28° OKLCH), mật độ gọn và góc bo sắc nét cho thao tác nhanh.".to_string()
+                    } else {
+                        "Controlled complementary OKLCH accent (-28°), crisp geometry, and compact density for rapid workflows.".to_string()
+                    },
+                    332.0_f64,
+                    1.05_f64,
+                    RadiusScale::Sharp,
+                    DensityScale::Compact,
+                ),
+            ],
+        };
 
     let mut out = Vec::with_capacity(directions.len());
     for (id, name, rationale, hue_shift, chroma_scale, radius, density) in directions {
@@ -868,8 +927,8 @@ pub fn generate_spec_driven_brand_proposals(
             .collect();
         let raw = BrandProposalV1 {
             id: id.to_string(),
-            brand_name: name.to_string(),
-            rationale: rationale.to_string(),
+            brand_name: name,
+            rationale,
             inspiration_refs: refs.clone(),
             theme_modes: modes,
             font_pairing: FontPairing {

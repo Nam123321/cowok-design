@@ -6,8 +6,8 @@ import type { ProviderUsageDto } from "../lib/validations/workbench-settings";
 
 const BACKGROUND_QUOTA_TTL_MS = 300_000;
 const POST_INFER_DEBOUNCE_MS = 15_000;
-const LOADING_RECHECK_MS = 3_000;
-const MAX_LOADING_RECHECKS = 4;
+const LOADING_RECHECK_MS = 2_000;
+const MAX_LOADING_RECHECKS = 10;
 
 export interface HybridByosQuotaRefreshParams {
   autoLoad: boolean;
@@ -69,11 +69,15 @@ export function useHybridByosQuotaRefresh(params: HybridByosQuotaRefreshParams):
       loadingAttemptRef.current = 0;
       return undefined;
     }
-    if (loadingAttemptRef.current >= MAX_LOADING_RECHECKS) return undefined;
-    const t = setTimeout(() => {
+    const timer = setInterval(() => {
       loadingAttemptRef.current += 1;
-      void fetchAndApplyUsage(false, setUsageProviders, setCheckedAtEpochMs);
+      const attempt = loadingAttemptRef.current;
+      const forceFinal = attempt >= MAX_LOADING_RECHECKS;
+      void fetchAndApplyUsage(forceFinal, setUsageProviders, setCheckedAtEpochMs);
+      if (forceFinal) {
+        clearInterval(timer);
+      }
     }, LOADING_RECHECK_MS);
-    return () => clearTimeout(t);
+    return () => clearInterval(timer);
   }, [autoLoad, isAnyLoading, setUsageProviders, setCheckedAtEpochMs]);
 }

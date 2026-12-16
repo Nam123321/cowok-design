@@ -485,7 +485,7 @@ fn ut_12_2_06_universal_pack_emits_all_five_hosts_from_canonical_manifest() {
             .expect("read lessons/index.json"),
     )
     .expect("parse lessons/index.json");
-    assert_eq!(lessons_idx["count"], 23);
+    assert_eq!(lessons_idx["count"], 24);
 
     // 5. Cursor
     assert!(install_root.join(".cursor/mcp.json").is_file());
@@ -848,7 +848,7 @@ fn ut_12_2_11_f01_f02_f07_f08_tauri_ipc_capability_csp_and_build_rs_hardening() 
     assert!(!tauri_main.contains("dropped_path: String"));
     assert!(!tauri_main.contains("trusted_pubkey_b64"));
     assert!(tauri_main.contains("fn pick_workspace_capability"));
-    assert!(tauri_main.contains("blocking_pick_folder()"));
+    assert!(tauri_main.contains("app.dialog().file().pick_folder("));
     assert!(tauri_main.contains("CapabilityScope::WorkspaceRead"));
     assert!(tauri_main.contains("WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. })"));
     assert!(tauri_main.contains("cowok://dropped-capabilities"));

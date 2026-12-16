@@ -20,6 +20,7 @@ export interface BridgeCallbackParams {
   activeSubState: FixtureVariant;
   onRegionClick: (regionId: string, label: string, ffId?: string, domHash?: string, rect?: ElementRectBox) => void;
   onSpatialTargetSelect?: (target: SpatialTargetSelection) => void;
+  onInlineTextCommitted?: (ffId: string, nextText: string, prevText: string) => void;
   onQuoteText?: (text: string) => void;
   onNavigateScreen?: (screenId: string) => void;
   onDeckProtocolEvent?: (msg: IframeToHostDeckMessage) => void;
@@ -148,6 +149,10 @@ function dispatchSlotMessageByType(
   }
   if (msg.type === "ELEMENT_CLICKED" || msg.type === "ELEMENT_CONTEXT_MENU") {
     return handleElementInteraction(deps, msg);
+  }
+  if (msg.type === "ELEMENT_INLINE_TEXT_EDITED" && (!deps.isActiveSlot || deps.isActiveSlot())) {
+    latestParamsRef.current.onInlineTextCommitted?.(msg.elementFfId, msg.textContent, msg.previousText ?? "");
+    return;
   }
   if (msg.type === "TEXT_QUOTE" && (!deps.isActiveSlot || deps.isActiveSlot())) {
     latestParamsRef.current.onQuoteText?.(msg.text);

@@ -1,6 +1,6 @@
 // @story 04.4
 // @implements AC-02 (FSD Layer Bridge: Shared Chat Composer Sub-Components)
-import React, { useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BrandIcon } from "@/components/ui/BrandIcon";
 import { useTranslation } from "@/hooks/useTranslation";
 import { savePersistedSettings } from "@/utils/workbench-settings-storage";
@@ -11,11 +11,17 @@ import {
   type DeliverableIntentSelection,
 } from "./NewDeliverableTrigger";
 import type { DeliverableKind } from "@/lib/validations/deliverables";
+import {
+  dispatchOpenCanvasFileTab,
+  resolveCanvasTabParamsForFile,
+} from "@/features/flow/utils/open-canvas-file";
 
 export const COMPOSER_MIN_HEIGHT_PX = 22;
-const COMPOSER_MAX_HEIGHT_PX = 144;
+const COMPOSER_MAX_HEIGHT_PX = 168;
 const ICON_PLUS_SIZE = 13;
 const ICON_SEND_SIZE = 12;
+const ATTACH_MENU_Z_INDEX = 70;
+const ATTACH_OPTION_ICON_SIZE = 13;
 const STROKE_DEFAULT = 1.85;
 const IME_COMPOSITION_KEYCODE = 229;
 
@@ -37,17 +43,35 @@ const TEXTAREA_STYLE: React.CSSProperties = {
 
 function syncTextareaHeight(el: HTMLTextAreaElement | null): void {
   if (!el) return;
-  el.style.height = "auto";
-  el.style.height = `${Math.min(Math.max(el.scrollHeight, COMPOSER_MIN_HEIGHT_PX), COMPOSER_MAX_HEIGHT_PX)}px`;
+  el.style.height = "0px";
+  const measured = el.scrollHeight;
+  const clamped = Math.min(Math.max(measured, COMPOSER_MIN_HEIGHT_PX), COMPOSER_MAX_HEIGHT_PX);
+  el.style.height = `${clamped}px`;
+  el.style.overflowY = measured > COMPOSER_MAX_HEIGHT_PX ? "auto" : "hidden";
+}
+
+function useAutoExpandTextarea(textareaRef: React.RefObject<HTMLTextAreaElement | null>, inputValue: string): void {
+  useLayoutEffect(() => {
+    syncTextareaHeight(textareaRef.current);
+  }, [textareaRef, inputValue]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => syncTextareaHeight(el));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [textareaRef]);
 }
 
 export const AttachmentChipList: React.FC<{
   prefix: string;
   chips: string[];
+  snippets?: Record<string, string>;
   onRemove?: (chip: string) => void;
   activeDeliverableIntent?: DeliverableKind | null;
   onClearDeliverableIntent?: () => void;
-}> = ({ prefix, chips, onRemove, activeDeliverableIntent, onClearDeliverableIntent }) => {
+}> = ({ prefix, chips, snippets, onRemove, activeDeliverableIntent, onClearDeliverableIntent }) => {
   const { t } = useTranslation();
   if (chips.length === 0 && !activeDeliverableIntent) return null;
   const trayId = prefix === "chat-composer" ? "chatAttachmentTray" : `${prefix}-attachment-tray`;
@@ -56,14 +80,33 @@ export const AttachmentChipList: React.FC<{
       {activeDeliverableIntent && onClearDeliverableIntent && (
         <DeliverableIntentChip kind={activeDeliverableIntent} onDismiss={onClearDeliverableIntent} />
       )}
-      {chips.map((chip, idx) => (
-        <span key={idx} data-testid={`attachment-chip-${idx}`} className="cowok-badge cowok-badge-mono" style={{ fontSize: "10px", padding: "2px 7px", borderRadius: "var(--radius-pill)", display: "inline-flex", alignItems: "center", gap: "5px", backgroundColor: "var(--bg-subtle)", border: "1px solid var(--border-subtle)", color: "var(--text-primary)" }}>
-          <span>{chip}</span>
-          {onRemove && (
-            <button type="button" onClick={() => onRemove(chip)} aria-label={t("workbench.deleteItem", "Xóa")} style={{ border: "none", background: "transparent", cursor: "pointer", padding: 0, fontSize: "11px", lineHeight: 1, color: "var(--text-muted)" }}>×</button>
-          )}
-        </span>
-      ))}
+      {chips.map((chip, idx) => {
+        const isFileChip = chip.trim().startsWith("@[File:");
+        const handleOpenChip = () => {
+          if (!isFileChip) return;
+          dispatchOpenCanvasFileTab(resolveCanvasTabParamsForFile(chip, snippets?.[chip]));
+        };
+        return (
+          <span key={idx} data-testid={`attachment-chip-${idx}`} className="cowok-badge cowok-badge-mono" style={{ fontSize: "10px", padding: "2px 7px", borderRadius: "var(--radius-pill)", display: "inline-flex", alignItems: "center", gap: "5px", backgroundColor: "var(--bg-subtle)", border: "1px solid var(--border-subtle)", color: "var(--text-primary)" }}>
+            {isFileChip ? (
+              <button
+                type="button"
+                data-testid={`attachment-chip-open-${idx}`}
+                title={t("overview.openFileInCanvas", "Mở tệp trên Canvas")}
+                onClick={handleOpenChip}
+                style={{ border: "none", background: "transparent", padding: 0, cursor: "pointer", fontFamily: "inherit", fontSize: "inherit", color: "var(--text-primary)", textDecoration: "underline", textDecorationColor: "var(--border-default)" }}
+              >
+                {chip}
+              </button>
+            ) : (
+              <span>{chip}</span>
+            )}
+            {onRemove && (
+              <button type="button" onClick={() => onRemove(chip)} aria-label={t("workbench.deleteItem", "Xóa")} style={{ border: "none", background: "transparent", cursor: "pointer", padding: 0, fontSize: "11px", lineHeight: 1, color: "var(--text-muted)" }}>×</button>
+            )}
+          </span>
+        );
+      })}
     </div>
   );
 };
@@ -89,20 +132,78 @@ const ComposerSendButtonContent: React.FC<{ isProcessing: boolean; showStop: boo
   return <span data-testid="chat-composer-processing-spinner" style={{ width: "13px", height: "13px", borderRadius: "50%", border: "2px solid currentColor", borderTopColor: "transparent", display: "block", animation: "cowok-spin 0.8s linear infinite" }} />;
 };
 
+const QueueOrStopSendGroup: React.FC<{
+  stopLabel: string;
+  queueLabel: string;
+  sendButtonTestId: string;
+  onStop?: () => void;
+  onQueueSend?: () => void;
+}> = ({ stopLabel, queueLabel, sendButtonTestId, onStop, onQueueSend }) => (
+  <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
+    <button
+      type="button"
+      onClick={() => onStop?.()}
+      title={stopLabel}
+      aria-label={stopLabel}
+      data-testid="chat-composer-stop-btn"
+      style={{
+        width: "28px", height: "28px", minWidth: "28px", padding: 0, flexShrink: 0,
+        display: "flex", alignItems: "center", justifyContent: "center", borderRadius: "50%",
+        cursor: "pointer", transition: "all var(--duration-fast)",
+        backgroundColor: "var(--bg-subtle)", color: "var(--state-danger)", border: "1px solid var(--border-default)",
+      }}
+    >
+      <span data-testid="chat-composer-stop-icon" style={{ width: "9px", height: "9px", borderRadius: "2px", backgroundColor: "currentColor", display: "block" }} />
+    </button>
+    <button
+      type="button"
+      onClick={() => onQueueSend?.()}
+      title={queueLabel}
+      aria-label={queueLabel}
+      data-testid={sendButtonTestId}
+      data-state="queue"
+      className="cowok-btn-primary"
+      style={{
+        width: "28px", height: "28px", minWidth: "28px", padding: 0, flexShrink: 0,
+        display: "flex", alignItems: "center", justifyContent: "center", borderRadius: "50%",
+        cursor: "pointer", transition: "all var(--duration-fast)",
+        backgroundColor: "var(--action-primary)", color: "var(--action-primary-fg)", border: "none",
+      }}
+    >
+      <BrandIcon name="send" size={ICON_SEND_SIZE} strokeWidth={STROKE_DEFAULT} color="currentColor" />
+    </button>
+  </div>
+);
+
 const ComposerSendButton: React.FC<{
   isProcessing: boolean;
   isSendDisabled: boolean;
   sendButtonTestId: string;
   onSend: () => void;
+  onQueueSend?: () => void;
   onStop?: () => void;
-}> = ({ isProcessing, isSendDisabled, sendButtonTestId, onSend, onStop }) => {
+}> = ({ isProcessing, isSendDisabled, sendButtonTestId, onSend, onQueueSend, onStop }) => {
   const { t } = useTranslation();
   const [isStopHovered, setIsStopHovered] = useState(false);
-  const effectiveDisabled = !isProcessing && isSendDisabled;
-  const showStop = isProcessing && isStopHovered;
   const sendLabel = t("chat.sendPrompt", "Gửi chỉ thị (Enter)");
+  const queueLabel = t("chat.queueSendTooltip", "Xếp hàng gửi tiếp (Enter)");
   const stopLabel = t("chat.stopGenerating", "Dừng phản hồi");
   const processingLabel = t("chat.processingPrompt", "Agent đang xử lý... (Di chuột để dừng)");
+
+  if (isProcessing && !isSendDisabled && Boolean(onQueueSend)) {
+    return (
+      <QueueOrStopSendGroup
+        stopLabel={stopLabel}
+        queueLabel={queueLabel}
+        sendButtonTestId={sendButtonTestId}
+        onStop={onStop}
+        onQueueSend={onQueueSend}
+      />
+    );
+  }
+
+  const effectiveDisabled = !isProcessing && isSendDisabled;
+  const showStop = isProcessing && isStopHovered;
   const palette = getSendButtonPalette(isProcessing, showStop, effectiveDisabled);
   const titleText = isProcessing ? (showStop ? stopLabel : processingLabel) : sendLabel;
 
@@ -132,6 +233,106 @@ const ComposerSendButton: React.FC<{
   );
 };
 
+const ATTACH_MENU_STYLE: React.CSSProperties = {
+  position: "absolute",
+  bottom: "calc(100% + 6px)",
+  left: 0,
+  minWidth: "126px",
+  padding: "4px",
+  borderRadius: "var(--radius-sm)",
+  border: "1px solid var(--border-default)",
+  backgroundColor: "var(--bg-elevated)",
+  boxShadow: "var(--shadow-lg)",
+  display: "flex",
+  flexDirection: "column",
+  gap: "2px",
+  zIndex: ATTACH_MENU_Z_INDEX,
+};
+
+const ATTACH_MENU_ITEM_STYLE: React.CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: "8px",
+  padding: "6px 8px",
+  borderRadius: "var(--radius-xs)",
+  border: "none",
+  backgroundColor: "transparent",
+  color: "var(--text-primary)",
+  fontSize: "11.5px",
+  fontWeight: 500,
+  cursor: "pointer",
+  textAlign: "left",
+};
+
+function useAttachMenuDismiss(
+  open: boolean,
+  wrapRef: React.RefObject<HTMLDivElement | null>,
+  onClose: () => void
+): void {
+  useEffect(() => {
+    if (!open) return undefined;
+    const onMouseDown = (ev: MouseEvent) => { if (!wrapRef.current?.contains(ev.target as Node)) onClose(); };
+    const onKeyDown = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.stopPropagation(); onClose(); } };
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => { document.removeEventListener("mousedown", onMouseDown); document.removeEventListener("keydown", onKeyDown, true); };
+  }, [open, wrapRef, onClose]);
+}
+
+const AttachMenuDropdown: React.FC<{
+  prefix: string;
+  onAttachFiles?: () => void;
+  onAttachFolder?: () => void;
+  onClose: () => void;
+}> = ({ prefix, onAttachFiles, onAttachFolder, onClose }) => {
+  const { t } = useTranslation();
+  return (
+    <div role="menu" data-testid={`${prefix}-attach-menu`} style={ATTACH_MENU_STYLE}>
+      <button type="button" role="menuitem" data-testid={`${prefix}-attach-files-option`} onClick={() => { onClose(); onAttachFiles?.(); }} style={ATTACH_MENU_ITEM_STYLE}>
+        <BrandIcon name="file" size={ATTACH_OPTION_ICON_SIZE} color="var(--text-secondary)" />
+        <span>{t("chat.attachFilesOption", "Tệp")}</span>
+      </button>
+      <button type="button" role="menuitem" data-testid={`${prefix}-attach-folder-option`} onClick={() => { onClose(); onAttachFolder?.(); }} style={ATTACH_MENU_ITEM_STYLE}>
+        <BrandIcon name="folder" size={ATTACH_OPTION_ICON_SIZE} color="var(--text-secondary)" />
+        <span>{t("chat.attachFolderOption", "Thư mục")}</span>
+      </button>
+    </div>
+  );
+};
+
+const AttachContextMenuTrigger: React.FC<{
+  prefix: string;
+  attachTestId: string;
+  attachLabel: string;
+  onAttachFilesClick?: () => void;
+  onAttachFolderClick?: () => void;
+  onFallbackAttachClick?: () => void;
+}> = (p) => {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  useAttachMenuDismiss(open, wrapRef, () => setOpen(false));
+  const handleMainClick = () => {
+    if (p.onAttachFilesClick && p.onAttachFolderClick) { setOpen((prev) => !prev); return; }
+    p.onFallbackAttachClick?.();
+  };
+  return (
+    <div ref={wrapRef} style={{ position: "relative", display: "inline-flex" }}>
+      <button
+        type="button" data-testid={p.attachTestId} aria-expanded={p.onAttachFilesClick && p.onAttachFolderClick ? open : undefined}
+        onClick={handleMainClick} title={p.attachLabel} aria-label={p.attachLabel} className="cowok-btn-ghost"
+        style={{
+          width: "24px", height: "24px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center",
+          borderRadius: "var(--radius-xs)", border: "1px solid var(--border-subtle)",
+          backgroundColor: open ? "var(--bg-selected)" : "var(--bg-subtle)", color: "var(--text-secondary)", cursor: "pointer",
+        }}
+      >
+        <BrandIcon name="plus" size={ICON_PLUS_SIZE} strokeWidth={STROKE_DEFAULT} color="currentColor" />
+      </button>
+      {open && <AttachMenuDropdown prefix={p.prefix} onAttachFiles={p.onAttachFilesClick} onAttachFolder={p.onAttachFolderClick} onClose={() => setOpen(false)} />}
+    </div>
+  );
+};
+
 export const ComposerFooterBar: React.FC<{
   prefix: string;
   selectedModel: { id: string; label: string };
@@ -139,8 +340,11 @@ export const ComposerFooterBar: React.FC<{
   isSendDisabled: boolean;
   isProcessing?: boolean;
   onSend: () => void;
+  onQueueSend?: () => void;
   onStop?: () => void;
   onAttachClick?: () => void;
+  onAttachFilesClick?: () => void;
+  onAttachFolderClick?: () => void;
   onOpenSettings?: (tab?: "general" | "models" | "mcp" | "automations") => void;
   sendButtonTestId?: string;
   showNewDeliverableTrigger?: boolean;
@@ -149,14 +353,19 @@ export const ComposerFooterBar: React.FC<{
   onSelectDeliverableIntent?: (selection: DeliverableIntentSelection) => void;
 }> = (p) => {
   const { t } = useTranslation();
-  const attachLabel = t("chat.attachContext", "Đính kèm tệp hoặc vùng chọn");
+  const attachLabel = t("chat.attachContext", "Đính kèm tệp hoặc thư mục");
   const attachTestId = p.prefix === "chat-composer" ? "chat-composer-attach-btn" : `${p.prefix}-attach-btn`;
   return (
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingTop: "2px" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: "6px", position: "relative" }}>
-        <button type="button" data-testid={attachTestId} onClick={p.onAttachClick} title={attachLabel} aria-label={attachLabel} className="cowok-btn-ghost" style={{ width: "24px", height: "24px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-subtle)", color: "var(--text-secondary)", cursor: "pointer" }}>
-          <BrandIcon name="plus" size={ICON_PLUS_SIZE} strokeWidth={STROKE_DEFAULT} color="currentColor" />
-        </button>
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", paddingTop: "2px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: "6px", position: "relative", minWidth: 0, flex: 1 }}>
+        <AttachContextMenuTrigger
+          prefix={p.prefix}
+          attachTestId={attachTestId}
+          attachLabel={attachLabel}
+          onAttachFilesClick={p.onAttachFilesClick}
+          onAttachFolderClick={p.onAttachFolderClick}
+          onFallbackAttachClick={p.onAttachClick}
+        />
         {(p.showNewDeliverableTrigger ?? true) && (
           <NewDeliverableTrigger
             conversationMessageCount={p.conversationMessageCount ?? 0}
@@ -175,6 +384,7 @@ export const ComposerFooterBar: React.FC<{
         isSendDisabled={p.isSendDisabled}
         sendButtonTestId={p.sendButtonTestId ?? "chat-composer-send-btn"}
         onSend={p.onSend}
+        onQueueSend={p.onQueueSend}
         onStop={p.onStop}
       />
     </div>
@@ -194,6 +404,7 @@ export function ComposerTextareaField(opts: {
 }) {
   const { textareaRef, prefix, textareaTestId, inputValue, placeholder, isComposingRef, onInputChange, onPasteFiles, onSend } = opts;
   const inputFfId = prefix === "chat-composer" ? "chat-composer-input" : `${prefix}-input`;
+  useAutoExpandTextarea(textareaRef, inputValue);
   return (
     <textarea
       ref={textareaRef}
@@ -201,7 +412,8 @@ export function ComposerTextareaField(opts: {
       data-testid={textareaTestId ?? `${prefix}-textarea`}
       value={inputValue}
       onCompositionStart={() => { isComposingRef.current = true; }}
-      onCompositionEnd={() => { isComposingRef.current = false; }}
+      onCompositionEnd={(e) => { isComposingRef.current = false; syncTextareaHeight(e.currentTarget); }}
+      onInput={(e) => syncTextareaHeight(e.currentTarget)}
       onChange={(e) => { onInputChange(e.target.value); syncTextareaHeight(e.currentTarget); }}
       onPaste={(e) => {
         const files = Array.from(e.clipboardData?.files || []);

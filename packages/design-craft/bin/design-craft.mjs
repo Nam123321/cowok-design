@@ -8,6 +8,7 @@ import {
   BUILDER_TOOL_REGISTRY,
   deChartScaffold,
   deDeliverableCapsule,
+  deDesignSystemAudit,
   deDiagramScaffold,
   dePhaseRouter,
   verifySessionReceipts,
@@ -732,15 +733,15 @@ export async function runDoctorCommand(options = {}) {
     try {
       const idx = JSON.parse(fs.readFileSync(lessonsIndexPath, "utf8"));
       lessonsIndexCount = Array.isArray(idx.lessons) ? idx.lessons.length : 0;
-      if (lessonsIndexCount < 23) {
-        errors.push(`lessons/index.json lists ${lessonsIndexCount} lessons, expected 23`);
+      if (lessonsIndexCount < 24) {
+        errors.push(`lessons/index.json lists ${lessonsIndexCount} lessons, expected 24`);
       }
     } catch (err) {
       errors.push(`Invalid lessons/index.json: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  if (lessonFiles.length < 23) {
-    errors.push(`Expected 23 lesson markdown files in ${lessonsDir}, found ${lessonFiles.length}`);
+  if (lessonFiles.length < 24) {
+    errors.push(`Expected 24 lesson markdown files in ${lessonsDir}, found ${lessonFiles.length}`);
   }
 
   const agentsDir = path.join(assetDir, "agents");
@@ -810,7 +811,7 @@ export async function runDoctorCommand(options = {}) {
     targetDir,
     assetDir,
     skills: { count: skillSlugs.length, expected: 24, slugs: skillSlugs },
-    lessons: { count: lessonFiles.length, indexCount: lessonsIndexCount, expected: 23 },
+    lessons: { count: lessonFiles.length, indexCount: lessonsIndexCount, expected: 24 },
     agents: { count: agentFiles.length, expected: 6, files: agentFiles },
     mcpStdio,
     foreignCollisions,
@@ -1287,13 +1288,15 @@ async function main() {
       process.stderr.write(`Unknown tool '${toolName ?? ""}'\n`);
       process.exit(1);
     }
-    const input = flags.input ? JSON.parse(String(flags.input)) : {};
+    const parsedInput = flags.input ? JSON.parse(String(flags.input)) : {};
+    const input = parsedInput && typeof parsedInput === "object" && !Array.isArray(parsedInput) ? parsedInput : {};
     const result = allTools[toolName](input, { rootDir: flags.root ?? process.cwd(), env: process.env });
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     return;
   }
   if (command === "detect-3d") {
-    const input = flags.input ? JSON.parse(String(flags.input)) : {};
+    const parsedInput = flags.input ? JSON.parse(String(flags.input)) : {};
+    const input = parsedInput && typeof parsedInput === "object" && !Array.isArray(parsedInput) ? parsedInput : {};
     const result = detect3dAndRuntime(
       {
         ...input,
@@ -1346,7 +1349,8 @@ async function main() {
   }
   if (command === "design-loop") {
     const rootDir = flags.root ?? process.cwd();
-    const input = flags.input ? JSON.parse(String(flags.input)) : {};
+    const parsedInput = flags.input ? JSON.parse(String(flags.input)) : {};
+    const input = parsedInput && typeof parsedInput === "object" && !Array.isArray(parsedInput) ? parsedInput : {};
     const result = deDesignLoop(
       {
         ...input,
@@ -1363,7 +1367,8 @@ async function main() {
   }
   if (command === "chart-scaffold") {
     const rootDir = flags.root ?? process.cwd();
-    const input = flags.input ? JSON.parse(String(flags.input)) : {};
+    const parsedInput = flags.input ? JSON.parse(String(flags.input)) : {};
+    const input = parsedInput && typeof parsedInput === "object" && !Array.isArray(parsedInput) ? parsedInput : {};
     const result = deChartScaffold(
       {
         ...input,
@@ -1381,7 +1386,8 @@ async function main() {
   }
   if (command === "diagram-scaffold") {
     const rootDir = flags.root ?? process.cwd();
-    const input = flags.input ? JSON.parse(String(flags.input)) : {};
+    const parsedInput = flags.input ? JSON.parse(String(flags.input)) : {};
+    const input = parsedInput && typeof parsedInput === "object" && !Array.isArray(parsedInput) ? parsedInput : {};
     const result = deDiagramScaffold(
       {
         ...input,
@@ -1395,7 +1401,20 @@ async function main() {
     process.stdout.write(`${flags.html ? result.html : JSON.stringify(result, null, 2)}\n`);
     return;
   }
-  process.stderr.write("Usage: design-craft <install|doctor|orchestrate|audit-run|run|new-deliverable|--new-deliverable|detect-3d|serve-preview|prep-media|design-loop|chart-scaffold|diagram-scaffold|mcp|list-tools|feedback> [options]\n");
+  if (command === "design-system-audit") {
+    const rootDir = flags.root ?? process.cwd();
+    const result = deDesignSystemAudit(
+      {
+        slug: String(flags.slug ?? ""),
+        ...(flags.html ? { html: String(flags.html) } : {}),
+        ...(flags["html-path"] ? { htmlPath: String(flags["html-path"]) } : {}),
+      },
+      { rootDir, env: process.env }
+    );
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return;
+  }
+  process.stderr.write("Usage: design-craft <install|doctor|orchestrate|audit-run|run|new-deliverable|--new-deliverable|detect-3d|serve-preview|prep-media|design-loop|chart-scaffold|diagram-scaffold|design-system-audit|mcp|list-tools|feedback> [options]\n");
   process.exit(1);
 }
 

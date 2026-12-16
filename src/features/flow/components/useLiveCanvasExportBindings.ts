@@ -73,7 +73,7 @@ export function useLiveCanvasExportBindings(
   const activeSlide = s.vp.slides[s.vp.activeSlideIndex];
   const selectedNode = (props.nodes ?? []).find((n) => n.id === props.selectedNodeId) ?? null;
   const activeScreenData = useMemo(() => resolveScreenPreviewData(selectedNode, props.selectedNodeId), [props.selectedNodeId, selectedNode]);
-  const targetKey = isSlideLens ? `${s.nav.activeTab.id}::slide-cms::${activeSlide.id}` : `${s.nav.activeTab.id}::userflow::${props.selectedNodeId ?? "default"}::screen`;
+  const targetKey = isSlideLens ? `${s.nav.activeTab.id}::slide-cms::${activeSlide?.id ?? "slide-0"}` : `${s.nav.activeTab.id}::userflow::${props.selectedNodeId ?? "default"}::screen`;
   const resolvedCustomHtml = useMemo(
     () => resolveCustomHtmlForTarget(s.vp.customHtmlByTarget, s.nav.activeTab.id, targetKey, s.vp.htmlCodeText),
     [s.nav.activeTab.id, s.vp.customHtmlByTarget, s.vp.htmlCodeText, targetKey]
@@ -83,7 +83,10 @@ export function useLiveCanvasExportBindings(
     : resolvedCustomHtml;
   const livePreviewHtml = useRawPreviewHtml({ structureLens: isSlideLens ? "slide-cms" : "userflow", activeSlide, activeScreenData }, s.vp.activeSubState, effectiveCustomHtml);
   const exportBundleHtml = useExportBundleHtml({ isSlideLens, livePreviewHtml, slides: s.vp.slides, activeSlideId: activeSlide?.id, activeTabId: s.nav.activeTab.id, effectiveCustomHtml, customHtmlByTarget: s.vp.customHtmlByTarget });
-  const resolvedProjectTitle = [props.projectTitle, isSlideLens ? activeSlide.headline : selectedNode?.title, s.nav.activeTab.title].find((v) => Boolean(v?.trim()))!.trim();
+  const resolvedProjectTitle = (
+    [props.projectTitle, isSlideLens ? activeSlide?.headline : selectedNode?.title, s.nav.activeTab.title, "Cowok Project"].find((v) => Boolean(v?.trim())) ??
+    "Cowok Project"
+  ).trim();
   const handleNavigatePluginInstall = useCallback((installAction: string) => {
     const navigate = props.onNavigatePluginInstall ?? ((action: string) => window.location.assign(buildSafePluginInstallUrl(action, props.projectId)));
     navigate(installAction);

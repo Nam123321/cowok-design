@@ -4216,6 +4216,88 @@ pub async fn handle_select_tournament_variant(
                     memory_event_ids.push(borrow_event_id);
                 }
 
+                // Also sync committed Tournament HTML into screen_artifact_patches so canvas reload & Offline HTML export reflect the committed winner.
+                if !merged_html.trim().is_empty() {
+                    let proj_tenant_opt: Option<String> = tx
+                        .query_row(
+                            "SELECT tenant_id FROM projects WHERE id = ?1 LIMIT 1",
+                            params![project_id],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    let has_patches_table: bool = tx
+                        .query_row(
+                            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'screen_artifact_patches'",
+                            [],
+                            |_| Ok(()),
+                        )
+                        .optional()?
+                        .is_some();
+                    if let (Some(proj_tenant), true) = (proj_tenant_opt, has_patches_table) {
+                        let existing_screen: Option<(String, i64, String)> = tx
+                            .query_row(
+                                "SELECT screen_id, ast_revision, result_artifact_sha
+                                 FROM screen_artifact_patches
+                                 WHERE tenant_id = ?1 AND project_id = ?2
+                                 ORDER BY created_at DESC, ast_revision DESC
+                                 LIMIT 1",
+                                params![proj_tenant, project_id],
+                                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                            )
+                            .optional()?;
+                        let (target_screen_id, base_rev, base_sha) = match existing_screen {
+                            Some((sid, rev, sha)) => (sid, rev, sha),
+                            None => {
+                                let primary_sk: Option<String> = tx
+                                    .query_row(
+                                        "SELECT screen_key FROM flow_nodes
+                                         WHERE project_id = ?1 AND tenant_id = ?2
+                                           AND node_type != 'condition'
+                                           AND screen_key NOT LIKE 'fmea-%'
+                                         ORDER BY CASE WHEN lower(screen_key) LIKE '%studio%' THEN 0 ELSE 1 END, pos_x ASC, pos_y ASC
+                                         LIMIT 1",
+                                        params![project_id, proj_tenant],
+                                        |r| r.get(0),
+                                    )
+                                    .optional()
+                                    .ok()
+                                    .flatten();
+                                (
+                                    primary_sk.unwrap_or_else(|| "default".to_string()),
+                                    0,
+                                    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string(),
+                                )
+                            }
+                        };
+                        let patch_payload = serde_json::json!({
+                            "tournamentCommit": true,
+                            "runId": run_id,
+                            "winningVariantId": winning_variant_id,
+                        })
+                        .to_string();
+                        tx.execute(
+                            "INSERT INTO screen_artifact_patches (
+                                id, tenant_id, project_id, screen_id, ast_revision, base_artifact_sha,
+                                result_artifact_sha, ff_id, op_kind, apply_tier, reconciled_ff_ids,
+                                payload_json, html_snapshot, locked_rule_json, created_at
+                             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'stage-root', 'TOKEN_SWAP', 'INSTANT_UNDO', ?8, ?9, ?10, NULL, ?11)",
+                            params![
+                                Uuid::new_v4().to_string(),
+                                proj_tenant,
+                                project_id,
+                                target_screen_id,
+                                base_rev + 1,
+                                base_sha,
+                                merged_sha256,
+                                reconciled_total_ff_ids as i64,
+                                patch_payload,
+                                merged_html,
+                                now_ms,
+                            ],
+                        )?;
+                    }
+                }
+
                 Ok(Ok(SelectTournamentVariantData {
                     run_id,
                     project_id,
@@ -4278,6 +4360,314 @@ pub async fn handle_select_tournament_variant(
                 request_id,
             )
         }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetTournamentRunDetailQuery {
+    pub project_id: String,
+}
+
+fn parse_design_axis_slug(raw: &str, fallback_idx: usize) -> DesignAxis {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "INFORMATION_DENSITY" => DesignAxis::InformationDensity,
+        "NAVIGATION_TOPOLOGY" => DesignAxis::NavigationTopology,
+        "VISUAL_METAPHOR" => DesignAxis::VisualMetaphor,
+        "INTERACTION_RHYTHM" => DesignAxis::InteractionRhythm,
+        _ => DesignAxis::ALL
+            .get(fallback_idx % DesignAxis::ALL.len())
+            .copied()
+            .unwrap_or(DesignAxis::InformationDensity),
+    }
+}
+
+fn read_persisted_variant_html(
+    workspace_root: &Path,
+    run_id: &str,
+    variant_id: &str,
+) -> Result<String, ArtifactIoError> {
+    match read_variant_html(workspace_root, run_id, variant_id) {
+        Ok(html) => Ok(html),
+        Err(ArtifactIoError::NotFound(_)) => {
+            let file_name = format!("{variant_id}.html");
+            let archive_path = resolve_artifact_path_strict(
+                workspace_root,
+                &["variants", "_archive", run_id, &file_name],
+            )?;
+            read_file_nofollow(&archive_path)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// `GET /api/v1/tournament/runs/:run_id?projectId=...`
+pub async fn handle_get_tournament_run_detail(
+    State(state): State<DaemonAppState>,
+    headers: HeaderMap,
+    flow_principal: Option<Extension<FlowPrincipal>>,
+    legacy_ingress: Option<Extension<VerifiedLegacyIngress>>,
+    axum::extract::Path(run_id_raw): axum::extract::Path<String>,
+    Query(query): Query<GetTournamentRunDetailQuery>,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let (principal, is_superadmin) =
+        match extract_principal_strict(&headers, flow_principal, legacy_ingress, &request_id) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
+    let run_id = run_id_raw.trim().to_string();
+    if !is_safe_tournament_id(&run_id) {
+        return json_err(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            "runId must be a valid identifier",
+            Some("runId"),
+            None,
+            request_id,
+        );
+    }
+
+    let (_tenant, workspace_root) = match resolve_tenant_project_workspace(
+        &state,
+        &principal,
+        is_superadmin,
+        &query.project_id,
+        &request_id,
+    ) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+
+    let project_id = query.project_id.trim().to_string();
+    let pool = state.registry.pool().clone();
+    let project_id_q = project_id.clone();
+    let run_id_q = run_id.clone();
+
+    let detail_join = tokio::task::spawn_blocking(move || -> Result<StartTournamentData, Response> {
+        let conn = pool.connection().map_err(|e| {
+            json_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "STORAGE_ERROR",
+                format!("Database connection error: {e}"),
+                None,
+                None,
+                request_id.clone(),
+            )
+        })?;
+        ensure_v31_tables(&conn).map_err(|e| {
+            json_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "STORAGE_ERROR",
+                format!("Failed to initialize V31 tables: {e}"),
+                None,
+                None,
+                request_id.clone(),
+            )
+        })?;
+
+        let run_row: Option<(String, Option<String>, i64, i64)> = conn
+            .query_row(
+                "SELECT axes_json, winning_variant_id, generation_epoch, created_at
+                 FROM tournament_runs
+                 WHERE id = ?1 AND project_id = ?2",
+                params![run_id_q, project_id_q],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()
+            .map_err(|e| {
+                json_err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "STORAGE_ERROR",
+                    format!("Failed querying tournament run: {e}"),
+                    None,
+                    None,
+                    request_id.clone(),
+                )
+            })?;
+
+        let Some((axes_json, winning_variant_id, stored_epoch, created_at)) = run_row else {
+            return Err(json_err(
+                StatusCode::NOT_FOUND,
+                "TOURNAMENT_RUN_NOT_FOUND",
+                format!("Tournament run '{run_id_q}' not found in project"),
+                Some("runId"),
+                None,
+                request_id.clone(),
+            ));
+        };
+
+        let raw_axes: Vec<String> = serde_json::from_str(&axes_json).unwrap_or_default();
+        let axes: Vec<DesignAxis> = if raw_axes.len() >= 2 {
+            raw_axes
+                .iter()
+                .enumerate()
+                .take(4)
+                .map(|(i, s)| parse_design_axis_slug(s, i))
+                .collect()
+        } else {
+            DesignAxis::ALL.to_vec()
+        };
+
+        let mut vstmt = conn
+            .prepare(
+                "SELECT id, axis_profile, artifact_sha256, ast_similarity, clone_distance_passed, rubric_verdict, archived
+                 FROM tournament_variants
+                 WHERE run_id = ?1
+                 ORDER BY rowid ASC",
+            )
+            .map_err(|e| {
+                json_err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "STORAGE_ERROR",
+                    format!("Failed preparing tournament variants query: {e}"),
+                    None,
+                    None,
+                    request_id.clone(),
+                )
+            })?;
+        type RawTournamentVariantRow = (String, String, String, f64, i64, Option<String>, i64);
+        let raw_variants: Vec<RawTournamentVariantRow> = vstmt
+            .query_map(params![run_id_q], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            })
+            .and_then(|iter| iter.collect())
+            .map_err(|e| {
+                json_err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "STORAGE_ERROR",
+                    format!("Failed decoding tournament variants: {e}"),
+                    None,
+                    None,
+                    request_id.clone(),
+                )
+            })?;
+
+        if raw_variants.len() < 2 {
+            return Err(json_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INSUFFICIENT_TOURNAMENT_VARIANTS",
+                "Persisted tournament run contains fewer than 2 variants",
+                Some("runId"),
+                None,
+                request_id.clone(),
+            ));
+        }
+
+        let mut variants = Vec::with_capacity(raw_variants.len().min(4));
+        for (idx, (vid, axis_profile, artifact_sha256, ast_similarity, passed_i, verdict_opt, archived_i)) in
+            raw_variants.into_iter().take(4).enumerate()
+        {
+            let html = match read_persisted_variant_html(&workspace_root, &run_id_q, &vid) {
+                Ok(h) if !h.trim().is_empty() => h,
+                Ok(_) => {
+                    return Err(map_artifact_io_err(
+                        ArtifactIoError::NotFound(format!("Variant '{vid}' HTML artifact is empty")),
+                        &request_id,
+                    ));
+                }
+                Err(err) => return Err(map_artifact_io_err(err, &request_id)),
+            };
+            let axis = axes
+                .get(idx)
+                .copied()
+                .unwrap_or_else(|| parse_design_axis_slug(&axis_profile, idx));
+            let display_label = BLIND_OPTION_LABELS
+                .get(idx)
+                .copied()
+                .unwrap_or("Option")
+                .to_string();
+            let verdict = verdict_opt.unwrap_or_else(|| "CONTENDER".to_string());
+            let is_rec = verdict == "RECOMMENDED_BLIND_WINNER"
+                || winning_variant_id.as_deref() == Some(vid.as_str());
+            let qc_audit = Some(audit_variant_html_qc(&html, 1, false));
+            variants.push(bot_fleet::design_tournament::GeneratedVariant {
+                id: vid,
+                display_label,
+                axis,
+                axis_profile,
+                leased_path: format!(".cowok-design/tournaments/{run_id_q}/{}.html", BLIND_OPTION_LABELS.get(idx).copied().unwrap_or("Option")),
+                html,
+                artifact_sha256,
+                ast_similarity: ast_similarity.clamp(0.0, 1.0),
+                clone_distance_passed: passed_i != 0,
+                low_diversity_warning: passed_i == 0,
+                reroll_attempts: 0,
+                rubric_verdict: verdict,
+                rubric_wins: if is_rec { variants.capacity().saturating_sub(1).max(1) } else { 0 },
+                de_score_bps: qc_audit.as_ref().map(|q| (q.score as u32) * 100).unwrap_or(8_000),
+                elapsed_ms: 0,
+                archived: archived_i != 0,
+                qc_audit,
+                creative_lane: None,
+                brief_anchor_passed: Some(true),
+                generation_source: Some("persisted_run_reopen".to_string()),
+            });
+        }
+
+        let rec = variants
+            .iter()
+            .find(|v| v.rubric_verdict == "RECOMMENDED_BLIND_WINNER")
+            .or_else(|| {
+                winning_variant_id
+                    .as_deref()
+                    .and_then(|wid| variants.iter().find(|v| v.id == wid))
+            })
+            .unwrap_or(&variants[0]);
+        let rubric_summary = bot_fleet::design_tournament::BlindRubricSummary {
+            recommended_variant_id: rec.id.clone(),
+            recommended_display_label: rec.display_label.clone(),
+            all_pairs_swap_consistent: true,
+            pairwise_comparisons: Vec::new(),
+        };
+        let low_diversity_warning = variants.iter().any(|v| v.low_diversity_warning);
+        let next_epoch = if winning_variant_id.is_some() {
+            stored_epoch.max(1).saturating_add(1)
+        } else {
+            stored_epoch.max(1)
+        };
+
+        Ok(StartTournamentData {
+            run_id: run_id_q,
+            project_id: project_id_q,
+            prompt: format!("Reopened tournament run ({} variants)", variants.len()),
+            axes,
+            generation_epoch: next_epoch,
+            budget_ms: MAX_TOURNAMENT_BUDGET_MS,
+            elapsed_ms: 0,
+            degraded_min_variants: false,
+            timed_out_axes: Vec::new(),
+            low_diversity_warning,
+            variants,
+            rubric_summary,
+            generation_mode: Some("hybrid".to_string()),
+            genui_level_target: None,
+            include_diagram_pack: false,
+            axis_genui_directive: None,
+            created_at,
+        })
+    })
+    .await;
+
+    match detail_join {
+        Ok(Ok(data)) => json_ok(data, extract_request_id(&headers)),
+        Ok(Err(resp)) => resp,
+        Err(join_err) => json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            format!("Get tournament run detail failed: {join_err}"),
+            None,
+            None,
+            extract_request_id(&headers),
+        ),
     }
 }
 
@@ -5817,6 +6207,10 @@ pub fn design_tournament_router() -> Router<DaemonAppState> {
             post(handle_select_tournament_variant),
         )
         .route("/api/v1/tournament/runs", get(handle_list_tournament_runs))
+        .route(
+            "/api/v1/tournament/runs/:run_id",
+            get(handle_get_tournament_run_detail),
+        )
         .route("/api/v1/crystallize", post(handle_crystallize))
         .route("/api/v1/advisor/evolve", post(handle_advisor_evolve))
         .route(

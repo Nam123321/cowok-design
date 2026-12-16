@@ -8,7 +8,13 @@ import {
   SetDefaultIdeSchema,
 } from "./validations/github-ide-integration";
 import {
+  AccountSignInInputSchema,
+  AccountSignOutInputSchema,
+  AccountUpdateProfileInputSchema,
+} from "./validations/account";
+import {
   ProbeCliInputSchema,
+  UpdateVaultKeyStatusInputSchema,
   UpsertAgentSettingInputSchema,
   UpsertMcpServerInputSchema,
   UpsertVaultKeyInputSchema,
@@ -34,6 +40,7 @@ import { CHAT_VAULT_ROUTES } from "./vite-bff-chat-vault-routes";
 import { WAVE_D_ROUTES } from "./vite-bff-wave-d-routes";
 import * as doctorRoute from "../app/api/doctor/route";
 import * as snapshotRoute from "../app/api/projects/[id]/flow/snapshot/route";
+import * as portalsRoute from "../app/api/projects/[id]/flow/portals/route";
 import * as nodesRoute from "../app/api/projects/[id]/flow/nodes/route";
 import * as positionsRoute from "../app/api/projects/[id]/flow/nodes/positions/route";
 import * as singleNodeRoute from "../app/api/projects/[id]/flow/nodes/[nodeId]/route";
@@ -65,6 +72,8 @@ import * as ephemeralToolsExecuteRoute from "../app/api/v1/plugins/ephemeral-too
 import * as learnLedgerRoute from "../app/api/v1/learn/ledger/route";
 import * as botFleetExecuteRoute from "../app/api/v1/bot-fleet/execute/route";
 import * as botFleetProvidersStatusRoute from "../app/api/v1/bot-fleet/providers/status/route";
+import * as botFleetStreamRoute from "../app/api/v1/bot-fleet/stream/route";
+import * as botFleetSteerRoute from "../app/api/v1/bot-fleet/steer/route";
 import * as reaIngestRoute from "../app/api/v1/rea/ingest/route";
 import * as reaSearchRoute from "../app/api/v1/rea/search/route";
 import * as reaCatalogRoute from "../app/api/v1/rea/catalog/route";
@@ -174,7 +183,13 @@ const ROUTE_TABLE: RouteEntry[] = [
   proxyRoute("POST", /^\/api\/doctor\/verify-key$/, () => "/api/v1/doctor/verify-key", VerifyProviderKeyInputSchema),
   proxyRoute("GET", /^\/api\/vault\/keys$/, () => "/api/v1/vault/keys"),
   proxyRoute("POST", /^\/api\/vault\/keys$/, () => "/api/v1/vault/keys", UpsertVaultKeyInputSchema),
+  proxyRoute("PATCH", /^\/api\/vault\/keys\/([^/]+)$/, (m) => `/api/v1/vault/keys/${safeEncodeSegment(m[1])}`, UpdateVaultKeyStatusInputSchema),
   proxyRoute("DELETE", /^\/api\/vault\/keys\/([^/]+)$/, (m) => `/api/v1/vault/keys/${safeEncodeSegment(m[1])}`),
+  proxyRoute("GET", /^\/api\/account\/me$/, () => "/api/v1/account/me"),
+  proxyRoute("PATCH", /^\/api\/account\/me$/, () => "/api/v1/account/me", AccountUpdateProfileInputSchema),
+  proxyRoute("DELETE", /^\/api\/account\/me$/, () => "/api/v1/account/me"),
+  proxyRoute("POST", /^\/api\/account\/sign-in$/, () => "/api/v1/account/sign-in", AccountSignInInputSchema),
+  proxyRoute("POST", /^\/api\/account\/sign-out$/, () => "/api/v1/account/sign-out", AccountSignOutInputSchema),
   proxyRoute("PUT", /^\/api\/settings\/vault$/, () => "/api/v1/settings/vault", VaultConfigInputSchema),
   proxyRoute("GET", /^\/api\/agent-settings$/, () => "/api/v1/agent-settings"),
   proxyRoute("PUT", /^\/api\/agent-settings$/, () => "/api/v1/agent-settings", UpsertAgentSettingInputSchema),
@@ -202,6 +217,7 @@ const ROUTE_TABLE: RouteEntry[] = [
   { method: "DELETE", pattern: /^\/api\/projects\/([^/]+)\/specs\/([^/]+)$/, extractParams: (m) => ({ id: m[1], spec_key: safeDecodeSegment(m[2]) }), resolveHandler: () => singleSpecRoute.DELETE },
 
   { method: "GET", pattern: /^\/api\/projects\/([^/]+)\/flow\/snapshot$/, extractParams: idOnly, resolveHandler: () => snapshotRoute.GET },
+  { method: "POST", pattern: /^\/api\/projects\/([^/]+)\/flow\/portals$/, extractParams: idOnly, resolveHandler: () => portalsRoute.POST },
   { method: "GET", pattern: /^\/api\/projects\/([^/]+)\/flow\/nodes$/, extractParams: idOnly, resolveHandler: () => nodesRoute.GET },
   { method: "POST", pattern: /^\/api\/projects\/([^/]+)\/flow\/nodes$/, extractParams: idOnly, resolveHandler: () => nodesRoute.POST },
   { method: "PATCH", pattern: /^\/api\/projects\/([^/]+)\/flow\/nodes\/positions$/, extractParams: idOnly, resolveHandler: () => positionsRoute.PATCH },
@@ -269,6 +285,9 @@ const ROUTE_TABLE: RouteEntry[] = [
   { method: "POST", pattern: /^\/api\/learn\/ledger$/, extractParams: noParams, resolveHandler: () => learnLedgerRoute.POST },
   { method: "POST", pattern: /^\/api\/bot-fleet\/execute$/, extractParams: noParams, resolveHandler: () => botFleetExecuteRoute.POST },
   { method: "GET", pattern: /^\/api\/bot-fleet\/providers\/status$/, extractParams: noParams, resolveHandler: () => botFleetProvidersStatusRoute.GET },
+  { method: "GET", pattern: /^\/api\/bot-fleet\/stream$/, extractParams: noParams, resolveHandler: () => botFleetStreamRoute.GET },
+  { method: "POST", pattern: /^\/api\/bot-fleet\/steer$/, extractParams: noParams, resolveHandler: () => botFleetSteerRoute.POST },
+  { method: "DELETE", pattern: /^\/api\/bot-fleet\/steer$/, extractParams: noParams, resolveHandler: () => botFleetSteerRoute.DELETE },
   { method: "POST", pattern: /^\/api\/rea\/ingest$/, extractParams: noParams, resolveHandler: () => reaIngestRoute.POST },
   { method: "GET", pattern: /^\/api\/rea\/search$/, extractParams: noParams, resolveHandler: () => reaSearchRoute.GET },
   { method: "GET", pattern: /^\/api\/rea\/catalog$/, extractParams: noParams, resolveHandler: () => reaCatalogRoute.GET },

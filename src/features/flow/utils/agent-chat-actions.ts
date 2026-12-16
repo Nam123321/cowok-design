@@ -3,6 +3,7 @@
 import { apiBotFleet, BotFleetApiError } from "@/api/bot-fleet";
 import { apiChangeProposal } from "@/api/change-proposal";
 import { apiHarnessDaemon } from "@/api/harness-daemon";
+import { MAX_PROMPT_LENGTH } from "@/lib/validations/sdi";
 import { apiSdiEngine } from "@/api/sdi-engine";
 import { apiVersionSnapshot } from "@/api/version-snapshot";
 import { buildUiChangeProposalInput, notifyProposalsChanged } from "@/features/proposals/utils/proposal-events";
@@ -320,13 +321,16 @@ async function tryExecuteProjectBotFleet(params: SendSdiCompileParams): Promise<
 }
 
 export async function sendSdiCompile(params: SendSdiCompileParams): Promise<void> {
+  const sdiPrompt = params.sentPrompt.trim().slice(0, MAX_PROMPT_LENGTH);
+  let compiledStatus: "clarifying" | "ready" | "executed" | null = null;
   try {
     const intent = await apiSdiEngine.compileIntent(
       params.projectId,
-      { rawPrompt: params.sentPrompt, targetNodeId: params.primaryNodeId },
+      { rawPrompt: sdiPrompt, targetNodeId: params.primaryNodeId },
       { signal: params.signal }
     );
     if (params.signal?.aborted) return;
+    compiledStatus = intent.status;
     const now = Date.now();
     const sdiClarification =
       intent.status === "clarifying" && intent.clarificationVariants?.length
@@ -351,24 +355,30 @@ export async function sendSdiCompile(params: SendSdiCompileParams): Promise<void
       });
     }
     await createUiProposalIfUuid(params);
-    if (params.signal?.aborted) return;
-    if (intent.status !== "clarifying" && UUID_RE.test(params.projectId)) {
-      await tryExecuteProjectBotFleet(params);
-    }
   } catch (err) {
     if ((err as Error)?.name === "AbortError" || params.signal?.aborted) {
       return;
     }
-    const now = Date.now();
-    const errText = err instanceof Error ? err.message : params.t("chat.daemonConnectError", "Không thể kết nối Rust daemon");
-    sharedChatStore.appendMessage(params.targetKey, {
-      id: `msg-err-${now}`,
-      sender: "agent",
-      createdAtMs: now,
-      timestamp: params.formatTime(now),
-      nodeId: params.primaryNodeId,
-      text: `${params.t("chat.daemonSyncError", "Lỗi đồng bộ SDI daemon")}: ${errText}`,
-    });
+    if (!UUID_RE.test(params.projectId)) {
+      const now = Date.now();
+      const errText = err instanceof Error ? err.message : params.t("chat.daemonConnectError", "Không thể kết nối Rust daemon");
+      sharedChatStore.appendMessage(params.targetKey, {
+        id: `msg-err-${now}`,
+        sender: "agent",
+        createdAtMs: now,
+        timestamp: params.formatTime(now),
+        nodeId: params.primaryNodeId,
+        text: `${params.t("chat.daemonSyncError", "Lỗi đồng bộ SDI daemon")}: ${errText}`,
+      });
+      return;
+    }
+    if (typeof console !== "undefined") {
+      console.warn("[agent-chat-actions] SDI compile warning; continuing to Bot Fleet:", err);
+    }
+  }
+  if (params.signal?.aborted) return;
+  if (compiledStatus !== "clarifying" && UUID_RE.test(params.projectId)) {
+    await tryExecuteProjectBotFleet(params);
   }
 }
 
@@ -405,7 +415,11 @@ export function composePromptWithAttachments(
   const trimmed = inputValue.trim();
   const chipsSummary = attachmentChips.join(", ");
   const snippetBlocks = attachmentChips
-    .map((chip) => (attachmentSnippets?.[chip] ? `${chip}\n${attachmentSnippets[chip]}` : ""))
+    .map((chip) => {
+      const snip = attachmentSnippets?.[chip];
+      if (!snip || snip.startsWith("__COWOK_IMAGE_DATA_URL__:")) return "";
+      return `${chip}\n${snip}`;
+    })
     .filter(Boolean);
   const displayMessage = joinPromptParts(trimmed, chipsSummary, "\n", fallbackText || "");
   const attachmentPayload = snippetBlocks.length > 0 ? snippetBlocks.join("\n\n") : chipsSummary;

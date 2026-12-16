@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Locator, type Page, type Response as PwResponse } from "@playwright/test";
+import { ensureLiveUserflowScreenOnStage } from "./helpers/workbench-tabs";
 
 const EVIDENCE_DIR = path.resolve(
   "_iwish-output/3. Development/1. Epic & Story/VS-04. agentskills.io Plugin Ecosystem, Design-Only REA Forge & JEV — TypeSafe/Epic-17/Story-17.3/qa/evidence/exhaustive"
@@ -607,15 +608,13 @@ test.describe("Story 17.3 Exhaustive Live Browser QA", () => {
       ["S17.3-01"],
       async (clicks, shots) => {
         try {
-          if (!(await page.getByTestId("stage-skin-popover").isVisible().catch(() => false))) {
-            await page.getByTestId("stage-skin-toggle-btn").click();
-            await expect(page.getByTestId("stage-skin-popover")).toBeVisible({ timeout: 5000 });
-          }
+          await page.getByTestId("lens-lifecycle-btn").click();
+          await page.getByTestId("lifecycle-stage-sketch").click();
           await clickAndLog(
             clicks,
             "Open 9 Living Specs Drawer",
-            "[data-testid='open-hidden-specs-btn']",
-            page.getByTestId("open-hidden-specs-btn"),
+            "[data-testid='lifecycle-open-specs-btn']",
+            page.getByTestId("lifecycle-open-specs-btn"),
             "hidden-spec-drawer opens",
             {
               verify: async () => {
@@ -679,17 +678,19 @@ test.describe("Story 17.3 Exhaustive Live Browser QA", () => {
             "Returned to workbench"
           );
 
-          // Brand Visual Studio
-          if (!(await page.getByTestId("stage-skin-popover").isVisible().catch(() => false))) {
-            await page.getByTestId("stage-skin-toggle-btn").click();
-            await expect(page.getByTestId("stage-skin-popover")).toBeVisible({ timeout: 5000 });
+          // Brand Visual Studio via Left Tab 1 Style stage
+          await page.getByTestId("lens-lifecycle-btn").click();
+          await page.getByTestId("lifecycle-stage-style").click();
+          const gapPreviewBtn173 = page.getByTestId("lifecycle-gap-preview-anyway-btn");
+          if (await gapPreviewBtn173.isVisible({ timeout: 2500 }).catch(() => false)) {
+            await gapPreviewBtn173.click();
           }
-          if (await page.getByTestId("open-brand-studio-btn").isVisible().catch(() => false)) {
+          if (await page.getByTestId("lifecycle-open-brand-btn").isVisible().catch(() => false)) {
             await clickAndLog(
               clicks,
               "Open Brand Visual Studio Modal",
-              "[data-testid='open-brand-studio-btn']",
-              page.getByTestId("open-brand-studio-btn"),
+              "[data-testid='lifecycle-open-brand-btn']",
+              page.getByTestId("lifecycle-open-brand-btn"),
               "brand-visual-studio-modal opens",
               {
                 verify: async () => {
@@ -763,6 +764,7 @@ test.describe("Story 17.3 Exhaustive Live Browser QA", () => {
       "Version History Drawer, Waiver Timeline & Export Bundle Modal",
       ["S17.3-01"],
       async (clicks, shots) => {
+        await ensureLiveUserflowScreenOnStage(page);
         await clickAndLog(
           clicks,
           "Open Stage Toolbar Overflow Menu",
@@ -881,34 +883,25 @@ test.describe("Story 17.3 Exhaustive Live Browser QA", () => {
           page.getByTestId("workbench-top-nav").locator("[data-testid='contextual-stage-toolbar'][data-toolbar-variant='inline']")
         ).toBeVisible();
 
-        if (await page.getByTestId("ssot-patterns-trigger").isVisible().catch(() => false)) {
+        await ensureLiveUserflowScreenOnStage(page);
+        if (await page.getByTestId("canvas-components-gallery-btn").isVisible().catch(() => false)) {
           await clickAndLog(
             clicks,
-            "Open SSOT Patterns Drawer",
-            "[data-testid='ssot-patterns-trigger']",
-            page.getByTestId("ssot-patterns-trigger"),
+            "Open Component Gallery / SSOT Patterns Drawer",
+            "[data-testid='canvas-components-gallery-btn']",
+            page.getByTestId("canvas-components-gallery-btn"),
             "SSOT Patterns registry expanded"
           );
-          await page.getByTestId("ssot-patterns-trigger").click();
+          await page.keyboard.press("Escape");
         }
 
-        const moreBtn = page.getByTestId("nav-stage-more-btn");
-        if (await moreBtn.isVisible().catch(() => false)) {
-          await clickAndLog(
-            clicks,
-            "Open Stage More Tools Overflow Menu",
-            "[data-testid='nav-stage-more-btn']",
-            moreBtn,
-            "nav-stage-more-menu opens inside top bar"
-          );
-        }
-
-        if (await page.getByTestId("nav-tournament-btn").isVisible().catch(() => false)) {
+        const brainstormBtn = page.getByTestId("canvas-brainstorm-btn");
+        if (await brainstormBtn.isVisible().catch(() => false)) {
           await clickAndLog(
             clicks,
             "Open Design Tournament Drawer",
-            "[data-testid='nav-tournament-btn']",
-            page.getByTestId("nav-tournament-btn"),
+            "[data-testid='canvas-brainstorm-btn']",
+            brainstormBtn,
             "design-tournament-arena opens",
             {
               verify: async () => {
@@ -922,6 +915,17 @@ test.describe("Story 17.3 Exhaustive Live Browser QA", () => {
             "[data-testid='tournament-drawer-close-btn']",
             page.getByTestId("tournament-drawer-close-btn"),
             "Closed tournament drawer"
+          );
+        }
+
+        const moreBtn = page.getByTestId("nav-stage-more-btn");
+        if (await moreBtn.isVisible().catch(() => false)) {
+          await clickAndLog(
+            clicks,
+            "Open Stage More Tools Overflow Menu",
+            "[data-testid='nav-stage-more-btn']",
+            moreBtn,
+            "nav-stage-more-menu opens inside top bar"
           );
         }
 
@@ -970,8 +974,8 @@ test.describe("Story 17.3 Exhaustive Live Browser QA", () => {
 
         if (await page.getByTestId("sidebar-automations-btn").isVisible().catch(() => false)) {
           const backToWorkbench = page
-            .getByTestId("settings-back-btn")
-            .or(page.locator("[data-ff-id='settings-modal']").getByRole("button", { name: /Quay lại Workbench|Back to Workbench/i }).first())
+            .getByTestId("settings-back-to-workbench-btn")
+            .or(page.locator("[data-ff-id='settings-modal']").getByRole("button", { name: /Quay lại Workbench|Back to Workbench|Quay lại/i }).first())
             .first();
           await clickAndLog(
             clicks,

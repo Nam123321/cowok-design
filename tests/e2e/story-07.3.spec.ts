@@ -5,6 +5,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import zlib from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
+import { dismissOnboardingWizardLoop } from "./helpers/workbench-tabs";
 
 const STORY_DIR = path.resolve(
   process.cwd(),
@@ -43,21 +44,20 @@ function unpackZipTextEntries(zipBuf: Buffer): Map<string, string> {
 }
 
 async function dismissOnboardingWizard(page: Page) {
-  const wizardHeading = page.getByRole("heading", {
-    name: /Chào mừng đến Cowok-Design|Welcome to Cowok-Design|Cowok-Design/i,
-  });
-  const shown = await wizardHeading
-    .waitFor({ state: "visible", timeout: 2500 })
-    .then(() => true)
-    .catch(() => false);
-  if (shown) {
-    const nextBtn = page.getByRole("button", { name: /Tiếp tục|Next|次へ/i });
-    if (await nextBtn.isVisible().catch(() => false)) await nextBtn.click();
-    if (await nextBtn.isVisible().catch(() => false)) await nextBtn.click();
-    const finishBtn = page.getByRole("button", { name: /Hoàn tất|Finish|完了/i });
-    if (await finishBtn.isVisible().catch(() => false)) await finishBtn.click();
-    await expect(wizardHeading).toBeHidden({ timeout: 10000 });
-  }
+  await dismissOnboardingWizardLoop(page);
+}
+
+async function persistLocalePreference(page: Page, locale: string) {
+  await page.evaluate((loc) => {
+    localStorage.setItem("cowok_locale", loc);
+    try {
+      const raw = localStorage.getItem("cowok:workbench:settings");
+      const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      localStorage.setItem("cowok:workbench:settings", JSON.stringify({ ...parsed, locale: loc }));
+    } catch {
+      localStorage.setItem("cowok:workbench:settings", JSON.stringify({ locale: loc }));
+    }
+  }, locale);
 }
 
 async function bootEditorSession(page: Page, baseUrl: string, qaNonce: string): Promise<string> {
@@ -351,8 +351,9 @@ test.describe("Story 07.3 Built-in Native Rust OOXML .pptx Exporter (2-Mode + 3-
     // =========================================================================
     // 2. English (en-US) Locale Verification (ZERO Vietnamese diacritics)
     // =========================================================================
-    await page.evaluate(() => localStorage.setItem("cowok_locale", "en-US"));
-    await page.reload({ waitUntil: "networkidle" });
+    await persistLocalePreference(page, "en-US");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("#root")).not.toBeEmpty({ timeout: 15000 });
     await dismissOnboardingWizard(page);
     await applyTheme(page, "warm");
 
@@ -370,8 +371,9 @@ test.describe("Story 07.3 Built-in Native Rust OOXML .pptx Exporter (2-Mode + 3-
     // =========================================================================
     // 3. Japanese (ja-JP) Locale Verification (ZERO Vietnamese diacritics + JA script)
     // =========================================================================
-    await page.evaluate(() => localStorage.setItem("cowok_locale", "ja-JP"));
-    await page.reload({ waitUntil: "networkidle" });
+    await persistLocalePreference(page, "ja-JP");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("#root")).not.toBeEmpty({ timeout: 15000 });
     await dismissOnboardingWizard(page);
     await applyTheme(page, "warm");
 
@@ -390,8 +392,9 @@ test.describe("Story 07.3 Built-in Native Rust OOXML .pptx Exporter (2-Mode + 3-
     // =========================================================================
     // 4. Mobile 390px evidence screenshot (vi-VN) with ExportBundleModal open
     // =========================================================================
-    await page.evaluate(() => localStorage.setItem("cowok_locale", "vi-VN"));
-    await page.reload({ waitUntil: "networkidle" });
+    await persistLocalePreference(page, "vi-VN");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("#root")).not.toBeEmpty({ timeout: 15000 });
     await dismissOnboardingWizard(page);
     await applyTheme(page, "warm");
     await openExportBundleModalViaRealTrigger(page);

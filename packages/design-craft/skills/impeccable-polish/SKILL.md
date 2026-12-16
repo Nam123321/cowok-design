@@ -25,3 +25,7 @@ Enforce the baseline craft floor below (consistent `4px/8px` spacing rhythm, WCA
 3. **Spatial & Elevation Discipline:** Align all padding, gaps, and radii to a coherent modular scale (`4px / 8px / 12px / 16px / 24px`) with concentric border radii (`innerRadius = max(0, outerRadius - padding)`).
 4. **Micro-Interaction & Focus Rigor:** Guarantee `150ms–220ms` ease-out transitions respecting `prefers-reduced-motion`, crisp `:focus-visible` rings (`var(--action-primary)`), and explicit `hover` / `active` / `disabled` / `aria-busy` states.
 5. **Deep Reference:** Load [references/craft-refinement-checklist.md](references/craft-refinement-checklist.md) and `cowok://design-craft/lessons/17-cognitive-ux-laws-and-component-heuristics` for optical alignment, concentric radii, quantitative HCI ergonomics (Fitts/Hick/Gestalt), and 3-tier craft audit criteria.
+
+## Living Spec Sync Targets (2-Tier 4+5)
+- **Tier 2 Capsule (`.cowok-design/deliverables/<kind>/<slug>/`):** Sync optical refinements, focus/hover/disabled/busy states, and motion choreography to `CRAFT_AND_INTERACTION.md` (`08_INTERACTION_STATES.md`) and surface adjustments to `SURFACE_SPECS.md` (`05_SCREEN_SPECS.md`).
+- **Tier 1 Project SSOT (`.cowok-design/specs/`):** Honor semantic variables in `DESIGN_TOKENS.md` (`04_DESIGN_TOKENS.md`) and `[PROMOTED]` components in `PATTERN_LIBRARY.md` (`07_COMPONENT_REGISTRY.md`).

@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { openOrSelectCanvasTab } from "./helpers/workbench-tabs";
 
 const DESKTOP_WIDTH = 1440;
 const DESKTOP_HEIGHT = 900;
@@ -22,9 +23,12 @@ async function dismissOnboardingIfVisible(page: Page) {
     .then(() => true)
     .catch(() => false);
   if (shown) {
-    await page.getByRole("button", { name: /Tiếp tục|Next/i }).click();
-    await page.getByRole("button", { name: /Tiếp tục|Next/i }).click();
-    await page.getByRole("button", { name: /Hoàn tất|Finish/i }).click();
+    for (let _step = 0; _step < 6; _step += 1) {
+      const _fin = page.getByRole("button", { name: /Hoàn tất|Finish/i }).first();
+      if (await _fin.isVisible().catch(() => false)) { await _fin.click(); break; }
+      const _nxt = page.getByRole("button", { name: /Tiếp tục|Next/i }).first();
+      if (await _nxt.isVisible().catch(() => false)) { await _nxt.click(); await page.waitForTimeout(120); } else break;
+    }
     await expect(wizardHeading).toBeHidden({ timeout: ACTION_TIMEOUT_MS });
   }
 }
@@ -93,10 +97,9 @@ test.describe("Story 06.5: Button-Exhaustive AI Multi-Slide Deck Gen & ChartSpec
     await page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS });
     await dismissOnboardingIfVisible(page);
 
-    // 1. Switch to Presentation Slide CMS tab via real UI button
-    const slideTab = page.getByTestId("canvas-tab-tab-slide");
+    // 1. Open Presentation Slide CMS tab via real UI (+) tab bar control
+    const slideTab = await openOrSelectCanvasTab(page, "slide-deck", "presentation-deck.html");
     await expect(slideTab).toBeVisible({ timeout: NAV_TIMEOUT_MS });
-    await slideTab.click();
 
     // 2. Open AI Deck CSV Generator modal via compacted toolbar overflow trigger
     const moreActionsBtn = page.getByTestId("toolbar-more-actions-btn");

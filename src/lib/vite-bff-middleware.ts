@@ -20,7 +20,7 @@ const MAX_MATERIAL_UPLOAD_BODY_BYTES = 15_728_640; // 15 MiB for .docx / .xlsx /
 const EXPORT_UPLOAD_PATH_RE =
   /^\/api\/(?:v1\/)?export\/(?:figma-scene|canva-ready|html-bundle|vector-pdf|pptx|developer-handoff)$/;
 const MATERIAL_UPLOAD_PATH_RE =
-  /^\/api\/(?:v1\/)?(?:materials\/(?:tabular-intake|docx-intake)|projects\/[^/]+\/assets\/ingest)$/;
+  /^\/api\/(?:v1\/)?(?:materials\/(?:tabular-intake|docx-intake)|projects\/[^/]+\/(?:assets\/ingest|inputs\/upload|prep-lab\/assets))$/;
 const DECK_DATA_UPLOAD_PATHS = new Set([
   "/api/v1/decks/generate",
   "/api/decks/generate",

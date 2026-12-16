@@ -99,9 +99,7 @@ const SwitchRow: React.FC<{
 
 const AgentsStudioTab: React.FC<Pick<SettingsStudioPanesProps, "dialogState" | "onSelectTab">> = ({
   dialogState: s,
-  onSelectTab,
 }) => {
-  const { t } = useTranslation();
   return (
     <div data-testid="settings-pane-agents" style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
       <ModelsByosSection
@@ -117,60 +115,7 @@ const AgentsStudioTab: React.FC<Pick<SettingsStudioPanesProps, "dialogState" | "
         onToggleShowKeys={() => s.setShowKeys((v) => !v)}
         onAgentPrefsChange={(v, pm) => { s.setVaultMode(v); s.setPermissionMode(pm); }}
       />
-      <div style={{ ...CARD_STYLE, flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
-        <span style={{ fontSize: "11.5px", color: "var(--text-secondary)" }}>
-          {t("settings.agentsRelatedHint", "Hạn mức Quota 5h/Tuần và cấu hình Vault/Sandbox được tách gọn trong nhóm Application.")}
-        </span>
-        <div style={{ display: "flex", gap: "8px" }}>
-          <button type="button" data-testid="agents-jump-usage-btn" onClick={() => onSelectTab("usage")} className="cowok-btn cowok-btn-secondary" style={{ padding: "5px 10px", fontSize: "11px", borderRadius: "var(--radius-xs)", cursor: "pointer" }}>
-            {t("settings.navUsage", "Hạn mức & Sử dụng")} →
-          </button>
-          <button type="button" data-testid="agents-jump-privacy-btn" onClick={() => onSelectTab("privacy")} className="cowok-btn cowok-btn-secondary" style={{ padding: "5px 10px", fontSize: "11px", borderRadius: "var(--radius-xs)", cursor: "pointer" }}>
-            {t("settings.navPrivacy", "Quyền riêng tư & Bảo mật")} →
-          </button>
-        </div>
-      </div>
     </div>
-  );
-};
-
-const GeneralExportFormatCard: React.FC<{
-  projectId: string;
-  defaultExportFormat?: DefaultExportFormat;
-  onDefaultExportFormatChange?: (fmt: DefaultExportFormat) => void;
-}> = ({ projectId, defaultExportFormat, onDefaultExportFormatChange }) => {
-  const { t } = useTranslation();
-  const [localExportFormat, setLocalExportFormat] = useState<DefaultExportFormat>(
-    () => loadPersistedSettings().defaultExportFormat || "html"
-  );
-  const exportFormat = defaultExportFormat ?? localExportFormat;
-  const formats: Array<{ id: DefaultExportFormat; label: string }> = [
-    { id: "html", label: "HTML5 + CSS Tokens" },
-    { id: "svg", label: "SVG Vector Bundle" },
-    { id: "json", label: "2D DAG Spec JSON" },
-  ];
-  const handleSelectFormat = (fmt: DefaultExportFormat) => {
-    if (onDefaultExportFormatChange) onDefaultExportFormatChange(fmt);
-    else { setLocalExportFormat(fmt); savePersistedSettings({ defaultExportFormat: fmt }); }
-  };
-  return (
-    <>
-      <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-        <span style={{ fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-secondary)" }}>
-          {t("settings.exportDefaultFormat", "Định dạng xuất thiết kế mặc định")}
-        </span>
-        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-          {formats.map((fmt) => (
-            <button key={fmt.id} type="button" data-testid={`settings-export-fmt-${fmt.id}`} onClick={() => handleSelectFormat(fmt.id)} style={choiceBtnStyle(exportFormat === fmt.id)}>
-              {fmt.label}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div style={{ fontSize: "11px", color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>
-        {`${t("settings.activeProjectLabel", "Project ID đang mở")}: ${projectId}`}
-      </div>
-    </>
   );
 };
 
@@ -182,8 +127,6 @@ const GeneralStudioTab: React.FC<
     | "projectId"
     | "reasoningEffort"
     | "onReasoningEffortChange"
-    | "defaultExportFormat"
-    | "onDefaultExportFormatChange"
   >
 > = ({
   currentLocale,
@@ -191,8 +134,6 @@ const GeneralStudioTab: React.FC<
   projectId,
   reasoningEffort: controlledReasoning,
   onReasoningEffortChange,
-  defaultExportFormat,
-  onDefaultExportFormatChange,
 }) => {
   const { t } = useTranslation();
   const [localReasoning, setLocalReasoning] = useState<string>(
@@ -200,9 +141,12 @@ const GeneralStudioTab: React.FC<
   );
   const reasoningEffort = controlledReasoning ?? localReasoning;
   const handleReasoningChange = (val: string) => {
-    if (onReasoningEffortChange) onReasoningEffortChange(val);
+    if (onReasoningEffortChange) onDefaultReasoningChange(val);
     else { setLocalReasoning(val); savePersistedSettings({ reasoningEffort: val }); }
   };
+  function onDefaultReasoningChange(val: string) {
+    onReasoningEffortChange?.(val);
+  }
   return (
     <div data-testid="settings-pane-general" style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
       <div style={CARD_STYLE}>
@@ -217,14 +161,20 @@ const GeneralStudioTab: React.FC<
             <CowokSelect id="settings-reasoning-select" testId="settings-reasoning-select" ariaLabel={t("settings.reasoningEffortLabel", "Mức suy luận mặc định (Reasoning)")} value={reasoningEffort} onChange={handleReasoningChange} options={[{ value: "auto", label: t("settings.reasoningAuto", "Tự động theo tác vụ (Auto)") }, { value: "low", label: t("settings.reasoningLow", "Nhanh (Low)") }, { value: "medium", label: t("settings.reasoningMedium", "Cân bằng (Medium)") }, { value: "high", label: t("settings.reasoningHigh", "Chuyên sâu (High)") }]} />
           </div>
         </div>
-        <GeneralExportFormatCard
-          projectId={projectId}
-          defaultExportFormat={defaultExportFormat}
-          onDefaultExportFormatChange={onDefaultExportFormatChange}
-        />
+        <div style={{ fontSize: "11px", color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>
+          {`${t("settings.activeProjectLabel", "Project ID đang mở")}: ${projectId}`}
+        </div>
       </div>
     </div>
   );
+};
+
+const THEME_SWATCHES: Record<ThemeMode, { bg: string; accent: string }> = {
+  warm: { bg: "#F7F5F0", accent: "#0057FF" },
+  dim: { bg: "#ECEAE4", accent: "#315FB6" },
+  night: { bg: "#0B1220", accent: "#FF9A2F" },
+  "night-low": { bg: "#111827", accent: "#8F765E" },
+  monochrome: { bg: "#0C0D0F", accent: "#A1A1AA" },
 };
 
 const AppearanceThemeCard: React.FC<{ currentTheme: ThemeMode; onThemeChange: (t: ThemeMode) => void }> = ({
@@ -236,11 +186,18 @@ const AppearanceThemeCard: React.FC<{ currentTheme: ThemeMode; onThemeChange: (t
     <div style={CARD_STYLE}>
       <label style={{ fontSize: "12px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>{t("settings.themeLabel", "Giao diện")}</label>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "8px" }}>
-        {THEME_OPTIONS.map((th) => (
-          <button key={th.id} type="button" data-testid={`settings-theme-btn-${th.id}`} onClick={() => onThemeChange(th.id)} style={choiceBtnStyle(currentTheme === th.id)}>
-            {t(th.labelKey, th.defaultLabel)}
-          </button>
-        ))}
+        {THEME_OPTIONS.map((th) => {
+          const swatch = THEME_SWATCHES[th.id];
+          return (
+            <button key={th.id} type="button" data-testid={`settings-theme-btn-${th.id}`} onClick={() => onThemeChange(th.id)} style={{ ...choiceBtnStyle(currentTheme === th.id), display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+              <span>{t(th.labelKey, th.defaultLabel)}</span>
+              <span aria-hidden="true" style={{ display: "inline-flex", alignItems: "center", gap: "3px", flexShrink: 0 }}>
+                <span style={{ width: "10px", height: "10px", borderRadius: "50%", backgroundColor: swatch.bg, border: `1.5px solid ${swatch.accent}` }} />
+                <span style={{ width: "8px", height: "8px", borderRadius: "50%", backgroundColor: swatch.accent }} />
+              </span>
+            </button>
+          );
+        })}
       </div>
     </div>
   );
@@ -366,8 +323,6 @@ export const SettingsStudioPanes: React.FC<SettingsStudioPanesProps> = (p) => {
           projectId={p.projectId}
           reasoningEffort={p.reasoningEffort}
           onReasoningEffortChange={p.onReasoningEffortChange}
-          defaultExportFormat={p.defaultExportFormat}
-          onDefaultExportFormatChange={p.onDefaultExportFormatChange}
         />
       );
     case "appearance":

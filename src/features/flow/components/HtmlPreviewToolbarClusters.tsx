@@ -9,6 +9,7 @@ import { resolveStageMode, STAGE_CAPABILITY_BY_MODE } from "../utils/stage-capab
 import { SlideAspectAndZoomControls, SlideDeckCsvMenuItem, ViewportSwitcherControl } from "./HtmlPreviewSlideControls";
 import { HtmlPreviewCmsActions, type CmsToolbarDensity } from "./HtmlPreviewCmsActions";
 import { LiveStateChipsStrip, OverflowActionsDropdown, SubStateSwitcher, TOOLBAR_BTN_BASE, TOOLBAR_ICON_BTN_BASE } from "./HtmlPreviewToolbarControls";
+import { StageMicroActionsCluster } from "./HtmlPreviewMicroActions";
 import { Live3dSplitPillControl } from "./HtmlPreviewLive3dControl";
 import type { HtmlPreviewToolbarProps } from "./HtmlPreviewToolbar";
 
@@ -136,23 +137,50 @@ export const StageLeftModeButton: React.FC<{ p: HtmlPreviewToolbarProps; isCompa
   );
 };
 
-export const StageCenterZoneControls: React.FC<{ p: HtmlPreviewToolbarProps; isCompactLabels: boolean }> = ({ p, isCompactLabels }) => {
+const AppShellModeToggleBtn: React.FC<{ enabled: boolean; isCompactLabels: boolean; onToggle: () => void }> = ({ enabled, isCompactLabels, onToggle }) => {
+  const { t } = useTranslation();
+  const label = enabled ? t("canvas.appShellFrameLabel", "Khung App") : t("canvas.appShellPageOnlyLabel", "Chỉ trang");
+  const title = enabled
+    ? t("canvas.appShellFrameTooltip", "Đang xem trong khung App Shell dùng chung (Click để chuyển sang Chỉ trang này)")
+    : t("canvas.appShellPageOnlyTooltip", "Đang xem tách riêng trang (Click để bọc lại trong khung App Shell)");
+  return (
+    <button
+      type="button" data-testid="toggle-app-shell-btn" aria-pressed={enabled} aria-label={label} title={title} onClick={onToggle}
+      style={{
+        ...TOOLBAR_BTN_BASE, padding: isCompactLabels ? "0 5px" : "0 7px", fontWeight: WEIGHT_SEMIBOLD,
+        border: enabled ? "1px solid var(--human-accent)" : "1px solid var(--border-default)",
+        backgroundColor: enabled ? "var(--bg-selected)" : "var(--bg-workspace)",
+        color: enabled ? "var(--human-accent)" : "var(--text-secondary)",
+      }}
+    >
+      <BrandIcon name="layout" size={ICON_SIZE_SM} strokeWidth={ICON_STROKE} color="currentColor" />
+      {!isCompactLabels && <span>{label}</span>}
+    </button>
+  );
+};
+
+export const StageCenterZoneControls: React.FC<{
+  p: HtmlPreviewToolbarProps;
+  isCompactLabels: boolean;
+  isIconOnlyViewport?: boolean;
+}> = ({ p, isCompactLabels, isIconOnlyViewport = false }) => {
   const stageMode = resolveStageMode(p.structureLens);
   const capability = STAGE_CAPABILITY_BY_MODE[stageMode];
   const activePreset = normalizeViewportPreset(p.viewportPreset);
 
   if (stageMode === "presentation" && capability.showSlideAspectAndZoom) {
     return (
-      <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", minWidth: 0 }}>
-        <SlideAspectAndZoomControls aspectRatio={p.aspectRatio} zoomMode={p.zoomMode} projectId={p.projectId} onSetAspectRatio={p.onSetAspectRatio} onSetZoomMode={p.onSetZoomMode} />
+      <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", minWidth: 0, maxWidth: "100%", flexShrink: 0 }}>
+        <SlideAspectAndZoomControls aspectRatio={p.aspectRatio} zoomMode={p.zoomMode} isCompact={isCompactLabels} projectId={p.projectId} onSetAspectRatio={p.onSetAspectRatio} onSetZoomMode={p.onSetZoomMode} />
         {p.live3dControls && <Live3dSplitPillControl controls={p.live3dControls} isCompactLabels={isCompactLabels} />}
       </div>
     );
   }
   return (
-    <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", minWidth: 0 }}>
-      {capability.showViewportPresets && <ViewportSwitcherControl activePreset={activePreset} isReadOnly={p.isReadOnly} isCompact onSetViewportPreset={p.onSetViewportPreset} />}
-      <SubStateSwitcher activeSubState={p.activeSubState} isReadOnly={p.isReadOnly} isCompact onSelectSubState={p.onSelectSubState} />
+    <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", minWidth: 0, flexShrink: 0 }}>
+      {capability.showViewportPresets && <ViewportSwitcherControl activePreset={activePreset} isReadOnly={p.isReadOnly} isCompact isIconOnly={isIconOnlyViewport} onSetViewportPreset={p.onSetViewportPreset} />}
+      <SubStateSwitcher activeSubState={p.activeSubState} availableVariants={p.availableSubStates} isReadOnly={p.isReadOnly} isCompact onSelectSubState={p.onSelectSubState} />
+      {p.onToggleAppShell && <AppShellModeToggleBtn enabled={Boolean(p.isAppShellEnabled)} isCompactLabels={isCompactLabels} onToggle={p.onToggleAppShell} />}
       <LiveStateChipsStrip chips={p.liveStateChips} isReadOnly={p.isReadOnly} onActivateChip={p.onActivateLiveState} />
       {p.live3dControls && <Live3dSplitPillControl controls={p.live3dControls} isCompactLabels={isCompactLabels} />}
     </div>
@@ -232,6 +260,7 @@ export const StageBarRightCluster: React.FC<{
   const hasProject = Boolean(p.projectId?.trim());
   return (
     <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexWrap: "nowrap", flexShrink: 0 }}>
+      <StageMicroActionsCluster projectId={p.projectId} isCompactLabels={isUltraNarrow} />
       <WalkthroughPlaybackButton p={p} isCompactLabels={isUltraNarrow} />
       <OpenPresenterButton isSlideLens={isSlideLens} isPresenterActive={p.isPresenterActive} isCompactLabels={isUltraNarrow} onOpenPresenter={p.onOpenPresenter} />
       {(effectiveLiveCompareSplit || effectiveComparingOriginal) && (

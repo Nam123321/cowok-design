@@ -1,6 +1,6 @@
 // @story 04.1
 // @implements AC-04, AC-07, AC-08
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import { FlowWorkbenchState, WorkbenchViewport } from "../store/flow-workbench-store";
 
 const ZOOM_STEP = 0.25;
@@ -20,6 +20,7 @@ export interface DagKeyboardShortcutHandlers {
   onDeleteNode?: (nodeId: string) => void;
   onDeleteTransition?: (transitionId: string) => void;
   onToggleMinimap?: () => void;
+  onFitView?: () => void;
 }
 
 function handleModifierShortcut(e: KeyboardEvent, h: DagKeyboardShortcutHandlers): boolean {
@@ -77,7 +78,8 @@ function handlePlainKeyShortcut(e: KeyboardEvent, h: DagKeyboardShortcutHandlers
       break;
     case "f":
     case "F":
-      h.handleUpdateVp({ zoom: FIT_VIEW_ZOOM, panX: FIT_VIEW_PAN, panY: FIT_VIEW_PAN });
+      if (h.onFitView) h.onFitView();
+      else h.handleUpdateVp({ zoom: FIT_VIEW_ZOOM, panX: FIT_VIEW_PAN, panY: FIT_VIEW_PAN });
       break;
     case "m":
     case "M":
@@ -99,25 +101,31 @@ function handlePlainKeyShortcut(e: KeyboardEvent, h: DagKeyboardShortcutHandlers
 }
 
 export function useDagKeyboardShortcuts(handlers: DagKeyboardShortcutHandlers) {
+  const latestRef = useRef(handlers);
+  latestRef.current = handlers;
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      const h = latestRef.current;
+      const targetEl = e.target as HTMLElement | null;
       if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement
+        targetEl instanceof HTMLInputElement ||
+        targetEl instanceof HTMLTextAreaElement ||
+        targetEl instanceof HTMLSelectElement ||
+        targetEl?.isContentEditable ||
+        Boolean(targetEl?.closest?.('[role="dialog"], [role="menu"], [role="listbox"]'))
       ) {
         return;
       }
       if (e.code === "Space" && !e.repeat) {
-        handlers.setIsSpacePressed(true);
+        h.setIsSpacePressed(true);
         return;
       }
-      if (!handleModifierShortcut(e, handlers)) {
-        handlePlainKeyShortcut(e, handlers);
+      if (!handleModifierShortcut(e, h)) {
+        handlePlainKeyShortcut(e, h);
       }
     };
     const handleKeyUp = (e: KeyboardEvent) => {
-      if (e.code === "Space") handlers.setIsSpacePressed(false);
+      if (e.code === "Space") latestRef.current.setIsSpacePressed(false);
     };
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
@@ -125,5 +133,5 @@ export function useDagKeyboardShortcuts(handlers: DagKeyboardShortcutHandlers) {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
     };
-  }, [handlers]);
+  }, []);
 }

@@ -39,3 +39,7 @@ Separate choreography into two tiers anchored in the 2-Tier Living Specs (`DESIG
 - `cowok://design-craft/lessons/18-parametric-motion-and-kinetic-type`
 - `cowok://design-craft/lessons/20-short-wide-viewport-and-backdrop-hygiene`
 - Catalog baseline: `catalogs/motion-archetypes.json`
+
+## Living Spec Sync Targets (2-Tier 4+5)
+- **Tier 1 (`DESIGN_TOKENS.md`, `PATTERN_LIBRARY.md`):** Reduced-motion baseline and human-promoted motion tokens (`Zero Auto-Promote`).
+- **Tier 2 (`CRAFT_AND_INTERACTION.md`, alias `08_INTERACTION_STATES.md`):** Parametric spring/bezier curves, LCG stagger, and WAAPI lifecycle for the active deliverable (`de-compile-motion`).

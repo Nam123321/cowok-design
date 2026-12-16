@@ -24,6 +24,7 @@ export interface WorkbenchNode {
   version: number;
   layoutVersion?: number;
   clusterId?: string;
+  sharedAppShellId?: string | null;
   note?: string;
   status: NodeDraftStatus;
 }
@@ -56,8 +57,12 @@ export interface WorkbenchViewport {
   panY: number;
 }
 
+import type { FlowPortalSummary } from "../../../lib/validations/flow-workbench";
+
 export interface StructuralSnapshot {
   graphId?: string;
+  portalKey?: string;
+  availablePortals?: FlowPortalSummary[];
   graphVersion: number;
   layoutVersion: number;
   nodes: WorkbenchNode[];
@@ -74,6 +79,8 @@ export interface ConflictState {
 
 export interface FlowWorkbenchState {
   projectId: string;
+  activePortalKey?: string;
+  availablePortals?: FlowPortalSummary[];
   graphVersion: number;
   layoutVersion: number;
   draftId: string | null;

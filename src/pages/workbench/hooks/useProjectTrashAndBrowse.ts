@@ -278,6 +278,16 @@ export function useProjectTrashAndBrowse({ setProjects, setActiveProjectId, t }:
     };
   }, [handleRestoreProject]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onToast = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ kind?: "success" | "danger" | "warning"; message?: string }>).detail;
+      if (detail?.message) showToast({ kind: detail.kind ?? "success", message: detail.message });
+    };
+    window.addEventListener("cowok:toast", onToast);
+    return () => window.removeEventListener("cowok:toast", onToast);
+  }, [showToast]);
+
   return {
     trashedProjects, restoringProjectId, toastState, showToast, dismissToast, pickerState,
     openPromoteFolderPicker, closeFolderPicker, syncProjectDtos, addTrashedProject,

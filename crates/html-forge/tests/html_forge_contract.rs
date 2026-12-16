@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 
 use html_forge::{
-    evaluate_oklch_contrast_guard, patch_html_element, reconcile_ff_ids,
-    sanitize_html_with_profile, HtmlForgeError, HtmlPatchOperation, SanitizeProfile,
-    DEFAULT_RECONCILE_MIN_CONFIDENCE, WCAG_AA_MIN_CONTRAST,
+    evaluate_oklch_contrast_guard, export_bundler::check_export_interactive_contracts,
+    patch_html_element, reconcile_ff_ids, sanitize_html_with_profile, HtmlForgeError,
+    HtmlPatchOperation, SanitizeProfile, DEFAULT_RECONCILE_MIN_CONFIDENCE, WCAG_AA_MIN_CONTRAST,
 };
 
 #[test]
@@ -216,4 +216,57 @@ fn ut_html_forge_05_regression_identical_siblings_table_tbody_proto_keys_and_nan
         .expect("safe inline motion CSS properties must be allowed");
     assert!(clean_motion_css.contains("stroke-dashoffset"));
     assert!(clean_motion_css.contains("will-change"));
+}
+
+#[test]
+fn ut_html_forge_06_text_edit_rejects_structural_containers_without_wiping_dom() {
+    let shell_doc = r#"<!DOCTYPE html><html><body><main data-ff-id="workspace-shell"><section data-ff-id="stage-main"><h1 data-ff-id="hero-title">Original Title</h1></section></main></body></html>"#;
+
+    let err = patch_html_element(
+        shell_doc,
+        "workspace-shell",
+        &HtmlPatchOperation::TextEdit {
+            text: "Should Fail".to_string(),
+        },
+        SanitizeProfile::AppPreview,
+    )
+    .expect_err("TextEdit on structural <main> container must be rejected");
+    assert!(
+        matches!(err, HtmlForgeError::InvalidPayload(msg) if msg.contains("TEXT_EDIT_CONTAINER_FORBIDDEN"))
+    );
+
+    let leaf_res = patch_html_element(
+        shell_doc,
+        "hero-title",
+        &HtmlPatchOperation::TextEdit {
+            text: "Clean Leaf Edit".to_string(),
+        },
+        SanitizeProfile::AppPreview,
+    )
+    .expect("TextEdit on <h1> leaf element must succeed");
+    assert_eq!(leaf_res.patched_count, 1);
+    assert!(leaf_res.patched_html.contains("Clean Leaf Edit"));
+    assert!(leaf_res.patched_html.contains("workspace-shell"));
+}
+
+#[test]
+fn ut_html_forge_07_modal_contract_pairs_empty_data_cowok_modal_with_element_id() {
+    let valid_doc = r##"<!DOCTYPE html><html><body>
+      <a href="#detail-modal" data-cowok-modal-open="detail-modal">Open</a>
+      <div id="detail-modal" data-cowok-modal="" hidden>
+        <button type="button" data-cowok-modal-close="detail-modal">Close</button>
+      </div>
+    </body></html>"##;
+    let defects_ok = check_export_interactive_contracts(valid_doc);
+    assert!(
+        defects_ok.is_empty(),
+        "expected 0 defects, got: {defects_ok:?}"
+    );
+
+    let missing_doc = r##"<!DOCTYPE html><html><body>
+      <button type="button" data-cowok-modal-open="missing-modal">Open</button>
+    </body></html>"##;
+    let defects_err = check_export_interactive_contracts(missing_doc);
+    assert_eq!(defects_err.len(), 1);
+    assert_eq!(defects_err[0].code, "UNPAIRED_TARGET");
 }

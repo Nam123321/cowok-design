@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Locator, type Page, type Response as PwResponse } from "@playwright/test";
+import { openOrSelectCanvasTab } from "./helpers/workbench-tabs";
 
 const EVIDENCE_DIR = path.resolve(
   "_iwish-output/3. Development/1. Epic & Story/VS-04. agentskills.io Plugin Ecosystem, Design-Only REA Forge & JEV — TypeSafe/Epic-17/Story-17.2/qa/evidence/exhaustive"
@@ -259,19 +260,15 @@ test.describe("Story 17.2 Exhaustive Live Browser QA", () => {
       await bootAuthenticatedSession(page, qaNonce);
       await safeScreenshot(page, shots, "s17.2-01-workbench-home.png");
 
-      await clickAndLog(
-        clicks,
-        "Switch to Slide Deck Canvas Tab",
-        "[data-testid='canvas-tab-tab-slide']",
-        page.getByTestId("canvas-tab-tab-slide"),
-        "Slide stage iframe active",
-        {
-          verify: async () => {
-            await expect(page.getByTestId("lens-slide-cms-btn")).toBeVisible({ timeout: 10000 });
-            await expect(page.getByTestId("lens-userflow-btn")).toBeHidden();
-          },
-        }
-      );
+      await openOrSelectCanvasTab(page, "slide-deck", "presentation-deck.html");
+      clicks.push({
+        action: "Open Slide Deck Canvas Tab via (+) Tab Bar",
+        selector: "[data-testid='canvas-add-tab-btn'] -> [data-testid='new-tab-item-slide-deck']",
+        destination: "Slide stage iframe active",
+        ok: true,
+      });
+      await expect(page.getByTestId("lens-slide-cms-btn")).toBeVisible({ timeout: 10000 });
+      await expect(page.getByTestId("lens-userflow-btn")).toBeHidden();
 
       await clickAndLog(
         clicks,

@@ -21,7 +21,12 @@ export function useMasterCatalogHydration(surface: EditPlaneSurface, archetype: 
         const res = await apiMaterials.getMaterialsCatalog({ surface, archetype });
         if (cancelled) return;
         setHydrationError(null);
-        if (res.data.masterCatalog.length > 0) setMasterCatalog(res.data.masterCatalog);
+        if (res.data.masterCatalog.length > 0) {
+          const byId = new Map<string, CatalogMaterialItem>();
+          for (const item of DEFAULT_MASTER_FX_CATALOG) byId.set(item.id, item);
+          for (const item of res.data.masterCatalog) byId.set(item.id, item);
+          setMasterCatalog(Array.from(byId.values()));
+        }
         if (res.data.customizedKit.length > 0) setCustomizedKit(res.data.customizedKit);
       } catch (err) {
         if (!cancelled) setHydrationError(err instanceof Error ? err.message : "catalog_fallback");

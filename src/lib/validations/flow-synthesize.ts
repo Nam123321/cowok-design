@@ -1,9 +1,13 @@
 // @story 05.5
 // @implements AC-01, AC-02, AC-03, AC-04 (Zod Runtime Contracts for 3-Tier Flow DAG Synthesis & VerdictShield 0% Float Leak)
 import { z } from "zod";
+import { FlowNodeResponseSchema, FlowTransitionResponseSchema } from "./flow-workbench";
 
-const MAX_CLUSTER_NODES = 8;
+const DEFAULT_CLUSTER_NODES = 8;
+const MAX_CLUSTER_NODES = 64;
 const MIN_CLUSTER_NODES = 1;
+const MAX_PORTAL_KEY_LEN = 48;
+const MAX_APPLY_CANDIDATES = 64;
 const FULL_COVERAGE_PERCENT = 100;
 const ZERO_FLOATS = 0;
 const MAX_PROJECT_ID_LEN = 128;
@@ -12,6 +16,8 @@ const MAX_SCREENS_COUNT = 64;
 const MAX_CANDIDATE_EDGES_COUNT = 256;
 const MAX_SCREEN_KEY_LEN = 128;
 const MAX_SCREEN_TITLE_LEN = 200;
+const MAX_CANDIDATE_TITLE_LEN = 100;
+const MAX_REASON_CODE_LEN = 64;
 const MAX_ROUTE_PATH_LEN = 256;
 const MAX_PERSONA_DIMENSION_LEN = 128;
 const MAX_FMEA_FAILURE_MODE_LEN = 500;
@@ -42,6 +48,10 @@ export const FlowSynthesizeErrorCodeSchema = z.enum([
   "PAYLOAD_TOO_LARGE",
   "PROJECT_NOT_FOUND",
   "PROJECT_TENANT_MISMATCH",
+  "PORTAL_KEY_REQUIRED",
+  "PORTAL_NOT_FOUND",
+  "READ_ONLY_OVERVIEW",
+  "NODE_NOT_FOUND",
   "STORAGE_BUSY",
   "INTERNAL_ERROR",
   "VALIDATION_ERROR",
@@ -78,7 +88,7 @@ export const FlowSynthesizeRequestSchema = z
       .int()
       .min(MIN_CLUSTER_NODES)
       .max(MAX_CLUSTER_NODES)
-      .default(MAX_CLUSTER_NODES),
+      .default(DEFAULT_CLUSTER_NODES),
     includeFmeaBranches: z.boolean().default(true),
     screens: z.array(ScreenSeedInputSchema).max(MAX_SCREENS_COUNT).optional().default([]),
     candidateEdges: z
@@ -217,6 +227,7 @@ export type StoredFlowSubstate = z.infer<typeof StoredFlowSubstateSchema>;
 export const FlowSubstatesQuerySchema = z
   .object({
     projectId: z.string().trim().min(1).max(MAX_PROJECT_ID_LEN),
+    portalKey: z.string().trim().min(1).max(MAX_PORTAL_KEY_LEN).optional(),
     flowTier: FlowTierSchema.optional(),
   })
   .strict();
@@ -249,3 +260,78 @@ export const FlowSynthesizeErrorResponseSchema = z
       .strict(),
   })
   .strict();
+
+export const EdgeCaseCandidateSchema = z
+  .object({
+    candidateId: z.string().min(1),
+    edgeCaseClass: z.enum(["E1", "E2", "E3", "E4", "E5", "E6"]),
+    reasonCode: z.string().trim().min(1).max(MAX_REASON_CODE_LEN),
+    sourceNodeId: z.string().min(1),
+    sourceScreenKey: z.string().min(1),
+    sourceTitle: z.string().min(1),
+    suggestedScreenKey: z.string().trim().min(1).max(MAX_SCREEN_KEY_LEN),
+    suggestedTitle: z.string().trim().min(1).max(MAX_CANDIDATE_TITLE_LEN),
+    triggerEvent: z.string().trim().min(1).max(MAX_TRIGGER_EVENT_LEN),
+    reason: z.string().min(1),
+    severityBand: FlowSeverityBandSchema,
+  })
+  .strict();
+export type EdgeCaseCandidate = z.infer<typeof EdgeCaseCandidateSchema>;
+
+export const DetectEdgeCasesRequestSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(MAX_PROJECT_ID_LEN),
+    portalKey: z.string().trim().min(1).max(MAX_PORTAL_KEY_LEN).optional(),
+  })
+  .strict();
+export type DetectEdgeCasesRequest = z.infer<typeof DetectEdgeCasesRequestSchema>;
+
+export const DetectEdgeCasesPlanSchema = z
+  .object({
+    projectId: z.string().min(1),
+    portalKey: z.string().min(1),
+    scannedPrimaryCount: z.number().int().min(0),
+    existingEdgeCaseCount: z.number().int().min(0),
+    candidates: z.array(EdgeCaseCandidateSchema),
+  })
+  .strict();
+export type DetectEdgeCasesPlan = z.infer<typeof DetectEdgeCasesPlanSchema>;
+
+export const DetectEdgeCasesResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    data: DetectEdgeCasesPlanSchema,
+    requestId: z.string().min(1),
+  })
+  .strict();
+export type DetectEdgeCasesResponse = z.infer<typeof DetectEdgeCasesResponseSchema>;
+
+export const ApplyEdgeCasesRequestSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(MAX_PROJECT_ID_LEN),
+    portalKey: z.string().trim().min(1).max(MAX_PORTAL_KEY_LEN).optional(),
+    candidates: z.array(EdgeCaseCandidateSchema).max(MAX_APPLY_CANDIDATES),
+  })
+  .strict();
+export type ApplyEdgeCasesRequest = z.infer<typeof ApplyEdgeCasesRequestSchema>;
+
+export const ApplyEdgeCasesResultSchema = z
+  .object({
+    projectId: z.string().min(1),
+    portalKey: z.string().min(1),
+    addedNodes: z.array(FlowNodeResponseSchema),
+    addedEdges: z.array(FlowTransitionResponseSchema),
+    skippedDuplicateCount: z.number().int().min(0),
+    totalEdgeCaseCount: z.number().int().min(0),
+  })
+  .strict();
+export type ApplyEdgeCasesResult = z.infer<typeof ApplyEdgeCasesResultSchema>;
+
+export const ApplyEdgeCasesResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    data: ApplyEdgeCasesResultSchema,
+    requestId: z.string().min(1),
+  })
+  .strict();
+export type ApplyEdgeCasesResponse = z.infer<typeof ApplyEdgeCasesResponseSchema>;

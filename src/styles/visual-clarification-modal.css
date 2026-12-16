@@ -1,0 +1,289 @@
+/* @story 05.1, 05.4 — Minimalist Semantic Stylesheet for VisualClarificationModal (data-vcm attribute selectors, zero Tailwind) */
+
+[data-vcm="overlay"] {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background-color: var(--bg-overlay);
+}
+
+[data-vcm="dialog"] {
+  width: 100%;
+  max-width: 680px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--text-primary);
+}
+
+[data-vcm="header"] {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+[data-vcm="header-text"] {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+[data-vcm="title"] {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+[data-vcm="desc"] {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+[data-vcm="close-btn"] {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+[data-vcm="close-btn"]:hover {
+  background-color: var(--bg-subtle);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
+}
+
+[data-vcm="section"] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+[data-vcm="field"] {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+[data-vcm="label"] {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+[data-vcm="input-row"] {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+}
+
+[data-vcm="input"] {
+  width: 100%;
+  min-height: 34px;
+  height: 34px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  box-sizing: border-box;
+}
+
+[data-vcm="input"][data-vcm-flex="1"] {
+  flex: 1;
+  min-width: 0;
+}
+
+[data-vcm="select"] {
+  height: 34px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+[data-vcm="input"]:focus-visible,
+[data-vcm="select"]:focus-visible,
+[data-vcm="pill"]:focus-visible,
+[data-vcm="card"]:focus-visible,
+[data-vcm="btn-secondary"]:focus-visible,
+[data-vcm="btn-primary"]:focus-visible,
+[data-vcm="close-btn"]:focus-visible {
+  outline: 2px solid var(--action-primary);
+  outline-offset: 1px;
+}
+
+[data-vcm="pill-group"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+[data-vcm="pill"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+[data-vcm="pill"]:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+[data-vcm="pill"][aria-pressed="true"] {
+  border-color: var(--border-strong);
+  background-color: var(--bg-selected);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+[data-vcm="card-grid"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+[data-vcm="card"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  text-align: left;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+[data-vcm="card"]:hover {
+  border-color: var(--border-strong);
+  background-color: var(--bg-subtle);
+}
+
+[data-vcm="card"][aria-pressed="true"] {
+  border-color: var(--border-strong);
+  background-color: var(--bg-selected);
+}
+
+[data-vcm="card-head"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
+}
+
+[data-vcm="card-title"] {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+[data-vcm="card-badge"] {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  padding: 1px 7px;
+}
+
+[data-vcm="card-rationale"] {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+[data-vcm="card-summary"] {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+[data-vcm="footer"] {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-default);
+}
+
+[data-vcm="btn-secondary"] {
+  padding: 7px 14px;
+  font-size: 12.5px;
+  font-weight: 500;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-default);
+  background-color: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+[data-vcm="btn-secondary"]:hover {
+  background-color: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+[data-vcm="btn-primary"] {
+  padding: 7px 16px;
+  font-size: 12.5px;
+  font-weight: 600;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--action-primary);
+  background-color: var(--action-primary);
+  color: var(--action-primary-fg);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+[data-vcm="btn-primary"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

@@ -32,11 +32,56 @@ const HEADER_ICON_SIZE = 15;
 const SEMIBOLD_WEIGHT = 600;
 const MEDIUM_WEIGHT = 500;
 
-const buildTabBtnStyle = (active: boolean): React.CSSProperties => ({
-  padding: "8px", fontSize: "11.5px", fontWeight: active ? SEMIBOLD_WEIGHT : MEDIUM_WEIGHT, border: "none",
-  borderBottom: active ? "2px solid var(--action-primary)" : "2px solid transparent",
-  backgroundColor: active ? "var(--bg-selected)" : "transparent", color: "var(--text-primary)", cursor: "pointer",
-});
+const PickerHeaderBar: React.FC<{
+  mode: "create" | "promote";
+  isManagedTab: boolean;
+  isPickingNative: boolean;
+  onSelectTab: (tab: "managed" | "browse") => void;
+  onOpenNativeFinder: () => void;
+  onClose: () => void;
+}> = ({ mode, isManagedTab, isPickingNative, onSelectTab, onOpenNativeFinder, onClose }) => {
+  const { t } = useTranslation();
+  return (
+    <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--border-subtle)", display: "flex", flexDirection: "column", gap: "10px", backgroundColor: "var(--bg-workspace)" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: SEMIBOLD_WEIGHT, color: "var(--text-primary)" }}>
+          <BrandIcon name="folder-git" size={HEADER_ICON_SIZE} color="var(--action-primary)" />
+          <span>{t("workbench.pickerTitle", "Chọn Thư Mục Dự Án")}</span>
+        </div>
+        <button type="button" onClick={onClose} aria-label={t("workbench.closeModal", "Đóng hộp thoại")} style={{ border: "none", background: "transparent", cursor: "pointer", color: "var(--text-muted)", fontSize: "16px" }}>×</button>
+      </div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+        <button
+          type="button"
+          data-testid="daemon-picker-top-native-btn"
+          disabled={isPickingNative}
+          onClick={onOpenNativeFinder}
+          className="cowok-btn cowok-btn-secondary"
+          style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "11.5px", fontWeight: SEMIBOLD_WEIGHT, padding: "5px 10px", borderColor: "var(--action-primary)", color: "var(--action-primary)" }}
+        >
+          <BrandIcon name="folder" size={13} color="currentColor" />
+          <span>
+            {isPickingNative
+              ? t("workbench.pickerNativeFinderOpening", "Đang mở trình chọn thư mục...")
+              : t("workbench.pickerNativeOsBtn", "Chọn trực tiếp từ máy (Finder / Explorer)")}
+          </span>
+        </button>
+        {mode === "create" && (
+          <button
+            type="button"
+            data-testid="daemon-picker-toggle-mode-btn"
+            onClick={() => onSelectTab(isManagedTab ? "browse" : "managed")}
+            style={{ border: "none", background: "transparent", color: "var(--action-link)", fontSize: "11px", fontWeight: MEDIUM_WEIGHT, cursor: "pointer", padding: "2px 4px" }}
+          >
+            {isManagedTab
+              ? t("workbench.pickerSwitchBrowseLink", "Hoặc duyệt cây thư mục →")
+              : t("workbench.pickerSwitchManagedLink", "← Hoặc tạo nhanh ~/CowokProjects")}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
 
 const ManagedSlugTabView: React.FC<{
   slugInput: string;
@@ -85,29 +130,6 @@ const PickerErrorBanner: React.FC<{ errorMsg: string; onResetRoot: () => void }>
         {t("workbench.pickerResetRootBtn", "Quay về ~/CowokProjects")}
       </button>
     </div>
-  );
-};
-
-const PickerHeaderAndTabs: React.FC<{
-  isManagedTab: boolean;
-  onSelectTab: (tab: "managed" | "browse") => void;
-  onClose: () => void;
-}> = ({ isManagedTab, onSelectTab, onClose }) => {
-  const { t } = useTranslation();
-  return (
-    <>
-      <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--border-subtle)", display: "flex", alignItems: "center", justifyContent: "space-between", backgroundColor: "var(--bg-workspace)" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: SEMIBOLD_WEIGHT, color: "var(--text-primary)" }}>
-          <BrandIcon name="folder-git" size={HEADER_ICON_SIZE} color="var(--action-primary)" />
-          <span>{t("workbench.pickerTitle", "Chọn Thư Mục Dự Án Qua Daemon")}</span>
-        </div>
-        <button type="button" onClick={onClose} aria-label={t("workbench.closeModal", "Đóng hộp thoại")} style={{ border: "none", background: "transparent", cursor: "pointer", color: "var(--text-muted)", fontSize: "16px" }}>×</button>
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", borderBottom: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-subtle)" }}>
-        <button type="button" onClick={() => onSelectTab("managed")} style={buildTabBtnStyle(isManagedTab)}>{t("workbench.pickerCreateTab", "1-Click ~/CowokProjects/<slug>")}</button>
-        <button type="button" onClick={() => onSelectTab("browse")} style={buildTabBtnStyle(!isManagedTab)}>{t("workbench.pickerBrowseTab", "Duyệt Thư Mục Máy Chủ")}</button>
-      </div>
-    </>
   );
 };
 
@@ -173,7 +195,17 @@ export const DaemonFolderPickerDialog: React.FC<DaemonFolderPickerDialogProps> =
   return (
     <div id="daemonFolderPickerDialog" role="dialog" aria-modal="true" style={{ position: "fixed", inset: 0, zIndex: PICKER_Z_INDEX, backgroundColor: "var(--bg-overlay)", display: "flex", alignItems: "center", justifyContent: "center", padding: "16px" }}>
       <div style={{ width: "100%", maxWidth: "560px", backgroundColor: "var(--bg-surface)", borderRadius: "var(--radius-lg)", border: "1px solid var(--border-default)", boxShadow: "var(--shadow-lg)", overflow: "hidden" }}>
-        <PickerHeaderAndTabs isManagedTab={isManagedTab} onSelectTab={s.setActiveTab} onClose={props.onClose} />
+        <PickerHeaderBar
+          mode={props.mode}
+          isManagedTab={isManagedTab}
+          isPickingNative={s.isPickingNative}
+          onSelectTab={s.setActiveTab}
+          onOpenNativeFinder={() => {
+            s.setActiveTab("browse");
+            void s.openNativeFinder();
+          }}
+          onClose={props.onClose}
+        />
         <div style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "12px" }}>
           {s.errorMsg && <PickerErrorBanner errorMsg={s.errorMsg} onResetRoot={() => void s.loadDirectory(undefined)} />}
           {isManagedTab ? (

@@ -234,6 +234,7 @@ export interface DesignTournamentPort {
   selectWinner(payload: SelectTournamentVariantRequest, options?: { signal?: AbortSignal }): Promise<SelectTournamentVariantResponse>;
   crystallize(payload: CrystallizeRequest): Promise<CrystallizeResponse>;
   listRuns?(projectId: string, limit?: number): Promise<ListTournamentRunsResponse>;
+  getRunDetail?(projectId: string, runId: string, options?: { signal?: AbortSignal }): Promise<StartTournamentResponse>;
 }
 
 const TOURNAMENT_ERROR_MAP: Record<string, { key: string; fallback: string }> = {
@@ -495,7 +496,54 @@ function useTournamentSelectionState(initialRun: StartTournamentData | null, com
 
   const activeVariant = useMemo(() => run?.variants.find((v) => v.id === selectedVariantId) ?? null, [run, selectedVariantId]);
   const compareVariant = useMemo(() => run?.variants.find((v) => v.id === compareVariantId) ?? null, [run, compareVariantId]);
-  return { run, selectedVariantId, compareVariantId, setCompareVariantId, generationEpoch, generationEpochRef, activeVariant, compareVariant, applyStartedRun, switchActiveVariant };
+  const clearActiveRun = useCallback(() => {
+    commitAbortRef.current?.abort();
+    commitAbortRef.current = null;
+    setRun(null);
+    setSelectedVariantId("");
+    setCompareVariantId("");
+    setIsCommitting(false);
+    setErrorMessage(null);
+  }, [commitAbortRef, setErrorMessage, setIsCommitting]);
+  return { run, selectedVariantId, compareVariantId, setCompareVariantId, generationEpoch, generationEpochRef, activeVariant, compareVariant, applyStartedRun, switchActiveVariant, clearActiveRun };
+}
+
+function useTournamentOpenPersistedRun(params: {
+  apiPort: DesignTournamentPort;
+  projectId: string;
+  commitAbortRef: React.MutableRefObject<AbortController | null>;
+  setIsCommitting: (v: boolean) => void;
+  setLastCommit: (v: SelectTournamentVariantData | null) => void;
+  setLastCrystallize: (v: CrystallizeData | null) => void;
+  setErrorMessage: (m: string | null) => void;
+  applyStartedRun: (nextRun: StartTournamentData) => void;
+}) {
+  const [loadingRunId, setLoadingRunId] = useState<string | null>(null);
+  const openPersistedRun = useCallback(async (runId: string): Promise<StartTournamentData | null> => {
+    if (typeof params.apiPort.getRunDetail !== "function" || !params.projectId.trim() || !runId.trim()) {
+      return null;
+    }
+    params.commitAbortRef.current?.abort();
+    params.commitAbortRef.current = null;
+    params.setIsCommitting(false);
+    params.setErrorMessage(null);
+    setLoadingRunId(runId);
+    try {
+      const res = await params.apiPort.getRunDetail(params.projectId, runId);
+      params.applyStartedRun(res.data);
+      params.setLastCommit(null);
+      params.setLastCrystallize(null);
+      return res.data;
+    } catch (err) {
+      params.setErrorMessage(
+        formatTournamentApiError(err, translateGlobal("tournament.errLoadRunDetail", "Không thể mở lại phiên so sánh đã lưu"))
+      );
+      return null;
+    } finally {
+      setLoadingRunId((cur) => (cur === runId ? null : cur));
+    }
+  }, [params]);
+  return { loadingRunId, openPersistedRun };
 }
 
 export function useDesignTournament(options: UseDesignTournamentOptions) {
@@ -541,11 +589,22 @@ export function useDesignTournament(options: UseDesignTournamentOptions) {
     },
   });
 
+  const { loadingRunId, openPersistedRun } = useTournamentOpenPersistedRun({
+    apiPort,
+    projectId,
+    commitAbortRef,
+    setIsCommitting,
+    setLastCommit,
+    setLastCrystallize,
+    setErrorMessage,
+    applyStartedRun: sel.applyStartedRun,
+  });
+
   return {
-    prompt, setPrompt, run: sel.run, recentRuns, isLoadingRuns, refreshRecentRuns, selectedVariantId: sel.selectedVariantId,
+    prompt, setPrompt, run: sel.run, recentRuns, isLoadingRuns, loadingRunId, refreshRecentRuns, selectedVariantId: sel.selectedVariantId,
     compareVariantId: sel.compareVariantId, setCompareVariantId: sel.setCompareVariantId, activeVariant: sel.activeVariant,
     compareVariant: sel.compareVariant, viewportMode, setViewportMode, generationEpoch: sel.generationEpoch,
     isLaunching, isCommitting, isCrystallizing, lastCommit, lastCrystallize, errorMessage,
-    launchTournament, switchActiveVariant: sel.switchActiveVariant, confirmSelection, crystallizeWinner,
+    launchTournament, switchActiveVariant: sel.switchActiveVariant, openPersistedRun, clearActiveRun: sel.clearActiveRun, confirmSelection, crystallizeWinner,
   };
 }

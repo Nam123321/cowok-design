@@ -19,7 +19,8 @@ function resolveLiveCompareMode(isComparingOriginal: boolean, isLiveCompareSplit
 function buildToolbarProps(props: CompanionLiveHtmlRightPaneProps, c: ReturnType<typeof useLiveHtmlPaneController>) {
   return {
     projectId: props.projectId, onDeckGenerated: props.onDeckGenerated, onSyncToMainChat: props.onSyncToMainChat, onEmbedIntoActiveSlide: props.onEmbedIntoActiveSlide,
-    structureLens: props.structureLens, pointerMode: props.pointerMode, onSetPointerMode: props.onSetPointerMode, activeSubState: c.activeSubState,
+    structureLens: props.structureLens, pointerMode: props.pointerMode, onSetPointerMode: props.onSetPointerMode, activeSubState: c.activeSubState, availableSubStates: c.availableSubStates,
+    isAppShellEnabled: c.isAppShellEnabled, onToggleAppShell: c.onToggleAppShell,
     onSelectSubState: (v: Parameters<typeof c.actions.handleSelectFixtureVariant>[0]) => { c.actions.handleSelectFixtureVariant(v).catch(() => undefined); },
     isInlineCodeOpen: props.isInlineCodeOpen, dirtyBuffer: props.dirtyBuffer, onToggleInlineCode: props.onToggleInlineCode,
     viewportPreset: props.viewportPreset, onSetViewportPreset: (vp: Parameters<typeof c.actions.handlePersistViewport>[0]) => { c.actions.handlePersistViewport(vp).catch(() => undefined); },
@@ -50,7 +51,7 @@ export const CompanionLiveHtmlRightPane: React.FC<CompanionLiveHtmlRightPaneProp
       <HtmlPreviewToolbar {...buildToolbarProps(props, c)} />
       <div style={{ position: "relative", flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
         <PaneStageViewportBody
-          props={props} activeSubState={c.activeSubState} htmlEditorError={c.htmlEditorError} setHtmlEditorError={c.setHtmlEditorError}
+          props={props} activeSubState={c.activeSubState} hasStageContent={c.hasStageContent} htmlEditorError={c.htmlEditorError} setHtmlEditorError={c.setHtmlEditorError}
           handleApplyInlineHtml={c.handleApplyInlineHtml} routeBadge={c.routeBadge} bridge={c.bridge} wrappedSrcDoc={c.wrappedSrcDoc}
           baselineSrcDoc={c.baselineSrcDoc} isLiveCompareSplit={c.isLiveCompareSplit} isComparingOriginal={c.isComparingOriginal} isReducedMotionEmulated={c.isReducedMotionEmulated}
           visiblePins={c.visiblePins} isCommentsDrawerOpen={c.isCommentsDrawerOpen} setIsCommentsDrawerOpen={c.setIsCommentsDrawerOpen}

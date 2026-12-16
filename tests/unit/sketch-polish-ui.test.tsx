@@ -182,7 +182,9 @@ describe("Story 05.4 Cognitive Sketch-to-Polish UI Contracts", () => {
 
     fireEvent.click(screen.getByTestId("live-direction-pill-dir-polish-workbench"));
     expect(onSwitch).toHaveBeenCalledWith("dir-polish-workbench");
-    expect(screen.getByTestId("clarify-generation-epoch").textContent).toContain("#2");
+    expect(
+      screen.getByTestId("live-direction-pill-dir-polish-workbench").getAttribute("aria-pressed")
+    ).toBe("true");
 
     fireEvent.click(screen.getByTestId("clarify-confirm-btn"));
     expect(onConfirm).toHaveBeenCalledWith("dir-polish-workbench");

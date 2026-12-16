@@ -273,6 +273,11 @@ fn byos_setup_steps_for(
             "Đăng nhập bằng `gh auth login --web` qua trình duyệt.".to_string(),
             "Chuyển thủ công giữa các tài khoản GitHub qua `gh auth switch`.".to_string(),
         ],
+        "opencode" => vec![
+            "Cài đặt OpenCode CLI (`curl -fsSL https://opencode.ai/install | bash` hoặc `npm i -g opencode-ai`).".to_string(),
+            "Đăng nhập hoặc cấu hình provider tại `~/.local/share/opencode/auth.json` hoặc `~/.config/opencode/opencode.jsonc`.".to_string(),
+            "Tạo hồ sơ Standby cách ly nếu cần tách nhiều cấu hình OpenCode.".to_string(),
+        ],
         _ => vec![
             "Cài đặt và khởi động Ollama Local Runtime trên máy.".to_string(),
             "Tải model cục bộ (`ollama pull`) để chạy 100% offline.".to_string(),
@@ -305,6 +310,7 @@ pub(crate) fn check_passive_auth_in_home(provider_id: &str, home: &Path, check_e
         "codex" => &["OPENAI_API_KEY", "CODEX_API_KEY"],
         "agy" => &["GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTIGRAVITY_API_KEY"],
         "github-copilot" => &["GITHUB_TOKEN", "GH_TOKEN"],
+        "opencode" => &["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"],
         "ollama" => &["OLLAMA_API_KEY"],
         _ => &[],
     };
@@ -320,6 +326,10 @@ pub(crate) fn check_passive_auth_in_home(provider_id: &str, home: &Path, check_e
         "codex" => &[".codex/auth.json"],
         "agy" => &[".gemini/oauth_creds.json", ".gemini/google_accounts.json"],
         "github-copilot" => &[".config/github-copilot/hosts.json", ".config/gh/hosts.yml"],
+        "opencode" => &[
+            ".local/share/opencode/auth.json",
+            ".config/opencode/opencode.jsonc",
+        ],
         "ollama" => &[".ollama/id_ed25519"],
         _ => &[],
     };
@@ -688,7 +698,7 @@ pub async fn start_byos_install_job_for_principal(
         return Err(byos_ssot_err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "UNSUPPORTED_BYOS_CLI",
-            "BYOS CLI installer supports 'agy', 'claude', 'codex', 'github-copilot', and 'ollama'.",
+            "BYOS CLI installer supports 'agy', 'claude', 'codex', 'github-copilot', 'opencode', and 'ollama'.",
             Some("providerId"),
             request_id,
         ));
@@ -992,7 +1002,7 @@ pub async fn run_byos_setup_for_principal(
         return Err(byos_ssot_err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "UNSUPPORTED_BYOS_CLI",
-            "BYOS CLI setup supports 'agy', 'claude', 'codex', 'github-copilot', and 'ollama' (legacy 'gemini' CLI is retired)",
+            "BYOS CLI setup supports 'agy', 'claude', 'codex', 'github-copilot', 'opencode', and 'ollama' (legacy 'gemini' CLI is retired)",
             Some("providerId"),
             request_id,
         ));

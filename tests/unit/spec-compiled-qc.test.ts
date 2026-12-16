@@ -300,10 +300,8 @@ describe("Story 17.3: Brand Binary Ingest, Persona DAG Lens Bar, 2-Layer R31..R3
         nodes: [],
         showEdgeCaseFlows: true,
         onToggleEdgeCaseFlows: vi.fn(),
-        primaryClusterCount: 5,
         edgeCaseBranchCount: 9,
         lastSummary: null,
-        onSynthesized: vi.fn(),
         targetPersonas: [
           { id: "ops-lead", label: "Ops Director", provenanceStatus: "CONFIRMED" },
           { id: "first-time", label: "First-Time Buyer", provenanceStatus: "INFERRED" },

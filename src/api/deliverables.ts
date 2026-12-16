@@ -5,6 +5,7 @@ import {
   CreateDeliverableRequestSchema,
   CreateDeliverableResponseSchema,
   DeliverableSpecResponseSchema,
+  LifecycleStatusResponseSchema,
   ListDeliverablesResponseSchema,
   PutDeliverableSpecRequestSchema,
   SyncBlueprintRequestSchema,
@@ -14,6 +15,7 @@ import {
   type CreateDeliverableResponse,
   type DeliverableKind,
   type DeliverableSpecResponse,
+  type LifecycleStatusResponse,
   type ListDeliverablesResponse,
   type PutDeliverableSpecRequest,
   type SyncBlueprintRequest,
@@ -57,6 +59,23 @@ export class DeliverablesClient {
       { method: "GET" }
     );
     return ListDeliverablesResponseSchema.parse(res);
+  }
+
+  async getProjectLifecycleStatus(
+    projectId: string,
+    opts?: { capsuleId?: string; kind?: DeliverableKind }
+  ): Promise<LifecycleStatusResponse> {
+    const params = new URLSearchParams();
+    if (opts?.capsuleId) params.set("capsuleId", opts.capsuleId);
+    if (opts?.kind) params.set("kind", opts.kind);
+    const qs = params.toString();
+    const path = qs
+      ? `/api/v1/projects/${encodeURIComponent(projectId)}/lifecycle-status?${qs}`
+      : `/api/v1/projects/${encodeURIComponent(projectId)}/lifecycle-status`;
+    const res = await this.client.request(path, LifecycleStatusResponseSchema, {
+      method: "GET",
+    });
+    return LifecycleStatusResponseSchema.parse(res);
   }
 
   async createDeliverable(
@@ -273,4 +292,11 @@ export function demoteProjectPattern(
 
 export function ingestDocxMaterial(body: DocxIntakeRequest): Promise<DocxIntakeResponse> {
   return apiDeliverables.ingestDocxMaterial(body);
+}
+
+export function getProjectLifecycleStatus(
+  projectId: string,
+  opts?: { capsuleId?: string; kind?: DeliverableKind }
+): Promise<LifecycleStatusResponse> {
+  return apiDeliverables.getProjectLifecycleStatus(projectId, opts);
 }

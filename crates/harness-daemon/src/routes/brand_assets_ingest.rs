@@ -9,7 +9,7 @@ use axum::{
     extract::{Extension, Path as AxumPath, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
     Json, Router,
 };
 use base64::Engine as _;
@@ -260,7 +260,7 @@ pub fn ensure_v43_tables(conn: &rusqlite::Connection) -> Result<(), rusqlite::Er
     conn.execute_batch(V43_FALLBACK_DDL)
 }
 
-fn extract_request_id(headers: &HeaderMap) -> String {
+pub(crate) fn extract_request_id(headers: &HeaderMap) -> String {
     headers
         .get("x-correlation-id")
         .and_then(|v| v.to_str().ok())
@@ -270,7 +270,7 @@ fn extract_request_id(headers: &HeaderMap) -> String {
         .unwrap_or_else(|| Uuid::new_v4().to_string())
 }
 
-fn err_resp(
+pub(crate) fn err_resp(
     status: StatusCode,
     code: &str,
     message: &str,
@@ -293,7 +293,7 @@ fn err_resp(
         .into_response()
 }
 
-fn ok_resp<T: Serialize>(status: StatusCode, data: T, request_id: String) -> Response {
+pub(crate) fn ok_resp<T: Serialize>(status: StatusCode, data: T, request_id: String) -> Response {
     (
         status,
         Json(ApiSuccessEnvelope {
@@ -305,7 +305,7 @@ fn ok_resp<T: Serialize>(status: StatusCode, data: T, request_id: String) -> Res
         .into_response()
 }
 
-fn require_caller<'a>(
+pub(crate) fn require_caller<'a>(
     caller: Option<&'a VerifiedLegacyIngress>,
     headers: &HeaderMap,
     request_id: &str,
@@ -333,7 +333,10 @@ fn require_caller<'a>(
     Ok(verified)
 }
 
-fn require_editor_role(verified: &VerifiedLegacyIngress, request_id: &str) -> Result<(), Response> {
+pub(crate) fn require_editor_role(
+    verified: &VerifiedLegacyIngress,
+    request_id: &str,
+) -> Result<(), Response> {
     let ok = matches!(
         verified.principal.role.trim().to_ascii_lowercase().as_str(),
         "editor" | "admin" | "owner"
@@ -351,7 +354,7 @@ fn require_editor_role(verified: &VerifiedLegacyIngress, request_id: &str) -> Re
     Ok(())
 }
 
-fn verify_project_scope_and_tenant(
+pub(crate) fn verify_project_scope_and_tenant(
     state: &DaemonAppState,
     project_id_raw: &str,
     headers: &HeaderMap,
@@ -746,8 +749,9 @@ fn parse_brand_asset_upload(
 
 /// Writes binary bytes inside `<canon_project_root>/.cowok-design/brand-assets/<file_name>`
 /// strictly enforcing `O_NOFOLLOW` at every directory component and target file.
-pub fn write_jailed_brand_asset_nofollow(
+pub(crate) fn write_jailed_cowok_subdir_file_nofollow(
     canon_project_root: &Path,
+    subdir: &str,
     file_name: &str,
     bytes: &[u8],
 ) -> Result<String, HarnessError> {
@@ -773,12 +777,11 @@ pub fn write_jailed_brand_asset_nofollow(
 
     let root_fd = fs_jail::open_dir_abs_nofollow(canon_project_root)?;
     let cowok_fd = fs_jail::ensure_child_dir_fd(&root_fd, OsStr::new(".cowok-design"), 0o700)?;
-    let assets_fd = fs_jail::ensure_child_dir_fd(&cowok_fd, OsStr::new("brand-assets"), 0o700)?;
+    let sub_fd = fs_jail::ensure_child_dir_fd(&cowok_fd, OsStr::new(subdir), 0o700)?;
 
-    // Explicitly reject if target path already exists as a symlink
     let target_abs = canon_project_root
         .join(".cowok-design")
-        .join("brand-assets")
+        .join(subdir)
         .join(file_name);
     if let Ok(meta) = std::fs::symlink_metadata(&target_abs) {
         if meta.file_type().is_symlink() {
@@ -788,8 +791,16 @@ pub fn write_jailed_brand_asset_nofollow(
         }
     }
 
-    fs_jail::write_file_in_dir_fd(&assets_fd, OsStr::new(file_name), bytes, 0o600)?;
-    Ok(format!(".cowok-design/brand-assets/{file_name}"))
+    fs_jail::write_file_in_dir_fd(&sub_fd, OsStr::new(file_name), bytes, 0o600)?;
+    Ok(format!(".cowok-design/{subdir}/{file_name}"))
+}
+
+pub fn write_jailed_brand_asset_nofollow(
+    canon_project_root: &Path,
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<String, HarnessError> {
+    write_jailed_cowok_subdir_file_nofollow(canon_project_root, "brand-assets", file_name, bytes)
 }
 
 fn write_jailed_spec_doc_nofollow(
@@ -2466,6 +2477,582 @@ pub async fn handle_list_design_waivers(
     }
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectInputUploadRequest {
+    pub file_name: String,
+    pub content_base64: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectInputUploadResponseData {
+    pub file_name: String,
+    pub rel_path: String,
+    pub size_bytes: usize,
+    pub sha256: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub synced_spec_keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub synced_asset_slots: Vec<String>,
+}
+
+pub(crate) fn sanitize_project_input_filename(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 160
+        || trimmed.starts_with('.')
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+        || trimmed.contains("..")
+    {
+        return Err("fileName must be a clean basename without path separators or leading dots");
+    }
+    Ok(trimmed.to_string())
+}
+
+fn upsert_project_spec_mirror_tx(
+    tx: &rusqlite::Transaction<'_>,
+    project_id: &str,
+    spec_key: CanonicalSpecKey,
+    markdown: &str,
+    now_ms: i64,
+) -> Result<(), rusqlite::Error> {
+    let table_exists: bool = tx
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_specs'",
+            [],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if !table_exists {
+        return Ok(());
+    }
+    let sha = sha256_hex(markdown.as_bytes());
+    let summary_digest = spec_registry::compute_summary_digest(
+        spec_key,
+        &sha,
+        "brand_input_sync",
+        "auto_sync",
+        None,
+        None,
+    );
+    let spec_file_key = spec_key.as_str();
+    let file_path = format!(".cowok-design/specs/{spec_file_key}");
+    let existing: Option<(String, i64)> = tx
+        .query_row(
+            "SELECT id, version FROM project_specs WHERE project_id = ?1 AND spec_key = ?2",
+            params![project_id, spec_file_key],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    match existing {
+        Some((id, ver)) => {
+            tx.execute(
+                "UPDATE project_specs
+                 SET file_path = ?1, status = 'CONFIRMED', version = ?2,
+                     content_sha256 = ?3, summary_digest = ?4, updated_at = ?5
+                 WHERE id = ?6",
+                params![file_path, ver + 1, sha, summary_digest, now_ms, id],
+            )?;
+        }
+        None => {
+            let prov_json = serde_json::json!({
+                "origin": "brand_input_sync",
+                "actor": "brand_assets_ingest",
+            })
+            .to_string();
+            tx.execute(
+                "INSERT INTO project_specs (
+                    id, project_id, spec_key, file_path, status, version,
+                    content_sha256, summary_digest, provenance_summary_json,
+                    source_project_id, source_revision_sha256, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, 'CONFIRMED', 1, ?5, ?6, ?7, NULL, NULL, ?8, ?8)",
+                params![
+                    Uuid::new_v4().to_string(),
+                    project_id,
+                    spec_file_key,
+                    file_path,
+                    sha,
+                    summary_digest,
+                    prov_json,
+                    now_ms,
+                ],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn infer_modes_from_brand_input(md: &str) -> Vec<String> {
+    let mut modes = extract_declared_modes_from_brand_markdown(md);
+    let lower = md.to_ascii_lowercase();
+    if modes.is_empty() {
+        if lower.contains("light") {
+            modes.push("light".to_string());
+        }
+        if lower.contains("night") || lower.contains("dark") {
+            modes.push("night".to_string());
+        }
+        if modes.is_empty() {
+            modes.push("light".to_string());
+        }
+    }
+    modes
+}
+
+pub(crate) fn sync_uploaded_input_to_specs_and_brand_assets(
+    state: &DaemonAppState,
+    canon_project_root: &Path,
+    tenant_id: &str,
+    project_id: &str,
+    safe_name: &str,
+    decoded: &[u8],
+) -> (Vec<String>, Vec<String>) {
+    let mut synced_spec_keys = Vec::new();
+    let mut synced_asset_slots = Vec::new();
+    let lower_name = safe_name.to_ascii_lowercase();
+    let now_ms = Utc::now().timestamp_millis();
+
+    let Ok(mut conn) = state.registry.pool().connection() else {
+        return (synced_spec_keys, synced_asset_slots);
+    };
+    let _ = ensure_v43_tables(&conn);
+
+    // Case 1: Markdown / CSS / Text Brand & Product Spec Documents
+    if lower_name.ends_with(".md") || lower_name.ends_with(".css") || lower_name.ends_with(".txt") {
+        let Ok(raw_text) = std::str::from_utf8(decoded) else {
+            return (synced_spec_keys, synced_asset_slots);
+        };
+        let target_spec = if lower_name.contains("brand") || lower_name == "02_brand_identity.md" {
+            Some(CanonicalSpecKey::BRAND_IDENTITY)
+        } else if lower_name.contains("token")
+            || lower_name.ends_with(".css")
+            || lower_name == "04_design_tokens.md"
+        {
+            Some(CanonicalSpecKey::DESIGN_TOKENS)
+        } else if lower_name.contains("brief")
+            || lower_name.contains("prd")
+            || lower_name.contains("blueprint")
+            || lower_name == "01_product_brief.md"
+        {
+            Some(CanonicalSpecKey::PRODUCT_BRIEF)
+        } else {
+            None
+        };
+
+        if let Some(spec_key) = target_spec {
+            if let Ok(tx) = conn.transaction_with_behavior(TransactionBehavior::Immediate) {
+                let mut existing_assets = Vec::new();
+                if let Ok(mut stmt) = tx.prepare(
+                    "SELECT id, tenant_id, project_id, asset_slot, display_mode_id,
+                            relative_path, mime_type, byte_size, sha256_hex,
+                            provenance_status, constraints_json, created_at, updated_at
+                     FROM project_brand_assets
+                     WHERE tenant_id = ?1 AND project_id = ?2
+                     ORDER BY display_mode_id ASC, asset_slot ASC",
+                ) {
+                    if let Ok(rows) = stmt.query_map(params![tenant_id, project_id], |r| {
+                        Ok(ProjectBrandAssetDto {
+                            id: r.get(0)?,
+                            tenant_id: r.get(1)?,
+                            project_id: r.get(2)?,
+                            asset_slot: r.get(3)?,
+                            display_mode_id: r.get(4)?,
+                            relative_path: r.get(5)?,
+                            mime_type: r.get(6)?,
+                            byte_size: r.get(7)?,
+                            sha256_hex: r.get(8)?,
+                            provenance_status: r.get(9)?,
+                            constraints_json: r.get(10)?,
+                            created_at: r.get(11)?,
+                            updated_at: r.get(12)?,
+                        })
+                    }) {
+                        existing_assets = rows.filter_map(Result::ok).collect();
+                    }
+                }
+
+                let final_md = match spec_key {
+                    CanonicalSpecKey::BRAND_IDENTITY => {
+                        let modes = infer_modes_from_brand_input(raw_text);
+                        render_brand_identity_with_asset_matrix(
+                            Some(raw_text),
+                            &modes,
+                            &existing_assets,
+                        )
+                    }
+                    CanonicalSpecKey::DESIGN_TOKENS => {
+                        let base_doc = if lower_name.ends_with(".css") {
+                            format!(
+                                "# 04 · Design Tokens & Contrast\n\n- [CONFIRMED] Imported CSS tokens from `{safe_name}`\n\n```css\n{}\n```\n",
+                                raw_text.trim()
+                            )
+                        } else {
+                            raw_text.to_string()
+                        };
+                        let existing_02: Option<String> = tx
+                            .query_row(
+                                "SELECT content_markdown FROM hidden_spec_documents
+                                 WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '02_BRAND_IDENTITY'",
+                                params![tenant_id, project_id],
+                                |r| r.get(0),
+                            )
+                            .optional()
+                            .ok()
+                            .flatten();
+                        let modes = existing_02
+                            .as_deref()
+                            .map(infer_modes_from_brand_input)
+                            .filter(|m| !m.is_empty())
+                            .unwrap_or_else(|| vec!["light".to_string(), "night".to_string()]);
+                        ensure_design_tokens_modes_markdown(Some(&base_doc), &modes)
+                    }
+                    _ => raw_text.to_string(),
+                };
+
+                if upsert_hidden_spec_doc_tx(
+                    &tx, tenant_id, project_id, spec_key, &final_md, now_ms,
+                )
+                .is_ok()
+                {
+                    let _ =
+                        upsert_project_spec_mirror_tx(&tx, project_id, spec_key, &final_md, now_ms);
+                    if tx.commit().is_ok() {
+                        let _ =
+                            write_jailed_spec_doc_nofollow(canon_project_root, spec_key, &final_md);
+                        synced_spec_keys.push(spec_key.as_str().to_string());
+                    }
+                }
+            }
+            let _ = SpecConstraintCompiler::compile_from_specs(
+                &mut conn,
+                canon_project_root,
+                tenant_id,
+                project_id,
+                Vec::new(),
+                now_ms,
+            );
+        }
+        return (synced_spec_keys, synced_asset_slots);
+    }
+
+    // Case 2: Binary Brand Logo / Favicon Images
+    let looks_like_brand_asset = lower_name.contains("logo")
+        || lower_name.contains("wordmark")
+        || lower_name.contains("brand")
+        || lower_name.contains("master")
+        || lower_name.contains("favicon");
+    if looks_like_brand_asset {
+        if let Ok((mime_type, _ext, safe_bytes)) = validate_and_sanitize_brand_asset_bytes(decoded)
+        {
+            if let Ok(rel_path) =
+                write_jailed_brand_asset_nofollow(canon_project_root, safe_name, &safe_bytes)
+            {
+                let asset_slot = if lower_name.contains("favicon") {
+                    "favicon"
+                } else {
+                    "logo-primary"
+                };
+                if let Ok(tx) = conn.transaction_with_behavior(TransactionBehavior::Immediate) {
+                    let existing_02: Option<String> = tx
+                        .query_row(
+                            "SELECT content_markdown FROM hidden_spec_documents
+                             WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '02_BRAND_IDENTITY'",
+                            params![tenant_id, project_id],
+                            |r| r.get(0),
+                        )
+                        .optional()
+                        .ok()
+                        .flatten();
+                    let target_modes: Vec<String> =
+                        if lower_name.contains("night") || lower_name.contains("dark") {
+                            vec!["night".to_string()]
+                        } else if lower_name.contains("light") {
+                            vec!["light".to_string()]
+                        } else {
+                            let inferred = existing_02
+                                .as_deref()
+                                .map(infer_modes_from_brand_input)
+                                .unwrap_or_default();
+                            if inferred.is_empty() {
+                                vec!["light".to_string(), "night".to_string()]
+                            } else {
+                                inferred
+                            }
+                        };
+                    let sha = sha256_hex(&safe_bytes);
+                    let byte_size = safe_bytes.len() as i64;
+                    let constraints_json = serde_json::json!({
+                        "minClearspacePx": 8,
+                        "minWidthPx": 24,
+                        "declaredModes": target_modes,
+                    })
+                    .to_string();
+                    for mode_id in &target_modes {
+                        let _ = tx.execute(
+                            "INSERT INTO project_brand_assets (
+                                id, tenant_id, project_id, asset_slot, display_mode_id,
+                                relative_path, mime_type, byte_size, sha256_hex,
+                                provenance_status, constraints_json, created_at, updated_at
+                             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'CONFIRMED', ?10, ?11, ?11)
+                             ON CONFLICT(tenant_id, project_id, asset_slot, display_mode_id) DO UPDATE SET
+                                relative_path = excluded.relative_path,
+                                mime_type = excluded.mime_type,
+                                byte_size = excluded.byte_size,
+                                sha256_hex = excluded.sha256_hex,
+                                provenance_status = excluded.provenance_status,
+                                constraints_json = excluded.constraints_json,
+                                updated_at = excluded.updated_at",
+                            params![
+                                Uuid::new_v4().to_string(),
+                                tenant_id,
+                                project_id,
+                                asset_slot,
+                                mode_id,
+                                rel_path,
+                                mime_type,
+                                byte_size,
+                                sha,
+                                constraints_json,
+                                now_ms,
+                            ],
+                        );
+                    }
+                    let all_assets: Vec<ProjectBrandAssetDto> = tx
+                        .prepare(
+                            "SELECT id, tenant_id, project_id, asset_slot, display_mode_id,
+                                    relative_path, mime_type, byte_size, sha256_hex,
+                                    provenance_status, constraints_json, created_at, updated_at
+                             FROM project_brand_assets
+                             WHERE tenant_id = ?1 AND project_id = ?2
+                             ORDER BY display_mode_id ASC, asset_slot ASC",
+                        )
+                        .and_then(|mut st| {
+                            st.query_map(params![tenant_id, project_id], |r| {
+                                Ok(ProjectBrandAssetDto {
+                                    id: r.get(0)?,
+                                    tenant_id: r.get(1)?,
+                                    project_id: r.get(2)?,
+                                    asset_slot: r.get(3)?,
+                                    display_mode_id: r.get(4)?,
+                                    relative_path: r.get(5)?,
+                                    mime_type: r.get(6)?,
+                                    byte_size: r.get(7)?,
+                                    sha256_hex: r.get(8)?,
+                                    provenance_status: r.get(9)?,
+                                    constraints_json: r.get(10)?,
+                                    created_at: r.get(11)?,
+                                    updated_at: r.get(12)?,
+                                })
+                            })?
+                            .collect::<Result<Vec<_>, _>>()
+                        })
+                        .unwrap_or_default();
+                    let mut final_modes: BTreeSet<String> = target_modes.into_iter().collect();
+                    for m in extract_declared_modes_from_assets(&all_assets) {
+                        final_modes.insert(m);
+                    }
+                    let declared_modes: Vec<String> = final_modes.into_iter().collect();
+                    let brand_md = render_brand_identity_with_asset_matrix(
+                        existing_02.as_deref(),
+                        &declared_modes,
+                        &all_assets,
+                    );
+                    if upsert_hidden_spec_doc_tx(
+                        &tx,
+                        tenant_id,
+                        project_id,
+                        CanonicalSpecKey::BRAND_IDENTITY,
+                        &brand_md,
+                        now_ms,
+                    )
+                    .is_ok()
+                    {
+                        let _ = upsert_project_spec_mirror_tx(
+                            &tx,
+                            project_id,
+                            CanonicalSpecKey::BRAND_IDENTITY,
+                            &brand_md,
+                            now_ms,
+                        );
+                        if tx.commit().is_ok() {
+                            let _ = write_jailed_spec_doc_nofollow(
+                                canon_project_root,
+                                CanonicalSpecKey::BRAND_IDENTITY,
+                                &brand_md,
+                            );
+                            synced_spec_keys
+                                .push(CanonicalSpecKey::BRAND_IDENTITY.as_str().to_string());
+                            synced_asset_slots.push(asset_slot.to_string());
+                        }
+                    }
+                }
+                let _ = SpecConstraintCompiler::compile_from_specs(
+                    &mut conn,
+                    canon_project_root,
+                    tenant_id,
+                    project_id,
+                    Vec::new(),
+                    now_ms,
+                );
+            }
+        }
+    }
+
+    (synced_spec_keys, synced_asset_slots)
+}
+
+/// `POST /api/v1/projects/:id/inputs/upload` — Persists project reference files into `.cowok-design/inputs/`.
+pub async fn handle_upload_project_input_file(
+    State(state): State<DaemonAppState>,
+    AxumPath(project_id_raw): AxumPath<String>,
+    headers: HeaderMap,
+    caller: Option<Extension<VerifiedLegacyIngress>>,
+    body: Bytes,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let verified = match require_caller(caller.as_ref().map(|e| &e.0), &headers, &request_id) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = require_editor_role(verified, &request_id) {
+        return resp;
+    }
+    if body.len() > (MAX_BRAND_ASSET_BYTES * 2) {
+        return err_resp(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+            "Upload payload exceeds ceiling",
+            Some("body"),
+            None,
+            request_id,
+        );
+    }
+    let req: ProjectInputUploadRequest = match serde_json::from_slice(&body) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            return err_resp(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_REQUEST",
+                &format!("Invalid project input upload payload: {e}"),
+                Some("body"),
+                None,
+                request_id,
+            );
+        }
+    };
+    let safe_name = match sanitize_project_input_filename(&req.file_name) {
+        Ok(name) => name,
+        Err(msg) => {
+            return err_resp(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_FILENAME",
+                msg,
+                Some("fileName"),
+                None,
+                request_id,
+            );
+        }
+    };
+    let decoded = match base64::engine::general_purpose::STANDARD.decode(req.content_base64.trim())
+    {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return err_resp(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_BASE64",
+                "contentBase64 is not valid base64",
+                Some("contentBase64"),
+                None,
+                request_id,
+            );
+        }
+    };
+    if decoded.len() > MAX_BRAND_ASSET_BYTES {
+        return err_resp(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+            "Decoded project input file exceeds 10 MiB limit",
+            Some("contentBase64"),
+            None,
+            request_id,
+        );
+    }
+
+    let (tenant_id, project_id, canon_project_root) = match verify_project_scope_and_tenant(
+        &state,
+        &project_id_raw,
+        &headers,
+        verified,
+        &request_id,
+    ) {
+        Ok(tuple) => tuple,
+        Err(resp) => return resp,
+    };
+
+    let size_bytes = decoded.len();
+    let sha256 = format!("{:x}", Sha256::digest(&decoded));
+    let safe_name_clone = safe_name.clone();
+    let req_id_clone = request_id.clone();
+    let state_clone = state.clone();
+
+    let res = tokio::task::spawn_blocking(move || {
+        let rel_path = write_jailed_cowok_subdir_file_nofollow(
+            &canon_project_root,
+            "inputs",
+            &safe_name_clone,
+            &decoded,
+        )
+        .map_err(|e| {
+            err_resp(
+                StatusCode::FORBIDDEN,
+                "PATH_TRAVERSAL_DENIED",
+                &format!("Failed writing project input file inside O_NOFOLLOW jail: {e}"),
+                Some("fileName"),
+                None,
+                req_id_clone,
+            )
+        })?;
+        let (synced_spec_keys, synced_asset_slots) = sync_uploaded_input_to_specs_and_brand_assets(
+            &state_clone,
+            &canon_project_root,
+            &tenant_id,
+            &project_id,
+            &safe_name_clone,
+            &decoded,
+        );
+        Ok((rel_path, synced_spec_keys, synced_asset_slots))
+    })
+    .await;
+
+    match res {
+        Ok(Ok((rel_path, synced_spec_keys, synced_asset_slots))) => ok_resp(
+            StatusCode::CREATED,
+            ProjectInputUploadResponseData {
+                file_name: safe_name,
+                rel_path,
+                size_bytes,
+                sha256,
+                synced_spec_keys,
+                synced_asset_slots,
+            },
+            request_id,
+        ),
+        Ok(Err(resp)) => resp,
+        Err(_) => err_resp(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "Project input upload worker failed unexpectedly",
+            None,
+            None,
+            request_id,
+        ),
+    }
+}
+
 /// Exposes all Story 17.3 Brand Asset Ingest, Spec Constraint Compiler & Design Exception Waiver routes.
 /// Coordinator mounts this router inside `crates/harness-daemon/src/routes/mod.rs` / `legacy_router.rs`.
 pub fn brand_assets_and_waivers_router() -> Router<DaemonAppState> {
@@ -2473,6 +3060,23 @@ pub fn brand_assets_and_waivers_router() -> Router<DaemonAppState> {
         .route(
             "/api/v1/projects/:id/assets/ingest",
             post(handle_ingest_brand_asset),
+        )
+        .route(
+            "/api/v1/projects/:id/inputs",
+            get(super::project_inputs_routes::handle_list_project_inputs),
+        )
+        .route(
+            "/api/v1/projects/:id/inputs/import-folder",
+            post(super::project_inputs_routes::handle_import_project_input_folder),
+        )
+        .route(
+            "/api/v1/projects/:id/inputs/upload",
+            post(handle_upload_project_input_file),
+        )
+        .route(
+            "/api/v1/projects/:id/inputs/:file_name",
+            get(super::project_inputs_routes::handle_read_project_input_file)
+                .delete(super::project_inputs_routes::handle_delete_project_input_file),
         )
         .route(
             "/api/v1/constraints/compile-from-spec",

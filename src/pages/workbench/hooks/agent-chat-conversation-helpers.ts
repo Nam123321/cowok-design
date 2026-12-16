@@ -36,6 +36,12 @@ export interface UseAgentChatConversationOpts {
   onClearAttachments?: () => void;
 }
 
+export interface DispatchTurnOverride {
+  text: string;
+  attachmentChips?: string[];
+  attachmentSnippets?: Record<string, string>;
+}
+
 export interface DispatchConversationTurnOpts {
   sessionKey: string;
   inputValue: string;
@@ -50,6 +56,7 @@ export interface DispatchConversationTurnOpts {
   t: (k: string, f: string) => string;
   formatTime: (v: number) => string;
   formatNumber: (n: number) => string;
+  overrideTurn?: DispatchTurnOverride;
 }
 
 const DAEMON_STATUS_MAP: Record<string, NodeSubSessionItem["status"]> = {
@@ -253,8 +260,10 @@ function executeConversationBackendTurn(params: {
   if (!conv.projectId) {
     return sendStandaloneBotFleetTurn({ sessionKey, activeSid, prompt: compiledPrompt, signal, formatTime, t });
   }
-  const canDispatchDaemon = Boolean(primaryNode && conv.selectedNodes?.length && UUID_RE.test(conv.projectId));
-  if (canDispatchDaemon && primaryNode && conv.selectedNodes) {
+  const canDispatchMultiNodeBatch = Boolean(
+    primaryNode && conv.selectedNodes && conv.selectedNodes.length > 1 && UUID_RE.test(conv.projectId)
+  );
+  if (canDispatchMultiNodeBatch && primaryNode && conv.selectedNodes) {
     return dispatchNodeExecutionToDaemon({
       projectId: conv.projectId,
       sessionId: conv.activeSessionId || "session-1",
@@ -284,9 +293,12 @@ function isDuplicateTurn(
 }
 
 export function dispatchConversationTurn(opts: DispatchConversationTurnOpts): void {
-  const { sessionKey, inputValue, conv, lastSendRef, clearInput, enterpriseLocalOnlyLock, setChatVaultError, activeAbortRef, setIsProcessing, t, formatTime } = opts;
-  if (!inputValue.trim() && conv.attachmentChips.length === 0) return;
-  const { displayMessage, compiledPrompt } = composePromptWithAttachments(inputValue, conv.attachmentChips, conv.attachmentSnippets, t("chat.attachedFallback", "Đính kèm"));
+  const { sessionKey, inputValue, conv, lastSendRef, clearInput, enterpriseLocalOnlyLock, setChatVaultError, activeAbortRef, setIsProcessing, t, formatTime, overrideTurn } = opts;
+  const rawInput = overrideTurn ? overrideTurn.text : inputValue;
+  const activeChips = overrideTurn ? (overrideTurn.attachmentChips ?? []) : conv.attachmentChips;
+  const activeSnippets = overrideTurn ? overrideTurn.attachmentSnippets : conv.attachmentSnippets;
+  if (!rawInput.trim() && activeChips.length === 0) return;
+  const { displayMessage, compiledPrompt } = composePromptWithAttachments(rawInput, activeChips, activeSnippets, t("chat.attachedFallback", "Đính kèm"));
   const now = Date.now();
   if (isDuplicateTurn(lastSendRef, now, displayMessage)) return;
   lastSendRef.current = { at: now, displayMessage };
@@ -296,22 +308,24 @@ export function dispatchConversationTurn(opts: DispatchConversationTurnOpts): vo
   const activeSid = conv.activeSessionId || "session-1";
   const secretCheck = inspectChatSecretCandidate(compiledPrompt);
   if (secretCheck.detected && secretCheck.detectedSecrets.length > 0) {
-    handleSecretTurnDispatch({ sessionKey, activeSid, conv, displayMessage, compiledCheck: secretCheck, nodeId: primaryNode?.id, now, msgSuffix, localOnly: enterpriseLocalOnlyLock, clearInput, setChatVaultError, formatTime, t });
+    handleSecretTurnDispatch({ sessionKey, activeSid, conv, displayMessage, compiledCheck: secretCheck, nodeId: primaryNode?.id, now, msgSuffix, localOnly: enterpriseLocalOnlyLock, clearInput: overrideTurn ? () => undefined : clearInput, setChatVaultError, formatTime, t });
     return;
   }
 
   const humanMsg = { id: `msg-${now}-${msgSuffix}`, sender: "human" as const, text: displayMessage, timestamp: formatTime(now), createdAtMs: now, nodeId: primaryNode?.id };
   void sharedChatStore.persistAndAppend(sessionKey, activeSid, humanMsg, conv.projectId).catch(() => { /* ignore when daemon is offline */ });
   conv.onSendMessage?.(compiledPrompt);
-  conv.onClearAttachments?.();
-  clearInput();
+  if (!overrideTurn) {
+    conv.onClearAttachments?.();
+    clearInput();
+  }
 
   activeAbortRef.current?.abort();
   const controller = new AbortController();
   activeAbortRef.current = controller;
   setIsProcessing(true);
 
-  const sourceCommentId = extractSourceCommentId(conv.attachmentChips, conv.attachmentSnippets);
+  const sourceCommentId = extractSourceCommentId(activeChips, activeSnippets);
   const runPromise = executeConversationBackendTurn({ opts, activeSid, primaryNode, compiledPrompt, sourceCommentId, signal: controller.signal });
   void Promise.resolve(runPromise).finally(() => {
     if (activeAbortRef.current === controller) {

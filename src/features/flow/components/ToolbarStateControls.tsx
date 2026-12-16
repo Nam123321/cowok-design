@@ -36,15 +36,19 @@ function subStateBtnStyle(isActive: boolean, isReadOnly: boolean): React.CSSProp
 
 export const SubStateSwitcher: React.FC<{
   activeSubState?: FixtureVariant;
+  availableVariants?: FixtureVariant[];
   isReadOnly?: boolean;
   isCompact?: boolean;
   onSelectSubState?: (variant: FixtureVariant) => void;
-}> = ({ activeSubState, isReadOnly = false, isCompact = false, onSelectSubState }) => {
+}> = ({ activeSubState, availableVariants, isReadOnly = false, isCompact = false, onSelectSubState }) => {
   const { t } = useTranslation();
   const current = normalizeFixtureRef(activeSubState);
+  const variantsToShow = (availableVariants && availableVariants.length > 0
+    ? availableVariants
+    : FIXTURE_VARIANTS.map((v) => v.variant));
   if (isCompact) {
     return (
-      <div data-testid="fixture-substate-switcher" style={{ display: "inline-flex" }}>
+      <div data-testid="fixture-substate-switcher" style={{ display: "inline-flex", flexShrink: 0 }}>
         <CompactOptionDropdown
           testId="fixture-substate-dropdown"
           ariaLabel={t("canvas.subStateAria", "Trạng thái dữ liệu màn hình")}
@@ -52,7 +56,7 @@ export const SubStateSwitcher: React.FC<{
           disabled={isReadOnly}
           isMono
           value={current}
-          options={FIXTURE_VARIANTS.map(({ variant }) => ({ value: variant, label: variant, testId: `fixture-variant-${variant}` }))}
+          options={variantsToShow.map((variant) => ({ value: variant, label: variant, testId: `fixture-variant-${variant}` }))}
           onChange={(variant) => onSelectSubState?.(variant)}
         />
       </div>
@@ -60,7 +64,7 @@ export const SubStateSwitcher: React.FC<{
   }
   return (
     <div data-testid="fixture-substate-switcher" style={GROUP_WRAP_STYLE}>
-      {FIXTURE_VARIANTS.map(({ variant }) => (
+      {variantsToShow.map((variant) => (
         <button
           key={variant}
           type="button"

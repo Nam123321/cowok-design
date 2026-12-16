@@ -86,11 +86,12 @@ describe("Chat Vault SDK, Pre-Persistence Interceptor & UI Cards", () => {
     );
     expect(getByTestId("decision-engine-onboarding-card").textContent).toContain("Google AI Studio");
     expect(queryByTestId("decision-engine-2tab-panel")).toBeNull();
-    expect(getByTestId("decision-engine-local-only-panel")).toBeTruthy();
+    expect(queryByTestId("decision-engine-local-only-panel")).toBeNull();
+    expect(queryByTestId("enterprise-local-only-toggle")).toBeNull();
     fireEvent.click(getByTestId("decision-model-google-btn"));
     expect(getByTestId("decision-engine-2tab-panel")).toBeTruthy();
-    fireEvent.click(getByTestId("enterprise-local-only-toggle"));
-    expect(onToggle).toHaveBeenCalledWith(false);
+    fireEvent.click(getByTestId("decision-mode-local-only-btn"));
+    expect(queryByTestId("decision-engine-2tab-panel")).toBeNull();
 
     const onRevoke = vi.fn().mockResolvedValue(undefined);
     rerender(

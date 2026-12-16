@@ -61,7 +61,7 @@ export interface SupportRequestDrawerProps {
   client?: Pick<SupportApiClient, "createSupportTicket" | "listSupportTickets">;
 }
 
-interface SupportTicketDraft {
+export interface SupportTicketDraft {
   category: SupportCategory;
   title: string;
   description: string;
@@ -407,7 +407,7 @@ function useSupportFormState(
   };
 }
 
-const SupportSubmitForm: React.FC<SupportSubmitFormProps> = ({
+export const SupportSubmitForm: React.FC<SupportSubmitFormProps> = ({
   locale, activeSkills, recentErrorCodes, isSubmitting, onSubmit,
 }) => {
   const { t } = useTranslation(locale);

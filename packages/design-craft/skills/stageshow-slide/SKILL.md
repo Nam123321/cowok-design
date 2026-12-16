@@ -29,3 +29,7 @@ Enforce the baseline slide clarity floor below (adaptive framing, `>= 24px` oute
 - **R44 SVG Text-Within-Rect Containment:** Ensure every `<svg>` `<text>` and `<tspan>` fits cleanly inside its enclosing `<rect>` / node box (`x + width <= rect.right - padding`, zero sibling box collisions). Expand box width or wrap `<tspan>` lines conservatively.
 - **Presentation Floor (`>= 10pt`):** Never emit sub-`10pt` (`< 13.3px`) text inside slide SVG diagrams, KPI footnotes, or exported PPTX runs.
 - **Surface Isolation, `.docx` Intake & `1:1:1` Blueprint Binding:** Keep Stageshow `16:9` presenter wrappers strictly scoped to `PRESENTATION` / `STAGESHOW_16_9` capsules (`.cowok-design/deliverables/deck/<slug>/`); NEVER inject slide wrappers into `app` or `website` capsules, and never overwrite an existing Deck capsule when a new `.docx`/PDF/CSV arrives. Bind every deck `1:1:1` across `BLUEPRINT.md` <-> `<slug>.html` <-> `artifact.json` (omitting `DATA_CONTRACT.md` when no chart/table datasets exist) and honor Tier-1 `PATTERN_LIBRARY.md` `[PROMOTED]` entries matching `applies_to: deck | all`.
+
+## Living Spec Sync Targets (2-Tier 4+5)
+- **Tier 1 (`BRAND_IDENTITY.md`, `DESIGN_TOKENS.md`, `PATTERN_LIBRARY.md`):** Inherit confirmed Tier-1 brand DNA & `[PROMOTED]` deck components (`Zero Auto-Promote`).
+- **Tier 2 (`BLUEPRINT.md`, `SURFACE_SPECS.md`, `QA_AND_BINDING.md`, `artifact.json`):** `1:1:1` slide storyboard binding (`SLD-01..N`) and `16:9` layout parity.

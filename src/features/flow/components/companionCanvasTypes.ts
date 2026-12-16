@@ -6,6 +6,14 @@ import type { FixtureVariant, ViewportPreset } from "../../../lib/validations/sc
 import type { useNodeProposalController } from "../../proposals/hooks/useNodeProposalController";
 import type { StageWorkstreamMode } from "../utils/stage-capability";
 
+export interface CanvasTabSpecBinding {
+  projectId: string;
+  tier: 1 | 2;
+  specKey: string;
+  capsuleId?: string;
+  revision: number;
+}
+
 export interface CanvasTabItem {
   id: string;
   title: string;
@@ -19,10 +27,13 @@ export interface CanvasTabItem {
   deckId?: string;
   blueprintRelpath?: string;
   markdownContent?: string;
+  assetUrl?: string;
+  specBinding?: CanvasTabSpecBinding;
 }
 
 export interface CompanionCanvasTabProps {
   projectId?: string;
+  activePortalKey?: string;
   projectTitle?: string;
   sessionId?: string;
   sessionEntryKind?: StageWorkstreamMode;
@@ -31,6 +42,7 @@ export interface CompanionCanvasTabProps {
   selectedNodeId?: string | null;
   onSelectNode?: (nodeId: string) => void;
   nodes?: WorkbenchNode[];
+  transitions?: import("../store/flow-workbench-types").WorkbenchTransition[];
   isDraftDirty?: boolean;
   orphanCount?: number;
   conflictState?: ConflictState | null;

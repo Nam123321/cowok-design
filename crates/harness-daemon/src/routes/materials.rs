@@ -24,9 +24,9 @@ use axum::{
 use chrono::Utc;
 use html_forge::project_sync_refactor::{execute_project_sync_unlocked, project_sync_mutex};
 use html_forge::{
-    atomic_write_file_rename, compile_motion_bundle, compute_sha256_hex,
+    atomic_write_file_rename, build_fx_catalog_manifest, compile_motion_bundle, compute_sha256_hex,
     filter_fx_catalog_manifest, preview_project_sync, ExecuteProjectSyncInput, FxCatalogItem,
-    MotionCompileRequest, MotionStageSpec, NoopSpecCompilerHook, ParametricFxOverride,
+    FxUiGroup, MotionCompileRequest, MotionStageSpec, NoopSpecCompilerHook, ParametricFxOverride,
     PendingSyncChange, ProjectSyncError, ProjectSyncScreenInput, SpringParams, SyncItemDecision,
 };
 use plugin_host::{
@@ -356,9 +356,23 @@ pub async fn handle_get_materials_catalog(
         Err(e) => return map_vault_err(e, request_id),
     };
 
-    let master_catalog =
-        filter_fx_catalog_manifest(query.surface.as_deref(), query.archetype.as_deref());
-    let customized_kit: Vec<FxCatalogItem> = master_catalog.iter().take(16).cloned().collect();
+    let master_catalog = build_fx_catalog_manifest();
+    let surface_filtered = filter_fx_catalog_manifest(query.surface.as_deref(), None);
+    let mut customized_kit: Vec<FxCatalogItem> = Vec::new();
+    for group in [
+        FxUiGroup::EntranceScroll,
+        FxUiGroup::HoverPointer,
+        FxUiGroup::AmbientParticles3d,
+        FxUiGroup::MicroInteractions,
+    ] {
+        customized_kit.extend(
+            surface_filtered
+                .iter()
+                .filter(|item| item.ui_group == group)
+                .take(12)
+                .cloned(),
+        );
+    }
 
     json_ok(
         MaterialsCatalogResponseData {

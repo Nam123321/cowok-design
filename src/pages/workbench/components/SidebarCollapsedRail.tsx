@@ -45,6 +45,9 @@ export const SidebarCollapsedRail: React.FC<SidebarCollapsedRailProps> = ({
         </button>
       </div>
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "8px" }}>
+        <button type="button" data-testid="sidebar-rail-account-btn" onClick={() => onOpenSettings("account")} title={t("settings.navAccount", "Tài khoản")} aria-label={t("settings.navAccount", "Tài khoản")} className="cowok-btn cowok-btn-ghost" style={{ width: "28px", height: "28px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-secondary)", borderRadius: "var(--radius-xs)" }}>
+          <BrandIcon name="user" size={14} color="currentColor" />
+        </button>
         <button type="button" onClick={() => onOpenSettings()} title={settingsLabel} aria-label={settingsLabel} className="cowok-btn cowok-btn-ghost" style={{ width: "28px", height: "28px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-secondary)", borderRadius: "var(--radius-xs)" }}>
           <BrandIcon name="settings" size={14} color="currentColor" />
         </button>

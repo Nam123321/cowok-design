@@ -13,8 +13,15 @@ import type {
 
 const DUPLICATE_OFFSET_PX = 36;
 
-export function cloneStructuralSnapshot(state: Pick<FlowWorkbenchState, "graphVersion" | "layoutVersion" | "nodes" | "transitions">): StructuralSnapshot {
+export function cloneStructuralSnapshot(
+  state: Pick<FlowWorkbenchState, "graphVersion" | "layoutVersion" | "nodes" | "transitions"> & {
+    activePortalKey?: string;
+    availablePortals?: FlowWorkbenchState["availablePortals"];
+  }
+): StructuralSnapshot {
   return {
+    portalKey: state.activePortalKey,
+    availablePortals: state.availablePortals,
     graphVersion: state.graphVersion,
     layoutVersion: state.layoutVersion,
     nodes: JSON.parse(JSON.stringify(state.nodes)),
@@ -23,6 +30,8 @@ export function cloneStructuralSnapshot(state: Pick<FlowWorkbenchState, "graphVe
 }
 
 export function ensurePinnedDraftSession(state: FlowWorkbenchState): string {
+  const portalKey = state.activePortalKey || state.lastSyncedSnapshot.portalKey || "default";
+  if (portalKey === "all") return state.draftId || "";
   if (!state.draftId) {
     state.draftId = generateDraftUuid();
   }
@@ -30,6 +39,7 @@ export function ensurePinnedDraftSession(state: FlowWorkbenchState): string {
   saveSessionDraft({
     schema: "cowok-design.draft-session.v2",
     projectId: state.projectId,
+    portalKey,
     draftId: state.draftId,
     baseSnapshot: state.lastSyncedSnapshot,
     nodes: state.nodes,
@@ -69,8 +79,8 @@ export function createDefaultClusters(initialNodes: WorkbenchNode[]): WorkbenchC
   }
 
   const metaByCluster: Record<string, { title: string; color: string }> = {
-    "cluster-main": { title: "Luồng Chính (Main Flow)", color: "var(--action-primary)" },
-    "cluster-fallback": { title: "Luồng Dự Phòng (IF NOT / Fallback)", color: "var(--state-warning)" },
+    "cluster-main": { title: "__cluster_main__", color: "var(--action-primary)" },
+    "cluster-fallback": { title: "__cluster_fallback__", color: "var(--state-warning)" },
   };
 
   return Array.from(grouped.entries()).map(([id, nodeIds]) => ({
@@ -97,6 +107,8 @@ export function createInitialWorkbenchState(
   };
   return {
     projectId,
+    activePortalKey: "default",
+    availablePortals: [],
     graphVersion: 1,
     layoutVersion: 1,
     draftId: null,
@@ -211,7 +223,7 @@ export function applyDeployDraft(state: FlowWorkbenchState): { schema: string; d
   state.undoStack = [];
   state.redoStack = [];
   state.lastCoalescedNoteNodeId = null;
-  clearSessionDraft(state.projectId);
+  clearSessionDraft(state.projectId, state.activePortalKey || "default");
   return { schema: "cowok-design.flow-diff.v1", draftPayload: delta.payload };
 }
 

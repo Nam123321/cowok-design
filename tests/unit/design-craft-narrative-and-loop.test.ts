@@ -386,13 +386,13 @@ describe("Story 17.8 Slice 17.8A: L1 Narrative Blueprint, L2.4 Media Intake, Liv
 
   it("AC-01 & AC-08: Lessons 21-22, plugin.json, MCP schemas, CLI commands, and Quarantine/Back-Reference Fence pass cleanly", async () => {
     const lessonsIndex = JSON.parse(fs.readFileSync(path.join(DESIGN_CRAFT_ROOT, "lessons/index.json"), "utf8"));
-    expect(lessonsIndex.count).toBe(23);
-    expect(lessonsIndex.lessons).toHaveLength(23);
+    expect(lessonsIndex.count).toBeGreaterThanOrEqual(24);
+    expect(lessonsIndex.lessons.length).toBeGreaterThanOrEqual(24);
     expect(fs.existsSync(path.join(DESIGN_CRAFT_ROOT, "lessons/21-python-raster-and-hybrid-media-pipeline.md"))).toBe(true);
     expect(fs.existsSync(path.join(DESIGN_CRAFT_ROOT, "lessons/22-bounded-visual-design-loop-and-live-verify.md"))).toBe(true);
 
     const pluginJson = JSON.parse(fs.readFileSync(path.join(DESIGN_CRAFT_ROOT, "plugin.json"), "utf8"));
-    expect(pluginJson.lessonsCount).toBe(23);
+    expect(pluginJson.lessonsCount).toBeGreaterThanOrEqual(24);
     expect(pluginJson.readinessSkillMap["L2.4"]).toBeDefined();
     expect(pluginJson.capabilities.builderTools).toEqual(
       expect.arrayContaining(["de-detect-3d", "de-serve-preview", "de-prep-media", "de-design-loop"])

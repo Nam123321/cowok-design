@@ -11,10 +11,12 @@ export const SETTINGS_STUDIO_TABS = [
 ] as const;
 
 export const SETTINGS_APPLICATION_TABS = [
+  "account",
   "mcp",
   "privacy",
   "usage",
   "license",
+  "support",
   "updates",
 ] as const;
 

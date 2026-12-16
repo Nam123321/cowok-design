@@ -1,6 +1,6 @@
 // @story 04.1
 // @implements AC-04, AC-07, AC-08
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useFormatter } from "@/hooks/useFormatter";
 import { BrandIcon } from "@/components/ui/BrandIcon";
@@ -20,16 +20,16 @@ const PORT_SIZE = 12;
 const PORT_HALF_SIZE = 6;
 const ICON_COMMENT_SIZE = 13;
 
-const NODE_TYPE_LABELS: Record<SemanticNodeType, string> = {
-  screen: "Screen",
-  modal: "Modal",
-  condition: "Condition",
-  decision: "Condition",
-  action: "Action",
+const NODE_TYPE_LABELS: Record<SemanticNodeType, { key: string; fallback: string; icon: string }> = {
+  screen: { key: "flow.nodeTypeScreen", fallback: "Màn hình", icon: "layout" },
+  modal: { key: "flow.nodeTypeModal", fallback: "Hộp thoại", icon: "layers" },
+  condition: { key: "flow.nodeTypeCondition", fallback: "Ngoại lệ", icon: "warning" },
+  decision: { key: "flow.nodeTypeCondition", fallback: "Ngoại lệ", icon: "warning" },
+  action: { key: "flow.nodeTypeAction", fallback: "Thao tác", icon: "sparkles" },
 };
 
 const HEADER_STYLE: React.CSSProperties = {
-  padding: "8px 10px", borderBottom: "1px solid var(--border-subtle)", display: "flex",
+  padding: "6px 10px", borderBottom: "1px solid var(--border-subtle)", display: "flex",
   alignItems: "center", justifyContent: "space-between", backgroundColor: "var(--bg-subtle)",
   borderTopLeftRadius: "var(--radius-md)", borderTopRightRadius: "var(--radius-md)",
 };
@@ -53,22 +53,47 @@ const BASE_PORT_STYLE: React.CSSProperties = {
 const NodeContextMenu: React.FC<{
   nodeId: string;
   onStartRename: () => void;
+  onStartEditNote?: () => void;
   onDuplicateNode?: (id: string) => void;
   onDeleteNode?: (id: string) => void;
   onClose: () => void;
-}> = ({ nodeId, onStartRename, onDuplicateNode, onDeleteNode, onClose }) => {
+}> = ({ nodeId, onStartRename, onStartEditNote, onDuplicateNode, onDeleteNode, onClose }) => {
   const { t } = useTranslation();
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    menuRef.current?.focus();
+    const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") onCloseRef.current(); };
+    const onOutside = (ev: MouseEvent) => {
+      const targetEl = ev.target as HTMLElement | null;
+      if (targetEl?.closest?.(".dag-node-menu-trigger")) return;
+      if (menuRef.current && !menuRef.current.contains(targetEl)) onCloseRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onOutside);
+    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("mousedown", onOutside); };
+  }, []);
   return (
-    <div className="dag-node-context-menu" role="menu" onClick={(e) => e.stopPropagation()} style={MENU_CONTAINER_STYLE}>
+    <div ref={menuRef} tabIndex={-1} className="dag-node-context-menu" role="menu" onClick={(e) => e.stopPropagation()} style={MENU_CONTAINER_STYLE}>
       <button type="button" role="menuitem" style={MENU_ITEM_STYLE} onClick={() => { onClose(); onStartRename(); }}>
         {t("flow.renameNode", "Đổi tên Node")}
       </button>
-      <button type="button" role="menuitem" style={MENU_ITEM_STYLE} onClick={() => { onDuplicateNode?.(nodeId); onClose(); }}>
-        {t("flow.duplicateNode", "Nhân bản (⌘D)")}
-      </button>
-      <button type="button" role="menuitem" style={{ ...MENU_ITEM_STYLE, color: "var(--state-danger)" }} onClick={() => { onDeleteNode?.(nodeId); onClose(); }}>
-        {t("flow.deleteNode", "Xóa Node (Delete)")}
-      </button>
+      {onStartEditNote && (
+        <button type="button" role="menuitem" style={MENU_ITEM_STYLE} onClick={() => { onClose(); onStartEditNote(); }}>
+          {t("flow.editNote", "Ghi chú")}
+        </button>
+      )}
+      {onDuplicateNode && (
+        <button type="button" role="menuitem" style={MENU_ITEM_STYLE} onClick={() => { onDuplicateNode(nodeId); onClose(); }}>
+          {t("flow.duplicateNode", "Nhân bản (⌘D)")}
+        </button>
+      )}
+      {onDeleteNode && (
+        <button type="button" role="menuitem" style={{ ...MENU_ITEM_STYLE, color: "var(--state-danger)" }} onClick={() => { onDeleteNode(nodeId); onClose(); }}>
+          {t("flow.deleteNode", "Xóa Node (Delete)")}
+        </button>
+      )}
     </div>
   );
 };
@@ -109,28 +134,77 @@ const NodeExecutionBadge: React.FC<{ executionStatus?: { status: NodeJobStatus; 
   return null;
 };
 
+function resolveHeaderStepLabel(opts: {
+  flowTier?: "PRIMARY" | "EDGE_CASE";
+  stepIndex?: number;
+  t: (k: string, fb?: string, vars?: Record<string, unknown>) => string;
+}): string | null {
+  if (opts.flowTier === "EDGE_CASE") return opts.t("flow.nodeTypeCondition", "Ngoại lệ");
+  if (typeof opts.stepIndex === "number") return opts.t("flow.stepBadge", "Bước {{n}}", { n: opts.stepIndex });
+  return null;
+}
+
 export const DagNodeHeader: React.FC<{
   node: WorkbenchNode;
   isDraft: boolean;
+  compactMode?: boolean;
+  readOnly?: boolean;
+  stepIndex?: number;
+  flowTier?: "PRIMARY" | "EDGE_CASE";
   onStartRename: () => void;
+  onStartEditNote?: () => void;
   onCommentOnNode?: (screenKey: string) => void;
   onDuplicateNode?: (nodeId: string) => void;
   onDeleteNode?: (nodeId: string) => void;
   executionStatus?: { status: NodeJobStatus; queuePosition?: number };
-}> = ({ node, isDraft, onStartRename, onCommentOnNode, onDuplicateNode, onDeleteNode, executionStatus }) => {
+}> = ({
+  node,
+  isDraft,
+  compactMode = false,
+  readOnly = false,
+  stepIndex,
+  flowTier,
+  onStartRename,
+  onStartEditNote,
+  onCommentOnNode,
+  onDuplicateNode,
+  onDeleteNode,
+  executionStatus,
+}) => {
   const { t } = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
   const nodeType: SemanticNodeType = node.nodeType || "screen";
+  const typeMeta = NODE_TYPE_LABELS[nodeType];
+  const typeLabel = t(typeMeta.key, typeMeta.fallback);
+  const stepLabel = compactMode ? resolveHeaderStepLabel({ flowTier, stepIndex, t }) : null;
 
   return (
     <div style={HEADER_STYLE}>
-      <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
-        <span style={{ fontFamily: "var(--font-mono)", fontSize: "11px", fontWeight: 600, color: "var(--text-primary)" }}>{node.screenKey}</span>
-        <span className="dag-node-type-badge" style={{ fontSize: "9px", fontWeight: 600, backgroundColor: "var(--bg-canvas)", color: "var(--text-muted)", border: "1px solid var(--border-subtle)", padding: "1px 5px", borderRadius: "var(--radius-xs)", textTransform: "uppercase" }}>
-          {NODE_TYPE_LABELS[nodeType]}
+      <div style={{ display: "flex", alignItems: "center", gap: "5px", minWidth: 0, overflow: "hidden" }}>
+        <BrandIcon name={typeMeta.icon} size={11} strokeWidth={1.85} color="var(--text-secondary)" />
+        {stepLabel && (
+          <span
+            title={node.screenKey}
+            data-testid={`dag-node-step-badge-${node.id}`}
+            style={{
+              fontSize: "10px",
+              fontWeight: 600,
+              color: "var(--action-primary)",
+              backgroundColor: "var(--bg-selected)",
+              border: "1px solid var(--border-subtle)",
+              padding: "1px 5px",
+              borderRadius: "var(--radius-xs)",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {stepLabel}
+          </span>
+        )}
+        <span className="dag-node-type-badge" style={{ fontSize: "10px", fontWeight: 600, color: "var(--text-muted)", whiteSpace: "nowrap" }}>
+          {typeLabel}
         </span>
         {isDraft && (
-          <span className="dag-node-draft-badge" style={{ fontFamily: "var(--font-mono)", fontSize: "9px", fontWeight: 700, backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)", border: "1px dashed var(--action-primary)", padding: "1px 5px", borderRadius: "var(--radius-xs)" }}>{t("flow.draftBadge", "DRAFT")}</span>
+          <span className="dag-node-draft-badge" style={{ fontFamily: "var(--font-mono)", fontSize: "9px", fontWeight: 700, backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)", border: "1px dashed var(--action-primary)", padding: "0px 4px", borderRadius: "var(--radius-xs)", whiteSpace: "nowrap" }}>{t("flow.draftBadge", "Nháp")}</span>
         )}
         <NodeExecutionBadge executionStatus={executionStatus} />
       </div>
@@ -140,10 +214,14 @@ export const DagNodeHeader: React.FC<{
             <BrandIcon name="message-square" size={ICON_COMMENT_SIZE} color="currentColor" />
           </button>
         )}
-        <button type="button" className="dag-node-menu-trigger" aria-label={`${t("flow.nodeContextMenu", "Menu ngữ cảnh")} ${node.screenKey}`} onClick={(e) => { e.stopPropagation(); setMenuOpen((prev) => !prev); }} style={{ border: "none", background: "transparent", cursor: "pointer", padding: "2px 4px", fontSize: "11px", fontWeight: 700, color: "var(--text-muted)" }}>
-          ...
-        </button>
-        {menuOpen && <NodeContextMenu nodeId={node.id} onStartRename={onStartRename} onDuplicateNode={onDuplicateNode} onDeleteNode={onDeleteNode} onClose={() => setMenuOpen(false)} />}
+        {!readOnly && (
+          <>
+            <button type="button" className="dag-node-menu-trigger" aria-label={`${t("flow.nodeContextMenu", "Menu ngữ cảnh")} ${node.screenKey}`} onMouseDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); setMenuOpen((prev) => !prev); }} style={{ border: "none", background: "transparent", cursor: "pointer", padding: "2px 4px", fontSize: "11px", fontWeight: 700, color: "var(--text-muted)" }}>
+              ...
+            </button>
+            {menuOpen && <NodeContextMenu nodeId={node.id} onStartRename={onStartRename} onStartEditNote={onStartEditNote} onDuplicateNode={onDuplicateNode} onDeleteNode={onDeleteNode} onClose={() => setMenuOpen(false)} />}
+          </>
+        )}
       </div>
     </div>
   );
@@ -153,14 +231,16 @@ export const DagNodePorts: React.FC<{
   node: WorkbenchNode;
   nodeWidth: number;
   nodeHeight: number;
+  readOnly?: boolean;
   onPortMouseDown: (args: PortMouseDownArgs) => void;
-}> = ({ node, nodeWidth, nodeHeight, onPortMouseDown }) => {
+}> = ({ node, nodeWidth, nodeHeight, readOnly = false, onPortMouseDown }) => {
   const { t } = useTranslation();
+  const portCursor = readOnly ? "default" : "crosshair";
   return (
     <>
       <div className="port-in" title={t("flow.portInputTitle", "Cổng vào (Input)")} style={{ ...BASE_PORT_STYLE, left: `-${PORT_HALF_SIZE}px`, top: "50%", transform: "translateY(-50%)", backgroundColor: "var(--human-accent)" }} />
-      <div className="port-out-main" title={t("flow.portOutMainTitle", "Cổng ra nhánh chính (Kéo để nối dây)")} onMouseDown={(e) => onPortMouseDown({ e, nodeId: node.id, portType: "out-main", startX: node.posX + nodeWidth, startY: node.posY + nodeHeight / 2 })} style={{ ...BASE_PORT_STYLE, right: `-${PORT_HALF_SIZE}px`, top: "50%", transform: "translateY(-50%)", backgroundColor: "var(--action-primary)", cursor: "crosshair" }} />
-      <div className="port-out-branch" title={t("flow.portOutBranchTitle", "Cổng ra rẽ nhánh / Fallback (Kéo để nối dây)")} onMouseDown={(e) => onPortMouseDown({ e, nodeId: node.id, portType: "out-branch", startX: node.posX + nodeWidth / 2, startY: node.posY + nodeHeight })} style={{ ...BASE_PORT_STYLE, left: "50%", bottom: `-${PORT_HALF_SIZE}px`, transform: "translateX(-50%)", backgroundColor: "var(--agent-accent)", cursor: "crosshair" }} />
+      <div className="port-out-main" title={t("flow.portOutMainTitle", "Cổng ra nhánh chính (Kéo để nối dây)")} onMouseDown={readOnly ? undefined : (e) => onPortMouseDown({ e, nodeId: node.id, portType: "out-main", startX: node.posX + nodeWidth, startY: node.posY + nodeHeight / 2 })} style={{ ...BASE_PORT_STYLE, right: `-${PORT_HALF_SIZE}px`, top: "50%", transform: "translateY(-50%)", backgroundColor: "var(--action-primary)", cursor: portCursor }} />
+      <div className="port-out-branch" title={t("flow.portOutBranchTitle", "Cổng ra rẽ nhánh / Fallback (Kéo để nối dây)")} onMouseDown={readOnly ? undefined : (e) => onPortMouseDown({ e, nodeId: node.id, portType: "out-branch", startX: node.posX + nodeWidth / 2, startY: node.posY + nodeHeight })} style={{ ...BASE_PORT_STYLE, left: "50%", bottom: `-${PORT_HALF_SIZE}px`, transform: "translateX(-50%)", backgroundColor: "var(--agent-accent)", cursor: portCursor }} />
     </>
   );
 };

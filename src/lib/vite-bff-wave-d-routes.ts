@@ -192,6 +192,11 @@ export const WAVE_D_ROUTES: RouteEntry[] = [
   entry("POST", /^\/api\/tournament\/start$/, "/api/v1/tournament/start"),
   entry("POST", /^\/api\/tournament\/select$/, "/api/v1/tournament/select"),
   entry("GET", /^\/api\/tournament\/runs$/, "/api/v1/tournament/runs"),
+  entryDynamic(
+    "GET",
+    /^\/api\/tournament\/runs\/([A-Za-z0-9_-]{1,128})$/,
+    (m) => `/api/v1/tournament/runs/${safeEncodeSegment(m[1])}`
+  ),
   entry("POST", /^\/api\/crystallize$/, "/api/v1/crystallize"),
   entry("POST", /^\/api\/advisor\/evolve$/, "/api/v1/advisor/evolve"),
 
@@ -301,7 +306,32 @@ export const WAVE_D_ROUTES: RouteEntry[] = [
     (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/motion/compile`
   ),
 
-  // Story 17.3 — Brand Binary Ingest, Spec-Compiled Constraints (R31..R36) & Design Waivers
+  // Story 17.3 — Brand Binary Ingest, Project Input Uploads & Vault CRUD, Spec-Compiled Constraints (R31..R36) & Design Waivers
+  entryDynamic(
+    "GET",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/inputs$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/inputs`
+  ),
+  entryDynamic(
+    "POST",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/inputs\/import-folder$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/inputs/import-folder`
+  ),
+  entryDynamic(
+    "POST",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/inputs\/upload$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/inputs/upload`
+  ),
+  entryDynamic(
+    "GET",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/inputs\/([^/]+)$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/inputs/${safeEncodeSegment(m[2])}`
+  ),
+  entryDynamic(
+    "DELETE",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/inputs\/([^/]+)$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/inputs/${safeEncodeSegment(m[2])}`
+  ),
   entryDynamic(
     "POST",
     /^\/api\/(?:v1\/)?projects\/([^/]+)\/assets\/ingest$/,
@@ -353,6 +383,11 @@ export const WAVE_D_ROUTES: RouteEntry[] = [
     (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/deliverables`
   ),
   entryDynamic(
+    "GET",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/lifecycle-status$/,
+    (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/lifecycle-status`
+  ),
+  entryDynamic(
     "POST",
     /^\/api\/(?:v1\/)?projects\/([^/]+)\/deliverables$/,
     (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/deliverables`
@@ -400,6 +435,16 @@ export const WAVE_D_ROUTES: RouteEntry[] = [
     /^\/api\/(?:v1\/)?materials\/docx-intake$/,
     "/api/v1/materials/docx-intake"
   ),
+  entry(
+    "POST",
+    /^\/api\/(?:v1\/)?flows\/detect-edge-cases$/,
+    "/api/v1/flows/detect-edge-cases"
+  ),
+  entry(
+    "POST",
+    /^\/api\/(?:v1\/)?flows\/apply-edge-cases$/,
+    "/api/v1/flows/apply-edge-cases"
+  ),
 
   // Story 17.5 — Prep Lab Assets, Choreography Timeline & 5+3 <cowok-*> FX Export
   entryDynamic(
@@ -431,5 +476,28 @@ export const WAVE_D_ROUTES: RouteEntry[] = [
     "POST",
     /^\/api\/(?:v1\/)?projects\/([^/]+)\/export\/fx-package$/,
     (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/export/fx-package`
+  ),
+
+  // Story 17.11 — Bundled awesome-design-md Catalog, DNA Audit & Project Application
+  entry(
+    "GET",
+    /^\/api\/(?:v1\/)?design-systems$/,
+    "/api/v1/design-systems"
+  ),
+  entryDynamic(
+    "GET",
+    /^\/api\/(?:v1\/)?design-systems\/([^/]+)$/,
+    (m) => `/api/v1/design-systems/${safeEncodeSegment(m[1])}`
+  ),
+  entryDynamic(
+    "POST",
+    /^\/api\/(?:v1\/)?projects\/([^/]+)\/design-systems\/([^/]+)\/apply$/,
+    (m) =>
+      `/api/v1/projects/${safeEncodeSegment(m[1])}/design-systems/${safeEncodeSegment(m[2])}/apply`
+  ),
+  entryDynamic(
+    "POST",
+    /^\/api\/(?:v1\/)?design-systems\/([^/]+)\/audit$/,
+    (m) => `/api/v1/design-systems/${safeEncodeSegment(m[1])}/audit`
   ),
 ];

@@ -53,17 +53,11 @@ function useInlineDirectEditState(opts: {
 }
 
 const InlineDirectEditFooter: React.FC<{
-  onOpenFullCmsDrawer?: () => void;
   onClose: () => void;
-}> = ({ onOpenFullCmsDrawer, onClose }) => {
+}> = ({ onClose }) => {
   const { t } = useTranslation();
   return (
     <div className="ff-stage-pod-footer">
-      {onOpenFullCmsDrawer && (
-        <button type="button" className="cowok-btn cowok-btn-secondary ff-cms-mini-btn" data-testid="inline-edit-open-drawer" onClick={onOpenFullCmsDrawer}>
-          <span>{t("spatial.inlineEdit.openLeftCms", "Mở trong CMS")}</span>
-        </button>
-      )}
       <button type="button" className="cowok-btn cowok-btn-primary ff-cms-mini-btn" data-testid="inline-edit-done" onClick={onClose}>
         <span>{t("spatial.inlineEdit.done", "Xong")}</span>
       </button>
@@ -73,7 +67,7 @@ const InlineDirectEditFooter: React.FC<{
 
 export const InlineDirectEditPopover: React.FC<InlineDirectEditPopoverProps> = ({
   target, initialValue, slotLabel, stageWidth, stageHeight, isReadOnly = false,
-  onLiveChange, onComposingChange, onOpenFullCmsDrawer, onClose,
+  onLiveChange, onComposingChange, onOpenFullCmsDrawer: _onOpenFullCmsDrawer, onClose,
 }) => {
   const { t } = useTranslation();
   const st = useInlineDirectEditState({ initialValue, elementFfId: target.elementFfId, onLiveChange });
@@ -110,7 +104,7 @@ export const InlineDirectEditPopover: React.FC<InlineDirectEditPopoverProps> = (
           }
         }}
       />
-      <InlineDirectEditFooter onOpenFullCmsDrawer={onOpenFullCmsDrawer} onClose={onClose} />
+      <InlineDirectEditFooter onClose={onClose} />
     </div>
   );
 };

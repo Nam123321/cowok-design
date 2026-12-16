@@ -248,6 +248,7 @@ export function useBrandStudioController(params: BrandStudioControllerParams) {
   const mutations = useStudioMutations({ projectId, isValidProject, core, refs, setHeritagePacks: sideData.setHeritagePacks, fetchBrandProposals, runComponentScan, onApplyBrandTokens, onSyncToMainChat });
 
   return {
+    projectId,
     isStudioOpen: core.isStudioOpen, openStudio: () => core.setIsStudioOpen(true), closeStudio: () => core.setIsStudioOpen(false),
     isHiddenSpecOpen: core.isHiddenSpecOpen, openHiddenSpec: () => core.setIsHiddenSpecOpen(true), closeHiddenSpec: () => core.setIsHiddenSpecOpen(false),
     requestedModes: core.requestedModes, activeModeId: core.activeModeId, referenceAppsText: core.referenceAppsText, setReferenceAppsText: core.setReferenceAppsText,

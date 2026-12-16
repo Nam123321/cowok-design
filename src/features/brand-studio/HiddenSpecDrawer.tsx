@@ -5,6 +5,12 @@ import { BrandIcon } from "../../components/ui/BrandIcon";
 import { useFormatter } from "../../hooks/useFormatter";
 import { useTranslation } from "../../hooks/useTranslation";
 import type { FeDataContractDraft, HiddenSpecKey } from "../../lib/validations/cognitive-studio";
+import { normalizeTwoTierSpecKey } from "../../lib/validations/deliverables";
+import { dispatchOpenSpecInCanvas } from "../flow/utils/open-canvas-file";
+import {
+  classifyLivingSpecStatus,
+  LIVING_SPEC_STATUS_META,
+} from "./living-spec-status";
 import type { useBrandStudioController } from "./useBrandStudioController";
 import { SpecHierarchyTree } from "./SpecHierarchyTree";
 
@@ -282,11 +288,35 @@ const FriendlySpecReader: React.FC<{
   );
 };
 
-const HiddenSpecsEditorPane: React.FC<{ hiddenSpec: Controller["hiddenSpec"] }> = ({ hiddenSpec }) => {
+const HiddenSpecsEditorPane: React.FC<{
+  projectId?: string;
+  hiddenSpec: Controller["hiddenSpec"];
+  onCloseDrawer: () => void;
+}> = ({ projectId, hiddenSpec, onCloseDrawer }) => {
   const { t, locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
   const [viewMode, setViewMode] = useState<"friendly" | "markdown">("friendly");
   const activeDoc = hiddenSpec.specs.find((s) => s.specKey === hiddenSpec.selectedSpecKey);
+  const activeRev = hiddenSpec.selectedTier2?.revision ?? activeDoc?.revision ?? 0;
+  const activeStatus = classifyLivingSpecStatus({
+    revision: activeRev,
+    contentMarkdown: hiddenSpec.draftMarkdown,
+  });
+  const statusMeta = LIVING_SPEC_STATUS_META[activeStatus];
+  const handleOpenInCanvas = () => {
+    const resolvedSpecKey = hiddenSpec.selectedTier2?.specKey ?? hiddenSpec.selectedSpecKey;
+    const norm = normalizeTwoTierSpecKey(resolvedSpecKey);
+    dispatchOpenSpecInCanvas({
+      projectId: projectId ?? "",
+      tier: hiddenSpec.selectedTier2 ? 2 : norm.tier,
+      specKey: resolvedSpecKey,
+      title: norm.filename,
+      markdownContent: hiddenSpec.draftMarkdown,
+      revision: activeRev,
+      capsuleId: hiddenSpec.selectedTier2?.capsuleId,
+    });
+    onCloseDrawer();
+  };
   const modeBtn = (active: boolean): React.CSSProperties => ({
     height: "24px",
     padding: "0 9px",
@@ -329,7 +359,11 @@ const HiddenSpecsEditorPane: React.FC<{ hiddenSpec: Controller["hiddenSpec"] }> 
         }}
       >
         {hiddenSpec.specs.map((s) => (
-          <option key={s.specKey} value={s.specKey}>{`${s.title} (${t("brandStudio.hiddenSpec.revLabel", "pb")} ${formatNumber(s.revision)})`}</option>
+          <option key={s.specKey} value={s.specKey}>
+            {s.revision > 0
+              ? `${s.title} (${t("brandStudio.hiddenSpec.revLabel", "pb")} ${formatNumber(s.revision)})`
+              : s.title}
+          </option>
         ))}
       </select>
       {hiddenSpec.isLoadingSpecs && (
@@ -345,7 +379,7 @@ const HiddenSpecsEditorPane: React.FC<{ hiddenSpec: Controller["hiddenSpec"] }> 
           </button>
         </div>
       )}
-      <div data-testid="hidden-spec-view-toggle" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+      <div data-testid="hidden-spec-view-toggle" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", flexWrap: "wrap" }}>
         <div role="group" style={{ display: "inline-flex", gap: "4px" }}>
           <button type="button" data-testid="hidden-spec-mode-friendly" aria-pressed={viewMode === "friendly"} onClick={() => setViewMode("friendly")} style={modeBtn(viewMode === "friendly")}>
             {t("brandStudio.viewModeFriendly", "Xem dễ đọc")}
@@ -354,7 +388,31 @@ const HiddenSpecsEditorPane: React.FC<{ hiddenSpec: Controller["hiddenSpec"] }> 
             {t("brandStudio.viewModeMarkdown", "Sửa Markdown")}
           </button>
         </div>
-        <span style={{ fontSize: "10.5px", color: "var(--text-muted)" }}>{`${t("brandStudio.hiddenSpec.revLabel", "pb")} ${formatNumber(hiddenSpec.selectedTier2?.revision ?? activeDoc?.revision ?? 0)}`}</span>
+        <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+          <span style={{ fontSize: "10.5px", color: statusMeta.color, fontWeight: FONT_WEIGHT_SEMIBOLD }}>
+            {activeRev > 0
+              ? `${t(statusMeta.labelKey, statusMeta.defaultLabel)} · ${t("brandStudio.hiddenSpec.revLabel", "pb")} ${formatNumber(activeRev)}`
+              : t(statusMeta.labelKey, statusMeta.defaultLabel)}
+          </span>
+          <button
+            type="button"
+            data-testid="spec-open-in-canvas-btn"
+            onClick={handleOpenInCanvas}
+            style={{
+              height: "24px",
+              padding: "0 8px",
+              borderRadius: "var(--radius-xs)",
+              border: "1px solid var(--border-default)",
+              backgroundColor: "var(--bg-surface)",
+              color: "var(--text-primary)",
+              fontSize: "10.5px",
+              fontWeight: FONT_WEIGHT_SEMIBOLD,
+              cursor: "pointer",
+            }}
+          >
+            {t("specs.openInCanvasBtn", "Mở trên Canvas")}
+          </button>
+        </div>
       </div>
       {hiddenSpec.occConflict && (
         <div role="alert" data-testid="hidden-spec-occ-conflict-banner" style={{ padding: "8px 10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--state-error)", backgroundColor: "var(--bg-elevated)", color: "var(--state-error)", fontSize: "11.5px", display: "flex", flexDirection: "column", gap: "6px" }}>
@@ -401,7 +459,11 @@ export const HiddenSpecDrawer: React.FC<HiddenSpecDrawerProps> = ({ controller }
       <DrawerTabs activeTab={activeTab} onChange={setActiveTab} />
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "14px", display: "flex", flexDirection: "column", gap: "10px" }}>
         {activeTab === "specs" ? (
-          <HiddenSpecsEditorPane hiddenSpec={controller.hiddenSpec} />
+          <HiddenSpecsEditorPane
+            projectId={controller.projectId}
+            hiddenSpec={controller.hiddenSpec}
+            onCloseDrawer={controller.closeHiddenSpec}
+          />
         ) : (
           <FeDataContractTabView
             draft={controller.feContract}

@@ -181,11 +181,18 @@ describe("Story 05.5 — 3-Tier Interactive Flow DAG Synthesizer & Lens", () => 
     expect(validReq.maxDefaultClusterNodes).toBe(8);
     expect(validReq.includeFmeaBranches).toBe(true);
 
+    const expandedReq = FlowSynthesizeRequestSchema.parse({
+      projectId: PROJECT_ID,
+      briefSummary: "12-screen fintech checkout",
+      maxDefaultClusterNodes: 12,
+    });
+    expect(expandedReq.maxDefaultClusterNodes).toBe(12);
+
     expect(() =>
       FlowSynthesizeRequestSchema.parse({
         projectId: PROJECT_ID,
         briefSummary: "Too many clusters",
-        maxDefaultClusterNodes: 9,
+        maxDefaultClusterNodes: 65,
       })
     ).toThrow();
 
@@ -323,101 +330,170 @@ describe("Story 05.5 — 3-Tier Interactive Flow DAG Synthesizer & Lens", () => 
     } satisfies Partial<FlowSynthesizeApiError>);
   });
 
-  it("UT-05.5-03: DagCanvas2D hydrates live FlowWorkbenchStore, supports post-synthesis interactivity, native edge SVG & ordered 4-SubState pills", async () => {
+  it("UT-05.5-03: DagCanvas2D separates Quét ngoại lệ and Hiện ngoại lệ (N), preserves primary coords on apply & toggles EDGE_CASE branches", async () => {
     const plan = buildSynthesizedPlanFixture();
+    const mappedInitial = mapSynthesizedPlanToWorkbenchGraph({
+      ...plan,
+      nodes: plan.nodes.filter((n) => n.flowTier === "PRIMARY"),
+      edges: plan.edges.filter((e) => e.flowTier === "PRIMARY"),
+    });
+    const edgeCasePlanNode = plan.nodes.find((n) => n.flowTier === "EDGE_CASE")!;
+    const detectSpy = vi.spyOn(apiFlowSynthesize, "detectEdgeCases").mockResolvedValue({
+      ok: true,
+      data: {
+        projectId: PROJECT_ID,
+        portalKey: "default",
+        scannedPrimaryCount: 8,
+        existingEdgeCaseCount: 0,
+        candidates: [
+          {
+            candidateId: `${plan.nodes[7].id}:E6`,
+            edgeCaseClass: "E6",
+            reasonCode: "critical_abort_recovery",
+            sourceNodeId: plan.nodes[7].id,
+            sourceScreenKey: plan.nodes[7].screenKey,
+            sourceTitle: plan.nodes[7].title,
+            suggestedScreenKey: edgeCasePlanNode.screenKey,
+            suggestedTitle: edgeCasePlanNode.title,
+            triggerEvent: "onPaymentTimeout",
+            reason: "Checkout abort requires recovery branch",
+            severityBand: "CRITICAL",
+          },
+        ],
+      },
+      requestId: "req-det-055",
+    });
+    const applySpy = vi.spyOn(apiFlowSynthesize, "applyEdgeCases").mockResolvedValue({
+      ok: true,
+      data: {
+        projectId: PROJECT_ID,
+        portalKey: "default",
+        addedNodes: [
+          {
+            id: edgeCasePlanNode.id,
+            tenantId: "local-default",
+            projectId: PROJECT_ID,
+            portalId: "default",
+            screenKey: edgeCasePlanNode.screenKey,
+            title: edgeCasePlanNode.title,
+            nodeType: "condition",
+            routePath: "/edge/e6",
+            componentEntryPath: "",
+            fixtureRef: "ERROR",
+            fixtureJson: "{}",
+            note: "tier:EDGE_CASE severity:CRITICAL class:E6",
+            viewportPreset: "desktop-1440",
+            posX: edgeCasePlanNode.posX,
+            posY: edgeCasePlanNode.posY,
+            portalGroup: "cluster-1",
+            sharedAppShellId: null,
+            miniSkeletonHtml: null,
+            ctaPillsJson: "[]",
+            version: 1,
+            layoutVersion: 1,
+            revision: 1,
+            createdAt: "1000",
+            updatedAt: "1000",
+          },
+        ],
+        addedEdges: [
+          {
+            id: "30000000-0000-4000-8000-000000000002",
+            tenantId: "local-default",
+            projectId: PROJECT_ID,
+            sourceNodeId: plan.nodes[7].id,
+            targetNodeId: edgeCasePlanNode.id,
+            flowType: "if_not",
+            triggerEvent: "onPaymentTimeout",
+            guardCondition: "edge_case == E6",
+            sourceCtaFfId: null,
+            maxLoopIterations: 3,
+            version: 1,
+            revision: 1,
+            createdAt: "1000",
+            updatedAt: "1000",
+          },
+          {
+            id: "30000000-0000-4000-8000-000000000003",
+            tenantId: "local-default",
+            projectId: PROJECT_ID,
+            sourceNodeId: edgeCasePlanNode.id,
+            targetNodeId: plan.nodes[7].id,
+            flowType: "loopback",
+            triggerEvent: "onRetryAction",
+            guardCondition: "retry_confirmed == true",
+            sourceCtaFfId: null,
+            maxLoopIterations: 3,
+            version: 1,
+            revision: 1,
+            createdAt: "1000",
+            updatedAt: "1000",
+          },
+        ],
+        skippedDuplicateCount: 0,
+        totalEdgeCaseCount: 1,
+      },
+      requestId: "req-app-055",
+    });
     vi.spyOn(apiFlowSynthesize, "listSubstates").mockResolvedValue({
       ok: true,
       data: { projectId: PROJECT_ID, items: [], totalCount: 0 },
       requestId: "req-init-empty",
     });
-    const synthSpy = vi.spyOn(apiFlowSynthesize, "synthesize").mockResolvedValue({
-      ok: true,
-      data: plan,
-      requestId: "req-ui-055",
-    });
-    const onSelectSubStateSpy = vi.fn();
-    const store = createNewFlowWorkbenchStore([], [], { projectId: PROJECT_ID });
+    const store = createNewFlowWorkbenchStore(mappedInitial.nodes, mappedInitial.transitions, { projectId: PROJECT_ID });
 
     render(
-      <ReactiveDagCanvasHarness
-        store={store}
+      <DagCanvas2D
+        state={store.getState()}
         projectId={PROJECT_ID}
-        onSelectSubStateSpy={onSelectSubStateSpy}
+        onSelectNode={(id, multi) => store.selectNode(id, multi)}
+        onSelectTransition={(id) => store.selectTransition(id)}
+        onAddTransition={(s, t, type) => store.addTransition({ sourceNodeId: s, targetNodeId: t, triggerEvent: "onClick", edgeType: type || "main" })}
+        onUpdateNodeNote={(id, note) => store.updateNodeNote(id, note)}
+        onAppliedEdgeCases={(res) => {
+          const cur = store.getState();
+          const existingIds = new Set(cur.nodes.map((n) => n.id));
+          const mergedNodes = [
+            ...cur.nodes,
+            ...res.addedNodes.filter((n) => !existingIds.has(n.id)).map((n) => ({
+              id: n.id, screenKey: n.screenKey, title: n.title, nodeType: "condition" as const,
+              activeSubState: "ERROR" as const, fixtureRef: "ERROR" as const, routePath: n.routePath,
+              posX: n.posX, posY: n.posY, version: 1, clusterId: n.portalGroup ?? "cluster-1", note: n.note, status: "synced" as const,
+            })),
+          ];
+          const mergedEdges = [
+            ...cur.transitions,
+            ...res.addedEdges.map((e) => ({
+              id: e.id, sourceNodeId: e.sourceNodeId, targetNodeId: e.targetNodeId, triggerEvent: e.triggerEvent,
+              edgeType: (e.flowType === "if_not" ? "fallback" : "loopback") as "fallback" | "loopback",
+              guardCondition: e.guardCondition, version: 1, status: "synced" as const,
+            })),
+          ];
+          store.hydrate(mergedNodes, mergedEdges);
+        }}
       />
     );
 
-    const lensToggle = screen.getByTestId("show-edge-case-flows-toggle");
-    expect(lensToggle.getAttribute("data-ff-id")).toBe("show-edge-case-flows-toggle");
-    expect(lensToggle.getAttribute("aria-checked")).toBe("false");
+    // 1/8 badge & Synthesize 3-Tier button are removed; Hiện ngoại lệ hides when N === 0
+    expect(screen.queryByTestId("dag-happy-path-cluster")).toBeNull();
+    expect(screen.queryByTestId("synthesize-3tier-flow-btn")).toBeNull();
+    expect(screen.queryByTestId("show-edge-case-flows-toggle")).toBeNull();
 
-    const clusterBadge = screen.getByTestId("dag-happy-path-cluster");
-    expect(clusterBadge.getAttribute("data-ff-id")).toBe("dag-happy-path-cluster");
-
-    // Trigger real 3-tier flow synthesis -> hydrates live store!
-    fireEvent.click(screen.getByTestId("synthesize-3tier-flow-btn"));
-
+    // Click "Quét ngoại lệ" -> opens preview popover
+    fireEvent.click(screen.getByTestId("dag-detect-edge-cases-btn"));
     await waitFor(() => {
-      expect(synthSpy).toHaveBeenCalledTimes(1);
-      expect(screen.getByTestId("dag-verdict-shield-badge")).toBeTruthy();
+      expect(detectSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("dag-edge-case-detect-popover")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("edge-case-apply-selected-btn"));
+    await waitFor(() => {
+      expect(applySpy).toHaveBeenCalledTimes(1);
       expect(store.getState().nodes.length).toBe(9);
-    });
-
-    // Default lens OFF: <= 8 PRIMARY nodes rendered, EDGE_CASE node & edges hidden
-    expect(document.querySelectorAll("[data-flow-tier='PRIMARY'].dag-node-card").length).toBe(8);
-    expect(screen.queryByTestId("dag-node-20000000-0000-4000-8000-000000000001")).toBeNull();
-    expect(screen.queryByTestId("dag-edge-30000000-0000-4000-8000-000000000002")).toBeNull();
-
-    // Toggle [Show Edge-Case Flows] ON -> EDGE_CASE node + native DagSvgEdges (NO duplicate overlay!)
-    fireEvent.click(lensToggle);
-    expect(lensToggle.getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByTestId("dag-node-20000000-0000-4000-8000-000000000001")).toBeTruthy();
-    expect(screen.queryByTestId("dag-fmea-edges-overlay")).toBeNull();
-    const fmeaEdge = screen.getByTestId("dag-edge-30000000-0000-4000-8000-000000000002");
-    expect(fmeaEdge.getAttribute("data-flow-tier")).toBe("EDGE_CASE");
-    const loopbackEdge = screen.getByTestId("dag-edge-30000000-0000-4000-8000-000000000003");
-    expect(loopbackEdge.getAttribute("data-edge-type")).toBe("loopback");
-
-    // Toggle OFF -> EDGE_CASE hides again
-    fireEvent.click(lensToggle);
-    expect(screen.queryByTestId("dag-node-20000000-0000-4000-8000-000000000001")).toBeNull();
-
-    // Exact pill order: DEFAULT | LOADING | EMPTY | ERROR
-    const firstNodeId = plan.nodes[0].id;
-    const pillsGroup = screen.getByTestId(`dag-node-substates-${firstNodeId}`);
-    expect(pillsGroup.getAttribute("data-ff-id")).toBe("dag-flow-node-substate-pills");
-    const pillLabels = Array.from(pillsGroup.querySelectorAll("button")).map((b) => b.textContent);
-    expect(pillLabels).toEqual(["DEFAULT", "LOADING", "EMPTY", "ERROR"]);
-
-    const emptyPill = screen.getByTestId(`dag-substate-empty-${firstNodeId}`);
-    expect(emptyPill.getAttribute("data-fixture-id")).toBe("fixture-cluster-screen-1-empty");
-    fireEvent.click(emptyPill);
-    expect(onSelectSubStateSpy).toHaveBeenCalledWith(firstNodeId, "EMPTY");
-    expect(store.getState().nodes.find((n) => n.id === firstNodeId)?.activeSubState).toBe("EMPTY");
-    expect(emptyPill.getAttribute("aria-pressed")).toBe("true");
-
-    const errorPill = screen.getByTestId(`dag-substate-error-${firstNodeId}`);
-    fireEvent.click(errorPill);
-    expect(store.getState().nodes.find((n) => n.id === firstNodeId)?.activeSubState).toBe("ERROR");
-    expect(errorPill.getAttribute("aria-pressed")).toBe("true");
-
-    // Post-synthesis interactivity directly mutates live store & updates rendered canvas (no split-brain!)
-    store.renameNode(firstNodeId, "Renamed Cluster One");
-    await waitFor(() => {
-      expect(screen.getByText("Renamed Cluster One")).toBeTruthy();
-    });
-    store.updateNodePosition(firstNodeId, 555, 222);
-    await waitFor(() => {
-      const card = screen.getByTestId(`dag-node-${firstNodeId}`);
-      expect(card.style.left).toBe("555px");
-      expect(card.style.top).toBe("222px");
-    });
-    store.deleteNode(plan.nodes[7].id);
-    await waitFor(() => {
-      expect(screen.queryByTestId(`dag-node-${plan.nodes[7].id}`)).toBeNull();
     });
   });
 
-  it("UT-05.5-04: hydrates persisted substates on mount and resets stale metadata on projectId switch", async () => {
+  it("UT-05.5-04: shows Hiện ngoại lệ (N) only when edgeCaseCount > 0 and resets stale metadata on projectId switch", async () => {
     const planA = buildSynthesizedPlanFixture(PROJECT_ID);
     const listSpy = vi
       .spyOn(apiFlowSynthesize, "listSubstates")
@@ -445,21 +521,18 @@ describe("Story 05.5 — 3-Tier Interactive Flow DAG Synthesizer & Lens", () => 
       <ReactiveDagCanvasHarness store={store} projectId={PROJECT_ID} />
     );
 
-    const firstNodeId = planA.nodes[0].id;
     await waitFor(() => {
-      expect(listSpy).toHaveBeenCalledWith({ projectId: PROJECT_ID }, expect.any(AbortSignal));
-      expect(
-        screen.getByTestId(`dag-substate-loading-${firstNodeId}`).getAttribute("data-fixture-id")
-      ).toBe("fixture-cluster-screen-1-loading");
+      expect(listSpy).toHaveBeenCalledWith({ projectId: PROJECT_ID, portalKey: "default" }, expect.any(AbortSignal));
+      expect(screen.getByTestId("show-edge-case-flows-toggle")).toBeTruthy();
+      expect(screen.getByTestId("edge-case-branch-count").textContent).toBe("1");
     });
 
-    // Switch to Project B -> Project A fixture bindings & lens state MUST clear!
+    // Switch to Project B with empty store -> Project A lens state clears cleanly
+    store.hydrate([], []);
     rerender(<ReactiveDagCanvasHarness store={store} projectId={PROJECT_B_ID} />);
     await waitFor(() => {
-      expect(listSpy).toHaveBeenCalledWith({ projectId: PROJECT_B_ID }, expect.any(AbortSignal));
-      expect(
-        screen.getByTestId(`dag-substate-loading-${firstNodeId}`).getAttribute("data-fixture-id")
-      ).toBeNull();
+      expect(listSpy).toHaveBeenCalledWith({ projectId: PROJECT_B_ID, portalKey: "default" }, expect.any(AbortSignal));
+      expect(screen.queryByTestId("show-edge-case-flows-toggle")).toBeNull();
     });
   });
 

@@ -79,7 +79,7 @@ struct ApiErrorBody {
     error: ApiErrorDetail,
 }
 
-fn extract_request_id(headers: &HeaderMap) -> String {
+pub(super) fn extract_request_id(headers: &HeaderMap) -> String {
     headers
         .get("x-correlation-id")
         .and_then(|v| v.to_str().ok())
@@ -89,7 +89,7 @@ fn extract_request_id(headers: &HeaderMap) -> String {
         .unwrap_or_else(|| Uuid::new_v4().to_string())
 }
 
-fn json_ok<T: Serialize>(data: T, request_id: String) -> Response {
+pub(super) fn json_ok<T: Serialize>(data: T, request_id: String) -> Response {
     (
         StatusCode::OK,
         Json(ApiSuccessEnvelope {
@@ -101,7 +101,7 @@ fn json_ok<T: Serialize>(data: T, request_id: String) -> Response {
         .into_response()
 }
 
-fn json_err(
+pub(super) fn json_err(
     status: StatusCode,
     code: &str,
     message: impl Into<String>,
@@ -124,7 +124,7 @@ fn json_err(
         .into_response()
 }
 
-fn extract_principal_strict(
+pub(super) fn extract_principal_strict(
     headers: &HeaderMap,
     flow_principal: Option<Extension<FlowPrincipal>>,
     legacy_ingress: Option<Extension<VerifiedLegacyIngress>>,
@@ -157,7 +157,7 @@ fn extract_principal_strict(
     ))
 }
 
-fn verify_project_owned_by_tenant(
+pub(super) fn verify_project_owned_by_tenant(
     conn: &Connection,
     tenant_id: &str,
     project_id: &str,
@@ -214,7 +214,7 @@ fn verify_project_owned_by_tenant(
     Ok(PathBuf::from(ws_root))
 }
 
-fn resolve_ws_root(state: &DaemonAppState, raw_ws: &Path) -> PathBuf {
+pub(super) fn resolve_ws_root(state: &DaemonAppState, raw_ws: &Path) -> PathBuf {
     let s = raw_ws.to_string_lossy();
     if s.trim().is_empty() || s.trim() == "." {
         state.registry.pool().workspace_root().to_path_buf()
@@ -3524,5 +3524,9 @@ pub fn deliverables_router() -> Router<DaemonAppState> {
         .route(
             "/api/v1/materials/docx-intake",
             post(handle_post_docx_intake).layer(DefaultBodyLimit::max(MAX_DELIVERABLE_BODY_BYTES)),
+        )
+        .route(
+            "/api/v1/projects/:id/lifecycle-status",
+            get(super::lifecycle_status::handle_get_lifecycle_status),
         )
 }

@@ -214,6 +214,15 @@ export class TournamentApiClient extends HarnessDaemonTransport {
     return this.getJson(`/api/v1/tournament/runs?${qs.toString()}`, ListTournamentRunsResponseSchema);
   }
 
+  getRunDetail(projectId: string, runId: string, opts?: { signal?: AbortSignal }): Promise<StartTournamentResponse> {
+    const qs = new URLSearchParams({ projectId: projectId.trim() });
+    return this.getJson(
+      `/api/v1/tournament/runs/${encodeURIComponent(runId.trim())}?${qs.toString()}`,
+      StartTournamentResponseSchema,
+      opts
+    );
+  }
+
   crystallize(
     payload: z.input<typeof CrystallizeRequestSchema>
   ): Promise<CrystallizeResponse> {

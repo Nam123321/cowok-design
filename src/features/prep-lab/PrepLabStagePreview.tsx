@@ -1,6 +1,6 @@
 // @story 17.5
 // @implements AC-01, AC-04 (Prep Lab Dynamic-Aspect Canvas Stage, Checkerboard Backdrop, Colorized ASCII & Pixel Loupe)
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useFormatter } from "../../hooks/useFormatter";
 import { useTranslation } from "../../hooks/useTranslation";
 import type { FxExportPackageResponse } from "../../lib/validations/choreography";
@@ -89,10 +89,16 @@ export const PrepLabStagePreview: React.FC<PrepLabStagePreviewProps> = (p) => {
   const { formatNumber } = useFormatter({ locale });
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const loupeRef = useRef<HTMLCanvasElement | null>(null);
+  const [backdropMode, setBackdropMode] = useState<"light" | "dark" | "checker">(
+    p.silhouetteTone === "light" ? "light" : "checker",
+  );
+  useEffect(() => {
+    setBackdropMode(p.silhouetteTone === "light" ? "light" : "checker");
+  }, [p.silhouetteTone]);
   const modeMeta = PREP_LAB_MODES.find((m) => m.id === p.activeMode);
   const modeDisplay = modeMeta ? t(modeMeta.labelKey, modeMeta.defaultLabel) : p.activeMode;
-  const stageBgVar = p.activeMode === "cutout" && p.silhouetteTone === "light" ? "var(--bg-elevated)" : "var(--bg-canvas)";
-  const showChecker = p.activeMode === "cutout" && p.silhouetteTone === "dark";
+  const stageBgVar = backdropMode === "light" ? "var(--bg-elevated)" : backdropMode === "dark" ? "var(--bg-workspace)" : "var(--bg-canvas)";
+  const showChecker = backdropMode === "checker";
   const showCanvas = p.activeMode !== "ascii" || p.asciiColorized;
 
   useEffect(() => {
@@ -103,8 +109,41 @@ export const PrepLabStagePreview: React.FC<PrepLabStagePreviewProps> = (p) => {
 
   return (
     <div data-testid="prep-lab-stage-preview" data-silhouette-tone={p.silhouetteTone} data-loupe-zoom={p.loupeZoom} data-canvas-size={`${p.canvasWidth}x${p.canvasHeight}`} style={{ display: "flex", flexDirection: "column", gap: "12px", height: "100%", padding: "14px", backgroundColor: stageBgVar, color: "var(--text-primary)", overflowY: "auto" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", color: "var(--text-secondary)" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap", fontSize: "11px", color: "var(--text-secondary)" }}>
         <span>{`${t("prepLab.activeModeLabel", "Chế độ")}: ${modeDisplay} (${formatNumber(p.canvasWidth)}×${formatNumber(p.canvasHeight)})`}</span>
+        <div role="group" aria-label={t("prepLab.backdropGroupLabel", "Nền kiểm thử tách nền")} data-testid="prep-backdrop-toggle-group" style={{ display: "inline-flex", alignItems: "center", gap: "3px", padding: "2px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-surface)" }}>
+          {(["light", "dark", "checker"] as const).map((mode) => {
+            const active = backdropMode === mode;
+            const label =
+              mode === "light"
+                ? t("prepLab.backdropLight", "Sáng")
+                : mode === "dark"
+                  ? t("prepLab.backdropDark", "Tối")
+                  : t("prepLab.backdropChecker", "Caro");
+            return (
+              <button
+                key={mode}
+                type="button"
+                data-testid={`prep-backdrop-${mode}`}
+                aria-pressed={active}
+                onClick={() => setBackdropMode(mode)}
+                style={{
+                  height: "20px",
+                  padding: "0 7px",
+                  borderRadius: "var(--radius-xs)",
+                  border: active ? "1px solid var(--action-primary)" : "1px solid transparent",
+                  backgroundColor: active ? "var(--bg-selected)" : "transparent",
+                  color: active ? "var(--action-primary)" : "var(--text-secondary)",
+                  fontSize: "10px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
         <span>{`${t("prepLab.undoDepthLabel", "Undo 256px")}: ${formatNumber(p.undoDepth)}`}</span>
       </div>
       <div style={{ position: "relative", minHeight: "220px", borderRadius: "var(--radius-md)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "8px", overflow: "hidden", padding: "10px" }}>

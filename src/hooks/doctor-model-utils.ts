@@ -120,27 +120,61 @@ function upsertSelectableModel(
   });
 }
 
+interface ConnectedProviderMeta {
+  providerName: string;
+  complianceLane: string | null;
+  accountLabel: string | null;
+  complianceNote: string | null;
+}
+
+function recordProviderMeta(
+  map: Map<string, ConnectedProviderMeta>,
+  canonProvider: string,
+  meta: ConnectedProviderMeta
+): void {
+  if (!canonProvider) return;
+  const existing = map.get(canonProvider);
+  if (!existing) {
+    map.set(canonProvider, meta);
+    return;
+  }
+  if (!existing.complianceLane && meta.complianceLane) {
+    map.set(canonProvider, meta);
+  }
+}
+
 function collectUsageProvidersByFilter(
   usageProviders: ProviderUsageDto[],
   byokOnly: boolean,
   byId: Map<string, SelectableChatModel>,
-  connectedProviders: Set<string>
+  connectedProviders: Set<string>,
+  providerMetaByCanon: Map<string, ConnectedProviderMeta>
 ): void {
   const defaultLane = byokOnly ? "byok_api" : "byos_local_cli";
   for (const usage of usageProviders) {
     if (!usage.ok || usage.status !== "ready") continue;
     const isByok = usage.id.startsWith("byok-");
     if (isByok !== byokOnly) continue;
-    connectedProviders.add(normalizeProviderKey(usage.id));
+    const meta: ConnectedProviderMeta = {
+      providerName: usage.name,
+      complianceLane: usage.complianceLane ?? defaultLane,
+      accountLabel: usage.accountLabel ?? null,
+      complianceNote: usage.complianceNote ?? null,
+    };
+    const usageCanon = normalizeProviderKey(usage.id);
+    connectedProviders.add(usageCanon);
+    recordProviderMeta(providerMetaByCanon, usageCanon, meta);
     for (const m of usage.models ?? []) {
-      connectedProviders.add(normalizeProviderKey(m.providerId));
+      const mCanon = normalizeProviderKey(m.providerId);
+      connectedProviders.add(mCanon);
+      recordProviderMeta(providerMetaByCanon, mCanon, meta);
       upsertSelectableModel(byId, {
         ...m,
         providerName: usage.name,
         ready: true,
-        accountLabel: usage.accountLabel ?? null,
-        complianceLane: usage.complianceLane ?? defaultLane,
-        complianceNote: usage.complianceNote ?? null,
+        accountLabel: meta.accountLabel,
+        complianceLane: meta.complianceLane,
+        complianceNote: meta.complianceNote,
       });
     }
   }
@@ -150,22 +184,33 @@ function collectReadyCliToolModels(
   readyTools: CliDiagnosticItem[],
   usageById: Map<string, ProviderUsageDto>,
   byId: Map<string, SelectableChatModel>,
-  connectedProviders: Set<string>
+  connectedProviders: Set<string>,
+  providerMetaByCanon: Map<string, ConnectedProviderMeta>
 ): void {
   for (const tool of readyTools) {
     const usage = usageById.get(tool.id);
-    connectedProviders.add(normalizeProviderKey(tool.id));
     const list = usage?.models?.length ? usage.models : tool.models ?? [];
     const fallbackLane = tool.id === "ollama" ? "local_runtime" : "byos_local_cli";
+    const meta: ConnectedProviderMeta = {
+      providerName: tool.name,
+      complianceLane: usage?.complianceLane ?? fallbackLane,
+      accountLabel: tool.accountLabel ?? usage?.accountLabel ?? null,
+      complianceNote: usage?.complianceNote ?? null,
+    };
+    const toolCanon = normalizeProviderKey(tool.id);
+    connectedProviders.add(toolCanon);
+    recordProviderMeta(providerMetaByCanon, toolCanon, meta);
     for (const m of list) {
-      connectedProviders.add(normalizeProviderKey(m.providerId));
+      const mCanon = normalizeProviderKey(m.providerId);
+      connectedProviders.add(mCanon);
+      recordProviderMeta(providerMetaByCanon, mCanon, meta);
       upsertSelectableModel(byId, {
         ...m,
         providerName: tool.name,
         ready: true,
-        accountLabel: tool.accountLabel ?? usage?.accountLabel ?? null,
-        complianceLane: usage?.complianceLane ?? fallbackLane,
-        complianceNote: usage?.complianceNote ?? null,
+        accountLabel: meta.accountLabel,
+        complianceLane: meta.complianceLane,
+        complianceNote: meta.complianceNote,
       });
     }
   }
@@ -174,16 +219,20 @@ function collectReadyCliToolModels(
 function collectConnectedRegistryModels(
   registryModels: DoctorModelOption[],
   byId: Map<string, SelectableChatModel>,
-  connectedProviders: Set<string>
+  connectedProviders: Set<string>,
+  providerMetaByCanon: Map<string, ConnectedProviderMeta>
 ): void {
   for (const reg of registryModels) {
     const canon = normalizeProviderKey(reg.providerId);
     if (!connectedProviders.has(canon)) continue;
+    const meta = providerMetaByCanon.get(canon);
     upsertSelectableModel(byId, {
       ...reg,
-      providerName: reg.providerId || "API",
+      providerName: meta?.providerName || reg.providerId || "API",
       ready: true,
-      accountLabel: null,
+      accountLabel: meta?.accountLabel ?? null,
+      complianceLane: meta?.complianceLane ?? null,
+      complianceNote: meta?.complianceNote ?? null,
     });
   }
 }
@@ -197,12 +246,13 @@ export function collectSelectableModels(
   const [disabledModelIds, opts] = filterArgs;
   const byId = new Map<string, SelectableChatModel>();
   const connectedProviders = new Set<string>();
+  const providerMetaByCanon = new Map<string, ConnectedProviderMeta>();
   const usageById = new Map(usageProviders.map((u) => [u.id, u]));
 
-  collectUsageProvidersByFilter(usageProviders, true, byId, connectedProviders);
-  collectReadyCliToolModels(readyTools, usageById, byId, connectedProviders);
-  collectUsageProvidersByFilter(usageProviders, false, byId, connectedProviders);
-  collectConnectedRegistryModels(registryModels, byId, connectedProviders);
+  collectUsageProvidersByFilter(usageProviders, true, byId, connectedProviders, providerMetaByCanon);
+  collectReadyCliToolModels(readyTools, usageById, byId, connectedProviders, providerMetaByCanon);
+  collectUsageProvidersByFilter(usageProviders, false, byId, connectedProviders, providerMetaByCanon);
+  collectConnectedRegistryModels(registryModels, byId, connectedProviders, providerMetaByCanon);
 
   const all = Array.from(byId.values());
   if (opts?.includeDisabled || !disabledModelIds || disabledModelIds.size === 0) {

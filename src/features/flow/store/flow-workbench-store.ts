@@ -70,7 +70,9 @@ function createViewportAndSelectionMethods(ctx: StoreRuntimeCtx) {
   const syncTarget = () => createCoordinateSyncTarget(getState, notify);
   return {
     updateNodePosition(nodeId: string, posX: number, posY: number): "ephemeral_local_only" | "queued_persisted" | "unchanged" {
-      const status = applyNodePositionUpdate(getState(), nodeId, posX, posY);
+      const s = getState();
+      if (s.activePortalKey === "all") return "unchanged";
+      const status = applyNodePositionUpdate(s, nodeId, posX, posY);
       if (status === "unchanged") return "unchanged";
       notify();
       if (status === "ephemeral_local_only") return "ephemeral_local_only";
@@ -78,6 +80,7 @@ function createViewportAndSelectionMethods(ctx: StoreRuntimeCtx) {
     },
     setNodeSubState(nodeId: string, subState: NodeSubState): void {
       const s = getState();
+      if (s.activePortalKey === "all") return;
       const canonical = normalizeFixtureRef(subState);
       const target = s.nodes.find((n) => n.id === nodeId);
       if (!target || (target.fixtureRef === canonical && target.activeSubState === canonical)) return;
@@ -96,7 +99,10 @@ function createViewportAndSelectionMethods(ctx: StoreRuntimeCtx) {
       notify();
     },
     autoLayoutNodes(): void {
-      const s = getState(); applyAutoLayout(s); notify();
+      const s = getState();
+      if (s.activePortalKey === "all") return;
+      applyAutoLayout(s);
+      notify();
       if (isNetworkSyncEnabled()) void coordQueue.flushBatchNow(syncTarget(), s.nodes);
     },
     setViewport(viewport: Partial<WorkbenchViewport>): void { const s = getState(); s.viewport = { ...s.viewport, ...viewport }; notify(); },
@@ -139,47 +145,98 @@ function createViewportAndSelectionMethods(ctx: StoreRuntimeCtx) {
   };
 }
 
-function createStructuralDraftMethods(ctx: Pick<StoreRuntimeCtx, "getState" | "notify">) {
+function createNodeDraftMethods(ctx: Pick<StoreRuntimeCtx, "getState" | "notify">) {
   const { getState, notify } = ctx;
+  const isReadOnlyOverview = () => getState().activePortalKey === "all";
   return {
-    addNode(node: Omit<WorkbenchNode, "version" | "status">): WorkbenchNode { const created = applyAddNode(getState(), node); notify(); return created; },
+    addNode(node: Omit<WorkbenchNode, "version" | "status">): WorkbenchNode | null {
+      if (isReadOnlyOverview()) return null;
+      const created = applyAddNode(getState(), node); notify(); return created;
+    },
     renameNode(nodeId: string, title: string): void {
-      const s = getState(); pushHistorySnapshot(s);
+      const s = getState();
+      if (s.activePortalKey === "all") return;
+      pushHistorySnapshot(s);
       for (const n of s.nodes) if (n.id === nodeId) { n.title = title; n.status = "draft"; }
       s.nodes = [...s.nodes]; ensurePinnedDraftSession(s); notify();
     },
-    duplicateNode(nodeId: string): WorkbenchNode | null { const cloned = applyDuplicateNode(getState(), nodeId); if (cloned) notify(); return cloned; },
-    deleteNode(nodeId: string): void { applyDeleteNode(getState(), nodeId); notify(); },
+    duplicateNode(nodeId: string): WorkbenchNode | null {
+      if (isReadOnlyOverview()) return null;
+      const cloned = applyDuplicateNode(getState(), nodeId); if (cloned) notify(); return cloned;
+    },
+    deleteNode(nodeId: string): void {
+      if (isReadOnlyOverview()) return;
+      applyDeleteNode(getState(), nodeId); notify();
+    },
+    updateNodeNote(nodeId: string, note: string): void {
+      if (isReadOnlyOverview()) return;
+      applyNodeNoteCoalesced(getState(), nodeId, note); notify();
+    },
+  };
+}
+
+function createTransitionDraftMethods(ctx: Pick<StoreRuntimeCtx, "getState" | "notify">) {
+  const { getState, notify } = ctx;
+  const isReadOnlyOverview = () => getState().activePortalKey === "all";
+  return {
     addTransition(transition: Omit<WorkbenchTransition, "id" | "version" | "status"> & { id?: string }) {
+      if (isReadOnlyOverview()) return { success: false, error: "Overview mode ('all') is read-only" };
       const res = applyAddTransition(getState(), transition); if (res.success) notify(); return res;
     },
     deleteTransition(transitionId: string): void {
-      const s = getState(); pushHistorySnapshot(s);
+      const s = getState();
+      if (s.activePortalKey === "all") return;
+      pushHistorySnapshot(s);
       s.transitions = s.transitions.filter((t) => t.id !== transitionId);
       if (s.selectedTransitionId === transitionId) s.selectedTransitionId = null;
       ensurePinnedDraftSession(s); notify();
     },
-    reverseTransition(transitionId: string) { const res = applyReverseTransition(getState(), transitionId); if (res.success) notify(); return res; },
+    reverseTransition(transitionId: string) {
+      if (isReadOnlyOverview()) return { success: false, error: "Overview mode ('all') is read-only" };
+      const res = applyReverseTransition(getState(), transitionId); if (res.success) notify(); return res;
+    },
     updateTransition(transitionId: string, updates: Partial<Pick<WorkbenchTransition, "edgeType" | "conditionLabel" | "guardCondition" | "triggerEvent">>): void {
-      const s = getState(); pushHistorySnapshot(s);
+      const s = getState();
+      if (s.activePortalKey === "all") return;
+      pushHistorySnapshot(s);
       for (const t of s.transitions) if (t.id === transitionId) Object.assign(t, updates, { status: "draft" });
       s.transitions = [...s.transitions]; ensurePinnedDraftSession(s); notify();
     },
-    updateNodeNote(nodeId: string, note: string): void { applyNodeNoteCoalesced(getState(), nodeId, note); notify(); },
   };
 }
 
-function createLifecycleSyncMethods(ctx: Pick<StoreRuntimeCtx, "getState" | "notify">) {
+function createLifecycleSyncMethods(ctx: Pick<StoreRuntimeCtx, "getState" | "notify" | "coordQueue">) {
   const { getState, notify } = ctx;
+  const isReadOnlyOverview = () => getState().activePortalKey === "all";
   return {
-    undo(): void { if (applyUndo(getState())) notify(); },
-    redo(): void { if (applyRedo(getState())) notify(); },
-    deployDraft() { const res = applyDeployDraft(getState()); notify(); return res; },
-    syncDeployDraft: (projectId?: string) => runSyncDeployDraft(getState, projectId ?? getState().projectId, notify),
+    undo(): void { if (!isReadOnlyOverview() && applyUndo(getState())) notify(); },
+    redo(): void { if (!isReadOnlyOverview() && applyRedo(getState())) notify(); },
+    deployDraft() {
+      if (isReadOnlyOverview()) return { success: false, error: "Overview mode ('all') is read-only" };
+      const res = applyDeployDraft(getState()); notify(); return res;
+    },
+    syncDeployDraft: (projectId?: string) => {
+      if (isReadOnlyOverview()) return Promise.resolve({ ok: false, status: "error" as const, message: "Overview mode ('all') is read-only" });
+      ctx.coordQueue.cancelPending();
+      return runSyncDeployDraft(getState, projectId ?? getState().projectId, notify);
+    },
     resolveConflict: (choice: "keep_mine" | "take_agent" | "inspect_collisions") => runResolveConflict(getState, choice, notify),
-    discardDraft(): void { applyDiscardDraft(getState()); notify(); },
-    hydrate(nodes: WorkbenchNode[], transitions: WorkbenchTransition[]): void { applyHydrateLocal(getState(), nodes, transitions); notify(); },
-    hydrateFromSnapshot(dto: FlowGraphSnapshot, restoreSessionDraft = true): void { applyHydrateFromSnapshotDto(getState(), dto, restoreSessionDraft); notify(); },
+    discardDraft(): void {
+      if (isReadOnlyOverview()) return;
+      ctx.coordQueue.cancelPending();
+      applyDiscardDraft(getState());
+      notify();
+    },
+    hydrate(nodes: WorkbenchNode[], transitions: WorkbenchTransition[]): void {
+      ctx.coordQueue.cancelPending();
+      applyHydrateLocal(getState(), nodes, transitions);
+      notify();
+    },
+    hydrateFromSnapshot(dto: FlowGraphSnapshot, restoreSessionDraft = true): void {
+      ctx.coordQueue.cancelPending();
+      applyHydrateFromSnapshotDto(getState(), dto, restoreSessionDraft);
+      notify();
+    },
   };
 }
 
@@ -213,7 +270,8 @@ export function createNewFlowWorkbenchStore(
       return () => listeners.delete(listener);
     },
     ...createViewportAndSelectionMethods(ctx),
-    ...createStructuralDraftMethods(ctx),
+    ...createNodeDraftMethods(ctx),
+    ...createTransitionDraftMethods(ctx),
     ...createLifecycleSyncMethods(ctx),
   };
 }

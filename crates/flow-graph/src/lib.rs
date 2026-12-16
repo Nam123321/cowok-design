@@ -5,6 +5,7 @@
 
 pub mod cycle_detection;
 pub mod deploy_draft;
+pub mod edge_case_detector;
 mod edge_mutations;
 pub mod layout_sugiyama;
 pub mod models;
@@ -16,7 +17,7 @@ pub mod synthesizer;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chrono::Utc;
-use rusqlite::{params, Transaction, TransactionBehavior};
+use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use spec_registry::{is_sqlite_busy_or_locked, map_sqlite_error, SqlitePool};
 
 pub use cycle_detection::{ensure_not_self_loop, normalize_coord, validate_acyclic_dag};
@@ -24,10 +25,11 @@ pub use deploy_draft::compute_canonical_draft_sha256;
 pub use layout_sugiyama::compute_sugiyama_positions;
 pub use models::{
     BatchPositionItem, BatchUpdatePositionsInput, BatchUpdatePositionsResult, CreateFlowNodeInput,
-    CreateFlowTransitionInput, DeleteFlowNodeResult, DeleteFlowTransitionResult,
-    DeployFlowDraftInput, DraftNodeDeleteItem, DraftNodeUpdateItem, DraftTransitionDeleteItem,
-    DraftTransitionUpdateItem, FlowGraphSnapshotDto, FlowNodeDto, FlowServiceError,
-    FlowTransitionDto, UpdateFlowNodeInput, UpdateFlowTransitionInput,
+    CreateFlowPortalInput, CreateFlowTransitionInput, DeleteFlowNodeResult,
+    DeleteFlowTransitionResult, DeployFlowDraftInput, DraftNodeDeleteItem, DraftNodeUpdateItem,
+    DraftTransitionDeleteItem, DraftTransitionUpdateItem, FlowGraphSnapshotDto, FlowNodeDto,
+    FlowPortalSummaryDto, FlowServiceError, FlowTransitionDto, UpdateFlowNodeInput,
+    UpdateFlowTransitionInput,
 };
 
 pub fn version() -> &'static str {
@@ -102,8 +104,88 @@ pub fn get_snapshot(
     tenant_id: &str,
     project_id: &str,
 ) -> Result<FlowGraphSnapshotDto, FlowServiceError> {
+    get_snapshot_for_portal(pool, tenant_id, project_id, None)
+}
+
+pub fn get_snapshot_for_portal(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    project_id: &str,
+    portal_key: Option<&str>,
+) -> Result<FlowGraphSnapshotDto, FlowServiceError> {
     with_deferred_tx(pool, |tx| {
-        queries::load_snapshot_in_tx(tx, tenant_id, project_id, false)
+        queries::load_snapshot_for_portal_in_tx(tx, tenant_id, project_id, portal_key, false)
+    })
+}
+
+pub fn create_portal(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    project_id: &str,
+    input: &CreateFlowPortalInput,
+) -> Result<FlowPortalSummaryDto, FlowServiceError> {
+    let clean_key = models::validate_portal_key(&input.portal_key)?;
+    let title_trimmed = input.title.trim();
+    if title_trimmed.is_empty() || title_trimmed.len() > 80 {
+        return Err(FlowServiceError::new(
+            400,
+            "VALIDATION_ERROR",
+            "Portal title must be 1..80 characters",
+        ));
+    }
+    let clean_title = title_trimmed.to_string();
+    with_immediate_tx(pool, |tx| {
+        let _proj_exists: i64 = tx
+            .query_row(
+                "SELECT 1 FROM projects WHERE id = ?1 AND tenant_id = ?2 AND trash_deleted_at IS NULL",
+                params![project_id, tenant_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "check_create_portal_proj")))?
+            .ok_or_else(|| {
+                FlowServiceError::new(
+                    404,
+                    "PROJECT_NOT_FOUND",
+                    format!("Project '{project_id}' was not found"),
+                )
+            })?;
+        let duplicate: Option<String> = tx
+            .query_row(
+                "SELECT id FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND portal_key = ?3",
+                params![tenant_id, project_id, clean_key],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "check_duplicate_portal")))?;
+        if duplicate.is_some() {
+            return Err(FlowServiceError::new(
+                409,
+                "PORTAL_ALREADY_EXISTS",
+                format!("Portal '{clean_key}' already exists in project '{project_id}'"),
+            ));
+        }
+        let hdr = queries::ensure_project_and_graph_for_portal(
+            tx,
+            tenant_id,
+            project_id,
+            &clean_key,
+            Some(&clean_title),
+            true,
+        )?;
+        let node_count: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM flow_nodes WHERE tenant_id = ?1 AND project_id = ?2 AND graph_id = ?3",
+                params![tenant_id, project_id, hdr.id],
+                |r| r.get(0),
+            )
+            .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "count_portal_nodes")))?;
+        Ok(FlowPortalSummaryDto {
+            portal_key: clean_key.clone(),
+            title: clean_title.clone(),
+            graph_id: hdr.id,
+            node_count,
+        })
     })
 }
 
@@ -112,9 +194,19 @@ pub fn list_nodes(
     tenant_id: &str,
     project_id: &str,
 ) -> Result<Vec<FlowNodeDto>, FlowServiceError> {
+    list_nodes_for_portal(pool, tenant_id, project_id, None)
+}
+
+pub fn list_nodes_for_portal(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    project_id: &str,
+    portal_key: Option<&str>,
+) -> Result<Vec<FlowNodeDto>, FlowServiceError> {
     with_deferred_tx(pool, |tx| {
-        queries::ensure_project_and_graph(tx, tenant_id, project_id, false)?;
-        queries::load_nodes_in_tx(tx, tenant_id, project_id)
+        let snap =
+            queries::load_snapshot_for_portal_in_tx(tx, tenant_id, project_id, portal_key, false)?;
+        Ok(snap.nodes)
     })
 }
 
@@ -125,11 +217,45 @@ pub fn create_node(
     input: &CreateFlowNodeInput,
 ) -> Result<FlowNodeDto, FlowServiceError> {
     with_immediate_tx(pool, |tx| {
-        let hdr = queries::ensure_project_and_graph(tx, tenant_id, project_id, true)?;
+        let explicit_portal = models::validate_write_portal_key(input.portal_key.as_deref())?;
+        let target_portal = match explicit_portal {
+            Some(pk) => pk,
+            None => {
+                let portals = queries::list_project_portals_in_tx(tx, tenant_id, project_id)?;
+                if portals.len() > 1 {
+                    return Err(FlowServiceError::new(
+                        400,
+                        "PORTAL_KEY_REQUIRED",
+                        "Multi-portal project requires explicit portalKey when creating a node",
+                    ));
+                }
+                portals
+                    .into_iter()
+                    .next()
+                    .map(|p| p.portal_key)
+                    .unwrap_or_else(|| "default".to_string())
+            }
+        };
+        let allow_create = target_portal == "default";
+        let hdr = queries::ensure_project_and_graph_for_portal(
+            tx,
+            tenant_id,
+            project_id,
+            &target_portal,
+            None,
+            allow_create,
+        )?;
+        if hdr.id.starts_with("virtual-") {
+            return Err(FlowServiceError::new(
+                404,
+                "PORTAL_NOT_FOUND",
+                format!("Portal '{target_portal}' was not found in project '{project_id}'"),
+            ));
+        }
         let now_ms = Utc::now().timestamp_millis();
         let nid = mutations::insert_node_in_tx(tx, tenant_id, project_id, &hdr.id, input, now_ms)?;
         tx.execute(
-            "UPDATE flow_graphs SET version = version + 1, updated_at = ?1 WHERE id = ?2",
+            "UPDATE flow_graphs SET version = version + 1, revision = revision + 1, updated_at = ?1 WHERE id = ?2",
             params![now_ms, hdr.id],
         )
         .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "bump_create_node_gv")))?;
@@ -157,7 +283,14 @@ pub fn batch_update_positions(
     input: &BatchUpdatePositionsInput,
 ) -> Result<BatchUpdatePositionsResult, FlowServiceError> {
     with_immediate_tx(pool, |tx| {
-        mutations::batch_positions_in_tx(tx, tenant_id, project_id, &input.positions, true)
+        mutations::batch_positions_in_tx(
+            tx,
+            tenant_id,
+            project_id,
+            input.portal_key.as_deref(),
+            &input.positions,
+            true,
+        )
     })
 }
 
@@ -187,9 +320,19 @@ pub fn list_transitions(
     tenant_id: &str,
     project_id: &str,
 ) -> Result<Vec<FlowTransitionDto>, FlowServiceError> {
+    list_transitions_for_portal(pool, tenant_id, project_id, None)
+}
+
+pub fn list_transitions_for_portal(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    project_id: &str,
+    portal_key: Option<&str>,
+) -> Result<Vec<FlowTransitionDto>, FlowServiceError> {
     with_deferred_tx(pool, |tx| {
-        queries::ensure_project_and_graph(tx, tenant_id, project_id, false)?;
-        queries::load_transitions_in_tx(tx, tenant_id, project_id)
+        let snap =
+            queries::load_snapshot_for_portal_in_tx(tx, tenant_id, project_id, portal_key, false)?;
+        Ok(snap.transitions)
     })
 }
 

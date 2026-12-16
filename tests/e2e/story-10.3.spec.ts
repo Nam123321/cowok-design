@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { ensureLiveUserflowScreenOnStage, openOrSelectCanvasTab } from "./helpers/workbench-tabs";
 
 const STORY_DIR = path.resolve(
   process.cwd(),
@@ -195,6 +196,13 @@ async function verifyLocaleDrawer(page: Page, locale: "en-US" | "ja-JP", screens
   await page.setViewportSize({ width: DESKTOP_WIDTH, height: DESKTOP_HEIGHT });
   await page.evaluate((nextLocale) => {
     window.localStorage.setItem("cowok_locale", nextLocale);
+    try {
+      const raw = window.localStorage.getItem("cowok:workbench:settings");
+      const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      window.localStorage.setItem("cowok:workbench:settings", JSON.stringify({ ...parsed, locale: nextLocale }));
+    } catch {
+      window.localStorage.setItem("cowok:workbench:settings", JSON.stringify({ locale: nextLocale }));
+    }
   }, locale);
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.locator("#root")).not.toBeEmpty({ timeout: BOOT_TIMEOUT_MS });
@@ -203,8 +211,8 @@ async function verifyLocaleDrawer(page: Page, locale: "en-US" | "ja-JP", screens
 
   const stageToolbar = page.getByTestId("contextual-stage-toolbar");
   await expect(stageToolbar).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
-  await stageToolbar.getByTestId("nav-stage-more-btn").click();
-  await page.getByTestId("nav-stage-more-menu").getByTestId("nav-tournament-btn").click();
+  await ensureLiveUserflowScreenOnStage(page);
+  await page.getByTestId("canvas-brainstorm-btn").click();
 
   const drawer = page.getByTestId("design-tournament-studio-drawer");
   await expect(drawer).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
@@ -275,18 +283,18 @@ test.describe("Story 10.3 Anti-Slop Design Tournament, Cross-Variant Borrow & Mu
     const stageToolbar = page.getByTestId("contextual-stage-toolbar");
     await expect(stageToolbar).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
     await expect(stageToolbar).toHaveAttribute("data-tab-kind", "html");
-    await page.getByTestId("canvas-tab-tab-prd").click();
+    await openOrSelectCanvasTab(page, "md", "DESIGN.md");
     await expect(stageToolbar).toHaveAttribute("data-tab-kind", "md");
     await expect(stageToolbar.getByTestId("nav-tournament-btn")).toBeVisible();
-    await page.getByTestId("canvas-tab-tab-code").click();
+    await openOrSelectCanvasTab(page, "code", "Screen.tsx");
     await expect(stageToolbar).toHaveAttribute("data-tab-kind", "code");
     await expect(stageToolbar.getByTestId("nav-tournament-btn")).toHaveCount(0);
     await page.getByTestId("canvas-tab-tab-userflow").click();
     await expect(stageToolbar).toHaveAttribute("data-tab-kind", "html");
 
-    // 1. Open DesignTournamentStudioDrawer from ContextualStageToolbar overflow menu
-    await stageToolbar.getByTestId("nav-stage-more-btn").click();
-    await page.getByTestId("nav-stage-more-menu").getByTestId("nav-tournament-btn").click();
+    // 1. Open DesignTournamentStudioDrawer from Canvas Brainstorm button (Batch 1 micro-action)
+    await ensureLiveUserflowScreenOnStage(page);
+    await page.getByTestId("canvas-brainstorm-btn").click();
     const drawer = page.getByTestId("design-tournament-studio-drawer");
     await expect(drawer).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
     await expect(drawer.getByTestId("tournament-smart-launcher")).toBeVisible({ timeout: BOOT_TIMEOUT_MS });

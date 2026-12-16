@@ -208,3 +208,36 @@ export const BotFleetProvidersStatusResponseSchema = z
   .strict();
 
 export type BotFleetProvidersStatusResponse = z.infer<typeof BotFleetProvidersStatusResponseSchema>;
+
+export const BotFleetSteerEnqueueSchema = z
+  .object({
+    sessionId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_SESSION_ID_LEN)
+      .regex(SAFE_SESSION_ID_RE, "sessionId must contain only [A-Za-z0-9._-]")
+      .refine((v) => !v.includes(".."), "sessionId must not contain '..'"),
+    projectId: z.union([z.string().trim().min(1).max(MAX_SESSION_ID_LEN), z.literal("")]).nullable().optional(),
+    id: z.string().trim().min(1).max(MAX_SESSION_ID_LEN),
+    text: z.string().trim().min(1).max(2000),
+  })
+  .strict();
+
+export type BotFleetSteerEnqueue = z.infer<typeof BotFleetSteerEnqueueSchema>;
+
+export const BotFleetSteerDeleteSchema = z
+  .object({
+    sessionId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_SESSION_ID_LEN)
+      .regex(SAFE_SESSION_ID_RE, "sessionId must contain only [A-Za-z0-9._-]")
+      .refine((v) => !v.includes(".."), "sessionId must not contain '..'"),
+    projectId: z.union([z.string().trim().min(1).max(MAX_SESSION_ID_LEN), z.literal("")]).nullable().optional(),
+    id: z.string().trim().min(1).max(MAX_SESSION_ID_LEN),
+  })
+  .strict();
+
+export type BotFleetSteerDelete = z.infer<typeof BotFleetSteerDeleteSchema>;

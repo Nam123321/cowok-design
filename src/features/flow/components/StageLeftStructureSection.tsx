@@ -31,11 +31,12 @@ function buildEditPlaneBindings(opts: {
   isDeckTab: boolean;
   appCms: ReturnType<typeof useAppScreenCmsState>;
   slots: WordingSlotDto[];
+  selectedStageFfId?: string | null;
   cmsFilterFfIds: string[];
   vault: ReturnType<typeof useStageMaterialVault>;
 }): EditPlanePassThroughProps {
-  const { p, isDeckTab, appCms, slots, cmsFilterFfIds, vault } = opts;
-  const activeFfId = cmsFilterFfIds[0] || slots[0]?.ffId || "ff-selected";
+  const { p, isDeckTab, appCms, slots, selectedStageFfId, cmsFilterFfIds, vault } = opts;
+  const activeFfId = selectedStageFfId || cmsFilterFfIds[0] || slots[0]?.ffId || "ff-selected";
   const selectedArchetype = inferSelectedArchetype(activeFfId, slots);
   const dirtyRec = appCms.dirtyByFfId[activeFfId];
   return {
@@ -78,19 +79,27 @@ function buildDeckStructureBindings(isDeckTab: boolean, copilot: ReturnType<type
 export function StageLeftStructureSection(props: {
   p: StageProps; isDeckTab: boolean; cmsController: ReturnType<typeof useCmsSlideEditorController>;
   appCms: ReturnType<typeof useAppScreenCmsState>; copilot: ReturnType<typeof useSlideCopilotController>;
-  isDeckResolving: boolean; cmsFilterFfIds: string[]; onClearCmsFilter: () => void;
+  isDeckResolving: boolean; selectedStageFfId?: string | null; cmsFilterFfIds: string[]; onClearCmsFilter: () => void;
   onRenderChartStage: (ffId: string, spec: ChartSpecV12, ariaLabel: string) => void;
 }) {
   const { p, isDeckTab, cmsController, appCms, copilot } = props;
   const { vp } = p;
   const activeSlots = isDeckTab ? cmsController.slots : appCms.slots;
-  const activeFfId = props.cmsFilterFfIds[0] || activeSlots[0]?.ffId || "ff-selected";
+  const activeFfId = props.selectedStageFfId || props.cmsFilterFfIds[0] || activeSlots[0]?.ffId || "ff-selected";
   const vault = useStageMaterialVault(p.projectId, isDeckTab ? "slide-deck" : "fe-app", inferSelectedArchetype(activeFfId, activeSlots));
   if (vp.isLeftStructureHidden || vp.isPresenting) return null;
-  const isHistoricalReadOnly = isHistoricalPreviewReadOnly(p.historicalPreviewTurn?.id);
+  const isHistoricalReadOnly = isHistoricalPreviewReadOnly(p.historicalPreviewTurn?.id) || p.activePortalKey === "all";
   const isCmsReadOnly = isHistoricalReadOnly || (isDeckTab && props.isDeckResolving);
   const safeBindings = resolveHistoricalReadOnlyStageBindings(p, isHistoricalReadOnly);
   const deckBindings = buildDeckStructureBindings(isDeckTab, copilot);
+  const structureSlides = isDeckTab ? vp.slides : appCms.screenCards;
+  const handleSetLens = (lens: "userflow" | "slide-cms") => {
+    vp.setStructureLens(lens);
+    if (lens === "slide-cms" && (!isDeckTab || structureSlides.length <= 1)) {
+      vp.setIsCmsDrawerOpen(true);
+    }
+  };
+  const effectiveCmsDrawerOpen = vp.isCmsDrawerOpen || (vp.structureLens === "slide-cms" && structureSlides.length === 0);
   const handleSelectSlide = (idx: number) => {
     props.onClearCmsFilter();
     if (isDeckTab) vp.setActiveSlideIndex(idx);
@@ -100,12 +109,12 @@ export function StageLeftStructureSection(props: {
   return (
     <CompanionStructureLeftPane
       widthPercent={vp.leftPanePercent} isRightPreviewHidden={vp.isRightPreviewHidden} structureLens={vp.structureLens}
-      isDeckTab={isDeckTab} editPlaneProps={buildEditPlaneBindings({ p, isDeckTab, appCms, slots: activeSlots, cmsFilterFfIds: props.cmsFilterFfIds, vault })}
-      onSetLens={vp.setStructureLens} onToggleRightPreviewHidden={() => vp.setIsRightPreviewHidden((prev) => !prev)}
+      isDeckTab={isDeckTab} editPlaneProps={buildEditPlaneBindings({ p, isDeckTab, appCms, slots: activeSlots, selectedStageFfId: props.selectedStageFfId, cmsFilterFfIds: props.cmsFilterFfIds, vault })}
+      onSetLens={handleSetLens} onToggleRightPreviewHidden={() => vp.setIsRightPreviewHidden((prev) => !prev)}
       isDraftDirty={Boolean(safeBindings.isDraftDirty)} orphanCount={p.orphanCount} conflictState={safeBindings.conflictState ?? null}
       onDeployDraft={safeBindings.onDeployDraft} onDiscardDraft={safeBindings.onDiscardDraft} onResolveConflict={safeBindings.onResolveConflict}
-      slides={isDeckTab ? vp.slides : appCms.screenCards} activeSlideIndex={isDeckTab ? vp.activeSlideIndex : appCms.activeCardIndex}
-      isCmsDrawerOpen={vp.isCmsDrawerOpen} isPresenting={vp.isPresenting} isReadOnly={isCmsReadOnly}
+      slides={structureSlides} activeSlideIndex={isDeckTab ? vp.activeSlideIndex : appCms.activeCardIndex}
+      isCmsDrawerOpen={effectiveCmsDrawerOpen} isPresenting={vp.isPresenting} isReadOnly={isCmsReadOnly}
       cmsController={isDeckTab ? cmsController : buildAppScreenCmsAdapter(appCms)} cmsFilterFfIds={props.cmsFilterFfIds}
       onClearCmsFilter={props.onClearCmsFilter} onSelectSlide={handleSelectSlide}
       onCloseCmsDrawer={() => { props.onClearCmsFilter(); vp.setIsCmsDrawerOpen(false); }}

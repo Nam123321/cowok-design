@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { openOrSelectCanvasTab } from "./helpers/workbench-tabs";
 
 const STORY_17_4_EVIDENCE = path.resolve(
   process.cwd(),
@@ -241,9 +242,8 @@ test.describe("Story 17.4: Parametric Multi-FX, Motion Compiler API & Toolbar Pr
       expect(compileJson.data.waapiOrRafRuntime).toContain("__cowokMotionRuntime");
 
       // 4. Live Browser UI: Slide / Preview Toolbar Pro Controls (Live Compare + Reduced Motion via Overflow Menu)
-      const slideTab = page.getByTestId("canvas-tab-tab-slide");
+      const slideTab = await openOrSelectCanvasTab(page, "slide-deck", "presentation-deck.html");
       await expect(slideTab).toBeVisible({ timeout: 15000 });
-      await slideTab.click();
 
       const moreBtn = page.getByTestId("toolbar-more-actions-btn");
       await expect(moreBtn).toBeVisible({ timeout: 15000 });

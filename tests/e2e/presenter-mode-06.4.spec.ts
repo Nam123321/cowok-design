@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "@playwright/test";
+import { openOrSelectCanvasTab } from "./helpers/workbench-tabs";
 
 const EVIDENCE_DIR = process.env.EVIDENCE_DIR || "";
 const QA_NONCE = process.env.QA_NONCE || "";
@@ -68,7 +69,7 @@ async function bootWorkbenchSession(page: import("@playwright/test").Page) {
 }
 
 async function openSlideDeckStage(page: import("@playwright/test").Page) {
-  await page.getByRole("tab", { name: /presentation-deck\.html/ }).click();
+  await openOrSelectCanvasTab(page, "slide-deck", "presentation-deck.html");
   await page.getByTestId("lens-slide-cms-btn").click();
   await expect(page.getByTestId("btn-open-presenter")).toBeVisible();
 }

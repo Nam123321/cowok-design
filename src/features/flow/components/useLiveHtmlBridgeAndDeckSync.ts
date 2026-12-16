@@ -44,7 +44,9 @@ function usePaneInlineApplyHandler(deps: {
         return;
       }
       postApplyHtml(typeof applied === "string" ? applied : props.inlineCodeText);
-    }).catch(() => undefined);
+    }).catch((err) => {
+      setHtmlEditorError(err instanceof Error && err.message ? err.message : t("presentation.error.mxssBlocked", "HTML blocked by server mXSS / CSS security sanitizer."));
+    });
   }, [postApplyHtml, props, setHtmlEditorError, setLocalCustomRawHtml, t]);
 }
 
@@ -78,12 +80,20 @@ export function useDeckProtocolCallback(onChangeSlideIndex?: (index: number) => 
   return { deckWarning, deckSlideCountRef, handleDeckProtocolEvent };
 }
 
-export function usePaneCommentsAndBridgeSync(
-  props: CompanionLiveHtmlRightPaneProps,
-  bridge: ReturnType<typeof useSandboxedIframeBridge>,
-  onSelectSubState: (v: FixtureVariant) => void,
-  deckSlideCountRef: React.MutableRefObject<number>
-) {
+export interface PaneCommentsAndBridgeSyncOpts {
+  props: CompanionLiveHtmlRightPaneProps;
+  bridge: ReturnType<typeof useSandboxedIframeBridge>;
+  onSelectSubState: (v: FixtureVariant) => void;
+  onHydrateSubState?: (v: FixtureVariant, payloadJson?: string) => void;
+  deckSlideCountRef: React.MutableRefObject<number>;
+  fixturesState?: [
+    Record<string, string>,
+    React.Dispatch<React.SetStateAction<Record<string, string>>>,
+  ];
+}
+
+export function usePaneCommentsAndBridgeSync(opts: PaneCommentsAndBridgeSyncOpts) {
+  const { props, bridge, onSelectSubState, onHydrateSubState, deckSlideCountRef, fixturesState } = opts;
   const {
     onRegisterDeckKeyNav, onRegisterPatchByFfId, onRegisterRender2DChart,
     onRegisterDeckBlackout, onRegisterStageSkinSwap, onRegisterStageApplyHtml, onElementRectsChange,
@@ -109,7 +119,8 @@ export function usePaneCommentsAndBridgeSync(
   const actions = usePreviewPaneActions({
     projectId: props.projectId, selectedNodeId: props.selectedNodeId, artifactSha256: bridge.artifactSha256,
     elementRects: bridge.elementRects, postFixtureHydrate: bridge.postFixtureHydrate,
-    onSetViewportPreset: props.onSetViewportPreset, onSelectSubState, isReadOnly: props.isReadOnly,
+    onSetViewportPreset: props.onSetViewportPreset, onSelectSubState, onHydrateSubState, isReadOnly: props.isReadOnly,
+    fixturesState,
   });
   const nodeBadgeKey = props.selectedNodeKey || props.selectedNodeId || props.activeSlide.code.split(" ")[0];
   const routeBadge = `${props.activeTab.title}#${props.structureLens === "userflow" ? nodeBadgeKey : props.activeSlide.code.split(" ")[0]}`;
@@ -141,9 +152,10 @@ export function usePaneSpatialAndApply(opts: {
     onHighlightRegion: (selector) => props.onRegionClick(selector, selector),
   });
   const handleApplyInlineHtml = usePaneInlineApplyHandler({ props, postApplyHtml: bridge.postApplyHtml, setHtmlEditorError: opts.setHtmlEditorError, setLocalCustomRawHtml: opts.setLocalCustomRawHtml, t });
+  const isolatedThemeMode = props.stageSkin === "sketch-paper" ? "sketch-paper" : "neutral-light";
   const wrappedSrcDoc = useMemo(() => {
     if (bridge.poolSlots.length > 0) return "";
-    return wrapUserHtmlSrcDoc(opts.rawHtml, { epoch: bridge.epoch, bootSecret: bridge.bootSecret, artifactSha256: bridge.artifactSha256, subStateLabels: opts.subStateLabels });
-  }, [bridge.artifactSha256, bridge.bootSecret, bridge.epoch, bridge.poolSlots.length, opts.rawHtml, opts.subStateLabels]);
+    return wrapUserHtmlSrcDoc(opts.rawHtml, { epoch: bridge.epoch, bootSecret: bridge.bootSecret, artifactSha256: bridge.artifactSha256, subStateLabels: opts.subStateLabels, isolatedThemeMode });
+  }, [bridge.artifactSha256, bridge.bootSecret, bridge.epoch, bridge.poolSlots.length, isolatedThemeMode, opts.rawHtml, opts.subStateLabels]);
   return { spatial, handleApplyInlineHtml, wrappedSrcDoc };
 }

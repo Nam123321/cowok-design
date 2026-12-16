@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "@playwright/test";
+import { openOrSelectCanvasTab } from "./helpers/workbench-tabs";
 
 const EVIDENCE_DIR = process.env.EVIDENCE_DIR || "";
 const QA_NONCE = process.env.QA_NONCE || "";
@@ -75,7 +76,7 @@ test.describe("Story 06.2: Slide-Over CMS Drawer, Live <16ms Patch, Undo & Recov
     try {
       await bootWorkbenchSession(page);
 
-      await page.getByRole("tab", { name: /presentation-deck\.html/ }).click();
+      await openOrSelectCanvasTab(page, "slide-deck", "presentation-deck.html");
       await page.getByTestId("lens-slide-cms-btn").click();
       const viewport = page.getByTestId("slide-cms-track-viewport");
       await expect(viewport).toBeVisible();
@@ -138,7 +139,7 @@ test.describe("Story 06.2: Slide-Over CMS Drawer, Live <16ms Patch, Undo & Recov
   }) => {
     await bootWorkbenchSession(page);
 
-    await page.getByRole("tab", { name: /presentation-deck\.html/ }).click();
+    await openOrSelectCanvasTab(page, "slide-deck", "presentation-deck.html");
     await page.getByTestId("lens-slide-cms-btn").click();
     await page.getByTestId("slide-list-half").locator("button[data-slide-card-index='0']").click();
 
@@ -194,7 +195,7 @@ test.describe("Story 06.2: Slide-Over CMS Drawer, Live <16ms Patch, Undo & Recov
     }, activeDraftKey);
 
     await page.reload({ waitUntil: "networkidle" });
-    await page.getByRole("tab", { name: /presentation-deck\.html/ }).click();
+    await openOrSelectCanvasTab(page, "slide-deck", "presentation-deck.html");
     await page.getByTestId("lens-slide-cms-btn").click();
     await page.getByTestId("slide-list-half").locator("button[data-slide-card-index='0']").click();
     await page.waitForTimeout(320);
@@ -254,7 +255,7 @@ test.describe("Story 06.2: Slide-Over CMS Drawer, Live <16ms Patch, Undo & Recov
       );
     });
     await page.reload({ waitUntil: "networkidle" });
-    await page.getByRole("tab", { name: /presentation-deck\.html/ }).click();
+    await openOrSelectCanvasTab(page, "slide-deck", "presentation-deck.html");
     await page.getByTestId("lens-slide-cms-btn").click();
     await page.getByTestId("slide-list-half").locator("button[data-slide-card-index='0']").click();
     await expect(page.getByTestId("cms-slide-over-drawer")).toBeVisible({ timeout: 10000 });

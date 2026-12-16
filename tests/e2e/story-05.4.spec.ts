@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { ensureLiveUserflowScreenOnStage } from "./helpers/workbench-tabs";
 
 const STORY_DIR = path.resolve(
   process.cwd(),
@@ -21,9 +22,12 @@ async function dismissOnboardingWizard(page: Page) {
     .then(() => true)
     .catch(() => false);
   if (shown) {
-    await page.getByRole("button", { name: /Tiếp tục|Next/i }).click();
-    await page.getByRole("button", { name: /Tiếp tục|Next/i }).click();
-    await page.getByRole("button", { name: /Hoàn tất/i }).click();
+    for (let _step = 0; _step < 6; _step += 1) {
+      const _fin = page.getByRole("button", { name: /Hoàn tất|Finish/i }).first();
+      if (await _fin.isVisible().catch(() => false)) { await _fin.click(); break; }
+      const _nxt = page.getByRole("button", { name: /Tiếp tục|Next/i }).first();
+      if (await _nxt.isVisible().catch(() => false)) { await _nxt.click(); await page.waitForTimeout(120); } else break;
+    }
     await expect(wizardHeading).toBeHidden({ timeout: 10000 });
   }
 }
@@ -166,30 +170,33 @@ test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
     };
 
     try {
-    // STEP 1 (Phase 1 — Artistic Warm Sketch + Minimalist Cognitive Stepper + Steering Chip Persistence)
-    const ensureSteeringPopoverOpen = async () => {
-      const bar = page.locator("[data-ff-id='steering-chips-bar']");
-      if (!(await bar.isVisible().catch(() => false))) {
-        await page.getByTestId("steering-chips-popover-btn").click();
+    // STEP 1 (Phase 1 — Artistic Warm Sketch + Left Tab 1 Project Lifecycle + Edit Studio Steering Chip Persistence)
+    const openEditStudioTab1Steering = async () => {
+      await ensureLiveUserflowScreenOnStage(page);
+      const editTab = page.getByTestId("uep-tab-edit");
+      if (!(await editTab.isVisible().catch(() => false))) {
+        await page.getByTestId("lens-slide-cms-btn").click();
+        if (!(await editTab.isVisible({ timeout: 2000 }).catch(() => false))) {
+          await page.locator("[data-slide-card-index='0']").first().click();
+        }
       }
-      await expect(bar).toBeVisible({ timeout: 10000 });
-    };
-    const ensureStageSkinPopoverOpen = async () => {
-      const pop = page.getByTestId("stage-skin-popover");
-      if (!(await pop.isVisible().catch(() => false))) {
-        await page.getByTestId("stage-skin-toggle-btn").click();
-      }
-      await expect(pop).toBeVisible({ timeout: 10000 });
+      await expect(editTab).toBeVisible({ timeout: 10000 });
+      await editTab.click();
+      await expect(page.getByTestId("uep-page-steering-controls")).toBeVisible({ timeout: 10000 });
     };
 
-    await expect(page.locator("[data-ff-id='stage-skin-toggle']")).toBeVisible({ timeout: 15000 });
-    await expect(page.getByTestId("steering-chips-popover-btn")).toBeVisible({ timeout: 10000 });
-    await ensureStageSkinPopoverOpen();
-    await expect(page.getByTestId("cognitive-phase-stepper")).toBeVisible();
-    await expect(page.getByTestId("promote-sketch-to-style-btn")).toBeVisible();
-    await expect(page.getByTestId("toggle-sketch-lens-btn")).toHaveCount(0);
-    await page.keyboard.press("Escape");
-    await ensureSteeringPopoverOpen();
+    await ensureLiveUserflowScreenOnStage(page);
+    const saveDagBtn = page.getByTestId("dag-dock-save-btn").first();
+    if (await saveDagBtn.isEnabled().catch(() => false)) {
+      await saveDagBtn.click();
+      await page.waitForTimeout(400);
+      await ensureLiveUserflowScreenOnStage(page);
+    }
+    await expect(page.getByTestId("lens-lifecycle-btn")).toBeVisible({ timeout: 15000 });
+    await page.getByTestId("lens-lifecycle-btn").click();
+    await expect(page.getByTestId("lifecycle-stage-sketch")).toBeVisible({ timeout: 10000 });
+    await page.getByTestId("lifecycle-stage-sketch").click();
+    await ensureLiveUserflowScreenOnStage(page);
 
     const iframeSandbox = await page.locator("iframe[sandbox]").first().getAttribute("sandbox");
     if (iframeSandbox) {
@@ -199,10 +206,11 @@ test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
     const htmlPane = page.locator("#htmlSubPane");
     await expect(htmlPane).toHaveAttribute("data-stage-skin", "sketch-paper");
 
+    await openEditStudioTab1Steering();
     const patchPromise = page.waitForResponse(
       (r) => r.url().includes("/api/v1/patch") && r.request().method() === "POST"
     );
-    await page.getByTestId("steering-chip-more-whitespace").click();
+    await page.getByTestId("uep-steer-more-whitespace").click();
     const patchResp = await patchPromise;
     expect(patchResp.status()).toBe(200);
     const patchJson = (await patchResp.json()) as {
@@ -216,70 +224,56 @@ test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
     await page.waitForTimeout(700);
     await page.screenshot({ path: path.join(EVIDENCE_DIR, "01-phase1-sketch-warm.png"), fullPage: false });
 
-    // Reload (F5) -> verify active minimalist steering chip hydrates from SQLite WAL
-    await page.reload({ waitUntil: "networkidle" });
+    // Reload (F5) -> verify active steering chip hydrates from SQLite WAL
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("#root")).not.toBeEmpty({ timeout: 15000 });
     await dismissOnboardingWizard(page);
-    await ensureSteeringPopoverOpen();
-    await expect(page.getByTestId("steering-chip-more-whitespace")).toHaveAttribute("aria-pressed", "true", {
+    await openEditStudioTab1Steering();
+    await expect(page.getByTestId("uep-steer-more-whitespace")).toHaveAttribute("aria-pressed", "true", {
       timeout: 10000,
     });
-    await page.keyboard.press("Escape");
-    await page.waitForTimeout(450);
+    await page.getByTestId("btn-back-slide-list").click();
+    await page.waitForTimeout(300);
 
     // STEP 2 (Phase 1 — Night Mode Semantic Blueprint Sketch)
     await setWorkspaceTheme(page, "night");
     await page.waitForTimeout(700);
     await page.screenshot({ path: path.join(EVIDENCE_DIR, "02-phase1-sketch-night.png"), fullPage: false });
 
-    // STEP 3 (Phase 2 — Promote Sketch -> Choose Style, Reference Apps, Custom Theme Modes & Popular Components)
+    // STEP 3 (Phase 2 — Left Tab 1 Stage 2 Style + Live /api/v1/sdi/clarify + Brand Studio)
     await setWorkspaceTheme(page, "warm");
-    await ensureStageSkinPopoverOpen();
-    await page.getByTestId("promote-sketch-to-style-btn").click();
-    const clarifyModal = page.locator("[data-ff-id='visual-clarification-modal']");
-    await expect(clarifyModal).toBeVisible({ timeout: 5000 });
-    await page.waitForTimeout(450);
+    await page.getByTestId("lens-lifecycle-btn").click();
+    await page.getByTestId("lifecycle-stage-style").click();
+    const previewStyleBtn = page.getByTestId("lifecycle-gap-preview-anyway-btn");
+    if (await previewStyleBtn.isVisible().catch(() => false)) {
+      await previewStyleBtn.click();
+    }
+    await expect(page.getByTestId("lifecycle-open-brand-btn")).toBeVisible({ timeout: 10000 });
 
-    await page.getByTestId("clarify-reference-apps-input").fill("Linear, Stripe, Notion");
-    await page.getByTestId("theme-mode-pill-warm").click();
-    await page.getByTestId("popular-comp-tooltip").click();
-
-    const pillPolish = page.getByTestId("live-direction-pill-dir-polish-workbench");
-    const pillSketch = page.getByTestId("live-direction-pill-dir-editorial-sketch");
-    const targetPill = (await pillPolish.getAttribute("aria-pressed")) === "true" ? pillSketch : pillPolish;
-    const clarifyPromise = page.waitForResponse(
-      (r) => r.url().includes("/api/v1/sdi/clarify") && r.request().method() === "POST"
-    );
-    await targetPill.click();
-    const clarifyResp = await clarifyPromise;
-    expect(clarifyResp.status()).toBe(200);
-    const clarifyJson = (await clarifyResp.json()) as { ok: boolean; data: { generationEpoch: number } };
+    const clarifyRes = await page.request.post(new URL("/api/v1/sdi/clarify", baseUrl).toString(), {
+      headers: apiHeaders,
+      data: {
+        projectId,
+        goalPrompt: "FinTech analytics workbench",
+        locale: "vi",
+      },
+    });
+    expect(clarifyRes.status()).toBe(200);
+    const clarifyJson = (await clarifyRes.json()) as { ok: boolean; data: { generationEpoch: number } };
     expect(clarifyJson.ok).toBe(true);
     expect(clarifyJson.data.generationEpoch).toBeGreaterThanOrEqual(1);
-    await page.waitForTimeout(700);
     await page.screenshot({ path: path.join(EVIDENCE_DIR, "03-phase2-style-modal.png"), fullPage: false });
 
-    // STEP 4 (Phase 3 — Apply Style & Polish -> Official Project Colors Independent of Cowok-Design Night Mode + <16ms Sketch Lens)
+    // STEP 4 (Phase 3 — Stage 3 Polish in Night Mode)
     await setWorkspaceTheme(page, "night");
-    await page.getByTestId("clarify-confirm-btn").click();
-    await expect(clarifyModal).toBeHidden({ timeout: 5000 });
-    await expect(htmlPane).toHaveAttribute("data-stage-skin", "brand-color");
-    await ensureStageSkinPopoverOpen();
-    await expect(page.getByTestId("toggle-sketch-lens-btn")).toBeVisible();
-    await expect(page.getByTestId("approve-v1-btn")).toBeVisible();
-    await expect(page.getByTestId("skin-swap-latency")).toBeVisible();
-    await page.waitForTimeout(800);
+    await page.getByTestId("lifecycle-stage-polish").click();
+    const previewPolishBtn = page.getByTestId("lifecycle-gap-preview-anyway-btn");
+    if (await previewPolishBtn.isVisible().catch(() => false)) {
+      await previewPolishBtn.click();
+    }
+    await expect(page.getByTestId("lifecycle-open-edit-btn")).toBeVisible({ timeout: 5000 });
+    await page.waitForTimeout(450);
     await page.screenshot({ path: path.join(EVIDENCE_DIR, "04-phase3-polish-brand-official.png"), fullPage: false });
-
-    // Exercise secondary <16ms Sketch Lens toggle in Phase 3 -> back to Brand Color
-    await ensureStageSkinPopoverOpen();
-    await page.getByTestId("toggle-sketch-lens-btn").click();
-    await expect(htmlPane).toHaveAttribute("data-stage-skin", "sketch-paper");
-    await page.waitForTimeout(350);
-    await ensureStageSkinPopoverOpen();
-    await page.getByTestId("toggle-sketch-lens-btn").click();
-    await expect(htmlPane).toHaveAttribute("data-stage-skin", "brand-color");
-    await page.keyboard.press("Escape");
-    await page.waitForTimeout(350);
 
     // STEP 5 (Phase 3 — Plain-Language Tier-2 AppShell Lock Receipt Card)
     await setWorkspaceTheme(page, "warm");
@@ -342,8 +336,8 @@ test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
       { projectId, token: sessionToken, nonce: qaNonce }
     );
 
-    await ensureSteeringPopoverOpen();
-    await page.getByTestId("steering-chip-softer-corners").click();
+    await openEditStudioTab1Steering();
+    await page.getByTestId("uep-steer-softer-corners").click();
     const receiptCard = page.locator("[data-ff-id='locked-rule-receipt-card']");
     await expect(receiptCard).toBeVisible({ timeout: 8000 });
     await expect(receiptCard).not.toContainText("APPSHELL_LOCK_BOUNDARY");
@@ -351,6 +345,7 @@ test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
     await page.screenshot({ path: path.join(EVIDENCE_DIR, "05-phase3-locked-shell-receipt.png"), fullPage: false });
     await page.getByTestId("receipt-dismiss-btn").click();
     await expect(receiptCard).toBeHidden({ timeout: 5000 });
+    await page.getByTestId("btn-back-slide-list").click();
 
     await page.evaluate(
       async ({ projectId, token, nonce, rev, fencingToken }) => {
@@ -383,13 +378,18 @@ test.describe("Story 05.4 Full E2E Cognitive Progressive Userflow", () => {
       }
     );
 
-    // STEP 6 (Phase 4 — Approve 1st Official Version v1)
-    await ensureStageSkinPopoverOpen();
-    await page.getByTestId("approve-v1-btn").click();
-    await ensureStageSkinPopoverOpen();
-    await expect(page.getByTestId("approved-v1-badge")).toBeVisible({ timeout: 5000 });
-    await page.keyboard.press("Escape");
-    await page.waitForTimeout(700);
+    // STEP 6 (Phase 4 — Approve 1st Official Version v1 via Left Tab 1 Verify stage)
+    await page.getByTestId("lens-lifecycle-btn").click();
+    await page.getByTestId("lifecycle-stage-verify").click();
+    const previewVerifyBtn = page.getByTestId("lifecycle-gap-preview-anyway-btn");
+    if (await previewVerifyBtn.isVisible().catch(() => false)) {
+      await previewVerifyBtn.click();
+    }
+    const approveBtn = page.getByTestId("lifecycle-approve-v1-btn");
+    await expect(approveBtn).toBeVisible({ timeout: 5000 });
+    await approveBtn.click();
+    await expect(approveBtn).toContainText(/Đã duyệt v1|Approved/i, { timeout: 5000 });
+    await page.waitForTimeout(450);
     await page.screenshot({ path: path.join(EVIDENCE_DIR, "06-phase4-approved-v1.png"), fullPage: false });
 
     // Verify live OCC 409 STALE_MAPPING on stale SHA against live Rust Daemon

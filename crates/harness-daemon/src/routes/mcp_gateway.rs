@@ -1341,12 +1341,23 @@ pub async fn handle_mcp_install(
     };
 
     let server_url = format!("http://{}:{}/api/v1/mcp/rpc", state.host, state.port);
+    let resolved_cmd = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.canonicalize().ok().or(Some(p)))
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "cowok-design".to_string());
+    let ws_arg = workspace_root.to_string_lossy().into_owned();
     let receipt = match install_host_config(&HostInstallOptions {
         host,
         config_path,
         backup_dir,
-        server_command: "cowok-design".to_string(),
-        server_args: vec!["mcp".to_string(), "serve".to_string()],
+        server_command: resolved_cmd,
+        server_args: vec![
+            "mcp".to_string(),
+            "serve".to_string(),
+            "--workspace".to_string(),
+            ws_arg,
+        ],
         server_url,
     }) {
         Ok(r) => r,

@@ -11,6 +11,7 @@ import {
   LaunchpadGitPanel,
   LaunchpadPrdPanel,
   LaunchpadTemplatesPanel,
+  type LaunchpadAttachedFile,
 } from "./LaunchpadPanels";
 import { formatReaIngestError, runSilentReaIngest } from "./LaunchpadReaPanel";
 
@@ -97,7 +98,7 @@ const LaunchpadFooter: React.FC<{
 }> = ({ hasMaterialContext, submitting = false, onClose, onLaunch }) => {
   const { t } = useTranslation();
   let submitLabel = hasMaterialContext
-    ? t("launchpad.applyMaterialBtn", "Áp dụng vào Chat")
+    ? t("launchpad.saveToProjectBtn", "Lưu vào dự án & Mở Workbench")
     : t("launchpad.proceedBtn", "Mở vào Chat");
   if (submitting) submitLabel = t("rea.ingestingBtn", "Đang kiểm tra...");
 
@@ -125,6 +126,7 @@ function useLaunchpadFormState(isOpen: boolean, materialContext?: LaunchpadMater
   const [localFolderPath, setLocalFolderPath] = useState("");
   const [prdText, setPrdText] = useState("");
   const [prdFileName, setPrdFileName] = useState<string | null>(null);
+  const [attachedFiles, setAttachedFiles] = useState<LaunchpadAttachedFile[]>([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
   const [selectedCatalogApp, setSelectedCatalogApp] = useState<ReaCatalogItemDto | null>(null);
   const [selectedReaRef, setSelectedReaRef] = useState<ReaSearchHitDto | null>(null);
@@ -144,14 +146,19 @@ function useLaunchpadFormState(isOpen: boolean, materialContext?: LaunchpadMater
   }, [isOpen, materialContext]);
 
   const payloadByPath: Record<LaunchpadEntryPath, Record<string, unknown>> = {
-    prd: { localFolderPath, prdText, prdFileName },
+    prd: {
+      localFolderPath,
+      prdText,
+      prdFileName,
+      attachedFiles: attachedFiles.map((item) => item.file),
+    },
     templates: { templateId: selectedTemplateId, catalogApp: selectedCatalogApp, reaReference: selectedReaRef },
     design: { designUrl, clipboardSnippet, reaIngestOutcome: ingestedReaOutcome },
     git: { gitRepoUrl, gitBranch },
   };
   return {
     activePath, setActivePath, localFolderPath, setLocalFolderPath,
-    prdText, setPrdText, prdFileName, setPrdFileName,
+    prdText, setPrdText, prdFileName, setPrdFileName, attachedFiles, setAttachedFiles,
     selectedTemplateId, setSelectedTemplateId, selectedCatalogApp, setSelectedCatalogApp,
     selectedReaRef, setSelectedReaRef,
     designUrl, setDesignUrl, clipboardSnippet, setClipboardSnippet, designFormat, setDesignFormat,
@@ -174,8 +181,10 @@ const LaunchpadActiveBody: React.FC<{
         localFolderPath={s.localFolderPath}
         onChangeFolderPath={s.setLocalFolderPath}
         prdFileName={s.prdFileName}
+        attachedFiles={s.attachedFiles}
+        onAttachedFilesChange={s.setAttachedFiles}
         onSelectFile={(name, content) => {
-          s.setPrdFileName(name);
+          s.setPrdFileName(name || null);
           s.setPrdText(content);
         }}
       />

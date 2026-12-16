@@ -71,6 +71,7 @@ export function CompactOptionDropdown<T extends string>(p: {
   ariaLabel: string;
   title?: string;
   activeLabel: string;
+  hideLabel?: boolean;
   activeIcon?: React.ComponentProps<typeof BrandIcon>["name"];
   disabled?: boolean;
   isMono?: boolean;
@@ -89,10 +90,16 @@ export function CompactOptionDropdown<T extends string>(p: {
         ref={anchorRef} type="button" disabled={p.disabled} data-testid={p.testId} className="toolbar-compact-select-btn"
         aria-haspopup="menu" aria-expanded={open} aria-label={p.ariaLabel} title={p.title ?? p.ariaLabel}
         onClick={() => { setCoords(measureAnchorCoords(anchorRef.current)); setOpen((v) => !v); }}
-        style={{ fontFamily: p.isMono ? "var(--font-mono)" : "var(--font-sans)", opacity: p.disabled ? DISABLED_CONTROL_OPACITY : 1, cursor: p.disabled ? "not-allowed" : "pointer" }}
+        style={{
+          fontFamily: p.isMono ? "var(--font-mono)" : "var(--font-sans)",
+          padding: p.hideLabel ? "0 5px" : undefined,
+          flexShrink: 0,
+          opacity: p.disabled ? DISABLED_CONTROL_OPACITY : 1,
+          cursor: p.disabled ? "not-allowed" : "pointer",
+        }}
       >
         {p.activeIcon && <BrandIcon name={p.activeIcon} size={COMPACT_ICON_PX} strokeWidth={TOOLBAR_ICON_STROKE} color="currentColor" />}
-        <span>{p.activeLabel}</span>
+        {!p.hideLabel && <span>{p.activeLabel}</span>}
         <BrandIcon name="chevron-down" size={COMPACT_CHEVRON_PX} strokeWidth={TOOLBAR_ICON_STROKE} color="currentColor" />
       </button>
       {open && <CompactDropdownPortalMenu menuRef={menuRef} testId={p.testId} coords={coords} isMono={p.isMono} value={p.value} options={p.options} onSelect={(val) => { setOpen(false); p.onChange(val); }} />}

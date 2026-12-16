@@ -352,3 +352,26 @@ export const LocalSessionResponseSchema = z.object({
   expiresAt: z.number().optional(),
 });
 export type LocalSessionResponse = z.infer<typeof LocalSessionResponseSchema>;
+
+export const ProjectInputUploadInputSchema = z.object({
+  fileName: z.string().trim().min(1).max(255),
+  contentBase64: z.string().min(1),
+});
+export type ProjectInputUploadInput = z.infer<typeof ProjectInputUploadInputSchema>;
+
+export const ProjectInputUploadDataSchema = z.object({
+  fileName: z.string(),
+  relPath: z.string(),
+  sizeBytes: z.number().int().nonnegative(),
+  sha256: z.string(),
+  syncedSpecKeys: z.array(z.string()).optional(),
+  syncedAssetSlots: z.array(z.string()).optional(),
+});
+export type ProjectInputUploadData = z.infer<typeof ProjectInputUploadDataSchema>;
+
+export const ProjectInputUploadEnvelopeSchema = z.object({
+  ok: z.boolean(),
+  data: ProjectInputUploadDataSchema,
+  requestId: z.string(),
+});
+export type ProjectInputUploadEnvelope = z.infer<typeof ProjectInputUploadEnvelopeSchema>;

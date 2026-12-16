@@ -43,6 +43,31 @@ const EDIT_PLANE_EXTENSION_CSS: readonly string[] = [
   "@keyframes cowok-micro-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}",
   "@keyframes cowok-micro-pulse{0%,100%{opacity:1}50%{opacity:.72}}",
   "@keyframes cowok-micro-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}",
+  "@keyframes cowok-border-beam-kf{0%,100%{box-shadow:0 0 0 1px color-mix(in srgb,var(--action-primary,#3b82f6) 35%,transparent)}50%{box-shadow:0 0 0 2px var(--action-primary,#3b82f6),0 0 18px color-mix(in srgb,var(--action-primary,#3b82f6) 35%,transparent)}}",
+  "@keyframes cowok-aurora-drift{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}",
+  "@keyframes cowok-orbital-spin{from{box-shadow:0 0 0 1px var(--action-primary,#3b82f6),4px 0 12px color-mix(in srgb,var(--action-primary,#3b82f6) 28%,transparent)}to{box-shadow:0 0 0 1px var(--action-primary,#3b82f6),-4px 0 12px color-mix(in srgb,var(--action-primary,#3b82f6) 28%,transparent)}}",
+  "[data-cowok-fx-ids~='hover-lift']{transition:transform 200ms cubic-bezier(.16,1,.3,1),box-shadow 200ms ease}",
+  "[data-cowok-fx-ids~='hover-lift']:hover{transform:translateY(-4px);box-shadow:0 12px 24px -8px rgba(0,0,0,.22)}",
+  "[data-cowok-fx-ids~='card-dock-zoom']{transition:transform 200ms cubic-bezier(.16,1,.3,1)}",
+  "[data-cowok-fx-ids~='card-dock-zoom']:hover{transform:scale(1.03)}",
+  "[data-cowok-fx-ids~='underline-slide']:hover{text-decoration:underline;text-underline-offset:4px}",
+  "[data-cowok-fx-ids~='border-beam']{animation:cowok-border-beam-kf var(--cowok-beam-dur,3.2s) ease-in-out infinite}",
+  "[data-cowok-fx-ids~='shimmer-sweep']{background-image:linear-gradient(110deg,transparent 25%,color-mix(in srgb,var(--action-primary,#3b82f6) 14%,transparent) 50%,transparent 75%);background-size:200% 100%;animation:cowok-micro-shimmer var(--cowok-shimmer-dur,2.4s) linear infinite}",
+  "[data-cowok-fx-ids~='focus-ring-pulse']:focus-visible,[data-cowok-fx-ids~='focus-ring-pulse']:hover{outline:2px solid var(--action-primary,#3b82f6);outline-offset:2px}",
+  "[data-cowok-fx-ids~='glass-refract']{backdrop-filter:blur(var(--cowok-glass-blur,12px));box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 8px 24px -10px rgba(0,0,0,.2)}",
+  "[data-cowok-fx-ids~='blur-fade-in']{animation:cowok-micro-pulse var(--cowok-fx-dur,520ms) ease-out 1}",
+  "[data-cowok-fx-ids~='clip-wipe-x']{animation:cowok-micro-pulse var(--cowok-fx-dur,560ms) ease-out 1}",
+  "[data-cowok-fx-ids~='aurora'],[data-cowok-fx-ids~='mesh-gradient-drift']{background-image:radial-gradient(circle at 20% 20%,color-mix(in srgb,var(--action-primary,#3b82f6) 20%,transparent),transparent 55%),radial-gradient(circle at 80% 70%,color-mix(in srgb,var(--agent-accent,#f97316) 18%,transparent),transparent 55%);background-size:160% 160%;animation:cowok-aurora-drift 8s ease infinite}",
+  "[data-cowok-fx-ids~='dot-grid-pulse']{background-image:radial-gradient(color-mix(in srgb,var(--action-primary,#3b82f6) 28%,transparent) 1px,transparent 1px);background-size:16px 16px}",
+  "[data-cowok-fx-ids~='orbital-ring'],[data-cowok-fx-ids~='radar-sweep']{animation:cowok-orbital-spin 3.6s ease-in-out infinite alternate}",
+  "[data-cowok-fx-ids~='particles'],[data-cowok-fx-ids~='constellation']{background-image:radial-gradient(color-mix(in srgb,var(--action-primary,#3b82f6) 34%,transparent) 1.5px,transparent 1.5px),radial-gradient(color-mix(in srgb,var(--agent-accent,#f97316) 28%,transparent) 1px,transparent 1px);background-size:24px 24px,18px 18px;background-position:0 0,9px 9px}",
+  "[data-cowok-fx-ids~='micro-ripple-confirm']:active{box-shadow:0 0 0 6px color-mix(in srgb,var(--action-primary,#3b82f6) 28%,transparent)}",
+  "[data-cowok-fx-ids~='micro-odometer-number-roll'],[data-cowok-fx-ids~='micro-progress-bar-spring']{font-variant-numeric:tabular-nums;transition:transform 260ms cubic-bezier(.16,1,.3,1),box-shadow 260ms ease}",
+  "[data-cowok-fx-ids~='micro-toast-stack-glide'],[data-cowok-fx-ids~='micro-badge-status-ping'],[data-cowok-fx-ids~='micro-loading-dots-wave']{animation:cowok-micro-pulse 1.8s ease-in-out infinite}",
+  "[data-cowok-fx-ids~='micro-spring-switch'],[data-cowok-fx-ids~='micro-segmented-pill'],[data-cowok-fx-ids~='micro-magnetic-cta']{transition:transform 220ms cubic-bezier(.34,1.56,.64,1),background-color 200ms ease}",
+  "[data-cowok-fx-ids~='micro-magnetic-cta']:hover,[data-cowok-fx-ids~='micro-like-burst']:active{transform:scale(1.03)}",
+  "[data-cowok-fx-ids~='micro-focus-glow-input']:focus-within,[data-cowok-fx-ids~='micro-focus-glow-input']:focus-visible{box-shadow:0 0 0 3px color-mix(in srgb,var(--action-primary,#3b82f6) 28%,transparent);outline:none}",
+  "[data-cowok-fx-ids~='micro-confetti-burst']:active,[data-cowok-fx-ids~='micro-copy-tooltip-snap']:active{box-shadow:0 0 0 5px color-mix(in srgb,var(--state-success,#10b981) 30%,transparent)}",
   "@media (prefers-reduced-motion:reduce){[data-cowok-fx-composed],[data-cowok-micro],[data-cowok-icon-anim],[data-cowok-flow]{animation:none!important;transition:none!important;transform:none!important}}",
   "@media print{[data-cowok-flow='sticky-stack-y']>*{position:static!important}[data-cowok-flow='marquee-x']{overflow:visible!important}}",
 ];
@@ -95,9 +120,10 @@ function buildApplyFxStackSnippet(): string {
   return `  function applyFxStackToTarget(target, frame) {
     if (Array.isArray(frame.fxStack)) {
       target.setAttribute("data-cowok-fx-composed", frame.fxStack.length > 0 ? "1" : "0");
-      var motions = [], micros = [], iconAnims = [], hasTransform = false;
+      var fxIds = [], motions = [], micros = [], iconAnims = [], hasTransform = false;
       frame.fxStack.forEach(function(item) {
         if (!item || typeof item !== "object") return;
+        if (item.fxId) fxIds.push(String(item.fxId));
         if (item.motionAttr) motions.push(String(item.motionAttr));
         if (item.microAttr) micros.push(String(item.microAttr));
         if (item.iconAnimAttr) iconAnims.push(String(item.iconAnimAttr));
@@ -109,6 +135,7 @@ function buildApplyFxStackSnippet(): string {
           });
         }
       });
+      if (fxIds.length) target.setAttribute("data-cowok-fx-ids", fxIds.join(" ")); else target.removeAttribute("data-cowok-fx-ids");
       if (hasTransform) target.setAttribute("data-cowok-fx-has-transform", "1"); else target.removeAttribute("data-cowok-fx-has-transform");
       if (motions.length) target.setAttribute("data-cowok-motion", motions[0]); else target.removeAttribute("data-cowok-motion");
       if (micros.length) target.setAttribute("data-cowok-micro", micros[0]); else target.removeAttribute("data-cowok-micro");

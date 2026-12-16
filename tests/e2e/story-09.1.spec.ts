@@ -44,9 +44,12 @@ async function dismissOnboardingIfVisible(page: Page) {
     .then(() => true)
     .catch(() => false);
   if (shown) {
-    await page.getByRole("button", { name: /Tiếp tục|Next/i }).click();
-    await page.getByRole("button", { name: /Tiếp tục|Next/i }).click();
-    await page.getByRole("button", { name: /Hoàn tất|Finish/i }).click();
+    for (let _step = 0; _step < 6; _step += 1) {
+      const _fin = page.getByRole("button", { name: /Hoàn tất|Finish/i }).first();
+      if (await _fin.isVisible().catch(() => false)) { await _fin.click(); break; }
+      const _nxt = page.getByRole("button", { name: /Tiếp tục|Next/i }).first();
+      if (await _nxt.isVisible().catch(() => false)) { await _nxt.click(); await page.waitForTimeout(120); } else break;
+    }
     await expect(wizardHeading).toBeHidden({ timeout: ACTION_TIMEOUT_MS });
   }
 }
@@ -177,7 +180,7 @@ test.describe("Story 09.1: Full-Flow Click-Every-Button E2E Verification & Video
           mimeType: "text/markdown",
           buffer: Buffer.from("# E2E Audit Brief\n- Clean chat-at-center flow"),
         });
-        await expect(page.getByTestId("launchpad-prd-dropzone")).toContainText("brief.md");
+        await expect(page.getByTestId("launchpad-attached-files-list")).toContainText("brief.md");
         return "Local folder + brief.md uploaded cleanly";
       });
 

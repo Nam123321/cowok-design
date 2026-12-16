@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { ensureLiveUserflowScreenOnStage, openOrSelectCanvasTab } from "./helpers/workbench-tabs";
 
 const STORY_17_8_EVIDENCE = path.resolve(
   process.cwd(),
@@ -275,6 +276,13 @@ test.describe("Story 17.8: Live 3D Proxy, React Fiber Bridge & 1-Context WebGL2 
       const flowTab = page.locator('[data-testid^="canvas-tab-"]').filter({ hasText: /app-flow\.html/i }).first();
       await expect(flowTab).toBeVisible({ timeout: 15000 });
       await flowTab.click();
+      await ensureLiveUserflowScreenOnStage(page);
+      const saveDagBtn = page.getByTestId("dag-dock-save-btn").first();
+      if (await saveDagBtn.isEnabled().catch(() => false)) {
+        await saveDagBtn.click();
+        await page.waitForTimeout(400);
+        await ensureLiveUserflowScreenOnStage(page);
+      }
 
       await expect(page.getByTestId("toggle-live-3d-preview-btn")).toHaveCount(0);
 
@@ -307,9 +315,9 @@ test.describe("Story 17.8: Live 3D Proxy, React Fiber Bridge & 1-Context WebGL2 
       await page.getByTestId("live-3d-back-to-2d-btn").click();
       await expect(page.getByTestId("live-proxied-3d-container")).toHaveCount(0);
 
-      // 3. Edit Studio Tab 2: Switch to slide tab -> select first slide card -> Tab 2 -> 1 Shared WebGL2 Shader Stage
-      const slideTab = page.getByTestId("canvas-tab-tab-slide");
-      await slideTab.click();
+      // 3. Edit Studio Tab 2: Open/switch to slide tab -> select first slide card -> Tab 2 -> 1 Shared WebGL2 Shader Stage
+      const slideTab = await openOrSelectCanvasTab(page, "slide-deck", "presentation-deck.html");
+      await expect(slideTab).toBeVisible({ timeout: 10000 });
       const firstSlideCard = page.locator('[data-slide-card-index="0"]').first();
       await expect(firstSlideCard).toBeVisible({ timeout: 10000 });
       await firstSlideCard.click();

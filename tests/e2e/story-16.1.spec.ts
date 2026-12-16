@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { ensureLiveUserflowScreenOnStage } from "./helpers/workbench-tabs";
 
 const STORY_DIR = path.resolve(
   process.cwd(),
@@ -249,11 +250,11 @@ test.describe("Story 16.1 Creative Tournament, BriefAnchor & Interactive Motion 
 
     await verifyBackendTournamentAndInteractiveQc(page, baseUrl, authHeaders);
     await dismissOnboardingIfVisible(page);
+    await ensureLiveUserflowScreenOnStage(page);
 
     const stageToolbar = page.getByTestId("contextual-stage-toolbar");
     await expect(stageToolbar).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
-    await stageToolbar.getByTestId("nav-stage-more-btn").click();
-    await page.getByTestId("nav-stage-more-menu").getByTestId("nav-tournament-btn").click();
+    await page.getByTestId("canvas-brainstorm-btn").click();
 
     const drawer = page.getByTestId("design-tournament-studio-drawer");
     await expect(drawer).toBeVisible({ timeout: BOOT_TIMEOUT_MS });

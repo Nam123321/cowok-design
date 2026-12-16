@@ -21,9 +21,12 @@ async function dismissOnboardingWizard(page: Page) {
     .then(() => true)
     .catch(() => false);
   if (shown) {
-    await page.getByRole("button", { name: /Tiếp tục|Next/i }).click();
-    await page.getByRole("button", { name: /Tiếp tục|Next/i }).click();
-    await page.getByRole("button", { name: /Hoàn tất/i }).click();
+    for (let _step = 0; _step < 6; _step += 1) {
+      const _fin = page.getByRole("button", { name: /Hoàn tất|Finish/i }).first();
+      if (await _fin.isVisible().catch(() => false)) { await _fin.click(); break; }
+      const _nxt = page.getByRole("button", { name: /Tiếp tục|Next/i }).first();
+      if (await _nxt.isVisible().catch(() => false)) { await _nxt.click(); await page.waitForTimeout(120); } else break;
+    }
     await expect(wizardHeading).toBeHidden({ timeout: 10000 });
   }
 }
@@ -146,15 +149,19 @@ test.describe("Story 05.6 Full E2E Brand Visual Studio & Hidden Spec Userflow", 
       "x-tenant-id": "local-default",
     };
 
-    // 1. Open Brand Visual Studio from compact 34px toolbar strip
+    // 1. Open Brand Visual Studio from Left Tab 1 Project Lifecycle (Stage 2 Style)
     const toolbar = page.getByTestId("sketch-polish-strip");
     await expect(toolbar).toBeVisible({ timeout: 15000 });
     const box = await toolbar.boundingBox();
     expect(box?.height ?? 0).toBeLessThanOrEqual(36);
 
-    await page.getByTestId("stage-skin-toggle-btn").click();
-    await expect(page.getByTestId("stage-skin-popover")).toBeVisible({ timeout: 5000 });
-    await page.getByTestId("open-brand-studio-btn").click();
+    await page.getByTestId("lens-lifecycle-btn").click();
+    await page.getByTestId("lifecycle-stage-style").click();
+    const gapPreviewBtn = page.getByTestId("lifecycle-gap-preview-anyway-btn");
+    if (await gapPreviewBtn.isVisible({ timeout: 2500 }).catch(() => false)) {
+      await gapPreviewBtn.click();
+    }
+    await page.getByTestId("lifecycle-open-brand-btn").click();
     await expect(page.getByTestId("brand-visual-studio-modal")).toBeVisible({ timeout: 10000 });
     // Single mode default -> dynamic Light/Dark switcher hidden
     await expect(page.getByTestId("dynamic-theme-mode-switcher")).toHaveCount(0);
@@ -199,11 +206,11 @@ test.describe("Story 05.6 Full E2E Brand Visual Studio & Hidden Spec Userflow", 
     await page.screenshot({ path: path.join(EVIDENCE_DIR, "03-brand-studio-night.png"), fullPage: false });
     await page.getByTestId("close-brand-studio-btn").click();
 
-    // 6. Open Bidirectional Hidden Spec Drawer + FE Data Contract + OCC 409 verification
+    // 6. Open Bidirectional Hidden Spec Drawer from Left Tab 1 Project Lifecycle (Stage 1 Sketch) + FE Data Contract + OCC 409 verification
     await setWorkspaceTheme(page, "warm");
-    await page.getByTestId("stage-skin-toggle-btn").click();
-    await expect(page.getByTestId("stage-skin-popover")).toBeVisible({ timeout: 5000 });
-    await page.getByTestId("open-hidden-specs-btn").click();
+    await page.getByTestId("lens-lifecycle-btn").click();
+    await page.getByTestId("lifecycle-stage-sketch").click();
+    await page.getByTestId("lifecycle-open-specs-btn").click();
     await expect(page.getByTestId("hidden-spec-drawer")).toBeVisible({ timeout: 5000 });
     await page.getByTestId("drawer-tab-fe-contract").click();
     await expect(page.getByTestId("fe-contract-boundary-banner")).toContainText("FE_REQUIRED_VIEWMODEL_AND_ACTIONS_ONLY");

@@ -38,3 +38,7 @@ Validate the finished multi-page flow or deliverable capsule end to end (visuall
    - `M-LIVE-02` **Active Runtime Consumption:** Verify embedded `window.__cowokMotionRuntime` stages (`M0..M5`), `linear()` curves, or LCG permutations are actively bound to live DOM/Canvas targets (zero dead pasted stubs).
    - `M-LIVE-03` **Real Scroll / FLIP / Slide Transition Interpolation:** Verify continuous `--cowok-scroll-progress` + visual transform on scroll, `document.getAnimations().length > 0` on App FLIP & Deck slide changes (zero `display: none` hard snaps), and `window.__cowokSeekTime` step fidelity.
    - `M-LIVE-04` **Clipped-Child & Scale Guard inside `overflow-x: clip`:** Inspect child bounding rects (nav buttons, badges, sidebar footers) so elements aren't clipped off-screen under `overflow-x: clip`, and confirm `H1 >= H2` heading hierarchy across **desktop `1440×900`**, **short-wide `1280×720`**, **foldable `712×884` & `344×882`**, **desktop footer**, and **mobile `390×844`** (plus `document.fonts.check/load` parity `R33`, or Slides 1/2/3/6 + PPTX XML `>= 10pt` check for decks) before declaring handoff ready.
+
+## Living Spec Sync Targets (2-Tier 4+5)
+- **Tier 1 (`BRAND_IDENTITY.md`, `DESIGN_TOKENS.md`, `PATTERN_LIBRARY.md`):** Read-only verification against confirmed brand DNA & design system conformance (`de-design-system-audit`).
+- **Tier 2 (`BLUEPRINT.md`, `SURFACE_SPECS.md`, `QA_AND_BINDING.md`, `artifact.json`):** `1:1:1` blueprint binding and `R39..R54` / `M-LIVE-01..04` QC receipts.

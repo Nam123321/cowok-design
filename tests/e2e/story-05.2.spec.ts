@@ -55,6 +55,12 @@ async function verifyLiveProposalApiLifecycle(
   expect(projRes.status()).toBe(201);
   const project = (await projRes.json()) as { id: string };
 
+  const sessRes = await request.post(`${baseUrl}api/projects/${project.id}/sessions`, {
+    headers,
+    data: { title: "Story 05.2 Session" },
+  });
+  expect(sessRes.ok()).toBeTruthy();
+
   const nodeRes = await request.post(`${baseUrl}api/projects/${project.id}/flow/nodes`, {
     headers,
     data: { screenKey: "SCR-CHECKOUT", title: "Checkout Card", nodeType: "screen", routePath: "/checkout" },
@@ -270,15 +276,19 @@ test.describe("Story 05.2 Live E2E Acceptance Suite", () => {
       expect(onboardRes.ok()).toBeTruthy();
 
       scratchProjectId = await verifyLiveProposalApiLifecycle(request, baseUrl, headers);
+      await page.evaluate((pid) => {
+        window.localStorage.setItem("cowok.activeProjectId", pid);
+        window.localStorage.setItem("cowok:active-project-id", pid);
+      }, scratchProjectId);
       await page.reload({ waitUntil: "networkidle" });
+      await expect(page.locator('.workbench-shell[data-flow-hydrated="true"]')).toBeVisible({ timeout: 15_000 });
 
       const saveShot = async (name: string) => {
         await page.screenshot({ path: path.join(EVIDENCE_DIR, name), fullPage: true });
       };
 
       await expect(page.locator(".workbench-main-sidebar")).toBeVisible({ timeout: 15_000 });
-      await expect(page.locator(".workbench-chat-panel").getByTestId("toggle-designer-talk-btn")).toBeVisible({ timeout: 10_000 });
-      await expect(page.locator(".workbench-chat-panel").getByTestId("toggle-change-proposal-drawer-btn")).toBeVisible();
+      await expect(page.locator(".workbench-chat-panel").getByTestId("toggle-change-proposal-drawer-btn")).toBeVisible({ timeout: 10_000 });
       // RightDrawer [5.25] must remain closed by default on initial load
       await expect(page.getByTestId("change-proposal-drawer")).toBeHidden();
       await saveShot("01-story-05-2-canvas-toolbar-closed-drawer.png");
@@ -288,7 +298,8 @@ test.describe("Story 05.2 Live E2E Acceptance Suite", () => {
         document.documentElement.setAttribute("data-theme", "night");
         document.querySelector(".workbench-shell")?.setAttribute("data-theme", "night");
       });
-      await page.getByTestId("toggle-designer-talk-btn").click();
+      await page.keyboard.press("t");
+      await expect(page.getByTestId("toggle-designer-talk-btn")).toBeVisible({ timeout: 10_000 });
       await expect(page.getByTestId("toggle-designer-talk-btn")).toHaveAttribute("aria-pressed", "true");
       const nightCheck = await page.evaluate(() => {
         const target = document.querySelector(".workbench-shell") || document.documentElement;
@@ -302,7 +313,7 @@ test.describe("Story 05.2 Live E2E Acceptance Suite", () => {
       expect(nightCheck.humanAccent).not.toBe("#ff9a2f");
       expect(nightCheck.humanAccent).not.toBe("#e89a35");
       expect(nightCheck.actionPrimary).toBe("#f1f5f9");
-      expect(nightCheck.humanAccent).toBe("#6a96ff");
+      expect(nightCheck.humanAccent).toBe("#4d86ff");
       await saveShot("02-story-05-2-designer-talk-night-zero-amber.png");
 
       await page.getByTestId("toggle-change-proposal-drawer-btn").click();

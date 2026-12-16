@@ -158,6 +158,21 @@ const TournamentMasterPane: React.FC<{ state: TournamentHookState; onFocusSubCha
       )}
       {state.run && state.activeVariant ? (
         <>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+            <button
+              type="button"
+              data-testid="tournament-back-to-runs-btn"
+              onClick={state.clearActiveRun}
+              style={{
+                display: "inline-flex", alignItems: "center", gap: "4px", padding: "3px 8px", borderRadius: "var(--radius-xs)",
+                border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-card)", color: "var(--text-secondary)",
+                fontSize: "11px", fontWeight: STUDIO_FONT_MEDIUM, cursor: "pointer",
+              }}
+            >
+              <BrandIcon name="chevron-left" size={STUDIO_ICON_SM} strokeWidth={STUDIO_STROKE_MONO} color="currentColor" />
+              <span>{t("tournament.backToRecentRuns", "Phiên gần đây")}</span>
+            </button>
+          </div>
           <MasterOptionCardList variants={state.run.variants} selectedId={state.selectedVariantId} recommendedId={state.run.rubricSummary.recommendedVariantId} onSelect={state.switchActiveVariant} />
           <div style={{ minWidth: 0, overflowX: "auto" }}>
             <CrossVariantBorrowForm activeVariant={state.activeVariant} donorVariants={donorVariants} isCommitting={state.isCommitting} onConfirm={(payload) => void state.confirmSelection(payload)} onFocusSubChat={onFocusSubChat} />
@@ -230,7 +245,11 @@ const CrystallizePopoverPanel: React.FC<{
   );
 };
 
-const RecentRunRow: React.FC<{ item: PersistedTournamentRun }> = ({ item }) => {
+const RecentRunRow: React.FC<{
+  item: PersistedTournamentRun;
+  isLoading: boolean;
+  onOpenRun?: (runId: string) => void;
+}> = ({ item, isLoading, onOpenRun }) => {
   const { t } = useTranslation();
   const { formatNumber } = useFormatter();
   const winnerLabel = resolvePersistedWinnerLabel(item);
@@ -245,23 +264,53 @@ const RecentRunRow: React.FC<{ item: PersistedTournamentRun }> = ({ item }) => {
     color: winnerLabel ? "var(--state-success)" : "var(--text-muted)",
   };
   return (
-    <li data-testid={`tournament-recent-run-${item.id}`} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "7px 10px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-card)", border: "1px solid var(--border-subtle)", fontSize: "11.5px" }}>
-      <span style={{ color: "var(--text-secondary)" }}>{timestamp ? `${countText} · ${timestamp}` : countText}</span>
-      <span style={pillStyle}>{statusText}</span>
+    <li data-testid={`tournament-recent-run-${item.id}`} style={{ listStyle: "none" }}>
+      <button
+        type="button"
+        disabled={isLoading || !onOpenRun}
+        data-testid={`tournament-open-recent-run-${item.id}`}
+        onClick={() => onOpenRun?.(item.id)}
+        style={{
+          width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px",
+          padding: "8px 10px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-card)",
+          border: "1px solid var(--border-default)", fontSize: "11.5px", textAlign: "left",
+          cursor: isLoading ? "wait" : (onOpenRun ? "pointer" : "default"),
+          color: "var(--text-primary)",
+        }}
+      >
+        <span style={{ color: "var(--text-secondary)" }}>{timestamp ? `${countText} · ${timestamp}` : countText}</span>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+          <span style={pillStyle}>{statusText}</span>
+          {onOpenRun && (
+            <span style={{ color: "var(--action-primary)", fontWeight: STUDIO_FONT_SEMIBOLD, fontSize: "11px" }}>
+              {isLoading
+                ? t("tournament.loadingRunDetail", "Đang tải...")
+                : t("tournament.openRecentRunCta", "Mở so sánh →")}
+            </span>
+          )}
+        </span>
+      </button>
     </li>
   );
 };
 
-const RecentRunsHistoryCard: React.FC<{ recentRuns: ReadonlyArray<PersistedTournamentRun>; isLoadingRuns: boolean }> = ({
+const RecentRunsHistoryCard: React.FC<{
+  recentRuns: ReadonlyArray<PersistedTournamentRun>;
+  isLoadingRuns: boolean;
+  loadingRunId: string | null;
+  onOpenRun?: (runId: string) => void;
+}> = ({
   recentRuns,
   isLoadingRuns,
+  loadingRunId,
+  onOpenRun,
 }) => {
   const { t } = useTranslation();
   const visibleRuns = recentRuns.slice(0, RECENT_RUNS_DISPLAY_LIMIT);
   let body: React.ReactNode;
   if (isLoadingRuns) body = <p style={{ margin: 0, fontSize: "12px", color: "var(--text-muted)" }}>{t("tournament.loadingRecentRuns", "Đang tải lịch sử phiên gần đây...")}</p>;
   else if (visibleRuns.length === 0) body = <p style={{ margin: 0, fontSize: "12px", color: "var(--text-muted)" }}>{t("tournament.noRecentRuns", "Chưa có phiên so sánh nào được lưu cho dự án này.")}</p>;
-  else body = <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: "6px" }}>{visibleRuns.map((item) => <RecentRunRow key={item.id} item={item} />)}</ul>;
+  else body = <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: "6px" }}>{visibleRuns.map((item) => <RecentRunRow key={item.id} item={item} isLoading={loadingRunId === item.id} onOpenRun={onOpenRun} />)}</ul>;
   return (
     <article data-testid="tournament-recent-runs-card" style={CARD_STYLE}>
       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -330,12 +379,14 @@ const TournamentSmartLauncher: React.FC<{
   isLaunching: boolean;
   recentRuns: ReadonlyArray<PersistedTournamentRun>;
   isLoadingRuns: boolean;
+  loadingRunId: string | null;
   onQuickStart: () => void;
   onFocusSubChat: () => void;
+  onOpenRecentRun?: (runId: string) => void;
 }> = (props) => (
   <div data-testid="tournament-smart-launcher" style={{ display: "flex", flexDirection: "column", gap: "12px", maxWidth: "760px", width: "100%", margin: "0 auto" }}>
     <QuickStartContextCard contextualPrompt={props.contextualPrompt} activeTabTitle={props.activeTabTitle} isLaunching={props.isLaunching} onQuickStart={props.onQuickStart} />
-    <RecentRunsHistoryCard recentRuns={props.recentRuns} isLoadingRuns={props.isLoadingRuns} />
+    <RecentRunsHistoryCard recentRuns={props.recentRuns} isLoadingRuns={props.isLoadingRuns} loadingRunId={props.loadingRunId} onOpenRun={props.onOpenRecentRun} />
     <SubChatEntryCard onFocusSubChat={props.onFocusSubChat} />
   </div>
 );
@@ -429,7 +480,7 @@ const TournamentDetailPane: React.FC<{
         <TournamentReceiptBanners state={p.state} />
       </>
     ) : (
-      <TournamentSmartLauncher contextualPrompt={p.contextualPrompt} activeTabTitle={p.activeTabTitle} isLaunching={p.state.isLaunching} recentRuns={p.state.recentRuns} isLoadingRuns={p.state.isLoadingRuns} onQuickStart={p.onQuickStart} onFocusSubChat={p.onFocusSubChat} />
+      <TournamentSmartLauncher contextualPrompt={p.contextualPrompt} activeTabTitle={p.activeTabTitle} isLaunching={p.state.isLaunching} recentRuns={p.state.recentRuns} isLoadingRuns={p.state.isLoadingRuns} loadingRunId={p.state.loadingRunId} onQuickStart={p.onQuickStart} onFocusSubChat={p.onFocusSubChat} onOpenRecentRun={(rid) => { void p.state.openPersistedRun(rid); }} />
     )}
   </div>
 );

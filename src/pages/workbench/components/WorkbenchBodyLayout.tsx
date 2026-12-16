@@ -47,6 +47,12 @@ export interface WorkbenchBodyLayoutProps {
   onDeleteSession?: (sessionId: string) => void;
   onRenameProject?: (projId: string, newName: string) => void;
   onDeleteProject?: (projId: string) => void;
+  archivedProjectIds?: string[];
+  archivedSessionIds?: string[];
+  onArchiveProject?: (projId: string) => void;
+  onUnarchiveProject?: (projId: string) => void;
+  onArchiveSession?: (sessionId: string) => void;
+  onUnarchiveSession?: (sessionId: string) => void;
   onLinkProjectFolder?: (projId: string) => void;
   activeTabId: string;
   onTabChange: (id: string, format: CanvasTabItem["format"]) => void;
@@ -132,6 +138,9 @@ export const WorkbenchBodyLayout: React.FC<WorkbenchBodyLayoutProps> = (p) => {
         onToggleProjectFolder={p.onToggleProjectFolder} onCreateSessionInProject={p.onCreateSessionInProject}
         onTogglePinSession={p.onTogglePinSession} onRenameSession={p.onRenameSession} onDeleteSession={p.onDeleteSession}
         onRenameProject={p.onRenameProject} onDeleteProject={p.onDeleteProject} onLinkProjectFolder={p.onLinkProjectFolder}
+        archivedProjectIds={p.archivedProjectIds} archivedSessionIds={p.archivedSessionIds}
+        onArchiveProject={p.onArchiveProject} onUnarchiveProject={p.onUnarchiveProject}
+        onArchiveSession={p.onArchiveSession} onUnarchiveSession={p.onUnarchiveSession}
       />
       <div className="dual-main-panel" style={{ display: "flex", flex: 1, minWidth: 0, overflow: "hidden", position: "relative" }}>
         <AgentChatPanel
@@ -148,7 +157,7 @@ export const WorkbenchBodyLayout: React.FC<WorkbenchBodyLayoutProps> = (p) => {
         <WorkbenchSplitterDivider isDragging={p.splitter.isDraggingSplitter} onMouseDown={p.splitter.handleSplitterMouseDown} />
         <WorkbenchCanvasTabArea
           state={p.state} store={p.store} projectId={resolvedProjectId} chatProjectId={chatProjectId} sessionId={p.activeSessionId}
-          sessionEntryKind={activeSession?.entryKind} activeTabId={p.activeTabId} onTabChange={p.onTabChange}
+          sessionTitle={activeSession?.title} sessionEntryKind={activeSession?.entryKind} activeTabId={p.activeTabId} onTabChange={p.onTabChange}
           graphHandlers={p.graphHandlers} onCommentOnNode={p.attachments.handleCommentOnNode}
           onAddQuoteChip={p.attachments.handleAddQuoteChip} isLeftChatCollapsed={p.splitter.isChatShortened}
           attachmentChips={p.attachments.attachmentChips} attachmentSnippets={p.attachments.attachmentSnippets}
@@ -162,6 +171,12 @@ export const WorkbenchBodyLayout: React.FC<WorkbenchBodyLayoutProps> = (p) => {
           activeTournamentRunCount={p.activeTournamentRunCount}
           proposalController={proposalCtrl}
         />
+        {p.splitter.isDraggingSplitter && (
+          <div
+            data-testid="workbench-splitter-drag-shield"
+            style={{ position: "fixed", inset: 0, zIndex: 9999, cursor: "col-resize", userSelect: "none" }}
+          />
+        )}
       </div>
       <QuoteFloatingPill quoteTooltip={p.attachments.quoteTooltip} onQuote={p.attachments.handleAddQuoteChip} />
     </div>

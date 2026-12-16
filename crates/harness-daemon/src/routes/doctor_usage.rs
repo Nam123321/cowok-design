@@ -368,6 +368,15 @@ fn put_cached_live_models(cache_key: String, models: Vec<DoctorModelOptionDto>) 
     }
 }
 
+pub(crate) fn invalidate_cached_live_models(tenant_id: &str, provider_id: &str) {
+    let raw = provider_id.trim().to_ascii_lowercase();
+    let canon = bot_fleet::canonical_provider_id(&raw);
+    if let Ok(mut guard) = live_model_cache().write() {
+        guard.remove(&format!("{tenant_id}::{raw}"));
+        guard.remove(&format!("{tenant_id}::{canon}"));
+    }
+}
+
 fn parse_toml_string_field(raw: &str, key: &str) -> Option<String> {
     for line in raw.lines() {
         let trimmed = line.trim();
@@ -409,18 +418,26 @@ pub fn parse_codex_models_cache_json(
     let configured_effort =
         config_raw.and_then(|c| parse_toml_string_field(c, "model_reasoning_effort"));
 
-    let mut out = Vec::new();
+    let mut out_entries: Vec<(bool, bool, u64, DoctorModelOptionDto)> = Vec::new();
     for item in arr {
         let Some(slug) = item.get("slug").and_then(Value::as_str).map(str::trim) else {
             continue;
         };
-        let hidden = item
+        let supported_in_api = item
+            .get("supported_in_api")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        if slug.is_empty() || slug == "codex-auto-review" || !supported_in_api {
+            continue;
+        }
+        let is_hidden_tier = item
             .get("visibility")
             .and_then(Value::as_str)
             .is_some_and(|v| v.eq_ignore_ascii_case("hide"));
-        if slug.is_empty() || hidden || slug == "codex-auto-review" {
-            continue;
-        }
+        let priority = item
+            .get("priority")
+            .and_then(Value::as_u64)
+            .unwrap_or(u64::MAX);
         let display = item
             .get("display_name")
             .and_then(Value::as_str)
@@ -455,22 +472,28 @@ pub fn parse_codex_models_cache_json(
                 .filter(|s| !s.is_empty())
                 .or_else(|| efforts.first().cloned())
         };
-        out.push(DoctorModelOptionDto {
-            id: format!("codex:{slug}"),
-            label: display,
-            provider_id: "codex".to_string(),
-            recommended: is_configured,
-            context_window: ctx,
-            supported_efforts: efforts,
-            default_effort,
-            source: Some("cli_cache".to_string()),
-        });
+        out_entries.push((
+            !is_configured,
+            is_hidden_tier,
+            priority,
+            DoctorModelOptionDto {
+                id: format!("codex:{slug}"),
+                label: display,
+                provider_id: "codex".to_string(),
+                recommended: is_configured,
+                context_window: ctx,
+                supported_efforts: efforts,
+                default_effort,
+                source: Some("cli_cache".to_string()),
+            },
+        ));
     }
+    out_entries.sort_by_key(|(not_cfg, is_hidden, priority, _)| (*not_cfg, *is_hidden, *priority));
+    let mut out: Vec<DoctorModelOptionDto> =
+        out_entries.into_iter().map(|(_, _, _, dto)| dto).collect();
     if !out.is_empty() && !out.iter().any(|m| m.recommended) {
         out[0].recommended = true;
     }
-    // Put configured/recommended model first
-    out.sort_by_key(|m| !m.recommended);
     out
 }
 
@@ -599,8 +622,65 @@ fn read_claude_live_models() -> Result<Vec<DoctorModelOptionDto>, String> {
     }])
 }
 
+fn split_agy_effort_variant(model_id: &str, label: &str) -> Option<(String, String, &'static str)> {
+    if model_id.to_ascii_lowercase().contains("orchestrator") {
+        return None;
+    }
+    const EFFORT_SUFFIXES: [(&str, &str); 5] = [
+        ("-xhigh", "xhigh"),
+        ("-high", "high"),
+        ("-medium", "medium"),
+        ("-low", "low"),
+        ("-max", "max"),
+    ];
+    let lower_id = model_id.to_ascii_lowercase();
+    let (matched_suffix, effort) = EFFORT_SUFFIXES
+        .iter()
+        .find(|(suf, _)| lower_id.ends_with(suf))
+        .copied()?;
+    let base_id = model_id[..model_id.len() - matched_suffix.len()]
+        .trim()
+        .to_string();
+    if base_id.is_empty() {
+        return None;
+    }
+    let clean_label_src = if label.trim().is_empty() {
+        model_id
+    } else {
+        label.trim()
+    };
+    let lower_lbl = clean_label_src.to_ascii_lowercase();
+    let label_suffix = format!(" ({effort})");
+    let base_label = if lower_lbl.ends_with(&label_suffix) {
+        clean_label_src[..clean_label_src.len() - label_suffix.len()]
+            .trim()
+            .to_string()
+    } else {
+        clean_label_src.to_string()
+    };
+    let final_label = if base_label.is_empty() {
+        base_id.clone()
+    } else {
+        base_label
+    };
+    Some((base_id, final_label, effort))
+}
+
+fn agy_effort_rank(effort: &str) -> usize {
+    match effort {
+        "low" => 0,
+        "medium" => 1,
+        "high" => 2,
+        "xhigh" => 3,
+        "max" => 4,
+        _ => 9,
+    }
+}
+
 pub fn parse_agy_models_stdout(stdout: &str) -> Vec<DoctorModelOptionDto> {
-    let mut out = Vec::new();
+    let mut out: Vec<DoctorModelOptionDto> = Vec::new();
+    let mut index_by_id: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
     for raw in stdout.lines() {
         let line = raw.trim();
         if line.is_empty() {
@@ -613,16 +693,41 @@ pub fn parse_agy_models_stdout(stdout: &str) -> Vec<DoctorModelOptionDto> {
         if m_id.is_empty() || m_id.contains(' ') {
             continue;
         }
-        if out
-            .iter()
-            .any(|m: &DoctorModelOptionDto| m.id == format!("agy:{m_id}"))
-        {
+
+        if let Some((base_id, base_label, effort)) = split_agy_effort_variant(m_id, label) {
+            let full_id = format!("agy:{base_id}");
+            if let Some(&idx) = index_by_id.get(&full_id) {
+                let entry = &mut out[idx];
+                if !entry.supported_efforts.iter().any(|e| e == effort) {
+                    entry.supported_efforts.push(effort.to_string());
+                }
+                continue;
+            }
+            let idx = out.len();
+            index_by_id.insert(full_id.clone(), idx);
+            out.push(DoctorModelOptionDto {
+                id: full_id,
+                label: base_label,
+                provider_id: "agy".to_string(),
+                recommended: out.is_empty(),
+                context_window: None,
+                supported_efforts: vec![effort.to_string()],
+                default_effort: Some(effort.to_string()),
+                source: Some("live_cli".to_string()),
+            });
+            continue;
+        }
+
+        let full_id = format!("agy:{m_id}");
+        if index_by_id.contains_key(&full_id) {
             continue;
         }
         let (_, supported_efforts, default_effort) =
             bot_fleet::infer_model_efforts("agy", m_id, None);
+        let idx = out.len();
+        index_by_id.insert(full_id.clone(), idx);
         out.push(DoctorModelOptionDto {
-            id: format!("agy:{m_id}"),
+            id: full_id,
             label: if label.is_empty() {
                 m_id.to_string()
             } else {
@@ -635,6 +740,13 @@ pub fn parse_agy_models_stdout(stdout: &str) -> Vec<DoctorModelOptionDto> {
             default_effort,
             source: Some("live_cli".to_string()),
         });
+    }
+    for entry in &mut out {
+        if !entry.supported_efforts.is_empty() {
+            entry
+                .supported_efforts
+                .sort_by_key(|e| agy_effort_rank(e.as_str()));
+        }
     }
     out
 }
@@ -1537,9 +1649,31 @@ pub async fn handle_get_doctor_usage(
     // Live model discovery for connected BYOK Vault providers (5-min TTL cache, bypassed by ?refresh=1)
     let mut live_byok_models: HashMap<String, Vec<DoctorModelOptionDto>> = HashMap::new();
     let mut providers = Vec::new();
+    let mut seen_byok_canons: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     for cred in &byok_creds {
+        let raw_base = cred
+            .provider_id
+            .trim()
+            .to_ascii_lowercase()
+            .split("::")
+            .next()
+            .unwrap_or("")
+            .to_string();
+        if matches!(
+            raw_base.as_str(),
+            "gemini_decision_1"
+                | "gemini-decision-1"
+                | "google_ai_studio"
+                | "typesafe"
+                | "typesafe_jev"
+        ) {
+            continue;
+        }
         let canon = bot_fleet::canonical_provider_id(&cred.provider_id);
+        if !seen_byok_canons.insert(canon.clone()) {
+            continue;
+        }
         let cache_key = format!("{}::{}", tenant_id, canon);
         let cached = if force_refresh {
             None
@@ -1856,6 +1990,9 @@ mod tests {
                 {
                     "slug": "gpt-5.6-sol",
                     "display_name": "GPT-5.6-Sol",
+                    "visibility": "hide",
+                    "supported_in_api": true,
+                    "priority": 2,
                     "default_reasoning_level": "low",
                     "context_window": 272000,
                     "supported_reasoning_levels": [
@@ -1863,8 +2000,17 @@ mod tests {
                     ]
                 },
                 {
+                    "slug": "codex-auto-review",
+                    "display_name": "Codex Auto Review",
+                    "visibility": "hide",
+                    "supported_in_api": true
+                },
+                {
                     "slug": "gpt-5.6-luna",
                     "display_name": "GPT-5.6-Luna",
+                    "visibility": "list",
+                    "supported_in_api": true,
+                    "priority": 4,
                     "default_reasoning_level": "medium",
                     "context_window": 272000,
                     "supported_reasoning_levels": [
@@ -1935,6 +2081,36 @@ mod tests {
         assert!(parsed[0].recommended);
         assert!(!parsed[1].recommended);
         assert_eq!(parsed[0].source.as_deref(), Some("live_cli"));
+    }
+
+    #[test]
+    fn agy_live_parser_groups_effort_variants_by_base_model() {
+        let stdout = "\
+gemini-4-neon-high\tGemini 4 Neon (High)\n\
+gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n\
+gemini-4-neon-medium\tGemini 4 Neon (Medium)\n\
+gemini-4-neon-low\tGemini 4 Neon (Low)\n\
+gemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n\
+gemini-4-carbon-high\tGemini 4 Carbon (High)\n\
+gemini-4-carbon-low\tGemini 4 Carbon (Low)\n\
+gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n";
+        let parsed = parse_agy_models_stdout(stdout);
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[0].id, "agy:gemini-4-neon");
+        assert_eq!(parsed[0].label, "Gemini 4 Neon");
+        assert_eq!(
+            parsed[0].supported_efforts,
+            vec!["low", "medium", "high", "xhigh"]
+        );
+        assert_eq!(parsed[0].default_effort.as_deref(), Some("high"));
+        assert!(parsed[0].recommended);
+
+        assert_eq!(parsed[1].id, "agy:gemini-4-carbon");
+        assert_eq!(parsed[1].label, "Gemini 4 Carbon");
+        assert_eq!(parsed[1].supported_efforts, vec!["low", "medium", "high"]);
+
+        assert_eq!(parsed[2].id, "agy:gemini-pro-orchestrator-neon");
+        assert_eq!(parsed[2].label, "Orchestrator (Neon)");
     }
 
     #[test]

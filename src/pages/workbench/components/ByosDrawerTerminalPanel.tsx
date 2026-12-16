@@ -39,6 +39,9 @@ export function buildIsolatedTerminalLoginCommand(
       ? `HOME=~/.cowok-design/byos-profiles/agy/${cleanKey} agy`
       : "agy";
   }
+  if (providerId === "opencode") {
+    return "opencode auth login";
+  }
   return "ollama serve";
 }
 

@@ -4,6 +4,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { apiAccount } from "../../../api/account";
 import { apiBotFleet } from "../../../api/bot-fleet";
 import { apiDecision } from "../../../api/decision";
 import { apiDistributionClient } from "../../../api/distribution-client";
@@ -116,6 +117,77 @@ function mockDaemonEndpoints() {
   });
   vi.spyOn(apiPluginCenter, "getPluginRegistry").mockResolvedValue([]);
   vi.spyOn(apiPluginCenter, "listLearnCards").mockResolvedValue([]);
+  vi.spyOn(apiSupport, "listSupportTickets").mockResolvedValue({
+    ok: true,
+    data: { tickets: [] },
+    requestId: "req-sup",
+  });
+  let mockAcct: {
+    signedIn: boolean;
+    hasRegisteredAccount: boolean;
+    account: null | {
+      id: string;
+      tenantId: string;
+      email: string;
+      displayName: string;
+      salutation: string;
+      workspaceRole: string;
+      authProvider: string;
+      signedIn: boolean;
+      lastSignedInAt: string | null;
+      createdAt: string;
+      updatedAt: string;
+    };
+  } = { signedIn: false, hasRegisteredAccount: false, account: null };
+  vi.spyOn(apiAccount, "getMe").mockImplementation(async () => ({ ...mockAcct }));
+  vi.spyOn(apiAccount, "signIn").mockImplementation(async (input) => {
+    const nowIso = new Date().toISOString();
+    const cleanEmail = (input.email ?? "").trim();
+    mockAcct = {
+      signedIn: true,
+      hasRegisteredAccount: true,
+      account: {
+        id: "acct-qa-1",
+        tenantId: "local-default",
+        email: cleanEmail,
+        displayName: input.displayName || cleanEmail.split("@")[0] || "User",
+        salutation: (input.salutation ?? "").trim(),
+        workspaceRole: input.workspaceRole || "owner",
+        authProvider: cleanEmail ? "local_email" : "local_profile",
+        signedIn: true,
+        lastSignedInAt: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    };
+    return { ...mockAcct };
+  });
+  vi.spyOn(apiAccount, "updateProfile").mockImplementation(async (input) => {
+    if (mockAcct.account) {
+      const nextEmail = input.email !== undefined ? input.email.trim() : mockAcct.account.email;
+      mockAcct = {
+        ...mockAcct,
+        account: {
+          ...mockAcct.account,
+          displayName: input.displayName ?? mockAcct.account.displayName,
+          salutation: input.salutation !== undefined ? input.salutation.trim() : mockAcct.account.salutation,
+          email: nextEmail,
+          workspaceRole: input.workspaceRole ?? mockAcct.account.workspaceRole,
+          authProvider: nextEmail ? "local_email" : "local_profile",
+        },
+      };
+    }
+    return { ...mockAcct };
+  });
+  vi.spyOn(apiAccount, "signOut").mockImplementation(async () => {
+    mockAcct = { signedIn: false, hasRegisteredAccount: mockAcct.hasRegisteredAccount, account: null };
+    return { ...mockAcct };
+  });
+  vi.spyOn(apiAccount, "deleteAccount").mockImplementation(async () => {
+    mockAcct = { signedIn: false, hasRegisteredAccount: false, account: null };
+    return { deleted: true, ...mockAcct };
+  });
+
   vi.spyOn(apiMcpGateway, "getExternalActivity").mockResolvedValue({
     serverUrl: "http://127.0.0.1:4173/mcp",
     hosts: [],
@@ -141,7 +213,7 @@ describe("Story 16.6: Full-Viewport Settings Workspace, Interactive Footer & IA 
 
   it("UT-16.6-01: normalizes legacy and unknown tabs safely and persists zero-secret preferences", () => {
     expect(SETTINGS_STUDIO_TABS).toEqual(["agents", "general", "appearance", "performance", "automations"]);
-    expect(SETTINGS_APPLICATION_TABS).toEqual(["mcp", "privacy", "usage", "license", "updates"]);
+    expect(SETTINGS_APPLICATION_TABS).toEqual(["account", "mcp", "privacy", "usage", "license", "support", "updates"]);
     expect(normalizeSettingsTab("models")).toBe("agents");
     expect(normalizeSettingsTab("unknown-tab")).toBe("agents");
     expect(normalizeSettingsTab(null)).toBe("agents");
@@ -177,6 +249,8 @@ describe("Story 16.6: Full-Viewport Settings Workspace, Interactive Footer & IA 
 
     expect(screen.getByTestId("settings-workspace-page")).toBeTruthy();
     expect(screen.getByTestId("settings-pane-agents")).toBeTruthy();
+    expect(screen.queryByTestId("agents-jump-usage-btn")).toBeNull();
+    expect(screen.queryByTestId("agents-jump-privacy-btn")).toBeNull();
 
     const allTabs = [...SETTINGS_STUDIO_TABS, ...SETTINGS_APPLICATION_TABS];
     for (const tabId of allTabs) {
@@ -291,14 +365,13 @@ describe("Story 16.6: Full-Viewport Settings Workspace, Interactive Footer & IA 
     expect(onOpenSettings).toHaveBeenCalledWith("agents");
   });
 
-  it("UT-16.6-05: strips injected localStorage secret keys on load and hydrates GeneralStudioTab reasoningEffort & defaultExportFormat", () => {
+  it("UT-16.6-05: strips injected localStorage secret keys on load and hydrates GeneralStudioTab reasoningEffort without exportFormat", () => {
     window.localStorage.setItem(
       WORKBENCH_SETTINGS_STORAGE_KEY,
       JSON.stringify({
         theme: "monochrome",
         defaultModel: "cowok-swarm",
         reasoningEffort: "high",
-        defaultExportFormat: "pdf",
         apiKey: "sk-injected-secret",
         oauthToken: "oauth-injected-secret",
         byosToken: "byos-injected-secret",
@@ -311,17 +384,12 @@ describe("Story 16.6: Full-Viewport Settings Workspace, Interactive Footer & IA 
     expect(loaded.byosToken).toBeUndefined();
     expect(loaded.defaultModel).toBe("");
     expect(loaded.reasoningEffort).toBe("high");
-    expect(loaded.defaultExportFormat).toBe("pdf");
 
-    savePersistedSettings({ reasoningEffort: "medium", defaultExportFormat: "svg" });
+    savePersistedSettings({ reasoningEffort: "medium" });
     render(<SettingsWorkspacePage initialTab="general" syncUrl={false} />);
 
     expect(screen.getByTestId("settings-reasoning-select").textContent).toContain("Medium");
-    const svgBtn = screen.getByTestId("settings-export-fmt-svg");
-    expect(svgBtn.style.borderBottom).toContain("var(--action-primary)");
-
-    fireEvent.click(screen.getByTestId("settings-export-fmt-json"));
-    expect(loadPersistedSettings().defaultExportFormat).toBe("json");
+    expect(screen.queryByTestId("settings-export-fmt-svg")).toBeNull();
 
     fireEvent.click(screen.getByTestId("settings-reasoning-select"));
     fireEvent.click(screen.getByTestId("settings-reasoning-select-option-low"));
@@ -359,5 +427,50 @@ describe("Story 16.6: Full-Viewport Settings Workspace, Interactive Footer & IA 
 
     rendered.rerender(<MainSidebar {...sidebarProps} themeMode="monochrome" />);
     expect(screen.getByTestId("sidebar-footer-theme-btn").querySelector(".icon-moon")).toBeTruthy();
+  });
+
+  it("UT-16.6-07: renders Local-First Profile tab with Name + Salutation (no email required), live greeting preview, and Delete without dummy account", async () => {
+    render(<SettingsWorkspacePage initialTab="account" syncUrl={false} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("account-session-card")).toBeTruthy();
+    });
+    expect(screen.queryByText(/local@cowok\.ai/i)).toBeNull();
+    expect(screen.getByTestId("account-signin-submit-btn")).toBeTruthy();
+    expect(screen.getByTestId("account-cloud-boundary-card")).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("account-salutation-select"), { target: { value: "Anh" } });
+    fireEvent.change(screen.getByTestId("account-signin-name"), { target: { value: "Minh" } });
+    expect(screen.getByTestId("account-greeting-preview").textContent).toContain("Anh Minh");
+    fireEvent.click(screen.getByTestId("account-signin-submit-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("account-delete-btn")).toBeTruthy();
+      expect(screen.getByText("Anh Minh")).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByTestId("account-salutation-select"), { target: { value: "__custom__" } });
+    fireEvent.change(screen.getByTestId("account-salutation-custom"), { target: { value: "Bác" } });
+    fireEvent.change(screen.getByTestId("account-signin-name"), { target: { value: "Minh Updated" } });
+    fireEvent.click(screen.getByTestId("account-signin-submit-btn"));
+    await waitFor(() => {
+      expect(screen.getByText("Bác Minh Updated")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("account-delete-btn"));
+    expect(screen.getByTestId("account-delete-confirm-bar")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("account-delete-confirm-btn"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("account-delete-btn")).toBeNull();
+    });
+
+    fireEvent.click(screen.getByTestId("settings-nav-license"));
+    await waitFor(() => {
+      expect(screen.getByTestId("settings-pane-license")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("settings-nav-support"));
+    await waitFor(() => {
+      expect(screen.getByTestId("settings-pane-support")).toBeTruthy();
+    });
+    expect(screen.getByTestId("support-submit-btn")).toBeTruthy();
   });
 });

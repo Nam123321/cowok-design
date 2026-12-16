@@ -1,0 +1,373 @@
+// @story 04.4, 05.6, 17.9
+// @implements Unified Session Overview Panel (Vault Inputs, Deliverables, 4-State Specs, Skills & Tasks)
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { BrandIcon } from "../../../components/ui/BrandIcon";
+import { getHiddenSpecs } from "../../../api/cognitive-studio";
+import { apiDeliverables } from "../../../api/deliverables";
+import { useFormatter } from "../../../hooks/useFormatter";
+import { useTranslation } from "../../../hooks/useTranslation";
+import type { HiddenSpecDocument } from "../../../lib/validations/cognitive-studio";
+import { normalizeTwoTierSpecKey, type DeliverableCapsuleDto } from "../../../lib/validations/deliverables";
+import {
+  classifyLivingSpecStatus,
+  LIVING_SPEC_STATUS_META,
+  TIER1_LIVING_SPECS,
+  TIER2_LIVING_SPECS,
+  type LivingSpecStatus,
+} from "../../../features/brand-studio/living-spec-status";
+import { sharedChatStore, toSessionChatKey } from "../../../features/flow/store/shared-chat-sync";
+import { dispatchOpenSpecInCanvas, extractAttachmentFilename } from "../../../features/flow/utils/open-canvas-file";
+import { SessionOverviewInputsSection } from "./SessionOverviewInputsSection";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const FILE_CHIP_RE = /@\[File:\s*([^\]]+)\]/g;
+const WEIGHT_SEMIBOLD = 600;
+const PANEL_Z_INDEX = 85;
+const ICON_MD = 12;
+const ICON_SM = 11;
+const ICON_XS = 10;
+const MISSING_SPEC_OPACITY = 0.58;
+const FOLDER_ID_SLICE = 0;
+
+export interface SessionOverviewPanelProps {
+  isOpen: boolean;
+  onClose: () => void;
+  projectId?: string;
+  activeSessionId?: string;
+  attachmentChips: string[];
+  attachmentSnippets?: Record<string, string>;
+  activeTournamentRunCount?: number;
+}
+
+interface LiveQueueSnapshot { isProcessing: boolean; queuedCount: number; }
+interface Tier2SpecMeta { specKey: string; revision: number; contentMarkdown: string; }
+
+function collectSessionChatInsights(sessionKey: string) {
+  const msgs = sharedChatStore.getMessages(sessionKey);
+  const files = new Set<string>();
+  const skills = new Set<string>();
+  const tools = new Set<string>();
+  for (const m of msgs) {
+    let match: RegExpExecArray | null;
+    FILE_CHIP_RE.lastIndex = FOLDER_ID_SLICE;
+    while ((match = FILE_CHIP_RE.exec(m.text)) !== null) {
+      const f = match[1]?.trim();
+      if (f) files.add(f);
+    }
+    for (const sk of m.skillTrace?.activatedSkills ?? []) if (sk.skillId) skills.add(sk.skillId);
+    for (const st of m.reactTrace ?? []) if (st.toolName) tools.add(st.toolName);
+  }
+  return { chatFiles: Array.from(files), skills: Array.from(skills), tools: Array.from(tools) };
+}
+
+function collectAttachedFallbackFiles(attachmentChips: string[], chatFiles: string[], attachmentSnippets?: Record<string, string>) {
+  const map = new Map<string, { fileName: string; chip: string; snippet?: string }>();
+  for (const chip of attachmentChips) {
+    if (!chip.trim().startsWith("@[File:")) continue;
+    const fn = extractAttachmentFilename(chip);
+    if (fn) map.set(fn, { fileName: fn, chip, snippet: attachmentSnippets?.[chip] });
+  }
+  for (const fn of chatFiles) {
+    if (!map.has(fn)) map.set(fn, { fileName: fn, chip: `@[File: ${fn}]`, snippet: attachmentSnippets?.[`@[File: ${fn}]`] });
+  }
+  return Array.from(map.values());
+}
+
+const SectionHeading: React.FC<{ label: string; count: number | string }> = ({ label, count }) => (
+  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "6px 2px 4px", fontSize: "11px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-secondary)" }}>
+    <span>{label}</span>
+    <span style={{ fontFamily: "var(--font-mono)", fontSize: "10px", padding: "0 6px", borderRadius: "var(--radius-pill)", backgroundColor: "var(--bg-subtle)", border: "1px solid var(--border-subtle)", color: "var(--text-muted)" }}>{count}</span>
+  </div>
+);
+
+const SpecStatusChip: React.FC<{ status: LivingSpecStatus; revision?: number }> = ({ status, revision }) => {
+  const { t } = useTranslation();
+  const meta = LIVING_SPEC_STATUS_META[status];
+  const revLabel = revision && revision > 0 ? ` · v${revision}` : "";
+  return (
+    <span data-spec-status={status} style={{ fontSize: "9.5px", fontWeight: WEIGHT_SEMIBOLD, padding: "1px 6px", borderRadius: "var(--radius-pill)", color: meta.color, backgroundColor: meta.bg, border: `1px solid ${meta.border}`, whiteSpace: "nowrap", flexShrink: 0 }}>
+      {`${t(meta.labelKey, meta.defaultLabel)}${revLabel}`}
+    </span>
+  );
+};
+
+const ROW_BTN_BASE: React.CSSProperties = {
+  width: "100%", padding: "5px 7px", borderRadius: "var(--radius-xs)", border: "1px solid transparent",
+  backgroundColor: "transparent", display: "flex", alignItems: "center", justifyContent: "space-between",
+  gap: "6px", fontSize: "11.5px", color: "var(--text-primary)", cursor: "pointer", textAlign: "left",
+};
+
+const OverviewDeliverablesSection: React.FC<{ projectId?: string; capsules: DeliverableCapsuleDto[]; onClose: () => void }> = ({ projectId, capsules, onClose }) => {
+  const { t, locale } = useTranslation();
+  const { formatNumber } = useFormatter({ locale });
+  return (
+    <section data-testid="overview-section-deliverables" style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: "4px" }}>
+      <SectionHeading label={t("overview.deliverablesSection", "Ấn phẩm & Artifacts")} count={formatNumber(capsules.length)} />
+      {capsules.length === 0 ? (
+        <div style={{ fontSize: "11px", color: "var(--text-muted)", padding: "3px 6px" }}>{t("overview.emptyDeliverables", "Chưa có ấn phẩm riêng")}</div>
+      ) : (
+        capsules.map((cap) => (
+          <button key={cap.id} type="button" data-testid={`overview-deliverable-${cap.slug}`} onClick={() => { window.dispatchEvent(new CustomEvent("cowok:open-deliverable-tab", { detail: { projectId, capsule: cap } })); onClose(); }} style={ROW_BTN_BASE}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+              <BrandIcon name={cap.kind === "deck" ? "layers" : "globe"} size={ICON_MD} color="var(--action-primary)" />
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{cap.title || cap.slug}</span>
+            </span>
+            <span style={{ fontSize: "10px", fontFamily: "var(--font-mono)", color: "var(--text-muted)" }}>{cap.kind}</span>
+          </button>
+        ))
+      )}
+    </section>
+  );
+};
+
+const OverviewCapsuleSpecFolder: React.FC<{
+  capsule: DeliverableCapsuleDto;
+  isExpanded: boolean;
+  tier2Cache: Record<string, Tier2SpecMeta>;
+  onToggle: () => void;
+  onOpenTier2: (slot: (typeof TIER2_LIVING_SPECS)[number]) => void;
+}> = ({ capsule, isExpanded, tier2Cache, onToggle, onOpenTier2 }) => (
+  <div data-testid={`overview-spec-folder-${capsule.slug}`} style={{ marginTop: "4px", paddingLeft: "6px", borderLeft: "1px solid var(--border-subtle)" }}>
+    <button type="button" data-testid={`overview-spec-folder-toggle-${capsule.slug}`} aria-expanded={isExpanded} onClick={onToggle} style={{ ...ROW_BTN_BASE, fontWeight: WEIGHT_SEMIBOLD, fontSize: "11px", padding: "4px 6px" }}>
+      <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", minWidth: 0 }}>
+        <BrandIcon name={isExpanded ? "chevron-down" : "chevron-right"} size={ICON_XS} color="var(--text-muted)" />
+        <BrandIcon name="folder-open" size={ICON_SM} color="var(--action-primary)" />
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{capsule.title || capsule.slug}</span>
+      </span>
+      <span style={{ fontSize: "9.5px", fontFamily: "var(--font-mono)", color: "var(--text-muted)" }}>{capsule.kind}</span>
+    </button>
+    {isExpanded && TIER2_LIVING_SPECS.filter((slot) => slot.requiredForKinds.includes(capsule.kind)).map((slot) => {
+      const cached = tier2Cache[`${capsule.id}::${slot.canonicalKey}`];
+      const status = classifyLivingSpecStatus(cached);
+      return (
+        <button key={`${capsule.id}-${slot.canonicalKey}`} type="button" data-testid={`overview-spec-tier2-${capsule.slug}-${slot.canonicalKey}`} onClick={() => onOpenTier2(slot)} style={{ ...ROW_BTN_BASE, paddingLeft: "14px", fontFamily: "var(--font-mono)", fontSize: "10.5px", opacity: status === "missing" ? MISSING_SPEC_OPACITY : 1 }}>
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{slot.filename}</span>
+          <SpecStatusChip status={status} revision={cached?.revision} />
+        </button>
+      );
+    })}
+  </div>
+);
+
+const OverviewSpecsSection: React.FC<{
+  specs: HiddenSpecDocument[];
+  capsules: DeliverableCapsuleDto[];
+  tier2Cache: Record<string, Tier2SpecMeta>;
+  expandedFolders: Record<string, boolean>;
+  loading: boolean;
+  onOpenTier1: (slot: { canonicalKey: string; legacyKey: string; filename: string }) => void;
+  onToggleFolder: (cap: DeliverableCapsuleDto) => void;
+  onOpenTier2: (cap: DeliverableCapsuleDto, slot: (typeof TIER2_LIVING_SPECS)[number]) => void;
+}> = ({ specs, capsules, tier2Cache, expandedFolders, loading, onOpenTier1, onToggleFolder, onOpenTier2 }) => {
+  const { t, locale } = useTranslation();
+  const { formatNumber } = useFormatter({ locale });
+  const findDoc = (legacyKey: string, canonicalKey: string) => specs.find((s) => s.specKey === legacyKey || normalizeTwoTierSpecKey(s.specKey).canonicalKey === canonicalKey);
+  const createdCount = TIER1_LIVING_SPECS.filter((slot) => classifyLivingSpecStatus(findDoc(slot.legacyKey, slot.canonicalKey)) !== "missing").length;
+
+  return (
+    <section data-testid="overview-section-specs" style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: "4px" }}>
+      <SectionHeading label={t("overview.specsSection", "Đặc tả dự án")} count={`${formatNumber(createdCount)}/${formatNumber(TIER1_LIVING_SPECS.length)}`} />
+      {loading && <div style={{ fontSize: "11px", color: "var(--text-muted)", padding: "2px 6px" }}>...</div>}
+      <div style={{ fontSize: "10px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-muted)", padding: "2px 6px" }}>{t("overview.tier1ProjectFolder", "Nền tảng dự án")}</div>
+      {TIER1_LIVING_SPECS.map((slot) => {
+        const doc = findDoc(slot.legacyKey, slot.canonicalKey);
+        const status = classifyLivingSpecStatus(doc);
+        return (
+          <button key={slot.canonicalKey} type="button" data-testid={`overview-spec-tier1-${slot.canonicalKey}`} onClick={() => onOpenTier1(slot)} style={{ ...ROW_BTN_BASE, fontFamily: "var(--font-mono)", fontSize: "11px", opacity: status === "missing" ? MISSING_SPEC_OPACITY : 1 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", minWidth: 0 }}>
+              <BrandIcon name="file-text" size={ICON_SM} color="currentColor" />
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{slot.filename}</span>
+            </span>
+            <SpecStatusChip status={status} revision={doc?.revision} />
+          </button>
+        );
+      })}
+      {capsules.length > 0 ? capsules.map((cap) => (
+        <OverviewCapsuleSpecFolder key={cap.id} capsule={cap} isExpanded={Boolean(expandedFolders[cap.id])} tier2Cache={tier2Cache} onToggle={() => onToggleFolder(cap)} onOpenTier2={(slot) => onOpenTier2(cap, slot)} />
+      )) : (
+        <div data-testid="overview-spec-tier2-default" style={{ marginTop: "4px" }}>
+          {TIER2_LIVING_SPECS.map((slot) => {
+            const doc = findDoc(slot.legacyKey, slot.canonicalKey);
+            const status = classifyLivingSpecStatus(doc);
+            return (
+              <button key={slot.canonicalKey} type="button" data-testid={`overview-spec-legacy-${slot.canonicalKey}`} onClick={() => onOpenTier1({ canonicalKey: slot.canonicalKey, legacyKey: slot.legacyKey, filename: slot.filename })} style={{ ...ROW_BTN_BASE, fontFamily: "var(--font-mono)", fontSize: "11px", opacity: status === "missing" ? MISSING_SPEC_OPACITY : 1 }}>
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{slot.filename}</span>
+                <SpecStatusChip status={status} revision={doc?.revision} />
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+};
+
+const OverviewSkillsAndTasksSection: React.FC<{ skills: string[]; tools: string[]; queueSnap: LiveQueueSnapshot; activeTournamentRunCount: number }> = ({
+  skills, tools, queueSnap, activeTournamentRunCount,
+}) => {
+  const { t, locale } = useTranslation();
+  const { formatNumber } = useFormatter({ locale });
+  const skillsTotal = skills.length + tools.length;
+  const tasksTotal = (queueSnap.isProcessing ? 1 : 0) + queueSnap.queuedCount + activeTournamentRunCount;
+  return (
+    <>
+      <section data-testid="overview-section-skills" style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: "4px" }}>
+        <SectionHeading label={t("overview.skillsSection", "Kỹ năng & Công cụ đã dùng")} count={formatNumber(skillsTotal)} />
+        {skillsTotal === 0 ? (
+          <div style={{ fontSize: "11px", color: "var(--text-muted)", padding: "2px 6px" }}>{t("overview.emptySkills", "Chưa ghi nhận lượt gọi kỹ năng")}</div>
+        ) : (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", padding: "3px 4px" }}>
+            {skills.map((sk) => <span key={`sk-${sk}`} style={{ fontSize: "10px", fontFamily: "var(--font-mono)", padding: "2px 6px", borderRadius: "var(--radius-pill)", backgroundColor: "var(--bg-selected)", border: "1px solid var(--border-focus)", color: "var(--action-primary)" }}>{sk}</span>)}
+            {tools.map((tl) => <span key={`tl-${tl}`} style={{ fontSize: "10px", fontFamily: "var(--font-mono)", padding: "2px 6px", borderRadius: "var(--radius-pill)", backgroundColor: "var(--bg-subtle)", border: "1px solid var(--border-default)", color: "var(--text-secondary)" }}>{tl}</span>)}
+          </div>
+        )}
+      </section>
+      <section data-testid="overview-section-tasks" style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: "4px" }}>
+        <SectionHeading label={t("overview.tasksSection", "Tác vụ nền")} count={formatNumber(tasksTotal)} />
+        <div style={{ fontSize: "11px", color: "var(--text-secondary)", padding: "2px 6px", display: "flex", flexDirection: "column", gap: "2px" }}>
+          <span>{queueSnap.isProcessing ? t("overview.taskRunningAgent", "Agent đang xử lý luồng hiện tại") : t("overview.taskIdleAgent", "Agent sẵn sàng")}</span>
+          {queueSnap.queuedCount > 0 && <span>{t("overview.taskQueuedCount", "{{n}} chỉ thị đang xếp hàng").replace("{{n}}", formatNumber(queueSnap.queuedCount))}</span>}
+          {activeTournamentRunCount > 0 && <span>{t("overview.taskTournamentCount", "{{n}} phiên so sánh phương án đang chạy").replace("{{n}}", formatNumber(activeTournamentRunCount))}</span>}
+        </div>
+      </section>
+    </>
+  );
+};
+
+function useOverviewDismissAndQueue(isOpen: boolean, sessionKey: string, onClose: () => void, panelRef: React.RefObject<HTMLDivElement | null>) {
+  const [queueSnap, setQueueSnap] = useState<LiveQueueSnapshot>({ isProcessing: false, queuedCount: 0 });
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onQueue = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ sessionKey?: string; isProcessing?: boolean; queuedCount?: number }>).detail;
+      if (detail?.sessionKey === sessionKey) setQueueSnap({ isProcessing: Boolean(detail.isProcessing), queuedCount: detail.queuedCount ?? 0 });
+    };
+    window.addEventListener("cowok:session-queue-state", onQueue);
+    return () => window.removeEventListener("cowok:session-queue-state", onQueue);
+  }, [sessionKey]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || panelRef.current?.contains(target) || target.closest('[data-testid="nav-session-overview-btn"]')) return;
+      onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onPointerDown);
+    return () => { window.removeEventListener("keydown", onKeyDown); document.removeEventListener("mousedown", onPointerDown); };
+  }, [isOpen, onClose, panelRef]);
+  return queueSnap;
+}
+
+function useOverviewSpecsHydration(isOpen: boolean, projectId?: string) {
+  const [specs, setSpecs] = useState<HiddenSpecDocument[]>([]);
+  const [capsules, setCapsules] = useState<DeliverableCapsuleDto[]>([]);
+  const [tier2Cache, setTier2Cache] = useState<Record<string, Tier2SpecMeta>>({});
+  const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
+  const [loading, setLoading] = useState(false);
+
+  const loadCapsuleSpecs = useCallback(async (pid: string, capsule: DeliverableCapsuleDto) => {
+    const slots = TIER2_LIVING_SPECS.filter((s) => s.requiredForKinds.includes(capsule.kind));
+    const entries = await Promise.all(slots.map(async (slot) => {
+      try {
+        const res = await apiDeliverables.getDeliverableSpec(pid, capsule.id, slot.canonicalKey);
+        return [`${capsule.id}::${slot.canonicalKey}`, { specKey: res.spec.specKey, revision: res.spec.revision, contentMarkdown: res.spec.contentMarkdown }] as const;
+      } catch {
+        return [`${capsule.id}::${slot.canonicalKey}`, { specKey: slot.canonicalKey, revision: 0, contentMarkdown: "" }] as const;
+      }
+    }));
+    setTier2Cache((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen || !projectId || !UUID_RE.test(projectId)) return;
+    let cancelled = false;
+    setLoading(true);
+    Promise.all([getHiddenSpecs(projectId).catch(() => ({ data: { specs: [] as HiddenSpecDocument[] } })), apiDeliverables.listDeliverables(projectId).catch(() => ({ capsules: [] as DeliverableCapsuleDto[] }))])
+      .then(([specRes, delivRes]) => {
+        if (cancelled) return;
+        const caps = delivRes.capsules ?? [];
+        setSpecs(specRes.data.specs ?? []);
+        setCapsules(caps);
+        if (caps.length > 0) {
+          setExpandedFolders((prev) => ({ ...prev, [caps[0]!.id]: prev[caps[0]!.id] ?? true }));
+          void loadCapsuleSpecs(projectId, caps[0]!);
+        }
+      })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [isOpen, projectId, loadCapsuleSpecs]);
+
+  return { specs, capsules, tier2Cache, expandedFolders, setExpandedFolders, loading, loadCapsuleSpecs };
+}
+
+async function resolveTier2SpecMeta(
+  projectId: string | undefined,
+  capsuleId: string,
+  slotKey: string,
+  cached?: Tier2SpecMeta
+): Promise<Tier2SpecMeta> {
+  if (cached) return cached;
+  if (!projectId || !UUID_RE.test(projectId)) return { specKey: slotKey, revision: 0, contentMarkdown: "" };
+  try {
+    const res = await apiDeliverables.getDeliverableSpec(projectId, capsuleId, slotKey);
+    return { specKey: res.spec.specKey, revision: res.spec.revision, contentMarkdown: res.spec.contentMarkdown };
+  } catch {
+    return { specKey: slotKey, revision: 0, contentMarkdown: "" };
+  }
+}
+
+function createOverviewHandlers(opts: { projectId?: string; specsData: ReturnType<typeof useOverviewSpecsHydration>; onClose: () => void }) {
+  const { projectId, specsData, onClose } = opts;
+  const openTier1 = (slot: { canonicalKey: string; legacyKey: string; filename: string }) => {
+    const doc = specsData.specs.find((s) => s.specKey === slot.legacyKey || normalizeTwoTierSpecKey(s.specKey).canonicalKey === slot.canonicalKey);
+    dispatchOpenSpecInCanvas({ projectId: projectId ?? "", tier: 1, specKey: doc?.specKey ?? slot.legacyKey, title: slot.filename, markdownContent: doc?.contentMarkdown ?? "", revision: doc?.revision ?? 0 });
+    onClose();
+  };
+  const openTier2 = async (capsule: DeliverableCapsuleDto, slot: (typeof TIER2_LIVING_SPECS)[number]) => {
+    const meta = await resolveTier2SpecMeta(projectId, capsule.id, slot.canonicalKey, specsData.tier2Cache[`${capsule.id}::${slot.canonicalKey}`]);
+    dispatchOpenSpecInCanvas({ projectId: projectId ?? "", tier: 2, specKey: slot.canonicalKey, title: `${capsule.slug}/${slot.filename}`, markdownContent: meta.contentMarkdown, revision: meta.revision, capsuleId: capsule.id });
+    onClose();
+  };
+  const toggleFolder = (cap: DeliverableCapsuleDto) => {
+    const nextOpen = !specsData.expandedFolders[cap.id];
+    specsData.setExpandedFolders((prev) => ({ ...prev, [cap.id]: nextOpen }));
+    if (nextOpen && projectId && UUID_RE.test(projectId)) void specsData.loadCapsuleSpecs(projectId, cap);
+  };
+  return { openTier1, openTier2, toggleFolder };
+}
+
+export const SessionOverviewPanel: React.FC<SessionOverviewPanelProps> = ({
+  isOpen, onClose, projectId, activeSessionId, attachmentChips, attachmentSnippets, activeTournamentRunCount = 0,
+}) => {
+  const { t } = useTranslation();
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const chatSnap = useSyncExternalStore(sharedChatStore.subscribe, sharedChatStore.getSnapshot, sharedChatStore.getSnapshot);
+  const sessionKey = toSessionChatKey(projectId, activeSessionId);
+  const queueSnap = useOverviewDismissAndQueue(isOpen, sessionKey, onClose, panelRef);
+  const specsData = useOverviewSpecsHydration(isOpen, projectId);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const chatInsights = useMemo(() => collectSessionChatInsights(sessionKey), [sessionKey, chatSnap.version]);
+  const attachedFiles = useMemo(() => collectAttachedFallbackFiles(attachmentChips, chatInsights.chatFiles, attachmentSnippets), [attachmentChips, attachmentSnippets, chatInsights.chatFiles]);
+  if (!isOpen) return null;
+  const h = createOverviewHandlers({ projectId, specsData, onClose });
+
+  return (
+    <aside ref={panelRef} role="dialog" data-testid="session-overview-panel" aria-label={t("overview.panelTitle", "Tổng quan phiên thiết kế")} style={{ position: "fixed", top: "42px", right: "14px", width: "min(372px, calc(100vw - 28px))", maxHeight: "calc(100vh - 64px)", zIndex: PANEL_Z_INDEX, backgroundColor: "var(--bg-surface)", border: "1px solid var(--border-default)", borderRadius: "var(--radius-md)", boxShadow: "var(--shadow-lg)", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "9px 12px", borderBottom: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-elevated)" }}>
+        <span style={{ fontSize: "12.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>{t("overview.panelTitle", "Tổng quan phiên")}</span>
+        <button type="button" data-testid="session-overview-close-btn" onClick={onClose} aria-label={t("common.close", "Đóng")} style={{ width: "22px", height: "22px", padding: 0, border: "none", background: "transparent", color: "var(--text-muted)", cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+          <BrandIcon name="x" size={ICON_MD} color="currentColor" />
+        </button>
+      </div>
+      <div style={{ padding: "8px 10px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "8px" }}>
+        <SessionOverviewInputsSection projectId={projectId} isOpen={isOpen} onClosePanel={onClose} sessionAttachedFiles={attachedFiles} />
+        <OverviewDeliverablesSection projectId={projectId} capsules={specsData.capsules} onClose={onClose} />
+        <OverviewSpecsSection specs={specsData.specs} capsules={specsData.capsules} tier2Cache={specsData.tier2Cache} expandedFolders={specsData.expandedFolders} loading={specsData.loading} onOpenTier1={h.openTier1} onToggleFolder={h.toggleFolder} onOpenTier2={(c, s) => { void h.openTier2(c, s); }} />
+        <OverviewSkillsAndTasksSection skills={chatInsights.skills} tools={chatInsights.tools} queueSnap={queueSnap} activeTournamentRunCount={activeTournamentRunCount} />
+      </div>
+    </aside>
+  );
+};

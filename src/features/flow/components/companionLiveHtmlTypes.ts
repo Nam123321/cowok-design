@@ -21,6 +21,10 @@ export const INVALID_HTML_MSG_MAP: Record<"empty" | "too_large" | "invalid_html"
 
 export interface CompanionLiveHtmlRightPaneProps {
   projectId?: string;
+  projectTitle?: string;
+  activePortalKey?: string;
+  nodes?: import("../store/flow-workbench-types").WorkbenchNode[];
+  transitions?: import("../store/flow-workbench-types").WorkbenchTransition[];
   onDeckGenerated?: (response: GenerateDeckResponse) => void;
   onSyncToMainChat?: (summaryText: string) => void;
   onEmbedIntoActiveSlide?: (htmlSnippet: string, title: string) => void;
@@ -28,6 +32,7 @@ export interface CompanionLiveHtmlRightPaneProps {
   structureLens: "userflow" | "slide-cms";
   selectedNodeId?: string | null;
   selectedNodeKey?: string | null;
+  selectedNodeType?: string;
   activeSlide: SlidePhaseItem;
   activeScreenData: ScreenPreviewData;
   activeSubState?: FixtureVariant;

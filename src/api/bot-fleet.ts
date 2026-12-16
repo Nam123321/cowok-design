@@ -9,6 +9,7 @@ import {
   type BotFleetProvidersStatusResponse,
   BotFleetProvidersStatusResponseSchema,
 } from "@/lib/validations/bot-fleet";
+import type { ReactTraceStep, SkillTraceSummary } from "@/lib/validations/chat-vault";
 import {
   type HarnessDaemonClientConfig,
   HarnessDaemonTransport,
@@ -71,6 +72,43 @@ const BotFleetExecutePayloadSchema = BotFleetExecuteRequestSchema.extend({
   projectId: z.string().uuid().nullable().optional(),
 });
 
+export const BotFleetLiveEventSchema = z.object({
+  eventType: z.string(),
+  executionId: z.string(),
+  sessionId: z.string(),
+  projectId: z.string(),
+  focus: z.string().optional(),
+  toolName: z.string().optional(),
+  summary: z.string().optional(),
+  delta: z.string().optional(),
+  durationMs: z.number().optional(),
+  activatedSkills: z.array(z.string()).optional(),
+  steerIds: z.array(z.string()).optional(),
+  timestampMs: z.number(),
+});
+export type BotFleetLiveEvent = z.infer<typeof BotFleetLiveEventSchema>;
+
+const SteerMutationResultSchema = z.object({
+  queuedCount: z.number().optional(),
+  removed: z.boolean().optional(),
+});
+
+function parseSseBlockLines(block: string, onEvent: (ev: BotFleetLiveEvent) => void): void {
+  const dataLines = block
+    .split(/\r?\n/)
+    .filter((l) => l.startsWith("data:"))
+    .map((l) => l.slice(5).trimStart());
+  if (dataLines.length === 0) return;
+  try {
+    const parsed = BotFleetLiveEventSchema.parse(JSON.parse(dataLines.join("\n")));
+    onEvent(parsed);
+  } catch {
+    /* ignore malformed keepalive or non-JSON SSE frames */
+  }
+}
+
+export type { ReactTraceStep, SkillTraceSummary };
+
 export class BotFleetApiClient extends HarnessDaemonTransport {
   constructor(config: HarnessDaemonClientConfig = {}) {
     super(config);
@@ -131,6 +169,70 @@ export class BotFleetApiClient extends HarnessDaemonTransport {
       { method: "GET", headers: { Accept: "application/json" } },
       BotFleetProvidersStatusResponseSchema
     );
+  }
+
+  async streamSessionEvents(params: {
+    sessionId: string;
+    projectId?: string | null;
+    signal: AbortSignal;
+    onEvent: (ev: BotFleetLiveEvent) => void;
+  }): Promise<void> {
+    const qs = new URLSearchParams({ sessionId: params.sessionId });
+    if (params.projectId) qs.set("projectId", params.projectId);
+    const res = await this.openEventStream(`/api/v1/bot-fleet/stream?${qs.toString()}`, params.signal);
+    const reader = res.body?.getReader();
+    if (!reader) return;
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sepIdx = buffer.indexOf("\n\n");
+        while (sepIdx >= 0) {
+          const block = buffer.slice(0, sepIdx);
+          buffer = buffer.slice(sepIdx + 2);
+          parseSseBlockLines(block, params.onEvent);
+          sepIdx = buffer.indexOf("\n\n");
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  async enqueueSteer(payload: {
+    sessionId: string;
+    projectId?: string | null;
+    id: string;
+    text: string;
+  }): Promise<{ queuedCount: number }> {
+    const res = await this.fetchAuthedResponse("/api/v1/bot-fleet/steer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw await parseBotFleetError(res);
+    const envelope = (await res.json()) as { data?: unknown };
+    const parsed = SteerMutationResultSchema.parse(envelope.data ?? {});
+    return { queuedCount: parsed.queuedCount ?? 1 };
+  }
+
+  async removeSteer(payload: {
+    sessionId: string;
+    projectId?: string | null;
+    id: string;
+  }): Promise<{ removed: boolean }> {
+    const res = await this.fetchAuthedResponse("/api/v1/bot-fleet/steer", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw await parseBotFleetError(res);
+    const envelope = (await res.json()) as { data?: unknown };
+    const parsed = SteerMutationResultSchema.parse(envelope.data ?? {});
+    return { removed: Boolean(parsed.removed) };
   }
 }
 

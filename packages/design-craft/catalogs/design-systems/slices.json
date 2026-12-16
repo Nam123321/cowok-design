@@ -1,0 +1,4077 @@
+{
+  "version": "1.0.0",
+  "sourceCommitSha": "69b1e3d195b71f99e6d718c484871cdcc149dd18",
+  "typography": [
+    {
+      "slug": "1win",
+      "title": "1win",
+      "category": "fintech",
+      "headingFont": "Inter",
+      "bodyFont": "Inter",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "airbnb",
+      "title": "Airbnb",
+      "category": "consumer",
+      "headingFont": "Airbnb Cereal VF",
+      "bodyFont": "Airbnb Cereal VF",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "airtable",
+      "title": "Airtable",
+      "category": "saas-workspace",
+      "headingFont": "Haas Groot Disp, Haas, sans-serif",
+      "bodyFont": "Haas, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "algolia",
+      "title": "Algolia",
+      "category": "devtools",
+      "headingFont": "Sora",
+      "bodyFont": "Inter",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "aljazeera",
+      "title": "Aljazeera",
+      "category": "editorial",
+      "headingFont": "Roboto",
+      "bodyFont": "Roboto",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "anthropic",
+      "title": "Anthropic",
+      "category": "ai",
+      "headingFont": "Anthropic Serif",
+      "bodyFont": "Anthropic Serif",
+      "monoFont": "Anthropic Mono"
+    },
+    {
+      "slug": "apple",
+      "title": "Apple",
+      "category": "consumer",
+      "headingFont": "SF Pro Display, system-ui, -apple-system, sans-serif",
+      "bodyFont": "SF Pro Text, system-ui, -apple-system, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "arc",
+      "title": "Arc",
+      "category": "editorial",
+      "headingFont": "Exposure VAR",
+      "bodyFont": "ABC Oracle",
+      "monoFont": "ABC Favorit Mono"
+    },
+    {
+      "slug": "basecamp",
+      "title": "Basecamp",
+      "category": "saas-workspace",
+      "headingFont": "Graphik",
+      "bodyFont": "Graphik",
+      "monoFont": "Monaspace"
+    },
+    {
+      "slug": "binance",
+      "title": "Binance",
+      "category": "fintech",
+      "headingFont": "BinanceNova, sans-serif",
+      "bodyFont": "BinanceNova, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "bitbucket",
+      "title": "Bitbucket",
+      "category": "devtools",
+      "headingFont": "Charlie Display",
+      "bodyFont": "Charlie Text",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "bmw-m",
+      "title": "Bmw M",
+      "category": "automotive-hardware",
+      "headingFont": "BMWTypeNextLatin, sans-serif",
+      "bodyFont": "BMWTypeNextLatin Light, BMWTypeNextLatin, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "bmw",
+      "title": "Bmw",
+      "category": "automotive-hardware",
+      "headingFont": "Inter, system-ui, sans-serif",
+      "bodyFont": "Inter, system-ui, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "bugatti",
+      "title": "Bugatti",
+      "category": "automotive-hardware",
+      "headingFont": "Bugatti Display, sans-serif",
+      "bodyFont": "Bugatti Text Regular, serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "cal",
+      "title": "Cal",
+      "category": "saas-workspace",
+      "headingFont": "Cal Sans, Inter, sans-serif",
+      "bodyFont": "Inter, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "character",
+      "title": "Character",
+      "category": "ai",
+      "headingFont": "atHauss",
+      "bodyFont": "atHauss",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "chase",
+      "title": "Chase",
+      "category": "fintech",
+      "headingFont": "Open Sans",
+      "bodyFont": "Open Sans",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "circleci",
+      "title": "Circleci",
+      "category": "devtools",
+      "headingFont": "Inter",
+      "bodyFont": "Inter",
+      "monoFont": "Space Mono"
+    },
+    {
+      "slug": "claude",
+      "title": "Claude",
+      "category": "ai",
+      "headingFont": "Copernicus, Tiempos Headline, serif",
+      "bodyFont": "StyreneB, Inter, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "clay",
+      "title": "Clay",
+      "category": "ai",
+      "headingFont": "Plain Black, Inter, sans-serif",
+      "bodyFont": "Inter, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "clickhouse",
+      "title": "Clickhouse",
+      "category": "devtools",
+      "headingFont": "Inter, sans-serif",
+      "bodyFont": "Inter, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "cohere",
+      "title": "Cohere",
+      "category": "ai",
+      "headingFont": "CohereText",
+      "bodyFont": "Unica77 Cohere Web",
+      "monoFont": "CohereMono"
+    },
+    {
+      "slug": "coinbase",
+      "title": "Coinbase",
+      "category": "fintech",
+      "headingFont": "Inter, system-ui, sans-serif",
+      "bodyFont": "Inter, system-ui, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "composio",
+      "title": "Composio",
+      "category": "devtools",
+      "headingFont": "Inter, system-ui, sans-serif",
+      "bodyFont": "Inter, system-ui, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "cursor",
+      "title": "Cursor",
+      "category": "ai",
+      "headingFont": "Inter, system-ui, sans-serif",
+      "bodyFont": "Inter, system-ui, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "databricks",
+      "title": "Databricks",
+      "category": "devtools",
+      "headingFont": "DM Sans",
+      "bodyFont": "DM Sans",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "deepseek",
+      "title": "Deepseek",
+      "category": "ai",
+      "headingFont": "Montserrat",
+      "bodyFont": "DM Sans",
+      "monoFont": "SF Mono"
+    },
+    {
+      "slug": "dell-1996",
+      "title": "Dell 1996",
+      "category": "ai",
+      "headingFont": "Arial Black",
+      "bodyFont": "Times New Roman",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "deloitte",
+      "title": "Deloitte",
+      "category": "ai",
+      "headingFont": "Open Sans",
+      "bodyFont": "Open Sans",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "dji",
+      "title": "Dji",
+      "category": "automotive-hardware",
+      "headingFont": "Open Sans",
+      "bodyFont": "Open Sans",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "docker",
+      "title": "Docker",
+      "category": "devtools",
+      "headingFont": "GT Planar",
+      "bodyFont": "GT Standard",
+      "monoFont": "GT Mono"
+    },
+    {
+      "slug": "dribbble",
+      "title": "Dribbble",
+      "category": "saas-workspace",
+      "headingFont": "Mona Sans",
+      "bodyFont": "Mona Sans",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "elevenlabs",
+      "title": "Elevenlabs",
+      "category": "ai",
+      "headingFont": "Inter, system-ui, sans-serif",
+      "bodyFont": "Inter, system-ui, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "expo",
+      "title": "Expo",
+      "category": "devtools",
+      "headingFont": "Inter, system-ui, sans-serif",
+      "bodyFont": "Inter, system-ui, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "ferrari",
+      "title": "Ferrari",
+      "category": "automotive-hardware",
+      "headingFont": "Inter, system-ui, sans-serif",
+      "bodyFont": "Inter, system-ui, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "figma",
+      "title": "Figma",
+      "category": "saas-workspace",
+      "headingFont": "figmaSans",
+      "bodyFont": "figmaSans",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "framer",
+      "title": "Framer",
+      "category": "saas-workspace",
+      "headingFont": "GT Walsheim Framer Medium",
+      "bodyFont": "Inter Variable",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "gamma",
+      "title": "Gamma",
+      "category": "ai",
+      "headingFont": "ES Build",
+      "bodyFont": "PP Mori",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "gemini",
+      "title": "Gemini",
+      "category": "ai",
+      "headingFont": "Google Sans Flex",
+      "bodyFont": "Google Sans Flex",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "ghost",
+      "title": "Ghost",
+      "category": "ai",
+      "headingFont": "Inter",
+      "bodyFont": "Inter",
+      "monoFont": "Menlo"
+    },
+    {
+      "slug": "gitbook",
+      "title": "Gitbook",
+      "category": "ai",
+      "headingFont": "General Sans",
+      "bodyFont": "General Sans",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "github",
+      "title": "Github",
+      "category": "devtools",
+      "headingFont": "Mona Sans",
+      "bodyFont": "Mona Sans",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "gitlab",
+      "title": "Gitlab",
+      "category": "devtools",
+      "headingFont": "GitLab Sans",
+      "bodyFont": "GitLab Sans",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "hashicorp",
+      "title": "Hashicorp",
+      "category": "devtools",
+      "headingFont": "hashicorpSans",
+      "bodyFont": "hashicorpSans",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "hp",
+      "title": "HP",
+      "category": "ai",
+      "headingFont": "Forma DJR Micro",
+      "bodyFont": "Forma DJR Micro",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "huggingface",
+      "title": "Huggingface",
+      "category": "ai",
+      "headingFont": "Source Sans Pro",
+      "bodyFont": "Source Sans Pro",
+      "monoFont": "IBM Plex Mono"
+    },
+    {
+      "slug": "ibm",
+      "title": "Ibm",
+      "category": "ai",
+      "headingFont": "IBM Plex Sans",
+      "bodyFont": "IBM Plex Sans",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "intercom",
+      "title": "Intercom",
+      "category": "saas-workspace",
+      "headingFont": "Saans",
+      "bodyFont": "Saans",
+      "monoFont": "SaansMono"
+    },
+    {
+      "slug": "jenkins",
+      "title": "Jenkins",
+      "category": "ai",
+      "headingFont": "Georgia",
+      "bodyFont": "system-ui",
+      "monoFont": "SFMono-Regular"
+    },
+    {
+      "slug": "jobright",
+      "title": "Jobright",
+      "category": "ai",
+      "headingFont": "Titillium Web",
+      "bodyFont": "Inter",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "kraken",
+      "title": "Kraken",
+      "category": "fintech",
+      "headingFont": "Kraken-Brand",
+      "bodyFont": "Kraken-Brand",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "lamborghini",
+      "title": "Lamborghini",
+      "category": "automotive-hardware",
+      "headingFont": "LamboType",
+      "bodyFont": "LamboType",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "langchain",
+      "title": "Langchain",
+      "category": "devtools",
+      "headingFont": "TWK Lausanne",
+      "bodyFont": "TWK Lausanne",
+      "monoFont": "Aeonik Mono"
+    },
+    {
+      "slug": "linear-app",
+      "title": "Linear",
+      "category": "devtools",
+      "headingFont": "Linear Display",
+      "bodyFont": "Linear Text",
+      "monoFont": "Linear Mono"
+    },
+    {
+      "slug": "loom",
+      "title": "Loom",
+      "category": "saas-workspace",
+      "headingFont": "Charlie Display",
+      "bodyFont": "Charlie Text",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "lovable",
+      "title": "Lovable",
+      "category": "ai",
+      "headingFont": "Camera Plain Variable",
+      "bodyFont": "Camera Plain Variable",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "mastercard",
+      "title": "Mastercard",
+      "category": "editorial",
+      "headingFont": "MarkForMC",
+      "bodyFont": "MarkForMC",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "mckinsey",
+      "title": "Mckinsey",
+      "category": "editorial",
+      "headingFont": "McKinsey Sans",
+      "bodyFont": "McKinsey Sans",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "mercury",
+      "title": "Mercury",
+      "category": "fintech",
+      "headingFont": "arcadiaDisplay",
+      "bodyFont": "arcadia",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "meta",
+      "title": "Meta",
+      "category": "ai",
+      "headingFont": "Optimistic VF",
+      "bodyFont": "Optimistic VF",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "midjourney",
+      "title": "Midjourney",
+      "category": "ai",
+      "headingFont": "Inter, system-ui, sans-serif",
+      "bodyFont": "JetBrains Mono",
+      "monoFont": "JetBrains Mono"
+    },
+    {
+      "slug": "minimax",
+      "title": "Minimax",
+      "category": "editorial",
+      "headingFont": "DM Sans",
+      "bodyFont": "DM Sans",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "mintlify",
+      "title": "Mintlify",
+      "category": "devtools",
+      "headingFont": "Inter",
+      "bodyFont": "Inter",
+      "monoFont": "Geist Mono"
+    },
+    {
+      "slug": "miro",
+      "title": "Miro",
+      "category": "saas-workspace",
+      "headingFont": "Roobert PRO",
+      "bodyFont": "Roobert PRO",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "mistral-ai",
+      "title": "Mistral",
+      "category": "ai",
+      "headingFont": "PP Editorial Old",
+      "bodyFont": "Inter",
+      "monoFont": "JetBrains Mono"
+    },
+    {
+      "slug": "mixpanel",
+      "title": "Mixpanel",
+      "category": "editorial",
+      "headingFont": "Garnett",
+      "bodyFont": "Garnett",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "monday",
+      "title": "Monday",
+      "category": "ai",
+      "headingFont": "Poppins",
+      "bodyFont": "Poppins",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "mongodb",
+      "title": "Mongodb",
+      "category": "devtools",
+      "headingFont": "Euclid Circular A",
+      "bodyFont": "Euclid Circular A",
+      "monoFont": "Source Code Pro"
+    },
+    {
+      "slug": "mydealz",
+      "title": "Mydealz",
+      "category": "ai",
+      "headingFont": "Averta CY",
+      "bodyFont": "Averta CY",
+      "monoFont": "monospace"
+    },
+    {
+      "slug": "nerdwallet",
+      "title": "Nerdwallet",
+      "category": "editorial",
+      "headingFont": "Gotham",
+      "bodyFont": "Gotham",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "netlify",
+      "title": "Netlify",
+      "category": "ai",
+      "headingFont": "Systemia",
+      "bodyFont": "Systemia",
+      "monoFont": "IBM Plex Mono"
+    },
+    {
+      "slug": "nike",
+      "title": "Nike",
+      "category": "consumer",
+      "headingFont": "Nike Futura ND",
+      "bodyFont": "Helvetica Now Text",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "nintendo-2001",
+      "title": "Nintendo 2001",
+      "category": "saas-workspace",
+      "headingFont": "Arial Black",
+      "bodyFont": "Arial",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "notion",
+      "title": "Notion",
+      "category": "saas-workspace",
+      "headingFont": "Notion Sans",
+      "bodyFont": "Notion Sans",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "nuxt",
+      "title": "Nuxt",
+      "category": "devtools",
+      "headingFont": "Outfit",
+      "bodyFont": "Inter",
+      "monoFont": "ui-monospace"
+    },
+    {
+      "slug": "nvidia",
+      "title": "Nvidia",
+      "category": "ai",
+      "headingFont": "NVIDIA-EMEA",
+      "bodyFont": "NVIDIA-EMEA",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "ollama",
+      "title": "Ollama",
+      "category": "ai",
+      "headingFont": "SF Pro Rounded",
+      "bodyFont": "ui-sans-serif",
+      "monoFont": "ui-monospace"
+    },
+    {
+      "slug": "openai",
+      "title": "Openai",
+      "category": "ai",
+      "headingFont": "OpenAI Sans",
+      "bodyFont": "OpenAI Sans",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "opencode-ai",
+      "title": "Opencode",
+      "category": "ai",
+      "headingFont": "Berkeley Mono",
+      "bodyFont": "Berkeley Mono",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "oracle",
+      "title": "Oracle",
+      "category": "ai",
+      "headingFont": "Georgia",
+      "bodyFont": "Oracle Sans",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "oura",
+      "title": "Oura",
+      "category": "editorial",
+      "headingFont": "Editorial New",
+      "bodyFont": "AkkuratLL",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "palantir",
+      "title": "Palantir",
+      "category": "saas-workspace",
+      "headingFont": "Alliance No.2",
+      "bodyFont": "Alliance No.1",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "paypal",
+      "title": "Paypal",
+      "category": "fintech",
+      "headingFont": "PayPal Pro",
+      "bodyFont": "Plain",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "perplexity",
+      "title": "Perplexity",
+      "category": "ai",
+      "headingFont": "pplxSerif",
+      "bodyFont": "pplxSans",
+      "monoFont": "pplxCodeMono"
+    },
+    {
+      "slug": "pinterest",
+      "title": "Pinterest",
+      "category": "consumer",
+      "headingFont": "Pin Sans",
+      "bodyFont": "Pin Sans",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "planetscale",
+      "title": "Planetscale",
+      "category": "devtools",
+      "headingFont": "Inter, system-ui, sans-serif",
+      "bodyFont": "ui-monospace",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "playstation",
+      "title": "Playstation",
+      "category": "editorial",
+      "headingFont": "PlayStation SST",
+      "bodyFont": "PlayStation SST",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "posthog",
+      "title": "Posthog",
+      "category": "devtools",
+      "headingFont": "IBM Plex Sans Variable",
+      "bodyFont": "IBM Plex Sans Variable",
+      "monoFont": "ui-monospace"
+    },
+    {
+      "slug": "prisma",
+      "title": "Prisma",
+      "category": "devtools",
+      "headingFont": "Sora",
+      "bodyFont": "Inter",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "ramp",
+      "title": "Ramp",
+      "category": "fintech",
+      "headingFont": "Lausanne",
+      "bodyFont": "Lausanne",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "raycast",
+      "title": "Raycast",
+      "category": "devtools",
+      "headingFont": "Inter",
+      "bodyFont": "Inter",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "renault",
+      "title": "Renault",
+      "category": "ai",
+      "headingFont": "NouvelR",
+      "bodyFont": "NouvelR",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "replicate",
+      "title": "Replicate",
+      "category": "ai",
+      "headingFont": "rb-freigeist-neue",
+      "bodyFont": "basier-square",
+      "monoFont": "jetbrains-mono"
+    },
+    {
+      "slug": "replit",
+      "title": "Replit",
+      "category": "ai",
+      "headingFont": "Replit Diatype",
+      "bodyFont": "Replit Diatype",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "resend",
+      "title": "Resend",
+      "category": "devtools",
+      "headingFont": "Domaine Display",
+      "bodyFont": "Inter",
+      "monoFont": "Geist Mono"
+    },
+    {
+      "slug": "retool",
+      "title": "Retool",
+      "category": "ai",
+      "headingFont": "Saans",
+      "bodyFont": "Saans",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "revolut",
+      "title": "Revolut",
+      "category": "fintech",
+      "headingFont": "Aeonik Pro",
+      "bodyFont": "Inter",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "runwayml",
+      "title": "Runwayml",
+      "category": "ai",
+      "headingFont": "Inter, system-ui, sans-serif",
+      "bodyFont": "Inter, system-ui, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "sanity",
+      "title": "Sanity",
+      "category": "devtools",
+      "headingFont": "IBM Plex Mono",
+      "bodyFont": "IBM Plex Mono",
+      "monoFont": "IBM Plex Mono"
+    },
+    {
+      "slug": "sap",
+      "title": "Sap",
+      "category": "ai",
+      "headingFont": "72 Brand Variable",
+      "bodyFont": "72 Brand Variable",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "sentry",
+      "title": "Sentry",
+      "category": "devtools",
+      "headingFont": "Sentri Display, Rubik, system-ui, sans-serif",
+      "bodyFont": "Rubik, -apple-system, system-ui, sans-serif",
+      "monoFont": "Monaco, Menlo, Ubuntu Mono, monospace"
+    },
+    {
+      "slug": "shopify",
+      "title": "Shopify",
+      "category": "consumer",
+      "headingFont": "NeueHaasGrotesk Display, Helvetica, Arial, sans-serif",
+      "bodyFont": "Inter Variable, Inter, Helvetica, Arial, sans-serif",
+      "monoFont": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+    },
+    {
+      "slug": "sketch",
+      "title": "Sketch",
+      "category": "ai",
+      "headingFont": "Reckless",
+      "bodyFont": "Inter",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "slack",
+      "title": "Slack",
+      "category": "saas-workspace",
+      "headingFont": "Salesforce-Avant-Garde, system-ui, -apple-system, BlinkMacSystemFont, sa",
+      "bodyFont": "Salesforce-Sans, system-ui, -apple-system, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "snowflake",
+      "title": "Snowflake",
+      "category": "ai",
+      "headingFont": "Texta",
+      "bodyFont": "Lato",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "spacex",
+      "title": "Spacex",
+      "category": "ai",
+      "headingFont": "D-DIN-Bold, Arial Narrow, Arial, Verdana, sans-serif",
+      "bodyFont": "D-DIN, Arial, Verdana, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "spotify",
+      "title": "Spotify",
+      "category": "consumer",
+      "headingFont": "SpotifyMixUITitle",
+      "bodyFont": "SpotifyMixUITitle",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "squareup",
+      "title": "Squareup",
+      "category": "fintech",
+      "headingFont": "Exact Block",
+      "bodyFont": "Square Sans Text VF",
+      "monoFont": "Cash Sans Mono"
+    },
+    {
+      "slug": "starbucks",
+      "title": "Starbucks",
+      "category": "ai",
+      "headingFont": "Inter, system-ui, sans-serif",
+      "bodyFont": "Inter, system-ui, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "storybook",
+      "title": "Storybook",
+      "category": "devtools",
+      "headingFont": "Nunito Sans",
+      "bodyFont": "Nunito Sans",
+      "monoFont": "ui-monospace"
+    },
+    {
+      "slug": "stripe",
+      "title": "Stripe",
+      "category": "fintech",
+      "headingFont": "Inter, system-ui, sans-serif",
+      "bodyFont": "Inter, system-ui, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "suno",
+      "title": "Suno",
+      "category": "editorial",
+      "headingFont": "Neue Montreal",
+      "bodyFont": "Neue Montreal",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "supabase",
+      "title": "Supabase",
+      "category": "devtools",
+      "headingFont": "Inter, system-ui, sans-serif",
+      "bodyFont": "Inter, system-ui, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "superhuman",
+      "title": "Superhuman",
+      "category": "editorial",
+      "headingFont": "Inter, system-ui, sans-serif",
+      "bodyFont": "Inter, system-ui, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "svelte",
+      "title": "Svelte",
+      "category": "editorial",
+      "headingFont": "DM Serif Display",
+      "bodyFont": "Georgia",
+      "monoFont": "Fira Mono"
+    },
+    {
+      "slug": "tailwindcss",
+      "title": "Tailwindcss",
+      "category": "ai",
+      "headingFont": "Inter",
+      "bodyFont": "Inter",
+      "monoFont": "IBM Plex Mono"
+    },
+    {
+      "slug": "tesla",
+      "title": "Tesla",
+      "category": "automotive-hardware",
+      "headingFont": "Universal Sans Display",
+      "bodyFont": "Universal Sans Display",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "theverge",
+      "title": "Theverge",
+      "category": "editorial",
+      "headingFont": "Inter, system-ui, sans-serif",
+      "bodyFont": "Inter, system-ui, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "threads",
+      "title": "Threads",
+      "category": "ai",
+      "headingFont": "system-ui",
+      "bodyFont": "system-ui",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "todoist",
+      "title": "Todoist",
+      "category": "ai",
+      "headingFont": "Graphik",
+      "bodyFont": "Inter",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "together-ai",
+      "title": "Together",
+      "category": "devtools",
+      "headingFont": "The Future, Inter, Helvetica Neue, Arial, sans-serif",
+      "bodyFont": "The Future, Inter, Helvetica Neue, Arial, sans-serif",
+      "monoFont": "PP Neue Montreal Mono, ui-monospace, SF Mono, Menlo, monospace"
+    },
+    {
+      "slug": "uber",
+      "title": "Uber",
+      "category": "consumer",
+      "headingFont": "UberMove, UberMoveText, system-ui, Helvetica Neue, Arial, sans-serif",
+      "bodyFont": "UberMoveText, system-ui, Helvetica Neue, Arial, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "v0",
+      "title": "V0",
+      "category": "ai",
+      "headingFont": "Geist",
+      "bodyFont": "Geist",
+      "monoFont": "Geist Mono"
+    },
+    {
+      "slug": "vercel",
+      "title": "Vercel",
+      "category": "devtools",
+      "headingFont": "Geist, Inter, system-ui, -apple-system, sans-serif",
+      "bodyFont": "Geist, Inter, system-ui, -apple-system, sans-serif",
+      "monoFont": "Geist Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, monospace"
+    },
+    {
+      "slug": "vite",
+      "title": "Vite",
+      "category": "devtools",
+      "headingFont": "APK Protocol",
+      "bodyFont": "Inter",
+      "monoFont": "KH Teka Mono"
+    },
+    {
+      "slug": "vodafone",
+      "title": "Vodafone",
+      "category": "editorial",
+      "headingFont": "Vodafone, Vodafone Rg, Helvetica Neue, Arial, sans-serif",
+      "bodyFont": "Vodafone, Vodafone Rg, Helvetica Neue, Arial, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "voltagent",
+      "title": "Voltagent",
+      "category": "devtools",
+      "headingFont": "Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif",
+      "bodyFont": "Inter, system-ui, -apple-system, sans-serif",
+      "monoFont": "SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace"
+    },
+    {
+      "slug": "warp",
+      "title": "Warp",
+      "category": "devtools",
+      "headingFont": "Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif",
+      "bodyFont": "Inter, system-ui, -apple-system, sans-serif",
+      "monoFont": "DM Mono, ui-monospace, SFMono-Regular, Menlo, monospace"
+    },
+    {
+      "slug": "webflow",
+      "title": "Webflow",
+      "category": "saas-workspace",
+      "headingFont": "WF Visual Sans Variable, Inter, system-ui, -apple-system, sans-serif",
+      "bodyFont": "WF Visual Sans Variable, Inter, system-ui, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "wired",
+      "title": "Wired",
+      "category": "editorial",
+      "headingFont": "WiredDisplay",
+      "bodyFont": "WiredDisplay",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "wise",
+      "title": "Wise",
+      "category": "fintech",
+      "headingFont": "Wise Sans, Inter, system-ui, -apple-system, sans-serif",
+      "bodyFont": "Inter, system-ui, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "x-ai",
+      "title": "XAI Inspired",
+      "category": "ai",
+      "headingFont": "universalSans, Inter, system-ui, -apple-system, sans-serif",
+      "bodyFont": "universalSans, Inter, system-ui, sans-serif",
+      "monoFont": "Geist Mono"
+    },
+    {
+      "slug": "ysl",
+      "title": "Ysl",
+      "category": "ai",
+      "headingFont": "Inter, system-ui, sans-serif",
+      "bodyFont": "Inter, system-ui, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "zapier",
+      "title": "Zapier",
+      "category": "devtools",
+      "headingFont": "Degular Display, Inter, system-ui, -apple-system, sans-serif",
+      "bodyFont": "Inter, system-ui, sans-serif",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    }
+  ],
+  "palettes": [
+    {
+      "slug": "1win",
+      "title": "1win",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#00b24b",
+      "backgroundHex": "#141415",
+      "surfaceHex": "#2e3035",
+      "textHex": "#f0f2f5",
+      "accentHex": "#0075ff"
+    },
+    {
+      "slug": "airbnb",
+      "title": "Airbnb",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#ff385c",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f7f7f7",
+      "textHex": "#222222",
+      "accentHex": "#b32505"
+    },
+    {
+      "slug": "airtable",
+      "title": "Airtable",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#181d26",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f8fafc",
+      "textHex": "#181d26",
+      "accentHex": "#1b61c9"
+    },
+    {
+      "slug": "algolia",
+      "title": "Algolia",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#1e59ff",
+      "backgroundHex": "#f6f6f6",
+      "surfaceHex": "#ffffff",
+      "textHex": "#23263b",
+      "accentHex": "#2563eb"
+    },
+    {
+      "slug": "aljazeera",
+      "title": "Aljazeera",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#fa9000",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "textHex": "#000000",
+      "accentHex": "#fa9000"
+    },
+    {
+      "slug": "anthropic",
+      "title": "Anthropic",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#141413",
+      "backgroundHex": "#faf9f5",
+      "surfaceHex": "#f5f4ed",
+      "textHex": "#141413",
+      "accentHex": "#141413"
+    },
+    {
+      "slug": "apple",
+      "title": "Apple",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#0066cc",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#fafafc",
+      "textHex": "#1d1d1f",
+      "accentHex": "#0066cc"
+    },
+    {
+      "slug": "arc",
+      "title": "Arc",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#0b0b0b",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f7f7f7",
+      "textHex": "#000000",
+      "accentHex": "#0b0b0b"
+    },
+    {
+      "slug": "basecamp",
+      "title": "Basecamp",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#2377d2",
+      "backgroundHex": "#f5faf6",
+      "surfaceHex": "#ffffff",
+      "textHex": "#29353c",
+      "accentHex": "#ffdc74"
+    },
+    {
+      "slug": "binance",
+      "title": "Binance",
+      "themeModes": [
+        "dark",
+        "light"
+      ],
+      "primaryHex": "#fcd535",
+      "backgroundHex": "#0b0e11",
+      "surfaceHex": "#1e2329",
+      "textHex": "#ffffff",
+      "accentHex": "#2dbdb6"
+    },
+    {
+      "slug": "bitbucket",
+      "title": "Bitbucket",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#1868db",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#e9f2fe",
+      "textHex": "#101214",
+      "accentHex": "#1868db"
+    },
+    {
+      "slug": "bmw-m",
+      "title": "Bmw M",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#ffffff",
+      "backgroundHex": "#000000",
+      "surfaceHex": "#1a1a1a",
+      "textHex": "#ffffff",
+      "accentHex": "#ffffff"
+    },
+    {
+      "slug": "bmw",
+      "title": "Bmw",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#1c69d4",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f7f7f7",
+      "textHex": "#262626",
+      "accentHex": "#1c69d4"
+    },
+    {
+      "slug": "bugatti",
+      "title": "Bugatti",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#ffffff",
+      "backgroundHex": "#000000",
+      "surfaceHex": "#0d0d0d",
+      "textHex": "#ffffff",
+      "accentHex": "#c3d9f3"
+    },
+    {
+      "slug": "cal",
+      "title": "Cal",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#111111",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f8f9fa",
+      "textHex": "#111111",
+      "accentHex": "#3b82f6"
+    },
+    {
+      "slug": "character",
+      "title": "Character",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#202024",
+      "backgroundHex": "#f4f4f5",
+      "surfaceHex": "#f8f8f8",
+      "textHex": "#26272b",
+      "accentHex": "#202024"
+    },
+    {
+      "slug": "chase",
+      "title": "Chase",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#0060f0",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "textHex": "#101820",
+      "accentHex": "#005eb8"
+    },
+    {
+      "slug": "circleci",
+      "title": "Circleci",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#00db75",
+      "backgroundHex": "#f4f6f9",
+      "surfaceHex": "#ffffff",
+      "textHex": "#161616",
+      "accentHex": "#0055ff"
+    },
+    {
+      "slug": "claude",
+      "title": "Claude",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#cc785c",
+      "backgroundHex": "#faf9f5",
+      "surfaceHex": "#f5f0e8",
+      "textHex": "#141413",
+      "accentHex": "#5db8a6"
+    },
+    {
+      "slug": "clay",
+      "title": "Clay",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#0a0a0a",
+      "backgroundHex": "#fffaf0",
+      "surfaceHex": "#faf5e8",
+      "textHex": "#0a0a0a",
+      "accentHex": "#0a0a0a"
+    },
+    {
+      "slug": "clickhouse",
+      "title": "Clickhouse",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#faff69",
+      "backgroundHex": "#0a0a0a",
+      "surfaceHex": "#121212",
+      "textHex": "#ffffff",
+      "accentHex": "#22c55e"
+    },
+    {
+      "slug": "cohere",
+      "title": "Cohere",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#17171c",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "textHex": "#212121",
+      "accentHex": "#17171c"
+    },
+    {
+      "slug": "coinbase",
+      "title": "Coinbase",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#0052ff",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f7f7f7",
+      "textHex": "#0a0b0d",
+      "accentHex": "#f4b000"
+    },
+    {
+      "slug": "composio",
+      "title": "Composio",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#0007cd",
+      "backgroundHex": "#0f0f0f",
+      "surfaceHex": "#181818",
+      "textHex": "#ffffff",
+      "accentHex": "#00d4ff"
+    },
+    {
+      "slug": "cursor",
+      "title": "Cursor",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#f54e00",
+      "backgroundHex": "#f7f7f4",
+      "surfaceHex": "#fafaf7",
+      "textHex": "#26251e",
+      "accentHex": "#f54e00"
+    },
+    {
+      "slug": "databricks",
+      "title": "Databricks",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#eb1600",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f9f7f4",
+      "textHex": "#016bc1",
+      "accentHex": "#016bc1"
+    },
+    {
+      "slug": "deepseek",
+      "title": "Deepseek",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#4176e6",
+      "backgroundHex": "#f9f8f8",
+      "surfaceHex": "#ffffff",
+      "textHex": "#1e232c",
+      "accentHex": "#4176e6"
+    },
+    {
+      "slug": "dell-1996",
+      "title": "Dell 1996",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#e91d2a",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "textHex": "#000000",
+      "accentHex": "#0000ee"
+    },
+    {
+      "slug": "deloitte",
+      "title": "Deloitte",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#007cb0",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "textHex": "#0076a8",
+      "accentHex": "#0076a8"
+    },
+    {
+      "slug": "dji",
+      "title": "Dji",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#0070d5",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f7f9fa",
+      "textHex": "#262626",
+      "accentHex": "#1890ff"
+    },
+    {
+      "slug": "docker",
+      "title": "Docker",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#475bff",
+      "backgroundHex": "#fffdfa",
+      "surfaceHex": "#f5f2ee",
+      "textHex": "#101010",
+      "accentHex": "#475bff"
+    },
+    {
+      "slug": "dribbble",
+      "title": "Dribbble",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#0d0c22",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f3f3f6",
+      "textHex": "#0d0c22",
+      "accentHex": "#ea4c89"
+    },
+    {
+      "slug": "elevenlabs",
+      "title": "Elevenlabs",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#292524",
+      "backgroundHex": "#f5f5f5",
+      "surfaceHex": "#fafafa",
+      "textHex": "#0c0a09",
+      "accentHex": "#292524"
+    },
+    {
+      "slug": "expo",
+      "title": "Expo",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#000000",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#fafafa",
+      "textHex": "#0d74ce",
+      "accentHex": "#0d74ce"
+    },
+    {
+      "slug": "ferrari",
+      "title": "Ferrari",
+      "themeModes": [
+        "dark",
+        "light"
+      ],
+      "primaryHex": "#da291c",
+      "backgroundHex": "#181818",
+      "surfaceHex": "#303030",
+      "textHex": "#ffffff",
+      "accentHex": "#9d2211"
+    },
+    {
+      "slug": "figma",
+      "title": "Figma",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#000000",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f7f7f5",
+      "textHex": "#000000",
+      "accentHex": "#ff3d8b"
+    },
+    {
+      "slug": "framer",
+      "title": "Framer",
+      "themeModes": [
+        "dark",
+        "light"
+      ],
+      "primaryHex": "#ffffff",
+      "backgroundHex": "#090909",
+      "surfaceHex": "#141414",
+      "textHex": "#ffffff",
+      "accentHex": "#0099ff"
+    },
+    {
+      "slug": "gamma",
+      "title": "Gamma",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#0540ad",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ebf3fe",
+      "textHex": "#002253",
+      "accentHex": "#0858f7"
+    },
+    {
+      "slug": "gemini",
+      "title": "Gemini",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#9dd2ff",
+      "backgroundHex": "#faf9f9",
+      "surfaceHex": "#ffffff",
+      "textHex": "#0b57d0",
+      "accentHex": "#0b57d0"
+    },
+    {
+      "slug": "ghost",
+      "title": "Ghost",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#15171a",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#e2e8f0",
+      "textHex": "#000000",
+      "accentHex": "#d1ff19"
+    },
+    {
+      "slug": "gitbook",
+      "title": "Gitbook",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#1c1917",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#fafaf9",
+      "textHex": "#1c1917",
+      "accentHex": "#fe551b"
+    },
+    {
+      "slug": "github",
+      "title": "Github",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#08872b",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f2f5f3",
+      "textHex": "#0055d5",
+      "accentHex": "#0055d5"
+    },
+    {
+      "slug": "gitlab",
+      "title": "Gitlab",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#18171d",
+      "backgroundHex": "#fcfbfc",
+      "surfaceHex": "#f2f1f5",
+      "textHex": "#7759c2",
+      "accentHex": "#7759c2"
+    },
+    {
+      "slug": "hashicorp",
+      "title": "Hashicorp",
+      "themeModes": [
+        "dark",
+        "light"
+      ],
+      "primaryHex": "#2b89ff",
+      "backgroundHex": "#000000",
+      "surfaceHex": "#15181e",
+      "textHex": "#ffffff",
+      "accentHex": "#2b89ff"
+    },
+    {
+      "slug": "hp",
+      "title": "HP",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#024ad8",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "textHex": "#1a1a1a",
+      "accentHex": "#0e3191"
+    },
+    {
+      "slug": "huggingface",
+      "title": "Huggingface",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#000000",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f9fafb",
+      "textHex": "#101828",
+      "accentHex": "#155dfc"
+    },
+    {
+      "slug": "ibm",
+      "title": "Ibm",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#0f62fe",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f4f4f4",
+      "textHex": "#161616",
+      "accentHex": "#0050e6"
+    },
+    {
+      "slug": "intercom",
+      "title": "Intercom",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#111111",
+      "backgroundHex": "#f5f1ec",
+      "surfaceHex": "#ffffff",
+      "textHex": "#111111",
+      "accentHex": "#111111"
+    },
+    {
+      "slug": "jenkins",
+      "title": "Jenkins",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#006cf6",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f9f9fa",
+      "textHex": "#000c1a",
+      "accentHex": "#eceff3"
+    },
+    {
+      "slug": "jobright",
+      "title": "Jobright",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#00f0a0",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f2f4f5",
+      "textHex": "#000000",
+      "accentHex": "#00f0a0"
+    },
+    {
+      "slug": "kraken",
+      "title": "Kraken",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#7132f5",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "textHex": "#101114",
+      "accentHex": "#7132f5"
+    },
+    {
+      "slug": "lamborghini",
+      "title": "Lamborghini",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#ffc000",
+      "backgroundHex": "#000000",
+      "surfaceHex": "#202020",
+      "textHex": "#ffce3e",
+      "accentHex": "#3860be"
+    },
+    {
+      "slug": "langchain",
+      "title": "Langchain",
+      "themeModes": [
+        "dark",
+        "light"
+      ],
+      "primaryHex": "#e5f4ff",
+      "backgroundHex": "#030710",
+      "surfaceHex": "#0d1322",
+      "textHex": "#cce9ff",
+      "accentHex": "#e5f4ff"
+    },
+    {
+      "slug": "linear-app",
+      "title": "Linear",
+      "themeModes": [
+        "dark",
+        "light"
+      ],
+      "primaryHex": "#5e6ad2",
+      "backgroundHex": "#010102",
+      "surfaceHex": "#0f1011",
+      "textHex": "#f7f8f8",
+      "accentHex": "#828fff"
+    },
+    {
+      "slug": "loom",
+      "title": "Loom",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#1868db",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f0f1f2",
+      "textHex": "#292a2e",
+      "accentHex": "#964ac0"
+    },
+    {
+      "slug": "lovable",
+      "title": "Lovable",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#1c1c1c",
+      "backgroundHex": "#f7f4ed",
+      "surfaceHex": "#f7f4ed",
+      "textHex": "#111827",
+      "accentHex": "#1c1c1c"
+    },
+    {
+      "slug": "mastercard",
+      "title": "Mastercard",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#141413",
+      "backgroundHex": "#f3f0ee",
+      "surfaceHex": "#f3f0ee",
+      "textHex": "#141413",
+      "accentHex": "#3860be"
+    },
+    {
+      "slug": "mckinsey",
+      "title": "Mckinsey",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#2251ff",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f7f7f7",
+      "textHex": "#000000",
+      "accentHex": "#f1f3fd"
+    },
+    {
+      "slug": "mercury",
+      "title": "Mercury",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#5266eb",
+      "backgroundHex": "#fbfcfd",
+      "surfaceHex": "#ffffff",
+      "textHex": "#28253b",
+      "accentHex": "#554e7b"
+    },
+    {
+      "slug": "meta",
+      "title": "Meta",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#0064e0",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f1f4f7",
+      "textHex": "#000000",
+      "accentHex": "#385898"
+    },
+    {
+      "slug": "midjourney",
+      "title": "Midjourney",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#f2330d",
+      "backgroundHex": "#06051d",
+      "surfaceHex": "#314062",
+      "textHex": "#ffffff",
+      "accentHex": "#63b3ed"
+    },
+    {
+      "slug": "minimax",
+      "title": "Minimax",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#0a0a0a",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f7f8fa",
+      "textHex": "#0a0a0a",
+      "accentHex": "#0a0a0a"
+    },
+    {
+      "slug": "mintlify",
+      "title": "Mintlify",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#0a0a0a",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f7f7f7",
+      "textHex": "#0a0a0a",
+      "accentHex": "#0a0a0a"
+    },
+    {
+      "slug": "miro",
+      "title": "Miro",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#1c1c1e",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f7f8fa",
+      "textHex": "#050038",
+      "accentHex": "#00b473"
+    },
+    {
+      "slug": "mistral-ai",
+      "title": "Mistral",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#fa520f",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#fafafa",
+      "textHex": "#1f1f1f",
+      "accentHex": "#fa520f"
+    },
+    {
+      "slug": "mixpanel",
+      "title": "Mixpanel",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#1f2023",
+      "backgroundHex": "#fafafa",
+      "surfaceHex": "#ffffff",
+      "textHex": "#1f2023",
+      "accentHex": "#7856ff"
+    },
+    {
+      "slug": "monday",
+      "title": "Monday",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#6161ff",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f0f3ff",
+      "textHex": "#323338",
+      "accentHex": "#9450fd"
+    },
+    {
+      "slug": "mongodb",
+      "title": "Mongodb",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#00ed64",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f9fbfa",
+      "textHex": "#001e2b",
+      "accentHex": "#7b3ff2"
+    },
+    {
+      "slug": "mydealz",
+      "title": "Mydealz",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#30a83c",
+      "backgroundHex": "#f3f5f7",
+      "surfaceHex": "#defde4",
+      "textHex": "#000000",
+      "accentHex": "#30a83c"
+    },
+    {
+      "slug": "nerdwallet",
+      "title": "Nerdwallet",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#008254",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f7f7f7",
+      "textHex": "#000000",
+      "accentHex": "#ddfa88"
+    },
+    {
+      "slug": "netlify",
+      "title": "Netlify",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#01d4e5",
+      "backgroundHex": "#f7f6f4",
+      "surfaceHex": "#ffffff",
+      "textHex": "#131619",
+      "accentHex": "#10ddc4"
+    },
+    {
+      "slug": "nike",
+      "title": "Nike",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#111111",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "textHex": "#111111",
+      "accentHex": "#ed1aa0"
+    },
+    {
+      "slug": "nintendo-2001",
+      "title": "Nintendo 2001",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#e60012",
+      "backgroundHex": "#7a8aba",
+      "surfaceHex": "#9fbee7",
+      "textHex": "#21242e",
+      "accentHex": "#e60012"
+    },
+    {
+      "slug": "notion",
+      "title": "Notion",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#5645d4",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffe8d4",
+      "textHex": "#005bab",
+      "accentHex": "#0075de"
+    },
+    {
+      "slug": "nuxt",
+      "title": "Nuxt",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#00dc82",
+      "backgroundHex": "#0a0a0a",
+      "surfaceHex": "#0f0f0f",
+      "textHex": "#fb848e",
+      "accentHex": "#00dc82"
+    },
+    {
+      "slug": "nvidia",
+      "title": "Nvidia",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#76b900",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f7f7f7",
+      "textHex": "#000000",
+      "accentHex": "#0046a4"
+    },
+    {
+      "slug": "ollama",
+      "title": "Ollama",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#000000",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#fafafa",
+      "textHex": "#000000",
+      "accentHex": "#000000"
+    },
+    {
+      "slug": "openai",
+      "title": "Openai",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#000000",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "textHex": "#000000",
+      "accentHex": "#ffea8f"
+    },
+    {
+      "slug": "opencode-ai",
+      "title": "Opencode",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#201d1d",
+      "backgroundHex": "#fdfcfc",
+      "surfaceHex": "#f8f7f7",
+      "textHex": "#201d1d",
+      "accentHex": "#007aff"
+    },
+    {
+      "slug": "oracle",
+      "title": "Oracle",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#312d2a",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#fbf9f8",
+      "textHex": "#161513",
+      "accentHex": "#006b8f"
+    },
+    {
+      "slug": "oura",
+      "title": "Oura",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#2a72de",
+      "backgroundHex": "#f7f1e8",
+      "surfaceHex": "#ffffff",
+      "textHex": "#000000",
+      "accentHex": "#2a72de"
+    },
+    {
+      "slug": "palantir",
+      "title": "Palantir",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#1e2124",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f7f7f7",
+      "textHex": "#1e2124",
+      "accentHex": "#2b5945"
+    },
+    {
+      "slug": "paypal",
+      "title": "Paypal",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#000000",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f0f2f9",
+      "textHex": "#000000",
+      "accentHex": "#000000"
+    },
+    {
+      "slug": "perplexity",
+      "title": "Perplexity",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#252525",
+      "backgroundHex": "#fbfbfb",
+      "surfaceHex": "#ffffff",
+      "textHex": "#0b2833",
+      "accentHex": "#016a71"
+    },
+    {
+      "slug": "pinterest",
+      "title": "Pinterest",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#e60023",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#fbfbf9",
+      "textHex": "#000000",
+      "accentHex": "#617bff"
+    },
+    {
+      "slug": "planetscale",
+      "title": "Planetscale",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#f35815",
+      "backgroundHex": "#fafafa",
+      "surfaceHex": "#ffffff",
+      "textHex": "#414141",
+      "accentHex": "#0b6ec5"
+    },
+    {
+      "slug": "playstation",
+      "title": "Playstation",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#0070d1",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f3f3f3",
+      "textHex": "#0064b7",
+      "accentHex": "#0064b7"
+    },
+    {
+      "slug": "posthog",
+      "title": "Posthog",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#f7a501",
+      "backgroundHex": "#eeefe9",
+      "surfaceHex": "#e5e7e0",
+      "textHex": "#23251d",
+      "accentHex": "#1d4ed8"
+    },
+    {
+      "slug": "prisma",
+      "title": "Prisma",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#000000",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f5f5f5",
+      "textHex": "#151515",
+      "accentHex": "#000000"
+    },
+    {
+      "slug": "ramp",
+      "title": "Ramp",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#e4f222",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f4f2f0",
+      "textHex": "#0c0a08",
+      "accentHex": "#e4f222"
+    },
+    {
+      "slug": "raycast",
+      "title": "Raycast",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#ffffff",
+      "backgroundHex": "#07080a",
+      "surfaceHex": "#0d0d0d",
+      "textHex": "#ffffff",
+      "accentHex": "#57c1ff"
+    },
+    {
+      "slug": "renault",
+      "title": "Renault",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#ffed00",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f7f7f7",
+      "textHex": "#000000",
+      "accentHex": "#0000ee"
+    },
+    {
+      "slug": "replicate",
+      "title": "Replicate",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#ea2804",
+      "backgroundHex": "#f9f7f3",
+      "surfaceHex": "#f3f0e8",
+      "textHex": "#202020",
+      "accentHex": "#ea2804"
+    },
+    {
+      "slug": "replit",
+      "title": "Replit",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#ff3c00",
+      "backgroundHex": "#faf6f1",
+      "surfaceHex": "#f6f5f4",
+      "textHex": "#18191b",
+      "accentHex": "#e83600"
+    },
+    {
+      "slug": "resend",
+      "title": "Resend",
+      "themeModes": [
+        "dark",
+        "light"
+      ],
+      "primaryHex": "#fcfdff",
+      "backgroundHex": "#000000",
+      "surfaceHex": "#0a0a0c",
+      "textHex": "#fcfdff",
+      "accentHex": "#ff801f"
+    },
+    {
+      "slug": "retool",
+      "title": "Retool",
+      "themeModes": [
+        "dark",
+        "light"
+      ],
+      "primaryHex": "#e9ebdf",
+      "backgroundHex": "#151515",
+      "surfaceHex": "#242424",
+      "textHex": "#e9ebdf",
+      "accentHex": "#e9ebdf"
+    },
+    {
+      "slug": "revolut",
+      "title": "Revolut",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#494fdf",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f4f4f4",
+      "textHex": "#191c1f",
+      "accentHex": "#00a87e"
+    },
+    {
+      "slug": "runwayml",
+      "title": "Runwayml",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#e9ecf2",
+      "backgroundHex": "#000000",
+      "surfaceHex": "#030303",
+      "textHex": "#767d88",
+      "accentHex": "#e9ecf2"
+    },
+    {
+      "slug": "sanity",
+      "title": "Sanity",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#f36458",
+      "backgroundHex": "#0b0b0b",
+      "surfaceHex": "#212121",
+      "textHex": "#f8fafc",
+      "accentHex": "#f36458"
+    },
+    {
+      "slug": "sap",
+      "title": "Sap",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#0057d2",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "textHex": "#000000",
+      "accentHex": "#0057d2"
+    },
+    {
+      "slug": "sentry",
+      "title": "Sentry",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#c2ef4e",
+      "backgroundHex": "#1f1633",
+      "surfaceHex": "#1f1633",
+      "textHex": "#bdb8c0",
+      "accentHex": "#fa7faa"
+    },
+    {
+      "slug": "shopify",
+      "title": "Shopify",
+      "themeModes": [
+        "dark",
+        "light"
+      ],
+      "primaryHex": "#fbfbf5",
+      "backgroundHex": "#000000",
+      "surfaceHex": "#1e2c31",
+      "textHex": "#ffffff",
+      "accentHex": "#9dabad"
+    },
+    {
+      "slug": "sketch",
+      "title": "Sketch",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#151515",
+      "backgroundHex": "#f5f5f5",
+      "surfaceHex": "#fafafa",
+      "textHex": "#212123",
+      "accentHex": "#151515"
+    },
+    {
+      "slug": "slack",
+      "title": "Slack",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#4a154b",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "textHex": "#1d1d1d",
+      "accentHex": "#1264a3"
+    },
+    {
+      "slug": "snowflake",
+      "title": "Snowflake",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#249edc",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#fbfbfb",
+      "textHex": "#000000",
+      "accentHex": "#249edc"
+    },
+    {
+      "slug": "spacex",
+      "title": "Spacex",
+      "themeModes": [
+        "dark",
+        "light"
+      ],
+      "primaryHex": "#f0f0fa",
+      "backgroundHex": "#000000",
+      "surfaceHex": "#000000",
+      "textHex": "#ffffff",
+      "accentHex": "#0000ee"
+    },
+    {
+      "slug": "spotify",
+      "title": "Spotify",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#1ed760",
+      "backgroundHex": "#121212",
+      "surfaceHex": "#252525",
+      "textHex": "#ffffff",
+      "accentHex": "#1ed760"
+    },
+    {
+      "slug": "squareup",
+      "title": "Squareup",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#006aff",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "textHex": "#1a1a1a",
+      "accentHex": "#c14f70"
+    },
+    {
+      "slug": "starbucks",
+      "title": "Starbucks",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#00754a",
+      "backgroundHex": "#f2f0eb",
+      "surfaceHex": "#f2f0eb",
+      "textHex": "#33433d",
+      "accentHex": "#00754a"
+    },
+    {
+      "slug": "storybook",
+      "title": "Storybook",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#029cfd",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f8fafc",
+      "textHex": "#0d64ca",
+      "accentHex": "#0d64ca"
+    },
+    {
+      "slug": "stripe",
+      "title": "Stripe",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#533afd",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f6f9fc",
+      "textHex": "#0d253d",
+      "accentHex": "#b9b9f9"
+    },
+    {
+      "slug": "suno",
+      "title": "Suno",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#f7f4ef",
+      "backgroundHex": "#101012",
+      "surfaceHex": "#000000",
+      "textHex": "#fd429c",
+      "accentHex": "#fd429c"
+    },
+    {
+      "slug": "supabase",
+      "title": "Supabase",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#3ecf8e",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#fafafa",
+      "textHex": "#171717",
+      "accentHex": "#6b01c2"
+    },
+    {
+      "slug": "superhuman",
+      "title": "Superhuman",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#1b1938",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#fafaf8",
+      "textHex": "#292827",
+      "accentHex": "#1b1938"
+    },
+    {
+      "slug": "svelte",
+      "title": "Svelte",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#d43008",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#fdfdfd",
+      "textHex": "#262626",
+      "accentHex": "#d43008"
+    },
+    {
+      "slug": "tailwindcss",
+      "title": "Tailwindcss",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#000000",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#fafafa",
+      "textHex": "#030712",
+      "accentHex": "#000000"
+    },
+    {
+      "slug": "tesla",
+      "title": "Tesla",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#3e6ae1",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "textHex": "#171a20",
+      "accentHex": "#3e6ae1"
+    },
+    {
+      "slug": "theverge",
+      "title": "Theverge",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#3cffd0",
+      "backgroundHex": "#131313",
+      "surfaceHex": "#2d2d2d",
+      "textHex": "#ffffff",
+      "accentHex": "#3860be"
+    },
+    {
+      "slug": "threads",
+      "title": "Threads",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#000000",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f5f5f5",
+      "textHex": "#002a06",
+      "accentHex": "#0095f6"
+    },
+    {
+      "slug": "todoist",
+      "title": "Todoist",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#e34432",
+      "backgroundHex": "#fefdfc",
+      "surfaceHex": "#ffffff",
+      "textHex": "#0f66ae",
+      "accentHex": "#0f66ae"
+    },
+    {
+      "slug": "together-ai",
+      "title": "Together",
+      "themeModes": [
+        "light",
+        "dark"
+      ],
+      "primaryHex": "#000000",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "textHex": "#000000",
+      "accentHex": "#fc4c02"
+    },
+    {
+      "slug": "uber",
+      "title": "Uber",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#000000",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#efefef",
+      "textHex": "#000000",
+      "accentHex": "#0000ee"
+    },
+    {
+      "slug": "v0",
+      "title": "V0",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#171717",
+      "backgroundHex": "#fafafa",
+      "surfaceHex": "#ffffff",
+      "textHex": "#171717",
+      "accentHex": "#171717"
+    },
+    {
+      "slug": "vercel",
+      "title": "Vercel",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#171717",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#fafafa",
+      "textHex": "#171717",
+      "accentHex": "#0070f3"
+    },
+    {
+      "slug": "vite",
+      "title": "Vite",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#6b1eb9",
+      "backgroundHex": "#16171d",
+      "surfaceHex": "#14121a",
+      "textHex": "#ffffff",
+      "accentHex": "#6b1eb9"
+    },
+    {
+      "slug": "vodafone",
+      "title": "Vodafone",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#e60000",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f2f2f2",
+      "textHex": "#25282b",
+      "accentHex": "#e60000"
+    },
+    {
+      "slug": "voltagent",
+      "title": "Voltagent",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#00d992",
+      "backgroundHex": "#101010",
+      "surfaceHex": "#1a1a1a",
+      "textHex": "#bdbdbd",
+      "accentHex": "#00d992"
+    },
+    {
+      "slug": "warp",
+      "title": "Warp",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#f7f5f0",
+      "backgroundHex": "#2b2622",
+      "surfaceHex": "#383330",
+      "textHex": "#c9c0ad",
+      "accentHex": "#f7f5f0"
+    },
+    {
+      "slug": "webflow",
+      "title": "Webflow",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#080808",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "textHex": "#080808",
+      "accentHex": "#7a3dff"
+    },
+    {
+      "slug": "wired",
+      "title": "Wired",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#000000",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f5f5f5",
+      "textHex": "#000000",
+      "accentHex": "#057dbc"
+    },
+    {
+      "slug": "wise",
+      "title": "Wise",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#9fe870",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#e8ebe6",
+      "textHex": "#0e0f0c",
+      "accentHex": "#ffc091"
+    },
+    {
+      "slug": "x-ai",
+      "title": "XAI Inspired",
+      "themeModes": [
+        "dark"
+      ],
+      "primaryHex": "#ffffff",
+      "backgroundHex": "#0a0a0a",
+      "surfaceHex": "#1a1c20",
+      "textHex": "#dadbdf",
+      "accentHex": "#fafaf7"
+    },
+    {
+      "slug": "ysl",
+      "title": "Ysl",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#000000",
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "textHex": "#000000",
+      "accentHex": "#999999"
+    },
+    {
+      "slug": "zapier",
+      "title": "Zapier",
+      "themeModes": [
+        "light"
+      ],
+      "primaryHex": "#ff4f00",
+      "backgroundHex": "#fffefb",
+      "surfaceHex": "#f8f4f0",
+      "textHex": "#201515",
+      "accentHex": "#ff4f00"
+    }
+  ],
+  "components": [
+    {
+      "id": "ds-1win-card",
+      "slug": "1win",
+      "name": "1win Signature Surface",
+      "sourceTitle": "1win",
+      "category": "fintech",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "An analysis of 1win's design language — a near-black crypto casino and sportsbook built on Inter at heavy weights, where a vivid green actio",
+      "htmlSnippet": "<div style=\"background:#2e3035;color:#f0f2f5;border:1px solid rgba(255,255,255,0.14);border-radius:10px;padding:12px;font-family:Inter\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">1win Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">fintech · dark</div><span style=\"display:inline-block;background:#00b24b;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#00b24b",
+        "--ds-bg": "#141415",
+        "--ds-surface": "#2e3035",
+        "--ds-text": "#f0f2f5",
+        "--ds-font-heading": "Inter"
+      }
+    },
+    {
+      "id": "ds-airbnb-card",
+      "slug": "airbnb",
+      "name": "Airbnb Signature Surface",
+      "sourceTitle": "Airbnb",
+      "category": "consumer",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "Airbnb is the canonical example of a generous, photography-led consumer marketplace. The base canvas is pure white ({colors.canvas} — #fffff",
+      "htmlSnippet": "<div style=\"background:#f7f7f7;color:#222222;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:Airbnb Cereal VF\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Airbnb Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">consumer · light</div><span style=\"display:inline-block;background:#ff385c;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#ff385c",
+        "--ds-bg": "#ffffff",
+        "--ds-surface": "#f7f7f7",
+        "--ds-text": "#222222",
+        "--ds-font-heading": "Airbnb Cereal VF"
+      }
+    },
+    {
+      "id": "ds-airtable-card",
+      "slug": "airtable",
+      "name": "Airtable Signature Surface",
+      "sourceTitle": "Airtable",
+      "category": "saas-workspace",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "A sober, editorial workflow-software interface anchored on white canvas and dark-ink type, where brand voltage comes from full-bleed signatu",
+      "htmlSnippet": "<div style=\"background:#f8fafc;color:#181d26;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:Haas Groot Disp, Haas, sans-serif\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Airtable Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">saas-workspace · light/dark</div><span style=\"display:inline-block;background:#181d26;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#181d26",
+        "--ds-bg": "#ffffff",
+        "--ds-surface": "#f8fafc",
+        "--ds-text": "#181d26",
+        "--ds-font-heading": "Haas Groot Disp, Haas, sans-serif"
+      }
+    },
+    {
+      "id": "ds-algolia-card",
+      "slug": "algolia",
+      "name": "Algolia Signature Surface",
+      "sourceTitle": "Algolia",
+      "category": "devtools",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "An analysis of Algolia's design language — a midnight-navy enterprise SaaS system that alternates deep #000033 bands with pale grey content ",
+      "htmlSnippet": "<div style=\"background:#ffffff;color:#23263b;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:Sora\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Algolia Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">devtools · light</div><span style=\"display:inline-block;background:#1e59ff;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#1e59ff",
+        "--ds-bg": "#f6f6f6",
+        "--ds-surface": "#ffffff",
+        "--ds-text": "#23263b",
+        "--ds-font-heading": "Sora"
+      }
+    },
+    {
+      "id": "ds-aljazeera-card",
+      "slug": "aljazeera",
+      "name": "Aljazeera Signature Surface",
+      "sourceTitle": "Aljazeera",
+      "category": "editorial",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "An analysis of Al Jazeera's design language — a hard-news editorial system built on flat white paper and dense Roboto headline stacks, signe",
+      "htmlSnippet": "<div style=\"background:#ffffff;color:#000000;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:Roboto\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Aljazeera Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">editorial · light</div><span style=\"display:inline-block;background:#fa9000;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#fa9000",
+        "--ds-bg": "#ffffff",
+        "--ds-surface": "#ffffff",
+        "--ds-text": "#000000",
+        "--ds-font-heading": "Roboto"
+      }
+    },
+    {
+      "id": "ds-anthropic-card",
+      "slug": "anthropic",
+      "name": "Anthropic Signature Surface",
+      "sourceTitle": "Anthropic",
+      "category": "ai",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "An analysis of Anthropic's design language — a quiet, editorial research-lab site on warm ivory paper, where a sans-bold lead phrase runs st",
+      "htmlSnippet": "<div style=\"background:#f5f4ed;color:#141413;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:Anthropic Serif\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Anthropic Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">ai · light/dark</div><span style=\"display:inline-block;background:#141413;color:#faf9f5;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#141413",
+        "--ds-bg": "#faf9f5",
+        "--ds-surface": "#f5f4ed",
+        "--ds-text": "#141413",
+        "--ds-font-heading": "Anthropic Serif"
+      }
+    },
+    {
+      "id": "ds-apple-card",
+      "slug": "apple",
+      "name": "Apple Signature Surface",
+      "sourceTitle": "Apple",
+      "category": "consumer",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "Apple's web presence is a masterclass in reverent product photography framed by near-invisible UI. Every page is a stack of edge-to-edge pro",
+      "htmlSnippet": "<div style=\"background:#fafafc;color:#1d1d1f;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:SF Pro Display, system-ui, -apple-system, sans-serif\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Apple Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">consumer · light</div><span style=\"display:inline-block;background:#0066cc;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#0066cc",
+        "--ds-bg": "#ffffff",
+        "--ds-surface": "#fafafc",
+        "--ds-text": "#1d1d1f",
+        "--ds-font-heading": "SF Pro Display, system-ui, -apple-system, sans-serif"
+      }
+    },
+    {
+      "id": "ds-arc-card",
+      "slug": "arc",
+      "name": "Arc Signature Surface",
+      "sourceTitle": "Arc",
+      "category": "editorial",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "An analysis of Arc's design language — a single-page farewell letter that opens on a near-black band of handwritten signatures, tears along ",
+      "htmlSnippet": "<div style=\"background:#f7f7f7;color:#000000;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:Exposure VAR\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Arc Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">editorial · light</div><span style=\"display:inline-block;background:#0b0b0b;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#0b0b0b",
+        "--ds-bg": "#ffffff",
+        "--ds-surface": "#f7f7f7",
+        "--ds-text": "#000000",
+        "--ds-font-heading": "Exposure VAR"
+      }
+    },
+    {
+      "id": "ds-basecamp-card",
+      "slug": "basecamp",
+      "name": "Basecamp Signature Surface",
+      "sourceTitle": "Basecamp",
+      "category": "saas-workspace",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "An analysis of Basecamp's design language — a plain-spoken, document-like marketing system built on a rotating pastel canvas, a single blue ",
+      "htmlSnippet": "<div style=\"background:#ffffff;color:#29353c;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:Graphik\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Basecamp Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">saas-workspace · light</div><span style=\"display:inline-block;background:#2377d2;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#2377d2",
+        "--ds-bg": "#f5faf6",
+        "--ds-surface": "#ffffff",
+        "--ds-text": "#29353c",
+        "--ds-font-heading": "Graphik"
+      }
+    },
+    {
+      "id": "ds-binance-card",
+      "slug": "binance",
+      "name": "Binance Signature Surface",
+      "sourceTitle": "Binance",
+      "category": "fintech",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "Binance reads like a financial trading platform that wants to feel both authoritative and energetic. The base atmosphere is deep near-black ",
+      "htmlSnippet": "<div style=\"background:#1e2329;color:#ffffff;border:1px solid rgba(255,255,255,0.14);border-radius:10px;padding:12px;font-family:BinanceNova, sans-serif\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Binance Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">fintech · dark/light</div><span style=\"display:inline-block;background:#fcd535;color:#181a20;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#fcd535",
+        "--ds-bg": "#0b0e11",
+        "--ds-surface": "#1e2329",
+        "--ds-text": "#ffffff",
+        "--ds-font-heading": "BinanceNova, sans-serif"
+      }
+    },
+    {
+      "id": "ds-bitbucket-card",
+      "slug": "bitbucket",
+      "name": "Bitbucket Signature Surface",
+      "sourceTitle": "Bitbucket",
+      "category": "devtools",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "An analysis of Bitbucket's design language — Atlassian's code-hosting product told on a bright white canvas in one saturated blue, with soft",
+      "htmlSnippet": "<div style=\"background:#e9f2fe;color:#101214;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:Charlie Display\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Bitbucket Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">devtools · light</div><span style=\"display:inline-block;background:#1868db;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#1868db",
+        "--ds-bg": "#ffffff",
+        "--ds-surface": "#e9f2fe",
+        "--ds-text": "#101214",
+        "--ds-font-heading": "Charlie Display"
+      }
+    },
+    {
+      "id": "ds-bmw-m-card",
+      "slug": "bmw-m",
+      "name": "Bmw M Signature Surface",
+      "sourceTitle": "Bmw M",
+      "category": "automotive-hardware",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "A motorsport-engineering interface anchored on a near-black canvas with white BMW Type Next Latin display headlines in confident UPPERCASE.",
+      "htmlSnippet": "<div style=\"background:#1a1a1a;color:#ffffff;border:1px solid rgba(255,255,255,0.14);border-radius:10px;padding:12px;font-family:BMWTypeNextLatin, sans-serif\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Bmw M Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">automotive-hardware · dark</div><span style=\"display:inline-block;background:#ffffff;color:#000000;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#ffffff",
+        "--ds-bg": "#000000",
+        "--ds-surface": "#1a1a1a",
+        "--ds-text": "#ffffff",
+        "--ds-font-heading": "BMWTypeNextLatin, sans-serif"
+      }
+    },
+    {
+      "id": "ds-bmw-card",
+      "slug": "bmw",
+      "name": "Bmw Signature Surface",
+      "sourceTitle": "Bmw",
+      "category": "automotive-hardware",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "BMW's corporate site carries a far more measured, corporate-automotive interface than its motorsport-bombastic cousin BMW M. The atmosphere ",
+      "htmlSnippet": "<div style=\"background:#f7f7f7;color:#262626;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:Inter, system-ui, sans-serif\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Bmw Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">automotive-hardware · light/dark</div><span style=\"display:inline-block;background:#1c69d4;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#1c69d4",
+        "--ds-bg": "#ffffff",
+        "--ds-surface": "#f7f7f7",
+        "--ds-text": "#262626",
+        "--ds-font-heading": "Inter, system-ui, sans-serif"
+      }
+    },
+    {
+      "id": "ds-bugatti-card",
+      "slug": "bugatti",
+      "name": "Bugatti Signature Surface",
+      "sourceTitle": "Bugatti",
+      "category": "automotive-hardware",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "An austere luxury-automotive interface that uses near-pure black canvas, white uppercase letterspaced display, and full-bleed automotive pho",
+      "htmlSnippet": "<div style=\"background:#0d0d0d;color:#ffffff;border:1px solid rgba(255,255,255,0.14);border-radius:10px;padding:12px;font-family:Bugatti Display, sans-serif\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Bugatti Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">automotive-hardware · dark</div><span style=\"display:inline-block;background:#ffffff;color:#000000;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#ffffff",
+        "--ds-bg": "#000000",
+        "--ds-surface": "#0d0d0d",
+        "--ds-text": "#ffffff",
+        "--ds-font-heading": "Bugatti Display, sans-serif"
+      }
+    },
+    {
+      "id": "ds-cal-card",
+      "slug": "cal",
+      "name": "Cal Signature Surface",
+      "sourceTitle": "Cal",
+      "category": "saas-workspace",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "A clean, calendar-software-first interface anchored on white canvas with black primary CTAs and custom Cal Sans display typography. The syst",
+      "htmlSnippet": "<div style=\"background:#f8f9fa;color:#111111;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:Cal Sans, Inter, sans-serif\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Cal Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">saas-workspace · light/dark</div><span style=\"display:inline-block;background:#111111;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#111111",
+        "--ds-bg": "#ffffff",
+        "--ds-surface": "#f8f9fa",
+        "--ds-text": "#111111",
+        "--ds-font-heading": "Cal Sans, Inter, sans-serif"
+      }
+    },
+    {
+      "id": "ds-character-card",
+      "slug": "character",
+      "name": "Character Signature Surface",
+      "sourceTitle": "Character",
+      "category": "ai",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "An analysis of Character.AI's design language — a quiet zinc-grey product shell where a single near-black pill carries every call to action,",
+      "htmlSnippet": "<div style=\"background:#f8f8f8;color:#26272b;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:atHauss\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Character Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">ai · light</div><span style=\"display:inline-block;background:#202024;color:#fafafa;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#202024",
+        "--ds-bg": "#f4f4f5",
+        "--ds-surface": "#f8f8f8",
+        "--ds-text": "#26272b",
+        "--ds-font-heading": "atHauss"
+      }
+    },
+    {
+      "id": "ds-chase-card",
+      "slug": "chase",
+      "name": "Chase Signature Surface",
+      "sourceTitle": "Chase",
+      "category": "fintech",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "An inspired interpretation of Chase's design language — a high-trust consumer-banking system built on a single saturated Chase Blue, a delib",
+      "htmlSnippet": "<div style=\"background:#ffffff;color:#101820;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:Open Sans\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Chase Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">fintech · light</div><span style=\"display:inline-block;background:#0060f0;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#0060f0",
+        "--ds-bg": "#ffffff",
+        "--ds-surface": "#ffffff",
+        "--ds-text": "#101820",
+        "--ds-font-heading": "Open Sans"
+      }
+    },
+    {
+      "id": "ds-circleci-card",
+      "slug": "circleci",
+      "name": "Circleci Signature Surface",
+      "sourceTitle": "Circleci",
+      "category": "devtools",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "An analysis of CircleCI's design language — a cool-grey developer-platform system that alternates pale #f4f6f9 bands with deep navy panels, ",
+      "htmlSnippet": "<div style=\"background:#ffffff;color:#161616;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:Inter\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Circleci Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">devtools · light</div><span style=\"display:inline-block;background:#00db75;color:#005700;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#00db75",
+        "--ds-bg": "#f4f6f9",
+        "--ds-surface": "#ffffff",
+        "--ds-text": "#161616",
+        "--ds-font-heading": "Inter"
+      }
+    },
+    {
+      "id": "ds-claude-card",
+      "slug": "claude",
+      "name": "Claude Signature Surface",
+      "sourceTitle": "Claude",
+      "category": "ai",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "A warm-canvas editorial interface for Anthropic's Claude product. The system anchors on a tinted cream canvas with serif display headlines, ",
+      "htmlSnippet": "<div style=\"background:#f5f0e8;color:#141413;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:Copernicus, Tiempos Headline, serif\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Claude Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">ai · light/dark</div><span style=\"display:inline-block;background:#cc785c;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#cc785c",
+        "--ds-bg": "#faf9f5",
+        "--ds-surface": "#f5f0e8",
+        "--ds-text": "#141413",
+        "--ds-font-heading": "Copernicus, Tiempos Headline, serif"
+      }
+    },
+    {
+      "id": "ds-clay-card",
+      "slug": "clay",
+      "name": "Clay Signature Surface",
+      "sourceTitle": "Clay",
+      "category": "ai",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "A vibrant claymation-meets-data interface for Clay.com (GTM data-orchestration platform). Anchors on white canvas with dark-navy primary CTA",
+      "htmlSnippet": "<div style=\"background:#faf5e8;color:#0a0a0a;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:Plain Black, Inter, sans-serif\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Clay Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">ai · light/dark</div><span style=\"display:inline-block;background:#0a0a0a;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#0a0a0a",
+        "--ds-bg": "#fffaf0",
+        "--ds-surface": "#faf5e8",
+        "--ds-text": "#0a0a0a",
+        "--ds-font-heading": "Plain Black, Inter, sans-serif"
+      }
+    },
+    {
+      "id": "ds-clickhouse-card",
+      "slug": "clickhouse",
+      "name": "Clickhouse Signature Surface",
+      "sourceTitle": "Clickhouse",
+      "category": "devtools",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "A high-performance database interface anchored on near-pure black canvas with electric yellow as the brand voltage. White typography in conf",
+      "htmlSnippet": "<div style=\"background:#121212;color:#ffffff;border:1px solid rgba(255,255,255,0.14);border-radius:10px;padding:12px;font-family:Inter, sans-serif\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Clickhouse Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">devtools · dark</div><span style=\"display:inline-block;background:#faff69;color:#0a0a0a;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#faff69",
+        "--ds-bg": "#0a0a0a",
+        "--ds-surface": "#121212",
+        "--ds-text": "#ffffff",
+        "--ds-font-heading": "Inter, sans-serif"
+      }
+    },
+    {
+      "id": "ds-cohere-card",
+      "slug": "cohere",
+      "name": "Cohere Signature Surface",
+      "sourceTitle": "Cohere",
+      "category": "ai",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "Cohere's 2026 web system is a controlled enterprise AI interface built from stark white editorial space, deep green-black product bands, sof",
+      "htmlSnippet": "<div style=\"background:#ffffff;color:#212121;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:CohereText\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Cohere Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">ai · light</div><span style=\"display:inline-block;background:#17171c;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#17171c",
+        "--ds-bg": "#ffffff",
+        "--ds-surface": "#ffffff",
+        "--ds-text": "#212121",
+        "--ds-font-heading": "CohereText"
+      }
+    },
+    {
+      "id": "ds-coinbase-card",
+      "slug": "coinbase",
+      "name": "Coinbase Signature Surface",
+      "sourceTitle": "Coinbase",
+      "category": "fintech",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "Coinbase reads like an institutional financial brand that happens to trade crypto — the marketing surfaces are quiet, white-canvas, editoria",
+      "htmlSnippet": "<div style=\"background:#f7f7f7;color:#0a0b0d;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:Inter, system-ui, sans-serif\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Coinbase Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">fintech · light/dark</div><span style=\"display:inline-block;background:#0052ff;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#0052ff",
+        "--ds-bg": "#ffffff",
+        "--ds-surface": "#f7f7f7",
+        "--ds-text": "#0a0b0d",
+        "--ds-font-heading": "Inter, system-ui, sans-serif"
+      }
+    },
+    {
+      "id": "ds-composio-card",
+      "slug": "composio",
+      "name": "Composio Signature Surface",
+      "sourceTitle": "Composio",
+      "category": "devtools",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "Composio's marketing site reads like a serious developer-infrastructure brand — closer to Vercel or Stripe Docs in atmosphere than to a typi",
+      "htmlSnippet": "<div style=\"background:#181818;color:#ffffff;border:1px solid rgba(255,255,255,0.14);border-radius:10px;padding:12px;font-family:Inter, system-ui, sans-serif\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Composio Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">devtools · dark</div><span style=\"display:inline-block;background:#0007cd;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#0007cd",
+        "--ds-bg": "#0f0f0f",
+        "--ds-surface": "#181818",
+        "--ds-text": "#ffffff",
+        "--ds-font-heading": "Inter, system-ui, sans-serif"
+      }
+    },
+    {
+      "id": "ds-cursor-card",
+      "slug": "cursor",
+      "name": "Cursor Signature Surface",
+      "sourceTitle": "Cursor",
+      "category": "ai",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "Cursor's marketing site reads as a quietly-confident developer brand that believes in editorial calm over IDE-darkness. The base canvas is w",
+      "htmlSnippet": "<div style=\"background:#fafaf7;color:#26251e;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:Inter, system-ui, sans-serif\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Cursor Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">ai · light</div><span style=\"display:inline-block;background:#f54e00;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#f54e00",
+        "--ds-bg": "#f7f7f4",
+        "--ds-surface": "#fafaf7",
+        "--ds-text": "#26251e",
+        "--ds-font-heading": "Inter, system-ui, sans-serif"
+      }
+    },
+    {
+      "id": "ds-databricks-card",
+      "slug": "databricks",
+      "name": "Databricks Signature Surface",
+      "sourceTitle": "Databricks",
+      "category": "devtools",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "An analysis of Databricks's design language — an enterprise data platform site that alternates white and warm-stone bands with deep navy-tea",
+      "htmlSnippet": "<div style=\"background:#f9f7f4;color:#016bc1;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:DM Sans\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Databricks Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">devtools · light</div><span style=\"display:inline-block;background:#eb1600;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#eb1600",
+        "--ds-bg": "#ffffff",
+        "--ds-surface": "#f9f7f4",
+        "--ds-text": "#016bc1",
+        "--ds-font-heading": "DM Sans"
+      }
+    },
+    {
+      "id": "ds-deepseek-card",
+      "slug": "deepseek",
+      "name": "Deepseek Signature Surface",
+      "sourceTitle": "Deepseek",
+      "category": "ai",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "An analysis of DeepSeek's design language — a quiet research-lab front door built around one glass prompt box floating in a pale blue sky, t",
+      "htmlSnippet": "<div style=\"background:#ffffff;color:#1e232c;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:Montserrat\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Deepseek Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">ai · light</div><span style=\"display:inline-block;background:#4176e6;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#4176e6",
+        "--ds-bg": "#f9f8f8",
+        "--ds-surface": "#ffffff",
+        "--ds-text": "#1e232c",
+        "--ds-font-heading": "Montserrat"
+      }
+    },
+    {
+      "id": "ds-dell-1996-card",
+      "slug": "dell-1996",
+      "name": "Dell 1996 Signature Surface",
+      "sourceTitle": "Dell 1996",
+      "category": "ai",
+      "patternKind": "card-and-cta",
+      "enforcement": "reference",
+      "rationale": "An inspired interpretation of Dell.com's 1996 design language — a catalog-era enterprise web design built around a literal black page frame,",
+      "htmlSnippet": "<div style=\"background:#ffffff;color:#000000;border:1px solid rgba(15,23,42,0.12);border-radius:10px;padding:12px;font-family:Arial Black\"><div style=\"font-size:12px;font-weight:600;margin-bottom:4px\">Dell 1996 Pattern</div><div style=\"font-size:11px;opacity:0.78;margin-bottom:8px\">ai · light</div><span style=\"display:inline-block;background:#e91d2a;color:#ffffff;font-size:10.5px;font-weight:600;padding:4px 10px;border-radius:6px\">Primary Action</span></div>",
+      "cssTokens": {
+        "--ds-primary": "#e91d2a",
+        "--ds-bg": "#ffffff",
+        "--ds-surface": "#ffffff",
+        "--ds-text": "#000000",
+        "--ds-font-heading": "Arial Black"
+      }
+    }
+  ],
+  "qcPrinciples": [
+    {
+      "slug": "1win",
+      "title": "1win",
+      "dos": [
+        "Reserve {colors.primary} (green) for primary actions — Registration, confirm, place-bet — and {colors.secondary} (blue) for secondary actions, links, and live/betting highlights.",
+        "Build depth with the surface ladder ({colors.canvas} → {colors.surface}) plus a faint {colors.hairline} edge; avoid heavy shadows.",
+        "Set every label in Inter 600+ ({typography.body} / {typography.caption}); use the 800 weight for headlines and bonus figures.",
+        "Let game and promo artwork supply the color — keep the surrounding chrome monochrome dark."
+      ],
+      "donts": [
+        "Don't promote game-tile or bonus-banner gradient colors (the purples, reds, violets, ambers) into the UI palette — they are content, not chrome.",
+        "Don't add a third structural accent; the system is green + blue only.",
+        "Don't use pure-regular weights — there is no Inter 400 here; body copy is semibold.",
+        "Don't pad game tiles — artwork is full-bleed inside {rounded.card} corners."
+      ],
+      "layoutRules": [
+        "Base unit: 8px.",
+        "Tokens (front matter): {spacing.xxs} 2px · {spacing.xs} 4px · {spacing.sm} 8px · {spacing.md} 12px · {spacing.lg} 16px · {spacing.xl} 20px · {spacing.xxl} 24px · {spacing.xxxl}…",
+        "Controls run tight — {spacing.sm}×{spacing.md} (8×12px) is the recurring button padding; cards and panels use {spacing.lg}–{spacing.xxl} (16–24px) interiors."
+      ]
+    },
+    {
+      "slug": "airbnb",
+      "title": "Airbnb",
+      "dos": [
+        "Preserve visual hierarchy and primary accent restraint."
+      ],
+      "donts": [
+        "Avoid ungrounded saturated gradients, decorative box shadows, or low-contrast body copy."
+      ],
+      "layoutRules": [
+        "Base unit:: 4px (with 2px micro-step).",
+        "Tokens:: {spacing.xxs} 2px · {spacing.xs} 4px · {spacing.sm} 8px · {spacing.md} 12px · {spacing.base} 16px · {spacing.lg} 24px · {spacing.xl} 32px · {spacing.xxl} 48px ·…",
+        "Section padding (vertical):: {spacing.section} (64px) for major page bands; tighter than typical SaaS marketing (80–96px) because marketplace pages need higher card density per…",
+        "Card internal padding:: {spacing.lg} (24px) for {component.host-card} and {component.reservation-card}; {spacing.base} (16px) for property-card meta block;"
+      ]
+    },
+    {
+      "slug": "airtable",
+      "title": "Airtable",
+      "dos": [
+        "Keep {component.button-primary} near-black. The brand's primary CTA is {colors.primary}, not the link blue. Mixing them up turns a confident hero into a confused one.",
+        "Reserve {component.button-primary} for one primary action per viewport. The system is designed for scarcity at the brand-action layer.",
+        "Use {component.button-secondary} (white with hairline outline) as the natural pair with {component.button-primary}. The two together form Airtable's signature button row.",
+        "Trust whitespace as the hero atmosphere. Hero bands are intentionally calm — no gradient, no mesh, no atmospheric backdrop. Going against this reads as off-brand."
+      ],
+      "donts": [
+        "Don't make {colors.link} (#1b61c9) the primary button color. It is the link color. The primary button is {colors.primary} (#181d26, near-black).",
+        "Don't add a gradient backdrop to the hero. Airtable's hero is white, full stop. Mesh, aurora, spotlight gradients all read as \"another SaaS template\" — not Airtable.",
+        "Don't bold display-weight type. {typography.display-xl} and {typography.display-lg} are intentionally weight 400 / 500 — going to 700 reads as marketing-page-template.",
+        "Don't use {rounded.pill} outside the pricing surface. It's a sub-system signal, not a general radius option."
+      ],
+      "layoutRules": [
+        "Base unit:: 4px (all spacing snaps to 4-multiples).",
+        "Tokens:: {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.md} 16px · {spacing.lg} 24px · {spacing.xl} 32px · {spacing.xxl} 48px · {spacing.section} 96px.",
+        "Section padding (vertical):: {spacing.section} (96px) is the universal vertical rhythm constant — every major editorial band on every page uses 96px top + 96px bottom internal…",
+        "Card internal padding:: {spacing.xl} (32px) for tabbed feature cards and pricing tier cards; {spacing.xxl} (48px) inside signature coral / forest / dark cards;"
+      ]
+    },
+    {
+      "slug": "algolia",
+      "title": "Algolia",
+      "dos": [
+        "Bracket pages with {colors.midnight}: nav-bar-dark on top, footer below.",
+        "Use button-primary for the single most important action per band.",
+        "Pair a filled CTA with button-outline-dark or button-white, never two gradients.",
+        "Set headlines in Sora bold with the negative tracking of {typography.display} and {typography.heading-md}."
+      ],
+      "donts": [
+        "Don't fill secondary buttons with blue; they stay outlined.",
+        "Don't make CTAs pills; {rounded.full} is for search-pill and range tracks.",
+        "Don't put shadows on content cards except the highlighted solution-card.",
+        "Don't use {colors.accent-blue} for buttons; it is a title color."
+      ],
+      "layoutRules": [
+        "Maintain rhythmic spacing and clean measure"
+      ]
+    },
+    {
+      "slug": "aljazeera",
+      "title": "Aljazeera",
+      "dos": [
+        "Keep {colors.primary} to identity duty — the logo block and the eyebrow bar — and let black pills carry every action.",
+        "Reserve {colors.live-red} strictly for live/breaking state: badges, bands, timeline dots.",
+        "Open every editorial section with the section-eyebrow-lockup (orange bar + 300-weight uppercase label).",
+        "Keep the news surface flat: hairline rules and weight contrast, never shadows or tonal cards."
+      ],
+      "donts": [
+        "Don't fill buttons or links with {colors.primary} — orange interaction chrome breaks the marker-pen rule.",
+        "Don't use {colors.live-red} decoratively; if it isn't live coverage, it isn't red.",
+        "Don't add shadows, gradients, or card fills to news grids — density and rules are the aesthetic.",
+        "Don't round article photography; square crops are part of the wire-service voice."
+      ],
+      "layoutRules": [
+        "Base unit: 8px with tight 2/4px steps for chrome and metadata.",
+        "Tokens (front matter): {spacing.xxs} 2px · {spacing.xs} 4px · {spacing.sm} 8px · {spacing.md} 12px · {spacing.lg} 16px · {spacing.xl} 20px · {spacing.xxl} 24px · {spacing.huge}…",
+        "News density keeps gaps small — {spacing.sm}-{spacing.lg} between cards; the newsletter card pads at {spacing.xl}; network sections breathe at {spacing.xxl}+.",
+        "The front page runs a packed 1100px multi-column news grid: lead story + secondary column + rail, then full-width bands (video carousel, features, galleries)."
+      ]
+    },
+    {
+      "slug": "anthropic",
+      "title": "Anthropic",
+      "dos": [
+        "Keep the page on {colors.canvas} ivory and group content with {colors.surface-card} fills or {colors.hairline} rules, never shadows.",
+        "Open statements with a short {typography.statement-sans} phrase and continue in {typography.statement-serif} at the same size.",
+        "Set long reading copy in {typography.body-serif} and interface text in the sans.",
+        "Use button-primary once per view for the main action; pair it with button-secondary."
+      ],
+      "donts": [
+        "Don't introduce a brand hue for buttons or links; color belongs to the collage art.",
+        "Don't use the serif for buttons, pills, tabs or metadata.",
+        "Don't round cards beyond {rounded.xl} or images beyond {rounded.xs}.",
+        "Don't box list items; release-row, team-card and footer-accordion-row are separated by top rules only."
+      ],
+      "layoutRules": [
+        "Maintain rhythmic spacing and clean measure"
+      ]
+    },
+    {
+      "slug": "apple",
+      "title": "Apple",
+      "dos": [
+        "Use {colors.primary} (Action Blue #0066cc) for every interactive element — links, pill CTAs, focus signals — and nothing else. The single accent is non-negotiable.",
+        "Set headlines in {typography.hero-display} or {typography.display-lg} with negative letter-spacing (-0.28 → -0.374px) to get the signature \"Apple tight\" cadence.",
+        "Run body copy at {typography.body} (17px / 400 / 1.47 / -0.374px) — not 16px. The extra pixel defines the brand's reading pace.",
+        "Alternate {component.product-tile-light} (or parchment) and {component.product-tile-dark} for full-bleed section rhythm. The color change IS the divider."
+      ],
+      "donts": [
+        "Don't introduce a second accent color; every \"click me\" signal is {colors.primary} (Action Blue).",
+        "Don't add shadows to cards, buttons, or text — shadow is reserved for product imagery.",
+        "Don't use gradients as decorative backgrounds; atmosphere comes from photography.",
+        "Don't set body copy at weight 500 — Apple's ladder is 300 / 400 / 600 / 700, with 500 deliberately absent. Body is always 400; strong inline is 600; display is 600."
+      ],
+      "layoutRules": [
+        "Base unit:: 8px. Sub-base values (2, 4, 5, 6, 7) are used for tight typographic adjustments; structural layout snaps to 8/12/16/20/24.",
+        "Tokens:: {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.md} 17px · {spacing.lg} 24px · {spacing.xl} 32px · {spacing.xxl} 48px · {spacing.section} 80px.",
+        "Section vertical padding:: {spacing.section} (80px) inside a product tile; tiles stack edge-to-edge with 0 gap (the color change provides the break).",
+        "Card padding:: {spacing.lg} (24px) inside utility grid cards."
+      ]
+    },
+    {
+      "slug": "arc",
+      "title": "Arc",
+      "dos": [
+        "Set headings in Exposure at 600 with tight tracking, in {colors.ink-soft}.",
+        "Keep copy in ABC Oracle at 350; use 400 only for inline emphasis.",
+        "Put supporting text in {colors.ink-muted} and quieter labels in {colors.ink-subtle}.",
+        "Mark selection with the {colors.primary} capsule inside a pale {rounded.full} track."
+      ],
+      "donts": [
+        "Don't introduce a brand hue: chrome is black, white and grey.",
+        "Don't fill the main action; it is white with a 1px black ring.",
+        "Don't bold copy or set sentences in the mono face.",
+        "Don't box feature cells; only questions get rules."
+      ],
+      "layoutRules": [
+        "Tokens: {spacing.xxs} 4px · {spacing.xs} 9px · {spacing.sm} 16px · {spacing.md} 24px · {spacing.lg} 32px · {spacing.xl} 72px · {spacing.xxl} 100px · {spacing.section} 116px ·…",
+        "Small steps live inside controls (4px track padding, 9 by 16px tabs, 24px button sides); large steps open sections (116px above timeline and features, 150px above questions, 100px…"
+      ]
+    },
+    {
+      "slug": "basecamp",
+      "title": "Basecamp",
+      "dos": [
+        "Reserve {colors.primary} for actions. Every button, link, and CTA surface uses it; nothing decorative should.",
+        "Spend {colors.highlight} on the customer's words, not your own. The marker exists to emphasise quoted sentiment.",
+        "Express radius in em (0.75em and its fractions) so corners scale with type, matching {rounded.sm} through {rounded.xxxl} automatically.",
+        "Use {spacing.xxl} as the page gutter on every page — it is the one constant holding the layouts together."
+      ],
+      "donts": [
+        "Don't introduce a second accent hue. {colors.orange}, {colors.red} and {colors.green} are single-purpose signals, not a secondary palette.",
+        "Don't paint {colors.green} onto a button or heading — it means \"operational status\" and nothing else.",
+        "Don't round {highlight-mark}. A radius turns a marker stroke into a chip and loses the hand-annotated quality.",
+        "Don't give {testimonial-cell} a background, border, or shadow. The quotes are meant to sit directly on the page."
+      ],
+      "layoutRules": [
+        "Base unit: the scale is em-relative, anchored to the fluid root size. At a 1440px viewport the resolved steps are:",
+        "Tokens: {spacing.xs} 9.14px · {spacing.sm} 12.19px · {spacing.md} 15.24px · {spacing.neutral} 22.86px · {spacing.lg} 30.48px · {spacing.xl} 45.71px · {spacing.xxl} 91.43px ·…",
+        "Universal rhythm constant: {spacing.xxl} (91.43px, exactly 6em) is the page gutter on every page analysed.",
+        "Card interiors: run much tighter: {quote-card} at 36.5714px, {cta-panel} at 25.71px, {plan-row} at 15.2381px with a 40.7619px left inset to clear the radio control."
+      ]
+    },
+    {
+      "slug": "binance",
+      "title": "Binance",
+      "dos": [
+        "Reserve {colors.primary} (Binance Yellow) for primary actions, brand-claim headlines, and the wordmark.",
+        "Keep {component.button-primary} (yellow with black text) as the universal primary CTA across both dark and light modes.",
+        "Use {component.button-trading-up} (green) and {component.button-trading-down} (red) only for explicit Buy/Sell or Long/Short actions.",
+        "Use BinancePlex for every number. Prices, volumes, percentages, stat counters — all BinancePlex. Mixing BinanceNova into a number ticker breaks the trading-platform character."
+      ],
+      "donts": [
+        "Don't introduce a second brand color. The system has exactly one accent ({colors.primary}) and any expansion dilutes the brand identity.",
+        "Don't use yellow for body text or large surface fills. It is for focal-point CTAs and headlines only.",
+        "Don't use {colors.trading-up} / {colors.trading-down} as background fills on cards. They are price-direction signals, expressed as text color or small badge fill — never as a card…",
+        "Don't soften display weight. {typography.hero-display} and {typography.display-lg} are intentionally weight 700 — going to 400 reads as design-portfolio, not trading platform."
+      ],
+      "layoutRules": [
+        "Base unit:: 4px.",
+        "Tokens:: {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.md} 16px · {spacing.lg} 24px · {spacing.xl} 32px · {spacing.xxl} 48px · {spacing.section} 80px.",
+        "Section padding (vertical):: {spacing.section} (80px) — slightly tighter than airy marketing sites (96px) because Binance pages mix marketing bands with dense product surfaces…",
+        "Card internal padding:: {spacing.lg} (24px) for content cards and markets tables; {spacing.xl} (32px) for QR-promo cards and CTA bands;"
+      ]
+    },
+    {
+      "slug": "bitbucket",
+      "title": "Bitbucket",
+      "dos": [
+        "Keep {colors.primary} as the only saturated interface color; let it fill button-primary-nav, button-primary-hero and the blue bands.",
+        "Use {rounded.full} pills for every marketing button and {rounded.lg} for every bordered card.",
+        "Pair a primary pill with a link-arrow, never with a second filled button.",
+        "Cut one edge of band-blue-angled, band-lime and band-dark-angled on a diagonal to break the stack of rectangles."
+      ],
+      "donts": [
+        "Don't put shadows on resource-card or pricing-tier; only pipe-card and the header lift off the page.",
+        "Don't use square or 4px corners on marketing CTAs; {rounded.sm} belongs to inputs, chips and button-subscribe.",
+        "Don't promote slab colors (lime green, orange, purple) from screenshots and logo flags into buttons or text.",
+        "Don't set body copy in pure black; use {colors.ink-body} and keep {colors.ink} for headings."
+      ],
+      "layoutRules": [
+        "Maintain rhythmic spacing and clean measure"
+      ]
+    },
+    {
+      "slug": "bmw-m",
+      "title": "Bmw M",
+      "dos": [
+        "Anchor every page with full-bleed automotive photography. The cars are the brand voltage; chrome backs off.",
+        "Use UPPERCASE display headlines in {typography.display-xl} or {typography.display-lg}. Sentence-case display reads as off-brand.",
+        "Pair heavy display (700) with light body (300). The weight contrast is the editorial signature.",
+        "Reserve the M tricolor stripe for brand-identity moments — wordmark accents, motorsport chrome, model badges. Never as a button fill or surface."
+      ],
+      "donts": [
+        "Don't introduce a brand color outside the M tricolor ({colors.m-blue-light} / {colors.m-blue-dark} / {colors.m-red}) and the heritage {colors.bmw-blue}.",
+        "Don't bold body type. Body stays at 300 (Light) — bumping to 400 or 500 makes the page feel marketing-bombastic instead of European-engineered.",
+        "Don't use rounded buttons. The rectangular silhouette IS the brand. Rounded corners read as consumer-tech, not motorsport.",
+        "Don't put gradient backdrops behind hero type. The hero IS the photography — the page floor stays pure black, and the photo provides the depth."
+      ],
+      "layoutRules": [
+        "Base unit:: 4px.",
+        "Tokens:: {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.md} 16px · {spacing.lg} 24px · {spacing.xl} 40px · {spacing.xxl} 64px · {spacing.section} 96px.",
+        "Section padding (vertical):: {spacing.section} (96px) between major editorial bands.",
+        "Hero photo bands:: {spacing.xxl} (64px) internal vertical padding around the hero h1 + sub-headline pair."
+      ]
+    },
+    {
+      "slug": "bmw",
+      "title": "Bmw",
+      "dos": [
+        "Sit every page on {colors.canvas} (pure white); reserve {colors.surface-dark} for hero bands only.",
+        "Pair primary CTAs with {colors.primary} (BMW Blue) + {colors.on-primary} white text + {rounded.none} 0px corners — the corporate signature.",
+        "Set display headlines in BMW Type Next Latin 700 and body in Light 300. The contrast is non-negotiable.",
+        "Use UPPERCASE letter-spaced links like \"LEARN MORE\" as inline CTAs."
+      ],
+      "donts": [
+        "Don't add a brand color other than blue — BMW Blue is the only primary action color.",
+        "Don't use pill or rounded buttons — {rounded.none} (0px) rectangular IS the brand button.",
+        "Don't drop display weight to 500 — the system uses 700 / 400 / 300; 500 is absent.",
+        "Don't bold body type — Light 300 is the BMW corporate editorial voice."
+      ],
+      "layoutRules": [
+        "Base unit:: 8px.",
+        "Tokens:: {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.md} 16px · {spacing.lg} 24px · {spacing.xl} 32px · {spacing.xxl} 48px · {spacing.section} 80px.",
+        "Section padding:: {spacing.section} (80px) for every major editorial band.",
+        "Card internal padding:: {spacing.lg} (24px) for model and feature cards."
+      ]
+    },
+    {
+      "slug": "bugatti",
+      "title": "Bugatti",
+      "dos": [
+        "Anchor every page with full-bleed automotive photography. The cars are the brand voltage; chrome backs off entirely.",
+        "Keep all display headlines in UPPERCASE Bugatti Display with 2-4px letter-spacing. The wordmark gets 6px.",
+        "Use Bugatti Display for headlines, Bugatti Text Regular (serif!) for body, Bugatti Monospace for buttons + captions + nav. The trinity is unbreakable.",
+        "Keep {component.button-primary} transparent with a 1px white outline. The transparent pill IS the brand button."
+      ],
+      "donts": [
+        "Don't introduce any accent color outside {colors.link}. Bugatti's brand discipline is total monochrome + photography. Adding a brand-blue or brand-red breaks the contract.",
+        "Don't bold any type. The system has no bold weight — every typeface stays at 400.",
+        "Don't fill primary buttons. Transparent + outline only. A solid white button reads as off-brand.",
+        "Don't compress whitespace between sections. The 120px rhythm is part of the editorial pacing."
+      ],
+      "layoutRules": [
+        "Base unit:: 4px.",
+        "Tokens:: {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.md} 16px · {spacing.lg} 24px · {spacing.xl} 40px · {spacing.xxl} 64px · {spacing.section} 120px.",
+        "Section padding:: {spacing.section} (120px) — longer than most marketing sites because Bugatti's bands are mostly photography with minimal text. The empty space frames the cars.",
+        "Card internal padding:: {spacing.lg} (24px) for newsroom and content cards; {spacing.md} (16px) for the career callout card; {spacing.xxl} (64px) inside hero photo bands."
+      ]
+    },
+    {
+      "slug": "cal",
+      "title": "Cal",
+      "dos": [
+        "Reserve {colors.primary} (#111111) for primary CTAs and h1/h2 type. Cal.com's button is near-black, not blue.",
+        "Use Cal Sans for every display headline. Pair with Inter body. Never blur the boundary.",
+        "Apply negative letter-spacing on display sizes (-0.5 to -2px). Cal Sans without it reads as off-brand.",
+        "Use {component.feature-card} (light gray) and {component.product-mockup-card} (white with chrome) deliberately — the gray cards signal \"abstract feature claim\", white cards signal…"
+      ],
+      "donts": [
+        "Don't use accent colors ({colors.brand-accent}, badge pastels) on primary CTAs. The system is monochrome at the action layer.",
+        "Don't bold display weight beyond 600. Cal Sans at 700 reads as bombastic.",
+        "Don't use rounded radius beyond {rounded.xl} (16px) on cards. Larger radii read as consumer-app, not professional booking software.",
+        "Don't put dark surface cards anywhere except the footer and the featured pricing tier. The dark surface is a deliberate, scarce signal."
+      ],
+      "layoutRules": [
+        "Base unit:: 4px.",
+        "Tokens:: {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.md} 16px · {spacing.lg} 24px · {spacing.xl} 32px · {spacing.xxl} 48px · {spacing.section} 96px.",
+        "Section padding:: {spacing.section} (96px) — the universal vertical rhythm between editorial bands.",
+        "Card internal padding:: {spacing.xl} (32px) for feature cards and pricing tier cards; {spacing.lg} (24px) for testimonial and product-mockup cards."
+      ]
+    },
+    {
+      "slug": "character",
+      "title": "Character",
+      "dos": [
+        "Use button-primary-pill in {colors.primary} for the one action that matters on a screen, and keep its label at weight 400.",
+        "Pair the filled pill with button-outline-pill when a second action is needed; the 1px {colors.hairline} border is enough.",
+        "Give auth actions their own shape: button-auth-dark and button-auth-outline at {rounded.sm} and 50px, never the header pill.",
+        "Build story and topic cards as {colors.black} panels with {colors.white} type and square corners, an image tile on top."
+      ],
+      "donts": [
+        "Don't introduce a coloured button; blue, green and the aurora tones never fill a control.",
+        "Don't round the company-page cards or photos; {rounded.none} is what separates them from the app shell.",
+        "Don't add shadows beyond the single level 2 shadow on signup-card.",
+        "Don't put the step pills at {rounded.pill}; they use {rounded.full} and a lighter {colors.hairline} fill."
+      ],
+      "layoutRules": [
+        "Maintain rhythmic spacing and clean measure"
+      ]
+    },
+    {
+      "slug": "chase",
+      "title": "Chase",
+      "dos": [
+        "Reserve {colors.primary} for navigation, sign-in, outlined CTAs, persona-tab indicators, link text, and full-bleed hero bands. Use it as the visual anchor on every page.",
+        "Reserve {colors.open-green} exclusively for \"Open now\" / account-opening CTAs. The visual separation between blue and green is intentional and load-bearing.",
+        "Use Open Sans for every typographic role. Lean on weight (200 / 400 / 600 / 700) to express hierarchy, not on switching families.",
+        "Use {rounded.md} (6 px) for product cards and {rounded.xs} (4 px) for buttons — keep the radius vocabulary modest."
+      ],
+      "donts": [
+        "Don't use {colors.open-green} for anything other than account-opening / commit actions. Mixing it with \"Learn more\" or \"View details\" CTAs flattens the brand's intentional…",
+        "Don't introduce a secondary type family. Open Sans handles 9 px disclosure through 42 px display — adding a display face or editorial serif breaks the brand's intentional…",
+        "Don't reach for gradients, mesh backgrounds, glass blurs, or spotlight glows. The system's only \"decorative\" surface is the flat {colors.primary} band.",
+        "Don't add multi-layer shadow stacks. Cards use a single rgba(0,0,0,0.25) 0 4px 4px drop — anything richer reads as marketing-decorative."
+      ],
+      "layoutRules": [
+        "Base unit: 8 px (with sub-8 px fractional values for tight component padding).",
+        "Tokens (front matter): {spacing.xxs} 4 px · {spacing.xs} 6 px · {spacing.sm} 8 px · {spacing.md} 12 px · {spacing.lg} 16 px · {spacing.xl} 24 px · {spacing.xxl} 32 px ·…",
+        "Section padding ranges from {spacing.xxl} (compact callout bands) to {spacing.section} (hero zones and footer top padding).",
+        "Card interior padding: {spacing.xl} is the default for product cards."
+      ]
+    },
+    {
+      "slug": "circleci",
+      "title": "Circleci",
+      "dos": [
+        "Use {colors.primary} with a {colors.on-primary} label for every primary CTA, always as a {rounded.full} pill with an arrow.",
+        "Swap the button border to {colors.primary-glow} when the mint button sits on {colors.navy} or {colors.slate}.",
+        "Pair the mint button with a slate secondary: button-slate on light, button-slate-on-dark in the hero card, button-slate-light in the wordmark band.",
+        "Keep headlines in Inter weight 400 and let size carry hierarchy; reserve weight 500 for {typography.display} and buttons."
+      ],
+      "donts": [
+        "Don't use {colors.accent-blue} for buttons or links; it belongs to pixel blocks, check badges and the hero glow.",
+        "Don't add shadows to cards; only strip-glass-cta and the menu use level 2.",
+        "Don't set body text in pure black; paragraphs use {colors.ink-muted} and headings {colors.ink}.",
+        "Don't use square corners on cards or panels; {rounded.none} is for bands and row-faq only."
+      ],
+      "layoutRules": [
+        "Maintain rhythmic spacing and clean measure"
+      ]
+    },
+    {
+      "slug": "claude",
+      "title": "Claude",
+      "dos": [
+        "Anchor every page on the cream canvas. Pure white reads as \"any other AI tool\"; the warm tint is the brand differentiator.",
+        "Use Copernicus serif for every display headline. Pair with StyreneB sans body. Negative letter-spacing on display sizes is non-negotiable.",
+        "Reserve {colors.primary} (coral) for primary CTAs and full-bleed {component.callout-card-coral} moments. Don't paint accent moments coral elsewhere.",
+        "Use {component.product-mockup-card-dark} and {component.code-window-card} to show actual Claude product chrome."
+      ],
+      "donts": [
+        "Don't use cool grays or pure white for canvas. Cream is the brand.",
+        "Don't bold serif display weight. Copernicus at 700 reads as bombastic; the system stays at 400.",
+        "Don't use cool blue or saturated cyan as a brand accent. The coral is the brand voltage.",
+        "Don't put coral everywhere. The coral is scarce on individual elements and generous only on full-bleed coral callout cards."
+      ],
+      "layoutRules": [
+        "Base unit:: 4px.",
+        "Tokens:: {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.md} 16px · {spacing.lg} 24px · {spacing.xl} 32px · {spacing.xxl} 48px · {spacing.section} 96px.",
+        "Section padding:: {spacing.section} (96px) — modern-SaaS rhythm.",
+        "Card internal padding:: {spacing.xl} (32px) for feature cards, pricing tier cards, model comparison cards; {spacing.lg} (24px) for code-window cards and connector tiles."
+      ]
+    },
+    {
+      "slug": "clay",
+      "title": "Clay",
+      "dos": [
+        "Anchor every page on the cream canvas ({colors.canvas} — #fffaf0). The warm tint differentiates Clay from cool-gray data sites.",
+        "Use 3D claymation illustrations as hero artifacts. Hand-crafted 3D characters and mountains ARE the brand.",
+        "Cycle saturated feature cards across the page — pink → teal → lavender → peach → ochre → cream. Repeating the same color twice in a row reads as off-rhythm.",
+        "Use Plain Black at weight 500 with negative letter-spacing on every display headline."
+      ],
+      "donts": [
+        "Don't use cool grays for canvas. The cream tint is non-negotiable.",
+        "Don't use a 7th brand-color card. The 6-color palette is saturated enough.",
+        "Don't bold display weight beyond 500. Plain Black at 700 reads as bombastic.",
+        "Don't repeat the same brand-color card twice in a row."
+      ],
+      "layoutRules": [
+        "Base unit:: 4px.",
+        "Tokens:: {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.md} 16px · {spacing.lg} 24px · {spacing.xl} 32px · {spacing.xxl} 48px · {spacing.section} 96px.",
+        "Section padding:: {spacing.section} (96px) between major editorial bands.",
+        "Card internal padding:: {spacing.xl} (32px) for feature cards and pricing tiers; {spacing.lg} (24px) for testimonial and product mockup cards."
+      ]
+    },
+    {
+      "slug": "clickhouse",
+      "title": "Clickhouse",
+      "dos": [
+        "Anchor every page on the black canvas. The yellow + black pairing is the brand voltage.",
+        "Reserve {colors.primary} (yellow) for primary CTAs, stat-callout numbers, and full-bleed yellow CTA bands.",
+        "Use Inter at weight 700 for every display headline, with -1 to -2.5px letter-spacing.",
+        "Show actual SQL code blocks inside {component.code-window-card} — ClickHouse is a database; show the query, don't paint marketing illustrations of queries."
+      ],
+      "donts": [
+        "Don't introduce a second brand color. ClickHouse is monochromatic + yellow.",
+        "Don't bold display weight beyond 700 or use weight 500 for headlines. The hierarchy depends on size, not on weight gradation.",
+        "Don't use yellow for body text or large surface fills outside of intentional yellow cards.",
+        "Don't use rounded buttons / pills outside of small badges. The standard button radius is 8px (md)."
+      ],
+      "layoutRules": [
+        "Base unit:: 4px.",
+        "Tokens:: {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.md} 16px · {spacing.lg} 24px · {spacing.xl} 32px · {spacing.xxl} 48px · {spacing.section} 96px.",
+        "Section padding:: {spacing.section} (96px) between major bands.",
+        "Card internal padding:: {spacing.xl} (32px) for feature cards, pricing tiers; {spacing.lg} (24px) for code-window cards and event cards."
+      ]
+    },
+    {
+      "slug": "cohere",
+      "title": "Cohere",
+      "dos": [
+        "Use white canvas as the default surface; introduce dark green or navy as full-width product bands.",
+        "Keep primary CTAs pill-shaped and near-black on light surfaces.",
+        "Use 22px radius on major media cards and placeholders.",
+        "Use coral for editorial taxonomy and small warm accents, not as the main CTA system."
+      ],
+      "donts": [
+        "Do not turn coral or blue into broad decorative surface colors.",
+        "Do not add heavy drop shadows to cards.",
+        "Do not make every section card-based; Cohere often uses unframed rows, rules, and open space.",
+        "Do not use rounded cards below 8px for major media."
+      ],
+      "layoutRules": [
+        "Global nav uses a three-zone layout: logo left, menu centered, sign-in/CTA right.",
+        "Home hero is centered text above a two-card media composition: a wide product mockup card beside a narrower photography card.",
+        "Feature sections commonly use 3-column cards on desktop.",
+        "Product pages alternate centered hero blocks, trust-logo strips, large single-feature bands, and 2- or 3-column card grids."
+      ]
+    },
+    {
+      "slug": "coinbase",
+      "title": "Coinbase",
+      "dos": [
+        "Reserve {colors.primary} (Coinbase Blue) for primary CTAs, wordmark, brand-glyph illustrations, inline accent links.",
+        "Set every CTA as {rounded.pill} (100px); every asset glyph as {rounded.full}.",
+        "Keep CoinbaseDisplay headlines at weight 400.",
+        "Use the dark/light band rotation as page rhythm."
+      ],
+      "donts": [
+        "Don't introduce a secondary brand color. Coinbase Blue is the only action color; trading green/red are semantic-only.",
+        "Don't bold display copy — display sits at weight 400; bolding shifts the brand voice.",
+        "Don't add drop shadow tiers — system has one shadow tier.",
+        "Don't use sharp {rounded.none} (0px) on CTAs."
+      ],
+      "layoutRules": [
+        "Base unit:: 4px.",
+        "Tokens:: {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.base} 16px · {spacing.md} 20px · {spacing.lg} 24px · {spacing.xl} 32px · {spacing.xxl} 48px ·…",
+        "Section padding:: {spacing.section} (96px) for every major editorial band.",
+        "Card internal padding:: {spacing.xl} (32px) for feature cards and product-UI mockups."
+      ]
+    },
+    {
+      "slug": "composio",
+      "title": "Composio",
+      "dos": [
+        "Reserve {colors.primary} for primary CTAs, wordmark, and spotlight glows.",
+        "Use {rounded.md} (8px) for every CTA — not full pills.",
+        "Use brightness-step ladder for elevation; avoid drop shadows.",
+        "Pair every hero with a centered radial blue spotlight glow."
+      ],
+      "donts": [
+        "Don't introduce a secondary brand color. Cyan and violet are illustrative-only.",
+        "Don't use full pills on CTAs.",
+        "Don't drop display weight to 400.",
+        "Don't add drop shadow tiers."
+      ],
+      "layoutRules": [
+        "Base unit:: 4px.",
+        "Tokens:: {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.base} 16px · {spacing.md} 20px · {spacing.lg} 24px · {spacing.xl} 32px · {spacing.xxl} 48px ·…",
+        "Section padding:: {spacing.section} (96px) for major bands.",
+        "Max content width: ~1200px."
+      ]
+    },
+    {
+      "slug": "cursor",
+      "title": "Cursor",
+      "dos": [
+        "Reserve {colors.primary} (Cursor Orange) for primary CTAs and brand wordmark.",
+        "Keep display weight at 400. The editorial voice depends on this.",
+        "Use the cream {colors.canvas} page floor — never pure white.",
+        "Render every code surface (inline, blocks, IDE panes) in JetBrains Mono."
+      ],
+      "donts": [
+        "Don't introduce a secondary brand action color. Cursor Orange is the only one.",
+        "Don't drop display to bold weights (700+). Magazine voice depends on 400.",
+        "Don't add drop shadows. Hairlines + ink-on-cream contrast carry the depth.",
+        "Don't use timeline pastels on non-timeline UI. They're scoped to the agent timeline only."
+      ],
+      "layoutRules": [
+        "Base unit:: 4px.",
+        "Tokens:: {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.base} 16px · {spacing.md} 20px · {spacing.lg} 24px · {spacing.xl} 32px · {spacing.xxl} 48px ·…",
+        "Section padding:: 80px.",
+        "Max content width: ~1200px."
+      ]
+    },
+    {
+      "slug": "databricks",
+      "title": "Databricks",
+      "dos": [
+        "Use button-primary for the one main action per section, paired with button-dark for the alternative.",
+        "Keep buttons, inputs and cards at {rounded.none}; save {rounded.pill} for tab-pill and {rounded.full} for carousel arrows.",
+        "Put DM Mono eyebrows above section titles: {colors.coral-soft} on navy, {colors.eyebrow-red} on light.",
+        "Alternate {colors.canvas}, {colors.surface-warm} and {colors.navy-deep} bands so sections separate without borders."
+      ],
+      "donts": [
+        "Don't round button-primary or any input.",
+        "Don't use {colors.primary} for large surfaces; it stays on buttons and small marks.",
+        "Don't set headlines bold; DM Sans 400–500 carries hierarchy by size.",
+        "Don't use pure black; dark fills are {colors.ink} or {colors.navy-deep}."
+      ],
+      "layoutRules": [
+        "Maintain rhythmic spacing and clean measure"
+      ]
+    },
+    {
+      "slug": "deepseek",
+      "title": "Deepseek",
+      "dos": [
+        "Keep {colors.primary} for button-send and the active button-toggle-active; everything else stays neutral.",
+        "Set display lines in Montserrat at weight 400, as in {typography.display}; let size, not weight, carry them.",
+        "Put translucent button-glass-pill buttons on the sky, so the blur shows through.",
+        "Separate news-list-item and research-row entries with a single {colors.hairline} rule."
+      ],
+      "donts": [
+        "Don't paint the glass pills or the header CTA in {colors.primary}; the brand blue is rare by design.",
+        "Don't use bold weights above 500 in DM Sans; the system has no 700.",
+        "Don't box research rows into cards or add shadows to the news list.",
+        "Don't use the 12px {rounded.md} corners of button-download-dark on home or Harness buttons."
+      ],
+      "layoutRules": [
+        "Maintain rhythmic spacing and clean measure"
+      ]
+    },
+    {
+      "slug": "dell-1996",
+      "title": "Dell 1996",
+      "dos": [
+        "Keep the literal {components.page-frame} black border on every page — this is the brand's single most identifiable container chrome.",
+        "Reserve {colors.primary} (Dell red) for the {components.cta-block-red} panel and the {components.phone-callout} only. Every other use dilutes the urgency signal.",
+        "Use the eight ribbon-card tint colors ({colors.tint-olive} / sage / salmon / peach / lime / sky / steel / periwinkle) as a *family* — pick one per product line and stay with it…",
+        "Set every display headline in {typography.display} (Arial Black 36 / weight 900). The brand's typographic register depends on extreme weight against flat color."
+      ],
+      "donts": [
+        "Don't introduce a chromatic accent outside the eight catalog tints + Dell red + Dell yellow + classic link blue. The palette is closed by design.",
+        "Don't soften any corner. {rounded.none} is the universal modifier; only award seals get {rounded.full}.",
+        "Don't replace Times Roman body with Arial / Helvetica / Inter / a webfont — the serif body is the era's signature.",
+        "Don't add soft drop-shadows or atmospheric gradients. The brand has hard borders and flat fills; everything else reads as anachronism."
+      ],
+      "layoutRules": [
+        "Base unit: 4 px (with 2 / 6 / 10 intermediates). 1996 page layout was driven by HTML table cell padding (cellpadding=\"4\" / cellspacing=\"0\") rather than a designed scale.",
+        "Tokens: {spacing.xxs} 2px · {spacing.xs} 4px · {spacing.s} 6px · {spacing.sm} 8px · {spacing.m} 10px · {spacing.md} 12px · {spacing.lg} 16px · {spacing.xl} 20px · {spacing.xxl}…",
+        "Card interior padding: {spacing.md} 12 px vertical / {spacing.lg} 16 px horizontal on ribbon-card bodies.",
+        "Section vertical rhythm: {spacing.section} 40 px between product-ribbon stacks; {spacing.section-sm} 32 px between the eyebrow color block and its first ribbon-card."
+      ]
+    },
+    {
+      "slug": "deloitte",
+      "title": "Deloitte",
+      "dos": [
+        "Reserve {colors.primary} teal for every CTA, text link, and divider — its repetition is the brand's most consistent signal.",
+        "End every page with {components.footer-multicol} on a {colors.footer-ground} ground; the slim {components.legal-fineprint-band} closes underneath.",
+        "Set body copy in Open Sans Light (300) — the editorial weight is part of the brand voice.",
+        "Use {components.hero-photographic} (full-bleed photo + charcoal scrim) for every page entry; the dark scrim is what keeps {colors.scrim-text} legible."
+      ],
+      "donts": [
+        "Don't introduce additional accent colors — there is one chromatic accent ({colors.primary}) and one sectional pastel (#c4e9ad). No second blue, no orange, no purple.",
+        "Don't replace the photographic hero with a flat-color hero — the photo + scrim is the brand's visual identity, not a placeholder.",
+        "Don't set headlines in a display face — Open Sans 700 is the only headline weight.",
+        "Don't add {rounded.xs} / {rounded.sm} softness to nav, footer, or {components.insight-band} — those bands stay square."
+      ],
+      "layoutRules": [
+        "Base unit: 8 px",
+        "Tokens: {spacing.hairline} 1 px · {spacing.xxs} 4 px · {spacing.xs} 8 px · {spacing.sm} 12 px · {spacing.md} 16 px · {spacing.lg} 24 px · {spacing.xl} 32 px · {spacing.xxl} 48 px…",
+        "Section vertical padding alternates: photographic hero bands use {spacing.section-lg} (96 px); white content bands use {spacing.section} (64 px).",
+        "Card interior padding is consistently {spacing.md} (16 px) on {components.feature-card} and {spacing.lg} (24 px) on {components.shared-values-card}."
+      ]
+    },
+    {
+      "slug": "dji",
+      "title": "Dji",
+      "dos": [
+        "Let product photography fill square, gutter-separated tiles; keep text centred above the render.",
+        "Use {colors.primary} (brand site) or {colors.store-blue} (store) for every primary action, always as a pill.",
+        "Pair a filled blue pill with a 1px {colors.ink} outline pill for the secondary action.",
+        "Use white button-hero-ghost pills over dark hero photography."
+      ],
+      "donts": [
+        "Don't round photo tiles, cards or media tiles; only pills, option cards and small tags are rounded.",
+        "Don't use more than one blue on the same surface; the brand site and the store each have their own.",
+        "Don't use orange for buttons or large fills; it is reserved for small rank labels and the option badge.",
+        "Don't use pure black for text; use {colors.ink}."
+      ],
+      "layoutRules": [
+        "Base unit: 4px, mostly in 8px steps.",
+        "Tokens (front matter): {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.md} 16px · {spacing.lg} 20px · {spacing.xl} 24px · {spacing.xxl} 32px · {spacing.xxxl}…",
+        "Product tiles are separated by {spacing.md} white gutters; option cards pad {spacing.xl}; the feature-link band pads {spacing.section} vertically;",
+        "Home and category tiles run full width minus a small outer gutter, two-up below the hero; editorial and field cards run two-up and three-up."
+      ]
+    },
+    {
+      "slug": "docker",
+      "title": "Docker",
+      "dos": [
+        "Ground light pages on {colors.canvas} and use {colors.surface-soft} as the second surface; the warmth is the brand.",
+        "Reserve {colors.primary} for one filled action per group (button-primary, button-primary-block) and the single proof band.",
+        "Pair each blue button with a button-outline (or button-outline-dark on dark) of the same height.",
+        "Set headlines in GT Planar weight 400 with negative tracking ({typography.display-hero}, {typography.heading-xl})."
+      ],
+      "donts": [
+        "Don't use pure white or cool grey as a page background; {colors.canvas} is warm.",
+        "Don't round buttons beyond {rounded.sm}; Docker has no pill buttons.",
+        "Don't bold headlines; 300 is for leads and {typography.stat-number}.",
+        "Don't shadow cards; only the nav bars and panel-dark carry elevation."
+      ],
+      "layoutRules": [
+        "Maintain rhythmic spacing and clean measure"
+      ]
+    },
+    {
+      "slug": "dribbble",
+      "title": "Dribbble",
+      "dos": [
+        "Use {colors.primary} ink pills for the main action on every page.",
+        "Keep {colors.accent} pink for search submit, one highlighted word and the careers pill.",
+        "Let thumbnails carry the color; keep chrome in white, ink and lilac greys.",
+        "Show a {colors.surface-muted} placeholder in every thumbnail frame before the image loads."
+      ],
+      "donts": [
+        "Don't make the primary button pink; Dribbble's main action is ink.",
+        "Don't add borders or shadows to shot and service thumbnails.",
+        "Don't enlarge shot metadata past 14px or wrap it to two lines.",
+        "Don't use the expanded width in product pages, search or filters."
+      ],
+      "layoutRules": [
+        "Tokens: {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.md} 16px · {spacing.lg} 24px · {spacing.xl} 32px · {spacing.xxl} 40px · {spacing.section} 80px.",
+        "Pills pad 12 to 24px, story cards 26 to 42px; chips sit 8px apart."
+      ]
+    },
+    {
+      "slug": "elevenlabs",
+      "title": "Elevenlabs",
+      "dos": [
+        "Reserve {colors.primary} (ink pill) for primary CTAs.",
+        "Use Waldenburg Light at weight 300 for every display headline. Never bold.",
+        "Use Inter at +0.15-0.18px tracking for body — the editorial dialect.",
+        "Use atmospheric gradient orbs (mint/peach/lavender/sky/rose) as decoration only."
+      ],
+      "donts": [
+        "Don't introduce a saturated brand action color. Ink pill is the only CTA color.",
+        "Don't bold display copy. Display sits at weight 300 — bolding shifts the brand voice from editorial to consumer-marketing.",
+        "Don't use gradient orbs as button fills, text colors, or component backgrounds. They are pure atmosphere.",
+        "Don't use sharp {rounded.none} (0px) on CTAs. Pill geometry is the brand button."
+      ],
+      "layoutRules": [
+        "Base unit:: 4px.",
+        "Tokens:: {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.base} 16px · {spacing.md} 20px · {spacing.lg} 24px · {spacing.xl} 32px · {spacing.xxl} 48px ·…",
+        "Section padding:: 96px.",
+        "Max content width: ~1200px."
+      ]
+    },
+    {
+      "slug": "expo",
+      "title": "Expo",
+      "dos": [
+        "Reserve {colors.primary} (black) for primary CTAs.",
+        "Use {colors.text-link} (blue) for inline body links only — never on CTAs or buttons.",
+        "Set every CTA at {rounded.md} (8px) — developer dialect.",
+        "Use Inter at weight 600 for display, 400 for body."
+      ],
+      "donts": [
+        "Don't introduce a saturated brand action color. Black is the only CTA fill.",
+        "Don't use blue ({colors.text-link}) on a CTA. Inline links only.",
+        "Don't drop display below weight 600 or above 700.",
+        "Don't use full pills on CTAs — pills are for badges only."
+      ],
+      "layoutRules": [
+        "Base unit:: 4px.",
+        "Tokens:: {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.base} 16px · {spacing.md} 20px · {spacing.lg} 24px · {spacing.xl} 32px · {spacing.xxl} 48px ·…",
+        "Section padding:: 96px.",
+        "Max content width: ~1200px."
+      ]
+    },
+    {
+      "slug": "ferrari",
+      "title": "Ferrari",
+      "dos": [
+        "Reserve {colors.primary} (Rosso Corsa) for primary CTAs, the Cavallino mark, and F1 race-position highlights.",
+        "Set every CTA at {rounded.none} (0px sharp corners) — the brand's signature precision.",
+        "Render CTA labels in uppercase with 1.4px tracking via {typography.button}.",
+        "Pair every hero with a full-bleed cinematic photograph — the photograph IS the depth."
+      ],
+      "donts": [
+        "Don't introduce a saturated brand color other than Rosso Corsa.",
+        "Don't use rounded or pill CTAs — sharp 0px corners are the brand button.",
+        "Don't bold display copy. The cinematic photography does the visual heavy-lifting.",
+        "Don't use Hypersail yellow outside the Hypersail sailing program context."
+      ],
+      "layoutRules": [
+        "Base unit:: 4px.",
+        "Tokens:: {spacing.xxxs} 4px · {spacing.xxs} 8px · {spacing.xs} 16px · {spacing.sm} 24px · {spacing.md} 32px · {spacing.lg} 48px · {spacing.xl} 64px · {spacing.xxl} 96px ·…",
+        "Section padding:: {spacing.xxl} (96px) for major bands; {spacing.super} (128px) reserved for hero band depth.",
+        "Max content width: ~1280px on editorial bands. Hero photography goes full-bleed."
+      ]
+    },
+    {
+      "slug": "figma",
+      "title": "Figma",
+      "dos": [
+        "Reserve {colors.primary} for genuine primary CTAs and selected states (e.g., pricing-tab-selected). Don't use it as a decorative accent.",
+        "When introducing a story section, choose one color block from the {colors.block-*} family and let it span full content width with {rounded.lg} corners and {spacing.xxl} interior…",
+        "Keep type in figmaSans at variable weights — pick from 320, 330, 340, 480, 540, 700 to express hierarchy. Avoid intermediate weights outside this set.",
+        "Use figmaMono only for eyebrows and captions, always uppercase, with the documented positive letter-spacing."
+      ],
+      "donts": [
+        "Don't introduce mid-gray text. Body hierarchy comes from figmaSans weight, not from opacity.",
+        "Don't add drop shadows to color-block sections — the color is the depth device.",
+        "Don't introduce new accent colors outside the documented {colors.block-*} palette and {colors.accent-magenta}. Adding, e.g., a saturated brand orange would break the system.",
+        "Don't combine more than one color block visible inside a single viewport — Figma's pacing always lets the white canvas separate them."
+      ],
+      "layoutRules": [
+        "Base unit: 8px.",
+        "Tokens (front matter): {spacing.hair} 1px · {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.md} 16px · {spacing.lg} 24px · {spacing.xl} 32px · {spacing.xxl}…",
+        "Section interior padding: {spacing.xxl} (48px) on color-block sections.",
+        "Card interior padding: {spacing.lg} (24px) on pricing cards and template tiles."
+      ]
+    },
+    {
+      "slug": "framer",
+      "title": "Framer",
+      "dos": [
+        "Reserve {colors.primary} (white) and {colors.canvas} (near-black) as the system's two anchor surfaces. Every band of the page chooses one or the other.",
+        "Push display-size letter-spacing aggressively negative — {typography.display-xxl} at -5.5px is the brand signature, not a stylistic accident.",
+        "Use {colors.accent-blue} only for hyperlinks, focus rings, and selected indicators. Never as a background or button fill.",
+        "Drop one or two gradient-spotlight-card variants into a card grid; they are the brand's atmosphere device."
+      ],
+      "donts": [
+        "Don't ship a light-mode marketing page. Framer's identity is dark.",
+        "Don't introduce mid-tone gray text outside {colors.ink-muted}. The hierarchy is binary: ink or ink-muted.",
+        "Don't use {colors.accent-blue} as a brand fill (e.g., a blue CTA pill). The blue is a signal color, not a surface.",
+        "Don't square off CTAs. Pill ({rounded.pill}) or full circle is the brand vocabulary."
+      ],
+      "layoutRules": [
+        "Base unit: 5px (Framer uses non-standard 5/10/15/20/30 increments rather than the more common 4/8/16/24).",
+        "Tokens (front matter): {spacing.hair} 1px · {spacing.xxs} 4px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.md} 15px · {spacing.lg} 20px · {spacing.xl} 30px · {spacing.xxl}…",
+        "Card interior padding: {spacing.lg} 20px on pricing cards; {spacing.xl} 30px on gradient spotlight cards.",
+        "Pill button padding: 10px vertical · 15px horizontal — {components.button-primary}."
+      ]
+    },
+    {
+      "slug": "gamma",
+      "title": "Gamma",
+      "dos": [
+        "Build pages as a sky: navy night at both ends, bright blue gradients between.",
+        "Set headlines in ES Build with negative tracking, weight 400–600 on marketing pages.",
+        "Put {colors.primary} pills on light bands and white pills on dark bands.",
+        "Open each feature with a kicker-tag, two-line title, paragraph and three list lines."
+      ],
+      "donts": [
+        "Don't use pure black text; navy ink is the darkest.",
+        "Don't square off buttons; every CTA is a pill.",
+        "Don't add warm accents beyond the single magenta badge.",
+        "Don't put a blue filled pill on the night hero or closing band."
+      ],
+      "layoutRules": [
+        "Tokens: {spacing.xxs} 2px · {spacing.xs} 8px · {spacing.sm} 12px · {spacing.md} 16px · {spacing.lg} 24px · {spacing.xl} 32px · {spacing.xxl} 48px · {spacing.section} 96px.",
+        "Format cards pad 48 × 40px, quote cards 32px, FAQ rows 20 × 24px, badges 2 × 6px; bands open with 96px on home and 64px on pricing."
+      ]
+    },
+    {
+      "slug": "gemini",
+      "title": "Gemini",
+      "dos": [
+        "Keep the white nav-rail and the {colors.canvas} main area on every page; the frame is the product.",
+        "Use {colors.primary} only for the main action pill (button-sign-in-top, button-download) and always pair it with the black {colors.on-primary} label.",
+        "Put secondary pills like button-get-app-top in {colors.surface-chip}, never in an outline.",
+        "Set every control in {rounded.full} and every content card in {rounded.md} or {rounded.xl}."
+      ],
+      "donts": [
+        "Don't put white text on {colors.primary}; the pale blue needs black labels.",
+        "Don't add borders or hairlines between the rail, cards and canvas; separation is tonal.",
+        "Don't use square or slightly rounded buttons; nothing in the system is below {rounded.sm}.",
+        "Don't fill button-text-link or button-model-picker; they stay transparent."
+      ],
+      "layoutRules": [
+        "Maintain rhythmic spacing and clean measure"
+      ]
+    },
+    {
+      "slug": "ghost",
+      "title": "Ghost",
+      "dos": [
+        "Keep headlines bold Inter, two short sentences, with negative tracking only at 36px and above.",
+        "Use the compact black 6px button for everyday actions and reserve the 62px accent button for the closer.",
+        "Pick one accent per page and apply it to the closer button, its kicker and the footer highlight together.",
+        "Alternate full-width bands for rhythm instead of separating sections with rules."
+      ],
+      "donts": [
+        "Don't use lime and pink on the same page.",
+        "Don't use the amber pill for anything but the release announcement.",
+        "Don't add shadows to bands or feature tiles; depth belongs to cards, buttons and integration tiles.",
+        "Don't set body copy below 15px on marketing pages or in light weights."
+      ],
+      "layoutRules": [
+        "Maintain rhythmic spacing and clean measure"
+      ]
+    }
+  ]
+}

@@ -59,6 +59,22 @@ export function useWorkbenchDrawerOverlays(projectId: string, activeTabId?: stri
   usePreviewHtmlEventBridge(setActivePreviewHtml);
   useTournamentEscapeDismiss(isTournamentOpen, setIsTournamentOpen);
 
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOpenTournament = () => setIsTournamentOpen(true);
+    window.addEventListener("cowok:open-tournament", onOpenTournament as EventListener);
+    return () => {
+      window.removeEventListener("cowok:open-tournament", onOpenTournament as EventListener);
+    };
+  }, []);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.dispatchEvent(
+      new CustomEvent("cowok:tournament-run-count", { detail: { count: tournamentRunCount } }),
+    );
+  }, [tournamentRunCount]);
+
   const visualQc = useVisualQcController({
     projectId,
     targetId: activeTabId || "workbench-stage",

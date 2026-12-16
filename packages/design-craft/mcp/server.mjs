@@ -249,6 +249,23 @@ function loadDiscoveryCatalog(bundleRoot = BUNDLE_ROOT) {
         uri: `cowok://design-craft/catalogs/${slug}`,
       });
     }
+    const dsIndexPath = path.join(catalogsDir, "design-systems", "index.json");
+    if (fs.existsSync(dsIndexPath)) {
+      try {
+        const dsData = JSON.parse(readJailedFile(bundleRoot, "catalogs/design-systems/index.json"));
+        items.push({
+          kind: "catalog",
+          id: "design-systems",
+          slug: "design-systems",
+          title: `Design Systems (${dsData.count ?? 134} MIT)`,
+          description: `Offline library of ${dsData.count ?? 134} bundled brand design systems (${dsData.sourceRepo ?? "VoltAgent/awesome-design-md"}). Query with de-catalog-lookup.`,
+          phases: ["L1", "L2", "L3"],
+          uri: "cowok://design-craft/catalogs/design-systems",
+        });
+      } catch (err) {
+        if (err instanceof PathJailError) throw err;
+      }
+    }
   }
 
   const recipesDir = path.join(bundleRoot, "references", "landing-motion-recipes");
@@ -327,7 +344,7 @@ const TOOL_DESCRIPTIONS = {
   "de-brand-preview": "Renders an interactive HTML brand showcase strictly for requested themeModes.",
   "de-extract-contract": "Builds Design-Only Keep/Change/Do-Not-Copy reference contracts with offline archetype fallback.",
   "de-patch-dom": "Surgically patches HTML elements by data-ff-id inside the Zero-Trust Path Jail.",
-  "de-catalog-lookup": "Queries clean-room motion-archetypes, surface-fx-uniforms, craft-recipes, popular component, reference-archetypes, awesome-re-ui-catalog, and domain blueprint catalogs.",
+  "de-catalog-lookup": "Queries clean-room motion-archetypes, surface-fx-uniforms, craft-recipes, popular component, reference-archetypes, awesome-re-ui-catalog, domain blueprint, and 134 bundled design-systems catalogs.",
   "de-compile-motion": "Compiles parametric motion archetypes into deterministic spring linear() curves, Park-Miller LCG stagger order, CSS keyframes, and reduced-motion JS bootstrap.",
   "de-lock-spine": "Locks Wave 1 Shared Design Spine (tokens.css, shared-components.css, motion-spine.json separating commonBehaviors vs climaxScenes, asset-manifest.json) with canonical spineSha256.",
   "de-emit-make-it-yours": "Emits machine-validated .cowok-design/make-it-yours.json customization manifest binding copy, brand, focalAnchor, productLayers, and pacing slots.",
@@ -343,6 +360,7 @@ const TOOL_DESCRIPTIONS = {
   "de-promote-pattern": "Manages Tier-1 PATTERN_LIBRARY.md with Zero Auto-Promote guard (collect writes COLLECTED/REFERENCE only; promote/demote manages PROMOTED/MANDATORY with applies_to).",
   "de-chart-scaffold": "Generates a zero-CDN, concentric-radius HTML+SVG bar, comparison, or telemetry chart inheriting CSS tokens with Pre-Attentive Spotlight, tabular-nums, Overview/Matrix views, and escaped inputs.",
   "de-diagram-scaffold": "Generates a zero-CDN, responsive viewBox SVG architecture, flow, or optical cross-section diagram container with CSS variables, arrow markers, caption legend, and escaped inputs.",
+  "de-design-system-audit": "Deterministically audits project HTML/CSS against a selected bundled design system's palette roles, typography stacks, semantic structure, and Do/Don't DNA rules.",
   "qc-a11y-contrast": "Audits OKLCH and hex color pairs against WCAG 2.1 AA/AAA contrast ratios.",
   "qc-anti-slop-linter": "Detects internal jargon (BYOS, CRDT, SSOT), placeholders, Tailwind dark: overrides, and raw hex leaks.",
   "qc-layout-overflow": "Detects horizontal/vertical viewport overflow and element overlap across Desktop, Mobile, and 16:9 Slides.",
@@ -352,7 +370,7 @@ const TOOL_DESCRIPTIONS = {
   "qc-live-motion": "Verifies M-LIVE-01..04 contracts, sibling bounding-box overlap collisions, WAAPI fill traps, favicon parity, Wave 1 spineSha256 inheritance, HMAC-SHA256 provenance, and surface/wave Tool-Call Receipts.",
   "qc-fx-runtime-parity": "Audits R48..R54 static parity contracts (CSS backdrop root trap, WebGL context cap/fallback, split-text a11y parity, GPU-only motion properties, external CDN egress guard, prefers-reduced-motion active guard, and 1280x720 short-wide fit).",
   cowok_discover:
-    "Searches all 24 design-craft skills, 23 craft lessons (lessons/index.json), 6 agents, catalogs, and motion recipes by query, readiness phase (L0..L4), and kind.",
+    "Searches all 24 design-craft skills, 24 craft lessons (lessons/index.json), 6 agents, catalogs (including 134 design systems), and motion recipes by query, readiness phase (L0..L4), and kind.",
   cowok_submit_feedback:
     "Submits a Zero-PII scrubbed non-tech bug report, feature request, skill/template request, or question attributed to the host channel (claude_code, codex, antigravity, cursor, cowok_ai, cli, desktop, docker).",
 };
@@ -551,10 +569,16 @@ export const TOOL_INPUT_SCHEMAS = {
           "reference-archetypes",
           "awesome-re-ui-catalog",
           "surface-skins-oklch",
+          "design-systems",
+          "design-system-slices",
           "all",
         ],
       },
       query: { type: "string" },
+      category: { type: "string" },
+      themeMode: { type: "string" },
+      sliceKind: { type: "string", enum: ["components", "typography", "palettes", "qcPrinciples"] },
+      slug: { type: "string" },
       surface: { type: "string", enum: ["website", "fe-app", "slide-deck"] },
       limit: { type: "number", minimum: 1, maximum: 100 },
     },
@@ -1457,6 +1481,16 @@ export const TOOL_INPUT_SCHEMAS = {
     },
     additionalProperties: false,
   },
+  "de-design-system-audit": {
+    type: "object",
+    required: ["slug"],
+    properties: {
+      slug: { type: "string", minLength: 1 },
+      html: { type: "string" },
+      htmlPath: { type: "string" },
+    },
+    additionalProperties: false,
+  },
 };
 
 function matchesSchemaType(value, expectedType) {
@@ -1664,6 +1698,7 @@ export function readResourceByUri(rawUri, ctx = {}) {
   const lessonMatch = uri.match(/^cowok:\/\/design-craft\/lessons\/([a-z0-9-]+(?:\.md)?)$/);
   const agentMatch = uri.match(/^cowok:\/\/design-craft\/agents\/([a-z0-9-]+(?:\.md)?)$/);
   const catalogMatch = uri.match(/^cowok:\/\/design-craft\/catalogs\/([a-z0-9.-]+)$/);
+  const dsCatalogMatch = uri.match(/^cowok:\/\/design-craft\/catalogs\/design-systems(?:\/([a-z0-9-]+))?$/);
   const refMatch = uri.match(/^cowok:\/\/design-craft\/references\/landing-motion-recipes\/([a-z0-9-]+(?:\.md)?)$/);
   const specMatch = uri.match(/^cowok:\/\/projects\/([a-zA-Z0-9._-]+)\/specs\/([a-zA-Z0-9._-]+\.md)$/);
   const deliverableSpecMatch = uri.match(
@@ -1688,6 +1723,19 @@ export function readResourceByUri(rawUri, ctx = {}) {
     slug = agentMatch[1].replace(/\.md$/, "");
     kind = "agent";
     text = readBundleResourceJailed(`agents/${slug}.md`, uri, "Agent");
+  } else if (dsCatalogMatch) {
+    const subSlug = dsCatalogMatch[1];
+    if (subSlug) {
+      slug = `design-systems/${subSlug}`;
+      kind = "catalog";
+      mimeType = "text/markdown";
+      text = readBundleResourceJailed(`catalogs/design-systems/md/${subSlug}.md`, uri, "DesignSystem");
+    } else {
+      slug = "design-systems";
+      kind = "catalog";
+      mimeType = "application/json";
+      text = readBundleResourceJailed("catalogs/design-systems/index.json", uri, "DesignSystemIndex");
+    }
   } else if (catalogMatch) {
     const rawName = catalogMatch[1].replace(/\.json$/, "");
     slug = rawName;

@@ -95,17 +95,18 @@ describe("StageSpatialActionPill context-aware rules (EC-E05-04)", () => {
     expect((inspectBtn.textContent || "").trim()).toBe("");
     expect(screen.queryByTestId("spatial-action-link-dag")).toBeNull();
 
-    // Verify clean single tooltips (no title attr, no noisy raw shortcut letters) & responsive bottom placement by default
+    // Verify region selection omits obsolete left-CMS edit-draft action button & keeps clean tooltips
     const pill = screen.getByTestId("stage-spatial-action-pill");
     expect(pill.getAttribute("data-tooltip-placement")).toBe("bottom");
-    for (const btnTestId of ["spatial-action-comment", "spatial-action-edit-draft", "spatial-action-inspect", "spatial-action-close"]) {
+    expect(screen.queryByTestId("spatial-action-edit-draft")).toBeNull();
+    for (const btnTestId of ["spatial-action-comment", "spatial-action-inspect", "spatial-action-close"]) {
       const btn = screen.getByTestId(btnTestId);
       expect(btn.getAttribute("title")).toBeNull();
       expect(btn.getAttribute("data-tooltip")).not.toMatch(/Alt\+Click|Shift\+Click|Ctrl\+Click/i);
     }
 
-    fireEvent.click(screen.getByTestId("spatial-action-edit-draft"));
-    expect(onSelect).toHaveBeenCalledWith("edit-draft");
+    fireEvent.click(screen.getByTestId("spatial-action-comment"));
+    expect(onSelect).toHaveBeenCalledWith("comment");
   });
 
   it("flips tooltip placement to top near bottom edge and aligns start/end near horizontal edges", () => {

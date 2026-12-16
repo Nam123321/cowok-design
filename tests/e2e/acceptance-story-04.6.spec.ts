@@ -20,9 +20,12 @@ async function dismissOnboardingWizard(page: Page) {
     .then(() => true)
     .catch(() => false);
   if (shown) {
-    await page.getByRole("button", { name: /Tiếp tục|Next/i }).click();
-    await page.getByRole("button", { name: /Tiếp tục|Next/i }).click();
-    await page.getByRole("button", { name: /Hoàn tất/i }).click();
+    for (let _step = 0; _step < 6; _step += 1) {
+      const _fin = page.getByRole("button", { name: /Hoàn tất|Finish/i }).first();
+      if (await _fin.isVisible().catch(() => false)) { await _fin.click(); break; }
+      const _nxt = page.getByRole("button", { name: /Tiếp tục|Next/i }).first();
+      if (await _nxt.isVisible().catch(() => false)) { await _nxt.click(); await page.waitForTimeout(120); } else break;
+    }
     await expect(wizardHeading).toBeHidden({ timeout: 10000 });
   }
 }
@@ -197,10 +200,10 @@ test.describe("Story 04.6 Live Browser Acceptance (HAR + Nonce + Screenshots)", 
 
       await page.reload({ waitUntil: "networkidle" });
       await expect(page.locator("[data-ff-id='chat-composer-input']").first()).toBeVisible({ timeout: 10000 });
-      await page.getByTestId("toggle-vault-onboarding-btn").click();
-      await expect(page.getByTestId("decision-engine-onboarding-card")).toBeVisible({ timeout: 10000 });
-      await page.getByTestId("enterprise-local-only-toggle").click();
-      await expect(page.getByTestId("enterprise-local-only-toggle")).toBeChecked();
+      await page.getByTestId("sidebar-footer-settings-btn").click();
+      await expect(page.getByTestId("decision-mode-local-only-btn")).toBeVisible({ timeout: 10000 });
+      await page.getByTestId("decision-mode-local-only-btn").click();
+      await expect(page.getByTestId("decision-mode-local-only-btn")).toHaveAttribute("aria-pressed", "true");
       fs.writeFileSync(path.join(EVIDENCE_DIR, "dom-snapshot.html"), await page.content(), "utf8");
       await page.screenshot({ path: path.join(EVIDENCE_DIR, "screenshot-final.png"), fullPage: false });
 

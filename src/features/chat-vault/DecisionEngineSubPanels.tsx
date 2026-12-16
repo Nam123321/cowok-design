@@ -1,10 +1,16 @@
 // @story 04.6, 16.2
 // @implements AC-01, AC-02 (Decomposed Decision Engine Sub-Panels: Header, Mode Selector, Input Key & Setup Guide)
-import React from "react";
+import React, { useState } from "react";
 import { BrandIcon } from "@/components/ui/BrandIcon";
 import { LlmProviderLogo } from "@/components/ui/LlmProviderLogo";
 import { useTranslation } from "@/hooks/useTranslation";
+import { openExternalUrl } from "@/lib/open-external-url";
 import type { DecisionActiveStatus, DecisionModelId } from "@/lib/validations/decision";
+import type { VaultKeyDto } from "@/lib/validations/workbench-settings";
+import {
+  ProviderActionIconButton,
+  SemanticToggleSwitch,
+} from "@/pages/workbench/components/ProviderActionIconButton";
 
 export type SetupTab = "input_key" | "setup_guide";
 export type SelectedDecisionOption = "local_only" | DecisionModelId;
@@ -14,7 +20,6 @@ const WEIGHT_MEDIUM = 500;
 const RELAXED_LINE_HEIGHT = 1.45;
 const ICON_SHIELD_SIZE = 14;
 const PROVIDER_LOGO_SIZE = 16;
-const DISABLED_OPACITY = 0.6;
 
 export interface StatusBadgeStyle {
   label: string;
@@ -120,7 +125,7 @@ function buildTabBtnStyle(active: boolean): React.CSSProperties {
     backgroundColor: active ? "var(--bg-surface)" : "transparent",
     border: active ? "1px solid var(--border-default)" : "1px solid transparent",
     borderRadius: "calc(var(--radius-sm) - 2px)",
-    boxShadow: active ? "0 1px 2px rgba(8, 30, 58, 0.08)" : "none",
+    boxShadow: active ? "var(--shadow-sm)" : "none",
     cursor: "pointer",
   };
 }
@@ -185,20 +190,48 @@ interface ModeOptionButtonProps {
   onClick: () => void;
   title: React.ReactNode;
   subtitle: string;
+  availabilityLabel: string;
+  availabilityReady: boolean;
 }
 
-const ModeOptionButton: React.FC<ModeOptionButtonProps> = ({ testId, selected, onClick, title, subtitle }) => (
+const ModeOptionButton: React.FC<ModeOptionButtonProps> = ({
+  testId,
+  selected,
+  onClick,
+  title,
+  subtitle,
+  availabilityLabel,
+  availabilityReady,
+}) => (
   <button type="button" data-testid={testId} onClick={onClick} style={buildOptionBtnStyle(selected)}>
-    <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>
-      {title}
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>
+      <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0 }}>{title}</span>
+      <span
+        data-testid={`${testId}-availability`}
+        style={{
+          fontSize: "9.5px",
+          fontWeight: WEIGHT_SEMIBOLD,
+          padding: "1px 6px",
+          borderRadius: "var(--radius-pill)",
+          backgroundColor: availabilityReady ? "var(--state-success-soft)" : "var(--bg-subtle)",
+          color: availabilityReady ? "var(--state-success)" : "var(--text-muted)",
+          border: `1px solid ${availabilityReady ? "var(--state-success)" : "var(--border-subtle)"}`,
+          whiteSpace: "nowrap",
+          flexShrink: 0,
+        }}
+      >
+        {availabilityLabel}
+      </span>
     </div>
-    <div style={{ fontSize: "10px", color: "var(--text-muted)", marginTop: "2px" }}>{subtitle}</div>
+    <div style={{ fontSize: "10px", color: "var(--text-muted)", marginTop: "3px" }}>{subtitle}</div>
   </button>
 );
 
 export interface DecisionModeSelectorProps {
   compact: boolean;
   selectedOption: SelectedDecisionOption;
+  typesafeAvailable?: boolean;
+  googleAvailable?: boolean;
   onChooseLocalOnly: () => void;
   onChooseModel: (model: DecisionModelId) => void;
 }
@@ -206,10 +239,14 @@ export interface DecisionModeSelectorProps {
 export const DecisionModeSelector: React.FC<DecisionModeSelectorProps> = ({
   compact,
   selectedOption,
+  typesafeAvailable = false,
+  googleAvailable = false,
   onChooseLocalOnly,
   onChooseModel,
 }) => {
   const { t } = useTranslation();
+  const readyLabel = t("decision.optionReady", "Sẵn sàng");
+  const needKeyLabel = t("decision.optionNeedKey", "Cần khóa API");
   return (
     <div style={{ display: "grid", gridTemplateColumns: compact ? "1fr" : "repeat(3, minmax(0, 1fr))", gap: "8px" }}>
       <ModeOptionButton
@@ -218,20 +255,26 @@ export const DecisionModeSelector: React.FC<DecisionModeSelectorProps> = ({
         onClick={onChooseLocalOnly}
         title={<span>{t("decision.localOnlyOption", "Chỉ cục bộ (Offline)")}</span>}
         subtitle={t("decision.localOnlyOptionDesc", "Miễn phí · 0 kết nối ngoài")}
+        availabilityLabel={readyLabel}
+        availabilityReady={true}
       />
       <ModeOptionButton
         testId="decision-model-typesafe-btn"
         selected={selectedOption === "typesafe_jev"}
         onClick={() => onChooseModel("typesafe_jev")}
         title={<><LlmProviderLogo provider="typesafe" size={PROVIDER_LOGO_SIZE} /><span>TypeSafe JEV</span></>}
-        subtitle={t("decision.typesafeDefaultTag", "Mặc định #1 · Chấm điểm chuẩn xác")}
+        subtitle={t("decision.typesafeOptionTag", "Chấm điểm chuẩn xác · TypeSafe JEV")}
+        availabilityLabel={typesafeAvailable ? readyLabel : needKeyLabel}
+        availabilityReady={typesafeAvailable}
       />
       <ModeOptionButton
         testId="decision-model-google-btn"
         selected={selectedOption === "gemini_decision_1"}
         onClick={() => onChooseModel("gemini_decision_1")}
         title={<><LlmProviderLogo provider="google" size={PROVIDER_LOGO_SIZE} /><span>Google Decision Engine</span></>}
-        subtitle={t("decision.googleDefaultTag", "Mặc định #2 · Google AI Studio (gemini-decision-1)")}
+        subtitle={t("decision.googleOptionTag", "Google AI Studio · gemini-decision-1")}
+        availabilityLabel={googleAvailable ? readyLabel : needKeyLabel}
+        availabilityReady={googleAvailable}
       />
     </div>
   );
@@ -270,51 +313,128 @@ export const DecisionLocalOnlyPanel: React.FC = () => {
 
 export interface DecisionKeySetupPanelProps {
   selectedOption: DecisionModelId;
+  savedKeys?: VaultKeyDto[];
+  busyKeyId?: string | null;
   hasConfiguredKey: boolean;
   maskedKeyHint: string | null;
   apiKeyInput: string;
   onApiKeyInputChange: (val: string) => void;
   isSaving: boolean;
   isRevoking: boolean;
+  onToggleVaultKey?: (key: VaultKeyDto, enabled: boolean) => void;
   onSaveAndVerifyKey: () => void;
-  onRevokeKey: () => void;
+  onRevokeKey: (keyId?: string) => void;
   probeMessage: { ok: boolean; text: string } | null;
 }
 
-const KeyStatusHeaderRow: React.FC<{
-  isGoogle: boolean;
-  hasConfiguredKey: boolean;
-  maskedKeyHint: string | null;
-  isRevoking: boolean;
-  onRevokeKey: () => void;
-}> = ({ isGoogle, hasConfiguredKey, maskedKeyHint, isRevoking, onRevokeKey }) => {
+function isDecisionKeyActive(k: VaultKeyDto): boolean {
+  if (typeof k.enabled === "boolean") return k.enabled;
+  const st = k.status.trim().toLowerCase();
+  return st !== "inactive" && st !== "disabled" && st !== "unconfigured";
+}
+
+const DecisionSavedKeyRow: React.FC<{
+  title: string;
+  keyHint: string;
+  vaultMode: string;
+  active: boolean;
+  busy: boolean;
+  onToggle?: (nextEnabled: boolean) => void;
+  onRevoke: () => void;
+}> = ({ title, keyHint, vaultMode, active, busy, onToggle, onRevoke }) => {
   const { t } = useTranslation();
-  const keyStatusLabel =
-    hasConfiguredKey && maskedKeyHint
-      ? `${t("decision.keyConfiguredHint", "Đã lưu:")} ${maskedKeyHint}`
-      : t("decision.vaultAesLabel", "Mã hóa cục bộ AES-256-GCM");
+  const [confirmingRevoke, setConfirmingRevoke] = useState(false);
+
   return (
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "11px", color: "var(--text-secondary)" }}>
-      <span>{isGoogle ? "Google Decision Engine" : "TypeSafe JEV"} · {keyStatusLabel}</span>
-      {hasConfiguredKey && (
-        <button
-          type="button"
-          data-testid="decision-engine-revoke-key-btn"
-          disabled={isRevoking}
-          onClick={onRevokeKey}
+    <div
+      data-testid="decision-engine-saved-key-row"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: "8px",
+        padding: "7px 9px",
+        borderRadius: "var(--radius-xs)",
+        border: active ? "1px solid var(--state-success)" : "1px solid var(--border-subtle)",
+        backgroundColor: "var(--bg-subtle)",
+        flexWrap: "wrap",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: "7px", minWidth: 0, flex: "1 1 200px" }}>
+        <span
+          aria-hidden="true"
           style={{
-            border: "1px solid var(--state-danger)",
-            backgroundColor: "transparent",
-            color: "var(--state-danger)",
-            borderRadius: "var(--radius-xs)",
-            padding: "2px 8px",
-            fontSize: "10.5px",
-            cursor: isRevoking ? "wait" : "pointer",
+            width: "6px",
+            height: "6px",
+            borderRadius: "50%",
+            backgroundColor: active ? "var(--state-success)" : "var(--text-muted)",
+            flexShrink: 0,
           }}
-        >
-          {isRevoking ? "..." : t("decision.revokeKeyBtn", "Đổi / Thu hồi khóa")}
-        </button>
-      )}
+        />
+        <div style={{ minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "5px", flexWrap: "wrap" }}>
+            <span style={{ fontSize: "11px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>{title}</span>
+            <span
+              data-testid="decision-engine-key-status-pill"
+              style={{
+                fontSize: "9.5px",
+                fontWeight: WEIGHT_SEMIBOLD,
+                padding: "1px 6px",
+                borderRadius: "var(--radius-pill)",
+                backgroundColor: active ? "var(--state-success-soft)" : "var(--bg-workspace)",
+                color: active ? "var(--state-success)" : "var(--text-muted)",
+              }}
+            >
+              {active ? t("settings.keyActiveBadge", "Đang bật") : t("settings.keyInactiveBadge", "Tạm tắt")}
+            </span>
+          </div>
+          <div style={{ fontSize: "10px", fontFamily: "var(--font-mono)", color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {keyHint} · {vaultMode}
+          </div>
+        </div>
+      </div>
+      <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+        {onToggle && (
+          <SemanticToggleSwitch
+            checked={active}
+            tooltip={active ? t("settings.disableKeyBtn", "Tạm tắt") : t("settings.enableKeyBtn", "Kích hoạt")}
+            ariaLabel={`${active ? t("settings.disableKeyBtn", "Tạm tắt") : t("settings.enableKeyBtn", "Kích hoạt")} ${title}`}
+            disabled={busy}
+            testId="decision-engine-key-toggle"
+            onClick={() => onToggle(!active)}
+          />
+        )}
+        {!confirmingRevoke ? (
+          <ProviderActionIconButton
+            icon="trash"
+            variant="danger"
+            tooltip={t("decision.revokeKeyBtn", "Đổi / Thu hồi khóa")}
+            disabled={busy}
+            testId="decision-engine-revoke-key-btn"
+            onClick={() => setConfirmingRevoke(true)}
+          />
+        ) : (
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+            <ProviderActionIconButton
+              icon="check"
+              variant="confirmDanger"
+              tooltip={t("decision.confirmRevokeTooltip", "Xác nhận thu hồi khóa")}
+              disabled={busy}
+              testId="decision-engine-revoke-confirm-btn"
+              onClick={() => {
+                setConfirmingRevoke(false);
+                onRevoke();
+              }}
+            />
+            <ProviderActionIconButton
+              icon="close"
+              variant="neutral"
+              tooltip={t("common.cancel", "Hủy")}
+              onClick={() => setConfirmingRevoke(false)}
+            />
+          </span>
+        )}
+      </div>
     </div>
   );
 };
@@ -327,46 +447,78 @@ const KeyInputActionRow: React.FC<{
   onSaveAndVerifyKey: () => void;
 }> = ({ isGoogle, apiKeyInput, onApiKeyInputChange, isSaving, onSaveAndVerifyKey }) => {
   const { t } = useTranslation();
+  const [showKey, setShowKey] = useState(false);
   const saveDisabled = isSaving || !apiKeyInput.trim();
+  const verifyTooltip = isSaving
+    ? t("onboarding.verifying", "Đang kiểm tra...")
+    : t("decision.verifyAndSaveBtn", "Kiểm tra & Lưu");
   return (
-    <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+    <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
       <input
-        type="password"
+        type={showKey ? "text" : "password"}
         data-testid="decision-engine-api-key-input"
         value={apiKeyInput}
         onChange={(e) => onApiKeyInputChange(e.target.value)}
         placeholder={isGoogle ? "AIzaSy..." : "jev_live_..."}
         style={INPUT_STYLE}
       />
-      <button
-        type="button"
-        data-testid="decision-engine-save-key-btn"
+      <ProviderActionIconButton
+        icon={showKey ? "eye-off" : "eye"}
+        variant="neutral"
+        size={34}
+        iconSize={14}
+        tooltip={showKey ? t("settings.hideKeys", "Ẩn khóa") : t("settings.showKeys", "Hiện khóa")}
+        onClick={() => setShowKey((v) => !v)}
+      />
+      <ProviderActionIconButton
+        icon="play"
+        variant="confirmPrimary"
+        size={34}
+        iconSize={14}
         disabled={saveDisabled}
+        tooltip={verifyTooltip}
+        testId="decision-engine-save-key-btn"
         onClick={onSaveAndVerifyKey}
-        style={{
-          height: "34px", padding: "0 14px", borderRadius: "var(--radius-xs)", border: "none",
-          backgroundColor: "var(--action-primary)", color: "var(--action-primary-fg)",
-          fontSize: "11px", fontWeight: WEIGHT_SEMIBOLD, whiteSpace: "nowrap",
-          cursor: saveDisabled ? "not-allowed" : "pointer", opacity: saveDisabled ? DISABLED_OPACITY : 1,
-        }}
-      >
-        {isSaving ? t("onboarding.verifying", "Đang kiểm tra...") : t("decision.verifyAndSaveBtn", "Kiểm tra & Lưu")}
-      </button>
+      />
     </div>
   );
 };
 
 export const DecisionKeySetupPanel: React.FC<DecisionKeySetupPanelProps> = (props) => {
+  const { t } = useTranslation();
   const isGoogle = props.selectedOption === "gemini_decision_1";
+  const engineTitle = isGoogle ? "Google Decision Engine" : "TypeSafe JEV";
+  const savedKeys = props.savedKeys ?? [];
+  const hasSavedList = savedKeys.length > 0;
   return (
     <div style={TAB_BODY_STYLE}>
-      <KeyStatusHeaderRow
-        isGoogle={isGoogle}
-        hasConfiguredKey={props.hasConfiguredKey}
-        maskedKeyHint={props.maskedKeyHint}
-        isRevoking={props.isRevoking}
-        onRevokeKey={props.onRevokeKey}
-      />
+      {hasSavedList ? (
+        savedKeys.map((k) => (
+          <DecisionSavedKeyRow
+            key={k.id}
+            title={engineTitle}
+            keyHint={k.keyHint}
+            vaultMode={k.vaultMode}
+            active={isDecisionKeyActive(k)}
+            busy={props.isRevoking || props.busyKeyId === k.id}
+            onToggle={props.onToggleVaultKey ? (next) => props.onToggleVaultKey?.(k, next) : undefined}
+            onRevoke={() => props.onRevokeKey(k.id)}
+          />
+        ))
+      ) : props.hasConfiguredKey && props.maskedKeyHint ? (
+        <DecisionSavedKeyRow
+          title={engineTitle}
+          keyHint={props.maskedKeyHint}
+          vaultMode="vault_0600"
+          active
+          busy={props.isRevoking}
+          onRevoke={() => props.onRevokeKey()}
+        />
+      ) : (
+        <div style={{ fontSize: "10.5px", color: "var(--text-secondary)" }}>
+          {engineTitle} · {t("decision.vaultAesLabel", "Mã hóa cục bộ AES-256-GCM")}
+        </div>
+      )}
       <KeyInputActionRow
         isGoogle={isGoogle}
         apiKeyInput={props.apiKeyInput}
@@ -413,7 +565,12 @@ export const DecisionSetupGuidePanel: React.FC<DecisionSetupGuidePanelProps> = (
           href={officialUrl}
           target="_blank"
           rel="noopener noreferrer"
-          onClick={() => onSelectProviderHint?.(isGoogle ? "google_ai_studio" : "typesafe_jev")}
+          data-testid={`decision-open-console-${isGoogle ? "google" : "typesafe"}`}
+          onClick={(e) => {
+            e.preventDefault();
+            onSelectProviderHint?.(isGoogle ? "google_ai_studio" : "typesafe_jev");
+            void openExternalUrl(officialUrl);
+          }}
           style={LINK_BTN_STYLE}
         >
           {isGoogle

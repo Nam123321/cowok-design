@@ -909,6 +909,7 @@ pub async fn handle_verify_provider_key(
                     provider_id: provider.clone(),
                     api_key: key.to_string(),
                     vault_mode: vm,
+                    key_label: None,
                 }),
             )
             .await;
@@ -956,6 +957,7 @@ pub async fn handle_verify_provider_key(
                 provider_id: provider.clone(),
                 api_key: key.to_string(),
                 vault_mode: vm,
+                key_label: None,
             }),
         )
         .await?;
@@ -1074,7 +1076,7 @@ const SUPPORTED_CLI_DEFINITIONS: &[CliTargetDefinition] = &[
     },
     CliTargetDefinition {
         id: "cursor",
-        name: "Cursor Agent CLI",
+        name: "Grok Build CLI",
         command: "cursor",
         category: "ide",
         env_keys: &["CURSOR_API_KEY", "OPENAI_API_KEY"],
@@ -1419,6 +1421,7 @@ async fn probe_cli_version_bounded(bin_path: &Path) -> (Option<String>, bool) {
     tokio::task::spawn_blocking(move || {
         let mut cmd = std::process::Command::new(&bin);
         cmd.arg("--version")
+            .current_dir(std::env::temp_dir())
             .env("CI", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
             .stdin(Stdio::null())
@@ -1657,8 +1660,24 @@ pub struct VaultKeyDto {
     pub vault_ref: String,
     pub vault_mode: String,
     pub status: String,
+    pub enabled: bool,
     pub created_at: String,
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateVaultKeyStatusRequest {
+    pub enabled: bool,
+    #[serde(default)]
+    pub exclusive: Option<bool>,
+}
+
+fn is_vault_key_status_enabled(status: &str) -> bool {
+    !matches!(
+        status.trim().to_ascii_lowercase().as_str(),
+        "inactive" | "disabled" | "unconfigured"
+    )
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1669,6 +1688,99 @@ pub struct UpsertVaultKeyRequest {
     pub api_key: String,
     #[serde(default = "default_vault_mode")]
     pub vault_mode: String,
+    #[serde(default)]
+    pub key_label: Option<String>,
+}
+
+fn sanitize_vault_key_label_slug(raw: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in raw.trim().to_ascii_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            slug.push(ch);
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+        if slug.len() >= 32 {
+            break;
+        }
+    }
+    slug.trim_matches(|c| c == '-' || c == '_').to_string()
+}
+
+fn build_storage_provider_id(raw_pid: &str, key_label: Option<&str>) -> String {
+    let lower = raw_pid.trim().to_ascii_lowercase();
+    if let Some((base, lbl)) = lower.split_once("::") {
+        let canon_base = bot_fleet::canonical_provider_id(base);
+        let slug = sanitize_vault_key_label_slug(lbl);
+        return if slug.is_empty() {
+            canon_base
+        } else {
+            format!("{canon_base}::{slug}")
+        };
+    }
+    if let Some(lbl) = key_label {
+        let slug = sanitize_vault_key_label_slug(lbl);
+        if !slug.is_empty() {
+            let canon_base = bot_fleet::canonical_provider_id(&lower);
+            return format!("{canon_base}::{slug}");
+        }
+    }
+    lower
+}
+
+fn vault_key_family(provider_id: &str) -> String {
+    let base = provider_id
+        .trim()
+        .to_ascii_lowercase()
+        .split("::")
+        .next()
+        .unwrap_or("")
+        .to_string();
+    if matches!(
+        base.as_str(),
+        "gemini_decision_1" | "gemini-decision-1" | "google_ai_studio"
+    ) {
+        "gemini_decision_1".to_string()
+    } else if matches!(base.as_str(), "typesafe" | "typesafe_jev") {
+        "typesafe_jev".to_string()
+    } else {
+        bot_fleet::canonical_provider_id(&base)
+    }
+}
+
+fn deactivate_sibling_vault_keys(
+    tx: &rusqlite::Transaction<'_>,
+    tenant_id: &str,
+    keep_row_id: &str,
+    family_provider: &str,
+    now_ms: i64,
+) -> Result<(), rusqlite::Error> {
+    let mut sibling_ids = Vec::new();
+    {
+        let mut stmt = tx.prepare(
+            "SELECT id, provider_id FROM agent_settings
+             WHERE tenant_id = ?1 AND project_id IS NULL AND id != ?2 AND credential_ref != ''",
+        )?;
+        let rows = stmt.query_map(params![tenant_id, keep_row_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (id, pid) = row?;
+            if vault_key_family(&pid) == family_provider {
+                sibling_ids.push(id);
+            }
+        }
+    }
+    for sib_id in sibling_ids {
+        tx.execute(
+            "UPDATE agent_settings SET status = 'inactive', updated_at = ?1 WHERE id = ?2 AND tenant_id = ?3",
+            params![now_ms, sib_id, tenant_id],
+        )?;
+    }
+    Ok(())
 }
 
 fn default_vault_mode() -> String {
@@ -1682,47 +1794,170 @@ pub struct DeleteVaultKeyResponse {
     pub id: String,
 }
 
+struct DiscoveredVaultSecret {
+    raw_provider: String,
+    canonical_provider: String,
+    key_hint: String,
+    vault_mode: &'static str,
+}
+
+fn push_discovered_vault_entry(
+    out: &mut Vec<DiscoveredVaultSecret>,
+    seen_raw: &mut std::collections::HashSet<String>,
+    raw_provider: &str,
+    secret_val: &str,
+    vault_mode: &'static str,
+) {
+    let trimmed_secret = secret_val.trim();
+    if trimmed_secret.is_empty() || raw_provider.contains("::") {
+        return;
+    }
+    let storage_key = crate::routes::bot_fleet::credential_storage_key(raw_provider);
+    let canon = bot_fleet::canonical_provider_id(&storage_key);
+    if !bot_fleet::CANONICAL_BYOK_PROVIDERS.contains(&canon.as_str()) {
+        return;
+    }
+    let dedup_key = format!("{vault_mode}:{}", raw_provider.trim().to_ascii_lowercase());
+    if seen_raw.insert(dedup_key) {
+        out.push(DiscoveredVaultSecret {
+            raw_provider: raw_provider.trim().to_ascii_lowercase(),
+            canonical_provider: storage_key,
+            key_hint: sanitize_credential_ref(trimmed_secret),
+            vault_mode,
+        });
+    }
+}
+
+fn collect_tenant_vault_byok_entries(
+    state: &DaemonAppState,
+    tenant_id: &str,
+) -> Vec<DiscoveredVaultSecret> {
+    let ws_root = state.registry.pool().workspace_root();
+    let store = VaultStore::from_workspace_root(ws_root);
+    let scoped_prefix = format!("tenant::{}::", tenant_id.trim());
+    let mut out = Vec::new();
+    let mut seen_raw = std::collections::HashSet::new();
+
+    if let Ok(secrets) = store.unseal_secrets(None) {
+        for (raw_key, secret_val) in secrets {
+            let provider_opt = if let Some(rest) = raw_key.strip_prefix(&scoped_prefix) {
+                Some(rest.to_string())
+            } else if tenant_id.trim() == "local-default" && !raw_key.starts_with("tenant::") {
+                Some(raw_key)
+            } else {
+                None
+            };
+            if let Some(raw_provider) = provider_opt {
+                push_discovered_vault_entry(
+                    &mut out,
+                    &mut seen_raw,
+                    &raw_provider,
+                    &secret_val,
+                    "vault_0600",
+                );
+            }
+        }
+    }
+
+    for (raw_provider, secret_val) in state.ram_vault.list_tenant_secrets(tenant_id) {
+        push_discovered_vault_entry(
+            &mut out,
+            &mut seen_raw,
+            &raw_provider,
+            &secret_val,
+            "ram_only",
+        );
+    }
+
+    out
+}
+
 pub async fn handle_list_vault_keys(
     State(state): State<DaemonAppState>,
     Extension(principal): Extension<FlowPrincipal>,
 ) -> Result<Json<Vec<VaultKeyDto>>, Response> {
     let pool = state.registry.pool().clone();
-    let rows = run_db(move || {
+    let tid = principal.tenant_id.clone();
+    let (mut rows, status_by_canon) = run_db(move || {
         let conn = pool.connection().map_err(|e| map_harness_resp(e, "conn"))?;
         let mut stmt = conn
             .prepare(
                 "SELECT id, provider_id, credential_ref, vault_mode, status, created_at, updated_at
                  FROM agent_settings
-                 WHERE tenant_id = ?1 AND credential_ref != ''
+                 WHERE tenant_id = ?1
                  ORDER BY updated_at DESC",
             )
             .map_err(|e| map_harness_resp(map_sqlite_error(e, "prep_vault_keys"), "list"))?;
 
-        let items = stmt
-            .query_map(params![principal.tenant_id], |row| {
-                let provider_id: String = row.get(1)?;
-                let vault_mode: String = row.get(3)?;
-                let key_hint: String = row.get(2)?;
-                Ok(VaultKeyDto {
-                    id: row.get(0)?,
-                    vault_ref: format!("vault://{vault_mode}/{provider_id}"),
-                    provider_id,
-                    key_hint,
-                    vault_mode,
-                    status: row.get(4)?,
-                    created_at: epoch_ms_to_iso(row.get(5)?),
-                    updated_at: epoch_ms_to_iso(row.get(6)?),
-                })
+        let raw_items = stmt
+            .query_map(params![tid], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, i64>(6)?,
+                ))
             })
             .map_err(|e| map_harness_resp(map_sqlite_error(e, "query_vault_keys"), "list"))?;
 
         let mut out = Vec::new();
-        for item in items {
-            out.push(item.map_err(|e| map_harness_resp(map_sqlite_error(e, "row"), "list"))?);
+        let mut status_map: std::collections::HashMap<String, (String, i64, i64)> =
+            std::collections::HashMap::new();
+        for item in raw_items {
+            let (id, provider_id, key_hint, vault_mode, status, created_ms, updated_ms) =
+                item.map_err(|e| map_harness_resp(map_sqlite_error(e, "row"), "list"))?;
+            let canon = crate::routes::bot_fleet::credential_storage_key(&provider_id);
+            status_map
+                .entry(canon)
+                .or_insert_with(|| (status.clone(), created_ms, updated_ms));
+            if !key_hint.trim().is_empty() {
+                let enabled = is_vault_key_status_enabled(&status);
+                out.push(VaultKeyDto {
+                    id,
+                    vault_ref: format!("vault://{vault_mode}/{provider_id}"),
+                    provider_id,
+                    key_hint,
+                    vault_mode,
+                    status,
+                    enabled,
+                    created_at: epoch_ms_to_iso(created_ms),
+                    updated_at: epoch_ms_to_iso(updated_ms),
+                });
+            }
         }
-        Ok(out)
+        Ok((out, status_map))
     })
     .await?;
+
+    let mut seen_canons: std::collections::HashSet<String> = rows
+        .iter()
+        .map(|r| crate::routes::bot_fleet::credential_storage_key(&r.provider_id))
+        .collect();
+    let now_iso = Utc::now().to_rfc3339();
+    for entry in collect_tenant_vault_byok_entries(&state, &principal.tenant_id) {
+        if !seen_canons.insert(entry.canonical_provider.clone()) {
+            continue;
+        }
+        let (status, created_at, updated_at) = status_by_canon
+            .get(&entry.canonical_provider)
+            .map(|(st, c_ms, u_ms)| (st.clone(), epoch_ms_to_iso(*c_ms), epoch_ms_to_iso(*u_ms)))
+            .unwrap_or_else(|| ("configured".to_string(), now_iso.clone(), now_iso.clone()));
+        let enabled = is_vault_key_status_enabled(&status);
+        rows.push(VaultKeyDto {
+            id: format!("vault-{}", entry.canonical_provider),
+            vault_ref: format!("vault://{}/{}", entry.vault_mode, entry.canonical_provider),
+            provider_id: entry.canonical_provider,
+            key_hint: entry.key_hint,
+            vault_mode: entry.vault_mode.to_string(),
+            status,
+            enabled,
+            created_at,
+            updated_at,
+        });
+    }
 
     Ok(Json(rows))
 }
@@ -1732,7 +1967,8 @@ pub async fn handle_upsert_vault_key(
     Extension(principal): Extension<FlowPrincipal>,
     Json(req): Json<UpsertVaultKeyRequest>,
 ) -> Result<Json<VaultKeyDto>, Response> {
-    let provider_id = check_non_empty_id(&req.provider_id, "providerId")?.to_ascii_lowercase();
+    let raw_pid = check_non_empty_id(&req.provider_id, "providerId")?;
+    let provider_id = build_storage_provider_id(&raw_pid, req.key_label.as_deref());
     let api_key_trimmed = req.api_key.trim().to_string();
     if api_key_trimmed.is_empty() {
         return Err(json_err(
@@ -1835,13 +2071,16 @@ pub async fn handle_upsert_vault_key(
                 |r| {
                     let pid: String = r.get(1)?;
                     let vm: String = r.get(3)?;
+                    let status: String = r.get(4)?;
+                    let enabled = is_vault_key_status_enabled(&status);
                     Ok(VaultKeyDto {
                         id: r.get(0)?,
                         provider_id: pid,
                         key_hint: r.get(2)?,
                         vault_ref: expected_vault_ref.clone(),
                         vault_mode: vm,
-                        status: r.get(4)?,
+                        status,
+                        enabled,
                         created_at: epoch_ms_to_iso(r.get(5)?),
                         updated_at: epoch_ms_to_iso(r.get(6)?),
                     })
@@ -1898,7 +2137,7 @@ pub async fn handle_upsert_vault_key(
 
     if matches!(provider_id_for_clear.as_str(), "github" | "github_plugins") {
         let pool_clear = state.registry.pool().clone();
-        let tid_clear = tenant_id_for_clear;
+        let tid_clear = tenant_id_for_clear.clone();
         let sse_clear = state.sse_tx.clone();
         let _ = run_db(move || {
             let cleared = spec_registry::plugin_store::clear_auth_required_schedules_for_tenant(
@@ -1925,6 +2164,10 @@ pub async fn handle_upsert_vault_key(
         .await;
     }
 
+    crate::routes::doctor_usage::invalidate_cached_live_models(
+        &tenant_id_for_clear,
+        &bot_fleet::canonical_provider_id(&provider_id_for_clear),
+    );
     Ok(Json(saved))
 }
 
@@ -1935,9 +2178,25 @@ pub async fn handle_delete_vault_key(
 ) -> Result<Json<DeleteVaultKeyResponse>, Response> {
     let pool = state.registry.pool().clone();
     let store = VaultStore::from_workspace_root(pool.workspace_root());
-    let key_lookup = key_id.clone();
+    let key_lookup = check_non_empty_id(&key_id, "keyId")?;
+    let stripped_lookup = key_lookup
+        .strip_prefix("vault-")
+        .unwrap_or(&key_lookup)
+        .trim()
+        .to_ascii_lowercase();
+    let target_canon = crate::routes::bot_fleet::credential_storage_key(&stripped_lookup);
+    let vault_matches: Vec<DiscoveredVaultSecret> =
+        collect_tenant_vault_byok_entries(&state, &principal.tenant_id)
+            .into_iter()
+            .filter(|entry| {
+                entry.canonical_provider == target_canon || entry.raw_provider == stripped_lookup
+            })
+            .collect();
 
     let tenant_for_db = principal.tenant_id.clone();
+    let key_lookup_db = key_lookup.clone();
+    let stripped_db = stripped_lookup.clone();
+    let target_canon_db = target_canon.clone();
     let (cnt, orphaned_providers) = run_db(move || {
         let mut conn = pool.connection().map_err(|e| map_harness_resp(e, "conn"))?;
         let now_ms = Utc::now().timestamp_millis();
@@ -1946,16 +2205,21 @@ pub async fn handle_delete_vault_key(
             let mut providers = Vec::new();
             {
                 let mut stmt = tx.prepare(
-                    "SELECT DISTINCT provider_id FROM agent_settings WHERE tenant_id = ?1 AND (id = ?2 OR provider_id = ?2)",
+                    "SELECT DISTINCT provider_id FROM agent_settings
+                     WHERE tenant_id = ?1 AND (id = ?2 OR provider_id = ?2 OR provider_id = ?3 OR provider_id = ?4)",
                 )?;
-                let rows = stmt.query_map(params![tenant_for_db, key_lookup], |r| r.get::<_, String>(0))?;
+                let rows = stmt.query_map(
+                    params![tenant_for_db, key_lookup_db, stripped_db, target_canon_db],
+                    |r| r.get::<_, String>(0),
+                )?;
                 for row_res in rows {
                     providers.push(row_res?);
                 }
             }
             let c = tx.execute(
-                "UPDATE agent_settings SET credential_ref = '', status = 'unconfigured', updated_at = ?3 WHERE tenant_id = ?1 AND (id = ?2 OR provider_id = ?2)",
-                params![tenant_for_db, key_lookup, now_ms],
+                "UPDATE agent_settings SET credential_ref = '', status = 'unconfigured', updated_at = ?5
+                 WHERE tenant_id = ?1 AND (id = ?2 OR provider_id = ?2 OR provider_id = ?3 OR provider_id = ?4)",
+                params![tenant_for_db, key_lookup_db, stripped_db, target_canon_db, now_ms],
             )?;
             let mut to_purge = Vec::new();
             for pid in providers {
@@ -1976,7 +2240,7 @@ pub async fn handle_delete_vault_key(
     })
     .await?;
 
-    if cnt == 0 {
+    if cnt == 0 && vault_matches.is_empty() {
         return Err(json_err(
             StatusCode::NOT_FOUND,
             "KEY_NOT_FOUND",
@@ -1984,13 +2248,24 @@ pub async fn handle_delete_vault_key(
         ));
     }
 
-    for pid in &orphaned_providers {
+    let mut purge_set: std::collections::BTreeSet<String> =
+        orphaned_providers.into_iter().collect();
+    for entry in vault_matches {
+        purge_set.insert(entry.raw_provider);
+        purge_set.insert(entry.canonical_provider);
+    }
+    purge_set.insert(stripped_lookup);
+    purge_set.insert(target_canon);
+
+    for pid in &purge_set {
         state.ram_vault.remove(&principal.tenant_id, pid);
+        crate::routes::doctor_usage::invalidate_cached_live_models(&principal.tenant_id, pid);
     }
     let store_clone = store.clone();
     let tenant_for_vault = principal.tenant_id.clone();
+    let purge_vec: Vec<String> = purge_set.into_iter().collect();
     tokio::task::spawn_blocking(move || -> Result<(), String> {
-        for pid in orphaned_providers {
+        for pid in purge_vec {
             store_clone.delete_secret_scoped(&tenant_for_vault, &pid, None)?;
         }
         Ok(())
@@ -2003,6 +2278,179 @@ pub async fn handle_delete_vault_key(
         deleted: true,
         id: key_id,
     }))
+}
+
+pub async fn handle_update_vault_key_status(
+    State(state): State<DaemonAppState>,
+    Extension(principal): Extension<FlowPrincipal>,
+    AxumPath(key_id): AxumPath<String>,
+    Json(req): Json<UpdateVaultKeyStatusRequest>,
+) -> Result<Json<VaultKeyDto>, Response> {
+    let key_lookup = check_non_empty_id(&key_id, "keyId")?;
+    let stripped_lookup = key_lookup
+        .strip_prefix("vault-")
+        .unwrap_or(&key_lookup)
+        .trim()
+        .to_ascii_lowercase();
+    let target_canon = crate::routes::bot_fleet::credential_storage_key(&stripped_lookup);
+    let fallback_vault = collect_tenant_vault_byok_entries(&state, &principal.tenant_id)
+        .into_iter()
+        .find(|entry| {
+            entry.canonical_provider == target_canon || entry.raw_provider == stripped_lookup
+        });
+
+    let next_status = if req.enabled {
+        "configured"
+    } else {
+        "inactive"
+    }
+    .to_string();
+    let exclusive_switch = req.enabled && req.exclusive.unwrap_or(false);
+    let pool = state.registry.pool().clone();
+    let tenant_for_db = principal.tenant_id.clone();
+
+    let updated = run_db(move || {
+        let mut conn = pool.connection().map_err(|e| map_harness_resp(e, "conn"))?;
+        let now_ms = Utc::now().timestamp_millis();
+        let dto = retry_on_busy("update_vault_key_status", || {
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let changed = tx.execute(
+                "UPDATE agent_settings
+                 SET status = ?1, updated_at = ?2
+                 WHERE tenant_id = ?3 AND (id = ?4 OR provider_id = ?4) AND credential_ref != ''",
+                params![next_status, now_ms, tenant_for_db, key_lookup],
+            )?;
+            let row_opt = if changed == 0 {
+                let Some(ref discovered) = fallback_vault else {
+                    return Ok::<Option<VaultKeyDto>, rusqlite::Error>(None);
+                };
+                let existing_id: Option<String> = tx
+                    .query_row(
+                        "SELECT id FROM agent_settings
+                         WHERE tenant_id = ?1 AND (provider_id = ?2 OR provider_id = ?3) AND project_id IS NULL
+                         ORDER BY updated_at DESC LIMIT 1",
+                        params![tenant_for_db, discovered.canonical_provider, discovered.raw_provider],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let row_id = if let Some(ex_id) = existing_id {
+                    tx.execute(
+                        "UPDATE agent_settings
+                         SET provider_id = ?1, credential_ref = ?2, vault_mode = ?3, status = ?4, updated_at = ?5
+                         WHERE id = ?6",
+                        params![
+                            discovered.canonical_provider,
+                            discovered.key_hint,
+                            discovered.vault_mode,
+                            next_status,
+                            now_ms,
+                            ex_id
+                        ],
+                    )?;
+                    ex_id
+                } else {
+                    let new_id = Uuid::new_v4().to_string();
+                    let default_model =
+                        bot_fleet::default_model_for_provider(&discovered.canonical_provider);
+                    tx.execute(
+                        "INSERT INTO agent_settings (
+                            id, tenant_id, project_id, provider_id, model_id, endpoint_url,
+                            credential_ref, is_default, status, permission_mode, vault_mode,
+                            onboarding_done, created_at, updated_at
+                         ) VALUES (?1, ?2, NULL, ?3, ?4, '', ?5, 0, ?6, 'ask-every-time', ?7, 1, ?8, ?8)",
+                        params![
+                            new_id,
+                            tenant_for_db,
+                            discovered.canonical_provider,
+                            default_model,
+                            discovered.key_hint,
+                            next_status,
+                            discovered.vault_mode,
+                            now_ms
+                        ],
+                    )?;
+                    new_id
+                };
+                tx.query_row(
+                    "SELECT id, provider_id, credential_ref, vault_mode, status, created_at, updated_at
+                     FROM agent_settings WHERE id = ?1",
+                    params![row_id],
+                    |r| {
+                        let pid: String = r.get(1)?;
+                        let vm: String = r.get(3)?;
+                        let st: String = r.get(4)?;
+                        Ok(VaultKeyDto {
+                            id: r.get(0)?,
+                            vault_ref: format!("vault://{vm}/{pid}"),
+                            provider_id: pid,
+                            key_hint: r.get(2)?,
+                            vault_mode: vm,
+                            enabled: is_vault_key_status_enabled(&st),
+                            status: st,
+                            created_at: epoch_ms_to_iso(r.get(5)?),
+                            updated_at: epoch_ms_to_iso(r.get(6)?),
+                        })
+                    },
+                )
+                .optional()?
+            } else {
+                tx.query_row(
+                    "SELECT id, provider_id, credential_ref, vault_mode, status, created_at, updated_at
+                     FROM agent_settings
+                     WHERE tenant_id = ?1 AND (id = ?2 OR provider_id = ?2) AND credential_ref != ''
+                     ORDER BY updated_at DESC LIMIT 1",
+                    params![tenant_for_db, key_lookup],
+                    |r| {
+                        let pid: String = r.get(1)?;
+                        let vm: String = r.get(3)?;
+                        let st: String = r.get(4)?;
+                        Ok(VaultKeyDto {
+                            id: r.get(0)?,
+                            vault_ref: format!("vault://{vm}/{pid}"),
+                            provider_id: pid,
+                            key_hint: r.get(2)?,
+                            vault_mode: vm,
+                            enabled: is_vault_key_status_enabled(&st),
+                            status: st,
+                            created_at: epoch_ms_to_iso(r.get(5)?),
+                            updated_at: epoch_ms_to_iso(r.get(6)?),
+                        })
+                    },
+                )
+                .optional()?
+            };
+            if let Some(ref target_row) = row_opt {
+                if exclusive_switch {
+                    let family = vault_key_family(&target_row.provider_id);
+                    deactivate_sibling_vault_keys(&tx, &tenant_for_db, &target_row.id, &family, now_ms)?;
+                }
+            }
+            tx.commit()?;
+            Ok(row_opt)
+        })
+        .map_err(|e| map_harness_resp(e, "update_vault_key_status"))?;
+        Ok(dto)
+    })
+    .await?;
+
+    let Some(dto) = updated else {
+        return Err(json_err(
+            StatusCode::NOT_FOUND,
+            "KEY_NOT_FOUND",
+            format!("Vault key '{key_id}' was not found"),
+        ));
+    };
+
+    let canon_invalidate = bot_fleet::canonical_provider_id(&dto.provider_id);
+    crate::routes::doctor_usage::invalidate_cached_live_models(
+        &principal.tenant_id,
+        &dto.provider_id,
+    );
+    crate::routes::doctor_usage::invalidate_cached_live_models(
+        &principal.tenant_id,
+        &canon_invalidate,
+    );
+    Ok(Json(dto))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -2198,5 +2646,214 @@ mod tests {
             .iter()
             .filter(|m| m.id.contains("antigravity-preview"))
             .all(|m| !m.recommended));
+    }
+
+    #[tokio::test]
+    async fn ut_vault_only_key_surfaces_in_list_toggle_and_delete() {
+        use super::{
+            handle_delete_vault_key, handle_list_vault_keys, handle_update_vault_key_status,
+            UpdateVaultKeyStatusRequest,
+        };
+        use crate::daemon_auth::FlowPrincipal;
+        use crate::routes::DaemonAppState;
+        use crate::vault::VaultStore;
+        use axum::{
+            extract::{Extension, Path, State},
+            Json,
+        };
+        use spec_registry::{SpecRegistry, SqlitePool, SqliteWalConfig};
+        use std::sync::Arc;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let db_path = tmp.path().join("vault-keys-test.sqlite");
+        let pool =
+            SqlitePool::open_wal(SqliteWalConfig::new(&db_path, tmp.path())).expect("open wal");
+        let reg = Arc::new(SpecRegistry::new(pool));
+        let state = DaemonAppState::new(reg, "127.0.0.1".to_string(), 0);
+        let principal = FlowPrincipal {
+            tenant_id: "local-default".to_string(),
+            user_id: "local-operator".to_string(),
+            role: "editor".to_string(),
+        };
+
+        // Store directly in VaultStore with ZERO agent_settings SQLite rows.
+        VaultStore::from_workspace_root(tmp.path())
+            .upsert_secret_scoped("local-default", "google", "AIzaSyVaultOnlyTest12345", None)
+            .expect("upsert secret");
+
+        let Json(listed) =
+            handle_list_vault_keys(State(state.clone()), Extension(principal.clone()))
+                .await
+                .expect("list vault keys");
+        let gemini_key = listed
+            .iter()
+            .find(|k| k.provider_id == "gemini")
+            .expect("gemini key surfaced from VaultStore");
+        assert_eq!(gemini_key.id, "vault-gemini");
+        assert!(gemini_key.enabled);
+        assert!(!gemini_key.key_hint.contains("VaultOnlyTest12345"));
+
+        // Toggle inactive using synthesized vault-gemini id
+        let Json(toggled_off) = handle_update_vault_key_status(
+            State(state.clone()),
+            Extension(principal.clone()),
+            Path("vault-gemini".to_string()),
+            Json(UpdateVaultKeyStatusRequest {
+                enabled: false,
+                exclusive: None,
+            }),
+        )
+        .await
+        .expect("toggle vault-only key inactive");
+        assert!(!toggled_off.enabled);
+        assert_eq!(toggled_off.status, "inactive");
+
+        let (creds, _) =
+            crate::routes::bot_fleet::load_tenant_byok_credentials(&state, "local-default");
+        assert!(!creds.iter().any(|c| c.provider_id == "gemini"));
+
+        // Delete using persisted row id or provider id removes secret cleanly
+        let Json(deleted) = handle_delete_vault_key(
+            State(state.clone()),
+            Extension(principal.clone()),
+            Path("vault-gemini".to_string()),
+        )
+        .await
+        .expect("delete vault key");
+        assert!(deleted.deleted);
+
+        let Json(listed_after) = handle_list_vault_keys(State(state), Extension(principal))
+            .await
+            .expect("list after delete");
+        assert!(!listed_after.iter().any(|k| k.provider_id == "gemini"));
+    }
+
+    #[tokio::test]
+    async fn ut_multi_key_and_gemini_decision_slot_switch_exclusively() {
+        use super::{
+            handle_list_vault_keys, handle_update_vault_key_status, handle_upsert_vault_key,
+            UpdateVaultKeyStatusRequest, UpsertVaultKeyRequest,
+        };
+        use crate::daemon_auth::FlowPrincipal;
+        use crate::routes::DaemonAppState;
+        use axum::{
+            extract::{Extension, Path, State},
+            Json,
+        };
+        use spec_registry::{SpecRegistry, SqlitePool, SqliteWalConfig};
+        use std::sync::Arc;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let db_path = tmp.path().join("multi-key-test.sqlite");
+        let pool =
+            SqlitePool::open_wal(SqliteWalConfig::new(&db_path, tmp.path())).expect("open wal");
+        let reg = Arc::new(SpecRegistry::new(pool));
+        let state = DaemonAppState::new(reg, "127.0.0.1".to_string(), 0);
+        let principal = FlowPrincipal {
+            tenant_id: "local-default".to_string(),
+            user_id: "local-operator".to_string(),
+            role: "editor".to_string(),
+        };
+
+        // 1. Seed a Decision Engine Gemini key (`gemini_decision_1` — Section 3 isolated)
+        let Json(dec_key) = handle_upsert_vault_key(
+            State(state.clone()),
+            Extension(principal.clone()),
+            Json(UpsertVaultKeyRequest {
+                provider_id: "gemini_decision_1".to_string(),
+                api_key: ["AIza", "Sy", "0000000000000001"].concat(),
+                vault_mode: "vault_0600".to_string(),
+                key_label: None,
+            }),
+        )
+        .await
+        .expect("upsert decision slot key");
+        assert_eq!(dec_key.provider_id, "gemini_decision_1");
+
+        // 2. Add two Section 2 Gemini keys ("gemini" primary + "Work Studio" named)
+        let Json(default_gem_key) = handle_upsert_vault_key(
+            State(state.clone()),
+            Extension(principal.clone()),
+            Json(UpsertVaultKeyRequest {
+                provider_id: "gemini".to_string(),
+                api_key: ["AIza", "Sy", "0000000000000002"].concat(),
+                vault_mode: "vault_0600".to_string(),
+                key_label: None,
+            }),
+        )
+        .await
+        .expect("upsert primary gemini key");
+        assert_eq!(default_gem_key.provider_id, "gemini");
+
+        let Json(work_key) = handle_upsert_vault_key(
+            State(state.clone()),
+            Extension(principal.clone()),
+            Json(UpsertVaultKeyRequest {
+                provider_id: "gemini".to_string(),
+                api_key: ["AIza", "Sy", "0000000000000003"].concat(),
+                vault_mode: "vault_0600".to_string(),
+                key_label: Some("Work Studio".to_string()),
+            }),
+        )
+        .await
+        .expect("upsert named work key");
+        assert_eq!(work_key.provider_id, "gemini::work-studio");
+
+        let Json(all_keys) =
+            handle_list_vault_keys(State(state.clone()), Extension(principal.clone()))
+                .await
+                .expect("list multi keys");
+        assert_eq!(all_keys.len(), 3);
+
+        // 3. Exclusive switch to Work Studio deactivates sibling Section 2 `gemini`, leaving Section 3 `gemini_decision_1` active
+        let Json(switched) = handle_update_vault_key_status(
+            State(state.clone()),
+            Extension(principal.clone()),
+            Path(work_key.id.clone()),
+            Json(UpdateVaultKeyStatusRequest {
+                enabled: true,
+                exclusive: Some(true),
+            }),
+        )
+        .await
+        .expect("exclusive switch");
+        assert!(switched.enabled);
+
+        let Json(after_switch) = handle_list_vault_keys(State(state.clone()), Extension(principal))
+            .await
+            .expect("list after switch");
+        let dec_after = after_switch
+            .iter()
+            .find(|k| k.id == dec_key.id)
+            .expect("decision key");
+        let primary_after = after_switch
+            .iter()
+            .find(|k| k.id == default_gem_key.id)
+            .expect("primary gemini key");
+        let work_after = after_switch
+            .iter()
+            .find(|k| k.id == work_key.id)
+            .expect("work key");
+        assert!(
+            dec_after.enabled,
+            "Section 3 gemini_decision_1 must remain isolated and active"
+        );
+        assert!(
+            !primary_after.enabled,
+            "Section 2 sibling gemini key must deactivate"
+        );
+        assert!(work_after.enabled);
+
+        // Runtime BYOK loader resolves the active Work key cleanly under canonical `gemini` alongside Section 3 `gemini_decision_1`.
+        let (creds, _) =
+            crate::routes::bot_fleet::load_tenant_byok_credentials(&state, "local-default");
+        let expected_work_key = ["AIza", "Sy", "0000000000000003"].concat();
+        let expected_dec_key = ["AIza", "Sy", "0000000000000001"].concat();
+        assert!(creds
+            .iter()
+            .any(|c| c.provider_id == "gemini" && c.api_key.as_str() == expected_work_key));
+        assert!(creds.iter().any(
+            |c| c.provider_id == "gemini_decision_1" && c.api_key.as_str() == expected_dec_key
+        ));
     }
 }

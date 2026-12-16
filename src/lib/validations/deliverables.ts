@@ -215,3 +215,34 @@ export const SyncBlueprintResponseSchema = z.preprocess(
   })
 );
 export type SyncBlueprintResponse = z.infer<typeof SyncBlueprintResponseSchema>;
+
+export const LifecycleStageIdSchema = z.enum(["sketch", "style", "polish", "verify"]);
+export type LifecycleStageId = z.infer<typeof LifecycleStageIdSchema>;
+
+export const LifecycleStageStatusSchema = z.object({
+  stageId: LifecycleStageIdSchema,
+  tierScope: z.string(),
+  status: z.enum(["done", "partial", "empty"]),
+  presentCount: z.number().int().nonnegative(),
+  requiredCount: z.number().int().nonnegative(),
+  presentSpecs: z.array(z.string()),
+  missingSpecs: z.array(z.string()),
+  canProceed: z.boolean(),
+  inheritedFromProject: z.boolean().default(false),
+});
+export type LifecycleStageStatus = z.infer<typeof LifecycleStageStatusSchema>;
+
+export const LifecycleStatusResponseSchema = z.preprocess(
+  unwrapOkDataEnvelope,
+  z.object({
+    projectId: z.string().min(1),
+    capsuleId: z.string().nullable().optional(),
+    kind: DeliverableKindSchema,
+    activeStage: LifecycleStageIdSchema,
+    totalPresent: z.number().int().nonnegative(),
+    totalRequired: z.number().int().nonnegative(),
+    qcPassed: z.boolean().default(false),
+    stages: z.array(LifecycleStageStatusSchema),
+  })
+);
+export type LifecycleStatusResponse = z.infer<typeof LifecycleStatusResponseSchema>;

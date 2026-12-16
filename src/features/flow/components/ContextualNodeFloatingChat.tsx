@@ -28,6 +28,7 @@ import { FloatingChatStreamPanel } from "./FloatingChatStreamPanel";
 export interface ContextualNodeFloatingChatProps {
   projectId: string;
   sessionId: string;
+  conversationTitle?: string;
   selectedNodes: WorkbenchNode[];
   attachmentChips?: string[];
   attachmentSnippets?: Record<string, string>;
@@ -60,24 +61,25 @@ function resolveFloatingTitleAndPlaceholder(opts: {
   selectedCount: number;
   isMulti: boolean;
   chipsCount: number;
+  conversationTitle?: string;
   activeElementFfId?: string | null;
   primaryTitle?: string;
   primaryScreenKey?: string;
   formatNumber: (n: number) => string;
   t: (k: string, defVal?: string) => string;
 }): { titleText: string; composerPlaceholder: string } {
-  const { selectedCount, isMulti, chipsCount, activeElementFfId, primaryTitle, primaryScreenKey, formatNumber, t } = opts;
+  const { selectedCount, isMulti, chipsCount, conversationTitle, activeElementFfId, primaryTitle, primaryScreenKey, formatNumber, t } = opts;
   if (selectedCount === 0) {
-    if (chipsCount > 0) {
+    const cleanTitle = conversationTitle?.trim();
+    if (chipsCount > 0 && !cleanTitle) {
       return {
         titleText: `${t("floatingChat.commentBatchTitle", "Nhận xét đã ghim")} (${formatNumber(chipsCount)})`,
         composerPlaceholder: t("floatingChat.commentBatchPlaceholder", "Gửi các nhận xét đang đính kèm hoặc nhập thêm chỉ thị cho Agent..."),
       };
     }
+    const baseTitle = cleanTitle || (activeElementFfId ? `#${activeElementFfId}` : t("workbench.conversationFallback", "Hội thoại"));
     return {
-      titleText: activeElementFfId
-        ? `${t("chat.agentTitle", "cowok Agent")} · #${activeElementFfId}`
-        : t("chat.agentTitle", "cowok Agent"),
+      titleText: cleanTitle && activeElementFfId ? `${cleanTitle} · #${activeElementFfId}` : baseTitle,
       composerPlaceholder: t("editPlane.chat.floatingGeneralPlaceholder", "Nhập yêu cầu chỉnh sửa hoặc tạo mới gửi cho cowok Agent..."),
     };
   }
@@ -120,9 +122,11 @@ const FloatingChatHeader: React.FC<{
       <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0, flex: 1 }}>
         <BrandIcon name="crosshair" size={13} color="var(--action-primary)" style={{ flexShrink: 0 }} />
         <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.titleText}</span>
-        <span style={{ fontSize: "10px", fontFamily: "var(--font-mono)", color: "var(--text-muted)", backgroundColor: "var(--bg-subtle)", padding: "1px 5px", borderRadius: "var(--radius-xs)", flexShrink: 0 }}>
-          {resolveFloatingModeBadge(p.selectedCount, p.isMulti, t)}
-        </span>
+        {p.selectedCount > 0 && (
+          <span style={{ fontSize: "10px", fontFamily: "var(--font-mono)", color: "var(--text-muted)", backgroundColor: "var(--bg-subtle)", padding: "1px 5px", borderRadius: "var(--radius-xs)", flexShrink: 0 }}>
+            {resolveFloatingModeBadge(p.selectedCount, p.isMulti, t)}
+          </span>
+        )}
         {p.fencingToken ? (
           <span data-testid="fc-fencing-badge" style={{ fontSize: "9.5px", fontFamily: "var(--font-mono)", color: "var(--text-muted)", backgroundColor: "var(--bg-subtle)", padding: "1px 5px", borderRadius: "var(--radius-xs)", flexShrink: 0 }}>
             #{p.fencingToken}
@@ -154,7 +158,7 @@ const FloatingChatHeader: React.FC<{
 };
 
 const RESIZE_SPECS: Array<{ dir: ResizeDirection; cursor: string; style: React.CSSProperties }> = [
-  { dir: "n", cursor: "ns-resize", style: { top: 0, left: "8px", right: "8px", height: "6px" } },
+  { dir: "n", cursor: "ns-resize", style: { top: "-2px", left: "10px", right: "10px", height: "4px" } },
   { dir: "s", cursor: "ns-resize", style: { bottom: 0, left: "8px", right: "8px", height: "6px" } },
   { dir: "e", cursor: "ew-resize", style: { top: "8px", bottom: "8px", right: 0, width: "6px" } },
   { dir: "w", cursor: "ew-resize", style: { top: "8px", bottom: "8px", left: 0, width: "6px" } },
@@ -244,8 +248,8 @@ function useFloatingChatController(props: ContextualNodeFloatingChatProps) {
   const [inputPrompt, setInputPrompt] = useFloatingDraftState(props.projectId, props.sessionId);
   const [steerDraft, setSteerDraft] = useState("");
   const [isSteering, setIsSteering] = useState(false);
-  const geo = useFloatingWindowGeometry(isCollapsed);
   const containerRef = useRef<HTMLDivElement>(null);
+  const geo = useFloatingWindowGeometry(isCollapsed, "cowok_floating_chat_geometry", "left", containerRef);
   const historyEndRef = useRef<HTMLDivElement>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
   const lastSendRef = useRef<{ at: number; displayMessage: string } | null>(null);
@@ -291,7 +295,7 @@ function buildExpandedChatStyle(c: ReturnType<typeof useFloatingChatController>,
     minHeight: `${FLOATING_CHAT_BOUNDS.MIN_HEIGHT}px`, height: c.geo.customHeight ? `${c.geo.customHeight}px` : "auto",
     maxHeight: `min(${FLOATING_CHAT_BOUNDS.MAX_HEIGHT}px, calc(100vh - 96px))`,
     backgroundColor: "var(--bg-canvas)", border: "1px solid var(--border-default)", borderRadius: "var(--radius-lg)", boxShadow: "var(--shadow-lg)",
-    display: "flex", flexDirection: "column", overflow: "hidden", zIndex: 55, boxSizing: "border-box",
+    display: "flex", flexDirection: "column", overflow: "hidden", zIndex: 55, boxSizing: "border-box", willChange: c.geo.isDragging ? "transform" : undefined,
   };
 }
 
@@ -367,11 +371,17 @@ export const ContextualNodeFloatingChat: React.FC<ContextualNodeFloatingChatProp
     selectedCount: props.selectedNodes.length,
     isMulti,
     chipsCount: chips.length,
+    conversationTitle: props.conversationTitle,
     activeElementFfId: props.activeElementFfId,
     primaryTitle: c.primaryNode?.title,
     primaryScreenKey: c.primaryNode?.screenKey,
     formatNumber,
     t,
   });
-  return <ExpandedFloatingChatWindow props={props} c={c} isMulti={isMulti} winX={winX} winBottom={winBottom} titleText={titleText} composerPlaceholder={composerPlaceholder} />;
+  return (
+    <>
+      {c.geo.isDragging && <div data-testid="fc-drag-iframe-shield" style={{ position: "fixed", inset: 0, zIndex: 54, cursor: "grabbing" }} />}
+      <ExpandedFloatingChatWindow props={props} c={c} isMulti={isMulti} winX={winX} winBottom={winBottom} titleText={titleText} composerPlaceholder={composerPlaceholder} />
+    </>
+  );
 };

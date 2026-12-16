@@ -349,6 +349,9 @@ fn legacy_epic08_v9_to_v11_slots_rekey_to_v12_to_v14_and_backfill_epic05() {
             (48, spec_registry::pool::V48_MIGRATION_NAME.to_string()),
             (49, spec_registry::pool::V49_MIGRATION_NAME.to_string()),
             (50, spec_registry::pool::V50_MIGRATION_NAME.to_string()),
+            (51, spec_registry::pool::V51_MIGRATION_NAME.to_string()),
+            (52, spec_registry::pool::V52_MIGRATION_NAME.to_string()),
+            (53, spec_registry::pool::V53_MIGRATION_NAME.to_string()),
         ]
     );
 }

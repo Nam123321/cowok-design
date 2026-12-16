@@ -10,6 +10,8 @@ import {
   notifyProposalsChanged,
 } from "@/features/proposals/utils/proposal-events";
 import type { BotFleetExecuteData } from "@/lib/validations/bot-fleet";
+import { loadPersistedSettings } from "@/utils/workbench-settings-storage";
+import { formatBotFleetErrorMessage } from "../utils/agent-chat-actions";
 import { WorkbenchNode } from "../store/flow-workbench-store";
 import { globalKeyedParallelCoordinator } from "../store/keyed-parallel-coordinator";
 import { sharedChatStore, toSessionChatKey } from "../store/shared-chat-sync";
@@ -29,8 +31,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const PERCENT_SCALE = 100;
 const ISO_TIME_START = 11;
 const ISO_TIME_END = 16;
-const BOT_FLEET_DEFAULT_TIMEOUT_MS = 30_000;
-const BOT_FLEET_PREVIEW_MAX_CHARS = 600;
+const BOT_FLEET_DEFAULT_TIMEOUT_MS = 180_000;
+const VALID_EFFORTS = new Set(["auto", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
 // @transient-algorithm ephemeral SSE stream AbortController transport handles
 const activeStreams = new Map<string, ActiveSseListener>();
 
@@ -212,13 +214,18 @@ function buildBotFleetContent(exec: BotFleetExecuteData, t: TranslateFn): string
   const header = t("chat.botFleetExecutedPrefix", "Thực thi qua {{engine}} ({{ms}}ms)")
     .replace("{{engine}}", engine)
     .replace("{{ms}}", String(exec.durationMs));
-  const preview = exec.normalizedContent.slice(0, BOT_FLEET_PREVIEW_MAX_CHARS).trim();
-  return [header, preview].filter(Boolean).join("\n");
+  const fullReply = exec.normalizedContent.trim();
+  return [header, fullReply].filter(Boolean).join("\n");
 }
 
 async function tryExecuteBotFleetPrompt(
   params: DispatchExecutionParams
-): Promise<string> {
+): Promise<string | null> {
+  const persisted = loadPersistedSettings();
+  const rawModel = (persisted.defaultModel || "").trim();
+  const modelId = rawModel && rawModel !== "cowok-swarm" ? rawModel : undefined;
+  const rawEff = (persisted.reasoningEffort || "").trim().toLowerCase();
+  const reasoningEffort = rawEff && rawEff !== "auto" && VALID_EFFORTS.has(rawEff) ? rawEff : undefined;
   try {
     const res = await apiBotFleet.executePrompt({
       projectId: params.projectId,
@@ -226,8 +233,32 @@ async function tryExecuteBotFleetPrompt(
       nodeId: params.primaryNode?.id,
       mode: "auto",
       prompt: params.prompt,
+      ...(modelId ? { modelId } : {}),
+      ...(reasoningEffort ? { reasoningEffort: reasoningEffort as never } : {}),
       timeoutMs: BOT_FLEET_DEFAULT_TIMEOUT_MS,
     });
+    if (res.data.previewHtml && typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("cowok:chat-preview-html", {
+          detail: {
+            projectId: params.projectId,
+            html: res.data.previewHtml,
+            reactTrace: res.data.reactTrace ?? [],
+            skillTrace: res.data.skillTrace ?? null,
+          },
+        })
+      );
+    }
+    if (res.data.uiEvents?.length && typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("cowok:ui-events", {
+          detail: {
+            projectId: params.projectId,
+            uiEvents: res.data.uiEvents,
+          },
+        })
+      );
+    }
     params.onAppendMsg({
       id: `fleet-${res.data.executionId}`,
       nodeId: params.primaryNode?.id || "unknown",
@@ -239,8 +270,15 @@ async function tryExecuteBotFleetPrompt(
       return params.prompt;
     }
     return [params.prompt, res.data.normalizedContent].filter(Boolean).join("\n\n");
-  } catch {
-    return params.prompt;
+  } catch (err) {
+    params.onAppendMsg({
+      id: `fleet-err-${Date.now()}`,
+      nodeId: params.primaryNode?.id || "unknown",
+      role: "assistant",
+      content: formatBotFleetErrorMessage(err, params.t),
+      timestamp: Date.now(),
+    });
+    return null;
   }
 }
 
@@ -272,7 +310,11 @@ async function runEnqueueAndCompile(params: DispatchExecutionParams): Promise<vo
   params.onAppendMsg({ id: `resp-${intent.id}`, nodeId: params.primaryNode?.id || "unknown", role: "assistant", content: summary, timestamp: Date.now(), sdiClarification });
 
   const proposalPrompt = await tryExecuteBotFleetPrompt(params);
-  await synthesizeProposalAndCompleteJobs({ ...params, prompt: proposalPrompt }, enq.jobs, intent.intentType);
+  if (proposalPrompt !== null) {
+    await synthesizeProposalAndCompleteJobs({ ...params, prompt: proposalPrompt }, enq.jobs, intent.intentType);
+  } else {
+    await syncCoordinatorFromDaemon(params.projectId, params.coordinator);
+  }
 }
 
 export async function dispatchNodeExecutionToDaemon(params: DispatchExecutionParams) {

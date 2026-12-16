@@ -125,6 +125,8 @@ struct HttpSurgicalPatchRequest {
     #[serde(default = "default_portal_id")]
     portal_id: String,
     #[serde(default)]
+    portal_key: Option<String>,
+    #[serde(default)]
     confirm_locked_rule_override: bool,
 }
 
@@ -1142,6 +1144,221 @@ pub async fn handle_sdi_clarify(
     )
 }
 
+fn resolve_patch_portal_key(raw_portal_key: Option<&str>) -> Option<String> {
+    let trimmed = raw_portal_key.map(str::trim).filter(|s| !s.is_empty())?;
+    let low = trimmed.to_ascii_lowercase();
+    if low == "all" {
+        return None;
+    }
+    flow_graph::models::validate_portal_key(&low).ok()
+}
+
+fn resolve_candidate_screen_ids(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    portal_key: Option<&str>,
+    raw_screen_id: &str,
+) -> Vec<String> {
+    let trimmed = raw_screen_id.trim();
+    let mut out = Vec::new();
+    let norm_pk = resolve_patch_portal_key(portal_key);
+    if let Some(pk) = norm_pk.as_deref().filter(|p| *p != "default") {
+        if !trimmed.is_empty() {
+            out.push(format!("{pk}::{trimmed}"));
+        }
+        let row: Option<(String, String)> = conn
+            .query_row(
+                "SELECT fn.id, fn.screen_key FROM flow_nodes fn
+                 INNER JOIN flow_graphs fg ON fg.id = fn.graph_id
+                 WHERE fn.project_id = ?1 AND fn.tenant_id = ?2 AND fg.portal_key = ?3
+                   AND (fn.id = ?4 OR fn.screen_key = ?4)
+                 LIMIT 1",
+                params![project_id, tenant_id, pk, trimmed],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        if let Some((node_uuid, screen_key)) = row {
+            let sk = format!("{pk}::{}", screen_key.trim());
+            let nu = format!("{pk}::{}", node_uuid.trim());
+            if !screen_key.trim().is_empty() && !out.contains(&sk) {
+                out.push(sk);
+            }
+            if !node_uuid.trim().is_empty() && !out.contains(&nu) {
+                out.push(nu);
+            }
+        }
+        return out;
+    }
+    if !trimmed.is_empty() {
+        out.push(trimmed.to_string());
+    }
+    let row: Option<(String, String)> = conn
+        .query_row(
+            "SELECT fn.id, fn.screen_key FROM flow_nodes fn
+             LEFT JOIN flow_graphs fg ON fg.id = fn.graph_id
+             WHERE fn.project_id = ?1 AND fn.tenant_id = ?2
+               AND (fn.id = ?3 OR fn.screen_key = ?3)
+             ORDER BY CASE WHEN fg.portal_key = 'default' THEN 0 ELSE 1 END, fn.created_at ASC
+             LIMIT 1",
+            params![project_id, tenant_id, trimmed],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    if let Some((node_uuid, screen_key)) = row {
+        let sk = screen_key.trim().to_string();
+        let nu = node_uuid.trim().to_string();
+        if !sk.is_empty() && !out.contains(&sk) {
+            out.push(sk);
+        }
+        if !nu.is_empty() && !out.contains(&nu) {
+            out.push(nu);
+        }
+    }
+    out
+}
+
+fn resolve_canonical_patch_screen_id(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    portal_key: Option<&str>,
+    raw_screen_id: &str,
+) -> String {
+    let norm_pk = resolve_patch_portal_key(portal_key);
+    let candidates = resolve_candidate_screen_ids(
+        conn,
+        tenant_id,
+        project_id,
+        norm_pk.as_deref(),
+        raw_screen_id,
+    );
+    for cand in &candidates {
+        let has_rows: bool = conn
+            .query_row(
+                "SELECT 1 FROM screen_artifact_patches
+                 WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
+                 LIMIT 1",
+                params![tenant_id, project_id, cand],
+                |_| Ok(()),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .is_some();
+        if has_rows {
+            return cand.clone();
+        }
+    }
+    if let Some(pk) = norm_pk.as_deref().filter(|p| *p != "default") {
+        let row: Option<String> = conn
+            .query_row(
+                "SELECT fn.screen_key FROM flow_nodes fn
+                 INNER JOIN flow_graphs fg ON fg.id = fn.graph_id
+                 WHERE fn.project_id = ?1 AND fn.tenant_id = ?2 AND fg.portal_key = ?3
+                   AND (fn.id = ?4 OR fn.screen_key = ?4)
+                 LIMIT 1",
+                params![project_id, tenant_id, pk, raw_screen_id.trim()],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        if let Some(sk) = row.filter(|s| !s.trim().is_empty()) {
+            return format!("{pk}::{}", sk.trim());
+        }
+        return format!("{pk}::{}", raw_screen_id.trim());
+    }
+    if candidates.len() >= 2 {
+        let row: Option<String> = conn
+            .query_row(
+                "SELECT fn.screen_key FROM flow_nodes fn
+                 LEFT JOIN flow_graphs fg ON fg.id = fn.graph_id
+                 WHERE fn.project_id = ?1 AND fn.tenant_id = ?2
+                   AND (fn.id = ?3 OR fn.screen_key = ?3)
+                 ORDER BY CASE WHEN fg.portal_key = 'default' THEN 0 ELSE 1 END, fn.created_at ASC
+                 LIMIT 1",
+                params![project_id, tenant_id, raw_screen_id.trim()],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        if let Some(sk) = row.filter(|s| !s.trim().is_empty()) {
+            return sk;
+        }
+    }
+    raw_screen_id.trim().to_string()
+}
+
+fn try_fallback_auto_ff_patch(
+    working_html: &str,
+    req: &HttpSurgicalPatchRequest,
+    patch_op: &HtmlPatchOperation,
+) -> Option<Result<(String, String, u64), HtmlForgeError>> {
+    let is_dynamic_client_id =
+        req.ff_id.starts_with("ff-auto-") || req.ff_id.starts_with("ff-inline-");
+    if !is_dynamic_client_id {
+        return None;
+    }
+    match patch_op {
+        HtmlPatchOperation::TextEdit { text } => {
+            let prev_raw = req
+                .payload_json
+                .get("previousText")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?;
+            let escaped_new = escape_html_text(text);
+            let candidates = [escape_html_text(prev_raw), prev_raw.to_string()];
+            let mut mutated: Option<String> = None;
+            for needle_inner in candidates {
+                let target = format!(">{needle_inner}<");
+                if let Some(idx) = working_html.find(&target) {
+                    let mut out = String::with_capacity(working_html.len() + escaped_new.len());
+                    out.push_str(&working_html[..idx]);
+                    out.push('>');
+                    out.push_str(&escaped_new);
+                    out.push('<');
+                    out.push_str(&working_html[idx + target.len()..]);
+                    mutated = Some(out);
+                    break;
+                }
+            }
+            let next_raw = mutated?;
+            Some(
+                sanitize_html_with_profile(&next_raw, SanitizeProfile::AppPreview).map(
+                    |(clean, _)| {
+                        let sha = compute_sha256_hex(clean.as_bytes());
+                        (clean, sha, 0u64)
+                    },
+                ),
+            )
+        }
+        HtmlPatchOperation::TokenSwap { .. } => {
+            if req.payload_json.get("fxStack").is_some()
+                || req.payload_json.get("stylePatch").is_some()
+            {
+                Some(
+                    sanitize_html_with_profile(working_html, SanitizeProfile::AppPreview).map(
+                        |(clean, _)| {
+                            let sha = compute_sha256_hex(clean.as_bytes());
+                            (clean, sha, 0u64)
+                        },
+                    ),
+                )
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 /// `GET /api/v1/patch?projectId=...&screenId=...`
 pub async fn handle_get_sketch_patch_history(
     State(state): State<DaemonAppState>,
@@ -1157,6 +1374,7 @@ pub async fn handle_get_sketch_patch_history(
     let qp = parse_query_params(raw_query.as_deref());
     let project_id = qp.get("projectId").cloned().unwrap_or_default();
     let screen_id = qp.get("screenId").cloned().unwrap_or_default();
+    let portal_key = qp.get("portalKey").cloned();
     if screen_id.trim().is_empty() || screen_id.len() > MAX_SCREEN_ID_LEN {
         return error_response(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -1188,55 +1406,104 @@ pub async fn handle_get_sketch_patch_history(
         }
     };
 
-    let mut stmt = match conn.prepare(
-        "SELECT id, ast_revision, base_artifact_sha, result_artifact_sha, ff_id, op_kind,
-                apply_tier, reconciled_ff_ids, payload_json, html_snapshot, locked_rule_json, created_at
-         FROM screen_artifact_patches
-         WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
-         ORDER BY ast_revision DESC
-         LIMIT 200",
-    ) {
-        Ok(s) => s,
-        Err(e) => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "STORAGE_ERROR",
-                &format!("Failed to query screen patches: {e}"),
-                None,
-                None,
-                request_id,
-            );
-        }
-    };
+    let candidate_ids = resolve_candidate_screen_ids(
+        &conn,
+        &tenant_id,
+        &project_id,
+        portal_key.as_deref(),
+        &screen_id,
+    );
+    let mut rows = Vec::new();
+    for cand_id in &candidate_ids {
+        let mut stmt = match conn.prepare(
+            "SELECT id, ast_revision, base_artifact_sha, result_artifact_sha, ff_id, op_kind,
+                    apply_tier, reconciled_ff_ids, payload_json, html_snapshot, locked_rule_json, created_at
+             FROM screen_artifact_patches
+             WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
+             ORDER BY ast_revision DESC
+             LIMIT 200",
+        ) {
+            Ok(s) => s,
+            Err(e) => {
+                return error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "STORAGE_ERROR",
+                    &format!("Failed to query screen patches: {e}"),
+                    None,
+                    None,
+                    request_id,
+                );
+            }
+        };
 
-    let rows = match stmt.query_map(params![tenant_id, project_id, screen_id], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, i64>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, String>(4)?,
-            r.get::<_, String>(5)?,
-            r.get::<_, String>(6)?,
-            r.get::<_, i64>(7)?,
-            r.get::<_, String>(8)?,
-            r.get::<_, String>(9)?,
-            r.get::<_, Option<String>>(10)?,
-            r.get::<_, i64>(11)?,
-        ))
-    }) {
-        Ok(iter) => iter.filter_map(Result::ok).collect::<Vec<_>>(),
-        Err(e) => {
-            return error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "STORAGE_ERROR",
-                &format!("Failed to read screen patches: {e}"),
-                None,
-                None,
-                request_id,
-            );
+        let fetched = match stmt.query_map(params![tenant_id, project_id, cand_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, String>(8)?,
+                r.get::<_, String>(9)?,
+                r.get::<_, Option<String>>(10)?,
+                r.get::<_, i64>(11)?,
+            ))
+        }) {
+            Ok(iter) => iter.filter_map(Result::ok).collect::<Vec<_>>(),
+            Err(e) => {
+                return error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "STORAGE_ERROR",
+                    &format!("Failed to read screen patches: {e}"),
+                    None,
+                    None,
+                    request_id,
+                );
+            }
+        };
+        if !fetched.is_empty() {
+            rows = fetched;
+            break;
         }
-    };
+    }
+
+    let norm_get_portal = resolve_patch_portal_key(portal_key.as_deref());
+    if rows.is_empty()
+        && screen_id.trim() == "default"
+        && norm_get_portal.as_deref().unwrap_or("default") == "default"
+    {
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT id, ast_revision, base_artifact_sha, result_artifact_sha, ff_id, op_kind,
+                    apply_tier, reconciled_ff_ids, payload_json, html_snapshot, locked_rule_json, created_at
+             FROM screen_artifact_patches
+             WHERE tenant_id = ?1 AND project_id = ?2 AND instr(screen_id, '::') = 0
+               AND length(trim(html_snapshot)) > 0
+             ORDER BY created_at DESC, ast_revision DESC
+             LIMIT 1",
+        ) {
+            if let Ok(iter) = stmt.query_map(params![tenant_id, project_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, String>(9)?,
+                    r.get::<_, Option<String>>(10)?,
+                    r.get::<_, i64>(11)?,
+                ))
+            }) {
+                rows = iter.filter_map(Result::ok).collect::<Vec<_>>();
+            }
+        }
+    }
 
     let (ast_revision, current_artifact_sha256, html_snapshot) = rows
         .first()
@@ -1372,6 +1639,21 @@ pub async fn handle_apply_sketch_patch(
             request_id,
         );
     }
+    if req
+        .portal_key
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|pk| pk.eq_ignore_ascii_case("all"))
+    {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "READ_ONLY_OVERVIEW",
+            "Cannot apply screen patches while viewing the 'all' portal overview",
+            Some("portalKey".to_string()),
+            None,
+            request_id,
+        );
+    }
 
     let tenant_id = match resolve_tenant_for_project(
         &state,
@@ -1406,8 +1688,16 @@ pub async fn handle_apply_sketch_patch(
     };
 
     let screen_id_owned = screen_id.to_string();
+    let req_portal_key = req.portal_key.clone();
     let receipt = match actor.try_enqueue_immediate(move |tx| {
-        let screen_id = screen_id_owned.as_str();
+        let effective_screen_id = resolve_canonical_patch_screen_id(
+            tx,
+            &tenant_id,
+            &req.project_id,
+            req_portal_key.as_deref(),
+            screen_id_owned.as_str(),
+        );
+        let screen_id = effective_screen_id.as_str();
         let latest: Option<(i64, String, String)> = tx
             .query_row(
                 "SELECT ast_revision, result_artifact_sha, html_snapshot
@@ -1471,12 +1761,16 @@ pub async fn handle_apply_sketch_patch(
                         .optional()
                         .ok()
                         .flatten();
+                    let scoped_pk = resolve_patch_portal_key(req_portal_key.as_deref())
+                        .unwrap_or_else(|| "default".to_string());
                     let node_meta: Option<(String, String)> = tx
                         .query_row(
-                            "SELECT title, COALESCE(note, '') FROM flow_nodes
-                             WHERE project_id = ?1 AND tenant_id = ?2 AND screen_key = ?3
+                            "SELECT fn.title, COALESCE(fn.note, '') FROM flow_nodes fn
+                             INNER JOIN flow_graphs fg ON fg.id = fn.graph_id
+                             WHERE fn.project_id = ?1 AND fn.tenant_id = ?2 AND fg.portal_key = ?3
+                               AND (fn.screen_key = ?4 OR fn.id = ?4)
                              LIMIT 1",
-                            params![req.project_id, tenant_id, screen_id],
+                            params![req.project_id, tenant_id, scoped_pk, screen_id_owned.as_str()],
                             |r| Ok((r.get(0)?, r.get(1)?)),
                         )
                         .optional()
@@ -1620,19 +1914,25 @@ pub async fn handle_apply_sketch_patch(
                 SanitizeProfile::AppPreview,
             ) {
                 Ok(out) if out.patched_count == 0 => {
-                    return Ok(PatchWriteOutcome::ApiError {
-                        status: StatusCode::CONFLICT,
-                        code: "STALE_MAPPING",
-                        message: format!(
-                            "Target data-ff-id '{}' was not found in screen HTML",
-                            req.ff_id
-                        ),
-                        field: Some("ffId"),
-                        details: Some(serde_json::json!({
-                            "missingFfId": req.ff_id,
-                            "currentAstRevision": current_rev,
-                        })),
-                    });
+                    match try_fallback_auto_ff_patch(&working_html, &req, &patch_op) {
+                        Some(Ok(triple)) => triple,
+                        Some(Err(err)) => return Ok(PatchWriteOutcome::HtmlError(err)),
+                        None => {
+                            return Ok(PatchWriteOutcome::ApiError {
+                                status: StatusCode::CONFLICT,
+                                code: "STALE_MAPPING",
+                                message: format!(
+                                    "Target data-ff-id '{}' was not found in screen HTML",
+                                    req.ff_id
+                                ),
+                                field: Some("ffId"),
+                                details: Some(serde_json::json!({
+                                    "missingFfId": req.ff_id,
+                                    "currentAstRevision": current_rev,
+                                })),
+                            });
+                        }
+                    }
                 }
                 Ok(out) => (
                     out.patched_html,

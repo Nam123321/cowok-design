@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { dismissOnboardingWizardLoop, ensureLiveUserflowScreenOnStage, openOrSelectCanvasTab } from "./helpers/workbench-tabs";
 
 const STORY_DIR = path.resolve(
   process.cwd(),
@@ -17,27 +18,20 @@ const VI_DIACRITICS_RE =
 const JA_SCRIPT_RE = /[\u3040-\u30ff\u4e00-\u9faf]/;
 
 async function dismissOnboardingWizard(page: Page) {
-  const wizardHeading = page.getByRole("heading", {
-    name: /Chào mừng đến Cowok-Design|Welcome to Cowok-Design|Cowok-Design/i,
-  });
-  const shown = await wizardHeading
-    .waitFor({ state: "visible", timeout: 2500 })
-    .then(() => true)
-    .catch(() => false);
-  if (shown) {
-    const nextBtn = page.getByRole("button", { name: /Tiếp tục|Next|次へ/i });
-    if (await nextBtn.isVisible().catch(() => false)) {
-      await nextBtn.click();
+  await dismissOnboardingWizardLoop(page);
+}
+
+async function persistLocalePreference(page: Page, locale: string) {
+  await page.evaluate((loc) => {
+    localStorage.setItem("cowok_locale", loc);
+    try {
+      const raw = localStorage.getItem("cowok:workbench:settings");
+      const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      localStorage.setItem("cowok:workbench:settings", JSON.stringify({ ...parsed, locale: loc }));
+    } catch {
+      localStorage.setItem("cowok:workbench:settings", JSON.stringify({ locale: loc }));
     }
-    if (await nextBtn.isVisible().catch(() => false)) {
-      await nextBtn.click();
-    }
-    const finishBtn = page.getByRole("button", { name: /Hoàn tất|Finish|完了/i });
-    if (await finishBtn.isVisible().catch(() => false)) {
-      await finishBtn.click();
-    }
-    await expect(wizardHeading).toBeHidden({ timeout: 10000 });
-  }
+  }, locale);
 }
 
 async function bootEditorSession(page: Page, baseUrl: string, qaNonce: string): Promise<string> {
@@ -227,6 +221,7 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     const stageToolbar = page.getByTestId("contextual-stage-toolbar");
     await expect(stageToolbar).toBeVisible({ timeout: 10000 });
     await expect(stageToolbar).toHaveAttribute("data-tab-kind", "html");
+    await ensureLiveUserflowScreenOnStage(page);
 
     // 1a. .html tab -> click Kiểm định QC -> opens ProjectReadinessModal -> close
     const htmlQcBtn = stageToolbar.getByTestId("nav-visual-qc-btn");
@@ -237,18 +232,17 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     await page.keyboard.press("Escape");
     await expect(readinessPanel).toBeHidden({ timeout: 8000 });
 
-    // 1b. .html tab -> open Thêm công cụ overflow menu -> click Đấu trường Thiết kế -> opens DesignTournamentStudioDrawer -> close
-    await stageToolbar.getByTestId("nav-stage-more-btn").click();
-    const htmlTournamentBtn = page.getByTestId("nav-stage-more-menu").getByTestId("nav-tournament-btn");
-    await expect(htmlTournamentBtn).toBeVisible();
-    await htmlTournamentBtn.click();
+    // 1b. .html tab -> click Brainstorm (canvas-brainstorm-btn, Batch 1 relocation) -> opens DesignTournamentStudioDrawer -> close
+    const htmlBrainstormBtn = page.getByTestId("canvas-brainstorm-btn");
+    await expect(htmlBrainstormBtn).toBeVisible();
+    await htmlBrainstormBtn.click();
     const tournamentDrawer = page.getByTestId("design-tournament-studio-drawer");
     await expect(tournamentDrawer).toBeVisible({ timeout: 8000 });
     await page.getByTestId("tournament-drawer-close-btn").click();
     await expect(tournamentDrawer).toBeHidden({ timeout: 8000 });
 
     // 1c. Switch to .md tab (DESIGN.md) -> verify adapted toolbar & click Tạo Đấu trường từ Spec
-    await page.getByTestId("canvas-tab-tab-prd").click();
+    await openOrSelectCanvasTab(page, "md", "DESIGN.md");
     await expect(stageToolbar).toHaveAttribute("data-tab-kind", "md");
     await expect(stageToolbar.getByTestId("contextual-stage-badge")).toBeVisible();
     await expect(stageToolbar.getByTestId("nav-visual-qc-btn")).toHaveCount(0);
@@ -259,8 +253,8 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     await page.getByTestId("tournament-drawer-close-btn").click();
     await expect(tournamentDrawer).toBeHidden({ timeout: 8000 });
 
-    // 1d. Switch to .tsx tab (CheckoutForm.tsx) -> verify adapted toolbar & click Kiểm tra Token (QC)
-    await page.getByTestId("canvas-tab-tab-code").click();
+    // 1d. Switch to .tsx tab (Screen.tsx) -> verify adapted toolbar & click Kiểm tra Token (QC)
+    await openOrSelectCanvasTab(page, "code", "Screen.tsx");
     await expect(stageToolbar).toHaveAttribute("data-tab-kind", "code");
     await expect(stageToolbar.getByTestId("contextual-stage-badge")).toBeVisible();
     await expect(stageToolbar.getByTestId("nav-tournament-btn")).toHaveCount(0);
@@ -271,10 +265,10 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     await page.keyboard.press("Escape");
     await expect(readinessPanel).toBeHidden({ timeout: 8000 });
 
-    // Switch back to .html tab, then select presentation-deck.html for 16:9 StageShow ExportBundleModal
+    // Switch back to .html tab, then open presentation-deck.html for 16:9 StageShow ExportBundleModal
     await page.getByTestId("canvas-tab-tab-userflow").click();
     await expect(stageToolbar).toHaveAttribute("data-tab-kind", "html");
-    await page.getByRole("tab", { name: /presentation-deck\.html/ }).click();
+    await openOrSelectCanvasTab(page, "slide-deck", "presentation-deck.html");
 
     // =========================================================================
     // 2. Open ExportBundleModal via real trigger -> Tab 1 (Share & Present)
@@ -439,12 +433,18 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
   </section>
 </body>
 </html>`;
+    const activeProjectId = await page.evaluate(
+      () =>
+        window.localStorage.getItem("cowok.activeProjectId") ||
+        window.localStorage.getItem("cowok:active-project-id") ||
+        DEFAULT_PROJECT_ID
+    );
     const multiSlideRes = await page.request.post(
       new URL("/api/v1/export/html-bundle", baseUrl).toString(),
       {
         headers: authedHeaders,
         data: {
-          projectId: DEFAULT_PROJECT_ID,
+          projectId: activeProjectId,
           title: "Executive Pitch",
           html: sampleDeckHtml,
           enablePresenter: true,
@@ -471,7 +471,7 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
 
     // Verify V30 export history persistence
     const histRes = await page.request.get(
-      new URL(`/api/v1/export/history?projectId=${DEFAULT_PROJECT_ID}`, baseUrl).toString(),
+      new URL(`/api/v1/export/history?projectId=${encodeURIComponent(activeProjectId)}`, baseUrl).toString(),
       { headers: authedHeaders }
     );
     expect(histRes.ok()).toBeTruthy();
@@ -499,11 +499,13 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     // 4. Multi-Locale Verification: en-US & ja-JP (ZERO Vietnamese diacritics)
     // =========================================================================
     // 4a. English (en-US)
-    await page.evaluate(() => localStorage.setItem("cowok_locale", "en-US"));
+    await persistLocalePreference(page, "en-US");
     await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("contextual-stage-toolbar")).toBeVisible({ timeout: 15000 });
+    await expect(page.locator("#root")).not.toBeEmpty({ timeout: 15000 });
     await dismissOnboardingWizard(page);
     await applyTheme(page, "warm");
+    await ensureLiveUserflowScreenOnStage(page);
+    await expect(page.getByTestId("contextual-stage-toolbar")).toBeVisible({ timeout: 15000 });
 
     const enToolbarText = (await page.getByTestId("contextual-stage-toolbar").textContent()) || "";
     expect(enToolbarText).not.toMatch(VI_DIACRITICS_RE);
@@ -525,11 +527,13 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     await expect(page.getByTestId("export-bundle-modal")).toBeHidden({ timeout: 5000 });
 
     // 4b. Japanese (ja-JP)
-    await page.evaluate(() => localStorage.setItem("cowok_locale", "ja-JP"));
+    await persistLocalePreference(page, "ja-JP");
     await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("contextual-stage-toolbar")).toBeVisible({ timeout: 15000 });
+    await expect(page.locator("#root")).not.toBeEmpty({ timeout: 15000 });
     await dismissOnboardingWizard(page);
     await applyTheme(page, "warm");
+    await ensureLiveUserflowScreenOnStage(page);
+    await expect(page.getByTestId("contextual-stage-toolbar")).toBeVisible({ timeout: 15000 });
 
     const jaToolbarText = (await page.getByTestId("contextual-stage-toolbar").textContent()) || "";
     expect(jaToolbarText).not.toMatch(VI_DIACRITICS_RE);
@@ -553,7 +557,7 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     // =========================================================================
     // 5. Mobile 390px evidence screenshot (vi-VN)
     // =========================================================================
-    await page.evaluate(() => localStorage.setItem("cowok_locale", "vi-VN"));
+    await persistLocalePreference(page, "vi-VN");
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(page.locator("#root")).not.toBeEmpty({ timeout: 15000 });

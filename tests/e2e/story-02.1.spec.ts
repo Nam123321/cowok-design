@@ -14,14 +14,28 @@ test.describe("Story 02.1 Context Meter Widget & Context Assembly E2E", () => {
       name: /Chào mừng đến Cowok-Design|Welcome to Cowok-Design/i,
     });
     if (await wizardHeading.isVisible().catch(() => false)) {
-      await page.getByRole("button", { name: /Tiếp tục|Next/i }).click();
-      await page.getByRole("button", { name: /Tiếp tục|Next/i }).click();
+      const nextBtn = page.getByRole("button", { name: /Tiếp tục|Next/i });
+      for (let step = 0; step < 4; step += 1) {
+        if (await nextBtn.isVisible().catch(() => false)) {
+          await nextBtn.click();
+          await page.waitForTimeout(150);
+        } else {
+          break;
+        }
+      }
       await page.getByRole("button", { name: /Hoàn tất/i }).click();
       await expect(wizardHeading).toBeHidden({ timeout: 10000 });
     }
 
     const pageErrors: string[] = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    // ContextMeterWidget relocated in Batch 1 from WorkbenchTopNav into Settings -> Updates & Diagnostics
+    await page.getByRole("button", { name: /Cài đặt|Settings/i }).first().click();
+    const updatesNavBtn = page.getByTestId("settings-nav-updates");
+    await expect(updatesNavBtn).toBeVisible({ timeout: 10000 });
+    await updatesNavBtn.click();
+    await expect(page.getByTestId("settings-pane-updates")).toBeVisible({ timeout: 10000 });
 
     const trigger = page.locator("[data-ff-id='context-meter-trigger']").first();
     await expect(trigger).toBeVisible({ timeout: 10000 });

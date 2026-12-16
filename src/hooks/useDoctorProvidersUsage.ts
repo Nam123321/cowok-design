@@ -1,6 +1,6 @@
 // @story 04.3, 04.5, 08.7
 // @implements Clean-Room EV-001 & EV-002 (Shared BYOS Auto-Detection, Quota Sync & SQLite Model Visibility Hook)
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getModelsRegistry, updateModelsVisibility } from "../api/ai-harness";
 import { apiWorkbenchSettings } from "../api/workbench-settings";
 import type { ModelVisibilityUpdateItem } from "../lib/validations/ai-harness";
@@ -124,12 +124,39 @@ function useDoctorProbeAction(setters: CatalogSetters) {
   );
 }
 
-function useDoctorVisibilityAction(setters: CatalogSetters) {
+function applyOptimisticVisibilityUpdates(
+  prev: Set<string>,
+  updates: ModelVisibilityUpdateItem[]
+): Set<string> {
+  const next = new Set(prev);
+  for (const item of updates) {
+    const canon = canonicalModelVisibilityKey(item.modelId, item.providerId);
+    const bare = item.modelId.trim();
+    if (item.enabled) {
+      next.delete(canon);
+      next.delete(bare);
+    } else {
+      next.add(canon);
+      next.add(bare);
+    }
+  }
+  return next;
+}
+
+function useDoctorVisibilityAction(
+  setters: CatalogSetters,
+  selfDispatchingRef: React.MutableRefObject<boolean>
+) {
   return useCallback(
     async (updates: ModelVisibilityUpdateItem[]) => {
       if (updates.length === 0) return;
       setters.setSavingVisibility(true);
       setters.setError(null);
+      let prevSnapshot: Set<string> | null = null;
+      setters.setDisabledModelIds((prev) => {
+        prevSnapshot = prev;
+        return applyOptimisticVisibilityUpdates(prev, updates);
+      });
       try {
         const res = await updateModelsVisibility(updates);
         const parsed = splitRegistryRows(res.models || []);
@@ -137,23 +164,30 @@ function useDoctorVisibilityAction(setters: CatalogSetters) {
         setters.setAllRegistryModels(parsed.allModels);
         setters.setDisabledModelIds(parsed.disabledSet);
         if (typeof window !== "undefined") {
-          window.dispatchEvent(new CustomEvent("cowok:settings-changed"));
+          selfDispatchingRef.current = true;
+          try {
+            window.dispatchEvent(new CustomEvent("cowok:settings-changed"));
+          } finally {
+            selfDispatchingRef.current = false;
+          }
         }
       } catch (err) {
+        if (prevSnapshot) setters.setDisabledModelIds(prevSnapshot);
         setters.setError(err instanceof Error ? err.message : "visibility_update_failed");
         throw err;
       } finally {
         setters.setSavingVisibility(false);
       }
     },
-    [setters]
+    [setters, selfDispatchingRef]
   );
 }
 
 function useDoctorLifecycleEffects(
   autoLoad: boolean,
   refresh: (opts?: { active?: boolean; refreshUsage?: boolean }) => Promise<void>,
-  setLoading: React.Dispatch<React.SetStateAction<boolean>>
+  setLoading: React.Dispatch<React.SetStateAction<boolean>>,
+  selfDispatchingRef: React.MutableRefObject<boolean>
 ): void {
   useEffect(() => {
     if (autoLoad) {
@@ -164,6 +198,7 @@ function useDoctorLifecycleEffects(
   useEffect(() => {
     if (!autoLoad || typeof window === "undefined") return;
     const onSettingsChanged = () => {
+      if (selfDispatchingRef.current) return;
       setLoading(true);
       refresh({ active: false, refreshUsage: false }).catch(() => undefined);
     };
@@ -171,7 +206,7 @@ function useDoctorLifecycleEffects(
     return () => {
       window.removeEventListener("cowok:settings-changed", onSettingsChanged);
     };
-  }, [autoLoad, refresh, setLoading]);
+  }, [autoLoad, refresh, setLoading, selfDispatchingRef]);
 }
 
 function classifyCliTools(tools: CliDiagnosticItem[]) {
@@ -197,10 +232,11 @@ export function useDoctorProvidersUsage(autoLoad = true): DetectedProviderCatalo
     () => ({ setTools, setUsageProviders, setRegistryModels, setAllRegistryModels, setDisabledModelIds, setCheckedAtEpochMs, setLoading, setError, setProbingId, setSavingVisibility }),
     []
   );
+  const selfDispatchingRef = useRef<boolean>(false);
   const refresh = useDoctorRefreshAction(setters);
   const probeTool = useDoctorProbeAction(setters);
-  const updateModelVisibility = useDoctorVisibilityAction(setters);
-  useDoctorLifecycleEffects(autoLoad, refresh, setLoading);
+  const updateModelVisibility = useDoctorVisibilityAction(setters, selfDispatchingRef);
+  useDoctorLifecycleEffects(autoLoad, refresh, setLoading, selfDispatchingRef);
   useHybridByosQuotaRefresh({ autoLoad, usageProviders, setUsageProviders, setCheckedAtEpochMs });
   const { readyTools, setupTools, moreTools } = useMemo(() => classifyCliTools(tools), [tools]);
 

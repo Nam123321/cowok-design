@@ -169,8 +169,15 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
     };
 
     await page.route(/\/api\/(?:v1\/)?doctor\/usage/, async (route) => {
-      const response = await route.fetch();
-      const bodyText = await response.text();
+      let response;
+      let bodyText = "";
+      try {
+        response = await route.fetch();
+        bodyText = await response.text();
+      } catch {
+        await route.abort().catch(() => {});
+        return;
+      }
       try {
         const json = JSON.parse(bodyText) as {
           ok?: boolean;
@@ -619,9 +626,11 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
     await quotaPrimaryRow.locator("[data-testid^='quota-account-switch-']").click();
     await expect(quotaPrimaryRow).toContainText(/Active|Đang dùng/i, { timeout: ACTION_TIMEOUT_MS });
 
-    await quotaStandbyRow.locator("[data-testid^='quota-account-disconnect-']").click();
+    await quotaStandbyRow.locator("[data-testid^='quota-account-disconnect-']").first().click();
+    await quotaStandbyRow.locator("button[data-testid^='quota-account-disconnect-confirm-']").click();
     await expect(quotaPanel).not.toContainText("Codex Standby Edited", { timeout: ACTION_TIMEOUT_MS });
-    await quotaPrimaryRow.locator("[data-testid^='quota-account-disconnect-']").click();
+    await quotaPrimaryRow.locator("[data-testid^='quota-account-disconnect-']").first().click();
+    await quotaPrimaryRow.locator("button[data-testid^='quota-account-disconnect-confirm-']").click();
     await expect(quotaPanel).not.toContainText("Codex Primary QA", { timeout: ACTION_TIMEOUT_MS });
 
     // D. Model Visibility Selector (on Agents tab): toggle single checkbox & group Chọn tất cả / Bỏ hết cleanly
@@ -661,7 +670,7 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
     await byosSwitcher.scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(EVIDENCE_DIR, "story-16.2-byos-bento-light.png"), fullPage: false });
     await unifiedGroups.getByTestId("byos-provider-manage-panel").getByRole("button", { name: /Kiểm tra kết nối|Verify/i }).click();
-    await unifiedGroups.getByTestId("byos-provider-manage-panel").getByRole("button", { name: "Close" }).click();
+    await unifiedGroups.getByTestId("byos-provider-manage-panel").getByRole("button", { name: /Đóng|Close/i }).click();
     await unifiedGroups.getByTestId("settings-recheck-providers-btn").click();
 
     const secondaryToggle = unifiedGroups.getByTestId("toggle-unconfigured-tools-btn");
@@ -683,8 +692,8 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
     await apiBento.getByTestId("api-editor-byos").getByRole("button", { name: /Hiện khóa|Ẩn khóa|Show|Hide/i }).click();
     await apiBento.getByTestId("verify-byos-btn").click();
     const failoverToggle = apiBento.getByTestId("byok-cross-provider-failover-toggle");
-    await failoverToggle.click();
-    await failoverToggle.click();
+    await failoverToggle.locator("..").click();
+    await failoverToggle.locator("..").click();
     await apiBento.getByTestId("toggle-api-bento-btn").click();
 
     // G. Block 3 Decision Engine: Local-Only -> TypeSafe JEV -> Google Decision Engine 2-Tab -> Desktop/Mobile screenshots -> Local-Only
@@ -693,7 +702,8 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
     await expect(decisionCard.getByTestId("decision-engine-role-explainer")).toBeVisible();
     await decisionCard.scrollIntoViewIfNeeded();
     await expect(decisionCard.getByTestId("decision-engine-2tab-panel")).toHaveCount(0);
-    await expect(decisionCard.getByTestId("decision-engine-local-only-panel")).toBeVisible();
+    await expect(decisionCard.getByTestId("decision-engine-local-only-panel")).toHaveCount(0);
+    await expect(decisionCard.getByTestId("decision-engine-status-pill")).toContainText(/Chỉ cục bộ|Local/i);
     await setWorkspaceTheme(page, "night");
     await page.screenshot({ path: path.join(EVIDENCE_DIR, "story-16.2-local-only-dark.png"), fullPage: false });
 
@@ -721,7 +731,7 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
 
     await decisionCard.getByTestId("decision-mode-local-only-btn").click();
     await expect(decisionCard.getByTestId("decision-engine-2tab-panel")).toHaveCount(0);
-    await expect(decisionCard.getByTestId("enterprise-local-only-toggle")).toBeChecked({ timeout: ACTION_TIMEOUT_MS });
+    await expect(decisionCard.getByTestId("decision-engine-status-pill")).toContainText(/Chỉ cục bộ|Local/i, { timeout: ACTION_TIMEOUT_MS });
 
     // H. Block 4 Runtime Settings Bento (Privacy & Security tab): expand -> toggle storage & permission options -> restore defaults -> collapse
     await page.setViewportSize({ width: DESKTOP_WIDTH, height: DESKTOP_HEIGHT });
@@ -750,6 +760,7 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
     expect(serverErrors).toEqual([]);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
     const recordedVideo = page.video();
     await context.close();
     if (recordedVideo) {

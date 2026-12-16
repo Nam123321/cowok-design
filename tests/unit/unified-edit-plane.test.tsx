@@ -240,10 +240,18 @@ describe("Story 17.2 — Non-Duplicate Unified Left Edit Plane, Multi-FX, Sync, 
     expect(screen.getByTestId("uep-raw-pivot-bar")).toBeTruthy();
   });
 
-  it("AC-01 & AC-04: Multi-FX catalog includes 64 Rust-synced FX with 24 Clean-Room MIT Micro-Interactions and strictly dual-filters App vs Slide × Component", () => {
+  it("AC-01 & AC-04: Multi-FX catalog includes 96 Rust-synced FX with 36 Clean-Room MIT Micro-Interactions and strictly dual-filters App vs Slide × Component", () => {
     const mitMicros = DEFAULT_MASTER_FX_CATALOG.filter((m) => m.uiGroup === "micro_interactions" && m.license === "MIT");
-    expect(DEFAULT_MASTER_FX_CATALOG.length).toBeGreaterThanOrEqual(64);
-    expect(mitMicros.length).toBe(24);
+    expect(DEFAULT_MASTER_FX_CATALOG.length).toBeGreaterThanOrEqual(96);
+    expect(mitMicros.length).toBe(36);
+    for (const id of [
+      "micro-skeleton-shimmer",
+      "micro-drag-reorder-lift",
+      "micro-dropdown-scale",
+      "micro-view-crossfade",
+    ]) {
+      expect(mitMicros.some((m) => m.id === id)).toBe(true);
+    }
 
     const slideCardFx = filterEffectsDualDimension({ items: DEFAULT_MASTER_FX_CATALOG, surface: "slide-deck", archetype: "card", showAll: false });
     expect(slideCardFx.some((f) => f.id === "parallax")).toBe(false);
@@ -704,6 +712,12 @@ describe("Story 17.2 — Non-Duplicate Unified Left Edit Plane, Multi-FX, Sync, 
     expect((screen.getByTestId("uep-font-size-select") as HTMLSelectElement).value).toBe("24");
     fireEvent.click(screen.getByTestId("uep-tab-effects"));
     expect((screen.getByTestId("uep-fx-toggle-spotlight") as HTMLElement).getAttribute("aria-pressed")).toBe("true");
+    const fxBody = screen.getByTestId("uep-effects-tab-body");
+    expect(fxBody.getAttribute("data-reduced-motion")).toBe("false");
+    const rmToggle = screen.getByTestId("uep-fx-reduced-motion-toggle");
+    fireEvent.click(rmToggle);
+    expect(rmToggle.getAttribute("aria-pressed")).toBe("true");
+    expect(fxBody.getAttribute("data-reduced-motion")).toBe("true");
     cleanup();
 
     render(

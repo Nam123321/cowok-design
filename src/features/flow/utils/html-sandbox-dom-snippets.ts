@@ -178,6 +178,7 @@ ${buildSanitizeAndMountStylesSnippet()}
       document.body.replaceChildren.apply(document.body, nodes);
     }
     if (typeof currentStageSkin === "string" && currentStageSkin === "sketch-paper") applyStageSkinSwap(currentStageSkin, currentStageSkinVars);
+    if (typeof ensureAutoFfIds === "function") ensureAutoFfIds();
     if (typeof hydrateEmbeddedCharts === "function") hydrateEmbeddedCharts();
     if (typeof hydrateDeclarativeMotion === "function") hydrateDeclarativeMotion();
     var h = document.documentElement ? document.documentElement.scrollHeight : 0;
@@ -535,6 +536,9 @@ function buildPatchByFfIdSnippet(): string {
     if (/-headline$/.test(ffId)) return document.querySelector('[data-ff-id="ff-slide-headline"]');
     if (/-body$/.test(ffId)) return document.querySelector('[data-ff-id="ff-slide-subtitle"]');
     if (/-eyebrow$/.test(ffId)) return document.querySelector('[data-ff-id="ff-slide-eyebrow"]');
+    if (!slideUid && document.querySelectorAll("section[data-slide-uid]").length === 0) {
+      return document.querySelector("[data-ff-id]");
+    }
     return null;
   }
   function applyPatchByFfId(frame) {
@@ -590,14 +594,47 @@ function buildDeckNavAndRectsSnippet(): string {
     }
     publishElementRects();
   }
+  var __cowokAutoFfCounter = 0;
+  function ensureAutoFfIds() {
+    if (!document.body || !document.querySelectorAll) return;
+    var used = Object.create(null);
+    document.querySelectorAll("[data-ff-id]").forEach(function(n) {
+      var id = String(n.getAttribute("data-ff-id") || "").trim();
+      if (id) used[id] = true;
+    });
+    var candidates = document.querySelectorAll("h1,h2,h3,h4,h5,h6,p,button,a,label,li,th,td,blockquote,figcaption,section,article,header,footer,nav,main,aside,[role='button'],.card,.kpi,.badge,span,div");
+    for (var i = 0; i < candidates.length; i++) {
+      var el = candidates[i];
+      if (!el || el.hasAttribute("data-ff-id") || el.getAttribute("data-cowok-ignore") === "1") continue;
+      if (el.closest && el.closest("svg")) continue;
+      var tag = String(el.tagName || "div").toLowerCase();
+      if (tag === "div" || tag === "span") {
+        var cls = String(el.className || "");
+        var isComponentRole = /card|kpi|badge|pill|btn|chip|stat|metric|header|hero/i.test(cls) || el.getAttribute("role") === "button";
+        var isLeafText = el.children && el.children.length === 0 && String(el.textContent || "").trim().length > 0 && String(el.textContent || "").trim().length <= 400;
+        if (!isComponentRole && !isLeafText) continue;
+      } else {
+        var isContainer = tag === "section" || tag === "article" || tag === "header" || tag === "footer" || tag === "nav" || tag === "main" || tag === "aside";
+        var txtLen = String(el.textContent || "").trim().length;
+        if (!isContainer && txtLen === 0) continue;
+      }
+      var nextId = "";
+      do { nextId = "ff-auto-" + tag + "-" + (++__cowokAutoFfCounter); } while (used[nextId]);
+      used[nextId] = true;
+      el.setAttribute("data-ff-id", nextId);
+    }
+  }
   function publishElementRects() {
     if (!bridgePort || !document.querySelectorAll) return;
-    var rects = Object.create(null), nodes = document.querySelectorAll("[data-ff-id]"), count = Math.min(nodes.length, 128);
+    ensureAutoFfIds();
+    var rects = Object.create(null), nodes = document.querySelectorAll("[data-ff-id]"), count = Math.min(nodes.length, 256);
     for (var i = 0; i < count; i++) {
       var el = nodes[i], id = String(el.getAttribute("data-ff-id") || "").slice(0, 200), lowId = id.toLowerCase();
       if (!id || lowId === "__proto__" || lowId === "constructor" || lowId === "prototype" || !el.getBoundingClientRect) continue;
       var r = el.getBoundingClientRect();
-      rects[id] = { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
+      var txt = String(el.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 300);
+      var tag = String(el.tagName || "div").toLowerCase().slice(0, 64);
+      rects[id] = { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height), text: txt || undefined, tagName: tag };
     }
     bridgePort.postMessage({ type: "ELEMENT_RECTS", epoch: EPOCH, bootSecretAck: BOOT_SECRET, channelSecret: CHANNEL_SECRET, seq: ++localSeq, rects: rects });
   }`;
@@ -664,6 +701,39 @@ function buildSkinSwapSnippet(): string {
         existing.textContent = "[data-cowok-motion],[data-cowok-motion] *,[data-cowok-micro],[data-cowok-micro] *{animation:none!important;transition:none!important;transform:none!important;filter:none!important;opacity:1!important}";
         document.head.appendChild(existing);
       }
+    } catch (_) {}
+  }
+  function applySteeringChip(chipId) {
+    try {
+      var root = document.documentElement;
+      if (!root || !document.head) return;
+      var clean = typeof chipId === "string" ? chipId.trim() : "";
+      var existing = document.getElementById("cowok-steering-chip-style");
+      if (!clean) {
+        root.removeAttribute("data-cowok-steering-chip");
+        if (existing) existing.remove();
+        scheduleElementRectsPublish();
+        return;
+      }
+      var STEERING_CSS = {
+        "more-whitespace": "body{padding:26px!important;gap:20px!important} .card,section,article{padding:20px!important;gap:14px!important} .kpi-grid,[style*='grid']{gap:16px!important}",
+        "denser-layout": "body{padding:10px!important;gap:6px!important} .card,section,article{padding:8px 10px!important;gap:6px!important} .kpi{padding:6px 8px!important}",
+        "softer-corners": ".card,section,article,.kpi,button,.cta,input,select{border-radius:16px!important}",
+        "sharper-corners": ".card,section,article,.kpi,button,.cta,input,select{border-radius:2px!important}",
+        "stronger-type": "h1,h2,h3,[data-ff-id*='headline']{font-weight:800!important;letter-spacing:-0.02em!important;font-size:1.22em!important} .cta,button{font-weight:700!important;letter-spacing:0.01em!important}"
+      };
+      var cssText = STEERING_CSS[clean];
+      if (!cssText) return;
+      root.setAttribute("data-cowok-steering-chip", clean);
+      if (!existing) {
+        existing = document.createElement("style");
+        existing.id = "cowok-steering-chip-style";
+        var activeNonce = SCRIPT_NONCE || (document.currentScript && document.currentScript.nonce) || (document.querySelector("script[nonce]") && document.querySelector("script[nonce]").nonce) || "";
+        if (activeNonce) { existing.setAttribute("nonce", activeNonce); existing.nonce = activeNonce; }
+        document.head.appendChild(existing);
+      }
+      existing.textContent = cssText;
+      scheduleElementRectsPublish();
     } catch (_) {}
   }`;
 }

@@ -14,6 +14,7 @@ export interface ChatSession {
   projectId?: string;
   entryKind?: "fe-dag" | "presentation";
   isPinned?: boolean;
+  isArchived?: boolean;
   updatedAt: string;
   subSessions?: NodeSubSessionItem[];
 }

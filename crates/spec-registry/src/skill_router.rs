@@ -335,7 +335,23 @@ fn infer_slugs_from_intent(portal_id: &str, intent: &str) -> Vec<String> {
     if lower.contains("slide") || lower.contains("deck") || portal_id == "Presentation" {
         inferred.insert("stageshow-slide".to_string());
     }
-    if lower.contains("wireframe") || lower.contains("sketch") || lower.contains("monochrome") {
+    if lower.contains("userflow")
+        || lower.contains("user flow")
+        || lower.contains("feature map")
+        || lower.contains("luong")
+        || lower.contains("luồng")
+        || lower.contains("ung dung")
+        || lower.contains("ứng dụng")
+        || lower.contains("navigation")
+    {
+        inferred.insert("map-userflow".to_string());
+        inferred.insert("sketch-monochrome".to_string());
+    }
+    if lower.contains("wireframe")
+        || lower.contains("sketch")
+        || lower.contains("monochrome")
+        || lower.contains("phác thảo")
+    {
         inferred.insert("sketch-monochrome".to_string());
     }
     if inferred.is_empty()

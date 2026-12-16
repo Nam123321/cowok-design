@@ -1,6 +1,6 @@
 // @story 04.4
 // @implements AC-02 (FSD Layer Bridge: Shared Chat Stream & Composer Primitives in components/)
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useSyncedDefaultModel } from "@/hooks/useDoctorProvidersUsage";
 import { loadPersistedSettings } from "@/utils/workbench-settings-storage";
@@ -29,9 +29,11 @@ export interface AgentChatComposerProps {
   inputValue: string;
   onInputChange: (val: string) => void;
   onSend: () => void;
+  onQueueSend?: () => void;
   isProcessing?: boolean;
   onStop?: () => void;
   attachmentChips: string[];
+  attachmentSnippets?: Record<string, string>;
   onRemoveAttachmentChip?: (chip: string) => void;
   onAttachClick?: () => void;
   onAttachFiles?: (fileNames: string[], snippetsByName?: Record<string, string>) => void;
@@ -51,6 +53,40 @@ export interface AgentChatComposerProps {
 
 const COMPOSER_SEND_DEDUP_MS = 250;
 const EMPTY_MODEL_SELECTION = { id: "", label: "" };
+const MAX_FOLDER_FILES = 25;
+const MAX_FOLDER_SUMMARY_CHARS = 12_000;
+const IGNORED_FOLDER_SEGMENTS = new Set(["node_modules", ".git", "target", "dist", ".next", "build"]);
+
+function filterFolderSelection(selected: File[]): File[] {
+  const clean: File[] = [];
+  for (const file of selected) {
+    if (file.name === ".DS_Store") continue;
+    const rel = ((file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name).split("/");
+    if (rel.some((seg) => IGNORED_FOLDER_SEGMENTS.has(seg))) continue;
+    clean.push(file);
+    if (clean.length >= MAX_FOLDER_FILES) break;
+  }
+  return clean;
+}
+
+function dispatchSelectedChatFolder(
+  selected: File[],
+  onAttachFiles?: (names: string[], snippets?: Record<string, string>) => void,
+  onPasteBinaryFiles?: (files: File[]) => void
+): void {
+  const filtered = filterFolderSelection(selected);
+  if (filtered.length === 0 || (!onAttachFiles && !onPasteBinaryFiles)) return;
+  const firstRel = (filtered[0] as File & { webkitRelativePath?: string }).webkitRelativePath || "";
+  const rootName = firstRel.includes("/") ? firstRel.split("/")[0] : "folder";
+  const folderChip = `@[Folder: ${rootName}/ (${filtered.length} files)]`;
+  void readSelectedChatFiles(filtered).then(({ names, snippets, binaryFiles }) => {
+    if (binaryFiles.length > 0) onPasteBinaryFiles?.(binaryFiles);
+    const combinedSummary = names
+      .map((n) => (snippets[n] ? `--- ${n} ---\n${snippets[n]}` : `- ${n}`))
+      .join("\n\n");
+    onAttachFiles?.([folderChip], combinedSummary ? { [folderChip]: combinedSummary.slice(0, MAX_FOLDER_SUMMARY_CHARS) } : undefined);
+  });
+}
 
 function dispatchSelectedChatFiles(
   selected: File[],
@@ -88,34 +124,54 @@ function useComposerIntentState(
   return { effectiveIntent, handleDeliverableSelect, handleClearIntent };
 }
 
+function resetComposerTextarea(el: HTMLTextAreaElement | null): void {
+  if (!el) return;
+  el.style.height = `${COMPOSER_MIN_HEIGHT_PX}px`;
+  el.style.overflowY = "hidden";
+}
+
+function createAttachmentInputHandlers(
+  props: Pick<AgentChatComposerProps, "onAttachFiles" | "onPasteBinaryFiles" | "onAttachClick">,
+  fileInputRef: React.RefObject<HTMLInputElement | null>,
+  folderInputRef: React.RefObject<HTMLInputElement | null>
+) {
+  return {
+    handleAttachButtonClick: () => (props.onAttachFiles && fileInputRef.current ? fileInputRef.current.click() : props.onAttachClick?.()),
+    handleAttachFolderClick: () => (props.onAttachFiles && folderInputRef.current ? folderInputRef.current.click() : props.onAttachClick?.()),
+    handleFileInputChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+      const selected = e.target.files ? Array.from(e.target.files) : [];
+      e.target.value = "";
+      dispatchSelectedChatFiles(selected, props.onAttachFiles, props.onPasteBinaryFiles);
+    },
+    handleFolderInputChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+      const selected = e.target.files ? Array.from(e.target.files) : [];
+      e.target.value = "";
+      dispatchSelectedChatFolder(selected, props.onAttachFiles, props.onPasteBinaryFiles);
+    },
+    handlePasteFiles: (files: File[]) => {
+      props.onPasteBinaryFiles?.(files);
+      void readSelectedChatFiles(files).then(({ names, snippets }) => props.onAttachFiles?.(names, snippets));
+    },
+  };
+}
+
 function useComposerActionHandlers(
   props: AgentChatComposerProps,
   textareaRef: React.RefObject<HTMLTextAreaElement | null>,
-  fileInputRef: React.RefObject<HTMLInputElement | null>
+  fileInputRef: React.RefObject<HTMLInputElement | null>,
+  folderInputRef: React.RefObject<HTMLInputElement | null>
 ) {
   const lastSendAtRef = useRef(0);
   const handleSend = () => {
-    if (props.isProcessing) return;
     const now = Date.now();
     if (now - lastSendAtRef.current < COMPOSER_SEND_DEDUP_MS) return;
+    if (props.isProcessing && !props.onQueueSend) return;
     lastSendAtRef.current = now;
-    props.onSend();
-    if (textareaRef.current) textareaRef.current.style.height = `${COMPOSER_MIN_HEIGHT_PX}px`;
+    if (props.isProcessing) props.onQueueSend?.();
+    else props.onSend();
+    resetComposerTextarea(textareaRef.current);
   };
-  const handleAttachButtonClick = () => {
-    if (props.onAttachFiles && fileInputRef.current) fileInputRef.current.click();
-    else props.onAttachClick?.();
-  };
-  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selected = e.target.files ? Array.from(e.target.files) : [];
-    e.target.value = "";
-    dispatchSelectedChatFiles(selected, props.onAttachFiles, props.onPasteBinaryFiles);
-  };
-  const handlePasteFiles = (files: File[]) => {
-    props.onPasteBinaryFiles?.(files);
-    void readSelectedChatFiles(files).then(({ names, snippets }) => props.onAttachFiles?.(names, snippets));
-  };
-  return { handleSend, handleAttachButtonClick, handleFileInputChange, handlePasteFiles };
+  return { handleSend, ...createAttachmentInputHandlers(props, fileInputRef, folderInputRef) };
 }
 
 export const AgentChatComposer: React.FC<AgentChatComposerProps> = (props) => {
@@ -123,9 +179,18 @@ export const AgentChatComposer: React.FC<AgentChatComposerProps> = (props) => {
   const [selectedModel, setSelectedModel] = useSyncedDefaultModel(EMPTY_MODEL_SELECTION, loadPersistedSettings, AVAILABLE_CHAT_MODELS);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const isComposingRef = useRef(false);
+
+  useEffect(() => {
+    const el = folderInputRef.current;
+    if (!el) return;
+    el.setAttribute("webkitdirectory", "");
+    el.setAttribute("directory", "");
+  }, []);
+
   const { effectiveIntent, handleDeliverableSelect, handleClearIntent } = useComposerIntentState(props, textareaRef);
-  const actions = useComposerActionHandlers(props, textareaRef, fileInputRef);
+  const actions = useComposerActionHandlers(props, textareaRef, fileInputRef, folderInputRef);
   const isSendDisabled = !props.inputValue.trim() && props.attachmentChips.length === 0;
   const placeholder = props.placeholder || t("chat.composerPlaceholder", "Mô tả màn hình hoặc yêu cầu sửa...");
   const prefix = props.testIdPrefix || "chat-composer";
@@ -133,8 +198,9 @@ export const AgentChatComposer: React.FC<AgentChatComposerProps> = (props) => {
   return (
     <div data-testid={`${prefix}-wrapper`} style={{ padding: props.compact ? "6px 10px 10px 10px" : "8px 12px 12px 12px", backgroundColor: "var(--bg-canvas)", borderTop: "none" }}>
       <input ref={fileInputRef} type="file" multiple data-testid={`${prefix}-file-input`} accept={ALLOWED_CHAT_ATTACHMENT_ACCEPT} onChange={actions.handleFileInputChange} style={{ display: "none" }} />
+      <input ref={folderInputRef} type="file" multiple data-testid={`${prefix}-folder-input`} onChange={actions.handleFolderInputChange} style={{ display: "none" }} />
       <div className="chat-composer-capsule" style={{ backgroundColor: "var(--bg-surface)", border: "1px solid var(--border-default)", borderRadius: "var(--radius-md)", padding: "8px 10px", boxShadow: "var(--shadow-sm)", display: "flex", flexDirection: "column", gap: "6px" }}>
-        <AttachmentChipList prefix={prefix} chips={props.attachmentChips} onRemove={props.onRemoveAttachmentChip} activeDeliverableIntent={effectiveIntent} onClearDeliverableIntent={handleClearIntent} />
+        <AttachmentChipList prefix={prefix} chips={props.attachmentChips} snippets={props.attachmentSnippets} onRemove={props.onRemoveAttachmentChip} activeDeliverableIntent={effectiveIntent} onClearDeliverableIntent={handleClearIntent} />
         <ComposerTextareaField
           textareaRef={textareaRef} prefix={prefix} textareaTestId={props.textareaTestId} inputValue={props.inputValue}
           placeholder={placeholder} isComposingRef={isComposingRef} onInputChange={props.onInputChange}
@@ -142,7 +208,10 @@ export const AgentChatComposer: React.FC<AgentChatComposerProps> = (props) => {
         />
         <ComposerFooterBar
           prefix={prefix} selectedModel={selectedModel} onSelectModel={setSelectedModel} isSendDisabled={isSendDisabled}
-          isProcessing={props.isProcessing} onSend={actions.handleSend} onStop={props.onStop} onAttachClick={actions.handleAttachButtonClick}
+          isProcessing={props.isProcessing} onSend={actions.handleSend} onQueueSend={props.onQueueSend ? actions.handleSend : undefined} onStop={props.onStop}
+          onAttachClick={actions.handleAttachButtonClick}
+          onAttachFilesClick={props.onAttachFiles ? actions.handleAttachButtonClick : undefined}
+          onAttachFolderClick={props.onAttachFiles ? actions.handleAttachFolderClick : undefined}
           onOpenSettings={props.onOpenSettings} sendButtonTestId={props.sendButtonTestId} showNewDeliverableTrigger={props.showNewDeliverableTrigger}
           conversationMessageCount={props.conversationMessageCount} activeDeliverableIntent={effectiveIntent} onSelectDeliverableIntent={handleDeliverableSelect}
         />

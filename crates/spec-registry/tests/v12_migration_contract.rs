@@ -55,8 +55,8 @@ fn ut_01_v12_backfills_valid_crockford_ulids_and_preserves_table_count() {
         )
         .expect("table count");
     assert_eq!(
-        table_count, 116,
-        "V3..V49 migrations must yield 116 canonical tables"
+        table_count, 117,
+        "V3..V53 migrations must yield 117 canonical tables"
     );
 
     let null_count: i64 = conn

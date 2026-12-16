@@ -1,6 +1,9 @@
 // @story 04.1
 // @implements AC-03, AC-04, AC-05, AC-06, AC-07, AC-08
 import { z } from "zod";
+import { FlowPortalSummarySchema, type FlowPortalSummary } from "./flow-portal";
+
+export type { FlowPortalSummary };
 import {
   FixtureRefSchema,
   ViewportPresetSchema,
@@ -35,6 +38,7 @@ const TimestampStringSchema = z
 
 export const CreateFlowNodeSchema = z.object({
   id: z.string().uuid().optional(),
+  portalKey: z.string().trim().min(1).max(48).optional(),
   portalId: z.string().min(1).max(64).default("default"),
   screenKey: z.string().trim().min(1, "screenKey is required").max(120),
   title: z.string().trim().min(1, "title is required").max(100),
@@ -121,6 +125,7 @@ export const BatchNodePositionItemSchema = z.object({
 });
 
 export const BatchUpdateNodePositionsSchema = z.object({
+  portalKey: z.string().trim().min(1).max(48).optional(),
   positions: z.array(BatchNodePositionItemSchema).max(250),
 });
 export type BatchUpdateNodePositionsInput = z.input<typeof BatchUpdateNodePositionsSchema>;
@@ -145,6 +150,7 @@ export const DeleteFlowNodeResponseSchema = z.object({
 export const CreateFlowTransitionSchema = z
   .object({
     id: z.string().uuid().optional(),
+    portalKey: z.string().trim().min(1).max(48).optional(),
     sourceNodeId: z.string().uuid("sourceNodeId must be a valid UUID"),
     targetNodeId: z.string().uuid("targetNodeId must be a valid UUID"),
     flowType: EdgeFlowTypeSchema.default("main"),
@@ -207,6 +213,8 @@ export const DeleteTransitionResponseSchema = z.object({
 
 export const FlowGraphSnapshotSchema = z.object({
   graphId: z.string().min(1),
+  portalKey: z.string().min(1).default("default"),
+  availablePortals: z.array(FlowPortalSummarySchema).default([]),
   graphVersion: z.number().int().min(1),
   layoutVersion: z.number().int().min(1),
   revision: z.number().int().min(1).default(1),
@@ -217,6 +225,7 @@ export type FlowGraphSnapshot = z.infer<typeof FlowGraphSnapshotSchema>;
 
 export const DeployDraftSchema = z.object({
   draftId: z.string().uuid("draftId must be a fixed UUIDv4 per draft session"),
+  portalKey: z.string().trim().min(1).max(48).optional(),
   expectedGraphVersion: z.number().int().min(1),
   createdNodes: z.array(CreateFlowNodeSchema).max(250).default([]),
   updatedNodes: z
@@ -248,6 +257,8 @@ const RectBoxSchema = z.object({
   top: z.number().finite(),
   width: z.number().finite().nonnegative(),
   height: z.number().finite().nonnegative(),
+  text: z.string().max(400).optional(),
+  tagName: z.string().max(64).optional(),
 });
 
 export const SpatialMarqueeSelectionSchema = z.object({
@@ -354,6 +365,16 @@ export const IframeToHostMessageSchema = z.discriminatedUnion("type", [
     channelSecret: z.string().min(16).max(128).optional(),
     seq: z.number().int().nonnegative().optional(),
     rects: z.record(z.string().max(200), RectBoxSchema),
+  }),
+  z.object({
+    type: z.literal("ELEMENT_INLINE_TEXT_EDITED"),
+    epoch: z.number().int().min(1),
+    bootSecretAck: z.string().min(16).max(128).optional(),
+    channelSecret: z.string().min(16).max(128).optional(),
+    seq: z.number().int().nonnegative().optional(),
+    elementFfId: z.string().min(1).max(200),
+    textContent: z.string().max(8000),
+    previousText: z.string().max(8000).optional(),
   }),
   z.object({
     type: z.literal("TEXT_QUOTE"),

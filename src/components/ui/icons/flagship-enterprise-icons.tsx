@@ -42,7 +42,13 @@ export const AnalyticsGlyph = makePathIcon(["M3 3v18h18", "M7 15v-4", "M12 15V7"
 export const TrendGlyph = makePathIcon(["M3 17l6-6 4 4 8-8", "M15 7h6v6"]);
 export const BoxGlyph = makePathIcon(["M12 2l8 4.5v11L12 22l-8-4.5v-11L12 2Z", "M12 12l8-4.5", "M12 12v10", "M12 12L4 7.5"]);
 export const LinkGlyph = makePathIcon(["M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.5 1.5", "M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.5-1.5"]);
-export const KeyGlyph = makePathIcon(["M15 7a4 4 0 1 1-7.5 2l-4.5 4.5V17h3.5v-2H9v-2.5"]);
+export const KeyGlyph = makePathIcon([
+  "M15.5 4a4.5 4.5 0 1 0 0 9 4.5 4.5 0 1 0 0-9Z",
+  "M12.3 11.7L3.5 20.5",
+  "M6.5 17.5l2.5 2.5",
+  "M9 15l2 2",
+  "M16.5 7.5h.01",
+]);
 export const ServerGlyph = makePathIcon(["M4 4h16v6H4z", "M4 14h16v6H4z", "M8 7h.01", "M8 17h.01"]);
 export const DownloadGlyph = makePathIcon(["M12 3v12", "M7 10l5 5 5-5", "M4 19h16"]);
 export const UploadGlyph = makePathIcon(["M12 15V3", "M7 8l5-5 5 5", "M4 19h16"]);

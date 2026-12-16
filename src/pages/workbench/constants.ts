@@ -5,9 +5,9 @@ import type { ChatSession } from "./types";
 /** Active project IDs always hydrate from SQLite; empty string signals no project selected yet. */
 export const DEFAULT_FLOW_PROJECT_ID = "";
 
-export const CHAT_DEFAULT_WIDTH = 340;
+export const CHAT_DEFAULT_WIDTH = 360;
 export const CHAT_COLLAPSED_RAIL_WIDTH = 40;
-export const CHAT_MIN_WIDTH = 220;
+export const CHAT_MIN_WIDTH = 340;
 export const CHAT_MAX_WIDTH = 500;
 export const SIDEBAR_WIDTH = 240;
 export const MIN_SELECTION_LENGTH = 5;

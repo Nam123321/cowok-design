@@ -135,7 +135,13 @@ describe("Story 04.5: State-Hydrated Live Preview, Option CSP-B CSPRNG Bridge & 
       Object.defineProperty(iframe, "contentWindow", { value: { postMessage }, configurable: true });
       fireEvent.load(iframe);
       expect(postMessage).toHaveBeenCalledTimes(1);
-      const initPayload = postMessage.mock.calls[0][0] as { type: string; epoch: number; bootSecret: string; artifactSha256: string };
+      const initPayload = postMessage.mock.calls[0][0] as {
+        type: string;
+        epoch: number;
+        bootSecret: string;
+        channelSecret: string;
+        artifactSha256: string;
+      };
       expect(initPayload.type).toBe("INIT_PORT");
       expect(initPayload.bootSecret).toMatch(/^[0-9a-f]{32}$/);
 
@@ -150,11 +156,25 @@ describe("Story 04.5: State-Hydrated Live Preview, Option CSP-B CSPRNG Bridge & 
           type: "PORT_ACK",
           epoch: initPayload.epoch,
           bootSecretAck: "00000000000000000000000000000000",
+          channelSecret: initPayload.channelSecret,
           artifactSha256: initPayload.artifactSha256,
           domAnchorHash: "1234",
         },
       } as MessageEvent);
       expect(closeSpy).toHaveBeenCalledTimes(2);
+      expect(port1PostMessageSpy).not.toHaveBeenCalled();
+
+      // Complete valid PORT_ACK handshake with matching bootSecret + channelSecret before sub-state hydration
+      handlerRef.fn?.({
+        data: {
+          type: "PORT_ACK",
+          epoch: initPayload.epoch,
+          bootSecretAck: initPayload.bootSecret,
+          channelSecret: initPayload.channelSecret,
+          artifactSha256: initPayload.artifactSha256,
+          domAnchorHash: "1234",
+        },
+      } as MessageEvent);
 
       // Sub-state change hydrates in place over the pooled MessagePort with bound epoch (LRU-5 avoids iframe reload)
       fireEvent.click(getByTestId("fixture-substate-dropdown"));

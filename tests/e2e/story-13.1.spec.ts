@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { openOrSelectCanvasTab } from "./helpers/workbench-tabs";
 
 const STORY_DIR = path.resolve(
   process.cwd(),
@@ -267,11 +268,11 @@ async function exerciseDrawerControls(drawer: Locator, page: Page) {
 async function verifyCertificationBtnAcrossCanvasTabs(page: Page) {
   const stageToolbar = page.getByTestId("contextual-stage-toolbar");
 
-  await page.getByTestId("canvas-tab-tab-prd").click();
+  await openOrSelectCanvasTab(page, "md", "DESIGN.md");
   await expect(stageToolbar).toHaveAttribute("data-tab-kind", "md");
   await expect(stageToolbar.getByTestId("nav-certification-btn")).toBeVisible();
 
-  await page.getByTestId("canvas-tab-tab-code").click();
+  await openOrSelectCanvasTab(page, "code", "Screen.tsx");
   await expect(stageToolbar).toHaveAttribute("data-tab-kind", "code");
   await expect(stageToolbar.getByTestId("nav-certification-btn")).toBeVisible();
 

@@ -23,3 +23,7 @@ Extracts reusable layout geometry, interaction patterns, and perceptual token st
    - **Change:** Brand palette (re-synthesized via `oklch-palette`), typography pairing, domain vocabulary, and iconography.
    - **Do-Not-Copy:** Trademarks, logos, proprietary copy, bespoke artwork, and confidential backend logic.
 3. **Clean Token & Contract Emission:** Output sanitized semantic CSS tokens aligned with `tokens.css` plus an offline-safe contract summary referencing `catalogs/reference-archetypes.json` when live inspection is unavailable.
+
+## Living Spec Sync Targets (2-Tier 4+5)
+- **Tier 1 Project SSOT (`.cowok-design/specs/`):** Align Keep/Change/Do-Not-Copy contracts with `BRAND_IDENTITY.md` (`02_BRAND_IDENTITY.md`) and record advisory inspiration in `[COLLECTED / REFERENCE]` of `PATTERN_LIBRARY.md` (`07_COMPONENT_REGISTRY.md`).
+- **Tier 2 Capsule (`.cowok-design/deliverables/<kind>/<slug>/`):** Anchor structural layout choices in `SURFACE_SPECS.md` (`05_SCREEN_SPECS.md`).

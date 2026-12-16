@@ -50,6 +50,21 @@ import {
   VerifyPathTokenResponseSchema,
 } from "../lib/validations/harness-daemon";
 import {
+  ProjectInputDeleteEnvelopeSchema,
+  ProjectInputFileItem,
+  ProjectInputImportFolderData,
+  ProjectInputImportFolderEnvelopeSchema,
+  ProjectInputImportFolderInput,
+  ProjectInputImportFolderInputSchema,
+  ProjectInputListEnvelopeSchema,
+  ProjectInputReadData,
+  ProjectInputReadEnvelopeSchema,
+  ProjectInputUploadData,
+  ProjectInputUploadEnvelopeSchema,
+  ProjectInputUploadInput,
+  ProjectInputUploadInputSchema,
+} from "../lib/validations/project-inputs";
+import {
   HarnessDaemonApiError,
   HarnessDaemonClientConfig,
   HarnessDaemonTransport,
@@ -221,12 +236,86 @@ export class HarnessDaemonClient extends HarnessDaemonTransport {
     return this.request(`/api/fs/browse${query}`, FsBrowseResponseSchema, { method: "GET" });
   }
 
-  pickNativeFolder(input: FsNativePickInput = {}): Promise<FsNativePickResponse> {
+  async pickNativeFolder(input: FsNativePickInput = {}): Promise<FsNativePickResponse> {
     const validated = FsNativePickInputSchema.parse(input);
+    const tauriInternals =
+      typeof window !== "undefined"
+        ? (window as unknown as { __TAURI_INTERNALS__?: { invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } }).__TAURI_INTERNALS__
+        : undefined;
+    if (typeof tauriInternals?.invoke === "function") {
+      const res = await tauriInternals.invoke("pick_project_folder_native", {
+        initialPath: validated.initial_path ?? null,
+        prompt: validated.prompt ?? null,
+      });
+      if (res === null || res === undefined) {
+        return { cancelled: true, path: null, is_git_repo: false };
+      }
+      if (typeof res === "string") {
+        const trimmed = res.trim();
+        return { cancelled: !trimmed, path: trimmed || null, is_git_repo: false };
+      }
+      return FsNativePickResponseSchema.parse(res);
+    }
     return this.request("/api/fs/pick-native", FsNativePickResponseSchema, {
       method: "POST",
       body: JSON.stringify(validated),
     });
+  }
+
+  async uploadProjectInputFile(
+    projectId: string,
+    input: ProjectInputUploadInput
+  ): Promise<ProjectInputUploadData> {
+    const validated = ProjectInputUploadInputSchema.parse(input);
+    const env = await this.request(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/inputs/upload`,
+      ProjectInputUploadEnvelopeSchema,
+      {
+        method: "POST",
+        body: JSON.stringify(validated),
+      }
+    );
+    return env.data;
+  }
+
+  async listProjectInputFiles(projectId: string): Promise<ProjectInputFileItem[]> {
+    const env = await this.request(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/inputs`,
+      ProjectInputListEnvelopeSchema
+    );
+    return env.data.files;
+  }
+
+  async readProjectInputFile(projectId: string, fileName: string): Promise<ProjectInputReadData> {
+    const env = await this.request(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/inputs/${encodeURIComponent(fileName)}`,
+      ProjectInputReadEnvelopeSchema
+    );
+    return env.data;
+  }
+
+  async importProjectInputFolder(
+    projectId: string,
+    input: ProjectInputImportFolderInput
+  ): Promise<ProjectInputImportFolderData> {
+    const validated = ProjectInputImportFolderInputSchema.parse(input);
+    const env = await this.request(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/inputs/import-folder`,
+      ProjectInputImportFolderEnvelopeSchema,
+      {
+        method: "POST",
+        body: JSON.stringify(validated),
+      }
+    );
+    return env.data;
+  }
+
+  async deleteProjectInputFile(projectId: string, fileName: string): Promise<void> {
+    await this.request(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/inputs/${encodeURIComponent(fileName)}`,
+      ProjectInputDeleteEnvelopeSchema,
+      { method: "DELETE" }
+    );
   }
 
   verifyPathToken(projectId: string, input: VerifyPathTokenInput): Promise<VerifyPathTokenResponse> {

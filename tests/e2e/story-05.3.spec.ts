@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { ensureLiveUserflowScreenOnStage } from "./helpers/workbench-tabs";
 
 const EVIDENCE_DIR = path.resolve(
   process.cwd(),
@@ -222,23 +223,24 @@ test.describe("Story 05.3 Live E2E Acceptance Suite", () => {
           shell.classList.add("theme-night");
         }
       });
+      // Ensure live stage is mounted so toolbar overflow menu is active
+      await ensureLiveUserflowScreenOnStage(page);
+
       // Verify redesigned Chat header + 2-row Live HTML Toolbar controls
       await expect(page.getByTestId("canvas-snapshot-strip")).toBeHidden();
       await expect(page.getByTestId("proposal-canvas-toolbar")).toBeHidden();
-      await expect(page.getByTestId("toggle-designer-talk-btn")).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByTestId("toggle-change-proposal-drawer-btn")).toBeVisible();
+      await expect(page.locator(".workbench-chat-panel")).toBeVisible({ timeout: 15_000 });
       await expect(page.getByTestId("pointer-mode-toggle")).toBeVisible();
       await expect(page.getByTestId("walkthrough-playback-btn")).toBeVisible();
       await expect(page.getByTestId("toolbar-more-actions-btn")).toBeVisible();
       await expect(page.getByTestId("version-history-drawer")).toBeHidden();
       await saveShot("01-story-05-3-canvas-snapshot-controls-closed.png");
 
-      // Test collapsed/shortened Chat rail keeps Designer Talk + Proposals icon controls accessible
+      // Test collapsed/shortened Chat rail toggles cleanly between panel and 40px icon rail
       await page.locator(".btn-shorten-chat").first().click();
       await expect(page.getByTestId("chat-collapsed-rail")).toBeVisible();
-      await expect(page.getByTestId("chat-collapsed-rail").getByTestId("toggle-designer-talk-btn")).toBeVisible();
-      await expect(page.getByTestId("chat-collapsed-rail").getByTestId("toggle-change-proposal-drawer-btn")).toBeVisible();
       await page.locator(".btn-shorten-chat").first().click();
+      await expect(page.locator(".workbench-chat-panel")).toBeVisible();
 
       // Open Version History Drawer via Stage Toolbar Overflow Menu & check Night semantic tokens
       await page.getByTestId("toolbar-more-actions-btn").click();
@@ -256,7 +258,7 @@ test.describe("Story 05.3 Live E2E Acceptance Suite", () => {
       expect(nightCheck.humanAccent).not.toBe("#ff9a2f");
       expect(nightCheck.humanAccent).not.toBe("#e89a35");
       expect(nightCheck.actionPrimary).toBe("#f1f5f9");
-      expect(nightCheck.humanAccent).toBe("#6a96ff");
+      expect(nightCheck.humanAccent).toBe("#4d86ff");
       await saveShot("02-story-05-3-version-history-drawer-night.png");
 
       // Open ExportBundleModal from the drawer footer -> switch to Developer Handoff tab (IDE Handoff + GitHub PR 501 ZIP fallback)

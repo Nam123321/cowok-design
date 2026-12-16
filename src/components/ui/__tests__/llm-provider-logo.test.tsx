@@ -21,6 +21,7 @@ describe("LlmProviderLogo official brand SVG registry", () => {
       const svg = screen.getByTestId(`llm-provider-logo-${provider}`);
       expect(svg.getAttribute("data-provider")).toBe(provider);
       expect(svg.getAttribute("viewBox")).toBe("0 0 24 24");
+      expect(svg.style.color).toBe("var(--text-primary)");
       expect(svg.querySelector("path, rect, circle, g")).toBeTruthy();
       expect(container.querySelector("script, image")).toBeNull();
       unmount();

@@ -5,6 +5,7 @@ import {
   generateBootSecret,
   generateEpochNonce,
   wrapUserHtmlSrcDoc,
+  type IsolatedPreviewThemeMode,
   type SandboxSubStateLabels,
 } from "./html-sandbox-wrapper";
 import type { ElementInspectMetadata } from "../../../lib/validations/flow-workbench";
@@ -119,6 +120,8 @@ export interface ElementRectBox {
   top: number;
   width: number;
   height: number;
+  text?: string;
+  tagName?: string;
 }
 
 export interface IframeKeepAliveSlot {
@@ -129,6 +132,7 @@ export interface IframeKeepAliveSlot {
   artifactSha256: string;
   rawHtml: string;
   subStateLabels?: SandboxSubStateLabels;
+  isolatedThemeMode?: IsolatedPreviewThemeMode;
   epoch: number;
   bootSecret: string;
   channelSecret: string;
@@ -167,6 +171,7 @@ export function createKeepAliveSlot(opts: {
   artifactSha256: string;
   rawHtml: string;
   subStateLabels?: SandboxSubStateLabels;
+  isolatedThemeMode?: IsolatedPreviewThemeMode;
 }): IframeKeepAliveSlot {
   const epoch = generateEpochNonce();
   const bootSecret = generateBootSecret();
@@ -181,6 +186,7 @@ export function createKeepAliveSlot(opts: {
     artifactSha256: opts.artifactSha256,
     rawHtml: opts.rawHtml,
     subStateLabels: opts.subStateLabels,
+    isolatedThemeMode: opts.isolatedThemeMode,
     epoch,
     bootSecret,
     channelSecret,
@@ -191,6 +197,7 @@ export function createKeepAliveSlot(opts: {
       scriptNonce,
       artifactSha256: opts.artifactSha256,
       subStateLabels: opts.subStateLabels,
+      isolatedThemeMode: opts.isolatedThemeMode,
     }),
     port1: null,
     initPortDispatched: false,

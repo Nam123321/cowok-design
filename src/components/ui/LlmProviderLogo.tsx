@@ -94,7 +94,7 @@ const LogoSvg: React.FC<{
     data-provider={canonical}
     data-testid={`llm-provider-logo-${canonical}`}
     className={className}
-    style={{ display: "inline-block", flexShrink: 0 }}
+    style={{ display: "inline-block", flexShrink: 0, color: "var(--text-primary)" }}
   >
     {spec.nodes.map((node, idx) => renderAstNode(node, uid, idx))}
   </svg>

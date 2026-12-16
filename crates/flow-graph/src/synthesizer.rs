@@ -10,11 +10,14 @@ use sha2::{Digest, Sha256};
 use spec_registry::{map_sqlite_error, SqlitePool};
 use uuid::Uuid;
 
-use crate::models::FlowServiceError;
-use crate::queries::ensure_project_and_graph;
+use crate::models::{validate_write_portal_key, FlowServiceError};
+use crate::queries::{
+    ensure_project_and_graph, ensure_project_and_graph_for_portal, list_project_portals_in_tx,
+};
 use crate::{with_deferred_tx, with_immediate_tx};
 
-pub const MAX_HAPPY_PATH_CLUSTER_NODES: u8 = 8;
+pub const DEFAULT_HAPPY_PATH_CLUSTER_NODES: u8 = 8;
+pub const MAX_HAPPY_PATH_CLUSTER_NODES: u8 = 64;
 pub const MIN_HAPPY_PATH_CLUSTER_NODES: u8 = 1;
 pub const MAX_PROJECT_ID_LEN: usize = 128;
 pub const MAX_BRIEF_SUMMARY_LEN: usize = 4_000;
@@ -265,7 +268,7 @@ pub struct FlowSynthesizeRequest {
 }
 
 fn default_max_cluster_nodes() -> u8 {
-    MAX_HAPPY_PATH_CLUSTER_NODES
+    DEFAULT_HAPPY_PATH_CLUSTER_NODES
 }
 
 fn default_true() -> bool {
@@ -898,7 +901,7 @@ fn partition_screens_into_clusters(
 }
 
 fn build_primary_nodes(
-    project_id: &str,
+    id_scope: &str,
     brief_summary: &str,
     screens: &[ScreenSeedInput],
     cap: usize,
@@ -954,9 +957,9 @@ fn build_primary_nodes(
             .max()
             .unwrap_or(SeverityBand::Low);
 
-        let node_id = deterministic_uuid("flow-node", &format!("{project_id}:{screen_key}"));
+        let node_id = deterministic_uuid("flow-node", &format!("{id_scope}:{screen_key}"));
         let default_fixture_id =
-            deterministic_uuid("flow-fixture", &format!("{project_id}:{node_id}:DEFAULT"));
+            deterministic_uuid("flow-fixture", &format!("{id_scope}:{node_id}:DEFAULT"));
 
         for s in bucket {
             key_to_node_id.insert(s.screen_key.clone(), node_id.clone());
@@ -991,7 +994,7 @@ fn build_primary_nodes(
 }
 
 fn build_edge_case_nodes_and_edges(
-    project_id: &str,
+    id_scope: &str,
     primary_nodes: &[SynthesizedNode],
     active_personas: &[TargetPersonaSeed],
 ) -> (Vec<SynthesizedNode>, Vec<SynthesizedEdge>) {
@@ -1065,9 +1068,9 @@ fn build_edge_case_nodes_and_edges(
     for (idx, (anchor, class_code, key, title, trigger, severity)) in
         targets.into_iter().enumerate()
     {
-        let node_id = deterministic_uuid("flow-node", &format!("{project_id}:{key}"));
+        let node_id = deterministic_uuid("flow-node", &format!("{id_scope}:{key}"));
         let default_fixture_id =
-            deterministic_uuid("flow-fixture", &format!("{project_id}:{node_id}:DEFAULT"));
+            deterministic_uuid("flow-fixture", &format!("{id_scope}:{node_id}:DEFAULT"));
         let persona_dim = active_personas
             .get(idx % active_personas.len().max(1))
             .map(|p| format!("{}:{}", p.id, REAL_USER_8D[idx % REAL_USER_8D.len()]))
@@ -1093,7 +1096,7 @@ fn build_edge_case_nodes_and_edges(
         edge_links.push(SynthesizedEdge {
             id: deterministic_uuid(
                 "flow-edge",
-                &format!("{project_id}:{}:{node_id}:{trigger}", anchor.id),
+                &format!("{id_scope}:{}:{node_id}:{trigger}", anchor.id),
             ),
             source_node_id: anchor.id.clone(),
             target_node_id: node_id.clone(),
@@ -1112,7 +1115,7 @@ fn build_edge_case_nodes_and_edges(
         edge_links.push(SynthesizedEdge {
             id: deterministic_uuid(
                 "flow-edge",
-                &format!("{project_id}:{node_id}:{}:{retry_trigger}", anchor.id),
+                &format!("{id_scope}:{node_id}:{}:{retry_trigger}", anchor.id),
             ),
             source_node_id: node_id,
             target_node_id: anchor.id.clone(),
@@ -1160,6 +1163,7 @@ fn build_substate_fixture_payload(node: &SynthesizedNode, variant: SubStateVaria
 }
 
 fn build_all_substate_bindings(
+    id_scope: &str,
     project_id: &str,
     nodes: &[SynthesizedNode],
     now_ms: i64,
@@ -1169,7 +1173,7 @@ fn build_all_substate_bindings(
         for variant in SubStateVariant::ALL {
             let fixture_id = deterministic_uuid(
                 "flow-fixture",
-                &format!("{project_id}:{}:{}", node.id, variant.as_db_str()),
+                &format!("{id_scope}:{}:{}", node.id, variant.as_db_str()),
             );
             bindings.push(SynthesizedSubstateBinding {
                 node_id: node.id.clone(),
@@ -1326,7 +1330,7 @@ pub fn validate_synthesize_request(req: &FlowSynthesizeRequest) -> Result<(), Fl
         return Err(FlowServiceError::new(
             422,
             "VALIDATION_ERROR",
-            "maxDefaultClusterNodes must be between 1 and 8",
+            "maxDefaultClusterNodes must be between 1 and 64",
         ));
     }
     if req.screens.len() > MAX_SCREENS_INPUT {
@@ -1436,8 +1440,24 @@ pub fn synthesize_3tier_flow_plan_with_decision(
     req: &FlowSynthesizeRequest,
     decision_kind: ConfidenceKind,
 ) -> Result<SynthesizedFlowPlan, FlowServiceError> {
+    synthesize_3tier_flow_plan_for_portal(req, decision_kind, "default")
+}
+
+/// Portal-scoped deterministic 3-Tier Flow DAG Synthesizer whose node, edge, and fixture IDs are
+/// derived from `(project_id, portal_key)` so multi-portal syntheses on the same project never collide.
+pub fn synthesize_3tier_flow_plan_for_portal(
+    req: &FlowSynthesizeRequest,
+    decision_kind: ConfidenceKind,
+    portal_key: &str,
+) -> Result<SynthesizedFlowPlan, FlowServiceError> {
     validate_synthesize_request(req)?;
     let project_id = req.project_id.trim();
+    let clean_portal = portal_key.trim().to_ascii_lowercase();
+    let id_scope = if clean_portal.is_empty() || clean_portal == "default" {
+        project_id.to_string()
+    } else {
+        format!("{project_id}:{clean_portal}")
+    };
 
     let cluster_cap =
         req.max_default_cluster_nodes
@@ -1481,7 +1501,7 @@ pub fn synthesize_3tier_flow_plan_with_decision(
     };
 
     let (primary_nodes, mut key_to_node_id) =
-        build_primary_nodes(project_id, &req.brief_summary, &screen_seeds, cluster_cap);
+        build_primary_nodes(&id_scope, &req.brief_summary, &screen_seeds, cluster_cap);
 
     let mut raw_edges: Vec<SynthesizedEdge> = Vec::new();
     for pair in primary_nodes.windows(2) {
@@ -1491,7 +1511,7 @@ pub fn synthesize_3tier_flow_plan_with_decision(
         raw_edges.push(SynthesizedEdge {
             id: deterministic_uuid(
                 "flow-edge",
-                &format!("{project_id}:{}:{}:{trigger}", src.id, dst.id),
+                &format!("{id_scope}:{}:{}:{trigger}", src.id, dst.id),
             ),
             source_node_id: src.id.clone(),
             target_node_id: dst.id.clone(),
@@ -1506,7 +1526,7 @@ pub fn synthesize_3tier_flow_plan_with_decision(
     let mut all_nodes = primary_nodes.clone();
     if req.include_fmea_branches {
         let (fmea_nodes, fmea_edges) =
-            build_edge_case_nodes_and_edges(project_id, &primary_nodes, &active_personas);
+            build_edge_case_nodes_and_edges(&id_scope, &primary_nodes, &active_personas);
         for fnode in &fmea_nodes {
             key_to_node_id.insert(fnode.screen_key.clone(), fnode.id.clone());
         }
@@ -1543,7 +1563,7 @@ pub fn synthesize_3tier_flow_plan_with_decision(
         raw_edges.push(SynthesizedEdge {
             id: deterministic_uuid(
                 "flow-edge",
-                &format!("{project_id}:{resolved_src}:{resolved_dst}:{trigger}"),
+                &format!("{id_scope}:{resolved_src}:{resolved_dst}:{trigger}"),
             ),
             source_node_id: resolved_src,
             target_node_id: resolved_dst,
@@ -1557,7 +1577,7 @@ pub fn synthesize_3tier_flow_plan_with_decision(
 
     let (edges, dfs_stats) = sanitize_edges_with_3color_dfs(&all_nodes, raw_edges);
     let now_ms = Utc::now().timestamp_millis();
-    let substates = build_all_substate_bindings(project_id, &all_nodes, now_ms);
+    let substates = build_all_substate_bindings(&id_scope, project_id, &all_nodes, now_ms);
 
     let highest_severity = all_nodes
         .iter()
@@ -1641,6 +1661,7 @@ fn upsert_node_in_tx(
     tenant_id: &str,
     project_id: &str,
     graph_id: &str,
+    portal_id: &str,
     node: &SynthesizedNode,
     now_ms: i64,
 ) -> Result<String, FlowServiceError> {
@@ -1651,8 +1672,8 @@ fn upsert_node_in_tx(
     );
     let existing_id: Option<String> = tx
         .query_row(
-            "SELECT id FROM flow_nodes WHERE tenant_id = ?1 AND project_id = ?2 AND screen_key = ?3",
-            params![tenant_id, project_id, node.screen_key],
+            "SELECT id FROM flow_nodes WHERE tenant_id = ?1 AND project_id = ?2 AND graph_id = ?3 AND screen_key = ?4",
+            params![tenant_id, project_id, graph_id, node.screen_key],
             |r| r.get(0),
         )
         .optional()
@@ -1661,7 +1682,8 @@ fn upsert_node_in_tx(
     if let Some(ex_id) = existing_id {
         tx.execute(
             "UPDATE flow_nodes SET title = ?1, route_path = ?2, node_type = ?3, note = ?4, \
-             pos_x = ?5, pos_y = ?6, portal_group = ?7, updated_at = ?8, version = version + 1 WHERE id = ?9",
+             pos_x = ?5, pos_y = ?6, portal_group = ?7, updated_at = ?8, version = version + 1 \
+             WHERE id = ?9 AND tenant_id = ?10 AND project_id = ?11 AND graph_id = ?12",
             params![
                 node.title,
                 node.route_path,
@@ -1671,7 +1693,10 @@ fn upsert_node_in_tx(
                 f64::from(node.pos_y),
                 node.cluster_id,
                 now_ms,
-                ex_id
+                ex_id,
+                tenant_id,
+                project_id,
+                graph_id
             ],
         )
         .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "update_synth_node")))?;
@@ -1684,13 +1709,14 @@ fn upsert_node_in_tx(
             route_path, component_entry_path, fixture_ref, fixture_json, note, viewport_preset, \
             pos_x, pos_y, version, layout_version, created_at, updated_at, \
             portal_group, shared_app_shell_id, mini_skeleton_html, cta_pills_json, revision \
-         ) VALUES (?1, ?2, ?3, ?4, 'default', ?5, ?6, ?7, ?8, '', 'DEFAULT', '{}', ?9, 'desktop-1440', \
-                   ?10, ?11, 1, 1, ?12, ?12, ?13, NULL, NULL, '[]', 1)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '', 'DEFAULT', '{}', ?10, 'desktop-1440', \
+                   ?11, ?12, 1, 1, ?13, ?13, ?14, NULL, NULL, '[]', 1)",
         params![
             node.id,
             graph_id,
             tenant_id,
             project_id,
+            portal_id,
             node.screen_key,
             node.title,
             node.node_type,
@@ -1718,9 +1744,12 @@ fn upsert_edge_in_tx(
     let existing_edge_id: Option<String> = tx
         .query_row(
             "SELECT id FROM flow_edges \
-             WHERE project_id = ?1 AND source_node_id = ?2 AND target_node_id = ?3 AND trigger_event = ?4",
+             WHERE tenant_id = ?1 AND project_id = ?2 AND graph_id = ?3 \
+               AND source_node_id = ?4 AND target_node_id = ?5 AND trigger_event = ?6",
             params![
+                tenant_id,
                 project_id,
+                graph_id,
                 edge.source_node_id,
                 edge.target_node_id,
                 edge.trigger_event
@@ -1789,14 +1818,22 @@ fn upsert_edge_in_tx(
 fn collect_previously_synthesized_node_ids(
     tx: &Transaction<'_>,
     project_id: &str,
+    graph_id: &str,
 ) -> Result<BTreeSet<String>, FlowServiceError> {
     let mut stmt = tx
-        .prepare("SELECT DISTINCT node_id FROM flow_node_substates WHERE project_id = ?1")
+        .prepare(
+            "SELECT DISTINCT fns.node_id FROM flow_node_substates fns \
+             INNER JOIN flow_nodes fn ON fn.id = fns.node_id \
+             LEFT JOIN screen_fixtures sf ON sf.id = fns.fixture_id \
+             WHERE fns.project_id = ?1 AND fn.graph_id = ?2 \
+               AND COALESCE(sf.preset_key, '') != 'detected-edge-case' \
+               AND fn.screen_key NOT LIKE 'edge-%'",
+        )
         .map_err(|e| {
             FlowServiceError::from_harness(map_sqlite_error(e, "prepare_prev_synth_nodes"))
         })?;
     let rows = stmt
-        .query_map(params![project_id], |r| r.get::<_, String>(0))
+        .query_map(params![project_id, graph_id], |r| r.get::<_, String>(0))
         .map_err(|e| {
             FlowServiceError::from_harness(map_sqlite_error(e, "query_prev_synth_nodes"))
         })?;
@@ -1813,6 +1850,7 @@ fn prune_stale_synthesized_nodes_in_tx(
     tx: &Transaction<'_>,
     tenant_id: &str,
     project_id: &str,
+    graph_id: &str,
     previously_synthesized_ids: &BTreeSet<String>,
     active_node_ids: &BTreeSet<String>,
 ) -> Result<(), FlowServiceError> {
@@ -1828,14 +1866,14 @@ fn prune_stale_synthesized_nodes_in_tx(
         )
         .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "prune_stale_fixture")))?;
         tx.execute(
-            "DELETE FROM flow_edges WHERE tenant_id = ?1 AND project_id = ?2 \
-             AND (source_node_id = ?3 OR target_node_id = ?3)",
-            params![tenant_id, project_id, stale_id],
+            "DELETE FROM flow_edges WHERE tenant_id = ?1 AND project_id = ?2 AND graph_id = ?3 \
+             AND (source_node_id = ?4 OR target_node_id = ?4)",
+            params![tenant_id, project_id, graph_id, stale_id],
         )
         .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "prune_stale_edges")))?;
         tx.execute(
-            "DELETE FROM flow_nodes WHERE tenant_id = ?1 AND project_id = ?2 AND id = ?3",
-            params![tenant_id, project_id, stale_id],
+            "DELETE FROM flow_nodes WHERE tenant_id = ?1 AND project_id = ?2 AND graph_id = ?3 AND id = ?4",
+            params![tenant_id, project_id, graph_id, stale_id],
         )
         .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "prune_stale_node")))?;
     }
@@ -1926,26 +1964,71 @@ fn upsert_fixture_and_substate_in_tx(
 }
 
 /// Synthesizes a 3-Tier Flow DAG and persists `flow_nodes`, `flow_edges`, `screen_fixtures`,
-/// and `flow_node_substates` atomically inside `TransactionBehavior::Immediate`.
-pub fn synthesize_and_persist_flow(
+/// and `flow_node_substates` atomically inside `TransactionBehavior::Immediate`, scoped to `portal_key`.
+pub fn synthesize_and_persist_flow_for_portal(
     pool: &SqlitePool,
     tenant_id: &str,
+    portal_key: Option<&str>,
     req: &FlowSynthesizeRequest,
     decision_kind: ConfidenceKind,
 ) -> Result<SynthesizedFlowPlan, FlowServiceError> {
-    let mut plan = synthesize_3tier_flow_plan_with_decision(req, decision_kind)?;
-    let project_id = plan.project_id.clone();
+    validate_synthesize_request(req)?;
+    let project_id = req.project_id.trim().to_string();
+    let explicit_portal = validate_write_portal_key(portal_key)?;
 
     with_immediate_tx(pool, |tx| {
-        let hdr = ensure_project_and_graph(tx, tenant_id, &project_id, true)?;
+        let target_portal = match explicit_portal.as_deref() {
+            Some(pk) => pk.to_string(),
+            None => {
+                let portals = list_project_portals_in_tx(tx, tenant_id, &project_id)?;
+                if portals.len() > 1 {
+                    return Err(FlowServiceError::new(
+                        400,
+                        "PORTAL_KEY_REQUIRED",
+                        "Multi-portal project requires explicit portalKey for flow synthesis",
+                    ));
+                }
+                portals
+                    .into_iter()
+                    .next()
+                    .map(|p| p.portal_key)
+                    .unwrap_or_else(|| "default".to_string())
+            }
+        };
+        let allow_create = target_portal == "default";
+        let hdr = ensure_project_and_graph_for_portal(
+            tx,
+            tenant_id,
+            &project_id,
+            &target_portal,
+            None,
+            allow_create,
+        )?;
+        if hdr.id.starts_with("virtual-") {
+            return Err(FlowServiceError::new(
+                404,
+                "PORTAL_NOT_FOUND",
+                format!("Portal '{target_portal}' was not found in project '{project_id}'"),
+            ));
+        }
+        let mut plan = synthesize_3tier_flow_plan_for_portal(req, decision_kind, &target_portal)?;
         let now_ms = Utc::now().timestamp_millis();
-        let previously_synthesized = collect_previously_synthesized_node_ids(tx, &project_id)?;
+        let previously_synthesized =
+            collect_previously_synthesized_node_ids(tx, &project_id, &hdr.id)?;
 
         let mut id_remap: HashMap<String, String> = HashMap::new();
         let mut active_node_ids: BTreeSet<String> = BTreeSet::new();
         for node in &mut plan.nodes {
             let old_id = node.id.clone();
-            let actual_id = upsert_node_in_tx(tx, tenant_id, &project_id, &hdr.id, node, now_ms)?;
+            let actual_id = upsert_node_in_tx(
+                tx,
+                tenant_id,
+                &project_id,
+                &hdr.id,
+                &target_portal,
+                node,
+                now_ms,
+            )?;
             if actual_id != old_id {
                 id_remap.insert(old_id, actual_id.clone());
                 node.id = actual_id.clone();
@@ -1957,6 +2040,7 @@ pub fn synthesize_and_persist_flow(
             tx,
             tenant_id,
             &project_id,
+            &hdr.id,
             &previously_synthesized,
             &active_node_ids,
         )?;
@@ -1989,15 +2073,13 @@ pub fn synthesize_and_persist_flow(
         }
 
         tx.execute(
-            "UPDATE flow_graphs SET version = version + 1, updated_at = ?1 WHERE id = ?2",
+            "UPDATE flow_graphs SET version = version + 1, revision = revision + 1, updated_at = ?1 WHERE id = ?2",
             params![now_ms, hdr.id],
         )
         .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "bump_synth_graph")))?;
 
-        Ok(())
-    })?;
-
-    Ok(plan)
+        Ok(plan)
+    })
 }
 
 /// Lists persisted `flow_node_substates` records for a project, optionally filtered by `FlowTier`.
@@ -2007,26 +2089,37 @@ pub fn list_flow_substates(
     project_id: &str,
     flow_tier: Option<FlowTier>,
 ) -> Result<Vec<StoredFlowSubstateDto>, FlowServiceError> {
-    with_deferred_tx(pool, |tx| {
-        ensure_project_and_graph(tx, tenant_id, project_id, false)?;
-        let (sql, tier_param): (&str, Option<&str>) = match flow_tier {
-            Some(tier) => (
-                "SELECT node_id, project_id, substate, fixture_id, flow_tier, cluster_id, severity_band, updated_at \
-                 FROM flow_node_substates WHERE project_id = ?1 AND flow_tier = ?2 \
-                 ORDER BY cluster_id ASC, node_id ASC, substate ASC",
-                Some(tier.as_db_str()),
-            ),
-            None => (
-                "SELECT node_id, project_id, substate, fixture_id, flow_tier, cluster_id, severity_band, updated_at \
-                 FROM flow_node_substates WHERE project_id = ?1 \
-                 ORDER BY cluster_id ASC, node_id ASC, substate ASC",
-                None,
-            ),
-        };
+    list_flow_substates_for_portal(pool, tenant_id, project_id, None, flow_tier)
+}
 
-        let mut stmt = tx.prepare(sql).map_err(|e| {
-            FlowServiceError::from_harness(map_sqlite_error(e, "prepare_list_substates"))
-        })?;
+/// Portal-scoped query of `flow_node_substates` joining `flow_nodes` so shared `screenKey` values
+/// across portals remain strictly isolated. When `portal_key` is `"all"` or `None`, lists across portals.
+pub fn list_flow_substates_for_portal(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    project_id: &str,
+    portal_key: Option<&str>,
+    flow_tier: Option<FlowTier>,
+) -> Result<Vec<StoredFlowSubstateDto>, FlowServiceError> {
+    with_deferred_tx(pool, |tx| {
+        let portals = list_project_portals_in_tx(tx, tenant_id, project_id)?;
+        let _proj_check = ensure_project_and_graph(tx, tenant_id, project_id, false)?;
+        let scoped_portal = portal_key
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"));
+        let scoped_graph_id: Option<String> = match scoped_portal {
+            Some(pk) => {
+                let hdr = ensure_project_and_graph_for_portal(
+                    tx, tenant_id, project_id, pk, None, false,
+                )?;
+                if hdr.id.starts_with("virtual-") {
+                    return Ok(Vec::new());
+                }
+                Some(hdr.id)
+            }
+            None if portals.len() == 1 => Some(portals[0].graph_id.clone()),
+            None => None,
+        };
 
         let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<StoredFlowSubstateDto> {
             let substate_raw: String = r.get(2)?;
@@ -2046,10 +2139,58 @@ pub fn list_flow_substates(
             })
         };
 
-        let rows = if let Some(tier_str) = tier_param {
-            stmt.query_map(params![project_id, tier_str], map_row)
-        } else {
-            stmt.query_map(params![project_id], map_row)
+        let (sql, bind_gid, bind_tier) = match (scoped_graph_id.as_deref(), flow_tier) {
+            (Some(gid), Some(tier)) => (
+                "SELECT fns.node_id, fns.project_id, fns.substate, fns.fixture_id, fns.flow_tier, \
+                        fns.cluster_id, fns.severity_band, fns.updated_at \
+                 FROM flow_node_substates fns \
+                 INNER JOIN flow_nodes fn ON fn.id = fns.node_id AND fn.tenant_id = ?1 AND fn.project_id = ?2 AND fn.graph_id = ?3 \
+                 WHERE fns.project_id = ?2 AND fns.flow_tier = ?4 \
+                 ORDER BY fns.cluster_id ASC, fns.node_id ASC, fns.substate ASC",
+                Some(gid.to_string()),
+                Some(tier.as_db_str().to_string()),
+            ),
+            (Some(gid), None) => (
+                "SELECT fns.node_id, fns.project_id, fns.substate, fns.fixture_id, fns.flow_tier, \
+                        fns.cluster_id, fns.severity_band, fns.updated_at \
+                 FROM flow_node_substates fns \
+                 INNER JOIN flow_nodes fn ON fn.id = fns.node_id AND fn.tenant_id = ?1 AND fn.project_id = ?2 AND fn.graph_id = ?3 \
+                 WHERE fns.project_id = ?2 \
+                 ORDER BY fns.cluster_id ASC, fns.node_id ASC, fns.substate ASC",
+                Some(gid.to_string()),
+                None,
+            ),
+            (None, Some(tier)) => (
+                "SELECT fns.node_id, fns.project_id, fns.substate, fns.fixture_id, fns.flow_tier, \
+                        fns.cluster_id, fns.severity_band, fns.updated_at \
+                 FROM flow_node_substates fns \
+                 INNER JOIN flow_nodes fn ON fn.id = fns.node_id AND fn.tenant_id = ?1 AND fn.project_id = ?2 \
+                 WHERE fns.project_id = ?2 AND fns.flow_tier = ?3 \
+                 ORDER BY fns.cluster_id ASC, fns.node_id ASC, fns.substate ASC",
+                None,
+                Some(tier.as_db_str().to_string()),
+            ),
+            (None, None) => (
+                "SELECT fns.node_id, fns.project_id, fns.substate, fns.fixture_id, fns.flow_tier, \
+                        fns.cluster_id, fns.severity_band, fns.updated_at \
+                 FROM flow_node_substates fns \
+                 INNER JOIN flow_nodes fn ON fn.id = fns.node_id AND fn.tenant_id = ?1 AND fn.project_id = ?2 \
+                 WHERE fns.project_id = ?2 \
+                 ORDER BY fns.cluster_id ASC, fns.node_id ASC, fns.substate ASC",
+                None,
+                None,
+            ),
+        };
+
+        let mut stmt = tx.prepare(sql).map_err(|e| {
+            FlowServiceError::from_harness(map_sqlite_error(e, "prepare_list_substates"))
+        })?;
+
+        let rows = match (bind_gid.as_deref(), bind_tier.as_deref()) {
+            (Some(gid), Some(t)) => stmt.query_map(params![tenant_id, project_id, gid, t], map_row),
+            (Some(gid), None) => stmt.query_map(params![tenant_id, project_id, gid], map_row),
+            (None, Some(t)) => stmt.query_map(params![tenant_id, project_id, t], map_row),
+            (None, None) => stmt.query_map(params![tenant_id, project_id], map_row),
         }
         .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "query_list_substates")))?;
 
@@ -2366,5 +2507,24 @@ mod tests {
         assert!(unknowns
             .iter()
             .any(|u| u.topic == "target-personas-unconfirmed" && u.provenance == "MISSING"));
+    }
+
+    #[test]
+    fn ut_r25_01_synthesizer_accepts_up_to_64_primary_nodes_without_forced_merge() {
+        let screens = sample_12_screens();
+        let req = FlowSynthesizeRequest {
+            project_id: "33333333-3333-4333-8333-333333333333".to_string(),
+            brief_summary: "12-screen studio keeping every screen distinct".to_string(),
+            max_default_cluster_nodes: 12,
+            include_fmea_branches: false,
+            screens,
+            candidate_edges: Vec::new(),
+            target_personas: Vec::new(),
+            spec_provenance_gaps: Vec::new(),
+            local_only: true,
+        };
+        let plan = synthesize_3tier_flow_plan(&req).expect("12 screens allowed under 64 cap");
+        assert_eq!(plan.summary.primary_cluster_count, 12);
+        assert_eq!(plan.nodes.len(), 12);
     }
 }

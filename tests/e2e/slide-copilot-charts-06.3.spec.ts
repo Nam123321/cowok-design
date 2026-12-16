@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "@playwright/test";
+import { openOrSelectCanvasTab } from "./helpers/workbench-tabs";
 
 const EVIDENCE_DIR = process.env.EVIDENCE_DIR || "";
 const QA_NONCE = process.env.QA_NONCE || "";
@@ -71,7 +72,7 @@ test.describe("Story 06.3: Contextual Slide Copilot & Offline CSP-B 2D Live Char
     const page = await context.newPage();
     try {
       await bootWorkbenchSession(page);
-      await page.getByRole("tab", { name: /presentation-deck\.html/ }).click();
+      await openOrSelectCanvasTab(page, "slide-deck", "presentation-deck.html");
       await page.getByTestId("lens-slide-cms-btn").click();
 
       const firstCard = page.getByTestId("slide-list-half").locator("button[data-slide-card-index='0']");

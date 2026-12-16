@@ -6,6 +6,7 @@ import { WorkbenchTransition, FlowEdgeType } from "../store/flow-workbench-store
 
 export interface EdgeConditionInspectorProps {
   transition: WorkbenchTransition | null;
+  readOnly?: boolean;
   onUpdate: (
     transitionId: string,
     updates: Partial<Pick<WorkbenchTransition, "edgeType" | "conditionLabel" | "triggerEvent" | "guardCondition">>
@@ -30,14 +31,15 @@ const FIELD_LABEL_STYLE: React.CSSProperties = { fontSize: "11px", fontWeight: 6
 
 const EdgeFormFields: React.FC<{
   transition: WorkbenchTransition;
+  readOnly?: boolean;
   onUpdate: EdgeConditionInspectorProps["onUpdate"];
-}> = ({ transition, onUpdate }) => {
+}> = ({ transition, readOnly = false, onUpdate }) => {
   const { t } = useTranslation();
   return (
     <>
       <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
         <label style={FIELD_LABEL_STYLE}>{t("flow.edgeTypeLabel", "Loại luồng")}</label>
-        <select value={transition.edgeType} onChange={(e) => onUpdate(transition.id, { edgeType: e.target.value as FlowEdgeType })} style={FIELD_INPUT_STYLE}>
+        <select disabled={readOnly} value={transition.edgeType} onChange={(e) => onUpdate(transition.id, { edgeType: e.target.value as FlowEdgeType })} style={FIELD_INPUT_STYLE}>
           <option value="main">{t("flow.edgeOptionMain", "Luồng chính (Main ───▶)")}</option>
           <option value="branch">{t("flow.edgeOptionBranch", "Luồng rẽ nhánh (IF / ELSE - - ▶)")}</option>
           <option value="fallback">{t("flow.edgeOptionFallback", "Luồng dự phòng (IF NOT ···▶)")}</option>
@@ -45,11 +47,11 @@ const EdgeFormFields: React.FC<{
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
         <label style={FIELD_LABEL_STYLE}>{t("flow.edgeConditionLabel", "Nhãn điều kiện (Condition Label)")}</label>
-        <input type="text" value={transition.conditionLabel || ""} placeholder={t("flow.edgeConditionPlaceholder", "e.g. status == 'VERIFIED' hoặc onClick")} onChange={(e) => onUpdate(transition.id, { conditionLabel: e.target.value, guardCondition: e.target.value || null })} style={FIELD_INPUT_STYLE} />
+        <input type="text" readOnly={readOnly} disabled={readOnly} value={transition.conditionLabel || ""} placeholder={t("flow.edgeConditionPlaceholder", "e.g. status == 'VERIFIED' hoặc onClick")} onChange={(e) => onUpdate(transition.id, { conditionLabel: e.target.value, guardCondition: e.target.value || null })} style={FIELD_INPUT_STYLE} />
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
         <label style={FIELD_LABEL_STYLE}>{t("flow.edgeTriggerLabel", "Sự kiện kích hoạt (Trigger)")}</label>
-        <input type="text" value={transition.triggerEvent} onChange={(e) => onUpdate(transition.id, { triggerEvent: e.target.value })} style={FIELD_INPUT_STYLE} />
+        <input type="text" readOnly={readOnly} disabled={readOnly} value={transition.triggerEvent} onChange={(e) => onUpdate(transition.id, { triggerEvent: e.target.value })} style={FIELD_INPUT_STYLE} />
       </div>
     </>
   );
@@ -57,6 +59,7 @@ const EdgeFormFields: React.FC<{
 
 export const EdgeConditionInspector: React.FC<EdgeConditionInspectorProps> = ({
   transition,
+  readOnly = false,
   onUpdate,
   onReverse,
   onDelete,
@@ -81,11 +84,13 @@ export const EdgeConditionInspector: React.FC<EdgeConditionInspectorProps> = ({
         <span style={{ fontWeight: 600 }}>➔</span>
         <span style={{ fontFamily: "var(--font-mono)" }}>{transition.targetNodeId.slice(0, 8)}</span>
       </div>
-      <EdgeFormFields transition={transition} onUpdate={onUpdate} />
-      <div style={{ display: "flex", gap: "8px", marginTop: "2px" }}>
-        <button type="button" data-testid="reverse-edge-btn" onClick={() => onReverse(transition.id)} style={{ flex: 1, padding: "6px 8px", fontSize: "12px", fontWeight: 600, border: "1px solid var(--border-default)", backgroundColor: "var(--bg-subtle)", color: "var(--text-primary)", borderRadius: "var(--radius-xs)", cursor: "pointer" }}>{t("flow.reverseEdge", "⇄ Đảo chiều")}</button>
-        <button type="button" data-testid="delete-edge-btn" onClick={() => onDelete(transition.id)} style={{ padding: "6px 10px", fontSize: "12px", fontWeight: 600, border: "1px solid var(--border-default)", backgroundColor: "transparent", color: "var(--state-danger)", borderRadius: "var(--radius-xs)", cursor: "pointer" }}>{t("flow.deleteEdge", "Xóa")}</button>
-      </div>
+      <EdgeFormFields transition={transition} readOnly={readOnly} onUpdate={onUpdate} />
+      {!readOnly && (
+        <div style={{ display: "flex", gap: "8px", marginTop: "2px" }}>
+          <button type="button" data-testid="reverse-edge-btn" onClick={() => onReverse(transition.id)} style={{ flex: 1, padding: "6px 8px", fontSize: "12px", fontWeight: 600, border: "1px solid var(--border-default)", backgroundColor: "var(--bg-subtle)", color: "var(--text-primary)", borderRadius: "var(--radius-xs)", cursor: "pointer" }}>{t("flow.reverseEdge", "⇄ Đảo chiều")}</button>
+          <button type="button" data-testid="delete-edge-btn" onClick={() => onDelete(transition.id)} style={{ padding: "6px 10px", fontSize: "12px", fontWeight: 600, border: "1px solid var(--border-default)", backgroundColor: "transparent", color: "var(--state-danger)", borderRadius: "var(--radius-xs)", cursor: "pointer" }}>{t("flow.deleteEdge", "Xóa")}</button>
+        </div>
+      )}
     </div>
   );
 };

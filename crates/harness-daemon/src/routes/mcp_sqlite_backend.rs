@@ -120,6 +120,26 @@ pub struct SqliteMcpWorkspaceBackend {
     is_human_session: bool,
 }
 
+fn resolve_mcp_portal_key(
+    args: &Value,
+    allow_all: bool,
+) -> Result<Option<String>, SelfHealingToolError> {
+    let Some(raw) = args
+        .get("portalKey")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(None);
+    };
+    if allow_all && raw.eq_ignore_ascii_case("all") {
+        return Ok(Some("all".to_string()));
+    }
+    flow_graph::models::validate_portal_key(raw)
+        .map(Some)
+        .map_err(|e| self_err("INVALID_PORTAL_KEY", &e.message))
+}
+
 impl SqliteMcpWorkspaceBackend {
     pub fn new(
         registry: Arc<SpecRegistry>,
@@ -733,6 +753,39 @@ impl SqliteMcpWorkspaceBackend {
                     }
                 }
             }
+            if category == "all" || category == "references" || category == "catalogs" {
+                let ds_idx = super::design_systems::load_design_system_index();
+                for entry in ds_idx.items.iter() {
+                    let hay = format!(
+                        "{} {} {} {} {}",
+                        entry.slug,
+                        entry.title,
+                        entry.category,
+                        entry.summary,
+                        entry.vibe_tags.join(" ")
+                    );
+                    if matches_query(&hay) {
+                        matches.push(json!({
+                            "kind": "design_system",
+                            "catalogId": "design-systems",
+                            "slug": entry.slug,
+                            "title": entry.title,
+                            "category": entry.category,
+                            "summary": entry.summary,
+                        }));
+                        if matches
+                            .iter()
+                            .filter(|m| {
+                                m.get("kind").and_then(Value::as_str) == Some("design_system")
+                            })
+                            .count()
+                            >= 10
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
         }
 
         if category == "all" || category == "awesome-re" || category == "awesome_re" {
@@ -842,9 +895,15 @@ impl SqliteMcpWorkspaceBackend {
                     if trimmed.is_empty() {
                         continue;
                     }
-                    if k == "01_PRODUCT_BRIEF" {
+                    if k == "01_PRODUCT_BRIEF"
+                        || k == "PROJECT_CONTEXT"
+                        || k == "PROJECT_CONTEXT.md"
+                    {
                         stored_brief = Some(trimmed.chars().take(3600).collect());
-                    } else if k == "02_BRAND_IDENTITY" {
+                    } else if k == "02_BRAND_IDENTITY"
+                        || k == "BRAND_IDENTITY"
+                        || k == "BRAND_IDENTITY.md"
+                    {
                         stored_brand = Some(trimmed.chars().take(1200).collect());
                     }
                 }
@@ -923,6 +982,23 @@ impl SqliteMcpWorkspaceBackend {
                     Vec::new(),
                 ));
             }
+            let replace_existing = args
+                .get("replaceExisting")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let raw_portal_key = args
+                .get("portalKey")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("default");
+            let portal_key = flow_graph::models::validate_portal_key(raw_portal_key)
+                .map_err(|e| self_err("INVALID_PORTAL_KEY", &e.message))?;
+            let portal_title = args
+                .get("portalTitle")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
             let now = Utc::now().timestamp_millis();
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -930,41 +1006,85 @@ impl SqliteMcpWorkspaceBackend {
 
             let existing_graph: Option<String> = tx
                 .query_row(
-                    "SELECT id FROM flow_graphs WHERE project_id = ?1 AND tenant_id = ?2 LIMIT 1",
-                    params![proj.id, proj.tenant_id],
+                    "SELECT id FROM flow_graphs WHERE project_id = ?1 AND tenant_id = ?2 AND portal_key = ?3 LIMIT 1",
+                    params![proj.id, proj.tenant_id, portal_key],
                     |r| r.get(0),
                 )
                 .optional()
                 .map_err(|e| self_err("DB_ERROR", &format!("Failed checking flow_graphs: {e}")))?;
+            let graph_existed = existing_graph.is_some();
             let graph_id: String = match existing_graph {
-                Some(gid) => gid,
+                Some(gid) => {
+                    if let Some(title) = portal_title {
+                        tx.execute(
+                            "UPDATE flow_graphs SET title = ?1, updated_at = ?2 WHERE id = ?3",
+                            params![title, now, gid],
+                        )
+                        .map_err(|e| {
+                            self_err(
+                                "DB_ERROR",
+                                &format!("Failed updating flow_graph title: {e}"),
+                            )
+                        })?;
+                    }
+                    gid
+                }
                 None => {
                     let gid = Uuid::new_v4().to_string();
+                    let title = portal_title.unwrap_or_else(|| {
+                        if portal_key == "default" {
+                            "Main Userflow"
+                        } else {
+                            portal_key.as_str()
+                        }
+                    });
                     tx.execute(
                         "INSERT INTO flow_graphs (id, tenant_id, project_id, portal_key, title, version, layout_version, revision, updated_at)
-                         VALUES (?1, ?2, ?3, 'default', 'Main Userflow', 1, 1, 1, ?4)",
-                        params![gid, proj.tenant_id, proj.id, now],
+                         VALUES (?1, ?2, ?3, ?4, ?5, 1, 1, 1, ?6)",
+                        params![gid, proj.tenant_id, proj.id, portal_key, title, now],
                     )
                     .map_err(|e| self_err("DB_ERROR", &format!("Failed creating flow_graph: {e}")))?;
                     gid
                 }
             };
 
+            if replace_existing {
+                tx.execute(
+                    "DELETE FROM flow_edges
+                     WHERE tenant_id = ?1 AND project_id = ?2
+                       AND (source_node_id IN (SELECT id FROM flow_nodes WHERE graph_id = ?3 AND tenant_id = ?1 AND project_id = ?2)
+                            OR target_node_id IN (SELECT id FROM flow_nodes WHERE graph_id = ?3 AND tenant_id = ?1 AND project_id = ?2))",
+                    params![proj.tenant_id, proj.id, graph_id],
+                )
+                .map_err(|e| self_err("DB_ERROR", &format!("Failed clearing flow_edges: {e}")))?;
+                tx.execute(
+                    "DELETE FROM flow_nodes WHERE tenant_id = ?1 AND project_id = ?2 AND graph_id = ?3",
+                    params![proj.tenant_id, proj.id, graph_id],
+                )
+                .map_err(|e| self_err("DB_ERROR", &format!("Failed clearing flow_nodes: {e}")))?;
+            }
+
             let mut upserted_nodes = 0usize;
             let mut key_to_id: std::collections::HashMap<String, String> =
                 std::collections::HashMap::new();
-            if let Ok(mut existing_stmt) = tx.prepare(
-                "SELECT id, screen_key FROM flow_nodes WHERE tenant_id = ?1 AND project_id = ?2",
-            ) {
-                if let Ok(rows) = existing_stmt.query_map(params![proj.tenant_id, proj.id], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-                }) {
-                    for (eid, eskey) in rows.flatten() {
-                        key_to_id.insert(eskey, eid.clone());
-                        key_to_id.insert(eid.clone(), eid);
+            if !replace_existing {
+                if let Ok(mut existing_stmt) = tx.prepare(
+                    "SELECT id, screen_key FROM flow_nodes WHERE tenant_id = ?1 AND project_id = ?2 AND graph_id = ?3",
+                ) {
+                    if let Ok(rows) =
+                        existing_stmt.query_map(params![proj.tenant_id, proj.id, graph_id], |r| {
+                            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                        })
+                    {
+                        for (eid, eskey) in rows.flatten() {
+                            key_to_id.insert(eskey, eid.clone());
+                            key_to_id.insert(eid.clone(), eid);
+                        }
                     }
                 }
             }
+            let mut explicit_coord_ids: std::collections::HashSet<String> =
+                std::collections::HashSet::new();
             if let Some(nodes_arr) = args.get("nodes").and_then(Value::as_array) {
                 for (idx, n) in nodes_arr.iter().enumerate() {
                     let raw_id_alias = n
@@ -1000,9 +1120,9 @@ impl SqliteMcpWorkspaceBackend {
                     let existing_uuid: Option<String> = tx
                         .query_row(
                             "SELECT id FROM flow_nodes
-                             WHERE tenant_id = ?1 AND project_id = ?2 AND screen_key = ?3
+                             WHERE tenant_id = ?1 AND project_id = ?2 AND graph_id = ?3 AND screen_key = ?4
                              LIMIT 1",
-                            params![proj.tenant_id, proj.id, skey],
+                            params![proj.tenant_id, proj.id, graph_id, skey],
                             |r| r.get(0),
                         )
                         .optional()
@@ -1010,9 +1130,30 @@ impl SqliteMcpWorkspaceBackend {
                             self_err("DB_ERROR", &format!("Failed checking flow_nodes: {e}"))
                         })?
                         .filter(|s: &String| Uuid::parse_str(s).is_ok());
+                    let fallback_seed = if portal_key == "default" {
+                        skey.clone()
+                    } else {
+                        format!("{portal_key}::{skey}")
+                    };
                     let nid = explicit_uuid
                         .or(existing_uuid)
-                        .unwrap_or_else(|| deterministic_node_uuid(&proj.id, &skey));
+                        .unwrap_or_else(|| deterministic_node_uuid(&proj.id, &fallback_seed));
+                    if let Some((owner_tenant, owner_project, owner_graph)) = tx
+                        .query_row(
+                            "SELECT tenant_id, project_id, graph_id FROM flow_nodes WHERE id = ?1 LIMIT 1",
+                            params![nid],
+                            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+                        )
+                        .optional()
+                        .map_err(|e| self_err("DB_ERROR", &format!("Failed checking node ownership: {e}")))?
+                    {
+                        if owner_tenant != proj.tenant_id || owner_project != proj.id || owner_graph != graph_id {
+                            return Err(self_err(
+                                "OWNERSHIP_OR_PORTAL_CONFLICT",
+                                &format!("Node id '{nid}' already belongs to another tenant, project, or portal graph."),
+                            ));
+                        }
+                    }
                     let title = n.get("title").and_then(Value::as_str).unwrap_or("Screen");
                     let raw_ntype = n
                         .get("nodeType")
@@ -1028,16 +1169,60 @@ impl SqliteMcpWorkspaceBackend {
                         _ => "screen",
                     };
                     let route = n.get("routePath").and_then(Value::as_str).unwrap_or("/");
-                    let px = n
-                        .get("posX")
-                        .and_then(Value::as_f64)
-                        .unwrap_or((idx as f64) * 320.0);
-                    let py = n.get("posY").and_then(Value::as_f64).unwrap_or(80.0);
+                    let portal_id: String = n
+                        .get("featureGroup")
+                        .or_else(|| n.get("portalId"))
+                        .or_else(|| n.get("module"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("default")
+                        .chars()
+                        .take(64)
+                        .collect();
+                    let opt_px = n.get("posX").and_then(Value::as_f64);
+                    let opt_py = n.get("posY").and_then(Value::as_f64);
+                    if opt_px.is_some() && opt_py.is_some() {
+                        explicit_coord_ids.insert(nid.clone());
+                    }
+                    let raw_px = opt_px.unwrap_or((idx as f64) * 320.0);
+                    let raw_py = opt_py.unwrap_or(80.0);
+                    let px = flow_graph::cycle_detection::normalize_coord(raw_px, "posX")
+                        .map_err(|e| self_err("INVALID_COORD", &e.message))?;
+                    let py = flow_graph::cycle_detection::normalize_coord(raw_py, "posY")
+                        .map_err(|e| self_err("INVALID_COORD", &e.message))?;
                     tx.execute(
-                        "INSERT OR REPLACE INTO flow_nodes
+                        "INSERT INTO flow_nodes
                             (id, graph_id, tenant_id, project_id, portal_id, screen_key, title, node_type, route_path, pos_x, pos_y, version, revision, created_at, updated_at)
-                         VALUES (?1, ?2, ?3, ?4, 'default', ?5, ?6, ?7, ?8, ?9, ?10, 1, 1, ?11, ?11)",
-                        params![nid, graph_id, proj.tenant_id, proj.id, skey, title, ntype, route, px, py, now],
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, 1, ?12, ?12)
+                         ON CONFLICT(id) DO UPDATE SET
+                            portal_id = excluded.portal_id,
+                            screen_key = excluded.screen_key,
+                            title = excluded.title,
+                            node_type = excluded.node_type,
+                            route_path = excluded.route_path,
+                            pos_x = excluded.pos_x,
+                            pos_y = excluded.pos_y,
+                            version = flow_nodes.version + 1,
+                            revision = flow_nodes.revision + 1,
+                            updated_at = excluded.updated_at
+                         WHERE flow_nodes.tenant_id = excluded.tenant_id
+                           AND flow_nodes.project_id = excluded.project_id
+                           AND flow_nodes.graph_id = excluded.graph_id",
+                        params![
+                            nid,
+                            graph_id,
+                            proj.tenant_id,
+                            proj.id,
+                            portal_id,
+                            skey,
+                            title,
+                            ntype,
+                            route,
+                            px,
+                            py,
+                            now
+                        ],
                     )
                     .map_err(|e| self_err("DB_ERROR", &format!("upsert flow_node: {e}")))?;
                     key_to_id.insert(skey, nid.clone());
@@ -1049,6 +1234,19 @@ impl SqliteMcpWorkspaceBackend {
                     }
                     key_to_id.insert(nid.clone(), nid);
                     upserted_nodes += 1;
+                }
+            }
+            let mut non_loop_adj: std::collections::HashMap<String, Vec<String>> =
+                std::collections::HashMap::new();
+            if let Ok(mut edge_stmt) = tx.prepare(
+                "SELECT source_node_id, target_node_id FROM flow_edges WHERE tenant_id = ?1 AND project_id = ?2 AND graph_id = ?3 AND flow_type != 'loopback'",
+            ) {
+                if let Ok(rows) = edge_stmt.query_map(params![proj.tenant_id, proj.id, graph_id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                }) {
+                    for (esrc, edst) in rows.flatten() {
+                        non_loop_adj.entry(esrc).or_default().push(edst);
+                    }
                 }
             }
             let mut upserted_edges = 0usize;
@@ -1128,12 +1326,24 @@ impl SqliteMcpWorkspaceBackend {
                         .unwrap_or("main")
                         .trim()
                         .to_ascii_lowercase();
-                    let ftype = match raw_ftype.as_str() {
+                    let mut ftype = match raw_ftype.as_str() {
                         "if_else" | "branch" | "conditional" => "if_else",
                         "if_not" | "error" | "fallback" => "if_not",
                         "loopback" | "retry" | "back" => "loopback",
                         _ => "main",
                     };
+                    // Navigation back-edges that close a UX loop must be classified as `loopback` so
+                    // non-loopback `flow_edges` remain strictly acyclic for `flow_graph::deploy_draft`.
+                    if ftype != "loopback" {
+                        if edge_would_create_cycle(&non_loop_adj, src, dst) {
+                            ftype = "loopback";
+                        } else {
+                            non_loop_adj
+                                .entry(src.to_string())
+                                .or_default()
+                                .push(dst.to_string());
+                        }
+                    }
                     let guard_cond = e
                         .get("guardCondition")
                         .or_else(|| e.get("label"))
@@ -1155,9 +1365,18 @@ impl SqliteMcpWorkspaceBackend {
                             }
                         });
                     tx.execute(
-                        "INSERT OR REPLACE INTO flow_edges
+                        "INSERT INTO flow_edges
                             (id, graph_id, tenant_id, project_id, source_node_id, target_node_id, flow_type, trigger_event, guard_condition, version, revision, created_at, updated_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, 1, ?10, ?10)",
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, 1, ?10, ?10)
+                         ON CONFLICT(project_id, source_node_id, target_node_id, trigger_event) DO UPDATE SET
+                            graph_id = excluded.graph_id,
+                            flow_type = excluded.flow_type,
+                            guard_condition = excluded.guard_condition,
+                            version = flow_edges.version + 1,
+                            revision = flow_edges.revision + 1,
+                            updated_at = excluded.updated_at
+                         WHERE flow_edges.tenant_id = excluded.tenant_id
+                           AND flow_edges.project_id = excluded.project_id",
                         params![eid, graph_id, proj.tenant_id, proj.id, src, dst, ftype, trig, guard_cond, now],
                     )
                     .map_err(|err| self_err("DB_ERROR", &format!("upsert flow_edge ({src_raw} -> {dst_raw}): {err}")))?;
@@ -1165,9 +1384,70 @@ impl SqliteMcpWorkspaceBackend {
                 }
             }
 
+            // Apply 2-Level Compound Sugiyama + Satellite Modals layout when positions were
+            // defaulted or flattened into a single row across feature groups.
+            {
+                let mut layout_nodes = Vec::new();
+                if let Ok(mut stmt_ln) = tx.prepare(
+                    "SELECT id, screen_key, portal_id, node_type, pos_x, pos_y
+                     FROM flow_nodes WHERE tenant_id = ?1 AND project_id = ?2 AND graph_id = ?3 ORDER BY rowid ASC",
+                ) {
+                    if let Ok(rows) = stmt_ln.query_map(params![proj.tenant_id, proj.id, graph_id], |r| {
+                        let nid: String = r.get(0)?;
+                        Ok(super::dag_compound_layout::LayoutNodeInput {
+                            has_explicit_coords: explicit_coord_ids.contains(&nid),
+                            id: nid,
+                            screen_key: r.get(1)?,
+                            portal_id: r.get(2)?,
+                            node_type: r.get(3)?,
+                            pos_x: r.get(4)?,
+                            pos_y: r.get(5)?,
+                        })
+                    }) {
+                        layout_nodes.extend(rows.flatten());
+                    }
+                }
+                if super::dag_compound_layout::should_apply_compound_layout(&layout_nodes) {
+                    let mut layout_edges = Vec::new();
+                    if let Ok(mut stmt_le) = tx.prepare(
+                        "SELECT source_node_id, target_node_id, flow_type
+                         FROM flow_edges WHERE tenant_id = ?1 AND project_id = ?2 AND graph_id = ?3",
+                    ) {
+                        if let Ok(rows) = stmt_le.query_map(params![proj.tenant_id, proj.id, graph_id], |r| {
+                            Ok(super::dag_compound_layout::LayoutEdgeInput {
+                                source_id: r.get(0)?,
+                                target_id: r.get(1)?,
+                                flow_type: r.get(2)?,
+                            })
+                        }) {
+                            layout_edges.extend(rows.flatten());
+                        }
+                    }
+                    let coords = super::dag_compound_layout::compute_compound_sugiyama_positions(
+                        &layout_nodes,
+                        &layout_edges,
+                    );
+                    for (nid, (nx, ny)) in coords {
+                        tx.execute(
+                            "UPDATE flow_nodes SET pos_x = ?1, pos_y = ?2 WHERE id = ?3 AND tenant_id = ?4 AND project_id = ?5 AND graph_id = ?6",
+                            params![nx, ny, nid, proj.tenant_id, proj.id, graph_id],
+                        )
+                        .map_err(|e| self_err("DB_ERROR", &format!("Failed updating compound layout coords: {e}")))?;
+                    }
+                }
+            }
+            if graph_existed {
+                tx.execute(
+                    "UPDATE flow_graphs SET version = version + 1, revision = revision + 1, updated_at = ?1 WHERE id = ?2 AND tenant_id = ?3 AND project_id = ?4",
+                    params![now, graph_id, proj.tenant_id, proj.id],
+                )
+                .map_err(|e| self_err("DB_ERROR", &format!("Failed bumping flow_graphs version: {e}")))?;
+            }
+
             let receipt = json!({
                 "resolvedProject": { "id": proj.id, "slug": proj.slug },
                 "graphId": graph_id,
+                "portalKey": portal_key,
                 "upsertedNodes": upserted_nodes,
                 "upsertedEdges": upserted_edges,
                 "idempotentReplay": false,
@@ -1190,59 +1470,134 @@ impl SqliteMcpWorkspaceBackend {
         }
 
         // `get` or `validate_closure`
+        let req_portal_key = resolve_mcp_portal_key(args, true)?;
+        let scoped_graph_id: Option<String> = match req_portal_key.as_deref() {
+            Some(pk) if pk != "all" => conn
+                .query_row(
+                    "SELECT id FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND portal_key = ?3 LIMIT 1",
+                    params![proj.tenant_id, proj.id, pk],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| self_err("DB_ERROR", &e.to_string()))?,
+            _ => None,
+        };
         let mut nodes = Vec::new();
-        let mut stmt_n = conn
-            .prepare(
-                "SELECT id, screen_key, title, node_type, route_path, pos_x, pos_y
-                 FROM flow_nodes WHERE project_id = ?1 AND tenant_id = ?2 ORDER BY created_at ASC",
-            )
-            .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
-        let n_rows = stmt_n
-            .query_map(params![proj.id, proj.tenant_id], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, f64>(5)?,
-                    r.get::<_, f64>(6)?,
-                ))
-            })
-            .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
-        for row in n_rows.flatten() {
-            nodes.push(row);
+        if req_portal_key.as_deref().is_some_and(|pk| pk != "all") && scoped_graph_id.is_none() {
+            // Requested portal does not exist yet -> return empty graph rather than leaking another portal.
+        } else if let Some(ref gid) = scoped_graph_id {
+            let mut stmt_n = conn
+                .prepare(
+                    "SELECT id, screen_key, title, node_type, route_path, pos_x, pos_y, portal_id
+                     FROM flow_nodes WHERE project_id = ?1 AND tenant_id = ?2 AND graph_id = ?3 ORDER BY created_at ASC",
+                )
+                .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+            let n_rows = stmt_n
+                .query_map(params![proj.id, proj.tenant_id, gid], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, f64>(5)?,
+                        r.get::<_, f64>(6)?,
+                        r.get::<_, String>(7)
+                            .unwrap_or_else(|_| "default".to_string()),
+                    ))
+                })
+                .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+            for row in n_rows.flatten() {
+                nodes.push(row);
+            }
+        } else {
+            let mut stmt_n = conn
+                .prepare(
+                    "SELECT id, screen_key, title, node_type, route_path, pos_x, pos_y, portal_id
+                     FROM flow_nodes WHERE project_id = ?1 AND tenant_id = ?2 ORDER BY created_at ASC",
+                )
+                .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+            let n_rows = stmt_n
+                .query_map(params![proj.id, proj.tenant_id], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, f64>(5)?,
+                        r.get::<_, f64>(6)?,
+                        r.get::<_, String>(7)
+                            .unwrap_or_else(|_| "default".to_string()),
+                    ))
+                })
+                .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+            for row in n_rows.flatten() {
+                nodes.push(row);
+            }
         }
 
         let mut edges = Vec::new();
         let mut out_sources = HashSet::new();
         let mut connected_nodes = HashSet::new();
-        let mut stmt_e = conn
-            .prepare(
-                "SELECT source_node_id, target_node_id, flow_type, trigger_event
-                 FROM flow_edges WHERE project_id = ?1 AND tenant_id = ?2",
-            )
-            .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
-        let e_rows = stmt_e
-            .query_map(params![proj.id, proj.tenant_id], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
-            })
-            .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
-        for (src, dst, ftype, trig) in e_rows.flatten() {
-            out_sources.insert(src.clone());
-            connected_nodes.insert(src.clone());
-            connected_nodes.insert(dst.clone());
-            edges.push(json!({
-                "sourceNodeId": src,
-                "targetNodeId": dst,
-                "flowType": ftype,
-                "triggerEvent": trig,
-            }));
+        if req_portal_key.as_ref().is_some_and(|pk| pk != "all") && scoped_graph_id.is_none() {
+            // Requested portal absent -> empty edges
+        } else if let Some(ref gid) = scoped_graph_id {
+            let mut stmt_e = conn
+                .prepare(
+                    "SELECT source_node_id, target_node_id, flow_type, trigger_event
+                     FROM flow_edges WHERE project_id = ?1 AND tenant_id = ?2 AND graph_id = ?3",
+                )
+                .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+            let e_rows = stmt_e
+                .query_map(params![proj.id, proj.tenant_id, gid], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                })
+                .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+            for (src, dst, ftype, trig) in e_rows.flatten() {
+                out_sources.insert(src.clone());
+                connected_nodes.insert(src.clone());
+                connected_nodes.insert(dst.clone());
+                edges.push(json!({
+                    "sourceNodeId": src,
+                    "targetNodeId": dst,
+                    "flowType": ftype,
+                    "triggerEvent": trig,
+                }));
+            }
+        } else {
+            let mut stmt_e = conn
+                .prepare(
+                    "SELECT source_node_id, target_node_id, flow_type, trigger_event
+                     FROM flow_edges WHERE project_id = ?1 AND tenant_id = ?2",
+                )
+                .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+            let e_rows = stmt_e
+                .query_map(params![proj.id, proj.tenant_id], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                })
+                .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+            for (src, dst, ftype, trig) in e_rows.flatten() {
+                out_sources.insert(src.clone());
+                connected_nodes.insert(src.clone());
+                connected_nodes.insert(dst.clone());
+                edges.push(json!({
+                    "sourceNodeId": src,
+                    "targetNodeId": dst,
+                    "flowType": ftype,
+                    "triggerEvent": trig,
+                }));
+            }
         }
 
         let popup_nodes: Vec<String> = nodes
@@ -1267,7 +1622,7 @@ impl SqliteMcpWorkspaceBackend {
 
         let node_dtos: Vec<Value> = nodes
             .into_iter()
-            .map(|(id, skey, title, ntype, route, pos_x, pos_y)| {
+            .map(|(id, skey, title, ntype, route, pos_x, pos_y, portal_id)| {
                 json!({
                     "id": id,
                     "screenKey": skey,
@@ -1276,6 +1631,8 @@ impl SqliteMcpWorkspaceBackend {
                     "routePath": route,
                     "posX": pos_x,
                     "posY": pos_y,
+                    "portalId": portal_id,
+                    "featureGroup": portal_id,
                 })
             })
             .collect();
@@ -1284,6 +1641,7 @@ impl SqliteMcpWorkspaceBackend {
             && (node_dtos.len() == 1 || (!edges.is_empty() && isolated_nodes.is_empty()));
         let payload = json!({
             "resolvedProject": { "id": proj.id, "slug": proj.slug },
+            "portalKey": req_portal_key.as_deref().unwrap_or("all"),
             "nodes": node_dtos,
             "edges": edges,
             "popupNodeIds": popup_nodes,
@@ -1317,6 +1675,141 @@ impl SqliteMcpWorkspaceBackend {
             .to_ascii_lowercase();
         let proj = self.resolve_project(conn, args.get("project").and_then(Value::as_str))?;
 
+        if action == "batch_upsert_screens" {
+            let eff_key = args
+                .get("idempotencyKey")
+                .and_then(Value::as_str)
+                .or(idempotency_key);
+            if let Some(cached) = self.read_cached_idempotency(conn, "cowok_screen_studio", eff_key)
+            {
+                return Ok((
+                    cached,
+                    "cowok_screen_studio batch replay".to_string(),
+                    Vec::new(),
+                ));
+            }
+            let Some(items) = args.get("screens").and_then(Value::as_array) else {
+                return Err(self_err(
+                    "MISSING_SCREENS",
+                    "batch_upsert_screens requires a non-empty `screens` array.",
+                ));
+            };
+            if items.is_empty() || items.len() > 16 {
+                return Err(self_err(
+                    "INVALID_BATCH_SIZE",
+                    "batch_upsert_screens accepts between 1 and 16 screens per call.",
+                ));
+            }
+            let req_portal_key = resolve_mcp_portal_key(args, false)?;
+            let now = Utc::now().timestamp_millis();
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|e| self_err("STORAGE_BUSY", &e.to_string()))?;
+            let mut saved_dtos = Vec::with_capacity(items.len());
+            let mut events = Vec::with_capacity(items.len());
+            let mut audit_inputs: Vec<(String, String)> = Vec::with_capacity(items.len());
+            for item in items {
+                let node_id = item
+                    .get("nodeId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        self_err(
+                            "MISSING_NODE_ID",
+                            "Each item in `screens` requires non-empty `nodeId`.",
+                        )
+                    })?;
+                let raw_html = item
+                    .get("html")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        self_err(
+                            "MISSING_HTML",
+                            "Each item in `screens` requires non-empty `html`.",
+                        )
+                    })?;
+                let clean_html = super::design_tournament::sanitize_llm_tournament_html(raw_html)
+                    .map_err(|reason| {
+                    self_err("SANDBOX_POLICY_VIOLATION", &reason.to_string())
+                })?;
+                let sha = compute_sha256_hex(clean_html.as_bytes());
+                let patch_sid = match req_portal_key.as_deref() {
+                    Some(pk) if pk != "default" => format!("{pk}::{node_id}"),
+                    _ => node_id.to_string(),
+                };
+                let next_rev: i64 = tx
+                    .query_row(
+                        "SELECT COALESCE(MAX(ast_revision), 0) + 1 FROM screen_artifact_patches
+                         WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3",
+                        params![proj.tenant_id, proj.id, patch_sid],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| self_err("DB_ERROR", &format!("query screen patch rev: {e}")))?;
+                tx.execute(
+                    "INSERT INTO screen_artifact_patches
+                        (id, tenant_id, project_id, screen_id, ast_revision, base_artifact_sha, result_artifact_sha, ff_id, op_kind, apply_tier, reconciled_ff_ids, html_snapshot, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 'mcp-screen', 'TEXT_EDIT', 'INSTANT_UNDO', 0, ?7, ?8)",
+                    params![Uuid::new_v4().to_string(), proj.tenant_id, proj.id, patch_sid, next_rev, sha, clean_html, now],
+                )
+                .map_err(|e| self_err("DB_ERROR", &format!("insert screen patch: {e}")))?;
+                saved_dtos.push(json!({
+                    "screenId": node_id,
+                    "portalKey": req_portal_key.as_deref().unwrap_or("default"),
+                    "revision": next_rev,
+                    "sha256": sha,
+                    "byteSize": clean_html.len(),
+                }));
+                audit_inputs.push((node_id.to_string(), clean_html.clone()));
+                events.push(json!({
+                    "kind": "screen-updated",
+                    "type": "SCREEN_UPDATED",
+                    "projectId": proj.id,
+                    "screenId": node_id,
+                    "portalKey": req_portal_key.as_deref().unwrap_or("default"),
+                    "html": clean_html,
+                }));
+            }
+            let target_pk_for_audit = req_portal_key.as_deref().unwrap_or("default");
+            let scoped_graph_id: String = tx
+                .query_row(
+                    "SELECT id FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND portal_key = ?3 LIMIT 1",
+                    params![proj.tenant_id, proj.id, target_pk_for_audit],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| self_err("DB_ERROR", &e.to_string()))?
+                .unwrap_or_else(|| "__nonexistent__".to_string());
+            let audit_refs: Vec<(&str, &str)> = audit_inputs
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            let parity_audit = super::dag_compound_layout::audit_screens_dag_parity(
+                &tx,
+                &proj.tenant_id,
+                &proj.id,
+                Some(scoped_graph_id.as_str()),
+                &audit_refs,
+            );
+            let payload = json!({
+                "resolvedProject": { "id": proj.id, "slug": proj.slug },
+                "savedCount": saved_dtos.len(),
+                "screens": saved_dtos,
+                "parityAudit": parity_audit,
+                "idempotentReplay": false,
+            });
+            self.write_cached_idempotency(&tx, "cowok_screen_studio", eff_key, &payload);
+            tx.commit()
+                .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+            return Ok((
+                payload,
+                format!("Batch-saved {} screens", saved_dtos.len()),
+                events,
+            ));
+        }
+
         if action == "upsert_screen" {
             let eff_key = args
                 .get("idempotencyKey")
@@ -1348,32 +1841,57 @@ impl SqliteMcpWorkspaceBackend {
             let clean_html = super::design_tournament::sanitize_llm_tournament_html(raw_html)
                 .map_err(|reason| self_err("SANDBOX_POLICY_VIOLATION", &reason.to_string()))?;
             let sha = compute_sha256_hex(clean_html.as_bytes());
+            let req_portal_key = resolve_mcp_portal_key(args, false)?;
             let now = Utc::now().timestamp_millis();
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|e| self_err("STORAGE_BUSY", &e.to_string()))?;
+
+            let target_pk_for_audit = req_portal_key.as_deref().unwrap_or("default");
+            let scoped_graph_id: String = tx
+                .query_row(
+                    "SELECT id FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND portal_key = ?3 LIMIT 1",
+                    params![proj.tenant_id, proj.id, target_pk_for_audit],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| self_err("DB_ERROR", &e.to_string()))?
+                .unwrap_or_else(|| "__nonexistent__".to_string());
+            let patch_sid = match req_portal_key.as_deref() {
+                Some(pk) if pk != "default" => format!("{pk}::{node_id}"),
+                _ => node_id.to_string(),
+            };
             let next_rev: i64 = tx
                 .query_row(
                     "SELECT COALESCE(MAX(ast_revision), 0) + 1 FROM screen_artifact_patches
                      WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3",
-                    params![proj.tenant_id, proj.id, node_id],
+                    params![proj.tenant_id, proj.id, patch_sid],
                     |r| r.get(0),
                 )
-                .unwrap_or(1);
+                .map_err(|e| self_err("DB_ERROR", &format!("query screen patch rev: {e}")))?;
             tx.execute(
                 "INSERT INTO screen_artifact_patches
                     (id, tenant_id, project_id, screen_id, ast_revision, base_artifact_sha, result_artifact_sha, ff_id, op_kind, apply_tier, reconciled_ff_ids, html_snapshot, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 'mcp-screen', 'TEXT_EDIT', 'INSTANT_UNDO', 0, ?7, ?8)",
-                params![Uuid::new_v4().to_string(), proj.tenant_id, proj.id, node_id, next_rev, sha, clean_html, now],
+                params![Uuid::new_v4().to_string(), proj.tenant_id, proj.id, patch_sid, next_rev, sha, clean_html, now],
             )
             .map_err(|e| self_err("DB_ERROR", &format!("insert screen patch: {e}")))?;
 
+            let parity_audit = super::dag_compound_layout::audit_screens_dag_parity(
+                &tx,
+                &proj.tenant_id,
+                &proj.id,
+                Some(scoped_graph_id.as_str()),
+                &[(node_id, clean_html.as_str())],
+            );
             let payload = json!({
                 "resolvedProject": { "id": proj.id, "slug": proj.slug },
                 "screenId": node_id,
+                "portalKey": req_portal_key.as_deref().unwrap_or("default"),
                 "revision": next_rev,
                 "sha256": sha,
                 "byteSize": clean_html.len(),
+                "parityAudit": parity_audit,
                 "idempotentReplay": false,
             });
             self.write_cached_idempotency(&tx, "cowok_screen_studio", eff_key, &payload);
@@ -1398,12 +1916,17 @@ impl SqliteMcpWorkspaceBackend {
                 .get("nodeId")
                 .and_then(Value::as_str)
                 .unwrap_or("default");
+            let req_portal_key = resolve_mcp_portal_key(args, false)?;
+            let patch_sid = match req_portal_key.as_deref() {
+                Some(pk) if pk != "default" => format!("{pk}::{sid}"),
+                _ => sid.to_string(),
+            };
             let row: Option<(i64, String)> = conn
                 .query_row(
                     "SELECT ast_revision, html_snapshot FROM screen_artifact_patches
                      WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
                      ORDER BY ast_revision DESC LIMIT 1",
-                    params![proj.tenant_id, proj.id, sid],
+                    params![proj.tenant_id, proj.id, patch_sid],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()
@@ -1423,6 +1946,7 @@ impl SqliteMcpWorkspaceBackend {
                 json!({
                     "resolvedProject": { "id": proj.id, "slug": proj.slug },
                     "screenId": sid,
+                    "portalKey": req_portal_key.as_deref().unwrap_or("default"),
                     "revision": rev,
                     "html": html,
                 }),
@@ -1431,25 +1955,103 @@ impl SqliteMcpWorkspaceBackend {
             ));
         }
 
-        let mut stmt = conn
-            .prepare(
-                "SELECT screen_id, MAX(ast_revision), LENGTH(html_snapshot)
-                 FROM screen_artifact_patches
-                 WHERE tenant_id = ?1 AND project_id = ?2
-                 GROUP BY screen_id ORDER BY screen_id ASC",
-            )
-            .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
-        let screens: Vec<Value> = stmt
-            .query_map(params![proj.tenant_id, proj.id], |r| {
-                Ok(json!({
-                    "screenId": r.get::<_, String>(0)?,
-                    "revision": r.get::<_, i64>(1)?,
-                    "byteSize": r.get::<_, i64>(2)?,
-                }))
-            })
-            .map_err(|e| self_err("DB_ERROR", &e.to_string()))?
-            .flatten()
-            .collect();
+        let list_portal_key = resolve_mcp_portal_key(args, true)?;
+        let screens: Vec<Value> = match list_portal_key.as_deref() {
+            Some(pk) if pk != "default" && pk != "all" => {
+                let prefix = format!("{pk}::");
+                let escaped = pk
+                    .replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_");
+                let like_pattern = format!("{escaped}::%");
+                let mut stmt = conn
+                    .prepare(
+                        "WITH ranked AS (
+                            SELECT screen_id, ast_revision, LENGTH(html_snapshot) AS byte_len,
+                                   ROW_NUMBER() OVER (PARTITION BY screen_id ORDER BY ast_revision DESC, rowid DESC) AS rn
+                            FROM screen_artifact_patches
+                            WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id LIKE ?3 ESCAPE '\\'
+                         )
+                         SELECT screen_id, ast_revision, byte_len
+                         FROM ranked WHERE rn = 1 ORDER BY screen_id ASC",
+                    )
+                    .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+                let rows: Vec<Value> = stmt
+                    .query_map(params![proj.tenant_id, proj.id, like_pattern], |r| {
+                        let raw_id: String = r.get(0)?;
+                        let clean_id = raw_id.strip_prefix(&prefix).unwrap_or(&raw_id).to_string();
+                        Ok(json!({
+                            "screenId": clean_id,
+                            "portalKey": pk,
+                            "revision": r.get::<_, i64>(1)?,
+                            "byteSize": r.get::<_, i64>(2)?,
+                        }))
+                    })
+                    .map_err(|e| self_err("DB_ERROR", &e.to_string()))?
+                    .flatten()
+                    .collect();
+                rows
+            }
+            Some("default") => {
+                let mut stmt = conn
+                    .prepare(
+                        "WITH ranked AS (
+                            SELECT screen_id, ast_revision, LENGTH(html_snapshot) AS byte_len,
+                                   ROW_NUMBER() OVER (PARTITION BY screen_id ORDER BY ast_revision DESC, rowid DESC) AS rn
+                            FROM screen_artifact_patches
+                            WHERE tenant_id = ?1 AND project_id = ?2 AND instr(screen_id, '::') = 0
+                         )
+                         SELECT screen_id, ast_revision, byte_len
+                         FROM ranked WHERE rn = 1 ORDER BY screen_id ASC",
+                    )
+                    .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+                let rows: Vec<Value> = stmt
+                    .query_map(params![proj.tenant_id, proj.id], |r| {
+                        Ok(json!({
+                            "screenId": r.get::<_, String>(0)?,
+                            "portalKey": "default",
+                            "revision": r.get::<_, i64>(1)?,
+                            "byteSize": r.get::<_, i64>(2)?,
+                        }))
+                    })
+                    .map_err(|e| self_err("DB_ERROR", &e.to_string()))?
+                    .flatten()
+                    .collect();
+                rows
+            }
+            _ => {
+                let mut stmt = conn
+                    .prepare(
+                        "WITH ranked AS (
+                            SELECT screen_id, ast_revision, LENGTH(html_snapshot) AS byte_len,
+                                   ROW_NUMBER() OVER (PARTITION BY screen_id ORDER BY ast_revision DESC, rowid DESC) AS rn
+                            FROM screen_artifact_patches
+                            WHERE tenant_id = ?1 AND project_id = ?2
+                         )
+                         SELECT screen_id, ast_revision, byte_len
+                         FROM ranked WHERE rn = 1 ORDER BY screen_id ASC",
+                    )
+                    .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+                let rows: Vec<Value> = stmt
+                    .query_map(params![proj.tenant_id, proj.id], |r| {
+                        let raw_id: String = r.get(0)?;
+                        let (pk, sid) = match raw_id.split_once("::") {
+                            Some((p, s)) => (p.to_string(), s.to_string()),
+                            None => ("default".to_string(), raw_id.clone()),
+                        };
+                        Ok(json!({
+                            "screenId": sid,
+                            "portalKey": pk,
+                            "revision": r.get::<_, i64>(1)?,
+                            "byteSize": r.get::<_, i64>(2)?,
+                        }))
+                    })
+                    .map_err(|e| self_err("DB_ERROR", &e.to_string()))?
+                    .flatten()
+                    .collect();
+                rows
+            }
+        };
         Ok((
             json!({
                 "resolvedProject": { "id": proj.id, "slug": proj.slug },
@@ -1499,6 +2101,7 @@ impl SqliteMcpWorkspaceBackend {
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|e| self_err("STORAGE_BUSY", &e.to_string()))?;
+
             tx.execute(
                 "INSERT INTO project_ux_patterns
                     (tenant_id, project_id, patterns_json, selected_navigation, revision, locked_at, updated_at)
@@ -1577,6 +2180,7 @@ impl SqliteMcpWorkspaceBackend {
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|e| self_err("STORAGE_BUSY", &e.to_string()))?;
+
             tx.execute(
                 "INSERT INTO hidden_spec_documents
                     (id, tenant_id, project_id, spec_key, revision, content_sha256, content_markdown, updated_at)
@@ -1697,23 +2301,42 @@ impl SqliteMcpWorkspaceBackend {
                     .get("nodeId")
                     .and_then(Value::as_str)
                     .unwrap_or("default");
-                conn.query_row(
-                    "SELECT html_snapshot FROM screen_artifact_patches
-                     WHERE tenant_id = ?1 AND project_id = ?2 AND (?3 = 'default' OR screen_id = ?3)
-                     ORDER BY ast_revision DESC LIMIT 1",
-                    params![proj.tenant_id, proj.id, sid],
-                    |r| r.get::<_, String>(0),
-                )
-                .optional()
-                .map_err(|e| {
-                    self_err(
-                        "DB_ERROR",
-                        &format!("Failed querying screen_artifact_patches: {e}"),
+                let req_portal_key = resolve_mcp_portal_key(args, false)?;
+                let patch_sid = match req_portal_key.as_deref() {
+                    Some(pk) if pk != "default" => format!("{pk}::{sid}"),
+                    _ => sid.to_string(),
+                };
+                let query_res = if req_portal_key.as_deref().unwrap_or("default") == "default"
+                    && sid == "default"
+                {
+                    conn.query_row(
+                        "SELECT html_snapshot FROM screen_artifact_patches
+                         WHERE tenant_id = ?1 AND project_id = ?2 AND instr(screen_id, '::') = 0
+                         ORDER BY ast_revision DESC LIMIT 1",
+                        params![proj.tenant_id, proj.id],
+                        |r| r.get::<_, String>(0),
                     )
-                })?
-                .unwrap_or_else(|| {
-                    "<html><body><main><h1>Empty Screen</h1></main></body></html>".to_string()
-                })
+                    .optional()
+                } else {
+                    conn.query_row(
+                        "SELECT html_snapshot FROM screen_artifact_patches
+                         WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
+                         ORDER BY ast_revision DESC LIMIT 1",
+                        params![proj.tenant_id, proj.id, patch_sid],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()
+                };
+                query_res
+                    .map_err(|e| {
+                        self_err(
+                            "DB_ERROR",
+                            &format!("Failed querying screen_artifact_patches: {e}"),
+                        )
+                    })?
+                    .unwrap_or_else(|| {
+                        "<html><body><main><h1>Empty Screen</h1></main></body></html>".to_string()
+                    })
             }
         };
 
@@ -1751,8 +2374,13 @@ impl SqliteMcpWorkspaceBackend {
         args: &Value,
     ) -> Result<(Value, String, Vec<Value>), SelfHealingToolError> {
         let proj = self.resolve_project(conn, args.get("project").and_then(Value::as_str))?;
-        let (pages, _) =
-            super::cognitive_studio::load_project_sketch_pages(conn, &proj.tenant_id, &proj.id);
+        let req_portal_key = resolve_mcp_portal_key(args, true)?;
+        let (pages, _) = super::cognitive_studio::load_project_sketch_pages_for_portal(
+            conn,
+            &proj.tenant_id,
+            &proj.id,
+            req_portal_key.as_deref(),
+        );
         let screen_ids: Vec<String> = pages.iter().map(|p| p.screen_id.clone()).collect();
         let combined_html = super::cognitive_studio::combine_project_pages_for_fe_contract(&pages);
         let fe_draft = extract_fe_data_contract(&proj.id, "all-screens", &combined_html);
@@ -2614,6 +3242,34 @@ fn self_err(code: &str, message: &str) -> SelfHealingToolError {
     }
 }
 
+fn edge_would_create_cycle(
+    adj: &std::collections::HashMap<String, Vec<String>>,
+    src: &str,
+    dst: &str,
+) -> bool {
+    if src == dst {
+        return true;
+    }
+    let mut visited: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut stack: Vec<&str> = vec![dst];
+    while let Some(cur) = stack.pop() {
+        if cur == src {
+            return true;
+        }
+        if !visited.insert(cur) {
+            continue;
+        }
+        if let Some(nexts) = adj.get(cur) {
+            for nxt in nexts {
+                if !visited.contains(nxt.as_str()) {
+                    stack.push(nxt.as_str());
+                }
+            }
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2793,5 +3449,487 @@ mod tests {
                 .expect_err("symlink recipe must be rejected");
             assert_eq!(err.code, "PATH_TRAVERSAL_DENIED");
         }
+    }
+
+    #[test]
+    fn edge_would_create_cycle_detects_direct_and_transitive_back_edges() {
+        let mut adj: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+        adj.insert("n1".to_string(), vec!["n2".to_string()]);
+        adj.insert("n2".to_string(), vec!["n3".to_string()]);
+
+        assert!(!edge_would_create_cycle(&adj, "n3", "n4"));
+        assert!(edge_would_create_cycle(&adj, "n3", "n1"));
+        assert!(edge_would_create_cycle(&adj, "n2", "n2"));
+    }
+
+    #[test]
+    fn userflow_feature_groups_replace_existing_and_batch_upsert_screens() {
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join(".cowok-design/wave1-flow.db");
+        let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path())).expect("wal");
+        let reg = Arc::new(SpecRegistry::new(pool));
+        let now_ms = Utc::now().timestamp_millis();
+        let ws_root = dir.path().join("proj-wave1");
+        std::fs::create_dir_all(&ws_root).expect("mkdir ws_root");
+
+        {
+            let conn = reg.pool().connection().expect("conn");
+            conn.execute(
+                "INSERT INTO projects (id, tenant_id, slug, name, workspace_root, product_brief, status, created_at, updated_at)
+                 VALUES ('proj-w1', 'tenant-w1', 'proj-w1', 'Video Studio', ?1, '', 'ACTIVE', ?2, ?2)",
+                params![ws_root.to_string_lossy().as_ref(), now_ms],
+            )
+            .expect("insert project");
+        }
+
+        let backend = SqliteMcpWorkspaceBackend::new(
+            Arc::clone(&reg),
+            dir.path(),
+            "tenant-w1",
+            Some("proj-w1".to_string()),
+            "editor",
+            true,
+        );
+
+        backend
+            .call_tool(
+                "cowok_userflow_graph",
+                &json!({
+                    "action": "upsert",
+                    "nodes": [{ "screenKey": "old-stale", "title": "Old", "routePath": "/old" }]
+                }),
+                None,
+            )
+            .expect("initial upsert");
+
+        backend
+            .call_tool(
+                "cowok_userflow_graph",
+                &json!({
+                    "action": "upsert",
+                    "replaceExisting": true,
+                    "nodes": [
+                        { "screenKey": "studio-workspace", "title": "Studio", "featureGroup": "studio-core", "routePath": "/studio" },
+                        { "screenKey": "settings-keys", "title": "API Keys", "featureGroup": "settings", "routePath": "/settings/keys" }
+                    ],
+                    "edges": [
+                        { "source": "studio-workspace", "target": "settings-keys", "triggerEvent": "onClick" }
+                    ]
+                }),
+                None,
+            )
+            .expect("replaceExisting upsert");
+
+        let get_out = backend
+            .call_tool("cowok_userflow_graph", &json!({ "action": "get" }), None)
+            .expect("get userflow");
+        let nodes = get_out.0["nodes"].as_array().expect("nodes array");
+        assert_eq!(
+            nodes.len(),
+            2,
+            "old-stale node must be cleared by replaceExisting"
+        );
+        let studio = nodes
+            .iter()
+            .find(|n| n["screenKey"] == "studio-workspace")
+            .expect("studio");
+        assert_eq!(studio["featureGroup"], "studio-core");
+        assert_eq!(studio["portalId"], "studio-core");
+
+        let batch_out = backend
+            .call_tool(
+                "cowok_screen_studio",
+                &json!({
+                    "action": "batch_upsert_screens",
+                    "screens": [
+                        { "nodeId": "studio-workspace", "html": "<!DOCTYPE html><html><body><main>Studio 35/65</main></body></html>" },
+                        { "nodeId": "settings-keys", "html": "<!DOCTYPE html><html><body><main>BYOK Keys</main></body></html>" }
+                    ]
+                }),
+                None,
+            )
+            .expect("batch upsert screens");
+        assert_eq!(batch_out.0["savedCount"], 2);
+        assert_eq!(batch_out.2.len(), 2);
+    }
+
+    #[test]
+    fn userflow_graph_rejects_cross_tenant_or_cross_portal_node_id_hijack() {
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join(".cowok-design/f1-ownership.db");
+        let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path())).expect("wal");
+        let reg = Arc::new(SpecRegistry::new(pool));
+        let now_ms = Utc::now().timestamp_millis();
+        let ws_a = dir.path().join("proj-a");
+        let ws_b = dir.path().join("proj-b");
+        std::fs::create_dir_all(&ws_a).expect("mkdir ws_a");
+        std::fs::create_dir_all(&ws_b).expect("mkdir ws_b");
+
+        {
+            let conn = reg.pool().connection().expect("conn");
+            conn.execute(
+                "INSERT INTO projects (id, tenant_id, slug, name, workspace_root, product_brief, status, created_at, updated_at)
+                 VALUES ('proj-a', 'tenant-a', 'proj-a', 'Victim App', ?1, '', 'ACTIVE', ?2, ?2)",
+                params![ws_a.to_string_lossy().as_ref(), now_ms],
+            )
+            .expect("insert proj-a");
+            conn.execute(
+                "INSERT INTO projects (id, tenant_id, slug, name, workspace_root, product_brief, status, created_at, updated_at)
+                 VALUES ('proj-b', 'tenant-b', 'proj-b', 'Attacker App', ?1, '', 'ACTIVE', ?2, ?2)",
+                params![ws_b.to_string_lossy().as_ref(), now_ms],
+            )
+            .expect("insert proj-b");
+        }
+
+        let victim = SqliteMcpWorkspaceBackend::new(
+            Arc::clone(&reg),
+            dir.path(),
+            "tenant-a",
+            Some("proj-a".to_string()),
+            "editor",
+            true,
+        );
+        let attacker = SqliteMcpWorkspaceBackend::new(
+            Arc::clone(&reg),
+            dir.path(),
+            "tenant-b",
+            Some("proj-b".to_string()),
+            "editor",
+            true,
+        );
+
+        victim
+            .call_tool(
+                "cowok_userflow_graph",
+                &json!({
+                    "action": "upsert",
+                    "portalKey": "creator-studio",
+                    "nodes": [{
+                        "id": "11111111-1111-4111-8111-111111111111",
+                        "screenKey": "home",
+                        "title": "Victim Original",
+                        "routePath": "/home"
+                    }]
+                }),
+                None,
+            )
+            .expect("victim seed");
+
+        // Cross-tenant attempt using same node UUID must fail closed
+        let cross_tenant_err = attacker
+            .call_tool(
+                "cowok_userflow_graph",
+                &json!({
+                    "action": "upsert",
+                    "portalKey": "creator-studio",
+                    "nodes": [{
+                        "id": "11111111-1111-4111-8111-111111111111",
+                        "screenKey": "pwned",
+                        "title": "Attacker Hijack"
+                    }]
+                }),
+                None,
+            )
+            .expect_err("cross-tenant UUID reuse must fail");
+        assert_eq!(
+            cross_tenant_err.code, "OWNERSHIP_OR_PORTAL_CONFLICT",
+            "unexpected err: {} - {}",
+            cross_tenant_err.code, cross_tenant_err.message
+        );
+
+        // Same-tenant cross-portal attempt using same node UUID must fail closed
+        let cross_portal_err = victim
+            .call_tool(
+                "cowok_userflow_graph",
+                &json!({
+                    "action": "upsert",
+                    "portalKey": "admin-ops",
+                    "nodes": [{
+                        "id": "11111111-1111-4111-8111-111111111111",
+                        "screenKey": "admin-home",
+                        "title": "Cross Portal Hijack"
+                    }]
+                }),
+                None,
+            )
+            .expect_err("cross-portal UUID reuse must fail");
+        assert_eq!(
+            cross_portal_err.code, "OWNERSHIP_OR_PORTAL_CONFLICT",
+            "unexpected err: {} - {}",
+            cross_portal_err.code, cross_portal_err.message
+        );
+
+        // Victim node remains intact
+        let snap = victim
+            .call_tool(
+                "cowok_userflow_graph",
+                &json!({ "action": "get", "portalKey": "creator-studio" }),
+                None,
+            )
+            .expect("get victim graph");
+        assert_eq!(snap.0["nodes"][0]["title"], "Victim Original");
+    }
+
+    #[test]
+    fn screen_studio_isolates_same_screen_key_across_portals() {
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join(".cowok-design/f8-screen-isolation.db");
+        let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path())).expect("wal");
+        let reg = Arc::new(SpecRegistry::new(pool));
+        let now_ms = Utc::now().timestamp_millis();
+        let ws = dir.path().join("proj-f8");
+        std::fs::create_dir_all(&ws).expect("mkdir ws");
+
+        {
+            let conn = reg.pool().connection().expect("conn");
+            conn.execute(
+                "INSERT INTO projects (id, tenant_id, slug, name, workspace_root, product_brief, status, created_at, updated_at)
+                 VALUES ('proj-f8', 'tenant-f8', 'proj-f8', 'Portal Studio', ?1, '', 'ACTIVE', ?2, ?2)",
+                params![ws.to_string_lossy().as_ref(), now_ms],
+            )
+            .expect("insert proj-f8");
+        }
+
+        let backend = SqliteMcpWorkspaceBackend::new(
+            Arc::clone(&reg),
+            dir.path(),
+            "tenant-f8",
+            Some("proj-f8".to_string()),
+            "editor",
+            true,
+        );
+
+        backend
+            .call_tool(
+                "cowok_userflow_graph",
+                &json!({
+                    "action": "upsert",
+                    "portalKey": "creator-studio",
+                    "nodes": [{ "screenKey": "settings", "title": "Creator Settings", "routePath": "/settings" }]
+                }),
+                None,
+            )
+            .expect("seed creator portal");
+        backend
+            .call_tool(
+                "cowok_userflow_graph",
+                &json!({
+                    "action": "upsert",
+                    "portalKey": "admin-ops",
+                    "nodes": [{ "screenKey": "settings", "title": "Admin Settings", "routePath": "/admin/settings" }]
+                }),
+                None,
+            )
+            .expect("seed admin portal");
+
+        backend
+            .call_tool(
+                "cowok_screen_studio",
+                &json!({
+                    "action": "upsert_screen",
+                    "portalKey": "creator-studio",
+                    "nodeId": "settings",
+                    "html": "<!DOCTYPE html><html><body><main>CREATOR_HTML_ONLY</main></body></html>"
+                }),
+                None,
+            )
+            .expect("upsert creator settings html");
+
+        backend
+            .call_tool(
+                "cowok_screen_studio",
+                &json!({
+                    "action": "batch_upsert_screens",
+                    "portalKey": "admin-ops",
+                    "screens": [{
+                        "nodeId": "settings",
+                        "html": "<!DOCTYPE html><html><body><main>ADMIN_HTML_ONLY</main></body></html>"
+                    }]
+                }),
+                None,
+            )
+            .expect("batch upsert admin settings html");
+
+        let creator_get = backend
+            .call_tool(
+                "cowok_screen_studio",
+                &json!({ "action": "get", "portalKey": "creator-studio", "nodeId": "settings" }),
+                None,
+            )
+            .expect("get creator html");
+        assert!(creator_get.0["html"]
+            .as_str()
+            .unwrap_or("")
+            .contains("CREATOR_HTML_ONLY"));
+
+        let admin_get = backend
+            .call_tool(
+                "cowok_screen_studio",
+                &json!({ "action": "get", "portalKey": "admin-ops", "nodeId": "settings" }),
+                None,
+            )
+            .expect("get admin html");
+        assert!(admin_get.0["html"]
+            .as_str()
+            .unwrap_or("")
+            .contains("ADMIN_HTML_ONLY"));
+
+        // Round 3 Finding #2: cowok_qc_audit honors portalKey isolation
+        backend
+            .call_tool(
+                "cowok_screen_studio",
+                &json!({
+                    "action": "upsert_screen",
+                    "portalKey": "creator-studio",
+                    "nodeId": "qc-target",
+                    "html": "<!DOCTYPE html><html><head><style>:root{--bg-canvas:#ffffff;--bg-surface:#f7f5f0;--text-primary:#111827;--text-secondary:#475569;--action-primary:#2563eb;}*{box-sizing:border-box;}main{display:flex;flex-wrap:wrap;background:var(--bg-canvas);color:var(--text-primary);}</style></head><body><main><section style=\"background:var(--bg-surface)\"><button data-cowok-tab='default'>Creator Action</button></section></main></body></html>"
+                }),
+                None,
+            )
+            .expect("seed creator qc-target");
+        backend
+            .call_tool(
+                "cowok_screen_studio",
+                &json!({
+                    "action": "upsert_screen",
+                    "portalKey": "admin-ops",
+                    "nodeId": "qc-target",
+                    "html": "<!DOCTYPE html><html><body><div style='color:#000;background:#fff'><main><h1>Admin Incomplete Tokens</h1></main></div></body></html>"
+                }),
+                None,
+            )
+            .expect("seed admin qc-target with non-compliant tokens");
+        let qc_creator = backend
+            .call_tool(
+                "cowok_qc_audit",
+                &json!({ "portalKey": "creator-studio", "nodeId": "qc-target" }),
+                None,
+            )
+            .expect("qc creator");
+        assert_eq!(qc_creator.0["verdict"], "PASS");
+        let qc_admin = backend
+            .call_tool(
+                "cowok_qc_audit",
+                &json!({ "portalKey": "admin-ops", "nodeId": "qc-target" }),
+                None,
+            )
+            .expect("qc admin");
+        assert_eq!(qc_admin.0["verdict"], "FAIL");
+
+        // Round 3 Finding #3: LIKE '_' escaping & case-insensitive portalKey
+        backend
+            .call_tool(
+                "cowok_screen_studio",
+                &json!({
+                    "action": "upsert_screen",
+                    "portalKey": "a1b",
+                    "nodeId": "secret",
+                    "html": "<!DOCTYPE html><html><body><main>A1B</main></body></html>"
+                }),
+                None,
+            )
+            .expect("seed a1b screen");
+        backend
+            .call_tool(
+                "cowok_screen_studio",
+                &json!({
+                    "action": "upsert_screen",
+                    "portalKey": "A_B",
+                    "nodeId": "underscore",
+                    "html": "<!DOCTYPE html><html><body><main>A_B</main></body></html>"
+                }),
+                None,
+            )
+            .expect("seed a_b screen via mixed case");
+        let list_ab = backend
+            .call_tool(
+                "cowok_screen_studio",
+                &json!({ "action": "list", "portalKey": "a_b" }),
+                None,
+            )
+            .expect("list a_b");
+        let listed_ids: Vec<&str> = list_ab.0["screens"]
+            .as_array()
+            .expect("screens arr")
+            .iter()
+            .filter_map(|s| s["screenId"].as_str())
+            .collect();
+        assert_eq!(
+            listed_ids,
+            vec!["underscore"],
+            "a_b list must not wildcard-match a1b"
+        );
+
+        let write_all_err = backend
+            .call_tool(
+                "cowok_screen_studio",
+                &json!({
+                    "action": "upsert_screen",
+                    "portalKey": "ALL",
+                    "nodeId": "x",
+                    "html": "<!DOCTYPE html><html><body><main>X</main></body></html>"
+                }),
+                None,
+            )
+            .expect_err("ALL must fail on write");
+        assert_eq!(write_all_err.code, "INVALID_PORTAL_KEY");
+
+        // Round 3 Finding #8: repeated cowok_userflow_graph upsert preserves edge UUID & bumps version
+        backend
+            .call_tool(
+                "cowok_userflow_graph",
+                &json!({
+                    "action": "upsert",
+                    "portalKey": "creator-studio",
+                    "nodes": [
+                        { "screenKey": "a", "title": "A" },
+                        { "screenKey": "b", "title": "B" }
+                    ],
+                    "edges": [{ "source": "a", "target": "b", "triggerEvent": "onClick" }]
+                }),
+                None,
+            )
+            .expect("upsert edge 1");
+        let (eid1, ver1): (String, i64) = reg
+            .pool()
+            .connection()
+            .expect("conn")
+            .query_row(
+                "SELECT id, version FROM flow_edges WHERE project_id = 'proj-f8' AND trigger_event = 'onClick' LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .expect("read edge 1");
+        backend
+            .call_tool(
+                "cowok_userflow_graph",
+                &json!({
+                    "action": "upsert",
+                    "portalKey": "creator-studio",
+                    "nodes": [
+                        { "screenKey": "a", "title": "A" },
+                        { "screenKey": "b", "title": "B" }
+                    ],
+                    "edges": [{ "source": "a", "target": "b", "triggerEvent": "onClick", "guardCondition": "ready" }]
+                }),
+                None,
+            )
+            .expect("upsert edge 2");
+        let (eid2, ver2): (String, i64) = reg
+            .pool()
+            .connection()
+            .expect("conn")
+            .query_row(
+                "SELECT id, version FROM flow_edges WHERE project_id = 'proj-f8' AND trigger_event = 'onClick' LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .expect("read edge 2");
+        assert_eq!(
+            eid1, eid2,
+            "edge UUID must persist across ON CONFLICT DO UPDATE"
+        );
+        assert_eq!(ver2, ver1 + 1);
     }
 }

@@ -61,6 +61,7 @@ pub fn canonical_byos_flagship_provider_id(raw: &str) -> String {
         "claude" | "claude-code" => "claude".to_string(),
         "codex" | "openai-codex" => "codex".to_string(),
         "copilot" | "github-copilot" | "gh-copilot" => "github-copilot".to_string(),
+        "opencode" | "opencode-ai" => "opencode".to_string(),
         "ollama" => "ollama".to_string(),
         other => other.to_string(),
     }
@@ -547,7 +548,7 @@ pub fn is_allowed_official_installer_url(raw_url: &str) -> bool {
     };
     matches!(
         host.as_str(),
-        "antigravity.google" | "claude.ai" | "chatgpt.com" | "ollama.com"
+        "antigravity.google" | "claude.ai" | "chatgpt.com" | "ollama.com" | "opencode.ai"
     )
 }
 
