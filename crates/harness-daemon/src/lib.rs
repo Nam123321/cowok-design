@@ -926,7 +926,7 @@ pub async fn serve_daemon_with_config(config: DaemonConfig) -> Result<(), Harnes
         let mut tick_count: u64 = 0;
         loop {
             ticker.tick().await;
-            let should_reconcile = tick_count % 5 == 0;
+            let should_reconcile = tick_count.is_multiple_of(5);
             tick_count = tick_count.wrapping_add(1);
             let reg = Arc::clone(&watcher_registry);
             let updated = tokio::task::spawn_blocking(move || {

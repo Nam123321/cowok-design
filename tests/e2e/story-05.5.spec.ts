@@ -155,24 +155,43 @@ test.describe("Story 05.5: Button-Exhaustive 3-Tier Interactive Flow DAG E2E", (
     const detectPopover = page.getByTestId("dag-edge-case-detect-popover");
     await expect(detectPopover).toBeVisible({ timeout: ACTION_TIMEOUT_MS });
     const applySelectedBtn = page.getByTestId("edge-case-apply-selected-btn");
+    let appliedFromPopover = false;
     if (await applySelectedBtn.isVisible().catch(() => false)) {
       await applySelectedBtn.click();
       await expect(detectPopover).toBeHidden({ timeout: ACTION_TIMEOUT_MS });
+      appliedFromPopover = true;
     } else {
       await page.keyboard.press("Escape");
     }
 
     const edgeCaseToggle = page.getByTestId("show-edge-case-flows-toggle");
     if (await edgeCaseToggle.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await expect(edgeCaseToggle).toHaveAttribute("aria-checked", "false");
-      const primaryVisibleNodes = await page.locator(".dag-node-card").count();
-      expect(primaryVisibleNodes).toBeGreaterThan(0);
+      if (appliedFromPopover) {
+        // Applying detected candidates immediately enables the Edge-Case lens.
+        await expect(edgeCaseToggle).toHaveAttribute("aria-checked", "true");
+        const expandedVisibleNodes = await page.locator(".dag-node-card").count();
+        expect(expandedVisibleNodes).toBeGreaterThan(0);
 
-      // 4. Toggle [Hiện ngoại lệ] ON -> reveals edge-case nodes
-      await edgeCaseToggle.click();
-      await expect(edgeCaseToggle).toHaveAttribute("aria-checked", "true");
-      const expandedVisibleNodes = await page.locator(".dag-node-card").count();
-      expect(expandedVisibleNodes).toBeGreaterThanOrEqual(primaryVisibleNodes);
+        await edgeCaseToggle.click();
+        await expect(edgeCaseToggle).toHaveAttribute("aria-checked", "false");
+        const primaryVisibleNodes = await page.locator(".dag-node-card").count();
+        expect(primaryVisibleNodes).toBeGreaterThan(0);
+        expect(primaryVisibleNodes).toBeLessThanOrEqual(expandedVisibleNodes);
+
+        // 4. Toggle [Hiện ngoại lệ] back ON -> reveals edge-case nodes for screenshot
+        await edgeCaseToggle.click();
+        await expect(edgeCaseToggle).toHaveAttribute("aria-checked", "true");
+      } else {
+        await expect(edgeCaseToggle).toHaveAttribute("aria-checked", "false");
+        const primaryVisibleNodes = await page.locator(".dag-node-card").count();
+        expect(primaryVisibleNodes).toBeGreaterThan(0);
+
+        // 4. Toggle [Hiện ngoại lệ] ON -> reveals edge-case nodes
+        await edgeCaseToggle.click();
+        await expect(edgeCaseToggle).toHaveAttribute("aria-checked", "true");
+        const expandedVisibleNodes = await page.locator(".dag-node-card").count();
+        expect(expandedVisibleNodes).toBeGreaterThanOrEqual(primaryVisibleNodes);
+      }
     }
 
     // 5. Switch ALL 4 SubState variants (DEFAULT -> LOADING -> EMPTY -> ERROR) on stage toolbar
