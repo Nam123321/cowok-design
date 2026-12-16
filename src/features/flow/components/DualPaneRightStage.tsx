@@ -89,7 +89,7 @@ function buildRightStageDeckNodes(opts: {
 function BlueprintSyncErrorBanner(props: { error: string | null; onDismiss: () => void }) {
   if (!props.error) return null;
   return (
-    <div role="alert" data-testid="blueprint-sync-error-banner" style={{ position: "absolute", bottom: "12px", right: "12px", zIndex: ERROR_BANNER_Z_INDEX, padding: "8px 12px", borderRadius: "var(--radius-sm)", backgroundColor: "var(--state-danger-soft)", border: "1px solid var(--state-danger)", color: "var(--state-danger)", fontSize: "11px", display: "flex", alignItems: "center", gap: "8px" }}>
+    <div role="alert" data-testid="blueprint-sync-error-banner" style={{ position: "absolute", bottom: "12px", right: "12px", zIndex: ERROR_BANNER_Z_INDEX, maxWidth: "420px", maxHeight: "96px", overflowY: "auto", wordBreak: "break-word", padding: "8px 12px", borderRadius: "var(--radius-sm)", backgroundColor: "var(--state-danger-soft)", border: "1px solid var(--state-danger)", color: "var(--state-danger)", fontSize: "11px", display: "flex", alignItems: "flex-start", gap: "8px" }}>
       <span>{props.error}</span>
       <button type="button" onClick={props.onDismiss} style={{ border: "none", background: "transparent", color: "currentColor", cursor: "pointer", fontWeight: ERROR_DISMISS_WEIGHT }}>×</button>
     </div>

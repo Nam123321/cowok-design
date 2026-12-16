@@ -35,7 +35,7 @@ const CLUSTER_PADDING_X = 24;
 const CLUSTER_PADDING_Y = 24;
 const CLUSTER_HEADER_HEIGHT = 44;
 const CLUSTER_CORNER_RADIUS = 12;
-const SVG_CANVAS_EXTENT = "5000px";
+const SVG_CANVAS_EXTENT = "1px";
 const DENSE_GRAPH_EDGE_THRESHOLD = 8;
 
 function resolveClusterDisplayTitle(
@@ -155,7 +155,7 @@ function buildPreparedEdges(opts: {
   return { ordered, labelPositions };
 }
 
-export const DagSvgEdges: React.FC<DagSvgEdgesProps> = (p) => {
+export const DagSvgEdges = React.memo(function DagSvgEdges(p: DagSvgEdgesProps) {
   const { t } = useTranslation();
   const [hoveredTransitionId, setHoveredTransitionId] = useState<string | null>(null);
   const wirePath =
@@ -195,4 +195,4 @@ export const DagSvgEdges: React.FC<DagSvgEdgesProps> = (p) => {
       {wirePath && <path d={wirePath} fill="none" stroke="var(--action-primary)" strokeWidth="2" strokeDasharray="4,4" markerEnd="url(#arrow-main)" />}
     </svg>
   );
-};
+});

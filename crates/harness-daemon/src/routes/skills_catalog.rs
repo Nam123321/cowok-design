@@ -300,7 +300,7 @@ pub fn load_or_discover_catalog(
         }
     }
     let conn = state.registry.pool().connection().ok();
-    let fresh = UnifiedSkillCatalog::discover(&repo_root, conn.as_ref(), tenant_id, project_id);
+    let fresh = UnifiedSkillCatalog::discover(&repo_root, conn.as_deref(), tenant_id, project_id);
     let mut guard = catalog_cache().lock().unwrap_or_else(|p| p.into_inner());
     guard.insert(cache_key, fresh.clone());
     fresh

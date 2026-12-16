@@ -45,6 +45,8 @@ function useChatReceiptSubscription(
   sessionKey: string,
   formatTime: (v: number) => string
 ) {
+  const formatTimeRef = useRef(formatTime);
+  formatTimeRef.current = formatTime;
   useEffect(() => {
     const onReceipt = (ev: Event) => {
       const detail = (ev as CustomEvent<{ projectId?: string; text?: string }>).detail;
@@ -54,13 +56,13 @@ function useChatReceiptSubscription(
         id: `receipt-${ts}-${createRandomMsgSuffix()}`,
         sender: "agent",
         text: detail.text,
-        timestamp: formatTime(ts),
+        timestamp: formatTimeRef.current(ts),
         createdAtMs: ts,
       });
     };
     window.addEventListener("cowok:chat-receipt", onReceipt);
     return () => window.removeEventListener("cowok:chat-receipt", onReceipt);
-  }, [formatTime, projectId, sessionKey]);
+  }, [projectId, sessionKey]);
 }
 
 function usePrefillChatPromptListener(setInputValue: (val: string) => void) {
@@ -79,17 +81,16 @@ function appendHydratedVaultMessages(
   messages: Array<{ id: string; role: string; proseMarkdown: string; createdAt: number; seqNo: number; vaultReceipt?: ChatMessage["vaultReceipt"] }>,
   formatTime: (v: number) => string
 ): void {
-  for (const m of messages) {
-    sharedChatStore.appendMessage(sessionKey, {
-      id: m.id,
-      sender: m.role === "user" ? "human" : "agent",
-      text: m.proseMarkdown,
-      timestamp: formatTime(m.createdAt),
-      createdAtMs: m.createdAt,
-      projectSeq: m.seqNo,
-      vaultReceipt: m.vaultReceipt ?? null,
-    });
-  }
+  const mapped = messages.map((m) => ({
+    id: m.id,
+    sender: (m.role === "user" ? "human" : "agent") as "human" | "agent",
+    text: m.proseMarkdown,
+    timestamp: formatTime(m.createdAt),
+    createdAtMs: m.createdAt,
+    projectSeq: m.seqNo,
+    vaultReceipt: m.vaultReceipt ?? null,
+  }));
+  sharedChatStore.appendMessagesBatch(sessionKey, mapped);
 }
 
 function useSessionVaultHydration(
@@ -98,6 +99,8 @@ function useSessionVaultHydration(
   formatTime: (v: number) => string
 ) {
   const hydrationErrorRef = useRef<string | null>(null);
+  const formatTimeRef = useRef(formatTime);
+  formatTimeRef.current = formatTime;
 
   useEffect(() => {
     const sid = activeSessionId?.trim();
@@ -120,7 +123,7 @@ function useSessionVaultHydration(
         const res = await messagesPromise;
         if (!cancelled && res) {
           hydrationErrorRef.current = null;
-          appendHydratedVaultMessages(sessionKey, res.messages, formatTime);
+          appendHydratedVaultMessages(sessionKey, res.messages, formatTimeRef.current);
         }
       } catch (err) {
         if (!cancelled) {
@@ -132,7 +135,7 @@ function useSessionVaultHydration(
     }
     void hydrateVaultMessages();
     return () => { cancelled = true; };
-  }, [activeSessionId, sessionKey, formatTime]);
+  }, [activeSessionId, sessionKey]);
 }
 
 function useDecisionConfigController(

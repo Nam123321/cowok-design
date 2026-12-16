@@ -178,7 +178,7 @@ function buildTransitionRenderModel(p: EdgeRenderInput) {
   };
 }
 
-export const DagTransitionEdge: React.FC<{
+export interface DagTransitionEdgeProps {
   transition: WorkbenchTransition;
   source: WorkbenchNode;
   target: WorkbenchNode;
@@ -195,7 +195,9 @@ export const DagTransitionEdge: React.FC<{
   isDimmed?: boolean;
   showLabel?: boolean;
   onHoverChange?: (hovered: boolean) => void;
-}> = (props) => {
+}
+
+export const DagTransitionEdge = React.memo(function DagTransitionEdge(props: DagTransitionEdgeProps) {
   const { transition, source, target, isSelected, onSelectTransition, routedCurve, isFocused = false, onHoverChange } = props;
   const { t } = useTranslation();
   const model = buildTransitionRenderModel({ ...props, isFocused, isDimmed: Boolean(props.isDimmed), showLabel: props.showLabel ?? true });
@@ -227,4 +229,4 @@ export const DagTransitionEdge: React.FC<{
       )}
     </g>
   );
-};
+});

@@ -221,3 +221,25 @@ export const ScreenPatchHistoryResponseSchema = z.object({
 });
 
 export type ScreenPatchHistoryResponse = z.infer<typeof ScreenPatchHistoryResponseSchema>;
+
+/** Recursively omits `undefined` object properties so optional JS fields pass JSON-strict Zod schemas. */
+export function stripUndefinedFromJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedFromJsonValue(item));
+  }
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedFromJsonValue(v);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+/** Normalizes a top-level patch payload record by removing any `undefined` nested properties. */
+export function stripUndefinedFromJsonRecord(record: Record<string, unknown>): Record<string, unknown> {
+  return stripUndefinedFromJsonValue(record) as Record<string, unknown>;
+}

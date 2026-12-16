@@ -768,6 +768,9 @@ async fn handle_dispatch_slide_copilot_inner(
     };
 
     let _ = state.sse_tx.send(scoped.project_id.clone());
+    if dto.status == "RUNNING" {
+        state.copilot_notify.notify_one();
+    }
     if let Some(ref k) = idem_key {
         if let Ok(json_str) = serde_json::to_string(&dto) {
             finalize_idempotency(
@@ -1051,6 +1054,7 @@ async fn handle_cancel_slide_copilot_inner(
     };
 
     let _ = state.sse_tx.send(scoped.project_id.clone());
+    state.copilot_notify.notify_one();
     if let Some(ref k) = idem_key {
         if let Ok(json_str) = serde_json::to_string(&dto) {
             finalize_idempotency(
@@ -1510,6 +1514,7 @@ pub fn commit_slide_copilot_turn(
         return Err("COPILOT_COMMIT_FAILED".to_string());
     }
     let _ = state.sse_tx.send(project_id.to_string());
+    state.copilot_notify.notify_one();
     Ok(result)
 }
 

@@ -2495,7 +2495,7 @@ pub fn compile_skill_prompt_bundle_for_principal_sync(
             let conn_opt = pool.connection().ok();
             let catalog = plugin_host::UnifiedSkillCatalog::discover(
                 &repo_root,
-                conn_opt.as_ref(),
+                conn_opt.as_deref(),
                 tenant_id,
                 Some(project_id),
             );

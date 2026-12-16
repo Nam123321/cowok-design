@@ -1,6 +1,6 @@
 // @story 04.1, 04.4, 05.5
 // @implements AC-04, AC-07, AC-08, Story 05.5 3-Tier Flow DAG Lens & 4-SubState Node Pills
-import React, { useContext, useMemo } from "react";
+import React, { useCallback, useContext, useMemo, useRef } from "react";
 import { useTranslation } from "@/hooks/useTranslation";
 import type { ProvenanceStatus } from "@/lib/validations/brand-assets";
 import type { ApplyEdgeCasesResult, SynthesizedFlowPlan } from "@/lib/validations/flow-synthesize";
@@ -80,29 +80,39 @@ const NOOP = () => {};
 
 export { mapSynthesizedPlanToWorkbenchGraph };
 
-const DagNodesList: React.FC<{
+interface DagNodesListProps {
   nodes: WorkbenchNode[];
   orphanNodeIds: Set<string>;
   selectedNodeId: string | null;
   readOnly?: boolean;
   onNodeMouseDown: (e: React.MouseEvent, node: WorkbenchNode) => void;
   onPortMouseDown: (args: PortMouseDownArgs) => void;
-  props: DagCanvas2DProps;
+  onUpdateNodeNote: (nodeId: string, note: string) => void;
+  onDuplicateNode?: (nodeId: string) => void;
+  onRenameNode?: (nodeId: string, title: string) => void;
+  onDeleteNode?: (nodeId: string) => void;
+  onCommentOnNode?: (screenKey: string) => void;
   tierMeta: TierMetadata;
   getNodeStatus: (nodeId: string) => { status: NodeJobStatus; queuePosition: number } | null;
   onMeasureNodeSize?: (nodeId: string, width: number, height: number) => void;
-}> = ({
+}
+
+const DagNodesList = React.memo(function DagNodesList({
   nodes,
   orphanNodeIds,
   selectedNodeId,
   readOnly = false,
   onNodeMouseDown,
   onPortMouseDown,
-  props,
+  onUpdateNodeNote,
+  onDuplicateNode,
+  onRenameNode,
+  onDeleteNode,
+  onCommentOnNode,
   tierMeta,
   getNodeStatus,
   onMeasureNodeSize,
-}) => {
+}: DagNodesListProps) {
   const stepByNodeId = useMemo(() => {
     const primarySorted = nodes
       .filter((n) => (tierMeta.nodeTiers.get(n.id) || "PRIMARY") === "PRIMARY")
@@ -126,11 +136,11 @@ const DagNodesList: React.FC<{
             stepIndex={stepByNodeId.get(node.id)}
             onNodeMouseDown={onNodeMouseDown}
             onPortMouseDown={onPortMouseDown}
-            onUpdateNote={readOnly ? NOOP : props.onUpdateNodeNote}
-            onDuplicateNode={readOnly ? undefined : props.onDuplicateNode}
-            onRenameNode={readOnly ? undefined : props.onRenameNode}
-            onDeleteNode={readOnly ? undefined : props.onDeleteNode}
-            onCommentOnNode={props.onCommentOnNode}
+            onUpdateNote={readOnly ? NOOP : onUpdateNodeNote}
+            onDuplicateNode={readOnly ? undefined : onDuplicateNode}
+            onRenameNode={readOnly ? undefined : onRenameNode}
+            onDeleteNode={readOnly ? undefined : onDeleteNode}
+            onCommentOnNode={onCommentOnNode}
             nodeWidth={NODE_WIDTH}
             nodeHeight={NODE_HEIGHT}
             onMeasureNodeSize={onMeasureNodeSize}
@@ -142,7 +152,7 @@ const DagNodesList: React.FC<{
       })}
     </div>
   );
-};
+});
 
 function resolveEdgeInspectorActions(isReadOnly: boolean, props: DagCanvas2DProps) {
   if (isReadOnly) return { onUpdate: NOOP, onReverse: NOOP, onDelete: NOOP };
@@ -214,20 +224,50 @@ const DagCanvasHudLayer: React.FC<{
 };
 
 export const DagCanvas2D: React.FC<DagCanvas2DProps> = (props) => {
-  const { state, onSelectTransition } = props;
+  const { state } = props;
   const { t } = useTranslation();
   const vm = useDagCanvasSetup(props, t);
+  const propsRef = useRef(props);
+  propsRef.current = props;
+
+  const stableSelectTransition = useCallback((id: string | null) => propsRef.current.onSelectTransition(id), []);
+  const stableUpdateNodeNote = useCallback((nodeId: string, note: string) => propsRef.current.onUpdateNodeNote(nodeId, note), []);
+  const stableDuplicateNode = useCallback((nodeId: string) => propsRef.current.onDuplicateNode?.(nodeId), []);
+  const stableRenameNode = useCallback((nodeId: string, title: string) => propsRef.current.onRenameNode?.(nodeId, title), []);
+  const stableDeleteNode = useCallback((nodeId: string) => propsRef.current.onDeleteNode?.(nodeId), []);
+  const stableCommentOnNode = useCallback((screenKey: string) => propsRef.current.onCommentOnNode?.(screenKey), []);
+
+  const hasDuplicate = Boolean(props.onDuplicateNode);
+  const hasRename = Boolean(props.onRenameNode);
+  const hasDelete = Boolean(props.onDeleteNode);
+  const hasComment = Boolean(props.onCommentOnNode);
+
   const gridPx = `${CANVAS_GRID_SIZE * state.viewport.zoom}px`;
   const stageTransform = `matrix(${state.viewport.zoom}, 0, 0, ${state.viewport.zoom}, ${state.viewport.panX}, ${state.viewport.panY})`;
   const portalKey = state.activePortalKey || "default";
   const portals = state.availablePortals || [];
 
   return (
-    <div ref={vm.containerRef} className="dag-canvas-2d-container" data-testid="dag-canvas-2d" aria-label={t("flow.dagCanvas", "DAG 2D Canvas")} onWheel={vm.ix.handleWheel} onMouseDown={vm.ix.handleCanvasMouseDown} onDoubleClick={vm.ix.handleCanvasDoubleClick} style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden", backgroundColor: "var(--bg-canvas)", cursor: vm.cursor, userSelect: "none" }}>
+    <div ref={vm.containerRef} className="dag-canvas-2d-container" data-testid="dag-canvas-2d" aria-label={t("flow.dagCanvas", "DAG 2D Canvas")} onMouseDown={vm.ix.handleCanvasMouseDown} onDoubleClick={vm.ix.handleCanvasDoubleClick} style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden", backgroundColor: "var(--bg-canvas)", cursor: vm.cursor, userSelect: "none", touchAction: "none" }}>
       <div className="dag-canvas-bg" style={{ position: "absolute", inset: 0, backgroundImage: "radial-gradient(circle, var(--border-subtle) 1px, transparent 1px)", backgroundSize: `${gridPx} ${gridPx}`, backgroundPosition: `${state.viewport.panX}px ${state.viewport.panY}px`, pointerEvents: "none" }} />
       <div className="dag-zoom-stage" style={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%", transformOrigin: "0 0", transform: stageTransform, pointerEvents: "none" }}>
-        <DagSvgEdges nodes={vm.view.visibleNodes} transitions={vm.view.visibleTransitions} clusters={state.clusters} selectedNodeId={state.selectedNodeId} selectedTransitionId={state.selectedTransitionId} onSelectTransition={onSelectTransition} wiringSource={vm.ix.wiringSource} wiringCurrentPos={vm.ix.wiringCurrentPos} nodeWidth={NODE_WIDTH} nodeHeight={NODE_HEIGHT} nodeSizes={vm.nodeSizes} edgeTiers={vm.view.meta.edgeTiers} />
-        <DagNodesList nodes={vm.view.visibleNodes} orphanNodeIds={vm.orphanNodeIds} selectedNodeId={state.selectedNodeId} readOnly={vm.isReadOnly} onNodeMouseDown={vm.ix.handleNodeMouseDown} onPortMouseDown={vm.ix.handlePortMouseDown} props={props} tierMeta={vm.view.meta} getNodeStatus={vm.scopedStatus} onMeasureNodeSize={vm.handleMeasureNodeSize} />
+        <DagSvgEdges nodes={vm.view.visibleNodes} transitions={vm.view.visibleTransitions} clusters={state.clusters} selectedNodeId={state.selectedNodeId} selectedTransitionId={state.selectedTransitionId} onSelectTransition={stableSelectTransition} wiringSource={vm.ix.wiringSource} wiringCurrentPos={vm.ix.wiringCurrentPos} nodeWidth={NODE_WIDTH} nodeHeight={NODE_HEIGHT} nodeSizes={vm.nodeSizes} edgeTiers={vm.view.meta.edgeTiers} />
+        <DagNodesList
+          nodes={vm.view.visibleNodes}
+          orphanNodeIds={vm.orphanNodeIds}
+          selectedNodeId={state.selectedNodeId}
+          readOnly={vm.isReadOnly}
+          onNodeMouseDown={vm.ix.handleNodeMouseDown}
+          onPortMouseDown={vm.ix.handlePortMouseDown}
+          onUpdateNodeNote={stableUpdateNodeNote}
+          onDuplicateNode={hasDuplicate ? stableDuplicateNode : undefined}
+          onRenameNode={hasRename ? stableRenameNode : undefined}
+          onDeleteNode={hasDelete ? stableDeleteNode : undefined}
+          onCommentOnNode={hasComment ? stableCommentOnNode : undefined}
+          tierMeta={vm.view.meta}
+          getNodeStatus={vm.scopedStatus}
+          onMeasureNodeSize={vm.handleMeasureNodeSize}
+        />
       </div>
       <div style={{ position: "absolute", top: "12px", left: "12px", right: "64px", zIndex: OVERLAY_BAR_Z_INDEX, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "8px", pointerEvents: "none" }}>
         <DagEdgeCaseLensBar stackedInOverlay projectId={vm.activeProjectId} activePortalKey={portalKey} nodes={vm.view.baseNodes} showEdgeCaseFlows={vm.showEdgeCaseFlows} onToggleEdgeCaseFlows={vm.setShowEdgeCaseFlows} edgeCaseBranchCount={vm.view.edgeCaseCount} lastSummary={vm.auxMeta.lastSummary} onAppliedEdgeCases={vm.handleAppliedEdgeCases} isReadOnly={vm.isReadOnly} isDraftDirty={Boolean(props.isDraftDirty ?? state.isDraftDirty)} targetPersonas={vm.lensMeta.targetPersonas} provenanceCounts={vm.lensMeta.provenanceCounts} edgeCaseCategoryCounts={vm.lensMeta.edgeCaseCategoryCounts} />

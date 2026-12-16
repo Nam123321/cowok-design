@@ -1,6 +1,6 @@
 // @story 04.1
 // @implements AC-04, AC-07, AC-08
-import React, { useState, useEffect, useRef } from "react";
+import React, { useCallback, useState, useEffect, useRef } from "react";
 import {
   WorkbenchNode,
   WorkbenchTransition,
@@ -123,25 +123,148 @@ function useCanvasWindowPointerListeners(args: WindowPointerListenerArgs) {
   }, [draggedNode, isPanning, wiringSource, panStart, setDraggedNode, setIsPanning, setWiringSource, setWiringCurrentPos]);
 }
 
-function buildWheelHandler(p: UseDagCanvasInteractionsParams) {
-  return (e: React.WheelEvent) => {
-    e.preventDefault();
-    const offset = getContainerOffset(p.containerRef);
-    if (e.ctrlKey || e.metaKey) {
-      p.handleUpdateVp(
-        calculateZoomPan({
-          oldZoom: p.state.viewport.zoom,
-          newZoom: p.state.viewport.zoom * (1 + -e.deltaY * WHEEL_ZOOM_SENSITIVITY),
-          panX: p.state.viewport.panX,
-          panY: p.state.viewport.panY,
-          cursorClientX: e.clientX - offset.x,
-          cursorClientY: e.clientY - offset.y,
-        })
-      );
-    } else {
-      p.handleUpdateVp({ panX: p.state.viewport.panX - e.deltaX, panY: p.state.viewport.panY - e.deltaY });
-    }
-  };
+interface WebKitGestureEvent extends Event {
+  scale?: number;
+  clientX?: number;
+  clientY?: number;
+}
+
+interface PendingViewportDelta {
+  dx: number;
+  dy: number;
+  zoomScale: number;
+  cursorX: number;
+  cursorY: number;
+}
+
+function resolveGestureCursor(
+  ev: WebKitGestureEvent,
+  el: HTMLDivElement,
+  offset: Point2D
+): Point2D {
+  if (typeof ev.clientX === "number" && typeof ev.clientY === "number" && (ev.clientX !== 0 || ev.clientY !== 0)) {
+    return { x: ev.clientX - offset.x, y: ev.clientY - offset.y };
+  }
+  const rect = el.getBoundingClientRect();
+  return { x: (rect.width || 860) / 2, y: (rect.height || 620) / 2 };
+}
+
+function flushPendingViewportDelta(
+  pendingRef: React.MutableRefObject<PendingViewportDelta | null>,
+  latestParamsRef: React.MutableRefObject<UseDagCanvasInteractionsParams>
+): void {
+  const pending = pendingRef.current;
+  if (!pending) return;
+  pendingRef.current = null;
+  const cur = latestParamsRef.current;
+  const vp = cur.state.viewport;
+  if (pending.zoomScale !== 1) {
+    const zoomed = calculateZoomPan({
+      oldZoom: vp.zoom,
+      newZoom: vp.zoom * pending.zoomScale,
+      panX: vp.panX,
+      panY: vp.panY,
+      cursorClientX: pending.cursorX,
+      cursorClientY: pending.cursorY,
+    });
+    cur.handleUpdateVp({
+      zoom: zoomed.zoom,
+      panX: zoomed.panX - pending.dx,
+      panY: zoomed.panY - pending.dy,
+    });
+    return;
+  }
+  if (pending.dx !== 0 || pending.dy !== 0) {
+    cur.handleUpdateVp({ panX: vp.panX - pending.dx, panY: vp.panY - pending.dy });
+  }
+}
+
+function useNonPassiveWheelAndGesture(
+  containerRef: React.RefObject<HTMLDivElement | null>,
+  latestParamsRef: React.MutableRefObject<UseDagCanvasInteractionsParams>
+) {
+  const pendingRef = useRef<PendingViewportDelta | null>(null);
+  const rafIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return undefined;
+    let lastGestureScale = 1;
+
+    const scheduleFlush = () => {
+      if (rafIdRef.current !== null) return;
+      flushPendingViewportDelta(pendingRef, latestParamsRef);
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        rafIdRef.current = window.requestAnimationFrame(() => {
+          rafIdRef.current = null;
+          flushPendingViewportDelta(pendingRef, latestParamsRef);
+        });
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const offset = getContainerOffset(containerRef);
+      const cx = e.clientX - offset.x;
+      const cy = e.clientY - offset.y;
+      const prev = pendingRef.current ?? { dx: 0, dy: 0, zoomScale: 1, cursorX: cx, cursorY: cy };
+      if (e.ctrlKey || e.metaKey) {
+        const factor = Math.max(0.25, 1 + -e.deltaY * WHEEL_ZOOM_SENSITIVITY);
+        prev.zoomScale *= factor;
+        prev.cursorX = cx;
+        prev.cursorY = cy;
+      } else {
+        prev.dx += e.deltaX;
+        prev.dy += e.deltaY;
+      }
+      pendingRef.current = prev;
+      scheduleFlush();
+    };
+
+    const onGestureStart = (rawEv: Event) => {
+      rawEv.preventDefault();
+      const ev = rawEv as WebKitGestureEvent;
+      lastGestureScale = typeof ev.scale === "number" && ev.scale > 0 ? ev.scale : 1;
+    };
+
+    const onGestureChange = (rawEv: Event) => {
+      rawEv.preventDefault();
+      const ev = rawEv as WebKitGestureEvent;
+      const nextScale = typeof ev.scale === "number" && ev.scale > 0 ? ev.scale : 1;
+      const ratio = nextScale / lastGestureScale;
+      lastGestureScale = nextScale;
+      if (!Number.isFinite(ratio) || ratio === 1) return;
+      const pt = resolveGestureCursor(ev, el, getContainerOffset(containerRef));
+      const prev = pendingRef.current ?? { dx: 0, dy: 0, zoomScale: 1, cursorX: pt.x, cursorY: pt.y };
+      prev.zoomScale *= ratio;
+      prev.cursorX = pt.x;
+      prev.cursorY = pt.y;
+      pendingRef.current = prev;
+      scheduleFlush();
+    };
+
+    const onGestureEnd = (rawEv: Event) => {
+      rawEv.preventDefault();
+      lastGestureScale = 1;
+    };
+
+    el.addEventListener("wheel", onWheel, { passive: false });
+    el.addEventListener("gesturestart", onGestureStart, { passive: false });
+    el.addEventListener("gesturechange", onGestureChange, { passive: false });
+    el.addEventListener("gestureend", onGestureEnd, { passive: false });
+
+    return () => {
+      if (rafIdRef.current !== null && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      pendingRef.current = null;
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("gesturestart", onGestureStart);
+      el.removeEventListener("gesturechange", onGestureChange);
+      el.removeEventListener("gestureend", onGestureEnd);
+    };
+  }, [containerRef, latestParamsRef]);
 }
 
 function computeFitViewport(p: UseDagCanvasInteractionsParams): Partial<WorkbenchViewport> {
@@ -165,13 +288,21 @@ function computeFitViewport(p: UseDagCanvasInteractionsParams): Partial<Workbenc
 }
 
 export function useDagCanvasInteractions(p: UseDagCanvasInteractionsParams) {
+  const latestParamsRef = useRef(p);
+  latestParamsRef.current = p;
   const [isPanning, setIsPanning] = useState(false);
   const [panStart, setPanStart] = useState<Point2D>({ x: 0, y: 0 });
   const [isSpacePressed, setIsSpacePressed] = useState(false);
   const [draggedNode, setDraggedNode] = useState<{ id: string; offsetX: number; offsetY: number } | null>(null);
   const [wiringSource, setWiringSource] = useState<WiringSourceState | null>(null);
   const [wiringCurrentPos, setWiringCurrentPos] = useState<Point2D | null>(null);
-  const handleFitView = () => p.handleUpdateVp(computeFitViewport(p));
+  const isSpaceRef = useRef(isSpacePressed);
+  isSpaceRef.current = isSpacePressed;
+
+  const handleFitView = useCallback(
+    () => latestParamsRef.current.handleUpdateVp(computeFitViewport(latestParamsRef.current)),
+    []
+  );
 
   useDagKeyboardShortcuts({
     state: p.state, handleUpdateVp: p.handleUpdateVp, setIsSpacePressed,
@@ -182,40 +313,70 @@ export function useDagCanvasInteractions(p: UseDagCanvasInteractionsParams) {
   useCanvasWindowPointerListeners({
     p, draggedNode, setDraggedNode, isPanning, setIsPanning, panStart, wiringSource, setWiringSource, setWiringCurrentPos,
   });
-  const isBg = (t: EventTarget | null) => t === p.containerRef.current || (t as HTMLElement)?.classList.contains("dag-canvas-bg");
+  useNonPassiveWheelAndGesture(p.containerRef, latestParamsRef);
+
+  const isBgTarget = (t: EventTarget | null) => {
+    const curContainer = latestParamsRef.current.containerRef.current;
+    return t === curContainer || (t as HTMLElement)?.classList.contains("dag-canvas-bg");
+  };
+
+  const handleCanvasMouseDown = useCallback((e: React.MouseEvent) => {
+    const cur = latestParamsRef.current;
+    if (!isBgTarget(e.target) && e.button !== 1 && !isSpaceRef.current) return;
+    e.preventDefault();
+    setIsPanning(true);
+    setPanStart({ x: e.clientX - cur.state.viewport.panX, y: e.clientY - cur.state.viewport.panY });
+    cur.onSelectNode(null);
+    cur.onSelectTransition(null);
+  }, []);
+
+  const handleCanvasDoubleClick = useCallback((e: React.MouseEvent) => {
+    if (!isBgTarget(e.target)) return;
+    const cur = latestParamsRef.current;
+    const w = clientToWorld(e.clientX, e.clientY, getContainerOffset(cur.containerRef), cur.state.viewport);
+    cur.onAddNode?.(cur.defaultNewNodeTitle || "Màn hình mới", Math.round(w.x), Math.round(w.y));
+  }, []);
+
+  const handleNodeMouseDown = useCallback((e: React.MouseEvent, node: WorkbenchNode) => {
+    e.stopPropagation();
+    const cur = latestParamsRef.current;
+    const isMulti = e.shiftKey || e.metaKey || e.ctrlKey;
+    cur.onSelectNode(node.id, isMulti);
+    cur.onSelectTransition(null);
+    if (cur.isReadOnly) return;
+    const w = clientToWorld(e.clientX, e.clientY, getContainerOffset(cur.containerRef), cur.state.viewport);
+    setDraggedNode({ id: node.id, offsetX: w.x - node.posX, offsetY: w.y - node.posY });
+  }, []);
+
+  const handlePortMouseDown = useCallback((args: PortMouseDownArgs) => {
+    args.e.stopPropagation();
+    setWiringSource({ nodeId: args.nodeId, portType: args.portType, startX: args.startX, startY: args.startY });
+    setWiringCurrentPos({ x: args.startX, y: args.startY });
+  }, []);
+
+  const handleZoomIn = useCallback(() => {
+    const cur = latestParamsRef.current;
+    cur.handleUpdateVp({ zoom: Math.min(cur.state.viewport.zoom + ZOOM_BUTTON_STEP, ZOOM_MAX) });
+  }, []);
+
+  const handleZoomOut = useCallback(() => {
+    const cur = latestParamsRef.current;
+    cur.handleUpdateVp({ zoom: Math.max(cur.state.viewport.zoom - ZOOM_BUTTON_STEP, ZOOM_MIN) });
+  }, []);
+
+  const handleResetZoom = useCallback(() => {
+    latestParamsRef.current.handleUpdateVp({ zoom: 1.0, panX: 0, panY: 0 });
+  }, []);
 
   return {
     isPanning, isSpacePressed, draggedNode, wiringSource, wiringCurrentPos,
-    handleWheel: buildWheelHandler(p),
-    handleCanvasMouseDown: (e: React.MouseEvent) => {
-      if (!isBg(e.target) && e.button !== 1 && !isSpacePressed) return;
-      e.preventDefault();
-      setIsPanning(true);
-      setPanStart({ x: e.clientX - p.state.viewport.panX, y: e.clientY - p.state.viewport.panY });
-      p.onSelectNode(null); p.onSelectTransition(null);
-    },
-    handleCanvasDoubleClick: (e: React.MouseEvent) => {
-      if (!isBg(e.target)) return;
-      const w = clientToWorld(e.clientX, e.clientY, getContainerOffset(p.containerRef), p.state.viewport);
-      p.onAddNode?.(p.defaultNewNodeTitle || "Màn hình mới", Math.round(w.x), Math.round(w.y));
-    },
-    handleNodeMouseDown: (e: React.MouseEvent, node: WorkbenchNode) => {
-      e.stopPropagation();
-      const isMulti = e.shiftKey || e.metaKey || e.ctrlKey;
-      p.onSelectNode(node.id, isMulti);
-      p.onSelectTransition(null);
-      if (p.isReadOnly) return;
-      const w = clientToWorld(e.clientX, e.clientY, getContainerOffset(p.containerRef), p.state.viewport);
-      setDraggedNode({ id: node.id, offsetX: w.x - node.posX, offsetY: w.y - node.posY });
-    },
-    handlePortMouseDown: (args: PortMouseDownArgs) => {
-      args.e.stopPropagation();
-      setWiringSource({ nodeId: args.nodeId, portType: args.portType, startX: args.startX, startY: args.startY });
-      setWiringCurrentPos({ x: args.startX, y: args.startY });
-    },
-    handleZoomIn: () => p.handleUpdateVp({ zoom: Math.min(p.state.viewport.zoom + ZOOM_BUTTON_STEP, ZOOM_MAX) }),
-    handleZoomOut: () => p.handleUpdateVp({ zoom: Math.max(p.state.viewport.zoom - ZOOM_BUTTON_STEP, ZOOM_MIN) }),
-    handleResetZoom: () => p.handleUpdateVp({ zoom: 1.0, panX: 0, panY: 0 }),
+    handleCanvasMouseDown,
+    handleCanvasDoubleClick,
+    handleNodeMouseDown,
+    handlePortMouseDown,
+    handleZoomIn,
+    handleZoomOut,
+    handleResetZoom,
     handleFitView,
   };
 }

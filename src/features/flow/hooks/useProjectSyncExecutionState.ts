@@ -173,8 +173,8 @@ export function useProjectSyncExecutionState(
     setConflictMessage(null);
     try {
       await performProjectSyncRequest({ ctx: latestRef.current, payload, screenAstRevisions, syncItems, sourceFfId: lastSyncSourceFfIdRef.current });
+      await latestRef.current.onBaseSave({ skipEditSnapshot: true });
       setSyncOpen(false);
-      latestRef.current.onBaseSave({ skipEditSnapshot: true });
     } catch (err) {
       const fallback = isConflictError(err) ? t("editPlane.sync.reloadLatest", "Tải lại bản mới nhất") : t("floatingChat.daemonRequestFailed", "Không thể thực thi đồng bộ dự án.");
       setConflictMessage(err instanceof Error ? err.message : fallback);

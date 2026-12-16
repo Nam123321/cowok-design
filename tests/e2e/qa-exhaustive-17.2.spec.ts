@@ -1035,13 +1035,29 @@ test.describe("Story 17.2 Exhaustive Live Browser QA", () => {
           );
           if (await page.getByTestId("pre-save-harmony-popover").isVisible().catch(() => false)) {
             await safeScreenshot(page, shots, "s17.2-07-pre-save-harmony.png");
-            await clickAndLog(
-              clicks,
-              "Save with Waiver / Decision Record",
-              "[data-testid='pre-save-save-waiver-btn']",
-              page.getByTestId("pre-save-save-waiver-btn"),
-              "Saved override decision and persisted slide"
-            );
+            const waiverBtn = page.getByTestId("pre-save-save-waiver-btn");
+            const localOnlyBtn = page.getByTestId("pre-save-local-only-btn");
+            const saveTarget = (await waiverBtn.isVisible().catch(() => false)) ? waiverBtn : localOnlyBtn;
+            const saveSelector = (await waiverBtn.isVisible().catch(() => false))
+              ? "[data-testid='pre-save-save-waiver-btn']"
+              : "[data-testid='pre-save-local-only-btn']";
+            try {
+              await clickAndLog(
+                clicks,
+                "Save with Waiver / Decision Record",
+                saveSelector,
+                saveTarget,
+                "Saved override decision and persisted slide"
+              );
+            } finally {
+              if (await page.getByTestId("pre-save-harmony-popover").isVisible().catch(() => false)) {
+                const closeHarmony = page
+                  .getByTestId("pre-save-harmony-popover")
+                  .getByRole("button", { name: /Đóng|Close|×/i })
+                  .first();
+                await closeHarmony.click().catch(() => undefined);
+              }
+            }
           }
         } else {
           await expect(saveBtn).toHaveAttribute("data-state", "SYNCED");

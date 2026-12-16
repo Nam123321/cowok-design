@@ -12,6 +12,7 @@ import {
   ScreenPatchHistoryResponseSchema,
   type SurgicalPatchRequest,
   type SurgicalPatchResponse,
+  stripUndefinedFromJsonRecord,
   SurgicalPatchRequestSchema,
   SurgicalPatchResponseSchema,
 } from "@/lib/validations/sketch-polish";
@@ -99,7 +100,13 @@ export class SketchPolishApiClient extends HarnessDaemonTransport {
   }
 
   applySurgicalPatch(payload: SurgicalPatchRequest): Promise<SurgicalPatchResponse> {
-    const validated = SurgicalPatchRequestSchema.parse(payload);
+    const normalizedPayload: SurgicalPatchRequest = {
+      ...payload,
+      payloadJson: stripUndefinedFromJsonRecord(
+        payload.payloadJson as Record<string, unknown>
+      ) as SurgicalPatchRequest["payloadJson"],
+    };
+    const validated = SurgicalPatchRequestSchema.parse(normalizedPayload);
     return this.requestValidated(
       "/api/v1/patch",
       {

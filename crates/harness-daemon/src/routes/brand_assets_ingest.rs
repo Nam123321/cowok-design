@@ -1333,7 +1333,7 @@ pub async fn handle_ingest_brand_asset(
             let asset_id = Uuid::new_v4().to_string();
             let byte_size = safe_bytes.len() as i64;
             let mut merged_constraints_json = String::new();
-            let mut conn_opt: Option<rusqlite::Connection> = None;
+            let mut conn_opt = None;
 
             let db_res: Result<(Vec<ProjectBrandAssetDto>, Vec<String>, String, String), Response> =
                 (|| {
