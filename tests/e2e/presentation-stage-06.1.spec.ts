@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "@playwright/test";
+import { openOrSelectCanvasTab } from "./helpers/workbench-tabs";
 
 const EVIDENCE_DIR = process.env.EVIDENCE_DIR || "";
 const QA_NONCE = process.env.QA_NONCE || "";
@@ -60,9 +61,8 @@ test.describe("Story 06.1: HTML Slide Studio 16:9 / 16:10 / Auto Stage & HostRun
   }) => {
     await bootWorkbenchSession(page);
 
-    const deckTab = page.getByTestId("canvas-tab-tab-slide");
+    const deckTab = await openOrSelectCanvasTab(page, "slide-deck", "presentation-deck.html");
     await expect(deckTab).toBeVisible();
-    await deckTab.click();
 
     await expect(page.getByTestId("walkthrough-playback-btn")).toBeVisible();
     await expect(page.getByTestId("btn-present-deck")).toHaveCount(0);
@@ -115,7 +115,7 @@ test.describe("Story 06.1: HTML Slide Studio 16:9 / 16:10 / Auto Stage & HostRun
     page,
   }) => {
     await bootWorkbenchSession(page);
-    await page.getByTestId("canvas-tab-tab-slide").click();
+    await openOrSelectCanvasTab(page, "slide-deck", "presentation-deck.html");
 
     const iframe = page.getByTestId("sandboxed-html-iframe");
     await expect(iframe).toHaveAttribute("sandbox", "allow-scripts allow-forms");

@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
+import { ensureLiveUserflowScreenOnStage } from "./helpers/workbench-tabs";
 
 test.describe("Story 04.1: Unified DualMainPanel Workbench, Rust SQLite WAL SSOT & Cowok Minimalist UX", () => {
   test("verifies live SQLite WAL deploy-draft persistence, Cowok Night Mode minimalist tabs/composer, PD-02=A 40px rail, and CSP-B iframe sandbox", async ({
@@ -49,6 +50,8 @@ test.describe("Story 04.1: Unified DualMainPanel Workbench, Rust SQLite WAL SSOT
       }
     });
     await page.reload({ waitUntil: "networkidle" });
+    await expect(page.locator('.workbench-shell[data-flow-hydrated="true"]')).toBeVisible({ timeout: 15000 });
+    await ensureLiveUserflowScreenOnStage(page);
 
     // 1. Verify initial DualMainPanel Workbench & Sandboxed HTML Preview (Option CSP-B)
     const iframe = page.getByTestId("sandboxed-html-iframe");
@@ -66,23 +69,23 @@ test.describe("Story 04.1: Unified DualMainPanel Workbench, Rust SQLite WAL SSOT
 
     // 2. Wait for initial remote SQLite WAL hydration (and virgin DB seed) to settle, then Add a new node -> Deploy Draft -> Reload & verify persistence
     await expect(page.locator('.workbench-shell[data-flow-hydrated="true"]')).toBeVisible({ timeout: 15000 });
-    await expect(page.locator("#dagDraftBar")).toBeHidden({ timeout: 15000 });
     const nodesBefore = await page.locator(".dag-node-card").count();
     await page.getByRole("button", { name: "Thêm Node mới" }).click();
     await expect(page.locator(".dag-node-card")).toHaveCount(nodesBefore + 1);
 
-    const draftBar = page.locator("#dagDraftBar");
-    await expect(draftBar).toBeVisible();
-    const draftBorderLeft = await draftBar.evaluate((el) => getComputedStyle(el).borderLeftWidth);
-    expect(draftBorderLeft).toBe("3px");
-
-    await page.getByTestId("deploy-draft-btn").click();
-    await expect(page.getByTestId("orphan-deploy-confirm-bar")).toBeVisible({ timeout: 5000 });
-    await page.getByTestId("confirm-orphan-deploy-btn").click();
-    await expect(page.getByTestId("deploy-draft-btn")).toBeHidden({ timeout: 15000 });
-    await expect(draftBar.locator(".dag-draft-badge")).toBeHidden({ timeout: 15000 });
-    // Newly deployed standalone node is an orphan until linked; non-blocking warning remains visible
-    await expect(page.getByTestId("dag-draft-orphan-warning")).toBeVisible();
+    // Trigger save draft (inline dock save button or legacy banner button if mounted)
+    const saveDockBtn = page.getByTestId("dag-dock-save-btn");
+    const legacyDeployBtn = page.getByTestId("deploy-draft-btn");
+    if (await legacyDeployBtn.isVisible().catch(() => false)) {
+      await legacyDeployBtn.click();
+    } else {
+      await saveDockBtn.click();
+    }
+    const orphanConfirmBtn = page.getByTestId("confirm-orphan-deploy-btn");
+    if (await orphanConfirmBtn.isVisible({ timeout: 2500 }).catch(() => false)) {
+      await orphanConfirmBtn.click();
+    }
+    await expect(saveDockBtn).toBeDisabled({ timeout: 15000 });
 
     // Reload browser page and verify newly deployed node persists from Rust SQLite WAL!
     await page.reload({ waitUntil: "networkidle" });
@@ -118,7 +121,7 @@ test.describe("Story 04.1: Unified DualMainPanel Workbench, Rust SQLite WAL SSOT
     expect(activeLensStyles.borderBottomWidth).toBe("2px");
     expect(activeLensStyles.bg).not.toBe("rgb(0, 87, 255)");
 
-    // Image 2: Seamless chat composer container (no top border) + 6-line 144px rolling max-height
+    // Image 2: Seamless chat composer container (no top border) + 168px rolling max-height (Pilot R24)
     const composerBorderTop = await page
       .getByTestId("chat-composer-wrapper")
       .evaluate((el) => getComputedStyle(el).borderTopWidth);
@@ -126,7 +129,7 @@ test.describe("Story 04.1: Unified DualMainPanel Workbench, Rust SQLite WAL SSOT
     const textareaMaxHeight = await page
       .getByTestId("chat-composer-textarea")
       .evaluate((el) => getComputedStyle(el).maxHeight);
-    expect(textareaMaxHeight).toBe("144px");
+    expect(textareaMaxHeight).toBe("168px");
 
     // PD-02 = A: Shorten Chat collapses to 40px vertical rail
     await page.locator(".btn-shorten-chat").click();

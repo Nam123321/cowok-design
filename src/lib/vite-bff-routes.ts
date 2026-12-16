@@ -72,6 +72,8 @@ import * as ephemeralToolsExecuteRoute from "../app/api/v1/plugins/ephemeral-too
 import * as learnLedgerRoute from "../app/api/v1/learn/ledger/route";
 import * as botFleetExecuteRoute from "../app/api/v1/bot-fleet/execute/route";
 import * as botFleetProvidersStatusRoute from "../app/api/v1/bot-fleet/providers/status/route";
+import * as botFleetStreamRoute from "../app/api/v1/bot-fleet/stream/route";
+import * as botFleetSteerRoute from "../app/api/v1/bot-fleet/steer/route";
 import * as reaIngestRoute from "../app/api/v1/rea/ingest/route";
 import * as reaSearchRoute from "../app/api/v1/rea/search/route";
 import * as reaCatalogRoute from "../app/api/v1/rea/catalog/route";
@@ -283,6 +285,9 @@ const ROUTE_TABLE: RouteEntry[] = [
   { method: "POST", pattern: /^\/api\/learn\/ledger$/, extractParams: noParams, resolveHandler: () => learnLedgerRoute.POST },
   { method: "POST", pattern: /^\/api\/bot-fleet\/execute$/, extractParams: noParams, resolveHandler: () => botFleetExecuteRoute.POST },
   { method: "GET", pattern: /^\/api\/bot-fleet\/providers\/status$/, extractParams: noParams, resolveHandler: () => botFleetProvidersStatusRoute.GET },
+  { method: "GET", pattern: /^\/api\/bot-fleet\/stream$/, extractParams: noParams, resolveHandler: () => botFleetStreamRoute.GET },
+  { method: "POST", pattern: /^\/api\/bot-fleet\/steer$/, extractParams: noParams, resolveHandler: () => botFleetSteerRoute.POST },
+  { method: "DELETE", pattern: /^\/api\/bot-fleet\/steer$/, extractParams: noParams, resolveHandler: () => botFleetSteerRoute.DELETE },
   { method: "POST", pattern: /^\/api\/rea\/ingest$/, extractParams: noParams, resolveHandler: () => reaIngestRoute.POST },
   { method: "GET", pattern: /^\/api\/rea\/search$/, extractParams: noParams, resolveHandler: () => reaSearchRoute.GET },
   { method: "GET", pattern: /^\/api\/rea\/catalog$/, extractParams: noParams, resolveHandler: () => reaCatalogRoute.GET },

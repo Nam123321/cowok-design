@@ -143,12 +143,9 @@ test.describe("Story 17.5: Prep Lab Drawer (5 Modes), 8-Skin Switcher, 5+3 FX Ex
 
     await bootstrapAuthedProject(page, baseUrl, targetPort, qaNonce);
 
-    // 1. Switch OKLCH Surface Skin on stage
-    const skinTrigger = page.getByTestId("surface-skin-menu-trigger");
-    await expect(skinTrigger).toBeVisible({ timeout: 15000 });
-    await skinTrigger.click();
-    await page.getByTestId("surface-skin-chip-paper").click();
-    await expect(page.locator("main[data-surface-skin='paper']")).toBeVisible();
+    // 1. Switch workspace theme parity (Night <-> Warm)
+    await setWorkspaceTheme(page, "night");
+    await setWorkspaceTheme(page, "warm");
 
     // 2. Open Asset & FX Prep Lab v2 Drawer & cycle all 7 modes
     await page.getByTestId("open-prep-lab-btn").click();

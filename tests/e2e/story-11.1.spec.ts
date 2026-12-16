@@ -31,9 +31,12 @@ async function dismissOnboardingWizard(page: Page) {
     .then(() => true)
     .catch(() => false);
   if (shown) {
-    await page.getByRole("button", { name: /Tiếp tục|Next/i }).click();
-    await page.getByRole("button", { name: /Tiếp tục|Next/i }).click();
-    await page.getByRole("button", { name: /Hoàn tất|Finish/i }).click();
+    for (let _step = 0; _step < 6; _step += 1) {
+      const _fin = page.getByRole("button", { name: /Hoàn tất|Finish/i }).first();
+      if (await _fin.isVisible().catch(() => false)) { await _fin.click(); break; }
+      const _nxt = page.getByRole("button", { name: /Tiếp tục|Next/i }).first();
+      if (await _nxt.isVisible().catch(() => false)) { await _nxt.click(); await page.waitForTimeout(120); } else break;
+    }
     await expect(wizardHeading).toBeHidden({ timeout: 10000 });
   }
 }
@@ -163,7 +166,10 @@ test.describe("Story 11.1 POSIX BYOS Sandbox & Unified BYOK Gateway Live E2E", (
     await expect(modelsTab).toBeVisible({ timeout: 5000 });
     await modelsTab.click();
     await expect(page.getByTestId("detected-byos-panel")).toBeVisible({ timeout: 8000 });
-    await expect(page.getByTestId("byos-sandbox-status-badge")).toBeVisible({ timeout: 8000 });
+    await expect(page.getByTestId("byos-unified-bento-grid")).toBeVisible({ timeout: 8000 });
+    await expect(page.getByTestId("byos-1click-setup-agy")).toBeVisible({ timeout: 8000 });
+    await expect(page.getByTestId("byos-1click-setup-codex")).toBeVisible({ timeout: 8000 });
+    await expect(page.getByTestId("byos-1click-setup-claude")).toBeVisible({ timeout: 8000 });
     await expect(page.getByTestId("detected-byos-panel")).not.toContainText("BYOS");
     await expect(page.getByTestId("api-bento-panel")).not.toContainText("API Providers");
     await page.getByTestId("toggle-api-bento-btn").click();

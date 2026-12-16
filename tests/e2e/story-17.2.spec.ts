@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { openOrSelectCanvasTab } from "./helpers/workbench-tabs";
 
 const STORY_17_2_EVIDENCE = path.resolve(
   process.cwd(),
@@ -111,6 +112,9 @@ async function bootstrapAuthedProject(page: Page, baseUrl: string, targetPort: s
   const projJson = (await projRes.json()) as { id: string };
   expect(projJson.id).toBeTruthy();
 
+  await page.evaluate((pid) => {
+    window.localStorage.setItem("cowok.activeProjectId", pid);
+  }, projJson.id);
   await page.reload({ waitUntil: "domcontentloaded", timeout: 20000 });
   await dismissOnboardingWizard(page);
   return { projectId: projJson.id, hdrs };
@@ -388,10 +392,9 @@ test.describe("Story 17.2: Unified Left Edit Plane, Multi-FX Vault, Tabular Auto
       expect(execSyncJson.data.snapshotId).toMatch(/^SNAP-SYNC-/);
       expect(execSyncJson.data.skippedLockedCount).toBe(1);
 
-      // 5. Live Browser UI: Open Slide CMS -> click first slide card -> exercise 2-Tab Unified Left Edit Plane
-      const slideTab = page.getByTestId("canvas-tab-tab-slide");
+      // 5. Live Browser UI: Open Slide CMS via (+) tab bar -> click first slide card -> exercise 2-Tab Unified Left Edit Plane
+      const slideTab = await openOrSelectCanvasTab(page, "slide-deck", "presentation-deck.html");
       await expect(slideTab).toBeVisible({ timeout: 15000 });
-      await slideTab.click();
 
       const slideLensBtn = page.getByTestId("lens-slide-cms-btn");
       if (await slideLensBtn.isVisible().catch(() => false)) {

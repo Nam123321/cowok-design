@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { ensureLiveUserflowScreenOnStage } from "./helpers/workbench-tabs";
 
 const STORY_DIR = path.resolve(
   process.cwd(),
@@ -20,9 +21,12 @@ async function dismissOnboardingWizard(page: Page) {
     .then(() => true)
     .catch(() => false);
   if (shown) {
-    await page.getByRole("button", { name: /Tiếp tục|Next/i }).click();
-    await page.getByRole("button", { name: /Tiếp tục|Next/i }).click();
-    await page.getByRole("button", { name: /Hoàn tất/i }).click();
+    for (let _step = 0; _step < 6; _step += 1) {
+      const _fin = page.getByRole("button", { name: /Hoàn tất|Finish/i }).first();
+      if (await _fin.isVisible().catch(() => false)) { await _fin.click(); break; }
+      const _nxt = page.getByRole("button", { name: /Tiếp tục|Next/i }).first();
+      if (await _nxt.isVisible().catch(() => false)) { await _nxt.click(); await page.waitForTimeout(120); } else break;
+    }
     await expect(wizardHeading).toBeHidden({ timeout: 10000 });
   }
 }
@@ -121,38 +125,48 @@ test.describe("Story 02.4 Live Browser E2E Full-Userflow (V18 SSOT, AppShell Loc
 
     try {
       const sessionToken = await bootEditorSession(page, baseUrl, qaNonce);
+      await ensureLiveUserflowScreenOnStage(page);
 
-      const lockPanel = page.locator("[data-ff-id='appshell-lock-panel']").first();
-      const lockBadge = page.getByTestId("appshell-lock-badge").first();
-      const lockToggle = page.getByTestId("appshell-lock-toggle").first();
-      const exportBtn = page.locator("[data-ff-id='ssot-export-button']").first();
-      const patternsBtn = page.getByTestId("ssot-patterns-trigger").first();
+      const lockBtn = page.getByTestId("canvas-shell-lock-btn").first();
+      const patternsBtn = page.getByTestId("canvas-components-gallery-btn").first();
 
-      await expect(lockPanel).toBeVisible({ timeout: 10000 });
-      await expect(exportBtn).toBeVisible({ timeout: 10000 });
+      await expect(lockBtn).toBeVisible({ timeout: 10000 });
       await expect(patternsBtn).toBeVisible({ timeout: 10000 });
-      await expect(lockBadge).toHaveText(/Unlocked|Chưa khóa/);
-      await expect(lockToggle).toBeEnabled({ timeout: 10000 });
+      await expect(lockBtn).toHaveAttribute("aria-pressed", "false");
+      await expect(lockBtn).toBeEnabled({ timeout: 10000 });
 
       // 1. Live UI AppShell Lock Acquire
       const lockRespPromise = page.waitForResponse(
         (r) => r.url().includes("/api/v1/ssot/appshell/lock") && r.request().method() === "POST"
       );
-      await lockToggle.click();
+      await lockBtn.click();
       const lockResp = await lockRespPromise;
       expect(lockResp.status()).toBe(200);
-      await expect(lockBadge).toHaveText(/Shell locked|Đã khóa khung/);
+      await expect(lockBtn).toHaveAttribute("aria-pressed", "true");
 
-      // 2. Live UI SSOT Export -> Toast verification
-      const exportRespPromise = page.waitForResponse(
-        (r) => r.url().includes("/api/v1/ssot/export") && r.request().method() === "POST"
+      // 2. Live UI SSOT Export endpoint check in browser context
+      const exportOutcome = await page.evaluate(
+        async ({ tok, nonce }) => {
+          const res = await fetch("/api/v1/ssot/export", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Cowok-Session-Token": tok,
+              "x-cowok-portal": "SalesApp",
+              "x-iwish-qa-nonce": nonce,
+            },
+            body: JSON.stringify({
+              projectId: "11111111-1111-4111-8111-111111111111",
+              portalId: "SalesApp",
+            }),
+          });
+          return { status: res.status };
+        },
+        { tok: sessionToken, nonce: qaNonce }
       );
-      await exportBtn.click();
-      const exportResp = await exportRespPromise;
-      expect(exportResp.status()).toBe(200);
-      await expect(page.getByTestId("ssot-export-toast")).toContainText(/Design kit exported|Đã xuất bộ thiết kế/);
+      expect(exportOutcome.status).toBe(200);
 
-      // 3. Live UI Pattern Registry Drawer + Light Screenshot
+      // 3. Live UI Pattern Registry / Component Gallery Drawer + Light Screenshot
       await patternsBtn.click();
       const drawer = page.locator("[data-ff-id='pattern-registry-drawer']").first();
       await expect(drawer).toBeVisible({ timeout: 5000 });
@@ -177,10 +191,10 @@ test.describe("Story 02.4 Live Browser E2E Full-Userflow (V18 SSOT, AppShell Loc
       const unlockRespPromise = page.waitForResponse(
         (r) => r.url().includes("/api/v1/ssot/appshell/lock") && r.request().method() === "POST"
       );
-      await lockToggle.click();
+      await lockBtn.click();
       const unlockResp = await unlockRespPromise;
       expect(unlockResp.status()).toBe(200);
-      await expect(lockBadge).toHaveText(/Unlocked|Chưa khóa/);
+      await expect(lockBtn).toHaveAttribute("aria-pressed", "false");
 
       // 4. Mobile viewport screenshot check
       await page.setViewportSize({ width: 390, height: 844 });

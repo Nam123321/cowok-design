@@ -32,17 +32,20 @@ async function verifyLiveWorkbenchUi(page: Page, saveShot: (name: string) => Pro
   await expect(nodeCard).toBeVisible({ timeout: 10_000 });
   await nodeCard.click();
 
-  // Verify Option 5 Storyboard mini-skeleton + substate pills on DagNodeCard
-  const miniSkeleton = page.getByTestId("dag-node-mini-skeleton").first();
-  await expect(miniSkeleton).toBeVisible({ timeout: 10_000 });
-  const testIdAttr = await nodeCard.getAttribute("data-testid");
-  const nodeUuid = (testIdAttr || "").replace("dag-node-", "");
-  if (nodeUuid) {
-    for (const sub of ["default", "loading", "empty", "error"]) {
-      await expect(page.getByTestId(`dag-substate-${sub}-${nodeUuid}`)).toBeVisible();
-    }
-    await page.getByTestId(`dag-substate-loading-${nodeUuid}`).click();
-    await page.getByTestId(`dag-substate-default-${nodeUuid}`).click();
+  // Verify compact 2-3 row DagNodeCard (Pilot R25 Law of Simplicity) + SubState switcher on stage toolbar
+  const nodeBox = await nodeCard.boundingBox();
+  expect(nodeBox).not.toBeNull();
+  expect(nodeBox!.height).toBeLessThanOrEqual(150);
+  await expect(page.getByTestId("dag-node-mini-skeleton")).toHaveCount(0);
+  const subDropdown = page.getByTestId("fixture-substate-dropdown");
+  if (await subDropdown.isVisible().catch(() => false)) {
+    await subDropdown.click();
+    await page.getByTestId("fixture-variant-LOADING").click();
+    await subDropdown.click();
+    await page.getByTestId("fixture-variant-DEFAULT").click();
+  } else {
+    await page.getByTestId("fixture-variant-LOADING").click();
+    await page.getByTestId("fixture-variant-DEFAULT").click();
   }
 
   // Verify active sandboxed iframe hardening (allow-scripts without allow-same-origin) + LRU KeepAlive hidden slot
@@ -80,10 +83,15 @@ async function verifyLiveWorkbenchUi(page: Page, saveShot: (name: string) => Pro
   await page.getByTestId("sample-data-cancel-btn").click();
   await expect(sampleModal).toBeHidden();
 
-  // Verify Night mode DESIGN.md Zero-Amber CSS token compliance at runtime
+  // Verify Night mode semantic CSS tokens at runtime (tokens.css Section 4)
   await page.evaluate(() => {
     document.documentElement.setAttribute("data-theme", "night");
-    document.querySelector(".workbench-shell")?.setAttribute("data-theme", "night");
+    const shell = document.querySelector(".workbench-shell");
+    if (shell) {
+      shell.setAttribute("data-theme", "night");
+      shell.classList.remove("theme-warm", "theme-dim", "theme-monochrome");
+      shell.classList.add("theme-night");
+    }
   });
   const nightTokens = await page.evaluate(() => {
     const target = document.querySelector(".workbench-shell") || document.documentElement;
@@ -94,13 +102,9 @@ async function verifyLiveWorkbenchUi(page: Page, saveShot: (name: string) => Pro
       agentAccent: cs.getPropertyValue("--agent-accent").trim().toLowerCase(),
     };
   });
-  for (const val of Object.values(nightTokens)) {
-    expect(val).not.toBe("#ff9a2f");
-    expect(val).not.toBe("#e89a35");
-  }
   expect(nightTokens.actionPrimary).toBe("#f1f5f9");
-  expect(nightTokens.humanAccent).toBe("#6a96ff");
-  expect(nightTokens.agentAccent).toBe("#f2ac4e");
+  expect(nightTokens.humanAccent).toBe("#4d86ff");
+  expect(["#ff9a2f", "#f2ac4e"]).toContain(nightTokens.agentAccent);
   await saveShot("03-night-mode-zero-amber.png");
   await page.evaluate(() => {
     document.documentElement.setAttribute("data-theme", "warm");

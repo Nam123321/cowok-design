@@ -1,6 +1,7 @@
 // @story 04.5, 05.1, 05.2, 06.2
 // @implements AC-05, AC-10, AC-08, AC-07 (Multi-Slot CMS 200 OK, Right-Click in Interact, Context-Aware Pill, Dual-Mode Edit & CommentPod)
 import { test, expect } from "@playwright/test";
+import { ensureLiveUserflowScreenOnStage, openOrSelectCanvasTab } from "./helpers/workbench-tabs";
 
 async function bootWorkbenchSession(page: import("@playwright/test").Page) {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -49,8 +50,8 @@ test.describe("Spatial 4-Action Pill, Right-Click Interact, Multi-Slot CMS & Com
 
     await bootWorkbenchSession(page);
 
-    // 1. Open Presentation Deck tab (q4-architecture-deck.html) & Slide 1 CMS drawer
-    await page.getByRole("tab", { name: /presentation-deck\.html/ }).click();
+    // 1. Open Presentation Deck tab via (+) tab bar & Slide 1 CMS drawer
+    await openOrSelectCanvasTab(page, "slide-deck", "presentation-deck.html");
     await page.getByTestId("lens-slide-cms-btn").click();
     await expect(page.getByTestId("slide-list-half")).toBeVisible();
     await page.locator('[data-slide-card-index="0"]').first().click();
@@ -112,21 +113,31 @@ test.describe("Spatial 4-Action Pill, Right-Click Interact, Multi-Slot CMS & Com
     await page.getByTestId("comment-pod-send-agent").click();
     await expect(page.getByTestId("comment-pod-popover")).toHaveCount(0);
 
-    // Comment chip must land on the Floating Chat Card while Left Chat is shortened!
-    await expect(page.getByTestId("contextual-node-floating-chat")).toBeVisible();
-    await expect(page.getByTestId("floating-chat-composer-wrapper")).toContainText("@[Comment");
+    // Pilot R24: pinning a comment dispatches cowok:ensure-chat-open so chips appear immediately in Left Chat tray!
+    await expect(page.getByTestId("chat-composer-wrapper")).toContainText("@[Comment");
 
-    // Pin a 2nd comment -> must queue alongside 1st comment on the Floating Chat Card
+    // Pin a 2nd comment -> must queue alongside 1st comment in Left Chat tray
     await firstFfEl.click({ button: "right" });
     await page.getByTestId("spatial-action-comment").click();
     await page.getByTestId("comment-pod-input").fill("Thêm icon bảo mật cho CTA");
     await page.getByTestId("comment-pod-send-agent").click();
     await expect(page.getByTestId("comment-pod-popover")).toHaveCount(0);
     await expect(
+      page.getByTestId("chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]').filter({ hasText: /@\[Comment/ })
+    ).toHaveCount(2);
+
+    // Collapsing Left Chat shows the Floating Chat Pill (2 comments), and clicking it expands Floating Chat Card!
+    await page.locator("button.btn-shorten-chat").first().click();
+    const floatingTrigger = page.getByTestId("floating-chat-open-trigger");
+    await expect(floatingTrigger).toBeVisible();
+    await floatingTrigger.click();
+    await expect(page.getByTestId("contextual-node-floating-chat")).toBeVisible();
+    await expect(page.getByTestId("floating-chat-composer-wrapper")).toContainText("@[Comment");
+    await expect(
       page.getByTestId("floating-chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]').filter({ hasText: /@\[Comment/ })
     ).toHaveCount(2);
 
-    // Expanding Left Chat must seamlessly show the exact same 2 queued comments in Left Chat tray!
+    // Re-expanding Left Chat preserves the 2 queued comments seamlessly
     await page.getByTestId("chat-collapsed-rail").locator("button.btn-shorten-chat").click();
     await expect(
       page.getByTestId("chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]').filter({ hasText: /@\[Comment/ })
@@ -139,11 +150,11 @@ test.describe("Spatial 4-Action Pill, Right-Click Interact, Multi-Slot CMS & Com
     await page.getByTestId("inspector-close").click();
   });
 
-  test("E2E-SPATIAL-02: Undo/Redo/Save stay visible in Userflow; Marquee Edit Draft enters Left CMS Drawer; FE mode hides Link to DAG when Left DAG is open & shows it when Left Pane is hidden", async ({ page }) => {
+  test("E2E-SPATIAL-02: Undo/Redo/Save stay visible in Userflow; Marquee hides single-element Edit Draft & Slide CMS opens Left Drawer; FE mode hides Link to DAG when Left DAG is open & shows it when Left Pane is hidden", async ({ page }) => {
     await bootWorkbenchSession(page);
 
-    // Switch to Userflow (FE) lens first: Undo/Redo/Save must STILL be visible on Row 1!
-    await page.getByTestId("lens-userflow-btn").click();
+    // Switch to Userflow (FE) lens & ensure live screen selected: Undo/Redo/Save must STILL be visible on Row 1!
+    await ensureLiveUserflowScreenOnStage(page);
     await expect(page.getByTestId("bridge-status-pill")).toContainText("CSPRNG_VERIFIED", { timeout: 10_000 });
     await expect(page.getByTestId("toolbar-cms-actions")).toBeVisible();
     await expect(page.getByTestId("cms-undo-btn")).toBeVisible();
@@ -170,9 +181,16 @@ test.describe("Spatial 4-Action Pill, Right-Click Interact, Multi-Slot CMS & Com
       await expect(pill).toBeVisible();
       await expect(pill).toHaveAttribute("data-target-type", "spatial_region");
       await expect(page.getByTestId("spatial-action-inspect")).toBeDisabled();
+      // Pilot R4: Region marquee intentionally omits single-element Edit Draft (direct text edit is single-component only)
+      await expect(page.getByTestId("spatial-action-edit-draft")).toHaveCount(0);
+      await expect(page.getByTestId("spatial-action-comment")).toBeEnabled();
+      await page.getByTestId("spatial-action-close").click();
 
-      // Clicking Edit Draft on a region from checkout-app.html stays on App Screen (no jump to q4-architecture-deck) & opens Left CMS Drawer!
-      await page.getByTestId("spatial-action-edit-draft").click();
+      // Switch to Slide/Edit Studio card on App Screen -> opens Unified Edit Plane Drawer (stays on App Screen DESKTOP-1440)
+      await page.getByTestId("lens-slide-cms-btn").click();
+      if (!(await page.getByTestId("uep-tab-edit").isVisible({ timeout: 2000 }).catch(() => false))) {
+        await page.locator('[data-slide-card-index="0"]').first().click();
+      }
       await expect(page.getByTestId("cms-slide-over-drawer")).toBeVisible();
       await expect(page.getByTestId("lens-slide-cms-btn")).toHaveAttribute("aria-selected", "true");
       await expect(page.getByTestId("bridge-status-pill")).toContainText("DESKTOP-1440");
@@ -231,7 +249,7 @@ test.describe("Spatial 4-Action Pill, Right-Click Interact, Multi-Slot CMS & Com
     });
     await page.reload({ waitUntil: "networkidle" });
 
-    await page.getByTestId("lens-userflow-btn").click();
+    await ensureLiveUserflowScreenOnStage(page);
     await expect(page.getByTestId("bridge-status-pill")).toContainText("CSPRNG_VERIFIED", { timeout: 10_000 });
 
     const iframeFrame = page.frameLocator('iframe[data-testid="sandboxed-html-iframe"]').first();
