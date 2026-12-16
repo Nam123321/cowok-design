@@ -1629,7 +1629,7 @@ pub async fn handle_post_brand_proposals(
         html_forge::brand_studio::SpecBrandSeed::default()
     };
     let (resolved_ds, explicit_ds_request) = resolve_linked_design_system(
-        conn_seed.as_ref(),
+        conn_seed.as_deref(),
         &tenant_id,
         &req.project_id,
         &req.reference_apps,

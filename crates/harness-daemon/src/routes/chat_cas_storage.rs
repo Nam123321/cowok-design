@@ -75,18 +75,36 @@ fn is_sqlite_lock_contention(err: &rusqlite::Error) -> bool {
     )
 }
 
-pub async fn execute_immediate_with_retry<T, F>(
-    conn_factory: impl Fn() -> Result<Connection, Response>,
+pub trait SqliteConnMut {
+    fn as_conn_mut(&mut self) -> &mut Connection;
+}
+
+impl SqliteConnMut for Connection {
+    fn as_conn_mut(&mut self) -> &mut Connection {
+        self
+    }
+}
+
+impl SqliteConnMut for spec_registry::PooledSqliteConnection {
+    fn as_conn_mut(&mut self) -> &mut Connection {
+        self
+    }
+}
+
+pub async fn execute_immediate_with_retry<C, T, F>(
+    conn_factory: impl Fn() -> Result<C, Response>,
     mut op: F,
 ) -> Result<T, Response>
 where
+    C: SqliteConnMut,
     F: FnMut(&Transaction<'_>) -> Result<T, ChatCasTxError>,
 {
     let deadline = Instant::now() + Duration::from_millis(RETRY_DEADLINE_MS);
     let mut backoff_ms = RETRY_INITIAL_BACKOFF_MS;
 
     for attempt in 1..=RETRY_MAX_ATTEMPTS {
-        let mut conn = conn_factory()?;
+        let mut conn_handle = conn_factory()?;
+        let conn = conn_handle.as_conn_mut();
         let _ = conn.busy_timeout(Duration::from_millis(250));
         match conn.transaction_with_behavior(TransactionBehavior::Immediate) {
             Ok(tx) => match op(&tx) {

@@ -10,7 +10,7 @@ use axum::{
     Json,
 };
 use chrono::Utc;
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -673,7 +673,7 @@ pub async fn delete_cas_attachment_scoped(
     };
     let lock = state.cas_sha_lock(&sha).await;
     let _guard = lock.lock().await;
-    let mut c: Connection = state.registry.pool().connection().map_err(|_| {
+    let mut c = state.registry.pool().connection().map_err(|_| {
         safe_api_error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             "INTERNAL_ERROR",

@@ -895,7 +895,7 @@ fn assemble_budgeted_payload(
     };
     let ws_opt = registry.map(|r| r.pool().workspace_root());
     let adapted = adapt_for_profile(
-        conn_opt.as_ref(),
+        conn_opt.as_deref(),
         ws_opt,
         cmd.project_id,
         cmd.portal_id,

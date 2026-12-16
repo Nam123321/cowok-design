@@ -125,6 +125,7 @@ pub struct DaemonAppState {
     pub byos_install_jobs:
         Arc<tokio::sync::RwLock<std::collections::HashMap<String, byos_setup::ByosInstallJobDto>>>,
     pub live_preview_sessions: live_preview_proxy::LivePreviewSessionStore,
+    pub copilot_notify: Arc<tokio::sync::Notify>,
 }
 
 impl DaemonAppState {
@@ -151,6 +152,7 @@ impl DaemonAppState {
             )),
             byos_install_jobs: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
             live_preview_sessions: live_preview_proxy::LivePreviewSessionStore::new(),
+            copilot_notify: Arc::new(tokio::sync::Notify::new()),
         }
     }
 
@@ -178,6 +180,7 @@ impl DaemonAppState {
             )),
             byos_install_jobs: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
             live_preview_sessions: live_preview_proxy::LivePreviewSessionStore::new(),
+            copilot_notify: Arc::new(tokio::sync::Notify::new()),
         }
     }
 

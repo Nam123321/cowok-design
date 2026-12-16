@@ -28,7 +28,7 @@ pub mod write_actor;
 pub use context_slicer::{estimate_tokens, ContextSlicer};
 pub use errors::{is_sqlite_busy_or_locked, map_sqlite_error, retry_on_busy};
 pub use lock::SpecLockGuard;
-pub use pool::{SqlitePool, SqliteWalConfig};
+pub use pool::{PooledSqliteConnection, SqlitePool, SqliteWalConfig};
 pub use recovery::recover_pending_spec;
 pub use registry::{
     render_pattern_library_markdown, DeliverableCapsuleRecord, DeliverableSpecDocRecord,

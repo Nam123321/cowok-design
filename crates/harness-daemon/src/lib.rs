@@ -921,12 +921,22 @@ pub async fn serve_daemon_with_config(config: DaemonConfig) -> Result<(), Harnes
     let watcher_registry = Arc::clone(&registry);
     let watcher_handle = tokio::spawn(async move {
         let mut watchers = std::collections::HashMap::new();
-        let mut ticker = tokio::time::interval(std::time::Duration::from_millis(500));
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(1));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut tick_count: u64 = 0;
         loop {
             ticker.tick().await;
+            let should_reconcile = tick_count % 5 == 0;
+            tick_count = tick_count.wrapping_add(1);
             let reg = Arc::clone(&watcher_registry);
             let updated = tokio::task::spawn_blocking(move || {
-                reconcile_project_watchers(&reg, &mut watchers);
+                if should_reconcile {
+                    reconcile_project_watchers(&reg, &mut watchers);
+                } else {
+                    for watcher in watchers.values() {
+                        let _ = watcher.drain_events();
+                    }
+                }
                 watchers
             })
             .await;
@@ -938,13 +948,19 @@ pub async fn serve_daemon_with_config(config: DaemonConfig) -> Result<(), Harnes
     });
 
     let copilot_state = server.app_state();
+    let copilot_notify = Arc::clone(&copilot_state.copilot_notify);
     let copilot_worker_handle = tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(std::time::Duration::from_millis(250));
         loop {
-            ticker.tick().await;
-            let _ =
+            let processed =
                 crate::routes::presentation_copilot::run_pending_slide_copilot_jobs(&copilot_state)
                     .await;
+            if processed > 0 {
+                continue;
+            }
+            tokio::select! {
+                _ = copilot_notify.notified() => {}
+                _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {}
+            }
         }
     });
 
@@ -955,22 +971,109 @@ pub async fn serve_daemon_with_config(config: DaemonConfig) -> Result<(), Harnes
     serve_result
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DaemonCliAction {
+    ShowHelp,
+    ShowVersion,
+    InspectPrompt,
+    Serve,
+}
+
+fn parse_daemon_cli_action(args: &[String]) -> DaemonCliAction {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        return DaemonCliAction::ShowHelp;
+    }
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        return DaemonCliAction::ShowVersion;
+    }
+    if args.iter().any(|a| a == "--inspect-prompt") {
+        return DaemonCliAction::InspectPrompt;
+    }
+    DaemonCliAction::Serve
+}
+
+fn daemon_help_text() -> String {
+    format!(
+        "cowok-design / harness-daemon {}\n\
+         \n\
+         USAGE:\n\
+         \tharness-daemon [OPTIONS]\n\
+         \n\
+         OPTIONS:\n\
+         \t-h, --help             Print help information and exit\n\
+         \t-V, --version          Print version information and exit\n\
+         \t    --inspect-prompt   Compile and print a prompt context JSON bundle and exit\n\
+         \n\
+         ENVIRONMENT:\n\
+         \tUXUI_OS_WORKSPACE_ROOT Override workspace root directory (defaults to CWD)\n\
+         \tUXUI_OS_DAEMON_PORT    Override loopback port (defaults to 4170)\n\
+         \tCOWOK_DESIGN_HOME      Override cowok-design data home\n",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
 /// Starts and serves the `cowok-design` loopback Axum harness daemon on the target workspace.
 pub fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    match parse_daemon_cli_action(&args) {
+        DaemonCliAction::ShowHelp => {
+            println!("{}", daemon_help_text());
+            return Ok(());
+        }
+        DaemonCliAction::ShowVersion => {
+            println!("harness-daemon {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        DaemonCliAction::InspectPrompt => {
+            let workspace_root = match std::env::var("UXUI_OS_WORKSPACE_ROOT") {
+                Ok(val) if !val.trim().is_empty() => PathBuf::from(val.trim()),
+                _ => std::env::current_dir()?,
+            };
+            let json = context_compiler::inspect_prompt_from_args(&args, &workspace_root)?;
+            println!("{json}");
+            return Ok(());
+        }
+        DaemonCliAction::Serve => {}
+    }
     let workspace_root = match std::env::var("UXUI_OS_WORKSPACE_ROOT") {
         Ok(val) if !val.trim().is_empty() => PathBuf::from(val.trim()),
         _ => std::env::current_dir()?,
     };
-    if args.iter().any(|a| a == "--inspect-prompt") {
-        let json = context_compiler::inspect_prompt_from_args(&args, &workspace_root)?;
-        println!("{json}");
-        return Ok(());
-    }
     let config = DaemonConfig::loopback_default(workspace_root);
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
     rt.block_on(serve_daemon_with_config(config))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod daemon_cli_tests {
+    use super::*;
+
+    #[test]
+    fn cli_action_handles_help_and_version_before_serve() {
+        assert_eq!(
+            parse_daemon_cli_action(&["--help".to_string()]),
+            DaemonCliAction::ShowHelp
+        );
+        assert_eq!(
+            parse_daemon_cli_action(&["-h".to_string()]),
+            DaemonCliAction::ShowHelp
+        );
+        assert_eq!(
+            parse_daemon_cli_action(&["--version".to_string()]),
+            DaemonCliAction::ShowVersion
+        );
+        assert_eq!(
+            parse_daemon_cli_action(&["-V".to_string()]),
+            DaemonCliAction::ShowVersion
+        );
+        assert_eq!(
+            parse_daemon_cli_action(&["--inspect-prompt".to_string()]),
+            DaemonCliAction::InspectPrompt
+        );
+        assert_eq!(parse_daemon_cli_action(&[]), DaemonCliAction::Serve);
+        assert!(daemon_help_text().contains("--help"));
+    }
 }

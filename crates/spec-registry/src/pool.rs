@@ -619,10 +619,73 @@ fn harden_sqlite_files(db_path: &Path) -> Result<(), HarnessError> {
 }
 
 /// Embedded SQLite WAL pool enforcing mandatory PRAGMAs and checksum-gated V1 -> V2 -> V3 migrations.
+const MAX_IDLE_POOL_CONNS: usize = 8;
+
+#[derive(Debug)]
+struct IdleConnPool {
+    idle: std::sync::Mutex<Vec<Connection>>,
+    config: SqliteWalConfig,
+}
+
+/// Pooled SQLite connection handle that automatically returns clean connections to [`SqlitePool`].
+#[derive(Debug)]
+pub struct PooledSqliteConnection {
+    conn: Option<Connection>,
+    pool: std::sync::Arc<IdleConnPool>,
+}
+
+impl PooledSqliteConnection {
+    /// Returns the number of idle connections currently cached in the owning pool.
+    pub fn idle_count(&self) -> usize {
+        self.pool
+            .idle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
+    }
+}
+
+impl std::ops::Deref for PooledSqliteConnection {
+    type Target = Connection;
+
+    fn deref(&self) -> &Self::Target {
+        self.conn
+            .as_ref()
+            .expect("pooled sqlite connection accessed after drop")
+    }
+}
+
+impl std::ops::DerefMut for PooledSqliteConnection {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.conn
+            .as_mut()
+            .expect("pooled sqlite connection accessed after drop")
+    }
+}
+
+impl Drop for PooledSqliteConnection {
+    fn drop(&mut self) {
+        let Some(conn) = self.conn.take() else {
+            return;
+        };
+        if !conn.is_autocommit() {
+            return;
+        }
+        let _ = conn.busy_timeout(Duration::from_millis(u64::from(
+            self.pool.config.busy_timeout_ms,
+        )));
+        let mut guard = self.pool.idle.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.len() < MAX_IDLE_POOL_CONNS {
+            guard.push(conn);
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SqlitePool {
     config: SqliteWalConfig,
     migration_elapsed_ms: u128,
+    idle_pool: std::sync::Arc<IdleConnPool>,
 }
 
 impl SqlitePool {
@@ -811,10 +874,15 @@ impl SqlitePool {
         }
         harden_sqlite_files(&config.db_path)?;
 
+        let idle_pool = std::sync::Arc::new(IdleConnPool {
+            idle: std::sync::Mutex::new(Vec::with_capacity(MAX_IDLE_POOL_CONNS)),
+            config: config.clone(),
+        });
         let migration_elapsed_ms = start.elapsed().as_millis();
         Ok(Self {
             config,
             migration_elapsed_ms,
+            idle_pool,
         })
     }
 
@@ -4527,9 +4595,36 @@ impl SqlitePool {
         Ok(())
     }
 
-    /// Acquires a freshly configured SQLite connection with all 4 mandatory PRAGMAs applied.
-    pub fn connection(&self) -> Result<Connection, HarnessError> {
-        Self::connect_with_pragmas(&self.config)
+    /// Acquires a warm pooled SQLite connection (or opens a freshly configured connection
+    /// with all 4 mandatory PRAGMAs applied when the idle pool is empty).
+    pub fn connection(&self) -> Result<PooledSqliteConnection, HarnessError> {
+        {
+            let mut guard = self
+                .idle_pool
+                .idle
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(conn) = guard.pop() {
+                return Ok(PooledSqliteConnection {
+                    conn: Some(conn),
+                    pool: std::sync::Arc::clone(&self.idle_pool),
+                });
+            }
+        }
+        let conn = Self::connect_with_pragmas(&self.config)?;
+        Ok(PooledSqliteConnection {
+            conn: Some(conn),
+            pool: std::sync::Arc::clone(&self.idle_pool),
+        })
+    }
+
+    /// Returns the number of warm idle connections currently cached in the pool.
+    pub fn idle_connection_count(&self) -> usize {
+        self.idle_pool
+            .idle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
     }
 
     pub fn config(&self) -> &SqliteWalConfig {
@@ -4612,5 +4707,55 @@ impl SqlitePool {
         };
         retry_on_busy("apply_pragmas", || conn.execute_batch(&pragma_sql))?;
         Ok(conn)
+    }
+}
+
+#[cfg(test)]
+mod pool_reuse_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn pooled_connections_are_reused_and_keep_wal_pragmas() {
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join("pool-test.sqlite3");
+        let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path())).expect("open");
+        assert_eq!(pool.idle_connection_count(), 0);
+
+        {
+            let conn = pool.connection().expect("conn1");
+            conn.execute_batch("CREATE TABLE IF NOT EXISTS _pool_probe (id INTEGER PRIMARY KEY);")
+                .expect("ddl");
+            assert_eq!(pool.idle_connection_count(), 0);
+        }
+        assert_eq!(pool.idle_connection_count(), 1);
+
+        {
+            let conn2 = pool.connection().expect("conn2");
+            assert_eq!(pool.idle_connection_count(), 0);
+            let mode: String = conn2
+                .query_row("PRAGMA journal_mode;", [], |r| r.get(0))
+                .expect("journal_mode");
+            assert_eq!(mode.to_ascii_lowercase(), "wal");
+            let fk: i64 = conn2
+                .query_row("PRAGMA foreign_keys;", [], |r| r.get(0))
+                .expect("foreign_keys");
+            assert_eq!(fk, 1);
+        }
+        assert_eq!(pool.idle_connection_count(), 1);
+    }
+
+    #[test]
+    fn dirty_uncommitted_transaction_is_not_recycled() {
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join("pool-dirty-test.sqlite3");
+        let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path())).expect("open");
+
+        {
+            let conn = pool.connection().expect("conn");
+            conn.execute_batch("BEGIN IMMEDIATE;").expect("begin");
+            assert!(!conn.is_autocommit());
+        }
+        assert_eq!(pool.idle_connection_count(), 0);
     }
 }
