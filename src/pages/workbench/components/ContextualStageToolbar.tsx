@@ -273,6 +273,7 @@ const StageMoreToolsMenu: React.FC<{
   }, [open]);
 
   const label = t("workbench.moreStageTools", "Thêm công cụ");
+  if (!onOpenCertification) return null;
   const handleToggle = () => {
     if (!open && triggerRef.current && typeof window !== "undefined") {
       const rect = triggerRef.current.getBoundingClientRect();
@@ -282,13 +283,6 @@ const StageMoreToolsMenu: React.FC<{
       });
     }
     setOpen((prev) => !prev);
-  };
-
-  const handleOpenHiddenSpecs = () => {
-    setOpen(false);
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("cowok:open-hidden-specs"));
-    }
   };
 
   return (
@@ -332,24 +326,11 @@ const StageMoreToolsMenu: React.FC<{
             gap: "4px",
           }}
         >
-          <button
-            type="button"
-            data-testid="nav-hidden-specs-btn"
-            aria-label={t("sketchPolish.hiddenSpecsShort", "Đặc tả dự án")}
-            title={t("sketchPolish.hiddenSpecsShort", "Đặc tả dự án")}
-            onClick={handleOpenHiddenSpecs}
-            style={{ ...ACTION_BTN_STYLE, width: "100%", justifyContent: "flex-start" }}
-          >
-            <BrandIcon name="wiki" size={ICON_SIZE_SM} strokeWidth={ICON_STROKE} color="currentColor" />
-            <span>{t("sketchPolish.hiddenSpecsShort", "Đặc tả dự án")}</span>
-          </button>
-          {onOpenCertification && (
-            <CertificationLauncherButton
-              fullWidth
-              label={t("evalCertification.navButton", "Chứng nhận Phát hành")}
-              onClick={() => { setOpen(false); onOpenCertification(); }}
-            />
-          )}
+          <CertificationLauncherButton
+            fullWidth
+            label={t("evalCertification.navButton", "Chứng nhận Phát hành")}
+            onClick={() => { setOpen(false); onOpenCertification(); }}
+          />
         </div>
       )}
     </>

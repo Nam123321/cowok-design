@@ -206,16 +206,16 @@ test.describe("Story 05.6 Full E2E Brand Visual Studio & Hidden Spec Userflow", 
     await page.screenshot({ path: path.join(EVIDENCE_DIR, "03-brand-studio-night.png"), fullPage: false });
     await page.getByTestId("close-brand-studio-btn").click();
 
-    // 6. Open Bidirectional Hidden Spec Drawer from Left Tab 1 Project Lifecycle (Stage 1 Sketch) + FE Data Contract + OCC 409 verification
+    // 6. Open Unified Master-Detail Session Overview Panel from Left Tab 1 Project Lifecycle + FE Data Contract + OCC 409 verification
     await setWorkspaceTheme(page, "warm");
     await page.getByTestId("lens-lifecycle-btn").click();
     await page.getByTestId("lifecycle-stage-sketch").click();
     await page.getByTestId("lifecycle-open-specs-btn").click();
-    await expect(page.getByTestId("hidden-spec-drawer")).toBeVisible({ timeout: 5000 });
-    await page.getByTestId("drawer-tab-fe-contract").click();
+    await expect(page.getByTestId("session-overview-panel")).toBeVisible({ timeout: 5000 });
+    await page.getByTestId("overview-fe-contract-btn").click();
     await expect(page.getByTestId("fe-contract-boundary-banner")).toContainText("FE_REQUIRED_VIEWMODEL_AND_ACTIONS_ONLY");
     await page.screenshot({ path: path.join(EVIDENCE_DIR, "04-hidden-spec-fe-contract.png"), fullPage: false });
-    await page.getByTestId("close-hidden-spec-drawer-btn").click();
+    await page.getByTestId("session-overview-close-btn").click();
 
     // Verify live OCC 409 STALE_MAPPING on hidden-specs PUT
     expectingConflict409 = true;

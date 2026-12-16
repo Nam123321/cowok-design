@@ -152,6 +152,7 @@ const PreviewStageDeviceColumn: React.FC<{
       ) : (
         <PreviewDeviceFrame
           routeBadge={p.routeBadge} viewportPreset={props.viewportPreset} structureLens={props.structureLens} zoomMode={zoomMode}
+          previewZoom={props.previewZoom} fitScaleRef={props.fitScaleRef} onSetPreviewZoom={props.onSetPreviewZoom}
           slideScale={computeSlideStageScale(props.structureLens, zoomMode, overlayStageWidth)} activeSubState={p.activeSubState}
           aspectRatio={props.aspectRatio} isPortVerified={bridge.isPortVerified} protocolError={live3d.error || bridge.protocolError}
           wrappedSrcDoc={displayedSrcDoc} iframeRef={bridge.iframeRef} onLoad={bridge.handleIframeLoad}

@@ -485,7 +485,11 @@
     "appShellPageOnlyTooltip": "Đang xem tách riêng trang (Click để bọc lại trong khung App Shell)",
     "appShellPortalLabel": "Ứng dụng",
     "appShellNextPrefix": "Đi tới",
-    "appShellModalFrom": "Mở trên"
+    "appShellModalFrom": "Mở trên",
+    "zoomFitShort": "Vừa",
+    "zoomOutTooltip": "Thu nhỏ bản xem trước HTML",
+    "zoomResetTooltip": "Đặt lại thu phóng vừa khung",
+    "zoomInTooltip": "Phóng to bản xem trước HTML"
   },
   "settings": {
     "title": "Cài đặt & Tùy biến Hệ thống",
@@ -3357,7 +3361,10 @@
     "editBtnTooltip": "Đổi tên tài khoản",
     "disconnectBtnTooltip": "Ngắt kết nối tài khoản",
     "confirmDisconnectTooltip": "Xác nhận ngắt kết nối",
-    "manageAccountsTooltip": "Thêm hoặc quản lý tài khoản"
+    "manageAccountsTooltip": "Thêm hoặc quản lý tài khoản",
+    "profileKeyOptionalPlaceholder": "Mã hồ sơ (tuỳ chọn, tự tạo nếu để trống)",
+    "oauthWaitingHint": "Đang chờ xác nhận tài khoản trên trình duyệt — hệ thống sẽ tự động kết nối ngay khi bạn chọn xong.",
+    "reopenBrowserBtn": "Mở lại trình duyệt"
   },
   "decision": {
     "groupTitle": "3. Bộ trọng tài AI (Decision Engine)",
@@ -4553,6 +4560,10 @@
     "openInCanvasTooltip": "Mở xem trên Canvas",
     "deleteFileTooltip": "Xoá tệp khỏi dự án",
     "savedToVaultToast": "Đã lưu {{count}} tài liệu vào kho dự án.",
-    "deletedFileToast": "Đã xoá tệp khỏi kho dự án."
+    "deletedFileToast": "Đã xoá tệp khỏi kho dự án.",
+    "previewInDetailTooltip": "Xem chi tiết tài liệu",
+    "saveFailed": "Không thể lưu tài liệu.",
+    "fileReadFallbackHint": "Tài liệu chưa lưu trong kho dự án hoặc chưa có nội dung xem trước.",
+    "backToList": "Danh sách"
   }
 }

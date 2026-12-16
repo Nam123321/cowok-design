@@ -693,6 +693,9 @@ describe("Pilot UX & Dogfooding Regressions", () => {
       expect(panelEl.textContent).toContain("map-userflow");
       expect(panelEl.textContent).toContain("cowok_userflow_graph");
       fireEvent.click(screen.getByTestId("overview-spec-tier1-PROJECT_CONTEXT"));
+      expect(screen.getByTestId("session-overview-detail-pane")).toBeTruthy();
+      expect(screen.getByTestId("hidden-spec-friendly-view")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("overview-detail-open-canvas-btn"));
       expect(openedTabs.some((t) => t.format === "md" && t.title === "PROJECT_CONTEXT.md")).toBe(true);
       expect(onClose).toHaveBeenCalled();
 
@@ -967,5 +970,56 @@ describe("Pilot UX & Dogfooding Regressions", () => {
     expect(document.body.textContent).not.toContain("Main Flow");
     expect(document.body.textContent).not.toContain("BẢN ĐỒ RADAR");
     expect(document.body.textContent).not.toContain("Nút (Nodes)");
+  });
+
+  it("Master-Detail SessionOverviewPanel loads full .md content via readProjectInputFile, supports Edit & opens in Canvas", async () => {
+    const projectId = "22222222-2222-4222-8222-222222222222";
+    vi.spyOn(cognitiveStudioApi, "getHiddenSpecs").mockResolvedValue({
+      ok: true,
+      requestId: "req-md-detail",
+      data: { projectId, specs: [] },
+    });
+    vi.spyOn(apiDeliverables, "listDeliverables").mockResolvedValue({ capsules: [] });
+    vi.spyOn(apiHarnessDaemon, "listProjectInputFiles").mockResolvedValue([]);
+    const readSpy = vi.spyOn(apiHarnessDaemon, "readProjectInputFile").mockResolvedValue({
+      fileName: "mvp-prd-flowops-studio-v2.md",
+      relPath: ".cowok-design/inputs/mvp-prd-flowops-studio-v2.md",
+      sizeBytes: 58,
+      mimeType: "text/markdown",
+      isTextPreviewable: true,
+      contentText: "# FlowOps Video PRD\nRealtime storyboard timeline pipeline.",
+    });
+
+    const openedTabs: Array<{ tabId: string; format: string; title: string; markdownContent?: string }> = [];
+    const onOpenTab = (ev: Event) => openedTabs.push((ev as CustomEvent<{ tabId: string; format: string; title: string; markdownContent?: string }>).detail);
+    window.addEventListener("cowok:open-canvas-file-tab", onOpenTab);
+    try {
+      const onClose = vi.fn();
+      render(
+        <SessionOverviewPanel
+          isOpen={true}
+          onClose={onClose}
+          projectId={projectId}
+          attachmentChips={["@[File: mvp-prd-flowops-studio-v2.md]"]}
+          attachmentSnippets={{}}
+        />
+      );
+
+      fireEvent.click(screen.getByTestId("overview-attached-mvp-prd-flowops-studio-v2.md"));
+      await waitFor(() => expect(readSpy).toHaveBeenCalledWith(projectId, "mvp-prd-flowops-studio-v2.md"));
+      await waitFor(() => {
+        expect(screen.getByTestId("session-overview-detail-pane").textContent).toContain("Realtime storyboard timeline pipeline.");
+      });
+
+      fireEvent.click(screen.getByTestId("overview-detail-mode-edit"));
+      const editor = screen.getByTestId("overview-input-markdown-editor") as HTMLTextAreaElement;
+      expect(editor.value).toContain("Realtime storyboard timeline pipeline.");
+
+      fireEvent.click(screen.getByTestId("overview-detail-open-canvas-btn"));
+      expect(openedTabs.some((t) => t.title === "mvp-prd-flowops-studio-v2.md" && t.markdownContent?.includes("Realtime storyboard timeline pipeline."))).toBe(true);
+      expect(onClose).toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("cowok:open-canvas-file-tab", onOpenTab);
+    }
   });
 });

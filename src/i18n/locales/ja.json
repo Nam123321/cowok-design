@@ -485,7 +485,11 @@
     "appShellPageOnlyTooltip": "ページ単体でプレビュー中（クリックでアプリ枠表示）",
     "appShellPortalLabel": "アプリ",
     "appShellNextPrefix": "移動",
-    "appShellModalFrom": "親画面"
+    "appShellModalFrom": "親画面",
+    "zoomFitShort": "自動",
+    "zoomOutTooltip": "HTML プレビューを縮小",
+    "zoomResetTooltip": "表示サイズを枠に合わせる",
+    "zoomInTooltip": "HTML プレビューを拡大"
   },
   "settings": {
     "title": "システム設定と環境設定",
@@ -3357,7 +3361,10 @@
     "editBtnTooltip": "アカウント名を変更",
     "disconnectBtnTooltip": "アカウント接続を解除",
     "confirmDisconnectTooltip": "接続解除を確定",
-    "manageAccountsTooltip": "アカウントを追加・管理"
+    "manageAccountsTooltip": "アカウントを追加・管理",
+    "profileKeyOptionalPlaceholder": "プロファイルキー（任意・自動生成）",
+    "oauthWaitingHint": "ブラウザでのサインイン完了を待機中 — 認証後に自動接続されます。",
+    "reopenBrowserBtn": "ブラウザを再表示"
   },
   "decision": {
     "groupTitle": "3. AI意思決定エンジン (Decision Engine)",
@@ -4553,6 +4560,10 @@
     "openInCanvasTooltip": "キャンバスで開く",
     "deleteFileTooltip": "ファイルを削除",
     "savedToVaultToast": "{{count}} 件のファイルをプロジェクト保管庫に保存しました。",
-    "deletedFileToast": "プロジェクト保管庫からファイルを削除しました。"
+    "deletedFileToast": "プロジェクト保管庫からファイルを削除しました。",
+    "previewInDetailTooltip": "ドキュメント詳細を表示",
+    "saveFailed": "ドキュメントを保存できませんでした。",
+    "fileReadFallbackHint": "ドキュメントはまだプロジェクト保管庫に保存されていないか、プレビュー内容がありません。",
+    "backToList": "一覧へ戻る"
   }
 }

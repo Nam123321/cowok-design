@@ -25,6 +25,7 @@ function buildToolbarProps(props: CompanionLiveHtmlRightPaneProps, c: ReturnType
     isInlineCodeOpen: props.isInlineCodeOpen, dirtyBuffer: props.dirtyBuffer, onToggleInlineCode: props.onToggleInlineCode,
     viewportPreset: props.viewportPreset, onSetViewportPreset: (vp: Parameters<typeof c.actions.handlePersistViewport>[0]) => { c.actions.handlePersistViewport(vp).catch(() => undefined); },
     aspectRatio: props.aspectRatio, onSetAspectRatio: props.onSetAspectRatio, zoomMode: props.zoomMode, onSetZoomMode: props.onSetZoomMode,
+    previewZoom: props.previewZoom, onSetPreviewZoom: props.onSetPreviewZoom, onZoomInPreview: props.onZoomInPreview, onZoomOutPreview: props.onZoomOutPreview, onResetPreviewZoom: props.onResetPreviewZoom,
     isPresenting: props.isPresenting, onTogglePresenting: props.onTogglePresenting, isLeftStructureHidden: props.isLeftStructureHidden,
     onToggleLeftStructureHidden: props.onToggleLeftStructureHidden, isCommentsDrawerOpen: c.isCommentsDrawerOpen, commentCount: c.actions.comments.length,
     onToggleCommentsDrawer: () => c.setIsCommentsDrawerOpen((v) => !v), isSampleDataOpen: props.isSampleDataOpen, onToggleSampleData: props.onToggleSampleData,

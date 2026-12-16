@@ -39,18 +39,23 @@ const COMPACT_PILL_BTN_STYLE: React.CSSProperties = {
 const VaultFileRow: React.FC<{
   item: ProjectInputFileItem;
   busy: boolean;
-  onOpen: (item: ProjectInputFileItem) => void;
+  isSelected?: boolean;
+  onSelect: (item: ProjectInputFileItem) => void;
+  onOpenCanvas: (item: ProjectInputFileItem) => void;
   onAttach: (item: ProjectInputFileItem) => void;
   onDelete: (item: ProjectInputFileItem) => void;
-}> = ({ item, busy, onOpen, onAttach, onDelete }) => {
+}> = ({ item, busy, isSelected, onSelect, onOpenCanvas, onAttach, onDelete }) => {
   const { t, locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
   return (
-    <div data-testid={`overview-vault-file-${item.fileName}`} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "4px", padding: "3px 4px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-surface)" }}>
-      <button type="button" data-testid={`overview-vault-open-${item.fileName}`} title={t("overview.openInCanvasTooltip", "Mở xem trên Canvas")} onClick={() => onOpen(item)} style={{ flex: 1, minWidth: 0, border: "none", background: "transparent", padding: "2px 3px", display: "flex", alignItems: "center", gap: "5px", color: "var(--text-primary)", fontFamily: "var(--font-mono)", fontSize: "11px", cursor: "pointer", textAlign: "left" }}>
+    <div data-testid={`overview-vault-file-${item.fileName}`} data-active={isSelected ? "true" : undefined} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "4px", padding: "3px 4px", borderRadius: "var(--radius-xs)", backgroundColor: isSelected ? "var(--bg-selected)" : "var(--bg-surface)", border: isSelected ? "1px solid var(--border-focus)" : "1px solid transparent" }}>
+      <button type="button" data-testid={`overview-vault-open-${item.fileName}`} title={t("overview.previewInDetailTooltip", "Xem trước & chỉnh sửa")} onClick={() => onSelect(item)} style={{ flex: 1, minWidth: 0, border: "none", background: "transparent", padding: "2px 3px", display: "flex", alignItems: "center", gap: "5px", color: "var(--text-primary)", fontFamily: "var(--font-mono)", fontSize: "11px", cursor: "pointer", textAlign: "left" }}>
         <BrandIcon name={item.isTextPreviewable ? "file-text" : "image"} size={ICON_SIZE_SM} color="var(--action-primary)" />
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>{item.fileName}</span>
         <span style={{ fontSize: "9.5px", color: "var(--text-muted)", flexShrink: 0 }}>{formatByteSize(item.sizeBytes, formatNumber)}</span>
+      </button>
+      <button type="button" disabled={busy} data-testid={`overview-vault-canvas-${item.fileName}`} title={t("overview.openInCanvasTooltip", "Mở xem trên Canvas")} aria-label={t("overview.openInCanvasTooltip", "Mở xem trên Canvas")} onClick={() => onOpenCanvas(item)} style={ACTION_ICON_BTN_STYLE}>
+        <BrandIcon name="external-link" size={ICON_SIZE_SM} color="currentColor" />
       </button>
       <button type="button" disabled={busy} data-testid={`overview-vault-attach-${item.fileName}`} title={t("overview.attachToChatTooltip", "Đính kèm vào Chat")} aria-label={t("overview.attachToChatTooltip", "Đính kèm vào Chat")} onClick={() => onAttach(item)} style={ACTION_ICON_BTN_STYLE}>
         <BrandIcon name="message-square" size={ICON_SIZE_SM} color="currentColor" />
@@ -92,17 +97,43 @@ const VaultSectionHeader: React.FC<{
   );
 };
 
+function resolveFallbackMimeType(fileName: string): string {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".svg")) return "image/svg+xml";
+  return "text/markdown";
+}
+
 const VaultFileBody: React.FC<{
   vault: ReturnType<typeof useProjectInputsVault>;
   sessionAttachedFiles: Array<{ fileName: string; chip: string; snippet?: string }>;
-  onClosePanel: () => void;
-}> = ({ vault, sessionAttachedFiles, onClosePanel }) => {
+  selectedFileName?: string | null;
+  onSelectInputFile?: (item: { fileName: string; relPath: string; isTextPreviewable: boolean; mimeType: string; snippet?: string }) => void;
+  onOpenAttachedInCanvas: (f: { fileName: string; chip: string; snippet?: string }) => void;
+}> = ({ vault, sessionAttachedFiles, selectedFileName, onSelectInputFile, onOpenAttachedInCanvas }) => {
   const { t } = useTranslation();
   if (vault.storedFiles.length > 0) {
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
         {vault.storedFiles.map((item) => (
-          <VaultFileRow key={item.fileName} item={item} busy={vault.busy} onOpen={(f) => { void vault.handleOpenStored(f); }} onAttach={(f) => { void vault.handleAttachStored(f); }} onDelete={(f) => { void vault.handleDeleteStored(f); }} />
+          <VaultFileRow
+            key={item.fileName}
+            item={item}
+            busy={vault.busy}
+            isSelected={selectedFileName === item.fileName}
+            onSelect={(f) => {
+              if (onSelectInputFile) {
+                onSelectInputFile({ fileName: f.fileName, relPath: f.relPath, isTextPreviewable: f.isTextPreviewable, mimeType: f.mimeType });
+              } else {
+                void vault.handleOpenStored(f);
+              }
+            }}
+            onOpenCanvas={(f) => { void vault.handleOpenStored(f); }}
+            onAttach={(f) => { void vault.handleAttachStored(f); }}
+            onDelete={(f) => { void vault.handleDeleteStored(f); }}
+          />
         ))}
       </div>
     );
@@ -110,15 +141,40 @@ const VaultFileBody: React.FC<{
   if (sessionAttachedFiles.length > 0) {
     return (
       <>
-        {sessionAttachedFiles.map((f) => (
-          <button key={f.fileName} type="button" data-testid={`overview-attached-${f.fileName}`} onClick={() => { dispatchOpenCanvasFileTab(resolveCanvasTabParamsForFile(f.chip, f.snippet)); onClosePanel(); }} style={{ width: "100%", padding: "5px 7px", borderRadius: "var(--radius-xs)", border: "none", background: "transparent", display: "flex", alignItems: "center", justifyContent: "space-between", fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-primary)", cursor: "pointer" }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", minWidth: 0 }}>
-              <BrandIcon name="file-text" size={ICON_SIZE_SM} color="var(--action-primary)" />
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.fileName}</span>
-            </span>
-            <span style={{ fontSize: "10px", color: "var(--text-muted)" }}>→ Canvas</span>
-          </button>
-        ))}
+        {sessionAttachedFiles.map((f) => {
+          const isSelected = selectedFileName === f.fileName;
+          const mimeType = resolveFallbackMimeType(f.fileName);
+          const isImg = mimeType.startsWith("image/");
+          return (
+            <div key={f.fileName} data-active={isSelected ? "true" : undefined} style={{ display: "flex", alignItems: "center", gap: "4px", padding: "3px 4px", borderRadius: "var(--radius-xs)", backgroundColor: isSelected ? "var(--bg-selected)" : "transparent", border: isSelected ? "1px solid var(--border-focus)" : "1px solid transparent" }}>
+              <button
+                type="button"
+                data-testid={`overview-attached-${f.fileName}`}
+                onClick={() => {
+                  if (onSelectInputFile) {
+                    onSelectInputFile({ fileName: f.fileName, relPath: `.cowok-design/inputs/${f.fileName}`, isTextPreviewable: !isImg, mimeType, snippet: f.snippet });
+                  } else {
+                    onOpenAttachedInCanvas(f);
+                  }
+                }}
+                style={{ flex: 1, minWidth: 0, padding: "2px 3px", border: "none", background: "transparent", display: "flex", alignItems: "center", gap: "5px", fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-primary)", cursor: "pointer", textAlign: "left" }}
+              >
+                <BrandIcon name={isImg ? "image" : "file-text"} size={ICON_SIZE_SM} color="var(--action-primary)" />
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.fileName}</span>
+              </button>
+              <button
+                type="button"
+                data-testid={`overview-attached-canvas-${f.fileName}`}
+                title={t("overview.openInCanvasTooltip", "Mở xem trên Canvas")}
+                aria-label={t("overview.openInCanvasTooltip", "Mở xem trên Canvas")}
+                onClick={() => onOpenAttachedInCanvas(f)}
+                style={ACTION_ICON_BTN_STYLE}
+              >
+                <BrandIcon name="external-link" size={ICON_SIZE_SM} color="currentColor" />
+              </button>
+            </div>
+          );
+        })}
       </>
     );
   }
@@ -130,16 +186,32 @@ export interface SessionOverviewInputsSectionProps {
   isOpen: boolean;
   onClosePanel: () => void;
   sessionAttachedFiles: Array<{ fileName: string; chip: string; snippet?: string }>;
+  selectedFileName?: string | null;
+  onSelectInputFile?: (item: { fileName: string; relPath: string; isTextPreviewable: boolean; mimeType: string; snippet?: string }) => void;
 }
 
 export const SessionOverviewInputsSection: React.FC<SessionOverviewInputsSectionProps> = ({
-  projectId, isOpen, onClosePanel, sessionAttachedFiles,
+  projectId, isOpen, onClosePanel, sessionAttachedFiles, selectedFileName, onSelectInputFile,
 }) => {
   const { locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const vault = useProjectInputsVault(projectId, isOpen, onClosePanel);
   const totalCount = vault.storedFiles.length > 0 ? vault.storedFiles.length : sessionAttachedFiles.length;
+
+  const openAttachedInCanvas = (f: { fileName: string; chip: string; snippet?: string }) => {
+    void vault.handleOpenStored({
+      fileName: f.fileName,
+      relPath: `.cowok-design/inputs/${f.fileName}`,
+      sizeBytes: 0,
+      updatedAt: 0,
+      mimeType: resolveFallbackMimeType(f.fileName),
+      isTextPreviewable: !resolveFallbackMimeType(f.fileName).startsWith("image/"),
+    }).catch(() => {
+      dispatchOpenCanvasFileTab(resolveCanvasTabParamsForFile(f.chip, f.snippet));
+      onClosePanel();
+    });
+  };
 
   return (
     <section data-testid="overview-section-inputs" style={{ paddingBottom: "4px" }}>
@@ -155,7 +227,13 @@ export const SessionOverviewInputsSection: React.FC<SessionOverviewInputsSection
         onAddFiles={() => fileInputRef.current?.click()}
         onImportFolder={() => { void vault.handleImportFolder(); }}
       />
-      <VaultFileBody vault={vault} sessionAttachedFiles={sessionAttachedFiles} onClosePanel={onClosePanel} />
+      <VaultFileBody
+        vault={vault}
+        sessionAttachedFiles={sessionAttachedFiles}
+        selectedFileName={selectedFileName}
+        onSelectInputFile={onSelectInputFile}
+        onOpenAttachedInCanvas={openAttachedInCanvas}
+      />
     </section>
   );
 };

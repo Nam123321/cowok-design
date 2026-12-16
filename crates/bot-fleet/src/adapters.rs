@@ -725,7 +725,7 @@ pub const BYOS_ONE_CLICK_SPECS: &[ByosOneClickSetupSpec] = &[
         manual_windows_cmd: "irm https://antigravity.google/cli/install.ps1 | iex",
         official_docs_url: "https://antigravity.google",
         probe_args: &["models"],
-        login_args: &["--output-format", "json", "-p=/usage"],
+        login_args: &["login"],
         login_binary: None,
         requires_terminal_tui: false,
         default_isolation_mode: crate::ProfileIsolationMode::IsolatedHome,

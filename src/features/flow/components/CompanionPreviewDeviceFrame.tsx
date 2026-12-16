@@ -192,23 +192,35 @@ const PreviewCommentPinsLayer: React.FC<{
   </>
 );
 
+const PREVIEW_ZOOM_MIN = 0.25;
+const PREVIEW_ZOOM_MAX = 2.0;
+const FIT_MIN_SCALE = 0.22;
+const WHEEL_ZOOM_SENSITIVITY = 0.0025;
+const ZOOM_PRECISION = 100;
+
+function clampZoomValue(value: number): number {
+  return Math.round(Math.max(PREVIEW_ZOOM_MIN, Math.min(PREVIEW_ZOOM_MAX, value)) * ZOOM_PRECISION) / ZOOM_PRECISION;
+}
+
 function buildPreviewFrameStyle(opts: {
   isSlideStage: boolean;
   isPan100: boolean;
+  isCustomZoom?: boolean;
   viewportPreset: ViewportPreset | "desktop" | "tablet" | "mobile";
   aspectRatio: "auto" | "16-9" | "16-10";
   slideScale: number;
 }): React.CSSProperties & { "--slide-scale": string; "--slide-w": string; "--slide-h": string } {
-  const { isSlideStage, isPan100, viewportPreset, aspectRatio, slideScale } = opts;
+  const { isSlideStage, isPan100, isCustomZoom, viewportPreset, aspectRatio, slideScale } = opts;
+  const expandForCustomZoom = !isSlideStage && Boolean(isCustomZoom);
   const width = isSlideStage
     ? (isPan100 ? `${SLIDE_STAGE_BASE_WIDTH_PX}px` : "100%")
-    : VIEWPORT_WIDTHS[normalizeViewportPreset(viewportPreset)];
+    : (expandForCustomZoom ? "100%" : VIEWPORT_WIDTHS[normalizeViewportPreset(viewportPreset)]);
   const minWidth = isSlideStage
     ? (isPan100 ? `${SLIDE_STAGE_BASE_WIDTH_PX}px` : "0px")
     : undefined;
   const maxWidth = isSlideStage
     ? (isPan100 ? "none" : `${SLIDE_STAGE_BASE_WIDTH_PX}px`)
-    : `${LEGACY_DEVICE_FRAME_MAX_WIDTH_PX}px`;
+    : (expandForCustomZoom ? "none" : `${LEGACY_DEVICE_FRAME_MAX_WIDTH_PX}px`);
   const dims = SLIDE_ASPECT_DIMENSIONS[aspectRatio];
 
   return {
@@ -250,6 +262,88 @@ function useStageAreaMeasurement(ref: React.RefObject<HTMLDivElement | null>) {
   return size;
 }
 
+function resolveEffectiveScaledViewport(opts: {
+  isSlideStage: boolean;
+  zoomMode: "fit" | "pan-100";
+  previewZoom?: number | "fit";
+  stageAreaSize: { width: number; height: number } | null;
+  logicalDims: { w: number; h: number };
+}): {
+  fitScale: number;
+  isCustomZoom: boolean;
+  scaledViewport: { logicalWidth: number; logicalHeight: number; scale: number } | null;
+} {
+  const { isSlideStage, zoomMode, previewZoom, stageAreaSize, logicalDims } = opts;
+  const fitScale = !isSlideStage && stageAreaSize && stageAreaSize.width > 0 && stageAreaSize.width < logicalDims.w
+    ? Math.max(FIT_MIN_SCALE, stageAreaSize.width / logicalDims.w)
+    : 1;
+  const isCustomZoom = !isSlideStage && typeof previewZoom === "number";
+  const effectiveScale = isCustomZoom ? clampZoomValue(previewZoom) : fitScale;
+  const shouldScale = !isSlideStage && (isCustomZoom || (zoomMode !== "pan-100" && Boolean(stageAreaSize && stageAreaSize.width > 0 && stageAreaSize.width < logicalDims.w)));
+  const scaledViewport = shouldScale
+    ? {
+        logicalWidth: logicalDims.w,
+        logicalHeight: Math.max(logicalDims.h, stageAreaSize ? Math.round(stageAreaSize.height / effectiveScale) : logicalDims.h),
+        scale: effectiveScale,
+      }
+    : null;
+  return { fitScale, isCustomZoom, scaledViewport };
+}
+
+function usePreviewZoomGestures(
+  stageAreaRef: React.RefObject<HTMLDivElement | null>,
+  enabled: boolean,
+  previewZoom: number | "fit" | undefined,
+  fitScale: number,
+  onSetPreviewZoom?: (next: number | "fit") => void
+) {
+  const zoomStateRef = useRef({ previewZoom, fitScale, onSetPreviewZoom });
+  zoomStateRef.current = { previewZoom, fitScale, onSetPreviewZoom };
+
+  useEffect(() => {
+    const el = stageAreaRef.current;
+    if (!el || !enabled || !onSetPreviewZoom) return undefined;
+    let gestureBase = typeof zoomStateRef.current.previewZoom === "number" ? zoomStateRef.current.previewZoom : zoomStateRef.current.fitScale;
+
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const { previewZoom: cur, fitScale: fit, onSetPreviewZoom: applyZoom } = zoomStateRef.current;
+      const base = typeof cur === "number" ? cur : fit;
+      applyZoom?.(clampZoomValue(base - e.deltaY * WHEEL_ZOOM_SENSITIVITY));
+    };
+
+    const onGestureStart = (e: Event) => {
+      e.preventDefault();
+      const { previewZoom: cur, fitScale: fit } = zoomStateRef.current;
+      gestureBase = typeof cur === "number" ? cur : fit;
+    };
+
+    const onGestureChange = (e: Event) => {
+      e.preventDefault();
+      const scaleProp = (e as { scale?: number }).scale;
+      if (typeof scaleProp === "number" && Number.isFinite(scaleProp)) {
+        zoomStateRef.current.onSetPreviewZoom?.(clampZoomValue(gestureBase * scaleProp));
+      }
+    };
+
+    const onGestureEnd = (e: Event) => {
+      e.preventDefault();
+    };
+
+    el.addEventListener("wheel", onWheel, { passive: false });
+    el.addEventListener("gesturestart", onGestureStart, { passive: false });
+    el.addEventListener("gesturechange", onGestureChange, { passive: false });
+    el.addEventListener("gestureend", onGestureEnd, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("gesturestart", onGestureStart);
+      el.removeEventListener("gesturechange", onGestureChange);
+      el.removeEventListener("gestureend", onGestureEnd);
+    };
+  }, [stageAreaRef, enabled, onSetPreviewZoom]);
+}
+
 function buildDeviceStatusLabel(opts: {
   isSlideStage: boolean;
   scaledViewport: { logicalWidth: number; logicalHeight: number; scale: number } | null;
@@ -270,6 +364,7 @@ function buildDeviceStatusLabel(opts: {
 export const PreviewDeviceFrame: React.FC<{
   routeBadge: string; viewportPreset: ViewportPreset | "desktop" | "tablet" | "mobile"; structureLens: "userflow" | "slide-cms";
   zoomMode: "fit" | "pan-100"; slideScale: number;
+  previewZoom?: number | "fit"; fitScaleRef?: React.MutableRefObject<number>; onSetPreviewZoom?: (next: number | "fit") => void;
   activeSubState: FixtureVariant; aspectRatio: "auto" | "16-9" | "16-10";
   isPortVerified: boolean; protocolError?: string | null; wrappedSrcDoc: string; iframeRef: React.RefObject<HTMLIFrameElement | null>;
   onLoad: () => void; pointerMode: "interact" | "click-dom" | "drag-box";
@@ -292,11 +387,14 @@ export const PreviewDeviceFrame: React.FC<{
   const stageAreaSize = useStageAreaMeasurement(stageAreaRef);
   const normalizedPreset = normalizeViewportPreset(p.viewportPreset);
   const logicalDims = LOGICAL_VIEWPORT_DIMS[normalizedPreset];
-  const scaledViewport = !isSlideStage && p.zoomMode !== "pan-100" && stageAreaSize && stageAreaSize.width > 0 && stageAreaSize.width < logicalDims.w
-    ? { logicalWidth: logicalDims.w, logicalHeight: Math.max(logicalDims.h, Math.round(stageAreaSize.height / (stageAreaSize.width / logicalDims.w))), scale: Math.max(0.22, stageAreaSize.width / logicalDims.w) }
-    : null;
+  const { fitScale, isCustomZoom, scaledViewport } = resolveEffectiveScaledViewport({
+    isSlideStage, zoomMode: p.zoomMode, previewZoom: p.previewZoom, stageAreaSize, logicalDims,
+  });
+  if (p.fitScaleRef) p.fitScaleRef.current = fitScale;
+  usePreviewZoomGestures(stageAreaRef, !isSlideStage, p.previewZoom, fitScale, p.onSetPreviewZoom);
+
   const pillLabel = buildDeviceStatusLabel({ isSlideStage, scaledViewport, aspectRatio: p.aspectRatio, activeSubState: p.activeSubState, normalizedPreset, isPortVerified: p.isPortVerified, slideScale: p.slideScale, formatNumber });
-  const frameStyle = buildPreviewFrameStyle({ isSlideStage, isPan100: isSlideStage && p.zoomMode === "pan-100", viewportPreset: p.viewportPreset, aspectRatio: p.aspectRatio, slideScale: p.slideScale });
+  const frameStyle = buildPreviewFrameStyle({ isSlideStage, isPan100: isSlideStage && p.zoomMode === "pan-100", isCustomZoom, viewportPreset: p.viewportPreset, aspectRatio: p.aspectRatio, slideScale: p.slideScale });
   const previewScale = scaledViewport?.scale ?? 1;
   const overlayElementRects = React.useMemo(() => {
     if (previewScale === 1) return p.elementRects;
@@ -313,18 +411,31 @@ export const PreviewDeviceFrame: React.FC<{
     return out;
   }, [p.elementRects, previewScale]);
 
+  const stageInnerContent = (
+    <>
+      <PreviewIframeLayer title={t("canvas.sandboxIframeTitle", "Sandboxed Live HTML Preview")} isSlideStage={isSlideStage} scaledViewport={scaledViewport} poolSlots={p.poolSlots} activeSlotId={p.activeSlotId} wrappedSrcDoc={p.wrappedSrcDoc} iframeRef={p.iframeRef} onLoad={p.onLoad} onSlotLoad={p.onSlotLoad} />
+      <PreviewCommentPinsLayer visiblePins={p.visiblePins} elementRects={overlayElementRects} onOpenComments={p.onOpenComments} />
+      {(p.pointerMode === "click-dom" || p.pointerMode === "drag-box") && <MarqueeSelectionOverlay nodeLabel={p.routeBadge} elementRects={overlayElementRects} onRegionClick={p.onRegionClick} onSpatialTargetSelect={p.onSpatialTargetSelect} />}
+    </>
+  );
+
   return (
     <div className="live-html-frame" data-quotable="true" data-project-preview="true" data-slide-stage={isSlideStage ? "true" : undefined} data-aspect={isSlideStage ? p.aspectRatio : undefined} data-zoom-mode={isSlideStage ? p.zoomMode : undefined} style={frameStyle}>
       <span data-testid="bridge-status-pill" aria-label={pillLabel} style={{ position: "absolute", width: "1px", height: "1px", padding: 0, margin: "-1px", overflow: "hidden", clip: "rect(0, 0, 0, 0)", whiteSpace: "nowrap", border: 0 }}>{pillLabel}</span>
       {p.protocolError && <div role="alert" data-testid="deck-protocol-error-banner" style={{ padding: "6px 12px", backgroundColor: "var(--state-danger)", color: "var(--text-on-action)", fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD }}>{p.protocolError}</div>}
-      <div ref={stageAreaRef} style={{ position: "relative", flex: 1, width: "100%", height: "100%", overflow: "hidden", minHeight: isSlideStage ? `${SLIDE_STAGE_MIN_HEIGHT_PX}px` : `${DEFAULT_FRAME_MIN_HEIGHT_PX}px` }}>
+      <div ref={stageAreaRef} style={{ position: "relative", flex: 1, width: "100%", height: "100%", overflow: !isSlideStage && isCustomZoom ? "auto" : "hidden", minHeight: isSlideStage ? `${SLIDE_STAGE_MIN_HEIGHT_PX}px` : `${DEFAULT_FRAME_MIN_HEIGHT_PX}px` }}>
         {p.isLive3dActive && p.live3dFrameNode ? (
           p.live3dFrameNode
+        ) : scaledViewport ? (
+          <>
+            <div data-testid="html-preview-zoom-sizer" style={{ position: "relative", width: `${Math.round(scaledViewport.logicalWidth * scaledViewport.scale)}px`, height: `${Math.round(scaledViewport.logicalHeight * scaledViewport.scale)}px`, minWidth: "100%", minHeight: "100%", flexShrink: 0 }}>
+              {stageInnerContent}
+            </div>
+            {stageAreaSize && React.isValidElement<{ stageWidth?: number; stageHeight?: number }>(p.spatialOverlayNode) ? React.cloneElement(p.spatialOverlayNode, { stageWidth: stageAreaSize.width, stageHeight: stageAreaSize.height }) : p.spatialOverlayNode}
+          </>
         ) : (
           <>
-            <PreviewIframeLayer title={t("canvas.sandboxIframeTitle", "Sandboxed Live HTML Preview")} isSlideStage={isSlideStage} scaledViewport={scaledViewport} poolSlots={p.poolSlots} activeSlotId={p.activeSlotId} wrappedSrcDoc={p.wrappedSrcDoc} iframeRef={p.iframeRef} onLoad={p.onLoad} onSlotLoad={p.onSlotLoad} />
-            <PreviewCommentPinsLayer visiblePins={p.visiblePins} elementRects={overlayElementRects} onOpenComments={p.onOpenComments} />
-            {(p.pointerMode === "click-dom" || p.pointerMode === "drag-box") && <MarqueeSelectionOverlay nodeLabel={p.routeBadge} elementRects={overlayElementRects} onRegionClick={p.onRegionClick} onSpatialTargetSelect={p.onSpatialTargetSelect} />}
+            {stageInnerContent}
             {stageAreaSize && React.isValidElement<{ stageWidth?: number; stageHeight?: number }>(p.spatialOverlayNode) ? React.cloneElement(p.spatialOverlayNode, { stageWidth: stageAreaSize.width, stageHeight: stageAreaSize.height }) : p.spatialOverlayNode}
           </>
         )}

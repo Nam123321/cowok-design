@@ -485,7 +485,11 @@
     "appShellPageOnlyTooltip": "Previewing isolated page (Click to wrap in shared App Shell)",
     "appShellPortalLabel": "Application",
     "appShellNextPrefix": "Go to",
-    "appShellModalFrom": "Opened over"
+    "appShellModalFrom": "Opened over",
+    "zoomFitShort": "Fit",
+    "zoomOutTooltip": "Zoom out HTML preview",
+    "zoomResetTooltip": "Reset zoom to fit container",
+    "zoomInTooltip": "Zoom in HTML preview"
   },
   "settings": {
     "title": "System Settings & Preferences",
@@ -3357,7 +3361,10 @@
     "editBtnTooltip": "Rename account",
     "disconnectBtnTooltip": "Disconnect account",
     "confirmDisconnectTooltip": "Confirm disconnect",
-    "manageAccountsTooltip": "Add or manage accounts"
+    "manageAccountsTooltip": "Add or manage accounts",
+    "profileKeyOptionalPlaceholder": "Profile key (optional, auto-created)",
+    "oauthWaitingHint": "Waiting for browser sign-in — your account will connect automatically once approved.",
+    "reopenBrowserBtn": "Reopen browser"
   },
   "decision": {
     "groupTitle": "3. AI Decision Engine",
@@ -4553,6 +4560,10 @@
     "openInCanvasTooltip": "Open in Canvas",
     "deleteFileTooltip": "Delete file",
     "savedToVaultToast": "Saved {{count}} file(s) to project vault.",
-    "deletedFileToast": "Deleted file from project vault."
+    "deletedFileToast": "Deleted file from project vault.",
+    "previewInDetailTooltip": "Inspect document details",
+    "saveFailed": "Failed to save document.",
+    "fileReadFallbackHint": "Document is not yet stored in the project vault or has no preview content.",
+    "backToList": "Back to list"
   }
 }

@@ -130,6 +130,16 @@ function useSlideDeckSelection() {
   return { slides, setSlides, activeSlideUid, setActiveSlideUid, activeSlideIndex, setActiveSlideIndex };
 }
 
+const PREVIEW_ZOOM_MIN = 0.25;
+const PREVIEW_ZOOM_MAX = 2.0;
+const PREVIEW_ZOOM_STEP = 0.15;
+const PREVIEW_ZOOM_PRECISION = 100;
+
+export function clampPreviewZoom(value: number): number {
+  const clamped = Math.max(PREVIEW_ZOOM_MIN, Math.min(PREVIEW_ZOOM_MAX, value));
+  return Math.round(clamped * PREVIEW_ZOOM_PRECISION) / PREVIEW_ZOOM_PRECISION;
+}
+
 export function useDualPaneViewportState(
   activeTab: CanvasTabItem,
   sessionKey?: string,
@@ -145,12 +155,27 @@ export function useDualPaneViewportState(
   const [viewportPreset, setViewportPreset] = useState<ViewportPreset>("desktop-1440");
   const [aspectRatio, setAspectRatio] = useState<"auto" | "16-9" | "16-10">(structureLens === "slide-cms" ? "16-9" : "auto");
   const [zoomMode, setZoomMode] = useState<"fit" | "pan-100">("fit");
+  const [previewZoom, setPreviewZoomState] = useState<number | "fit">("fit");
+  const fitScaleRef = useRef<number>(1);
   const [isPresenting, setIsPresenting] = useState(false);
   const [highlightedRegionId, setHighlightedRegionId] = useState<string>("");
   const [isCmsDrawerOpen, setIsCmsDrawerOpen] = useState<boolean>(false);
   const [activeSubState, setActiveSubState] = useState<FixtureVariant>("DEFAULT");
   const slideDeck = useSlideDeckSelection();
   const editor = useEditorBufferState();
+
+  const setPreviewZoom = useCallback((next: number | "fit") => {
+    setPreviewZoomState(next === "fit" ? "fit" : clampPreviewZoom(next));
+  }, []);
+  const zoomInPreview = useCallback(() => {
+    setPreviewZoomState((prev) => clampPreviewZoom((prev === "fit" ? fitScaleRef.current : prev) + PREVIEW_ZOOM_STEP));
+  }, []);
+  const zoomOutPreview = useCallback(() => {
+    setPreviewZoomState((prev) => clampPreviewZoom((prev === "fit" ? fitScaleRef.current : prev) - PREVIEW_ZOOM_STEP));
+  }, []);
+  const resetPreviewZoom = useCallback(() => {
+    setPreviewZoomState("fit");
+  }, []);
 
   useSlideStudioLifecycle({ structureLens, isSlideStudioActive: structureLens === "slide-cms" && activeTab.format === "slide-cms", setAspectRatio, setIsPresenting });
   useInspectHotkeyShortcut(setPointerMode);
@@ -160,7 +185,9 @@ export function useDualPaneViewportState(
     structureLens, setStructureLens, leftPanePercent, setLeftPanePercent,
     isDraggingInternalSplit, setIsDraggingInternalSplit, isLeftStructureHidden, setIsLeftStructureHidden,
     isRightPreviewHidden, setIsRightPreviewHidden, pointerMode, setPointerMode,
-    viewportPreset, setViewportPreset, aspectRatio, setAspectRatio, zoomMode, setZoomMode, isPresenting, setIsPresenting,
+    viewportPreset, setViewportPreset, aspectRatio, setAspectRatio, zoomMode, setZoomMode,
+    previewZoom, setPreviewZoom, zoomInPreview, zoomOutPreview, resetPreviewZoom, fitScaleRef,
+    isPresenting, setIsPresenting,
     highlightedRegionId, setHighlightedRegionId, isCmsDrawerOpen, setIsCmsDrawerOpen,
     activeSubState, setActiveSubState, ...slideDeck, ...editor,
   };

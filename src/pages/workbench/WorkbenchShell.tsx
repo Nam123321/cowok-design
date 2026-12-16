@@ -505,6 +505,16 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const settingsUrl = useSettingsUrlSync(settings);
   const overlays = useWorkbenchDrawerOverlays(proj.resolvedProjectId, shell.activeTabId, shell.activeSession?.id);
   const [isOverviewOpen, setIsOverviewOpen] = React.useState(false);
+  const [overviewInitialFocus, setOverviewInitialFocus] = React.useState<"overview" | "specs" | null>(null);
+  React.useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onOpenSpecs = () => {
+      setOverviewInitialFocus("specs");
+      setIsOverviewOpen(true);
+    };
+    window.addEventListener("cowok:open-hidden-specs", onOpenSpecs);
+    return () => window.removeEventListener("cowok:open-hidden-specs", onOpenSpecs);
+  }, []);
   const effectiveOverviewCount = useOverviewInputsCount(proj.resolvedProjectId, shell.attachments.attachmentChips);
   const activeTabKind = resolveStageTabKind(shell.activeTabId, shell.state.activeFormatTab);
   const activeTabTitle = resolveStageTabTitle(shell.activeTabId, shell.state.activeFormatTab);
@@ -519,7 +529,10 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         themeMode={settings.themeMode}
         onOpenSupportDrawer={overlays.openSupport}
         isSessionOverviewOpen={isOverviewOpen}
-        onToggleSessionOverview={() => setIsOverviewOpen((v) => !v)}
+        onToggleSessionOverview={() => {
+          setOverviewInitialFocus("overview");
+          setIsOverviewOpen((v) => !v);
+        }}
         overviewCount={effectiveOverviewCount}
         stageToolbarSlot={
           <ContextualStageToolbar
@@ -539,12 +552,13 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       <WorkbenchOverlayDrawers overlays={overlays} resolvedProjectId={proj.resolvedProjectId} activeProjectId={proj.activeProjectId} activeTabTitle={activeTabTitle} activeTabKind={activeTabKind} locale={settings.currentLocale} />
       <SessionOverviewPanel
         isOpen={isOverviewOpen}
-        onClose={() => setIsOverviewOpen(false)}
+        onClose={() => { setIsOverviewOpen(false); setOverviewInitialFocus(null); }}
         projectId={proj.resolvedProjectId}
         activeSessionId={shell.activeSession?.id}
         attachmentChips={shell.attachments.attachmentChips}
         attachmentSnippets={shell.attachments.attachmentSnippets}
         activeTournamentRunCount={overlays.tournamentRunCount}
+        initialFocus={overviewInitialFocus}
       />
     </div>
   );

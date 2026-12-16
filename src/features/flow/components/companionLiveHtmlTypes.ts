@@ -53,6 +53,12 @@ export interface CompanionLiveHtmlRightPaneProps {
   onSetAspectRatio: (ar: "auto" | "16-9" | "16-10") => void;
   zoomMode?: "fit" | "pan-100";
   onSetZoomMode?: (mode: "fit" | "pan-100") => void;
+  previewZoom?: number | "fit";
+  onSetPreviewZoom?: (next: number | "fit") => void;
+  onZoomInPreview?: () => void;
+  onZoomOutPreview?: () => void;
+  onResetPreviewZoom?: () => void;
+  fitScaleRef?: React.MutableRefObject<number>;
   isPresenting: boolean;
   onTogglePresenting: () => void;
   isLeftStructureHidden: boolean;

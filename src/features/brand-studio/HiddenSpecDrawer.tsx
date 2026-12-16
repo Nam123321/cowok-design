@@ -118,7 +118,7 @@ const FeContractActionsRow: React.FC<{
   );
 };
 
-const FeDataContractTabView: React.FC<{
+export const FeDataContractTabView: React.FC<{
   draft: FeDataContractDraft | null;
   draftTsSource: string;
   diskPath: string;
@@ -244,7 +244,7 @@ const PROVENANCE_BADGE_MAP: Readonly<Record<NonNullable<FriendlySpecLine["proven
   MISSING: { key: "specQc.provenanceMissing", fb: "Còn thiếu", color: "var(--state-warning)", bg: "var(--state-warning-soft)" },
 };
 
-const FriendlySpecReader: React.FC<{
+export const FriendlySpecReader: React.FC<{
   markdown: string;
   specTitle: string;
   onSwitchToEdit: () => void;

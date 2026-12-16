@@ -324,7 +324,11 @@ pub(crate) fn check_passive_auth_in_home(provider_id: &str, home: &Path, check_e
     let subpaths: &[&str] = match provider_id {
         "claude" => &[".claude/.credentials.json", ".claude.json"],
         "codex" => &[".codex/auth.json"],
-        "agy" => &[".gemini/oauth_creds.json", ".gemini/google_accounts.json"],
+        "agy" => &[
+            ".gemini/antigravity-cli/antigravity-oauth-token",
+            ".gemini/oauth_creds.json",
+            ".gemini/google_accounts.json",
+        ],
         "github-copilot" => &[".config/github-copilot/hosts.json", ".config/gh/hosts.yml"],
         "opencode" => &[
             ".local/share/opencode/auth.json",
@@ -1120,23 +1124,43 @@ pub async fn run_byos_setup_for_principal(
             .connection()
             .map_err(|e| byos_harness_err(e, "conn", &req_id_owned))?;
 
-        // Resolve canonical profile_key when registering account if default already exists for isolated providers.
         let existing_for_provider =
             load_byos_accounts_for_tenant_sync(&conn, &tenant_id, Some(&provider_id)).map_err(
                 |e| byos_harness_err(map_sqlite_error(e, "load_byos"), "load_byos", &req_id_owned),
             )?;
-        let effective_profile_key = if action == "register_account"
-            && req.profile_key.is_none()
-            && existing_for_provider.is_empty()
-        {
-            "default".to_string()
+        let label_provider = if provider_id == "github-copilot" {
+            "copilot"
         } else {
-            requested_profile_key.clone()
+            &provider_id
         };
-
         let home_dir = std::env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/tmp"));
+        let default_detected_email = if existing_for_provider.is_empty() {
+            crate::routes::doctor_usage::extract_cli_account_label(label_provider)
+        } else {
+            None
+        };
+        let default_already_authed = check_passive_auth_in_home(&provider_id, &home_dir, true);
+        let default_has_distinct_existing_email = match (&default_detected_email, &custom_label) {
+            (Some(existing_email), Some(lbl)) => {
+                existing_email.contains('@') && !lbl.eq_ignore_ascii_case(existing_email)
+            }
+            (Some(existing_email), None) => existing_email.contains('@'),
+            _ => false,
+        };
+        let should_isolate_new_account = !existing_for_provider.is_empty()
+            || (default_already_authed && default_has_distinct_existing_email);
+
+        let effective_profile_key = if action == "register_account" && req.profile_key.is_none() {
+            if should_isolate_new_account {
+                ensure_unique_isolated_profile_key(&requested_profile_key, &existing_for_provider)
+            } else {
+                "default".to_string()
+            }
+        } else {
+            requested_profile_key.clone()
+        };
 
         let mut bin_opt = resolve_byos_flagship_binary(one_click_spec);
         let mut action_note: Option<String> = None;
@@ -1341,8 +1365,18 @@ pub async fn run_byos_setup_for_principal(
                     .optional()?
                 };
                 if let Some((eid, prev_label)) = existing_row {
-                    let desired = if custom_label.is_some() || detected_label.is_some() {
-                        label.clone()
+                    let desired = if let Some(ref lbl) = custom_label {
+                        lbl.clone()
+                    } else if let Some(ref detected) = detected_label {
+                        if action == "detect"
+                            && detected.contains('@')
+                            && !prev_label.is_empty()
+                            && !prev_label.contains('@')
+                        {
+                            format!("{prev_label} ({detected})")
+                        } else {
+                            label.clone()
+                        }
                     } else {
                         prev_label.clone()
                     };
@@ -2003,4 +2037,64 @@ pub async fn delete_byos_account_for_principal(
         accounts,
         message: "Đã ngắt kết nối tài khoản BYOS.".to_string(),
     })
+}
+
+fn ensure_unique_isolated_profile_key(requested: &str, existing: &[ByosAccountDto]) -> String {
+    let base = if requested.is_empty() || requested == "default" {
+        "account"
+    } else {
+        requested
+    };
+    if !existing.iter().any(|a| a.profile_key == base) {
+        return base.to_string();
+    }
+    for idx in 2..=99 {
+        let candidate = format!("{base}-{idx}");
+        if !existing.iter().any(|a| a.profile_key == candidate) {
+            return candidate;
+        }
+    }
+    format!("{base}-{}", &Uuid::new_v4().simple().to_string()[..6])
+}
+
+#[cfg(test)]
+mod agy_byos_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn detects_antigravity_oauth_token_file_in_isolated_or_default_home() {
+        let dir = tempdir().expect("tempdir");
+        assert!(!check_passive_auth_in_home("agy", dir.path(), false));
+        let token_path = dir
+            .path()
+            .join(".gemini/antigravity-cli/antigravity-oauth-token");
+        fs::create_dir_all(token_path.parent().unwrap()).expect("mkdir");
+        fs::write(&token_path, "{\"token\":\"valid\"}").expect("write");
+        assert!(check_passive_auth_in_home("agy", dir.path(), false));
+    }
+
+    #[test]
+    fn ensures_unique_isolated_profile_key_never_collides_with_default_or_existing() {
+        let existing = vec![ByosAccountDto {
+            id: "1".to_string(),
+            provider_id: "agy".to_string(),
+            account_label: "sub account".to_string(),
+            profile_key: "sub-account".to_string(),
+            profile_isolation_mode: "ISOLATED_HOME".to_string(),
+            auth_method: "cli_oauth".to_string(),
+            is_active: true,
+            switch_policy: "manual_only".to_string(),
+            cooldown_until: None,
+            last_error_code: None,
+        }];
+        assert_eq!(
+            ensure_unique_isolated_profile_key("default", &[]),
+            "account"
+        );
+        assert_eq!(
+            ensure_unique_isolated_profile_key("sub-account", &existing),
+            "sub-account-2"
+        );
+    }
 }

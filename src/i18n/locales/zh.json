@@ -485,7 +485,11 @@
     "appShellPageOnlyTooltip": "正在单独页面中预览（点击包裹到应用框架）",
     "appShellPortalLabel": "应用",
     "appShellNextPrefix": "前往",
-    "appShellModalFrom": "覆盖于"
+    "appShellModalFrom": "覆盖于",
+    "zoomFitShort": "适应",
+    "zoomOutTooltip": "缩小 HTML 预览",
+    "zoomResetTooltip": "重置缩放至适应窗口",
+    "zoomInTooltip": "放大 HTML 预览"
   },
   "settings": {
     "title": "系统设置与偏好",
@@ -3357,7 +3361,10 @@
     "editBtnTooltip": "重命名账号",
     "disconnectBtnTooltip": "断开账号连接",
     "confirmDisconnectTooltip": "确认断开连接",
-    "manageAccountsTooltip": "添加或管理账号"
+    "manageAccountsTooltip": "添加或管理账号",
+    "profileKeyOptionalPlaceholder": "配置文件键（可选，留空自动生成）",
+    "oauthWaitingHint": "正在等待浏览器登录验证 — 授权完成后将自动连接。",
+    "reopenBrowserBtn": "重新打开浏览器"
   },
   "decision": {
     "groupTitle": "3. AI 决策仲裁引擎 (Decision Engine)",
@@ -4553,6 +4560,10 @@
     "openInCanvasTooltip": "在画布中打开",
     "deleteFileTooltip": "删除文件",
     "savedToVaultToast": "已将 {{count}} 个文件保存至项目文件库。",
-    "deletedFileToast": "已从项目文件库中删除文件。"
+    "deletedFileToast": "已从项目文件库中删除文件。",
+    "previewInDetailTooltip": "查看文档详情",
+    "saveFailed": "无法保存文档。",
+    "fileReadFallbackHint": "文档尚未保存在项目仓库中，或暂无预览内容。",
+    "backToList": "返回列表"
   }
 }

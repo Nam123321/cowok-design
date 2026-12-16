@@ -36,8 +36,8 @@ export function buildIsolatedTerminalLoginCommand(
   }
   if (providerId === "agy") {
     return cleanKey !== "default"
-      ? `HOME=~/.cowok-design/byos-profiles/agy/${cleanKey} agy`
-      : "agy";
+      ? `HOME=~/.cowok-design/byos-profiles/agy/${cleanKey} agy login`
+      : "agy login";
   }
   if (providerId === "opencode") {
     return "opencode auth login";

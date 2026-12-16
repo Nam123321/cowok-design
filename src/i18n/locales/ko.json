@@ -485,7 +485,11 @@
     "appShellPageOnlyTooltip": "페이지 단독 미리보기 중 (앱 셸 프레임으로 감싸기)",
     "appShellPortalLabel": "앱",
     "appShellNextPrefix": "이동",
-    "appShellModalFrom": "상위 화면"
+    "appShellModalFrom": "상위 화면",
+    "zoomFitShort": "맞춤",
+    "zoomOutTooltip": "HTML 미리보기 축소",
+    "zoomResetTooltip": "창 크기에 맞게 확대/축소 초기화",
+    "zoomInTooltip": "HTML 미리보기 확대"
   },
   "settings": {
     "title": "시스템 설정 및 환경설정",
@@ -3357,7 +3361,10 @@
     "editBtnTooltip": "계정 이름 변경",
     "disconnectBtnTooltip": "계정 연결 해제",
     "confirmDisconnectTooltip": "연결 해제 확인",
-    "manageAccountsTooltip": "계정 추가 또는 관리"
+    "manageAccountsTooltip": "계정 추가 또는 관리",
+    "profileKeyOptionalPlaceholder": "프로필 키(선택 사항, 자동 생성)",
+    "oauthWaitingHint": "브라우저 로그인 대기 중 — 인증을 완료하면 자동으로 연결됩니다.",
+    "reopenBrowserBtn": "브라우저 다시 열기"
   },
   "decision": {
     "groupTitle": "3. AI 의사결정 엔진 (Decision Engine)",
@@ -4553,6 +4560,10 @@
     "openInCanvasTooltip": "캔버스에서 열기",
     "deleteFileTooltip": "파일 삭제",
     "savedToVaultToast": "프로젝트 보관함에 {{count}}개 파일을 저장했습니다.",
-    "deletedFileToast": "프로젝트 보관함에서 파일을 삭제했습니다."
+    "deletedFileToast": "프로젝트 보관함에서 파일을 삭제했습니다.",
+    "previewInDetailTooltip": "문서 상세 보기",
+    "saveFailed": "문서를 저장하지 못했습니다.",
+    "fileReadFallbackHint": "문서가 아직 프로젝트 보관함에 저장되지 않았거나 미리보기 내용이 없습니다.",
+    "backToList": "목록으로"
   }
 }

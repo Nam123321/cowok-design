@@ -81,9 +81,9 @@ describe("Batch 1 Toolbar, Gallery & Edit Studio 3-Tier Architecture", () => {
 
       fireEvent.click(screen.getByTestId("nav-stage-more-btn"));
       expect(screen.queryByTestId("nav-tournament-btn")).toBeNull();
+      expect(screen.queryByTestId("nav-hidden-specs-btn")).toBeNull();
       expect(screen.getByTestId("nav-certification-btn")).toBeTruthy();
-      fireEvent.click(screen.getByTestId("nav-hidden-specs-btn"));
-      expect(onOpenHiddenSpecs).toHaveBeenCalledTimes(1);
+      expect(onOpenHiddenSpecs).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener("cowok:open-export-bundle", onOpenBundle);
       window.removeEventListener("cowok:open-hidden-specs", onOpenHiddenSpecs);

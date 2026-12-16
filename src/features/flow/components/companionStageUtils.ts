@@ -164,6 +164,7 @@ export function buildLiveRightPaneProps(opts: {
     pointerMode: vp.pointerMode, isInlineCodeOpen: vp.isInlineCodeOpen, dirtyBuffer: vp.dirtyBuffer,
     showDirtyGuardPrompt: vp.showDirtyGuardPrompt, inlineCodeText: vp.htmlCodeText, viewportPreset: vp.viewportPreset,
     aspectRatio: vp.aspectRatio, onSetAspectRatio: vp.setAspectRatio, zoomMode: vp.zoomMode, onSetZoomMode: vp.setZoomMode,
+    previewZoom: vp.previewZoom, onSetPreviewZoom: vp.setPreviewZoom, onZoomInPreview: vp.zoomInPreview, onZoomOutPreview: vp.zoomOutPreview, onResetPreviewZoom: vp.resetPreviewZoom, fitScaleRef: vp.fitScaleRef,
     isPresenting: vp.isPresenting, isSampleDataOpen: p.isSampleDataOpen, isWalkthroughActive: p.isWalkthroughActive,
     onToggleWalkthrough: p.onToggleWalkthrough, walkthroughViewMode: p.walkthroughViewMode,
     onSetWalkthroughViewMode: p.onSetWalkthroughViewMode, walkthroughStepLabel: p.walkthroughStepLabel,

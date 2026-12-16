@@ -485,7 +485,11 @@
     "appShellPageOnlyTooltip": "Vista de página aislada (Clic para envolver en App Shell)",
     "appShellPortalLabel": "Aplicación",
     "appShellNextPrefix": "Ir a",
-    "appShellModalFrom": "Sobre"
+    "appShellModalFrom": "Sobre",
+    "zoomFitShort": "Ajustar",
+    "zoomOutTooltip": "Alejar vista previa HTML",
+    "zoomResetTooltip": "Restablecer zoom al ajuste",
+    "zoomInTooltip": "Acercar vista previa HTML"
   },
   "settings": {
     "title": "Configuración y preferencias del sistema",
@@ -3357,7 +3361,10 @@
     "editBtnTooltip": "Renombrar cuenta",
     "disconnectBtnTooltip": "Desconectar cuenta",
     "confirmDisconnectTooltip": "Confirmar desconexión",
-    "manageAccountsTooltip": "Agregar o gestionar cuentas"
+    "manageAccountsTooltip": "Agregar o gestionar cuentas",
+    "profileKeyOptionalPlaceholder": "Clave de perfil (opcional, auto)",
+    "oauthWaitingHint": "Esperando inicio de sesión en el navegador — la cuenta se conectará automáticamente.",
+    "reopenBrowserBtn": "Reabrir navegador"
   },
   "decision": {
     "groupTitle": "3. Motor de Decisión IA (Decision Engine)",
@@ -4553,6 +4560,10 @@
     "openInCanvasTooltip": "Abrir en el Lienzo",
     "deleteFileTooltip": "Eliminar archivo",
     "savedToVaultToast": "Se guardaron {{count}} archivo(s) en el depósito del proyecto.",
-    "deletedFileToast": "Archivo eliminado del depósito del proyecto."
+    "deletedFileToast": "Archivo eliminado del depósito del proyecto.",
+    "previewInDetailTooltip": "Ver detalles del documento",
+    "saveFailed": "No se pudo guardar el documento.",
+    "fileReadFallbackHint": "El documento aún no está en la bóveda del proyecto o no tiene vista previa.",
+    "backToList": "Volver a la lista"
   }
 }

@@ -19,7 +19,6 @@ import { findOrphanNodes } from "../../../features/flow/utils/graph-analysis";
 import { VisualClarificationModal } from "../../../features/sdi/components/VisualClarificationModal";
 import {
   BrandVisualStudioModal,
-  HiddenSpecDrawer,
   useBrandStudioController,
 } from "../../../features/brand-studio";
 import {
@@ -270,7 +269,6 @@ const WorkbenchStageOverlays: React.FC<{
   <>
     <SketchPolishOverlayModals polish={polish} />
     <BrandVisualStudioModal controller={brandStudio} />
-    <HiddenSpecDrawer controller={brandStudio} />
     <FloatingChatOverlay
       visible={Boolean(props.isLeftChatCollapsed)}
       activeTabId={props.activeTabId}
@@ -338,7 +336,8 @@ function buildWorkbenchContexts(opts: {
     stageSkin: opts.polish.stageSkin, cognitivePhase: opts.polish.cognitivePhase, flowClosureSummary: opts.flowClosureSummary,
     onChangeSkin: opts.polish.handleChangeSkin, onSelectPhase: opts.polish.handleSelectPhase,
     onEnterStyleStage: opts.polish.handleEnterConversationalStyle, onApproveV1: opts.polish.handleApproveV1,
-    onOpenBrandStudio: opts.brandStudio.openStudio, onOpenHiddenSpecs: opts.brandStudio.openHiddenSpec,
+    onOpenBrandStudio: opts.brandStudio.openStudio,
+    onOpenHiddenSpecs: () => { if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("cowok:open-hidden-specs")); },
     onOpenComponentGallery: () => opts.setIsComponentGalleryOpen(true),
     onOpenVisualQc: opts.props.onOpenVisualQc, onOpenTournament: opts.props.onOpenTournament,
     onOpenPrepLab: () => opts.setIsPrepLabOpen(true), onQuoteToChat: opts.props.onAddQuoteChip,

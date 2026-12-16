@@ -460,7 +460,7 @@ pub fn format_scoped_login_command(provider_id: &str, profile_key: &str) -> Stri
     let base_cmd = match canon.as_str() {
         "claude" => "claude auth login --claudeai",
         "codex" => "codex login",
-        "agy" => "agy",
+        "agy" => "agy login",
         "github-copilot" => "gh auth login --web",
         "ollama" => "ollama serve",
         _ => canon.as_str(),
@@ -488,7 +488,7 @@ pub fn format_scoped_login_command_for_tenant(
     let base_cmd = match canon.as_str() {
         "claude" => "claude auth login --claudeai",
         "codex" => "codex login",
-        "agy" => "agy",
+        "agy" => "agy login",
         "github-copilot" => "gh auth login --web",
         "ollama" => "ollama serve",
         _ => canon.as_str(),
@@ -595,7 +595,7 @@ mod tests {
         );
         assert_eq!(
             format_scoped_login_command("agy", "work"),
-            "HOME=~/.cowok-design/byos-profiles/agy/work agy"
+            "HOME=~/.cowok-design/byos-profiles/agy/work agy login"
         );
         assert_eq!(
             runtime_profile_env_override(dir.path(), "agy", "work").unwrap(),
