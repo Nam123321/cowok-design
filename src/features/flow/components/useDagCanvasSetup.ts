@@ -1,6 +1,6 @@
 // @story 04.1, 04.4, 05.5
 // @implements AC-04, AC-07, AC-08 (DAG Canvas ViewModel & Substate Hydration Hooks)
-import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { apiFlowSynthesize } from "@/api/flow-synthesize";
 import { useTranslation } from "@/hooks/useTranslation";
 import type { ApplyEdgeCasesResult } from "@/lib/validations/flow-synthesize";
@@ -173,18 +173,40 @@ export function useDagCanvasSetup(props: DagCanvas2DProps, t: ReturnType<typeof 
   const view = useThreeTierCanvasView(state, showEdgeCaseFlows, auxMeta);
   const ix = useDagCanvasInteractions(buildCanvasInteractionConfig({ props, visibleNodes: view.visibleNodes, containerRef, isReadOnly, defaultNewNodeTitle: t("flow.defaultNewNodeTitle", "Màn hình mới"), handleUpdateNodePos, handleUpdateVp }));
   const cursor = resolveCanvasCursor(ix.isPanning, ix.isSpacePressed, Boolean(ix.draggedNode));
-  const orphanNodeIds = new Set(findOrphanNodes(view.visibleNodes.map((n) => ({ id: n.id })), view.visibleTransitions.map((tr) => ({ source: tr.sourceNodeId, target: tr.targetNodeId }))));
+  const orphanNodeIds = useMemo(
+    () =>
+      new Set(
+        findOrphanNodes(
+          view.visibleNodes.map((n) => ({ id: n.id })),
+          view.visibleTransitions.map((tr) => ({ source: tr.sourceNodeId, target: tr.targetNodeId }))
+        )
+      ),
+    [view.visibleNodes, view.visibleTransitions]
+  );
   const activeJobs = coordinator.getActiveJobs();
-  const handleCancelJob = (jobId: string) => {
+  const handleCancelJob = useCallback((jobId: string) => {
     const job = activeJobs.find((j) => j.id === jobId);
     dispatchTransitionToDaemon({ projectId: job?.projectId || activeProjectId, kind: "cancel", jobId, fence: job?.fencingToken ?? 1, coordinator });
-  };
-  const scopedStatus = (nodeId: string) => coordinator.getNodeStatus(nodeId, { projectId: props.projectId, sessionId: props.sessionId });
-  const handleAppliedEdgeCases = (res: ApplyEdgeCasesResult) => {
+  }, [activeJobs, activeProjectId, coordinator]);
+  const scopedStatus = useCallback(
+    (nodeId: string) => coordinator.getNodeStatus(nodeId, { projectId: props.projectId, sessionId: props.sessionId }),
+    [coordinator, props.projectId, props.sessionId]
+  );
+  const onAppliedRef = useRef(props.onAppliedEdgeCases);
+  onAppliedRef.current = props.onAppliedEdgeCases;
+  const handleAppliedEdgeCases = useCallback((res: ApplyEdgeCasesResult) => {
     setSubstateRefreshTick((n) => n + 1);
-    props.onAppliedEdgeCases?.(res);
-  };
-  const lensMeta = useMemo(() => deriveDagLensSignals(view.baseNodes, auxMeta.lastSummary, props), [view.baseNodes, auxMeta.lastSummary, props]);
+    onAppliedRef.current?.(res);
+  }, []);
+  const lensMeta = useMemo(
+    () =>
+      deriveDagLensSignals(view.baseNodes, auxMeta.lastSummary, {
+        targetPersonas: props.targetPersonas,
+        provenanceCounts: props.provenanceCounts,
+        edgeCaseCategoryCounts: props.edgeCaseCategoryCounts,
+      }),
+    [view.baseNodes, auxMeta.lastSummary, props.targetPersonas, props.provenanceCounts, props.edgeCaseCategoryCounts]
+  );
   useAutoFitOnPortalSwitch(`${activeProjectId}::${portalKey}`, view.visibleNodes.length, ix.handleFitView);
   return {
     isReadOnly, coordinator, containerRef, activeProjectId, showEdgeCaseFlows, setShowEdgeCaseFlows,

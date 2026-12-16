@@ -220,7 +220,7 @@ function useMeasuredNodeSize(opts: { cardRef: React.RefObject<HTMLDivElement | n
   return measuredSize;
 }
 
-export const DagNodeCard: React.FC<DagNodeCardProps> = (props) => {
+export const DagNodeCard = React.memo(function DagNodeCard(props: DagNodeCardProps) {
   const { t } = useTranslation();
   const cardRef = useRef<HTMLDivElement>(null);
   const measuredSize = useMeasuredNodeSize({ cardRef, nodeId: props.node.id, nodeWidth: props.nodeWidth, nodeHeight: props.nodeHeight, onMeasureNodeSize: props.onMeasureNodeSize });
@@ -256,4 +256,4 @@ export const DagNodeCard: React.FC<DagNodeCardProps> = (props) => {
       <DagNodePorts node={props.node} nodeWidth={measuredSize.width} nodeHeight={measuredSize.height} readOnly={isReadOnly} onPortMouseDown={props.onPortMouseDown} />
     </div>
   );
-};
+});

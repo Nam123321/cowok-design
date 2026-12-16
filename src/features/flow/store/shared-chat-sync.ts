@@ -172,6 +172,24 @@ class SharedChatSyncStore {
     this.emit(false);
   }
 
+  public appendMessagesBatch(scopeKey: string, msgs: SharedChatMessage[]): void {
+    if (msgs.length === 0) return;
+    const list = this.messagesByScope.get(scopeKey) ?? [];
+    const existingIds = new Set(list.map((item) => item.id));
+    const toAdd: SharedChatMessage[] = [];
+    for (const msg of msgs) {
+      if (existingIds.has(msg.id)) continue;
+      existingIds.add(msg.id);
+      toAdd.push(msg);
+      if (msg.nodeId) {
+        this.clearedScopes.delete(`${scopeKey}::${msg.nodeId}`);
+      }
+    }
+    if (toAdd.length === 0) return;
+    this.messagesByScope.set(scopeKey, [...list, ...toAdd]);
+    this.emit(false);
+  }
+
   public resolveSdiClarification(scopeKey: string, intentId: string, selectedVariantId: string, status: "ready" | "executed"): void {
     const list = this.messagesByScope.get(scopeKey);
     if (!list) return;
