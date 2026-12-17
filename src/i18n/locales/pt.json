@@ -4304,7 +4304,9 @@
       "generating": "Gerando",
       "draft": "Rascunho",
       "confirmed": "Confirmado"
-    }
+    },
+    "synthesizedPreviewNotice": "Pré-visualização sintetizada automaticamente dos dados do projeto (ainda não salva como especificação oficial).",
+    "saveAsV1Btn": "Salvar v1"
   },
   "stageSkin": {
     "switcherLabel": "Selecionar pele OKLCH",

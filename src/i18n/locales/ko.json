@@ -4304,7 +4304,9 @@
       "generating": "생성 중",
       "draft": "초안",
       "confirmed": "확정됨"
-    }
+    },
+    "synthesizedPreviewNotice": "프로젝트 데이터에서 자동 생성된 미리보기(공식 스펙으로 아직 저장되지 않음).",
+    "saveAsV1Btn": "v1 저장"
   },
   "stageSkin": {
     "switcherLabel": "OKLCH 표면 스킨 선택",

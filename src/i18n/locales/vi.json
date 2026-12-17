@@ -4304,7 +4304,9 @@
       "generating": "Đang tạo",
       "draft": "Bản nháp",
       "confirmed": "Đã chốt"
-    }
+    },
+    "synthesizedPreviewNotice": "Bản xem trước tự tổng hợp từ dữ liệu dự án (chưa lưu thành Spec chính thức).",
+    "saveAsV1Btn": "Lưu bản v1"
   },
   "stageSkin": {
     "switcherLabel": "Chọn chất liệu bề mặt OKLCH",

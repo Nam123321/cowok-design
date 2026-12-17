@@ -1125,7 +1125,7 @@ fn sync_project_specs_in_tx(
     Ok(())
 }
 
-fn upsert_hidden_spec_in_tx(
+pub(crate) fn upsert_hidden_spec_in_tx(
     tx: &rusqlite::Transaction<'_>,
     tenant_id: &str,
     project_id: &str,
@@ -1192,7 +1192,7 @@ fn ensure_project_specs_dir_fd(
     Some((specs_dir, specs_fd))
 }
 
-fn mirror_hidden_spec_to_workspace(
+pub(crate) fn mirror_hidden_spec_to_workspace(
     conn: &rusqlite::Connection,
     tenant_id: &str,
     project_id: &str,
@@ -2338,13 +2338,65 @@ pub async fn handle_post_reveal_specs_folder(
     )
 }
 
-fn normalize_hidden_spec_key(key: &str) -> Option<&'static str> {
-    if let Some((canonical, _)) = CANONICAL_HIDDEN_SPECS.iter().find(|(k, _)| *k == key) {
+pub(crate) fn normalize_hidden_spec_key(key: &str) -> Option<&'static str> {
+    let trimmed = key.trim();
+    if let Some((canonical, _)) = CANONICAL_HIDDEN_SPECS.iter().find(|(k, _)| *k == trimmed) {
         return Some(*canonical);
     }
-    domain::CanonicalSpecKey::parse_hidden_key(key.trim())
+    let upper = trimmed
+        .strip_suffix(".md")
+        .or_else(|| trimmed.strip_suffix(".MD"))
+        .unwrap_or(trimmed)
+        .to_ascii_uppercase();
+    match upper.as_str() {
+        "01_PRODUCT_BRIEF" | "PROJECT_CONTEXT" => return Some("01_PRODUCT_BRIEF"),
+        "02_BRAND_IDENTITY" | "BRAND_IDENTITY" => return Some("02_BRAND_IDENTITY"),
+        "03_UX_FLOW" | "BLUEPRINT" => return Some("03_UX_FLOW"),
+        "04_DESIGN_TOKENS" | "DESIGN_TOKENS" => return Some("04_DESIGN_TOKENS"),
+        "05_SCREEN_SPECS" | "SURFACE_SPECS" => return Some("05_SCREEN_SPECS"),
+        "06_DATA_CONTRACT" | "DATA_CONTRACT" => return Some("06_DATA_CONTRACT"),
+        "07_COMPONENT_REGISTRY" | "PATTERN_LIBRARY" => return Some("07_COMPONENT_REGISTRY"),
+        "08_INTERACTION_STATES" | "CRAFT_AND_INTERACTION" => return Some("08_INTERACTION_STATES"),
+        "09_QA_ACCEPTANCE" | "QA_AND_BINDING" | "QA_ACCEPTANCE" => return Some("09_QA_ACCEPTANCE"),
+        _ => {}
+    }
+    domain::CanonicalSpecKey::parse_hidden_key(trimmed)
         .ok()
         .map(|k| k.hidden_spec_key())
+}
+
+pub(crate) fn persist_hidden_spec_standalone(
+    conn: &mut rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    raw_spec_key: &str,
+    content_markdown: &str,
+) -> Result<(&'static str, i64, String), String> {
+    let canonical_key = normalize_hidden_spec_key(raw_spec_key)
+        .ok_or_else(|| format!("Unsupported specKey '{raw_spec_key}'. Expected PROJECT_CONTEXT.md, BLUEPRINT.md, SURFACE_SPECS.md, DATA_CONTRACT.md, CRAFT_AND_INTERACTION.md, QA_AND_BINDING.md, or 01_PRODUCT_BRIEF..09_QA_ACCEPTANCE."))?;
+    let body = content_markdown.trim();
+    if body.is_empty() {
+        return Err(format!(
+            "contentMarkdown for '{canonical_key}' must not be empty"
+        ));
+    }
+    if body.len() > 250_000 {
+        return Err(format!(
+            "contentMarkdown for '{canonical_key}' exceeds 250 KB cap"
+        ));
+    }
+    let now_ms = Utc::now().timestamp_millis();
+    let sha = compute_sha256_hex(body.as_bytes());
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| format!("Failed starting transaction for spec {canonical_key}: {e}"))?;
+    let next_rev =
+        upsert_hidden_spec_in_tx(&tx, tenant_id, project_id, canonical_key, body, now_ms)
+            .map_err(|e| format!("Failed writing spec {canonical_key}: {e}"))?;
+    tx.commit()
+        .map_err(|e| format!("Failed committing spec {canonical_key}: {e}"))?;
+    mirror_hidden_spec_to_workspace(conn, tenant_id, project_id, canonical_key, body);
+    Ok((canonical_key, next_rev, sha))
 }
 
 fn spec_title_for_key(key: &str) -> Option<&'static str> {
@@ -2404,14 +2456,16 @@ pub(crate) fn synthesize_project_hidden_spec(
             )
         });
 
-    // (id, screen_key, title, route_path, node_type, note)
-    let flow_nodes: Vec<(String, String, String, String, String, String)> = conn
+    // (id, screen_key, title, route_path, node_type, note, portal_key)
+    let flow_nodes: Vec<(String, String, String, String, String, String, String)> = conn
         .prepare(
-            "SELECT id, screen_key, title, route_path, node_type, COALESCE(note, '')
-             FROM flow_nodes
-             WHERE tenant_id = ?1 AND project_id = ?2
-             ORDER BY updated_at ASC
-             LIMIT 64",
+            "SELECT n.id, n.screen_key, n.title, n.route_path, n.node_type, COALESCE(n.note, ''),
+                    COALESCE(g.portal_key, 'default')
+             FROM flow_nodes n
+             LEFT JOIN flow_graphs g ON g.id = n.graph_id
+             WHERE n.tenant_id = ?1 AND n.project_id = ?2
+             ORDER BY COALESCE(g.portal_key, 'default') ASC, n.updated_at ASC
+             LIMIT 512",
         )
         .ok()
         .and_then(|mut stmt| {
@@ -2423,6 +2477,7 @@ pub(crate) fn synthesize_project_hidden_spec(
                     r.get::<_, String>(3)?,
                     r.get::<_, String>(4)?,
                     r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
                 ))
             })
             .ok()
@@ -2437,7 +2492,7 @@ pub(crate) fn synthesize_project_hidden_spec(
              FROM flow_edges
              WHERE tenant_id = ?1 AND project_id = ?2
              ORDER BY updated_at ASC
-             LIMIT 128",
+             LIMIT 1024",
         )
         .ok()
         .and_then(|mut stmt| {
@@ -2458,13 +2513,13 @@ pub(crate) fn synthesize_project_hidden_spec(
     for (src, _, _, _) in &flow_edges {
         *outgoing_counts.entry(src.clone()).or_insert(0) += 1;
     }
-    let popup_nodes: Vec<&(String, String, String, String, String, String)> = flow_nodes
+    let popup_nodes: Vec<_> = flow_nodes
         .iter()
-        .filter(|(_, _, _, _, ntype, _)| ntype == "modal" || ntype == "action")
+        .filter(|(_, _, _, _, ntype, _, _)| ntype == "modal" || ntype == "action")
         .collect();
-    let terminal_leaf_nodes: Vec<&(String, String, String, String, String, String)> = flow_nodes
+    let terminal_leaf_nodes: Vec<_> = flow_nodes
         .iter()
-        .filter(|(id, _, _, _, _, _)| outgoing_counts.get(id).copied().unwrap_or(0) == 0)
+        .filter(|(id, _, _, _, _, _, _)| outgoing_counts.get(id).copied().unwrap_or(0) == 0)
         .collect();
 
     let ux_state: Option<(String, String, i64, Option<i64>)> = conn
@@ -2544,9 +2599,15 @@ pub(crate) fn synthesize_project_hidden_spec(
             )
         }
         "03_UX_FLOW" => {
+            let mut by_portal: BTreeMap<String, Vec<&(String, String, String, String, String, String, String)>> =
+                BTreeMap::new();
+            for node in &flow_nodes {
+                by_portal.entry(node.6.clone()).or_default().push(node);
+            }
             let mut out = format!(
-                "# {title}\n\n- **Screens & Popups:** {} total nodes ({} popup/modal nodes)\n- **Transitions:** {} directed E2E edges\n- **Terminal Leaf Nodes (0 outgoing edges):** {}\n\n## Screen Inventory\n",
+                "# {title}\n\n- **Screens & Popups:** {} total nodes across {} portals ({} popup/modal nodes)\n- **Transitions:** {} directed E2E edges\n- **Terminal Leaf Nodes (0 outgoing edges):** {}\n\n## Screen Inventory\n",
                 flow_nodes.len(),
+                by_portal.len().max(1),
                 popup_nodes.len(),
                 flow_edges.len(),
                 terminal_leaf_nodes.len()
@@ -2554,17 +2615,20 @@ pub(crate) fn synthesize_project_hidden_spec(
             if flow_nodes.is_empty() {
                 out.push_str("- Default entry screen `/` awaiting E2E userflow nodes.\n");
             } else {
-                for (id, key, ntitle, route, ntype, note) in &flow_nodes {
-                    let deg = outgoing_counts.get(id).copied().unwrap_or(0);
-                    out.push_str(&format!(
-                        "- `{key}` **{}** (`{route}`, `{ntype}`, outgoing={deg}){}\n",
-                        ntitle,
-                        if note.trim().is_empty() {
-                            String::new()
-                        } else {
-                            format!(" — {}", note.trim())
-                        }
-                    ));
+                for (portal_key, pnodes) in &by_portal {
+                    out.push_str(&format!("\n### Portal: `{portal_key}` ({} nodes)\n", pnodes.len()));
+                    for (id, key, ntitle, route, ntype, note, _) in pnodes {
+                        let deg = outgoing_counts.get(id).copied().unwrap_or(0);
+                        out.push_str(&format!(
+                            "- `{key}` **{}** (`{route}`, `{ntype}`, outgoing={deg}){}\n",
+                            ntitle,
+                            if note.trim().is_empty() {
+                                String::new()
+                            } else {
+                                format!(" — {}", note.trim())
+                            }
+                        ));
+                    }
                 }
             }
             out.push_str("\n## E2E Edge Transitions\n");

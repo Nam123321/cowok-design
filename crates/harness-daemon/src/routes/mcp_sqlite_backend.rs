@@ -2451,9 +2451,25 @@ impl SqliteMcpWorkspaceBackend {
 
     fn exec_export_and_specs(
         &self,
-        conn: &Connection,
+        conn: &mut Connection,
         args: &Value,
     ) -> Result<(Value, String, Vec<Value>), SelfHealingToolError> {
+        let action = args
+            .get("action")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        let has_write_payload = args.get("specs").and_then(Value::as_array).is_some()
+            || ((args.get("specKey").is_some() || args.get("spec_key").is_some())
+                && (args.get("contentMarkdown").is_some()
+                    || args.get("content_markdown").is_some()));
+        if matches!(
+            action.as_str(),
+            "upsert" | "upsert_spec" | "write" | "batch_upsert_specs" | "write_specs"
+        ) || (action.is_empty() && has_write_payload)
+        {
+            return self.exec_write_specs(conn, args);
+        }
         let proj = self.resolve_project(conn, args.get("project").and_then(Value::as_str))?;
         let req_portal_key = resolve_mcp_portal_key(args, true)?;
         let (pages, _) = super::cognitive_studio::load_project_sketch_pages_for_portal(
@@ -2522,6 +2538,94 @@ impl SqliteMcpWorkspaceBackend {
                 screen_ids.len()
             ),
             Vec::new(),
+        ))
+    }
+
+    fn exec_write_specs(
+        &self,
+        conn: &mut Connection,
+        args: &Value,
+    ) -> Result<(Value, String, Vec<Value>), SelfHealingToolError> {
+        let proj = self.resolve_project(conn, args.get("project").and_then(Value::as_str))?;
+        let mut items: Vec<(String, String)> = Vec::new();
+        if let Some(spec_arr) = args.get("specs").and_then(Value::as_array) {
+            for entry in spec_arr {
+                let key = entry
+                    .get("specKey")
+                    .or_else(|| entry.get("spec_key"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                let md = entry
+                    .get("contentMarkdown")
+                    .or_else(|| entry.get("content_markdown"))
+                    .or_else(|| entry.get("content"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if !key.is_empty() && !md.trim().is_empty() {
+                    items.push((key.to_string(), md.to_string()));
+                }
+            }
+        } else {
+            let key = args
+                .get("specKey")
+                .or_else(|| args.get("spec_key"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let md = args
+                .get("contentMarkdown")
+                .or_else(|| args.get("content_markdown"))
+                .or_else(|| args.get("content"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if !key.is_empty() && !md.trim().is_empty() {
+                items.push((key.to_string(), md.to_string()));
+            }
+        }
+
+        if items.is_empty() {
+            return Err(self_err(
+                "MISSING_SPEC_PAYLOAD",
+                "Provide either { specKey, contentMarkdown } or specs: [{ specKey, contentMarkdown }] (valid keys: PROJECT_CONTEXT.md, BLUEPRINT.md, SURFACE_SPECS.md, DATA_CONTRACT.md, CRAFT_AND_INTERACTION.md, QA_AND_BINDING.md, or 01_PRODUCT_BRIEF..09_QA_ACCEPTANCE).",
+            ));
+        }
+
+        let mut updated_specs = Vec::with_capacity(items.len());
+        let mut updated_keys = Vec::with_capacity(items.len());
+        for (raw_key, md) in &items {
+            let (canonical_key, revision, sha) =
+                super::cognitive_studio::persist_hidden_spec_standalone(
+                    conn,
+                    &proj.tenant_id,
+                    &proj.id,
+                    raw_key,
+                    md,
+                )
+                .map_err(|msg| self_err("SPEC_WRITE_REJECTED", &msg))?;
+            updated_keys.push(canonical_key.to_string());
+            updated_specs.push(json!({
+                "specKey": canonical_key,
+                "path": format!(".cowok-design/specs/{canonical_key}.md"),
+                "revision": revision,
+                "contentSha256": sha,
+            }));
+        }
+
+        let count = updated_specs.len();
+        Ok((
+            json!({
+                "resolvedProject": { "id": proj.id, "slug": proj.slug },
+                "updatedCount": count,
+                "updatedSpecs": updated_specs,
+                "note": "Specs persisted to SQLite (revision >= 1) and mirrored to .cowok-design/specs/.",
+            }),
+            format!("Persisted {count} official project living spec(s) to SQLite."),
+            vec![json!({
+                "type": "SPECS_UPDATED",
+                "projectId": proj.id,
+                "updatedSpecKeys": updated_keys,
+            })],
         ))
     }
 
@@ -3181,6 +3285,8 @@ impl McpWorkspaceBackend for SqliteMcpWorkspaceBackend {
                 | "cowok_brand_and_patterns"
                 | "cowok_qc_audit"
                 | "cowok_export_and_specs"
+                | "cowok_write_spec"
+                | "cowok_spec_store"
                 | "cowok_submit_feedback"
                 | "cowok_create_project"
                 | "cowok_decision_route"
@@ -3270,7 +3376,8 @@ impl McpWorkspaceBackend for SqliteMcpWorkspaceBackend {
                 self.exec_brand_and_patterns(&mut conn, args, idempotency_key)
             }
             "cowok_qc_audit" => self.exec_qc_audit(&conn, args),
-            "cowok_export_and_specs" => self.exec_export_and_specs(&conn, args),
+            "cowok_export_and_specs" => self.exec_export_and_specs(&mut conn, args),
+            "cowok_write_spec" | "cowok_spec_store" => self.exec_write_specs(&mut conn, args),
             "cowok_submit_feedback" => self.exec_submit_feedback(&mut conn, args),
             "cowok_create_project" => self.exec_create_project(&mut conn, args, idempotency_key),
             "cowok_decision_route" => self.exec_decision_route(&mut conn, args),
@@ -4012,5 +4119,109 @@ mod tests {
             "edge UUID must persist across ON CONFLICT DO UPDATE"
         );
         assert_eq!(ver2, ver1 + 1);
+    }
+
+    #[test]
+    fn cowok_export_and_specs_persists_specs_and_removes_64_node_blueprint_cap() {
+        let tmp = tempdir().expect("tempdir");
+        let db_path = tmp.path().join(".cowok-design/spec-persist-test.db");
+        let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, tmp.path())).expect("wal");
+        let reg = Arc::new(SpecRegistry::new(pool));
+        let now_ms = Utc::now().timestamp_millis();
+        let ws_root = tmp.path().join("proj-spec-1");
+        std::fs::create_dir_all(&ws_root).expect("mkdir ws_root");
+        let ws_root = std::fs::canonicalize(&ws_root).expect("canonicalize ws_root");
+        {
+            let conn = reg.pool().connection().expect("conn");
+            conn.execute(
+                "INSERT INTO projects (id, tenant_id, slug, name, workspace_root, product_brief, status, created_at, updated_at)
+                 VALUES (?1, 'local-default', 'spec-persist-test', 'Spec Persist QA', ?2, 'Initial brief', 'ACTIVE', ?3, ?3)",
+                params!["proj-spec-1", ws_root.to_string_lossy().as_ref(), now_ms],
+            )
+            .expect("seed project");
+        }
+        let backend = SqliteMcpWorkspaceBackend::new(
+            Arc::clone(&reg),
+            tmp.path(),
+            "local-default",
+            Some("proj-spec-1".to_string()),
+            "editor",
+            true,
+        );
+
+        let batch_nodes: Vec<serde_json::Value> = (1..=75)
+            .map(|idx| {
+                json!({
+                    "screenKey": format!("screen-{idx:02}"),
+                    "title": format!("Screen {idx}"),
+                    "nodeType": "screen",
+                    "routePath": format!("/s/{idx}")
+                })
+            })
+            .collect();
+        backend
+            .call_tool(
+                "cowok_userflow_graph",
+                &json!({ "action": "upsert", "portalKey": "creator-portal", "nodes": &batch_nodes[..40], "edges": [] }),
+                None,
+            )
+            .expect("upsert 40 nodes");
+        backend
+            .call_tool(
+                "cowok_userflow_graph",
+                &json!({ "action": "upsert", "portalKey": "admin-portal", "nodes": &batch_nodes[40..], "edges": [] }),
+                None,
+            )
+            .expect("upsert 35 nodes");
+
+        let conn = reg.pool().connection().expect("conn");
+        let synthesized_bp = super::super::cognitive_studio::synthesize_project_hidden_spec(
+            &conn,
+            "local-default",
+            "proj-spec-1",
+            "03_UX_FLOW",
+            "03 · UX Flow & Navigation",
+        );
+        assert!(synthesized_bp.contains("### Portal: `creator-portal` (40 nodes)"));
+        assert!(synthesized_bp.contains("### Portal: `admin-portal` (35 nodes)"));
+        assert!(synthesized_bp.contains("`screen-75`"));
+        drop(conn);
+
+        let res = backend
+            .call_tool(
+                "cowok_export_and_specs",
+                &json!({
+                    "action": "batch_upsert_specs",
+                    "specs": [
+                        { "specKey": "PROJECT_CONTEXT.md", "contentMarkdown": "# 01 · Product Context\nMulti-brand SaaS Studio approved." },
+                        { "specKey": "BLUEPRINT.md", "contentMarkdown": "# 03 · Blueprint\nAll 3 portals synced cleanly." }
+                    ]
+                }),
+                None,
+            )
+            .expect("batch_upsert_specs");
+        assert_eq!(res.0["updatedCount"], 2);
+        assert_eq!(res.2.len(), 1);
+        assert_eq!(res.2[0]["type"], "SPECS_UPDATED");
+        assert!(ws_root
+            .join(".cowok-design/specs/01_PRODUCT_BRIEF.md")
+            .is_file());
+        assert!(ws_root.join(".cowok-design/specs/03_UX_FLOW.md").is_file());
+
+        let write_alias = backend
+            .call_tool(
+                "cowok_write_spec",
+                &json!({
+                    "specKey": "SURFACE_SPECS.md",
+                    "contentMarkdown": "# 05 · Surface Specs\nScreen matrix ready."
+                }),
+                None,
+            )
+            .expect("cowok_write_spec alias");
+        assert_eq!(write_alias.0["updatedSpecs"][0]["revision"], 1);
+        assert_eq!(
+            write_alias.0["updatedSpecs"][0]["specKey"],
+            "05_SCREEN_SPECS"
+        );
     }
 }

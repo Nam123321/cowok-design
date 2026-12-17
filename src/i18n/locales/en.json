@@ -4304,7 +4304,9 @@
       "generating": "Generating",
       "draft": "Draft",
       "confirmed": "Confirmed"
-    }
+    },
+    "synthesizedPreviewNotice": "Auto-synthesized preview from project data (not yet saved as an official spec).",
+    "saveAsV1Btn": "Save v1"
   },
   "stageSkin": {
     "switcherLabel": "Select OKLCH surface skin",

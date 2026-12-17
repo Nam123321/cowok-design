@@ -387,6 +387,18 @@ export const SessionOverviewPanel: React.FC<SessionOverviewPanelProps> = ({
   const attachedFiles = useMemo(() => collectAttachedFallbackFiles(attachmentChips, chatInsights.chatFiles, attachmentSnippets), [attachmentChips, attachmentSnippets, chatInsights.chatFiles]);
 
   useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onSpecsUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ projectId?: string }>).detail;
+      if (!detail?.projectId || !projectId || detail.projectId === projectId) {
+        setRefreshTick((n) => n + 1);
+      }
+    };
+    window.addEventListener("cowok:specs-updated", onSpecsUpdated);
+    return () => window.removeEventListener("cowok:specs-updated", onSpecsUpdated);
+  }, [projectId]);
+
+  useEffect(() => {
     if (!isOpen) {
       setSelectedDetail(null);
       return;

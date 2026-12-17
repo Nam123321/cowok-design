@@ -210,5 +210,16 @@ test.describe("Chat UX Polish R26 E2E (Items 1–7)", () => {
     expect(afterTypeMetrics.gapToBottom).toBeLessThanOrEqual(4);
     expect(await ta.evaluate((el) => parseFloat(getComputedStyle(el).height))).toBeCloseTo(heightAtMax, 0);
     await page.screenshot({ path: path.join(QA_DIR, "02-chat-inline-quote-max-composer.png") });
+
+    // Step 4 / UI Spec Preview Banner -> 1-click Save v1
+    await page.getByTestId("nav-session-overview-btn").click();
+    await expect(page.getByTestId("session-overview-panel")).toBeVisible({ timeout: 5000 });
+    await page.getByTestId("session-overview-panel").getByText("PROJECT_CONTEXT.md").click();
+    await expect(page.getByTestId("spec-synthesized-preview-banner")).toBeVisible({ timeout: 5000 });
+    await page.getByTestId("spec-save-as-v1-btn").click();
+    await expect(page.getByTestId("spec-synthesized-preview-banner")).toBeHidden({ timeout: 10000 });
+    await expect(page.getByTestId("overview-detail-spec-rev")).toContainText("1");
+    await expect(page.getByTestId("session-overview-master-pane")).toContainText("1/4", { timeout: 10000 });
+    await page.screenshot({ path: path.join(QA_DIR, "03-spec-save-v1-live.png") });
   });
 });

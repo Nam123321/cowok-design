@@ -2002,8 +2002,9 @@ pub(crate) fn build_autonomous_react_contract(full_web_mode: bool) -> &'static s
          - `cowok_project_context`: {\"includeSpecs\":true}\n\
          - `cowok_userflow_graph`: {\"action\":\"get|validate_closure|upsert\",\"portalKey\":\"default\",\"portalTitle\":\"...\",\"replaceExisting\":false,\"nodes\":[{\"screenKey\":\"...\",\"title\":\"...\",\"nodeType\":\"screen|modal|condition|action\",\"featureGroup\":\"core-workspace|settings|brand-assets|...\",\"routePath\":\"/...\"}],\"edges\":[{\"source\":\"<screenKey>\",\"target\":\"<screenKey>\",\"triggerEvent\":\"onClick...\"}]}\n\
          - `cowok_screen_studio`: {\"action\":\"list|get|upsert_screen|batch_upsert_screens\",\"portalKey\":\"<optionalPortalKey>\",\"nodeId\":\"<exactDagScreenKey>\",\"title\":\"...\",\"html\":\"<!DOCTYPE html>...\",\"screens\":[{\"nodeId\":\"<exactDagScreenKey>\",\"html\":\"<!DOCTYPE html>...\"}],\"kind\":\"page|modal|drawer|terminal\"}\n\
+         - `cowok_export_and_specs`: {\"action\":\"read|upsert_spec|batch_upsert_specs\",\"specKey\":\"PROJECT_CONTEXT.md|BLUEPRINT.md|SURFACE_SPECS.md|DATA_CONTRACT.md|CRAFT_AND_INTERACTION.md|QA_AND_BINDING.md\",\"contentMarkdown\":\"# ...\",\"specs\":[{\"specKey\":\"01_PRODUCT_BRIEF\",\"contentMarkdown\":\"# ...\"}]}\n\
          - `cowok_brand_and_patterns`: {\"action\":\"get|launch_tournament|lock_ux_patterns\",\"selectedNavigation\":\"...\",\"patterns\":[...],\"prompt\":\"...\"}\n\
-         DEFERRED / QC TOOLS: `cowok_qc_audit`, `cowok_export_and_specs`, `cowok_submit_feedback`, `audit_html_qc`, `list_skills`.\n\
+         DEFERRED / QC TOOLS: `cowok_qc_audit`, `cowok_submit_feedback`, `audit_html_qc`, `list_skills`.\n\
          To call a tool before answering, emit a single block and STOP immediately to wait for `[TOOL_OBSERVATION]`:\n\
          ```tool_call\n{\"tool\":\"...\",\"args\":{...}}\n```\n\
          FULL WEB ENGINEERING & ART DIRECTION RULES:\n\
@@ -2012,7 +2013,8 @@ pub(crate) fn build_autonomous_react_contract(full_web_mode: bool) -> &'static s
          3. Deliver complete, production-grade code in the exact format requested (React/TSX modules, WebGL2/GLSL shaders, or clean `index.html` + `styles.css` + `app.js` code blocks, or a full interactive HTML5 document) with zero placeholder stubs or truncation.\n\
          4. Honor project Tier-1 `BRAND_IDENTITY`, `DESIGN_TOKENS`, and `creative-direction` Art Direction principles (derive colors, typography, and motion choreography from the project's brand identity and brief; use accessible neutral contrast only when no project tokens exist).\n\
          5. Ensure clean responsive layout (`@media (max-width: 900px)` zero horizontal overflow `scrollWidth <= clientWidth`), accessible semantic markup, and clean GPU-accelerated motion.\n\
-         6. APP ARCHITECTURE & DOMAIN SKETCH PERSISTENCE: Group nodes by explicit `featureGroup` (separating global `settings` like API Keys / CLI Bridge from shared `brand-assets` and core per-project flows; use distinct `portalKey` when designing multi-portal apps; pass `replaceExisting: true` when reorganizing), and ALWAYS persist real domain-authentic HTML wireframes for primary screens via `cowok_screen_studio(action=\"batch_upsert_screens\")`. When calling `cowok_screen_studio`, `nodeId` MUST match an EXACT `screenKey` listed in `[LIVE_PROJECT_OBSERVATION]`, every navigation button `data-cowok-nav=\"<targetScreenKey>\"` MUST match the node's `outgoing=[...]` DAG targets 1:1 (do NOT invent aliases or undocumented jumps to `settings` from workspace pages), and EVERY screen MUST include all 4 states (`data-cowok-tab=\"default|loading|empty|error\"` + matching `data-cowok-tab-panel`). If `[TOOL_OBSERVATION]` reports `parityAudit.allPassed == false`, immediately self-heal by calling `cowok_screen_studio` again with exact keys/CTAs/states before answering."
+         6. APP ARCHITECTURE & DOMAIN SKETCH PERSISTENCE: Group nodes by explicit `featureGroup` (separating global `settings` like API Keys / CLI Bridge from shared `brand-assets` and core per-project flows; use distinct `portalKey` when designing multi-portal apps; pass `replaceExisting: true` when reorganizing), and ALWAYS persist real domain-authentic HTML wireframes for primary screens via `cowok_screen_studio(action=\"batch_upsert_screens\")`. When calling `cowok_screen_studio`, `nodeId` MUST match an EXACT `screenKey` listed in `[LIVE_PROJECT_OBSERVATION]`, every navigation button `data-cowok-nav=\"<targetScreenKey>\"` MUST match the node's `outgoing=[...]` DAG targets 1:1 (do NOT invent aliases or undocumented jumps to `settings` from workspace pages), and EVERY screen MUST include all 4 states (`data-cowok-tab=\"default|loading|empty|error\"` + matching `data-cowok-tab-panel`). If `[TOOL_OBSERVATION]` reports `parityAudit.allPassed == false`, immediately self-heal by calling `cowok_screen_studio` again with exact keys/CTAs/states before answering.\n\
+         7. SPEC PERSISTENCE & BOUNDED WAVE EXECUTION: Whenever the user approves decisions/plans or asks to update `PROJECT_CONTEXT.md`, `BLUEPRINT.md`, or any Living Spec, call `cowok_export_and_specs(action=\"batch_upsert_specs\", specs=[...])` directly in your first actions (do NOT search via `cowok_discover` for spec writers). For multi-wave requests, complete Wave 1 cleanly in this turn (persist specs + update DAG) instead of attempting host-only commands like `/swarm`, then clearly tell the user what was saved, what waves remain next, and one concise action to continue Wave 2."
     } else {
         "\n\n[REACT_TOOL_CONTRACT]\n\
          You are inside `cowok-design` with live workspace MCP tools (the user does NOT know tool names — invoke them proactively whenever helpful).\n\
@@ -2021,8 +2023,9 @@ pub(crate) fn build_autonomous_react_contract(full_web_mode: bool) -> &'static s
          - `cowok_project_context`: {\"includeSpecs\":true}\n\
          - `cowok_userflow_graph`: {\"action\":\"get|validate_closure|upsert\",\"portalKey\":\"default\",\"portalTitle\":\"...\",\"replaceExisting\":false,\"nodes\":[{\"screenKey\":\"...\",\"title\":\"...\",\"nodeType\":\"screen|modal|condition|action\",\"featureGroup\":\"core-workspace|settings|brand-assets|...\",\"routePath\":\"/...\"}],\"edges\":[{\"source\":\"<screenKey>\",\"target\":\"<screenKey>\",\"triggerEvent\":\"onClick...\"}]}\n\
          - `cowok_screen_studio`: {\"action\":\"list|get|upsert_screen|batch_upsert_screens\",\"portalKey\":\"<optionalPortalKey>\",\"nodeId\":\"<exactDagScreenKey>\",\"title\":\"...\",\"html\":\"<!DOCTYPE html>...\",\"screens\":[{\"nodeId\":\"<exactDagScreenKey>\",\"html\":\"<!DOCTYPE html>...\"}],\"kind\":\"page|modal|drawer|terminal\"}\n\
+         - `cowok_export_and_specs`: {\"action\":\"read|upsert_spec|batch_upsert_specs\",\"specKey\":\"PROJECT_CONTEXT.md|BLUEPRINT.md|SURFACE_SPECS.md|DATA_CONTRACT.md|CRAFT_AND_INTERACTION.md|QA_AND_BINDING.md\",\"contentMarkdown\":\"# ...\",\"specs\":[{\"specKey\":\"01_PRODUCT_BRIEF\",\"contentMarkdown\":\"# ...\"}]}\n\
          - `cowok_brand_and_patterns`: {\"action\":\"get|launch_tournament|lock_ux_patterns\",\"selectedNavigation\":\"...\",\"patterns\":[...],\"prompt\":\"...\"}\n\
-         DEFERRED / QC TOOLS: `cowok_qc_audit`, `cowok_export_and_specs`, `cowok_submit_feedback`, `audit_html_qc`, `list_skills`.\n\
+         DEFERRED / QC TOOLS: `cowok_qc_audit`, `cowok_submit_feedback`, `audit_html_qc`, `list_skills`.\n\
          To call a tool before answering, emit a single block and STOP immediately to wait for `[TOOL_OBSERVATION]`:\n\
          ```tool_call\n{\"tool\":\"...\",\"args\":{...}}\n```\n\
          CREATIVE MOTION, PRIOR-ART & HTML5 CRAFT RULES:\n\
@@ -2035,7 +2038,8 @@ pub(crate) fn build_autonomous_react_contract(full_web_mode: bool) -> &'static s
             - `button[data-cowok-motion=\"hyperframes-play\"]` MUST be paired with `<input type=\"range\" data-cowok-motion=\"hyperframes-scrubber\" role=\"slider\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"0\">` and >= 2 `[data-cowok-frame]` panels.\n\
             - Topbar `.nav-links` MUST wrap cleanly (`flex-wrap: wrap`) or collapse cleanly under `@media (max-width: 900px)` so mobile `390px` has `scrollWidth <= clientWidth` (`0px` horizontal overflow).\n\
          5. Honor project Tier-1 `BRAND_IDENTITY`, `DESIGN_TOKENS`, and `creative-direction` Art Direction principles (using accessible neutral contrast only when no project tokens exist). Use declarative `data-cowok-motion` attributes (`scroll-progress`, `reveal-up`, `stagger`, `counter`, `tabs`) where appropriate and enforce `@media (max-width: 900px)` zero horizontal overflow.\n\
-         6. APP ARCHITECTURE & DOMAIN SKETCH PERSISTENCE: Group nodes by explicit `featureGroup` (separating global `settings` like API Keys / CLI Bridge from shared `brand-assets` and core per-project flows; use distinct `portalKey` when designing multi-portal apps; pass `replaceExisting: true` when reorganizing), and ALWAYS persist real domain-authentic HTML wireframes for primary screens via `cowok_screen_studio(action=\"batch_upsert_screens\")`. When calling `cowok_screen_studio`, `nodeId` MUST match an EXACT `screenKey` listed in `[LIVE_PROJECT_OBSERVATION]`, every navigation button `data-cowok-nav=\"<targetScreenKey>\"` MUST match the node's `outgoing=[...]` DAG targets 1:1 (do NOT invent aliases or undocumented jumps to `settings` from workspace pages), and EVERY screen MUST include all 4 states (`data-cowok-tab=\"default|loading|empty|error\"` + matching `data-cowok-tab-panel`). If `[TOOL_OBSERVATION]` reports `parityAudit.allPassed == false`, immediately self-heal by calling `cowok_screen_studio` again with exact keys/CTAs/states before answering."
+         6. APP ARCHITECTURE & DOMAIN SKETCH PERSISTENCE: Group nodes by explicit `featureGroup` (separating global `settings` like API Keys / CLI Bridge from shared `brand-assets` and core per-project flows; use distinct `portalKey` when designing multi-portal apps; pass `replaceExisting: true` when reorganizing), and ALWAYS persist real domain-authentic HTML wireframes for primary screens via `cowok_screen_studio(action=\"batch_upsert_screens\")`. When calling `cowok_screen_studio`, `nodeId` MUST match an EXACT `screenKey` listed in `[LIVE_PROJECT_OBSERVATION]`, every navigation button `data-cowok-nav=\"<targetScreenKey>\"` MUST match the node's `outgoing=[...]` DAG targets 1:1 (do NOT invent aliases or undocumented jumps to `settings` from workspace pages), and EVERY screen MUST include all 4 states (`data-cowok-tab=\"default|loading|empty|error\"` + matching `data-cowok-tab-panel`). If `[TOOL_OBSERVATION]` reports `parityAudit.allPassed == false`, immediately self-heal by calling `cowok_screen_studio` again with exact keys/CTAs/states before answering.\n\
+         7. SPEC PERSISTENCE & BOUNDED WAVE EXECUTION: Whenever the user approves decisions/plans or asks to update `PROJECT_CONTEXT.md`, `BLUEPRINT.md`, or any Living Spec, call `cowok_export_and_specs(action=\"batch_upsert_specs\", specs=[...])` directly in your first actions (do NOT search via `cowok_discover` for spec writers). For multi-wave requests, complete Wave 1 cleanly in this turn (persist specs + update DAG) instead of attempting host-only commands like `/swarm`, then clearly tell the user what was saved, what waves remain next, and one concise action to continue Wave 2."
     }
 }
 
@@ -2080,6 +2084,20 @@ fn summarize_react_step_for_user(tool_name: &str, raw_summary: &str) -> Option<S
                     "Đã đọc ngữ cảnh và cấu hình hiện tại của dự án.".to_string()
                 });
             }
+            if tool_name == "cowok_export_and_specs"
+                || tool_name == "cowok_write_spec"
+                || tool_name == "cowok_spec_store"
+            {
+                let updated = val
+                    .get("updatedCount")
+                    .and_then(|n| n.as_u64())
+                    .unwrap_or(0);
+                return Some(if updated > 0 {
+                    format!("Đã lưu và cập nhật {updated} tài liệu đặc tả chính thức của dự án.")
+                } else {
+                    "Đã đọc bộ tài liệu đặc tả hiện tại của dự án.".to_string()
+                });
+            }
         } else if trimmed.contains("\"code\"") {
             return None;
         }
@@ -2088,9 +2106,12 @@ fn summarize_react_step_for_user(tool_name: &str, raw_summary: &str) -> Option<S
         "cowok_project_context" => "Đã đọc ngữ cảnh và cấu hình hiện tại của dự án.",
         "cowok_userflow_graph" => "Đã cập nhật sơ đồ luồng người dùng.",
         "cowok_screen_studio" => "Đã cập nhật bản xem trước màn hình trên Canvas.",
-        "cowok_spec_store" | "cowok_brand_tokens" | "cowok_design_systems" => {
-            "Đã cập nhật đặc tả và hệ thống thiết kế dự án."
-        }
+        "cowok_discover" => "Đã tra cứu danh mục công cụ và kỹ năng thiết kế.",
+        "cowok_export_and_specs"
+        | "cowok_write_spec"
+        | "cowok_spec_store"
+        | "cowok_brand_tokens"
+        | "cowok_design_systems" => "Đã cập nhật đặc tả và hệ thống thiết kế dự án.",
         _ => "Đã đồng bộ dữ liệu thiết kế trong không gian làm việc.",
     };
     Some(label.to_string())
@@ -2122,10 +2143,10 @@ fn sanitize_raw_tool_call_only_reply(raw: &str, react_trace: &[ReactTraceStep]) 
         }
     }
     if friendly_lines.is_empty() {
-        "Tôi đã hoàn tất kiểm tra và đồng bộ ngữ cảnh dự án. Hãy cho tôi biết bạn muốn đi sâu vào luồng màn hình hay tinh chỉnh giao diện nào tiếp theo nhé.".to_string()
+        "Lượt thực thi vừa đạt giới hạn thời gian xử lý. Bạn hãy nhắn \"Tiếp tục Wave tiếp theo\" để tôi triển khai tiếp ngay từ điểm dừng này nhé.".to_string()
     } else {
         format!(
-            "Tôi đã hoàn tất cập nhật không gian thiết kế cho dự án:\n{}\n\nHãy cho tôi biết bước tiếp theo bạn muốn triển khai nhé.",
+            "Tôi đã hoàn tất cập nhật không gian thiết kế cho dự án trong lượt này:\n{}\n\nLượt thực thi vừa chạm giới hạn thời gian xử lý. Bạn hãy nhắn \"Tiếp tục Wave tiếp theo\" để tôi triển khai các phần còn lại nhé.",
             friendly_lines.join("\n")
         )
     }
@@ -2436,8 +2457,9 @@ async fn execute_byos_adapter(
         }
     };
 
+    const FINAL_SYNTHESIS_RESERVE_MS: u64 = 45_000;
     let total_budget_ms = if chosen_adapter == "agy" {
-        timeout_ms.max(240_000)
+        timeout_ms.max(480_000)
     } else {
         timeout_ms
     };
@@ -2446,6 +2468,7 @@ async fn execute_byos_adapter(
     let max_rounds = if enable_react { MAX_REACT_ROUNDS } else { 1 };
     let mut last_pgid_reaped = false;
     let mut last_timed_out = false;
+    let mut forced_final_synthesis_used = false;
     let mut raw_text_owned = String::new();
     let mut verified_preview_html: Option<String> = None;
 
@@ -2456,13 +2479,30 @@ async fn execute_byos_adapter(
     'round_loop: for round in 0..max_rounds {
         let elapsed_ms = loop_start.elapsed().as_millis() as u64;
         let remaining_ms = total_budget_ms.saturating_sub(elapsed_ms);
-        if round > 0 && remaining_ms < 20_000 {
-            break;
+        let mut is_forced_final_round = false;
+        if round > 0 && remaining_ms <= FINAL_SYNTHESIS_RESERVE_MS {
+            let pending_only_tool_call = strip_fenced_tool_call_blocks(&raw_text_owned)
+                .trim()
+                .is_empty();
+            if !forced_final_synthesis_used && pending_only_tool_call && remaining_ms >= 5_000 {
+                forced_final_synthesis_used = true;
+                is_forced_final_round = true;
+                let final_directive = "[FINAL_SYNTHESIS_REQUIRED] Do NOT emit any ```tool_call``` block. Summarize clearly in the user's language: (1) exactly which specs, userflow nodes, or screens were saved/updated in this turn, (2) which waves or tasks remain next, and (3) one clear next prompt the user can reply with to continue.";
+                active_prompt.push_str("\n\n");
+                active_prompt.push_str(final_directive);
+                agy_pending_delta_prompt = Some(final_directive.to_string());
+            } else {
+                break;
+            }
         }
-        let round_timeout = if round == 0 {
+        let round_timeout = if is_forced_final_round {
+            remaining_ms.max(40_000)
+        } else if round == 0 {
             timeout_ms.min(total_budget_ms)
         } else {
-            remaining_ms.max(20_000)
+            remaining_ms
+                .saturating_sub(FINAL_SYNTHESIS_RESERVE_MS)
+                .max(20_000)
         };
 
         let mut try_resume = chosen_adapter == "agy"
@@ -2485,7 +2525,10 @@ async fn execute_byos_adapter(
                             .unwrap_or(&active_prompt),
                     )
                 } else {
-                    wrap_agy_stream_json_prompt(&active_prompt, disable_react_tools)
+                    wrap_agy_stream_json_prompt(
+                        &active_prompt,
+                        disable_react_tools || is_forced_final_round,
+                    )
                 }
             } else {
                 active_prompt.clone()
@@ -2941,7 +2984,7 @@ async fn execute_byos_adapter(
         last_pgid_reaped = output.pgid_reaped;
         last_timed_out = output.timed_out;
 
-        if enable_react && round + 1 < max_rounds {
+        if enable_react && !is_forced_final_round && round + 1 < max_rounds {
             if let Some((tool_name, tool_args)) = extract_react_tool_call(&round_text) {
                 let step_idx = (react_trace.len() as u8).saturating_add(1);
                 react_trace.push(ReactTraceStep {
@@ -2990,10 +3033,14 @@ async fn execute_byos_adapter(
                     summary: tool_out.chars().take(240).collect(),
                     duration_ms: tool_dur_ms,
                 });
-                let next_hint = if round + 2 >= max_rounds {
-                    "This is your final synthesis round. Reply cleanly for the user without emitting another tool_call."
+                let remaining_after_tool =
+                    total_budget_ms.saturating_sub(loop_start.elapsed().as_millis() as u64);
+                let next_hint = if round + 2 >= max_rounds
+                    || remaining_after_tool <= FINAL_SYNTHESIS_RESERVE_MS + 35_000
+                {
+                    "This is your final synthesis round. Do NOT emit another tool_call. Summarize cleanly in the user's language: (1) which specs, userflow nodes, or screens were saved/updated, (2) which waves/tasks remain next, and (3) one clear prompt the user can send to continue."
                 } else {
-                    "You may call one more `cowok_*` tool if needed, or synthesize your final natural-language answer with the requested deliverable."
+                    "You may call one more `cowok_*` tool if needed, or synthesize your final natural-language answer with clear progress and next steps."
                 };
                 let steer_tail = drain_checkpoint_steers_for_round(
                     &live_scope,
@@ -3024,6 +3071,7 @@ async fn execute_byos_adapter(
             if preview_opt.is_none()
                 && is_unclosed_html_fence(&raw_text_owned)
                 && enable_react
+                && !is_forced_final_round
                 && round + 1 < max_rounds
                 && total_budget_ms.saturating_sub(loop_start.elapsed().as_millis() as u64) > 25_000
             {
@@ -3048,6 +3096,7 @@ async fn execute_byos_adapter(
                 react_trace.push(vs.clone());
                 if sanitizer_failed
                     && enable_react
+                    && !is_forced_final_round
                     && round + 1 < max_rounds
                     && total_budget_ms.saturating_sub(loop_start.elapsed().as_millis() as u64)
                         > 25_000
@@ -4361,5 +4410,27 @@ mod t7_and_cooldown_tests {
             sanitize_raw_tool_call_only_reply(mixed, &trace),
             "Đã cập nhật xong 3 cổng cho ứng dụng của bạn."
         );
+
+        let spec_trace = vec![
+            ReactTraceStep {
+                step: 1,
+                phase: "observation".to_string(),
+                tool_name: Some("cowok_export_and_specs".to_string()),
+                summary: r#"{"updatedCount":2,"resolvedProject":{"id":"1564be97"}}"#.to_string(),
+                duration_ms: 15,
+            },
+            ReactTraceStep {
+                step: 2,
+                phase: "observation".to_string(),
+                tool_name: Some("cowok_discover".to_string()),
+                summary: r#"{"category":"tools","matches":[]}"#.to_string(),
+                duration_ms: 4,
+            },
+        ];
+        let spec_fallback = sanitize_raw_tool_call_only_reply(raw_only, &spec_trace);
+        assert!(spec_fallback.contains("2 tài liệu đặc tả"));
+        assert!(spec_fallback.contains("Tiếp tục Wave tiếp theo"));
+        assert!(!spec_fallback.contains("cowok_discover"));
+        assert!(!spec_fallback.contains("cowok_export_and_specs"));
     }
 }

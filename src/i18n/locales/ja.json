@@ -4304,7 +4304,9 @@
       "generating": "生成中",
       "draft": "下書き",
       "confirmed": "確定済み"
-    }
+    },
+    "synthesizedPreviewNotice": "プロジェクトデータから自動生成されたプレビュー（公式仕様として未保存）。",
+    "saveAsV1Btn": "v1 を保存"
   },
   "stageSkin": {
     "switcherLabel": "OKLCH サーフェス選択",

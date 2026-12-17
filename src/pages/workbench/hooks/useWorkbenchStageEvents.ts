@@ -68,6 +68,7 @@ export function handleSingleWorkbenchUiEvent(opts: {
   if (INVALIDATION_EVENT_KINDS.has(kind)) { window.dispatchEvent(new CustomEvent("cowok:project-state-invalidated", { detail: { projectId, kind } })); return; }
   if (TOURNAMENT_EVENT_KINDS.has(kind)) { onOpenTournament?.(); return; }
   if (kind === "UX_PATTERNS_OPEN") { window.dispatchEvent(new CustomEvent("cowok:open-ux-pattern-lock")); return; }
+  if (kind === "SPECS_UPDATED") { window.dispatchEvent(new CustomEvent("cowok:specs-updated", { detail: { projectId } })); return; }
   if (kind === "SPECS_OPEN") { window.dispatchEvent(new CustomEvent("cowok:open-hidden-specs")); return; }
   if (kind === "BRAND_STUDIO_OPEN") { brandStudio.openStudio(); return; }
   if (kind === "OPEN_DESIGN_SYSTEM_EXPLORER") {

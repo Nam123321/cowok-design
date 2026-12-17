@@ -4304,7 +4304,9 @@
       "generating": "En cours",
       "draft": "Brouillon",
       "confirmed": "Confirmé"
-    }
+    },
+    "synthesizedPreviewNotice": "Aperçu synthétisé automatiquement depuis le projet (non encore enregistré comme spécification officielle).",
+    "saveAsV1Btn": "Enregistrer v1"
   },
   "stageSkin": {
     "switcherLabel": "Choisir le skin OKLCH",

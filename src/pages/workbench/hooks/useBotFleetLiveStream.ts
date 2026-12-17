@@ -9,7 +9,10 @@ const TOOL_FRIENDLY_LABELS: Record<string, string> = {
   cowok_project_context: "Đang đọc ngữ cảnh dự án...",
   cowok_userflow_graph: "Đang đồng bộ luồng người dùng...",
   cowok_screen_studio: "Đang cập nhật giao diện màn hình...",
+  cowok_export_and_specs: "Đang lưu & đồng bộ đặc tả dự án...",
+  cowok_write_spec: "Đang ghi đặc tả dự án...",
   cowok_spec_store: "Đang cập nhật đặc tả dự án...",
+  cowok_discover: "Đang tra cứu công cụ & kỹ năng thiết kế...",
   cowok_brand_tokens: "Đang đồng bộ hệ thống màu & nhận diện...",
   cowok_design_systems: "Đang tra cứu thư viện Design System...",
 };

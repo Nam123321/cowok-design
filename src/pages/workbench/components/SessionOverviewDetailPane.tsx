@@ -209,6 +209,53 @@ const SpecDetailBody: React.FC<{
       )}
       {saveErr && <div role="alert" style={{ fontSize: "11px", color: "var(--state-danger)" }}>{saveErr}</div>}
 
+      {displayedRev === 0 && draft.trim().length > 0 && viewMode === "friendly" && (
+        <div
+          data-testid="spec-synthesized-preview-banner"
+          style={{
+            padding: "7px 10px",
+            borderRadius: "var(--radius-sm)",
+            border: "1px solid var(--border-default)",
+            backgroundColor: "var(--bg-subtle)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "8px",
+            flexWrap: "wrap",
+          }}
+        >
+          <span style={{ fontSize: "11px", color: "var(--text-secondary)", lineHeight: 1.4 }}>
+            {t(
+              "specs.synthesizedPreviewNotice",
+              "Bản xem trước tự tổng hợp từ dữ liệu dự án (chưa lưu thành Spec chính thức)."
+            )}
+          </span>
+          <button
+            type="button"
+            data-testid="spec-save-as-v1-btn"
+            disabled={!canPersist || saving}
+            onClick={() => {
+              void handleSave();
+            }}
+            style={{
+              height: "24px",
+              padding: "0 10px",
+              borderRadius: "var(--radius-xs)",
+              border: "1px solid var(--action-primary)",
+              backgroundColor: "var(--action-primary)",
+              color: "var(--action-primary-fg)",
+              fontSize: "11px",
+              fontWeight: WEIGHT_SEMIBOLD,
+              cursor: canPersist && !saving ? "pointer" : "not-allowed",
+              opacity: !canPersist || saving ? 0.65 : 1,
+              flexShrink: 0,
+            }}
+          >
+            {saving ? "..." : t("specs.saveAsV1Btn", "Lưu bản v1")}
+          </button>
+        </div>
+      )}
+
       {viewMode === "friendly" ? (
         <FriendlySpecReader markdown={draft} specTitle={specTitle} onSwitchToEdit={() => setViewMode("markdown")} />
       ) : (

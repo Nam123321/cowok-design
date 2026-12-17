@@ -4304,7 +4304,9 @@
       "generating": "生成中",
       "draft": "草稿",
       "confirmed": "已确认"
-    }
+    },
+    "synthesizedPreviewNotice": "根据项目数据自动生成的预览（尚未保存为正式规范）。",
+    "saveAsV1Btn": "保存 v1"
   },
   "stageSkin": {
     "switcherLabel": "切换 OKLCH 材质皮肤",

@@ -206,7 +206,7 @@ pub fn cohesive_tool_policies(now: i64) -> Vec<ToolPolicyRecord> {
             permission_tier: PermissionTier::Inspect,
             enabled: true,
             mcp_callable: true,
-            description: "Synthesize non-stub specs 01..09, USERFLOW_E2E matrix, UX_PATTERNS, FE Data Contract, and multi-page handoff preview.".to_string(),
+            description: "Read, synthesize, or persist Living Specs 01..09 (PROJECT_CONTEXT, BLUEPRINT, SURFACE_SPECS, DATA_CONTRACT, CRAFT_AND_INTERACTION, QA_AND_BINDING), USERFLOW_E2E matrix, and FE Data Contract.".to_string(),
             updated_at: now,
         },
         ToolPolicyRecord {
@@ -405,6 +405,20 @@ pub fn tool_input_schema_full(tool_name: &str) -> Value {
             "type": "object",
             "properties": {
                 "project": { "type": "string" },
+                "action": { "type": "string", "enum": ["read", "upsert_spec", "batch_upsert_specs"] },
+                "specKey": { "type": "string" },
+                "contentMarkdown": { "type": "string" },
+                "specs": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["specKey", "contentMarkdown"],
+                        "properties": {
+                            "specKey": { "type": "string" },
+                            "contentMarkdown": { "type": "string" }
+                        }
+                    }
+                },
                 "format": { "type": "string", "enum": ["summary", "specs_and_contract", "handoff_manifest"] }
             }
         }),
