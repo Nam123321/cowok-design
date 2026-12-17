@@ -785,9 +785,9 @@
     "openLeftChat": "Mở sang khung chat trái",
     "orphanNodeLabel": "Cô lập",
     "orphanNodeTooltip": "ScreenState chưa được nối vào luồng (Orphan Node)",
-    "portInputTitle": "Cổng vào (Input)",
-    "portOutBranchTitle": "Cổng ra rẽ nhánh / Fallback (Kéo để nối dây)",
-    "portOutMainTitle": "Cổng ra nhánh chính (Kéo để nối dây)",
+    "portInputTitle": "Cổng vào (Luồng chính)",
+    "portOutBranchTitle": "Cổng ra rẽ nhánh / Fallback (Kéo để nối nhánh phụ)",
+    "portOutMainTitle": "Cổng ra luồng chính (Kéo để nối bước tiếp)",
     "redockBottom": "Khôi phục vị trí đáy mặc định",
     "renameNode": "Đổi tên Node",
     "reverseEdge": "⇄ Đảo chiều",
@@ -827,7 +827,12 @@
     "minimapLegendModalLogic": "Hộp thoại / Điều kiện",
     "minimapLegendEdgeCase": "Nhánh ngoại lệ",
     "minimapLegendDraft": "Chưa lưu (Nháp)",
-    "minimapLegendSelected": "Đang chọn"
+    "minimapLegendSelected": "Đang chọn",
+    "portTopTitle": "Cổng trên (Vào dọc từ node cha / Kéo để rẽ nhánh)",
+    "edgeStyleTitle": "Kiểu đường nối dây",
+    "edgeStyleBranching": "Đường thẳng phân nhánh",
+    "edgeStyleChamfer45": "Vát góc 45°",
+    "edgeStyleSmooth": "Đường cong mượt"
   },
   "brand": {
     "symbolAlt": "biểu tượng thương hiệu cowok"

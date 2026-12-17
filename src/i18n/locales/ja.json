@@ -785,9 +785,9 @@
     "openLeftChat": "左側のチャットパネルで開く",
     "orphanNodeLabel": "未接続",
     "orphanNodeTooltip": "ScreenState がフローに接続されていません (孤立ノード)",
-    "portInputTitle": "入力ポート",
-    "portOutBranchTitle": "分岐 / フォールバック出力ポート (ドラッグして接続)",
-    "portOutMainTitle": "メイン出力ポート (ドラッグして接続)",
+    "portInputTitle": "入力ポート（メインフロー）",
+    "portOutBranchTitle": "分岐・フォールバック出力（ドラッグで分岐接続）",
+    "portOutMainTitle": "メイン出力ポート（ドラッグで次の手順へ）",
     "redockBottom": "デフォルトの下部位置に戻す",
     "renameNode": "ノードの名前を変更",
     "reverseEdge": "⇄ 向きを反転",
@@ -827,7 +827,12 @@
     "minimapLegendModalLogic": "モーダル / 条件",
     "minimapLegendEdgeCase": "例外分岐",
     "minimapLegendDraft": "未保存（下書き）",
-    "minimapLegendSelected": "選択中"
+    "minimapLegendSelected": "選択中",
+    "portTopTitle": "上部ポート（垂直入力 / ドラッグで分岐）",
+    "edgeStyleTitle": "接続線のスタイル",
+    "edgeStyleBranching": "直交ブランチ線",
+    "edgeStyleChamfer45": "45° 面取り線",
+    "edgeStyleSmooth": "スムーズ曲線"
   },
   "brand": {
     "symbolAlt": "cowok ブランドシンボル"

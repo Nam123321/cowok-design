@@ -16,8 +16,22 @@ import { useKeyedParallelCoordinator } from "../hooks/useKeyedParallelCoordinato
 import { dispatchTransitionToDaemon } from "../hooks/dispatchNodeExecution";
 import { deriveDagLensSignals } from "./DagEdgeCaseLensBar";
 import { findOrphanNodes } from "../utils/graph-analysis";
+import type { DagEdgeStyle } from "../utils/dag-edge-path";
 import { resolveCanvasCursor, useDagCanvasInteractions } from "./useDagCanvasInteractions";
 import type { DagCanvas2DProps } from "./DagCanvas2D";
+
+const EDGE_STYLE_STORAGE_KEY = "cowok-dag-edge-style";
+
+function readInitialEdgeStyle(): DagEdgeStyle {
+  if (typeof window === "undefined") return "branching";
+  try {
+    const raw = window.localStorage.getItem(EDGE_STYLE_STORAGE_KEY);
+    if (raw === "branching" || raw === "chamfer45" || raw === "smooth") return raw;
+  } catch {
+    /* ignore storage errors */
+  }
+  return "branching";
+}
 
 const NOOP = () => {};
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -166,6 +180,17 @@ export function useDagCanvasSetup(props: DagCanvas2DProps, t: ReturnType<typeof 
   const [showEdgeCaseFlows, setShowEdgeCaseFlows] = useState(false);
   const [auxMeta, setAuxMeta] = useState<AuxFlowMetadata>(emptyAuxMetadata);
   const [substateRefreshTick, setSubstateRefreshTick] = useState(0);
+  const [edgeStyle, setEdgeStyle] = useState<DagEdgeStyle>(readInitialEdgeStyle);
+  const handleChangeEdgeStyle = useCallback((next: DagEdgeStyle) => {
+    setEdgeStyle(next);
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(EDGE_STYLE_STORAGE_KEY, next);
+      } catch {
+        /* ignore storage errors */
+      }
+    }
+  }, []);
   const { nodeSizes, handleMeasureNodeSize } = useNodeSizeRegistry();
   useHydrateProjectSubstates({ activeProjectId, sessionId: props.sessionId, portalKey, refreshTick: substateRefreshTick, setAuxMeta, setShowEdgeCaseFlows });
 
@@ -213,5 +238,6 @@ export function useDagCanvasSetup(props: DagCanvas2DProps, t: ReturnType<typeof 
     isReadOnly, coordinator, containerRef, activeProjectId, showEdgeCaseFlows, setShowEdgeCaseFlows,
     auxMeta, nodeSizes, handleMeasureNodeSize, handleUpdateVp, view, ix, cursor, orphanNodeIds,
     activeJobs, handleCancelJob, scopedStatus, handleAppliedEdgeCases, lensMeta,
+    edgeStyle, handleChangeEdgeStyle,
   };
 }

@@ -182,7 +182,7 @@ export interface WorkbenchShellProps {
 
 function createWorkbenchShellStyle(fontSize: string): React.CSSProperties {
   return {
-    display: "flex", flexDirection: "column", width: "100vw", height: "100vh",
+    display: "flex", flexDirection: "column", width: "100%", height: "100%",
     overflow: "hidden", backgroundColor: "var(--bg-canvas)", color: "var(--text-primary)",
     fontFamily: "var(--font-sans)", fontSize,
   };

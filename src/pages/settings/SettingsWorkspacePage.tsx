@@ -317,7 +317,7 @@ export const SettingsWorkspacePage: React.FC<SettingsWorkspacePageProps> = (p) =
   const isMacOverlay = isMacTauriOverlay();
 
   return (
-    <div data-testid="settings-workspace-page" data-theme={ctx.currentTheme} className={`theme-${ctx.currentTheme}`} style={{ display: "flex", flexDirection: compact ? "column" : "row", width: "100%", height: "100vh", backgroundColor: "var(--bg-canvas)", color: "var(--text-primary)", fontFamily: "var(--font-sans)", fontSize: ctx.currentFontSize, overflow: "hidden", position: "relative" }}>
+    <div data-testid="settings-workspace-page" data-theme={ctx.currentTheme} className={`theme-${ctx.currentTheme}`} style={{ display: "flex", flexDirection: compact ? "column" : "row", width: "100%", height: "100%", backgroundColor: "var(--bg-canvas)", color: "var(--text-primary)", fontFamily: "var(--font-sans)", fontSize: ctx.currentFontSize, overflow: "hidden", position: "relative" }}>
       {isMacOverlay && (
         <div
           data-tauri-drag-region=""

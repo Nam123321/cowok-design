@@ -29,7 +29,7 @@ export interface BezierCurvePath {
   controlPoint2: Point2D;
 }
 
-export type PortType = "in" | "out-main" | "out-branch";
+export type PortType = "in" | "in-top" | "out-main" | "out-branch" | "out-top";
 
 export interface NodePortPosition {
   type: PortType;
@@ -57,11 +57,15 @@ function computeControlPoints(
   const p1: Point2D =
     ports.source === "out-branch"
       ? { x: safeX1, y: safeY1 + Math.max(Math.abs(dy) * HALF_RATIO, MIN_VERTICAL_OFFSET) }
-      : { x: safeX1 + offset, y: safeY1 };
+      : ports.source === "out-top"
+        ? { x: safeX1, y: safeY1 - Math.max(Math.abs(dy) * HALF_RATIO, MIN_VERTICAL_OFFSET) }
+        : { x: safeX1 + offset, y: safeY1 };
   const p2: Point2D =
     ports.target === "in"
       ? { x: safeX2 - offset, y: safeY2 }
-      : { x: safeX2, y: safeY2 - offset };
+      : ports.target === "in-top"
+        ? { x: safeX2, y: safeY2 - Math.max(Math.abs(dy) * HALF_RATIO, MIN_VERTICAL_OFFSET) }
+        : { x: safeX2, y: safeY2 - offset };
   return { p1, p2 };
 }
 

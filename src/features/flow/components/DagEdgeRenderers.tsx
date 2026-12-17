@@ -24,6 +24,7 @@ export const getPortCoordinates = (
   nodeHeight: number
 ): Point2D => {
   if (portType === "in") return { x: node.posX, y: node.posY + nodeHeight / 2 };
+  if (portType === "in-top" || portType === "out-top") return { x: node.posX + nodeWidth / 2, y: node.posY };
   if (portType === "out-branch") return { x: node.posX + nodeWidth / 2, y: node.posY + nodeHeight };
   return { x: node.posX + nodeWidth, y: node.posY + nodeHeight / 2 };
 };
@@ -86,7 +87,7 @@ const SATELLITE_MODAL_MIN_DY_PX = 60;
 const LOOPBACK_IDLE_OPACITY = 0.65;
 const EDGE_OPACITY_FOCUSED = 1;
 const EDGE_OPACITY_INTRA = 0.85;
-const EDGE_OPACITY_CROSS_DIM = 0.42;
+const EDGE_OPACITY_CROSS_DIM = 0.18;
 const EDGE_STROKE_SELECTED = "2.5";
 const EDGE_STROKE_FOCUSED = "2.2";
 const EDGE_STROKE_INTRA = "1.75";

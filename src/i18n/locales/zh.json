@@ -785,9 +785,9 @@
     "openLeftChat": "在左侧聊天面板中打开",
     "orphanNodeLabel": "未连线",
     "orphanNodeTooltip": "ScreenState 未连接到流程中 (孤立节点)",
-    "portInputTitle": "输入端口",
-    "portOutBranchTitle": "分支 / 备用输出端口 (拖拽以连接)",
-    "portOutMainTitle": "主输出端口 (拖拽以连接)",
+    "portInputTitle": "输入端口（主流程）",
+    "portOutBranchTitle": "分支 / 兜底端口（拖拽连接分支）",
+    "portOutMainTitle": "主输出端口（拖拽连接下一步）",
     "redockBottom": "恢复默认底部停靠位置",
     "renameNode": "重命名节点",
     "reverseEdge": "⇄ 反转方向",
@@ -827,7 +827,12 @@
     "minimapLegendModalLogic": "弹窗 / 条件节点",
     "minimapLegendEdgeCase": "异常分支",
     "minimapLegendDraft": "未保存（草稿）",
-    "minimapLegendSelected": "当前选中"
+    "minimapLegendSelected": "当前选中",
+    "portTopTitle": "顶部端口（垂直输入 / 拖拽分支）",
+    "edgeStyleTitle": "连线样式",
+    "edgeStyleBranching": "直角树状分支",
+    "edgeStyleChamfer45": "45° 倒角折线",
+    "edgeStyleSmooth": "平滑曲线"
   },
   "brand": {
     "symbolAlt": "cowok 品牌标识"

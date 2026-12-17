@@ -785,9 +785,9 @@
     "openLeftChat": "Open in Left Chat Panel",
     "orphanNodeLabel": "Unlinked",
     "orphanNodeTooltip": "ScreenState is not wired into the flow (Orphan Node)",
-    "portInputTitle": "Input Port",
-    "portOutBranchTitle": "Branch / Fallback Output Port (Drag to connect)",
-    "portOutMainTitle": "Main Output Port (Drag to connect)",
+    "portInputTitle": "Input Port (Main Flow)",
+    "portOutBranchTitle": "Branch / Fallback Port (Drag for Secondary Branch)",
+    "portOutMainTitle": "Main Output Port (Drag for Next Step)",
     "redockBottom": "Restore default bottom position",
     "renameNode": "Rename Node",
     "reverseEdge": "⇄ Reverse Direction",
@@ -827,7 +827,12 @@
     "minimapLegendModalLogic": "Modal / Condition",
     "minimapLegendEdgeCase": "Edge-case branch",
     "minimapLegendDraft": "Unsaved (Draft)",
-    "minimapLegendSelected": "Selected"
+    "minimapLegendSelected": "Selected",
+    "portTopTitle": "Top Port (Vertical Input / Drag to Branch)",
+    "edgeStyleTitle": "Connector Line Style",
+    "edgeStyleBranching": "Orthogonal Branching",
+    "edgeStyleChamfer45": "45° Chamfered",
+    "edgeStyleSmooth": "Smooth Curve"
   },
   "brand": {
     "symbolAlt": "cowok brand symbol"

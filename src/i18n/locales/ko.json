@@ -785,9 +785,9 @@
     "openLeftChat": "왼쪽 채팅 패널에서 열기",
     "orphanNodeLabel": "미연결",
     "orphanNodeTooltip": "ScreenState가 흐름에 연결되어 있지 않습니다 (고립된 노드)",
-    "portInputTitle": "입력 포트",
-    "portOutBranchTitle": "분기 / 대체 출력 포트 (드래그하여 연결)",
-    "portOutMainTitle": "메인 출력 포트 (드래그하여 연결)",
+    "portInputTitle": "입력 포트 (메인 플로우)",
+    "portOutBranchTitle": "분기 / 폴백 출력 (드래그하여 보조 분기 연결)",
+    "portOutMainTitle": "메인 출력 포트 (드래그하여 다음 단계 연결)",
     "redockBottom": "기본 하단 위치 복원",
     "renameNode": "노드 이름 바꾸기",
     "reverseEdge": "⇄ 방향 반전",
@@ -827,7 +827,12 @@
     "minimapLegendModalLogic": "모달 / 조건",
     "minimapLegendEdgeCase": "예외 분기",
     "minimapLegendDraft": "저장 안 됨(초안)",
-    "minimapLegendSelected": "선택됨"
+    "minimapLegendSelected": "선택됨",
+    "portTopTitle": "상단 포트 (수직 입력 / 드래그하여 분기)",
+    "edgeStyleTitle": "연결선 스타일",
+    "edgeStyleBranching": "직교 분기선",
+    "edgeStyleChamfer45": "45° 모따기선",
+    "edgeStyleSmooth": "부드러운 곡선"
   },
   "brand": {
     "symbolAlt": "cowok 브랜드 심볼"

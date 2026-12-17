@@ -158,7 +158,10 @@ pub(crate) fn read_daemon_nonce_from_lock(path: &Path) -> Option<String> {
 /// Exchanges the out-of-workspace `0o600` interactive workbench secret strictly over
 /// `127.0.0.1:<port>` inside Rust main for a short-lived `HumanWorkbenchSession` token.
 /// The raw secret never leaves Rust main.
-pub(crate) fn mint_desktop_human_session_token(port: u16, workbench_secret: &str) -> Option<String> {
+pub(crate) fn mint_desktop_human_session_token(
+    port: u16,
+    workbench_secret: &str,
+) -> Option<String> {
     use std::io::{Read, Write};
     use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream};
     use std::time::Duration;
@@ -490,6 +493,33 @@ fn handle_os_drag_drop_paths(window: &tauri::Window, paths: &[PathBuf]) {
     let _ = window.emit(DROPPED_CAPABILITIES_EVENT, &minted);
 }
 
+fn resolve_default_desktop_workspace(app: &tauri::App) -> Option<PathBuf> {
+    if let Some(env_ws) = std::env::var_os("UXUI_OS_WORKSPACE_ROOT").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(env_ws));
+    }
+    if let Ok(data_dir) = app.path().data_dir() {
+        let candidate = data_dir.join("cowok-design");
+        if std::fs::create_dir_all(&candidate).is_ok() {
+            return Some(candidate);
+        }
+    }
+    std::env::var_os("HOME").map(|h| {
+        let base = if cfg!(target_os = "macos") {
+            PathBuf::from(h)
+                .join("Library")
+                .join("Application Support")
+                .join("cowok-design")
+        } else {
+            PathBuf::from(h)
+                .join(".local")
+                .join("share")
+                .join("cowok-design")
+        };
+        let _ = std::fs::create_dir_all(&base);
+        base
+    })
+}
+
 fn spawn_sidecar_daemon(app: &tauri::App) {
     let Ok(cmd) = app.shell().sidecar("cowok-design") else {
         eprintln!(
@@ -497,10 +527,20 @@ fn spawn_sidecar_daemon(app: &tauri::App) {
         );
         return;
     };
-    let Ok((mut rx, child)) = cmd
-        .args(["up", "--port", "0", "--no-open", "--json"])
-        .spawn()
-    else {
+    let mut sidecar_args: Vec<String> = vec![
+        "up".to_string(),
+        "--port".to_string(),
+        "0".to_string(),
+        "--no-open".to_string(),
+        "--json".to_string(),
+    ];
+    if let Some(ws) = resolve_default_desktop_workspace(app) {
+        if let Some(ws_str) = ws.to_str() {
+            sidecar_args.push("--workspace".to_string());
+            sidecar_args.push(ws_str.to_string());
+        }
+    }
+    let Ok((mut rx, child)) = cmd.args(sidecar_args).spawn() else {
         eprintln!("[cowok-desktop] failed to spawn cowok-design sidecar");
         return;
     };

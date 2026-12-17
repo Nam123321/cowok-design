@@ -1,10 +1,11 @@
 // cowok-design — Canonical Right Vertical Dock (DESIGN.md v4.3-OS & Section 12.4 v5.4 True 2D DAG)
 // @story-04.1
 // @implements AC-5 @implements AC-8
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
+import type { DagEdgeStyle } from "../utils/dag-edge-path";
 
 export interface DagRightVerticalDockProps {
   zoom: number;
@@ -14,6 +15,8 @@ export interface DagRightVerticalDockProps {
   orphanCount?: number;
   isMinimapOpen: boolean;
   isReadOnly?: boolean;
+  edgeStyle?: DagEdgeStyle;
+  onChangeEdgeStyle?: (style: DagEdgeStyle) => void;
   onAddNode: () => void;
   onAutoLayout?: () => void;
   onUndo: () => void;
@@ -225,6 +228,110 @@ export const DockZoomControls: React.FC<{
   );
 };
 
+const EDGE_STYLE_OPTIONS: ReadonlyArray<{ id: DagEdgeStyle; key: string; fallback: string }> = [
+  { id: "branching", key: "flow.edgeStyleBranching", fallback: "Đường thẳng phân nhánh" },
+  { id: "chamfer45", key: "flow.edgeStyleChamfer45", fallback: "Vát góc 45°" },
+  { id: "smooth", key: "flow.edgeStyleSmooth", fallback: "Đường cong mượt" },
+];
+
+const DockEdgeStyleControl: React.FC<{
+  edgeStyle: DagEdgeStyle;
+  onChangeEdgeStyle: (style: DagEdgeStyle) => void;
+}> = ({ edgeStyle, onChangeEdgeStyle }) => {
+  const { t } = useTranslation();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
+
+  const title = t("flow.edgeStyleTitle", "Kiểu đường nối dây");
+  return (
+    <div ref={wrapRef} style={{ position: "relative" }}>
+      <DockButton
+        testId="dag-edge-style-btn"
+        onClick={() => setMenuOpen((prev) => !prev)}
+        title={title}
+        ariaLabel={title}
+        active={menuOpen}
+      >
+        <BrandIcon name="git-branch" size={DOCK_ICON_SIZE} color="currentColor" />
+      </DockButton>
+      {menuOpen && (
+        <div
+          role="menu"
+          data-testid="dag-edge-style-menu"
+          aria-label={title}
+          style={{
+            position: "absolute",
+            right: "38px",
+            bottom: 0,
+            minWidth: "184px",
+            padding: "4px",
+            backgroundColor: "var(--bg-surface)",
+            border: "1px solid var(--border-default)",
+            borderRadius: "var(--radius-md)",
+            boxShadow: "var(--shadow-md)",
+            display: "flex",
+            flexDirection: "column",
+            gap: "2px",
+            zIndex: DOCK_Z_INDEX + 2,
+          }}
+        >
+          {EDGE_STYLE_OPTIONS.map((opt) => {
+            const active = edgeStyle === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={active}
+                data-testid={`dag-edge-style-option-${opt.id}`}
+                onClick={() => {
+                  onChangeEdgeStyle(opt.id);
+                  setMenuOpen(false);
+                }}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "8px",
+                  padding: "6px 8px",
+                  border: "none",
+                  borderRadius: "var(--radius-xs)",
+                  backgroundColor: active ? "var(--bg-selected)" : "transparent",
+                  color: active ? "var(--action-primary)" : "var(--text-primary)",
+                  fontSize: "11.5px",
+                  fontWeight: active ? FONT_WEIGHT_SEMIBOLD : 500,
+                  cursor: "pointer",
+                  textAlign: "left",
+                  fontFamily: "var(--font-sans)",
+                }}
+              >
+                <span>{t(opt.key, opt.fallback)}</span>
+                {active && <BrandIcon name="check" size={12} color="var(--action-primary)" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const DagRightVerticalDock: React.FC<DagRightVerticalDockProps> = (p) => {
   const { t } = useTranslation();
   const { zoom, canUndo, canRedo, isDraftDirty = false, orphanCount = 0, isMinimapOpen, isReadOnly = false } = p;
@@ -258,6 +365,9 @@ export const DagRightVerticalDock: React.FC<DagRightVerticalDockProps> = (p) => 
       <DockButton onClick={p.onToggleMinimap} title={t("flow.toggleMinimapTitle", "Bật/Tắt 2D Radar Minimap (Phím M)")} ariaLabel={t("flow.toggleMinimap", "Bật/Tắt Minimap")} active={isMinimapOpen}>
         <BrandIcon name="map" size={DOCK_ICON_SIZE} color="currentColor" />
       </DockButton>
+      {p.onChangeEdgeStyle && (
+        <DockEdgeStyleControl edgeStyle={p.edgeStyle ?? "branching"} onChangeEdgeStyle={p.onChangeEdgeStyle} />
+      )}
     </aside>
   );
 };

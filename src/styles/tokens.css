@@ -4937,6 +4937,12 @@ html[data-theme="dark"],
   --app-ui-scale: 1;
 }
 
+#root {
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+}
+
 html[data-font-size="12px"] {
   --app-ui-scale: 0.923;
   --app-font-size: 12px;
@@ -4957,14 +4963,31 @@ html[data-font-size="15px"] {
   --app-font-size: 15px;
 }
 
+html[data-font-size]:not([data-font-size="13px"]),
+html[data-font-size]:not([data-font-size="13px"]) body {
+  width: 100vw;
+  height: 100vh;
+  margin: 0;
+  overflow: hidden;
+}
+
 html[data-font-size]:not([data-font-size="13px"]) #root {
   zoom: var(--app-ui-scale);
+  width: calc(100vw / var(--app-ui-scale));
+  max-width: calc(100vw / var(--app-ui-scale));
+  height: calc(100vh / var(--app-ui-scale));
   min-height: calc(100vh / var(--app-ui-scale));
+  overflow: hidden;
 }
 
 html[data-font-size]:not([data-font-size="13px"]) .workbench-shell,
-html[data-font-size]:not([data-font-size="13px"]) [data-testid="settings-workspace-page"] {
-  height: calc(100vh / var(--app-ui-scale)) !important;
+html[data-font-size]:not([data-font-size="13px"]) [data-testid="settings-workspace-page"],
+html[data-font-size]:not([data-font-size="13px"]) .ff-presenter-window-shell {
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  overflow: hidden;
 }
 
 html[data-density="compact"] {

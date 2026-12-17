@@ -785,9 +785,9 @@
     "openLeftChat": "Apri nel pannello chat a sinistra",
     "orphanNodeLabel": "Non collegato",
     "orphanNodeTooltip": "Lo stato dello schermo non è collegato al flusso (Nodo orfano)",
-    "portInputTitle": "Porta di input",
-    "portOutBranchTitle": "Porta di output diramazione / fallback (Trascina per collegare)",
-    "portOutMainTitle": "Porta di output principale (Trascina per collegare)",
+    "portInputTitle": "Porta di ingresso (Flusso principale)",
+    "portOutBranchTitle": "Porta di ramo / Fallback (Trascina per ramo secondario)",
+    "portOutMainTitle": "Porta di uscita principale (Trascina al passaggio successivo)",
     "redockBottom": "Ripristina posizione predefinita in basso",
     "renameNode": "Rinomina nodo",
     "reverseEdge": "⇄ Inverti direzione",
@@ -827,7 +827,12 @@
     "minimapLegendModalLogic": "Modale / Condizione",
     "minimapLegendEdgeCase": "Ramo eccezione",
     "minimapLegendDraft": "Non salvato (Bozza)",
-    "minimapLegendSelected": "Selezionato"
+    "minimapLegendSelected": "Selezionato",
+    "portTopTitle": "Porta superiore (Ingresso verticale / Trascina per diramare)",
+    "edgeStyleTitle": "Stile dei connettori",
+    "edgeStyleBranching": "Diramazione ortogonale",
+    "edgeStyleChamfer45": "Smussato 45°",
+    "edgeStyleSmooth": "Curva fluida"
   },
   "brand": {
     "symbolAlt": "simbolo del marchio cowok"
