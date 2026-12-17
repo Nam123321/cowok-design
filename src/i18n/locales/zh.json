@@ -265,7 +265,8 @@
     "seeLess": "收起",
     "toolSyncDrawerTitle": "工作区同步详情（{{n}} 步）",
     "toolSyncFriendlyLead": "我已完成该项目工作区上下文的检查与同步。",
-    "stoppedNotice": "已按您的要求停止回复。"
+    "stoppedNotice": "已按您的要求停止回复。",
+    "focusNodeInCanvas": "在 DAG 与 HTML 中定位页面"
   },
   "canvas": {
     "userflowLens": "用户流程",

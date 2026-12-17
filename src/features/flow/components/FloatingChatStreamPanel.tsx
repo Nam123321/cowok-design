@@ -128,6 +128,7 @@ function resolveEmptyHintTarget(opts: {
 }
 
 const MessageHistoryList: React.FC<{
+  projectId: string;
   messages: FloatingChatMessage[];
   isMulti: boolean;
   selectedCount: number;
@@ -135,7 +136,7 @@ const MessageHistoryList: React.FC<{
   historyEndRef: React.RefObject<HTMLDivElement | null>;
   onForkFromMessage?: (msg: ChatMessage) => void;
   onSelectSdiVariant?: (intentId: string, pid: string, variantId: string) => void;
-}> = ({ messages, isMulti, selectedCount, primaryTitle, historyEndRef, onForkFromMessage, onSelectSdiVariant }) => {
+}> = ({ projectId, messages, isMulti, selectedCount, primaryTitle, historyEndRef, onForkFromMessage, onSelectSdiVariant }) => {
   const { t, locale } = useTranslation();
   const { formatTime, formatNumber } = useFormatter({ locale });
   if (messages.length === 0) {
@@ -160,7 +161,7 @@ const MessageHistoryList: React.FC<{
           timestamp: formatTime(m.timestamp),
           sdiClarification: m.sdiClarification,
         };
-        return <ChatStreamItem key={m.id} msg={mapped} onSelectSdiVariant={onSelectSdiVariant} onForkFromMessage={onForkFromMessage} />;
+        return <ChatStreamItem key={m.id} projectId={projectId} msg={mapped} onSelectSdiVariant={onSelectSdiVariant} onForkFromMessage={onForkFromMessage} />;
       })}
       <div ref={historyEndRef} />
     </div>
@@ -243,7 +244,7 @@ export const FloatingChatStreamPanel: React.FC<FloatingChatStreamPanelProps> = (
       {props.selectedNodes.length > 0 && (
         <ScopeChipStrip projectId={props.projectId} sessionId={props.sessionId} selectedNodes={props.selectedNodes} onDeselectNode={props.onDeselectNode} onFocusNode={props.onFocusNode} />
       )}
-      <MessageHistoryList messages={props.messages} isMulti={props.isMulti} selectedCount={props.selectedNodes.length} primaryTitle={props.primaryNode?.title} historyEndRef={props.historyEndRef} onForkFromMessage={props.onForkFromMessage} onSelectSdiVariant={props.onSelectSdiVariant} />
+      <MessageHistoryList projectId={props.projectId} messages={props.messages} isMulti={props.isMulti} selectedCount={props.selectedNodes.length} primaryTitle={props.primaryNode?.title} historyEndRef={props.historyEndRef} onForkFromMessage={props.onForkFromMessage} onSelectSdiVariant={props.onSelectSdiVariant} />
       {showJobBar && props.activeJobId && (
         <JobControlBar
           activeJobId={props.activeJobId} isPaused={props.isPaused} isInterrupted={props.isInterrupted}

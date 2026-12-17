@@ -44,7 +44,7 @@ export const CompanionLiveHtmlRightPane: React.FC<CompanionLiveHtmlRightPaneProp
   const c = useLiveHtmlPaneController(props);
   return (
     <div
-      id="htmlSubPane" className="canvas-live-html-right-pane" data-stage-skin={props.stageSkin ?? "brand-color"}
+      id="htmlSubPane" className="canvas-live-html-right-pane" data-stage-skin={props.stageSkin ?? "sketch-paper"}
       data-live-compare={resolveLiveCompareMode(c.isComparingOriginal, c.isLiveCompareSplit)}
       data-reduced-motion={c.isReducedMotionEmulated ? "true" : "false"} aria-label={c.t("canvas.liveHtmlPane", "Live HTML Preview Sandbox")}
       style={{ flex: 1, minWidth: 0, height: "100%", display: "flex", flexDirection: "column", backgroundColor: "var(--bg-surface)", overflow: "hidden", position: "relative" }}

@@ -265,7 +265,8 @@
     "seeLess": "접기",
     "toolSyncDrawerTitle": "워크스페이스 동기화 세부 정보({{n}}단계)",
     "toolSyncFriendlyLead": "이 프로젝트의 워크스페이스 컨텍스트 확인 및 동기화를 완료했습니다.",
-    "stoppedNotice": "요청에 따라 응답을 중지했습니다."
+    "stoppedNotice": "요청에 따라 응답을 중지했습니다.",
+    "focusNodeInCanvas": "DAG 및 HTML에서 화면 보기"
   },
   "canvas": {
     "userflowLens": "사용자 흐름",

@@ -265,7 +265,8 @@
     "seeLess": "Thu gọn",
     "toolSyncDrawerTitle": "Chi tiết đồng bộ workspace ({{n}} bước)",
     "toolSyncFriendlyLead": "Tôi đã hoàn tất kiểm tra và đồng bộ dữ liệu không gian làm việc cho dự án.",
-    "stoppedNotice": "Đã dừng phản hồi theo yêu cầu của bạn."
+    "stoppedNotice": "Đã dừng phản hồi theo yêu cầu của bạn.",
+    "focusNodeInCanvas": "Mở màn hình trên DAG & HTML"
   },
   "canvas": {
     "userflowLens": "Luồng người dùng",

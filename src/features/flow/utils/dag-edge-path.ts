@@ -16,7 +16,7 @@ export interface NodeRect {
 export interface RoutedEdgeResult {
   d: string;
   midpoint: Point2D;
-  routeKind: "vertical-child" | "horizontal-forward" | "corridor-left" | "corridor-right" | "loopback";
+  routeKind: "vertical-child" | "horizontal-forward" | "same-band-hop" | "corridor-left" | "corridor-right" | "loopback";
   corridorSide?: "left" | "right";
   laneIndex: number;
   isCrossCluster: boolean;
@@ -44,7 +44,7 @@ const LABEL_MIN_DY_PX = 26;
 const LABEL_STAGGER_Y_PX = 26;
 const MAX_LABEL_NUDGE_ATTEMPTS = 8;
 const LINE_JUMP_RADIUS_PX = 5;
-const LINE_JUMP_END_CLEARANCE_PX = 14;
+const LINE_JUMP_END_CLEARANCE_PX = 16;
 const LINE_JUMP_VERT_CLEARANCE_PX = 6;
 const MAX_JUMPS_PER_SEGMENT = 6;
 const CHAMFER_MAX_RATIO = 0.4;
@@ -108,7 +108,8 @@ export function buildRoundedOrthogonalPath(
     const curr = pts[i]!;
     const next = pts[i + 1]!;
     const d1 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
-    const d2 = Math.hypot(next.x - curr.x, curr.y - curr.y);
+    const d2 = Math.hypot(next.x - curr.x, next.y - curr.y);
+    if (d1 <= COLLINEAR_EPS_PX || d2 <= COLLINEAR_EPS_PX) continue;
     const r = Math.min(cornerRadius, d1 / HALF_DIVISOR, d2 / HALF_DIVISOR);
     const inPt = { x: curr.x - ((curr.x - prev.x) / d1) * r, y: curr.y - ((curr.y - prev.y) / d1) * r };
     const outPt = { x: curr.x + ((next.x - curr.x) / d2) * r, y: curr.y + ((next.y - curr.y) / d2) * r };
@@ -136,7 +137,8 @@ export function buildChamferedOrthogonalPath(
     const curr = pts[i]!;
     const next = pts[i + 1]!;
     const d1 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
-    const d2 = Math.hypot(next.x - curr.x, curr.y - curr.y);
+    const d2 = Math.hypot(next.x - curr.x, next.y - curr.y);
+    if (d1 <= COLLINEAR_EPS_PX || d2 <= COLLINEAR_EPS_PX) continue;
     const c = Math.min(chamferSize, d1 * CHAMFER_MAX_RATIO, d2 * CHAMFER_MAX_RATIO);
     const inPt = { x: curr.x - ((curr.x - prev.x) / d1) * c, y: curr.y - ((curr.y - prev.y) / d1) * c };
     const outPt = { x: curr.x + ((next.x - curr.x) / d2) * c, y: curr.y + ((next.y - curr.y) / d2) * c };
@@ -168,8 +170,9 @@ interface VerticalSeg {
 function collectVerticalSegments(edges: ReadonlyArray<CrossingEdgeInput>): VerticalSeg[] {
   const out: VerticalSeg[] = [];
   for (const edge of edges) {
-    const pts = edge.waypoints;
-    if (!pts || pts.length < 2) continue;
+    if (!edge.waypoints || edge.waypoints.length < 2) continue;
+    const pts = simplifyOrthogonalPoints(edge.waypoints);
+    if (pts.length < 2) continue;
     for (let i = 0; i < pts.length - 1; i += 1) {
       const a = pts[i]!;
       const b = pts[i + 1]!;
@@ -225,17 +228,19 @@ export function applyOrthogonalLineJumps(
   edgeStyle: DagEdgeStyle
 ): string | null {
   if (edgeStyle === "smooth" || !edge.waypoints || edge.waypoints.length < 2) return null;
+  const simplified = simplifyOrthogonalPoints(edge.waypoints);
+  if (simplified.length < 2) return null;
   const verticalSegs = collectVerticalSegments(allEdges);
   if (verticalSegs.length === 0) return null;
   const jumpsBySeg = new Map<number, number[]>();
-  for (let i = 0; i < edge.waypoints.length - 1; i += 1) {
-    const jumpXs = collectSegmentJumps(edge, edge.waypoints[i]!, edge.waypoints[i + 1]!, verticalSegs);
+  for (let i = 0; i < simplified.length - 1; i += 1) {
+    const jumpXs = collectSegmentJumps(edge, simplified[i]!, simplified[i + 1]!, verticalSegs);
     if (jumpXs.length > 0) jumpsBySeg.set(i, jumpXs);
   }
   if (jumpsBySeg.size === 0) return null;
   return edgeStyle === "chamfer45"
-    ? buildChamferedOrthogonalPath(edge.waypoints, CHAMFER_SIZE_PX, jumpsBySeg)
-    : buildRoundedOrthogonalPath(edge.waypoints, CORNER_RADIUS_PX, jumpsBySeg);
+    ? buildChamferedOrthogonalPath(simplified, CHAMFER_SIZE_PX, jumpsBySeg)
+    : buildRoundedOrthogonalPath(simplified, CORNER_RADIUS_PX, jumpsBySeg);
 }
 
 function intervalsOverlap(a1: number, a2: number, b1: number, b2: number): boolean {
@@ -285,5 +290,7 @@ export function deoverlapLabelPositions(items: ReadonlyArray<{ id: string; pos: 
 }
 
 export function resolveEffectiveSourcePortType(routed: RoutedEdgeResult, fallback: PortType): PortType {
-  return routed.routeKind === "vertical-child" ? "out-branch" : fallback;
+  if (routed.routeKind === "vertical-child") return "out-branch";
+  if (routed.routeKind === "same-band-hop") return "out-top";
+  return fallback;
 }

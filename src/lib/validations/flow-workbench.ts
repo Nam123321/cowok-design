@@ -398,6 +398,16 @@ export const IframeToHostMessageSchema = z.discriminatedUnion("type", [
     screenId: z.string().min(1).max(128),
   }),
   z.object({
+    type: z.literal("PREVIEW_ZOOM_GESTURE"),
+    epoch: z.number().int().min(1),
+    bootSecretAck: z.string().min(16).max(128).optional(),
+    channelSecret: z.string().min(16).max(128).optional(),
+    seq: z.number().int().nonnegative().optional(),
+    kind: z.enum(["wheel", "gesturestart", "gesturechange", "gestureend"]),
+    deltaY: z.number().finite().min(-1000).max(1000).optional(),
+    scale: z.number().finite().min(0.05).max(20).optional(),
+  }),
+  z.object({
     type: z.literal("HEIGHT_CHANGED"),
     epoch: z.number().int().min(1),
     bootSecretAck: z.string().min(16).max(128).optional(),

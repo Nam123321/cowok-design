@@ -18,7 +18,8 @@ const STARTS_ALNUM_RE = /^[a-z0-9]/;
 const MAX_PORTAL_SLUG_LEN = 40;
 const PORTAL_BAR_Z_INDEX = 18;
 const PORTAL_MENU_Z_INDEX = 30;
-const MIN_PORTALS_FOR_BAR = 2;
+const MIN_PORTALS_FOR_BAR = 1;
+const MIN_PORTALS_FOR_ALL_TAB = 2;
 const FONT_WEIGHT_SEMIBOLD = 600;
 const FONT_WEIGHT_MEDIUM = 500;
 const COUNT_BADGE_OPACITY = 0.78;
@@ -84,9 +85,9 @@ function derivePortalKey(title: string, fallbackIndex: number, existingKeys?: Re
   return candidate;
 }
 
-function estimatePillsStripWidth(portals: ReadonlyArray<FlowPortalSummary>, allLabel: string, showAddBtn: boolean): number {
+function estimatePillsStripWidth(portals: ReadonlyArray<FlowPortalSummary>, allLabel: string, showAddBtn: boolean, showAllTab: boolean): number {
   const portalsWidth = portals.reduce((acc, p) => acc + PILL_BASE_WIDTH_PX + p.title.length * PILL_CHAR_WIDTH_PX, 0);
-  const overviewWidth = PILL_BASE_WIDTH_PX + allLabel.length * PILL_CHAR_WIDTH_PX;
+  const overviewWidth = showAllTab ? PILL_BASE_WIDTH_PX + allLabel.length * PILL_CHAR_WIDTH_PX : 0;
   return BAR_CHROME_PADDING_PX + portalsWidth + overviewWidth + (showAddBtn ? ADD_BTN_WIDTH_PX : 0);
 }
 
@@ -108,13 +109,15 @@ function useContainerMeasuredWidth(containerEl: HTMLDivElement | null): number {
 }
 
 function useDropdownDismiss(isOpen: boolean, containerRef: React.RefObject<HTMLDivElement | null>, onClose: () => void): void {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
     if (!isOpen) return undefined;
     const onDocDown = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) onClose();
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) onCloseRef.current();
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onCloseRef.current();
     };
     document.addEventListener("mousedown", onDocDown);
     document.addEventListener("keydown", onKeyDown);
@@ -122,7 +125,7 @@ function useDropdownDismiss(isOpen: boolean, containerRef: React.RefObject<HTMLD
       document.removeEventListener("mousedown", onDocDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [isOpen, containerRef, onClose]);
+  }, [isOpen, containerRef]);
 }
 
 const PortalAddInlineForm: React.FC<{
@@ -231,6 +234,7 @@ const PortalDropdownView: React.FC<{
   activePortalKey: string;
   availablePortals: ReadonlyArray<FlowPortalSummary>;
   allLabel: string;
+  showAllTab: boolean;
   totalCount: number;
   switchTitle: string;
   addTitle: string;
@@ -274,8 +278,12 @@ const PortalDropdownView: React.FC<{
           {p.availablePortals.map((portal) => (
             <PortalDropdownOption key={portal.portalKey} testId={`portal-tab-${portal.portalKey}`} label={portal.title} count={portal.nodeCount} isActive={p.activePortalKey === portal.portalKey} onSelect={() => { p.onSelectPortal?.(portal.portalKey); p.onCloseMenu(); }} />
           ))}
-          <div style={{ height: "1px", margin: "2px 4px", backgroundColor: "var(--border-subtle)" }} />
-          <PortalDropdownOption testId="portal-tab-all" label={p.allLabel} count={p.totalCount} isActive={p.activePortalKey === "all"} onSelect={() => { p.onSelectPortal?.("all"); p.onCloseMenu(); }} />
+          {p.showAllTab && (
+            <>
+              <div style={{ height: "1px", margin: "2px 4px", backgroundColor: "var(--border-subtle)" }} />
+              <PortalDropdownOption testId="portal-tab-all" label={p.allLabel} count={p.totalCount} isActive={p.activePortalKey === "all"} onSelect={() => { p.onSelectPortal?.("all"); p.onCloseMenu(); }} />
+            </>
+          )}
         </div>
       )}
       {!p.isReadOnly && p.isAdding && p.onCreatePortal && (
@@ -291,6 +299,7 @@ const PortalPillsBar: React.FC<{
   activePortalKey: string;
   availablePortals: ReadonlyArray<FlowPortalSummary>;
   allLabel: string;
+  showAllTab: boolean;
   totalCount: number;
   addTitle: string;
   isReadOnly: boolean;
@@ -305,7 +314,9 @@ const PortalPillsBar: React.FC<{
     {p.availablePortals.map((portal) => (
       <PortalPillButton key={portal.portalKey} testId={`portal-tab-${portal.portalKey}`} label={portal.title} count={portal.nodeCount} isActive={p.activePortalKey === portal.portalKey} onClick={() => p.onSelectPortal?.(portal.portalKey)} />
     ))}
-    <PortalPillButton testId="portal-tab-all" label={p.allLabel} count={p.totalCount} isActive={p.activePortalKey === "all"} isSubtleIdle onClick={() => p.onSelectPortal?.("all")} />
+    {p.showAllTab && (
+      <PortalPillButton testId="portal-tab-all" label={p.allLabel} count={p.totalCount} isActive={p.activePortalKey === "all"} isSubtleIdle onClick={() => p.onSelectPortal?.("all")} />
+    )}
     {!p.isReadOnly && p.onCreatePortal && !p.isAdding && <PortalAddIconBtn title={p.addTitle} onClick={p.onStartAdd} />}
     {!p.isReadOnly && p.isAdding && p.onCreatePortal && <PortalAddInlineForm portalCount={p.availablePortals.length} existingKeys={p.existingKeys} onCreatePortal={p.onCreatePortal} onClose={p.onCloseAdd} />}
   </div>
@@ -327,12 +338,12 @@ export const DagPortalSwitcherBar: React.FC<DagPortalSwitcherBarProps> = ({
   const containerWidth = useContainerMeasuredWidth(containerEl);
   useDropdownDismiss(isMenuOpen, menuWrapRef, () => setIsMenuOpen(false));
   const allLabel = t("flow.allPortalsOverview", "Liên cổng");
-  const hasMismatchedSinglePortal = availablePortals.length === 1 && Boolean(activePortalKey) && availablePortals[0]!.portalKey !== activePortalKey;
   const isEmptyAllOverview = availablePortals.length === 0 && activePortalKey === "all";
-  const requiredWidth = estimatePillsStripWidth(availablePortals, allLabel, !isReadOnly && Boolean(onCreatePortal));
+  const showAllTab = availablePortals.length >= MIN_PORTALS_FOR_ALL_TAB || activePortalKey === "all";
+  const requiredWidth = estimatePillsStripWidth(availablePortals, allLabel, !isReadOnly && Boolean(onCreatePortal), showAllTab);
   const isDropdown = Boolean(compact) || (containerWidth > 0 && containerWidth < requiredWidth);
   useEffect(() => { if (!isDropdown) setIsMenuOpen(false); }, [isDropdown]);
-  if (availablePortals.length < MIN_PORTALS_FOR_BAR && !hasMismatchedSinglePortal && !isEmptyAllOverview) return null;
+  if (availablePortals.length < MIN_PORTALS_FOR_BAR && !isEmptyAllOverview) return null;
   const totalCount = availablePortals.reduce((acc, p) => acc + p.nodeCount, 0);
   const existingKeys = new Set(availablePortals.map((p) => p.portalKey));
   const addTitle = t("flow.addPortal", "Thêm Portal mới");
@@ -341,9 +352,9 @@ export const DagPortalSwitcherBar: React.FC<DagPortalSwitcherBarProps> = ({
     <div ref={setContainerEl} data-testid="dag-portal-switcher-wrap" style={{ width: "100%", maxWidth: "100%", alignSelf: "stretch", pointerEvents: "none" }}>
       <div ref={menuWrapRef} style={{ position: "relative", display: "inline-flex", maxWidth: "100%", pointerEvents: "auto" }}>
         {isDropdown ? (
-          <PortalDropdownView activePortalKey={activePortalKey} availablePortals={availablePortals} allLabel={allLabel} totalCount={totalCount} switchTitle={t("flow.switchPortal", "Chuyển cổng")} addTitle={addTitle} isReadOnly={isReadOnly} isAdding={isAdding} isMenuOpen={isMenuOpen} existingKeys={existingKeys} onToggleMenu={() => setIsMenuOpen((v) => !v)} onCloseMenu={() => setIsMenuOpen(false)} onSelectPortal={onSelectPortal} onStartAdd={() => { setIsMenuOpen(false); setIsAdding(true); }} onCloseAdd={() => setIsAdding(false)} onCreatePortal={onCreatePortal} />
+          <PortalDropdownView activePortalKey={activePortalKey} availablePortals={availablePortals} allLabel={allLabel} showAllTab={showAllTab} totalCount={totalCount} switchTitle={t("flow.switchPortal", "Chuyển cổng")} addTitle={addTitle} isReadOnly={isReadOnly} isAdding={isAdding} isMenuOpen={isMenuOpen} existingKeys={existingKeys} onToggleMenu={() => setIsMenuOpen((v) => !v)} onCloseMenu={() => setIsMenuOpen(false)} onSelectPortal={onSelectPortal} onStartAdd={() => { setIsMenuOpen(false); setIsAdding(true); }} onCloseAdd={() => setIsAdding(false)} onCreatePortal={onCreatePortal} />
         ) : (
-          <PortalPillsBar activePortalKey={activePortalKey} availablePortals={availablePortals} allLabel={allLabel} totalCount={totalCount} addTitle={addTitle} isReadOnly={isReadOnly} isAdding={isAdding} existingKeys={existingKeys} onSelectPortal={onSelectPortal} onStartAdd={() => setIsAdding(true)} onCloseAdd={() => setIsAdding(false)} onCreatePortal={onCreatePortal} />
+          <PortalPillsBar activePortalKey={activePortalKey} availablePortals={availablePortals} allLabel={allLabel} showAllTab={showAllTab} totalCount={totalCount} addTitle={addTitle} isReadOnly={isReadOnly} isAdding={isAdding} existingKeys={existingKeys} onSelectPortal={onSelectPortal} onStartAdd={() => setIsAdding(true)} onCloseAdd={() => setIsAdding(false)} onCreatePortal={onCreatePortal} />
         )}
       </div>
     </div>

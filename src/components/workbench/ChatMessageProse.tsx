@@ -163,7 +163,31 @@ function parseProseSegments(rawText: string, toolSyncLeadReplacement: string): P
   return segments.length > 0 ? segments : [{ kind: "prose", body: rawText }];
 }
 
-function renderInlineFormatting(text: string): React.ReactNode[] {
+export interface ProseNodeLinkTarget {
+  id: string;
+  screenKey: string;
+  title?: string;
+}
+
+interface InlineFormattingOpts {
+  nodeLookup?: ReadonlyMap<string, ProseNodeLinkTarget>;
+  onFocusNode?: (nodeId: string) => void;
+  focusNodeTitle?: string;
+}
+
+function buildNodeLookup(
+  availableNodes?: ReadonlyArray<ProseNodeLinkTarget>
+): ReadonlyMap<string, ProseNodeLinkTarget> | undefined {
+  if (!availableNodes || availableNodes.length === 0) return undefined;
+  const map = new Map<string, ProseNodeLinkTarget>();
+  for (const n of availableNodes) {
+    if (n.screenKey) map.set(n.screenKey.trim().toLowerCase(), n);
+    if (n.id) map.set(n.id.trim().toLowerCase(), n);
+  }
+  return map;
+}
+
+function renderInlineFormatting(text: string, opts?: InlineFormattingOpts): React.ReactNode[] {
   const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g;
   const nodes: React.ReactNode[] = [];
   let last = 0;
@@ -176,22 +200,69 @@ function renderInlineFormatting(text: string): React.ReactNode[] {
     if (tok.startsWith("**") && tok.endsWith("**")) {
       nodes.push(<strong key={`b-${idx++}`} style={{ fontWeight: 600 }}>{tok.slice(2, -2)}</strong>);
     } else if (tok.startsWith("`") && tok.endsWith("`")) {
-      nodes.push(
-        <code
-          key={`c-${idx++}`}
-          style={{
-            fontFamily: "var(--font-mono)",
-            fontSize: "11.5px",
-            padding: "1px 5px",
-            borderRadius: "var(--radius-xs)",
-            backgroundColor: "var(--bg-subtle)",
-            border: "1px solid var(--border-subtle)",
-            color: "var(--text-primary)",
-          }}
-        >
-          {tok.slice(1, -1)}
-        </code>
-      );
+      const inner = tok.slice(1, -1);
+      const matchedNode = opts?.nodeLookup
+        ? opts.nodeLookup.get(inner.trim().toLowerCase())
+        : undefined;
+      if (matchedNode) {
+        const focusFn = opts?.onFocusNode;
+        const tip = matchedNode.title
+          ? `${matchedNode.title} — ${opts?.focusNodeTitle || "Mở màn hình trên DAG & HTML"}`
+          : (opts?.focusNodeTitle || "Mở màn hình trên DAG & HTML");
+        nodes.push(
+          <button
+            key={`nl-${idx++}`}
+            type="button"
+            data-testid={`chat-node-link-${matchedNode.screenKey}`}
+            title={tip}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (focusFn) {
+                focusFn(matchedNode.id);
+              } else if (typeof window !== "undefined") {
+                window.dispatchEvent(
+                  new CustomEvent("cowok:focus-dag-node", { detail: { nodeId: matchedNode.id, targetZoom: 1 } })
+                );
+              }
+            }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "4px",
+              fontFamily: "var(--font-mono)",
+              fontSize: "11.5px",
+              padding: "1px 6px",
+              margin: "0 1px",
+              borderRadius: "var(--radius-xs)",
+              backgroundColor: "var(--bg-selected)",
+              border: "1px solid var(--border-focus)",
+              color: "var(--action-primary)",
+              cursor: "pointer",
+              verticalAlign: "baseline",
+            }}
+          >
+            <BrandIcon name="layout" size={10} color="currentColor" />
+            <span>{inner}</span>
+          </button>
+        );
+      } else {
+        nodes.push(
+          <code
+            key={`c-${idx++}`}
+            style={{
+              fontFamily: "var(--font-mono)",
+              fontSize: "11.5px",
+              padding: "1px 5px",
+              borderRadius: "var(--radius-xs)",
+              backgroundColor: "var(--bg-subtle)",
+              border: "1px solid var(--border-subtle)",
+              color: "var(--text-primary)",
+            }}
+          >
+            {inner}
+          </code>
+        );
+      }
     } else if (tok.startsWith("*") && tok.endsWith("*")) {
       nodes.push(<em key={`i-${idx++}`}>{tok.slice(1, -1)}</em>);
     }
@@ -201,7 +272,7 @@ function renderInlineFormatting(text: string): React.ReactNode[] {
   return nodes;
 }
 
-function renderStructuredProse(rawProse: string, keyPrefix: string): React.ReactNode {
+function renderStructuredProse(rawProse: string, keyPrefix: string, inlineOpts?: InlineFormattingOpts): React.ReactNode {
   const normalized = normalizeInlineListBreaks(rawProse);
   const lines = normalized.split("\n");
   const blocks: React.ReactNode[] = [];
@@ -224,7 +295,7 @@ function renderStructuredProse(rawProse: string, keyPrefix: string): React.React
       >
         {listItems.map((item, j) => (
           <li key={j} style={{ lineHeight: "1.55" }}>
-            {renderInlineFormatting(item)}
+            {renderInlineFormatting(item, inlineOpts)}
           </li>
         ))}
       </Tag>
@@ -253,7 +324,7 @@ function renderStructuredProse(rawProse: string, keyPrefix: string): React.React
             margin: "8px 0 4px",
           }}
         >
-          {renderInlineFormatting(headingMatch[2])}
+          {renderInlineFormatting(headingMatch[2], inlineOpts)}
         </div>
       );
       return;
@@ -275,7 +346,7 @@ function renderStructuredProse(rawProse: string, keyPrefix: string): React.React
     flushList(idx);
     blocks.push(
       <p key={`${keyPrefix}-p-${idx}`} style={{ margin: "4px 0", lineHeight: "1.6" }}>
-        {renderInlineFormatting(line)}
+        {renderInlineFormatting(line, inlineOpts)}
       </p>
     );
   });
@@ -287,7 +358,8 @@ function renderStructuredProse(rawProse: string, keyPrefix: string): React.React
 const CollapsibleTechDrawer: React.FC<{
   segment: ProseSegment;
   idx: number;
-}> = ({ segment, idx }) => {
+  inlineOpts?: InlineFormattingOpts;
+}> = ({ segment, idx, inlineOpts }) => {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -403,7 +475,7 @@ const CollapsibleTechDrawer: React.FC<{
             </>
           ) : (
             <div style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
-              {renderStructuredProse(segment.body, `tech-${idx}`)}
+              {renderStructuredProse(segment.body, `tech-${idx}`, inlineOpts)}
             </div>
           )}
         </div>
@@ -412,20 +484,30 @@ const CollapsibleTechDrawer: React.FC<{
   );
 };
 
-export const ChatMessageProse: React.FC<{ text: string }> = ({ text }) => {
+export const ChatMessageProse: React.FC<{
+  text: string;
+  availableNodes?: ReadonlyArray<ProseNodeLinkTarget>;
+  onFocusNode?: (nodeId: string) => void;
+}> = ({ text, availableNodes, onFocusNode }) => {
   const { t } = useTranslation();
   const toolSyncLead = t(
     "chat.toolSyncFriendlyLead",
     "Tôi đã hoàn tất kiểm tra và đồng bộ dữ liệu không gian làm việc cho dự án."
+  );
+  const focusNodeTitle = t("chat.focusNodeInCanvas", "Mở màn hình trên DAG & HTML");
+  const nodeLookup = React.useMemo(() => buildNodeLookup(availableNodes), [availableNodes]);
+  const inlineOpts = React.useMemo<InlineFormattingOpts | undefined>(
+    () => (nodeLookup ? { nodeLookup, onFocusNode, focusNodeTitle } : undefined),
+    [nodeLookup, onFocusNode, focusNodeTitle]
   );
   const segments = React.useMemo(() => parseProseSegments(text, toolSyncLead), [text, toolSyncLead]);
   return (
     <div data-testid="chat-message-prose">
       {segments.map((seg, idx) =>
         seg.kind === "prose" ? (
-          <React.Fragment key={idx}>{renderStructuredProse(seg.body, `prose-${idx}`)}</React.Fragment>
+          <React.Fragment key={idx}>{renderStructuredProse(seg.body, `prose-${idx}`, inlineOpts)}</React.Fragment>
         ) : (
-          <CollapsibleTechDrawer key={idx} segment={seg} idx={idx} />
+          <CollapsibleTechDrawer key={idx} segment={seg} idx={idx} inlineOpts={inlineOpts} />
         )
       )}
     </div>

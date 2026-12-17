@@ -3,11 +3,15 @@ import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { DagNodePorts } from "../components/DagNodeHeaderAndPorts";
+import { DagPortalSwitcherBar } from "../components/DagPortalSwitcherBar";
 import { DagSvgEdges } from "../components/DagSvgEdges";
 import { DagRightVerticalDock } from "../components/DagRightVerticalDock";
 import {
   applyOrthogonalLineJumps,
+  buildChamferedOrthogonalPath,
+  buildRoundedOrthogonalPath,
   computeEdgeRoutingContext,
+  resolveEffectiveSourcePortType,
   routeTransitionEdge,
 } from "../utils/dag-edge-router";
 import type { WorkbenchNode, WorkbenchTransition } from "../store/flow-workbench-types";
@@ -104,11 +108,62 @@ describe("DAG 4-side Ports & Option 5 Hybrid Edge Routing", () => {
     expect(container.querySelector(".port-out-main")).not.toBeNull();
     expect(container.querySelector(".port-out-branch")).not.toBeNull();
 
-    // Selecting n2 highlights both upstream (t1: n1->n2) and downstream (t3: n2->n3), while dimming unrelated (t-other)
+    // Selecting n2 highlights 1-hop upstream (t1: n1->n2) and downstream (t3: n2->n3),
+    // while dimming non-1-hop edges (t2: n1->n3 and t-other: n4->n5)
     expect(screen.getByTestId("dag-edge-t1").getAttribute("opacity")).toBe("1");
     expect(screen.getByTestId("dag-edge-t3").getAttribute("opacity")).toBe("1");
+    expect(screen.getByTestId("dag-edge-t2").getAttribute("opacity")).toBe("0.18");
     expect(screen.getByTestId("dag-edge-t-other").getAttribute("opacity")).toBe("0.18");
     expect(container.querySelectorAll(".dag-trunk-junction-dot").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("never emits NaN/Infinity on vertical-turn orthogonal or chamfer45 segments", () => {
+    const pts = [
+      { x: 170, y: 176 },
+      { x: 170, y: 212 },
+      { x: 152, y: 212 },
+      { x: 152, y: 524 },
+    ];
+    const rounded = buildRoundedOrthogonalPath(pts);
+    const chamfer = buildChamferedOrthogonalPath(pts);
+    expect(rounded).not.toContain("NaN");
+    expect(rounded).not.toContain("Infinity");
+    expect(chamfer).not.toContain("NaN");
+    expect(chamfer).not.toContain("Infinity");
+    expect(rounded).toContain("L 152 524");
+  });
+
+  it("routes same-band blocked edges via compact local top-channel hop without x<0 corridor detours", () => {
+    const nodes = [
+      { id: "home", posX: 60, posY: 530, clusterId: "main", nodeType: "screen" },
+      { id: "mid", posX: 440, posY: 530, clusterId: "main", nodeType: "screen" },
+      { id: "story", posX: 820, posY: 530, clusterId: "main", nodeType: "screen" },
+    ];
+    const transitions = [
+      { id: "e-hop", sourceNodeId: "home", targetNodeId: "story", edgeType: "main" },
+    ];
+    const ctx = computeEdgeRoutingContext({ nodes, transitions, defaultW: 220, defaultH: 96, edgeStyle: "branching" });
+    const routed = routeTransitionEdge({ transition: transitions[0]!, source: nodes[0]!, target: nodes[2]!, ctx });
+    expect(routed.routeKind).toBe("same-band-hop");
+    expect(resolveEffectiveSourcePortType(routed, "out-main")).toBe("out-top");
+    expect(routed.d).not.toContain("NaN");
+    expect(routed.waypoints?.every((pt) => pt.x >= 0)).toBe(true);
+  });
+
+  it("renders DagPortalSwitcherBar for a 1-portal session with active pill and + button", () => {
+    const onCreatePortal = vi.fn();
+    render(
+      <DagPortalSwitcherBar
+        activePortalKey="studio-workspace"
+        availablePortals={[{ portalKey: "studio-workspace", title: "Studio", graphId: "g1", nodeCount: 27 }]}
+        onSelectPortal={vi.fn()}
+        onCreatePortal={onCreatePortal}
+      />
+    );
+    expect(screen.getByTestId("dag-portal-switcher-bar")).toBeTruthy();
+    expect(screen.getByTestId("portal-tab-studio-workspace")).toBeTruthy();
+    expect(screen.getByTestId("portal-add-btn")).toBeTruthy();
+    expect(screen.queryByTestId("portal-tab-all")).toBeNull();
   });
 
   it("exposes Hybrid edge-style selector in DagRightVerticalDock", () => {

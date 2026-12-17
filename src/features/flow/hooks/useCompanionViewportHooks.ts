@@ -144,7 +144,7 @@ function useSlideDeckSelection() {
 const PREVIEW_ZOOM_MIN = 0.25;
 const PREVIEW_ZOOM_MAX = 2.0;
 const PREVIEW_ZOOM_STEP = 0.15;
-const PREVIEW_ZOOM_PRECISION = 100;
+const PREVIEW_ZOOM_PRECISION = 10000;
 
 export function clampPreviewZoom(value: number): number {
   const clamped = Math.max(PREVIEW_ZOOM_MIN, Math.min(PREVIEW_ZOOM_MAX, value));

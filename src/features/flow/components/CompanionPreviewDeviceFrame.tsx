@@ -9,6 +9,7 @@ import { MarqueeSelectionOverlay } from "./MarqueeSelectionOverlay";
 import { CommentPinMarker } from "../../../components/comments/CommentPinMarker";
 import type { ElementCommentResponse } from "../../../lib/validations/element-comment";
 import { IFRAME_SANDBOX_PERMISSIONS } from "../utils/html-sandbox-wrapper";
+import { clampPreviewZoom } from "../hooks/useCompanionViewportHooks";
 import type { ElementRectBox, IframeKeepAliveSlot, SpatialTargetSelection } from "../hooks/useSandboxedIframeBridge";
 import {
   normalizeViewportPreset,
@@ -142,10 +143,11 @@ const PreviewIframeLayer: React.FC<{
   poolSlots?: IframeKeepAliveSlot[];
   activeSlotId?: string;
   wrappedSrcDoc: string;
+  compareOriginalSrcDoc?: string;
   iframeRef: React.RefObject<HTMLIFrameElement | null>;
   onLoad: () => void;
   onSlotLoad?: (slotId: string, el: HTMLIFrameElement | null) => void;
-}> = ({ title, isSlideStage, scaledViewport, poolSlots, activeSlotId, wrappedSrcDoc, iframeRef, onLoad, onSlotLoad }) => {
+}> = ({ title, isSlideStage, scaledViewport, poolSlots, activeSlotId, wrappedSrcDoc, compareOriginalSrcDoc, iframeRef, onLoad, onSlotLoad }) => {
   const frameBg = isSlideStage ? "var(--deck-stage-mat-bg)" : "var(--bg-surface)";
   const frameMinHeight = isSlideStage ? `${SLIDE_STAGE_MIN_HEIGHT_PX}px` : `${DEFAULT_FRAME_MIN_HEIGHT_PX}px`;
   const frameStyle = buildIframeLayerStyle({ scaledViewport, frameBg, frameMinHeight });
@@ -157,21 +159,33 @@ const PreviewIframeLayer: React.FC<{
         data-testid="sandboxed-html-iframe"
         sandbox={IFRAME_SANDBOX_PERMISSIONS}
         referrerPolicy="no-referrer"
-        srcDoc={wrappedSrcDoc}
+        srcDoc={compareOriginalSrcDoc ?? wrappedSrcDoc}
         onLoad={onLoad}
         style={frameStyle}
       />
     );
   }
   return (
-    <KeepAliveIframePool
-      title={title}
-      poolSlots={poolSlots}
-      activeSlotId={activeSlotId}
-      hasScaledViewport={Boolean(scaledViewport)}
-      baseStyle={frameStyle}
-      onSlotLoad={onSlotLoad}
-    />
+    <>
+      <KeepAliveIframePool
+        title={title}
+        poolSlots={poolSlots}
+        activeSlotId={compareOriginalSrcDoc ? undefined : activeSlotId}
+        hasScaledViewport={Boolean(scaledViewport)}
+        baseStyle={frameStyle}
+        onSlotLoad={onSlotLoad}
+      />
+      {compareOriginalSrcDoc !== undefined && (
+        <iframe
+          title={title}
+          data-testid="sandboxed-html-iframe-compare"
+          sandbox={IFRAME_SANDBOX_PERMISSIONS}
+          referrerPolicy="no-referrer"
+          srcDoc={compareOriginalSrcDoc}
+          style={{ ...frameStyle, position: "absolute", left: 0, top: 0 }}
+        />
+      )}
+    </>
   );
 };
 
@@ -197,11 +211,6 @@ const PREVIEW_ZOOM_MIN = 0.25;
 const PREVIEW_ZOOM_MAX = 2.0;
 const FIT_MIN_SCALE = 0.22;
 const WHEEL_ZOOM_SENSITIVITY = 0.0025;
-const ZOOM_PRECISION = 100;
-
-function clampZoomValue(value: number): number {
-  return Math.round(Math.max(PREVIEW_ZOOM_MIN, Math.min(PREVIEW_ZOOM_MAX, value)) * ZOOM_PRECISION) / ZOOM_PRECISION;
-}
 
 function buildPreviewFrameStyle(opts: {
   isSlideStage: boolean;
@@ -279,7 +288,7 @@ function resolveEffectiveScaledViewport(opts: {
     ? Math.max(FIT_MIN_SCALE, stageAreaSize.width / logicalDims.w)
     : 1;
   const isCustomZoom = !isSlideStage && typeof previewZoom === "number";
-  const effectiveScale = isCustomZoom ? clampZoomValue(previewZoom) : fitScale;
+  const effectiveScale = isCustomZoom ? clampPreviewZoom(previewZoom) : fitScale;
   const shouldScale = !isSlideStage && (isCustomZoom || (zoomMode !== "pan-100" && Boolean(stageAreaSize && stageAreaSize.width > 0 && stageAreaSize.width < logicalDims.w)));
   const scaledViewport = shouldScale
     ? {
@@ -298,33 +307,58 @@ function usePreviewZoomGestures(
   fitScale: number,
   onSetPreviewZoom?: (next: number | "fit") => void
 ) {
+  const pendingScaleRef = useRef<number>(typeof previewZoom === "number" ? previewZoom : fitScale);
+  const lastPropZoomRef = useRef<number | "fit" | undefined>(previewZoom);
+  const emittedScalesRef = useRef<Set<number>>(new Set());
+  if (lastPropZoomRef.current !== previewZoom) {
+    lastPropZoomRef.current = previewZoom;
+    if (typeof previewZoom === "number" && emittedScalesRef.current.has(previewZoom)) {
+      emittedScalesRef.current.delete(previewZoom);
+    } else {
+      emittedScalesRef.current.clear();
+      pendingScaleRef.current = typeof previewZoom === "number" ? previewZoom : fitScale;
+    }
+  } else if (previewZoom === "fit" && emittedScalesRef.current.size === 0) {
+    pendingScaleRef.current = fitScale;
+  }
   const zoomStateRef = useRef({ previewZoom, fitScale, onSetPreviewZoom });
   zoomStateRef.current = { previewZoom, fitScale, onSetPreviewZoom };
 
   useEffect(() => {
     const el = stageAreaRef.current;
     if (!el || !enabled || !onSetPreviewZoom) return undefined;
-    let gestureBase = typeof zoomStateRef.current.previewZoom === "number" ? zoomStateRef.current.previewZoom : zoomStateRef.current.fitScale;
+    let gestureBase = pendingScaleRef.current;
+    const recordEmittedScale = (val: number) => {
+      if (emittedScalesRef.current.size >= 16) {
+        const first = emittedScalesRef.current.values().next().value;
+        if (first !== undefined) emittedScalesRef.current.delete(first);
+      }
+      emittedScalesRef.current.add(val);
+    };
 
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
-      const { previewZoom: cur, fitScale: fit, onSetPreviewZoom: applyZoom } = zoomStateRef.current;
-      const base = typeof cur === "number" ? cur : fit;
-      applyZoom?.(clampZoomValue(base - e.deltaY * WHEEL_ZOOM_SENSITIVITY));
+      const { onSetPreviewZoom: applyZoom } = zoomStateRef.current;
+      const next = clampPreviewZoom(pendingScaleRef.current - e.deltaY * WHEEL_ZOOM_SENSITIVITY);
+      pendingScaleRef.current = next;
+      recordEmittedScale(next);
+      applyZoom?.(next);
     };
 
     const onGestureStart = (e: Event) => {
       e.preventDefault();
-      const { previewZoom: cur, fitScale: fit } = zoomStateRef.current;
-      gestureBase = typeof cur === "number" ? cur : fit;
+      gestureBase = pendingScaleRef.current;
     };
 
     const onGestureChange = (e: Event) => {
       e.preventDefault();
       const scaleProp = (e as { scale?: number }).scale;
       if (typeof scaleProp === "number" && Number.isFinite(scaleProp)) {
-        zoomStateRef.current.onSetPreviewZoom?.(clampZoomValue(gestureBase * scaleProp));
+        const next = clampPreviewZoom(gestureBase * scaleProp);
+        pendingScaleRef.current = next;
+        recordEmittedScale(next);
+        zoomStateRef.current.onSetPreviewZoom?.(next);
       }
     };
 
@@ -467,7 +501,7 @@ export const PreviewDeviceFrame: React.FC<{
   isPortVerified: boolean; protocolError?: string | null; wrappedSrcDoc: string; iframeRef: React.RefObject<HTMLIFrameElement | null>;
   onLoad: () => void; pointerMode: "interact" | "click-dom" | "drag-box";
   visiblePins: ElementCommentResponse[]; elementRects: Record<string, ElementRectBox>;
-  poolSlots?: IframeKeepAliveSlot[]; activeSlotId?: string;
+  poolSlots?: IframeKeepAliveSlot[]; activeSlotId?: string; compareOriginalSrcDoc?: string;
   onSlotLoad?: (slotId: string, el: HTMLIFrameElement | null) => void;
   onOpenComments: () => void; onRegionClick: (regionId: string, label: string) => void;
   onSpatialTargetSelect?: (target: SpatialTargetSelection) => void;
@@ -511,7 +545,7 @@ export const PreviewDeviceFrame: React.FC<{
 
   const stageInnerContent = (
     <>
-      <PreviewIframeLayer title={t("canvas.sandboxIframeTitle", "Sandboxed Live HTML Preview")} isSlideStage={isSlideStage} scaledViewport={scaledViewport} poolSlots={p.poolSlots} activeSlotId={p.activeSlotId} wrappedSrcDoc={p.wrappedSrcDoc} iframeRef={p.iframeRef} onLoad={p.onLoad} onSlotLoad={p.onSlotLoad} />
+      <PreviewIframeLayer title={t("canvas.sandboxIframeTitle", "Sandboxed Live HTML Preview")} isSlideStage={isSlideStage} scaledViewport={scaledViewport} poolSlots={p.poolSlots} activeSlotId={p.activeSlotId} wrappedSrcDoc={p.wrappedSrcDoc} compareOriginalSrcDoc={p.compareOriginalSrcDoc} iframeRef={p.iframeRef} onLoad={p.onLoad} onSlotLoad={p.onSlotLoad} />
       <PreviewCommentPinsLayer visiblePins={p.visiblePins} elementRects={overlayElementRects} onOpenComments={p.onOpenComments} />
       {(p.pointerMode === "click-dom" || p.pointerMode === "drag-box") && <MarqueeSelectionOverlay nodeLabel={p.routeBadge} elementRects={overlayElementRects} onRegionClick={p.onRegionClick} onSpatialTargetSelect={p.onSpatialTargetSelect} />}
     </>

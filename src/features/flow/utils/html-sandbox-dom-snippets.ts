@@ -74,11 +74,14 @@ const SKETCH_ART_CSS_LINES = [
   `"  font-family: 'Chalkboard SE', 'Noteworthy', 'Segoe Print', 'Bradley Hand', cursive !important;"`,
   `"}"`,
   `"html[data-stage-skin='sketch-paper'] * { font-family: inherit !important; }"`,
-  `"html[data-stage-skin='sketch-paper'] .card, html[data-stage-skin='sketch-paper'] section {"`,
+  `"html[data-stage-skin='sketch-paper'] header, html[data-stage-skin='sketch-paper'] aside, html[data-stage-skin='sketch-paper'] nav, html[data-stage-skin='sketch-paper'] .bar, html[data-stage-skin='sketch-paper'] .panel, html[data-stage-skin='sketch-paper'] .card, html[data-stage-skin='sketch-paper'] section {"`,
   `"  background: var(--stage-sketch-card) !important; color: var(--stage-sketch-ink) !important;"`,
   `"  border: 1.75px solid var(--stage-sketch-border) !important;"`,
   `"  border-radius: 255px 15px 225px 15px / 15px 225px 15px 255px !important;"`,
   `"  box-shadow: 3px 3px 0px var(--stage-sketch-shadow) !important;"`,
+  `"}"`,
+  `"html[data-stage-skin='sketch-paper'] input, html[data-stage-skin='sketch-paper'] select, html[data-stage-skin='sketch-paper'] textarea, html[data-stage-skin='sketch-paper'] table, html[data-stage-skin='sketch-paper'] th, html[data-stage-skin='sketch-paper'] td {"`,
+  `"  border-color: var(--stage-sketch-border) !important;"`,
   `"}"`,
   `"html[data-stage-skin='sketch-paper'] .kpi { background: transparent !important; border: 1.5px dashed var(--stage-sketch-border) !important; border-radius: 14px 22px 16px 20px / 20px 14px 22px 14px !important; }"`,
   `"html[data-stage-skin='sketch-paper'] h1, html[data-stage-skin='sketch-paper'] h2, html[data-stage-skin='sketch-paper'] h3 { color: var(--stage-sketch-ink) !important; letter-spacing: 0.01em !important; text-decoration: underline wavy var(--stage-sketch-grid) 1px !important; text-underline-offset: 4px !important; }"`,
@@ -88,11 +91,16 @@ const SKETCH_ART_CSS_LINES = [
 ].join(",\n    ");
 
 function buildUrlAndDomHashSnippet(): string {
-  return `  function sanitizeCss(cssText) {
+  return `  function sanitizeCss(cssText, inlineMode) {
     if (!cssText || typeof cssText !== "string") return "";
     if (cssText.indexOf("\\u0000") !== -1 || cssText.indexOf("\\\\") !== -1) return "";
-    var s = cssText.replace(/\\/\\*[\\s\\S]*?\\*\\//g, " ");
+    var s = cssText, prev = "";
+    while (prev !== s) {
+      prev = s;
+      s = s.replace(/\\/\\*[\\s\\S]*?\\*\\//g, " ");
+    }
     if (s.indexOf("/*") !== -1 || s.indexOf("*/") !== -1) return "";
+    if (inlineMode && (s.indexOf("{") !== -1 || s.indexOf("}") !== -1)) return "";
     var low = s.toLowerCase(), compact = low.replace(/\\s+/g, "");
     var banned = ["@import", "@charset", "@namespace", "@document", "url(", "image-set(", "expression(", "-moz-binding", "behavior:", "javascript:", "vbscript:", "data:", "</style", "<"];
     for (var i = 0; i < banned.length; i++) {
@@ -112,7 +120,7 @@ function buildUrlAndDomHashSnippet(): string {
         var n = attr.name.trim().toLowerCase();
         if (/^on/i.test(n) || n === "srcdoc") { el.removeAttribute(attr.name); return; }
         if (n === "style") {
-          var cleanStyle = sanitizeCss(attr.value);
+          var cleanStyle = sanitizeCss(attr.value, true);
           el.removeAttribute("style");
           if (cleanStyle && cleanStyle.trim() && hoistedRules) {
             var sid = "a" + (styleIdx++);

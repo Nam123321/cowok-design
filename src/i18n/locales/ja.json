@@ -265,7 +265,8 @@
     "seeLess": "折りたたむ",
     "toolSyncDrawerTitle": "ワークスペース同期の詳細（{{n}} ステップ）",
     "toolSyncFriendlyLead": "このプロジェクトのワークスペースコンテキストの確認と同期が完了しました。",
-    "stoppedNotice": "ご要望により応答を停止しました。"
+    "stoppedNotice": "ご要望により応答を停止しました。",
+    "focusNodeInCanvas": "DAG と HTML で画面を表示"
   },
   "canvas": {
     "userflowLens": "ユーザーフロー",

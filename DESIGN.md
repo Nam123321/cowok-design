@@ -645,7 +645,7 @@ Không gian cài đặt đầy đủ (`SettingsWorkspacePage` được mount qua
    - Phân tách tự động 5 kiểu tuyến đường qua thuộc tính `data-route-kind`: `vertical-child`, `horizontal-forward`, hành lang ngoài `corridor-left` / `corridor-right` (đi làn tách biệt ngoài bao card với góc bo tròn `Q` và né card trung gian), và `loopback`.
    - Quạt đều cổng vào/ra (`srcFanout`/`dstFanout`), giãn nhãn chống chồng (`deoverlapLabelPositions`), và áp dụng **Focus Lifting** (`1.0` cho cạnh đang chọn/hover/nối node đang chọn, `0.85` cạnh nội cụm, `0.42` cạnh chéo cụm nền).
 3. **Thanh Chuyển Cổng Multi-Portal Opt 1 & Responsive Dropdown Card (`DagPortalSwitcherBar.tsx`):**
-   - Ẩn hoàn toàn khi dự án có `< 2` portal; ở dự án đa cổng, chế độ `Liên cổng` (`portalKey = "all"`) ẩn nút `+`, khóa `Undo`/mutation trên canvas và chặn ghi phía backend bằng `403 READ_ONLY_OVERVIEW`.
+   - Hiển thị thanh portal ngay khi dự án có `>= 1` portal; ẩn tab `Liên cổng` (`portalKey = "all"`) khi `< 2` portal. Ở dự án đa cổng (`>= 2` portal), chế độ `Liên cổng` (`portalKey = "all"`) ẩn nút `+`, khóa `Undo`/mutation trên canvas và chặn ghi phía backend bằng `403 READ_ONLY_OVERVIEW`.
    - Dùng callback-ref `ResizeObserver` (`useContainerMeasuredWidth`) để tự động giữ **1 hàng pills** (`data-layout-mode="pills"`, `flexWrap: nowrap`) khi đủ chiều rộng và gộp thành thẻ **Dropdown một dòng** (`data-layout-mode="dropdown"`, `[data-testid="portal-switcher-dropdown-trigger"]` + `[data-testid="portal-switcher-dropdown-menu"]` `role="listbox"`) kèm `flow.switchPortal` đồng bộ **9/9** ngôn ngữ (`vi..it.json`) khi khung DAG hẹp.
 
 ## 18. Pilot R24 Workbench Chrome, Project Inputs Vault & Responsive Preview Toolbar (SSOT v5.11)
@@ -698,6 +698,7 @@ Không gian cài đặt đầy đủ (`SettingsWorkspacePage` được mount qua
 | :--- | :--- | :--- | :--- |
 | 2026-12-17 | 5.13.1 | Cập nhật `SessionOverviewPanel` / `SessionOverviewDetailPane` (§18.3) với `spec-synthesized-preview-banner` (`revision === 0`) + nút 1 chạm `Lưu bản v1` (`9/9` locales), khóa gửi trùng đồng bộ, Tier-2 OCC reload hydration và bảo toàn dirty draft trước sự kiện nền `SPECS_UPDATED` (`cowok:specs-updated`). | SSOT Sync (`0fdf21c`) |
 | 2026-12-17 | 5.13.2 | Cập nhật §18.3 cho Option A merge (`DATA_CONTRACT.md` thêm pill thứ 3 `TypeScript Draft` / `Bản nháp TypeScript`, gỡ hàng `Step 6` rời), cô lập `isProcessing` theo phiên chat, portal auto-fallback + guard lệch switcher và HTML preview cô lập theo phiên. | Option A SSOT Sync |
+| 2026-12-17 | 5.13.3 | Hoàn thiện UX Canvas & Chat: thumbnail xem trước ảnh khi dán/gửi trong `ChatComposerControls` & `HumanAttachmentStrip`, thu gọn nhanh `ChatBookmarkDock` (`900ms`), pill node bấm nhảy trực tiếp DAG + HTML trong `ChatMessageProse`, vá lỗi `NaN` ở `dag-edge-path.ts`, định tuyến cục bộ cùng hàng + focus 1-hop trên `DagSvgEdges`, luôn hiển thị `DagPortalSwitcherBar` khi có >= 1 portal, kích hoạt đồng bộ `sketch-paper` ngay khi nạp HTML sandbox và hỗ trợ chụm 2 ngón trackpad zoom trực tiếp bên trong iframe xem trước (`PREVIEW_ZOOM_GESTURE`). | Live UX Polish |
 
 
 

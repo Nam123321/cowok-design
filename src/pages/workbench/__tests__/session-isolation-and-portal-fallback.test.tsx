@@ -416,6 +416,13 @@ describe("Session isolation and portal fallback regressions", () => {
         ]}
       />
     );
+    expect(screen.getByTestId("dag-portal-switcher-bar")).toBeTruthy();
+    expect(screen.getByTestId("portal-tab-studio-workspace")).toBeTruthy();
+    expect(screen.queryByTestId("portal-tab-all")).toBeNull();
+
+    cleanup();
+
+    render(<DagPortalSwitcherBar activePortalKey="default" availablePortals={[]} />);
     expect(screen.queryByTestId("dag-portal-switcher-bar")).toBeNull();
   });
 

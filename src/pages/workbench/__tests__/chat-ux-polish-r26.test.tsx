@@ -10,6 +10,9 @@ import {
 } from "@/components/workbench/composer-list-helper";
 import { ChatMessageProse } from "@/components/workbench/ChatMessageProse";
 import { AgentChatComposer, ChatStreamItem } from "@/components/workbench/ChatPrimitivesBridge";
+import { extractClipboardFiles } from "@/components/workbench/ChatComposerControls";
+import { getChatImagePreview, registerChatImagePreview } from "@/features/chat-vault/chat-image-preview-store";
+import { IMAGE_DATA_URL_SNIPPET_PREFIX } from "@/features/chat-vault/read-selected-chat-files";
 import { composePromptWithAttachments } from "@/features/flow/utils/agent-chat-actions";
 import { AgentChatStream } from "@/pages/workbench/components/AgentChatStream";
 import { useWorkbenchAttachments } from "@/pages/workbench/hooks/useWorkbenchAttachments";
@@ -301,12 +304,124 @@ describe("Chat UX Polish R26 (Items 1–7)", () => {
     });
     expect(screen.getByTestId("chat-floating-nav-dock")).toBeTruthy();
 
-    // Leave + wait for timer -> auto-hides
+    // Leave + wait for short timer (<1s) -> auto-hides promptly
     fireEvent.mouseLeave(screen.getByTestId("chat-floating-nav-dock"));
     fireEvent.scroll(stream);
     act(() => {
-      vi.advanceTimersByTime(2500);
+      vi.advanceTimersByTime(950);
     });
     expect(screen.queryByTestId("chat-floating-nav-dock")).toBeNull();
+  });
+
+  it("Item 8: renders image thumbnail preview on pasted clipboard image in Composer and above sent Human bubble", () => {
+    const sampleDataUrl = "data:image/png;base64,iVBORw0KGgo=";
+    const chip = "@[File: pasted-shot.png]";
+    const snippets = { [chip]: `${IMAGE_DATA_URL_SNIPPET_PREFIX}${sampleDataUrl}` };
+    registerChatImagePreview("pasted-shot.png", sampleDataUrl, "proj-img-1");
+
+    const onPasteBinaryFiles = vi.fn();
+    render(
+      <div>
+        <AgentChatComposer
+          projectId="proj-img-1"
+          inputValue=""
+          onInputChange={vi.fn()}
+          onSend={vi.fn()}
+          attachmentChips={[chip]}
+          attachmentSnippets={snippets}
+          onPasteBinaryFiles={onPasteBinaryFiles}
+        />
+        <ChatStreamItem
+          projectId="proj-img-1"
+          msg={{
+            id: "m-img-1",
+            sender: "human",
+            text: `Kiểm tra layout\n${chip}`,
+            timestamp: "10:00",
+            createdAtMs: Date.now(),
+          }}
+        />
+      </div>
+    );
+
+    const composerImg = screen.getByTestId("chat-composer-image-preview-0") as HTMLImageElement;
+    expect(composerImg.src).toBe(sampleDataUrl);
+    const streamImg = screen.getByTestId("chat-human-attachment-image") as HTMLImageElement;
+    expect(streamImg.src).toBe(sampleDataUrl);
+
+    // Pasting via clipboardData.items (empty files array) is also captured
+    const ta = screen.getByTestId("chat-composer-textarea");
+    const pngFile = new File(["png"], "screen.png", { type: "image/png" });
+    fireEvent.paste(ta, {
+      clipboardData: {
+        files: [],
+        items: [{ kind: "file", getAsFile: () => pngFile }],
+      },
+    });
+    expect(onPasteBinaryFiles).toHaveBeenCalledTimes(1);
+    expect(onPasteBinaryFiles.mock.calls[0]![0][0].name).toBe("screen.png");
+  });
+
+  it("Item 9: renders clickable node chips in ChatMessageProse that jump to DAG and HTML", () => {
+    const onFocusNode = vi.fn();
+    const dagEvents: Array<{ nodeId?: string; targetZoom?: number }> = [];
+    const onFocusEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ nodeId?: string; targetZoom?: number }>).detail;
+      if (detail?.nodeId) dagEvents.push(detail);
+    };
+    window.addEventListener("cowok:focus-dag-node", onFocusEvent);
+    try {
+      const { rerender } = render(
+        <ChatMessageProse
+          text="Đang xử lý `ws-brand-kit`, và `ws-rbac-policy-modal` cho portal `studio-workspace`."
+          availableNodes={[
+            { id: "node-brand-1", screenKey: "ws-brand-kit", title: "Brand Kit" },
+            { id: "node-rbac-2", screenKey: "ws-rbac-policy-modal", title: "RBAC Policy" },
+          ]}
+          onFocusNode={onFocusNode}
+        />
+      );
+
+      const brandBtn = screen.getByTestId("chat-node-link-ws-brand-kit");
+      fireEvent.click(brandBtn);
+      expect(onFocusNode).toHaveBeenCalledWith("node-brand-1");
+      expect(dagEvents).toEqual([]);
+
+      rerender(
+        <ChatMessageProse
+          text="Mở trực tiếp `ws-rbac-policy-modal`."
+          availableNodes={[
+            { id: "node-brand-1", screenKey: "ws-brand-kit", title: "Brand Kit" },
+            { id: "node-rbac-2", screenKey: "ws-rbac-policy-modal", title: "RBAC Policy" },
+          ]}
+        />
+      );
+      const rbacBtn = screen.getByTestId("chat-node-link-ws-rbac-policy-modal");
+      fireEvent.click(rbacBtn);
+      expect(dagEvents).toEqual([{ nodeId: "node-rbac-2", targetZoom: 1 }]);
+    } finally {
+      window.removeEventListener("cowok:focus-dag-node", onFocusEvent);
+    }
+  });
+
+  it("isolates chat image preview cache per project and normalizes/deduplicates clipboard files", () => {
+    const dataA = "data:image/png;base64,AAAA";
+    registerChatImagePreview("screenshot.png", dataA, "proj-a");
+    expect(getChatImagePreview("screenshot.png", "proj-a")).toBe(dataA);
+    expect(getChatImagePreview("screenshot.png", "proj-b")).toBeNull();
+
+    const dupShot = new File(["a"], "screenshot.png", { type: "image/png" });
+    const blobImg = new File(["b"], "blob", { type: "image/webp" });
+    const svgBad = new File(["<svg/>"], "bad.svg", { type: "image/svg+xml" });
+    const out = extractClipboardFiles(
+      {
+        files: [dupShot, blobImg, svgBad] as unknown as FileList,
+        items: [] as unknown as DataTransferItemList,
+      } as DataTransfer,
+      ["@[File: screenshot.png]"]
+    );
+    expect(out).toHaveLength(2);
+    expect(out[0]!.name).toMatch(/^screenshot-\d+-1\.png$/);
+    expect(out[1]!.name).toMatch(/^pasted-image-\d+-2\.webp$/);
   });
 });

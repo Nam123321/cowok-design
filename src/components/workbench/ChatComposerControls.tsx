@@ -15,6 +15,7 @@ import {
   dispatchOpenCanvasFileTab,
   resolveCanvasTabParamsForFile,
 } from "@/features/flow/utils/open-canvas-file";
+import { useChatImagePreviewUrl } from "@/features/chat-vault/chat-image-preview-store";
 import { handleComposerListKeyDown, insertTokenAtSelection } from "./composer-list-helper";
 
 export const COMPOSER_MIN_HEIGHT_PX = 22;
@@ -133,49 +134,111 @@ function useAutoExpandTextarea(textareaRef: React.RefObject<HTMLTextAreaElement 
   }, [textareaRef]);
 }
 
+const AttachmentChipEntry: React.FC<{
+  idx: number;
+  chip: string;
+  snippet?: string;
+  projectId?: string;
+  onRemove?: (chip: string) => void;
+}> = ({ idx, chip, snippet, projectId, onRemove }) => {
+  const { t } = useTranslation();
+  const isFileChip = chip.trim().startsWith("@[File:");
+  const imageUrl = useChatImagePreviewUrl(chip, snippet, projectId);
+  const resolvedParams = resolveCanvasTabParamsForFile(chip, snippet);
+  const handleOpenChip = () => {
+    if (!isFileChip) return;
+    dispatchOpenCanvasFileTab(imageUrl ? { ...resolvedParams, assetUrl: imageUrl } : resolvedParams);
+  };
+
+  if (isFileChip && imageUrl) {
+    return (
+      <span
+        data-testid={`attachment-chip-${idx}`}
+        style={{
+          position: "relative",
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "6px",
+          padding: "3px 7px 3px 3px",
+          borderRadius: "var(--radius-sm)",
+          backgroundColor: "var(--bg-subtle)",
+          border: "1px solid var(--border-default)",
+          color: "var(--text-primary)",
+          maxWidth: "180px",
+        }}
+      >
+        <button
+          type="button"
+          data-testid={`attachment-chip-open-${idx}`}
+          title={t("overview.openFileInCanvas", "Mở tệp trên Canvas")}
+          onClick={handleOpenChip}
+          style={{ border: "none", background: "transparent", padding: 0, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0, color: "inherit" }}
+        >
+          <img
+            src={imageUrl}
+            alt={resolvedParams.title}
+            data-testid={`chat-composer-image-preview-${idx}`}
+            style={{ width: "36px", height: "36px", objectFit: "cover", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-subtle)", flexShrink: 0 }}
+          />
+          <span style={{ fontSize: "10.5px", fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {resolvedParams.title}
+          </span>
+        </button>
+        {onRemove && (
+          <button type="button" onClick={() => onRemove(chip)} aria-label={t("workbench.deleteItem", "Xóa")} style={{ border: "none", background: "transparent", cursor: "pointer", padding: "0 2px", fontSize: "12px", lineHeight: 1, color: "var(--text-muted)", flexShrink: 0 }}>×</button>
+        )}
+      </span>
+    );
+  }
+
+  return (
+    <span data-testid={`attachment-chip-${idx}`} className="cowok-badge cowok-badge-mono" style={{ fontSize: "10px", padding: "2px 7px", borderRadius: "var(--radius-pill)", display: "inline-flex", alignItems: "center", gap: "5px", backgroundColor: "var(--bg-subtle)", border: "1px solid var(--border-subtle)", color: "var(--text-primary)" }}>
+      {isFileChip ? (
+        <button
+          type="button"
+          data-testid={`attachment-chip-open-${idx}`}
+          title={t("overview.openFileInCanvas", "Mở tệp trên Canvas")}
+          onClick={handleOpenChip}
+          style={{ border: "none", background: "transparent", padding: 0, cursor: "pointer", fontFamily: "inherit", fontSize: "inherit", color: "var(--text-primary)", textDecoration: "underline", textDecorationColor: "var(--border-default)" }}
+        >
+          {chip}
+        </button>
+      ) : (
+        <span>{chip}</span>
+      )}
+      {onRemove && (
+        <button type="button" onClick={() => onRemove(chip)} aria-label={t("workbench.deleteItem", "Xóa")} style={{ border: "none", background: "transparent", cursor: "pointer", padding: 0, fontSize: "11px", lineHeight: 1, color: "var(--text-muted)" }}>×</button>
+      )}
+    </span>
+  );
+};
+
 export const AttachmentChipList: React.FC<{
   prefix: string;
+  projectId?: string;
   chips: string[];
   snippets?: Record<string, string>;
   onRemove?: (chip: string) => void;
   activeDeliverableIntent?: DeliverableKind | null;
   onClearDeliverableIntent?: () => void;
-}> = ({ prefix, chips, snippets, onRemove, activeDeliverableIntent, onClearDeliverableIntent }) => {
-  const { t } = useTranslation();
+}> = ({ prefix, projectId, chips, snippets, onRemove, activeDeliverableIntent, onClearDeliverableIntent }) => {
   if (chips.length === 0 && !activeDeliverableIntent) return null;
   const trayId = prefix === "chat-composer" ? "chatAttachmentTray" : `${prefix}-attachment-tray`;
   return (
-    <div id={trayId} style={{ display: "flex", gap: "5px", flexWrap: "wrap", paddingBottom: "4px" }}>
+    <div id={trayId} style={{ display: "flex", gap: "5px", flexWrap: "wrap", alignItems: "center", paddingBottom: "4px" }}>
       {activeDeliverableIntent && onClearDeliverableIntent && (
         <DeliverableIntentChip kind={activeDeliverableIntent} onDismiss={onClearDeliverableIntent} />
       )}
-      {chips.map((chip, idx) => {
-        const isFileChip = chip.trim().startsWith("@[File:");
-        const handleOpenChip = () => {
-          if (!isFileChip) return;
-          dispatchOpenCanvasFileTab(resolveCanvasTabParamsForFile(chip, snippets?.[chip]));
-        };
-        return (
-          <span key={idx} data-testid={`attachment-chip-${idx}`} className="cowok-badge cowok-badge-mono" style={{ fontSize: "10px", padding: "2px 7px", borderRadius: "var(--radius-pill)", display: "inline-flex", alignItems: "center", gap: "5px", backgroundColor: "var(--bg-subtle)", border: "1px solid var(--border-subtle)", color: "var(--text-primary)" }}>
-            {isFileChip ? (
-              <button
-                type="button"
-                data-testid={`attachment-chip-open-${idx}`}
-                title={t("overview.openFileInCanvas", "Mở tệp trên Canvas")}
-                onClick={handleOpenChip}
-                style={{ border: "none", background: "transparent", padding: 0, cursor: "pointer", fontFamily: "inherit", fontSize: "inherit", color: "var(--text-primary)", textDecoration: "underline", textDecorationColor: "var(--border-default)" }}
-              >
-                {chip}
-              </button>
-            ) : (
-              <span>{chip}</span>
-            )}
-            {onRemove && (
-              <button type="button" onClick={() => onRemove(chip)} aria-label={t("workbench.deleteItem", "Xóa")} style={{ border: "none", background: "transparent", cursor: "pointer", padding: 0, fontSize: "11px", lineHeight: 1, color: "var(--text-muted)" }}>×</button>
-            )}
-          </span>
-        );
-      })}
+      {chips.map((chip, idx) => (
+        <AttachmentChipEntry
+          key={`${chip}-${idx}`}
+          idx={idx}
+          chip={chip}
+          snippet={snippets?.[chip]}
+          projectId={projectId}
+          onRemove={onRemove}
+        />
+      ))}
     </div>
   );
 };
@@ -460,6 +523,62 @@ export const ComposerFooterBar: React.FC<{
   );
 };
 
+export function extractClipboardFiles(clipboardData: DataTransfer | null | undefined, existingChips?: readonly string[]): File[] {
+  if (!clipboardData) return [];
+  const raw: File[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (f: File | null | undefined) => {
+    if (!f) return;
+    const key = `${f.name}::${f.size}::${f.type}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    raw.push(f);
+  };
+  Array.from(clipboardData.files || []).forEach(pushUnique);
+  Array.from(clipboardData.items || []).forEach((item) => {
+    if (item.kind === "file") pushUnique(item.getAsFile());
+  });
+  if (raw.length === 0) return [];
+  const RASTER_MIME_EXT_MAP: Record<string, string> = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/jpg": "jpg",
+    "image/webp": "webp",
+    "image/gif": "gif",
+  };
+  const takenNames = new Set(
+    (existingChips || []).map((c) => {
+      const m = /^@\[File:\s*([\s\S]+?)\]$/.exec(c.trim());
+      return (m ? m[1] : c).trim().toLowerCase();
+    })
+  );
+  const stamp = Date.now();
+  return raw
+    .map((f, idx): File | null => {
+      const mime = (f.type || "").toLowerCase();
+      if (mime === "image/svg+xml" || /\.svg$/i.test(f.name || "")) return null;
+      const trimmedName = (f.name || "").trim();
+      const isUnnamedOrBlob = !trimmedName || trimmedName.toLowerCase() === "blob";
+      if (isUnnamedOrBlob) {
+        const ext = RASTER_MIME_EXT_MAP[mime] ?? (mime.startsWith("image/") ? "png" : "bin");
+        const nextName = `pasted-image-${stamp}-${idx + 1}.${ext}`;
+        takenNames.add(nextName.toLowerCase());
+        return new File([f], nextName, { type: f.type || "image/png", lastModified: f.lastModified });
+      }
+      if (takenNames.has(trimmedName.toLowerCase())) {
+        const dotIdx = trimmedName.lastIndexOf(".");
+        const stem = dotIdx > 0 ? trimmedName.slice(0, dotIdx) : trimmedName;
+        const ext = dotIdx > 0 ? trimmedName.slice(dotIdx + 1) : RASTER_MIME_EXT_MAP[mime] || "";
+        const nextName = ext ? `${stem}-${stamp}-${idx + 1}.${ext}` : `${stem}-${stamp}-${idx + 1}`;
+        takenNames.add(nextName.toLowerCase());
+        return new File([f], nextName, { type: f.type || "application/octet-stream", lastModified: f.lastModified });
+      }
+      takenNames.add(trimmedName.toLowerCase());
+      return f;
+    })
+    .filter((f): f is File => f !== null);
+}
+
 export function ComposerTextareaField(opts: {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   prefix: string;
@@ -467,11 +586,12 @@ export function ComposerTextareaField(opts: {
   inputValue: string;
   placeholder: string;
   isComposingRef: React.MutableRefObject<boolean>;
+  existingChips?: readonly string[];
   onInputChange: (val: string) => void;
   onPasteFiles?: (files: File[]) => void;
   onSend: () => void;
 }) {
-  const { textareaRef, prefix, textareaTestId, inputValue, placeholder, isComposingRef, onInputChange, onPasteFiles, onSend } = opts;
+  const { textareaRef, prefix, textareaTestId, inputValue, placeholder, isComposingRef, existingChips, onInputChange, onPasteFiles, onSend } = opts;
   const inputFfId = prefix === "chat-composer" ? "chat-composer-input" : `${prefix}-input`;
   const lastSelectionRef = useRef<{ start: number; end: number }>({
     start: inputValue.length,
@@ -546,7 +666,7 @@ export function ComposerTextareaField(opts: {
         onInputChange(e.target.value);
       }}
       onPaste={(e) => {
-        const files = Array.from(e.clipboardData?.files || []);
+        const files = extractClipboardFiles(e.clipboardData, existingChips);
         if (files.length === 0) return;
         e.preventDefault();
         onPasteFiles?.(files);

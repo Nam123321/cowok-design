@@ -8,6 +8,7 @@ import {
   ALLOWED_CHAT_ATTACHMENT_ACCEPT,
   readSelectedChatFiles,
 } from "@/features/chat-vault/read-selected-chat-files";
+import { registerChatImageSnippets } from "@/features/chat-vault/chat-image-preview-store";
 import { AVAILABLE_CHAT_MODELS, ChatStreamItem, type ChatMessage } from "./ChatStreamPrimitives";
 import {
   AttachmentChipList,
@@ -26,6 +27,7 @@ export {
 };
 
 export interface AgentChatComposerProps {
+  projectId?: string;
   inputValue: string;
   onInputChange: (val: string) => void;
   onSend: () => void;
@@ -90,11 +92,13 @@ function dispatchSelectedChatFolder(
 
 function dispatchSelectedChatFiles(
   selected: File[],
+  projectId?: string,
   onAttachFiles?: (names: string[], snippets?: Record<string, string>) => void,
   onPasteBinaryFiles?: (files: File[]) => void
 ): void {
   if (selected.length === 0 || (!onAttachFiles && !onPasteBinaryFiles)) return;
   void readSelectedChatFiles(selected).then(({ names, snippets, binaryFiles }) => {
+    registerChatImageSnippets(snippets, projectId);
     if (binaryFiles.length > 0) onPasteBinaryFiles?.(binaryFiles);
     if (names.length > 0) onAttachFiles?.(names, snippets);
   });
@@ -131,7 +135,7 @@ function resetComposerTextarea(el: HTMLTextAreaElement | null): void {
 }
 
 function createAttachmentInputHandlers(
-  props: Pick<AgentChatComposerProps, "onAttachFiles" | "onPasteBinaryFiles" | "onAttachClick">,
+  props: Pick<AgentChatComposerProps, "projectId" | "onAttachFiles" | "onPasteBinaryFiles" | "onAttachClick">,
   fileInputRef: React.RefObject<HTMLInputElement | null>,
   folderInputRef: React.RefObject<HTMLInputElement | null>
 ) {
@@ -141,7 +145,7 @@ function createAttachmentInputHandlers(
     handleFileInputChange: (e: React.ChangeEvent<HTMLInputElement>) => {
       const selected = e.target.files ? Array.from(e.target.files) : [];
       e.target.value = "";
-      dispatchSelectedChatFiles(selected, props.onAttachFiles, props.onPasteBinaryFiles);
+      dispatchSelectedChatFiles(selected, props.projectId, props.onAttachFiles, props.onPasteBinaryFiles);
     },
     handleFolderInputChange: (e: React.ChangeEvent<HTMLInputElement>) => {
       const selected = e.target.files ? Array.from(e.target.files) : [];
@@ -150,7 +154,10 @@ function createAttachmentInputHandlers(
     },
     handlePasteFiles: (files: File[]) => {
       props.onPasteBinaryFiles?.(files);
-      void readSelectedChatFiles(files).then(({ names, snippets }) => props.onAttachFiles?.(names, snippets));
+      void readSelectedChatFiles(files).then(({ names, snippets }) => {
+        registerChatImageSnippets(snippets, props.projectId);
+        props.onAttachFiles?.(names, snippets);
+      });
     },
   };
 }
@@ -200,10 +207,10 @@ export const AgentChatComposer: React.FC<AgentChatComposerProps> = (props) => {
       <input ref={fileInputRef} type="file" multiple data-testid={`${prefix}-file-input`} accept={ALLOWED_CHAT_ATTACHMENT_ACCEPT} onChange={actions.handleFileInputChange} style={{ display: "none" }} />
       <input ref={folderInputRef} type="file" multiple data-testid={`${prefix}-folder-input`} onChange={actions.handleFolderInputChange} style={{ display: "none" }} />
       <div className="chat-composer-capsule" style={{ backgroundColor: "var(--bg-surface)", border: "1px solid var(--border-default)", borderRadius: "var(--radius-md)", padding: "8px 10px", boxShadow: "var(--shadow-sm)", display: "flex", flexDirection: "column", gap: "6px" }}>
-        <AttachmentChipList prefix={prefix} chips={props.attachmentChips} snippets={props.attachmentSnippets} onRemove={props.onRemoveAttachmentChip} activeDeliverableIntent={effectiveIntent} onClearDeliverableIntent={handleClearIntent} />
+        <AttachmentChipList prefix={prefix} projectId={props.projectId} chips={props.attachmentChips} snippets={props.attachmentSnippets} onRemove={props.onRemoveAttachmentChip} activeDeliverableIntent={effectiveIntent} onClearDeliverableIntent={handleClearIntent} />
         <ComposerTextareaField
           textareaRef={textareaRef} prefix={prefix} textareaTestId={props.textareaTestId} inputValue={props.inputValue}
-          placeholder={placeholder} isComposingRef={isComposingRef} onInputChange={props.onInputChange}
+          placeholder={placeholder} isComposingRef={isComposingRef} existingChips={props.attachmentChips} onInputChange={props.onInputChange}
           onPasteFiles={actions.handlePasteFiles} onSend={actions.handleSend}
         />
         <ComposerFooterBar

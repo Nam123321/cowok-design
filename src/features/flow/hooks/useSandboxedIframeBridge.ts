@@ -72,23 +72,43 @@ function useKeepAlivePoolState(opts: {
 }) {
   const { projectId, sessionId, nodeId, rawHtml, structureLens, committedSlideCacheKey, pinnedSlideIds, activeSubState, activeFixtureJson, subStateLabels, isolatedThemeMode = "neutral-light" } = opts;
   const resolvedSha256 = computeArtifactSha256Sync(rawHtml);
-  const [slots, setSlots] = useState<IframeKeepAliveSlot[]>([]);
-  const [activeSlotKey, setActiveSlotKey] = useState<string>("");
-  const seqRef = useRef(0);
-  const slotsRef = useRef<IframeKeepAliveSlot[]>([]);
-  slotsRef.current = slots;
-
+  const enableZoomGestures = structureLens !== "slide-cms";
   const stableCacheSeed = committedSlideCacheKey || (structureLens === "slide-cms" ? "slide-live-stable" : resolvedSha256);
-  const targetCacheKey = `${projectId}::${sessionId ?? ""}::${nodeId}::${stableCacheSeed}::${isolatedThemeMode}`;
+  const targetCacheKey = `${projectId}::${sessionId ?? ""}::${nodeId}::${stableCacheSeed}::${isolatedThemeMode}::${enableZoomGestures ? "zoom" : "nozoom"}`;
+  const [slots, setSlots] = useState<IframeKeepAliveSlot[]>(() => [
+    createKeepAliveSlot({
+      cacheKey: targetCacheKey,
+      projectId,
+      nodeId,
+      artifactSha256: resolvedSha256,
+      rawHtml,
+      subStateLabels,
+      isolatedThemeMode,
+      enableZoomGestures,
+    }),
+  ]);
+  const [activeSlotKey, setActiveSlotKey] = useState<string>(targetCacheKey);
+  const seqRef = useRef(0);
+  const slotsRef = useRef<IframeKeepAliveSlot[]>(slots);
+  slotsRef.current = slots;
 
   useEffect(() => {
     const existing = slotsRef.current.find((s) => s.cacheKey === targetCacheKey);
     if (existing) { existing.lastUsedAt = Date.now(); setActiveSlotKey(targetCacheKey); return; }
     const nextSlots = evictOldestSlotIfFull(slotsRef.current, pinnedSlideIds);
-    nextSlots.push(createKeepAliveSlot({ cacheKey: targetCacheKey, projectId, nodeId, artifactSha256: resolvedSha256, rawHtml, subStateLabels, isolatedThemeMode }));
+    nextSlots.push(createKeepAliveSlot({
+      cacheKey: targetCacheKey,
+      projectId,
+      nodeId,
+      artifactSha256: resolvedSha256,
+      rawHtml,
+      subStateLabels,
+      isolatedThemeMode,
+      enableZoomGestures,
+    }));
     setSlots(nextSlots);
     setActiveSlotKey(targetCacheKey);
-  }, [isolatedThemeMode, nodeId, pinnedSlideIds, projectId, rawHtml, resolvedSha256, subStateLabels, targetCacheKey]);
+  }, [enableZoomGestures, isolatedThemeMode, nodeId, pinnedSlideIds, projectId, rawHtml, resolvedSha256, subStateLabels, targetCacheKey]);
 
   const activeSlot = slots.find((s) => s.cacheKey === activeSlotKey) || slots[0] || null;
   const activeSlotIdRef = useRef<string | null>(null);
@@ -128,6 +148,7 @@ function advanceSlotBootstrapRetry(
       artifactSha256: slot.artifactSha256,
       subStateLabels: slot.subStateLabels,
       isolatedThemeMode: slot.isolatedThemeMode,
+      enableZoomGestures: slot.enableZoomGestures !== false,
     });
     slot.protocolStatus = "BOOTSTRAPPING";
   } else {

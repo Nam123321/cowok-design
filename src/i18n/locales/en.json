@@ -265,7 +265,8 @@
     "seeLess": "See less",
     "toolSyncDrawerTitle": "Workspace sync details ({{n}} steps)",
     "toolSyncFriendlyLead": "I have completed checking and syncing the workspace context for this project.",
-    "stoppedNotice": "Stopped response as requested."
+    "stoppedNotice": "Stopped response as requested.",
+    "focusNodeInCanvas": "Focus screen in DAG & HTML"
   },
   "canvas": {
     "userflowLens": "Userflow",

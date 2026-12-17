@@ -148,6 +148,15 @@ const FloatingChatOverlay: React.FC<{
       }}
       onOpenLeftChat={onOpenLeftChat} onOpenSettings={onOpenSettings}
       onFocusNode={(id) => {
+        store.selectNode(id, false);
+        const hasDagViewport =
+          typeof document !== "undefined" && Boolean(document.querySelector('[data-testid="dag-canvas-2d"]'));
+        if (hasDagViewport) {
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("cowok:focus-dag-node", { detail: { nodeId: id, targetZoom: 1 } }));
+          }
+          return;
+        }
         const target = state.nodes.find((n) => n.id === id);
         if (target) store.setViewport({ panX: -target.posX + FOCUS_OFFSET_X, panY: -target.posY + FOCUS_OFFSET_Y, zoom: 1 });
       }}

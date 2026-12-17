@@ -133,6 +133,7 @@ export interface IframeKeepAliveSlot {
   rawHtml: string;
   subStateLabels?: SandboxSubStateLabels;
   isolatedThemeMode?: IsolatedPreviewThemeMode;
+  enableZoomGestures?: boolean;
   epoch: number;
   bootSecret: string;
   channelSecret: string;
@@ -172,6 +173,7 @@ export function createKeepAliveSlot(opts: {
   rawHtml: string;
   subStateLabels?: SandboxSubStateLabels;
   isolatedThemeMode?: IsolatedPreviewThemeMode;
+  enableZoomGestures?: boolean;
 }): IframeKeepAliveSlot {
   const epoch = generateEpochNonce();
   const bootSecret = generateBootSecret();
@@ -187,6 +189,7 @@ export function createKeepAliveSlot(opts: {
     rawHtml: opts.rawHtml,
     subStateLabels: opts.subStateLabels,
     isolatedThemeMode: opts.isolatedThemeMode,
+    enableZoomGestures: opts.enableZoomGestures !== false,
     epoch,
     bootSecret,
     channelSecret,
@@ -198,6 +201,7 @@ export function createKeepAliveSlot(opts: {
       artifactSha256: opts.artifactSha256,
       subStateLabels: opts.subStateLabels,
       isolatedThemeMode: opts.isolatedThemeMode,
+      enableZoomGestures: opts.enableZoomGestures,
     }),
     port1: null,
     initPortDispatched: false,

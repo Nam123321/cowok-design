@@ -234,6 +234,39 @@ export function useDagCanvasSetup(props: DagCanvas2DProps, t: ReturnType<typeof 
     [view.baseNodes, auxMeta.lastSummary, props.targetPersonas, props.provenanceCounts, props.edgeCaseCategoryCounts]
   );
   useAutoFitOnPortalSwitch(`${activeProjectId}::${props.sessionId ?? ""}::${portalKey}`, view.visibleNodes.length, ix.handleFitView);
+  const nodesRef = useRef(state.nodes);
+  nodesRef.current = state.nodes;
+  const nodeSizesRef = useRef(nodeSizes);
+  nodeSizesRef.current = nodeSizes;
+  const zoomRef = useRef(state.viewport.zoom || 1);
+  zoomRef.current = state.viewport.zoom || 1;
+  const handleUpdateVpRef = useRef(handleUpdateVp);
+  handleUpdateVpRef.current = handleUpdateVp;
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onFocusDagNode = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ nodeId?: string; targetZoom?: number }>).detail;
+      const nodeId = detail?.nodeId;
+      if (!nodeId) return;
+      const target = nodesRef.current.find((n) => n.id === nodeId);
+      if (!target) return;
+      const el = containerRef.current;
+      const viewW = el?.clientWidth || 720;
+      const viewH = el?.clientHeight || 520;
+      const hasExplicitZoom = typeof detail?.targetZoom === "number" && Number.isFinite(detail.targetZoom);
+      const z = hasExplicitZoom ? (detail.targetZoom as number) : zoomRef.current;
+      const sz = nodeSizesRef.current[target.id];
+      const centerX = target.posX + (sz?.width ?? 220) / 2;
+      const centerY = target.posY + (sz?.height ?? 96) / 2;
+      handleUpdateVpRef.current({
+        panX: Math.round(viewW / 2 - centerX * z),
+        panY: Math.round(viewH / 2 - centerY * z),
+        ...(hasExplicitZoom ? { zoom: z } : {}),
+      });
+    };
+    window.addEventListener("cowok:focus-dag-node", onFocusDagNode);
+    return () => window.removeEventListener("cowok:focus-dag-node", onFocusDagNode);
+  }, []);
   return {
     isReadOnly, coordinator, containerRef, activeProjectId, showEdgeCaseFlows, setShowEdgeCaseFlows,
     auxMeta, nodeSizes, handleMeasureNodeSize, handleUpdateVp, view, ix, cursor, orphanNodeIds,

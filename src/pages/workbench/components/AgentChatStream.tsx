@@ -1,11 +1,12 @@
 // @story 04.1, 04.4
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChatStreamItem, type ChatMessage } from "@/components/workbench/ChatPrimitivesBridge";
+import type { ProseNodeLinkTarget } from "@/components/workbench/ChatMessageProse";
 import type { ChatBookmarkEntry } from "../hooks/useChatBookmarks";
 import { ChatBookmarkDock } from "./ChatBookmarkDock";
 import { ChatLiveActivityBlock, type LiveStreamState } from "./ChatLiveActivityBlock";
 
-const DOCK_AUTO_HIDE_DELAY_MS = 2400;
+const DOCK_AUTO_HIDE_DELAY_MS = 900;
 const PROGRAMMATIC_SCROLL_GRACE_MS = 200;
 const STREAM_OVERFLOW_TOLERANCE_PX = 8;
 
@@ -13,6 +14,9 @@ export { ChatStreamItem, type ChatMessage };
 
 interface AgentChatStreamProps {
   messages: ChatMessage[];
+  projectId?: string;
+  availableNodes?: ReadonlyArray<ProseNodeLinkTarget>;
+  onFocusNode?: (nodeId: string) => void;
   liveStream?: LiveStreamState | null;
   showScrollBottom: boolean;
   onScrollMessages: (e: React.UIEvent<HTMLDivElement>) => void;
@@ -50,6 +54,9 @@ const STREAM_CONTAINER_STYLE: React.CSSProperties = {
 
 export const AgentChatStream: React.FC<AgentChatStreamProps> = ({
   messages,
+  projectId,
+  availableNodes,
+  onFocusNode,
   liveStream,
   showScrollBottom,
   onScrollMessages,
@@ -75,6 +82,7 @@ export const AgentChatStream: React.FC<AgentChatStreamProps> = ({
   const hideTimerRef = useRef<number | null>(null);
   const [scrollActive, setScrollActive] = useState(false);
   const [dockPinnedOpen, setDockPinnedOpen] = useState(false);
+  const wasDockInteractingRef = useRef(false);
 
   const revealFloatingDockTemporarily = useCallback(() => {
     setScrollActive(true);
@@ -119,6 +127,23 @@ export const AgentChatStream: React.FC<AgentChatStreamProps> = ({
       }
     : undefined;
 
+  const handleDockInteractionChange = useCallback(
+    (interacting: boolean) => {
+      const wasInteracting = wasDockInteractingRef.current;
+      wasDockInteractingRef.current = interacting;
+      setDockPinnedOpen(interacting);
+      if (interacting) {
+        if (hideTimerRef.current !== null && typeof window !== "undefined") {
+          window.clearTimeout(hideTimerRef.current);
+          hideTimerRef.current = null;
+        }
+      } else if (wasInteracting) {
+        revealFloatingDockTemporarily();
+      }
+    },
+    [revealFloatingDockTemporarily]
+  );
+
   return (
     <div style={STREAM_WRAPPER_STYLE}>
       <div
@@ -134,6 +159,9 @@ export const AgentChatStream: React.FC<AgentChatStreamProps> = ({
           <ChatStreamItem
             key={msg.id}
             msg={msg}
+            projectId={projectId}
+            availableNodes={availableNodes}
+            onFocusNode={onFocusNode}
             isBookmarked={Boolean(bookmarkedIds?.has(msg.id))}
             isBookmarkHighlighted={highlightedMessageId === msg.id}
             onToggleBookmark={handleToggleBookmarkWithReveal}
@@ -149,7 +177,7 @@ export const AgentChatStream: React.FC<AgentChatStreamProps> = ({
       </div>
       <ChatBookmarkDock
         visible={scrollActive || dockPinnedOpen}
-        onInteractionChange={setDockPinnedOpen}
+        onInteractionChange={handleDockInteractionChange}
         showScrollBottom={showScrollBottom}
         onScrollToBottom={onScrollToBottom}
         bookmarks={orderedBookmarks}

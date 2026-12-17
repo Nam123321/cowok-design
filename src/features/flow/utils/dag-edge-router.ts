@@ -362,6 +362,70 @@ function routeCorridorEdge(g: RouteEdgeGeometry, ctx: EdgeRoutingContext): Route
   };
 }
 
+function isSameBandHopCandidate(src: NodeRect, dst: NodeRect): boolean {
+  if (src.id === dst.id) return false;
+  const srcCy = src.y + src.h / HALF_DIVISOR;
+  const dstCy = dst.y + dst.h / HALF_DIVISOR;
+  return Math.abs(srcCy - dstCy) <= SAME_BAND_TOLERANCE_PX;
+}
+
+function routeSameBandHopEdge(g: RouteEdgeGeometry, allRects: ReadonlyArray<NodeRect>): RoutedEdgeResult {
+  const minX = Math.min(g.src.x, g.dst.x);
+  const maxX = Math.max(g.src.x + g.src.w, g.dst.x + g.dst.w);
+  const maxY = Math.max(g.src.y + g.src.h, g.dst.y + g.dst.h);
+  const baseMinY = Math.min(g.src.y, g.dst.y);
+  let ceilingY = baseMinY;
+  for (const r of allRects) {
+    if (r.x + r.w >= minX && r.x <= maxX && r.y <= maxY && r.y + r.h >= baseMinY - VERTICAL_GAP_MIN_PX) {
+      ceilingY = Math.min(ceilingY, r.y);
+    }
+  }
+  const laneSlot = g.laneIdx % MAX_CORRIDOR_LANES;
+  const hopClearance = LOCAL_HOP_MARGIN_PX + laneSlot * ESCAPE_LANE_STEP_PX;
+  let guard = 0;
+  while (guard < MAX_CORRIDOR_LANES * 2) {
+    const tentativeHopY = ceilingY - hopClearance;
+    let raised = false;
+    for (const r of allRects) {
+      if (r.id === g.src.id || r.id === g.dst.id) continue;
+      if (r.x + r.w >= minX && r.x <= maxX && r.y < ceilingY && r.y + r.h > tentativeHopY - 8) {
+        if (r.y < ceilingY) {
+          ceilingY = r.y;
+          raised = true;
+        }
+      }
+    }
+    if (!raised) break;
+    guard += 1;
+  }
+  const hopY = ceilingY - hopClearance;
+  const p0 = { x: g.src.x + g.src.w / HALF_DIVISOR + g.srcOff, y: g.src.y };
+  const p3 = { x: g.dst.x + g.dst.w / HALF_DIVISOR + g.dstOff, y: g.dst.y - PORT_ARROW_GAP_PX };
+  if (g.edgeStyle === "smooth") {
+    const c1 = { x: p0.x, y: hopY };
+    const c2 = { x: p3.x, y: hopY };
+    return {
+      d: `M ${p0.x} ${p0.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${p3.x} ${p3.y}`,
+      midpoint: {
+        x: CUBIC_END_WEIGHT * (p0.x + p3.x) + CUBIC_CTRL_WEIGHT * (c1.x + c2.x),
+        y: CUBIC_END_WEIGHT * (p0.y + p3.y) + CUBIC_CTRL_WEIGHT * (c1.y + c2.y),
+      },
+      routeKind: "same-band-hop",
+      laneIndex: g.laneIdx,
+      isCrossCluster: g.isCrossCluster,
+    };
+  }
+  const formatted = formatByStyle([p0, { x: p0.x, y: hopY }, { x: p3.x, y: hopY }, p3], g.edgeStyle);
+  return {
+    d: formatted.d,
+    waypoints: formatted.waypoints,
+    midpoint: { x: (p0.x + p3.x) / HALF_DIVISOR, y: hopY },
+    routeKind: "same-band-hop",
+    laneIndex: g.laneIdx,
+    isCrossCluster: g.isCrossCluster,
+  };
+}
+
 export function routeTransitionEdge(opts: {
   transition: EdgeLikeInput;
   source: { id: string; posX: number; posY: number; nodeType?: string };
@@ -385,5 +449,6 @@ export function routeTransitionEdge(opts: {
   if (transition.edgeType === "loopback") return routeLoopbackEdge(src, dst, g.laneIdx, ctx.edgeStyle);
   if (isDirectVerticalCandidate(src, dst, ctx.allRects)) return routeVerticalChildEdge(g);
   if (isDirectHorizontalCandidate(src, dst, ctx.allRects)) return routeHorizontalForwardEdge(g);
+  if (isSameBandHopCandidate(src, dst)) return routeSameBandHopEdge(g, ctx.allRects);
   return routeCorridorEdge(g, ctx);
 }

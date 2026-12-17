@@ -6,6 +6,10 @@ import { StageCenterZoneControls } from "../components/HtmlPreviewToolbarCluster
 import type { HtmlPreviewToolbarProps } from "../components/HtmlPreviewToolbar";
 import { PreviewDeviceFrame } from "../components/CompanionPreviewDeviceFrame";
 import { clampPreviewZoom } from "../hooks/useCompanionViewportHooks";
+import { extractSafeImageDataUrl } from "../../chat-vault/safe-image-data-url";
+import { buildBridgeListenersSnippet } from "../utils/html-sandbox-listeners";
+import { wrapUserHtmlSrcDoc } from "../utils/html-sandbox-wrapper";
+import { processValidSlotMessage } from "../utils/sandbox-bridge-handlers";
 import { setGlobalLocale } from "../../../hooks/useTranslation";
 
 afterEach(() => {
@@ -114,5 +118,100 @@ describe("HTML Preview Floating Vertical Zoom Dock & Gesture Scaling", () => {
     fireEvent.click(fitBtn);
     expect(resetBtn.textContent).toBe("100%");
     expect(screen.queryByTestId("html-preview-zoom-sizer")).toBeNull();
+  });
+
+  it("activates sketch-paper skin synchronously on boot and bridges iframe trackpad pinch gestures", () => {
+    const wrapped = wrapUserHtmlSrcDoc("<html><body><header>H</header><main>M</main></body></html>", {
+      epoch: 3,
+      bootSecret: "boot-secret-token-1234",
+      artifactSha256: "a".repeat(64),
+      isolatedThemeMode: "sketch-paper",
+    });
+    expect(wrapped).toContain('applyStageSkinSwap("sketch-paper"');
+    expect(wrapped).toContain("header, html[data-stage-skin='sketch-paper'] aside");
+
+    const listenersSrc = buildBridgeListenersSnippet();
+    expect(listenersSrc).toContain("PREVIEW_ZOOM_GESTURE");
+    expect(listenersSrc).toContain("gesturechange");
+
+    const onPreviewZoomGesture = vi.fn();
+    const port1 = { postMessage: vi.fn(), close: vi.fn() } as unknown as MessagePort;
+    const channel = { port1, port2: port1 } as unknown as MessageChannel;
+    const deps = {
+      slot: {
+        slotId: "s1",
+        cacheKey: "k1",
+        projectId: "p1",
+        nodeId: "n1",
+        artifactSha256: "a".repeat(64),
+        rawHtml: "<div>hi</div>",
+        epoch: 3,
+        bootSecret: "boot-secret-token-1234",
+        channelSecret: "chan-secret-token-5678",
+        scriptNonce: "nonce-1",
+        wrappedSrcDoc: "",
+        port1,
+        initPortDispatched: true,
+        isPortVerified: true,
+        retryCount: 0,
+        protocolStatus: "PORT_BOUND" as const,
+        elementRects: {},
+        liveStateChips: [],
+        lastAcceptedSeq: 1,
+        lastUsedAt: 1,
+        outboundQueue: [],
+        iframeRef: React.createRef<HTMLIFrameElement>(),
+      },
+      channel,
+      nodeLabel: "n1",
+      latestParamsRef: {
+        current: {
+          activeSubState: "DEFAULT" as const,
+          onRegionClick: vi.fn(),
+          onPreviewZoomGesture,
+        },
+      },
+      outboundQueueRef: { current: [] },
+      clearRetryTimer: vi.fn(),
+      setProtocolError: vi.fn(),
+      seqRef: { current: 1 },
+      refreshSlots: vi.fn(),
+    };
+
+    const raw = {
+      type: "PREVIEW_ZOOM_GESTURE",
+      epoch: 3,
+      bootSecretAck: "boot-secret-token-1234",
+      channelSecret: "chan-secret-token-5678",
+      seq: 2,
+      kind: "wheel",
+      deltaY: -120,
+    };
+    processValidSlotMessage({ data: raw } as MessageEvent, deps);
+    expect(onPreviewZoomGesture).toHaveBeenCalledWith({
+      kind: "wheel",
+      deltaY: -120,
+      scale: undefined,
+    });
+  });
+
+  it("preserves small trackpad deltas via 4-decimal precision, gates slide-cms gestures, and blocks CSS/SVG bypasses", () => {
+    expect(clampPreviewZoom(1 - -1 * 0.0025)).toBe(1.0025);
+
+    const disabledSlideWrap = wrapUserHtmlSrcDoc("<div>Slide</div>", {
+      isolatedThemeMode: "neutral-light",
+      enableZoomGestures: false,
+    });
+    expect(disabledSlideWrap).toContain("var ZOOM_GESTURES_ENABLED = false;");
+
+    const sketchWrap = wrapUserHtmlSrcDoc("<div>Sketch</div>", {
+      isolatedThemeMode: "sketch-paper",
+    });
+    expect(sketchWrap).toContain("--border-strong:#9E9990");
+    expect(sketchWrap).toContain('if (inlineMode && (s.indexOf("{") !== -1 || s.indexOf("}") !== -1)) return "";');
+    expect(sketchWrap).toContain("SAFE_SVG_TAGS");
+
+    expect(extractSafeImageDataUrl("data:image/svg+xml;base64,PHN2Zy8+")).toBeNull();
+    expect(extractSafeImageDataUrl("data:image/png;base64,iVBORw0KGgo=")).toBe("data:image/png;base64,iVBORw0KGgo=");
   });
 });

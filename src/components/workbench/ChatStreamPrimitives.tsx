@@ -11,8 +11,9 @@ import {
 } from "@/features/flow/utils/open-canvas-file";
 import type { ReactTraceStep, SkillTraceSummary, VaultReceiptDto } from "@/lib/validations/chat-vault";
 import { formatRelativeChatTime } from "@/utils/formatRelativeChatTime";
+import { useChatImagePreviewUrl } from "@/features/chat-vault/chat-image-preview-store";
 import { extractHumanMessageAttachments, type ParsedChatAttachment } from "./chat-message-attachments";
-import { ChatMessageProse } from "./ChatMessageProse";
+import { ChatMessageProse, type ProseNodeLinkTarget } from "./ChatMessageProse";
 
 export interface SdiClarificationCardData {
   intentId: string;
@@ -387,8 +388,93 @@ const HUMAN_BUBBLE_MAX_HEIGHT_PX = 180;
 const HUMAN_BUBBLE_LONG_CHAR_LIMIT = 360;
 const HUMAN_BUBBLE_LONG_LINE_LIMIT = 7;
 
-const HumanAttachmentStrip: React.FC<{ attachments: readonly ParsedChatAttachment[] }> = ({ attachments }) => {
+const HumanAttachmentCard: React.FC<{
+  att: ParsedChatAttachment;
+  projectId?: string;
+}> = ({ att, projectId }) => {
   const { t } = useTranslation();
+  const isFile = att.kind === "file";
+  const imageUrl = useChatImagePreviewUrl(att.rawToken, undefined, projectId);
+  const openInCanvas = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!isFile) return;
+    const base = resolveCanvasTabParamsForFile(att.rawToken);
+    dispatchOpenCanvasFileTab(imageUrl ? { ...base, assetUrl: imageUrl } : base);
+  };
+
+  if (isFile && imageUrl) {
+    return (
+      <button
+        type="button"
+        data-testid="chat-human-attachment-chip"
+        title={t("overview.openFileInCanvas", "Mở tệp trên Canvas")}
+        onClick={openInCanvas}
+        style={{
+          display: "inline-flex",
+          flexDirection: "column",
+          alignItems: "flex-start",
+          gap: "4px",
+          maxWidth: "176px",
+          padding: "4px",
+          borderRadius: "var(--radius-sm)",
+          border: "1px solid var(--border-default)",
+          backgroundColor: "var(--bg-surface)",
+          color: "var(--text-primary)",
+          cursor: "pointer",
+          overflow: "hidden",
+        }}
+      >
+        <img
+          src={imageUrl}
+          alt={att.label}
+          data-testid="chat-human-attachment-image"
+          style={{ width: "160px", maxHeight: "108px", objectFit: "cover", borderRadius: "var(--radius-xs)", display: "block" }}
+        />
+        <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", maxWidth: "100%", fontSize: "10.5px", color: "var(--text-secondary)", fontFamily: "var(--font-mono)" }}>
+          <BrandIcon name="image" size={11} color="var(--action-primary)" />
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{att.label}</span>
+        </span>
+      </button>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      data-testid="chat-human-attachment-chip"
+      title={isFile ? t("overview.openFileInCanvas", "Mở tệp trên Canvas") : att.label}
+      onClick={openInCanvas}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: "6px",
+        maxWidth: "100%",
+        padding: "4px 8px",
+        borderRadius: "var(--radius-sm)",
+        border: "1px solid var(--border-default)",
+        backgroundColor: "var(--bg-surface)",
+        color: "var(--text-primary)",
+        fontSize: "11.5px",
+        fontWeight: 500,
+        cursor: isFile ? "pointer" : "default",
+      }}
+    >
+      <BrandIcon
+        name={att.kind === "folder" ? "folder" : "file"}
+        size={12}
+        color="var(--text-secondary)"
+      />
+      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        {att.label}
+      </span>
+    </button>
+  );
+};
+
+const HumanAttachmentStrip: React.FC<{
+  attachments: readonly ParsedChatAttachment[];
+  projectId?: string;
+}> = ({ attachments, projectId }) => {
   if (attachments.length === 0) return null;
   return (
     <div
@@ -401,52 +487,16 @@ const HumanAttachmentStrip: React.FC<{ attachments: readonly ParsedChatAttachmen
         maxWidth: "100%",
       }}
     >
-      {attachments.map((att) => {
-        const isFile = att.kind === "file";
-        return (
-          <button
-            key={att.rawToken}
-            type="button"
-            data-testid="chat-human-attachment-chip"
-            title={isFile ? t("overview.openFileInCanvas", "Mở tệp trên Canvas") : att.label}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (isFile) {
-                dispatchOpenCanvasFileTab(resolveCanvasTabParamsForFile(att.rawToken));
-              }
-            }}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "6px",
-              maxWidth: "100%",
-              padding: "4px 8px",
-              borderRadius: "var(--radius-sm)",
-              border: "1px solid var(--border-default)",
-              backgroundColor: "var(--bg-surface)",
-              color: "var(--text-primary)",
-              fontSize: "11.5px",
-              fontWeight: 500,
-              cursor: isFile ? "pointer" : "default",
-            }}
-          >
-            <BrandIcon
-              name={att.kind === "folder" ? "folder" : "file"}
-              size={12}
-              color="var(--text-secondary)"
-            />
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {att.label}
-            </span>
-          </button>
-        );
-      })}
+      {attachments.map((att) => (
+        <HumanAttachmentCard key={att.rawToken} att={att} projectId={projectId} />
+      ))}
     </div>
   );
 };
 
 const HumanMessageItem: React.FC<{
   msg: ChatMessage;
+  projectId?: string;
   displayTime: string;
   isBookmarked: boolean;
   bookmarkStyle: React.CSSProperties;
@@ -457,6 +507,7 @@ const HumanMessageItem: React.FC<{
   onRevokeVaultReceipt?: (receiptId: string) => Promise<void>;
 }> = ({
   msg,
+  projectId,
   displayTime,
   isBookmarked,
   bookmarkStyle,
@@ -502,7 +553,7 @@ const HumanMessageItem: React.FC<{
       data-bookmarked={isBookmarked ? "true" : undefined}
       style={{ alignSelf: "flex-end", maxWidth: "86%", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px", padding: "2px 4px", ...bookmarkStyle }}
     >
-      <HumanAttachmentStrip attachments={attachments} />
+      <HumanAttachmentStrip attachments={attachments} projectId={projectId} />
       {showBubble && (
         <div style={{ display: "flex", alignItems: "center", gap: "2px", maxWidth: "100%" }}>
           <BookmarkMessageButton msgId={msg.id} isBookmarked={isBookmarked} onToggleBookmark={onToggleBookmark} />
@@ -611,6 +662,9 @@ const HumanMessageItem: React.FC<{
 
 export const ChatStreamItem: React.FC<{
   msg: ChatMessage;
+  projectId?: string;
+  availableNodes?: ReadonlyArray<ProseNodeLinkTarget>;
+  onFocusNode?: (nodeId: string) => void;
   isBookmarked?: boolean;
   isBookmarkHighlighted?: boolean;
   onToggleBookmark?: (messageId: string) => void;
@@ -621,6 +675,9 @@ export const ChatStreamItem: React.FC<{
   onRevokeVaultReceipt?: (receiptId: string) => Promise<void>;
 }> = ({
   msg,
+  projectId,
+  availableNodes,
+  onFocusNode,
   isBookmarked = false,
   isBookmarkHighlighted = false,
   onToggleBookmark,
@@ -637,6 +694,7 @@ export const ChatStreamItem: React.FC<{
     return (
       <HumanMessageItem
         msg={msg}
+        projectId={projectId}
         displayTime={displayTime}
         isBookmarked={isBookmarked}
         bookmarkStyle={bookmarkStyle}
@@ -667,7 +725,7 @@ export const ChatStreamItem: React.FC<{
       </div>
       <div style={{ paddingLeft: "2px" }}>
         <AgentTraceSummaryRow msgId={msg.id} reactTrace={msg.reactTrace} skillTrace={msg.skillTrace} />
-        <ChatMessageProse text={msg.text} />
+        <ChatMessageProse text={msg.text} availableNodes={availableNodes} onFocusNode={onFocusNode} />
         <DesignSystemDiscoveryPill msg={msg} />
       </div>
       {msg.vaultReceipt && <VaultReceiptCard receipt={msg.vaultReceipt} onReplace={onReplaceVaultReceipt} onRevoke={onRevokeVaultReceipt} />}

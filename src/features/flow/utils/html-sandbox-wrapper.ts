@@ -75,6 +75,7 @@ export interface WrapUserHtmlOptions {
   parentOrigin?: string;
   subStateLabels?: SandboxSubStateLabels;
   isolatedThemeMode?: IsolatedPreviewThemeMode;
+  enableZoomGestures?: boolean;
 }
 
 const ISOLATED_THEME_TOKEN_MAP: Record<Exclude<IsolatedPreviewThemeMode, "inherit-host">, Record<string, string>> = {
@@ -87,10 +88,11 @@ const ISOLATED_THEME_TOKEN_MAP: Record<Exclude<IsolatedPreviewThemeMode, "inheri
     "--text-primary": "#2E2D2B",
     "--text-secondary": "#5C5852",
     "--text-muted": "#736F68",
-    "--action-primary": "#2563EB",
+    "--action-primary": "#18181B",
     "--action-primary-fg": "#FFFFFF",
     "--text-on-action": "#FFFFFF",
     "--border-default": "#D4D0C8",
+    "--border-strong": "#9E9990",
     "--border-subtle": "#E6E3DC",
     "--human-accent": "#2563EB",
     "--agent-accent": "#7C3AED",
@@ -117,6 +119,7 @@ const ISOLATED_THEME_TOKEN_MAP: Record<Exclude<IsolatedPreviewThemeMode, "inheri
     "--action-primary-fg": "#FFFFFF",
     "--text-on-action": "#FFFFFF",
     "--border-default": "#CBD5E1",
+    "--border-strong": "#94A3B8",
     "--border-subtle": "#E2E8F0",
     "--human-accent": "#2563EB",
     "--agent-accent": "#7C3AED",
@@ -143,6 +146,7 @@ const ISOLATED_THEME_TOKEN_MAP: Record<Exclude<IsolatedPreviewThemeMode, "inheri
     "--action-primary-fg": "#FFFFFF",
     "--text-on-action": "#FFFFFF",
     "--border-default": "#334155",
+    "--border-strong": "#475569",
     "--border-subtle": "#1E293B",
     "--human-accent": "#60A5FA",
     "--agent-accent": "#A78BFA",
@@ -171,6 +175,7 @@ const SANDBOX_PROPAGATED_THEME_TOKENS = [
   "--action-primary-fg",
   "--text-on-action",
   "--border-default",
+  "--border-strong",
   "--border-subtle",
   "--human-accent",
   "--agent-accent",
@@ -235,6 +240,8 @@ export function wrapUserHtmlSrcDoc(rawHtml: string, opts?: WrapUserHtmlOptions):
     domAnchorHash,
     parentOrigin,
     subStateLabels: opts?.subStateLabels,
+    initialStageSkin: opts?.isolatedThemeMode === "sketch-paper" ? "sketch-paper" : "brand-color",
+    enableZoomGestures: opts?.enableZoomGestures,
   });
   const cspDirective = buildStrictOfflineCsp(scriptNonce);
   const themeStyle = opts?.isolatedThemeMode

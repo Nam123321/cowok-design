@@ -85,6 +85,15 @@ function useWorkbenchBodyController(p: WorkbenchBodyLayoutProps, canvasProjectId
   useSlideStudioAutoCollapse(p.splitter.isChatShortened, p.splitter.handleToggleShortenChat);
   const resolvedProjectId = canvasProjectId ?? "";
   const focusNode = (nodeId: string) => {
+    p.store.selectNode(nodeId, false);
+    const hasDagViewport =
+      typeof document !== "undefined" && Boolean(document.querySelector('[data-testid="dag-canvas-2d"]'));
+    if (hasDagViewport) {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("cowok:focus-dag-node", { detail: { nodeId, targetZoom: 1 } }));
+      }
+      return;
+    }
     const target = p.state.nodes.find((n) => n.id === nodeId);
     if (target) p.store.setViewport({ panX: -target.posX + VIEWPORT_FOCUS_OFFSET_X, panY: -target.posY + VIEWPORT_FOCUS_OFFSET_Y, zoom: 1 });
   };
@@ -131,6 +140,10 @@ export const WorkbenchBodyLayout: React.FC<WorkbenchBodyLayoutProps> = (p) => {
   const sidebarProjectId = p.projectId || DEFAULT_FLOW_PROJECT_ID;
   const activeSubSessionKey = canvasProjectId && p.state.selectedNodeId ? `${canvasProjectId}::${p.activeSessionId}::${p.state.selectedNodeId}` : null;
   const chatProjectId = isStandaloneSession ? undefined : resolvedProjectId;
+  const chatAvailableNodes = React.useMemo(
+    () => p.state.nodes.map((n) => ({ id: n.id, screenKey: n.screenKey, title: n.title })),
+    [p.state.nodes]
+  );
   return (
     <div className="workbench-body-layout" aria-label={t("workbench.appName", "cowok-design")} style={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0, overflowX: "auto", overflowY: "hidden", position: "relative", scrollBehavior: "smooth", width: "100%" }}>
       <MainSidebar
@@ -149,7 +162,7 @@ export const WorkbenchBodyLayout: React.FC<WorkbenchBodyLayoutProps> = (p) => {
       />
       <div className="dual-main-panel" style={{ display: "flex", flex: 1, minWidth: 0, minHeight: 0, height: "100%", overflow: "hidden", position: "relative" }}>
         <AgentChatPanel
-          projectId={chatProjectId} activeSessionId={p.activeSessionId} selectedNodes={selectedScopeNodes}
+          projectId={chatProjectId} activeSessionId={p.activeSessionId} availableNodes={chatAvailableNodes} selectedNodes={selectedScopeNodes}
           onDeselectNode={(id) => p.store.selectNode(id, true)} onFocusNode={focusNode}
           width={p.splitter.chatWidth} isShortened={p.splitter.isChatShortened}
           onToggleShorten={p.splitter.handleToggleShortenChat} attachmentChips={p.attachments.attachmentChips}

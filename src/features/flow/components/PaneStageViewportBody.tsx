@@ -157,7 +157,8 @@ const PreviewStageDeviceColumn: React.FC<{
           slideScale={computeSlideStageScale(props.structureLens, zoomMode, overlayStageWidth)} activeSubState={p.activeSubState}
           aspectRatio={props.aspectRatio} isPortVerified={bridge.isPortVerified} protocolError={live3d.error || bridge.protocolError}
           wrappedSrcDoc={displayedSrcDoc} iframeRef={bridge.iframeRef} onLoad={bridge.handleIframeLoad}
-          poolSlots={p.isComparingOriginal ? [] : bridge.poolSlots} activeSlotId={bridge.activeSlotId} onSlotLoad={bridge.handleSlotIframeLoad}
+          poolSlots={bridge.poolSlots} activeSlotId={bridge.activeSlotId} onSlotLoad={bridge.handleSlotIframeLoad}
+          compareOriginalSrcDoc={p.isComparingOriginal ? p.baselineSrcDoc : undefined}
           pointerMode={props.pointerMode} visiblePins={p.visiblePins} elementRects={bridge.elementRects}
           onOpenComments={() => p.setIsCommentsDrawerOpen(true)} onRegionClick={props.onRegionClick} onSpatialTargetSelect={p.spatial.handleSpatialTargetSelect}
           spatialOverlayNode={buildViewportSpatialOverlay({ props, spatial: p.spatial, overlayStageWidth, overlayStageHeight })}

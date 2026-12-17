@@ -265,7 +265,8 @@
     "seeLess": "Ver menos",
     "toolSyncDrawerTitle": "Detalhes da sincronização ({{n}} etapas)",
     "toolSyncFriendlyLead": "Concluí a verificação e a sincronização do espaço de trabalho deste projeto.",
-    "stoppedNotice": "Resposta interrompida conforme solicitado."
+    "stoppedNotice": "Resposta interrompida conforme solicitado.",
+    "focusNodeInCanvas": "Focar tela no DAG e HTML"
   },
   "canvas": {
     "userflowLens": "Fluxo de usuário",

@@ -1,6 +1,7 @@
 // @story 04.6, 05.6
 // @implements Unified Helper to Open Attached Files, Specs, and Images Directly in Canvas Tabs
 import { IMAGE_DATA_URL_SNIPPET_PREFIX } from "../../chat-vault/read-selected-chat-files";
+import { extractSafeImageDataUrl } from "../../chat-vault/safe-image-data-url";
 import type { CanvasTabSpecBinding } from "../components/companionCanvasTypes";
 import type { OpenCanvasFileTabDetail } from "../hooks/useCompanionTabNavigation";
 
@@ -21,9 +22,7 @@ export function resolveCanvasTabParamsForFile(
   const raw = snippet ?? "";
 
   if (IMAGE_ASSET_EXT_RE.test(cleanName) || raw.startsWith(IMAGE_DATA_URL_SNIPPET_PREFIX)) {
-    const assetUrl = raw.startsWith(IMAGE_DATA_URL_SNIPPET_PREFIX)
-      ? raw.slice(IMAGE_DATA_URL_SNIPPET_PREFIX.length)
-      : undefined;
+    const assetUrl = extractSafeImageDataUrl(raw) ?? undefined;
     return {
       tabId: `tab-file-${safeId}`,
       title: cleanName,

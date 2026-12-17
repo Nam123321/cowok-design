@@ -118,47 +118,17 @@ function collectConnectedEdgeIds(opts: {
   hoveredTransitionId: string | null;
 }): Set<string> {
   const focusEdgeId = opts.selectedTransitionId ?? opts.hoveredTransitionId;
-  const seedNodeIds = new Set<string>();
-  if (opts.selectedNodeId) seedNodeIds.add(opts.selectedNodeId);
-  if (focusEdgeId) {
-    const edge = opts.transitions.find((tr) => tr.id === focusEdgeId);
-    if (edge) {
-      seedNodeIds.add(edge.sourceNodeId);
-      seedNodeIds.add(edge.targetNodeId);
-    }
-  }
-  if (seedNodeIds.size === 0) return new Set();
-
-  const outMap = new Map<string, WorkbenchTransition[]>();
-  const inMap = new Map<string, WorkbenchTransition[]>();
-  for (const tr of opts.transitions) {
-    const outList = outMap.get(tr.sourceNodeId) ?? [];
-    outList.push(tr);
-    outMap.set(tr.sourceNodeId, outList);
-    const inList = inMap.get(tr.targetNodeId) ?? [];
-    inList.push(tr);
-    inMap.set(tr.targetNodeId, inList);
-  }
-
   const focusedEdges = new Set<string>();
-  if (focusEdgeId) focusedEdges.add(focusEdgeId);
-  const walk = (adj: Map<string, WorkbenchTransition[]>, nextNode: (tr: WorkbenchTransition) => string) => {
-    const visitedNodes = new Set<string>(seedNodeIds);
-    const queue = Array.from(seedNodeIds);
-    while (queue.length > 0) {
-      const curr = queue.shift()!;
-      for (const tr of adj.get(curr) ?? []) {
+  if (focusEdgeId) {
+    focusedEdges.add(focusEdgeId);
+  }
+  if (opts.selectedNodeId) {
+    for (const tr of opts.transitions) {
+      if (tr.sourceNodeId === opts.selectedNodeId || tr.targetNodeId === opts.selectedNodeId) {
         focusedEdges.add(tr.id);
-        const nxt = nextNode(tr);
-        if (!visitedNodes.has(nxt)) {
-          visitedNodes.add(nxt);
-          queue.push(nxt);
-        }
       }
     }
-  };
-  walk(outMap, (tr) => tr.targetNodeId);
-  walk(inMap, (tr) => tr.sourceNodeId);
+  }
   return focusedEdges;
 }
 
