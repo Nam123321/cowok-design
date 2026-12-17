@@ -147,10 +147,10 @@ function useNodeScopedFixturesMap(nodeId: string | null | undefined): [
 
 function useLiveHtmlPreviewState(props: CompanionLiveHtmlRightPaneProps) {
   const { t } = useTranslation();
-  const scopeKey = `${props.projectId ?? ""}::${props.selectedNodeId ?? ""}`;
+  const scopeKey = `${props.projectId ?? ""}::${props.sessionId ?? ""}::${props.selectedNodeId ?? ""}`;
   const [localCustomRawHtml, setLocalCustomRawHtml] = useNodeScopedState<string | undefined>(scopeKey, undefined);
   const [localSubState, setLocalSubState] = useNodeScopedState<FixtureVariant | null>(scopeKey, null);
-  const fixturesState = useNodeScopedFixturesMap(props.selectedNodeId);
+  const fixturesState = useNodeScopedFixturesMap(scopeKey);
   const [fixturesByVariant] = fixturesState;
   const [densityScale, setDensityScale] = useState<DensityScalePreset>(DENSITY_DEFAULT);
   const [isReducedMotionEmulated, setIsReducedMotionEmulated] = useState(false);
@@ -215,7 +215,7 @@ function useComposedPreviewHtml(opts: {
   t: (k: string, f: string) => string;
 }): string {
   const { props, rawHtml, activeSubState, isAppShellEnabled, locale, t } = opts;
-  const projectKey = props.projectId ?? "";
+  const projectKey = `${props.projectId ?? ""}::${props.sessionId ?? ""}`;
   const cacheRef = useRef<{ projectId: string; htmlByNodeId: Record<string, string> }>({ projectId: projectKey, htmlByNodeId: {} });
   if (cacheRef.current.projectId !== projectKey) cacheRef.current = { projectId: projectKey, htmlByNodeId: {} };
   const nodes = props.nodes ?? [];
@@ -267,7 +267,7 @@ export function useLiveHtmlPaneController(props: CompanionLiveHtmlRightPaneProps
   const isolatedThemeMode = props.stageSkin === "sketch-paper" ? "sketch-paper" as const : "neutral-light" as const;
   const activeFixturesMap = state.fixturesState[0];
   const bridge = useSandboxedIframeBridge({
-    projectId: props.projectId, activeTabId: props.activeTab.id, selectedNodeId: props.selectedNodeId, selectedNodeKey: props.selectedNodeKey,
+    projectId: props.projectId, sessionId: props.sessionId, activeTabId: props.activeTab.id, selectedNodeId: props.selectedNodeId, selectedNodeKey: props.selectedNodeKey,
     structureLens: props.structureLens, activeSlideId: props.activeSlide.id, activeSubState: state.activeSubState, activeFixtureJson: activeFixturesMap[state.activeSubState] ?? activeFixturesMap.DEFAULT,
     effectiveCustomHtml: state.effectiveCustomHtml, rawHtml: composedRawHtml, subStateLabels: state.subStateLabels, isolatedThemeMode,
     onQuoteText: props.onQuoteText, committedSlideCacheKey: state.committedSlideCacheKey, pinnedSlideIds: props.pinnedSlideIds, onDeckProtocolEvent: combinedDeckProtocolEvent,

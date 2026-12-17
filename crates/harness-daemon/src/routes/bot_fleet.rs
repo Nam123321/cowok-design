@@ -1059,6 +1059,60 @@ fn truncate_spec_excerpt_cleanly(text: &str, max_chars: usize) -> String {
     prefix.to_string()
 }
 
+fn resolve_bot_observation_session_scope(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    requested_session_id: Option<&str>,
+) -> String {
+    let raw_sid = requested_session_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
+    if raw_sid.is_empty() {
+        return String::new();
+    }
+    let has_scoped: bool = conn
+        .query_row(
+            "SELECT 1 FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND session_id = ?3 LIMIT 1",
+            params![tenant_id, project_id, raw_sid],
+            |_| Ok(true),
+        )
+        .unwrap_or(false);
+    if has_scoped {
+        return raw_sid.to_string();
+    }
+    let has_unowned: bool = conn
+        .query_row(
+            "SELECT 1 FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND session_id = '' LIMIT 1",
+            params![tenant_id, project_id],
+            |_| Ok(true),
+        )
+        .unwrap_or(false);
+    if !has_unowned {
+        return raw_sid.to_string();
+    }
+    let session_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM chat_sessions WHERE tenant_id = ?1 AND project_id = ?2",
+            params![tenant_id, project_id],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let sid_exists: bool = conn
+        .query_row(
+            "SELECT 1 FROM chat_sessions WHERE id = ?1 AND tenant_id = ?2 AND project_id = ?3 LIMIT 1",
+            params![raw_sid, tenant_id, project_id],
+            |_| Ok(true),
+        )
+        .unwrap_or(false);
+    if session_count <= 1 || !sid_exists {
+        String::new()
+    } else {
+        raw_sid.to_string()
+    }
+}
+
 /// Reads Tier-1 hidden specs, Tier-2 deliverable capsule specs (`CRAFT_AND_INTERACTION.md`,
 /// `BLUEPRINT.md`, `DATA_CONTRACT.md`), unified promoted patterns (`project_pattern_entries` +
 /// `project_ux_patterns`), and 2D DAG node titles from SQLite with phase-aware char budgets.
@@ -1067,6 +1121,7 @@ fn observe_project_state_and_specs(
     tenant_id: &str,
     project_id: &str,
     capsule_id: Option<&str>,
+    session_id: Option<&str>,
     phase: &str,
 ) -> (String, ReactTraceStep) {
     let t0 = std::time::Instant::now();
@@ -1216,16 +1271,18 @@ fn observe_project_state_and_specs(
         }
     }
 
+    let effective_dag_sid =
+        resolve_bot_observation_session_scope(&conn, tenant_id, project_id, session_id);
     let mut dag_nodes: Vec<(String, String, String, String, String, String, String)> = Vec::new();
     if let Ok(mut stmt) = conn.prepare(
         "SELECT f.id, f.screen_key, f.title, f.portal_id, f.node_type, f.route_path, COALESCE(fg.portal_key, 'default')
          FROM flow_nodes f
          JOIN projects p ON p.id = f.project_id
          LEFT JOIN flow_graphs fg ON fg.id = f.graph_id
-         WHERE f.project_id = ?1 AND p.tenant_id = ?2
+         WHERE f.project_id = ?1 AND p.tenant_id = ?2 AND COALESCE(fg.session_id, '') = ?3
          ORDER BY COALESCE(fg.portal_key, 'default') ASC, f.rowid ASC LIMIT 128",
     ) {
-        if let Ok(rows) = stmt.query_map(params![project_id, tenant_id], |r| {
+        if let Ok(rows) = stmt.query_map(params![project_id, tenant_id, effective_dag_sid], |r| {
             Ok((
                 r.get::<_, String>(0).unwrap_or_default(),
                 r.get::<_, String>(1).unwrap_or_default(),
@@ -1251,15 +1308,18 @@ fn observe_project_state_and_specs(
             "SELECT fe.source_node_id, dst.screen_key
              FROM flow_edges fe
              JOIN flow_nodes dst ON dst.id = fe.target_node_id AND dst.tenant_id = fe.tenant_id
-             WHERE fe.project_id = ?1 AND fe.tenant_id = ?2
+             LEFT JOIN flow_graphs fg ON fg.id = fe.graph_id
+             WHERE fe.project_id = ?1 AND fe.tenant_id = ?2 AND COALESCE(fg.session_id, '') = ?3
              ORDER BY fe.rowid ASC LIMIT 512",
         ) {
-            if let Ok(rows) = estmt.query_map(params![project_id, tenant_id], |r| {
-                Ok((
-                    r.get::<_, String>(0).unwrap_or_default(),
-                    r.get::<_, String>(1).unwrap_or_default(),
-                ))
-            }) {
+            if let Ok(rows) =
+                estmt.query_map(params![project_id, tenant_id, effective_dag_sid], |r| {
+                    Ok((
+                        r.get::<_, String>(0).unwrap_or_default(),
+                        r.get::<_, String>(1).unwrap_or_default(),
+                    ))
+                })
+            {
                 for (src_id, dst_key) in rows.flatten() {
                     if !dst_key.trim().is_empty() {
                         let list = outgoing_by_id.entry(src_id).or_default();
@@ -1773,6 +1833,7 @@ fn execute_react_tool(
     state: &DaemonAppState,
     tenant_id: &str,
     project_id: &str,
+    session_id: Option<&str>,
     tool_name: &str,
     args: &serde_json::Value,
 ) -> (String, Vec<serde_json::Value>) {
@@ -1786,7 +1847,8 @@ fn execute_react_tool(
         (project_id != "standalone").then(|| project_id.to_string()),
         "editor",
         false,
-    );
+    )
+    .with_session_id(session_id.map(str::to_string));
     if let Err(err) = backend.authorize_capability(tool_name, args) {
         return (
             serde_json::to_string(&err)
@@ -1807,8 +1869,9 @@ fn execute_react_tool(
 
     match tool_name {
         "get_app_state" | "read_hidden_spec" => {
-            let (obs, _) =
-                observe_project_state_and_specs(state, tenant_id, project_id, None, "design");
+            let (obs, _) = observe_project_state_and_specs(
+                state, tenant_id, project_id, None, session_id, "design",
+            );
             let out = if obs.trim().is_empty() {
                 "{\"status\":\"empty\",\"note\":\"No hidden specs or DAG nodes yet\"}".to_string()
             } else {
@@ -2168,6 +2231,7 @@ async fn execute_byos_adapter(
             let tid_obs = tenant_id.to_string();
             let pid_obs = project_id.to_string();
             let cap_obs = capsule_id.clone();
+            let sid_obs = session_id.clone();
             let ph_obs = phase.clone();
             if let Ok((obs_block, obs_step)) = tokio::task::spawn_blocking(move || {
                 observe_project_state_and_specs(
@@ -2175,6 +2239,7 @@ async fn execute_byos_adapter(
                     &tid_obs,
                     &pid_obs,
                     cap_obs.as_deref(),
+                    Some(sid_obs.as_str()),
                     &ph_obs,
                 )
             })
@@ -2836,6 +2901,7 @@ async fn execute_byos_adapter(
                 let st_tool = state.clone();
                 let tid_tool = tenant_id.to_string();
                 let pid_tool = project_id.to_string();
+                let sid_tool = session_id.clone();
                 let tname_clone = tool_name.clone();
                 let mut ev_start =
                     build_live_stream_ev("step.tool_start", &execution_id, &session_id, project_id);
@@ -2845,7 +2911,14 @@ async fn execute_byos_adapter(
                 super::bot_fleet_stream::emit_live_event(&live_scope, ev_start);
                 let t0_tool = std::time::Instant::now();
                 let (tool_out, mut new_evts) = tokio::task::spawn_blocking(move || {
-                    execute_react_tool(&st_tool, &tid_tool, &pid_tool, &tname_clone, &tool_args)
+                    execute_react_tool(
+                        &st_tool,
+                        &tid_tool,
+                        &pid_tool,
+                        Some(sid_tool.as_str()),
+                        &tname_clone,
+                        &tool_args,
+                    )
                 })
                 .await
                 .unwrap_or_else(|_| ("{\"error\":\"tool_worker_failed\"}".to_string(), Vec::new()));
@@ -3606,6 +3679,7 @@ pub async fn handle_bot_fleet_execute(
         let tid_obs = tenant_id.clone();
         let pid_obs = resolved_project_id.clone();
         let cap_obs = req.capsule_id.clone();
+        let sid_obs = safe_session_id.clone();
         let ph_obs = computed_phase.clone();
         if let Ok((obs_block, obs_step)) = tokio::task::spawn_blocking(move || {
             observe_project_state_and_specs(
@@ -3613,6 +3687,7 @@ pub async fn handle_bot_fleet_execute(
                 &tid_obs,
                 &pid_obs,
                 cap_obs.as_deref(),
+                Some(sid_obs.as_str()),
                 &ph_obs,
             )
         })
@@ -3689,6 +3764,7 @@ pub async fn handle_bot_fleet_execute(
                         let st_tool = state.clone();
                         let tid_tool = tenant_id.clone();
                         let pid_tool = resolved_project_id.clone();
+                        let sid_tool = safe_session_id.clone();
                         let tname_clone = tool_name.clone();
                         let mut ev_start = build_live_stream_ev(
                             "step.tool_start",
@@ -3706,6 +3782,7 @@ pub async fn handle_bot_fleet_execute(
                                 &st_tool,
                                 &tid_tool,
                                 &pid_tool,
+                                Some(sid_tool.as_str()),
                                 &tname_clone,
                                 &tool_args,
                             )

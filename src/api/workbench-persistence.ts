@@ -87,10 +87,12 @@ export class WorkbenchPersistenceClient extends HarnessDaemonTransport {
     return DeleteChatSessionResponseSchema.parse(raw);
   }
 
-  async getWorkspaceTabs(projectId: string): Promise<WorkspaceTabsResponse> {
+  async getWorkspaceTabs(projectId: string, sessionId?: string): Promise<WorkspaceTabsResponse> {
     const pid = encodeURIComponent(projectId);
+    const cleanSid = sessionId?.trim();
+    const qs = cleanSid ? `?sessionId=${encodeURIComponent(cleanSid)}` : "";
     const raw = await this.request(
-      `/api/v1/projects/${pid}/workspace-tabs`,
+      `/api/v1/projects/${pid}/workspace-tabs${qs}`,
       WorkspaceTabsResponseSchema,
       { method: "GET" }
     );
@@ -99,12 +101,42 @@ export class WorkbenchPersistenceClient extends HarnessDaemonTransport {
 
   async putWorkspaceTabs(
     projectId: string,
-    input: PutWorkspaceTabsRequest
+    input: PutWorkspaceTabsRequest,
+    sessionId?: string
   ): Promise<WorkspaceTabsResponse> {
     const validated = PutWorkspaceTabsRequestSchema.parse(input);
     const pid = encodeURIComponent(projectId);
+    const cleanSid = sessionId?.trim();
+    const qs = cleanSid ? `?sessionId=${encodeURIComponent(cleanSid)}` : "";
     const raw = await this.request(
-      `/api/v1/projects/${pid}/workspace-tabs`,
+      `/api/v1/projects/${pid}/workspace-tabs${qs}`,
+      WorkspaceTabsResponseSchema,
+      {
+        method: "PUT",
+        body: JSON.stringify(validated),
+      }
+    );
+    return WorkspaceTabsResponseSchema.parse(raw);
+  }
+
+  async getSessionCanvasTabs(sessionId: string): Promise<WorkspaceTabsResponse> {
+    const sid = encodeURIComponent(sessionId);
+    const raw = await this.request(
+      `/api/v1/chat-sessions/${sid}/canvas-tabs`,
+      WorkspaceTabsResponseSchema,
+      { method: "GET" }
+    );
+    return WorkspaceTabsResponseSchema.parse(raw);
+  }
+
+  async putSessionCanvasTabs(
+    sessionId: string,
+    input: PutWorkspaceTabsRequest
+  ): Promise<WorkspaceTabsResponse> {
+    const validated = PutWorkspaceTabsRequestSchema.parse(input);
+    const sid = encodeURIComponent(sessionId);
+    const raw = await this.request(
+      `/api/v1/chat-sessions/${sid}/canvas-tabs`,
       WorkspaceTabsResponseSchema,
       {
         method: "PUT",

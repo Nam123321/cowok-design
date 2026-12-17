@@ -79,6 +79,7 @@ export interface ConflictState {
 
 export interface FlowWorkbenchState {
   projectId: string;
+  sessionId?: string;
   activePortalKey?: string;
   availablePortals?: FlowPortalSummary[];
   graphVersion: number;

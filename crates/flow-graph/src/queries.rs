@@ -65,6 +65,67 @@ pub(crate) fn validate_node_payload(input: &CreateFlowNodeInput) -> Result<(), F
     Ok(())
 }
 
+pub(crate) fn normalize_session_id(session_id: Option<&str>) -> String {
+    session_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("")
+        .to_string()
+}
+
+pub(crate) fn resolve_effective_session_scope_in_tx(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+    project_id: &str,
+    requested_session_id: Option<&str>,
+) -> Result<String, FlowServiceError> {
+    let sid = normalize_session_id(requested_session_id);
+    if sid.is_empty() {
+        return Ok(String::new());
+    }
+    let has_scoped: Option<i64> = tx
+        .query_row(
+            "SELECT 1 FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND session_id = ?3 LIMIT 1",
+            params![tenant_id, project_id, sid],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "check_scoped_graph")))?;
+    if has_scoped.is_some() {
+        return Ok(sid);
+    }
+    let has_unowned: Option<i64> = tx
+        .query_row(
+            "SELECT 1 FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND session_id = '' LIMIT 1",
+            params![tenant_id, project_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "check_unowned_graph")))?;
+    if has_unowned.is_none() {
+        return Ok(sid);
+    }
+    let session_count: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM chat_sessions WHERE tenant_id = ?1 AND project_id = ?2",
+            params![tenant_id, project_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "count_proj_sessions")))?;
+    let sid_exists: Option<i64> = tx
+        .query_row(
+            "SELECT 1 FROM chat_sessions WHERE id = ?1 AND tenant_id = ?2 AND project_id = ?3 LIMIT 1",
+            params![sid, tenant_id, project_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "check_sid_in_project")))?;
+    if session_count <= 1 || sid_exists.is_none() {
+        return Ok(String::new());
+    }
+    Ok(sid)
+}
+
 /// Verifies `(tenant_id, project_id)` exists in `projects` (returning uniform `404 PROJECT_NOT_FOUND`
 /// on foreign or missing project) and returns the default `flow_graphs` header, creating it if absent.
 pub(crate) fn ensure_project_and_graph(
@@ -80,6 +141,26 @@ pub(crate) fn ensure_project_and_graph_for_portal(
     tx: &Transaction<'_>,
     tenant_id: &str,
     project_id: &str,
+    portal_key: &str,
+    title_override: Option<&str>,
+    allow_create: bool,
+) -> Result<GraphHeader, FlowServiceError> {
+    ensure_project_and_graph_for_portal_in_session(
+        tx,
+        tenant_id,
+        project_id,
+        None,
+        portal_key,
+        title_override,
+        allow_create,
+    )
+}
+
+pub(crate) fn ensure_project_and_graph_for_portal_in_session(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+    project_id: &str,
+    session_id: Option<&str>,
     portal_key: &str,
     title_override: Option<&str>,
     allow_create: bool,
@@ -106,12 +187,13 @@ pub(crate) fn ensure_project_and_graph_for_portal(
     } else {
         validate_portal_key(portal_key)?
     };
+    let clean_sid = normalize_session_id(session_id);
 
     let header_opt: Option<GraphHeader> = tx
         .query_row(
             "SELECT id, version, layout_version, COALESCE(revision, 1) FROM flow_graphs \
-             WHERE tenant_id = ?1 AND project_id = ?2 AND portal_key = ?3",
-            params![tenant_id, project_id, clean_key],
+             WHERE tenant_id = ?1 AND project_id = ?2 AND session_id = ?3 AND portal_key = ?4",
+            params![tenant_id, project_id, clean_sid, clean_key],
             |r| {
                 Ok(GraphHeader {
                     id: r.get(0)?,
@@ -129,7 +211,7 @@ pub(crate) fn ensure_project_and_graph_for_portal(
     }
     if !allow_create {
         return Ok(GraphHeader {
-            id: format!("virtual-{project_id}-{clean_key}"),
+            id: format!("virtual-{project_id}-{clean_sid}-{clean_key}"),
             version: 1,
             layout_version: 1,
             revision: 1,
@@ -149,9 +231,9 @@ pub(crate) fn ensure_project_and_graph_for_portal(
             }
         });
     tx.execute(
-        "INSERT INTO flow_graphs (id, tenant_id, project_id, portal_key, title, version, layout_version, revision, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, 1, 1, 1, ?6)",
-        params![gid, tenant_id, project_id, clean_key, graph_title, now_ms],
+        "INSERT INTO flow_graphs (id, tenant_id, project_id, session_id, portal_key, title, version, layout_version, revision, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 1, 1, ?7)",
+        params![gid, tenant_id, project_id, clean_sid, clean_key, graph_title, now_ms],
     )
     .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "insert_portal_flow_graph")))?;
 
@@ -163,23 +245,25 @@ pub(crate) fn ensure_project_and_graph_for_portal(
     })
 }
 
-pub(crate) fn list_project_portals_in_tx(
+pub(crate) fn list_project_portals_for_session_in_tx(
     tx: &Transaction<'_>,
     tenant_id: &str,
     project_id: &str,
+    session_id: Option<&str>,
 ) -> Result<Vec<FlowPortalSummaryDto>, FlowServiceError> {
+    let clean_sid = normalize_session_id(session_id);
     let mut stmt = tx
         .prepare(
             "SELECT fg.portal_key, fg.title, fg.id, COUNT(fn.id) AS node_count \
              FROM flow_graphs fg \
              LEFT JOIN flow_nodes fn ON fn.graph_id = fg.id AND fn.tenant_id = fg.tenant_id AND fn.project_id = fg.project_id \
-             WHERE fg.tenant_id = ?1 AND fg.project_id = ?2 \
+             WHERE fg.tenant_id = ?1 AND fg.project_id = ?2 AND fg.session_id = ?3 \
              GROUP BY fg.id \
              ORDER BY CASE WHEN fg.portal_key = 'default' THEN 0 ELSE 1 END, fg.updated_at ASC, fg.id ASC",
         )
         .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "prepare_list_portals")))?;
     let rows = stmt
-        .query_map(params![tenant_id, project_id], |r| {
+        .query_map(params![tenant_id, project_id, clean_sid], |r| {
             Ok(FlowPortalSummaryDto {
                 portal_key: r.get(0)?,
                 title: r.get(1)?,
@@ -276,33 +360,6 @@ pub(crate) fn load_graph_header_by_id_in_tx(
     })
 }
 
-pub(crate) fn load_transitions_in_tx(
-    tx: &Transaction<'_>,
-    tenant_id: &str,
-    project_id: &str,
-) -> Result<Vec<FlowTransitionDto>, FlowServiceError> {
-    let mut stmt = tx
-        .prepare(
-            "SELECT id, tenant_id, project_id, source_node_id, target_node_id, flow_type, \
-                    trigger_event, guard_condition, version, created_at, updated_at, \
-                    source_cta_ff_id, max_loop_iterations, revision \
-             FROM flow_edges WHERE tenant_id = ?1 AND project_id = ?2 ORDER BY created_at ASC, id ASC",
-        )
-        .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "prepare_load_edges")))?;
-
-    let rows = stmt
-        .query_map(params![tenant_id, project_id], map_transition_row)
-        .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "query_load_edges")))?;
-
-    let mut out = Vec::new();
-    for r in rows {
-        out.push(
-            r.map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "read_edge_row")))?,
-        );
-    }
-    Ok(out)
-}
-
 pub(crate) fn load_nodes_for_graph_in_tx(
     tx: &Transaction<'_>,
     tenant_id: &str,
@@ -364,48 +421,42 @@ pub(crate) fn load_transitions_for_graph_in_tx(
     Ok(out)
 }
 
-pub(crate) fn load_snapshot_for_portal_in_tx(
+pub(crate) fn load_snapshot_for_portal_in_session_in_tx(
     tx: &Transaction<'_>,
     tenant_id: &str,
     project_id: &str,
+    session_id: Option<&str>,
     portal_key: Option<&str>,
     allow_create: bool,
 ) -> Result<FlowGraphSnapshotDto, FlowServiceError> {
     let trimmed_portal = portal_key.map(str::trim).filter(|s| !s.is_empty());
     let req_all = trimmed_portal.is_some_and(|k| k.eq_ignore_ascii_case("all"));
+    let _proj_check = ensure_project_and_graph(tx, tenant_id, project_id, false)?;
+    let effective_sid =
+        resolve_effective_session_scope_in_tx(tx, tenant_id, project_id, session_id)?;
+    let sid_opt = (!effective_sid.is_empty()).then_some(effective_sid.as_str());
 
     if req_all {
-        let project_exists: Option<i64> = tx
-            .query_row(
-                "SELECT 1 FROM projects WHERE id = ?1 AND tenant_id = ?2 AND trash_deleted_at IS NULL",
-                params![project_id, tenant_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "check_project_all")))?;
-        if project_exists.is_none() {
-            return Err(FlowServiceError::new(
-                404,
-                "PROJECT_NOT_FOUND",
-                format!("Project '{project_id}' was not found"),
-            ));
-        }
-        let available_portals = list_project_portals_in_tx(tx, tenant_id, project_id)?;
+        let available_portals =
+            list_project_portals_for_session_in_tx(tx, tenant_id, project_id, sid_opt)?;
         let graph_portal_map: std::collections::HashMap<String, String> = available_portals
             .iter()
             .map(|p| (p.graph_id.clone(), p.portal_key.clone()))
             .collect();
         let mut stmt = tx
             .prepare(
-                "SELECT id, tenant_id, project_id, portal_id, screen_key, title, node_type, \
-                        route_path, component_entry_path, fixture_ref, fixture_json, note, \
-                        viewport_preset, pos_x, pos_y, version, layout_version, created_at, updated_at, \
-                        portal_group, shared_app_shell_id, mini_skeleton_html, cta_pills_json, revision, graph_id \
-                 FROM flow_nodes WHERE tenant_id = ?1 AND project_id = ?2 ORDER BY created_at ASC, id ASC",
+                "SELECT fn.id, fn.tenant_id, fn.project_id, fn.portal_id, fn.screen_key, fn.title, fn.node_type, \
+                        fn.route_path, fn.component_entry_path, fn.fixture_ref, fn.fixture_json, fn.note, \
+                        fn.viewport_preset, fn.pos_x, fn.pos_y, fn.version, fn.layout_version, fn.created_at, fn.updated_at, \
+                        fn.portal_group, fn.shared_app_shell_id, fn.mini_skeleton_html, fn.cta_pills_json, fn.revision, fn.graph_id \
+                 FROM flow_nodes fn \
+                 JOIN flow_graphs fg ON fg.id = fn.graph_id \
+                 WHERE fn.tenant_id = ?1 AND fn.project_id = ?2 AND fg.session_id = ?3 \
+                 ORDER BY fn.created_at ASC, fn.id ASC",
             )
             .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "prepare_all_nodes")))?;
         let rows = stmt
-            .query_map(params![tenant_id, project_id], |r| {
+            .query_map(params![tenant_id, project_id, effective_sid], |r| {
                 let mut dto = map_node_row(r)?;
                 let gid: String = r.get(24)?;
                 let pk = graph_portal_map
@@ -428,7 +479,29 @@ pub(crate) fn load_snapshot_for_portal_in_tx(
                 FlowServiceError::from_harness(map_sqlite_error(e, "read_all_node"))
             })?);
         }
-        let transitions = load_transitions_in_tx(tx, tenant_id, project_id)?;
+        let mut estmt = tx
+            .prepare(
+                "SELECT fe.id, fe.tenant_id, fe.project_id, fe.source_node_id, fe.target_node_id, fe.flow_type, \
+                        fe.trigger_event, fe.guard_condition, fe.version, fe.created_at, fe.updated_at, \
+                        fe.source_cta_ff_id, fe.max_loop_iterations, fe.revision \
+                 FROM flow_edges fe \
+                 JOIN flow_graphs fg ON fg.id = fe.graph_id \
+                 WHERE fe.tenant_id = ?1 AND fe.project_id = ?2 AND fg.session_id = ?3 \
+                 ORDER BY fe.created_at ASC, fe.id ASC",
+            )
+            .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "prepare_all_edges")))?;
+        let erows = estmt
+            .query_map(
+                params![tenant_id, project_id, effective_sid],
+                map_transition_row,
+            )
+            .map_err(|e| FlowServiceError::from_harness(map_sqlite_error(e, "query_all_edges")))?;
+        let mut transitions = Vec::new();
+        for r in erows {
+            transitions.push(r.map_err(|e| {
+                FlowServiceError::from_harness(map_sqlite_error(e, "read_all_edge"))
+            })?);
+        }
         return Ok(FlowGraphSnapshotDto {
             graph_id: "all".to_string(),
             portal_key: "all".to_string(),
@@ -441,8 +514,8 @@ pub(crate) fn load_snapshot_for_portal_in_tx(
         });
     }
 
-    let _proj_check = ensure_project_and_graph(tx, tenant_id, project_id, false)?;
-    let available_portals = list_project_portals_in_tx(tx, tenant_id, project_id)?;
+    let available_portals =
+        list_project_portals_for_session_in_tx(tx, tenant_id, project_id, sid_opt)?;
 
     let resolved_portal_key = match trimmed_portal {
         Some(k) => validate_portal_key(k)?,
@@ -455,10 +528,11 @@ pub(crate) fn load_snapshot_for_portal_in_tx(
         }
     };
 
-    let hdr = ensure_project_and_graph_for_portal(
+    let hdr = ensure_project_and_graph_for_portal_in_session(
         tx,
         tenant_id,
         project_id,
+        sid_opt,
         &resolved_portal_key,
         None,
         allow_create,

@@ -16,6 +16,8 @@ import { rasterizeProposalVisualFrames } from "../utils/visual-rasterizer";
 
 export interface NodeProposalControllerOptions {
   projectId?: string;
+  activeSessionId?: string;
+  sessionNodeIds?: string[];
   selectedNodeId?: string | null;
   selectedNodeKey?: string | null;
   isModalOpen: boolean;
@@ -27,21 +29,46 @@ function replaceProposalItem(list: ChangeProposalResponse[], updated: ChangeProp
   return list.map((item) => (item.id === updated.id ? updated : item));
 }
 
-function useProposalFetchEffect(projectId: string | undefined, selectedNodeId: string | null | undefined) {
+function useProposalFetchEffect(
+  projectId: string | undefined,
+  activeSessionId: string | undefined,
+  selectedNodeId: string | null | undefined,
+  sessionNodeIds: string[] | undefined
+) {
   const [proposals, setProposals] = useState<ChangeProposalResponse[]>([]);
+  const sessionNodeIdsKey = sessionNodeIds ? sessionNodeIds.join(",") : null;
 
   const refreshProposals = useCallback(async () => {
     if (!projectId) {
       setProposals([]);
       return;
     }
+    if (sessionNodeIdsKey !== null && sessionNodeIdsKey === "" && !selectedNodeId) {
+      setProposals([]);
+      return;
+    }
     try {
       const items = await apiChangeProposal.getProposals(projectId, selectedNodeId ?? undefined);
+      if (!selectedNodeId && sessionNodeIdsKey) {
+        const allowedIds = new Set(sessionNodeIdsKey.split(","));
+        setProposals(
+          items.filter(
+            (item) =>
+              (item.nodeId ? allowedIds.has(item.nodeId) : false) ||
+              Boolean(item.nodeIds?.some((id) => allowedIds.has(id)))
+          )
+        );
+        return;
+      }
       setProposals(items);
     } catch {
       /* keep offline workbench responsive when daemon is absent */
     }
-  }, [projectId, selectedNodeId]);
+  }, [projectId, selectedNodeId, sessionNodeIdsKey]);
+
+  useEffect(() => {
+    setProposals([]);
+  }, [projectId, activeSessionId]);
 
   useEffect(() => {
     void refreshProposals();
@@ -278,7 +305,9 @@ export function useNodeProposalController(opts: NodeProposalControllerOptions) {
   const { t } = useTranslation();
   const { proposals, setProposals, refreshProposals } = useProposalFetchEffect(
     opts.disabled ? undefined : opts.projectId,
-    opts.selectedNodeId
+    opts.activeSessionId,
+    opts.selectedNodeId,
+    opts.sessionNodeIds
   );
   const [selectedProposalId, setSelectedProposalId] = useState<string | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);

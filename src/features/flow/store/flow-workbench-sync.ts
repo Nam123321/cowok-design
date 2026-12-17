@@ -109,7 +109,7 @@ export function applyServerSnapshotToState(
   state.selectedTransitionId = null;
   state.lastCoalescedNoteNodeId = null;
   if (!options?.preserveSessionDraft) {
-    clearSessionDraft(state.projectId, state.activePortalKey || "default");
+    clearSessionDraft(state.projectId, state.activePortalKey || "default", state.sessionId);
   }
 }
 
@@ -152,8 +152,10 @@ export async function runSyncDeployDraft(
   try {
     const preSend = getState();
     const delta = computeDraftDelta(preSend.lastSyncedSnapshot, preSend, draftId);
+    const cleanSessionId = preSend.sessionId?.trim();
+    const deployPayload = cleanSessionId ? { ...delta.payload, sessionId: cleanSessionId } : delta.payload;
     const flowChangesDraftJson = buildFlowChangesDraftJson(projectId, draftId, delta);
-    const committed = await apiFlowWorkbench.deployDraft(projectId, delta.payload);
+    const committed = await apiFlowWorkbench.deployDraft(projectId, deployPayload);
     if ((getState().activePortalKey || "default") !== targetPortal) {
       return { ok: true, status: "synced", flowChangesDraftJson };
     }

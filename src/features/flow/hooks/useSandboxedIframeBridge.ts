@@ -39,6 +39,7 @@ export const MAX_PROTOCOL_RETRIES = 3;
 
 export interface SandboxedBridgeParams extends BridgeCallbackParams {
   projectId?: string;
+  sessionId?: string;
   activeTabId: string;
   selectedNodeId?: string | null;
   selectedNodeKey?: string | null;
@@ -58,6 +59,7 @@ export interface SandboxedBridgeParams extends BridgeCallbackParams {
 
 function useKeepAlivePoolState(opts: {
   projectId: string;
+  sessionId?: string;
   nodeId: string;
   rawHtml: string;
   structureLens: "userflow" | "slide-cms";
@@ -68,7 +70,7 @@ function useKeepAlivePoolState(opts: {
   subStateLabels?: SandboxSubStateLabels;
   isolatedThemeMode?: IsolatedPreviewThemeMode;
 }) {
-  const { projectId, nodeId, rawHtml, structureLens, committedSlideCacheKey, pinnedSlideIds, activeSubState, activeFixtureJson, subStateLabels, isolatedThemeMode = "neutral-light" } = opts;
+  const { projectId, sessionId, nodeId, rawHtml, structureLens, committedSlideCacheKey, pinnedSlideIds, activeSubState, activeFixtureJson, subStateLabels, isolatedThemeMode = "neutral-light" } = opts;
   const resolvedSha256 = computeArtifactSha256Sync(rawHtml);
   const [slots, setSlots] = useState<IframeKeepAliveSlot[]>([]);
   const [activeSlotKey, setActiveSlotKey] = useState<string>("");
@@ -77,7 +79,7 @@ function useKeepAlivePoolState(opts: {
   slotsRef.current = slots;
 
   const stableCacheSeed = committedSlideCacheKey || (structureLens === "slide-cms" ? "slide-live-stable" : resolvedSha256);
-  const targetCacheKey = `${projectId}::${nodeId}::${stableCacheSeed}::${isolatedThemeMode}`;
+  const targetCacheKey = `${projectId}::${sessionId ?? ""}::${nodeId}::${stableCacheSeed}::${isolatedThemeMode}`;
 
   useEffect(() => {
     const existing = slotsRef.current.find((s) => s.cacheKey === targetCacheKey);
@@ -302,7 +304,7 @@ export function useSandboxedIframeBridge(params: SandboxedBridgeParams) {
   const nodeLabel = params.structureLens === "slide-cms" ? params.activeSlideId : (params.selectedNodeKey || params.selectedNodeId || params.activeSlideId);
   const fallbackRef = useRef<HTMLIFrameElement>(null);
   const pool = useKeepAlivePoolState({
-    projectId, nodeId, rawHtml: params.rawHtml, structureLens: params.structureLens,
+    projectId, sessionId: params.sessionId, nodeId, rawHtml: params.rawHtml, structureLens: params.structureLens,
     committedSlideCacheKey: params.committedSlideCacheKey, pinnedSlideIds: params.pinnedSlideIds,
     activeSubState: params.activeSubState, activeFixtureJson: params.activeFixtureJson, subStateLabels: params.subStateLabels,
     isolatedThemeMode: params.isolatedThemeMode,

@@ -11,9 +11,10 @@ use crate::models::{
     FlowServiceError, FlowTransitionDto, UpdateFlowTransitionInput,
 };
 use crate::queries::{
-    ensure_project_and_graph_for_portal, load_graph_header_by_id_in_tx, load_node_graph_id_in_tx,
-    load_nodes_for_graph_in_tx, load_transition_graph_id_in_tx, load_transitions_for_graph_in_tx,
-    map_transition_row, validate_flow_type,
+    ensure_project_and_graph_for_portal_in_session, load_graph_header_by_id_in_tx,
+    load_node_graph_id_in_tx, load_nodes_for_graph_in_tx, load_transition_graph_id_in_tx,
+    load_transitions_for_graph_in_tx, map_transition_row, resolve_effective_session_scope_in_tx,
+    validate_flow_type,
 };
 
 pub(crate) fn load_transition_by_id_in_tx(
@@ -99,8 +100,16 @@ pub(crate) fn insert_transition_in_tx(
         ));
     }
     if let Some(ref pk) = validate_write_portal_key(input.portal_key.as_deref())? {
-        let req_hdr =
-            ensure_project_and_graph_for_portal(tx, tenant_id, project_id, pk, None, false)?;
+        let effective_sid = resolve_effective_session_scope_in_tx(
+            tx,
+            tenant_id,
+            project_id,
+            input.session_id.as_deref(),
+        )?;
+        let sid_opt = (!effective_sid.is_empty()).then_some(effective_sid.as_str());
+        let req_hdr = ensure_project_and_graph_for_portal_in_session(
+            tx, tenant_id, project_id, sid_opt, pk, None, false,
+        )?;
         if req_hdr.id != src_gid {
             return Err(FlowServiceError::new(
                 422,

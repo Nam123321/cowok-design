@@ -232,8 +232,8 @@ fn mig_01_concurrent_open_wal_is_idempotent() {
             )
             .expect("count");
         assert_eq!(
-            table_count, 117,
-            "17 V1 + 8 V2 + flow_draft_deployments + schema_migrations + 4 V4 + 8 V6 + 3 V8 + 1 V9 + 3 V10 + 3 V12 + 6 V16 + 1 V17 + 2 V18 + 2 V19 + 2 V20 + 1 V21 + 1 V22 + 3 V23 + 2 V24 + 3 V25 + 1 V26 + 2 V27 + 3 V28 + 6 V29 + 1 V30 + 3 V31 + 5 V32 + 1 V33 + 2 V34 + 2 V35 + 1 V36 + 2 V37 + 3 V39 + 1 V40 + 1 V41 + 2 V42 + 3 V43 + 3 V48 + 2 V49 + 1 V51 = 117 tables"
+            table_count, 118,
+            "17 V1 + 8 V2 + flow_draft_deployments + schema_migrations + 4 V4 + 8 V6 + 3 V8 + 1 V9 + 3 V10 + 3 V12 + 6 V16 + 1 V17 + 2 V18 + 2 V19 + 2 V20 + 1 V21 + 1 V22 + 3 V23 + 2 V24 + 3 V25 + 1 V26 + 2 V27 + 3 V28 + 6 V29 + 1 V30 + 3 V31 + 5 V32 + 1 V33 + 2 V34 + 2 V35 + 1 V36 + 2 V37 + 3 V39 + 1 V40 + 1 V41 + 2 V42 + 3 V43 + 3 V48 + 2 V49 + 1 V51 + 1 V54 = 118 tables"
         );
     }
 }
@@ -852,4 +852,140 @@ fn tc_v34_02_upgrade_from_v33_backfills_standalone_sessions_and_enforces_checksu
     let err = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path()))
         .expect_err("tampered V34 checksum must fail closed");
     assert!(format!("{err:?}").contains("MIGRATION_CHECKSUM_MISMATCH"));
+}
+
+#[test]
+fn tc_v54_01_upgrade_backfills_legacy_graph_and_tabs_to_messaged_session() {
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join("v53-to-v54-upgrade.db");
+
+    {
+        let pool =
+            SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path())).expect("genesis");
+        let conn = pool.connection().expect("conn");
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             DROP TABLE IF EXISTS session_canvas_tabs;
+             CREATE TABLE flow_graphs_v53 (
+                 id TEXT PRIMARY KEY NOT NULL,
+                 tenant_id TEXT NOT NULL DEFAULT 'local-default',
+                 project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                 portal_key TEXT NOT NULL DEFAULT 'default',
+                 title TEXT NOT NULL DEFAULT 'Default Flow',
+                 version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
+                 layout_version INTEGER NOT NULL DEFAULT 1 CHECK(layout_version >= 1),
+                 revision INTEGER NOT NULL DEFAULT 1,
+                 updated_at BIGINT NOT NULL,
+                 UNIQUE(project_id, portal_key),
+                 UNIQUE(id, tenant_id, project_id)
+             );
+             DROP TABLE flow_graphs;
+             ALTER TABLE flow_graphs_v53 RENAME TO flow_graphs;
+             DELETE FROM schema_migrations WHERE version = 54;
+             PRAGMA foreign_keys = ON;",
+        )
+        .expect("construct pre-v54 db");
+
+        conn.execute(
+            "INSERT INTO projects (id, tenant_id, slug, name, workspace_root, product_brief, status, created_at, updated_at)
+             VALUES ('p-v54', 'tenant-a', 'p-v54', 'Project V54', '/tmp/p-v54', '', 'ACTIVE', 1000, 1000)",
+            [],
+        )
+        .expect("seed project");
+        conn.execute(
+            "INSERT INTO chat_sessions (id, tenant_id, project_id, title, model_provider, created_at, updated_at)
+             VALUES ('cs-with-msg', 'tenant-a', 'p-v54', 'Active Chat', 'gemini', 1000, 2000),
+                    ('cs-empty', 'tenant-a', 'p-v54', 'Empty Chat', 'gemini', 3000, 3000)",
+            [],
+        )
+        .expect("seed sessions");
+        conn.execute(
+            "INSERT INTO chat_messages (id, tenant_id, session_id, role, prose_markdown, seq_no, created_at)
+             VALUES ('msg-1', 'tenant-a', 'cs-with-msg', 'user', 'Build app', 1, 2000)",
+            [],
+        )
+        .expect("seed chat message");
+        conn.execute(
+            "INSERT INTO flow_graphs (id, tenant_id, project_id, portal_key, title, version, layout_version, revision, updated_at)
+             VALUES ('fg-legacy', 'tenant-a', 'p-v54', 'default', 'Legacy Graph', 2, 1, 1, 2000)",
+            [],
+        )
+        .expect("seed pre-v54 graph");
+        conn.execute(
+            "INSERT INTO flow_nodes (id, graph_id, tenant_id, project_id, screen_key, title, created_at, updated_at)
+             VALUES ('fn-legacy-1', 'fg-legacy', 'tenant-a', 'p-v54', 'home', 'Home', 2000, 2000)",
+            [],
+        )
+        .expect("seed legacy node");
+        conn.execute(
+            "INSERT INTO project_canvas_tabs (tenant_id, project_id, tabs_json, active_tab_id, revision, updated_at)
+             VALUES ('tenant-a', 'p-v54', '[{\"id\":\"tab-spec\",\"title\":\"SPEC.md\",\"format\":\"md\"}]', 'tab-spec', 3, 2000)",
+            [],
+        )
+        .expect("seed legacy project_canvas_tabs");
+    }
+
+    let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path()))
+        .expect("V53 -> V54 incremental upgrade must succeed");
+    let conn = pool.connection().expect("conn");
+
+    let v54_recorded: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM schema_migrations WHERE version = 54",
+            [],
+            |r| r.get(0),
+        )
+        .expect("v54 recorded");
+    assert_eq!(v54_recorded, 1);
+
+    let graph_sid: String = conn
+        .query_row(
+            "SELECT session_id FROM flow_graphs WHERE id = 'fg-legacy'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("graph backfilled session_id");
+    assert_eq!(graph_sid, "cs-with-msg");
+
+    let node_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM flow_nodes WHERE graph_id = 'fg-legacy'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("nodes preserved");
+    assert_eq!(node_count, 1);
+
+    let (msg_tabs, msg_active, msg_rev): (String, String, i64) = conn
+        .query_row(
+            "SELECT tabs_json, COALESCE(active_tab_id, ''), revision FROM session_canvas_tabs WHERE tenant_id = 'tenant-a' AND session_id = 'cs-with-msg'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .expect("session_canvas_tabs backfilled for messaged session");
+    assert!(msg_tabs.contains("SPEC.md"));
+    assert_eq!(msg_active, "tab-spec");
+    assert_eq!(msg_rev, 3);
+
+    let empty_session_tabs: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM session_canvas_tabs WHERE tenant_id = 'tenant-a' AND session_id = 'cs-empty'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("empty session tab count");
+    assert_eq!(empty_session_tabs, 0);
+
+    let fk_violations: usize = conn
+        .prepare("PRAGMA foreign_key_check;")
+        .expect("fk check")
+        .query_map([], |r| r.get::<_, String>(0))
+        .expect("fk rows")
+        .count();
+    assert_eq!(fk_violations, 0);
+
+    drop(conn);
+    drop(pool);
+    SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path()))
+        .expect("idempotent V54 reopen must succeed");
 }

@@ -304,7 +304,7 @@ const WorkbenchConnectedBody: React.FC<{
             if (typeof window !== "undefined") {
               window.dispatchEvent(
                 new CustomEvent("cowok:open-deliverable-tab", {
-                  detail: { projectId: resolvedProjectId, capsule: res.capsule },
+                  detail: { projectId: resolvedProjectId, sessionId: newSessionId, capsule: res.capsule },
                 })
               );
             }

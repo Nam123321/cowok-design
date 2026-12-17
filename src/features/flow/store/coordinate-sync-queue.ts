@@ -8,6 +8,7 @@ const HTTP_CONFLICT_STATUS = 409;
 
 export interface CoordinateSyncTarget {
   projectId: string;
+  sessionId?: string;
   activePortalKey?: string;
   isDeploying: () => boolean;
   isPersistedNode: (nodeId: string) => boolean;
@@ -49,8 +50,10 @@ async function dispatchBatchCoords(opts: {
   isCurrent: () => boolean;
 }): Promise<"synced"> {
   const { target, entries, writePortalKey, isCurrent } = opts;
+  const cleanSid = target.sessionId?.trim();
   const res = await apiFlowWorkbench.batchUpdateNodePositions(target.projectId, {
     ...(writePortalKey ? { portalKey: writePortalKey } : {}),
+    ...(cleanSid ? { sessionId: cleanSid } : {}),
     positions: entries.map((e) => ({
       nodeId: e.nodeId,
       posX: e.posX,

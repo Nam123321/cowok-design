@@ -39,29 +39,71 @@ function buildTabFromCapsule(capsule: DeliverableCapsuleDto): CanvasTabItem {
   };
 }
 
+function normalizeSessionId(sessionId?: string): string | undefined {
+  const trimmed = sessionId?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function createInitialTabsForSession(sessionEntryKind?: "fe-dag" | "presentation"): CanvasTabItem[] {
+  if (sessionEntryKind === "presentation") {
+    return [createCanvasTabByKind("slide-deck", 0)];
+  }
+  return INITIAL_MINIMAL_TABS;
+}
+
+function filterCapsulesForSession(
+  capsules: DeliverableCapsuleDto[],
+  sessionId: string | undefined
+): DeliverableCapsuleDto[] {
+  if (!sessionId) return capsules;
+  return capsules.filter((c) => c.sessionId === sessionId);
+}
+
 function useLoadWorkspaceTabs(opts: {
   projectId: string | undefined;
-  hydratedProjectRef: React.MutableRefObject<string | null>;
+  sessionId: string | undefined;
+  sessionEntryKind?: "fe-dag" | "presentation";
+  hydratedScopeRef: React.MutableRefObject<string | null>;
   lastSavedPayloadRef: React.MutableRefObject<string>;
   setTabs: React.Dispatch<React.SetStateAction<CanvasTabItem[]>>;
   setInternalActiveTabId: React.Dispatch<React.SetStateAction<string>>;
+  onHydratedActiveTab?: (tabId: string, format: CanvasTabItem["format"]) => void;
 }) {
-  const { projectId, hydratedProjectRef, lastSavedPayloadRef, setTabs, setInternalActiveTabId } = opts;
+  const { projectId, sessionId, sessionEntryKind, hydratedScopeRef, lastSavedPayloadRef, setTabs, setInternalActiveTabId, onHydratedActiveTab } = opts;
+  const onHydratedActiveTabRef = useRef(onHydratedActiveTab);
+  onHydratedActiveTabRef.current = onHydratedActiveTab;
   useEffect(() => {
     const validProject = Boolean(projectId && UUID_RE.test(projectId));
-    hydratedProjectRef.current = null;
-    if (!validProject || !projectId) {
-      lastSavedPayloadRef.current = serializeTabsState(INITIAL_MINIMAL_TABS, INITIAL_MINIMAL_TABS[0]!.id);
+    const cleanSid = normalizeSessionId(sessionId);
+    const scopeKey = `${validProject && projectId ? projectId : "standalone"}::${cleanSid ?? ""}`;
+    const fallbackTabs = createInitialTabsForSession(sessionEntryKind);
+    const fallbackActiveId = fallbackTabs[0]?.id ?? "";
+    hydratedScopeRef.current = null;
+    lastSavedPayloadRef.current = serializeTabsState(fallbackTabs, fallbackActiveId);
+    setTabs(fallbackTabs);
+    setInternalActiveTabId(fallbackActiveId);
+
+    if ((!validProject || !projectId) && !cleanSid) {
       return;
     }
+
     const controller = new AbortController();
-    Promise.all([
-      apiWorkbenchPersistence.getWorkspaceTabs(projectId).catch(() => ({ tabs: [], activeTabId: undefined })),
-      apiDeliverables.listDeliverables(projectId).catch(() => ({ capsules: [] as DeliverableCapsuleDto[] })),
-    ])
+    const tabsRequest =
+      validProject && projectId
+        ? (cleanSid
+            ? apiWorkbenchPersistence.getWorkspaceTabs(projectId, cleanSid)
+            : apiWorkbenchPersistence.getWorkspaceTabs(projectId)
+          ).catch(() => ({ tabs: [], activeTabId: undefined }))
+        : apiWorkbenchPersistence.getSessionCanvasTabs(cleanSid!).catch(() => ({ tabs: [], activeTabId: undefined }));
+    const capsulesRequest =
+      validProject && projectId
+        ? apiDeliverables.listDeliverables(projectId).catch(() => ({ capsules: [] as DeliverableCapsuleDto[] }))
+        : Promise.resolve({ capsules: [] as DeliverableCapsuleDto[] });
+
+    Promise.all([tabsRequest, capsulesRequest])
       .then(([res, delivRes]) => {
         if (controller.signal.aborted) return;
-        const capsuleTabs = (delivRes.capsules ?? []).map(buildTabFromCapsule);
+        const capsuleTabs = filterCapsulesForSession(delivRes.capsules ?? [], cleanSid).map(buildTabFromCapsule);
         const legacyDummySeed = res.tabs.length > 0 && isLegacyDummySeedTabs(res.tabs);
         const savedTabs = legacyDummySeed ? [] : res.tabs;
         const rev = "revision" in res && typeof res.revision === "number" ? res.revision : 0;
@@ -72,80 +114,103 @@ function useLoadWorkspaceTabs(opts: {
             ? savedTabs
             : capsuleTabs.length > 0
               ? capsuleTabs
-              : INITIAL_MINIMAL_TABS;
+              : fallbackTabs;
         const hasActive =
           !legacyDummySeed &&
           Boolean(res.activeTabId && resolvedTabs.some((t) => t.id === res.activeTabId));
         const resolvedActiveId = resolvedTabs.length === 0 ? "" : hasActive ? res.activeTabId! : resolvedTabs[0]!.id;
+        const resolvedActiveTab = resolvedTabs.find((t) => t.id === resolvedActiveId);
         lastSavedPayloadRef.current = serializeTabsState(resolvedTabs, resolvedActiveId);
-        hydratedProjectRef.current = projectId;
+        hydratedScopeRef.current = scopeKey;
         setTabs(resolvedTabs);
         setInternalActiveTabId(resolvedActiveId);
+        onHydratedActiveTabRef.current?.(resolvedActiveId, resolvedActiveTab?.format ?? "dag");
         if (legacyDummySeed) {
-          apiWorkbenchPersistence
-            .putWorkspaceTabs(projectId, { tabs: resolvedTabs, activeTabId: resolvedActiveId })
-            .catch(() => {});
+          const savePromise =
+            validProject && projectId
+              ? cleanSid
+                ? apiWorkbenchPersistence.putWorkspaceTabs(projectId, { tabs: resolvedTabs, activeTabId: resolvedActiveId }, cleanSid)
+                : apiWorkbenchPersistence.putWorkspaceTabs(projectId, { tabs: resolvedTabs, activeTabId: resolvedActiveId })
+              : cleanSid
+                ? apiWorkbenchPersistence.putSessionCanvasTabs(cleanSid, { tabs: resolvedTabs, activeTabId: resolvedActiveId })
+                : Promise.resolve();
+          savePromise.catch(() => {});
         }
       })
       .catch((err) => {
         if (controller.signal.aborted || isAbortErr(err)) return;
-        lastSavedPayloadRef.current = serializeTabsState(INITIAL_MINIMAL_TABS, INITIAL_MINIMAL_TABS[0]!.id);
-        hydratedProjectRef.current = projectId;
+        lastSavedPayloadRef.current = serializeTabsState(fallbackTabs, fallbackActiveId);
+        hydratedScopeRef.current = scopeKey;
       });
     return () => controller.abort();
-  }, [hydratedProjectRef, lastSavedPayloadRef, projectId, setInternalActiveTabId, setTabs]);
+  }, [hydratedScopeRef, lastSavedPayloadRef, projectId, sessionEntryKind, sessionId, setInternalActiveTabId, setTabs]);
 }
 
 function useWorkspaceTabsPersistence(opts: {
   projectId: string | undefined;
+  sessionId: string | undefined;
+  sessionEntryKind?: "fe-dag" | "presentation";
   tabs: CanvasTabItem[];
   activeTabId: string;
   setTabs: React.Dispatch<React.SetStateAction<CanvasTabItem[]>>;
   setInternalActiveTabId: React.Dispatch<React.SetStateAction<string>>;
+  onHydratedActiveTab?: (tabId: string, format: CanvasTabItem["format"]) => void;
 }) {
-  const { projectId, tabs, activeTabId, setTabs, setInternalActiveTabId } = opts;
-  const hydratedProjectRef = useRef<string | null>(null);
+  const { projectId, sessionId, sessionEntryKind, tabs, activeTabId, setTabs, setInternalActiveTabId, onHydratedActiveTab } = opts;
+  const hydratedScopeRef = useRef<string | null>(null);
   const lastSavedPayloadRef = useRef<string>("");
   const lastSaveErrRef = useRef<string | null>(null);
-  useLoadWorkspaceTabs({ projectId, hydratedProjectRef, lastSavedPayloadRef, setTabs, setInternalActiveTabId });
+  const validProject = Boolean(projectId && UUID_RE.test(projectId));
+  const cleanSid = normalizeSessionId(sessionId);
+  const scopeKey = `${validProject && projectId ? projectId : "standalone"}::${cleanSid ?? ""}`;
+  useLoadWorkspaceTabs({ projectId, sessionId: cleanSid, sessionEntryKind, hydratedScopeRef, lastSavedPayloadRef, setTabs, setInternalActiveTabId, onHydratedActiveTab });
 
   useEffect(() => {
-    if (!projectId || !UUID_RE.test(projectId) || hydratedProjectRef.current !== projectId) return;
+    if ((!validProject || !projectId) && !cleanSid) return;
+    if (hydratedScopeRef.current !== scopeKey) return;
     const serialized = serializeTabsState(tabs, activeTabId);
     if (serialized === lastSavedPayloadRef.current) return;
     const controller = new AbortController();
     const timerId = window.setTimeout(() => {
       if (controller.signal.aborted) return;
-      apiWorkbenchPersistence
-        .putWorkspaceTabs(projectId, { tabs, activeTabId })
+      const saveReq =
+        validProject && projectId
+          ? cleanSid
+            ? apiWorkbenchPersistence.putWorkspaceTabs(projectId, { tabs, activeTabId }, cleanSid)
+            : apiWorkbenchPersistence.putWorkspaceTabs(projectId, { tabs, activeTabId })
+          : apiWorkbenchPersistence.putSessionCanvasTabs(cleanSid!, { tabs, activeTabId });
+      saveReq
         .then(() => { if (!controller.signal.aborted) lastSavedPayloadRef.current = serialized; })
         .catch((err) => { if (!controller.signal.aborted && !isAbortErr(err)) lastSaveErrRef.current = err instanceof Error ? err.message : "save-failed"; });
     }, TAB_SAVE_DEBOUNCE_MS);
     return () => { window.clearTimeout(timerId); controller.abort(); };
-  }, [activeTabId, projectId, tabs]);
+  }, [activeTabId, cleanSid, projectId, scopeKey, tabs, validProject]);
 }
 
 function useDeliverableListLoader(
   projectId: string | undefined,
+  sessionId: string | undefined,
   setCapsules: React.Dispatch<React.SetStateAction<DeliverableCapsuleDto[]>>
 ) {
   const loadErrRef = useRef<string | null>(null);
   useEffect(() => {
+    setCapsules([]);
     if (!projectId || !UUID_RE.test(projectId)) {
-      setCapsules([]);
       return;
     }
+    const cleanSid = normalizeSessionId(sessionId);
     let cancelled = false;
     apiDeliverables
       .listDeliverables(projectId)
-      .then((res) => { if (!cancelled) setCapsules(res.capsules); })
+      .then((res) => { if (!cancelled) setCapsules(filterCapsulesForSession(res.capsules, cleanSid)); })
       .catch((err) => { if (!cancelled && !isAbortErr(err)) loadErrRef.current = err instanceof Error ? err.message : "load-failed"; });
     return () => { cancelled = true; };
-  }, [projectId, setCapsules]);
+  }, [projectId, sessionId, setCapsules]);
 }
 
 interface OpenDeliverableDetail {
   projectId?: string;
+  sessionId?: string;
   capsule?: DeliverableCapsuleDto;
   kind?: "app" | "website" | "deck";
   title?: string;
@@ -153,6 +218,7 @@ interface OpenDeliverableDetail {
 
 export interface OpenCanvasFileTabDetail {
   projectId?: string;
+  sessionId?: string;
   tabId: string;
   title: string;
   format: "md" | "assets" | "code";
@@ -164,15 +230,19 @@ export interface OpenCanvasFileTabDetail {
 
 function useOpenCanvasFileTabListener(opts: {
   projectId: string | undefined;
+  sessionId: string | undefined;
   setTabs: React.Dispatch<React.SetStateAction<CanvasTabItem[]>>;
   handleTabSelect: (tabId: string, format: CanvasTabItem["format"]) => void;
 }) {
-  const { projectId, setTabs, handleTabSelect } = opts;
+  const { projectId, sessionId, setTabs, handleTabSelect } = opts;
   useEffect(() => {
     if (typeof window === "undefined") return;
+    const cleanSid = normalizeSessionId(sessionId);
     const onOpenFile = (ev: Event) => {
       const d = (ev as CustomEvent<OpenCanvasFileTabDetail>).detail;
-      if (!d?.tabId || (d.projectId && projectId && d.projectId !== projectId)) return;
+      if (!d?.tabId) return;
+      if (d.projectId && d.projectId !== projectId) return;
+      if (d.sessionId && cleanSid && d.sessionId !== cleanSid) return;
       const iconName = d.format === "assets" ? "sparkles" : d.format === "code" ? "code" : "wiki";
       const nextTab: CanvasTabItem = {
         id: d.tabId,
@@ -196,22 +266,26 @@ function useOpenCanvasFileTabListener(opts: {
     };
     window.addEventListener("cowok:open-canvas-file-tab", onOpenFile);
     return () => window.removeEventListener("cowok:open-canvas-file-tab", onOpenFile);
-  }, [handleTabSelect, projectId, setTabs]);
+  }, [handleTabSelect, projectId, sessionId, setTabs]);
 }
 
 function useOpenDeliverableTabListener(opts: {
   projectId: string | undefined;
+  sessionId: string | undefined;
   tabsLength: number;
   setCapsules: React.Dispatch<React.SetStateAction<DeliverableCapsuleDto[]>>;
   setTabs: React.Dispatch<React.SetStateAction<CanvasTabItem[]>>;
   handleTabSelect: (tabId: string, format: CanvasTabItem["format"]) => void;
 }) {
-  const { projectId, tabsLength, setCapsules, setTabs, handleTabSelect } = opts;
+  const { projectId, sessionId, tabsLength, setCapsules, setTabs, handleTabSelect } = opts;
   useEffect(() => {
     if (typeof window === "undefined") return;
+    const cleanSid = normalizeSessionId(sessionId);
     const onOpen = (ev: Event) => {
       const detail = (ev as CustomEvent<OpenDeliverableDetail>).detail;
-      if (!detail || (detail.projectId && projectId && detail.projectId !== projectId)) return;
+      if (!detail) return;
+      if (detail.projectId && detail.projectId !== projectId) return;
+      if (detail.sessionId && cleanSid && detail.sessionId !== cleanSid) return;
       if (detail.capsule) {
         const cap = detail.capsule;
         setCapsules((prev) => (prev.some((c) => c.id === cap.id) ? prev.map((c) => (c.id === cap.id ? cap : c)) : [...prev, cap]));
@@ -229,7 +303,7 @@ function useOpenDeliverableTabListener(opts: {
     };
     window.addEventListener("cowok:open-deliverable-tab", onOpen);
     return () => window.removeEventListener("cowok:open-deliverable-tab", onOpen);
-  }, [handleTabSelect, projectId, setCapsules, setTabs, tabsLength]);
+  }, [handleTabSelect, projectId, sessionId, setCapsules, setTabs, tabsLength]);
 }
 
 function buildBlueprintTabItem(opts: {
@@ -357,24 +431,26 @@ const EMPTY_SENTINEL_TAB: CanvasTabItem = {
 export function useTabNavigationState(
   propActiveTabId?: string,
   onTabChange?: (tabId: string, format: CanvasTabItem["format"]) => void,
-  projectId?: string
+  projectId?: string,
+  sessionId?: string,
+  sessionEntryKind?: "fe-dag" | "presentation"
 ) {
-  const [tabs, setTabs] = useState<CanvasTabItem[]>(INITIAL_MINIMAL_TABS);
+  const [tabs, setTabs] = useState<CanvasTabItem[]>(() => createInitialTabsForSession(sessionEntryKind));
   const [capsules, setCapsules] = useState<DeliverableCapsuleDto[]>([]);
-  const [internalActiveTabId, setInternalActiveTabId] = useState<string>("tab-userflow");
+  const [internalActiveTabId, setInternalActiveTabId] = useState<string>(() => createInitialTabsForSession(sessionEntryKind)[0]?.id ?? "tab-userflow");
   const [isNewTabMenuOpen, setIsNewTabMenuOpen] = useState(false);
   const activeTab = tabs.find((item) => item.id === (propActiveTabId || internalActiveTabId)) || tabs[0] || EMPTY_SENTINEL_TAB;
 
-  useWorkspaceTabsPersistence({ projectId, tabs, activeTabId: activeTab.id, setTabs, setInternalActiveTabId });
-  useDeliverableListLoader(projectId, setCapsules);
+  useWorkspaceTabsPersistence({ projectId, sessionId, sessionEntryKind, tabs, activeTabId: activeTab.id, setTabs, setInternalActiveTabId, onHydratedActiveTab: onTabChange });
+  useDeliverableListLoader(projectId, sessionId, setCapsules);
 
   const handleTabSelect = useCallback((tabId: string, format: CanvasTabItem["format"]) => {
     setInternalActiveTabId(tabId);
     onTabChange?.(tabId, format);
   }, [onTabChange]);
 
-  useOpenDeliverableTabListener({ projectId, tabsLength: tabs.length, setCapsules, setTabs, handleTabSelect });
-  useOpenCanvasFileTabListener({ projectId, setTabs, handleTabSelect });
+  useOpenDeliverableTabListener({ projectId, sessionId, tabsLength: tabs.length, setCapsules, setTabs, handleTabSelect });
+  useOpenCanvasFileTabListener({ projectId, sessionId, setTabs, handleTabSelect });
   const mutators = useTabLifecycleMutators({ tabs, activeTab, setTabs, setIsNewTabMenuOpen, handleTabSelect });
   return { tabs, capsules, activeTab, isNewTabMenuOpen, setIsNewTabMenuOpen, handleTabSelect, ...mutators };
 }

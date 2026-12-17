@@ -38,10 +38,19 @@ function useEditorBufferState() {
   const [customHtmlByTarget, setCustomHtmlByTarget] = useState<Record<string, string>>({});
   const dirtyBuffer = isInlineCodeOpen && htmlCodeText !== baselineHtmlText;
   const setCustomHtmlForTarget = useCallback((k: string, h: string) => setCustomHtmlByTarget((prev) => ({ ...prev, [k]: h })), []);
+  const resetEditorBuffers = useCallback(() => {
+    setIsInlineCodeOpen(false);
+    setInlineCodeText(DEFAULT_INLINE_CODE);
+    setHtmlCodeText("");
+    setBaselineHtmlText("");
+    setShowDirtyGuardPrompt(false);
+    setCustomHtmlByTarget({});
+  }, []);
   return {
     isInlineCodeOpen, setIsInlineCodeOpen, inlineCodeText, setInlineCodeText,
     htmlCodeText, setHtmlCodeText, baselineHtmlText, setBaselineHtmlText,
     dirtyBuffer, showDirtyGuardPrompt, setShowDirtyGuardPrompt, customHtmlByTarget, setCustomHtmlForTarget,
+    resetEditorBuffers,
   };
 }
 
@@ -92,8 +101,9 @@ function useSyncViewportOnContextChange(opts: {
   setStructureLens: React.Dispatch<React.SetStateAction<"userflow" | "slide-cms">>;
   setAspectRatio: React.Dispatch<React.SetStateAction<"auto" | "16-9" | "16-10">>;
   setIsPresenting: React.Dispatch<React.SetStateAction<boolean>>;
+  onSessionSwitch?: () => void;
 }) {
-  const { activeTab, sessionKey, sessionEntryKind, setStructureLens, setAspectRatio, setIsPresenting } = opts;
+  const { activeTab, sessionKey, sessionEntryKind, setStructureLens, setAspectRatio, setIsPresenting, onSessionSwitch } = opts;
   const lastSyncContextRef = useRef({ tabId: activeTab.id, sessionKey: sessionKey || "", entryKind: sessionEntryKind });
 
   useEffect(() => {
@@ -103,6 +113,7 @@ function useSyncViewportOnContextChange(opts: {
     const entryKindChanged = prev.entryKind !== sessionEntryKind;
     const switchedSession = Boolean(prev.sessionKey) && prev.sessionKey !== nextKey;
     lastSyncContextRef.current = { tabId: activeTab.id, sessionKey: nextKey, entryKind: sessionEntryKind };
+    if (switchedSession) onSessionSwitch?.();
     if (!tabChanged && !entryKindChanged && !switchedSession) return;
 
     const targetLens = (tabChanged ? resolveTabLens(activeTab) : null)
@@ -111,8 +122,8 @@ function useSyncViewportOnContextChange(opts: {
     if (!targetLens) return;
     setStructureLens(targetLens);
     setAspectRatio(targetLens === "slide-cms" ? "16-9" : "auto");
-    if (tabChanged || entryKindChanged) setIsPresenting(false);
-  }, [activeTab, sessionEntryKind, sessionKey, setAspectRatio, setIsPresenting, setStructureLens]);
+    if (tabChanged || entryKindChanged || switchedSession) setIsPresenting(false);
+  }, [activeTab, onSessionSwitch, sessionEntryKind, sessionKey, setAspectRatio, setIsPresenting, setStructureLens]);
 }
 
 function useSlideDeckSelection() {
@@ -179,7 +190,7 @@ export function useDualPaneViewportState(
 
   useSlideStudioLifecycle({ structureLens, isSlideStudioActive: structureLens === "slide-cms" && activeTab.format === "slide-cms", setAspectRatio, setIsPresenting });
   useInspectHotkeyShortcut(setPointerMode);
-  useSyncViewportOnContextChange({ activeTab, sessionKey, sessionEntryKind, setStructureLens, setAspectRatio, setIsPresenting });
+  useSyncViewportOnContextChange({ activeTab, sessionKey, sessionEntryKind, setStructureLens, setAspectRatio, setIsPresenting, onSessionSwitch: editor.resetEditorBuffers });
 
   return {
     structureLens, setStructureLens, leftPanePercent, setLeftPanePercent,

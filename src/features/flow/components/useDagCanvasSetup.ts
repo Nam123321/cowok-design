@@ -24,17 +24,18 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 function useHydrateProjectSubstates(opts: {
   activeProjectId: string;
+  sessionId?: string;
   portalKey: string;
   refreshTick: number;
   setAuxMeta: React.Dispatch<React.SetStateAction<AuxFlowMetadata>>;
   setShowEdgeCaseFlows: React.Dispatch<React.SetStateAction<boolean>>;
 }) {
-  const { activeProjectId, portalKey, refreshTick, setAuxMeta, setShowEdgeCaseFlows } = opts;
+  const { activeProjectId, sessionId, portalKey, refreshTick, setAuxMeta, setShowEdgeCaseFlows } = opts;
   const reqSeqRef = useRef(0);
   const scopeKeyRef = useRef("");
   useEffect(() => {
     const seq = ++reqSeqRef.current;
-    const scopeKey = `${activeProjectId}::${portalKey}`;
+    const scopeKey = `${activeProjectId}::${sessionId ?? ""}::${portalKey}`;
     const isPortalSwitch = scopeKeyRef.current !== scopeKey;
     scopeKeyRef.current = scopeKey;
     if (isPortalSwitch) {
@@ -46,7 +47,7 @@ function useHydrateProjectSubstates(opts: {
     const controller = new AbortController();
     void apiFlowSynthesize
       .listSubstates(
-        { projectId: activeProjectId, portalKey: portalKey !== "all" ? portalKey : undefined },
+        { projectId: activeProjectId, portalKey: portalKey !== "all" ? portalKey : undefined, sessionId },
         controller.signal
       )
       .then((resp) => {
@@ -63,7 +64,7 @@ function useHydrateProjectSubstates(opts: {
       .catch(() => undefined);
 
     return () => { controller.abort(); };
-  }, [activeProjectId, portalKey, refreshTick, setAuxMeta, setShowEdgeCaseFlows]);
+  }, [activeProjectId, portalKey, refreshTick, sessionId, setAuxMeta, setShowEdgeCaseFlows]);
 }
 
 function useThreeTierCanvasView(
@@ -166,7 +167,7 @@ export function useDagCanvasSetup(props: DagCanvas2DProps, t: ReturnType<typeof 
   const [auxMeta, setAuxMeta] = useState<AuxFlowMetadata>(emptyAuxMetadata);
   const [substateRefreshTick, setSubstateRefreshTick] = useState(0);
   const { nodeSizes, handleMeasureNodeSize } = useNodeSizeRegistry();
-  useHydrateProjectSubstates({ activeProjectId, portalKey, refreshTick: substateRefreshTick, setAuxMeta, setShowEdgeCaseFlows });
+  useHydrateProjectSubstates({ activeProjectId, sessionId: props.sessionId, portalKey, refreshTick: substateRefreshTick, setAuxMeta, setShowEdgeCaseFlows });
 
   const handleUpdateNodePos = props.onUpdateNodePosition || props.onUpdatePosition || NOOP;
   const handleUpdateVp = props.onUpdateViewport || props.onSetViewport || NOOP;
@@ -207,7 +208,7 @@ export function useDagCanvasSetup(props: DagCanvas2DProps, t: ReturnType<typeof 
       }),
     [view.baseNodes, auxMeta.lastSummary, props.targetPersonas, props.provenanceCounts, props.edgeCaseCategoryCounts]
   );
-  useAutoFitOnPortalSwitch(`${activeProjectId}::${portalKey}`, view.visibleNodes.length, ix.handleFitView);
+  useAutoFitOnPortalSwitch(`${activeProjectId}::${props.sessionId ?? ""}::${portalKey}`, view.visibleNodes.length, ix.handleFitView);
   return {
     isReadOnly, coordinator, containerRef, activeProjectId, showEdgeCaseFlows, setShowEdgeCaseFlows,
     auxMeta, nodeSizes, handleMeasureNodeSize, handleUpdateVp, view, ix, cursor, orphanNodeIds,

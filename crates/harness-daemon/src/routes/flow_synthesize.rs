@@ -20,12 +20,14 @@ use domain::decision::{
 };
 use domain::{CanonicalSpecKey, HarnessError};
 use flow_graph::edge_case_detector::{
-    apply_selected_edge_cases_for_portal, detect_uncovered_edge_cases_for_portal,
-    ApplyEdgeCasesRequest, DetectEdgeCasesRequest,
+    apply_selected_edge_cases_for_portal_in_session,
+    detect_uncovered_edge_cases_for_portal_in_session, ApplyEdgeCasesRequest,
+    DetectEdgeCasesRequest,
 };
 use flow_graph::synthesizer::{
-    parse_target_personas_from_brief_markdown, synthesize_and_persist_flow_for_portal,
-    validate_synthesize_request, FlowSynthesizeRequest, FlowTier, StoredFlowSubstateDto,
+    list_flow_substates_for_portal_in_session, parse_target_personas_from_brief_markdown,
+    synthesize_and_persist_flow_for_portal_in_session, validate_synthesize_request,
+    FlowSynthesizeRequest, FlowTier, StoredFlowSubstateDto,
 };
 use rusqlite::{params, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -72,6 +74,8 @@ pub struct FlowSubstatesQuery {
     pub project_id: String,
     #[serde(default)]
     pub portal_key: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
     #[serde(default)]
     pub flow_tier: Option<String>,
 }
@@ -498,6 +502,8 @@ async fn run_verdict_shield_for_synthesis(
 pub struct FlowSynthesizeQuery {
     #[serde(default)]
     pub portal_key: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
 }
 
 /// `POST /api/v1/flows/synthesize` — Synthesizes 3-Tier Flow DAG (`<= 8` happy-path default clusters),
@@ -669,10 +675,12 @@ pub async fn handle_synthesize_flow(
 
     let pool = state.registry.pool().clone();
     let req_portal_key = synth_query.portal_key.clone();
+    let req_session_id = synth_query.session_id.clone();
     let synth_res = tokio::task::spawn_blocking(move || {
-        synthesize_and_persist_flow_for_portal(
+        synthesize_and_persist_flow_for_portal_in_session(
             &pool,
             &tenant_id,
+            req_session_id.as_deref(),
             req_portal_key.as_deref(),
             &req,
             decision_kind,
@@ -760,11 +768,13 @@ pub async fn handle_list_flow_substates(
     let pool = state.registry.pool().clone();
     let pid_for_query = normalized_project_id.clone();
     let portal_key_opt = query.portal_key.clone();
+    let session_id_opt = query.session_id.clone();
     let list_res = tokio::task::spawn_blocking(move || {
-        flow_graph::synthesizer::list_flow_substates_for_portal(
+        list_flow_substates_for_portal_in_session(
             &pool,
             &tenant_id,
             &pid_for_query,
+            session_id_opt.as_deref(),
             portal_key_opt.as_deref(),
             parsed_tier,
         )
@@ -894,9 +904,15 @@ pub async fn handle_detect_edge_cases(
         }
     };
     req.project_id = normalized_project_id;
+    let req_session_id = synth_query.session_id.clone();
     let pool = state.registry.pool().clone();
     match tokio::task::spawn_blocking(move || {
-        detect_uncovered_edge_cases_for_portal(&pool, &tenant_id, &req)
+        detect_uncovered_edge_cases_for_portal_in_session(
+            &pool,
+            &tenant_id,
+            req_session_id.as_deref(),
+            &req,
+        )
     })
     .await
     {
@@ -992,9 +1008,15 @@ pub async fn handle_apply_edge_cases(
         }
     };
     req.project_id = normalized_project_id;
+    let req_session_id = synth_query.session_id.clone();
     let pool = state.registry.pool().clone();
     match tokio::task::spawn_blocking(move || {
-        apply_selected_edge_cases_for_portal(&pool, &tenant_id, &req)
+        apply_selected_edge_cases_for_portal_in_session(
+            &pool,
+            &tenant_id,
+            req_session_id.as_deref(),
+            &req,
+        )
     })
     .await
     {

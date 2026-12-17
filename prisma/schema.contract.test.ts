@@ -407,6 +407,7 @@ function openMigratedMemoryDb(): InstanceType<typeof DatabaseSync> {
     "V51__local_account_profiles.sql",
     "V52__local_account_salutation.sql",
     "V53__flow_nodes_per_portal_screen_key.sql",
+    "V54__session_scoped_canvas_and_tabs.sql",
   ]) {
     db.exec(fs.readFileSync(path.join(migrationsDir, migFile), "utf-8"));
   }
@@ -515,6 +516,7 @@ describe("P1 Persistence Contract & SQLite WAL V1-V15 Mirror Verification (ADR-0
     expect(mappedTables).toContain("cloud_offline_licenses");
     expect(mappedTables).toContain("eval_benchmark_runs");
     expect(mappedTables).toContain("project_canvas_tabs");
+    expect(mappedTables).toContain("session_canvas_tabs");
     expect(mappedTables).toContain("dashboard_chart_drafts");
     expect(mappedTables).toContain("mcp_idempotency_records");
     expect(mappedTables).toContain("project_ux_patterns");
@@ -530,7 +532,7 @@ describe("P1 Persistence Contract & SQLite WAL V1-V15 Mirror Verification (ADR-0
     expect(mappedTables).toContain("scene_choreography_timelines");
     expect(mappedTables).toContain("prep_lab_assets");
     expect(mappedTables).toContain("local_account_profiles");
-    expect(mappedTables).toHaveLength(117);
+    expect(mappedTables).toHaveLength(118);
   });
 
   it("UT-DB-02: executes V1-V34 Rust migrations cleanly and matches 1:1 with schema.prisma @@map tables and columns", () => {

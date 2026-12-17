@@ -38,6 +38,7 @@ fn multi_portal_snapshot_isolation_and_overview_mode() {
         &CreateFlowPortalInput {
             portal_key: "all".into(),
             title: "All".into(),
+            ..Default::default()
         },
     )
     .expect_err("reserved all must fail");
@@ -50,6 +51,7 @@ fn multi_portal_snapshot_isolation_and_overview_mode() {
         &CreateFlowPortalInput {
             portal_key: "customer-app".into(),
             title: "Customer App".into(),
+            ..Default::default()
         },
     )
     .expect_err("cross-tenant must fail");
@@ -62,6 +64,7 @@ fn multi_portal_snapshot_isolation_and_overview_mode() {
         &CreateFlowPortalInput {
             portal_key: "customer-app".into(),
             title: "Customer Mobile App".into(),
+            ..Default::default()
         },
     )
     .expect("create customer portal");
@@ -74,6 +77,7 @@ fn multi_portal_snapshot_isolation_and_overview_mode() {
         &CreateFlowPortalInput {
             portal_key: "customer-app".into(),
             title: "Customer Mobile App 2".into(),
+            ..Default::default()
         },
     )
     .expect_err("duplicate portal must return 409");
@@ -86,6 +90,7 @@ fn multi_portal_snapshot_isolation_and_overview_mode() {
         &CreateFlowPortalInput {
             portal_key: "admin-portal".into(),
             title: "Admin Web Portal".into(),
+            ..Default::default()
         },
     )
     .expect("create admin portal");
@@ -202,6 +207,7 @@ fn multi_portal_snapshot_isolation_and_overview_mode() {
                 pos_y: 140.0,
                 expected_layout_version: 1,
             }],
+            ..Default::default()
         },
     )
     .expect("batch admin positions");

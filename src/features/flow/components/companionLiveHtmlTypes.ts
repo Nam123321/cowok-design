@@ -21,6 +21,7 @@ export const INVALID_HTML_MSG_MAP: Record<"empty" | "too_large" | "invalid_html"
 
 export interface CompanionLiveHtmlRightPaneProps {
   projectId?: string;
+  sessionId?: string;
   projectTitle?: string;
   activePortalKey?: string;
   nodes?: import("../store/flow-workbench-types").WorkbenchNode[];

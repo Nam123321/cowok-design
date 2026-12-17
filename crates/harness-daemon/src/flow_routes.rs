@@ -61,6 +61,8 @@ use crate::routes::{DaemonAppState, HttpErrorBody};
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotQuery {
     pub portal_key: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -353,12 +355,14 @@ async fn handle_get_snapshot(
     let pid = check_uuid(&id, "project")?;
     let reg = state.registry.clone();
     let portal_key = q.portal_key.clone();
+    let session_id = q.session_id.clone();
     Ok(Json(
         run_blocking(move || {
-            flow_graph::get_snapshot_for_portal(
+            flow_graph::get_snapshot_for_portal_in_session(
                 reg.pool(),
                 &principal.tenant_id,
                 &pid,
+                session_id.as_deref(),
                 portal_key.as_deref(),
             )
         })
@@ -391,10 +395,11 @@ async fn handle_list_nodes(
     let reg = state.registry.clone();
     Ok(Json(
         run_blocking(move || {
-            flow_graph::list_nodes_for_portal(
+            flow_graph::list_nodes_for_portal_in_session(
                 reg.pool(),
                 &principal.tenant_id,
                 &pid,
+                query.session_id.as_deref(),
                 query.portal_key.as_deref(),
             )
         })

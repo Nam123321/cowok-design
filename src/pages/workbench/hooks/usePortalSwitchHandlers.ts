@@ -10,10 +10,11 @@ import { clearSessionDraft } from "../../../features/flow/store/session-recovery
 
 export async function reloadSnapshotAfterSynthesize(opts: {
   projectId: string;
+  sessionId?: string;
   capturedPortal: string;
   plan?: SynthesizedFlowPlan;
   store: FlowWorkbenchStore;
-  latestScopeRef: React.MutableRefObject<{ projectId: string; portalKey: string }>;
+  latestScopeRef: React.MutableRefObject<{ projectId: string; sessionId?: string; portalKey: string }>;
   reloadSeqRef?: React.MutableRefObject<number>;
   restoreSessionDraft?: boolean;
   onError?: (msg: string) => void;
@@ -22,9 +23,10 @@ export async function reloadSnapshotAfterSynthesize(opts: {
   const isLatest = () =>
     (!opts.reloadSeqRef || seq === opts.reloadSeqRef.current) &&
     opts.latestScopeRef.current.projectId === opts.projectId &&
+    (opts.latestScopeRef.current.sessionId ?? "") === (opts.sessionId ?? "") &&
     opts.latestScopeRef.current.portalKey === opts.capturedPortal;
   try {
-    const snap = await apiFlowWorkbench.getSnapshot(opts.projectId, opts.capturedPortal);
+    const snap = await apiFlowWorkbench.getSnapshot(opts.projectId, opts.capturedPortal, opts.sessionId);
     if (isLatest()) {
       opts.store.hydrateFromSnapshot(snap, opts.restoreSessionDraft ?? opts.capturedPortal !== "all");
     }
@@ -57,75 +59,86 @@ function confirmDiscardDraftOnPortalChange(opts: {
 
 async function executePortalSwitch(opts: {
   projectId: string;
+  sessionId?: string;
   portalKey: string;
   state: FlowWorkbenchState;
   store: FlowWorkbenchStore;
   confirmMsg: string;
   seqRef: React.MutableRefObject<number>;
-  latestProjectRef: React.MutableRefObject<string>;
+  latestScopeKeyRef: React.MutableRefObject<string>;
   onPortalError: (msg: string | null) => void;
 }) {
   const curPortal = opts.state.activePortalKey ?? "default";
   if (!opts.projectId || !confirmDiscardDraftOnPortalChange({ isDirty: opts.state.isDraftDirty, nextPortal: opts.portalKey, currentPortal: curPortal, confirmMsg: opts.confirmMsg })) return;
   const shouldClearOldDraft = opts.state.isDraftDirty && opts.portalKey !== curPortal;
+  const expectedScopeKey = `${opts.projectId}::${opts.sessionId ?? ""}`;
   const seq = ++opts.seqRef.current;
   opts.onPortalError(null);
   try {
-    const snap = await apiFlowWorkbench.getSnapshot(opts.projectId, opts.portalKey);
-    if (seq === opts.seqRef.current && opts.latestProjectRef.current === opts.projectId) {
-      if (shouldClearOldDraft) clearSessionDraft(opts.projectId, curPortal);
+    const snap = await apiFlowWorkbench.getSnapshot(opts.projectId, opts.portalKey, opts.sessionId);
+    if (seq === opts.seqRef.current && opts.latestScopeKeyRef.current === expectedScopeKey) {
+      if (shouldClearOldDraft) clearSessionDraft(opts.projectId, curPortal, opts.sessionId);
       opts.store.hydrateFromSnapshot(snap, opts.portalKey !== "all");
     }
   } catch (err) {
-    if (seq === opts.seqRef.current && opts.latestProjectRef.current === opts.projectId) opts.onPortalError(errMsg(err));
+    if (seq === opts.seqRef.current && opts.latestScopeKeyRef.current === expectedScopeKey) opts.onPortalError(errMsg(err));
   }
 }
 
 async function executePortalCreate(opts: {
   projectId: string;
+  sessionId?: string;
   portalKey: string;
   title: string;
   state: FlowWorkbenchState;
   store: FlowWorkbenchStore;
   confirmMsg: string;
   seqRef: React.MutableRefObject<number>;
-  latestProjectRef: React.MutableRefObject<string>;
+  latestScopeKeyRef: React.MutableRefObject<string>;
   onPortalError: (msg: string | null) => void;
 }) {
   const curPortal = opts.state.activePortalKey ?? "default";
   if (!opts.projectId || !confirmDiscardDraftOnPortalChange({ isDirty: opts.state.isDraftDirty, nextPortal: opts.portalKey, currentPortal: curPortal, confirmMsg: opts.confirmMsg })) return;
   const shouldClearOldDraft = opts.state.isDraftDirty && opts.portalKey !== curPortal;
+  const expectedScopeKey = `${opts.projectId}::${opts.sessionId ?? ""}`;
+  const cleanSid = opts.sessionId?.trim();
   const seq = ++opts.seqRef.current;
   opts.onPortalError(null);
   try {
-    await apiFlowWorkbench.createPortal(opts.projectId, { portalKey: opts.portalKey, title: opts.title });
-    const snap = await apiFlowWorkbench.getSnapshot(opts.projectId, opts.portalKey);
-    if (seq === opts.seqRef.current && opts.latestProjectRef.current === opts.projectId) {
-      if (shouldClearOldDraft) clearSessionDraft(opts.projectId, curPortal);
+    await apiFlowWorkbench.createPortal(opts.projectId, {
+      portalKey: opts.portalKey,
+      title: opts.title,
+      ...(cleanSid ? { sessionId: cleanSid } : {}),
+    });
+    const snap = await apiFlowWorkbench.getSnapshot(opts.projectId, opts.portalKey, opts.sessionId);
+    if (seq === opts.seqRef.current && opts.latestScopeKeyRef.current === expectedScopeKey) {
+      if (shouldClearOldDraft) clearSessionDraft(opts.projectId, curPortal, opts.sessionId);
       opts.store.hydrateFromSnapshot(snap, false);
     }
   } catch (err) {
-    if (seq === opts.seqRef.current && opts.latestProjectRef.current === opts.projectId) opts.onPortalError(errMsg(err));
+    if (seq === opts.seqRef.current && opts.latestScopeKeyRef.current === expectedScopeKey) opts.onPortalError(errMsg(err));
     throw err;
   }
 }
 
 export function usePortalSwitchHandlers(opts: {
   projectId: string;
+  sessionId?: string;
   state: FlowWorkbenchState;
   store: FlowWorkbenchStore;
   confirmMsg: string;
   onPortalError: (msg: string | null) => void;
 }) {
-  const { projectId, state, store, confirmMsg, onPortalError } = opts;
+  const { projectId, sessionId, state, store, confirmMsg, onPortalError } = opts;
+  const scopeKey = `${projectId}::${sessionId ?? ""}`;
   const portalReqSeqRef = useRef(0);
-  const latestProjectRef = useRef(projectId);
-  latestProjectRef.current = projectId;
-  useEffect(() => { portalReqSeqRef.current += 1; }, [projectId]);
+  const latestScopeKeyRef = useRef(scopeKey);
+  latestScopeKeyRef.current = scopeKey;
+  useEffect(() => { portalReqSeqRef.current += 1; }, [scopeKey]);
 
   const handleSelectPortal = (portalKey: string) =>
-    executePortalSwitch({ projectId, portalKey, state, store, confirmMsg, seqRef: portalReqSeqRef, latestProjectRef, onPortalError });
+    executePortalSwitch({ projectId, sessionId, portalKey, state, store, confirmMsg, seqRef: portalReqSeqRef, latestScopeKeyRef, onPortalError });
   const handleCreatePortal = (portalKey: string, title: string) =>
-    executePortalCreate({ projectId, portalKey, title, state, store, confirmMsg, seqRef: portalReqSeqRef, latestProjectRef, onPortalError });
+    executePortalCreate({ projectId, sessionId, portalKey, title, state, store, confirmMsg, seqRef: portalReqSeqRef, latestScopeKeyRef, onPortalError });
   return { handleSelectPortal, handleCreatePortal };
 }

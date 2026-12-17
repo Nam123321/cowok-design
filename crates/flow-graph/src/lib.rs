@@ -113,8 +113,20 @@ pub fn get_snapshot_for_portal(
     project_id: &str,
     portal_key: Option<&str>,
 ) -> Result<FlowGraphSnapshotDto, FlowServiceError> {
+    get_snapshot_for_portal_in_session(pool, tenant_id, project_id, None, portal_key)
+}
+
+pub fn get_snapshot_for_portal_in_session(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    project_id: &str,
+    session_id: Option<&str>,
+    portal_key: Option<&str>,
+) -> Result<FlowGraphSnapshotDto, FlowServiceError> {
     with_deferred_tx(pool, |tx| {
-        queries::load_snapshot_for_portal_in_tx(tx, tenant_id, project_id, portal_key, false)
+        queries::load_snapshot_for_portal_in_session_in_tx(
+            tx, tenant_id, project_id, session_id, portal_key, false,
+        )
     })
 }
 
@@ -150,10 +162,17 @@ pub fn create_portal(
                     format!("Project '{project_id}' was not found"),
                 )
             })?;
+        let effective_sid = queries::resolve_effective_session_scope_in_tx(
+            tx,
+            tenant_id,
+            project_id,
+            input.session_id.as_deref(),
+        )?;
+        let sid_opt = (!effective_sid.is_empty()).then_some(effective_sid.as_str());
         let duplicate: Option<String> = tx
             .query_row(
-                "SELECT id FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND portal_key = ?3",
-                params![tenant_id, project_id, clean_key],
+                "SELECT id FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND session_id = ?3 AND portal_key = ?4",
+                params![tenant_id, project_id, effective_sid, clean_key],
                 |r| r.get(0),
             )
             .optional()
@@ -165,10 +184,11 @@ pub fn create_portal(
                 format!("Portal '{clean_key}' already exists in project '{project_id}'"),
             ));
         }
-        let hdr = queries::ensure_project_and_graph_for_portal(
+        let hdr = queries::ensure_project_and_graph_for_portal_in_session(
             tx,
             tenant_id,
             project_id,
+            sid_opt,
             &clean_key,
             Some(&clean_title),
             true,
@@ -203,9 +223,20 @@ pub fn list_nodes_for_portal(
     project_id: &str,
     portal_key: Option<&str>,
 ) -> Result<Vec<FlowNodeDto>, FlowServiceError> {
+    list_nodes_for_portal_in_session(pool, tenant_id, project_id, None, portal_key)
+}
+
+pub fn list_nodes_for_portal_in_session(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    project_id: &str,
+    session_id: Option<&str>,
+    portal_key: Option<&str>,
+) -> Result<Vec<FlowNodeDto>, FlowServiceError> {
     with_deferred_tx(pool, |tx| {
-        let snap =
-            queries::load_snapshot_for_portal_in_tx(tx, tenant_id, project_id, portal_key, false)?;
+        let snap = queries::load_snapshot_for_portal_in_session_in_tx(
+            tx, tenant_id, project_id, session_id, portal_key, false,
+        )?;
         Ok(snap.nodes)
     })
 }
@@ -217,11 +248,21 @@ pub fn create_node(
     input: &CreateFlowNodeInput,
 ) -> Result<FlowNodeDto, FlowServiceError> {
     with_immediate_tx(pool, |tx| {
+        let _proj_check = queries::ensure_project_and_graph(tx, tenant_id, project_id, false)?;
+        let effective_sid = queries::resolve_effective_session_scope_in_tx(
+            tx,
+            tenant_id,
+            project_id,
+            input.session_id.as_deref(),
+        )?;
+        let sid_opt = (!effective_sid.is_empty()).then_some(effective_sid.as_str());
         let explicit_portal = models::validate_write_portal_key(input.portal_key.as_deref())?;
         let target_portal = match explicit_portal {
             Some(pk) => pk,
             None => {
-                let portals = queries::list_project_portals_in_tx(tx, tenant_id, project_id)?;
+                let portals = queries::list_project_portals_for_session_in_tx(
+                    tx, tenant_id, project_id, sid_opt,
+                )?;
                 if portals.len() > 1 {
                     return Err(FlowServiceError::new(
                         400,
@@ -237,10 +278,11 @@ pub fn create_node(
             }
         };
         let allow_create = target_portal == "default";
-        let hdr = queries::ensure_project_and_graph_for_portal(
+        let hdr = queries::ensure_project_and_graph_for_portal_in_session(
             tx,
             tenant_id,
             project_id,
+            sid_opt,
             &target_portal,
             None,
             allow_create,
@@ -287,6 +329,7 @@ pub fn batch_update_positions(
             tx,
             tenant_id,
             project_id,
+            input.session_id.as_deref(),
             input.portal_key.as_deref(),
             &input.positions,
             true,
@@ -329,9 +372,20 @@ pub fn list_transitions_for_portal(
     project_id: &str,
     portal_key: Option<&str>,
 ) -> Result<Vec<FlowTransitionDto>, FlowServiceError> {
+    list_transitions_for_portal_in_session(pool, tenant_id, project_id, None, portal_key)
+}
+
+pub fn list_transitions_for_portal_in_session(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    project_id: &str,
+    session_id: Option<&str>,
+    portal_key: Option<&str>,
+) -> Result<Vec<FlowTransitionDto>, FlowServiceError> {
     with_deferred_tx(pool, |tx| {
-        let snap =
-            queries::load_snapshot_for_portal_in_tx(tx, tenant_id, project_id, portal_key, false)?;
+        let snap = queries::load_snapshot_for_portal_in_session_in_tx(
+            tx, tenant_id, project_id, session_id, portal_key, false,
+        )?;
         Ok(snap.transitions)
     })
 }

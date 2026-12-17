@@ -237,6 +237,13 @@ function createLifecycleSyncMethods(ctx: Pick<StoreRuntimeCtx, "getState" | "not
       applyHydrateFromSnapshotDto(getState(), dto, restoreSessionDraft);
       notify();
     },
+    resetToEmptyCanvas(projectId: string, sessionId?: string): void {
+      ctx.coordQueue.cancelPending();
+      const s = getState();
+      const fresh = createInitialWorkbenchState([], [], projectId);
+      Object.assign(s, fresh, { sessionId });
+      notify();
+    },
   };
 }
 
@@ -260,9 +267,10 @@ export function createNewFlowWorkbenchStore(
   const ctx: StoreRuntimeCtx = { getState, notify, coordQueue, isNetworkSyncEnabled: () => enableNetworkSync };
 
   return {
-    setNetworkSyncEnabled(enabled: boolean, projectId?: string): void {
+    setNetworkSyncEnabled(enabled: boolean, projectId?: string, sessionId?: string): void {
       enableNetworkSync = enabled;
-      if (projectId) state.projectId = projectId;
+      if (projectId !== undefined) state.projectId = projectId;
+      if (sessionId !== undefined) state.sessionId = sessionId;
     },
     getState,
     subscribe: (listener: Listener): (() => void) => {

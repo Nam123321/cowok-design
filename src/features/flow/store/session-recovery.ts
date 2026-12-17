@@ -8,6 +8,7 @@ export const MAX_SESSION_DRAFT_BYTES = 1_048_576;
 export interface PersistedDraftEnvelope {
   schema: "cowok-design.draft-session.v2";
   projectId: string;
+  sessionId?: string;
   portalKey?: string;
   draftId: string;
   baseSnapshot: StructuralSnapshot;
@@ -21,8 +22,13 @@ function normalizePortalKey(portalKey?: string): string {
   return trimmed && trimmed.length > 0 ? trimmed : "default";
 }
 
-function draftStorageKey(projectId: string, portalKey?: string): string {
-  return `cowok:flow:draft:${projectId}:${normalizePortalKey(portalKey)}`;
+function normalizeDraftSessionKey(sessionId?: string): string {
+  const trimmed = sessionId?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : "default";
+}
+
+function draftStorageKey(projectId: string, portalKey?: string, sessionId?: string): string {
+  return `cowok:flow:draft:${projectId}:${normalizeDraftSessionKey(sessionId)}:${normalizePortalKey(portalKey)}`;
 }
 
 export function generateDraftUuid(): string {
@@ -47,22 +53,23 @@ export function capUndoStack(stack: StructuralSnapshot[]): StructuralSnapshot[] 
 export function saveSessionDraft(envelope: PersistedDraftEnvelope): boolean {
   if (typeof globalThis.sessionStorage === "undefined") return false;
   const portalKey = normalizePortalKey(envelope.portalKey ?? envelope.baseSnapshot.portalKey);
+  const sessionId = envelope.sessionId?.trim() || undefined;
   try {
-    const raw = JSON.stringify({ ...envelope, portalKey });
+    const raw = JSON.stringify({ ...envelope, portalKey, ...(sessionId ? { sessionId } : {}) });
     if (new TextEncoder().encode(raw).length > MAX_SESSION_DRAFT_BYTES) {
       return false;
     }
-    globalThis.sessionStorage.setItem(draftStorageKey(envelope.projectId, portalKey), raw);
+    globalThis.sessionStorage.setItem(draftStorageKey(envelope.projectId, portalKey, sessionId), raw);
     return true;
   } catch {
     return false;
   }
 }
 
-export function loadSessionDraft(projectId: string, portalKey = "default"): PersistedDraftEnvelope | null {
+export function loadSessionDraft(projectId: string, portalKey = "default", sessionId?: string): PersistedDraftEnvelope | null {
   if (typeof globalThis.sessionStorage === "undefined" || !projectId) return null;
   const targetPortal = normalizePortalKey(portalKey);
-  const key = draftStorageKey(projectId, targetPortal);
+  const key = draftStorageKey(projectId, targetPortal, sessionId);
   try {
     const raw = globalThis.sessionStorage.getItem(key);
     if (!raw) return null;
@@ -74,6 +81,7 @@ export function loadSessionDraft(projectId: string, portalKey = "default"): Pers
     if (
       parsed.schema !== "cowok-design.draft-session.v2" ||
       parsed.projectId !== projectId ||
+      normalizeDraftSessionKey(parsed.sessionId) !== normalizeDraftSessionKey(sessionId) ||
       normalizePortalKey(parsed.portalKey ?? parsed.baseSnapshot?.portalKey) !== targetPortal ||
       !parsed.draftId
     ) {
@@ -85,10 +93,10 @@ export function loadSessionDraft(projectId: string, portalKey = "default"): Pers
   }
 }
 
-export function clearSessionDraft(projectId: string, portalKey = "default"): void {
+export function clearSessionDraft(projectId: string, portalKey = "default", sessionId?: string): void {
   if (typeof globalThis.sessionStorage === "undefined" || !projectId) return;
   try {
-    globalThis.sessionStorage.removeItem(draftStorageKey(projectId, portalKey));
+    globalThis.sessionStorage.removeItem(draftStorageKey(projectId, portalKey, sessionId));
   } catch {
     // ignore storage restriction
   }

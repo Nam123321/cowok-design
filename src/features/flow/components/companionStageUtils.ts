@@ -157,7 +157,7 @@ export function buildLiveRightPaneProps(opts: {
   const isInlineReadOnly = isHistoricalReadOnly || isDeckResolving;
   const handlers = buildRightPaneToolbarHandlers({ p, isHistoricalReadOnly, isInlineReadOnly, editor });
   return {
-    projectId: p.projectId, projectTitle: p.projectTitle, activePortalKey: p.activePortalKey, nodes: p.nodes, transitions: p.transitions,
+    projectId: p.projectId, sessionId: p.sessionId, projectTitle: p.projectTitle, activePortalKey: p.activePortalKey, nodes: p.nodes, transitions: p.transitions,
     onDeckGenerated, onSyncToMainChat, onEmbedIntoActiveSlide, activeTab,
     structureLens: effectiveStageLens, selectedNodeId: p.selectedNodeId, selectedNodeKey: selectedNode?.screenKey || undefined, selectedNodeType: selectedNode?.nodeType,
     activeSlide, activeScreenData, activeSubState: normalizeFixtureRef(selectedNode?.activeSubState ?? vp.activeSubState),

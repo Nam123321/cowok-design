@@ -67,10 +67,42 @@ function doesProjectScopeMatch(envProjectId?: string, activeProjectId?: string):
   return envProjectId === activeProjectId;
 }
 
-export function useWorkbenchAttachments(projectId?: string) {
-  const [attachmentChips, setAttachmentChips] = useState<string[]>([]);
-  const [attachmentSnippets, setAttachmentSnippets] = useState<Record<string, string>>({});
+const EMPTY_CHIPS: string[] = [];
+const EMPTY_SNIPPETS: Record<string, string> = {};
+
+export function useWorkbenchAttachments(projectId?: string, sessionId?: string) {
+  const scopeKey = `${projectId ?? "standalone"}::${sessionId ?? "default"}`;
+  const [chipsByScope, setChipsByScope] = useState<Record<string, string[]>>({});
+  const [snippetsByScope, setSnippetsByScope] = useState<Record<string, Record<string, string>>>({});
   const [quoteTooltip, setQuoteTooltip] = useState<QuoteTooltipState | null>(null);
+  const attachmentChips = chipsByScope[scopeKey] ?? EMPTY_CHIPS;
+  const attachmentSnippets = snippetsByScope[scopeKey] ?? EMPTY_SNIPPETS;
+
+  useEffect(() => {
+    setQuoteTooltip(null);
+  }, [scopeKey]);
+
+  const setAttachmentChips = useCallback(
+    (updater: React.SetStateAction<string[]>) => {
+      setChipsByScope((prev) => {
+        const cur = prev[scopeKey] ?? EMPTY_CHIPS;
+        const nextVal = typeof updater === "function" ? updater(cur) : updater;
+        return { ...prev, [scopeKey]: nextVal };
+      });
+    },
+    [scopeKey]
+  );
+
+  const setAttachmentSnippets = useCallback(
+    (updater: React.SetStateAction<Record<string, string>>) => {
+      setSnippetsByScope((prev) => {
+        const cur = prev[scopeKey] ?? EMPTY_SNIPPETS;
+        const nextVal = typeof updater === "function" ? updater(cur) : updater;
+        return { ...prev, [scopeKey]: nextVal };
+      });
+    },
+    [scopeKey]
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -108,14 +140,14 @@ export function useWorkbenchAttachments(projectId?: string) {
     };
     window.addEventListener("cowok:structured-comment", onStructuredComment);
     return () => window.removeEventListener("cowok:structured-comment", onStructuredComment);
-  }, [projectId]);
+  }, [projectId, setAttachmentChips, setAttachmentSnippets]);
 
   const handleCommentOnNode = useCallback((nodeKeyOrChip: string) => {
     const trimmed = nodeKeyOrChip.trim();
     if (!trimmed) return;
     const chip = trimmed.startsWith("@[") || trimmed.startsWith("[") ? trimmed : `[Node ${trimmed}]`;
     setAttachmentChips((prev) => (prev.includes(chip) ? prev : [...prev, chip]));
-  }, []);
+  }, [setAttachmentChips]);
 
   const handleRemoveAttachmentChip = useCallback((chip: string) => {
     setAttachmentChips((prev) => prev.filter((c) => c !== chip));
@@ -125,7 +157,7 @@ export function useWorkbenchAttachments(projectId?: string) {
       delete next[chip];
       return next;
     });
-  }, []);
+  }, [setAttachmentChips, setAttachmentSnippets]);
 
   const handleAddQuoteChip = useCallback((rawText: string) => {
     const trimmed = rawText.trim();
@@ -134,7 +166,7 @@ export function useWorkbenchAttachments(projectId?: string) {
     const chip = `@[Quote: "${truncated}"]`;
     setAttachmentChips((prev) => (prev.includes(chip) ? prev : [...prev, chip]));
     setQuoteTooltip(null);
-  }, []);
+  }, [setAttachmentChips]);
 
   const handleAddFileChips = useCallback((fileNames: string[], snippetsByName?: Record<string, string>) => {
     const cleanNames = fileNames.map((n) => n.trim()).filter(Boolean);
@@ -157,7 +189,7 @@ export function useWorkbenchAttachments(projectId?: string) {
         return next;
       });
     }
-  }, []);
+  }, [setAttachmentChips, setAttachmentSnippets]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -179,7 +211,7 @@ export function useWorkbenchAttachments(projectId?: string) {
   const handleClearAttachments = useCallback(() => {
     setAttachmentChips([]);
     setAttachmentSnippets({});
-  }, []);
+  }, [setAttachmentChips, setAttachmentSnippets]);
 
   const handleDismissQuote = useCallback(() => setQuoteTooltip(null), []);
   useWindowQuoteListener(setQuoteTooltip);

@@ -6,6 +6,7 @@ import type { ApplyEdgeCasesResult, EdgeCaseCandidate } from "@/lib/validations/
 
 interface EdgeCaseDetectionHookParams {
   projectId: string;
+  sessionId?: string;
   activePortalKey?: string;
   onToggleEdgeCaseFlows: (next: boolean) => void;
   isReadOnly: boolean;
@@ -40,6 +41,7 @@ function nextScopedAbortSignal(ctrlRef: React.MutableRefObject<AbortController |
 
 async function runDetectRequest(opts: {
   projectId: string;
+  sessionId?: string;
   portalKey: string;
   seqRef: React.MutableRefObject<number>;
   abortRef: React.MutableRefObject<AbortController | null>;
@@ -55,7 +57,7 @@ async function runDetectRequest(opts: {
   opts.setIsDetecting(true);
   opts.setErrorMessage(null);
   try {
-    const resp = await apiFlowSynthesize.detectEdgeCases({ projectId: opts.projectId, portalKey: opts.portalKey }, signal);
+    const resp = await apiFlowSynthesize.detectEdgeCases({ projectId: opts.projectId, portalKey: opts.portalKey }, signal, opts.sessionId);
     if (seq !== opts.seqRef.current || signal.aborted) return;
     opts.setCandidates(resp.data.candidates);
     opts.setSelectedIds(new Set(resp.data.candidates.map((c) => c.candidateId)));
@@ -71,6 +73,7 @@ const MAX_APPLY_BATCH_SIZE = 64;
 
 async function applyInBatches(opts: {
   projectId: string;
+  sessionId?: string;
   portalKey: string;
   chosen: EdgeCaseCandidate[];
   signal: AbortSignal;
@@ -81,7 +84,7 @@ async function applyInBatches(opts: {
   let skippedDuplicateCount = 0;
   for (let i = 0; i < opts.chosen.length; i += MAX_APPLY_BATCH_SIZE) {
     const batch = opts.chosen.slice(i, i + MAX_APPLY_BATCH_SIZE);
-    const resp = await apiFlowSynthesize.applyEdgeCases({ projectId: opts.projectId, portalKey: opts.portalKey, candidates: batch }, opts.signal);
+    const resp = await apiFlowSynthesize.applyEdgeCases({ projectId: opts.projectId, portalKey: opts.portalKey, candidates: batch }, opts.signal, opts.sessionId);
     addedNodes.push(...resp.data.addedNodes);
     addedEdges.push(...resp.data.addedEdges);
     skippedDuplicateCount += resp.data.skippedDuplicateCount;
@@ -92,6 +95,7 @@ async function applyInBatches(opts: {
 
 async function runApplyRequest(opts: {
   projectId: string;
+  sessionId?: string;
   portalKey: string;
   chosen: EdgeCaseCandidate[];
   seqRef: React.MutableRefObject<number>;
@@ -108,7 +112,7 @@ async function runApplyRequest(opts: {
   opts.setIsApplying(true);
   opts.setErrorMessage(null);
   try {
-    const result = await applyInBatches({ projectId: opts.projectId, portalKey: opts.portalKey, chosen: opts.chosen, signal });
+    const result = await applyInBatches({ projectId: opts.projectId, sessionId: opts.sessionId, portalKey: opts.portalKey, chosen: opts.chosen, signal });
     if (seq !== opts.seqRef.current || signal.aborted) return;
     opts.setIsOpen(false);
     opts.onAppliedEdgeCases?.(result);
@@ -144,20 +148,20 @@ export function useEdgeCaseDetectionAction(params: EdgeCaseDetectionHookParams) 
     setIsOpen(false); setCandidates([]); setSelectedIds(new Set());
     setIsDetecting(false); setIsApplying(false); setErrorMessage(null);
     return () => { detectAbortRef.current?.abort(); applyAbortRef.current?.abort(); };
-  }, [params.projectId, currentPortal]);
+  }, [params.projectId, params.sessionId, currentPortal]);
 
   const isBusy = isDetecting || isApplying;
   const runDetect = async () => {
     if (!canExecutePortalMutation(params.projectId, isBusy, params.isReadOnly, currentPortal)) return;
     if (isOpen) { setIsOpen(false); return; }
-    await runDetectRequest({ projectId: params.projectId, portalKey: currentPortal, seqRef: detectSeqRef, abortRef: detectAbortRef, setIsDetecting, setErrorMessage, setCandidates, setSelectedIds, setIsOpen, fallbackError: params.genericDetectErr });
+    await runDetectRequest({ projectId: params.projectId, sessionId: params.sessionId, portalKey: currentPortal, seqRef: detectSeqRef, abortRef: detectAbortRef, setIsDetecting, setErrorMessage, setCandidates, setSelectedIds, setIsOpen, fallbackError: params.genericDetectErr });
   };
 
   const applySelected = async () => {
     const chosen = candidates.filter((c) => selectedIds.has(c.candidateId));
     if (chosen.length === 0 || !canExecutePortalMutation(params.projectId, isBusy, params.isReadOnly, currentPortal)) return;
     if (!confirmDiscardIfDirty(params.isDraftDirty, params.confirmDiscardDraftMsg)) return;
-    await runApplyRequest({ projectId: params.projectId, portalKey: currentPortal, chosen, seqRef: applySeqRef, abortRef: applyAbortRef, setIsApplying, setErrorMessage, setIsOpen, onAppliedEdgeCases: params.onAppliedEdgeCases, onToggleEdgeCaseFlows: params.onToggleEdgeCaseFlows, fallbackError: params.genericApplyErr });
+    await runApplyRequest({ projectId: params.projectId, sessionId: params.sessionId, portalKey: currentPortal, chosen, seqRef: applySeqRef, abortRef: applyAbortRef, setIsApplying, setErrorMessage, setIsOpen, onAppliedEdgeCases: params.onAppliedEdgeCases, onToggleEdgeCaseFlows: params.onToggleEdgeCaseFlows, fallbackError: params.genericApplyErr });
   };
 
   const toggleCandidateId = (id: string) => setSelectedIds((prev) => toggleSetMember(prev, id));

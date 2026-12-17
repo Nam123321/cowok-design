@@ -14,8 +14,9 @@ use crate::models::{
     FlowTransitionDto,
 };
 use crate::queries::{
-    ensure_project_and_graph_for_portal, list_project_portals_in_tx, load_nodes_for_graph_in_tx,
-    load_transitions_for_graph_in_tx,
+    ensure_project_and_graph, ensure_project_and_graph_for_portal_in_session,
+    list_project_portals_for_session_in_tx, load_nodes_for_graph_in_tx,
+    load_transitions_for_graph_in_tx, resolve_effective_session_scope_in_tx,
 };
 use crate::synthesizer::SeverityBand;
 use crate::{with_deferred_tx, with_immediate_tx};
@@ -163,12 +164,13 @@ fn resolve_read_or_write_portal_in_tx(
     tx: &Transaction<'_>,
     tenant_id: &str,
     project_id: &str,
+    session_id: Option<&str>,
     portal_key: Option<&str>,
 ) -> Result<String, FlowServiceError> {
     if let Some(raw) = portal_key.map(str::trim).filter(|s| !s.is_empty()) {
         return validate_portal_key(raw);
     }
-    let portals = list_project_portals_in_tx(tx, tenant_id, project_id)?;
+    let portals = list_project_portals_for_session_in_tx(tx, tenant_id, project_id, session_id)?;
     if portals.len() > 1 {
         return Err(FlowServiceError::new(
             400,
@@ -488,6 +490,15 @@ pub fn detect_uncovered_edge_cases_for_portal(
     tenant_id: &str,
     req: &DetectEdgeCasesRequest,
 ) -> Result<DetectEdgeCasesPlan, FlowServiceError> {
+    detect_uncovered_edge_cases_for_portal_in_session(pool, tenant_id, None, req)
+}
+
+pub fn detect_uncovered_edge_cases_for_portal_in_session(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    session_id: Option<&str>,
+    req: &DetectEdgeCasesRequest,
+) -> Result<DetectEdgeCasesPlan, FlowServiceError> {
     let project_id = req.project_id.trim().to_string();
     if project_id.is_empty() || project_id.len() > 128 {
         return Err(FlowServiceError::new(
@@ -510,10 +521,15 @@ pub fn detect_uncovered_edge_cases_for_portal(
     }
 
     with_deferred_tx(pool, |tx| {
+        let _proj_check = ensure_project_and_graph(tx, tenant_id, &project_id, false)?;
+        let effective_sid =
+            resolve_effective_session_scope_in_tx(tx, tenant_id, &project_id, session_id)?;
+        let sid_opt = (!effective_sid.is_empty()).then_some(effective_sid.as_str());
         let portal_key = resolve_read_or_write_portal_in_tx(
             tx,
             tenant_id,
             &project_id,
+            sid_opt,
             req.portal_key.as_deref(),
         )?;
         if portal_key == "all" {
@@ -523,10 +539,11 @@ pub fn detect_uncovered_edge_cases_for_portal(
                 "Select a specific portal before detecting edge cases",
             ));
         }
-        let hdr = ensure_project_and_graph_for_portal(
+        let hdr = ensure_project_and_graph_for_portal_in_session(
             tx,
             tenant_id,
             &project_id,
+            sid_opt,
             &portal_key,
             None,
             false,
@@ -620,6 +637,15 @@ pub fn apply_selected_edge_cases_for_portal(
     tenant_id: &str,
     req: &ApplyEdgeCasesRequest,
 ) -> Result<ApplyEdgeCasesResult, FlowServiceError> {
+    apply_selected_edge_cases_for_portal_in_session(pool, tenant_id, None, req)
+}
+
+pub fn apply_selected_edge_cases_for_portal_in_session(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    session_id: Option<&str>,
+    req: &ApplyEdgeCasesRequest,
+) -> Result<ApplyEdgeCasesResult, FlowServiceError> {
     let project_id = req.project_id.trim().to_string();
     if project_id.is_empty() || project_id.len() > 128 {
         return Err(FlowServiceError::new(
@@ -650,14 +676,19 @@ pub fn apply_selected_edge_cases_for_portal(
     let explicit_portal = validate_write_portal_key(req.portal_key.as_deref())?;
 
     with_immediate_tx(pool, |tx| {
+        let _proj_check = ensure_project_and_graph(tx, tenant_id, &project_id, false)?;
+        let effective_sid =
+            resolve_effective_session_scope_in_tx(tx, tenant_id, &project_id, session_id)?;
+        let sid_opt = (!effective_sid.is_empty()).then_some(effective_sid.as_str());
         let portal_key = match explicit_portal.as_deref() {
             Some(pk) => pk.to_string(),
-            None => resolve_read_or_write_portal_in_tx(tx, tenant_id, &project_id, None)?,
+            None => resolve_read_or_write_portal_in_tx(tx, tenant_id, &project_id, sid_opt, None)?,
         };
-        let hdr = ensure_project_and_graph_for_portal(
+        let hdr = ensure_project_and_graph_for_portal_in_session(
             tx,
             tenant_id,
             &project_id,
+            sid_opt,
             &portal_key,
             None,
             false,
@@ -1104,6 +1135,7 @@ mod tests {
             &crate::models::CreateFlowPortalInput {
                 portal_key: "admin".to_string(),
                 title: "Admin Portal".to_string(),
+                ..Default::default()
             },
         )
         .expect("second portal");

@@ -306,8 +306,13 @@ function selectPreferredPrimaryNodeFallback(store: ReturnType<typeof createNewFl
   if (preferred) store.selectNode(preferred.id, false);
 }
 
-function useAutoSelectPrimaryNode(projectId: string, state: FlowWorkbenchState, store: ReturnType<typeof createNewFlowWorkbenchStore>) {
-  const scopeKey = `${projectId}::${state.activePortalKey || "default"}`;
+function useAutoSelectPrimaryNode(
+  projectId: string,
+  sessionId: string | undefined,
+  state: FlowWorkbenchState,
+  store: ReturnType<typeof createNewFlowWorkbenchStore>
+) {
+  const scopeKey = `${projectId}::${sessionId ?? ""}::${state.activePortalKey || "default"}`;
   const autoSelectedScopeRef = useRef<string | null>(null);
   useEffect(() => {
     if (autoSelectedScopeRef.current === scopeKey) return;
@@ -382,28 +387,30 @@ function useDeployDraftHandler(state: FlowWorkbenchState, store: WorkbenchCanvas
 }
 
 function useWorkbenchStageViewModel(props: WorkbenchCanvasTabAreaProps) {
-  const { state, store, activeTabId, projectId = DEFAULT_FLOW_PROJECT_ID, onAddQuoteChip, onOpenVisualQc, onOpenTournament } = props;
+  const { state, store, activeTabId, projectId = "", sessionId, onAddQuoteChip, onOpenVisualQc, onOpenTournament } = props;
   const { t, locale } = useTranslation();
   const [portalError, setPortalError] = useState<string | null>(null);
   const [pageSurfaceToken, setPageSurfaceToken] = useState("var(--bg-canvas)");
   const [isPrepLabOpen, setIsPrepLabOpen] = useState(false);
   const [isComponentGalleryOpen, setIsComponentGalleryOpen] = useState(false);
   const [activeCapsuleId, setActiveCapsuleId] = useState<string | undefined>(props.capsuleId);
+  useEffect(() => { setActiveCapsuleId(props.capsuleId); }, [projectId, props.capsuleId, sessionId]);
   const { activeElementFfId, clearActiveElementFfId } = useStageActiveElementSelection(state.selectedNodeId);
   const ssotGallery = useSsotRegistryState(projectId, "DeveloperPortal");
-  useAutoSelectPrimaryNode(projectId, state, store);
+  useAutoSelectPrimaryNode(projectId, sessionId, state, store);
   const handleDeployDraft = useDeployDraftHandler(state, store, projectId);
-  const latestScopeRef = useRef({ projectId, portalKey: state.activePortalKey || "default" });
-  latestScopeRef.current = { projectId, portalKey: state.activePortalKey || "default" };
+  const latestScopeRef = useRef<{ projectId: string; sessionId?: string; portalKey: string }>({ projectId, sessionId, portalKey: state.activePortalKey || "default" });
+  latestScopeRef.current = { projectId, sessionId, portalKey: state.activePortalKey || "default" };
   const reloadSeqRef = useRef(0);
   const handleSynthesizedFlow = (plan: SynthesizedFlowPlan) => {
-    void reloadSnapshotAfterSynthesize({ projectId, capturedPortal: state.activePortalKey || "default", plan, store, latestScopeRef, reloadSeqRef });
+    void reloadSnapshotAfterSynthesize({ projectId, sessionId, capturedPortal: state.activePortalKey || "default", plan, store, latestScopeRef, reloadSeqRef });
   };
   const handleAppliedEdgeCases = async (_res: ApplyEdgeCasesResult) => {
     const capPortal = state.activePortalKey || "default";
-    clearSessionDraft(projectId, capPortal);
+    clearSessionDraft(projectId, capPortal, sessionId);
     await reloadSnapshotAfterSynthesize({
       projectId,
+      sessionId,
       capturedPortal: capPortal,
       store,
       latestScopeRef,
@@ -437,7 +444,7 @@ function useWorkbenchStageViewModel(props: WorkbenchCanvasTabAreaProps) {
   const showcase = useDesignSystemShowcaseState({ projectId, activeDeliverableKind, activeCapsuleId: activeCapsuleId ?? props.capsuleId, onRefreshGallery: ssotGallery.refresh, onQuoteToChat: onAddQuoteChip, onSelectBrandRefSystem: brandStudio.setReferenceAppsText });
   const { lifecycleValue, steeringValue } = buildWorkbenchContexts({ props, projectId, activeCapsuleId, activeDeliverableKind, polish, flowClosureSummary, brandStudio, applyPreviewTokens, showcase, setIsComponentGalleryOpen, setIsPrepLabOpen, pageSurfaceToken, setPageSurfaceToken, appliedBrandStage });
   const confirmMsg = t("flow.confirmSwitchPortalDiscardDraft", "Bạn có thay đổi nháp chưa triển khai. Chuyển portal và bỏ thay đổi nháp?");
-  const { handleSelectPortal, handleCreatePortal } = usePortalSwitchHandlers({ projectId, state, store, confirmMsg, onPortalError: setPortalError });
+  const { handleSelectPortal, handleCreatePortal } = usePortalSwitchHandlers({ projectId, sessionId, state, store, confirmMsg, onPortalError: setPortalError });
   return { projectId, ssotGallery, activeElementFfId, clearActiveElementFfId, handleDeployDraft, handleSynthesizedFlow, handleAppliedEdgeCases, orphanCount, polish, brandStudio, appliedBrandStage, handleNavigateScreen, handleSelectPortal, handleCreatePortal, portalError, setPortalError, activeDeliverableKind, isPrepLabOpen, setIsPrepLabOpen, isComponentGalleryOpen, setIsComponentGalleryOpen, activeCapsuleId, setActiveCapsuleId, pageSurfaceToken, lifecycleValue, steeringValue, onOpenVisualQc };
 }
 

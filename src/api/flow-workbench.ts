@@ -41,8 +41,11 @@ function buildIfMatchHeaders(explicitIfMatch?: string | number, expectedRevision
 }
 
 export class FlowWorkbenchClient extends FlowWorkbenchTransport {
-  async getSnapshot(projectId: string, portalKey?: string): Promise<FlowGraphSnapshot> {
-    const qs = portalKey && portalKey.trim().length > 0 ? `?portalKey=${encodeURIComponent(portalKey.trim())}` : "";
+  async getSnapshot(projectId: string, portalKey?: string, sessionId?: string): Promise<FlowGraphSnapshot> {
+    const search = new URLSearchParams();
+    if (portalKey && portalKey.trim().length > 0) search.set("portalKey", portalKey.trim());
+    if (sessionId && sessionId.trim().length > 0) search.set("sessionId", sessionId.trim());
+    const qs = search.toString() ? `?${search.toString()}` : "";
     const raw = await this.request<unknown>(`/api/projects/${encodeURIComponent(projectId)}/flow/snapshot${qs}`);
     return FlowGraphSnapshotDTOSchema.parse(raw);
   }
@@ -56,8 +59,12 @@ export class FlowWorkbenchClient extends FlowWorkbenchTransport {
     return CreateFlowPortalResponseDTOSchema.parse(raw);
   }
 
-  async getNodes(projectId: string): Promise<FlowNodeResponse[]> {
-    const raw = await this.request<unknown[]>(`/api/projects/${encodeURIComponent(projectId)}/flow/nodes`);
+  async getNodes(projectId: string, portalKey?: string, sessionId?: string): Promise<FlowNodeResponse[]> {
+    const search = new URLSearchParams();
+    if (portalKey && portalKey.trim().length > 0) search.set("portalKey", portalKey.trim());
+    if (sessionId && sessionId.trim().length > 0) search.set("sessionId", sessionId.trim());
+    const qs = search.toString() ? `?${search.toString()}` : "";
+    const raw = await this.request<unknown[]>(`/api/projects/${encodeURIComponent(projectId)}/flow/nodes${qs}`);
     return raw.map((item) => FlowNodeResponseDTOSchema.parse(item));
   }
 
@@ -106,8 +113,12 @@ export class FlowWorkbenchClient extends FlowWorkbenchTransport {
     return DeleteFlowNodeResponseSchema.parse(raw);
   }
 
-  async getTransitions(projectId: string): Promise<FlowTransitionResponse[]> {
-    const raw = await this.request<unknown[]>(`/api/projects/${encodeURIComponent(projectId)}/flow/transitions`);
+  async getTransitions(projectId: string, portalKey?: string, sessionId?: string): Promise<FlowTransitionResponse[]> {
+    const search = new URLSearchParams();
+    if (portalKey && portalKey.trim().length > 0) search.set("portalKey", portalKey.trim());
+    if (sessionId && sessionId.trim().length > 0) search.set("sessionId", sessionId.trim());
+    const qs = search.toString() ? `?${search.toString()}` : "";
+    const raw = await this.request<unknown[]>(`/api/projects/${encodeURIComponent(projectId)}/flow/transitions${qs}`);
     return raw.map((item) => FlowTransitionResponseDTOSchema.parse(item));
   }
 
@@ -166,9 +177,11 @@ export class FlowWorkbenchClient extends FlowWorkbenchTransport {
 const defaultFlowClient = new FlowWorkbenchClient();
 
 export const apiFlowWorkbench = {
-  getSnapshot: (projectId: string, portalKey?: string) => defaultFlowClient.getSnapshot(projectId, portalKey),
+  getSnapshot: (projectId: string, portalKey?: string, sessionId?: string) =>
+    defaultFlowClient.getSnapshot(projectId, portalKey, sessionId),
   createPortal: (projectId: string, input: CreateFlowPortalInput) => defaultFlowClient.createPortal(projectId, input),
-  getNodes: (projectId: string) => defaultFlowClient.getNodes(projectId),
+  getNodes: (projectId: string, portalKey?: string, sessionId?: string) =>
+    defaultFlowClient.getNodes(projectId, portalKey, sessionId),
   createNode: (projectId: string, input: CreateFlowNodeInput) => defaultFlowClient.createNode(projectId, input),
   updateNode: (
     projectId: string,

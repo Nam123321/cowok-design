@@ -116,6 +116,7 @@ pub struct SqliteMcpWorkspaceBackend {
     workspace_root: PathBuf,
     tenant_id: String,
     default_project: Option<String>,
+    default_session_id: Option<String>,
     principal_role: String,
     is_human_session: bool,
 }
@@ -161,8 +162,76 @@ impl SqliteMcpWorkspaceBackend {
             workspace_root: workspace_root.into(),
             tenant_id: tenant_id.into(),
             default_project,
+            default_session_id: None,
             principal_role,
             is_human_session,
+        }
+    }
+
+    pub fn with_session_id(mut self, session_id: Option<String>) -> Self {
+        self.default_session_id = session_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        self
+    }
+
+    fn resolve_mcp_session_id(
+        &self,
+        conn: &Connection,
+        tenant_id: &str,
+        project_id: &str,
+        args: &Value,
+    ) -> String {
+        let raw_sid = args
+            .get("sessionId")
+            .or_else(|| args.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| self.default_session_id.clone())
+            .unwrap_or_default();
+        if raw_sid.is_empty() {
+            return String::new();
+        }
+        let has_scoped: bool = conn
+            .query_row(
+                "SELECT 1 FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND session_id = ?3 LIMIT 1",
+                params![tenant_id, project_id, raw_sid],
+                |_| Ok(true),
+            )
+            .unwrap_or(false);
+        if has_scoped {
+            return raw_sid;
+        }
+        let has_unowned: bool = conn
+            .query_row(
+                "SELECT 1 FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND session_id = '' LIMIT 1",
+                params![tenant_id, project_id],
+                |_| Ok(true),
+            )
+            .unwrap_or(false);
+        if !has_unowned {
+            return raw_sid;
+        }
+        let session_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM chat_sessions WHERE tenant_id = ?1 AND project_id = ?2",
+                params![tenant_id, project_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let sid_exists: bool = conn
+            .query_row(
+                "SELECT 1 FROM chat_sessions WHERE id = ?1 AND tenant_id = ?2 AND project_id = ?3 LIMIT 1",
+                params![raw_sid, tenant_id, project_id],
+                |_| Ok(true),
+            )
+            .unwrap_or(false);
+        if session_count <= 1 || !sid_exists {
+            String::new()
+        } else {
+            raw_sid
         }
     }
 
@@ -999,6 +1068,8 @@ impl SqliteMcpWorkspaceBackend {
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
+            let target_session_id =
+                self.resolve_mcp_session_id(conn, &proj.tenant_id, &proj.id, args);
             let now = Utc::now().timestamp_millis();
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -1006,8 +1077,8 @@ impl SqliteMcpWorkspaceBackend {
 
             let existing_graph: Option<String> = tx
                 .query_row(
-                    "SELECT id FROM flow_graphs WHERE project_id = ?1 AND tenant_id = ?2 AND portal_key = ?3 LIMIT 1",
-                    params![proj.id, proj.tenant_id, portal_key],
+                    "SELECT id FROM flow_graphs WHERE project_id = ?1 AND tenant_id = ?2 AND session_id = ?3 AND portal_key = ?4 LIMIT 1",
+                    params![proj.id, proj.tenant_id, target_session_id, portal_key],
                     |r| r.get(0),
                 )
                 .optional()
@@ -1039,9 +1110,9 @@ impl SqliteMcpWorkspaceBackend {
                         }
                     });
                     tx.execute(
-                        "INSERT INTO flow_graphs (id, tenant_id, project_id, portal_key, title, version, layout_version, revision, updated_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, 1, 1, 1, ?6)",
-                        params![gid, proj.tenant_id, proj.id, portal_key, title, now],
+                        "INSERT INTO flow_graphs (id, tenant_id, project_id, session_id, portal_key, title, version, layout_version, revision, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 1, 1, ?7)",
+                        params![gid, proj.tenant_id, proj.id, target_session_id, portal_key, title, now],
                     )
                     .map_err(|e| self_err("DB_ERROR", &format!("Failed creating flow_graph: {e}")))?;
                     gid
@@ -1470,12 +1541,13 @@ impl SqliteMcpWorkspaceBackend {
         }
 
         // `get` or `validate_closure`
+        let target_session_id = self.resolve_mcp_session_id(conn, &proj.tenant_id, &proj.id, args);
         let req_portal_key = resolve_mcp_portal_key(args, true)?;
         let scoped_graph_id: Option<String> = match req_portal_key.as_deref() {
             Some(pk) if pk != "all" => conn
                 .query_row(
-                    "SELECT id FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND portal_key = ?3 LIMIT 1",
-                    params![proj.tenant_id, proj.id, pk],
+                    "SELECT id FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND session_id = ?3 AND portal_key = ?4 LIMIT 1",
+                    params![proj.tenant_id, proj.id, target_session_id, pk],
                     |r| r.get(0),
                 )
                 .optional()
@@ -1513,12 +1585,15 @@ impl SqliteMcpWorkspaceBackend {
         } else {
             let mut stmt_n = conn
                 .prepare(
-                    "SELECT id, screen_key, title, node_type, route_path, pos_x, pos_y, portal_id
-                     FROM flow_nodes WHERE project_id = ?1 AND tenant_id = ?2 ORDER BY created_at ASC",
+                    "SELECT fn.id, fn.screen_key, fn.title, fn.node_type, fn.route_path, fn.pos_x, fn.pos_y, fn.portal_id
+                     FROM flow_nodes fn
+                     JOIN flow_graphs fg ON fg.id = fn.graph_id
+                     WHERE fn.project_id = ?1 AND fn.tenant_id = ?2 AND fg.session_id = ?3
+                     ORDER BY fn.created_at ASC",
                 )
                 .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
             let n_rows = stmt_n
-                .query_map(params![proj.id, proj.tenant_id], |r| {
+                .query_map(params![proj.id, proj.tenant_id, target_session_id], |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
@@ -1573,12 +1648,14 @@ impl SqliteMcpWorkspaceBackend {
         } else {
             let mut stmt_e = conn
                 .prepare(
-                    "SELECT source_node_id, target_node_id, flow_type, trigger_event
-                     FROM flow_edges WHERE project_id = ?1 AND tenant_id = ?2",
+                    "SELECT fe.source_node_id, fe.target_node_id, fe.flow_type, fe.trigger_event
+                     FROM flow_edges fe
+                     JOIN flow_graphs fg ON fg.id = fe.graph_id
+                     WHERE fe.project_id = ?1 AND fe.tenant_id = ?2 AND fg.session_id = ?3",
                 )
                 .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
             let e_rows = stmt_e
-                .query_map(params![proj.id, proj.tenant_id], |r| {
+                .query_map(params![proj.id, proj.tenant_id, target_session_id], |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
@@ -1772,11 +1849,13 @@ impl SqliteMcpWorkspaceBackend {
                     "html": clean_html,
                 }));
             }
+            let target_session_id =
+                self.resolve_mcp_session_id(&tx, &proj.tenant_id, &proj.id, args);
             let target_pk_for_audit = req_portal_key.as_deref().unwrap_or("default");
             let scoped_graph_id: String = tx
                 .query_row(
-                    "SELECT id FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND portal_key = ?3 LIMIT 1",
-                    params![proj.tenant_id, proj.id, target_pk_for_audit],
+                    "SELECT id FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND session_id = ?3 AND portal_key = ?4 LIMIT 1",
+                    params![proj.tenant_id, proj.id, target_session_id, target_pk_for_audit],
                     |r| r.get(0),
                 )
                 .optional()
@@ -1847,11 +1926,13 @@ impl SqliteMcpWorkspaceBackend {
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|e| self_err("STORAGE_BUSY", &e.to_string()))?;
 
+            let target_session_id =
+                self.resolve_mcp_session_id(&tx, &proj.tenant_id, &proj.id, args);
             let target_pk_for_audit = req_portal_key.as_deref().unwrap_or("default");
             let scoped_graph_id: String = tx
                 .query_row(
-                    "SELECT id FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND portal_key = ?3 LIMIT 1",
-                    params![proj.tenant_id, proj.id, target_pk_for_audit],
+                    "SELECT id FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND session_id = ?3 AND portal_key = ?4 LIMIT 1",
+                    params![proj.tenant_id, proj.id, target_session_id, target_pk_for_audit],
                     |r| r.get(0),
                 )
                 .optional()

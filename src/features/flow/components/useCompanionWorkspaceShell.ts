@@ -62,7 +62,7 @@ function useStagePresentationSetup(opts: {
 
 export function useCompanionWorkspaceShell(props: CompanionCanvasTabProps) {
   const splitContainerRef = useRef<HTMLDivElement>(null);
-  const nav = useTabNavigationState(props.activeTabId, props.onTabChange, props.projectId);
+  const nav = useTabNavigationState(props.activeTabId, props.onTabChange, props.projectId, props.sessionId, props.sessionEntryKind);
   const vp = useDualPaneViewportState(nav.activeTab, props.sessionId, props.sessionEntryKind);
   useInternalSplitResizer(vp.isDraggingInternalSplit, vp.setIsDraggingInternalSplit, splitContainerRef, vp.setLeftPanePercent);
   const launchpad = useLaunchpadOpenListener();
@@ -73,7 +73,7 @@ export function useCompanionWorkspaceShell(props: CompanionCanvasTabProps) {
   const selectedNodeObj = props.nodes?.find((n) => n.id === props.selectedNodeId);
   const nodeLabelsById = Object.fromEntries((props.nodes ?? []).map((n) => [n.id, n.screenKey || n.id]));
   const internalProposalCtrl = useNodeProposalController({
-    projectId: props.projectId, selectedNodeId: props.selectedNodeId, selectedNodeKey: selectedNodeObj?.screenKey || null,
+    projectId: props.projectId, activeSessionId: props.sessionId, sessionNodeIds: props.nodes?.map((n) => n.id), selectedNodeId: props.selectedNodeId, selectedNodeKey: selectedNodeObj?.screenKey || null,
     isModalOpen: launchpad.isLaunchpadOpen || isSampleDataOpen || vp.showDirtyGuardPrompt, isInlineCodeOpen: vp.isInlineCodeOpen, disabled: Boolean(props.proposalController),
   });
   const proposalCtrl = props.proposalController ?? internalProposalCtrl;

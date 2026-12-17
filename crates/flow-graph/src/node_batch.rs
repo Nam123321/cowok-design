@@ -10,14 +10,16 @@ use crate::models::{
     FlowServiceError, MAX_BATCH_NODES,
 };
 use crate::queries::{
-    ensure_project_and_graph_for_portal, list_project_portals_in_tx, load_graph_header_by_id_in_tx,
-    load_node_by_id_in_tx, load_node_graph_id_in_tx, load_nodes_for_graph_in_tx,
+    ensure_project_and_graph, ensure_project_and_graph_for_portal_in_session,
+    list_project_portals_for_session_in_tx, load_graph_header_by_id_in_tx, load_node_by_id_in_tx,
+    load_node_graph_id_in_tx, load_nodes_for_graph_in_tx, resolve_effective_session_scope_in_tx,
 };
 
 pub(crate) fn batch_positions_in_tx(
     tx: &Transaction<'_>,
     tenant_id: &str,
     project_id: &str,
+    session_id: Option<&str>,
     portal_key: Option<&str>,
     items: &[BatchPositionItem],
     bump_graph: bool,
@@ -29,9 +31,21 @@ pub(crate) fn batch_positions_in_tx(
             "Batch exceeds 250 nodes",
         ));
     }
+    let _proj_check = ensure_project_and_graph(tx, tenant_id, project_id, false)?;
+    let effective_sid =
+        resolve_effective_session_scope_in_tx(tx, tenant_id, project_id, session_id)?;
+    let sid_opt = (!effective_sid.is_empty()).then_some(effective_sid.as_str());
     let clean_pk = validate_write_portal_key(portal_key)?;
     let hdr = if let Some(ref pk) = clean_pk {
-        ensure_project_and_graph_for_portal(tx, tenant_id, project_id, pk, None, pk == "default")?
+        ensure_project_and_graph_for_portal_in_session(
+            tx,
+            tenant_id,
+            project_id,
+            sid_opt,
+            pk,
+            None,
+            pk == "default",
+        )?
     } else if let Some(first) = items.first() {
         let gid = load_node_graph_id_in_tx(tx, tenant_id, project_id, &first.node_id)?.ok_or_else(
             || {
@@ -44,15 +58,16 @@ pub(crate) fn batch_positions_in_tx(
         )?;
         load_graph_header_by_id_in_tx(tx, tenant_id, project_id, &gid)?
     } else {
-        let portals = list_project_portals_in_tx(tx, tenant_id, project_id)?;
+        let portals = list_project_portals_for_session_in_tx(tx, tenant_id, project_id, sid_opt)?;
         let fallback_pk = portals
             .first()
             .map(|p| p.portal_key.as_str())
             .unwrap_or("default");
-        ensure_project_and_graph_for_portal(
+        ensure_project_and_graph_for_portal_in_session(
             tx,
             tenant_id,
             project_id,
+            sid_opt,
             fallback_pk,
             None,
             fallback_pk == "default",

@@ -81,9 +81,9 @@ function useSlideStudioAutoCollapse(isChatShortened: boolean, toggleShortenChat:
   }, [isChatShortened, toggleShortenChat]);
 }
 
-function useWorkbenchBodyController(p: WorkbenchBodyLayoutProps) {
+function useWorkbenchBodyController(p: WorkbenchBodyLayoutProps, canvasProjectId: string | undefined) {
   useSlideStudioAutoCollapse(p.splitter.isChatShortened, p.splitter.handleToggleShortenChat);
-  const resolvedProjectId = p.projectId || DEFAULT_FLOW_PROJECT_ID;
+  const resolvedProjectId = canvasProjectId ?? "";
   const focusNode = (nodeId: string) => {
     const target = p.state.nodes.find((n) => n.id === nodeId);
     if (target) p.store.setViewport({ panX: -target.posX + VIEWPORT_FOCUS_OFFSET_X, panY: -target.posY + VIEWPORT_FOCUS_OFFSET_Y, zoom: 1 });
@@ -99,8 +99,9 @@ function useWorkbenchBodyController(p: WorkbenchBodyLayoutProps) {
   };
   const selectedScopeNodes = p.state.nodes.filter((n) => n.id === p.state.selectedNodeId || (p.state.selectedNodeIds && p.state.selectedNodeIds.includes(n.id)));
   const primaryNode = selectedScopeNodes.find((n) => n.id === p.state.selectedNodeId) || selectedScopeNodes[0] || null;
+  const sessionNodeIds = React.useMemo(() => p.state.nodes.map((n) => n.id), [p.state.nodes]);
   const proposalCtrl = useNodeProposalController({
-    projectId: resolvedProjectId, selectedNodeId: p.state.selectedNodeId,
+    projectId: canvasProjectId, activeSessionId: p.activeSessionId, sessionNodeIds, selectedNodeId: p.state.selectedNodeId,
     selectedNodeKey: primaryNode?.screenKey || null, isModalOpen: Boolean(p.isModalOpen), isInlineCodeOpen: false,
   });
   return { resolvedProjectId, focusNode, handleSelectNodeSubSession, selectedScopeNodes, primaryNode, proposalCtrl };
@@ -122,14 +123,17 @@ const QuoteFloatingPill: React.FC<{ quoteTooltip: WorkbenchBodyLayoutProps["atta
 
 export const WorkbenchBodyLayout: React.FC<WorkbenchBodyLayoutProps> = (p) => {
   const { t } = useTranslation();
-  const { resolvedProjectId, focusNode, handleSelectNodeSubSession, selectedScopeNodes, primaryNode, proposalCtrl } = useWorkbenchBodyController(p);
-  const activeSubSessionKey = p.state.selectedNodeId ? `${resolvedProjectId}::${p.activeSessionId}::${p.state.selectedNodeId}` : null;
   const activeSession = p.sessions.find((s) => s.id === p.activeSessionId);
-  const chatProjectId = activeSession && !activeSession.projectId ? undefined : resolvedProjectId;
+  const isStandaloneSession = Boolean(activeSession && !activeSession.projectId);
+  const canvasProjectId = isStandaloneSession ? undefined : (p.projectId || DEFAULT_FLOW_PROJECT_ID);
+  const { resolvedProjectId, focusNode, handleSelectNodeSubSession, selectedScopeNodes, primaryNode, proposalCtrl } = useWorkbenchBodyController(p, canvasProjectId);
+  const sidebarProjectId = p.projectId || DEFAULT_FLOW_PROJECT_ID;
+  const activeSubSessionKey = canvasProjectId && p.state.selectedNodeId ? `${canvasProjectId}::${p.activeSessionId}::${p.state.selectedNodeId}` : null;
+  const chatProjectId = isStandaloneSession ? undefined : resolvedProjectId;
   return (
     <div className="workbench-body-layout" aria-label={t("workbench.appName", "cowok-design")} style={{ display: "flex", flex: 1, overflowX: "auto", overflowY: "hidden", position: "relative", scrollBehavior: "smooth", width: "100%", height: "100%" }}>
       <MainSidebar
-        projectName={p.projectName} projectId={resolvedProjectId} projects={p.projects} sessions={p.sessions}
+        projectName={p.projectName} projectId={sidebarProjectId} projects={p.projects} sessions={p.sessions}
         activeSessionId={p.activeSessionId} nodes={p.state.nodes} activeSubSessionKey={activeSubSessionKey}
         onSelectSession={p.onSelectSession} onSelectNodeSubSession={handleSelectNodeSubSession}
         onOpenNewConversationModal={p.onOpenNewConversationModal} onOpenSettings={p.onOpenSettings}
@@ -156,7 +160,7 @@ export const WorkbenchBodyLayout: React.FC<WorkbenchBodyLayoutProps> = (p) => {
         />
         <WorkbenchSplitterDivider isDragging={p.splitter.isDraggingSplitter} onMouseDown={p.splitter.handleSplitterMouseDown} />
         <WorkbenchCanvasTabArea
-          state={p.state} store={p.store} projectId={resolvedProjectId} chatProjectId={chatProjectId} sessionId={p.activeSessionId}
+          state={p.state} store={p.store} projectId={canvasProjectId} chatProjectId={chatProjectId} sessionId={p.activeSessionId}
           sessionTitle={activeSession?.title} sessionEntryKind={activeSession?.entryKind} activeTabId={p.activeTabId} onTabChange={p.onTabChange}
           graphHandlers={p.graphHandlers} onCommentOnNode={p.attachments.handleCommentOnNode}
           onAddQuoteChip={p.attachments.handleAddQuoteChip} isLeftChatCollapsed={p.splitter.isChatShortened}
