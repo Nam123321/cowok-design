@@ -260,7 +260,11 @@
     "queueSendTooltip": "キューに追加 (Enter)",
     "queueEditBtn": "編集",
     "queueRunNowBtn": "停止して今すぐ実行",
-    "queueRemoveBtn": "キューから削除"
+    "queueRemoveBtn": "キューから削除",
+    "seeMore": "もっと見る",
+    "seeLess": "折りたたむ",
+    "toolSyncDrawerTitle": "ワークスペース同期の詳細（{{n}} ステップ）",
+    "toolSyncFriendlyLead": "このプロジェクトのワークスペースコンテキストの確認と同期が完了しました。"
   },
   "canvas": {
     "userflowLens": "ユーザーフロー",

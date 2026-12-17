@@ -1,12 +1,17 @@
 // @story 04.4
 // @implements AC-02 (Shared Chat Stream Item & Model Constants in components/)
-import React from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { BrandIcon } from "@/components/ui/BrandIcon";
 import { useFormatter } from "@/hooks/useFormatter";
 import { useTranslation } from "@/hooks/useTranslation";
 import { VaultReceiptCard } from "@/features/chat-vault/VaultReceiptCard";
+import {
+  dispatchOpenCanvasFileTab,
+  resolveCanvasTabParamsForFile,
+} from "@/features/flow/utils/open-canvas-file";
 import type { ReactTraceStep, SkillTraceSummary, VaultReceiptDto } from "@/lib/validations/chat-vault";
 import { formatRelativeChatTime } from "@/utils/formatRelativeChatTime";
+import { extractHumanMessageAttachments, type ParsedChatAttachment } from "./chat-message-attachments";
 import { ChatMessageProse } from "./ChatMessageProse";
 
 export interface SdiClarificationCardData {
@@ -378,6 +383,232 @@ const HumanBubbleActionStrip: React.FC<{
   );
 };
 
+const HUMAN_BUBBLE_MAX_HEIGHT_PX = 180;
+const HUMAN_BUBBLE_LONG_CHAR_LIMIT = 360;
+const HUMAN_BUBBLE_LONG_LINE_LIMIT = 7;
+
+const HumanAttachmentStrip: React.FC<{ attachments: readonly ParsedChatAttachment[] }> = ({ attachments }) => {
+  const { t } = useTranslation();
+  if (attachments.length === 0) return null;
+  return (
+    <div
+      data-testid="chat-human-attachments-row"
+      style={{
+        display: "flex",
+        flexWrap: "wrap",
+        justifyContent: "flex-end",
+        gap: "6px",
+        maxWidth: "100%",
+      }}
+    >
+      {attachments.map((att) => {
+        const isFile = att.kind === "file";
+        return (
+          <button
+            key={att.rawToken}
+            type="button"
+            data-testid="chat-human-attachment-chip"
+            title={isFile ? t("overview.openFileInCanvas", "Mở tệp trên Canvas") : att.label}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (isFile) {
+                dispatchOpenCanvasFileTab(resolveCanvasTabParamsForFile(att.rawToken));
+              }
+            }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+              maxWidth: "100%",
+              padding: "4px 8px",
+              borderRadius: "var(--radius-sm)",
+              border: "1px solid var(--border-default)",
+              backgroundColor: "var(--bg-surface)",
+              color: "var(--text-primary)",
+              fontSize: "11.5px",
+              fontWeight: 500,
+              cursor: isFile ? "pointer" : "default",
+            }}
+          >
+            <BrandIcon
+              name={att.kind === "folder" ? "folder" : "file"}
+              size={12}
+              color="var(--text-secondary)"
+            />
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {att.label}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+};
+
+const HumanMessageItem: React.FC<{
+  msg: ChatMessage;
+  displayTime: string;
+  isBookmarked: boolean;
+  bookmarkStyle: React.CSSProperties;
+  onToggleBookmark?: (messageId: string) => void;
+  onRecallMessage?: (msg: ChatMessage) => void;
+  onForkFromMessage?: (msg: ChatMessage) => void;
+  onReplaceVaultReceipt?: (receiptId: string, newSecret: string) => Promise<void>;
+  onRevokeVaultReceipt?: (receiptId: string) => Promise<void>;
+}> = ({
+  msg,
+  displayTime,
+  isBookmarked,
+  bookmarkStyle,
+  onToggleBookmark,
+  onRecallMessage,
+  onForkFromMessage,
+  onReplaceVaultReceipt,
+  onRevokeVaultReceipt,
+}) => {
+  const { t } = useTranslation();
+  const [showHumanActions, setShowHumanActions] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [isOverflowing, setIsOverflowing] = useState(false);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+
+  const { attachments, cleanBody } = extractHumanMessageAttachments(msg.text);
+  const textHeuristicLong =
+    cleanBody.length > HUMAN_BUBBLE_LONG_CHAR_LIMIT ||
+    cleanBody.split("\n").length > HUMAN_BUBBLE_LONG_LINE_LIMIT;
+  const isLong = isOverflowing || textHeuristicLong;
+
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el) {
+      setIsOverflowing(false);
+      return;
+    }
+    if (el.scrollHeight > 0) {
+      setIsOverflowing(el.scrollHeight > HUMAN_BUBBLE_MAX_HEIGHT_PX + 12);
+    } else {
+      setIsOverflowing(false);
+    }
+  }, [cleanBody]);
+
+  const showBubble = cleanBody.length > 0 || attachments.length === 0;
+  const toggleLabel = expanded
+    ? t("chat.seeLess", "Thu gọn")
+    : t("chat.seeMore", "Xem thêm");
+
+  return (
+    <div
+      data-chat-msg-id={msg.id}
+      data-bookmarked={isBookmarked ? "true" : undefined}
+      style={{ alignSelf: "flex-end", maxWidth: "86%", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px", padding: "2px 4px", ...bookmarkStyle }}
+    >
+      <HumanAttachmentStrip attachments={attachments} />
+      {showBubble && (
+        <div style={{ display: "flex", alignItems: "center", gap: "2px", maxWidth: "100%" }}>
+          <BookmarkMessageButton msgId={msg.id} isBookmarked={isBookmarked} onToggleBookmark={onToggleBookmark} />
+          <ForkFromTurnButton msg={msg} onForkFromMessage={onForkFromMessage} />
+          <div
+            role="button"
+            tabIndex={0}
+            aria-expanded={showHumanActions}
+            onClick={() => setShowHumanActions((v) => !v)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setShowHumanActions((v) => !v);
+              }
+            }}
+            className="chat-human-bubble"
+            data-testid="chat-human-bubble"
+            style={{ backgroundColor: "var(--human-soft)", color: "var(--text-primary)", border: "1px solid var(--human-border)", padding: "8px 12px", borderRadius: "12px 12px 2px 12px", fontSize: "12.5px", lineHeight: "1.5", whiteSpace: "pre-wrap", wordBreak: "break-word", cursor: "pointer", maxWidth: "100%" }}
+          >
+            <div
+              ref={bodyRef}
+              data-testid={`chat-human-bubble-body-${msg.id}`}
+              style={
+                isLong && !expanded
+                  ? { maxHeight: `${HUMAN_BUBBLE_MAX_HEIGHT_PX}px`, overflow: "hidden", position: "relative" }
+                  : { position: "relative" }
+              }
+            >
+              {cleanBody}
+              {isLong && !expanded && (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: "34px",
+                    background: "linear-gradient(to bottom, transparent, var(--human-soft))",
+                    pointerEvents: "none",
+                  }}
+                />
+              )}
+            </div>
+            {isLong && (
+              <button
+                type="button"
+                data-testid={`chat-human-expand-toggle-${msg.id}`}
+                aria-expanded={expanded}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setExpanded((v) => !v);
+                }}
+                style={{
+                  marginTop: "4px",
+                  padding: "4px 0 0",
+                  border: "none",
+                  background: "transparent",
+                  color: "var(--action-primary)",
+                  fontSize: "11.5px",
+                  fontWeight: WEIGHT_SEMIBOLD,
+                  cursor: "pointer",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "4px",
+                }}
+              >
+                <span>{toggleLabel}</span>
+                <BrandIcon name={expanded ? "chevron-up" : "chevron-down"} size={11} color="currentColor" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {!showBubble && (
+        <div style={{ display: "flex", alignItems: "center", gap: "2px" }}>
+          <BookmarkMessageButton msgId={msg.id} isBookmarked={isBookmarked} onToggleBookmark={onToggleBookmark} />
+          <ForkFromTurnButton msg={msg} onForkFromMessage={onForkFromMessage} />
+          {onRecallMessage && (
+            <button
+              type="button"
+              data-testid={`chat-human-actions-trigger-${msg.id}`}
+              onClick={() => setShowHumanActions((v) => !v)}
+              aria-label={t("chat.recallPrompt", "Thu hồi để sửa")}
+              style={{
+                width: "20px", height: "20px", padding: 0, borderRadius: "var(--radius-xs)",
+                border: "1px solid transparent", background: "transparent", color: "var(--text-muted)",
+                display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer",
+              }}
+            >
+              <BrandIcon name="more-horizontal" size={11} color="currentColor" />
+            </button>
+          )}
+        </div>
+      )}
+      {showHumanActions && (
+        <HumanBubbleActionStrip msg={msg} onRecallMessage={onRecallMessage} onAfterRecall={() => setShowHumanActions(false)} />
+      )}
+      <span data-testid={`chat-msg-time-${msg.id}`} style={{ fontFamily: "var(--font-mono)", fontSize: "10px", color: "var(--text-muted)", paddingRight: "2px" }}>
+        {displayTime}
+      </span>
+      {msg.vaultReceipt && <VaultReceiptCard receipt={msg.vaultReceipt} onReplace={onReplaceVaultReceipt} onRevoke={onRevokeVaultReceipt} />}
+    </div>
+  );
+};
+
 export const ChatStreamItem: React.FC<{
   msg: ChatMessage;
   isBookmarked?: boolean;
@@ -400,45 +631,21 @@ export const ChatStreamItem: React.FC<{
   onRevokeVaultReceipt,
 }) => {
   const { t, locale } = useTranslation();
-  const [showHumanActions, setShowHumanActions] = React.useState(false);
   const displayTime = formatRelativeChatTime(msg.createdAtMs, msg.timestamp, locale, t);
   const bookmarkStyle = buildMessageBookmarkStyle(isBookmarked, isBookmarkHighlighted);
   if (msg.sender === "human") {
     return (
-      <div
-        data-chat-msg-id={msg.id}
-        data-bookmarked={isBookmarked ? "true" : undefined}
-        style={{ alignSelf: "flex-end", maxWidth: "86%", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px", padding: "2px 4px", ...bookmarkStyle }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: "2px" }}>
-          <BookmarkMessageButton msgId={msg.id} isBookmarked={isBookmarked} onToggleBookmark={onToggleBookmark} />
-          <ForkFromTurnButton msg={msg} onForkFromMessage={onForkFromMessage} />
-          <div
-            role="button"
-            tabIndex={0}
-            aria-expanded={showHumanActions}
-            onClick={() => setShowHumanActions((v) => !v)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                setShowHumanActions((v) => !v);
-              }
-            }}
-            className="chat-human-bubble"
-            data-testid="chat-human-bubble"
-            style={{ backgroundColor: "var(--human-soft)", color: "var(--text-primary)", border: "1px solid var(--human-border)", padding: "8px 12px", borderRadius: "12px 12px 2px 12px", fontSize: "12.5px", lineHeight: "1.5", whiteSpace: "pre-wrap", wordBreak: "break-word", cursor: "pointer" }}
-          >
-            {msg.text}
-          </div>
-        </div>
-        {showHumanActions && (
-          <HumanBubbleActionStrip msg={msg} onRecallMessage={onRecallMessage} onAfterRecall={() => setShowHumanActions(false)} />
-        )}
-        <span data-testid={`chat-msg-time-${msg.id}`} style={{ fontFamily: "var(--font-mono)", fontSize: "10px", color: "var(--text-muted)", paddingRight: "2px" }}>
-          {displayTime}
-        </span>
-        {msg.vaultReceipt && <VaultReceiptCard receipt={msg.vaultReceipt} onReplace={onReplaceVaultReceipt} onRevoke={onRevokeVaultReceipt} />}
-      </div>
+      <HumanMessageItem
+        msg={msg}
+        displayTime={displayTime}
+        isBookmarked={isBookmarked}
+        bookmarkStyle={bookmarkStyle}
+        onToggleBookmark={onToggleBookmark}
+        onRecallMessage={onRecallMessage}
+        onForkFromMessage={onForkFromMessage}
+        onReplaceVaultReceipt={onReplaceVaultReceipt}
+        onRevokeVaultReceipt={onRevokeVaultReceipt}
+      />
     );
   }
   return (

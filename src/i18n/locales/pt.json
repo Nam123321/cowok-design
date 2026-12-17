@@ -260,7 +260,11 @@
     "queueSendTooltip": "Enfileirar envio (Enter)",
     "queueEditBtn": "Editar",
     "queueRunNowBtn": "Parar e executar agora",
-    "queueRemoveBtn": "Remover da fila"
+    "queueRemoveBtn": "Remover da fila",
+    "seeMore": "Ver mais",
+    "seeLess": "Ver menos",
+    "toolSyncDrawerTitle": "Detalhes da sincronização ({{n}} etapas)",
+    "toolSyncFriendlyLead": "Concluí a verificação e a sincronização do espaço de trabalho deste projeto."
   },
   "canvas": {
     "userflowLens": "Fluxo de usuário",

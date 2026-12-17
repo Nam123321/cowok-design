@@ -3,14 +3,19 @@ import { BrandIcon } from "@/components/ui/BrandIcon";
 import { useTranslation } from "@/hooks/useTranslation";
 
 interface ProseSegment {
-  kind: "prose" | "code" | "tech-section";
+  kind: "prose" | "code" | "tech-section" | "tool-sync";
   title?: string;
   lang?: string;
   body: string;
+  stepCount?: number;
 }
 
 const TECH_HEADING_RE =
   /^(?:#{1,4}\s*)(.*?(?:chi tiết kỹ thuật|technical|tokens|design tokens|schema|json|css|spec|telemetry|audit|contract|mắt xích).*)$/i;
+const RAW_TOOL_DUMP_BULLET_RE =
+  /^[-*•]\s+\*{0,2}(?:cowok|de)[_-][a-z0-9_-]+\*{0,2}\s*:\s*(?:\{|\[)/i;
+const LEGACY_TOOL_DUMP_LEAD_RE =
+  /^Tôi đã thực thi đồng bộ công cụ workspace cho dự án:\s*$/i;
 
 function formatByteSize(raw: string): string {
   const bytes = new Blob([raw]).size;
@@ -26,7 +31,10 @@ function normalizeInlineListBreaks(text: string): string {
     .replace(/([.!?:)”"'])\s+([-•]\s+\*\*)/g, "$1\n$2");
 }
 
-function splitTechnicalSections(rawProse: string): ProseSegment[] {
+function splitTechnicalSections(
+  rawProse: string,
+  toolSyncLeadReplacement: string
+): ProseSegment[] {
   const lines = rawProse.split("\n");
   const out: ProseSegment[] = [];
   let buf: string[] = [];
@@ -39,7 +47,51 @@ function splitTechnicalSections(rawProse: string): ProseSegment[] {
   };
 
   while (i < lines.length) {
-    const match = lines[i].trim().match(TECH_HEADING_RE);
+    const trimmed = lines[i].trim();
+    if (RAW_TOOL_DUMP_BULLET_RE.test(trimmed)) {
+      if (buf.length > 0 && LEGACY_TOOL_DUMP_LEAD_RE.test(buf[buf.length - 1].trim())) {
+        buf[buf.length - 1] = toolSyncLeadReplacement;
+      }
+      flushProse();
+      const dumpLines: string[] = [];
+      let stepCount = 0;
+      let braceDepth = 0;
+      while (i < lines.length) {
+        const cur = lines[i].trim();
+        if (RAW_TOOL_DUMP_BULLET_RE.test(cur)) {
+          stepCount += 1;
+          dumpLines.push(lines[i]);
+          for (const ch of cur) {
+            if (ch === "{" || ch === "[") braceDepth += 1;
+            else if ((ch === "}" || ch === "]") && braceDepth > 0) braceDepth -= 1;
+          }
+          i += 1;
+          continue;
+        }
+        if (braceDepth > 0 && cur !== "") {
+          dumpLines.push(lines[i]);
+          for (const ch of cur) {
+            if (ch === "{" || ch === "[") braceDepth += 1;
+            else if ((ch === "}" || ch === "]") && braceDepth > 0) braceDepth -= 1;
+          }
+          i += 1;
+          continue;
+        }
+        if (cur === "" && i + 1 < lines.length && RAW_TOOL_DUMP_BULLET_RE.test(lines[i + 1].trim())) {
+          i += 1;
+          continue;
+        }
+        break;
+      }
+      out.push({
+        kind: "tool-sync",
+        stepCount: Math.max(1, stepCount),
+        body: dumpLines.join("\n"),
+      });
+      continue;
+    }
+
+    const match = trimmed.match(TECH_HEADING_RE);
     if (match) {
       const headingText = match[1].trim();
       const secLines: string[] = [];
@@ -63,7 +115,7 @@ function splitTechnicalSections(rawProse: string): ProseSegment[] {
   return out;
 }
 
-function parseProseSegments(rawText: string): ProseSegment[] {
+function parseProseSegments(rawText: string, toolSyncLeadReplacement: string): ProseSegment[] {
   const fenceRe = /```([A-Za-z0-9_-]*)\n?([\s\S]*?)```/g;
   const segments: ProseSegment[] = [];
   let lastIndex = 0;
@@ -72,7 +124,7 @@ function parseProseSegments(rawText: string): ProseSegment[] {
   while ((match = fenceRe.exec(rawText)) !== null) {
     if (match.index > lastIndex) {
       const slice = rawText.slice(lastIndex, match.index).trim();
-      if (slice) segments.push(...splitTechnicalSections(slice));
+      if (slice) segments.push(...splitTechnicalSections(slice, toolSyncLeadReplacement));
     }
     const lang = (match[1] || "code").toLowerCase();
     const codeBody = (match[2] || "").trim();
@@ -92,7 +144,7 @@ function parseProseSegments(rawText: string): ProseSegment[] {
       const unclosedMatch = tail.match(/(?:^|\n)```([A-Za-z0-9_-]*)\n([\s\S]+)$/);
       if (unclosedMatch && unclosedMatch.index !== undefined) {
         const beforeCode = tail.slice(0, unclosedMatch.index).trim();
-        if (beforeCode) segments.push(...splitTechnicalSections(beforeCode));
+        if (beforeCode) segments.push(...splitTechnicalSections(beforeCode, toolSyncLeadReplacement));
         const lang = (unclosedMatch[1] || "code").toLowerCase();
         const codeBody = (unclosedMatch[2] || "").trim();
         if (codeBody) {
@@ -103,7 +155,7 @@ function parseProseSegments(rawText: string): ProseSegment[] {
           segments.push({ kind: "code", lang, title, body: codeBody });
         }
       } else {
-        segments.push(...splitTechnicalSections(tail));
+        segments.push(...splitTechnicalSections(tail, toolSyncLeadReplacement));
       }
     }
   }
@@ -242,6 +294,13 @@ const CollapsibleTechDrawer: React.FC<{
   const actionLabel = expanded
     ? t("chat.collapseTechDetails", "Thu gọn")
     : t("chat.expandTechDetails", "Xem chi tiết");
+  const resolvedTitle =
+    segment.kind === "tool-sync"
+      ? t("chat.toolSyncDrawerTitle", "Chi tiết đồng bộ workspace ({{n}} bước)").replace(
+          "{{n}}",
+          String(segment.stepCount ?? 1)
+        )
+      : segment.title || t("chat.techDetailsTitle", "Chi tiết kỹ thuật");
 
   const handleCopy = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -286,7 +345,7 @@ const CollapsibleTechDrawer: React.FC<{
         <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
           <BrandIcon name="code" size={12} color="var(--action-primary)" />
           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-primary)" }}>
-            {segment.title || t("chat.techDetailsTitle", "Chi tiết kỹ thuật")}
+            {resolvedTitle}
           </span>
         </span>
         <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexShrink: 0, fontSize: "11px", color: "var(--action-primary)" }}>
@@ -307,7 +366,7 @@ const CollapsibleTechDrawer: React.FC<{
             padding: "8px 10px",
           }}
         >
-          {segment.kind === "code" ? (
+          {segment.kind === "code" || segment.kind === "tool-sync" ? (
             <>
               <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: "6px" }}>
                 <button
@@ -354,7 +413,12 @@ const CollapsibleTechDrawer: React.FC<{
 };
 
 export const ChatMessageProse: React.FC<{ text: string }> = ({ text }) => {
-  const segments = React.useMemo(() => parseProseSegments(text), [text]);
+  const { t } = useTranslation();
+  const toolSyncLead = t(
+    "chat.toolSyncFriendlyLead",
+    "Tôi đã hoàn tất kiểm tra và đồng bộ dữ liệu không gian làm việc cho dự án."
+  );
+  const segments = React.useMemo(() => parseProseSegments(text, toolSyncLead), [text, toolSyncLead]);
   return (
     <div data-testid="chat-message-prose">
       {segments.map((seg, idx) =>

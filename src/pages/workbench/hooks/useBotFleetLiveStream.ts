@@ -5,6 +5,29 @@ import { apiBotFleet, type BotFleetLiveEvent } from "@/api/bot-fleet";
 import { sanitizeBotFleetSessionId } from "@/features/flow/utils/agent-chat-actions";
 import type { LiveStreamState, LiveTraceStep } from "../components/ChatLiveActivityBlock";
 
+const TOOL_FRIENDLY_LABELS: Record<string, string> = {
+  cowok_project_context: "Đang đọc ngữ cảnh dự án...",
+  cowok_userflow_graph: "Đang đồng bộ luồng người dùng...",
+  cowok_screen_studio: "Đang cập nhật giao diện màn hình...",
+  cowok_spec_store: "Đang cập nhật đặc tả dự án...",
+  cowok_brand_tokens: "Đang đồng bộ hệ thống màu & nhận diện...",
+  cowok_design_systems: "Đang tra cứu thư viện Design System...",
+};
+
+function humanizeLiveFocusText(rawFocus?: string, toolName?: string): string | undefined {
+  if (toolName && TOOL_FRIENDLY_LABELS[toolName]) {
+    return TOOL_FRIENDLY_LABELS[toolName];
+  }
+  const trimmed = (rawFocus || "").trim();
+  if (!trimmed) return undefined;
+  const rawMatch = /(cowok_[a-z0-9_]+|de-[a-z0-9-]+)/i.exec(trimmed);
+  if (rawMatch) {
+    const mapped = TOOL_FRIENDLY_LABELS[rawMatch[1].toLowerCase()];
+    return mapped || "Đang đồng bộ dữ liệu thiết kế...";
+  }
+  return trimmed;
+}
+
 function mergeUniqueSkills(prev: string[], incoming?: string[]): string[] {
   if (!incoming || incoming.length === 0) return prev;
   const next = new Set(prev);
@@ -53,7 +76,7 @@ export function reduceBotFleetStreamEvent(
       return {
         active: true,
         startedAtMs: prev.startedAtMs || ev.timestampMs || Date.now(),
-        focusText: ev.focus || prev.focusText,
+        focusText: humanizeLiveFocusText(ev.focus, ev.toolName) || prev.focusText,
         activatedSkills,
         steps: [],
         streamingText: "",
@@ -61,19 +84,20 @@ export function reduceBotFleetStreamEvent(
     case "focus.updated":
       return {
         ...prev,
-        focusText: ev.focus || prev.focusText,
+        focusText: humanizeLiveFocusText(ev.focus, ev.toolName) || prev.focusText,
         activatedSkills,
       };
     case "step.tool_start": {
+      const cleanSummary = humanizeLiveFocusText(ev.summary, ev.toolName) || ev.summary || "Đang xử lý...";
       const nextStep: LiveTraceStep = {
         id: `${ev.executionId}-${ev.toolName || "tool"}-${ev.timestampMs}-${prev.steps.length}`,
         toolName: ev.toolName,
-        summary: ev.summary || ev.toolName || "",
+        summary: cleanSummary,
         status: "running",
       };
       return {
         ...prev,
-        focusText: ev.focus || ev.summary || prev.focusText,
+        focusText: humanizeLiveFocusText(ev.focus || ev.summary, ev.toolName) || prev.focusText,
         activatedSkills,
         steps: [...prev.steps, nextStep],
       };
@@ -81,7 +105,7 @@ export function reduceBotFleetStreamEvent(
     case "step.tool_end":
       return {
         ...prev,
-        focusText: ev.focus || prev.focusText,
+        focusText: humanizeLiveFocusText(ev.focus, ev.toolName) || prev.focusText,
         activatedSkills,
         steps: updateStepsOnToolEnd(prev.steps, ev),
       };

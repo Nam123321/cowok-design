@@ -260,7 +260,11 @@
     "queueSendTooltip": "다음 턴 대기열에 추가 (Enter)",
     "queueEditBtn": "편집",
     "queueRunNowBtn": "중지 후 바로 실행",
-    "queueRemoveBtn": "대기열에서 제거"
+    "queueRemoveBtn": "대기열에서 제거",
+    "seeMore": "더 보기",
+    "seeLess": "접기",
+    "toolSyncDrawerTitle": "워크스페이스 동기화 세부 정보({{n}}단계)",
+    "toolSyncFriendlyLead": "이 프로젝트의 워크스페이스 컨텍스트 확인 및 동기화를 완료했습니다."
   },
   "canvas": {
     "userflowLens": "사용자 흐름",

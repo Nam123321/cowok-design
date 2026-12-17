@@ -260,7 +260,11 @@
     "queueSendTooltip": "Poner en cola (Enter)",
     "queueEditBtn": "Editar",
     "queueRunNowBtn": "Detener y ejecutar",
-    "queueRemoveBtn": "Quitar de la cola"
+    "queueRemoveBtn": "Quitar de la cola",
+    "seeMore": "Ver más",
+    "seeLess": "Ver menos",
+    "toolSyncDrawerTitle": "Detalles de sincronización ({{n}} pasos)",
+    "toolSyncFriendlyLead": "He completado la revisión y sincronización del espacio de trabajo de este proyecto."
   },
   "canvas": {
     "userflowLens": "Flujo de usuario",

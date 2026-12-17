@@ -2048,32 +2048,85 @@ fn is_unclosed_html_fence(raw: &str) -> bool {
     !rest.contains("</html>") || !rest.contains("```")
 }
 
+fn strip_fenced_tool_call_blocks(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(idx) = rest.find("```tool_call") {
+        out.push_str(&rest[..idx]);
+        let after_start = &rest[idx + "```tool_call".len()..];
+        if let Some(end_idx) = after_start.find("```") {
+            rest = &after_start[end_idx + 3..];
+        } else {
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_string()
+}
+
+fn summarize_react_step_for_user(tool_name: &str, raw_summary: &str) -> Option<String> {
+    let trimmed = raw_summary.trim();
+    if trimmed.starts_with('{') {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            if val.get("code").and_then(|c| c.as_str()).is_some() {
+                return None;
+            }
+            if tool_name == "cowok_project_context" {
+                let count = val.get("nodeCount").and_then(|n| n.as_u64()).unwrap_or(0);
+                return Some(if count > 0 {
+                    format!("Đã đọc ngữ cảnh dự án ({count} màn hình trong luồng hiện tại).")
+                } else {
+                    "Đã đọc ngữ cảnh và cấu hình hiện tại của dự án.".to_string()
+                });
+            }
+        } else if trimmed.contains("\"code\"") {
+            return None;
+        }
+    }
+    let label = match tool_name {
+        "cowok_project_context" => "Đã đọc ngữ cảnh và cấu hình hiện tại của dự án.",
+        "cowok_userflow_graph" => "Đã cập nhật sơ đồ luồng người dùng.",
+        "cowok_screen_studio" => "Đã cập nhật bản xem trước màn hình trên Canvas.",
+        "cowok_spec_store" | "cowok_brand_tokens" | "cowok_design_systems" => {
+            "Đã cập nhật đặc tả và hệ thống thiết kế dự án."
+        }
+        _ => "Đã đồng bộ dữ liệu thiết kế trong không gian làm việc.",
+    };
+    Some(label.to_string())
+}
+
 fn sanitize_raw_tool_call_only_reply(raw: &str, react_trace: &[ReactTraceStep]) -> String {
     let trimmed = raw.trim();
-    if !trimmed.starts_with("```tool_call") {
+    let stripped = strip_fenced_tool_call_blocks(trimmed);
+    if !stripped.is_empty() && !stripped.starts_with('{') && !stripped.starts_with('[') {
+        return stripped;
+    }
+    if !trimmed.starts_with("```tool_call")
+        && !trimmed.starts_with('{')
+        && !trimmed.starts_with('[')
+    {
         return raw.to_string();
     }
-    let steps_note = react_trace
-        .iter()
-        .filter(|s| {
-            s.phase == "observation"
-                && s.tool_name.as_deref() != Some("get_app_state+read_hidden_specs")
-        })
-        .map(|s| {
-            format!(
-                "- **{}**: {}",
-                s.tool_name.as_deref().unwrap_or("tool"),
-                s.summary.chars().take(160).collect::<String>()
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    if steps_note.is_empty() {
-        "Tôi đã hoàn tất phân tích ngữ cảnh dự án. Hãy cho tôi biết bạn muốn đi sâu vào luồng màn hình hay phong cách thiết kế nào tiếp theo nhé.".to_string()
+    let mut seen = std::collections::HashSet::new();
+    let mut friendly_lines = Vec::new();
+    for s in react_trace.iter().filter(|s| {
+        s.phase == "observation"
+            && s.tool_name.as_deref() != Some("get_app_state+read_hidden_specs")
+    }) {
+        let tool = s.tool_name.as_deref().unwrap_or("workspace");
+        if let Some(line) = summarize_react_step_for_user(tool, &s.summary) {
+            if seen.insert(line.clone()) {
+                friendly_lines.push(format!("- {line}"));
+            }
+        }
+    }
+    if friendly_lines.is_empty() {
+        "Tôi đã hoàn tất kiểm tra và đồng bộ ngữ cảnh dự án. Hãy cho tôi biết bạn muốn đi sâu vào luồng màn hình hay tinh chỉnh giao diện nào tiếp theo nhé.".to_string()
     } else {
         format!(
-            "Tôi đã thực thi đồng bộ công cụ workspace cho dự án:\n{}\n\nHãy cho tôi biết bước tiếp theo bạn muốn triển khai chi tiết nhé.",
-            steps_note
+            "Tôi đã hoàn tất cập nhật không gian thiết kế cho dự án:\n{}\n\nHãy cho tôi biết bước tiếp theo bạn muốn triển khai nhé.",
+            friendly_lines.join("\n")
         )
     }
 }
@@ -4248,6 +4301,65 @@ mod t7_and_cooldown_tests {
             excerpt.ends_with('.'),
             "should truncate cleanly at line boundary: tail={:?}",
             &excerpt[excerpt.len().saturating_sub(40)..]
+        );
+    }
+
+    #[test]
+    fn sanitize_raw_tool_call_only_reply_never_leaks_json_or_snake_case_tool_names() {
+        let trace = vec![
+            ReactTraceStep {
+                step: 1,
+                phase: "observation".to_string(),
+                tool_name: Some("cowok_project_context".to_string()),
+                summary: r#"{"nodeCount":117,"projectId":"1564be97-175c-40e6-b08d-9cf606dc9d51","resolvedProject":{"brandIdentityExcerpt":"..."}}"#.to_string(),
+                duration_ms: 12,
+            },
+            ReactTraceStep {
+                step: 2,
+                phase: "observation".to_string(),
+                tool_name: Some("cowok_userflow_graph".to_string()),
+                summary: r#"{"code":"INVALID_PORTAL_KEY","message":"Invalid portalKey '[REDACTED]'","recoveryHint":"Call cowok_..."}"#.to_string(),
+                duration_ms: 8,
+            },
+            ReactTraceStep {
+                step: 3,
+                phase: "observation".to_string(),
+                tool_name: Some("cowok_screen_studio".to_string()),
+                summary: r#"{"resolvedProject":{"id":"1564be97"},"screens":[{"byteSize":4866}]}"#.to_string(),
+                duration_ms: 18,
+            },
+            ReactTraceStep {
+                step: 4,
+                phase: "observation".to_string(),
+                tool_name: Some("cowok_userflow_graph".to_string()),
+                summary: r#"{"code":"OWNERSHIP_OR_PORTAL_CONFLICT","message":"Node id '92da15ce' already belongs to another tenant"}"#.to_string(),
+                duration_ms: 9,
+            },
+        ];
+
+        let raw_only = "```tool_call\n{\"tool\":\"cowok_screen_studio\",\"args\":{}}\n```";
+        let sanitized = sanitize_raw_tool_call_only_reply(raw_only, &trace);
+        for forbidden in [
+            "{\"nodeCount",
+            "projectId",
+            "INVALID_PORTAL_KEY",
+            "OWNERSHIP_OR_PORTAL_CONFLICT",
+            "cowok_project_context",
+            "cowok_userflow_graph",
+            "cowok_screen_studio",
+        ] {
+            assert!(
+                !sanitized.contains(forbidden),
+                "reply must not expose raw JSON/tool symbol '{forbidden}': {sanitized}"
+            );
+        }
+        assert!(sanitized.contains("117 màn hình"));
+        assert!(sanitized.contains("Canvas"));
+
+        let mixed = "```tool_call\n{\"tool\":\"cowok_userflow_graph\"}\n```\nĐã cập nhật xong 3 cổng cho ứng dụng của bạn.";
+        assert_eq!(
+            sanitize_raw_tool_call_only_reply(mixed, &trace),
+            "Đã cập nhật xong 3 cổng cho ứng dụng của bạn."
         );
     }
 }

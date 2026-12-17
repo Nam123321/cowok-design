@@ -260,7 +260,11 @@
     "queueSendTooltip": "Xếp hàng gửi tiếp (Enter)",
     "queueEditBtn": "Chỉnh sửa",
     "queueRunNowBtn": "Dừng & chạy ngay",
-    "queueRemoveBtn": "Xóa khỏi hàng đợi"
+    "queueRemoveBtn": "Xóa khỏi hàng đợi",
+    "seeMore": "Xem thêm",
+    "seeLess": "Thu gọn",
+    "toolSyncDrawerTitle": "Chi tiết đồng bộ workspace ({{n}} bước)",
+    "toolSyncFriendlyLead": "Tôi đã hoàn tất kiểm tra và đồng bộ dữ liệu không gian làm việc cho dự án."
   },
   "canvas": {
     "userflowLens": "Luồng người dùng",

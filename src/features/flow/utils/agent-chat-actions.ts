@@ -414,13 +414,21 @@ export function composePromptWithAttachments(
 ): { displayMessage: string; compiledPrompt: string } {
   const trimmed = inputValue.trim();
   const chipsSummary = attachmentChips.join(", ");
-  const snippetBlocks = attachmentChips
+  const chipSet = new Set(attachmentChips);
+  const chipSnippetBlocks = attachmentChips
     .map((chip) => {
       const snip = attachmentSnippets?.[chip];
       if (!snip || snip.startsWith("__COWOK_IMAGE_DATA_URL__:")) return "";
       return `${chip}\n${snip}`;
     })
     .filter(Boolean);
+  const inlineQuoteBlocks = Object.entries(attachmentSnippets ?? {})
+    .filter(([key, snip]) => {
+      if (!key.startsWith("@[Quote:") || chipSet.has(key)) return false;
+      return Boolean(snip && trimmed.includes(key));
+    })
+    .map(([key, snip]) => `${key}\n${snip}`);
+  const snippetBlocks = [...chipSnippetBlocks, ...inlineQuoteBlocks];
   const displayMessage = joinPromptParts(trimmed, chipsSummary, "\n", fallbackText || "");
   const attachmentPayload = snippetBlocks.length > 0 ? snippetBlocks.join("\n\n") : chipsSummary;
   const compiledPrompt = joinPromptParts(trimmed, attachmentPayload, "\n\n", fallbackText || "");

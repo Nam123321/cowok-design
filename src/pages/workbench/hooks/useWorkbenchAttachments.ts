@@ -1,13 +1,12 @@
 // @story 04.1, 04.3, 04.5
 // @implements AC-03 (3-Way Contextual Feedback & Attachment Tray)
 import { useState, useCallback, useEffect } from "react";
+import { formatShortInlineQuoteToken } from "../../../components/workbench/composer-list-helper";
 import { StructuredCommentEnvelopeSchema } from "../../../lib/validations/element-comment";
 import { MIN_SELECTION_LENGTH } from "../constants";
 
 import { DEFAULT_FLOW_PROJECT_ID } from "../constants";
 
-const MAX_QUOTE_LEN = 90;
-const QUOTE_SLICE_LEN = 87;
 const MAX_COMMENT_CHIP_LEN = 42;
 const COMMENT_CHIP_SLICE_LEN = 39;
 const TOOLTIP_RIGHT_MARGIN = 140;
@@ -162,11 +161,19 @@ export function useWorkbenchAttachments(projectId?: string, sessionId?: string) 
   const handleAddQuoteChip = useCallback((rawText: string) => {
     const trimmed = rawText.trim();
     if (!trimmed) return;
-    const truncated = trimmed.length > MAX_QUOTE_LEN ? `${trimmed.slice(0, QUOTE_SLICE_LEN)}...` : trimmed;
-    const chip = `@[Quote: "${truncated}"]`;
-    setAttachmentChips((prev) => (prev.includes(chip) ? prev : [...prev, chip]));
+    const shortToken = formatShortInlineQuoteToken(trimmed);
+    if (!shortToken) return;
+    setAttachmentSnippets((prev) => ({ ...prev, [shortToken]: trimmed }));
     setQuoteTooltip(null);
-  }, [setAttachmentChips]);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("cowok:ensure-chat-open"));
+      window.dispatchEvent(
+        new CustomEvent("cowok:insert-composer-token", {
+          detail: { token: shortToken, fullText: trimmed, kind: "quote" },
+        })
+      );
+    }
+  }, [setAttachmentSnippets]);
 
   const handleAddFileChips = useCallback((fileNames: string[], snippetsByName?: Record<string, string>) => {
     const cleanNames = fileNames.map((n) => n.trim()).filter(Boolean);

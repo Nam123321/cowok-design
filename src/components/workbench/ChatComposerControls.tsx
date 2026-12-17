@@ -15,6 +15,7 @@ import {
   dispatchOpenCanvasFileTab,
   resolveCanvasTabParamsForFile,
 } from "@/features/flow/utils/open-canvas-file";
+import { handleComposerListKeyDown, insertTokenAtSelection } from "./composer-list-helper";
 
 export const COMPOSER_MIN_HEIGHT_PX = 22;
 const COMPOSER_MAX_HEIGHT_PX = 168;
@@ -41,13 +42,74 @@ const TEXTAREA_STYLE: React.CSSProperties = {
   boxSizing: "border-box",
 };
 
+let sharedMirrorTextarea: HTMLTextAreaElement | null = null;
+
+function getOrCreateMeasureMirror(): HTMLTextAreaElement | null {
+  if (typeof document === "undefined" || !document.body) return null;
+  if (sharedMirrorTextarea && sharedMirrorTextarea.isConnected) return sharedMirrorTextarea;
+  const mirror = document.createElement("textarea");
+  mirror.setAttribute("aria-hidden", "true");
+  mirror.tabIndex = -1;
+  mirror.readOnly = true;
+  Object.assign(mirror.style, {
+    position: "fixed",
+    top: "-9999px",
+    left: "-9999px",
+    visibility: "hidden",
+    pointerEvents: "none",
+    overflow: "hidden",
+    height: "0px",
+    minHeight: "0px",
+    maxHeight: "none",
+    border: "none",
+    resize: "none",
+    margin: "0",
+  });
+  document.body.appendChild(mirror);
+  sharedMirrorTextarea = mirror;
+  return mirror;
+}
+
+function measureTextareaContentHeight(el: HTMLTextAreaElement): number {
+  if (el.clientWidth <= 0) {
+    return el.scrollHeight;
+  }
+  const mirror = getOrCreateMeasureMirror();
+  if (!mirror) return el.scrollHeight;
+  const cs = window.getComputedStyle(el);
+  mirror.style.width = `${el.clientWidth}px`;
+  mirror.style.fontFamily = cs.fontFamily;
+  mirror.style.fontSize = cs.fontSize;
+  mirror.style.fontWeight = cs.fontWeight;
+  mirror.style.lineHeight = cs.lineHeight;
+  mirror.style.letterSpacing = cs.letterSpacing;
+  mirror.style.padding = cs.padding;
+  mirror.style.boxSizing = cs.boxSizing;
+  mirror.style.wordBreak = cs.wordBreak;
+  mirror.style.whiteSpace = cs.whiteSpace;
+  mirror.style.height = "0px";
+  mirror.value = el.value || " ";
+  return mirror.scrollHeight;
+}
+
 function syncTextareaHeight(el: HTMLTextAreaElement | null): void {
   if (!el) return;
-  el.style.height = "0px";
-  const measured = el.scrollHeight;
+  const measured = measureTextareaContentHeight(el);
   const clamped = Math.min(Math.max(measured, COMPOSER_MIN_HEIGHT_PX), COMPOSER_MAX_HEIGHT_PX);
-  el.style.height = `${clamped}px`;
-  el.style.overflowY = measured > COMPOSER_MAX_HEIGHT_PX ? "auto" : "hidden";
+  const nextHeight = `${clamped}px`;
+  const nextOverflowY = measured > COMPOSER_MAX_HEIGHT_PX ? "auto" : "hidden";
+  if (el.style.overflowY !== nextOverflowY) {
+    el.style.overflowY = nextOverflowY;
+  }
+  if (el.style.height !== nextHeight) {
+    const streamEl = el.closest(".workbench-chat-panel")?.querySelector<HTMLElement>(".chat-message-stream") ?? null;
+    const wasAtBottom = streamEl ? streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight <= 28 : false;
+    el.style.height = nextHeight;
+    if (wasAtBottom && streamEl) {
+      streamEl.dataset.programmaticScrollAt = String(Date.now());
+      streamEl.scrollTop = streamEl.scrollHeight;
+    }
+  }
 }
 
 function useAutoExpandTextarea(textareaRef: React.RefObject<HTMLTextAreaElement | null>, inputValue: string): void {
@@ -58,7 +120,14 @@ function useAutoExpandTextarea(textareaRef: React.RefObject<HTMLTextAreaElement 
   useEffect(() => {
     const el = textareaRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => syncTextareaHeight(el));
+    let lastWidth = Math.round(el.clientWidth);
+    const ro = new ResizeObserver(() => {
+      const nextWidth = Math.round(el.clientWidth);
+      if (nextWidth !== lastWidth) {
+        lastWidth = nextWidth;
+        syncTextareaHeight(el);
+      }
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, [textareaRef]);
@@ -404,7 +473,59 @@ export function ComposerTextareaField(opts: {
 }) {
   const { textareaRef, prefix, textareaTestId, inputValue, placeholder, isComposingRef, onInputChange, onPasteFiles, onSend } = opts;
   const inputFfId = prefix === "chat-composer" ? "chat-composer-input" : `${prefix}-input`;
+  const lastSelectionRef = useRef<{ start: number; end: number }>({
+    start: inputValue.length,
+    end: inputValue.length,
+  });
+  const pendingCaretRef = useRef<number | null>(null);
+  const inputValueRef = useRef(inputValue);
+  inputValueRef.current = inputValue;
+  const onInputChangeRef = useRef(onInputChange);
+  onInputChangeRef.current = onInputChange;
+
+  useLayoutEffect(() => {
+    const caret = pendingCaretRef.current;
+    const el = textareaRef.current;
+    if (caret !== null && el) {
+      pendingCaretRef.current = null;
+      el.focus();
+      el.setSelectionRange(caret, caret);
+    }
+  }, [inputValue, textareaRef]);
+
   useAutoExpandTextarea(textareaRef, inputValue);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onInsertToken = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ token?: string }>).detail;
+      const token = detail?.token?.trim();
+      if (!token) return;
+      const el = textareaRef.current;
+      const isFocusedElsewhere =
+        document.activeElement?.tagName === "TEXTAREA" && document.activeElement !== el;
+      if (isFocusedElsewhere || (prefix !== "chat-composer" && document.activeElement !== el)) {
+        return;
+      }
+      const current = inputValueRef.current;
+      const start = el && typeof el.selectionStart === "number" ? el.selectionStart : lastSelectionRef.current.start;
+      const end = el && typeof el.selectionEnd === "number" ? el.selectionEnd : lastSelectionRef.current.end;
+      const { nextValue, nextCaret } = insertTokenAtSelection(current, token, start, end);
+      lastSelectionRef.current = { start: nextCaret, end: nextCaret };
+      pendingCaretRef.current = nextCaret;
+      onInputChangeRef.current(nextValue);
+    };
+    window.addEventListener("cowok:insert-composer-token", onInsertToken);
+    return () => window.removeEventListener("cowok:insert-composer-token", onInsertToken);
+  }, [prefix, textareaRef]);
+
+  const recordSelection = (el: HTMLTextAreaElement) => {
+    lastSelectionRef.current = {
+      start: el.selectionStart ?? el.value.length,
+      end: el.selectionEnd ?? el.value.length,
+    };
+  };
+
   return (
     <textarea
       ref={textareaRef}
@@ -412,9 +533,18 @@ export function ComposerTextareaField(opts: {
       data-testid={textareaTestId ?? `${prefix}-textarea`}
       value={inputValue}
       onCompositionStart={() => { isComposingRef.current = true; }}
-      onCompositionEnd={(e) => { isComposingRef.current = false; syncTextareaHeight(e.currentTarget); }}
-      onInput={(e) => syncTextareaHeight(e.currentTarget)}
-      onChange={(e) => { onInputChange(e.target.value); syncTextareaHeight(e.currentTarget); }}
+      onCompositionEnd={(e) => {
+        isComposingRef.current = false;
+        recordSelection(e.currentTarget);
+        syncTextareaHeight(e.currentTarget);
+      }}
+      onSelect={(e) => recordSelection(e.currentTarget)}
+      onClick={(e) => recordSelection(e.currentTarget)}
+      onKeyUp={(e) => recordSelection(e.currentTarget)}
+      onChange={(e) => {
+        recordSelection(e.currentTarget);
+        onInputChange(e.target.value);
+      }}
       onPaste={(e) => {
         const files = Array.from(e.clipboardData?.files || []);
         if (files.length === 0) return;
@@ -422,8 +552,23 @@ export function ComposerTextareaField(opts: {
         onPasteFiles?.(files);
       }}
       onKeyDown={(e) => {
-        if (e.key !== "Enter" || e.shiftKey) return;
-        if (e.nativeEvent.isComposing || e.keyCode === IME_COMPOSITION_KEYCODE || isComposingRef.current || e.repeat) return;
+        if (e.nativeEvent.isComposing || e.keyCode === IME_COMPOSITION_KEYCODE || isComposingRef.current) return;
+        const el = e.currentTarget;
+        const listResult = handleComposerListKeyDown({
+          value: el.value,
+          selectionStart: el.selectionStart ?? el.value.length,
+          selectionEnd: el.selectionEnd ?? el.value.length,
+          key: e.key,
+          shiftKey: e.shiftKey,
+        });
+        if (listResult) {
+          e.preventDefault();
+          lastSelectionRef.current = { start: listResult.nextCaret, end: listResult.nextCaret };
+          pendingCaretRef.current = listResult.nextCaret;
+          onInputChange(listResult.nextValue);
+          return;
+        }
+        if (e.key !== "Enter" || e.shiftKey || e.repeat) return;
         e.preventDefault();
         onSend();
       }}

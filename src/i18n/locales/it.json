@@ -260,7 +260,11 @@
     "queueSendTooltip": "Metti in coda (Invio)",
     "queueEditBtn": "Modifica",
     "queueRunNowBtn": "Ferma ed esegui ora",
-    "queueRemoveBtn": "Rimuovi dalla coda"
+    "queueRemoveBtn": "Rimuovi dalla coda",
+    "seeMore": "Mostra di più",
+    "seeLess": "Mostra meno",
+    "toolSyncDrawerTitle": "Dettagli sincronizzazione ({{n}} passaggi)",
+    "toolSyncFriendlyLead": "Ho completato la verifica e la sincronizzazione dello spazio di lavoro per questo progetto."
   },
   "canvas": {
     "userflowLens": "Flusso utente",

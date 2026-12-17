@@ -173,6 +173,8 @@ const BookmarkPopoverList: React.FC<{
 };
 
 export interface ChatBookmarkDockProps {
+  visible?: boolean;
+  onInteractionChange?: (active: boolean) => void;
   showScrollBottom: boolean;
   onScrollToBottom: () => void;
   bookmarks?: readonly ChatBookmarkEntry[];
@@ -185,6 +187,8 @@ export interface ChatBookmarkDockProps {
 }
 
 export const ChatBookmarkDock: React.FC<ChatBookmarkDockProps> = ({
+  visible = true,
+  onInteractionChange,
   showScrollBottom,
   onScrollToBottom,
   bookmarks = [],
@@ -198,7 +202,12 @@ export const ChatBookmarkDock: React.FC<ChatBookmarkDockProps> = ({
   const { t, locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [isHovered, setIsHovered] = useState(false);
   const dockRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    onInteractionChange?.(isHovered || popoverOpen);
+  }, [isHovered, popoverOpen, onInteractionChange]);
 
   useEffect(() => {
     if (bookmarks.length === 0 && popoverOpen) setPopoverOpen(false);
@@ -220,7 +229,7 @@ export const ChatBookmarkDock: React.FC<ChatBookmarkDockProps> = ({
     };
   }, [popoverOpen]);
 
-  if (bookmarks.length === 0 && !showScrollBottom) return null;
+  if ((bookmarks.length === 0 && !showScrollBottom) || (!visible && !popoverOpen)) return null;
 
   const scrollLabel = t("chat.scrollToBottom", "Cuộn xuống cuối trang");
   const prevLabel = t("chat.bookmarkPrev", "Cuộn lên dấu trang trước");
@@ -232,7 +241,13 @@ export const ChatBookmarkDock: React.FC<ChatBookmarkDockProps> = ({
     : formatNumber(bookmarks.length);
 
   return (
-    <div ref={dockRef} data-testid="chat-floating-nav-dock" style={FLOATING_DOCK_ANCHOR_STYLE}>
+    <div
+      ref={dockRef}
+      data-testid="chat-floating-nav-dock"
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      style={FLOATING_DOCK_ANCHOR_STYLE}
+    >
       {popoverOpen && bookmarks.length > 0 && (
         <BookmarkPopoverList
           bookmarks={bookmarks}

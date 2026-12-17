@@ -260,7 +260,11 @@
     "queueSendTooltip": "Queue next turn (Enter)",
     "queueEditBtn": "Edit",
     "queueRunNowBtn": "Stop & run now",
-    "queueRemoveBtn": "Remove from queue"
+    "queueRemoveBtn": "Remove from queue",
+    "seeMore": "See more",
+    "seeLess": "See less",
+    "toolSyncDrawerTitle": "Workspace sync details ({{n}} steps)",
+    "toolSyncFriendlyLead": "I have completed checking and syncing the workspace context for this project."
   },
   "canvas": {
     "userflowLens": "Userflow",

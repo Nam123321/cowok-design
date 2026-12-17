@@ -113,6 +113,7 @@ const QuoteFloatingPill: React.FC<{ quoteTooltip: WorkbenchBodyLayoutProps["atta
   return (
     <div
       className="quote-floating-pill" data-testid="quote-floating-pill"
+      onMouseDown={(e) => e.preventDefault()}
       onClick={() => onQuote(quoteTooltip.text)}
       style={{ position: "fixed", left: `${quoteTooltip.x}px`, top: `${quoteTooltip.y}px`, zIndex: QUOTE_PILL_Z_INDEX, display: "flex", alignItems: "center", gap: "4px", padding: "4px 10px", borderRadius: "var(--radius-pill)", backgroundColor: "var(--bg-elevated)", border: "1px solid var(--action-primary)", boxShadow: "var(--shadow-lg)", color: "var(--text-primary)", fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD, cursor: "pointer", userSelect: "none" }}
     >

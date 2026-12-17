@@ -103,6 +103,8 @@ describe("Pilot UX & Dogfooding Regressions", () => {
         messagesEndRef={React.createRef<HTMLDivElement>()}
       />
     );
+    expect(screen.queryByTestId("chat-floating-nav-dock")).toBeNull();
+    fireEvent.scroll(screen.getByTestId("chat-message-stream"));
     const dock = screen.getByTestId("chat-floating-nav-dock");
     expect(dock.style.position).toBe("absolute");
     expect(dock.style.left).toBe("50%");

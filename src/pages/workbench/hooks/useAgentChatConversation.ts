@@ -233,6 +233,7 @@ function scrollChatStreamToBottom(
 ) {
   const streamEl = endEl?.closest?.(".chat-message-stream") as HTMLElement | null;
   if (!streamEl) return;
+  streamEl.dataset.programmaticScrollAt = String(Date.now());
   if (typeof streamEl.scrollTo === "function") {
     streamEl.scrollTo({ top: streamEl.scrollHeight, behavior });
   } else {
@@ -243,19 +244,23 @@ function scrollChatStreamToBottom(
 function useAutoScrollSessionMessages(
   sessionKey: string,
   messageCount: number,
+  isLiveActive: boolean,
   messagesEndRef: React.RefObject<HTMLDivElement | null>
 ) {
   const prevSessionRef = useRef<string>(sessionKey);
   const prevMessageCountRef = useRef<number>(messageCount);
+  const prevLiveActiveRef = useRef<boolean>(isLiveActive);
   useEffect(() => {
     const sessionChanged = prevSessionRef.current !== sessionKey;
     const messageAppended = messageCount > prevMessageCountRef.current;
+    const liveStarted = !prevLiveActiveRef.current && isLiveActive;
     prevSessionRef.current = sessionKey;
     prevMessageCountRef.current = messageCount;
-    if (sessionChanged || messageAppended) {
+    prevLiveActiveRef.current = isLiveActive;
+    if (sessionChanged || messageAppended || liveStarted) {
       scrollChatStreamToBottom(messagesEndRef.current, sessionChanged ? "auto" : "smooth");
     }
-  }, [messageCount, messagesEndRef, sessionKey]);
+  }, [isLiveActive, messageCount, messagesEndRef, sessionKey]);
 }
 
 function buildUserAddressPhrase(accountState: ReturnType<typeof useLocalAccount>["state"]): string {
@@ -281,7 +286,7 @@ export function useAgentChatConversation(opts: UseAgentChatConversationOpts) {
   const decision = useDecisionConfigController(opts.projectId, setChatVaultError, t);
   const liveStream = useBotFleetLiveStream({ isProcessing, projectId: opts.projectId, activeSessionId: opts.activeSessionId, onSteerInjectedRef });
 
-  useAutoScrollSessionMessages(sessionKey, messages.length, messagesEndRef);
+  useAutoScrollSessionMessages(sessionKey, messages.length, Boolean(liveStream?.active), messagesEndRef);
   useSessionVaultHydration(opts.activeSessionId, sessionKey, formatTime);
   useChatReceiptSubscription(opts.projectId, sessionKey, formatTime);
 

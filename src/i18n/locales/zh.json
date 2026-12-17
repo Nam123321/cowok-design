@@ -260,7 +260,11 @@
     "queueSendTooltip": "加入下一轮队列 (Enter)",
     "queueEditBtn": "编辑",
     "queueRunNowBtn": "停止并立即执行",
-    "queueRemoveBtn": "从队列移除"
+    "queueRemoveBtn": "从队列移除",
+    "seeMore": "查看更多",
+    "seeLess": "收起",
+    "toolSyncDrawerTitle": "工作区同步详情（{{n}} 步）",
+    "toolSyncFriendlyLead": "我已完成该项目工作区上下文的检查与同步。"
   },
   "canvas": {
     "userflowLens": "用户流程",
