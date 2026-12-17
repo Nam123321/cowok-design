@@ -429,6 +429,16 @@ pub(crate) fn validate_safe_external_url(raw: &str) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn set_ui_zoom(window: tauri::WebviewWindow, scale: f64) -> Result<(), String> {
+    let clamped = if scale.is_finite() {
+        scale.clamp(0.85, 1.35)
+    } else {
+        1.0
+    };
+    window.set_zoom(clamped).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     let safe_url = validate_safe_external_url(&url)?;
     open::that_detached(&safe_url).map_err(|err| format!("OPEN_EXTERNAL_URL_FAILED: {err}"))
@@ -644,6 +654,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_desktop_boot_status,
+            set_ui_zoom,
             pick_workspace_capability,
             pick_project_folder_native,
             open_external_url,

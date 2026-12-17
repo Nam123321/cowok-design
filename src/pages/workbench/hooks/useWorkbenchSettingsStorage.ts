@@ -19,6 +19,7 @@ import {
   WORKBENCH_SETTINGS_STORAGE_KEY,
 } from "../../../utils/workbench-settings-storage";
 import type { ThemeMode } from "../components/WorkbenchTopNav";
+import { applyAppFontSize } from "../../../lib/ui-scale";
 
 export { WORKBENCH_SETTINGS_STORAGE_KEY, loadPersistedSettings, savePersistedSettings };
 
@@ -34,8 +35,7 @@ function useDocumentThemeAndDensityEffect(
       document.documentElement.dataset.theme = themeMode;
       document.documentElement.dataset.density = uiDensity;
       document.documentElement.dataset.reduceMotion = String(reduceMotion);
-      document.documentElement.dataset.fontSize = currentFontSize;
-      document.documentElement.style.setProperty("--app-font-size", currentFontSize);
+      applyAppFontSize(currentFontSize);
     }
   }, [themeMode, uiDensity, reduceMotion, currentFontSize]);
 }

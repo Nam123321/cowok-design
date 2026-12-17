@@ -155,7 +155,7 @@ const AgentChatExpandedBody: React.FC<{
   const { t, sessionKey, bookmarks, queue, candidateInsight, activeHitlQuestion, conversationMessageCount, handleQueueSend, handlePasteBinaryFiles, onProposeCta } = useExpandedChatTurnState({ props, chat, learn });
 
   return (
-    <aside className="workbench-chat-panel" aria-label={t("chat.agentTitle", "cowok Agent")} style={{ width: `${props.width}px`, height: "100%", display: "flex", flexDirection: "column", backgroundColor: "var(--bg-canvas)", borderRight: "1px solid var(--border-subtle)", boxSizing: "border-box", flexShrink: 0, position: "relative", fontFamily: "var(--font-sans)" }}>
+    <aside className="workbench-chat-panel" aria-label={t("chat.agentTitle", "cowok Agent")} style={{ width: `${props.width}px`, height: "100%", minHeight: 0, overflow: "hidden", display: "flex", flexDirection: "column", backgroundColor: "var(--bg-canvas)", borderRight: "1px solid var(--border-subtle)", boxSizing: "border-box", flexShrink: 0, position: "relative", fontFamily: "var(--font-sans)" }}>
       <AgentChatHeader
         onToggleShorten={props.onToggleShorten}
         proposalControls={props.proposalControls}

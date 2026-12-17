@@ -40,7 +40,7 @@ const STREAM_WRAPPER_STYLE: React.CSSProperties = {
 };
 
 const STREAM_CONTAINER_STYLE: React.CSSProperties = {
-  flex: 1, overflowY: "auto", padding: "14px 14px", display: "flex", flexDirection: "column",
+  flex: 1, minHeight: 0, overflowY: "auto", padding: "14px 14px", display: "flex", flexDirection: "column",
   gap: "14px", backgroundColor: "var(--bg-canvas)", position: "relative",
 };
 

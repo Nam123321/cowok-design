@@ -317,7 +317,7 @@ export const SettingsWorkspacePage: React.FC<SettingsWorkspacePageProps> = (p) =
   const isMacOverlay = isMacTauriOverlay();
 
   return (
-    <div data-testid="settings-workspace-page" data-theme={ctx.currentTheme} className={`theme-${ctx.currentTheme}`} style={{ display: "flex", flexDirection: compact ? "column" : "row", width: "100%", height: "100%", backgroundColor: "var(--bg-canvas)", color: "var(--text-primary)", fontFamily: "var(--font-sans)", fontSize: ctx.currentFontSize, overflow: "hidden", position: "relative" }}>
+    <div data-testid="settings-workspace-page" data-theme={ctx.currentTheme} className={`theme-${ctx.currentTheme}`} style={{ display: "flex", flexDirection: compact ? "column" : "row", width: "100%", height: "100%", minHeight: 0, backgroundColor: "var(--bg-canvas)", color: "var(--text-primary)", fontFamily: "var(--font-sans)", fontSize: ctx.currentFontSize, overflow: "hidden", position: "relative" }}>
       {isMacOverlay && (
         <div
           data-tauri-drag-region=""
@@ -325,8 +325,8 @@ export const SettingsWorkspacePage: React.FC<SettingsWorkspacePageProps> = (p) =
         />
       )}
       {compact ? <SettingsMobileNavStrip selectedTab={effectiveTab} onSelect={handleSelectTab} onBack={handleBack} /> : <SettingsDesktopSidebar selectedTab={effectiveTab} onSelect={handleSelectTab} onBack={handleBack} isMacOverlay={isMacOverlay} />}
-      <main style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-        <div style={{ flex: 1, overflowY: "auto", overflowX: "hidden" }}>
+      <main style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+        <div style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden" }}>
           <div style={{ maxWidth: "860px", margin: "0 auto", padding: compact ? "16px" : "28px 36px", display: "flex", flexDirection: "column", gap: "18px", boxSizing: "border-box" }}>
             <SettingsPaneHeader meta={activeMeta} />
             {isStudioTab && <SettingsStudioPanes activeTab={effectiveTab as "agents" | "general" | "appearance" | "performance" | "automations"} projectId={ctx.projectId} currentTheme={ctx.currentTheme} onThemeChange={ctx.onThemeChange} currentLocale={ctx.currentLocale} onLocaleChange={ctx.onLocaleChange} currentFontSize={ctx.currentFontSize} onFontSizeChange={ctx.onFontSizeChange} uiDensity={ctx.uiDensity} onUiDensityChange={ctx.onUiDensityChange} performancePrefs={ctx.performancePrefs} onPerformancePrefsChange={ctx.onPerformancePrefsChange} reasoningEffort={ctx.reasoningEffort} onReasoningEffortChange={ctx.onReasoningEffortChange} defaultExportFormat={ctx.defaultExportFormat} onDefaultExportFormatChange={ctx.onDefaultExportFormatChange} dialogState={s} onSelectTab={handleSelectTab} />}

@@ -227,6 +227,19 @@ function useSessionMessagesState(
   return { messages, inputValue, setInputValue };
 }
 
+function scrollChatStreamToBottom(
+  endEl: HTMLDivElement | null,
+  behavior: ScrollBehavior
+) {
+  const streamEl = endEl?.closest?.(".chat-message-stream") as HTMLElement | null;
+  if (!streamEl) return;
+  if (typeof streamEl.scrollTo === "function") {
+    streamEl.scrollTo({ top: streamEl.scrollHeight, behavior });
+  } else {
+    streamEl.scrollTop = streamEl.scrollHeight;
+  }
+}
+
 function useAutoScrollSessionMessages(
   sessionKey: string,
   messageCount: number,
@@ -240,7 +253,7 @@ function useAutoScrollSessionMessages(
     prevSessionRef.current = sessionKey;
     prevMessageCountRef.current = messageCount;
     if (sessionChanged || messageAppended) {
-      messagesEndRef.current?.scrollIntoView?.({ behavior: sessionChanged ? "auto" : "smooth" });
+      scrollChatStreamToBottom(messagesEndRef.current, sessionChanged ? "auto" : "smooth");
     }
   }, [messageCount, messagesEndRef, sessionKey]);
 }
@@ -276,7 +289,7 @@ export function useAgentChatConversation(opts: UseAgentChatConversationOpts) {
     selectSdiClarificationVariant({ sessionKey, intentId, pid, variantId, formatTime, t });
   const handleScrollMessages = (e: React.UIEvent<HTMLDivElement>) =>
     setShowScrollBottom(e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight > SCROLL_BOTTOM_THRESHOLD_PX);
-  const scrollToBottom = () => { messagesEndRef.current?.scrollIntoView?.({ behavior: "smooth" }); setShowScrollBottom(false); };
+  const scrollToBottom = () => { scrollChatStreamToBottom(messagesEndRef.current, "smooth"); setShowScrollBottom(false); };
   const handleSend = () => {
     stoppedManuallyRef.current = false;
     dispatchConversationTurn({ sessionKey, inputValue, conv: opts, lastSendRef, clearInput: () => setInputValue(""), enterpriseLocalOnlyLock: decision.enterpriseLocalOnlyLock, setChatVaultError, activeAbortRef, setIsProcessing, coordinator, t, formatTime, formatNumber });

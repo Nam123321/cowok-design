@@ -294,7 +294,7 @@ const WorkbenchStageOverlays: React.FC<{
 );
 
 const STAGE_MAIN_STYLE: React.CSSProperties = {
-  flex: 1, minWidth: 0, height: "100%", display: "flex", flexDirection: "column", overflow: "hidden", position: "relative", backgroundColor: "var(--bg-canvas)",
+  flex: 1, minWidth: 0, minHeight: 0, height: "100%", display: "flex", flexDirection: "column", overflow: "hidden", position: "relative", backgroundColor: "var(--bg-canvas)",
 };
 
 function selectPreferredPrimaryNodeFallback(store: ReturnType<typeof createNewFlowWorkbenchStore>) {

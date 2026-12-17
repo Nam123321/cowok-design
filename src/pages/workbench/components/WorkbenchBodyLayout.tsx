@@ -131,7 +131,7 @@ export const WorkbenchBodyLayout: React.FC<WorkbenchBodyLayoutProps> = (p) => {
   const activeSubSessionKey = canvasProjectId && p.state.selectedNodeId ? `${canvasProjectId}::${p.activeSessionId}::${p.state.selectedNodeId}` : null;
   const chatProjectId = isStandaloneSession ? undefined : resolvedProjectId;
   return (
-    <div className="workbench-body-layout" aria-label={t("workbench.appName", "cowok-design")} style={{ display: "flex", flex: 1, overflowX: "auto", overflowY: "hidden", position: "relative", scrollBehavior: "smooth", width: "100%", height: "100%" }}>
+    <div className="workbench-body-layout" aria-label={t("workbench.appName", "cowok-design")} style={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0, overflowX: "auto", overflowY: "hidden", position: "relative", scrollBehavior: "smooth", width: "100%" }}>
       <MainSidebar
         projectName={p.projectName} projectId={sidebarProjectId} projects={p.projects} sessions={p.sessions}
         activeSessionId={p.activeSessionId} nodes={p.state.nodes} activeSubSessionKey={activeSubSessionKey}
@@ -146,7 +146,7 @@ export const WorkbenchBodyLayout: React.FC<WorkbenchBodyLayoutProps> = (p) => {
         onArchiveProject={p.onArchiveProject} onUnarchiveProject={p.onUnarchiveProject}
         onArchiveSession={p.onArchiveSession} onUnarchiveSession={p.onUnarchiveSession}
       />
-      <div className="dual-main-panel" style={{ display: "flex", flex: 1, minWidth: 0, overflow: "hidden", position: "relative" }}>
+      <div className="dual-main-panel" style={{ display: "flex", flex: 1, minWidth: 0, minHeight: 0, height: "100%", overflow: "hidden", position: "relative" }}>
         <AgentChatPanel
           projectId={chatProjectId} activeSessionId={p.activeSessionId} selectedNodes={selectedScopeNodes}
           onDeselectNode={(id) => p.store.selectNode(id, true)} onFocusNode={focusNode}

@@ -4937,9 +4937,14 @@ html[data-theme="dark"],
   --app-ui-scale: 1;
 }
 
-#root {
-  width: 100vw;
-  height: 100vh;
+html,
+body,
+#root,
+#cowok-app-container {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
   overflow: hidden;
 }
 
@@ -4963,31 +4968,14 @@ html[data-font-size="15px"] {
   --app-font-size: 15px;
 }
 
-html[data-font-size]:not([data-font-size="13px"]),
-html[data-font-size]:not([data-font-size="13px"]) body {
-  width: 100vw;
-  height: 100vh;
-  margin: 0;
-  overflow: hidden;
+html[data-font-size] {
+  font-size: var(--app-font-size);
 }
 
-html[data-font-size]:not([data-font-size="13px"]) #root {
-  zoom: var(--app-ui-scale);
-  width: calc(100vw / var(--app-ui-scale));
-  max-width: calc(100vw / var(--app-ui-scale));
-  height: calc(100vh / var(--app-ui-scale));
-  min-height: calc(100vh / var(--app-ui-scale));
-  overflow: hidden;
-}
-
-html[data-font-size]:not([data-font-size="13px"]) .workbench-shell,
-html[data-font-size]:not([data-font-size="13px"]) [data-testid="settings-workspace-page"],
-html[data-font-size]:not([data-font-size="13px"]) .ff-presenter-window-shell {
-  width: 100% !important;
-  max-width: 100% !important;
-  height: 100% !important;
-  min-height: 0 !important;
-  overflow: hidden;
+html[data-font-size] .chat-message-stream,
+html[data-font-size] .chat-message-stream p,
+html[data-font-size] .chat-message-stream li {
+  font-size: var(--app-font-size);
 }
 
 html[data-density="compact"] {

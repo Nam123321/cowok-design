@@ -341,9 +341,9 @@ export const MainSidebar: React.FC<MainSidebarProps> = (p) => {
     : visibleSessions.filter((s) => !s.projectId || s.projectId === "general" || s.projectId === "standalone" || (archivedOnly && !visibleProjects.some((pr) => pr.id === s.projectId)));
 
   return (
-    <aside className="workbench-main-sidebar" aria-label={t("workbench.sidebarAria", "Cây thư mục dự án và phiên hội thoại")} style={{ width: "240px", height: "100%", display: "flex", flexDirection: "column", backgroundColor: "var(--bg-workspace)", borderRight: "1px solid var(--border-subtle)", boxSizing: "border-box", flexShrink: 0, fontFamily: "var(--font-sans)", position: "relative" }}>
+    <aside className="workbench-main-sidebar" aria-label={t("workbench.sidebarAria", "Cây thư mục dự án và phiên hội thoại")} style={{ width: "240px", height: "100%", minHeight: 0, display: "flex", flexDirection: "column", backgroundColor: "var(--bg-workspace)", borderRight: "1px solid var(--border-subtle)", boxSizing: "border-box", flexShrink: 0, overflow: "hidden", fontFamily: "var(--font-sans)", position: "relative" }}>
       <SidebarTopActions projectId={p.projectId} onOpenNewConversationModal={p.onOpenNewConversationModal} onToggleCollapse={p.onToggleCollapse} onOpenSettings={p.onOpenSettings} />
-      <div style={{ flex: 1, overflowY: "auto", padding: "8px 6px" }}>
+      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "8px 6px" }}>
         <SidebarArchivedFilterBanner archivedOnly={archivedOnly} onReset={() => setArchivedOnly(false)} />
         {pinned.length > 0 && (
           <div style={{ marginBottom: "12px" }}>
