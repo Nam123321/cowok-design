@@ -890,6 +890,7 @@ impl McpGatewayEngine {
             .filter(|s| !s.is_empty())
             .map(str::to_string);
 
+        let canonical_tool_name = crate::catalog::canonical_mcp_tool_name(&tool_name);
         let policy_snapshot = {
             let guard = match self.inner.lock() {
                 Ok(g) => g,
@@ -913,12 +914,13 @@ impl McpGatewayEngine {
                     };
                 }
             };
-            guard.policies.get(&tool_name).cloned()
+            guard.policies.get(canonical_tool_name).cloned()
         };
 
         // EC-LEARN-001: UNCONDITIONAL HUMAN_ONLY rejection for ActorKind::McpClient.
         // Zero approval token / override parameter bypass is ever honored.
         let is_human_only = is_inherently_human_only_name(&tool_name)
+            || is_inherently_human_only_name(canonical_tool_name)
             || policy_snapshot
                 .as_ref()
                 .is_some_and(|p| p.permission_tier == PermissionTier::HumanOnly);

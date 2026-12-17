@@ -2,14 +2,12 @@ import { test, expect } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 
-const QA_DIR =
-  "/Users/hatrang20061988/.gemini/antigravity/brain/93948a54-3a85-41d3-9b02-82d51d7ae26e/chat-ux-polish-qa";
-
 test.describe("Chat UX Polish R26 E2E (Items 1–7)", () => {
   test("verifies file strip above bubble, collapsible long user bubble, inline quote + list keys, zero jump, sanitized tool sync, and auto-hide dock", async ({
     page,
-  }) => {
-    fs.mkdirSync(QA_DIR, { recursive: true });
+  }, testInfo) => {
+    const qaDir = process.env.QA_DIR || testInfo.outputPath("chat-ux-polish-qa");
+    fs.mkdirSync(qaDir, { recursive: true });
     await page.setViewportSize({ width: 1360, height: 860 });
     const targetPort = process.env.TARGET_PORT || "4173";
     await page.goto(`http://127.0.0.1:${targetPort}/`, { waitUntil: "networkidle" });
@@ -163,7 +161,7 @@ test.describe("Chat UX Polish R26 E2E (Items 1–7)", () => {
     await page.mouse.move(streamBox!.x + streamBox!.width / 2, streamBox!.y + streamBox!.height / 2);
     await page.mouse.wheel(0, -320);
     await expect(page.getByTestId("chat-floating-nav-dock")).toBeVisible({ timeout: 5000 });
-    await page.screenshot({ path: path.join(QA_DIR, "01-chat-bubbles-attachments-dock-revealed.png") });
+    await page.screenshot({ path: path.join(qaDir, "01-chat-bubbles-attachments-dock-revealed.png") });
 
     // Clicking scroll-to-bottom button scrolls back to bottom and dock auto-hides after idle
     await page.getByTestId("chat-scroll-bottom-btn").click();
@@ -209,7 +207,7 @@ test.describe("Chat UX Polish R26 E2E (Items 1–7)", () => {
     }));
     expect(afterTypeMetrics.gapToBottom).toBeLessThanOrEqual(4);
     expect(await ta.evaluate((el) => parseFloat(getComputedStyle(el).height))).toBeCloseTo(heightAtMax, 0);
-    await page.screenshot({ path: path.join(QA_DIR, "02-chat-inline-quote-max-composer.png") });
+    await page.screenshot({ path: path.join(qaDir, "02-chat-inline-quote-max-composer.png") });
 
     // Step 4 / UI Spec Preview Banner -> 1-click Save v1
     await page.getByTestId("nav-session-overview-btn").click();
@@ -220,6 +218,6 @@ test.describe("Chat UX Polish R26 E2E (Items 1–7)", () => {
     await expect(page.getByTestId("spec-synthesized-preview-banner")).toBeHidden({ timeout: 10000 });
     await expect(page.getByTestId("overview-detail-spec-rev")).toContainText("1");
     await expect(page.getByTestId("session-overview-master-pane")).toContainText("1/4", { timeout: 10000 });
-    await page.screenshot({ path: path.join(QA_DIR, "03-spec-save-v1-live.png") });
+    await page.screenshot({ path: path.join(qaDir, "03-spec-save-v1-live.png") });
   });
 });

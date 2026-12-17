@@ -2549,7 +2549,13 @@ impl SqliteMcpWorkspaceBackend {
         let proj = self.resolve_project(conn, args.get("project").and_then(Value::as_str))?;
         let mut items: Vec<(String, String)> = Vec::new();
         if let Some(spec_arr) = args.get("specs").and_then(Value::as_array) {
-            for entry in spec_arr {
+            if spec_arr.is_empty() || spec_arr.len() > 18 {
+                return Err(self_err(
+                    "INVALID_BATCH_SIZE",
+                    "specs array must contain between 1 and 18 entries.",
+                ));
+            }
+            for (idx, entry) in spec_arr.iter().enumerate() {
                 let key = entry
                     .get("specKey")
                     .or_else(|| entry.get("spec_key"))
@@ -2562,9 +2568,15 @@ impl SqliteMcpWorkspaceBackend {
                     .or_else(|| entry.get("content"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                if !key.is_empty() && !md.trim().is_empty() {
-                    items.push((key.to_string(), md.to_string()));
+                if key.is_empty() || md.trim().is_empty() {
+                    return Err(self_err(
+                        "SPEC_WRITE_REJECTED",
+                        &format!(
+                            "specs[{idx}] must include non-empty `specKey` and non-empty `contentMarkdown`."
+                        ),
+                    ));
                 }
+                items.push((key.to_string(), md.to_string()));
             }
         } else {
             let key = args
@@ -2591,34 +2603,45 @@ impl SqliteMcpWorkspaceBackend {
             ));
         }
 
-        let mut updated_specs = Vec::with_capacity(items.len());
-        let mut updated_keys = Vec::with_capacity(items.len());
-        for (raw_key, md) in &items {
-            let (canonical_key, revision, sha) =
-                super::cognitive_studio::persist_hidden_spec_standalone(
-                    conn,
-                    &proj.tenant_id,
-                    &proj.id,
-                    raw_key,
-                    md,
-                )
-                .map_err(|msg| self_err("SPEC_WRITE_REJECTED", &msg))?;
+        let persisted = super::cognitive_studio::persist_hidden_specs_batch(
+            conn,
+            &proj.tenant_id,
+            &proj.id,
+            &items,
+        )
+        .map_err(|msg| self_err("SPEC_WRITE_REJECTED", &msg))?;
+
+        let mut updated_specs = Vec::with_capacity(persisted.len());
+        let mut updated_keys = Vec::with_capacity(persisted.len());
+        let mut all_mirrored = !persisted.is_empty();
+        let mut any_mirrored = false;
+        for (canonical_key, revision, sha, mirrored) in persisted {
+            all_mirrored &= mirrored;
+            any_mirrored |= mirrored;
             updated_keys.push(canonical_key.to_string());
             updated_specs.push(json!({
                 "specKey": canonical_key,
                 "path": format!(".cowok-design/specs/{canonical_key}.md"),
                 "revision": revision,
                 "contentSha256": sha,
+                "mirroredToWorkspace": mirrored,
             }));
         }
 
         let count = updated_specs.len();
+        let note = if all_mirrored {
+            "Specs persisted to SQLite (revision >= 1) and mirrored to .cowok-design/specs/."
+        } else if any_mirrored {
+            "Specs persisted to SQLite (revision >= 1); workspace disk mirroring succeeded for some entries and was skipped where workspace directory was unavailable."
+        } else {
+            "Specs persisted to SQLite (revision >= 1) only; workspace folder unavailable so .cowok-design/specs/ disk mirroring was skipped."
+        };
         Ok((
             json!({
                 "resolvedProject": { "id": proj.id, "slug": proj.slug },
                 "updatedCount": count,
                 "updatedSpecs": updated_specs,
-                "note": "Specs persisted to SQLite (revision >= 1) and mirrored to .cowok-design/specs/.",
+                "note": note,
             }),
             format!("Persisted {count} official project living spec(s) to SQLite."),
             vec![json!({
@@ -4223,5 +4246,160 @@ mod tests {
             write_alias.0["updatedSpecs"][0]["specKey"],
             "05_SCREEN_SPECS"
         );
+    }
+
+    #[test]
+    fn mcp_gateway_export_and_specs_policy_aliases_and_batch_atomicity() {
+        use mcp_gateway::{ActorKind, JsonRpcRequest, McpGatewayEngine, ERR_TOOL_DISABLED};
+
+        let tmp = tempdir().expect("tempdir");
+        let db_path = tmp.path().join(".cowok-design/policy-atomicity.db");
+        let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, tmp.path())).expect("wal");
+        let reg = Arc::new(SpecRegistry::new(pool));
+        let now_ms = Utc::now().timestamp_millis();
+        let ws_root = tmp.path().join("proj-atomic");
+        std::fs::create_dir_all(&ws_root).expect("mkdir ws_root");
+        let ws_root = std::fs::canonicalize(&ws_root).expect("canonicalize ws_root");
+
+        {
+            let conn = reg.pool().connection().expect("conn");
+            conn.execute(
+                "INSERT INTO projects (id, tenant_id, slug, name, workspace_root, product_brief, status, created_at, updated_at)
+                 VALUES ('proj-atomic', 'local-default', 'proj-atomic', 'Policy Atomicity', ?1, '', 'ACTIVE', ?2, ?2)",
+                params![ws_root.to_string_lossy().as_ref(), now_ms],
+            )
+            .expect("seed project");
+            conn.execute(
+                "INSERT INTO mcp_tool_policies (tenant_id, tool_name, permission_tier, enabled, mcp_callable, updated_at)
+                 VALUES ('local-default', 'cowok_export_and_specs', 'REVISE_PROPOSE', 0, 1, ?1)",
+                params![now_ms],
+            )
+            .expect("disable cowok_export_and_specs in mcp_tool_policies");
+        }
+
+        // (a) Default policy tier is RevisePropose and readOnlyHint == false
+        let policies = default_tool_policies();
+        let export_pol = policies
+            .iter()
+            .find(|p| p.tool_name == "cowok_export_and_specs")
+            .expect("cowok_export_and_specs default policy");
+        assert_eq!(export_pol.permission_tier, PermissionTier::RevisePropose);
+        let ann =
+            mcp_gateway::tool_annotations("cowok_export_and_specs", export_pol.permission_tier);
+        assert_eq!(ann["readOnlyHint"], json!(false));
+        assert_eq!(ann["idempotentHint"], json!(false));
+
+        // (b) Disabling cowok_export_and_specs in mcp_tool_policies blocks both canonical & aliases
+        let backend = Arc::new(SqliteMcpWorkspaceBackend::new(
+            Arc::clone(&reg),
+            tmp.path(),
+            "local-default",
+            Some("proj-atomic".to_string()),
+            "editor",
+            true,
+        ));
+        let backend_dyn: Arc<dyn McpWorkspaceBackend> =
+            Arc::clone(&backend) as Arc<dyn McpWorkspaceBackend>;
+        let engine = McpGatewayEngine::with_backend("proj-atomic", backend_dyn);
+        {
+            let conn = reg.pool().connection().expect("conn");
+            let mut db_policies = Vec::new();
+            let mut stmt = conn
+                .prepare(
+                    "SELECT tool_name, permission_tier, enabled, mcp_callable, updated_at
+                     FROM mcp_tool_policies WHERE tenant_id = 'local-default'",
+                )
+                .expect("prepare policies");
+            let rows = stmt
+                .query_map([], |r| {
+                    let tname: String = r.get(0)?;
+                    let tier_s: String = r.get(1)?;
+                    Ok(mcp_gateway::ToolPolicyRecord {
+                        tool_name: tname,
+                        permission_tier: PermissionTier::parse(&tier_s)
+                            .unwrap_or(PermissionTier::RevisePropose),
+                        enabled: r.get::<_, i64>(2)? != 0,
+                        mcp_callable: r.get::<_, i64>(3)? != 0,
+                        description: String::new(),
+                        updated_at: r.get(4)?,
+                    })
+                })
+                .expect("query policies");
+            for row in rows.flatten() {
+                db_policies.push(row);
+            }
+            engine.sync_tool_policies(&db_policies);
+        }
+
+        for tool_name in [
+            "cowok_export_and_specs",
+            "cowok_write_spec",
+            "cowok_spec_store",
+        ] {
+            let outcome = engine.dispatch(
+                JsonRpcRequest {
+                    jsonrpc: "2.0".to_string(),
+                    id: Some(json!(1)),
+                    method: "tools/call".to_string(),
+                    params: Some(json!({
+                        "name": tool_name,
+                        "arguments": {
+                            "specKey": "PROJECT_CONTEXT.md",
+                            "contentMarkdown": "# Should Be Blocked"
+                        }
+                    })),
+                },
+                ActorKind::McpClient,
+            );
+            assert_eq!(
+                outcome.jsonrpc_code,
+                Some(ERR_TOOL_DISABLED),
+                "{tool_name} must be blocked when cowok_export_and_specs is disabled"
+            );
+        }
+
+        // (c) Batch atomicity: if item #2 fails validation, item #1 is NOT persisted in SQLite
+        let err = backend
+            .call_tool(
+                "cowok_export_and_specs",
+                &json!({
+                    "action": "batch_upsert_specs",
+                    "specs": [
+                        { "specKey": "PROJECT_CONTEXT.md", "contentMarkdown": "# Should Rollback" },
+                        { "specKey": "UNKNOWN_SPEC_KEY", "contentMarkdown": "# Bad Key" }
+                    ]
+                }),
+                None,
+            )
+            .expect_err("invalid item #2 must reject entire batch");
+        assert_eq!(err.code, "SPEC_WRITE_REJECTED");
+
+        let empty_err = backend
+            .call_tool(
+                "cowok_export_and_specs",
+                &json!({
+                    "action": "batch_upsert_specs",
+                    "specs": [
+                        { "specKey": "PROJECT_CONTEXT.md", "contentMarkdown": "# Should Rollback" },
+                        { "specKey": "BLUEPRINT.md", "contentMarkdown": "   " }
+                    ]
+                }),
+                None,
+            )
+            .expect_err("whitespace item #2 must reject entire batch");
+        assert_eq!(empty_err.code, "SPEC_WRITE_REJECTED");
+
+        let conn = reg.pool().connection().expect("conn");
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM hidden_spec_documents WHERE tenant_id = 'local-default' AND project_id = 'proj-atomic'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count hidden_spec_documents");
+        assert_eq!(count, 0, "item #1 must NOT be persisted when item #2 fails");
+        assert!(!ws_root
+            .join(".cowok-design/specs/01_PRODUCT_BRIEF.md")
+            .exists());
     }
 }

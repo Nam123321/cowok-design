@@ -658,6 +658,7 @@ Không gian cài đặt đầy đủ (`SettingsWorkspacePage` được mount qua
 3. **Kho Tài Liệu Dự Án `.cowok-design/inputs/` & TopNav Pill (`project_inputs_routes.rs`, `SessionOverviewInputsSection.tsx`, `WorkbenchTopNav.tsx`):**
    - Tệp và thư mục (`folderPath` qua `POST /api/v1/projects/:id/inputs/import-folder` bị giam `O_NOFOLLOW` + chặn đường dẫn hệ thống `fs_jail::is_sensitive_or_system_path`) từ Launchpad được lưu bền vững vào `.cowok-design/inputs/`, chấm dứt spam `[fe-dag:prompt_prd]` trong chat stream.
    - `nav-session-overview-btn` hiển thị dạng pill `"Tệp & Đặc tả"` (`9/9` locales) kèm badge số lượng từ `useOverviewInputsCount`; `SessionOverviewPanel` quản lý CRUD thật (`GET/POST/DELETE .cowok-design/inputs/`), mở tệp trên tab Canvas, `@` đính kèm vào Chat, và thêm tệp/thư mục.
+   - **`SessionOverviewPanel` / `SessionOverviewDetailPane` Living Spec Preview & Live Refresh (`spec-synthesized-preview-banner`):** Khi Living Spec ở trạng thái tổng hợp chưa lưu (`revision === 0`), hiển thị `spec-synthesized-preview-banner` kèm nút 1 chạm **`Lưu bản v1`** (đầy đủ `9/9` locales) có **khóa gửi trùng đồng bộ** (synchronous double-submit lock); sau khi lưu/đồng bộ hoặc khi mở capsule Tầng 2 thực hiện **Tier-2 OCC reload hydration** theo revision mới nhất; lắng nghe sự kiện nền **`SPECS_UPDATED`** (`cowok:specs-updated`) để làm mới các tài liệu sạch trong khi **bảo toàn nguyên vẹn bản nháp đang sửa dở (`dirty draft`)** của người dùng.
 4. **Responsive Preview Viewport Switcher (`HtmlPreviewToolbar.tsx`, `HtmlPreviewSlideControls.tsx`, `ToolbarStateControls.tsx`):**
    - Khi khung preview `< 620px` (`VIEWPORT_ICON_ONLY_BREAKPOINT_PX`), `ViewportSwitcherControl` tự thu về icon + chevron (`hideLabel`) để `SubStateSwitcher` (`DEFAULT ▾`, `flexShrink: 0`) luôn nguyên vẹn không bị cắt chữ; `canvas-mode-group` giữ `overflow: "visible"` trong hàng thanh cuộn ngang ẩn scrollbar.
 
@@ -687,6 +688,12 @@ Không gian cài đặt đầy đủ (`SettingsWorkspacePage` được mount qua
 3. **Chuẩn Hóa Dropdown `Quét ngoại lệ`, Thanh 1 Hàng & Bảng Màu Minimap Theo Brand (`DagEdgeCaseDetectPopover.tsx`, `DagEdgeCaseLensBar.tsx`, `DagRadarMinimap.tsx`):**
    - `DagEdgeCaseDetectPopover` dùng hàng phẳng tối giản chuẩn `MENU_PANEL_STYLE` (bỏ khung viền đậm bao từng item); `DagEdgeCaseLensBar` giữ **1 hàng duy nhất** bằng `ResizeObserver` khi cột DAG hẹp (`< 480px`), gộp chi tiết `E1..E6` vào tooltip của `Hiện ngoại lệ (N)`.
    - `DagRadarMinimap` phân loại màu node nghiêm ngặt theo `DESIGN.md` §3.2 (tuyệt đối không dùng màu tím): `Màn hình chính` (`var(--human-accent)`), `Hộp thoại / Điều kiện` (`var(--text-secondary)` trung tính), `Nhánh ngoại lệ` (`var(--state-warning)`), `Chưa lưu (Nháp)` (nét đứt `var(--agent-accent)`), `Đang chọn` (`var(--action-primary)`), kèm nút chú giải `minimap-legend-trigger` (hover/click).
+
+## 21. Change History
+
+| Date | Version | Description | Author |
+| :--- | :--- | :--- | :--- |
+| 2026-12-17 | 5.13.1 | Cập nhật `SessionOverviewPanel` / `SessionOverviewDetailPane` (§18.3) với `spec-synthesized-preview-banner` (`revision === 0`) + nút 1 chạm `Lưu bản v1` (`9/9` locales), khóa gửi trùng đồng bộ, Tier-2 OCC reload hydration và bảo toàn dirty draft trước sự kiện nền `SPECS_UPDATED` (`cowok:specs-updated`). | SSOT Sync (`0fdf21c`) |
 
 
 

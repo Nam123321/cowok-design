@@ -1496,7 +1496,9 @@ fn emit_bot_fleet_v39_telemetry(state: &DaemonAppState, p: BotFleetTelemetryPara
         .iter()
         .filter(|s| {
             s.phase == "observation"
-                && (s.summary.contains("unsupported_tool") || s.summary.contains("\"error\""))
+                && (s.summary.contains("unsupported_tool")
+                    || s.summary.contains("\"error\"")
+                    || s.summary == OBSERVATION_ERROR_SUMMARY)
         })
         .count() as i64;
     let qc_retries = react_trace
@@ -1834,18 +1836,49 @@ fn execute_react_tool(
     tenant_id: &str,
     project_id: &str,
     session_id: Option<&str>,
+    principal_role: &str,
     tool_name: &str,
     args: &serde_json::Value,
 ) -> (String, Vec<serde_json::Value>) {
     use super::mcp_sqlite_backend::SqliteMcpWorkspaceBackend;
     use mcp_gateway::McpWorkspaceBackend;
 
+    let canonical_tool_name = mcp_gateway::catalog::canonical_mcp_tool_name(tool_name);
+    if let Ok(conn) = state.registry.pool().connection() {
+        match conn
+            .query_row(
+                "SELECT enabled FROM mcp_tool_policies WHERE tenant_id = ?1 AND tool_name = ?2 LIMIT 1",
+                params![tenant_id, canonical_tool_name],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+        {
+            Ok(Some(0)) => {
+                return (
+                    serde_json::json!({
+                        "code": "TOOL_DISABLED",
+                        "error": "TOOL_DISABLED",
+                        "tool": tool_name,
+                        "canonicalTool": canonical_tool_name,
+                        "message": format!("Tool '{tool_name}' is currently disabled in MCP policy settings.")
+                    })
+                    .to_string(),
+                    Vec::new(),
+                );
+            }
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("[bot-fleet] mcp_tool_policies check failed for {canonical_tool_name}: {e}");
+            }
+        }
+    }
+
     let backend = SqliteMcpWorkspaceBackend::new(
         std::sync::Arc::clone(&state.registry),
         state.registry.pool().workspace_root(),
         tenant_id,
         (project_id != "standalone").then(|| project_id.to_string()),
-        "editor",
+        principal_role,
         false,
     )
     .with_session_id(session_id.map(str::to_string));
@@ -1921,6 +1954,9 @@ fn execute_react_tool(
 }
 
 const MAX_REACT_ROUNDS: u8 = 8;
+const FINAL_SYNTHESIS_RESERVE_MS: u64 = 45_000;
+const OBSERVATION_ERROR_SUMMARY: &str =
+    "Thao tác công cụ trả về lỗi kiểm tra (không làm thay đổi dữ liệu).";
 
 fn contains_ascii_word(haystack_lower: &str, word: &str) -> bool {
     let bytes = haystack_lower.as_bytes();
@@ -2069,11 +2105,13 @@ fn strip_fenced_tool_call_blocks(raw: &str) -> String {
     out.trim().to_string()
 }
 
-fn summarize_react_step_for_user(tool_name: &str, raw_summary: &str) -> Option<String> {
-    let trimmed = raw_summary.trim();
+fn humanize_tool_observation(tool_name: &str, tool_out: &str) -> Option<String> {
+    let trimmed = tool_out.trim();
     if trimmed.starts_with('{') {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
-            if val.get("code").and_then(|c| c.as_str()).is_some() {
+            if val.get("code").is_some_and(|v| !v.is_null())
+                || val.get("error").is_some_and(|v| !v.is_null())
+            {
                 return None;
             }
             if tool_name == "cowok_project_context" {
@@ -2084,23 +2122,34 @@ fn summarize_react_step_for_user(tool_name: &str, raw_summary: &str) -> Option<S
                     "Đã đọc ngữ cảnh và cấu hình hiện tại của dự án.".to_string()
                 });
             }
-            if tool_name == "cowok_export_and_specs"
-                || tool_name == "cowok_write_spec"
-                || tool_name == "cowok_spec_store"
-            {
+            if matches!(
+                tool_name,
+                "cowok_export_and_specs" | "cowok_write_spec" | "cowok_spec_store"
+            ) {
                 let updated = val
                     .get("updatedCount")
                     .and_then(|n| n.as_u64())
                     .unwrap_or(0);
-                return Some(if updated > 0 {
-                    format!("Đã lưu và cập nhật {updated} tài liệu đặc tả chính thức của dự án.")
-                } else {
-                    "Đã đọc bộ tài liệu đặc tả hiện tại của dự án.".to_string()
-                });
+                if updated > 0 {
+                    return Some(format!(
+                        "Đã lưu và cập nhật {updated} tài liệu đặc tả chính thức của dự án."
+                    ));
+                }
+                if val.get("livingSpecCount").is_some()
+                    || val.get("livingSpecs").is_some()
+                    || val.get("screenIds").is_some()
+                {
+                    return Some("Đã đọc bộ tài liệu đặc tả hiện tại của dự án.".to_string());
+                }
+                return Some("Đã đọc bộ tài liệu đặc tả hiện tại của dự án.".to_string());
             }
-        } else if trimmed.contains("\"code\"") {
+        } else if trimmed.contains("\"code\"") || trimmed.contains("\"error\"") {
             return None;
         }
+    } else if trimmed.starts_with('[')
+        && (trimmed.contains("\"code\"") || trimmed.contains("\"error\""))
+    {
+        return None;
     }
     let label = match tool_name {
         "cowok_project_context" => "Đã đọc ngữ cảnh và cấu hình hiện tại của dự án.",
@@ -2112,9 +2161,24 @@ fn summarize_react_step_for_user(tool_name: &str, raw_summary: &str) -> Option<S
         | "cowok_spec_store"
         | "cowok_brand_tokens"
         | "cowok_design_systems" => "Đã cập nhật đặc tả và hệ thống thiết kế dự án.",
+        "cowok_brand_and_patterns" => "Đã cập nhật nhận diện thương hiệu và mẫu UX.",
+        "cowok_qc_audit" | "audit_html_qc" => "Đã kiểm tra chất lượng và độ an toàn giao diện.",
+        "cowok_submit_feedback" => "Đã ghi nhận góp ý thiết kế vào dự án.",
+        "cowok_create_project" => "Đã khởi tạo không gian dự án mới.",
         _ => "Đã đồng bộ dữ liệu thiết kế trong không gian làm việc.",
     };
     Some(label.to_string())
+}
+
+fn summarize_react_step_for_user(tool_name: &str, raw_summary: &str) -> Option<String> {
+    let trimmed = raw_summary.trim();
+    if trimmed == OBSERVATION_ERROR_SUMMARY {
+        return None;
+    }
+    if !trimmed.is_empty() && !trimmed.starts_with('{') && !trimmed.starts_with('[') {
+        return Some(trimmed.to_string());
+    }
+    humanize_tool_observation(tool_name, trimmed)
 }
 
 fn sanitize_raw_tool_call_only_reply(raw: &str, react_trace: &[ReactTraceStep]) -> String {
@@ -2186,6 +2250,7 @@ async fn execute_byos_adapter(
     state: &DaemonAppState,
     tenant_id: &str,
     project_id: &str,
+    principal_role: String,
     capsule_id: Option<String>,
     execution_id: String,
     session_id: String,
@@ -2457,7 +2522,6 @@ async fn execute_byos_adapter(
         }
     };
 
-    const FINAL_SYNTHESIS_RESERVE_MS: u64 = 45_000;
     let total_budget_ms = if chosen_adapter == "agy" {
         timeout_ms.max(480_000)
     } else {
@@ -2469,6 +2533,7 @@ async fn execute_byos_adapter(
     let mut last_pgid_reaped = false;
     let mut last_timed_out = false;
     let mut forced_final_synthesis_used = false;
+    let mut last_round_ran_tool = false;
     let mut raw_text_owned = String::new();
     let mut verified_preview_html: Option<String> = None;
 
@@ -2480,29 +2545,34 @@ async fn execute_byos_adapter(
         let elapsed_ms = loop_start.elapsed().as_millis() as u64;
         let remaining_ms = total_budget_ms.saturating_sub(elapsed_ms);
         let mut is_forced_final_round = false;
-        if round > 0 && remaining_ms <= FINAL_SYNTHESIS_RESERVE_MS {
-            let pending_only_tool_call = strip_fenced_tool_call_blocks(&raw_text_owned)
-                .trim()
-                .is_empty();
-            if !forced_final_synthesis_used && pending_only_tool_call && remaining_ms >= 5_000 {
+        if round > 0 {
+            if !forced_final_synthesis_used
+                && last_round_ran_tool
+                && remaining_ms <= FINAL_SYNTHESIS_RESERVE_MS + 20_000
+                && remaining_ms >= 5_000
+            {
                 forced_final_synthesis_used = true;
                 is_forced_final_round = true;
                 let final_directive = "[FINAL_SYNTHESIS_REQUIRED] Do NOT emit any ```tool_call``` block. Summarize clearly in the user's language: (1) exactly which specs, userflow nodes, or screens were saved/updated in this turn, (2) which waves or tasks remain next, and (3) one clear next prompt the user can reply with to continue.";
                 active_prompt.push_str("\n\n");
                 active_prompt.push_str(final_directive);
                 agy_pending_delta_prompt = Some(final_directive.to_string());
-            } else {
+            } else if remaining_ms < 5_000
+                || (remaining_ms <= FINAL_SYNTHESIS_RESERVE_MS && !last_round_ran_tool)
+            {
                 break;
             }
         }
+        last_round_ran_tool = false;
         let round_timeout = if is_forced_final_round {
-            remaining_ms.max(40_000)
+            remaining_ms
         } else if round == 0 {
             timeout_ms.min(total_budget_ms)
         } else {
             remaining_ms
                 .saturating_sub(FINAL_SYNTHESIS_RESERVE_MS)
-                .max(20_000)
+                .max(5_000)
+                .min(remaining_ms)
         };
 
         let mut try_resume = chosen_adapter == "agy"
@@ -2769,6 +2839,26 @@ async fn execute_byos_adapter(
         };
 
         if chosen_adapter == "agy" && output.timed_out && parsed_agy_response.is_none() {
+            if round > 0
+                && (!raw_text_owned.is_empty()
+                    || !react_trace.is_empty()
+                    || !collected_ui_events.is_empty())
+            {
+                last_timed_out = true;
+                last_pgid_reaped = output.pgid_reaped;
+                react_trace.push(ReactTraceStep {
+                    step: (react_trace.len() as u8).saturating_add(1),
+                    phase: "verify".to_string(),
+                    tool_name: Some("byos_agy".to_string()),
+                    summary: format!(
+                        "Round {} timed out after {}ms; returning completed tool actions and partial synthesis",
+                        round + 1,
+                        output.duration_ms
+                    ),
+                    duration_ms: output.duration_ms,
+                });
+                break 'round_loop;
+            }
             record_daemon_crash_nonblocking(
                 state.registry.pool(),
                 "BYOS_AGY_TIMEOUT",
@@ -2998,6 +3088,7 @@ async fn execute_byos_adapter(
                 let tid_tool = tenant_id.to_string();
                 let pid_tool = project_id.to_string();
                 let sid_tool = session_id.clone();
+                let role_tool = principal_role.clone();
                 let tname_clone = tool_name.clone();
                 let mut ev_start =
                     build_live_stream_ev("step.tool_start", &execution_id, &session_id, project_id);
@@ -3012,6 +3103,7 @@ async fn execute_byos_adapter(
                         &tid_tool,
                         &pid_tool,
                         Some(sid_tool.as_str()),
+                        &role_tool,
                         &tname_clone,
                         &tool_args,
                     )
@@ -3020,17 +3112,19 @@ async fn execute_byos_adapter(
                 .unwrap_or_else(|_| ("{\"error\":\"tool_worker_failed\"}".to_string(), Vec::new()));
                 collected_ui_events.append(&mut new_evts);
                 let tool_dur_ms = t0_tool.elapsed().as_millis() as u64;
+                let obs_summary = humanize_tool_observation(&tool_name, &tool_out)
+                    .unwrap_or_else(|| OBSERVATION_ERROR_SUMMARY.to_string());
                 let mut ev_end =
                     build_live_stream_ev("step.tool_end", &execution_id, &session_id, project_id);
                 ev_end.tool_name = Some(tool_name.clone());
                 ev_end.duration_ms = Some(tool_dur_ms);
-                ev_end.summary = Some(tool_out.chars().take(180).collect());
+                ev_end.summary = Some(obs_summary.clone());
                 super::bot_fleet_stream::emit_live_event(&live_scope, ev_end);
                 react_trace.push(ReactTraceStep {
                     step: step_idx.saturating_add(1),
                     phase: "observation".to_string(),
                     tool_name: Some(tool_name),
-                    summary: tool_out.chars().take(240).collect(),
+                    summary: obs_summary,
                     duration_ms: tool_dur_ms,
                 });
                 let remaining_after_tool =
@@ -3060,6 +3154,7 @@ async fn execute_byos_adapter(
                 active_prompt.push_str("\n\n");
                 active_prompt.push_str(&delta_msg);
                 agy_pending_delta_prompt = Some(delta_msg);
+                last_round_ran_tool = true;
                 continue;
             }
         }
@@ -3552,6 +3647,7 @@ pub async fn handle_bot_fleet_execute(
             &state,
             &tenant_id,
             &resolved_project_id,
+            principal.role.clone(),
             req.capsule_id.clone(),
             execution_id,
             safe_session_id,
@@ -3631,6 +3727,7 @@ pub async fn handle_bot_fleet_execute(
                         &state,
                         &tenant_id,
                         &resolved_project_id,
+                        principal.role.clone(),
                         req.capsule_id.clone(),
                         execution_id,
                         safe_session_id,
@@ -3739,6 +3836,7 @@ pub async fn handle_bot_fleet_execute(
                     &state,
                     &tenant_id,
                     &resolved_project_id,
+                    principal.role.clone(),
                     req.capsule_id.clone(),
                     execution_id,
                     safe_session_id,
@@ -3810,6 +3908,8 @@ pub async fn handle_bot_fleet_execute(
     let mut final_res: Option<bot_fleet::ByokExecutionResult> = None;
     let mut verified_preview_html: Option<String> = None;
     let mut last_err: Option<BotFleetError> = None;
+    let mut forced_final_synthesis_used = false;
+    let mut last_round_ran_tool = false;
     let byok_max_rounds = if disable_react_tools {
         1
     } else {
@@ -3818,20 +3918,34 @@ pub async fn handle_bot_fleet_execute(
 
     for round in 0..byok_max_rounds {
         let remaining_ms = timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64);
-        if round > 0 && remaining_ms < 8_000 {
-            let step_num = (react_trace.len() as u8).saturating_add(1);
-            react_trace.push(ReactTraceStep {
-                step: step_num,
-                phase: "error".to_string(),
-                tool_name: None,
-                summary: format!(
-                    "Remaining budget ({remaining_ms}ms) below 8000ms threshold before round {}",
-                    round + 1
-                ),
-                duration_ms: loop_start.elapsed().as_millis() as u64,
-            });
-            break;
+        let mut is_forced_final_round = false;
+        if round > 0 {
+            if !forced_final_synthesis_used
+                && last_round_ran_tool
+                && remaining_ms <= FINAL_SYNTHESIS_RESERVE_MS + 20_000
+                && remaining_ms >= 8_000
+            {
+                forced_final_synthesis_used = true;
+                is_forced_final_round = true;
+                active_zone2.push_str("\n\n[FINAL_SYNTHESIS_REQUIRED] Do NOT emit any ```tool_call``` block. Summarize clearly in the user's language: (1) exactly which specs, userflow nodes, or screens were saved/updated in this turn, (2) which waves or tasks remain next, and (3) one clear next prompt the user can reply with to continue.");
+            } else if remaining_ms < 8_000
+                || (remaining_ms <= FINAL_SYNTHESIS_RESERVE_MS && !last_round_ran_tool)
+            {
+                let step_num = (react_trace.len() as u8).saturating_add(1);
+                react_trace.push(ReactTraceStep {
+                    step: step_num,
+                    phase: "error".to_string(),
+                    tool_name: None,
+                    summary: format!(
+                        "Remaining budget ({remaining_ms}ms) below synthesis reserve threshold before round {}",
+                        round + 1
+                    ),
+                    duration_ms: loop_start.elapsed().as_millis() as u64,
+                });
+                break;
+            }
         }
+        last_round_ran_tool = false;
         let turn_timeout = if timeout_ms <= 30_000 {
             remaining_ms
         } else {
@@ -3852,7 +3966,7 @@ pub async fn handle_bot_fleet_execute(
         {
             Ok(res) => {
                 total_duration_ms = total_duration_ms.saturating_add(res.duration_ms);
-                if round + 1 < MAX_REACT_ROUNDS {
+                if !is_forced_final_round && round + 1 < byok_max_rounds {
                     if let Some((tool_name, tool_args)) = extract_react_tool_call(&res.raw_content)
                     {
                         let step_idx = (react_trace.len() as u8).saturating_add(1);
@@ -3867,6 +3981,7 @@ pub async fn handle_bot_fleet_execute(
                         let tid_tool = tenant_id.clone();
                         let pid_tool = resolved_project_id.clone();
                         let sid_tool = safe_session_id.clone();
+                        let role_tool = principal.role.clone();
                         let tname_clone = tool_name.clone();
                         let mut ev_start = build_live_stream_ev(
                             "step.tool_start",
@@ -3885,6 +4000,7 @@ pub async fn handle_bot_fleet_execute(
                                 &tid_tool,
                                 &pid_tool,
                                 Some(sid_tool.as_str()),
+                                &role_tool,
                                 &tname_clone,
                                 &tool_args,
                             )
@@ -3895,6 +4011,8 @@ pub async fn handle_bot_fleet_execute(
                         });
                         collected_ui_events.append(&mut new_evts);
                         let tool_dur_ms = t0_tool.elapsed().as_millis() as u64;
+                        let obs_summary = humanize_tool_observation(&tool_name, &tool_out)
+                            .unwrap_or_else(|| OBSERVATION_ERROR_SUMMARY.to_string());
                         let mut ev_end = build_live_stream_ev(
                             "step.tool_end",
                             &execution_id,
@@ -3903,16 +4021,20 @@ pub async fn handle_bot_fleet_execute(
                         );
                         ev_end.tool_name = Some(tool_name.clone());
                         ev_end.duration_ms = Some(tool_dur_ms);
-                        ev_end.summary = Some(tool_out.chars().take(180).collect());
+                        ev_end.summary = Some(obs_summary.clone());
                         super::bot_fleet_stream::emit_live_event(&live_scope, ev_end);
                         react_trace.push(ReactTraceStep {
                             step: step_idx.saturating_add(1),
                             phase: "observation".to_string(),
                             tool_name: Some(tool_name),
-                            summary: tool_out.chars().take(240).collect(),
+                            summary: obs_summary,
                             duration_ms: tool_dur_ms,
                         });
-                        let next_hint = if round + 2 >= MAX_REACT_ROUNDS {
+                        let remaining_after_tool =
+                            timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64);
+                        let next_hint = if round + 2 >= byok_max_rounds
+                            || remaining_after_tool <= FINAL_SYNTHESIS_RESERVE_MS + 20_000
+                        {
                             "This is your final synthesis round. Now synthesize your final response cleanly without emitting another tool_call."
                         } else {
                             "You may call one more tool if needed, or synthesize your final natural-language answer with an HTML5 ```html ... ``` prototype."
@@ -3933,6 +4055,7 @@ pub async fn handle_bot_fleet_execute(
                             steer_tail
                         ));
                         final_res = Some(res);
+                        last_round_ran_tool = true;
                         continue;
                     }
                 }
@@ -4030,11 +4153,7 @@ pub async fn handle_bot_fleet_execute(
             if res.cooldown_applied {
                 persist_live_gateway_cooldowns_for_tenant(&state, &tenant_id);
             }
-            let safe_content = if res.raw_content.trim().starts_with("```tool_call") {
-                sanitize_raw_tool_call_only_reply(&res.raw_content, &react_trace)
-            } else {
-                res.raw_content
-            };
+            let safe_content = sanitize_raw_tool_call_only_reply(&res.raw_content, &react_trace);
             let norm = PostExecutionNormalizer::normalize(&safe_content);
             let final_dur = total_duration_ms.max(res.duration_ms);
             emit_bot_fleet_v39_telemetry(
@@ -4432,5 +4551,98 @@ mod t7_and_cooldown_tests {
         assert!(spec_fallback.contains("Tiếp tục Wave tiếp theo"));
         assert!(!spec_fallback.contains("cowok_discover"));
         assert!(!spec_fallback.contains("cowok_export_and_specs"));
+    }
+
+    #[test]
+    fn humanize_tool_observation_handles_large_json_payloads_and_errors() {
+        let padding = "x".repeat(320);
+        let read_json = serde_json::json!({
+            "resolvedProject": { "id": "proj-1", "slug": "studio", "padding": padding },
+            "screenIds": ["home", "dashboard", "settings"],
+            "livingSpecCount": 9,
+            "livingSpecs": [{ "specKey": "01_PRODUCT_BRIEF", "contentMarkdown": format!("# Brief\n{padding}") }]
+        })
+        .to_string();
+        assert!(read_json.len() > 300);
+        assert_eq!(
+            humanize_tool_observation("cowok_export_and_specs", &read_json).as_deref(),
+            Some("Đã đọc bộ tài liệu đặc tả hiện tại của dự án.")
+        );
+
+        let write_json = serde_json::json!({
+            "resolvedProject": { "id": "proj-1", "slug": "studio", "padding": padding },
+            "updatedCount": 3,
+            "updatedSpecs": [
+                { "specKey": "01_PRODUCT_BRIEF", "revision": 2 },
+                { "specKey": "03_UX_FLOW", "revision": 4 },
+                { "specKey": "05_SCREEN_SPECS", "revision": 1 }
+            ],
+            "note": "Specs persisted to SQLite (revision >= 1) and mirrored to .cowok-design/specs/."
+        })
+        .to_string();
+        assert!(write_json.len() > 300);
+        assert_eq!(
+            humanize_tool_observation("cowok_export_and_specs", &write_json).as_deref(),
+            Some("Đã lưu và cập nhật 3 tài liệu đặc tả chính thức của dự án.")
+        );
+
+        let err_json = serde_json::json!({
+            "error": "TOOL_DISABLED",
+            "tool": "cowok_export_and_specs",
+            "detail": format!("Disabled in MCP policy settings: {padding}")
+        })
+        .to_string();
+        assert!(err_json.len() > 300);
+        assert_eq!(
+            humanize_tool_observation("cowok_export_and_specs", &err_json),
+            None
+        );
+
+        let code_err_json = serde_json::json!({
+            "code": "SPEC_WRITE_REJECTED",
+            "message": format!("Invalid specKey: {padding}")
+        })
+        .to_string();
+        assert!(code_err_json.len() > 300);
+        assert_eq!(
+            humanize_tool_observation("cowok_export_and_specs", &code_err_json),
+            None
+        );
+
+        let trace = vec![
+            ReactTraceStep {
+                step: 1,
+                phase: "observation".to_string(),
+                tool_name: Some("cowok_export_and_specs".to_string()),
+                summary: humanize_tool_observation("cowok_export_and_specs", &read_json)
+                    .expect("read summary"),
+                duration_ms: 10,
+            },
+            ReactTraceStep {
+                step: 2,
+                phase: "observation".to_string(),
+                tool_name: Some("cowok_export_and_specs".to_string()),
+                summary: humanize_tool_observation("cowok_export_and_specs", &write_json)
+                    .expect("write summary"),
+                duration_ms: 20,
+            },
+            ReactTraceStep {
+                step: 3,
+                phase: "observation".to_string(),
+                tool_name: Some("cowok_export_and_specs".to_string()),
+                summary: humanize_tool_observation("cowok_export_and_specs", &err_json)
+                    .unwrap_or_else(|| OBSERVATION_ERROR_SUMMARY.to_string()),
+                duration_ms: 5,
+            },
+        ];
+        let sanitized = sanitize_raw_tool_call_only_reply(
+            "```tool_call\n{\"tool\":\"cowok_export_and_specs\",\"args\":{}}\n```",
+            &trace,
+        );
+        assert!(sanitized.contains("Đã đọc bộ tài liệu đặc tả hiện tại của dự án."));
+        assert!(sanitized.contains("Đã lưu và cập nhật 3 tài liệu đặc tả chính thức của dự án."));
+        assert!(!sanitized.contains(OBSERVATION_ERROR_SUMMARY));
+        assert!(!sanitized.contains("TOOL_DISABLED"));
+        assert!(!sanitized.contains('{'));
     }
 }

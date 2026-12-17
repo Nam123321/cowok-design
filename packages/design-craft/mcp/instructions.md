@@ -16,7 +16,7 @@ You are connected to **design-craft** / **cowok-design**, a staged Cognitive Pro
    - **Feedback Tool:** `cowok_submit_feedback` (Zero-PII scrubbed local outbox / loopback daemon).
 
 2. **Host Workbench Daemon (`cowok-design`):**
-   When running inside the full `cowok-design` workbench daemon, project persistence and visual QC upgrade to host tools: `cowok_discover`, `cowok_project_context`, `cowok_userflow_graph`, `cowok_screen_studio`, `cowok_brand_and_patterns`, `cowok_qc_audit`, `cowok_export_and_specs`.
+   When running inside the full `cowok-design` workbench daemon, project persistence and visual QC upgrade to host tools: `cowok_discover`, `cowok_project_context`, `cowok_userflow_graph`, `cowok_screen_studio`, `cowok_brand_and_patterns`, `cowok_qc_audit`, `cowok_export_and_specs`. In particular, `cowok_export_and_specs` (`PermissionTier::RevisePropose`, `readOnlyHint: false`, with aliases `cowok_write_spec` / `cowok_spec_store` canonicalized) reads (`read`), synthesizes, AND persists (`upsert_spec`, `batch_upsert_specs` `<= 18` specs) Tier-1/Tier-2 Living Specs (`PROJECT_CONTEXT..QA_AND_BINDING` & legacy `01..09`) atomically to SQLite (`hidden_spec_documents`) + `.cowok-design/specs/` mirror and emits `SPECS_UPDATED` (`cowok:specs-updated`).
 
 ## The 5 Constitutional Living Spec SSOT Laws (2-Tier `4 + 5` Architecture)
 Every design session MUST enforce these 5 Constitutional Laws across the 2-Tier Living Spec architecture (preserving `01..09_*.md` aliases for legacy workspaces):
@@ -52,3 +52,9 @@ Every design session MUST enforce these 5 Constitutional Laws across the 2-Tier 
    - Architect multi-page Userflow DAGs where popups/modals are separate nodes and forward flows close cleanly (`0` dead links).
    - Emit safe declarative interactivity (`data-cowok-nav="<screenId>"`, `data-cowok-motion="..."`) and **zero inline `on*` handlers**.
 5. `HUMAN_ONLY` approvals (`approve_design_v1`, `approve_learn_card`, `install_plugin`, `sync_workspace_files`) remain gated to the human workbench UI.
+
+## Change History
+
+| Date | Version | Description | Author |
+| :--- | :--- | :--- | :--- |
+| 2026-12-17 | 1.1.0 | Updated Section 2 (`Host Workbench Daemon`) to note `cowok_export_and_specs` reads, synthesizes, and persists Tier-1/Tier-2 Living Specs (`PROJECT_CONTEXT..QA_AND_BINDING` & legacy `01..09`). | SSOT Sync (`0fdf21c`) |

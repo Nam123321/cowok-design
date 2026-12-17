@@ -1,6 +1,6 @@
 // @story 17.11
 // @implements AC-08 (Stage Brand & UI Events Bridge Hook extracted for modular WMC compliance)
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useBrandStudioController } from "../../../features/brand-studio";
 import type { useSketchPolishController } from "../../../features/sketch-polish";
 
@@ -83,6 +83,17 @@ export function useWorkbenchUiEventsBridge(
   onOpenTournament?: () => void,
   onOpenComponentGallery?: () => void,
 ) {
+  const bridgeRef = useRef({
+    brandStudio,
+    onOpenTournament,
+    onOpenComponentGallery,
+  });
+  bridgeRef.current = {
+    brandStudio,
+    onOpenTournament,
+    onOpenComponentGallery,
+  };
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onUiEvents = (ev: Event) => {
@@ -90,15 +101,21 @@ export function useWorkbenchUiEventsBridge(
       if (detail?.projectId && detail.projectId !== projectId) return;
       for (const item of detail?.uiEvents ?? []) {
         const kind = String(item.type ?? item.kind ?? item.action ?? "").toUpperCase().replace(/-/g, "_");
-        handleSingleWorkbenchUiEvent({ kind, projectId, brandStudio, slugs: item.slugs, onOpenTournament });
+        handleSingleWorkbenchUiEvent({
+          kind,
+          projectId,
+          brandStudio: bridgeRef.current.brandStudio,
+          slugs: item.slugs,
+          onOpenTournament: bridgeRef.current.onOpenTournament,
+        });
       }
     };
-    const onOpenBrandStudio = () => brandStudio.openStudio();
-    const onOpenGallery = () => onOpenComponentGallery?.();
+    const onOpenBrandStudio = () => bridgeRef.current.brandStudio.openStudio();
+    const onOpenGallery = () => bridgeRef.current.onOpenComponentGallery?.();
     const onKeyDown = (ev: KeyboardEvent) => {
       if ((ev.metaKey || ev.ctrlKey) && ev.shiftKey && ev.key.toLowerCase() === "u") {
         ev.preventDefault();
-        onOpenComponentGallery?.();
+        bridgeRef.current.onOpenComponentGallery?.();
       }
     };
     window.addEventListener("cowok:ui-events", onUiEvents);
@@ -113,5 +130,5 @@ export function useWorkbenchUiEventsBridge(
       window.removeEventListener("cowok:open-ux-pattern-lock", onOpenGallery);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [brandStudio, onOpenComponentGallery, onOpenTournament, projectId]);
+  }, [projectId]);
 }

@@ -52,9 +52,18 @@ pub fn discover_design_lesson_count() -> Option<usize> {
     None
 }
 
+/// Normalizes legacy/alias MCP tool names to their canonical policy tool name.
+pub fn canonical_mcp_tool_name(tool_name: &str) -> &str {
+    let trimmed = tool_name.trim();
+    match trimmed {
+        "cowok_write_spec" | "cowok_spec_store" => "cowok_export_and_specs",
+        _ => trimmed,
+    }
+}
+
 /// Maps an MCP tool name to the gated capability ID enforced by `plugin_host::CapabilityEnforcer`.
 pub fn required_capability_for_mcp_tool(tool_name: &str) -> Option<String> {
-    let trimmed = tool_name.trim();
+    let trimmed = canonical_mcp_tool_name(tool_name);
     let lower = trimmed.to_ascii_lowercase();
     if lower == "rea"
         || lower == "rea-upstream"
@@ -203,7 +212,7 @@ pub fn cohesive_tool_policies(now: i64) -> Vec<ToolPolicyRecord> {
         },
         ToolPolicyRecord {
             tool_name: "cowok_export_and_specs".to_string(),
-            permission_tier: PermissionTier::Inspect,
+            permission_tier: PermissionTier::RevisePropose,
             enabled: true,
             mcp_callable: true,
             description: "Read, synthesize, or persist Living Specs 01..09 (PROJECT_CONTEXT, BLUEPRINT, SURFACE_SPECS, DATA_CONTRACT, CRAFT_AND_INTERACTION, QA_AND_BINDING), USERFLOW_E2E matrix, and FE Data Contract.".to_string(),

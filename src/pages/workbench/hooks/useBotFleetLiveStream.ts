@@ -40,6 +40,23 @@ function mergeUniqueSkills(prev: string[], incoming?: string[]): string[] {
   return Array.from(next);
 }
 
+function isRawJsonLike(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.startsWith("{") || trimmed.startsWith("[");
+}
+
+function sanitizeStreamStepSummary(rawSummary?: string, toolName?: string, fallback?: string): string {
+  const trimmed = (rawSummary || "").trim();
+  if (trimmed && !isRawJsonLike(trimmed)) {
+    return humanizeLiveFocusText(trimmed, toolName) || trimmed;
+  }
+  const cleanFallback = (fallback || "").trim();
+  if (cleanFallback && !isRawJsonLike(cleanFallback)) {
+    return cleanFallback;
+  }
+  return humanizeLiveFocusText(undefined, toolName) || "";
+}
+
 function updateStepsOnToolEnd(steps: LiveTraceStep[], ev: BotFleetLiveEvent): LiveTraceStep[] {
   const idx = [...steps].reverse().findIndex(
     (s) => s.status === "running" && (!ev.toolName || s.toolName === ev.toolName)
@@ -50,7 +67,7 @@ function updateStepsOnToolEnd(steps: LiveTraceStep[], ev: BotFleetLiveEvent): Li
       {
         id: `${ev.executionId}-end-${ev.timestampMs}-${steps.length}`,
         toolName: ev.toolName,
-        summary: ev.summary || ev.toolName || "",
+        summary: sanitizeStreamStepSummary(ev.summary, ev.toolName) || ev.toolName || "",
         status: "done",
         durationMs: ev.durationMs,
       },
@@ -62,7 +79,7 @@ function updateStepsOnToolEnd(steps: LiveTraceStep[], ev: BotFleetLiveEvent): Li
       ? {
           ...s,
           status: "done",
-          summary: ev.summary || s.summary,
+          summary: sanitizeStreamStepSummary(ev.summary, ev.toolName, s.summary),
           durationMs: ev.durationMs ?? s.durationMs,
         }
       : s
@@ -91,7 +108,7 @@ export function reduceBotFleetStreamEvent(
         activatedSkills,
       };
     case "step.tool_start": {
-      const cleanSummary = humanizeLiveFocusText(ev.summary, ev.toolName) || ev.summary || "Đang xử lý...";
+      const cleanSummary = sanitizeStreamStepSummary(ev.summary, ev.toolName, "Đang xử lý...");
       const nextStep: LiveTraceStep = {
         id: `${ev.executionId}-${ev.toolName || "tool"}-${ev.timestampMs}-${prev.steps.length}`,
         toolName: ev.toolName,
@@ -159,6 +176,7 @@ export function useBotFleetLiveStream(params: {
         projectId: projectId ?? null,
         signal: controller.signal,
         onEvent: (ev) => {
+          if (controller.signal.aborted) return;
           if (ev.eventType === "steer.injected" && ev.steerIds?.length) {
             onSteerInjectedRef.current?.(ev.steerIds);
           }
@@ -168,7 +186,7 @@ export function useBotFleetLiveStream(params: {
               : {
                   active: ev.eventType !== "turn.completed",
                   startedAtMs: ev.timestampMs || Date.now(),
-                  focusText: ev.focus || "",
+                  focusText: humanizeLiveFocusText(ev.focus, ev.toolName) || "",
                   activatedSkills: ev.activatedSkills ?? [],
                   steps: [],
                   streamingText: ev.delta ?? "",

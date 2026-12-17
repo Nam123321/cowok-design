@@ -1,6 +1,6 @@
 // @story 04.4, 05.6, 17.9
 // @implements [5.25] Master-Detail Right Drawer Detail Pane for Project Files, 9 Living Specs & FE Data Contract
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { getFeDataContract, putHiddenSpec, revealSpecsFolder } from "../../../api/cognitive-studio";
 import { apiDeliverables } from "../../../api/deliverables";
 import { apiHarnessDaemon } from "../../../api/harness-daemon";
@@ -104,18 +104,24 @@ const SpecDetailBody: React.FC<{
   const [savedRev, setSavedRev] = useState<number | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [occConflict, setOccConflict] = useState<{ expectedRevision: number; currentRevision: number } | null>(null);
+  const savingRef = useRef(false);
+  const lastServerMarkdownRef = useRef(initialMarkdown);
+  const prevSpecIdentityRef = useRef(specIdentity);
 
   useEffect(() => {
-    setSavedRev(null);
-    setSavedNotice(null);
-    setSaveErr(null);
-    setOccConflict(null);
-  }, [specIdentity]);
-
-  useEffect(() => {
-    setDraft(initialMarkdown);
-    setSaveErr(null);
-    setOccConflict(null);
+    if (specIdentity !== prevSpecIdentityRef.current) {
+      prevSpecIdentityRef.current = specIdentity;
+      lastServerMarkdownRef.current = initialMarkdown;
+      setDraft(initialMarkdown);
+      setSavedRev(null);
+      setSavedNotice(null);
+      setSaveErr(null);
+      setOccConflict(null);
+      return;
+    }
+    const prevServerMarkdown = lastServerMarkdownRef.current;
+    lastServerMarkdownRef.current = initialMarkdown;
+    setDraft((prevDraft) => (prevDraft === prevServerMarkdown ? initialMarkdown : prevDraft));
   }, [initialMarkdown, specIdentity]);
 
   const displayedRev = savedRev != null ? Math.max(savedRev, currentRev) : currentRev;
@@ -124,7 +130,8 @@ const SpecDetailBody: React.FC<{
   const canPersist = Boolean(projectId && UUID_RE.test(projectId));
 
   const handleSave = async () => {
-    if (!projectId || !canPersist || saving) return;
+    if (!projectId || !canPersist || savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setSaveErr(null);
     setSavedNotice(null);
@@ -156,6 +163,7 @@ const SpecDetailBody: React.FC<{
       if (occ) setOccConflict(occ);
       else setSaveErr(err instanceof Error ? err.message : t("overview.saveFailed", "Không thể lưu tài liệu."));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -202,7 +210,18 @@ const SpecDetailBody: React.FC<{
       {occConflict && (
         <div role="alert" data-testid="hidden-spec-occ-conflict-banner" style={{ padding: "8px 10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--state-danger)", backgroundColor: "var(--bg-elevated)", color: "var(--state-danger)", fontSize: "11px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
           <span>{`STALE_MAPPING (rev ${occConflict.expectedRevision} vs ${occConflict.currentRevision})`}</span>
-          <button type="button" data-testid="reload-hidden-spec-btn" onClick={onSpecsUpdated} style={HEADER_ACTION_BTN_STYLE}>
+          <button
+            type="button"
+            data-testid="reload-hidden-spec-btn"
+            onClick={() => {
+              setSavedRev(null);
+              setDraft(initialMarkdown);
+              setOccConflict(null);
+              setSaveErr(null);
+              onSpecsUpdated();
+            }}
+            style={HEADER_ACTION_BTN_STYLE}
+          >
             {t("brandStudio.reloadLatestBtn", "Tải lại bản mới")}
           </button>
         </div>
@@ -305,6 +324,7 @@ const InputFileDetailBody: React.FC<{
   const [contentBase64, setContentBase64] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const inputSavingRef = useRef(false);
   const [saveErr, setSaveErr] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -351,7 +371,8 @@ const InputFileDetailBody: React.FC<{
   };
 
   const handleSaveInputFile = async () => {
-    if (!projectId || !canUseVault || saving) return;
+    if (!projectId || !canUseVault || inputSavingRef.current) return;
+    inputSavingRef.current = true;
     setSaving(true);
     setSaveErr(null);
     setSavedNotice(null);
@@ -365,6 +386,7 @@ const InputFileDetailBody: React.FC<{
     } catch (err) {
       setSaveErr(err instanceof Error ? err.message : t("overview.saveFailed", "Không thể lưu tài liệu."));
     } finally {
+      inputSavingRef.current = false;
       setSaving(false);
     }
   };

@@ -284,6 +284,8 @@ function useOverviewSpecsHydration(isOpen: boolean, projectId?: string, refreshT
   const [capsules, setCapsules] = useState<DeliverableCapsuleDto[]>([]);
   const [tier2Cache, setTier2Cache] = useState<Record<string, Tier2SpecMeta>>({});
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
+  const expandedFoldersRef = useRef(expandedFolders);
+  expandedFoldersRef.current = expandedFolders;
   const [loading, setLoading] = useState(false);
 
   const loadCapsuleSpecs = useCallback(async (pid: string, capsule: DeliverableCapsuleDto) => {
@@ -310,8 +312,17 @@ function useOverviewSpecsHydration(isOpen: boolean, projectId?: string, refreshT
         setSpecs(specRes.data.specs ?? []);
         setCapsules(caps);
         if (caps.length > 0) {
-          setExpandedFolders((prev) => ({ ...prev, [caps[0]!.id]: prev[caps[0]!.id] ?? true }));
-          void loadCapsuleSpecs(projectId, caps[0]!);
+          const firstId = caps[0]!.id;
+          const nextExpanded = {
+            ...expandedFoldersRef.current,
+            [firstId]: expandedFoldersRef.current[firstId] ?? true,
+          };
+          expandedFoldersRef.current = nextExpanded;
+          setExpandedFolders((prev) => ({ ...prev, [firstId]: prev[firstId] ?? true }));
+          const expandedCaps = caps.filter((c) => nextExpanded[c.id]);
+          for (const cap of expandedCaps) {
+            void loadCapsuleSpecs(projectId, cap);
+          }
         }
       })
       .finally(() => { if (!cancelled) setLoading(false); });
@@ -409,6 +420,18 @@ export const SessionOverviewPanel: React.FC<SessionOverviewPanelProps> = ({
     }
   }, [initialFocus, isOpen]);
 
+  const liveDetailItem = useMemo<OverviewDetailItem | null>(() => {
+    if (!selectedDetail) return null;
+    if (selectedDetail.kind !== "tier2") return selectedDetail;
+    const cached = specsData.tier2Cache[`${selectedDetail.capsule.id}::${selectedDetail.slot.canonicalKey}`];
+    if (!cached) return selectedDetail;
+    return {
+      ...selectedDetail,
+      contentMarkdown: cached.contentMarkdown,
+      revision: cached.revision,
+    };
+  }, [selectedDetail, specsData.tier2Cache]);
+
   if (!isOpen) return null;
   const h = createOverviewHandlers({ projectId, specsData, setSelectedDetail });
   const hasDetail = selectedDetail !== null;
@@ -451,10 +474,10 @@ export const SessionOverviewPanel: React.FC<SessionOverviewPanelProps> = ({
           </div>
         </div>
       )}
-      {selectedDetail && (
+      {liveDetailItem && (
         <SessionOverviewDetailPane
           projectId={projectId}
-          item={selectedDetail}
+          item={liveDetailItem}
           specs={specsData.specs}
           isNarrowViewport={isNarrowViewport}
           onBack={() => setSelectedDetail(null)}
