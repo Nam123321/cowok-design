@@ -100,6 +100,7 @@ export interface PaneStageViewportBodyProps {
   actions: ReturnType<typeof usePreviewPaneActions>; spatial: ReturnType<typeof useStageSpatialController>;
   live3d: ReturnType<typeof useLive3dPreviewController>; rawHtml: string;
   appliedWebglStageFx?: AppliedWebglStageFxState | null; onDismissWebglStageFx?: () => void;
+  onPreviewZoomGesture?: (gesture: { kind: "wheel" | "gesturestart" | "gesturechange" | "gestureend"; deltaY?: number; scale?: number }) => void;
   onRegisterLive3dActions: (actions: Live3dExternalActions | null) => void;
   onLive3dInspectChange: (val: boolean) => void; onLive3dVerifyingChange: (val: boolean) => void; onLive3dShowUrlBarChange: (val: boolean) => void;
 }
@@ -153,6 +154,7 @@ const PreviewStageDeviceColumn: React.FC<{
         <PreviewDeviceFrame
           routeBadge={p.routeBadge} viewportPreset={props.viewportPreset} structureLens={props.structureLens} zoomMode={zoomMode}
           previewZoom={props.previewZoom} fitScaleRef={props.fitScaleRef} onSetPreviewZoom={props.onSetPreviewZoom}
+          onPreviewZoomGesture={p.onPreviewZoomGesture}
           onZoomInPreview={props.onZoomInPreview} onZoomOutPreview={props.onZoomOutPreview} onResetPreviewZoom={props.onResetPreviewZoom}
           slideScale={computeSlideStageScale(props.structureLens, zoomMode, overlayStageWidth)} activeSubState={p.activeSubState}
           aspectRatio={props.aspectRatio} isPortVerified={bridge.isPortVerified} protocolError={live3d.error || bridge.protocolError}

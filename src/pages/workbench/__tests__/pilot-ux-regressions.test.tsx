@@ -247,11 +247,18 @@ describe("Pilot UX & Dogfooding Regressions", () => {
       />
     );
     expect(screen.getByTestId("chat-msg-time-msg-h2").textContent).toBeTruthy();
-    fireEvent.click(screen.getByTestId("chat-human-bubble"));
-    expect(screen.getByTestId("chat-human-actions-msg-h2")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("chat-copy-msg-btn-msg-h2"));
+    const strip = screen.getByTestId("chat-human-actions-msg-h2");
+    expect(strip.getAttribute("data-visible")).toBe("false");
+    fireEvent.mouseEnter(screen.getByTestId("chat-human-bubble"));
+    expect(strip.getAttribute("data-visible")).toBe("true");
+    const copyBtn = screen.getByTestId("chat-copy-msg-btn-msg-h2");
+    const recallBtn = screen.getByTestId("chat-recall-msg-btn-msg-h2");
+    expect(copyBtn.getAttribute("title")).toBeTruthy();
+    expect(recallBtn.getAttribute("title")).toBeTruthy();
+    expect(copyBtn.textContent).toBe("");
+    fireEvent.click(copyBtn);
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("Prompt gốc cần sửa"));
-    fireEvent.click(screen.getByTestId("chat-recall-msg-btn-msg-h2"));
+    fireEvent.click(recallBtn);
     expect(onRecall).toHaveBeenCalledTimes(1);
 
     vi.spyOn(apiFlowExecution, "streamJobEvents").mockImplementation(() => Promise.resolve());

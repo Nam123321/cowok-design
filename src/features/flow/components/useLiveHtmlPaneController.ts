@@ -8,7 +8,12 @@ import type { IframeToHostDeckMessage } from "../../../lib/validations/presentat
 import type { WebGlShaderUniformValues } from "../../../lib/validations/live-preview";
 import type { DensityScalePreset, FxStackEntry } from "../../../lib/validations/material-vault";
 import { wrapUserHtmlSrcDoc } from "../utils/html-sandbox-wrapper";
-import { clampPreviewZoom } from "../hooks/useCompanionViewportHooks";
+import {
+  applyGestureZoomDelta,
+  createZoomGestureTrackerState,
+  markIframePreviewGestureHandled,
+  syncZoomTrackerWithProps,
+} from "../utils/preview-zoom-gesture-math";
 import { readActiveSketchThemeVars } from "../../sketch-polish/useSketchStageSkin";
 import { useSandboxedIframeBridge, type SpatialTargetSelection } from "../hooks/useSandboxedIframeBridge";
 import type { usePreviewPaneActions } from "../hooks/usePreviewPaneActions";
@@ -27,7 +32,6 @@ import { useDeckProtocolCallback, usePaneCommentsAndBridgeSync, usePaneSpatialAn
 const DENSITY_WIDE: DensityScalePreset = 1.25;
 const DENSITY_DEFAULT: DensityScalePreset = 1.0;
 const DENSITY_COMPACT: DensityScalePreset = 0.8;
-const IFRAME_WHEEL_ZOOM_SENSITIVITY = 0.0025;
 const DEFAULT_WEBGL_UNIFORMS: WebGlShaderUniformValues = { k: 0.85, p1: 1, p2: 0.5, speedMs: 480 };
 
 export interface AppliedWebglStageFxState {
@@ -270,55 +274,35 @@ export function useLiveHtmlPaneController(props: CompanionLiveHtmlRightPaneProps
   const effectiveStageSkin = props.stageSkin ?? "sketch-paper";
   const isolatedThemeMode = effectiveStageSkin === "sketch-paper" ? "sketch-paper" as const : "neutral-light" as const;
   const zoomGestureStateRef = useRef({
-    lastPropZoom: props.previewZoom,
-    liveScale: typeof props.previewZoom === "number" ? props.previewZoom : (props.fitScaleRef?.current ?? 1),
-    emittedScales: new Set<number>(),
+    tracker: createZoomGestureTrackerState(props.previewZoom, props.fitScaleRef?.current ?? 1),
     fitScaleRef: props.fitScaleRef,
     onSetPreviewZoom: props.onSetPreviewZoom,
-    gestureBase: 1,
   });
-  if (zoomGestureStateRef.current.lastPropZoom !== props.previewZoom) {
-    zoomGestureStateRef.current.lastPropZoom = props.previewZoom;
-    if (typeof props.previewZoom === "number" && zoomGestureStateRef.current.emittedScales.has(props.previewZoom)) {
-      zoomGestureStateRef.current.emittedScales.delete(props.previewZoom);
-    } else {
-      zoomGestureStateRef.current.emittedScales.clear();
-      zoomGestureStateRef.current.liveScale =
-        typeof props.previewZoom === "number" ? props.previewZoom : (props.fitScaleRef?.current ?? 1);
-    }
-  } else if (props.previewZoom === "fit" && zoomGestureStateRef.current.emittedScales.size === 0) {
-    zoomGestureStateRef.current.liveScale = props.fitScaleRef?.current ?? 1;
-  }
+  syncZoomTrackerWithProps(zoomGestureStateRef.current.tracker, props.previewZoom, props.fitScaleRef?.current ?? 1);
   zoomGestureStateRef.current.fitScaleRef = props.fitScaleRef;
   zoomGestureStateRef.current.onSetPreviewZoom = props.onSetPreviewZoom;
-  const handleIframeZoomGesture = useCallback(
-    (gesture: { kind: "wheel" | "gesturestart" | "gesturechange" | "gestureend"; deltaY?: number; scale?: number }) => {
+  const applyUnifiedPreviewZoomGesture = useCallback(
+    (gesture: { kind: "wheel" | "gesturestart" | "gesturechange" | "gestureend"; deltaY?: number; scale?: number }, source: "iframe" | "host") => {
       if (props.structureLens === "slide-cms") return;
+      if (source === "iframe") markIframePreviewGestureHandled();
       const st = zoomGestureStateRef.current;
       if (!st.onSetPreviewZoom) return;
-      const recordEmittedScale = (val: number) => {
-        if (st.emittedScales.size >= 16) {
-          const first = st.emittedScales.values().next().value;
-          if (first !== undefined) st.emittedScales.delete(first);
-        }
-        st.emittedScales.add(val);
-      };
-      const currentScale = st.liveScale;
-      if (gesture.kind === "wheel" && typeof gesture.deltaY === "number") {
-        const next = clampPreviewZoom(currentScale - gesture.deltaY * IFRAME_WHEEL_ZOOM_SENSITIVITY);
-        st.liveScale = next;
-        recordEmittedScale(next);
-        st.onSetPreviewZoom(next);
-      } else if (gesture.kind === "gesturestart") {
-        st.gestureBase = currentScale;
-      } else if (gesture.kind === "gesturechange" && typeof gesture.scale === "number" && Number.isFinite(gesture.scale)) {
-        const next = clampPreviewZoom(st.gestureBase * gesture.scale);
-        st.liveScale = next;
-        recordEmittedScale(next);
-        st.onSetPreviewZoom(next);
-      }
+      const next = applyGestureZoomDelta(st.tracker, gesture, st.fitScaleRef?.current ?? 1);
+      if (next !== null) st.onSetPreviewZoom(next);
     },
     [props.structureLens]
+  );
+  const handleIframeZoomGesture = useCallback(
+    (gesture: { kind: "wheel" | "gesturestart" | "gesturechange" | "gestureend"; deltaY?: number; scale?: number }) => {
+      applyUnifiedPreviewZoomGesture(gesture, "iframe");
+    },
+    [applyUnifiedPreviewZoomGesture]
+  );
+  const handleHostPreviewZoomGesture = useCallback(
+    (gesture: { kind: "wheel" | "gesturestart" | "gesturechange" | "gestureend"; deltaY?: number; scale?: number }) => {
+      applyUnifiedPreviewZoomGesture(gesture, "host");
+    },
+    [applyUnifiedPreviewZoomGesture]
   );
   const activeFixturesMap = state.fixturesState[0];
   const bridge = useSandboxedIframeBridge({
@@ -351,6 +335,6 @@ export function useLiveHtmlPaneController(props: CompanionLiveHtmlRightPaneProps
     isAppShellEnabled, onToggleAppShell: useCallback(() => setIsAppShellEnabled((v) => !v), []), densityScale: state.densityScale, handleSelectDensityScale: ext.handleSelectDensityScale, isLiveCompareSplit, isComparingOriginal, setIsComparingOriginal,
     handleToggleLiveCompare: useCallback(() => setIsLiveCompareSplit((v) => !v), []), isReducedMotionEmulated: state.isReducedMotionEmulated, handleToggleReducedMotion: ext.handleToggleReducedMotion,
     baselineSrcDoc: ext.baselineSrcDoc, bridge: { ...bridge, protocolError: bridge.protocolError || deckWarning }, actions, spatial, handleApplyInlineHtml, wrappedSrcDoc, nodeBadgeKey, routeBadge, visiblePins, live3d: ext.live3d, rawHtml: composedRawHtml,
-    appliedWebglStageFx, dismissWebglStageFx: () => setAppliedWebglStageFx(null), ...ext.live3dUi,
+    appliedWebglStageFx, dismissWebglStageFx: () => setAppliedWebglStageFx(null), onPreviewZoomGesture: handleHostPreviewZoomGesture, ...ext.live3dUi,
   };
 }

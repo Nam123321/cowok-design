@@ -14,6 +14,7 @@ import {
   generateEpochNonce,
   type SandboxSubStateLabels,
 } from "./html-sandbox-bridge";
+import { SKETCH_ART_CSS_TEXT } from "./html-sandbox-dom-snippets";
 import {
   escapeHtmlAttr,
   prepareHtmlForApplyBridge,
@@ -76,11 +77,12 @@ export interface WrapUserHtmlOptions {
   subStateLabels?: SandboxSubStateLabels;
   isolatedThemeMode?: IsolatedPreviewThemeMode;
   enableZoomGestures?: boolean;
+  externalBridgeScriptUrl?: string;
 }
 
 const ISOLATED_THEME_TOKEN_MAP: Record<Exclude<IsolatedPreviewThemeMode, "inherit-host">, Record<string, string>> = {
   "sketch-paper": {
-    "--bg-surface": "#FFFFFF",
+    "--bg-surface": "#FFFDF8",
     "--bg-canvas": "#FAF9F6",
     "--bg-subtle": "#F3F1EC",
     "--bg-selected": "#E8F0FE",
@@ -232,6 +234,7 @@ export function wrapUserHtmlSrcDoc(rawHtml: string, opts?: WrapUserHtmlOptions):
       ? window.location.origin
       : undefined);
 
+  const isSketchPaper = opts?.isolatedThemeMode === "sketch-paper";
   const bridgeScript = buildByteZeroBridgeScript({
     epoch,
     bootSecret,
@@ -240,13 +243,17 @@ export function wrapUserHtmlSrcDoc(rawHtml: string, opts?: WrapUserHtmlOptions):
     domAnchorHash,
     parentOrigin,
     subStateLabels: opts?.subStateLabels,
-    initialStageSkin: opts?.isolatedThemeMode === "sketch-paper" ? "sketch-paper" : "brand-color",
+    initialStageSkin: isSketchPaper ? "sketch-paper" : "brand-color",
     enableZoomGestures: opts?.enableZoomGestures,
+    externalBridgeScriptUrl: opts?.externalBridgeScriptUrl,
   });
   const cspDirective = buildStrictOfflineCsp(scriptNonce);
   const themeStyle = opts?.isolatedThemeMode
     ? buildPreviewThemeTokenStyle(scriptNonce, opts.isolatedThemeMode)
     : "";
   const headPrefix = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${escapeHtmlAttr(cspDirective)}">${themeStyle}${bridgeScript}`;
-  return sanitizeViaDomParser(rawHtml, headPrefix, scriptNonce);
+  return sanitizeViaDomParser(rawHtml, headPrefix, scriptNonce, {
+    htmlStageSkin: isSketchPaper ? "sketch-paper" : undefined,
+    sketchPaperCss: isSketchPaper ? SKETCH_ART_CSS_TEXT : undefined,
+  });
 }

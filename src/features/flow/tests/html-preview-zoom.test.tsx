@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import React, { useState } from "react";
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { StageCenterZoneControls } from "../components/HtmlPreviewToolbarClusters";
@@ -7,6 +9,7 @@ import type { HtmlPreviewToolbarProps } from "../components/HtmlPreviewToolbar";
 import { PreviewDeviceFrame } from "../components/CompanionPreviewDeviceFrame";
 import { clampPreviewZoom } from "../hooks/useCompanionViewportHooks";
 import { extractSafeImageDataUrl } from "../../chat-vault/safe-image-data-url";
+import { buildStaticExternalBridgeScriptSource } from "../utils/html-sandbox-bridge";
 import { buildBridgeListenersSnippet } from "../utils/html-sandbox-listeners";
 import { wrapUserHtmlSrcDoc } from "../utils/html-sandbox-wrapper";
 import { processValidSlotMessage } from "../utils/sandbox-bridge-handlers";
@@ -106,13 +109,23 @@ describe("HTML Preview Floating Vertical Zoom Dock & Gesture Scaling", () => {
     expect(resetBtn.textContent).toBe("100%");
     expect(iframe.style.transform).toBe("scale(1)");
 
-    // Zoom out and back in via Ctrl+wheel
+    // Zoom out and back in via Ctrl+wheel (multiplicative 0.005 matching DAG)
     fireEvent.click(screen.getByTestId("html-preview-zoom-out"));
     expect(resetBtn.textContent).toBe("85%");
     const wheelTarget = sizer.parentElement!;
     fireEvent.wheel(wheelTarget, { deltaY: -100, ctrlKey: true });
-    expect(resetBtn.textContent).toBe("110%");
-    expect(iframe.style.transform).toBe("scale(1.1)");
+    expect(resetBtn.textContent).toBe("127%");
+    expect(iframe.style.transform).toBe("scale(1.275)");
+
+    // Safari / WKWebView host-window trackpad gesture pinch while pointer inside stage
+    const gStart = new Event("gesturestart", { bubbles: true, cancelable: true }) as Event & { scale?: number };
+    gStart.scale = 1;
+    fireEvent(wheelTarget, gStart);
+    const gChange = new Event("gesturechange", { bubbles: true, cancelable: true }) as Event & { scale?: number };
+    gChange.scale = 1.2;
+    fireEvent(wheelTarget, gChange);
+    expect(resetBtn.textContent).toBe("153%");
+    expect(iframe.style.transform).toBe("scale(1.53)");
 
     // Fit button returns to auto-fit mode ("fit")
     fireEvent.click(fitBtn);
@@ -204,12 +217,37 @@ describe("HTML Preview Floating Vertical Zoom Dock & Gesture Scaling", () => {
     });
     expect(disabledSlideWrap).toContain("var ZOOM_GESTURES_ENABLED = false;");
 
-    const sketchWrap = wrapUserHtmlSrcDoc("<div>Sketch</div>", {
+    const sketchWrap = wrapUserHtmlSrcDoc("<html><head><style>body{background:#fff;}</style><style id=\"cowok-sketch-paper-art\">spoof{}</style></head><body><div>Sketch</div></body></html>", {
       isolatedThemeMode: "sketch-paper",
     });
+    expect(sketchWrap).toContain('data-stage-skin="sketch-paper"');
+    expect(sketchWrap.match(/id="cowok-sketch-paper-art"/g)?.length).toBe(1);
+    expect(sketchWrap).not.toContain("spoof{}");
+    expect(sketchWrap.indexOf('id="cowok-sketch-paper-art"')).toBeGreaterThan(sketchWrap.indexOf("body{background:#fff;}"));
     expect(sketchWrap).toContain("--border-strong:#9E9990");
+
+    // Non-sketch mode must strip any spoofed data-stage-skin="sketch-paper" attribute on <html>
+    const spoofNonSketch = wrapUserHtmlSrcDoc('<html data-stage-skin="sketch-paper"><body><div>Normal</div></body></html>', {
+      isolatedThemeMode: "neutral-light",
+    });
+    expect(spoofNonSketch).not.toContain('data-stage-skin="sketch-paper"');
     expect(sketchWrap).toContain('if (inlineMode && (s.indexOf("{") !== -1 || s.indexOf("}") !== -1)) return "";');
     expect(sketchWrap).toContain("SAFE_SVG_TAGS");
+
+    const tauriWrap = wrapUserHtmlSrcDoc("<html><body><h1>Tauri App</h1></body></html>", {
+      epoch: 7,
+      bootSecret: "tauri-boot-secret-1234",
+      scriptNonce: "nonce-tauri-7",
+      parentOrigin: "tauri://localhost",
+      isolatedThemeMode: "sketch-paper",
+    });
+    expect(tauriWrap).toContain('data-stage-skin="sketch-paper"');
+    expect(tauriWrap).toContain('name="cowok-bridge-config"');
+    expect(tauriWrap).toContain('src="tauri://localhost/cowok-sandbox-bridge.js"');
+    expect(tauriWrap).not.toContain('data-cowok-sandbox-bridge="v1" nonce="nonce-tauri-7">(');
+
+    const diskBridge = fs.readFileSync(path.resolve(process.cwd(), "public/cowok-sandbox-bridge.js"), "utf8");
+    expect(diskBridge).toBe(buildStaticExternalBridgeScriptSource());
 
     expect(extractSafeImageDataUrl("data:image/svg+xml;base64,PHN2Zy8+")).toBeNull();
     expect(extractSafeImageDataUrl("data:image/png;base64,iVBORw0KGgo=")).toBe("data:image/png;base64,iVBORw0KGgo=");

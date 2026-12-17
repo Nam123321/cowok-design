@@ -220,28 +220,54 @@ describe("Chat UX Polish R26 (Items 1–7)", () => {
     expect(assignedHeights).toEqual([]);
   });
 
-  it("Item 5: collapses long user bubbles with See more / See less toggle", () => {
+  it("Item 5: expands/collapses long user bubbles on bubble click or See less, anchors scroll, and shows hover icon actions", () => {
     const longBody = Array.from({ length: 12 }, (_, i) => `${i + 1}. Dòng nội dung dài chi tiết yêu cầu số ${i + 1} cho dự án studio.`).join("\n");
-    render(
-      <ChatStreamItem
-        msg={{
-          id: "msg-long-u",
-          sender: "human",
-          text: longBody,
-          timestamp: "10:05",
-        }}
-      />
+    const { container } = render(
+      <div className="chat-message-stream" data-testid="test-human-scroll-host">
+        <ChatStreamItem
+          msg={{
+            id: "msg-long-u",
+            sender: "human",
+            text: longBody,
+            timestamp: "10:05",
+          }}
+          onRecallMessage={vi.fn()}
+        />
+      </div>
     );
+    const streamHost = screen.getByTestId("test-human-scroll-host");
+    streamHost.scrollTop = 500;
+    streamHost.getBoundingClientRect = () => ({ top: 100, bottom: 500, left: 0, right: 400, width: 400, height: 400, x: 0, y: 100, toJSON: () => ({}) });
+    const msgWrapper = container.querySelector('[data-chat-msg-id="msg-long-u"]') as HTMLElement;
+    msgWrapper.getBoundingClientRect = () => ({ top: -180, bottom: 420, left: 0, right: 400, width: 400, height: 600, x: 0, y: -180, toJSON: () => ({}) });
+
+    const bubble = screen.getByTestId("chat-human-bubble");
     const body = screen.getByTestId("chat-human-bubble-body-msg-long-u");
     const toggle = screen.getByTestId("chat-human-expand-toggle-msg-long-u");
     expect(body.style.maxHeight).toBe("180px");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(toggle.textContent).toContain("Xem thêm");
 
-    fireEvent.click(toggle);
+    // Hover reveals icon-only actions with tooltips (no text labels)
+    const actionsStrip = screen.getByTestId("chat-human-actions-msg-long-u");
+    expect(actionsStrip.getAttribute("data-visible")).toBe("false");
+    fireEvent.mouseEnter(msgWrapper);
+    expect(actionsStrip.getAttribute("data-visible")).toBe("true");
+    const recallBtn = screen.getByTestId("chat-recall-msg-btn-msg-long-u");
+    expect(recallBtn.getAttribute("title")).toBe("Thu hồi để sửa");
+    expect(recallBtn.textContent).toBe("");
+
+    // Clicking directly on bubble expands it
+    fireEvent.click(bubble);
     expect(body.style.maxHeight).toBe("");
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(toggle.textContent).toContain("Thu gọn");
+
+    // Clicking See less collapses reliably and anchors scrollTop calmly in view
+    fireEvent.click(toggle);
+    expect(body.style.maxHeight).toBe("180px");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(streamHost.scrollTop).toBe(208);
   });
 
   it("Item 6: collapses legacy raw tool JSON dumps in ChatMessageProse and humanizes live stream focus labels", () => {
@@ -423,5 +449,52 @@ describe("Chat UX Polish R26 (Items 1–7)", () => {
     expect(out).toHaveLength(2);
     expect(out[0]!.name).toMatch(/^screenshot-\d+-1\.png$/);
     expect(out[1]!.name).toMatch(/^pasted-image-\d+-2\.webp$/);
+  });
+
+  it("Item 10: preserves sequential 1/2/3 across intervening bullets, renders 2.1/2.2/2.3 under section 2, and renders inline code inside bold", () => {
+    const interruptedMd = [
+      "1. **Cổng `public-portal`:**",
+      "- Wireframe HTML: 11/11.",
+      "1. **Cổng `admin-portal`:**",
+      "- Trong phiên: 0 node.",
+      "1. **Nhóm `default`:**",
+      "- Còn 16 màn hình.",
+    ].join("\n");
+
+    const { container, rerender } = render(<ChatMessageProse text={interruptedMd} />);
+    const olValues = Array.from(container.querySelectorAll("ol")).map((ol) => Number(ol.getAttribute("start") || "1"));
+    expect(olValues).toEqual([1, 2, 3]);
+    expect(container.textContent).not.toContain("`");
+    expect(container.querySelectorAll("strong code").length).toBe(3);
+
+    const nestedMd = [
+      "### 2. Các cổng khác cần đối chiếu",
+      "1. **Cổng `public-portal`:**",
+      "- Wireframe HTML: 11/11.",
+      "1. **Cổng `admin-portal`:**",
+      "- Node DAG: 0.",
+      "1. **Nhóm `default`:**",
+      "- Legacy screens: 16.",
+    ].join("\n");
+    rerender(<ChatMessageProse text={nestedMd} />);
+    const hierLabels = Array.from(container.querySelectorAll('[data-testid="chat-prose-hier-item"] > span:first-child')).map((s) => s.textContent);
+    expect(hierLabels).toEqual(["2.1", "2.2", "2.3"]);
+
+    // Narrative paragraph resets activeSectionNum so subsequent list starts at 1, 2 cleanly, and blank-separated lists reset to 1, 2
+    const resetMd = [
+      "### 2. Phần cũ",
+      "1. Mục A",
+      "",
+      "Đoạn văn chuyển sang phần mới.",
+      "",
+      "1. Việc một",
+      "2. Việc hai",
+      "",
+      "1. Việc ba",
+      "2. Việc bốn",
+    ].join("\n");
+    rerender(<ChatMessageProse text={resetMd} />);
+    const resetOls = Array.from(container.querySelectorAll("ol > li")).map((li) => li.getAttribute("value"));
+    expect(resetOls).toEqual(["1", "2", "1", "2"]);
   });
 });

@@ -5,6 +5,7 @@ import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { JSDOM } from "jsdom";
+import { buildStaticExternalBridgeScriptSource } from "../utils/html-sandbox-bridge";
 import { composeAppShellPreviewHtml } from "../utils/app-shell-preview-composer";
 import { wrapUserHtmlSrcDoc } from "../utils/html-sandbox-wrapper";
 import { DagRightVerticalDock } from "../components/DagRightVerticalDock";
@@ -156,7 +157,10 @@ describe("Pilot R26 — App-Shell Sketch, Inline Dock Save DAG & Minimap Legend"
     const epoch = 7;
     const bootSecret = "secret_tauri_test_1234567890abcdef";
     const tauriWrapped = wrapUserHtmlSrcDoc(richHtml, { epoch, bootSecret, parentOrigin: "tauri://localhost" });
-    expect(tauriWrapped).toContain('routeLink = targetEl.closest(\'a[href^="/"],[data-href^="/"]\')');
+    expect(tauriWrapped).toContain('src="tauri://localhost/cowok-sandbox-bridge.js"');
+    expect(tauriWrapped).toContain('name="cowok-bridge-config"');
+    const externalBridgeJs = buildStaticExternalBridgeScriptSource();
+    expect(externalBridgeJs).toContain('routeLink = targetEl.closest(\'a[href^="/"],[data-href^="/"]\')');
 
     const tauriDom = new JSDOM(tauriWrapped, { runScripts: "dangerously", url: "about:srcdoc" });
     const parentPosts: Array<{ msg: unknown; targetOrigin: string }> = [];
@@ -166,9 +170,10 @@ describe("Pilot R26 — App-Shell Sketch, Inline Dock Save DAG & Minimap Legend"
       },
     };
     Object.defineProperty(tauriDom.window, "parent", { value: mockParent, configurable: true });
-    // Re-evaluate bridge snippet with mockParent in place by inspecting PORT_READY / INIT_PORT behavior
     const bridgeScriptEl = tauriDom.window.document.querySelector('script[data-cowok-sandbox-bridge="v1"]');
     expect(bridgeScriptEl).toBeTruthy();
+    tauriDom.window.eval(externalBridgeJs);
+    expect(tauriDom.window.document.querySelector('meta[name="cowok-bridge-config"]')).toBeNull();
 
     const evilPosted: unknown[] = [];
     const evilPort = { postMessage: (m: unknown) => evilPosted.push(m), onmessage: null };

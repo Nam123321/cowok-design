@@ -58,6 +58,7 @@ export const CompanionLiveHtmlRightPane: React.FC<CompanionLiveHtmlRightPaneProp
           visiblePins={c.visiblePins} isCommentsDrawerOpen={c.isCommentsDrawerOpen} setIsCommentsDrawerOpen={c.setIsCommentsDrawerOpen}
           actions={c.actions} spatial={c.spatial} live3d={c.live3d} rawHtml={c.rawHtml}
           appliedWebglStageFx={c.appliedWebglStageFx} onDismissWebglStageFx={c.dismissWebglStageFx}
+          onPreviewZoomGesture={c.onPreviewZoomGesture}
           onRegisterLive3dActions={c.registerLive3dActions} onLive3dInspectChange={c.setLive3dInspectMode}
           onLive3dVerifyingChange={c.setLive3dVerifying} onLive3dShowUrlBarChange={c.setLive3dShowUrlBar}
         />

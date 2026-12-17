@@ -377,16 +377,17 @@ function buildClickAndPointerListenersSnippet(): string {
   }, true);
   if (typeof ZOOM_GESTURES_ENABLED === "undefined" || ZOOM_GESTURES_ENABLED) {
     window.addEventListener("wheel", function(event) {
-      if ((!event.ctrlKey && !event.metaKey) || !bridgePort) return;
+      if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
+      if (!bridgePort) return;
       var dy = Number(event.deltaY || 0);
       if (!Number.isFinite(dy)) return;
       bridgePort.postMessage({ type: "PREVIEW_ZOOM_GESTURE", epoch: EPOCH, bootSecretAck: BOOT_SECRET, channelSecret: CHANNEL_SECRET, seq: ++localSeq, kind: "wheel", deltaY: Math.max(-1000, Math.min(1000, dy)) });
     }, { capture: true, passive: false });
     ["gesturestart", "gesturechange", "gestureend"].forEach(function(gType) {
       window.addEventListener(gType, function(event) {
-        if (!bridgePort) return;
         event.preventDefault();
+        if (!bridgePort) return;
         var s = Number(event && event.scale);
         bridgePort.postMessage({ type: "PREVIEW_ZOOM_GESTURE", epoch: EPOCH, bootSecretAck: BOOT_SECRET, channelSecret: CHANNEL_SECRET, seq: ++localSeq, kind: gType, scale: Number.isFinite(s) ? Math.max(0.05, Math.min(20, s)) : 1 });
       }, { capture: true, passive: false });

@@ -314,52 +314,76 @@ function buildMessageBookmarkStyle(isBookmarked: boolean, isHighlighted: boolean
 const HUMAN_ACTION_BTN_STYLE: React.CSSProperties = {
   display: "inline-flex",
   alignItems: "center",
-  gap: "4px",
-  height: "22px",
-  padding: "0 7px",
+  justifyContent: "center",
+  width: "20px",
+  height: "20px",
+  padding: 0,
   borderRadius: "var(--radius-xs)",
-  border: "1px solid var(--border-default)",
-  backgroundColor: "var(--bg-surface)",
-  color: "var(--text-secondary)",
-  fontSize: "10.5px",
-  fontWeight: WEIGHT_SEMIBOLD,
+  border: "1px solid transparent",
+  background: "transparent",
+  color: "var(--text-muted)",
   cursor: "pointer",
+  flexShrink: 0,
 };
 
 const HumanBubbleActionStrip: React.FC<{
   msg: ChatMessage;
+  visible: boolean;
   onRecallMessage?: (msg: ChatMessage) => void;
   onAfterRecall: () => void;
-}> = ({ msg, onRecallMessage, onAfterRecall }) => {
+}> = ({ msg, visible, onRecallMessage, onAfterRecall }) => {
   const { t } = useTranslation();
   const [copied, setCopied] = React.useState(false);
+  const copyTimerRef = React.useRef<number | null>(null);
+  const isMountedRef = React.useRef(true);
+
+  React.useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (copyTimerRef.current !== null && typeof window !== "undefined") {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleCopy = (e: React.MouseEvent) => {
     e.stopPropagation();
     void navigator.clipboard?.writeText(msg.text).then(() => {
+      if (!isMountedRef.current) return;
       setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      if (typeof window !== "undefined") {
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = window.setTimeout(() => {
+          if (isMountedRef.current) setCopied(false);
+          copyTimerRef.current = null;
+        }, 1500);
+      }
     }).catch(() => {});
   };
+
+  const recallLabel = t("chat.recallPrompt", "Thu hồi để sửa");
+  const copyLabel = copied ? t("chat.copiedPrompt", "Đã chép") : t("chat.copyPrompt", "Sao chép");
 
   return (
     <div
       data-testid={`chat-human-actions-${msg.id}`}
+      data-visible={visible ? "true" : "false"}
       style={{
         display: "inline-flex",
         alignItems: "center",
-        gap: "5px",
-        padding: "3px 6px",
-        borderRadius: "var(--radius-sm)",
-        border: "1px solid var(--border-default)",
-        backgroundColor: "var(--bg-elevated)",
-        boxShadow: "var(--shadow-sm)",
+        gap: "2px",
+        opacity: visible ? 1 : 0,
+        pointerEvents: visible ? "auto" : "none",
+        transition: "opacity 120ms ease",
       }}
     >
       {onRecallMessage && (
         <button
           type="button"
           data-testid={`chat-recall-msg-btn-${msg.id}`}
+          title={recallLabel}
+          aria-label={recallLabel}
           onClick={(e) => {
             e.stopPropagation();
             onRecallMessage(msg);
@@ -368,17 +392,20 @@ const HumanBubbleActionStrip: React.FC<{
           style={HUMAN_ACTION_BTN_STYLE}
         >
           <BrandIcon name="reply" size={FORK_ICON_SIZE} color="currentColor" />
-          <span>{t("chat.recallPrompt", "Thu hồi để sửa")}</span>
         </button>
       )}
       <button
         type="button"
         data-testid={`chat-copy-msg-btn-${msg.id}`}
+        title={copyLabel}
+        aria-label={copyLabel}
         onClick={handleCopy}
-        style={HUMAN_ACTION_BTN_STYLE}
+        style={{
+          ...HUMAN_ACTION_BTN_STYLE,
+          color: copied ? "var(--state-success)" : "var(--text-muted)",
+        }}
       >
-        <BrandIcon name={copied ? "check" : "copy"} size={FORK_ICON_SIZE} color={copied ? "var(--state-success)" : "currentColor"} />
-        <span>{copied ? t("chat.copiedPrompt", "Đã chép") : t("chat.copyPrompt", "Sao chép")}</span>
+        <BrandIcon name={copied ? "check" : "copy"} size={FORK_ICON_SIZE} color="currentColor" />
       </button>
     </div>
   );
@@ -518,10 +545,13 @@ const HumanMessageItem: React.FC<{
   onRevokeVaultReceipt,
 }) => {
   const { t } = useTranslation();
-  const [showHumanActions, setShowHumanActions] = useState(false);
+  const [isHovered, setIsHovered] = useState(false);
+  const [isFocusWithin, setIsFocusWithin] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [isOverflowing, setIsOverflowing] = useState(false);
+  const msgRootRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const pendingCollapseAnchorRef = useRef(false);
 
   const { attachments, cleanBody } = extractHumanMessageAttachments(msg.text);
   const textHeuristicLong =
@@ -535,22 +565,74 @@ const HumanMessageItem: React.FC<{
       setIsOverflowing(false);
       return;
     }
-    if (el.scrollHeight > 0) {
-      setIsOverflowing(el.scrollHeight > HUMAN_BUBBLE_MAX_HEIGHT_PX + 12);
-    } else {
-      setIsOverflowing(false);
-    }
+    const measure = () => {
+      if (el.scrollHeight > 0) {
+        setIsOverflowing(el.scrollHeight > HUMAN_BUBBLE_MAX_HEIGHT_PX + 12);
+      } else {
+        setIsOverflowing(false);
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [cleanBody]);
 
+  useLayoutEffect(() => {
+    if (expanded || !pendingCollapseAnchorRef.current) return;
+    pendingCollapseAnchorRef.current = false;
+    const rootEl = msgRootRef.current;
+    const streamEl = rootEl?.closest(".chat-message-stream") as HTMLElement | null;
+    if (!rootEl || !streamEl) return;
+    const rootRect = rootEl.getBoundingClientRect();
+    const streamRect = streamEl.getBoundingClientRect();
+    if (rootRect.top < streamRect.top) {
+      streamEl.dataset.programmaticScrollAt = String(Date.now());
+      streamEl.scrollTop = Math.max(0, streamEl.scrollTop + (rootRect.top - streamRect.top - 12));
+    }
+  }, [expanded]);
+
+  const toggleExpanded = () => {
+    if (!isLong) return;
+    if (expanded) {
+      const rootEl = msgRootRef.current;
+      const streamEl = rootEl?.closest(".chat-message-stream") as HTMLElement | null;
+      if (rootEl && streamEl && rootEl.getBoundingClientRect().top < streamEl.getBoundingClientRect().top) {
+        pendingCollapseAnchorRef.current = true;
+      }
+    }
+    setExpanded((v) => !v);
+  };
+
+  const handleBubbleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isLong) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a")) return;
+    const selectedText = typeof window !== "undefined" ? window.getSelection()?.toString().trim() : "";
+    if (selectedText) return;
+    toggleExpanded();
+  };
+
   const showBubble = cleanBody.length > 0 || attachments.length === 0;
+  const showActions = isHovered || isFocusWithin;
   const toggleLabel = expanded
     ? t("chat.seeLess", "Thu gọn")
     : t("chat.seeMore", "Xem thêm");
 
   return (
     <div
+      ref={msgRootRef}
       data-chat-msg-id={msg.id}
       data-bookmarked={isBookmarked ? "true" : undefined}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      onFocus={() => setIsFocusWithin(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setIsFocusWithin(false);
+        }
+      }}
       style={{ alignSelf: "flex-end", maxWidth: "86%", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px", padding: "2px 4px", ...bookmarkStyle }}
     >
       <HumanAttachmentStrip attachments={attachments} projectId={projectId} />
@@ -559,19 +641,10 @@ const HumanMessageItem: React.FC<{
           <BookmarkMessageButton msgId={msg.id} isBookmarked={isBookmarked} onToggleBookmark={onToggleBookmark} />
           <ForkFromTurnButton msg={msg} onForkFromMessage={onForkFromMessage} />
           <div
-            role="button"
-            tabIndex={0}
-            aria-expanded={showHumanActions}
-            onClick={() => setShowHumanActions((v) => !v)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                setShowHumanActions((v) => !v);
-              }
-            }}
+            onClick={handleBubbleClick}
             className="chat-human-bubble"
             data-testid="chat-human-bubble"
-            style={{ backgroundColor: "var(--human-soft)", color: "var(--text-primary)", border: "1px solid var(--human-border)", padding: "8px 12px", borderRadius: "12px 12px 2px 12px", fontSize: "12.5px", lineHeight: "1.5", whiteSpace: "pre-wrap", wordBreak: "break-word", cursor: "pointer", maxWidth: "100%" }}
+            style={{ backgroundColor: "var(--human-soft)", color: "var(--text-primary)", border: "1px solid var(--human-border)", padding: "8px 12px", borderRadius: "12px 12px 2px 12px", fontSize: "12.5px", lineHeight: "1.5", whiteSpace: "pre-wrap", wordBreak: "break-word", cursor: isLong ? "pointer" : "text", maxWidth: "100%" }}
           >
             <div
               ref={bodyRef}
@@ -605,7 +678,7 @@ const HumanMessageItem: React.FC<{
                 aria-expanded={expanded}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setExpanded((v) => !v);
+                  toggleExpanded();
                 }}
                 style={{
                   marginTop: "4px",
@@ -632,29 +705,31 @@ const HumanMessageItem: React.FC<{
         <div style={{ display: "flex", alignItems: "center", gap: "2px" }}>
           <BookmarkMessageButton msgId={msg.id} isBookmarked={isBookmarked} onToggleBookmark={onToggleBookmark} />
           <ForkFromTurnButton msg={msg} onForkFromMessage={onForkFromMessage} />
-          {onRecallMessage && (
-            <button
-              type="button"
-              data-testid={`chat-human-actions-trigger-${msg.id}`}
-              onClick={() => setShowHumanActions((v) => !v)}
-              aria-label={t("chat.recallPrompt", "Thu hồi để sửa")}
-              style={{
-                width: "20px", height: "20px", padding: 0, borderRadius: "var(--radius-xs)",
-                border: "1px solid transparent", background: "transparent", color: "var(--text-muted)",
-                display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer",
-              }}
-            >
-              <BrandIcon name="more-horizontal" size={11} color="currentColor" />
-            </button>
-          )}
         </div>
       )}
-      {showHumanActions && (
-        <HumanBubbleActionStrip msg={msg} onRecallMessage={onRecallMessage} onAfterRecall={() => setShowHumanActions(false)} />
-      )}
-      <span data-testid={`chat-msg-time-${msg.id}`} style={{ fontFamily: "var(--font-mono)", fontSize: "10px", color: "var(--text-muted)", paddingRight: "2px" }}>
-        {displayTime}
-      </span>
+      <div
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "flex-end",
+          gap: "4px",
+          minHeight: "20px",
+          paddingRight: "2px",
+        }}
+      >
+        <HumanBubbleActionStrip
+          msg={msg}
+          visible={showActions}
+          onRecallMessage={onRecallMessage}
+          onAfterRecall={() => {
+            setIsHovered(false);
+            setIsFocusWithin(false);
+          }}
+        />
+        <span data-testid={`chat-msg-time-${msg.id}`} style={{ fontFamily: "var(--font-mono)", fontSize: "10px", color: "var(--text-muted)" }}>
+          {displayTime}
+        </span>
+      </div>
       {msg.vaultReceipt && <VaultReceiptCard receipt={msg.vaultReceipt} onReplace={onReplaceVaultReceipt} onRevoke={onRevokeVaultReceipt} />}
     </div>
   );

@@ -26,9 +26,16 @@ function formatByteSize(raw: string): string {
 }
 
 function normalizeInlineListBreaks(text: string): string {
-  return text
-    .replace(/([.!?:)”"'])\s+(\d+\.\s+(?:\*\*|[A-ZÀ-Ỹ]))/g, "$1\n$2")
-    .replace(/([.!?:)”"'])\s+([-•]\s+\*\*)/g, "$1\n$2");
+  const parts = text.split(/(`[^`\n]+`)/g);
+  return parts
+    .map((part, idx) =>
+      idx % 2 === 1
+        ? part
+        : part
+            .replace(/([.!?:)”"'])\s+(\d+\.\s+(?:\*\*|[A-ZÀ-Ỹ]))/g, "$1\n$2")
+            .replace(/([.!?:)”"'])\s+([-•]\s+\*\*)/g, "$1\n$2")
+    )
+    .join("");
 }
 
 function splitTechnicalSections(
@@ -173,6 +180,8 @@ interface InlineFormattingOpts {
   nodeLookup?: ReadonlyMap<string, ProseNodeLinkTarget>;
   onFocusNode?: (nodeId: string) => void;
   focusNodeTitle?: string;
+  insideBold?: boolean;
+  insideItalic?: boolean;
 }
 
 function buildNodeLookup(
@@ -188,7 +197,7 @@ function buildNodeLookup(
 }
 
 function renderInlineFormatting(text: string, opts?: InlineFormattingOpts): React.ReactNode[] {
-  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g;
+  const tokenRe = /(\*\*(?:[^*`]|`[^`]*`)+\*\*|`[^`]+`|\*(?:[^*\n`]|`[^`]*`)+\*)/g;
   const nodes: React.ReactNode[] = [];
   let last = 0;
   let m: RegExpExecArray | null;
@@ -198,7 +207,12 @@ function renderInlineFormatting(text: string, opts?: InlineFormattingOpts): Reac
     if (m.index > last) nodes.push(text.slice(last, m.index));
     const tok = m[0];
     if (tok.startsWith("**") && tok.endsWith("**")) {
-      nodes.push(<strong key={`b-${idx++}`} style={{ fontWeight: 600 }}>{tok.slice(2, -2)}</strong>);
+      const innerBold = tok.slice(2, -2);
+      nodes.push(
+        <strong key={`b-${idx++}`} style={{ fontWeight: 600 }}>
+          {opts?.insideBold ? innerBold : renderInlineFormatting(innerBold, { ...opts, insideBold: true })}
+        </strong>
+      );
     } else if (tok.startsWith("`") && tok.endsWith("`")) {
       const inner = tok.slice(1, -1);
       const matchedNode = opts?.nodeLookup
@@ -264,7 +278,12 @@ function renderInlineFormatting(text: string, opts?: InlineFormattingOpts): Reac
         );
       }
     } else if (tok.startsWith("*") && tok.endsWith("*")) {
-      nodes.push(<em key={`i-${idx++}`}>{tok.slice(1, -1)}</em>);
+      const innerEm = tok.slice(1, -1);
+      nodes.push(
+        <em key={`i-${idx++}`}>
+          {opts?.insideItalic ? innerEm : renderInlineFormatting(innerEm, { ...opts, insideItalic: true })}
+        </em>
+      );
     }
     last = m.index + tok.length;
   }
@@ -272,48 +291,136 @@ function renderInlineFormatting(text: string, opts?: InlineFormattingOpts): Reac
   return nodes;
 }
 
+type StructuredListItem =
+  | { kind: "ul"; text: string; indent: number }
+  | { kind: "ol"; num: number; marker?: string; text: string; indent: number };
+
+function extractLeadingHeadingNum(headingBody: string): number | null {
+  const m = headingBody.trim().match(/^(?:\*\*)?(\d+)\.\s+/);
+  return m ? Number(m[1]) : null;
+}
+
 function renderStructuredProse(rawProse: string, keyPrefix: string, inlineOpts?: InlineFormattingOpts): React.ReactNode {
   const normalized = normalizeInlineListBreaks(rawProse);
   const lines = normalized.split("\n");
   const blocks: React.ReactNode[] = [];
-  let listType: "ul" | "ol" | null = null;
-  let listItems: string[] = [];
+  let listType: "ul" | "ol" | "hier" | null = null;
+  let listItems: StructuredListItem[] = [];
+  let activeSectionNum: number | null = null;
+  let lastTopOrderedNum = 0;
+  let lastSubOrderedNum = 0;
+  let sawBlankAfterOrdered = false;
+  let sawBulletsSinceOrdered = false;
+  let canAcceptHeadingLeadParagraph = false;
 
   const flushList = (seq: number) => {
     if (!listType || listItems.length === 0) return;
-    const Tag = listType;
-    blocks.push(
-      <Tag
-        key={`${keyPrefix}-list-${seq}`}
-        style={{
-          margin: "4px 0 8px",
-          paddingLeft: "18px",
-          display: "flex",
-          flexDirection: "column",
-          gap: "4px",
-        }}
-      >
-        {listItems.map((item, j) => (
-          <li key={j} style={{ lineHeight: "1.55" }}>
-            {renderInlineFormatting(item, inlineOpts)}
-          </li>
-        ))}
-      </Tag>
-    );
+    if (listType === "ul") {
+      blocks.push(
+        <ul
+          key={`${keyPrefix}-list-${seq}`}
+          style={{
+            margin: "4px 0 8px",
+            paddingLeft: "18px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "4px",
+          }}
+        >
+          {listItems.map((item, j) => (
+            <li key={j} style={{ lineHeight: "1.55" }}>
+              {renderInlineFormatting(item.text, inlineOpts)}
+            </li>
+          ))}
+        </ul>
+      );
+    } else if (listType === "ol") {
+      const olItems = listItems as Array<Extract<StructuredListItem, { kind: "ol" }>>;
+      const startNum = olItems[0]?.num ?? 1;
+      blocks.push(
+        <ol
+          key={`${keyPrefix}-list-${seq}`}
+          start={startNum}
+          style={{
+            margin: "4px 0 8px",
+            paddingLeft: "20px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "4px",
+          }}
+        >
+          {olItems.map((item, j) => (
+            <li key={j} value={item.num} style={{ lineHeight: "1.55" }}>
+              {renderInlineFormatting(item.text, inlineOpts)}
+            </li>
+          ))}
+        </ol>
+      );
+    } else {
+      const hierItems = listItems as Array<Extract<StructuredListItem, { kind: "ol" }>>;
+      blocks.push(
+        <div
+          key={`${keyPrefix}-list-${seq}`}
+          role="list"
+          style={{
+            margin: "4px 0 8px",
+            paddingLeft: hierItems[0]?.indent >= 2 ? "16px" : "2px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "4px",
+          }}
+        >
+          {hierItems.map((item, j) => (
+            <div
+              key={j}
+              role="listitem"
+              data-testid="chat-prose-hier-item"
+              style={{ display: "flex", alignItems: "baseline", gap: "6px", lineHeight: "1.55" }}
+            >
+              <span style={{ fontVariantNumeric: "tabular-nums", fontWeight: 500, color: "var(--text-secondary)", flexShrink: 0 }}>
+                {item.marker}
+              </span>
+              <span style={{ minWidth: 0 }}>{renderInlineFormatting(item.text, inlineOpts)}</span>
+            </div>
+          ))}
+        </div>
+      );
+    }
     listType = null;
     listItems = [];
   };
 
   lines.forEach((rawLine, idx) => {
-    const line = rawLine.trim();
+    const expandedLine = rawLine.replace(/^\t+/, (tabs) => "  ".repeat(tabs.length));
+    const indent = expandedLine.match(/^(\s*)/)?.[1].length ?? 0;
+    const line = expandedLine.trim();
     if (!line) {
       flushList(idx);
+      if (lastTopOrderedNum > 0) sawBlankAfterOrdered = true;
+      return;
+    }
+    if (/^[-*_]{3,}$/.test(line)) {
+      flushList(idx);
+      activeSectionNum = null;
+      lastTopOrderedNum = 0;
+      lastSubOrderedNum = 0;
+      sawBlankAfterOrdered = false;
+      sawBulletsSinceOrdered = false;
+      canAcceptHeadingLeadParagraph = false;
+      blocks.push(<hr key={`${keyPrefix}-hr-${idx}`} style={{ border: "none", borderTop: "1px solid var(--border-subtle)", margin: "8px 0" }} />);
       return;
     }
     const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
     if (headingMatch) {
       flushList(idx);
       const level = headingMatch[1].length;
+      const bodyText = headingMatch[2];
+      activeSectionNum = extractLeadingHeadingNum(bodyText);
+      lastTopOrderedNum = 0;
+      lastSubOrderedNum = 0;
+      sawBlankAfterOrdered = false;
+      sawBulletsSinceOrdered = false;
+      canAcceptHeadingLeadParagraph = activeSectionNum !== null;
       blocks.push(
         <div
           key={`${keyPrefix}-h-${idx}`}
@@ -324,7 +431,32 @@ function renderStructuredProse(rawProse: string, keyPrefix: string, inlineOpts?:
             margin: "8px 0 4px",
           }}
         >
-          {renderInlineFormatting(headingMatch[2], inlineOpts)}
+          {renderInlineFormatting(bodyText, inlineOpts)}
+        </div>
+      );
+      return;
+    }
+    const boldSectionMatch = indent === 0 ? line.match(/^\*\*(\d+)\.\s+([^*`]+|`[^`]+`|\S[^*]*?)\*\*(:?)$/) : null;
+    if (boldSectionMatch) {
+      flushList(idx);
+      activeSectionNum = Number(boldSectionMatch[1]);
+      lastTopOrderedNum = 0;
+      lastSubOrderedNum = 0;
+      sawBlankAfterOrdered = false;
+      sawBulletsSinceOrdered = false;
+      canAcceptHeadingLeadParagraph = true;
+      const headingContent = `${boldSectionMatch[1]}. ${boldSectionMatch[2]}${boldSectionMatch[3]}`;
+      blocks.push(
+        <div
+          key={`${keyPrefix}-bh-${idx}`}
+          style={{
+            fontWeight: 600,
+            fontSize: "13px",
+            color: "var(--text-primary)",
+            margin: "8px 0 4px",
+          }}
+        >
+          {renderInlineFormatting(headingContent, inlineOpts)}
         </div>
       );
       return;
@@ -333,17 +465,65 @@ function renderStructuredProse(rawProse: string, keyPrefix: string, inlineOpts?:
     if (bulletMatch) {
       if (listType && listType !== "ul") flushList(idx);
       listType = "ul";
-      listItems.push(bulletMatch[1]);
+      if (lastTopOrderedNum > 0) sawBulletsSinceOrdered = true;
+      canAcceptHeadingLeadParagraph = false;
+      listItems.push({ kind: "ul", text: bulletMatch[1], indent });
       return;
     }
-    const orderedMatch = line.match(/^\d+\.\s+(.+)$/);
+    const explicitHierMatch = line.match(/^(\d+(?:\.\d+)+)\.?\s+(.+)$/);
+    if (explicitHierMatch) {
+      if (listType && listType !== "hier") flushList(idx);
+      listType = "hier";
+      canAcceptHeadingLeadParagraph = false;
+      listItems.push({ kind: "ol", num: 0, marker: `${explicitHierMatch[1]}.`, text: explicitHierMatch[2], indent });
+      return;
+    }
+    const orderedMatch = line.match(/^(\d+)\.\s+(.+)$/);
     if (orderedMatch) {
+      const rawNum = Number(orderedMatch[1]);
+      canAcceptHeadingLeadParagraph = false;
+      if (indent >= 2 && (lastTopOrderedNum > 0 || activeSectionNum !== null)) {
+        const parentPrefix = lastTopOrderedNum > 0
+          ? (activeSectionNum !== null ? `${activeSectionNum}.${lastTopOrderedNum}` : String(lastTopOrderedNum))
+          : String(activeSectionNum!);
+        const nextSub = rawNum === 1 && lastSubOrderedNum >= 1
+          ? lastSubOrderedNum + 1
+          : (rawNum > lastSubOrderedNum ? rawNum : lastSubOrderedNum + 1);
+        lastSubOrderedNum = nextSub;
+        if (listType && listType !== "hier") flushList(idx);
+        listType = "hier";
+        listItems.push({ kind: "ol", num: nextSub, marker: `${parentPrefix}.${nextSub}`, text: orderedMatch[2], indent });
+        return;
+      }
+      const isFreshUninterruptedRestart = rawNum === 1 && sawBlankAfterOrdered && !sawBulletsSinceOrdered;
+      const nextNum = rawNum === 1 && lastTopOrderedNum >= 1 && !isFreshUninterruptedRestart
+        ? lastTopOrderedNum + 1
+        : rawNum;
+      lastTopOrderedNum = nextNum;
+      lastSubOrderedNum = 0;
+      sawBlankAfterOrdered = false;
+      sawBulletsSinceOrdered = false;
+      if (activeSectionNum !== null) {
+        if (listType && listType !== "hier") flushList(idx);
+        listType = "hier";
+        listItems.push({ kind: "ol", num: nextNum, marker: `${activeSectionNum}.${nextNum}`, text: orderedMatch[2], indent });
+        return;
+      }
       if (listType && listType !== "ol") flushList(idx);
       listType = "ol";
-      listItems.push(orderedMatch[1]);
+      listItems.push({ kind: "ol", num: nextNum, text: orderedMatch[2], indent });
       return;
     }
     flushList(idx);
+    if (indent === 0) {
+      const isLeadIntro = canAcceptHeadingLeadParagraph && line.endsWith(":");
+      canAcceptHeadingLeadParagraph = false;
+      if (!isLeadIntro) activeSectionNum = null;
+      lastTopOrderedNum = 0;
+      lastSubOrderedNum = 0;
+      sawBlankAfterOrdered = false;
+      sawBulletsSinceOrdered = false;
+    }
     blocks.push(
       <p key={`${keyPrefix}-p-${idx}`} style={{ margin: "4px 0", lineHeight: "1.6" }}>
         {renderInlineFormatting(line, inlineOpts)}
@@ -363,6 +543,15 @@ const CollapsibleTechDrawer: React.FC<{
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = React.useRef<number | null>(null);
+  const isMountedRef = React.useRef(true);
+  React.useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (copyTimerRef.current !== null && typeof window !== "undefined") window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
   const actionLabel = expanded
     ? t("chat.collapseTechDetails", "Thu gọn")
     : t("chat.expandTechDetails", "Xem chi tiết");
@@ -377,8 +566,15 @@ const CollapsibleTechDrawer: React.FC<{
   const handleCopy = (e: React.MouseEvent) => {
     e.stopPropagation();
     void navigator.clipboard?.writeText(segment.body).then(() => {
+      if (!isMountedRef.current) return;
       setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
+      if (typeof window !== "undefined") {
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = window.setTimeout(() => {
+          if (isMountedRef.current) setCopied(false);
+          copyTimerRef.current = null;
+        }, 1600);
+      }
     }).catch(() => {});
   };
 

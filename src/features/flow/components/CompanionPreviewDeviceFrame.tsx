@@ -10,6 +10,12 @@ import { CommentPinMarker } from "../../../components/comments/CommentPinMarker"
 import type { ElementCommentResponse } from "../../../lib/validations/element-comment";
 import { IFRAME_SANDBOX_PERMISSIONS } from "../utils/html-sandbox-wrapper";
 import { clampPreviewZoom } from "../hooks/useCompanionViewportHooks";
+import {
+  applyGestureZoomDelta,
+  createZoomGestureTrackerState,
+  syncZoomTrackerWithProps,
+  wasIframePreviewGestureRecent,
+} from "../utils/preview-zoom-gesture-math";
 import type { ElementRectBox, IframeKeepAliveSlot, SpatialTargetSelection } from "../hooks/useSandboxedIframeBridge";
 import {
   normalizeViewportPreset,
@@ -209,8 +215,7 @@ const PreviewCommentPinsLayer: React.FC<{
 
 const PREVIEW_ZOOM_MIN = 0.25;
 const PREVIEW_ZOOM_MAX = 2.0;
-const FIT_MIN_SCALE = 0.22;
-const WHEEL_ZOOM_SENSITIVITY = 0.0025;
+const FIT_MIN_SCALE = 0.25;
 
 function buildPreviewFrameStyle(opts: {
   isSlideStage: boolean;
@@ -300,83 +305,130 @@ function resolveEffectiveScaledViewport(opts: {
   return { fitScale, isCustomZoom, scaledViewport };
 }
 
+function isGestureEventInStage(
+  ev: { target: EventTarget | null; clientX?: number; clientY?: number },
+  el: HTMLElement,
+  pointerInsideRef: React.MutableRefObject<boolean>,
+): boolean {
+  if (typeof Node !== "undefined" && ev.target instanceof Node && (ev.target === el || el.contains(ev.target))) {
+    return true;
+  }
+  if (typeof ev.clientX === "number" && typeof ev.clientY === "number" && (ev.clientX !== 0 || ev.clientY !== 0)) {
+    const r = el.getBoundingClientRect();
+    return ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
+  }
+  return pointerInsideRef.current;
+}
+
 function usePreviewZoomGestures(
   stageAreaRef: React.RefObject<HTMLDivElement | null>,
   enabled: boolean,
   previewZoom: number | "fit" | undefined,
   fitScale: number,
-  onSetPreviewZoom?: (next: number | "fit") => void
+  onSetPreviewZoom?: (next: number | "fit") => void,
+  onPreviewZoomGesture?: (gesture: { kind: "wheel" | "gesturestart" | "gesturechange" | "gestureend"; deltaY?: number; scale?: number }) => void,
 ) {
-  const pendingScaleRef = useRef<number>(typeof previewZoom === "number" ? previewZoom : fitScale);
-  const lastPropZoomRef = useRef<number | "fit" | undefined>(previewZoom);
-  const emittedScalesRef = useRef<Set<number>>(new Set());
-  if (lastPropZoomRef.current !== previewZoom) {
-    lastPropZoomRef.current = previewZoom;
-    if (typeof previewZoom === "number" && emittedScalesRef.current.has(previewZoom)) {
-      emittedScalesRef.current.delete(previewZoom);
-    } else {
-      emittedScalesRef.current.clear();
-      pendingScaleRef.current = typeof previewZoom === "number" ? previewZoom : fitScale;
-    }
-  } else if (previewZoom === "fit" && emittedScalesRef.current.size === 0) {
-    pendingScaleRef.current = fitScale;
-  }
-  const zoomStateRef = useRef({ previewZoom, fitScale, onSetPreviewZoom });
-  zoomStateRef.current = { previewZoom, fitScale, onSetPreviewZoom };
+  const trackerRef = useRef(createZoomGestureTrackerState(previewZoom, fitScale));
+  syncZoomTrackerWithProps(trackerRef.current, previewZoom, fitScale);
+  const zoomStateRef = useRef({ previewZoom, fitScale, onSetPreviewZoom, onPreviewZoomGesture });
+  zoomStateRef.current = { previewZoom, fitScale, onSetPreviewZoom, onPreviewZoomGesture };
+  const pointerInsideRef = useRef(false);
 
   useEffect(() => {
     const el = stageAreaRef.current;
-    if (!el || !enabled || !onSetPreviewZoom) return undefined;
-    let gestureBase = pendingScaleRef.current;
-    const recordEmittedScale = (val: number) => {
-      if (emittedScalesRef.current.size >= 16) {
-        const first = emittedScalesRef.current.values().next().value;
-        if (first !== undefined) emittedScalesRef.current.delete(first);
+    if (!el || !enabled || (!onSetPreviewZoom && !onPreviewZoomGesture)) return undefined;
+
+    const applyGesture = (gesture: { kind: "wheel" | "gesturestart" | "gesturechange" | "gestureend"; deltaY?: number; scale?: number }) => {
+      if (zoomStateRef.current.onPreviewZoomGesture) {
+        zoomStateRef.current.onPreviewZoomGesture(gesture);
+        return;
       }
-      emittedScalesRef.current.add(val);
+      const next = applyGestureZoomDelta(trackerRef.current, gesture, zoomStateRef.current.fitScale);
+      if (next !== null) zoomStateRef.current.onSetPreviewZoom?.(next);
     };
+
+    const onWindowPointerMove = (e: PointerEvent) => {
+      const r = el.getBoundingClientRect();
+      pointerInsideRef.current =
+        e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    };
+    const onElPointerEnter = () => { pointerInsideRef.current = true; };
+    const onElPointerLeave = (e: PointerEvent) => {
+      const nextTarget = e.relatedTarget;
+      if (typeof Node !== "undefined" && nextTarget instanceof Node && el.contains(nextTarget)) return;
+      if (nextTarget === null) {
+        const iframeEl = el.querySelector('iframe[data-testid="sandboxed-html-iframe"]');
+        if (iframeEl) {
+          const ir = iframeEl.getBoundingClientRect();
+          if (e.clientX >= ir.left && e.clientX <= ir.right && e.clientY >= ir.top && e.clientY <= ir.bottom) {
+            return;
+          }
+        }
+      }
+      pointerInsideRef.current = false;
+    };
+    const clearPointerInside = () => { pointerInsideRef.current = false; };
 
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
-      const { onSetPreviewZoom: applyZoom } = zoomStateRef.current;
-      const next = clampPreviewZoom(pendingScaleRef.current - e.deltaY * WHEEL_ZOOM_SENSITIVITY);
-      pendingScaleRef.current = next;
-      recordEmittedScale(next);
-      applyZoom?.(next);
+      applyGesture({ kind: "wheel", deltaY: e.deltaY });
     };
 
-    const onGestureStart = (e: Event) => {
+    const onWindowWheel = (e: WheelEvent) => {
+      if ((!e.ctrlKey && !e.metaKey) || wasIframePreviewGestureRecent()) return;
+      if (!isGestureEventInStage(e, el, pointerInsideRef)) return;
+      if (typeof Node !== "undefined" && e.target instanceof Node && el.contains(e.target)) return;
       e.preventDefault();
-      gestureBase = pendingScaleRef.current;
+      applyGesture({ kind: "wheel", deltaY: e.deltaY });
     };
 
-    const onGestureChange = (e: Event) => {
-      e.preventDefault();
-      const scaleProp = (e as { scale?: number }).scale;
-      if (typeof scaleProp === "number" && Number.isFinite(scaleProp)) {
-        const next = clampPreviewZoom(gestureBase * scaleProp);
-        pendingScaleRef.current = next;
-        recordEmittedScale(next);
-        zoomStateRef.current.onSetPreviewZoom?.(next);
+    const onHostGesture = (kind: "gesturestart" | "gesturechange" | "gestureend") => (rawEv: Event) => {
+      if (wasIframePreviewGestureRecent()) return;
+      const gEv = rawEv as Event & { scale?: number; clientX?: number; clientY?: number };
+      if (!isGestureEventInStage({ target: rawEv.target, clientX: gEv.clientX, clientY: gEv.clientY }, el, pointerInsideRef)) {
+        return;
       }
+      rawEv.preventDefault();
+      const scaleProp = typeof gEv.scale === "number" && Number.isFinite(gEv.scale) ? gEv.scale : 1;
+      applyGesture({ kind, scale: scaleProp });
     };
 
-    const onGestureEnd = (e: Event) => {
-      e.preventDefault();
-    };
+    const onWindowGestureStart = onHostGesture("gesturestart");
+    const onWindowGestureChange = onHostGesture("gesturechange");
+    const onWindowGestureEnd = onHostGesture("gestureend");
 
     el.addEventListener("wheel", onWheel, { passive: false });
-    el.addEventListener("gesturestart", onGestureStart, { passive: false });
-    el.addEventListener("gesturechange", onGestureChange, { passive: false });
-    el.addEventListener("gestureend", onGestureEnd, { passive: false });
+    el.addEventListener("pointerenter", onElPointerEnter);
+    el.addEventListener("pointerleave", onElPointerLeave);
+    if (typeof window !== "undefined") {
+      window.addEventListener("pointermove", onWindowPointerMove, { capture: true, passive: true });
+      window.addEventListener("wheel", onWindowWheel, { capture: true, passive: false });
+      window.addEventListener("gesturestart", onWindowGestureStart, { capture: true, passive: false });
+      window.addEventListener("gesturechange", onWindowGestureChange, { capture: true, passive: false });
+      window.addEventListener("gestureend", onWindowGestureEnd, { capture: true, passive: false });
+      window.addEventListener("blur", clearPointerInside);
+    }
+    if (typeof document !== "undefined") {
+      document.addEventListener("mouseleave", clearPointerInside);
+    }
     return () => {
       el.removeEventListener("wheel", onWheel);
-      el.removeEventListener("gesturestart", onGestureStart);
-      el.removeEventListener("gesturechange", onGestureChange);
-      el.removeEventListener("gestureend", onGestureEnd);
+      el.removeEventListener("pointerenter", onElPointerEnter);
+      el.removeEventListener("pointerleave", onElPointerLeave);
+      if (typeof window !== "undefined") {
+        window.removeEventListener("pointermove", onWindowPointerMove, { capture: true });
+        window.removeEventListener("wheel", onWindowWheel, { capture: true });
+        window.removeEventListener("gesturestart", onWindowGestureStart, { capture: true });
+        window.removeEventListener("gesturechange", onWindowGestureChange, { capture: true });
+        window.removeEventListener("gestureend", onWindowGestureEnd, { capture: true });
+        window.removeEventListener("blur", clearPointerInside);
+      }
+      if (typeof document !== "undefined") {
+        document.removeEventListener("mouseleave", clearPointerInside);
+      }
     };
-  }, [stageAreaRef, enabled, onSetPreviewZoom]);
+  }, [stageAreaRef, enabled, onSetPreviewZoom, onPreviewZoomGesture]);
 }
 
 function buildDeviceStatusLabel(opts: {
@@ -496,6 +548,7 @@ export const PreviewDeviceFrame: React.FC<{
   routeBadge: string; viewportPreset: ViewportPreset | "desktop" | "tablet" | "mobile"; structureLens: "userflow" | "slide-cms";
   zoomMode: "fit" | "pan-100"; slideScale: number;
   previewZoom?: number | "fit"; fitScaleRef?: React.MutableRefObject<number>; onSetPreviewZoom?: (next: number | "fit") => void;
+  onPreviewZoomGesture?: (gesture: { kind: "wheel" | "gesturestart" | "gesturechange" | "gestureend"; deltaY?: number; scale?: number }) => void;
   onZoomInPreview?: () => void; onZoomOutPreview?: () => void; onResetPreviewZoom?: () => void;
   activeSubState: FixtureVariant; aspectRatio: "auto" | "16-9" | "16-10";
   isPortVerified: boolean; protocolError?: string | null; wrappedSrcDoc: string; iframeRef: React.RefObject<HTMLIFrameElement | null>;
@@ -523,7 +576,7 @@ export const PreviewDeviceFrame: React.FC<{
     isSlideStage, zoomMode: p.zoomMode, previewZoom: p.previewZoom, stageAreaSize, logicalDims,
   });
   if (p.fitScaleRef) p.fitScaleRef.current = fitScale;
-  usePreviewZoomGestures(stageAreaRef, !isSlideStage, p.previewZoom, fitScale, p.onSetPreviewZoom);
+  usePreviewZoomGestures(stageAreaRef, !isSlideStage && !p.isLive3dActive, p.previewZoom, fitScale, p.onSetPreviewZoom, p.onPreviewZoomGesture);
 
   const pillLabel = buildDeviceStatusLabel({ isSlideStage, scaledViewport, aspectRatio: p.aspectRatio, activeSubState: p.activeSubState, normalizedPreset, isPortVerified: p.isPortVerified, slideScale: p.slideScale, formatNumber });
   const frameStyle = buildPreviewFrameStyle({ isSlideStage, isPan100: isSlideStage && p.zoomMode === "pan-100", isCustomZoom, viewportPreset: p.viewportPreset, aspectRatio: p.aspectRatio, slideScale: p.slideScale });
