@@ -264,7 +264,8 @@
     "seeMore": "더 보기",
     "seeLess": "접기",
     "toolSyncDrawerTitle": "워크스페이스 동기화 세부 정보({{n}}단계)",
-    "toolSyncFriendlyLead": "이 프로젝트의 워크스페이스 컨텍스트 확인 및 동기화를 완료했습니다."
+    "toolSyncFriendlyLead": "이 프로젝트의 워크스페이스 컨텍스트 확인 및 동기화를 완료했습니다.",
+    "stoppedNotice": "요청에 따라 응답을 중지했습니다."
   },
   "canvas": {
     "userflowLens": "사용자 흐름",
@@ -1756,7 +1757,7 @@
     "phaseSketchV3": "1. 플로우 스케치",
     "phaseStyleV3": "2. 스타일 토너먼트",
     "phasePolishV3": "4–5. 브랜드 및 프리뷰",
-    "phaseApprovedV3": "6. 사양 및 FE 계약",
+    "phaseApprovedV3": "사양 및 FE 계약",
     "promoteToStyleBtnV3": "2. 스타일 토너먼트 탐색",
     "patternLockAria": "3단계 · UX 패턴 잠금",
     "patternLockStepTitle": "3단계 · 내비게이션 및 UX 패턴 확정",
@@ -2102,10 +2103,11 @@
     "densityCompact": "컴팩트",
     "densityComfortable": "보통",
     "densityAiry": "여유",
-    "hiddenSpecsTitleFinal": "6단계(최종) · 01..09 명세 및 FE 계약",
-    "tabFeContractFinal": "6단계 · FE 데이터 계약",
+    "hiddenSpecsTitleFinal": "01..09 명세 및 FE 계약",
+    "tabFeContractFinal": "FE 데이터 계약",
     "viewModeFriendly": "읽기 보기",
     "viewModeMarkdown": "Markdown 편집",
+    "viewModeTsDraft": "TypeScript 초안",
     "editRawMarkdownCta": "원본 내용 편집",
     "emptySpecFriendly": "이 설계 문서에는 아직 내용이 없습니다. Markdown 편집으로 전환하거나 AI와 대화하세요.",
     "tabProposals": "1. 스타일 제안",
@@ -2139,7 +2141,7 @@
     },
     "loadingHiddenSpecs": "숨겨진 사양 문서를 불러오는 중...",
     "openStudioBtnV3": "4. 브랜드 스튜디오",
-    "openHiddenSpecsBtnV3": "6. 사양 및 프론트엔드 계약",
+    "openHiddenSpecsBtnV3": "사양 및 프론트엔드 계약",
     "openPaletteBtn": "프로젝트 색상표",
     "directChipLabel": "색상",
     "openStudioTooltip": "프로젝트 브랜드 색상, 타이포, 로고 설정(Brand Studio)",
@@ -4578,6 +4580,8 @@
     "saveFailed": "문서를 저장하지 못했습니다.",
     "fileReadFallbackHint": "문서가 아직 프로젝트 보관함에 저장되지 않았거나 미리보기 내용이 없습니다.",
     "backToList": "목록으로",
-    "savedSuccess": "저장됨"
+    "savedSuccess": "저장됨",
+    "loadingFeContract": "FE 데이터 계약을 불러오는 중...",
+    "feContractLoadError": "FE 데이터 계약을 불러올 수 없습니다."
   }
 }

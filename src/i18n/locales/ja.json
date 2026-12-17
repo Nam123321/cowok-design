@@ -264,7 +264,8 @@
     "seeMore": "もっと見る",
     "seeLess": "折りたたむ",
     "toolSyncDrawerTitle": "ワークスペース同期の詳細（{{n}} ステップ）",
-    "toolSyncFriendlyLead": "このプロジェクトのワークスペースコンテキストの確認と同期が完了しました。"
+    "toolSyncFriendlyLead": "このプロジェクトのワークスペースコンテキストの確認と同期が完了しました。",
+    "stoppedNotice": "ご要望により応答を停止しました。"
   },
   "canvas": {
     "userflowLens": "ユーザーフロー",
@@ -1756,7 +1757,7 @@
     "phaseSketchV3": "1. フロー設計",
     "phaseStyleV3": "2. スタイル選定",
     "phasePolishV3": "4–5. ブランドと仕上げ",
-    "phaseApprovedV3": "6. 仕様と FE 契約",
+    "phaseApprovedV3": "仕様と FE 契約",
     "promoteToStyleBtnV3": "2. スタイル競争を探索",
     "patternLockAria": "ステップ 3 · UX パターン固定",
     "patternLockStepTitle": "ステップ 3 · ナビゲーションと UX パターン確定",
@@ -2102,10 +2103,11 @@
     "densityCompact": "コンパクト",
     "densityComfortable": "標準",
     "densityAiry": "ゆったり",
-    "hiddenSpecsTitleFinal": "ステップ 6（最終）· 仕様 01..09 ＆ FE 契約",
-    "tabFeContractFinal": "ステップ 6 · FE データ契約",
+    "hiddenSpecsTitleFinal": "仕様 01..09 ＆ FE 契約",
+    "tabFeContractFinal": "FE データ契約",
     "viewModeFriendly": "読みやすい表示",
     "viewModeMarkdown": "Markdown編集",
+    "viewModeTsDraft": "TypeScript 下書き",
     "editRawMarkdownCta": "元の内容を編集",
     "emptySpecFriendly": "この設計ドキュメントにはまだ内容がありません。Markdown編集へ切り替えるかAIに依頼できます。",
     "tabProposals": "1. スタイル提案",
@@ -2139,7 +2141,7 @@
     },
     "loadingHiddenSpecs": "非表示の仕様ドキュメントを読み込み中...",
     "openStudioBtnV3": "4. ブランドスタジオ",
-    "openHiddenSpecsBtnV3": "6. 仕様とフロント契約",
+    "openHiddenSpecsBtnV3": "仕様とフロント契約",
     "openPaletteBtn": "プロジェクト配色",
     "directChipLabel": "カラー",
     "openStudioTooltip": "ブランド配色・タイポ・ロゴ設定を編集（Brand Studio）",
@@ -4578,6 +4580,8 @@
     "saveFailed": "ドキュメントを保存できませんでした。",
     "fileReadFallbackHint": "ドキュメントはまだプロジェクト保管庫に保存されていないか、プレビュー内容がありません。",
     "backToList": "一覧へ戻る",
-    "savedSuccess": "保存済み"
+    "savedSuccess": "保存済み",
+    "loadingFeContract": "FE データ契約を読み込み中...",
+    "feContractLoadError": "FE データ契約を読み込めませんでした。"
   }
 }

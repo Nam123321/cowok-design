@@ -264,7 +264,8 @@
     "seeMore": "查看更多",
     "seeLess": "收起",
     "toolSyncDrawerTitle": "工作区同步详情（{{n}} 步）",
-    "toolSyncFriendlyLead": "我已完成该项目工作区上下文的检查与同步。"
+    "toolSyncFriendlyLead": "我已完成该项目工作区上下文的检查与同步。",
+    "stoppedNotice": "已按您的要求停止回复。"
   },
   "canvas": {
     "userflowLens": "用户流程",
@@ -1756,7 +1757,7 @@
     "phaseSketchV3": "1. 流程线框",
     "phaseStyleV3": "2. 风格竞赛",
     "phasePolishV3": "4–5. 品牌与预览",
-    "phaseApprovedV3": "6. 规格与前端契约",
+    "phaseApprovedV3": "规格与前端契约",
     "promoteToStyleBtnV3": "2. 探索风格竞赛",
     "patternLockAria": "第 3 步 · 锁定 UX 模式",
     "patternLockStepTitle": "第 3 步 · 确定导航与 UX 模式",
@@ -2102,10 +2103,11 @@
     "densityCompact": "紧凑",
     "densityComfortable": "适中",
     "densityAiry": "宽松",
-    "hiddenSpecsTitleFinal": "第 6 步（终）· 01..09 规范与前端契约",
-    "tabFeContractFinal": "第 6 步 · 前端数据契约",
+    "hiddenSpecsTitleFinal": "01..09 规范与前端契约",
+    "tabFeContractFinal": "前端数据契约",
     "viewModeFriendly": "易读视图",
     "viewModeMarkdown": "编辑 Markdown",
+    "viewModeTsDraft": "TypeScript 草稿",
     "editRawMarkdownCta": "编辑原始内容",
     "emptySpecFriendly": "此设计文档暂无内容，可切换到编辑 Markdown 或与 AI 对话补充。",
     "tabProposals": "1. 风格提案",
@@ -2139,7 +2141,7 @@
     },
     "loadingHiddenSpecs": "正在加载隐藏规格文档...",
     "openStudioBtnV3": "4. 品牌工作室",
-    "openHiddenSpecsBtnV3": "6. 规格与前端契约",
+    "openHiddenSpecsBtnV3": "规格与前端契约",
     "openPaletteBtn": "项目色板",
     "directChipLabel": "配色",
     "openStudioTooltip": "编辑项目品牌色板、字体与标识（Brand Studio）",
@@ -4578,6 +4580,8 @@
     "saveFailed": "无法保存文档。",
     "fileReadFallbackHint": "文档尚未保存在项目仓库中，或暂无预览内容。",
     "backToList": "返回列表",
-    "savedSuccess": "已保存"
+    "savedSuccess": "已保存",
+    "loadingFeContract": "正在加载前端数据契约...",
+    "feContractLoadError": "无法加载前端数据契约。"
   }
 }

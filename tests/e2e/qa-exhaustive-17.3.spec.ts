@@ -625,7 +625,7 @@ test.describe("Story 17.3 Exhaustive Live Browser QA", () => {
           );
 
           const tier1Btns = page.locator("[data-testid^='overview-spec-tier1-']");
-          const tier2OrLegacyBtns = page.locator("[data-testid^='overview-spec-legacy-'], [data-testid^='overview-spec-tier2-']");
+          const tier2OrLegacyBtns = page.locator("[data-testid^='overview-spec-legacy-'], button[data-testid^='overview-spec-tier2-']");
           await expect(tier1Btns.first()).toBeVisible({ timeout: 8000 });
           const specBtnCount = (await tier1Btns.count()) + (await tier2OrLegacyBtns.count());
           clicks.push({
@@ -635,12 +635,26 @@ test.describe("Story 17.3 Exhaustive Live Browser QA", () => {
             ok: specBtnCount >= 4,
           });
 
-          await page.getByTestId("overview-fe-contract-btn").click();
+          const dataContractRow = page
+            .locator(
+              '[data-testid="overview-spec-legacy-DATA_CONTRACT"], [data-testid="overview-spec-tier2-DATA_CONTRACT"], button[data-testid^="overview-spec-tier2-"][data-testid$="-DATA_CONTRACT"]'
+            )
+            .first();
+          for (let i = 0; i < 5 && !(await dataContractRow.isVisible().catch(() => false)); i += 1) {
+            const collapsedToggle = page
+              .locator('[data-testid^="overview-spec-folder-toggle-"][aria-expanded="false"], [data-testid^="overview-capsule-toggle-"][aria-expanded="false"], .overview-capsule-folder[aria-expanded="false"]')
+              .first();
+            if (!(await collapsedToggle.isVisible().catch(() => false))) break;
+            await collapsedToggle.click();
+          }
+          await expect(dataContractRow).toBeVisible({ timeout: 5000 });
+          await dataContractRow.click();
+          await page.getByTestId("overview-detail-mode-fe-contract").click();
           await expect(page.getByTestId("overview-detail-fe-contract")).toBeVisible({ timeout: 5000 });
           clicks.push({
-            action: "Switch Master-Detail -> FE Contract",
-            selector: "[data-testid='overview-fe-contract-btn']",
-            destination: "Viewed Step 6 FE Data Contract detail pane",
+            action: "Switch DATA_CONTRACT.md -> TypeScript Draft",
+            selector: "[data-testid='overview-detail-mode-fe-contract']",
+            destination: "Viewed FE Data Contract TypeScript Draft inside DATA_CONTRACT.md",
             ok: true,
           });
           await page.getByTestId("overview-spec-tier1-PROJECT_CONTEXT").click();

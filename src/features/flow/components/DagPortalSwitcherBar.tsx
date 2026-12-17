@@ -327,10 +327,12 @@ export const DagPortalSwitcherBar: React.FC<DagPortalSwitcherBarProps> = ({
   const containerWidth = useContainerMeasuredWidth(containerEl);
   useDropdownDismiss(isMenuOpen, menuWrapRef, () => setIsMenuOpen(false));
   const allLabel = t("flow.allPortalsOverview", "Liên cổng");
+  const hasMismatchedSinglePortal = availablePortals.length === 1 && Boolean(activePortalKey) && availablePortals[0]!.portalKey !== activePortalKey;
+  const isEmptyAllOverview = availablePortals.length === 0 && activePortalKey === "all";
   const requiredWidth = estimatePillsStripWidth(availablePortals, allLabel, !isReadOnly && Boolean(onCreatePortal));
   const isDropdown = Boolean(compact) || (containerWidth > 0 && containerWidth < requiredWidth);
   useEffect(() => { if (!isDropdown) setIsMenuOpen(false); }, [isDropdown]);
-  if (availablePortals.length < MIN_PORTALS_FOR_BAR) return null;
+  if (availablePortals.length < MIN_PORTALS_FOR_BAR && !hasMismatchedSinglePortal && !isEmptyAllOverview) return null;
   const totalCount = availablePortals.reduce((acc, p) => acc + p.nodeCount, 0);
   const existingKeys = new Set(availablePortals.map((p) => p.portalKey));
   const addTitle = t("flow.addPortal", "Thêm Portal mới");

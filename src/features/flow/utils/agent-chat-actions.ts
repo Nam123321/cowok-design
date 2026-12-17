@@ -251,6 +251,7 @@ async function tryExecuteProjectBotFleet(params: SendSdiCompileParams): Promise<
         new CustomEvent("cowok:chat-preview-html", {
           detail: {
             projectId: params.projectId,
+            sessionId: activeSid,
             html: res.data.previewHtml,
             reactTrace: res.data.reactTrace ?? [],
             skillTrace: res.data.skillTrace ?? null,
@@ -263,6 +264,7 @@ async function tryExecuteProjectBotFleet(params: SendSdiCompileParams): Promise<
         new CustomEvent("cowok:ui-events", {
           detail: {
             projectId: params.projectId,
+            sessionId: activeSid,
             uiEvents: res.data.uiEvents,
           },
         })

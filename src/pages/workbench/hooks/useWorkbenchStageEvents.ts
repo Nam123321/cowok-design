@@ -12,7 +12,9 @@ export function resolveDeliverableKind(activeTabId: string): "app" | "website" |
 
 export function useStageBrandController(opts: {
   projectId: string;
+  sessionId?: string;
   screenId: string;
+  portalKey?: string;
   locale: string;
   polish: ReturnType<typeof useSketchPolishController>;
   onAddQuoteChip?: (text: string) => void;
@@ -22,9 +24,13 @@ export function useStageBrandController(opts: {
     modeId: string;
     cssVars: Record<string, string>;
   } | null>(null);
+  useEffect(() => {
+    setAppliedBrandStage(null);
+  }, [opts.projectId, opts.sessionId]);
   const brandStudio = useBrandStudioController({
     projectId: opts.projectId,
     screenId: opts.screenId,
+    portalKey: opts.portalKey,
     locale: opts.locale,
     initialThemeModes: opts.polish.themeModes,
     onApplyBrandTokens: (proposal, activeModeId) => {
@@ -82,6 +88,7 @@ export function useWorkbenchUiEventsBridge(
   brandStudio: ReturnType<typeof useBrandStudioController>,
   onOpenTournament?: () => void,
   onOpenComponentGallery?: () => void,
+  sessionId?: string,
 ) {
   const bridgeRef = useRef({
     brandStudio,
@@ -97,8 +104,9 @@ export function useWorkbenchUiEventsBridge(
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onUiEvents = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ projectId?: string; uiEvents?: Array<{ type?: string; action?: string; kind?: unknown; slugs?: string[] }> }>).detail;
+      const detail = (ev as CustomEvent<{ projectId?: string; sessionId?: string; uiEvents?: Array<{ type?: string; action?: string; kind?: unknown; slugs?: string[] }> }>).detail;
       if (detail?.projectId && detail.projectId !== projectId) return;
+      if (sessionId && detail?.sessionId !== sessionId) return;
       for (const item of detail?.uiEvents ?? []) {
         const kind = String(item.type ?? item.kind ?? item.action ?? "").toUpperCase().replace(/-/g, "_");
         handleSingleWorkbenchUiEvent({
@@ -130,5 +138,5 @@ export function useWorkbenchUiEventsBridge(
       window.removeEventListener("cowok:open-ux-pattern-lock", onOpenGallery);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [projectId]);
+  }, [projectId, sessionId]);
 }

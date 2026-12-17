@@ -35,6 +35,8 @@ export interface SessionOverviewPanelProps {
   onClose: () => void;
   projectId?: string;
   activeSessionId?: string;
+  activePortalKey?: string;
+  activeScreenId?: string;
   attachmentChips: string[];
   attachmentSnippets?: Record<string, string>;
   activeTournamentRunCount?: number;
@@ -165,13 +167,11 @@ const OverviewSpecsSection: React.FC<{
   onOpenTier1: (slot: { canonicalKey: string; legacyKey: string; filename: string }) => void;
   onToggleFolder: (cap: DeliverableCapsuleDto) => void;
   onOpenTier2: (cap: DeliverableCapsuleDto, slot: (typeof TIER2_LIVING_SPECS)[number]) => void;
-  onOpenFeContract: () => void;
-}> = ({ specs, capsules, tier2Cache, expandedFolders, loading, selectedDetail, onOpenTier1, onToggleFolder, onOpenTier2, onOpenFeContract }) => {
+}> = ({ specs, capsules, tier2Cache, expandedFolders, loading, selectedDetail, onOpenTier1, onToggleFolder, onOpenTier2 }) => {
   const { t, locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
   const findDoc = (legacyKey: string, canonicalKey: string) => specs.find((s) => s.specKey === legacyKey || normalizeTwoTierSpecKey(s.specKey).canonicalKey === canonicalKey);
   const createdCount = TIER1_LIVING_SPECS.filter((slot) => classifyLivingSpecStatus(findDoc(slot.legacyKey, slot.canonicalKey)) !== "missing").length;
-  const isFeSelected = selectedDetail?.kind === "fe-contract";
 
   return (
     <section data-testid="overview-section-specs" style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: "4px" }}>
@@ -209,13 +209,6 @@ const OverviewSpecsSection: React.FC<{
           })}
         </div>
       )}
-      <button type="button" data-testid="overview-fe-contract-btn" data-active={isFeSelected ? "true" : undefined} onClick={onOpenFeContract} style={{ ...ROW_BTN_BASE, marginTop: "4px", fontSize: "11px", fontWeight: WEIGHT_SEMIBOLD, backgroundColor: isFeSelected ? "var(--bg-selected)" : "var(--bg-workspace)", borderColor: isFeSelected ? "var(--border-focus)" : "var(--border-subtle)" }}>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", minWidth: 0 }}>
-          <BrandIcon name="code" size={ICON_SM} color="var(--action-primary)" />
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t("brandStudio.tabFeContractFinal", "Hợp đồng dữ liệu FE")}</span>
-        </span>
-        <span style={{ fontSize: "9.5px", fontFamily: "var(--font-mono)", color: "var(--text-muted)" }}>Step 6</span>
-      </button>
     </section>
   );
 };
@@ -286,7 +279,17 @@ function useOverviewSpecsHydration(isOpen: boolean, projectId?: string, refreshT
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const expandedFoldersRef = useRef(expandedFolders);
   expandedFoldersRef.current = expandedFolders;
+  const activeProjectIdRef = useRef(projectId);
+  activeProjectIdRef.current = projectId;
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setSpecs([]);
+    setCapsules([]);
+    setTier2Cache({});
+    setExpandedFolders({});
+    expandedFoldersRef.current = {};
+  }, [projectId]);
 
   const loadCapsuleSpecs = useCallback(async (pid: string, capsule: DeliverableCapsuleDto) => {
     const slots = TIER2_LIVING_SPECS.filter((s) => s.requiredForKinds.includes(capsule.kind));
@@ -298,11 +301,15 @@ function useOverviewSpecsHydration(isOpen: boolean, projectId?: string, refreshT
         return [`${capsule.id}::${slot.canonicalKey}`, { specKey: slot.canonicalKey, revision: 0, contentMarkdown: "" }] as const;
       }
     }));
+    if (activeProjectIdRef.current !== pid) return;
     setTier2Cache((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
   }, []);
 
   useEffect(() => {
-    if (!isOpen || !projectId || !UUID_RE.test(projectId)) return;
+    if (!isOpen || !projectId || !UUID_RE.test(projectId)) {
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     Promise.all([getHiddenSpecs(projectId).catch(() => ({ data: { specs: [] as HiddenSpecDocument[] } })), apiDeliverables.listDeliverables(projectId).catch(() => ({ capsules: [] as DeliverableCapsuleDto[] }))])
@@ -350,15 +357,25 @@ async function resolveTier2SpecMeta(
 
 function createOverviewHandlers(opts: {
   projectId?: string;
+  activeProjectRef: React.MutableRefObject<string | undefined>;
+  tier2SeqRef: React.MutableRefObject<number>;
   specsData: ReturnType<typeof useOverviewSpecsHydration>;
   setSelectedDetail: React.Dispatch<React.SetStateAction<OverviewDetailItem | null>>;
 }) {
-  const { projectId, specsData, setSelectedDetail } = opts;
+  const { projectId, activeProjectRef, tier2SeqRef, specsData, setSelectedDetail } = opts;
   const openTier1 = (slot: { canonicalKey: string; legacyKey: string; filename: string }) => {
+    tier2SeqRef.current += 1;
     setSelectedDetail({ kind: "tier1", canonicalKey: slot.canonicalKey, legacyKey: slot.legacyKey, filename: slot.filename });
   };
   const openTier2 = async (capsule: DeliverableCapsuleDto, slot: (typeof TIER2_LIVING_SPECS)[number]) => {
-    const meta = await resolveTier2SpecMeta(projectId, capsule.id, slot.canonicalKey, specsData.tier2Cache[`${capsule.id}::${slot.canonicalKey}`]);
+    const seq = ++tier2SeqRef.current;
+    const cacheKey = `${capsule.id}::${slot.canonicalKey}`;
+    const cached = specsData.tier2Cache[cacheKey];
+    const meta = await resolveTier2SpecMeta(projectId, capsule.id, slot.canonicalKey, cached);
+    if (seq !== tier2SeqRef.current || activeProjectRef.current !== projectId) return;
+    if (!cached) {
+      specsData.setTier2Cache((prev) => ({ ...prev, [cacheKey]: meta }));
+    }
     setSelectedDetail({ kind: "tier2", capsule, slot, contentMarkdown: meta.contentMarkdown, revision: meta.revision });
   };
   const toggleFolder = (cap: DeliverableCapsuleDto) => {
@@ -382,12 +399,20 @@ function useNarrowDrawerCheck(): boolean {
 }
 
 export const SessionOverviewPanel: React.FC<SessionOverviewPanelProps> = ({
-  isOpen, onClose, projectId, activeSessionId, attachmentChips, attachmentSnippets, activeTournamentRunCount = 0, initialFocus = null,
+  isOpen, onClose, projectId, activeSessionId, activePortalKey, activeScreenId, attachmentChips, attachmentSnippets, activeTournamentRunCount = 0, initialFocus = null,
 }) => {
   const { t } = useTranslation();
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const tier2SeqRef = useRef(0);
+  const activeProjectRef = useRef(projectId);
+  activeProjectRef.current = projectId;
   const [refreshTick, setRefreshTick] = useState(0);
   const [selectedDetail, setSelectedDetail] = useState<OverviewDetailItem | null>(null);
+
+  useEffect(() => {
+    tier2SeqRef.current += 1;
+    setSelectedDetail(null);
+  }, [projectId]);
   const isNarrowViewport = useNarrowDrawerCheck();
   const chatSnap = useSyncExternalStore(sharedChatStore.subscribe, sharedChatStore.getSnapshot, sharedChatStore.getSnapshot);
   const sessionKey = toSessionChatKey(projectId, activeSessionId);
@@ -433,7 +458,7 @@ export const SessionOverviewPanel: React.FC<SessionOverviewPanelProps> = ({
   }, [selectedDetail, specsData.tier2Cache]);
 
   if (!isOpen) return null;
-  const h = createOverviewHandlers({ projectId, specsData, setSelectedDetail });
+  const h = createOverviewHandlers({ projectId, activeProjectRef, tier2SeqRef, specsData, setSelectedDetail });
   const hasDetail = selectedDetail !== null;
   const showMasterColumn = !hasDetail || !isNarrowViewport;
   const panelWidth = !hasDetail ? "min(380px, 100vw)" : isNarrowViewport ? "min(480px, 100vw)" : "min(860px, calc(100vw - 24px))";
@@ -455,7 +480,10 @@ export const SessionOverviewPanel: React.FC<SessionOverviewPanelProps> = ({
               onClosePanel={onClose}
               sessionAttachedFiles={attachedFiles}
               selectedFileName={selectedDetail?.kind === "input" ? selectedDetail.fileName : null}
-              onSelectInputFile={(inputItem) => setSelectedDetail({ kind: "input", ...inputItem })}
+              onSelectInputFile={(inputItem) => {
+                tier2SeqRef.current += 1;
+                setSelectedDetail({ kind: "input", ...inputItem });
+              }}
             />
             <OverviewDeliverablesSection projectId={projectId} capsules={specsData.capsules} onClose={onClose} />
             <OverviewSpecsSection
@@ -468,7 +496,6 @@ export const SessionOverviewPanel: React.FC<SessionOverviewPanelProps> = ({
               onOpenTier1={h.openTier1}
               onToggleFolder={h.toggleFolder}
               onOpenTier2={(c, s) => { void h.openTier2(c, s); }}
-              onOpenFeContract={() => setSelectedDetail({ kind: "fe-contract" })}
             />
             <OverviewSkillsAndTasksSection skills={chatInsights.skills} tools={chatInsights.tools} queueSnap={queueSnap} activeTournamentRunCount={activeTournamentRunCount} />
           </div>
@@ -477,6 +504,8 @@ export const SessionOverviewPanel: React.FC<SessionOverviewPanelProps> = ({
       {liveDetailItem && (
         <SessionOverviewDetailPane
           projectId={projectId}
+          activePortalKey={activePortalKey}
+          activeScreenId={activeScreenId}
           item={liveDetailItem}
           specs={specsData.specs}
           isNarrowViewport={isNarrowViewport}

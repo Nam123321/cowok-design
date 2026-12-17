@@ -40,18 +40,21 @@ export interface DispatchTurnOverride {
   text: string;
   attachmentChips?: string[];
   attachmentSnippets?: Record<string, string>;
+  targetSessionKey?: string;
+  targetSessionId?: string;
+  targetProjectId?: string | null;
 }
 
 export interface DispatchConversationTurnOpts {
   sessionKey: string;
   inputValue: string;
   conv: UseAgentChatConversationOpts;
-  lastSendRef: React.MutableRefObject<{ at: number; displayMessage: string } | null>;
+  lastSendBySessionRef: React.MutableRefObject<Map<string, { at: number; displayMessage: string }>>;
   clearInput: () => void;
   enterpriseLocalOnlyLock: boolean;
   setChatVaultError: (msg: string | null) => void;
-  activeAbortRef: React.MutableRefObject<AbortController | null>;
-  setIsProcessing: (processing: boolean) => void;
+  abortBySessionRef: React.MutableRefObject<Map<string, AbortController>>;
+  setSessionProcessing: (targetKey: string, processing: boolean) => void;
   coordinator: ReturnType<typeof useKeyedParallelCoordinator>;
   t: (k: string, f: string) => string;
   formatTime: (v: number) => string;
@@ -250,102 +253,120 @@ function toDispatchPrimaryNode(node: { id: string; screenKey: string; title: str
 function executeConversationBackendTurn(params: {
   opts: DispatchConversationTurnOpts;
   activeSid: string;
+  effectiveProjectId: string | undefined;
+  scopedSelectedNodes: UseAgentChatConversationOpts["selectedNodes"];
   primaryNode: { id: string; screenKey: string; title: string } | null;
   compiledPrompt: string;
   sourceCommentId: string | undefined;
   signal: AbortSignal;
 }): Promise<unknown> {
-  const { opts, activeSid, primaryNode, compiledPrompt, sourceCommentId, signal } = params;
-  const { conv, sessionKey, coordinator, t, formatTime, formatNumber } = opts;
-  if (!conv.projectId) {
+  const { opts, activeSid, effectiveProjectId, scopedSelectedNodes, primaryNode, compiledPrompt, sourceCommentId, signal } = params;
+  const { sessionKey, coordinator, t, formatTime, formatNumber } = opts;
+  if (!effectiveProjectId) {
     return sendStandaloneBotFleetTurn({ sessionKey, activeSid, prompt: compiledPrompt, signal, formatTime, t });
   }
   const canDispatchMultiNodeBatch = Boolean(
-    primaryNode && conv.selectedNodes && conv.selectedNodes.length > 1 && UUID_RE.test(conv.projectId)
+    primaryNode && scopedSelectedNodes && scopedSelectedNodes.length > 1 && UUID_RE.test(effectiveProjectId)
   );
-  if (canDispatchMultiNodeBatch && primaryNode && conv.selectedNodes) {
+  if (canDispatchMultiNodeBatch && primaryNode && scopedSelectedNodes) {
     return dispatchNodeExecutionToDaemon({
-      projectId: conv.projectId,
-      sessionId: conv.activeSessionId || "session-1",
+      projectId: effectiveProjectId,
+      sessionId: activeSid,
       primaryNode: toDispatchPrimaryNode(primaryNode),
-      selectedNodeIds: conv.selectedNodes.map((n) => n.id),
+      selectedNodeIds: scopedSelectedNodes.map((n) => n.id),
       prompt: compiledPrompt,
       sourceCommentId,
+      signal,
       coordinator,
       t,
       formatNumber,
-      onAppendMsg: (m) => void sharedChatStore.persistAndAppend(sessionKey, activeSid, { id: m.id, sender: m.role === "user" ? "human" : "agent", text: m.content, timestamp: formatTime(m.timestamp), createdAtMs: m.timestamp, nodeId: m.nodeId, projectSeq: m.projectSeq, fencingToken: m.fencingToken, sdiClarification: m.sdiClarification }, conv.projectId).catch(() => {}),
+      onAppendMsg: (m) => void sharedChatStore.persistAndAppend(sessionKey, activeSid, { id: m.id, sender: m.role === "user" ? "human" : "agent", text: m.content, timestamp: formatTime(m.timestamp), createdAtMs: m.timestamp, nodeId: m.nodeId, projectSeq: m.projectSeq, fencingToken: m.fencingToken, sdiClarification: m.sdiClarification }, effectiveProjectId).catch(() => {}),
     });
   }
-  return sendSdiCompile({ projectId: conv.projectId, sessionId: activeSid, targetKey: sessionKey, primaryNodeId: primaryNode?.id, sourceCommentId, sentPrompt: compiledPrompt, signal, formatTime, formatNumber, t });
+  return sendSdiCompile({ projectId: effectiveProjectId, sessionId: activeSid, targetKey: sessionKey, primaryNodeId: primaryNode?.id, sourceCommentId, sentPrompt: compiledPrompt, signal, formatTime, formatNumber, t });
 }
 
 function isDuplicateTurn(
-  lastSendRef: React.MutableRefObject<{ at: number; displayMessage: string } | null>,
+  lastSendBySessionRef: React.MutableRefObject<Map<string, { at: number; displayMessage: string }>>,
+  sessionKey: string,
   now: number,
   displayMessage: string
 ): boolean {
+  const prev = lastSendBySessionRef.current.get(sessionKey);
   return Boolean(
-    lastSendRef.current &&
-      now - lastSendRef.current.at < CHAT_SEND_DEDUP_MS &&
-      lastSendRef.current.displayMessage === displayMessage
+    prev &&
+      now - prev.at < CHAT_SEND_DEDUP_MS &&
+      prev.displayMessage === displayMessage
   );
 }
 
 export function dispatchConversationTurn(opts: DispatchConversationTurnOpts): void {
-  const { sessionKey, inputValue, conv, lastSendRef, clearInput, enterpriseLocalOnlyLock, setChatVaultError, activeAbortRef, setIsProcessing, t, formatTime, overrideTurn } = opts;
+  const { sessionKey, inputValue, conv, lastSendBySessionRef, clearInput, enterpriseLocalOnlyLock, setChatVaultError, abortBySessionRef, setSessionProcessing, t, formatTime, overrideTurn } = opts;
+  const effectiveSessionKey = overrideTurn?.targetSessionKey || sessionKey;
+  const effectiveProjectId =
+    overrideTurn && "targetProjectId" in overrideTurn
+      ? (overrideTurn.targetProjectId ?? undefined)
+      : conv.projectId;
+  const isCrossScopeOverride = Boolean(
+    overrideTurn &&
+      (effectiveSessionKey !== sessionKey ||
+        (effectiveProjectId ?? undefined) !== (conv.projectId ?? undefined))
+  );
   const rawInput = overrideTurn ? overrideTurn.text : inputValue;
   const activeChips = overrideTurn ? (overrideTurn.attachmentChips ?? []) : conv.attachmentChips;
   const activeSnippets = overrideTurn ? overrideTurn.attachmentSnippets : conv.attachmentSnippets;
   if (!rawInput.trim() && activeChips.length === 0) return;
   const { displayMessage, compiledPrompt } = composePromptWithAttachments(rawInput, activeChips, activeSnippets, t("chat.attachedFallback", "Đính kèm"));
   const now = Date.now();
-  if (isDuplicateTurn(lastSendRef, now, displayMessage)) return;
-  lastSendRef.current = { at: now, displayMessage };
+  if (isDuplicateTurn(lastSendBySessionRef, effectiveSessionKey, now, displayMessage)) return;
+  lastSendBySessionRef.current.set(effectiveSessionKey, { at: now, displayMessage });
 
   const msgSuffix = createRandomMsgSuffix();
-  const primaryNode = conv.selectedNodes?.[0] ?? null;
-  const activeSid = conv.activeSessionId || "session-1";
+  const scopedSelectedNodes = isCrossScopeOverride ? undefined : conv.selectedNodes;
+  const primaryNode = scopedSelectedNodes?.[0] ?? null;
+  const activeSid = overrideTurn?.targetSessionId || conv.activeSessionId || "session-1";
   const secretCheck = inspectChatSecretCandidate(compiledPrompt);
   if (secretCheck.detected && secretCheck.detectedSecrets.length > 0) {
-    handleSecretTurnDispatch({ sessionKey, activeSid, conv, displayMessage, compiledCheck: secretCheck, nodeId: primaryNode?.id, now, msgSuffix, localOnly: enterpriseLocalOnlyLock, clearInput: overrideTurn ? () => undefined : clearInput, setChatVaultError, formatTime, t });
+    handleSecretTurnDispatch({ sessionKey: effectiveSessionKey, activeSid, conv: { ...conv, projectId: effectiveProjectId }, displayMessage, compiledCheck: secretCheck, nodeId: primaryNode?.id, now, msgSuffix, localOnly: enterpriseLocalOnlyLock, clearInput: overrideTurn ? () => undefined : clearInput, setChatVaultError, formatTime, t });
     return;
   }
 
   const humanMsg = { id: `msg-${now}-${msgSuffix}`, sender: "human" as const, text: displayMessage, timestamp: formatTime(now), createdAtMs: now, nodeId: primaryNode?.id };
-  void sharedChatStore.persistAndAppend(sessionKey, activeSid, humanMsg, conv.projectId).catch(() => { /* ignore when daemon is offline */ });
+  void sharedChatStore.persistAndAppend(effectiveSessionKey, activeSid, humanMsg, effectiveProjectId).catch(() => { /* ignore when daemon is offline */ });
   conv.onSendMessage?.(compiledPrompt);
   if (!overrideTurn) {
     conv.onClearAttachments?.();
     clearInput();
   }
 
-  activeAbortRef.current?.abort();
+  abortBySessionRef.current.get(effectiveSessionKey)?.abort();
   const controller = new AbortController();
-  activeAbortRef.current = controller;
-  setIsProcessing(true);
+  abortBySessionRef.current.set(effectiveSessionKey, controller);
+  setSessionProcessing(effectiveSessionKey, true);
 
   const sourceCommentId = extractSourceCommentId(activeChips, activeSnippets);
-  const runPromise = executeConversationBackendTurn({ opts, activeSid, primaryNode, compiledPrompt, sourceCommentId, signal: controller.signal });
+  const runPromise = executeConversationBackendTurn({ opts: { ...opts, sessionKey: effectiveSessionKey }, activeSid, effectiveProjectId, scopedSelectedNodes, primaryNode, compiledPrompt, sourceCommentId, signal: controller.signal });
   void Promise.resolve(runPromise).finally(() => {
-    if (activeAbortRef.current === controller) {
-      activeAbortRef.current = null;
-      setIsProcessing(false);
+    if (abortBySessionRef.current.get(effectiveSessionKey) === controller) {
+      abortBySessionRef.current.delete(effectiveSessionKey);
+      setSessionProcessing(effectiveSessionKey, false);
     }
   });
 }
 
 export function stopActiveConversationTurn(params: {
-  activeAbortRef: React.MutableRefObject<AbortController | null>;
-  setIsProcessing: (processing: boolean) => void;
+  abortBySessionRef: React.MutableRefObject<Map<string, AbortController>>;
+  setSessionProcessing: (targetKey: string, processing: boolean) => void;
   sessionKey: string;
   t: (k: string, f: string) => string;
   formatTime: (v: number) => string;
 }): void {
-  const controller = params.activeAbortRef.current;
-  params.activeAbortRef.current = null;
+  const controller = params.abortBySessionRef.current.get(params.sessionKey);
+  const wasRunning = Boolean(controller && !controller.signal.aborted);
+  params.abortBySessionRef.current.delete(params.sessionKey);
   controller?.abort();
-  params.setIsProcessing(false);
+  params.setSessionProcessing(params.sessionKey, false);
+  if (!wasRunning) return;
   const ts = Date.now();
   sharedChatStore.appendMessage(params.sessionKey, {
     id: `msg-stopped-${ts}`,

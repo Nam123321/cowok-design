@@ -555,6 +555,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         onClose={() => { setIsOverviewOpen(false); setOverviewInitialFocus(null); }}
         projectId={proj.resolvedProjectId}
         activeSessionId={shell.activeSession?.id}
+        activePortalKey={shell.state.activePortalKey}
+        activeScreenId={shell.state.nodes.find((n) => n.id === shell.state.selectedNodeId)?.screenKey || shell.state.nodes[0]?.screenKey}
         attachmentChips={shell.attachments.attachmentChips}
         attachmentSnippets={shell.attachments.attachmentSnippets}
         activeTournamentRunCount={overlays.tournamentRunCount}

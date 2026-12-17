@@ -264,7 +264,8 @@
     "seeMore": "Xem thêm",
     "seeLess": "Thu gọn",
     "toolSyncDrawerTitle": "Chi tiết đồng bộ workspace ({{n}} bước)",
-    "toolSyncFriendlyLead": "Tôi đã hoàn tất kiểm tra và đồng bộ dữ liệu không gian làm việc cho dự án."
+    "toolSyncFriendlyLead": "Tôi đã hoàn tất kiểm tra và đồng bộ dữ liệu không gian làm việc cho dự án.",
+    "stoppedNotice": "Đã dừng phản hồi theo yêu cầu của bạn."
   },
   "canvas": {
     "userflowLens": "Luồng người dùng",
@@ -1756,7 +1757,7 @@
     "phaseSketchV3": "1. Phác thảo Flow",
     "phaseStyleV3": "2. Gu & Tournament",
     "phasePolishV3": "4–5. Brand & Preview",
-    "phaseApprovedV3": "6. Đặc tả & Hợp đồng FE",
+    "phaseApprovedV3": "Đặc tả & Hợp đồng FE",
     "promoteToStyleBtnV3": "2. Khám phá Gu & Tournament",
     "patternLockAria": "Bước 3 · Khóa UX Pattern",
     "patternLockStepTitle": "Bước 3 · Chốt Navigation & UX Patterns",
@@ -2102,10 +2103,11 @@
     "densityCompact": "Gọn",
     "densityComfortable": "Thoáng",
     "densityAiry": "Rộng",
-    "hiddenSpecsTitleFinal": "Bước 6 (Cuối) · Đặc tả 01..09 & Hợp đồng FE",
-    "tabFeContractFinal": "Bước 6 · Hợp đồng dữ liệu FE",
+    "hiddenSpecsTitleFinal": "Đặc tả 01..09 & Hợp đồng FE",
+    "tabFeContractFinal": "Hợp đồng dữ liệu FE",
     "viewModeFriendly": "Xem dễ đọc",
     "viewModeMarkdown": "Sửa Markdown",
+    "viewModeTsDraft": "Bản nháp TypeScript",
     "editRawMarkdownCta": "Chỉnh sửa nội dung gốc",
     "emptySpecFriendly": "Tài liệu thiết kế này chưa có nội dung. Bạn có thể chuyển sang Sửa Markdown hoặc trao đổi với AI.",
     "tabProposals": "1. Đề xuất Gu",
@@ -2139,7 +2141,7 @@
     },
     "loadingHiddenSpecs": "Đang tải danh sách đặc tả 01..09...",
     "openStudioBtnV3": "4. Studio Thương hiệu",
-    "openHiddenSpecsBtnV3": "6. Đặc tả & FE",
+    "openHiddenSpecsBtnV3": "Đặc tả & FE",
     "openPaletteBtn": "Bảng màu dự án",
     "directChipLabel": "Màu sắc",
     "openStudioTooltip": "Chỉnh bảng màu thương hiệu, chữ và logo dự án (Brand Studio)",
@@ -4578,6 +4580,8 @@
     "saveFailed": "Không thể lưu tài liệu.",
     "fileReadFallbackHint": "Tài liệu chưa lưu trong kho dự án hoặc chưa có nội dung xem trước.",
     "backToList": "Danh sách",
-    "savedSuccess": "Đã lưu"
+    "savedSuccess": "Đã lưu",
+    "loadingFeContract": "Đang tải hợp đồng dữ liệu FE...",
+    "feContractLoadError": "Không thể tải hợp đồng dữ liệu FE."
   }
 }

@@ -9,6 +9,8 @@ import { createRandomMsgSuffix, type DispatchTurnOverride } from "./agent-chat-c
 export interface QueuedChatTurn {
   id: string;
   sessionKey: string;
+  sessionId?: string;
+  projectId?: string;
   text: string;
   attachmentChips: string[];
   attachmentSnippets?: Record<string, string>;
@@ -38,7 +40,9 @@ export function useChatTurnQueue(opts: {
   projectId?: string;
   activeSessionId?: string;
   isProcessing: boolean;
+  processingBySession?: Record<string, boolean>;
   stoppedManuallyRef: React.MutableRefObject<boolean>;
+  stoppedManuallyBySessionRef?: React.MutableRefObject<Map<string, boolean>>;
   setInputValue: (val: string) => void;
   onClearAttachments?: () => void;
   onStopActiveTurn: () => void;
@@ -51,7 +55,9 @@ export function useChatTurnQueue(opts: {
     projectId,
     activeSessionId,
     isProcessing,
+    processingBySession,
     stoppedManuallyRef,
+    stoppedManuallyBySessionRef,
     setInputValue,
     onClearAttachments,
     onStopActiveTurn,
@@ -63,6 +69,8 @@ export function useChatTurnQueue(opts: {
   const [queueBySession, setQueueBySession] = useState<Record<string, QueuedChatTurn[]>>({});
   const queuedTurns = queueBySession[sessionKey] ?? [];
   const wasProcessingRef = useRef(isProcessing);
+  const prevSessionKeyRef = useRef(sessionKey);
+  const prevProcessingBySessionRef = useRef<Record<string, boolean>>(processingBySession ? { ...processingBySession } : {});
   const safeSid = sanitizeBotFleetSessionId(activeSessionId);
 
   const enqueueTurn = useCallback(
@@ -73,6 +81,8 @@ export function useChatTurnQueue(opts: {
       const nextItem: QueuedChatTurn = {
         id,
         sessionKey,
+        sessionId: activeSessionId || safeSid,
+        projectId,
         text: params.text,
         attachmentChips: [...params.attachmentChips],
         ...(params.attachmentSnippets ? { attachmentSnippets: { ...params.attachmentSnippets } } : {}),
@@ -97,7 +107,7 @@ export function useChatTurnQueue(opts: {
           /* backend steer optional when running client-only or offline */
         });
     },
-    [sessionKey, setInputValue, onClearAttachments, safeSid, projectId, t]
+    [sessionKey, activeSessionId, setInputValue, onClearAttachments, safeSid, projectId, t]
   );
 
   const removeQueuedTurn = useCallback(
@@ -134,14 +144,20 @@ export function useChatTurnQueue(opts: {
       }));
       void apiBotFleet.removeSteer({ sessionId: safeSid, projectId: projectId ?? null, id }).catch(() => undefined);
       onStopActiveTurn();
-      stoppedManuallyRef.current = false;
+      if (stoppedManuallyBySessionRef) {
+        stoppedManuallyBySessionRef.current.set(sessionKey, false);
+      } else {
+        stoppedManuallyRef.current = false;
+      }
       onDispatchExplicitTurn({
         text: target.text,
         attachmentChips: target.attachmentChips,
         attachmentSnippets: target.attachmentSnippets,
+        targetSessionKey: sessionKey,
+        ...(target.sessionId || activeSessionId ? { targetSessionId: target.sessionId ?? activeSessionId } : {}),
       });
     },
-    [queueBySession, sessionKey, safeSid, projectId, onStopActiveTurn, stoppedManuallyRef, onDispatchExplicitTurn]
+    [queueBySession, sessionKey, safeSid, projectId, activeSessionId, onStopActiveTurn, stoppedManuallyRef, stoppedManuallyBySessionRef, onDispatchExplicitTurn]
   );
 
   const acknowledgeInjectedSteers = useCallback(
@@ -180,7 +196,65 @@ export function useChatTurnQueue(opts: {
   );
 
   useEffect(() => {
-    const justFinished = wasProcessingRef.current && !isProcessing;
+    if (processingBySession) {
+      const prev = prevProcessingBySessionRef.current;
+      prevProcessingBySessionRef.current = { ...processingBySession };
+      wasProcessingRef.current = isProcessing;
+      prevSessionKeyRef.current = sessionKey;
+
+      const allKeys = Object.keys({ ...prev, ...processingBySession });
+      const finishedKeys = allKeys.filter((k) => Boolean(prev[k]) && !processingBySession[k]);
+      if (finishedKeys.length === 0) return;
+
+      const toDispatch: Array<{ key: string; items: QueuedChatTurn[]; override: DispatchTurnOverride }> = [];
+      for (const finishedKey of finishedKeys) {
+        const wasStopped = stoppedManuallyBySessionRef
+          ? Boolean(stoppedManuallyBySessionRef.current.get(finishedKey))
+          : finishedKey === sessionKey && stoppedManuallyRef.current;
+        if (wasStopped) {
+          if (stoppedManuallyBySessionRef) stoppedManuallyBySessionRef.current.set(finishedKey, false);
+          else stoppedManuallyRef.current = false;
+          continue;
+        }
+        const pending = queueBySession[finishedKey] ?? [];
+        if (pending.length === 0) continue;
+        const coalesced = coalesceQueuedTurns(pending);
+        const targetSessionId = pending[0]?.sessionId ?? (finishedKey === sessionKey ? activeSessionId : undefined);
+        const targetProjectId = pending[0]?.projectId !== undefined
+          ? (pending[0]?.projectId ?? null)
+          : (finishedKey === sessionKey ? (projectId ?? null) : null);
+        toDispatch.push({
+          key: finishedKey,
+          items: pending,
+          override: {
+            ...coalesced,
+            targetSessionKey: finishedKey,
+            targetProjectId,
+            ...(targetSessionId ? { targetSessionId } : {}),
+          },
+        });
+      }
+      if (toDispatch.length === 0) return;
+
+      setQueueBySession((prevQueue) => {
+        const nextQueue = { ...prevQueue };
+        for (const entry of toDispatch) nextQueue[entry.key] = [];
+        return nextQueue;
+      });
+      for (const entry of toDispatch) {
+        for (const item of entry.items) {
+          const itemSid = sanitizeBotFleetSessionId(item.sessionId ?? (entry.key === sessionKey ? activeSessionId : undefined));
+          const itemPid = item.projectId !== undefined ? item.projectId : (entry.key === sessionKey ? projectId : undefined);
+          void apiBotFleet.removeSteer({ sessionId: itemSid, projectId: itemPid ?? null, id: item.id }).catch(() => undefined);
+        }
+        onDispatchExplicitTurn(entry.override);
+      }
+      return;
+    }
+
+    const sameSession = prevSessionKeyRef.current === sessionKey;
+    const justFinished = sameSession && wasProcessingRef.current && !isProcessing;
+    prevSessionKeyRef.current = sessionKey;
     wasProcessingRef.current = isProcessing;
     if (!justFinished) return;
     if (stoppedManuallyRef.current) {
@@ -194,8 +268,12 @@ export function useChatTurnQueue(opts: {
     for (const item of pending) {
       void apiBotFleet.removeSteer({ sessionId: safeSid, projectId: projectId ?? null, id: item.id }).catch(() => undefined);
     }
-    onDispatchExplicitTurn(coalesced);
-  }, [isProcessing, queueBySession, sessionKey, stoppedManuallyRef, safeSid, projectId, onDispatchExplicitTurn]);
+    onDispatchExplicitTurn({
+      ...coalesced,
+      targetSessionKey: sessionKey,
+      ...(activeSessionId ? { targetSessionId: activeSessionId } : {}),
+    });
+  }, [isProcessing, processingBySession, queueBySession, sessionKey, activeSessionId, stoppedManuallyRef, stoppedManuallyBySessionRef, safeSid, projectId, onDispatchExplicitTurn]);
 
   return {
     queuedTurns,

@@ -422,9 +422,9 @@ function useWorkbenchStageViewModel(props: WorkbenchCanvasTabAreaProps) {
   };
   const orphanCount = findOrphanNodes(state.nodes.map((n) => ({ id: n.id })), state.transitions.map((tr) => ({ source: tr.sourceNodeId, target: tr.targetNodeId }))).length;
   const resolvedScreenId = resolveSelectedScreenId(state);
-  const polish = useSketchPolishController({ projectId, screenId: resolvedScreenId, portalKey: state.activePortalKey, isReadOnly: state.activePortalKey === "all", locale: locale.startsWith("vi") ? "vi" : "en" });
-  const { appliedBrandStage, brandStudio, applyPreviewTokens } = useStageBrandController({ projectId, screenId: resolvedScreenId, locale, polish, onAddQuoteChip });
-  useWorkbenchUiEventsBridge(projectId, brandStudio, onOpenTournament, () => setIsComponentGalleryOpen((prev) => !prev));
+  const polish = useSketchPolishController({ projectId, sessionId, screenId: resolvedScreenId, portalKey: state.activePortalKey, hasActiveScreen: state.nodes.length > 0, isReadOnly: state.activePortalKey === "all", locale: locale.startsWith("vi") ? "vi" : "en" });
+  const { appliedBrandStage, brandStudio, applyPreviewTokens } = useStageBrandController({ projectId, sessionId, screenId: resolvedScreenId, portalKey: state.activePortalKey, locale, polish, onAddQuoteChip });
+  useWorkbenchUiEventsBridge(projectId, brandStudio, onOpenTournament, () => setIsComponentGalleryOpen((prev) => !prev), sessionId);
   const flowClosureSummary = computeFlowClosureSummary(state);
   const handleNavigateScreen = (screenTarget: string) => {
     const trimmed = screenTarget.trim().replace(/^#/, "");
@@ -449,7 +449,7 @@ function useWorkbenchStageViewModel(props: WorkbenchCanvasTabAreaProps) {
 }
 
 export const WorkbenchCanvasTabArea: React.FC<WorkbenchCanvasTabAreaProps> = (props) => {
-  const { state, store, activeTabId, sessionId = "session-1", sessionEntryKind, onTabChange, graphHandlers, onCommentOnNode, onAddQuoteChip, proposalController } = props;
+  const { state, store, activeTabId, sessionId, sessionEntryKind, onTabChange, graphHandlers, onCommentOnNode, onAddQuoteChip, proposalController } = props;
   const { t } = useTranslation();
   const vm = useWorkbenchStageViewModel(props);
   const { projectId, ssotGallery, activeElementFfId, clearActiveElementFfId, handleDeployDraft, handleSynthesizedFlow, handleAppliedEdgeCases, orphanCount, polish, brandStudio, appliedBrandStage, handleNavigateScreen, handleSelectPortal, handleCreatePortal, portalError, setPortalError, activeDeliverableKind, isPrepLabOpen, setIsPrepLabOpen, isComponentGalleryOpen, setIsComponentGalleryOpen, activeCapsuleId, setActiveCapsuleId, pageSurfaceToken, lifecycleValue, steeringValue } = vm;

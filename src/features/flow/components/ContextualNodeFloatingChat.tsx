@@ -233,7 +233,7 @@ function executeFloatingSendPrompt(opts: {
     return;
   }
   sendSdiCompile({
-    projectId: props.projectId, targetKey: toSessionChatKey(props.projectId, props.sessionId),
+    projectId: props.projectId, sessionId: props.sessionId, targetKey: toSessionChatKey(props.projectId, props.sessionId),
     primaryNodeId: primaryNode?.id, sourceCommentId, sentPrompt: compiledPrompt, formatTime: opts.formatTime, formatNumber: opts.formatNumber, t,
   });
 }

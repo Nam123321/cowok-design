@@ -1543,7 +1543,40 @@ impl SqliteMcpWorkspaceBackend {
         // `get` or `validate_closure`
         let target_session_id = self.resolve_mcp_session_id(conn, &proj.tenant_id, &proj.id, args);
         let req_portal_key = resolve_mcp_portal_key(args, true)?;
-        let scoped_graph_id: Option<String> = match req_portal_key.as_deref() {
+        let effective_portal_key: Option<String> = match req_portal_key.as_deref() {
+            Some("all") => Some("all".to_string()),
+            Some(pk) if pk != "default" => Some(pk.to_string()),
+            other => {
+                let mut stmt_p = conn
+                    .prepare(
+                        "SELECT fg.portal_key, fg.title, fg.id, COUNT(fn.id) AS node_count
+                         FROM flow_graphs fg
+                         LEFT JOIN flow_nodes fn ON fn.graph_id = fg.id AND fn.tenant_id = fg.tenant_id AND fn.project_id = fg.project_id
+                         WHERE fg.tenant_id = ?1 AND fg.project_id = ?2 AND fg.session_id = ?3
+                         GROUP BY fg.id
+                         ORDER BY CASE WHEN fg.portal_key = 'default' THEN 0 ELSE 1 END, fg.updated_at ASC, fg.id ASC",
+                    )
+                    .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+                let p_rows = stmt_p
+                    .query_map(params![proj.tenant_id, proj.id, target_session_id], |r| {
+                        Ok(flow_graph::FlowPortalSummaryDto {
+                            portal_key: r.get(0)?,
+                            title: r.get(1)?,
+                            graph_id: r.get(2)?,
+                            node_count: r.get(3)?,
+                        })
+                    })
+                    .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
+                let mut available_portals = Vec::new();
+                for row in p_rows {
+                    available_portals.push(row.map_err(|e| self_err("DB_ERROR", &e.to_string()))?);
+                }
+                let resolved = flow_graph::resolve_effective_portal_key(other, &available_portals)
+                    .map_err(|e| self_err("INVALID_PORTAL_KEY", &e.message))?;
+                Some(resolved)
+            }
+        };
+        let scoped_graph_id: Option<String> = match effective_portal_key.as_deref() {
             Some(pk) if pk != "all" => conn
                 .query_row(
                     "SELECT id FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND session_id = ?3 AND portal_key = ?4 LIMIT 1",
@@ -1555,7 +1588,11 @@ impl SqliteMcpWorkspaceBackend {
             _ => None,
         };
         let mut nodes = Vec::new();
-        if req_portal_key.as_deref().is_some_and(|pk| pk != "all") && scoped_graph_id.is_none() {
+        if effective_portal_key
+            .as_deref()
+            .is_some_and(|pk| pk != "all")
+            && scoped_graph_id.is_none()
+        {
             // Requested portal does not exist yet -> return empty graph rather than leaking another portal.
         } else if let Some(ref gid) = scoped_graph_id {
             let mut stmt_n = conn
@@ -1615,7 +1652,8 @@ impl SqliteMcpWorkspaceBackend {
         let mut edges = Vec::new();
         let mut out_sources = HashSet::new();
         let mut connected_nodes = HashSet::new();
-        if req_portal_key.as_ref().is_some_and(|pk| pk != "all") && scoped_graph_id.is_none() {
+        if effective_portal_key.as_ref().is_some_and(|pk| pk != "all") && scoped_graph_id.is_none()
+        {
             // Requested portal absent -> empty edges
         } else if let Some(ref gid) = scoped_graph_id {
             let mut stmt_e = conn
@@ -1718,7 +1756,7 @@ impl SqliteMcpWorkspaceBackend {
             && (node_dtos.len() == 1 || (!edges.is_empty() && isolated_nodes.is_empty()));
         let payload = json!({
             "resolvedProject": { "id": proj.id, "slug": proj.slug },
-            "portalKey": req_portal_key.as_deref().unwrap_or("all"),
+            "portalKey": effective_portal_key.as_deref().unwrap_or("all"),
             "nodes": node_dtos,
             "edges": edges,
             "popupNodeIds": popup_nodes,

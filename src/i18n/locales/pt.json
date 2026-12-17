@@ -264,7 +264,8 @@
     "seeMore": "Ver mais",
     "seeLess": "Ver menos",
     "toolSyncDrawerTitle": "Detalhes da sincronização ({{n}} etapas)",
-    "toolSyncFriendlyLead": "Concluí a verificação e a sincronização do espaço de trabalho deste projeto."
+    "toolSyncFriendlyLead": "Concluí a verificação e a sincronização do espaço de trabalho deste projeto.",
+    "stoppedNotice": "Resposta interrompida conforme solicitado."
   },
   "canvas": {
     "userflowLens": "Fluxo de usuário",
@@ -1756,7 +1757,7 @@
     "phaseSketchV3": "1. Rascunho de fluxo",
     "phaseStyleV3": "2. Torneio de estilo",
     "phasePolishV3": "4–5. Marca e prévia",
-    "phaseApprovedV3": "6. Specs e contrato FE",
+    "phaseApprovedV3": "Specs e contrato FE",
     "promoteToStyleBtnV3": "2. Explorar torneio de estilo",
     "patternLockAria": "Passo 3 · Bloquear padrão UX",
     "patternLockStepTitle": "Passo 3 · Travar navegação e padrões UX",
@@ -2102,10 +2103,11 @@
     "densityCompact": "Compacto",
     "densityComfortable": "Confortável",
     "densityAiry": "Espaçoso",
-    "hiddenSpecsTitleFinal": "Etapa 6 (Final) · Specs 01..09 e Contrato FE",
-    "tabFeContractFinal": "Etapa 6 · Contrato de dados FE",
+    "hiddenSpecsTitleFinal": "Specs 01..09 e Contrato FE",
+    "tabFeContractFinal": "Contrato de dados FE",
     "viewModeFriendly": "Modo leitura",
     "viewModeMarkdown": "Editar Markdown",
+    "viewModeTsDraft": "Rascunho TypeScript",
     "editRawMarkdownCta": "Editar conteúdo original",
     "emptySpecFriendly": "Este documento ainda não tem conteúdo. Alterne para Editar Markdown ou converse com a IA.",
     "tabProposals": "1. Direções",
@@ -2139,7 +2141,7 @@
     },
     "loadingHiddenSpecs": "Carregando especificações ocultas...",
     "openStudioBtnV3": "4. Estúdio de marca",
-    "openHiddenSpecsBtnV3": "6. Especificações e contrato FE",
+    "openHiddenSpecsBtnV3": "Especificações e contrato FE",
     "openPaletteBtn": "Paleta do projeto",
     "directChipLabel": "Cores",
     "openStudioTooltip": "Editar paleta da marca, tipografia e logotipos do projeto (Brand Studio)",
@@ -4578,6 +4580,8 @@
     "saveFailed": "Não foi possível salvar o documento.",
     "fileReadFallbackHint": "O documento ainda não está no cofre do projeto ou não tem pré-visualização.",
     "backToList": "Voltar à lista",
-    "savedSuccess": "Salvo"
+    "savedSuccess": "Salvo",
+    "loadingFeContract": "Carregando contrato de dados FE...",
+    "feContractLoadError": "Não foi possível carregar o contrato de dados FE."
   }
 }

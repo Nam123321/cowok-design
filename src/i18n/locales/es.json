@@ -264,7 +264,8 @@
     "seeMore": "Ver más",
     "seeLess": "Ver menos",
     "toolSyncDrawerTitle": "Detalles de sincronización ({{n}} pasos)",
-    "toolSyncFriendlyLead": "He completado la revisión y sincronización del espacio de trabajo de este proyecto."
+    "toolSyncFriendlyLead": "He completado la revisión y sincronización del espacio de trabajo de este proyecto.",
+    "stoppedNotice": "Se detuvo la respuesta según tu solicitud."
   },
   "canvas": {
     "userflowLens": "Flujo de usuario",
@@ -1756,7 +1757,7 @@
     "phaseSketchV3": "1. Boceto de flujo",
     "phaseStyleV3": "2. Torneo de estilo",
     "phasePolishV3": "4–5. Marca y vista previa",
-    "phaseApprovedV3": "6. Especificaciones y contrato FE",
+    "phaseApprovedV3": "Especificaciones y contrato FE",
     "promoteToStyleBtnV3": "2. Explorar torneo de estilo",
     "patternLockAria": "Paso 3 · Bloquear patrón UX",
     "patternLockStepTitle": "Paso 3 · Definir navegación y patrones UX",
@@ -2102,10 +2103,11 @@
     "densityCompact": "Compacto",
     "densityComfortable": "Cómodo",
     "densityAiry": "Espacioso",
-    "hiddenSpecsTitleFinal": "Paso 6 (Final) · Specs 01..09 y Contrato FE",
-    "tabFeContractFinal": "Paso 6 · Contrato de datos FE",
+    "hiddenSpecsTitleFinal": "Specs 01..09 y Contrato FE",
+    "tabFeContractFinal": "Contrato de datos FE",
     "viewModeFriendly": "Vista legible",
     "viewModeMarkdown": "Editar Markdown",
+    "viewModeTsDraft": "Borrador TypeScript",
     "editRawMarkdownCta": "Editar contenido original",
     "emptySpecFriendly": "Este documento aún no tiene contenido. Cambia a Editar Markdown o habla con la IA.",
     "tabProposals": "1. Propuestas",
@@ -2139,7 +2141,7 @@
     },
     "loadingHiddenSpecs": "Cargando especificaciones ocultas...",
     "openStudioBtnV3": "4. Estudio de marca",
-    "openHiddenSpecsBtnV3": "6. Especificaciones y contrato FE",
+    "openHiddenSpecsBtnV3": "Especificaciones y contrato FE",
     "openPaletteBtn": "Paleta del proyecto",
     "directChipLabel": "Colores",
     "openStudioTooltip": "Editar paleta de marca, tipografía y logotipos del proyecto (Brand Studio)",
@@ -4578,6 +4580,8 @@
     "saveFailed": "No se pudo guardar el documento.",
     "fileReadFallbackHint": "El documento aún no está en la bóveda del proyecto o no tiene vista previa.",
     "backToList": "Volver a la lista",
-    "savedSuccess": "Guardado"
+    "savedSuccess": "Guardado",
+    "loadingFeContract": "Cargando el contrato de datos FE...",
+    "feContractLoadError": "No se pudo cargar el contrato de datos FE."
   }
 }

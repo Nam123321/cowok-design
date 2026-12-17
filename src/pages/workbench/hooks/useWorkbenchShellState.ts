@@ -91,7 +91,7 @@ function useRemoteProjectHydration(
     const sameScope =
       snapState.projectId === resolvedProjectId &&
       (snapState.sessionId ?? "") === (activeSessionId ?? "");
-    const activePortal = sameScope ? snapState.activePortalKey : undefined;
+    const activePortal = !scopeChanged && sameScope ? snapState.activePortalKey : undefined;
     void fetchSnapshotSingleflight(resolvedProjectId, activePortal, activeSessionId)
       .then((remoteSnap) => {
         if (cancelled) return;
@@ -182,7 +182,7 @@ export function useWorkbenchShellState(
 
   useEffect(() => {
     setActiveTabId("");
-  }, [sessionManager.activeSessionId]);
+  }, [resolvedProjectId, sessionManager.activeSessionId]);
 
   const isFlowHydrated = useRemoteProjectHydration(resolvedProjectId, sessionManager.activeSessionId, store);
 

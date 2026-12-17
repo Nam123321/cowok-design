@@ -1,6 +1,6 @@
 // @story 04.6, 17.3
 // @implements State & Backend CRUD Hook for Project Inputs Vault (.cowok-design/inputs/)
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiHarnessDaemon } from "../../../api/harness-daemon";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
@@ -46,13 +46,29 @@ function resolveCanvasParamsFromRead(
 function useVaultRefreshSync(projectId: string | undefined, isOpen: boolean) {
   const [storedFiles, setStoredFiles] = useState<ProjectInputFileItem[]>([]);
   const canUseProjectVault = Boolean(projectId && UUID_RE.test(projectId));
+  const refreshSeqRef = useRef(0);
+  const activeProjectRef = useRef(projectId);
+  activeProjectRef.current = projectId;
 
   const refreshFiles = useCallback(async () => {
-    if (!projectId || !UUID_RE.test(projectId)) { setStoredFiles([]); return; }
-    try { setStoredFiles(await apiHarnessDaemon.listProjectInputFiles(projectId)); } catch { /* offline */ }
+    const seq = ++refreshSeqRef.current;
+    const targetPid = projectId;
+    if (!targetPid || !UUID_RE.test(targetPid)) {
+      setStoredFiles([]);
+      return;
+    }
+    try {
+      const files = await apiHarnessDaemon.listProjectInputFiles(targetPid);
+      if (refreshSeqRef.current !== seq || activeProjectRef.current !== targetPid) return;
+      setStoredFiles(files);
+    } catch { /* offline */ }
   }, [projectId]);
 
-  useEffect(() => { if (isOpen) void refreshFiles(); }, [isOpen, refreshFiles]);
+  useEffect(() => {
+    refreshSeqRef.current += 1;
+    setStoredFiles([]);
+    if (isOpen) void refreshFiles();
+  }, [isOpen, projectId, refreshFiles]);
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onUpdated = () => { void refreshFiles(); };

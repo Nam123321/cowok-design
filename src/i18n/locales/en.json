@@ -264,7 +264,8 @@
     "seeMore": "See more",
     "seeLess": "See less",
     "toolSyncDrawerTitle": "Workspace sync details ({{n}} steps)",
-    "toolSyncFriendlyLead": "I have completed checking and syncing the workspace context for this project."
+    "toolSyncFriendlyLead": "I have completed checking and syncing the workspace context for this project.",
+    "stoppedNotice": "Stopped response as requested."
   },
   "canvas": {
     "userflowLens": "Userflow",
@@ -1756,7 +1757,7 @@
     "phaseSketchV3": "1. Flow Wireframe",
     "phaseStyleV3": "2. Aesthetic Tournament",
     "phasePolishV3": "4–5. Brand & Live Polish",
-    "phaseApprovedV3": "6. Specs & FE Contract",
+    "phaseApprovedV3": "Specs & FE Contract",
     "promoteToStyleBtnV3": "2. Explore Style Tournament",
     "patternLockAria": "Step 3 · Lock UX Pattern",
     "patternLockStepTitle": "Step 3 · Lock Navigation & UX Patterns",
@@ -2102,10 +2103,11 @@
     "densityCompact": "Compact",
     "densityComfortable": "Balanced",
     "densityAiry": "Airy",
-    "hiddenSpecsTitleFinal": "Step 6 (Final) · Living Specs 01..09 & FE Contract",
-    "tabFeContractFinal": "Step 6 · FE Data Contract",
+    "hiddenSpecsTitleFinal": "Living Specs 01..09 & FE Contract",
+    "tabFeContractFinal": "FE Data Contract",
     "viewModeFriendly": "Reader View",
     "viewModeMarkdown": "Edit Markdown",
+    "viewModeTsDraft": "TypeScript Draft",
     "editRawMarkdownCta": "Edit source content",
     "emptySpecFriendly": "This design document has no entries yet. Switch to Edit Markdown or chat with AI.",
     "tabProposals": "1. Brand Directions",
@@ -2139,7 +2141,7 @@
     },
     "loadingHiddenSpecs": "Loading hidden specification files...",
     "openStudioBtnV3": "4. Brand Studio",
-    "openHiddenSpecsBtnV3": "6. Specs & Frontend Contract",
+    "openHiddenSpecsBtnV3": "Specs & Frontend Contract",
     "openPaletteBtn": "Project Palette",
     "directChipLabel": "Colors",
     "openStudioTooltip": "Edit project brand palette, typography, and logo tokens (Brand Studio)",
@@ -4578,6 +4580,8 @@
     "saveFailed": "Failed to save document.",
     "fileReadFallbackHint": "Document is not yet stored in the project vault or has no preview content.",
     "backToList": "Back to list",
-    "savedSuccess": "Saved"
+    "savedSuccess": "Saved",
+    "loadingFeContract": "Loading FE data contract...",
+    "feContractLoadError": "Could not load FE data contract."
   }
 }

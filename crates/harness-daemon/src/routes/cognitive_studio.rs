@@ -846,7 +846,21 @@ pub(crate) fn load_project_sketch_pages_for_portal(
     project_id: &str,
     portal_key: Option<&str>,
 ) -> (Vec<SketchPageInput>, bool) {
-    load_project_sketch_pages_with_limit(conn, tenant_id, project_id, portal_key, 32)
+    load_project_sketch_pages_with_limit_in_session(
+        conn, tenant_id, project_id, portal_key, None, 32,
+    )
+}
+
+pub(crate) fn load_project_sketch_pages_for_portal_in_session(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    portal_key: Option<&str>,
+    session_id: Option<&str>,
+) -> (Vec<SketchPageInput>, bool) {
+    load_project_sketch_pages_with_limit_in_session(
+        conn, tenant_id, project_id, portal_key, session_id, 32,
+    )
 }
 
 pub(crate) fn load_project_sketch_pages_with_limit(
@@ -854,6 +868,19 @@ pub(crate) fn load_project_sketch_pages_with_limit(
     tenant_id: &str,
     project_id: &str,
     portal_key: Option<&str>,
+    limit: i64,
+) -> (Vec<SketchPageInput>, bool) {
+    load_project_sketch_pages_with_limit_in_session(
+        conn, tenant_id, project_id, portal_key, None, limit,
+    )
+}
+
+pub(crate) fn load_project_sketch_pages_with_limit_in_session(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    portal_key: Option<&str>,
+    session_id: Option<&str>,
     limit: i64,
 ) -> (Vec<SketchPageInput>, bool) {
     let page_limit = limit.clamp(1, 512);
@@ -985,19 +1012,41 @@ pub(crate) fn load_project_sketch_pages_with_limit(
         }
     };
 
+    let norm_session = session_id.map(str::trim).filter(|s| !s.is_empty());
     let scoped_graph_id: Option<String> = norm_portal.as_deref().and_then(|pk| {
-        match conn
-            .query_row(
-                "SELECT id FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND portal_key = ?3 LIMIT 1",
-                params![tenant_id, project_id, pk],
-                |r| r.get(0),
-            )
-            .optional()
-        {
-            Ok(v) => v,
-            Err(e) => {
-                eprintln!("[cognitive_studio] load_project_sketch_pages flow_graphs lookup failed: {e}");
-                None
+        if let Some(sid) = norm_session {
+            match conn
+                .query_row(
+                    "SELECT id FROM flow_graphs
+                     WHERE tenant_id = ?1 AND project_id = ?2 AND session_id = ?3 AND portal_key = ?4
+                     ORDER BY updated_at DESC, id ASC LIMIT 1",
+                    params![tenant_id, project_id, sid, pk],
+                    |r| r.get(0),
+                )
+                .optional()
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("[cognitive_studio] load_project_sketch_pages session flow_graphs lookup failed: {e}");
+                    None
+                }
+            }
+        } else {
+            match conn
+                .query_row(
+                    "SELECT id FROM flow_graphs
+                     WHERE tenant_id = ?1 AND project_id = ?2 AND portal_key = ?3
+                     ORDER BY updated_at DESC, id ASC LIMIT 1",
+                    params![tenant_id, project_id, pk],
+                    |r| r.get(0),
+                )
+                .optional()
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("[cognitive_studio] load_project_sketch_pages flow_graphs lookup failed: {e}");
+                    None
+                }
             }
         }
     });
@@ -2126,7 +2175,7 @@ pub async fn handle_post_scan_components(
     )
 }
 
-/// `GET /api/v1/cognitive/fe-data-contract?projectId=...&screenId=...`
+/// `GET /api/v1/cognitive/fe-data-contract?projectId=...&screenId=...&portalKey=...`
 pub async fn handle_get_fe_data_contract(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
@@ -2145,6 +2194,14 @@ pub async fn handle_get_fe_data_contract(
         .cloned()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "default".to_string());
+    let portal_key_opt = qp
+        .get("portalKey")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let session_id_opt = qp
+        .get("sessionId")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let tenant_id =
         match resolve_tenant_for_project(&state, &project_id, &headers, verified, &request_id) {
             Ok(t) => t,
@@ -2163,22 +2220,63 @@ pub async fn handle_get_fe_data_contract(
             );
         }
     };
-    let html_opt: Option<String> = conn
-        .query_row(
+    let is_all_portal = portal_key_opt
+        .as_deref()
+        .is_some_and(|pk| pk.eq_ignore_ascii_case("all"));
+    let explicit_portal = portal_key_opt
+        .as_deref()
+        .filter(|pk| !pk.eq_ignore_ascii_case("default") && !pk.eq_ignore_ascii_case("all"))
+        .and_then(|pk| flow_graph::models::validate_portal_key(pk).ok());
+    let html_opt: Option<String> = if is_all_portal {
+        let escaped_sid = screen_id
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let suffix_like = format!("%::{escaped_sid}");
+        conn.query_row(
             "SELECT html_snapshot FROM screen_artifact_patches
-             WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
-             ORDER BY ast_revision DESC LIMIT 1",
-            params![tenant_id, project_id, screen_id],
-            |r| r.get(0),
+             WHERE tenant_id = ?1 AND project_id = ?2 AND (screen_id = ?3 OR screen_id LIKE ?4 ESCAPE '\\')
+             ORDER BY ast_revision DESC, rowid DESC LIMIT 1",
+            params![tenant_id, project_id, screen_id, suffix_like],
+            |r| r.get::<_, String>(0),
         )
         .optional()
-        .unwrap_or(None);
-    let html = html_opt
+        .unwrap_or(None)
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| {
-            let (pages, _) = load_project_sketch_pages(&conn, &tenant_id, &project_id);
-            combine_project_pages_for_fe_contract(&pages)
-        });
+    } else if let Some(pk) = explicit_portal.as_deref() {
+        let scoped_sid = format!("{pk}::{screen_id}");
+        conn.query_row(
+            "SELECT html_snapshot FROM screen_artifact_patches
+             WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
+             ORDER BY ast_revision DESC, rowid DESC LIMIT 1",
+            params![tenant_id, project_id, scoped_sid],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .unwrap_or(None)
+        .filter(|s| !s.trim().is_empty())
+    } else {
+        conn.query_row(
+            "SELECT html_snapshot FROM screen_artifact_patches
+             WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
+             ORDER BY ast_revision DESC, rowid DESC LIMIT 1",
+            params![tenant_id, project_id, screen_id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .unwrap_or(None)
+        .filter(|s| !s.trim().is_empty())
+    };
+    let html = html_opt.unwrap_or_else(|| {
+        let (pages, _) = load_project_sketch_pages_for_portal_in_session(
+            &conn,
+            &tenant_id,
+            &project_id,
+            portal_key_opt.as_deref(),
+            session_id_opt.as_deref(),
+        );
+        combine_project_pages_for_fe_contract(&pages)
+    });
     let draft = extract_fe_data_contract(&project_id, &screen_id, &html);
     let draft_ts_source = render_fe_data_contract_ts(&draft);
     let disk_path = if verified.principal.role != "viewer" {
@@ -3999,5 +4097,48 @@ mod starter_sanitizer_tests {
         assert!(page.html.contains("starter-kpis"));
         assert!(page.html.contains("data-ff-id=\"ff-starter-primary-btn\""));
         assert!(!page.html.contains("[fe-dag:prompt_prd]"));
+    }
+
+    #[test]
+    fn load_project_sketch_pages_in_session_isolates_portal_and_session() {
+        let conn = rusqlite::Connection::open_in_memory().expect("open in-memory db");
+        conn.execute_batch(
+            "CREATE TABLE projects (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, name TEXT NOT NULL, product_brief TEXT NOT NULL DEFAULT '', trash_deleted_at TEXT);
+             CREATE TABLE flow_graphs (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, session_id TEXT NOT NULL, portal_key TEXT NOT NULL, updated_at TEXT NOT NULL);
+             CREATE TABLE flow_nodes (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, graph_id TEXT NOT NULL, screen_key TEXT NOT NULL, title TEXT NOT NULL, route_path TEXT NOT NULL, note TEXT, updated_at TEXT NOT NULL);
+             CREATE TABLE screen_artifact_patches (tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, screen_id TEXT NOT NULL, ast_revision INTEGER NOT NULL, html_snapshot TEXT NOT NULL, created_at TEXT NOT NULL);",
+        )
+        .expect("create tables");
+        conn.execute(
+            "INSERT INTO projects (id, tenant_id, name, product_brief) VALUES ('p1', 't1', 'Demo', 'Brief')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO flow_graphs VALUES ('g1', 't1', 'p1', 'sess-1', 'billing', '2026-12-17T10:00:00Z'), ('g2', 't1', 'p1', 'sess-2', 'billing', '2026-12-17T10:05:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO flow_nodes VALUES ('n1', 't1', 'p1', 'g1', 'inv-list', 'Invoices S1', '/billing', '', '2026-12-17T10:00:00Z'), ('n2', 't1', 'p1', 'g2', 'wrong-s2', 'Wrong S2', '/wrong', '', '2026-12-17T10:05:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO screen_artifact_patches VALUES ('t1', 'p1', 'SCR-01', 1, '<div>DefaultHtml</div>', '2026-12-17T10:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+        let (pages, _) = super::load_project_sketch_pages_for_portal_in_session(
+            &conn,
+            "t1",
+            "p1",
+            Some("billing"),
+            Some("sess-1"),
+        );
+        assert!(pages.iter().any(|p| p.screen_id == "inv-list"));
+        assert!(!pages.iter().any(|p| p.screen_id == "wrong-s2"));
+        assert!(!pages.iter().any(|p| p.html.contains("DefaultHtml")));
     }
 }

@@ -264,7 +264,8 @@
     "seeMore": "Mostra di più",
     "seeLess": "Mostra meno",
     "toolSyncDrawerTitle": "Dettagli sincronizzazione ({{n}} passaggi)",
-    "toolSyncFriendlyLead": "Ho completato la verifica e la sincronizzazione dello spazio di lavoro per questo progetto."
+    "toolSyncFriendlyLead": "Ho completato la verifica e la sincronizzazione dello spazio di lavoro per questo progetto.",
+    "stoppedNotice": "Risposta interrotta come richiesto."
   },
   "canvas": {
     "userflowLens": "Flusso utente",
@@ -1756,7 +1757,7 @@
     "phaseSketchV3": "1. Bozza del flusso",
     "phaseStyleV3": "2. Torneo di stile",
     "phasePolishV3": "4–5. Brand e anteprima",
-    "phaseApprovedV3": "6. Specifiche e contratto FE",
+    "phaseApprovedV3": "Specifiche e contratto FE",
     "promoteToStyleBtnV3": "2. Esplora torneo di stile",
     "patternLockAria": "Fase 3 · Blocca pattern UX",
     "patternLockStepTitle": "Fase 3 · Conferma navigazione e pattern UX",
@@ -2102,10 +2103,11 @@
     "densityCompact": "Compatto",
     "densityComfortable": "Bilanciato",
     "densityAiry": "Ampio",
-    "hiddenSpecsTitleFinal": "Passo 6 (Finale) · Spec 01..09 e Contratto FE",
-    "tabFeContractFinal": "Passo 6 · Contratto dati FE",
+    "hiddenSpecsTitleFinal": "Spec 01..09 e Contratto FE",
+    "tabFeContractFinal": "Contratto dati FE",
     "viewModeFriendly": "Vista leggibile",
     "viewModeMarkdown": "Modifica Markdown",
+    "viewModeTsDraft": "Bozza TypeScript",
     "editRawMarkdownCta": "Modifica contenuto originale",
     "emptySpecFriendly": "Questo documento non ha ancora contenuti. Passa a Modifica Markdown o chiedi all'IA.",
     "tabProposals": "1. Proposte",
@@ -2139,7 +2141,7 @@
     },
     "loadingHiddenSpecs": "Caricamento delle specifiche nascoste...",
     "openStudioBtnV3": "4. Studio del brand",
-    "openHiddenSpecsBtnV3": "6. Specifiche e contratto FE",
+    "openHiddenSpecsBtnV3": "Specifiche e contratto FE",
     "openPaletteBtn": "Palette progetto",
     "directChipLabel": "Colori",
     "openStudioTooltip": "Modifica palette brand, tipografia e loghi del progetto (Brand Studio)",
@@ -4578,6 +4580,8 @@
     "saveFailed": "Impossibile salvare il documento.",
     "fileReadFallbackHint": "Il documento non è ancora archiviato nel progetto o non ha anteprima.",
     "backToList": "Torna all'elenco",
-    "savedSuccess": "Salvato"
+    "savedSuccess": "Salvato",
+    "loadingFeContract": "Caricamento contratto dati FE...",
+    "feContractLoadError": "Impossibile caricare il contratto dati FE."
   }
 }

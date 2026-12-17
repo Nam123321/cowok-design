@@ -31,6 +31,7 @@ pub use models::{
     FlowPortalSummaryDto, FlowServiceError, FlowTransitionDto, UpdateFlowNodeInput,
     UpdateFlowTransitionInput,
 };
+pub use queries::resolve_effective_portal_key;
 
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")

@@ -63,7 +63,8 @@ function useStagePresentationSetup(opts: {
 export function useCompanionWorkspaceShell(props: CompanionCanvasTabProps) {
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const nav = useTabNavigationState(props.activeTabId, props.onTabChange, props.projectId, props.sessionId, props.sessionEntryKind);
-  const vp = useDualPaneViewportState(nav.activeTab, props.sessionId, props.sessionEntryKind);
+  const viewportScopeKey = `${props.projectId || "standalone"}::${props.sessionId || "default"}::${props.activePortalKey || "default"}`;
+  const vp = useDualPaneViewportState(nav.activeTab, viewportScopeKey, props.sessionEntryKind);
   useInternalSplitResizer(vp.isDraggingInternalSplit, vp.setIsDraggingInternalSplit, splitContainerRef, vp.setLeftPanePercent);
   const launchpad = useLaunchpadOpenListener();
   const [isSampleDataOpen, setIsSampleDataOpen] = useState(false);

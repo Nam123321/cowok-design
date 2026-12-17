@@ -421,6 +421,32 @@ pub(crate) fn load_transitions_for_graph_in_tx(
     Ok(out)
 }
 
+pub fn resolve_effective_portal_key(
+    requested: Option<&str>,
+    available_portals: &[FlowPortalSummaryDto],
+) -> Result<String, FlowServiceError> {
+    if let Some(trimmed) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+        let validated = validate_portal_key(trimmed)?;
+        if validated != "default" {
+            return Ok(validated);
+        }
+    }
+    if available_portals
+        .iter()
+        .any(|p| p.portal_key == "default" && p.node_count > 0)
+    {
+        return Ok("default".to_string());
+    }
+    if let Some(best) = available_portals
+        .iter()
+        .filter(|p| p.node_count > 0)
+        .max_by_key(|p| (p.node_count, std::cmp::Reverse(p.graph_id.as_str())))
+    {
+        return Ok(best.portal_key.clone());
+    }
+    Ok("default".to_string())
+}
+
 pub(crate) fn load_snapshot_for_portal_in_session_in_tx(
     tx: &Transaction<'_>,
     tenant_id: &str,
@@ -517,16 +543,7 @@ pub(crate) fn load_snapshot_for_portal_in_session_in_tx(
     let available_portals =
         list_project_portals_for_session_in_tx(tx, tenant_id, project_id, sid_opt)?;
 
-    let resolved_portal_key = match trimmed_portal {
-        Some(k) => validate_portal_key(k)?,
-        None => {
-            if available_portals.is_empty() {
-                "default".to_string()
-            } else {
-                available_portals[0].portal_key.clone()
-            }
-        }
-    };
+    let resolved_portal_key = resolve_effective_portal_key(trimmed_portal, &available_portals)?;
 
     let hdr = ensure_project_and_graph_for_portal_in_session(
         tx,
@@ -616,4 +633,336 @@ pub(crate) fn map_transition_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Flow
         max_loop_iterations,
         revision,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{CreateFlowNodeInput, CreateFlowPortalInput};
+    use crate::{create_node, create_portal, get_snapshot_for_portal_in_session};
+    use spec_registry::{SqlitePool, SqliteWalConfig};
+    use tempfile::TempDir;
+
+    fn setup_pool() -> (TempDir, SqlitePool) {
+        let dir = TempDir::new().expect("tempdir");
+        let root = dir.path().canonicalize().expect("canon");
+        let db_path = root.join(".cowok-design/queries_test.sqlite3");
+        let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, &root)).expect("wal pool");
+        pool.connection()
+            .expect("conn")
+            .execute(
+                "INSERT INTO projects (id, tenant_id, slug, name, product_brief, status, workspace_root, created_at, updated_at) \
+                 VALUES ('p-queries', 'local-default', 'p-queries', 'P Queries', 'Studio app', 'active', ?1, 100, 100)",
+                params![root.to_string_lossy().as_ref()],
+            )
+            .expect("insert project");
+        (dir, pool)
+    }
+
+    #[test]
+    fn default_portal_auto_selects_best_existing_portal_when_default_missing() {
+        let (_dir, pool) = setup_pool();
+        let sid = "sess-portal-fallback";
+
+        create_portal(
+            &pool,
+            "local-default",
+            "p-queries",
+            &CreateFlowPortalInput {
+                portal_key: "billing-portal".to_string(),
+                title: "Billing Portal".to_string(),
+                session_id: Some(sid.to_string()),
+            },
+        )
+        .expect("create billing portal");
+        create_portal(
+            &pool,
+            "local-default",
+            "p-queries",
+            &CreateFlowPortalInput {
+                portal_key: "studio-workspace".to_string(),
+                title: "Studio Workspace".to_string(),
+                session_id: Some(sid.to_string()),
+            },
+        )
+        .expect("create studio portal");
+
+        create_node(
+            &pool,
+            "local-default",
+            "p-queries",
+            &CreateFlowNodeInput {
+                portal_key: Some("billing-portal".to_string()),
+                session_id: Some(sid.to_string()),
+                screen_key: "billing-home".to_string(),
+                title: "Billing Home".to_string(),
+                ..Default::default()
+            },
+        )
+        .expect("billing node");
+
+        for idx in 1..=2 {
+            create_node(
+                &pool,
+                "local-default",
+                "p-queries",
+                &CreateFlowNodeInput {
+                    portal_key: Some("studio-workspace".to_string()),
+                    session_id: Some(sid.to_string()),
+                    screen_key: format!("studio-screen-{idx}"),
+                    title: format!("Studio Screen {idx}"),
+                    ..Default::default()
+                },
+            )
+            .expect("studio node");
+        }
+
+        // (a) Session has studio-workspace + billing-portal, no default -> Some("default") picks highest node_count (studio-workspace)
+        let auto_snap = get_snapshot_for_portal_in_session(
+            &pool,
+            "local-default",
+            "p-queries",
+            Some(sid),
+            Some("default"),
+        )
+        .expect("auto-select best portal");
+        assert_eq!(auto_snap.portal_key, "studio-workspace");
+        assert_eq!(auto_snap.nodes.len(), 2);
+        assert!(auto_snap
+            .nodes
+            .iter()
+            .any(|n| n.screen_key == "studio-screen-1"));
+
+        // (b) Explicit custom non-default portal key resolves verbatim
+        let billing_snap = get_snapshot_for_portal_in_session(
+            &pool,
+            "local-default",
+            "p-queries",
+            Some(sid),
+            Some("billing-portal"),
+        )
+        .expect("explicit custom portal");
+        assert_eq!(billing_snap.portal_key, "billing-portal");
+        assert_eq!(billing_snap.nodes.len(), 1);
+        assert_eq!(billing_snap.nodes[0].screen_key, "billing-home");
+
+        let unknown_snap = get_snapshot_for_portal_in_session(
+            &pool,
+            "local-default",
+            "p-queries",
+            Some(sid),
+            Some("custom-portal"),
+        )
+        .expect("explicit missing custom portal stays verbatim");
+        assert_eq!(unknown_snap.portal_key, "custom-portal");
+        assert!(unknown_snap.nodes.is_empty());
+
+        // (c) When default portal exists in available_portals, Some("default") returns default
+        create_portal(
+            &pool,
+            "local-default",
+            "p-queries",
+            &CreateFlowPortalInput {
+                portal_key: "default".to_string(),
+                title: "Default Flow".to_string(),
+                session_id: Some(sid.to_string()),
+            },
+        )
+        .expect("create default portal");
+        create_node(
+            &pool,
+            "local-default",
+            "p-queries",
+            &CreateFlowNodeInput {
+                portal_key: Some("default".to_string()),
+                session_id: Some(sid.to_string()),
+                screen_key: "default-landing".to_string(),
+                title: "Default Landing".to_string(),
+                ..Default::default()
+            },
+        )
+        .expect("default node");
+
+        let default_snap = get_snapshot_for_portal_in_session(
+            &pool,
+            "local-default",
+            "p-queries",
+            Some(sid),
+            Some("default"),
+        )
+        .expect("explicit default when present");
+        assert_eq!(default_snap.portal_key, "default");
+        assert_eq!(default_snap.nodes.len(), 1);
+        assert_eq!(default_snap.nodes[0].screen_key, "default-landing");
+    }
+
+    #[test]
+    fn resolve_effective_portal_key_tie_breaks_deterministically_across_updated_at() {
+        let (_dir, pool) = setup_pool();
+        let sid = "sess-tie-break";
+
+        create_portal(
+            &pool,
+            "local-default",
+            "p-queries",
+            &CreateFlowPortalInput {
+                portal_key: "default".to_string(),
+                title: "Empty Default".to_string(),
+                session_id: Some(sid.to_string()),
+            },
+        )
+        .expect("create empty default");
+        let p_alpha = create_portal(
+            &pool,
+            "local-default",
+            "p-queries",
+            &CreateFlowPortalInput {
+                portal_key: "portal-alpha".to_string(),
+                title: "Portal Alpha".to_string(),
+                session_id: Some(sid.to_string()),
+            },
+        )
+        .expect("create alpha");
+        let p_beta = create_portal(
+            &pool,
+            "local-default",
+            "p-queries",
+            &CreateFlowPortalInput {
+                portal_key: "portal-beta".to_string(),
+                title: "Portal Beta".to_string(),
+                session_id: Some(sid.to_string()),
+            },
+        )
+        .expect("create beta");
+
+        create_node(
+            &pool,
+            "local-default",
+            "p-queries",
+            &CreateFlowNodeInput {
+                portal_key: Some("portal-alpha".to_string()),
+                session_id: Some(sid.to_string()),
+                screen_key: "alpha-home".to_string(),
+                title: "Alpha Home".to_string(),
+                ..Default::default()
+            },
+        )
+        .expect("alpha node");
+        create_node(
+            &pool,
+            "local-default",
+            "p-queries",
+            &CreateFlowNodeInput {
+                portal_key: Some("portal-beta".to_string()),
+                session_id: Some(sid.to_string()),
+                screen_key: "beta-home".to_string(),
+                title: "Beta Home".to_string(),
+                ..Default::default()
+            },
+        )
+        .expect("beta node");
+
+        let expected_portal = if p_alpha.graph_id < p_beta.graph_id {
+            "portal-alpha"
+        } else {
+            "portal-beta"
+        };
+
+        // Empty default (0 nodes) yields to populated portals deterministically by graph_id
+        let snap_none_1 = get_snapshot_for_portal_in_session(
+            &pool,
+            "local-default",
+            "p-queries",
+            Some(sid),
+            None,
+        )
+        .expect("snap none 1");
+        let snap_def_1 = get_snapshot_for_portal_in_session(
+            &pool,
+            "local-default",
+            "p-queries",
+            Some(sid),
+            Some("default"),
+        )
+        .expect("snap def 1");
+        assert_eq!(snap_none_1.portal_key, expected_portal);
+        assert_eq!(snap_def_1.portal_key, expected_portal);
+
+        // Mutate updated_at to flip SQLite row ordering between alpha and beta
+        {
+            let conn = pool.connection().expect("conn");
+            conn.execute(
+                "UPDATE flow_graphs SET updated_at = 10 WHERE id = ?1",
+                params![p_beta.graph_id],
+            )
+            .expect("update beta updated_at");
+            conn.execute(
+                "UPDATE flow_graphs SET updated_at = 9999999999999 WHERE id = ?1",
+                params![p_alpha.graph_id],
+            )
+            .expect("update alpha updated_at");
+        }
+
+        let snap_none_2 = get_snapshot_for_portal_in_session(
+            &pool,
+            "local-default",
+            "p-queries",
+            Some(sid),
+            None,
+        )
+        .expect("snap none 2");
+        let snap_def_2 = get_snapshot_for_portal_in_session(
+            &pool,
+            "local-default",
+            "p-queries",
+            Some(sid),
+            Some("default"),
+        )
+        .expect("snap def 2");
+        assert_eq!(snap_none_2.portal_key, expected_portal);
+        assert_eq!(snap_def_2.portal_key, expected_portal);
+
+        // Direct pure-function check with reversed slice order
+        let portals_ab = vec![
+            FlowPortalSummaryDto {
+                portal_key: "default".to_string(),
+                title: "Default".to_string(),
+                graph_id: "0000".to_string(),
+                node_count: 0,
+            },
+            FlowPortalSummaryDto {
+                portal_key: "portal-alpha".to_string(),
+                title: "Alpha".to_string(),
+                graph_id: "aaaa".to_string(),
+                node_count: 2,
+            },
+            FlowPortalSummaryDto {
+                portal_key: "portal-beta".to_string(),
+                title: "Beta".to_string(),
+                graph_id: "bbbb".to_string(),
+                node_count: 2,
+            },
+        ];
+        let portals_ba = vec![
+            portals_ab[2].clone(),
+            portals_ab[1].clone(),
+            portals_ab[0].clone(),
+        ];
+        assert_eq!(
+            resolve_effective_portal_key(None, &portals_ab).expect("ab"),
+            "portal-alpha"
+        );
+        assert_eq!(
+            resolve_effective_portal_key(Some("default"), &portals_ba).expect("ba"),
+            "portal-alpha"
+        );
+        assert_eq!(
+            resolve_effective_portal_key(Some("portal-beta"), &portals_ab).expect("explicit"),
+            "portal-beta"
+        );
+        assert_eq!(
+            resolve_effective_portal_key(None, &[]).expect("empty"),
+            "default"
+        );
+    }
 }

@@ -22,11 +22,12 @@ const EDITOR_ROWS = 14;
 export type OverviewDetailItem =
   | { kind: "tier1"; canonicalKey: string; legacyKey: string; filename: string }
   | { kind: "tier2"; capsule: DeliverableCapsuleDto; slot: (typeof TIER2_LIVING_SPECS)[number]; contentMarkdown: string; revision: number }
-  | { kind: "input"; fileName: string; relPath: string; isTextPreviewable: boolean; mimeType: string; snippet?: string }
-  | { kind: "fe-contract" };
+  | { kind: "input"; fileName: string; relPath: string; isTextPreviewable: boolean; mimeType: string; snippet?: string };
 
 export interface SessionOverviewDetailPaneProps {
   projectId?: string;
+  activePortalKey?: string;
+  activeScreenId?: string;
   item: OverviewDetailItem;
   specs: HiddenSpecDocument[];
   isNarrowViewport: boolean;
@@ -81,12 +82,14 @@ const HEADER_ACTION_BTN_STYLE: React.CSSProperties = {
 
 const SpecDetailBody: React.FC<{
   projectId?: string;
+  activePortalKey?: string;
+  activeScreenId?: string;
   item: Extract<OverviewDetailItem, { kind: "tier1" | "tier2" }>;
   specs: HiddenSpecDocument[];
   onClosePanel: () => void;
   onSpecsUpdated: () => void;
   onTier2Saved?: (capsuleId: string, canonicalKey: string, contentMarkdown: string, revision: number) => void;
-}> = ({ projectId, item, specs, onClosePanel, onSpecsUpdated, onTier2Saved }) => {
+}> = ({ projectId, activePortalKey, activeScreenId, item, specs, onClosePanel, onSpecsUpdated, onTier2Saved }) => {
   const { t, locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
   const matchedTier1 = item.kind === "tier1"
@@ -96,8 +99,11 @@ const SpecDetailBody: React.FC<{
   const currentRev = item.kind === "tier1" ? (matchedTier1?.revision ?? 0) : item.revision;
   const specTitle = item.kind === "tier1" ? item.filename : `${item.capsule.slug}/${item.slot.filename}`;
   const specIdentity = item.kind === "tier1" ? item.canonicalKey : `${item.capsule.id}:${item.slot.canonicalKey}`;
+  const isDataContract = item.kind === "tier1"
+    ? (item.canonicalKey === "DATA_CONTRACT" || item.legacyKey === "06_DATA_CONTRACT")
+    : item.slot.canonicalKey === "DATA_CONTRACT";
 
-  const [viewMode, setViewMode] = useState<"friendly" | "markdown">("friendly");
+  const [viewMode, setViewMode] = useState<"friendly" | "markdown" | "fe-contract">("friendly");
   const [draft, setDraft] = useState(initialMarkdown);
   const [saving, setSaving] = useState(false);
   const [saveErr, setSaveErr] = useState<string | null>(null);
@@ -112,6 +118,7 @@ const SpecDetailBody: React.FC<{
     if (specIdentity !== prevSpecIdentityRef.current) {
       prevSpecIdentityRef.current = specIdentity;
       lastServerMarkdownRef.current = initialMarkdown;
+      setViewMode("friendly");
       setDraft(initialMarkdown);
       setSavedRev(null);
       setSavedNotice(null);
@@ -186,13 +193,18 @@ const SpecDetailBody: React.FC<{
   return (
     <div data-testid="overview-detail-spec" style={{ display: "flex", flexDirection: "column", gap: "10px", flex: 1, minHeight: 0 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", flexWrap: "wrap" }}>
-        <div role="group" style={{ display: "inline-flex", gap: "4px" }}>
+        <div role="group" style={{ display: "inline-flex", gap: "4px", flexWrap: "wrap" }}>
           <button type="button" data-testid="overview-detail-mode-reader" aria-pressed={viewMode === "friendly"} onClick={() => setViewMode("friendly")} style={MODE_PILL_STYLE(viewMode === "friendly")}>
             {t("brandStudio.viewModeFriendly", "Xem dễ đọc")}
           </button>
           <button type="button" data-testid="overview-detail-mode-edit" aria-pressed={viewMode === "markdown"} onClick={() => setViewMode("markdown")} style={MODE_PILL_STYLE(viewMode === "markdown")}>
             {t("brandStudio.viewModeMarkdown", "Sửa Markdown")}
           </button>
+          {isDataContract && (
+            <button type="button" data-testid="overview-detail-mode-fe-contract" aria-pressed={viewMode === "fe-contract"} onClick={() => setViewMode("fe-contract")} style={MODE_PILL_STYLE(viewMode === "fe-contract")}>
+              {t("brandStudio.viewModeTsDraft", "Bản nháp TypeScript")}
+            </button>
+          )}
         </div>
         <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
           <span data-testid="overview-detail-spec-rev" style={{ fontSize: "10.5px", color: statusMeta.color, fontWeight: WEIGHT_SEMIBOLD }}>
@@ -277,6 +289,8 @@ const SpecDetailBody: React.FC<{
 
       {viewMode === "friendly" ? (
         <FriendlySpecReader markdown={draft} specTitle={specTitle} onSwitchToEdit={() => setViewMode("markdown")} />
+      ) : viewMode === "fe-contract" && isDataContract ? (
+        <FeContractDetailBody projectId={projectId} activePortalKey={activePortalKey} activeScreenId={activeScreenId} />
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: "8px", flex: 1, minHeight: 0 }}>
           <textarea
@@ -325,33 +339,48 @@ const InputFileDetailBody: React.FC<{
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const inputSavingRef = useRef(false);
+  const isDirtyRef = useRef(false);
+  const fileReadFallbackHintRef = useRef("");
+  fileReadFallbackHintRef.current = t(
+    "overview.fileReadFallbackHint",
+    "Tài liệu chưa lưu trong kho dự án hoặc chưa có nội dung xem trước."
+  );
+  const prevIdentityRef = useRef(`${projectId ?? ""}::${item.fileName}`);
   const [saveErr, setSaveErr] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const canUseVault = Boolean(projectId && UUID_RE.test(projectId));
 
   useEffect(() => {
-    let cancelled = false;
-    setContentText(item.snippet ?? "");
-    setContentBase64(null);
-    setLoadErr(null);
-    setSaveErr(null);
-    setSavedNotice(null);
+    const nextIdentity = `${projectId ?? ""}::${item.fileName}`;
+    if (prevIdentityRef.current !== nextIdentity) {
+      prevIdentityRef.current = nextIdentity;
+      isDirtyRef.current = false;
+      setViewMode("friendly");
+      setContentBase64(null);
+      setLoadErr(null);
+      setSaveErr(null);
+      setSavedNotice(null);
+    }
+    if (!isDirtyRef.current) {
+      setContentText(item.snippet ?? "");
+    }
     if (!canUseVault || !projectId) return undefined;
+    let cancelled = false;
     setLoading(true);
     void apiHarnessDaemon
       .readProjectInputFile(projectId, item.fileName)
       .then((data) => {
         if (cancelled) return;
-        if (data.contentText != null) setContentText(data.contentText);
+        if (data.contentText != null && !isDirtyRef.current) setContentText(data.contentText);
         if (data.contentBase64) setContentBase64(data.contentBase64);
       })
       .catch(() => {
-        if (!cancelled && !item.snippet) setLoadErr(t("overview.fileReadFallbackHint", "Tài liệu chưa lưu trong kho dự án hoặc chưa có nội dung xem trước."));
+        if (!cancelled && !item.snippet) setLoadErr(fileReadFallbackHintRef.current);
       })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [canUseVault, item.fileName, item.snippet, projectId, t]);
+  }, [canUseVault, item.fileName, item.snippet, projectId]);
 
   const handleOpenInCanvas = () => {
     if (contentBase64 && item.mimeType.startsWith("image/")) {
@@ -381,6 +410,7 @@ const InputFileDetailBody: React.FC<{
         fileName: item.fileName,
         contentBase64: encodeUtf8Base64(contentText),
       });
+      isDirtyRef.current = false;
       setSavedNotice(t("overview.savedSuccess", "Đã lưu"));
       onFilesUpdated();
     } catch (err) {
@@ -432,7 +462,7 @@ const InputFileDetailBody: React.FC<{
           <textarea
             data-testid="overview-input-markdown-editor"
             value={contentText}
-            onChange={(e) => { setContentText(e.target.value); setSavedNotice(null); setSaveErr(null); }}
+            onChange={(e) => { isDirtyRef.current = true; setContentText(e.target.value); setSavedNotice(null); setSaveErr(null); }}
             rows={EDITOR_ROWS}
             style={{ width: "100%", flex: 1, minHeight: "240px", padding: "10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-canvas)", color: "var(--text-primary)", fontFamily: "var(--font-mono)", fontSize: "11.5px", boxSizing: "border-box", resize: "vertical" }}
           />
@@ -460,25 +490,67 @@ const InputFileDetailBody: React.FC<{
   );
 };
 
-const FeContractDetailBody: React.FC<{ projectId?: string }> = ({ projectId }) => {
+const FeContractDetailBody: React.FC<{
+  projectId?: string;
+  activePortalKey?: string;
+  activeScreenId?: string;
+}> = ({ projectId, activePortalKey, activeScreenId }) => {
+  const { t } = useTranslation();
   const [draft, setDraft] = useState<FeDataContractDraft | null>(null);
   const [draftTs, setDraftTs] = useState("");
   const [diskPath, setDiskPath] = useState(".cowok-design/specs/fe-data-contract.draft.ts");
+  const [isLoading, setIsLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [invalidateTick, setInvalidateTick] = useState(0);
+  const fallbackErrRef = useRef("");
+  fallbackErrRef.current = t("overview.feContractLoadError", "Không thể tải hợp đồng dữ liệu FE.");
   const isValidProject = Boolean(projectId && UUID_RE.test(projectId));
 
   useEffect(() => {
-    if (!isValidProject || !projectId) return;
+    if (typeof window === "undefined") return undefined;
+    const onInvalidated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ projectId?: string }>).detail;
+      if (detail?.projectId && projectId && detail.projectId !== projectId) return;
+      setInvalidateTick((n) => n + 1);
+    };
+    window.addEventListener("cowok:project-state-invalidated", onInvalidated);
+    return () => window.removeEventListener("cowok:project-state-invalidated", onInvalidated);
+  }, [projectId]);
+
+  useEffect(() => {
+    if (!isValidProject || !projectId) {
+      setDraft(null);
+      setDraftTs("");
+      setIsLoading(false);
+      setLoadError(null);
+      return;
+    }
     let cancelled = false;
-    void getFeDataContract(projectId, "default")
+    setIsLoading(true);
+    setLoadError(null);
+    const resolvedScreen = activeScreenId || "default";
+    const trimmedPortal = activePortalKey?.trim();
+    const request = trimmedPortal
+      ? getFeDataContract(projectId, resolvedScreen, trimmedPortal)
+      : getFeDataContract(projectId, resolvedScreen);
+    void request
       .then((res) => {
         if (cancelled) return;
         setDraft(res.data.draft);
         setDraftTs(res.data.draftTsSource);
         if (res.data.diskPath) setDiskPath(res.data.diskPath);
       })
-      .catch(() => undefined);
+      .catch((err) => {
+        if (cancelled) return;
+        setDraft(null);
+        setDraftTs("");
+        setLoadError(err instanceof Error && err.message.trim().length > 0 ? err.message : fallbackErrRef.current);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
     return () => { cancelled = true; };
-  }, [isValidProject, projectId]);
+  }, [activePortalKey, activeScreenId, invalidateTick, isValidProject, projectId]);
 
   const handleOpenFolder = async (fileName = "fe-data-contract.draft.ts"): Promise<{ opened: boolean; path: string } | null> => {
     if (!isValidProject || !projectId) return null;
@@ -491,24 +563,58 @@ const FeContractDetailBody: React.FC<{ projectId?: string }> = ({ projectId }) =
   };
 
   return (
-    <div data-testid="overview-detail-fe-contract" style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
-      <FeDataContractTabView draft={draft} draftTsSource={draftTs} diskPath={diskPath} onOpenFolder={handleOpenFolder} />
+    <div data-testid="overview-detail-fe-contract" style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "8px" }}>
+      {isLoading && (
+        <div role="status" data-testid="fe-contract-loading" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+          {t("overview.loadingFeContract", "Đang tải hợp đồng dữ liệu FE...")}
+        </div>
+      )}
+      {loadError && (
+        <div
+          role="alert"
+          data-testid="fe-contract-error-banner"
+          style={{
+            padding: "8px 10px",
+            borderRadius: "var(--radius-xs)",
+            border: "1px solid var(--state-danger)",
+            backgroundColor: "var(--bg-elevated)",
+            color: "var(--state-danger)",
+            fontSize: "11px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "8px",
+          }}
+        >
+          <span>{loadError}</span>
+          <button
+            type="button"
+            data-testid="fe-contract-retry-btn"
+            onClick={() => setInvalidateTick((n) => n + 1)}
+            style={HEADER_ACTION_BTN_STYLE}
+          >
+            {t("brandStudio.reloadLatestBtn", "Tải lại bản mới")}
+          </button>
+        </div>
+      )}
+      {!loadError && (
+        <FeDataContractTabView draft={draft} draftTsSource={draftTs} diskPath={diskPath} onOpenFolder={handleOpenFolder} />
+      )}
     </div>
   );
 };
 
-function resolveDetailHeaderTitle(item: OverviewDetailItem, t: (k: string, fb: string) => string): string {
+function resolveDetailHeaderTitle(item: OverviewDetailItem): string {
   if (item.kind === "tier1") return item.filename;
   if (item.kind === "tier2") return `${item.capsule.slug}/${item.slot.filename}`;
-  if (item.kind === "input") return item.fileName;
-  return t("brandStudio.tabFeContractFinal", "Hợp đồng dữ liệu FE");
+  return item.fileName;
 }
 
 export const SessionOverviewDetailPane: React.FC<SessionOverviewDetailPaneProps> = ({
-  projectId, item, specs, isNarrowViewport, onBack, onClosePanel, onSpecsUpdated, onTier2Saved,
+  projectId, activePortalKey, activeScreenId, item, specs, isNarrowViewport, onBack, onClosePanel, onSpecsUpdated, onTier2Saved,
 }) => {
   const { t } = useTranslation();
-  const title = resolveDetailHeaderTitle(item, t);
+  const title = resolveDetailHeaderTitle(item);
 
   return (
     <div data-testid="session-overview-detail-pane" style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", backgroundColor: "var(--bg-surface)", overflow: "hidden" }}>
@@ -520,7 +626,7 @@ export const SessionOverviewDetailPane: React.FC<SessionOverviewDetailPaneProps>
             </button>
           )}
           <BrandIcon name="file-text" size={ICON_SM} color="var(--action-primary)" />
-          <span style={{ fontSize: "12px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)", fontFamily: item.kind === "fe-contract" ? "var(--font-sans)" : "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          <span style={{ fontSize: "12px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)", fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {title}
           </span>
         </div>
@@ -533,12 +639,11 @@ export const SessionOverviewDetailPane: React.FC<SessionOverviewDetailPaneProps>
 
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "12px", display: "flex", flexDirection: "column" }}>
         {(item.kind === "tier1" || item.kind === "tier2") && (
-          <SpecDetailBody projectId={projectId} item={item} specs={specs} onClosePanel={onClosePanel} onSpecsUpdated={onSpecsUpdated} onTier2Saved={onTier2Saved} />
+          <SpecDetailBody projectId={projectId} activePortalKey={activePortalKey} activeScreenId={activeScreenId} item={item} specs={specs} onClosePanel={onClosePanel} onSpecsUpdated={onSpecsUpdated} onTier2Saved={onTier2Saved} />
         )}
         {item.kind === "input" && (
           <InputFileDetailBody projectId={projectId} item={item} onClosePanel={onClosePanel} onFilesUpdated={onSpecsUpdated} />
         )}
-        {item.kind === "fe-contract" && <FeContractDetailBody projectId={projectId} />}
       </div>
     </div>
   );

@@ -113,8 +113,10 @@ function useExpandedChatTurnState(opts: {
   const bookmarks = useChatBookmarks(sessionKey, chat.messages);
   const queue = useChatTurnQueue({
     sessionKey, projectId: props.projectId, activeSessionId: props.activeSessionId, isProcessing: chat.isProcessing,
-    stoppedManuallyRef: chat.stoppedManuallyRef, setInputValue: chat.setInputValue, onClearAttachments: props.onClearAttachments,
-    onStopActiveTurn: chat.handleStop, onDispatchExplicitTurn: chat.dispatchExplicitTurn, formatTime, t,
+    processingBySession: chat.processingBySession, stoppedManuallyRef: chat.stoppedManuallyRef,
+    stoppedManuallyBySessionRef: chat.stoppedManuallyBySessionRef, setInputValue: chat.setInputValue,
+    onClearAttachments: props.onClearAttachments, onStopActiveTurn: chat.handleStop,
+    onDispatchExplicitTurn: chat.dispatchExplicitTurn, formatTime, t,
   });
 
   useEffect(() => {

@@ -258,43 +258,159 @@ impl Drop for PgidProcessGuard {
     }
 }
 
+fn last_valid_utf8_prefix_len(bytes: &[u8]) -> usize {
+    if bytes.is_empty() {
+        return 0;
+    }
+    let len = bytes.len();
+    // Inspect up to the last 3 bytes for an incomplete trailing UTF-8 scalar.
+    let tail_start = len.saturating_sub(4);
+    for idx in (tail_start..len).rev() {
+        let b = bytes[idx];
+        if (b & 0xC0) != 0x80 {
+            let expected = if b < 0x80 {
+                1
+            } else if (b & 0xE0) == 0xC0 {
+                2
+            } else if (b & 0xF0) == 0xE0 {
+                3
+            } else if (b & 0xF8) == 0xF0 {
+                4
+            } else {
+                // Invalid leading byte; let from_utf8_lossy handle it.
+                return len;
+            };
+            return if idx + expected <= len { len } else { idx };
+        }
+    }
+    len
+}
+
 fn spawn_bounded_reader<R: Read + Send + 'static>(
     mut reader: R,
     max_bytes: usize,
+    secrets: Vec<Zeroizing<String>>,
 ) -> mpsc::Receiver<String> {
     let (tx, rx) = mpsc::sync_channel(1);
+    let max_secret_len = secrets.iter().map(|s| s.trim().len()).max().unwrap_or(0);
+    let keep_tail = max_secret_len.saturating_sub(1);
     std::thread::spawn(move || {
-        let mut out = Vec::new();
+        let mut emitted = String::new();
+        let mut pending: Vec<u8> = Vec::new();
         let mut buf = [0u8; 4096];
+        let mut saturated = max_bytes == 0;
         while let Ok(n) = reader.read(&mut buf) {
             if n == 0 {
                 break;
             }
-            if out.len() < max_bytes {
-                let take = (max_bytes - out.len()).min(n);
-                out.extend_from_slice(&buf[..take]);
+            if saturated {
+                continue;
+            }
+            pending.extend_from_slice(&buf[..n]);
+            let valid_len = last_valid_utf8_prefix_len(&pending);
+            if valid_len == 0 {
+                continue;
+            }
+            let head_str = String::from_utf8_lossy(&pending[..valid_len]);
+            let redacted = redact_secrets_from_text(&head_str, &secrets);
+            if redacted.len() > keep_tail {
+                let mut commit_end = redacted.len() - keep_tail;
+                while commit_end > 0 && !redacted.is_char_boundary(commit_end) {
+                    commit_end -= 1;
+                }
+                if commit_end > 0 {
+                    emitted.push_str(&redacted[..commit_end]);
+                }
+                let mut next_pending = redacted.as_bytes()[commit_end..].to_vec();
+                next_pending.extend_from_slice(&pending[valid_len..]);
+                pending = next_pending;
+                if emitted.len() >= max_bytes {
+                    saturated = true;
+                    pending.clear();
+                }
+            } else {
+                let mut next_pending = redacted.into_bytes();
+                next_pending.extend_from_slice(&pending[valid_len..]);
+                pending = next_pending;
             }
         }
-        let _ = tx.send(String::from_utf8_lossy(&out).into_owned());
+        if !saturated && !pending.is_empty() {
+            let decoded = String::from_utf8_lossy(&pending);
+            let redacted = redact_secrets_from_text(&decoded, &secrets);
+            emitted.push_str(&redacted);
+        }
+        if emitted.len() > max_bytes {
+            let mut end = max_bytes;
+            while end > 0 && !emitted.is_char_boundary(end) {
+                end -= 1;
+            }
+            emitted.truncate(end);
+        }
+        let _ = tx.send(emitted);
     });
     rx
 }
 
 /// Redacts secrets from text so keys/tokens never escape into logs or response envelopes.
 pub fn redact_secrets_from_text(input: &str, secrets: &[Zeroizing<String>]) -> String {
-    let mut sanitized = input.to_string();
-    for secret in secrets {
-        let trimmed = secret.trim();
-        if trimmed.len() >= 6 && sanitized.contains(trimmed) {
-            sanitized = sanitized.replace(trimmed, "[REDACTED]");
+    let mut deduped: Vec<&str> = secrets
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| s.len() >= 6)
+        .collect();
+    deduped.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    deduped.dedup();
+    if deduped.is_empty() || !deduped.iter().any(|s| input.contains(s)) {
+        return input.to_string();
+    }
+    let mut sanitized = String::with_capacity(input.len());
+    let mut idx = 0;
+    while idx < input.len() {
+        let rest = &input[idx..];
+        if let Some(matched) = deduped.iter().find(|s| rest.starts_with(**s)) {
+            sanitized.push_str("[REDACTED]");
+            idx += matched.len();
+        } else if let Some(ch) = rest.chars().next() {
+            sanitized.push(ch);
+            idx += ch.len_utf8();
+        } else {
+            break;
         }
     }
     sanitized
 }
 
+fn is_non_secret_metadata_env_key(key: &str) -> bool {
+    const NON_SECRET_METADATA_ENV_KEYS: &[&str] = &[
+        "COWOK_BYOS_ACCOUNT_ID",
+        "COWOK_BYOS_ACCOUNT_LABEL",
+        "COWOK_BYOS_PROFILE_KEY",
+        "COWOK_BYOS_ISOLATION_MODE",
+        "HOME",
+        "PATH",
+        "USER",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TERM",
+        "TMPDIR",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+    ];
+    let trimmed = key.trim();
+    NON_SECRET_METADATA_ENV_KEYS
+        .iter()
+        .any(|candidate| trimmed.eq_ignore_ascii_case(candidate))
+}
+
 fn collect_effective_redact_secrets(spec: &SandboxExecutionSpec) -> Vec<Zeroizing<String>> {
     let mut all = spec.redact_secrets.clone();
-    for (_, val) in &spec.extra_env {
+    for (key, val) in &spec.extra_env {
+        if is_non_secret_metadata_env_key(key) {
+            continue;
+        }
         if val.trim().len() >= 6 {
             all.push(val.clone());
         }
@@ -409,12 +525,12 @@ impl PgidProcessSupervisor {
             .child
             .as_mut()
             .and_then(|c| c.stdout.take())
-            .map(|r| spawn_bounded_reader(r, max_bytes));
+            .map(|r| spawn_bounded_reader(r, max_bytes, effective_secrets.clone()));
         let stderr_rx = guard
             .child
             .as_mut()
             .and_then(|c| c.stderr.take())
-            .map(|r| spawn_bounded_reader(r, max_bytes));
+            .map(|r| spawn_bounded_reader(r, max_bytes, effective_secrets.clone()));
 
         let deadline = Instant::now() + Duration::from_millis(spec.timeout_ms.max(50));
         let mut exit_code: Option<i32> = None;
@@ -482,5 +598,112 @@ impl PgidProcessSupervisor {
         })
         .await
         .map_err(|e| BotFleetError::Io(format!("Sandbox task panicked or cancelled: {e}")))?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collect_effective_redact_secrets_skips_non_secret_metadata_env_keys() {
+        let spec = SandboxExecutionSpec {
+            binary: PathBuf::from("/usr/bin/true"),
+            args: vec![],
+            prompt: Zeroizing::new("inspect default profile".to_string()),
+            prompt_transport: PromptTransport::StdinFd,
+            working_dir: None,
+            extra_env: vec![
+                (
+                    "COWOK_BYOS_PROFILE_KEY".to_string(),
+                    Zeroizing::new("default".to_string()),
+                ),
+                (
+                    "COWOK_BYOS_ACCOUNT_LABEL".to_string(),
+                    Zeroizing::new("default-account".to_string()),
+                ),
+                (
+                    "COWOK_BYOS_CREDENTIAL_REF".to_string(),
+                    Zeroizing::new("cred-ref-secret-xyz".to_string()),
+                ),
+                (
+                    "GEMINI_API_KEY".to_string(),
+                    Zeroizing::new("sk-live-secret-123456".to_string()),
+                ),
+                (
+                    "ssl_cert_file".to_string(),
+                    Zeroizing::new("/etc/ssl/cert.pem".to_string()),
+                ),
+            ],
+            timeout_ms: 1_000,
+            max_output_bytes: 4096,
+            redact_secrets: vec![
+                Zeroizing::new("explicit".to_string()),
+                Zeroizing::new("explicit-secret-token-99".to_string()),
+                Zeroizing::new("sk-live".to_string()),
+            ],
+        };
+
+        let secrets = collect_effective_redact_secrets(&spec);
+        let input = "profile=default label=default-account cert=/etc/ssl/cert.pem cred=cred-ref-secret-xyz api=sk-live-secret-123456 tok=explicit-secret-token-99";
+        let redacted = redact_secrets_from_text(input, &secrets);
+
+        assert_eq!(
+            redacted,
+            "profile=default label=default-account cert=/etc/ssl/cert.pem cred=[REDACTED] api=[REDACTED] tok=[REDACTED]"
+        );
+    }
+
+    #[test]
+    fn spawn_bounded_reader_redacts_boundary_secret_and_truncates_utf8() {
+        let payload = "0123456789😀secret-boundary-token-99tail".as_bytes();
+        let rx = spawn_bounded_reader(
+            std::io::Cursor::new(payload),
+            24,
+            vec![Zeroizing::new("secret-boundary-token-99".to_string())],
+        );
+        let out = rx.recv().expect("bounded reader output");
+        assert!(out.len() <= 24);
+        assert!(!out.contains("secret-boundary"));
+        assert!(out.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn spawn_bounded_reader_redacts_across_shrinkage_past_max_bytes() {
+        let secret = "S_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789_XYZ"; // 43 bytes
+        let mut payload = String::new();
+        for _ in 0..30 {
+            payload.push_str(secret);
+            payload.push(' ');
+        }
+        payload.push_str("middle-ok ");
+        let tail_secret = "TAIL_SECRET_LONG_TOKEN_SHOULD_REDACT_CLEANLY";
+        payload.push_str(tail_secret);
+        let rx = spawn_bounded_reader(
+            std::io::Cursor::new(payload.into_bytes()),
+            512,
+            vec![
+                Zeroizing::new(secret.to_string()),
+                Zeroizing::new(tail_secret.to_string()),
+            ],
+        );
+        let out = rx.recv().expect("bounded reader output");
+        assert!(out.len() <= 512);
+        assert!(!out.contains("S_ABCD"));
+        assert!(!out.contains("TAIL_SECRET"));
+        assert!(out.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn redact_secrets_preserves_redacted_markers_when_secret_is_substring() {
+        let input = "alpha super-secret-key omega REDACTED tail";
+        let redacted = redact_secrets_from_text(
+            input,
+            &[
+                Zeroizing::new("super-secret-key".to_string()),
+                Zeroizing::new("REDACTED".to_string()),
+            ],
+        );
+        assert_eq!(redacted, "alpha [REDACTED] omega [REDACTED] tail");
     }
 }

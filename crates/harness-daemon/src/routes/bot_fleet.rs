@@ -2707,10 +2707,12 @@ async fn execute_byos_adapter(
                     "COWOK_BYOS_ISOLATION_MODE".to_string(),
                     Zeroizing::new(acc.profile_isolation_mode.clone()),
                 ));
-                spec.extra_env.push((
-                    "COWOK_BYOS_CREDENTIAL_REF".to_string(),
-                    Zeroizing::new(acc.credential_ref.clone()),
-                ));
+                if acc.credential_ref.trim().starts_with("cli://") {
+                    spec.extra_env.push((
+                        "COWOK_BYOS_CREDENTIAL_REF".to_string(),
+                        Zeroizing::new(acc.credential_ref.clone()),
+                    ));
+                }
             }
             let active_profile_key = active_byos_account
                 .as_ref()

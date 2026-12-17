@@ -94,6 +94,7 @@ function appendHydratedVaultMessages(
 }
 
 function useSessionVaultHydration(
+  projectId: string | undefined,
   activeSessionId: string | undefined,
   sessionKey: string,
   formatTime: (v: number) => string
@@ -106,9 +107,10 @@ function useSessionVaultHydration(
     const sid = activeSessionId?.trim();
     if (!sid || typeof window === "undefined") return;
     try {
-      window.localStorage.setItem("cowok.activeSessionId", sid);
+      const storageKey = projectId?.trim() ? `cowok.activeSessionId.${projectId.trim()}` : "cowok.activeSessionId";
+      window.localStorage.setItem(storageKey, sid);
     } catch { /* ignore storage restrictions */ }
-  }, [activeSessionId]);
+  }, [activeSessionId, projectId]);
 
   useEffect(() => {
     if (!activeSessionId) return;
@@ -277,17 +279,34 @@ export function useAgentChatConversation(opts: UseAgentChatConversationOpts) {
   const { messages, inputValue, setInputValue } = useSessionMessagesState(sessionKey, t, formatTime, buildUserAddressPhrase(accountState));
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [chatVaultError, setChatVaultError] = useState<string | null>(null);
-  const [isProcessing, setIsProcessing] = useState(false);
+  const [processingBySession, setProcessingBySession] = useState<Record<string, boolean>>({});
+  const isProcessing = Boolean(processingBySession[sessionKey]);
+  const setSessionProcessing = useCallback((targetKey: string, value: boolean) => {
+    setProcessingBySession((prev) => (Boolean(prev[targetKey]) === value ? prev : { ...prev, [targetKey]: value }));
+  }, []);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const lastSendRef = useRef<{ at: number; displayMessage: string } | null>(null);
-  const activeAbortRef = useRef<AbortController | null>(null);
-  const stoppedManuallyRef = useRef(false);
+  const lastSendBySessionRef = useRef<Map<string, { at: number; displayMessage: string }>>(new Map());
+  const abortBySessionRef = useRef<Map<string, AbortController>>(new Map());
+  const stoppedManuallyBySessionRef = useRef<Map<string, boolean>>(new Map());
+  const sessionKeyRef = useRef(sessionKey);
+  sessionKeyRef.current = sessionKey;
+  const stoppedManuallyRef = useMemo<React.MutableRefObject<boolean>>(
+    () => ({
+      get current() {
+        return Boolean(stoppedManuallyBySessionRef.current.get(sessionKeyRef.current));
+      },
+      set current(value: boolean) {
+        stoppedManuallyBySessionRef.current.set(sessionKeyRef.current, value);
+      },
+    }),
+    []
+  );
   const onSteerInjectedRef = useRef<((steerIds: string[]) => void) | null>(null);
   const decision = useDecisionConfigController(opts.projectId, setChatVaultError, t);
   const liveStream = useBotFleetLiveStream({ isProcessing, projectId: opts.projectId, activeSessionId: opts.activeSessionId, onSteerInjectedRef });
 
   useAutoScrollSessionMessages(sessionKey, messages.length, Boolean(liveStream?.active), messagesEndRef);
-  useSessionVaultHydration(opts.activeSessionId, sessionKey, formatTime);
+  useSessionVaultHydration(opts.projectId, opts.activeSessionId, sessionKey, formatTime);
   useChatReceiptSubscription(opts.projectId, sessionKey, formatTime);
 
   const handleSelectSdiVariant = (intentId: string, pid: string, variantId: string) =>
@@ -296,21 +315,25 @@ export function useAgentChatConversation(opts: UseAgentChatConversationOpts) {
     setShowScrollBottom(e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight > SCROLL_BOTTOM_THRESHOLD_PX);
   const scrollToBottom = () => { scrollChatStreamToBottom(messagesEndRef.current, "smooth"); setShowScrollBottom(false); };
   const handleSend = () => {
-    stoppedManuallyRef.current = false;
-    dispatchConversationTurn({ sessionKey, inputValue, conv: opts, lastSendRef, clearInput: () => setInputValue(""), enterpriseLocalOnlyLock: decision.enterpriseLocalOnlyLock, setChatVaultError, activeAbortRef, setIsProcessing, coordinator, t, formatTime, formatNumber });
+    stoppedManuallyBySessionRef.current.set(sessionKey, false);
+    dispatchConversationTurn({ sessionKey, inputValue, conv: opts, lastSendBySessionRef, clearInput: () => setInputValue(""), enterpriseLocalOnlyLock: decision.enterpriseLocalOnlyLock, setChatVaultError, abortBySessionRef, setSessionProcessing, coordinator, t, formatTime, formatNumber });
   };
   const dispatchExplicitTurn = (overrideTurn: DispatchTurnOverride) => {
-    stoppedManuallyRef.current = false;
-    dispatchConversationTurn({ sessionKey, inputValue: overrideTurn.text, conv: opts, lastSendRef, clearInput: () => undefined, enterpriseLocalOnlyLock: decision.enterpriseLocalOnlyLock, setChatVaultError, activeAbortRef, setIsProcessing, coordinator, t, formatTime, formatNumber, overrideTurn });
+    const targetKey = overrideTurn.targetSessionKey || sessionKey;
+    stoppedManuallyBySessionRef.current.set(targetKey, false);
+    dispatchConversationTurn({ sessionKey, inputValue: overrideTurn.text, conv: opts, lastSendBySessionRef, clearInput: () => undefined, enterpriseLocalOnlyLock: decision.enterpriseLocalOnlyLock, setChatVaultError, abortBySessionRef, setSessionProcessing, coordinator, t, formatTime, formatNumber, overrideTurn });
   };
-  const handleStop = () => { stoppedManuallyRef.current = true; stopActiveConversationTurn({ activeAbortRef, setIsProcessing, sessionKey, t, formatTime }); };
+  const handleStop = () => {
+    stoppedManuallyBySessionRef.current.set(sessionKey, true);
+    stopActiveConversationTurn({ abortBySessionRef, setSessionProcessing, sessionKey, t, formatTime });
+  };
   const setSteerInjectedHandler = useCallback((handler: ((steerIds: string[]) => void) | null) => { onSteerInjectedRef.current = handler; }, []);
   const handleForkFromMessage = (msg: ChatMessage) => forkConversationFromMessage({ projectId: opts.projectId, sourceSessionId: opts.activeSessionId, messageId: msg.id });
   const handleReplaceVaultReceipt = (receiptId: string, nextSecret: string) => replaceChatVaultReceipt({ sessionKey, receiptId, nextSecret, enterpriseLocalOnlyLock: decision.enterpriseLocalOnlyLock });
   const handleRevokeVaultReceipt = (receiptId: string) => revokeChatVaultReceipt(sessionKey, receiptId);
   usePrefillChatPromptListener(setInputValue);
 
-  return { messages, inputValue, setInputValue, showScrollBottom, messagesEndRef, handleScrollMessages, scrollToBottom, handleSend, dispatchExplicitTurn, handleStop, isProcessing, liveStream, stoppedManuallyRef, setSteerInjectedHandler, handleSelectSdiVariant, handleForkFromMessage, handleReplaceVaultReceipt, handleRevokeVaultReceipt, ...decision, chatVaultError, setChatVaultError };
+  return { messages, inputValue, setInputValue, showScrollBottom, messagesEndRef, handleScrollMessages, scrollToBottom, handleSend, dispatchExplicitTurn, handleStop, isProcessing, processingBySession, liveStream, stoppedManuallyRef, stoppedManuallyBySessionRef, setSteerInjectedHandler, handleSelectSdiVariant, handleForkFromMessage, handleReplaceVaultReceipt, handleRevokeVaultReceipt, ...decision, chatVaultError, setChatVaultError };
 }
 
 export function useV7NodeSubSessions(projectId?: string, activeSessionId?: string) {

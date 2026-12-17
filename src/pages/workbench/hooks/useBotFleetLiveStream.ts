@@ -153,22 +153,35 @@ export function useBotFleetLiveStream(params: {
   onSteerInjectedRef: React.MutableRefObject<((steerIds: string[]) => void) | null>;
 }): LiveStreamState | null {
   const { isProcessing, projectId, activeSessionId, onSteerInjectedRef } = params;
-  const [liveStream, setLiveStream] = useState<LiveStreamState | null>(null);
+  const [streamByScope, setStreamByScope] = useState<Record<string, LiveStreamState>>({});
   const safeSid = sanitizeBotFleetSessionId(activeSessionId);
+  const streamScope = `${projectId ?? ""}::${safeSid}`;
 
   useEffect(() => {
     if (!isProcessing) {
-      setLiveStream(null);
+      setStreamByScope((prev) => {
+        if (!(streamScope in prev)) return prev;
+        const next = { ...prev };
+        delete next[streamScope];
+        return next;
+      });
       return undefined;
     }
-    setLiveStream({
-      active: true,
-      startedAtMs: Date.now(),
-      focusText: "",
-      activatedSkills: [],
-      steps: [],
-      streamingText: "",
-    });
+    setStreamByScope((prev) =>
+      prev[streamScope]
+        ? prev
+        : {
+            ...prev,
+            [streamScope]: {
+              active: true,
+              startedAtMs: Date.now(),
+              focusText: "",
+              activatedSkills: [],
+              steps: [],
+              streamingText: "",
+            },
+          }
+    );
     const controller = new AbortController();
     void apiBotFleet
       .streamSessionEvents({
@@ -180,9 +193,10 @@ export function useBotFleetLiveStream(params: {
           if (ev.eventType === "steer.injected" && ev.steerIds?.length) {
             onSteerInjectedRef.current?.(ev.steerIds);
           }
-          setLiveStream((prev) =>
-            prev
-              ? reduceBotFleetStreamEvent(prev, ev)
+          setStreamByScope((prev) => {
+            const existing = prev[streamScope];
+            const nextState = existing
+              ? reduceBotFleetStreamEvent(existing, ev)
               : {
                   active: ev.eventType !== "turn.completed",
                   startedAtMs: ev.timestampMs || Date.now(),
@@ -190,8 +204,9 @@ export function useBotFleetLiveStream(params: {
                   activatedSkills: ev.activatedSkills ?? [],
                   steps: [],
                   streamingText: ev.delta ?? "",
-                }
-          );
+                };
+            return { ...prev, [streamScope]: nextState };
+          });
         },
       })
       .catch(() => {
@@ -201,7 +216,7 @@ export function useBotFleetLiveStream(params: {
     return () => {
       controller.abort();
     };
-  }, [isProcessing, projectId, safeSid, onSteerInjectedRef]);
+  }, [isProcessing, projectId, safeSid, streamScope, onSteerInjectedRef]);
 
-  return liveStream;
+  return isProcessing ? (streamByScope[streamScope] ?? null) : null;
 }

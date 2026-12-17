@@ -111,7 +111,7 @@ function useSyncViewportOnContextChange(opts: {
     const nextKey = sessionKey || "";
     const tabChanged = prev.tabId !== activeTab.id;
     const entryKindChanged = prev.entryKind !== sessionEntryKind;
-    const switchedSession = Boolean(prev.sessionKey) && prev.sessionKey !== nextKey;
+    const switchedSession = prev.sessionKey !== nextKey;
     lastSyncContextRef.current = { tabId: activeTab.id, sessionKey: nextKey, entryKind: sessionEntryKind };
     if (switchedSession) onSessionSwitch?.();
     if (!tabChanged && !entryKindChanged && !switchedSession) return;
@@ -188,9 +188,20 @@ export function useDualPaneViewportState(
     setPreviewZoomState("fit");
   }, []);
 
+  const { resetEditorBuffers } = editor;
+  const { setSlides, setActiveSlideUid } = slideDeck;
+  const handleSessionSwitch = useCallback(() => {
+    resetEditorBuffers();
+    setActiveSubState("DEFAULT");
+    setHighlightedRegionId("");
+    setIsCmsDrawerOpen(false);
+    setSlides(INITIAL_SLIDES);
+    setActiveSlideUid(INITIAL_SLIDES[0]?.id ?? "");
+  }, [resetEditorBuffers, setActiveSlideUid, setSlides]);
+
   useSlideStudioLifecycle({ structureLens, isSlideStudioActive: structureLens === "slide-cms" && activeTab.format === "slide-cms", setAspectRatio, setIsPresenting });
   useInspectHotkeyShortcut(setPointerMode);
-  useSyncViewportOnContextChange({ activeTab, sessionKey, sessionEntryKind, setStructureLens, setAspectRatio, setIsPresenting, onSessionSwitch: editor.resetEditorBuffers });
+  useSyncViewportOnContextChange({ activeTab, sessionKey, sessionEntryKind, setStructureLens, setAspectRatio, setIsPresenting, onSessionSwitch: handleSessionSwitch });
 
   return {
     structureLens, setStructureLens, leftPanePercent, setLeftPanePercent,

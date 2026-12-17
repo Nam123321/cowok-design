@@ -35,7 +35,7 @@ Every design session MUST enforce these 5 Constitutional Laws across the 2-Tier 
    - **Tier 2 — Per-Deliverable Capsule (`.cowok-design/deliverables/<kind>/<slug>/` — up to 5 files + `artifact.json`):**
      - `BLUEPRINT.md` *(alias `03_UX_FLOW.md`)*
      - `SURFACE_SPECS.md` *(alias `05_SCREEN_SPECS.md`)*
-     - `DATA_CONTRACT.md` *(alias `06_DATA_CONTRACT.md`; mandatory for `app`, conditional for `deck` & `website`)*
+     - `DATA_CONTRACT.md` *(alias `06_DATA_CONTRACT.md`; mandatory for `app`, conditional for `deck` & `website`; carries the structured `TypeScript Draft` view for developers)*
      - `CRAFT_AND_INTERACTION.md` *(alias `08_INTERACTION_STATES.md`)*
      - `QA_AND_BINDING.md` *(alias `09_QA_ACCEPTANCE.md`)*
 4. **Law 4 — Closed-Loop Flow, Persona Grounding & 6-Class Edge-Case Completeness:**
@@ -58,3 +58,4 @@ Every design session MUST enforce these 5 Constitutional Laws across the 2-Tier 
 | Date | Version | Description | Author |
 | :--- | :--- | :--- | :--- |
 | 2026-12-17 | 1.1.0 | Updated Section 2 (`Host Workbench Daemon`) to note `cowok_export_and_specs` reads, synthesizes, and persists Tier-1/Tier-2 Living Specs (`PROJECT_CONTEXT..QA_AND_BINDING` & legacy `01..09`). | SSOT Sync (`0fdf21c`) |
+| 2026-12-17 | 1.2.0 | Documented that `DATA_CONTRACT.md` carries the structured `TypeScript Draft` view for developers inside the Session Overview detail pane. | Option A SSOT Sync |
