@@ -562,13 +562,23 @@ impl CowokOrchestrator {
         input: &OrchestratorRouteInput,
         bridge: &mut LiveSpecBridgeState,
     ) -> Result<OrchestratorRouteOutput, OrchestratorError> {
-        let started = Instant::now();
         let lane = Self::classify_lane(
             input.command_kind,
             &input.message,
             input.live_spec_payload.as_deref(),
         );
+        self.route_explicit_lane(lane, input, bridge).await
+    }
 
+    /// Executes an already-resolved lane directly without re-running `classify_lane` keyword
+    /// heuristics (preserving Wave-1 `Lane2OpcFleet` / `Lane1DecisionCascade` across multi-wave continuations).
+    pub async fn route_explicit_lane(
+        &self,
+        lane: OrchestratorLane,
+        input: &OrchestratorRouteInput,
+        bridge: &mut LiveSpecBridgeState,
+    ) -> Result<OrchestratorRouteOutput, OrchestratorError> {
+        let started = Instant::now();
         match lane {
             OrchestratorLane::Lane0Deterministic => {
                 self.execute_lane_0(input, bridge, started).await

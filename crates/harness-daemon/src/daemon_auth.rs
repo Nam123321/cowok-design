@@ -1578,6 +1578,7 @@ pub async fn legacy_project_auth_middleware(
         || path.starts_with("/api/v1/models/registry")
         || path.starts_with("/api/v1/cognitive/")
         || path.starts_with("/api/v1/eval/")
+        || path.starts_with("/api/v1/harness/")
         || path.starts_with("/api/v1/design-systems")
         || path.starts_with("/api/v1/account")
         || path.starts_with("/api/v1/chat-sessions/");

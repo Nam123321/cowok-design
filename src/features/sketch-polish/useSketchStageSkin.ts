@@ -76,11 +76,13 @@ export function useSkinSwapAction(
   }, [setLastSwapMs, setOklchWarning, setStageSkin, stageSkinSwapRef]);
 }
 
-export function useStageBridgeRegistrations(stageSkin: StageSkinMode, projectId?: string) {
+export function useStageBridgeRegistrations(stageSkin: StageSkinMode, projectId?: string, sessionId?: string) {
   const stageSkinRef = useRef<StageSkinMode>(stageSkin);
   stageSkinRef.current = stageSkin;
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
   const stageSkinSwapRef = useRef<StageSkinSwapFn | null>(null);
   const stageApplyHtmlRef = useRef<StageApplyHtmlFn | null>(null);
   const pendingHydratedHtmlRef = useRef<string | null>(null);
@@ -97,7 +99,7 @@ export function useStageBridgeRegistrations(stageSkin: StageSkinMode, projectId?
       pendingHydratedHtmlRef.current = null;
       fn(html);
       if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("cowok:chat-preview-html", { detail: { projectId: projectIdRef.current, html } }));
+        window.dispatchEvent(new CustomEvent("cowok:chat-preview-html", { detail: { projectId: projectIdRef.current, sessionId: sessionIdRef.current, html } }));
       }
     }
   }, []);

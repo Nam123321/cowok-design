@@ -108,7 +108,8 @@ function useDualPanePreviewModel(p: StageProps, isSlideLensActive: boolean, sele
   const isSlide = isSlideLensActive;
   const effectiveStageLens: "userflow" | "slide-cms" = isSlide ? "slide-cms" : "userflow";
   const activeSlide = vp.slides[vp.activeSlideIndex] || vp.slides[0];
-  const targetKey = isSlide ? `${activeTab.id}::slide-cms::${activeSlide.id}` : `${activeTab.id}::userflow::${p.selectedNodeId || "default"}::screen`;
+  const scopePrefix = `${p.sessionId || "default"}::${p.activePortalKey || "default"}::${activeTab.id}`;
+  const targetKey = isSlide ? `${scopePrefix}::slide-cms::${activeSlide.id}` : `${scopePrefix}::userflow::${p.selectedNodeId || "default"}::screen`;
   const isHistoricalReadOnly = isHistoricalPreviewReadOnly(p.historicalPreviewTurn?.id) || p.activePortalKey === "all";
   const historicalHtmlFile = p.historicalPreviewTurn ? parseTurnManifestFiles(p.historicalPreviewTurn.manifestJson).find((f) => f.path.endsWith(".html")) : undefined;
   const customRawHtml = isHistoricalReadOnly ? historicalHtmlFile?.content : vp.customHtmlByTarget[targetKey];
@@ -150,7 +151,7 @@ function useStageCmsBindings(p: StageProps, isDeckTab: boolean) {
   const onRegisterPatchByFfId = useCallback((fn: PostPatchByFfIdFn | null) => { postPatchByFfIdRef.current = fn; }, []);
   const onUpdateActiveSlide = useCallback((patch: Partial<typeof activeSlide>) => guardReadOnlyAction(isHistoricalReadOnly, () => vp.setSlides((prev) => prev.map((it, i) => (i === vp.activeSlideIndex ? { ...it, ...patch } : it))))(), [isHistoricalReadOnly, vp]);
   const onUpdateSlideById = useCallback((slideId: string, patch: Partial<typeof activeSlide>) => guardReadOnlyAction(isHistoricalReadOnly, () => vp.setSlides((prev) => prev.map((it) => (it.id === slideId ? { ...it, ...patch } : it))))(), [isHistoricalReadOnly, vp]);
-  const onHydrateCommittedHtml = useCallback((slideId: string, sanitizedHtml: string) => { if (sanitizedHtml) vp.setCustomHtmlForTarget(`${p.activeTab.id}::slide-cms::${slideId}`, sanitizedHtml); }, [p.activeTab.id, vp]);
+  const onHydrateCommittedHtml = useCallback((slideId: string, sanitizedHtml: string) => { if (sanitizedHtml) vp.setCustomHtmlForTarget(`${p.sessionId || "default"}::${p.activePortalKey || "default"}::${p.activeTab.id}::slide-cms::${slideId}`, sanitizedHtml); }, [p.activePortalKey, p.activeTab.id, p.sessionId, vp]);
   const onDiscardReloadDeck = useCallback(() => setDeckReloadToken((n) => n + 1), []);
   const onDeckGenerated = useCallback((_res: GenerateDeckResponse) => {
     vp.setActiveSlideIndex(0);
@@ -203,7 +204,7 @@ function useStagePresenterSession(opts: {
   const deckBlackoutRef = useRef<((mode: PresenterBlackoutMode) => void) | null>(null);
   const onRegisterDeckBlackout = useCallback((fn: ((mode: PresenterBlackoutMode) => void) | null) => { deckBlackoutRef.current = fn; }, []);
   const speakerNotesBySlideId = useMemo(() => buildSpeakerNotesMap(vp.slides, isDeckTab, activeSlideId, cmsSpeakerNotes), [activeSlideId, cmsSpeakerNotes, isDeckTab, vp.slides]);
-  const customHtmlBySlideId = useMemo(() => buildCustomHtmlSlideMap(p.activeTab.id, vp.customHtmlByTarget), [p.activeTab.id, vp.customHtmlByTarget]);
+  const customHtmlBySlideId = useMemo(() => buildCustomHtmlSlideMap(`${p.sessionId || "default"}::${p.activePortalKey || "default"}::${p.activeTab.id}`, vp.customHtmlByTarget), [p.activePortalKey, p.activeTab.id, p.sessionId, vp.customHtmlByTarget]);
 
   const onToggleFullscreen = (req: "toggle" | "exit" | "enter") => {
     const handlers: Record<"toggle" | "exit" | "enter", (() => void) | undefined> = { enter: p.onEnterPresentDeck, exit: p.onExitPresent, toggle: p.onTogglePresentDeck };
@@ -253,20 +254,24 @@ function StageInlinePresenterDock(opts: { p: StageProps; presenter: ReturnType<t
 
 function useLivePreviewEventListeners(opts: {
   projectId?: string;
+  activeSessionId?: string;
   activePortalKey?: string;
   activeScreenKey?: string;
   isHistoricalReadOnly: boolean;
   targetKey: string;
   vp: StageProps["vp"];
 }) {
-  const { projectId, activePortalKey, activeScreenKey, isHistoricalReadOnly, targetKey, vp } = opts;
+  const { projectId, activeSessionId, activePortalKey, activeScreenKey, isHistoricalReadOnly, targetKey, vp } = opts;
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onEvent = (ev: Event) => {
-      const d = (ev as CustomEvent<{ projectId?: string; mergedHtml?: string; html?: string }>).detail;
+      const d = (ev as CustomEvent<{ projectId?: string; sessionId?: string; mergedHtml?: string; html?: string }>).detail;
       const html = d?.mergedHtml ?? d?.html;
       const wrongProj = Boolean(d?.projectId && projectId && d.projectId !== projectId);
-      if (!html?.trim() || isHistoricalReadOnly || wrongProj) return;
+      const wrongSession = ev.type === "cowok:chat-preview-html" && activeSessionId
+        ? d?.sessionId !== activeSessionId
+        : Boolean(d?.sessionId && activeSessionId && d.sessionId !== activeSessionId);
+      if (!html?.trim() || isHistoricalReadOnly || wrongProj || wrongSession) return;
       vp.setCustomHtmlForTarget(targetKey, html);
       vp.setBaselineHtmlText(html);
       if (ev.type === "cowok:tournament-committed" && projectId) {
@@ -279,7 +284,7 @@ function useLivePreviewEventListeners(opts: {
       window.removeEventListener("cowok:tournament-committed", onEvent);
       window.removeEventListener("cowok:chat-preview-html", onEvent);
     };
-  }, [activePortalKey, activeScreenKey, isHistoricalReadOnly, projectId, targetKey, vp]);
+  }, [activePortalKey, activeScreenKey, activeSessionId, isHistoricalReadOnly, projectId, targetKey, vp]);
 }
 
 function useStageSelectedFfId(opts: {
@@ -310,7 +315,7 @@ export function DualPaneHtmlStage(p: StageProps) {
   const showSplitter = !vp.isLeftStructureHidden && !vp.isRightPreviewHidden && !vp.isPresenting;
   const { cmsController, postPatchByFfIdRef, onRegisterPatchByFfId, pinnedSlideIds, isDeckResolving, isHistoricalReadOnly, onDeckGenerated, onDiscardReloadDeck, onSyncToMainChat, onEmbedIntoActiveSlide } = useStageCmsBindings(p, isDeckTab);
   const { selectedNode, baseScreenData } = resolveBaseScreenDataForStage(p);
-  const appCms = useAppScreenCmsState({ projectId: p.projectId, portalKey: p.activePortalKey, nodes: p.nodes, selectedNodeId: p.selectedNodeId, baseScreenData, isReadOnly: isHistoricalReadOnly, postPatchByFfIdRef, onLockedRuleReceipt: p.onLockedRuleReceipt });
+  const appCms = useAppScreenCmsState({ projectId: p.projectId, sessionId: p.sessionId, portalKey: p.activePortalKey, nodes: p.nodes, selectedNodeId: p.selectedNodeId, baseScreenData, isReadOnly: isHistoricalReadOnly, postPatchByFfIdRef, onLockedRuleReceipt: p.onLockedRuleReceipt });
   const [cmsFilterFfIds, setCmsFilterFfIds] = useState<string[]>([]);
   const selectedStageFfId = useStageSelectedFfId({ selectedNodeId: p.selectedNodeId, activeSlideIndex: vp.activeSlideIndex, structureLens: vp.structureLens, setIsCmsDrawerOpen: vp.setIsCmsDrawerOpen });
   const render2DChartRef = useRef<((opts: { slideUid: string; ffId: string; spec: ChartSpecV12; ariaLabel: string }) => void) | null>(null);
@@ -318,7 +323,7 @@ export function DualPaneHtmlStage(p: StageProps) {
   const copilot = useSlideCopilotController({ enabled: isDeckTab && vp.structureLens === "slide-cms", projectId: p.projectId, deckId: cmsController.deckId, slideUid: cmsController.slideUid, isReadOnly: isHistoricalReadOnly || isDeckResolving, isShortcutDisabled: isHistoricalReadOnly, slots: cmsController.slots, flushSlideBeforeDispatch: cmsController.flushPendingBatchNow, getSlideCommitSnapshot: cmsController.getSlideCommitSnapshot, reloadServerRevision: cmsController.reloadServerRevision, applyCopilotBatchCommit: cmsController.applyCopilotBatchCommit });
   const model = useDualPanePreviewModel(p, isDeckTab, selectedNode, isDeckTab ? baseScreenData : appCms.mergedScreenData);
   const editor = useInlineHtmlEditorActions(p, model);
-  useLivePreviewEventListeners({ projectId: p.projectId, activePortalKey: p.activePortalKey, activeScreenKey: appCms.activeScreenKey, isHistoricalReadOnly: model.isHistoricalReadOnly, targetKey: model.targetKey, vp });
+  useLivePreviewEventListeners({ projectId: p.projectId, activeSessionId: p.sessionId, activePortalKey: p.activePortalKey, activeScreenKey: appCms.activeScreenKey, isHistoricalReadOnly: model.isHistoricalReadOnly, targetKey: model.targetKey, vp });
   const paneProps = buildLiveRightPaneProps({ p, model, editor, isDeckResolving: isDeckTab && isDeckResolving, onDeckGenerated, onSyncToMainChat, onEmbedIntoActiveSlide });
   const { presenter, onRegisterDeckBlackout, presenterToastNode } = useStagePresenterSession({ p, isDeckTab, deckId: cmsController.deckId, activeSlideId: model.activeSlide.id, cmsSpeakerNotes: cmsController.speakerNotes, isHistoricalReadOnly: model.isHistoricalReadOnly });
   usePresenterInlineCollapse(presenter.isInlineFallbackOpen, vp.isLeftStructureHidden, vp.setIsLeftStructureHidden);

@@ -110,6 +110,7 @@ function useElementFlagCallbacks(opts: {
 async function flushDirtyElementPatches(opts: {
   tenantId?: string;
   projectId?: string;
+  sessionId?: string;
   portalKey?: string;
   screenId: string;
   patches: Record<string, ExtendedFfPatchPayload>;
@@ -120,7 +121,7 @@ async function flushDirtyElementPatches(opts: {
   if (entries.length === 0) return { flushedIds: [], persistedLocally: false };
   const canSyncBackend = Boolean(opts.projectId && UUID_RE.test(opts.projectId) && typeof fetch === "function");
   if (!canSyncBackend) {
-    writePersistedAppCmsState({ tenantId: opts.tenantId, projectId: opts.projectId, elementPatches: opts.patches });
+    writePersistedAppCmsState({ tenantId: opts.tenantId, projectId: opts.projectId, sessionId: opts.sessionId, portalKey: opts.portalKey, elementPatches: opts.patches });
     return { flushedIds: [], persistedLocally: true };
   }
   const flushedIds: string[] = [];
@@ -141,27 +142,36 @@ async function flushDirtyElementPatches(opts: {
 function useElementPatchScopeEffect(opts: {
   tenantId?: string;
   projectId?: string;
+  sessionId?: string;
   portalKey?: string;
   setElementPatchByFfId: React.Dispatch<React.SetStateAction<Record<string, ExtendedFfPatchPayload>>>;
   setDirtyByFfId: React.Dispatch<React.SetStateAction<Record<string, ElementDirtyRecord>>>;
+  setLockedByFfId: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+  setCopiedStyle: React.Dispatch<React.SetStateAction<Record<string, string> | null>>;
+  setActiveFxCountByFfId: React.Dispatch<React.SetStateAction<Record<string, number>>>;
   setElementPersistError: React.Dispatch<React.SetStateAction<string | null>>;
 }) {
-  const { tenantId, projectId, portalKey, setElementPatchByFfId, setDirtyByFfId, setElementPersistError } = opts;
-  const storageKey = buildAppCmsStorageKey({ tenantId, projectId, portalKey });
-  const prevKeyRef = useRef(storageKey);
+  const { tenantId, projectId, sessionId, portalKey, setElementPatchByFfId, setDirtyByFfId, setLockedByFfId, setCopiedStyle, setActiveFxCountByFfId, setElementPersistError } = opts;
+  const storageKey = buildAppCmsStorageKey({ tenantId, projectId, sessionId, portalKey });
+  const scopeKey = `${storageKey}::${projectId ?? ""}::${sessionId ?? ""}::${portalKey ?? ""}`;
+  const prevKeyRef = useRef(scopeKey);
   useEffect(() => {
-    if (prevKeyRef.current === storageKey) return;
-    prevKeyRef.current = storageKey;
-    const restored = readPersistedAppCmsState({ tenantId, projectId, portalKey });
+    if (prevKeyRef.current === scopeKey) return;
+    prevKeyRef.current = scopeKey;
+    const restored = readPersistedAppCmsState({ tenantId, projectId, sessionId, portalKey });
     setElementPatchByFfId(restored.elementPatches);
     setDirtyByFfId({});
+    setLockedByFfId({});
+    setCopiedStyle(null);
+    setActiveFxCountByFfId({});
     setElementPersistError(null);
-  }, [portalKey, projectId, setDirtyByFfId, setElementPatchByFfId, setElementPersistError, storageKey, tenantId]);
+  }, [portalKey, projectId, scopeKey, sessionId, setActiveFxCountByFfId, setCopiedStyle, setDirtyByFfId, setElementPatchByFfId, setElementPersistError, setLockedByFfId, tenantId]);
 }
 
 function useFlushElementPatches(opts: {
   tenantId?: string;
   projectId?: string;
+  sessionId?: string;
   portalKey?: string;
   activeScreenKey: string;
   elementPatchRef: React.MutableRefObject<Record<string, ExtendedFfPatchPayload>>;
@@ -173,13 +183,13 @@ function useFlushElementPatches(opts: {
     setElementPersistError(null);
     try {
       const { flushedIds } = await flushDirtyElementPatches({
-        tenantId: opts.tenantId, projectId: opts.projectId, portalKey: opts.portalKey, screenId: opts.activeScreenKey, patches: opts.elementPatchRef.current,
+        tenantId: opts.tenantId, projectId: opts.projectId, sessionId: opts.sessionId, portalKey: opts.portalKey, screenId: opts.activeScreenKey, patches: opts.elementPatchRef.current,
       });
       if (flushedIds.length > 0) {
         setElementPatchByFfId((prev) => {
           const next = { ...prev };
           for (const id of flushedIds) delete next[id];
-          writePersistedAppCmsState({ tenantId: opts.tenantId, projectId: opts.projectId, portalKey: opts.portalKey, elementPatches: next });
+          writePersistedAppCmsState({ tenantId: opts.tenantId, projectId: opts.projectId, sessionId: opts.sessionId, portalKey: opts.portalKey, elementPatches: next });
           return next;
         });
       }
@@ -188,12 +198,13 @@ function useFlushElementPatches(opts: {
       setElementPersistError(err instanceof Error ? err.message : "Failed to persist Edit Plane changes");
       return false;
     }
-  }, [opts.activeScreenKey, opts.elementPatchRef, opts.portalKey, opts.projectId, opts.tenantId, setElementPatchByFfId, setElementPersistError]);
+  }, [opts.activeScreenKey, opts.elementPatchRef, opts.portalKey, opts.projectId, opts.sessionId, opts.tenantId, setElementPatchByFfId, setElementPersistError]);
 }
 
 function useElementPatchSyncActions(opts: {
   tenantId?: string;
   projectId?: string;
+  sessionId?: string;
   portalKey?: string;
   activeScreenKey: string;
   isReadOnly: boolean;
@@ -234,6 +245,7 @@ function useElementPatchSyncActions(opts: {
 export function useElementEditPlaneTracker(opts: {
   tenantId?: string;
   projectId?: string;
+  sessionId?: string;
   portalKey?: string;
   activeScreenKey: string;
   isReadOnly: boolean;
@@ -244,7 +256,7 @@ export function useElementEditPlaneTracker(opts: {
   const [copiedStyle, setCopiedStyle] = useState<Record<string, string> | null>(null);
   const [activeFxCountByFfId, setActiveFxCountByFfId] = useState<Record<string, number>>({});
   const [elementPatchByFfId, setElementPatchByFfId] = useState<Record<string, ExtendedFfPatchPayload>>(
-    () => readPersistedAppCmsState({ tenantId: opts.tenantId, projectId: opts.projectId, portalKey: opts.portalKey }).elementPatches
+    () => readPersistedAppCmsState({ tenantId: opts.tenantId, projectId: opts.projectId, sessionId: opts.sessionId, portalKey: opts.portalKey }).elementPatches
   );
   const [elementPersistError, setElementPersistError] = useState<string | null>(null);
   const lockedRef = useRef(lockedByFfId);
@@ -252,7 +264,8 @@ export function useElementEditPlaneTracker(opts: {
   const elementPatchRef = useRef(elementPatchByFfId);
   elementPatchRef.current = elementPatchByFfId;
   useElementPatchScopeEffect({
-    tenantId: opts.tenantId, projectId: opts.projectId, portalKey: opts.portalKey, setElementPatchByFfId, setDirtyByFfId, setElementPersistError,
+    tenantId: opts.tenantId, projectId: opts.projectId, sessionId: opts.sessionId, portalKey: opts.portalKey,
+    setElementPatchByFfId, setDirtyByFfId, setLockedByFfId, setCopiedStyle, setActiveFxCountByFfId, setElementPersistError,
   });
 
   const { applyElementPatch, previewElementPatch, flushElementPatches } = useElementPatchSyncActions({

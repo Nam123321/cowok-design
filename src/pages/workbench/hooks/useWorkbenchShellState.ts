@@ -23,47 +23,64 @@ export { useWorkbenchProjectsAndSessions, useWorkbenchSettings };
 // @transient-algorithm singleflight in-flight GET promise deduplication map
 const inFlightSnapshotRequests = new Map<string, ReturnType<typeof apiFlowWorkbench.getSnapshot>>();
 
-function fetchSnapshotSingleflight(projectId: string, portalKey?: string) {
-  const cacheKey = `${projectId}::${portalKey || ""}`;
+function fetchSnapshotSingleflight(projectId: string, portalKey?: string, sessionId?: string) {
+  const cacheKey = `${projectId}::${sessionId || ""}::${portalKey || ""}`;
   const existing = inFlightSnapshotRequests.get(cacheKey);
   if (existing) return existing;
-  const request = apiFlowWorkbench.getSnapshot(projectId, portalKey).finally(() => {
+  const request = apiFlowWorkbench.getSnapshot(projectId, portalKey, sessionId).finally(() => {
     inFlightSnapshotRequests.delete(cacheKey);
   });
   inFlightSnapshotRequests.set(cacheKey, request);
   return request;
 }
 
-function useProjectStateInvalidationTick(resolvedProjectId: string, hydratedProjectRef: React.MutableRefObject<string | null>): number {
+function useProjectStateInvalidationTick(
+  resolvedProjectId: string | undefined,
+  activeSessionId: string | undefined,
+  hydratedScopeRef: React.MutableRefObject<string | null>
+): number {
   const [invalidateTick, setInvalidateTick] = useState(0);
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onInvalidated = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ projectId?: string }>).detail;
-      if (detail?.projectId && detail.projectId !== resolvedProjectId) return;
-      hydratedProjectRef.current = null;
+      const detail = (ev as CustomEvent<{ projectId?: string; sessionId?: string }>).detail;
+      if (detail?.projectId && resolvedProjectId && detail.projectId !== resolvedProjectId) return;
+      if (detail?.sessionId && activeSessionId && detail.sessionId !== activeSessionId) return;
+      hydratedScopeRef.current = null;
       setInvalidateTick((n) => n + 1);
     };
     window.addEventListener("cowok:project-state-invalidated", onInvalidated);
     return () => window.removeEventListener("cowok:project-state-invalidated", onInvalidated);
-  }, [hydratedProjectRef, resolvedProjectId]);
+  }, [activeSessionId, hydratedScopeRef, resolvedProjectId]);
   return invalidateTick;
 }
 
 function useRemoteProjectHydration(
-  resolvedProjectId: string,
+  resolvedProjectId: string | undefined,
+  activeSessionId: string | undefined,
   store: ReturnType<typeof createNewFlowWorkbenchStore>
 ): boolean {
-  const hydratedProjectRef = useRef<string | null>(null);
+  const hydratedScopeRef = useRef<string | null>(null);
+  const lastResetScopeRef = useRef<string | null>(null);
   const [isFlowHydrated, setIsFlowHydrated] = useState(false);
-  const invalidateTick = useProjectStateInvalidationTick(resolvedProjectId, hydratedProjectRef);
+  const invalidateTick = useProjectStateInvalidationTick(resolvedProjectId, activeSessionId, hydratedScopeRef);
+  const scopeKey = `${resolvedProjectId ?? "standalone"}::${activeSessionId ?? ""}`;
 
   useEffect(() => {
+    const scopeChanged = lastResetScopeRef.current !== null && lastResetScopeRef.current !== scopeKey;
+    const firstStandalone = lastResetScopeRef.current === null && !resolvedProjectId;
+    if (scopeChanged || firstStandalone) {
+      store.resetToEmptyCanvas(resolvedProjectId ?? "", activeSessionId);
+    }
+    lastResetScopeRef.current = scopeKey;
+
     if (!resolvedProjectId || typeof window === "undefined" || typeof fetch !== "function") {
+      hydratedScopeRef.current = scopeKey;
+      store.setNetworkSyncEnabled(false, resolvedProjectId ?? "", activeSessionId);
       setIsFlowHydrated(true);
       return;
     }
-    if (hydratedProjectRef.current === resolvedProjectId && invalidateTick === 0) {
+    if (hydratedScopeRef.current === scopeKey && invalidateTick === 0) {
       setIsFlowHydrated(true);
       return;
     }
@@ -71,26 +88,29 @@ function useRemoteProjectHydration(
     let cancelled = false;
     setIsFlowHydrated(false);
     const snapState = store.getState();
-    const activePortal =
-      snapState.projectId === resolvedProjectId ? snapState.activePortalKey : undefined;
-    void fetchSnapshotSingleflight(resolvedProjectId, activePortal)
+    const sameScope =
+      snapState.projectId === resolvedProjectId &&
+      (snapState.sessionId ?? "") === (activeSessionId ?? "");
+    const activePortal = !scopeChanged && sameScope ? snapState.activePortalKey : undefined;
+    void fetchSnapshotSingleflight(resolvedProjectId, activePortal, activeSessionId)
       .then((remoteSnap) => {
         if (cancelled) return;
-        hydratedProjectRef.current = resolvedProjectId;
-        store.setNetworkSyncEnabled(true, resolvedProjectId);
+        hydratedScopeRef.current = scopeKey;
+        store.setNetworkSyncEnabled(true, resolvedProjectId, activeSessionId);
         store.hydrateFromSnapshot(remoteSnap, true);
         if (!cancelled) setIsFlowHydrated(true);
       })
       .catch(() => {
         if (!cancelled) {
-          hydratedProjectRef.current = resolvedProjectId;
+          hydratedScopeRef.current = scopeKey;
+          store.setNetworkSyncEnabled(true, resolvedProjectId, activeSessionId);
           setIsFlowHydrated(true);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [invalidateTick, resolvedProjectId, store]);
+  }, [activeSessionId, invalidateTick, resolvedProjectId, scopeKey, store]);
 
   return isFlowHydrated;
 }
@@ -150,14 +170,21 @@ export function useWorkbenchShellState(
     () => sessionManager.sessions.find((s) => s.id === sessionManager.activeSessionId),
     [sessionManager.sessions, sessionManager.activeSessionId]
   );
-  const resolvedProjectId = activeSession?.projectId || sessionManager.activeProjectId || initialProjectId;
+  const isStandaloneSession = Boolean(activeSession && !activeSession.projectId);
+  const resolvedProjectId = isStandaloneSession
+    ? undefined
+    : (activeSession?.projectId || sessionManager.activeProjectId || initialProjectId);
   const splitter = useWorkbenchSplitter();
-  const attachments = useWorkbenchAttachments(resolvedProjectId);
+  const attachments = useWorkbenchAttachments(resolvedProjectId, sessionManager.activeSessionId);
   const graphHandlers = useWorkbenchGraphHandlers(store, state.nodes.length);
   const [isSidebarCollapsed, toggleSidebar] = useResponsiveSidebarCollapse();
-  const [activeTabId, setActiveTabId] = useState("tab-userflow");
+  const [activeTabId, setActiveTabId] = useState("");
 
-  const isFlowHydrated = useRemoteProjectHydration(resolvedProjectId, store);
+  useEffect(() => {
+    setActiveTabId("");
+  }, [resolvedProjectId, sessionManager.activeSessionId]);
+
+  const isFlowHydrated = useRemoteProjectHydration(resolvedProjectId, sessionManager.activeSessionId, store);
 
   const metrics = useMemo(
     () => calculateGraphMetrics(state.nodes.map((n) => ({ id: n.id })), state.transitions.map((t) => ({ source: t.sourceNodeId, target: t.targetNodeId }))),
@@ -166,7 +193,7 @@ export function useWorkbenchShellState(
 
   return {
     store, state, settings, sessionManager, splitter, attachments, graphHandlers, metrics,
-    activeSession, isSidebarCollapsed, toggleSidebar, isChatCollapsed: splitter.isChatShortened,
+    activeSession, canvasProjectId: resolvedProjectId, isSidebarCollapsed, toggleSidebar, isChatCollapsed: splitter.isChatShortened,
     toggleChat: splitter.handleToggleShortenChat, activeTabId, setActiveTabId, isFlowHydrated,
   };
 }

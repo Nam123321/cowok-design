@@ -117,8 +117,16 @@ export class CognitiveStudioApiClient extends HarnessDaemonTransport {
     );
   }
 
-  getFeDataContract(projectId: string, screenId = "default"): Promise<FeDataContractResponse> {
-    const qs = new URLSearchParams({ projectId, screenId }).toString();
+  getFeDataContract(
+    projectId: string,
+    screenId = "default",
+    portalKey?: string
+  ): Promise<FeDataContractResponse> {
+    const params = new URLSearchParams({ projectId, screenId });
+    if (portalKey && portalKey.trim().length > 0) {
+      params.set("portalKey", portalKey.trim());
+    }
+    const qs = params.toString();
     return this.requestValidated(
       `/api/v1/cognitive/fe-data-contract?${qs}`,
       { method: "GET", headers: { Accept: "application/json" } },
@@ -223,9 +231,10 @@ export function scanSketchComponentsApi(
 
 export function getFeDataContract(
   projectId: string,
-  screenId = "default"
+  screenId = "default",
+  portalKey?: string
 ): Promise<FeDataContractResponse> {
-  return defaultCognitiveStudioClient.getFeDataContract(projectId, screenId);
+  return defaultCognitiveStudioClient.getFeDataContract(projectId, screenId, portalKey);
 }
 
 export function getHiddenSpecs(projectId: string): Promise<HiddenSpecsListResponse> {

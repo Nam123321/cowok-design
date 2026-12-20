@@ -5,6 +5,7 @@ import { AgentChatComposer } from "@/components/workbench/ChatPrimitivesBridge";
 import { BrandIcon } from "@/components/ui/BrandIcon";
 import { useFormatter } from "@/hooks/useFormatter";
 import { useTranslation } from "@/hooks/useTranslation";
+import { persistPastedChatFiles } from "../../chat-vault/chat-image-preview-store";
 import { composePromptWithAttachments, extractSourceCommentId, forkConversationFromMessage, selectSdiClarificationVariant, sendSdiCompile } from "../utils/agent-chat-actions";
 import { WorkbenchNode } from "../store/flow-workbench-store";
 import {
@@ -233,7 +234,7 @@ function executeFloatingSendPrompt(opts: {
     return;
   }
   sendSdiCompile({
-    projectId: props.projectId, targetKey: toSessionChatKey(props.projectId, props.sessionId),
+    projectId: props.projectId, sessionId: props.sessionId, targetKey: toSessionChatKey(props.projectId, props.sessionId),
     primaryNodeId: primaryNode?.id, sourceCommentId, sentPrompt: compiledPrompt, formatTime: opts.formatTime, formatNumber: opts.formatNumber, t,
   });
 }
@@ -339,7 +340,7 @@ const ExpandedFloatingChatWindow: React.FC<{
         </div>
       )}
       <FloatingChatStreamPanel projectId={props.projectId} sessionId={props.sessionId} selectedNodes={props.selectedNodes} primaryNode={c.primaryNode} isMulti={isMulti} messages={c.messages} historyEndRef={c.historyEndRef} isRunning={c.primaryStatus?.status === "running"} isQueued={c.primaryStatus?.status === "queued"} isPaused={c.primaryStatus?.status === "paused"} isInterrupted={c.primaryStatus?.status === "interrupted"} activeJobId={c.primaryStatus?.jobId} fencingToken={c.primaryStatus?.fencingToken} projectSeq={c.primaryStatus?.projectSeq} isSteering={c.isSteering} steerDraft={c.steerDraft} onDeselectNode={props.onDeselectNode} onFocusNode={props.onFocusNode} onPauseJob={(id) => c.handleTransition("pause", id)} onResumeJob={(id) => c.handleTransition("resume", id)} onCancelJob={(id) => c.handleTransition("cancel", id)} onToggleSteer={() => c.setIsSteering((p) => !p)} onSteerDraftChange={c.setSteerDraft} onSteerSubmit={c.handleSteerSubmit} onForkFromMessage={(m) => { void forkConversationFromMessage({ projectId: props.projectId, sourceSessionId: props.sessionId, messageId: m.id }); }} onSelectSdiVariant={(intentId, pid, variantId) => { void selectSdiClarificationVariant({ sessionKey: toSessionChatKey(props.projectId, props.sessionId), intentId, pid, variantId, formatTime: c.formatTime, t: c.t }); }} />
-      <AgentChatComposer inputValue={c.inputPrompt} onInputChange={c.setInputPrompt} onSend={c.handleSendMessage} attachmentChips={props.attachmentChips || []} onRemoveAttachmentChip={props.onRemoveAttachmentChip} onAttachFiles={props.onAttachFiles} onOpenSettings={props.onOpenSettings} testIdPrefix="floating-chat-composer" compact placeholder={composerPlaceholder} />
+      <AgentChatComposer projectId={props.projectId} inputValue={c.inputPrompt} onInputChange={c.setInputPrompt} onSend={c.handleSendMessage} attachmentChips={props.attachmentChips || []} attachmentSnippets={props.attachmentSnippets} onRemoveAttachmentChip={props.onRemoveAttachmentChip} onAttachFiles={props.onAttachFiles} onPasteBinaryFiles={(files) => persistPastedChatFiles({ files, sessionId: props.sessionId, projectId: props.projectId })} onOpenSettings={props.onOpenSettings} testIdPrefix="floating-chat-composer" compact placeholder={composerPlaceholder} />
       <FloatingChatResizeHandles resizeCtx={resizeCtx} onApply={applyResize} />
     </div>
   );

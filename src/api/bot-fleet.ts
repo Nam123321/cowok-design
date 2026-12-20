@@ -2,12 +2,17 @@
 // @implements AC-01, AC-02, AC-04 (Typed Bot Fleet Domain SDK extending HarnessDaemonTransport)
 import { z } from "zod";
 import {
+  type BotFleetCancelResponse,
+  BotFleetCancelRequestSchema,
+  BotFleetCancelResponseSchema,
   type BotFleetExecuteRequest,
   type BotFleetExecuteResponse,
   BotFleetExecuteRequestSchema,
   BotFleetExecuteResponseSchema,
   type BotFleetProvidersStatusResponse,
   BotFleetProvidersStatusResponseSchema,
+  type HarnessSessionMetricsResponse,
+  HarnessSessionMetricsResponseSchema,
 } from "@/lib/validations/bot-fleet";
 import type { ReactTraceStep, SkillTraceSummary } from "@/lib/validations/chat-vault";
 import {
@@ -88,16 +93,33 @@ export const BotFleetLiveEventSchema = z.object({
 });
 export type BotFleetLiveEvent = z.infer<typeof BotFleetLiveEventSchema>;
 
+const MAX_STEER_PROMPT_CHARS = 8000;
+
+const SteerEnqueueRequestSchema = z.object({
+  sessionId: z.string().min(1),
+  projectId: z.string().min(1).nullable().optional(),
+  id: z.string().min(1),
+  text: z.string().min(1).max(MAX_STEER_PROMPT_CHARS),
+});
+
+const SteerRemoveRequestSchema = z.object({
+  sessionId: z.string().min(1),
+  projectId: z.string().min(1).nullable().optional(),
+  id: z.string().min(1),
+});
+
 const SteerMutationResultSchema = z.object({
   queuedCount: z.number().optional(),
   removed: z.boolean().optional(),
 });
 
+const SSE_DATA_PREFIX_LEN = 5;
+
 function parseSseBlockLines(block: string, onEvent: (ev: BotFleetLiveEvent) => void): void {
   const dataLines = block
     .split(/\r?\n/)
     .filter((l) => l.startsWith("data:"))
-    .map((l) => l.slice(5).trimStart());
+    .map((l) => l.slice(SSE_DATA_PREFIX_LEN).trimStart());
   if (dataLines.length === 0) return;
   try {
     const parsed = BotFleetLiveEventSchema.parse(JSON.parse(dataLines.join("\n")));
@@ -208,15 +230,17 @@ export class BotFleetApiClient extends HarnessDaemonTransport {
     id: string;
     text: string;
   }): Promise<{ queuedCount: number }> {
-    const res = await this.fetchAuthedResponse("/api/v1/bot-fleet/steer", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) throw await parseBotFleetError(res);
-    const envelope = (await res.json()) as { data?: unknown };
-    const parsed = SteerMutationResultSchema.parse(envelope.data ?? {});
-    return { queuedCount: parsed.queuedCount ?? 1 };
+    const validated = SteerEnqueueRequestSchema.parse(payload);
+    const res = await this.requestValidated(
+      "/api/v1/bot-fleet/steer",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(validated),
+      },
+      SteerMutationResultSchema
+    );
+    return { queuedCount: res.queuedCount ?? 1 };
   }
 
   async removeSteer(payload: {
@@ -224,15 +248,42 @@ export class BotFleetApiClient extends HarnessDaemonTransport {
     projectId?: string | null;
     id: string;
   }): Promise<{ removed: boolean }> {
-    const res = await this.fetchAuthedResponse("/api/v1/bot-fleet/steer", {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) throw await parseBotFleetError(res);
-    const envelope = (await res.json()) as { data?: unknown };
-    const parsed = SteerMutationResultSchema.parse(envelope.data ?? {});
-    return { removed: Boolean(parsed.removed) };
+    const validated = SteerRemoveRequestSchema.parse(payload);
+    const res = await this.requestValidated(
+      "/api/v1/bot-fleet/steer",
+      {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(validated),
+      },
+      SteerMutationResultSchema
+    );
+    return { removed: Boolean(res.removed) };
+  }
+
+  cancelExecution(payload: {
+    sessionId: string;
+    projectId?: string | null;
+  }): Promise<BotFleetCancelResponse> {
+    const validated = BotFleetCancelRequestSchema.parse(payload);
+    return this.requestValidated(
+      "/api/v1/bot-fleet/cancel",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(validated),
+      },
+      BotFleetCancelResponseSchema
+    );
+  }
+
+  getSessionMetrics(sessionId: string): Promise<HarnessSessionMetricsResponse> {
+    const sid = encodeURIComponent(sessionId.trim());
+    return this.requestValidated(
+      `/api/v1/harness/session-metrics/${sid}`,
+      { method: "GET", headers: { Accept: "application/json" } },
+      HarnessSessionMetricsResponseSchema
+    );
   }
 }
 

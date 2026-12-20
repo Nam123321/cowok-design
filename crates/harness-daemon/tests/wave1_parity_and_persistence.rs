@@ -731,3 +731,190 @@ async fn workspace_tabs_and_chart_drafts_occ_and_cross_tenant_404() {
     .await;
     assert_eq!(db_put_st, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn session_scoped_canvas_tabs_and_flow_snapshot_isolation() {
+    let h = setup_harness();
+
+    // 1. Create a project and two project chat sessions + one standalone session
+    let (proj_st, _, proj_body) = send_req(
+        &h.router,
+        Method::POST,
+        "/api/v1/projects",
+        &[("x-cowok-session-token", &h.tok_alpha)],
+        Some(json!({
+            "slug": "session-canvas-isolation",
+            "name": "Session Canvas Isolation",
+            "product_brief": "Verify per-conversation tabs and DAG isolation"
+        })),
+    )
+    .await;
+    assert_eq!(proj_st, StatusCode::CREATED, "proj_body={proj_body}");
+    let project_id = proj_body["id"].as_str().expect("project id").to_string();
+
+    let (s1_st, _, s1_body) = send_req(
+        &h.router,
+        Method::POST,
+        &format!("/api/v1/projects/{project_id}/sessions"),
+        &[("x-cowok-session-token", &h.tok_alpha)],
+        Some(json!({ "title": "Session One", "entryKind": "fe-dag" })),
+    )
+    .await;
+    assert_eq!(s1_st, StatusCode::CREATED, "s1_body={s1_body}");
+    let sid1 = s1_body["id"].as_str().expect("sid1").to_string();
+
+    let (s2_st, _, s2_body) = send_req(
+        &h.router,
+        Method::POST,
+        &format!("/api/v1/projects/{project_id}/sessions"),
+        &[("x-cowok-session-token", &h.tok_alpha)],
+        Some(json!({ "title": "Session Two", "entryKind": "fe-dag" })),
+    )
+    .await;
+    assert_eq!(s2_st, StatusCode::CREATED, "s2_body={s2_body}");
+    let sid2 = s2_body["id"].as_str().expect("sid2").to_string();
+
+    let (st_standalone, _, standalone_body) = send_req(
+        &h.router,
+        Method::POST,
+        "/api/v1/chat-sessions/standalone",
+        &[("x-cowok-session-token", &h.tok_alpha)],
+        Some(json!({ "title": "Standalone Canvas Chat", "entryKind": "fe-dag" })),
+    )
+    .await;
+    assert_eq!(
+        st_standalone,
+        StatusCode::CREATED,
+        "standalone={standalone_body}"
+    );
+    let sid_standalone = standalone_body["id"]
+        .as_str()
+        .expect("sid_standalone")
+        .to_string();
+
+    // 2. Save workspace tabs strictly for sid1; sid2 stays clean empty without project fallback leakage
+    let (put1_st, _, put1_body) = send_req(
+        &h.router,
+        Method::PUT,
+        &format!("/api/v1/projects/{project_id}/workspace-tabs?sessionId={sid1}"),
+        &[("x-cowok-session-token", &h.tok_alpha)],
+        Some(json!({
+            "tabs": [
+                { "id": "tab-userflow", "title": "app-flow.html", "iconName": "globe", "format": "dag", "isClosable": true },
+                { "id": "tab-prd-s1", "title": "SPEC-S1.md", "iconName": "wiki", "format": "md", "isClosable": true }
+            ],
+            "activeTabId": "tab-prd-s1"
+        })),
+    )
+    .await;
+    assert_eq!(put1_st, StatusCode::OK, "put1_body={put1_body}");
+    assert_eq!(put1_body["activeTabId"], "tab-prd-s1");
+
+    let (get1_st, _, get1_body) = send_req(
+        &h.router,
+        Method::GET,
+        &format!("/api/v1/projects/{project_id}/workspace-tabs?sessionId={sid1}"),
+        &[("x-cowok-session-token", &h.tok_alpha)],
+        None,
+    )
+    .await;
+    assert_eq!(get1_st, StatusCode::OK);
+    assert_eq!(get1_body["tabs"].as_array().unwrap().len(), 2);
+    assert_eq!(get1_body["activeTabId"], "tab-prd-s1");
+
+    let (get2_st, _, get2_body) = send_req(
+        &h.router,
+        Method::GET,
+        &format!("/api/v1/projects/{project_id}/workspace-tabs?sessionId={sid2}"),
+        &[("x-cowok-session-token", &h.tok_alpha)],
+        None,
+    )
+    .await;
+    assert_eq!(get2_st, StatusCode::OK, "get2_body={get2_body}");
+    assert_eq!(get2_body["tabs"].as_array().unwrap().len(), 0);
+    assert_eq!(get2_body["revision"], 0);
+
+    // 3. Standalone session canvas tabs route + cross-tenant 404
+    let (sa_put_st, _, sa_put_body) = send_req(
+        &h.router,
+        Method::PUT,
+        &format!("/api/v1/chat-sessions/{sid_standalone}/canvas-tabs"),
+        &[("x-cowok-session-token", &h.tok_alpha)],
+        Some(json!({
+            "tabs": [{ "id": "tab-notes", "title": "NOTES.md", "iconName": "wiki", "format": "md", "isClosable": true }],
+            "activeTabId": "tab-notes"
+        })),
+    )
+    .await;
+    assert_eq!(sa_put_st, StatusCode::OK, "sa_put_body={sa_put_body}");
+
+    let (sa_get_st, _, sa_get_body) = send_req(
+        &h.router,
+        Method::GET,
+        &format!("/api/v1/chat-sessions/{sid_standalone}/canvas-tabs"),
+        &[("x-cowok-session-token", &h.tok_alpha)],
+        None,
+    )
+    .await;
+    assert_eq!(sa_get_st, StatusCode::OK);
+    assert_eq!(sa_get_body["tabs"].as_array().unwrap().len(), 1);
+    assert_eq!(sa_get_body["activeTabId"], "tab-notes");
+
+    let (sa_beta_st, _, _) = send_req(
+        &h.router,
+        Method::GET,
+        &format!("/api/v1/chat-sessions/{sid_standalone}/canvas-tabs"),
+        &[("x-cowok-session-token", &h.tok_beta)],
+        None,
+    )
+    .await;
+    assert_eq!(sa_beta_st, StatusCode::NOT_FOUND);
+
+    // 4. Deploy a DAG node into sid1 and confirm sid2 snapshot has 0 nodes
+    let (dep_st, _, dep_body) = send_req(
+        &h.router,
+        Method::POST,
+        &format!("/api/v1/projects/{project_id}/flow/deploy-draft"),
+        &[("x-cowok-session-token", &h.tok_alpha)],
+        Some(json!({
+            "draftId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+            "portalKey": "default",
+            "sessionId": sid1,
+            "expectedGraphVersion": 1,
+            "createdNodes": [{
+                "screenKey": "s1-dashboard",
+                "title": "Session 1 Dashboard",
+                "nodeType": "screen",
+                "routePath": "/s1-dashboard",
+                "posX": 120.0,
+                "posY": 80.0
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(dep_st, StatusCode::OK, "dep_body={dep_body}");
+    assert_eq!(dep_body["nodes"].as_array().unwrap().len(), 1);
+
+    let (snap1_st, _, snap1_body) = send_req(
+        &h.router,
+        Method::GET,
+        &format!("/api/v1/projects/{project_id}/flow/snapshot?portalKey=default&sessionId={sid1}"),
+        &[("x-cowok-session-token", &h.tok_alpha)],
+        None,
+    )
+    .await;
+    assert_eq!(snap1_st, StatusCode::OK);
+    assert_eq!(snap1_body["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(snap1_body["nodes"][0]["screenKey"], "s1-dashboard");
+
+    let (snap2_st, _, snap2_body) = send_req(
+        &h.router,
+        Method::GET,
+        &format!("/api/v1/projects/{project_id}/flow/snapshot?portalKey=default&sessionId={sid2}"),
+        &[("x-cowok-session-token", &h.tok_alpha)],
+        None,
+    )
+    .await;
+    assert_eq!(snap2_st, StatusCode::OK, "snap2_body={snap2_body}");
+    assert_eq!(snap2_body["nodes"].as_array().unwrap().len(), 0);
+}

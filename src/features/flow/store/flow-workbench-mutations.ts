@@ -39,6 +39,7 @@ export function ensurePinnedDraftSession(state: FlowWorkbenchState): string {
   saveSessionDraft({
     schema: "cowok-design.draft-session.v2",
     projectId: state.projectId,
+    sessionId: state.sessionId,
     portalKey,
     draftId: state.draftId,
     baseSnapshot: state.lastSyncedSnapshot,

@@ -39,6 +39,7 @@ const TimestampStringSchema = z
 export const CreateFlowNodeSchema = z.object({
   id: z.string().uuid().optional(),
   portalKey: z.string().trim().min(1).max(48).optional(),
+  sessionId: z.string().trim().min(1).max(128).optional(),
   portalId: z.string().min(1).max(64).default("default"),
   screenKey: z.string().trim().min(1, "screenKey is required").max(120),
   title: z.string().trim().min(1, "title is required").max(100),
@@ -126,6 +127,7 @@ export const BatchNodePositionItemSchema = z.object({
 
 export const BatchUpdateNodePositionsSchema = z.object({
   portalKey: z.string().trim().min(1).max(48).optional(),
+  sessionId: z.string().trim().min(1).max(128).optional(),
   positions: z.array(BatchNodePositionItemSchema).max(250),
 });
 export type BatchUpdateNodePositionsInput = z.input<typeof BatchUpdateNodePositionsSchema>;
@@ -151,6 +153,7 @@ export const CreateFlowTransitionSchema = z
   .object({
     id: z.string().uuid().optional(),
     portalKey: z.string().trim().min(1).max(48).optional(),
+    sessionId: z.string().trim().min(1).max(128).optional(),
     sourceNodeId: z.string().uuid("sourceNodeId must be a valid UUID"),
     targetNodeId: z.string().uuid("targetNodeId must be a valid UUID"),
     flowType: EdgeFlowTypeSchema.default("main"),
@@ -226,6 +229,7 @@ export type FlowGraphSnapshot = z.infer<typeof FlowGraphSnapshotSchema>;
 export const DeployDraftSchema = z.object({
   draftId: z.string().uuid("draftId must be a fixed UUIDv4 per draft session"),
   portalKey: z.string().trim().min(1).max(48).optional(),
+  sessionId: z.string().trim().min(1).max(128).optional(),
   expectedGraphVersion: z.number().int().min(1),
   createdNodes: z.array(CreateFlowNodeSchema).max(250).default([]),
   updatedNodes: z
@@ -392,6 +396,16 @@ export const IframeToHostMessageSchema = z.discriminatedUnion("type", [
     channelSecret: z.string().min(16).max(128).optional(),
     seq: z.number().int().nonnegative().optional(),
     screenId: z.string().min(1).max(128),
+  }),
+  z.object({
+    type: z.literal("PREVIEW_ZOOM_GESTURE"),
+    epoch: z.number().int().min(1),
+    bootSecretAck: z.string().min(16).max(128).optional(),
+    channelSecret: z.string().min(16).max(128).optional(),
+    seq: z.number().int().nonnegative().optional(),
+    kind: z.enum(["wheel", "gesturestart", "gesturechange", "gestureend"]),
+    deltaY: z.number().finite().min(-1000).max(1000).optional(),
+    scale: z.number().finite().min(0.05).max(20).optional(),
   }),
   z.object({
     type: z.literal("HEIGHT_CHANGED"),

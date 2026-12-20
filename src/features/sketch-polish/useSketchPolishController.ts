@@ -35,8 +35,10 @@ const STEERING_TARGET_FF_ID = "sec-header";
 
 export interface SketchPolishControllerParams {
   projectId?: string;
+  sessionId?: string;
   screenId?: string;
   portalKey?: string;
+  hasActiveScreen?: boolean;
   isReadOnly?: boolean;
   locale: "vi" | "en";
   hasExistingBrandTokens?: boolean;
@@ -44,6 +46,7 @@ export interface SketchPolishControllerParams {
 
 function applyHydratedPatchSnapshot(opts: {
   projectId?: string;
+  sessionId?: string;
   data: { patches: ReadonlyArray<{ astRevision: number; ffId: string; opKind: string; payloadJson: Record<string, unknown>; lockedRuleReceipt?: { applied: boolean } | null }>; htmlSnapshot: string };
   stageApplyHtmlRef: React.MutableRefObject<StageApplyHtmlFn | null>;
   pendingHydratedHtmlRef: React.MutableRefObject<string | null>;
@@ -64,20 +67,25 @@ function applyHydratedPatchSnapshot(opts: {
       opts.pendingHydratedHtmlRef.current = opts.data.htmlSnapshot;
     }
     if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("cowok:chat-preview-html", { detail: { projectId: opts.projectId, html: opts.data.htmlSnapshot } }));
+      window.dispatchEvent(new CustomEvent("cowok:chat-preview-html", { detail: { projectId: opts.projectId, sessionId: opts.sessionId, html: opts.data.htmlSnapshot } }));
     }
+  } else {
+    opts.pendingHydratedHtmlRef.current = null;
   }
 }
 
 function useSketchPolishHydration(opts: {
   isValidProject: boolean;
   projectId?: string;
+  sessionId?: string;
   screenId: string;
   portalKey?: string;
+  hasActiveScreen?: boolean;
   stageApplyHtmlRef: React.MutableRefObject<StageApplyHtmlFn | null>;
   pendingHydratedHtmlRef: React.MutableRefObject<string | null>;
   setCanUndo: (v: boolean) => void;
   setActiveChipId: (v: SteeringChipId | null) => void;
+  setOklchWarning: (v: string | null) => void;
   setLockedRuleReceipt: (v: LockedRuleChangeReceipt | null) => void;
   setPendingLockedPatch: (v: PendingLockedPatchDescriptor | null) => void;
   setClarifySession: (v: ClarifySessionData | null) => void;
@@ -86,22 +94,33 @@ function useSketchPolishHydration(opts: {
   setSyncError: (v: string | null) => void;
 }) {
   const {
-    isValidProject, projectId, screenId, portalKey, stageApplyHtmlRef, pendingHydratedHtmlRef,
-    setCanUndo, setActiveChipId, setLockedRuleReceipt, setPendingLockedPatch,
+    isValidProject, projectId, sessionId, screenId, portalKey, hasActiveScreen = true, stageApplyHtmlRef, pendingHydratedHtmlRef,
+    setCanUndo, setActiveChipId, setOklchWarning, setLockedRuleReceipt, setPendingLockedPatch,
     setClarifySession, setGoalPrompt, setClarifyLocale, setSyncError,
   } = opts;
+  const scopeKey = `${projectId ?? ""}::${sessionId ?? ""}::${portalKey ?? ""}`;
+  const prevScopeRef = useRef<string>(scopeKey);
   useEffect(() => {
+    const scopeChanged = prevScopeRef.current !== scopeKey;
+    prevScopeRef.current = scopeKey;
+    setCanUndo(false);
+    setSyncError(null);
     setActiveChipId(null);
     setLockedRuleReceipt(null);
     setPendingLockedPatch(null);
     pendingHydratedHtmlRef.current = null;
-    if (!isValidProject || !projectId || typeof fetch !== "function") return;
+    if (scopeChanged || hasActiveScreen === false) {
+      setOklchWarning(null);
+      setClarifySession(null);
+      setGoalPrompt("");
+    }
+    if (!isValidProject || !projectId || typeof fetch !== "function" || hasActiveScreen === false) return;
     let cancelled = false;
     void Promise.allSettled([hydrateScreenOccHistory(projectId, screenId, portalKey), getClarifySession(projectId)]).then(
       ([patchRes, clarifyRes]) => {
         if (cancelled) return;
         if (patchRes.status === "fulfilled") {
-          applyHydratedPatchSnapshot({ projectId, data: patchRes.value.data, stageApplyHtmlRef, pendingHydratedHtmlRef, setCanUndo, setActiveChipId });
+          applyHydratedPatchSnapshot({ projectId, sessionId, data: patchRes.value.data, stageApplyHtmlRef, pendingHydratedHtmlRef, setCanUndo, setActiveChipId });
         } else {
           setSyncError(patchRes.reason instanceof Error ? patchRes.reason.message : "patch_hydrate_failed");
         }
@@ -114,7 +133,7 @@ function useSketchPolishHydration(opts: {
       }
     );
     return () => { cancelled = true; };
-  }, [isValidProject, pendingHydratedHtmlRef, portalKey, projectId, screenId, setActiveChipId, setCanUndo, setClarifyLocale, setClarifySession, setGoalPrompt, setLockedRuleReceipt, setPendingLockedPatch, setSyncError, stageApplyHtmlRef]);
+  }, [hasActiveScreen, isValidProject, pendingHydratedHtmlRef, portalKey, projectId, scopeKey, screenId, sessionId, setActiveChipId, setCanUndo, setClarifyLocale, setClarifySession, setGoalPrompt, setLockedRuleReceipt, setOklchWarning, setPendingLockedPatch, setSyncError, stageApplyHtmlRef]);
 }
 
 function useChipPatchAction(opts: {
@@ -246,7 +265,7 @@ function useConfirmLockedOverrideAction(opts: {
 }
 
 export function useSketchPolishController(params: SketchPolishControllerParams) {
-  const { projectId, screenId = "default", portalKey, isReadOnly = false, locale, hasExistingBrandTokens = false } = params;
+  const { projectId, sessionId, screenId = "default", portalKey, hasActiveScreen = true, isReadOnly = false, locale, hasExistingBrandTokens = false } = params;
   const isOverviewOrReadOnly = isReadOnly || portalKey?.trim().toLowerCase() === "all";
   const isValidProject = Boolean(projectId && UUID_RE.test(projectId));
   const [cognitivePhase, setCognitivePhase] = useState<CognitivePhase>(hasExistingBrandTokens ? "polish" : "sketch");
@@ -265,9 +284,9 @@ export function useSketchPolishController(params: SketchPolishControllerParams) 
   const [syncError, setSyncError] = useState<string | null>(null);
 
   const taste = useStyleTasteState();
-  const { stageSkinSwapRef, stageApplyHtmlRef, pendingHydratedHtmlRef, onRegisterStageSkinSwap, onRegisterStageApplyHtml } = useStageBridgeRegistrations(stageSkin, projectId);
+  const { stageSkinSwapRef, stageApplyHtmlRef, pendingHydratedHtmlRef, onRegisterStageSkinSwap, onRegisterStageApplyHtml } = useStageBridgeRegistrations(stageSkin, projectId, sessionId);
   useSketchThemeSync(stageSkin, stageSkinSwapRef);
-  useSketchPolishHydration({ isValidProject, projectId, screenId, portalKey, stageApplyHtmlRef, pendingHydratedHtmlRef, setCanUndo, setActiveChipId, setLockedRuleReceipt, setPendingLockedPatch, setClarifySession, setGoalPrompt, setClarifyLocale, setSyncError });
+  useSketchPolishHydration({ isValidProject, projectId, sessionId, screenId, portalKey, hasActiveScreen, stageApplyHtmlRef, pendingHydratedHtmlRef, setCanUndo, setActiveChipId, setOklchWarning, setLockedRuleReceipt, setPendingLockedPatch, setClarifySession, setGoalPrompt, setClarifyLocale, setSyncError });
   const executeChipPatch = useChipPatchAction({ isValidProject: isValidProject && !isOverviewOrReadOnly, projectId, screenId, portalKey, stageApplyHtmlRef, setActiveChipId, setIsApplying, setCanUndo, setOklchWarning, setLockedRuleReceipt, setPendingLockedPatch });
   const rawUndo = useUndoPatchAction({ isValidProject: isValidProject && !isOverviewOrReadOnly, projectId, screenId, portalKey, stageApplyHtmlRef, setActiveChipId, setIsApplying });
   const rawChangeSkin = useSkinSwapAction(stageSkinSwapRef, setStageSkin, setOklchWarning, setLastSwapMs);

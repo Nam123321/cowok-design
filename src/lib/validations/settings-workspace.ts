@@ -1,23 +1,18 @@
-// @story 16.6
-// @implements AC-01, AC-02, AC-05 (Production Settings Workspace Zod Contracts & Tab Normalization)
+// @story 16.6, 18.4
+// @implements Unified 7-Tab Settings Shell with Horizontal Sub-Tabs & Legacy Deep-Link Compatibility
 import { z } from "zod";
 
 export const SETTINGS_STUDIO_TABS = [
-  "agents",
   "general",
-  "appearance",
-  "performance",
-  "automations",
+  "ai",
+  "extensions",
 ] as const;
 
 export const SETTINGS_APPLICATION_TABS = [
-  "account",
-  "mcp",
+  "observability",
   "privacy",
-  "usage",
   "license",
   "support",
-  "updates",
 ] as const;
 
 export const SettingsTabIdSchema = z.enum([
@@ -25,7 +20,54 @@ export const SettingsTabIdSchema = z.enum([
   ...SETTINGS_APPLICATION_TABS,
 ]);
 export type SettingsTabId = z.infer<typeof SettingsTabIdSchema>;
-export type LegacySettingsTabId = SettingsTabId | "models";
+
+export const SETTINGS_SUBTABS_BY_TAB = {
+  general: ["general", "appearance", "account"],
+  ai: ["agents", "quota", "performance"],
+  extensions: ["plugins", "mcp", "automations", "lessons"],
+  observability: ["overview", "session"],
+  privacy: [],
+  license: ["license", "updates"],
+  support: ["submit", "history"],
+} as const;
+
+export type GeneralSubTabId = (typeof SETTINGS_SUBTABS_BY_TAB.general)[number];
+export type AiSubTabId = (typeof SETTINGS_SUBTABS_BY_TAB.ai)[number];
+export type ExtensionsSubTabId = (typeof SETTINGS_SUBTABS_BY_TAB.extensions)[number];
+export type ObservabilitySubTabId = (typeof SETTINGS_SUBTABS_BY_TAB.observability)[number];
+export type LicenseSubTabId = (typeof SETTINGS_SUBTABS_BY_TAB.license)[number];
+export type SupportSubTabId = (typeof SETTINGS_SUBTABS_BY_TAB.support)[number];
+
+export type SettingsSubTabId =
+  | GeneralSubTabId
+  | AiSubTabId
+  | ExtensionsSubTabId
+  | ObservabilitySubTabId
+  | LicenseSubTabId
+  | SupportSubTabId;
+
+export type LegacySettingsTabId =
+  | SettingsTabId
+  | "models"
+  | "agents"
+  | "appearance"
+  | "account"
+  | "quota"
+  | "usage"
+  | "performance"
+  | "plugins"
+  | "mcp"
+  | "automations"
+  | "cron"
+  | "lessons"
+  | "learn"
+  | "telemetry"
+  | "updates";
+
+export interface ResolvedSettingsRoute {
+  tab: SettingsTabId;
+  subTab: SettingsSubTabId | null;
+}
 
 export const UiDensitySchema = z.enum(["compact", "comfortable"]);
 export type UiDensity = z.infer<typeof UiDensitySchema>;
@@ -39,7 +81,12 @@ export const QC_CONCURRENCY_DEFAULT = 2;
 
 export const PerformancePrefsSchema = z.object({
   autoContextSlice: z.boolean().default(true),
-  qcConcurrencyLimit: z.number().int().min(QC_CONCURRENCY_MIN).max(QC_CONCURRENCY_MAX).default(QC_CONCURRENCY_DEFAULT),
+  qcConcurrencyLimit: z
+    .number()
+    .int()
+    .min(QC_CONCURRENCY_MIN)
+    .max(QC_CONCURRENCY_MAX)
+    .default(QC_CONCURRENCY_DEFAULT),
   reduceMotion: z.boolean().default(false),
   hardwareAcceleration: z.boolean().default(true),
 });
@@ -61,11 +108,60 @@ export const DEFAULT_PERFORMANCE_PREFS: PerformancePrefs = {
   hardwareAcceleration: true,
 };
 
-/** Maps legacy tab identifiers ("models" -> "agents") and unknown values safely to "agents". */
+const LEGACY_TAB_MAP: Record<string, ResolvedSettingsRoute> = {
+  general: { tab: "general", subTab: "general" },
+  appearance: { tab: "general", subTab: "appearance" },
+  account: { tab: "general", subTab: "account" },
+  ai: { tab: "ai", subTab: "agents" },
+  agents: { tab: "ai", subTab: "agents" },
+  models: { tab: "ai", subTab: "agents" },
+  quota: { tab: "ai", subTab: "quota" },
+  usage: { tab: "ai", subTab: "quota" },
+  performance: { tab: "ai", subTab: "performance" },
+  extensions: { tab: "extensions", subTab: "plugins" },
+  plugins: { tab: "extensions", subTab: "plugins" },
+  learn: { tab: "extensions", subTab: "plugins" },
+  mcp: { tab: "extensions", subTab: "mcp" },
+  automations: { tab: "extensions", subTab: "automations" },
+  cron: { tab: "extensions", subTab: "automations" },
+  lessons: { tab: "extensions", subTab: "lessons" },
+  observability: { tab: "observability", subTab: "overview" },
+  telemetry: { tab: "observability", subTab: "overview" },
+  privacy: { tab: "privacy", subTab: null },
+  license: { tab: "license", subTab: "license" },
+  updates: { tab: "license", subTab: "updates" },
+  support: { tab: "support", subTab: "submit" },
+};
+
+export function getDefaultSubTab(tab: SettingsTabId): SettingsSubTabId | null {
+  const list = SETTINGS_SUBTABS_BY_TAB[tab];
+  return list.length > 0 ? (list[0] as SettingsSubTabId) : null;
+}
+
+export function isValidSubTabForTab(
+  tab: SettingsTabId,
+  candidate?: string | null
+): candidate is SettingsSubTabId {
+  if (!candidate) return false;
+  const list: readonly string[] = SETTINGS_SUBTABS_BY_TAB[tab];
+  return list.includes(candidate.trim().toLowerCase());
+}
+
+/** Resolves any canonical or legacy tab + optional sub-tab into a valid 7-tab route. */
+export function resolveSettingsRoute(
+  rawTab?: string | null,
+  rawSub?: string | null
+): ResolvedSettingsRoute {
+  const key = (rawTab || "").trim().toLowerCase();
+  const base = LEGACY_TAB_MAP[key] ?? { tab: "general" as SettingsTabId, subTab: "general" as SettingsSubTabId };
+  const subKey = (rawSub || "").trim().toLowerCase();
+  if (subKey && isValidSubTabForTab(base.tab, subKey)) {
+    return { tab: base.tab, subTab: subKey as SettingsSubTabId };
+  }
+  return base;
+}
+
+/** Maps legacy tab identifiers and unknown values safely to one of the 7 canonical top-level tabs. */
 export function normalizeSettingsTab(raw?: string | null): SettingsTabId {
-  if (!raw) return "agents";
-  const normalized = raw.trim().toLowerCase();
-  if (normalized === "models") return "agents";
-  const parsed = SettingsTabIdSchema.safeParse(normalized);
-  return parsed.success ? parsed.data : "agents";
+  return resolveSettingsRoute(raw).tab;
 }

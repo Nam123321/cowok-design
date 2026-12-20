@@ -165,6 +165,7 @@ export const GET = guardedRoute(
     }
     const canonical = new URLSearchParams({ projectId: parsedQuery.data.projectId });
     if (parsedQuery.data.portalKey) canonical.set("portalKey", parsedQuery.data.portalKey);
+    if (parsedQuery.data.sessionId) canonical.set("sessionId", parsedQuery.data.sessionId);
     if (parsedQuery.data.flowTier) canonical.set("flowTier", parsedQuery.data.flowTier);
     const daemonResp = await forwardToDaemonFlow({
       method: "GET",

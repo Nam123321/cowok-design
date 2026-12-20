@@ -4,12 +4,19 @@ import React, { useState } from "react";
 import { BrandIcon } from "../../components/ui/BrandIcon";
 import { CowokSelect } from "../../components/ui/CowokSelect";
 import { useTranslation } from "../../hooks/useTranslation";
+import type {
+  AiSubTabId,
+  ExtensionsSubTabId,
+  GeneralSubTabId,
+  PerformancePrefs,
+  SettingsSubTabId,
+  SettingsTabId,
+  UiDensity,
+  VerifiedLicenseSummary,
+} from "../../lib/validations/settings-workspace";
 import {
   QC_CONCURRENCY_MAX,
   QC_CONCURRENCY_MIN,
-  type PerformancePrefs,
-  type SettingsTabId,
-  type UiDensity,
 } from "../../lib/validations/settings-workspace";
 import {
   loadPersistedSettings,
@@ -22,12 +29,15 @@ import {
   SUPPORTED_LOCALES,
   THEME_OPTIONS,
 } from "../workbench/components/SettingsGeneralModelsPane";
-import { SettingsMcpAutomationsPane } from "../workbench/components/SettingsMcpAutomationsPane";
 import type { ThemeMode } from "../workbench/components/WorkbenchTopNav";
 import type { useSettingsDialogState } from "../workbench/hooks/useSettingsModalState";
+import { AccountSettingsPane } from "./AccountSettingsPane";
+import { SettingsExtensionsPane } from "./SettingsExtensionsPane";
+import { UsageApplicationTab } from "./SettingsUsageLicensePanes";
 
 export interface SettingsStudioPanesProps {
-  activeTab: "agents" | "general" | "appearance" | "performance" | "automations";
+  activeTab: "general" | "ai" | "extensions";
+  activeSubTab: SettingsSubTabId | null;
   projectId: string;
   currentTheme: ThemeMode;
   onThemeChange: (theme: ThemeMode) => void;
@@ -44,7 +54,9 @@ export interface SettingsStudioPanesProps {
   defaultExportFormat?: DefaultExportFormat;
   onDefaultExportFormatChange?: (format: DefaultExportFormat) => void;
   dialogState: ReturnType<typeof useSettingsDialogState>;
-  onSelectTab: (tab: SettingsTabId) => void;
+  onSelectTab: (tab: SettingsTabId, subTab?: SettingsSubTabId | null) => void;
+  onVerifiedLicenseChange: (summary: VerifiedLicenseSummary | null) => void;
+  initialLearnFilter?: "ALL" | "PROPOSED" | "ACCEPTED" | "REJECTED";
 }
 
 const WEIGHT_SEMIBOLD = 600;
@@ -312,28 +324,44 @@ const PerformanceStudioTab: React.FC<{ prefs: PerformancePrefs; onChange: (n: Pe
 );
 
 export const SettingsStudioPanes: React.FC<SettingsStudioPanesProps> = (p) => {
-  switch (p.activeTab) {
-    case "agents":
-      return <AgentsStudioTab dialogState={p.dialogState} onSelectTab={p.onSelectTab} />;
-    case "general":
+  if (p.activeTab === "general") {
+    const sub = (p.activeSubTab || "general") as GeneralSubTabId;
+    if (sub === "appearance") return <AppearanceStudioTab {...p} />;
+    if (sub === "account") {
+      return <AccountSettingsPane onClearLicense={() => p.onVerifiedLicenseChange(null)} />;
+    }
+    return (
+      <GeneralStudioTab
+        currentLocale={p.currentLocale}
+        onLocaleChange={p.onLocaleChange}
+        projectId={p.projectId}
+        reasoningEffort={p.reasoningEffort}
+        onReasoningEffortChange={p.onReasoningEffortChange}
+      />
+    );
+  }
+  if (p.activeTab === "ai") {
+    const sub = (p.activeSubTab || "agents") as AiSubTabId;
+    if (sub === "quota") {
       return (
-        <GeneralStudioTab
-          currentLocale={p.currentLocale}
-          onLocaleChange={p.onLocaleChange}
+        <UsageApplicationTab
           projectId={p.projectId}
-          reasoningEffort={p.reasoningEffort}
-          onReasoningEffortChange={p.onReasoningEffortChange}
+          locale={p.currentLocale}
+          onOpenObservability={() => p.onSelectTab("observability", "overview")}
         />
       );
-    case "appearance":
-      return <AppearanceStudioTab {...p} />;
-    case "performance":
+    }
+    if (sub === "performance") {
       return <PerformanceStudioTab prefs={p.performancePrefs} onChange={p.onPerformancePrefsChange} />;
-    case "automations":
-      return (
-        <div data-testid="settings-pane-automations" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-          <SettingsMcpAutomationsPane selectedTab="automations" projectId={p.projectId} />
-        </div>
-      );
+    }
+    return <AgentsStudioTab dialogState={p.dialogState} onSelectTab={p.onSelectTab} />;
   }
+  const extSub = (p.activeSubTab || "plugins") as ExtensionsSubTabId;
+  return (
+    <SettingsExtensionsPane
+      projectId={p.projectId}
+      activeSubTab={extSub}
+      initialLearnFilter={p.initialLearnFilter}
+    />
+  );
 };

@@ -29,8 +29,9 @@ use crate::routes::cloud_admin_auth::{
 use crate::routes::orchestrator::shared_write_actor_for_pool;
 use crate::routes::DaemonAppState;
 use crate::support_edge::{
-    get_telemetry_preferences_for_tenant_with_env, get_telemetry_preferences_with_env,
-    scrub_zero_pii, TelemetryEnvOverride,
+    enqueue_telemetry_event_for_tenant, get_telemetry_preferences_for_tenant_with_env,
+    get_telemetry_preferences_with_env, scrub_zero_pii, EnqueueTelemetryInput,
+    EnqueueTelemetryResult, TelemetryEnvOverride,
 };
 
 const MAX_HEARTBEAT_BODY_BYTES: usize = 64 * 1024;
@@ -172,6 +173,44 @@ pub struct ExecutiveTimeSeriesPointDto {
     pub ai_turns: i64,
     pub active_minutes: f64,
     pub error_rate_pct: f64,
+    pub suppressed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TtftHistogramBucketDto {
+    pub le_ms: i64,
+    pub label: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TtftPercentilesDto {
+    pub sample_count: usize,
+    pub p50_ms: i64,
+    pub p95_ms: i64,
+    pub p99_ms: i64,
+    pub buckets: Vec<TtftHistogramBucketDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct QuantizedTelemetryBands {
+    pub token_bucket: String,
+    pub latency_band: String,
+    pub cache_hit_decile: String,
+    pub error_band: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct H24DifferencingGuardResult {
+    pub suppressed: bool,
+    pub k_anonymity_violation_count: usize,
+    pub adjusted_h24_total: usize,
+    pub adjusted_cohorts: Vec<(String, usize)>,
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -206,6 +245,8 @@ pub struct UserLifecycleDto {
     pub retention_d7_pct: f64,
     pub retention_d30_pct: f64,
     pub plan_breakdown: Vec<PlanBreakdownItemDto>,
+    pub suppressed: bool,
+    pub k_anonymity_violation_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -221,6 +262,7 @@ pub struct ActivitySummaryDto {
     pub crash_free_session_pct: f64,
     pub error_rate_pct: f64,
     pub p95_latency_ms: i64,
+    pub ttft_percentiles: TtftPercentilesDto,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -230,6 +272,7 @@ pub struct SuperAdminExecutiveAnalyticsDto {
     pub granularity: String,
     pub k_anonymity_min: usize,
     pub suppressed_below_k_count: usize,
+    pub k_anonymity_violation_count: usize,
     pub user_lifecycle: UserLifecycleDto,
     pub activity_summary: ActivitySummaryDto,
     pub time_series: Vec<ExecutiveTimeSeriesPointDto>,
@@ -1011,12 +1054,12 @@ impl LifecycleCollector {
     }
 }
 
-fn compute_retention_pct(
+fn compute_retention_with_cohort(
     collector: &LifecycleCollector,
     lag_days: i64,
     retention_since_ms: i64,
     now_ms: i64,
-) -> f64 {
+) -> (f64, usize) {
     let today_day = now_ms.div_euclid(MS_PER_DAY);
     let min_cohort_day = retention_since_ms.div_euclid(MS_PER_DAY);
     let mut eligible = 0usize;
@@ -1034,7 +1077,7 @@ fn compute_retention_pct(
             }
         }
     }
-    safe_pct(retained, eligible)
+    (safe_pct(retained, eligible), eligible)
 }
 
 fn build_user_lifecycle(
@@ -1082,13 +1125,24 @@ fn build_user_lifecycle(
             }
         })
         .sum();
-    let _ = plan_total;
-    let plan_breakdown = PLAN_TIERS
+    let any_plan_suppressed = PLAN_TIERS.iter().any(|tier| {
+        let cnt = *plan_counts.get(*tier).unwrap_or(&0);
+        cnt > 0 && cnt < K_ANONYMITY_MIN
+    });
+    let plan_residual = plan_total.saturating_sub(disclosed_plan_total);
+    let plan_residual_below_k = plan_residual > 0 && plan_residual < K_ANONYMITY_MIN;
+    let lifecycle_suppressed = any_plan_suppressed || plan_residual_below_k;
+    let plan_breakdown: Vec<PlanBreakdownItemDto> = PLAN_TIERS
         .iter()
         .filter_map(|tier| {
             let cnt = *plan_counts.get(*tier).unwrap_or(&0);
             if cnt > 0 && cnt < K_ANONYMITY_MIN {
                 // Suppress small plan cohorts (1..K_ANONYMITY_MIN) to enforce k-anonymity >= 5.
+                return None;
+            }
+            if lifecycle_suppressed && cnt == 0 {
+                // Avoid disclosing zero-count plan tiers when another tier was suppressed,
+                // preventing single-tier residual attribution.
                 return None;
             }
             Some(PlanBreakdownItemDto {
@@ -1098,9 +1152,38 @@ fn build_user_lifecycle(
             })
         })
         .collect();
+    let k_anonymity_violation_count = plan_breakdown
+        .iter()
+        .filter(|b| b.users_count > 0 && b.users_count < K_ANONYMITY_MIN)
+        .count();
     let dau = collector.dau_set.len();
     let wau = collector.wau_set.len();
     let mau = collector.mau_set.len();
+    let (raw_d1_pct, d1_eligible) =
+        compute_retention_with_cohort(collector, 1, retention_since_ms, now_ms);
+    let (raw_d7_pct, d7_eligible) =
+        compute_retention_with_cohort(collector, 7, retention_since_ms, now_ms);
+    let (raw_d30_pct, d30_eligible) =
+        compute_retention_with_cohort(collector, 30, retention_since_ms, now_ms);
+    let mut retention_suppressed = false;
+    let retention_d1_pct = if d1_eligible > 0 && d1_eligible < K_ANONYMITY_MIN {
+        retention_suppressed = true;
+        0.0
+    } else {
+        raw_d1_pct
+    };
+    let retention_d7_pct = if d7_eligible > 0 && d7_eligible < K_ANONYMITY_MIN {
+        retention_suppressed = true;
+        0.0
+    } else {
+        raw_d7_pct
+    };
+    let retention_d30_pct = if d30_eligible > 0 && d30_eligible < K_ANONYMITY_MIN {
+        retention_suppressed = true;
+        0.0
+    } else {
+        raw_d30_pct
+    };
     UserLifecycleDto {
         total_installed_devices,
         new_installs_window,
@@ -1110,11 +1193,286 @@ fn build_user_lifecycle(
         wau,
         mau,
         stickiness_pct: safe_pct(dau, mau),
-        retention_d1_pct: compute_retention_pct(collector, 1, retention_since_ms, now_ms),
-        retention_d7_pct: compute_retention_pct(collector, 7, retention_since_ms, now_ms),
-        retention_d30_pct: compute_retention_pct(collector, 30, retention_since_ms, now_ms),
+        retention_d1_pct,
+        retention_d7_pct,
+        retention_d30_pct,
         plan_breakdown,
+        suppressed: lifecycle_suppressed || retention_suppressed,
+        k_anonymity_violation_count,
     }
+}
+
+/// Hardens a `UserLifecycleDto` strictly against `k < 5` exposure and residual differencing
+/// across scalar lifecycle fields, derived ratios (`stickiness_pct`, `retention_d*_pct`),
+/// and plan cohorts.
+pub fn suppress_user_lifecycle_below_k(lifecycle: &mut UserLifecycleDto) -> usize {
+    let mut suppressed = lifecycle.suppressed;
+    let dau_below_k = lifecycle.dau > 0 && lifecycle.dau < K_ANONYMITY_MIN;
+    let mau_below_k = lifecycle.mau > 0 && lifecycle.mau < K_ANONYMITY_MIN;
+    let total_below_k = lifecycle.total_installed_devices > 0
+        && lifecycle.total_installed_devices < K_ANONYMITY_MIN;
+
+    for field in [
+        &mut lifecycle.total_installed_devices,
+        &mut lifecycle.new_installs_window,
+        &mut lifecycle.logged_in_users,
+        &mut lifecycle.licensed_users,
+        &mut lifecycle.dau,
+        &mut lifecycle.wau,
+        &mut lifecycle.mau,
+    ] {
+        if *field > 0 && *field < K_ANONYMITY_MIN {
+            *field = 0;
+            suppressed = true;
+        }
+    }
+
+    if dau_below_k || mau_below_k || lifecycle.dau == 0 || lifecycle.mau == 0 {
+        if lifecycle.stickiness_pct != 0.0 || dau_below_k || mau_below_k {
+            lifecycle.stickiness_pct = 0.0;
+            if dau_below_k || mau_below_k {
+                suppressed = true;
+            }
+        }
+    }
+
+    if total_below_k || lifecycle.total_installed_devices == 0 {
+        if lifecycle.retention_d1_pct != 0.0
+            || lifecycle.retention_d7_pct != 0.0
+            || lifecycle.retention_d30_pct != 0.0
+        {
+            lifecycle.retention_d1_pct = 0.0;
+            lifecycle.retention_d7_pct = 0.0;
+            lifecycle.retention_d30_pct = 0.0;
+            if total_below_k {
+                suppressed = true;
+            }
+        }
+    }
+
+    let before_len = lifecycle.plan_breakdown.len();
+    lifecycle
+        .plan_breakdown
+        .retain(|b| b.users_count >= K_ANONYMITY_MIN);
+    if lifecycle.plan_breakdown.len() < before_len {
+        suppressed = true;
+    }
+    let plan_sum: usize = lifecycle.plan_breakdown.iter().map(|b| b.users_count).sum();
+    let residual = lifecycle.total_installed_devices.abs_diff(plan_sum);
+    if plan_sum > 0 && residual > 0 && residual < K_ANONYMITY_MIN {
+        lifecycle.plan_breakdown.clear();
+        suppressed = true;
+    }
+    lifecycle.suppressed = suppressed;
+    let scalar_violations = [
+        lifecycle.total_installed_devices,
+        lifecycle.new_installs_window,
+        lifecycle.logged_in_users,
+        lifecycle.licensed_users,
+        lifecycle.dau,
+        lifecycle.wau,
+        lifecycle.mau,
+    ]
+    .into_iter()
+    .filter(|&v| v > 0 && v < K_ANONYMITY_MIN)
+    .count();
+    let plan_violations = lifecycle
+        .plan_breakdown
+        .iter()
+        .filter(|b| b.users_count > 0 && b.users_count < K_ANONYMITY_MIN)
+        .count();
+    lifecycle.k_anonymity_violation_count = scalar_violations + plan_violations;
+    lifecycle.k_anonymity_violation_count
+}
+
+/// Guards H24 rolling-window totals against overlapping-cohort differencing attacks where
+/// `abs(h24_total - overlapping_cohort_sum)` leaves a residual `< K_ANONYMITY_MIN` (5).
+pub fn guard_h24_rolling_window_differencing(
+    h24_total: usize,
+    overlapping_cohorts: &[(&str, usize)],
+) -> H24DifferencingGuardResult {
+    let mut suppressed = false;
+    let mut adjusted_cohorts: Vec<(String, usize)> = overlapping_cohorts
+        .iter()
+        .map(|(label, cnt)| {
+            if *cnt > 0 && *cnt < K_ANONYMITY_MIN {
+                suppressed = true;
+                ((*label).to_string(), 0)
+            } else {
+                ((*label).to_string(), *cnt)
+            }
+        })
+        .collect();
+
+    let mut adjusted_h24_total = if h24_total > 0 && h24_total < K_ANONYMITY_MIN {
+        suppressed = true;
+        0
+    } else {
+        h24_total
+    };
+
+    let cohort_sum: usize = adjusted_cohorts.iter().map(|(_, c)| *c).sum();
+    let residual = adjusted_h24_total.abs_diff(cohort_sum);
+    let mut reason = if suppressed {
+        Some("cohort_below_k_anonymity".to_string())
+    } else {
+        None
+    };
+
+    if residual > 0 && residual < K_ANONYMITY_MIN && (adjusted_h24_total > 0 || cohort_sum > 0) {
+        suppressed = true;
+        adjusted_h24_total = 0;
+        for (_, cnt) in &mut adjusted_cohorts {
+            *cnt = 0;
+        }
+        reason = Some("h24_rolling_window_differencing_residual_below_k".to_string());
+    }
+
+    let k_anonymity_violation_count =
+        usize::from(adjusted_h24_total > 0 && adjusted_h24_total < K_ANONYMITY_MIN)
+            + adjusted_cohorts
+                .iter()
+                .filter(|(_, c)| *c > 0 && *c < K_ANONYMITY_MIN)
+                .count();
+
+    H24DifferencingGuardResult {
+        suppressed,
+        k_anonymity_violation_count,
+        adjusted_h24_total,
+        adjusted_cohorts,
+        reason,
+    }
+}
+
+/// Quantizes raw telemetry counters into coarse Zero-PII enum bands for `TelemetryOutbox`.
+pub fn quantize_telemetry_band(
+    tokens_total: i64,
+    latency_ms: i64,
+    cache_hit_ratio: Option<f64>,
+    error_count: i64,
+) -> QuantizedTelemetryBands {
+    let token_bucket = match tokens_total {
+        t if t <= 0 => "0",
+        1..=1_000 => "1_1k",
+        1_001..=8_000 => "1k_8k",
+        8_001..=32_000 => "8k_32k",
+        32_001..=128_000 => "32k_128k",
+        _ => "128k_plus",
+    };
+    let latency_band = match latency_ms {
+        l if l < 100 => "lt_100ms",
+        100..=500 => "100_500ms",
+        501..=2_000 => "500_2000ms",
+        2_001..=10_000 => "2000_10000ms",
+        _ => "gt_10000ms",
+    };
+    let cache_hit_decile = match cache_hit_ratio {
+        Some(r) if r.is_finite() => {
+            let clamped = r.clamp(0.0, 1.0);
+            let decile = ((clamped * 10.0).floor() as usize).min(9);
+            match decile {
+                0 => "d0_0_9",
+                1 => "d1_10_19",
+                2 => "d2_20_29",
+                3 => "d3_30_39",
+                4 => "d4_40_49",
+                5 => "d5_50_59",
+                6 => "d6_60_69",
+                7 => "d7_70_79",
+                8 => "d8_80_89",
+                _ => "d9_90_100",
+            }
+        }
+        _ => "unmeasured",
+    };
+    let error_band = match error_count {
+        e if e <= 0 => "none",
+        1 => "single",
+        2..=5 => "low_2_5",
+        _ => "high_gt5",
+    };
+    QuantizedTelemetryBands {
+        token_bucket: token_bucket.to_string(),
+        latency_band: latency_band.to_string(),
+        cache_hit_decile: cache_hit_decile.to_string(),
+        error_band: error_band.to_string(),
+    }
+}
+
+/// Sanitizes an arbitrary telemetry payload into strictly quantized enum bands, stripping
+/// all raw prompts, workspace paths, session IDs, and project identifiers.
+pub fn sanitize_telemetry_outbox_payload(event_name: &str, raw_payload: &Value) -> Value {
+    let tokens_in = raw_payload
+        .get("tokensIn")
+        .or_else(|| raw_payload.get("tokenIn"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let tokens_out = raw_payload
+        .get("tokensOut")
+        .or_else(|| raw_payload.get("tokenOut"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let total_tokens = raw_payload
+        .get("totalTokens")
+        .and_then(Value::as_i64)
+        .unwrap_or_else(|| tokens_in.saturating_add(tokens_out));
+    let latency_ms = raw_payload
+        .get("latencyMs")
+        .or_else(|| raw_payload.get("ttftMs"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let cache_hit_ratio = raw_payload.get("cacheHitRatio").and_then(Value::as_f64);
+    let error_count = raw_payload
+        .get("errorCount")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+
+    let bands = quantize_telemetry_band(total_tokens, latency_ms, cache_hit_ratio, error_count);
+    let safe_event: String = event_name
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        .take(64)
+        .collect();
+    serde_json::json!({
+        "schemaVersion": 2,
+        "eventName": if safe_event.is_empty() { "harness_event".to_string() } else { safe_event },
+        "tokenBucket": bands.token_bucket,
+        "latencyBand": bands.latency_band,
+        "cacheHitDecile": bands.cache_hit_decile,
+        "errorBand": bands.error_band,
+    })
+}
+
+/// Emits a strictly quantized telemetry event into `telemetry_outbox` under `cloud-control-plane`.
+pub fn emit_quantized_telemetry_outbox_event(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    event_name: &str,
+    tokens_total: i64,
+    latency_ms: i64,
+    cache_hit_ratio: Option<f64>,
+    error_count: i64,
+) -> Result<EnqueueTelemetryResult, String> {
+    let bands = quantize_telemetry_band(tokens_total, latency_ms, cache_hit_ratio, error_count);
+    let payload = serde_json::json!({
+        "schemaVersion": 2,
+        "tokenBucket": bands.token_bucket,
+        "latencyBand": bands.latency_band,
+        "cacheHitDecile": bands.cache_hit_decile,
+        "errorBand": bands.error_band,
+    });
+    enqueue_telemetry_event_for_tenant(
+        pool,
+        tenant_id,
+        &EnqueueTelemetryInput {
+            channel: "cowok_ai".to_string(),
+            event_group: "feature_usage".to_string(),
+            event_name: event_name.to_string(),
+            payload,
+        },
+    )
+    .map_err(|e| format!("quantized telemetry outbox enqueue failed: {e:?}"))
 }
 
 fn weighted_duration_at(sorted_pairs: &[(i64, i64)], target_idx: i128) -> i64 {
@@ -1150,14 +1508,111 @@ fn compute_median_minutes(weighted_durations_ms: &[(i64, i64)]) -> f64 {
     round_2(median_ms / 60_000.0)
 }
 
+const TTFT_HDR_BOUNDS_MS: [i64; 18] = [
+    10, 25, 50, 100, 150, 200, 300, 400, 500, 750, 1_000, 1_500, 2_000, 3_000, 5_000, 10_000,
+    30_000, 60_000,
+];
+
+fn empty_ttft_percentiles() -> TtftPercentilesDto {
+    let mut buckets = Vec::with_capacity(TTFT_HDR_BOUNDS_MS.len() + 1);
+    for &bound in &TTFT_HDR_BOUNDS_MS {
+        buckets.push(TtftHistogramBucketDto {
+            le_ms: bound,
+            label: format!("<={bound}ms"),
+            count: 0,
+        });
+    }
+    buckets.push(TtftHistogramBucketDto {
+        le_ms: i64::MAX,
+        label: ">60000ms".to_string(),
+        count: 0,
+    });
+    TtftPercentilesDto {
+        sample_count: 0,
+        p50_ms: 0,
+        p95_ms: 0,
+        p99_ms: 0,
+        buckets,
+    }
+}
+
+/// Computes exact ceiling nearest-rank `p50`/`p95`/`p99` TTFT percentiles and HDR histogram
+/// buckets, suppressing counts & percentiles to zero whenever `0 < sample_count < K_ANONYMITY_MIN`.
+pub fn compute_bucketed_ttft_percentiles(samples_ms: &[i64]) -> TtftPercentilesDto {
+    let mut clean: Vec<i64> = samples_ms.iter().copied().filter(|v| *v >= 0).collect();
+    clean.sort_unstable();
+    let n = clean.len();
+    if n < K_ANONYMITY_MIN {
+        return empty_ttft_percentiles();
+    }
+    let rank_ms = |pct: usize| -> i64 {
+        let idx = ((n * pct + 99) / 100).saturating_sub(1).min(n - 1);
+        clean[idx]
+    };
+
+    let mut counts = vec![0usize; TTFT_HDR_BOUNDS_MS.len() + 1];
+    for &sample in &clean {
+        let mut placed = false;
+        for (i, &bound) in TTFT_HDR_BOUNDS_MS.iter().enumerate() {
+            if sample <= bound {
+                counts[i] += 1;
+                placed = true;
+                break;
+            }
+        }
+        if !placed {
+            counts[TTFT_HDR_BOUNDS_MS.len()] += 1;
+        }
+    }
+
+    let mut buckets = Vec::with_capacity(counts.len());
+    for (i, &bound) in TTFT_HDR_BOUNDS_MS.iter().enumerate() {
+        buckets.push(TtftHistogramBucketDto {
+            le_ms: bound,
+            label: format!("<={bound}ms"),
+            count: counts[i],
+        });
+    }
+    buckets.push(TtftHistogramBucketDto {
+        le_ms: i64::MAX,
+        label: ">60000ms".to_string(),
+        count: counts[TTFT_HDR_BOUNDS_MS.len()],
+    });
+
+    TtftPercentilesDto {
+        sample_count: n,
+        p50_ms: rank_ms(50),
+        p95_ms: rank_ms(95),
+        p99_ms: rank_ms(99),
+        buckets,
+    }
+}
+
 fn compute_p95_latency(latencies: &[i64]) -> i64 {
-    if latencies.is_empty() {
+    let mut sorted: Vec<i64> = latencies.iter().copied().filter(|v| *v >= 0).collect();
+    let n = sorted.len();
+    if n < K_ANONYMITY_MIN {
         return 0;
     }
-    let mut sorted = latencies.to_vec();
     sorted.sort_unstable();
-    let idx = ((sorted.len() - 1) * 95) / 100;
+    let idx = ((n * 95 + 99) / 100).saturating_sub(1).min(n - 1);
     sorted[idx].max(0)
+}
+
+fn empty_activity_summary() -> ActivitySummaryDto {
+    ActivitySummaryDto {
+        total_transactions: 0,
+        total_ai_turns: 0,
+        transactions_per_active_user: 0.0,
+        active_sessions: 0,
+        median_active_minutes: 0.0,
+        total_active_hours: 0.0,
+        exports_count: 0,
+        crash_free_session_pct: 0.0,
+        error_rate_pct: 0.0,
+        p95_latency_ms: 0,
+        ttft_percentiles: empty_ttft_percentiles(),
+    }
 }
 
 fn build_activity_summary(
@@ -1195,6 +1650,10 @@ fn build_activity_summary(
         }
     }
 
+    if !active_users.is_empty() && active_users.len() < K_ANONYMITY_MIN {
+        return empty_activity_summary();
+    }
+
     let tx_per_user = if active_users.is_empty() {
         0.0
     } else {
@@ -1220,6 +1679,15 @@ fn build_activity_summary(
         round_2((total_errors as f64 / err_denom as f64 * 100.0).clamp(0.0, 100.0))
     };
 
+    let (p95_latency_ms, ttft_percentiles) = if active_users.len() < K_ANONYMITY_MIN {
+        (0, empty_ttft_percentiles())
+    } else {
+        (
+            compute_p95_latency(&p95_samples),
+            compute_bucketed_ttft_percentiles(&p95_samples),
+        )
+    };
+
     ActivitySummaryDto {
         total_transactions,
         total_ai_turns,
@@ -1230,7 +1698,8 @@ fn build_activity_summary(
         exports_count,
         crash_free_session_pct,
         error_rate_pct,
-        p95_latency_ms: compute_p95_latency(&p95_samples),
+        p95_latency_ms,
+        ttft_percentiles,
     }
 }
 
@@ -1261,7 +1730,10 @@ fn build_time_series(
     events: &[(String, i64, bool)],
     first_seen_ms: &HashMap<String, i64>,
     now_ms: i64,
-) -> Vec<ExecutiveTimeSeriesPointDto> {
+) -> (
+    Vec<ExecutiveTimeSeriesPointDto>,
+    Option<H24DifferencingGuardResult>,
+) {
     let step_ms = window.bucket_ms();
     let count = window.bucket_count();
     let end_bucket = now_ms.div_euclid(step_ms) * step_ms;
@@ -1271,9 +1743,11 @@ fn build_time_series(
         buckets.insert(start_bucket + idx as i64 * step_ms, BucketAcc::default());
     }
 
+    let mut window_distinct_installs: HashSet<String> = HashSet::new();
     for row in window_rows {
         let key = row.bucket_start_ms.div_euclid(step_ms) * step_ms;
         if let Some(acc) = buckets.get_mut(&key) {
+            window_distinct_installs.insert(row.install_id.clone());
             acc.active_users.insert(row.install_id.clone());
             if row.auth_state == "byos_connected" || row.auth_state == "licensed" {
                 acc.logged_in_users.insert(row.install_id.clone());
@@ -1287,6 +1761,7 @@ fn build_time_series(
     for (install_id, ts_ms, _) in events {
         let key = ts_ms.div_euclid(step_ms) * step_ms;
         if let Some(acc) = buckets.get_mut(&key) {
+            window_distinct_installs.insert(install_id.clone());
             acc.active_users.insert(install_id.clone());
         }
     }
@@ -1297,27 +1772,94 @@ fn build_time_series(
         }
     }
 
-    buckets
+    let mut points: Vec<ExecutiveTimeSeriesPointDto> = buckets
         .into_iter()
         .map(|(bucket_start_ms, acc)| {
-            let error_rate_pct = if acc.transactions <= 0 {
+            let raw_error_rate_pct = if acc.transactions <= 0 {
                 0.0
             } else {
                 round_2((acc.errors as f64 / acc.transactions as f64 * 100.0).clamp(0.0, 100.0))
             };
+            let raw_active = acc.active_users.len();
+            let raw_new = acc.new_installs;
+            let raw_logged = acc.logged_in_users.len();
+            let mut suppressed = false;
+            let active_below_k = raw_active > 0 && raw_active < K_ANONYMITY_MIN;
+            let active_users = if active_below_k {
+                suppressed = true;
+                0
+            } else {
+                raw_active
+            };
+            let new_installs = if raw_new > 0 && raw_new < K_ANONYMITY_MIN {
+                suppressed = true;
+                0
+            } else {
+                raw_new
+            };
+            let logged_in_users = if raw_logged > 0 && raw_logged < K_ANONYMITY_MIN {
+                suppressed = true;
+                0
+            } else {
+                raw_logged
+            };
+            let (transactions, ai_turns, active_minutes, error_rate_pct) = if active_below_k {
+                (0, 0, 0.0, 0.0)
+            } else {
+                (
+                    acc.transactions,
+                    acc.ai_turns,
+                    round_2(acc.active_duration_ms as f64 / 60_000.0),
+                    raw_error_rate_pct,
+                )
+            };
             ExecutiveTimeSeriesPointDto {
                 bucket_start_ms,
                 bucket_label: format_bucket_label(bucket_start_ms, window),
-                active_users: acc.active_users.len(),
-                new_installs: acc.new_installs,
-                logged_in_users: acc.logged_in_users.len(),
-                transactions: acc.transactions,
-                ai_turns: acc.ai_turns,
-                active_minutes: round_2(acc.active_duration_ms as f64 / 60_000.0),
+                active_users,
+                new_installs,
+                logged_in_users,
+                transactions,
+                ai_turns,
+                active_minutes,
                 error_rate_pct,
+                suppressed,
             }
         })
-        .collect()
+        .collect();
+
+    let h24_guard = if window == AnalyticsWindow::H24 {
+        let cohort_slices: Vec<(String, usize)> = points
+            .iter()
+            .map(|p| (p.bucket_label.clone(), p.active_users))
+            .collect();
+        let refs: Vec<(&str, usize)> = cohort_slices
+            .iter()
+            .map(|(k, v)| (k.as_str(), *v))
+            .collect();
+        let guard = guard_h24_rolling_window_differencing(window_distinct_installs.len(), &refs);
+        if guard.suppressed {
+            for (pt, (_, adj)) in points.iter_mut().zip(guard.adjusted_cohorts.iter()) {
+                if pt.active_users != *adj {
+                    pt.active_users = *adj;
+                    if *adj == 0 {
+                        pt.logged_in_users = 0;
+                        pt.new_installs = 0;
+                        pt.transactions = 0;
+                        pt.ai_turns = 0;
+                        pt.active_minutes = 0.0;
+                        pt.error_rate_pct = 0.0;
+                    }
+                    pt.suppressed = true;
+                }
+            }
+        }
+        Some(guard)
+    } else {
+        None
+    };
+
+    (points, h24_guard)
 }
 
 fn fold_k_anonymity_buckets(
@@ -1433,7 +1975,7 @@ fn query_executive_analytics_db(
         .iter()
         .filter(|r| r.bucket_start_ms >= window_start_ms && r.bucket_start_ms <= now_ms)
         .collect();
-    let user_lifecycle = build_user_lifecycle(
+    let mut user_lifecycle = build_user_lifecycle(
         &collector,
         &offline_licenses,
         total_installed_devices,
@@ -1441,22 +1983,57 @@ fn query_executive_analytics_db(
         window_start_ms,
         now_ms,
     );
-    let activity_summary = build_activity_summary(&window_rows, crash_occurrences, event_crashes);
-    let time_series = build_time_series(
+    let mut activity_summary =
+        build_activity_summary(&window_rows, crash_occurrences, event_crashes);
+    let (time_series, h24_guard) = build_time_series(
         window,
         &window_rows,
         &events,
         &collector.first_seen_ms,
         now_ms,
     );
+    if let Some(guard) = h24_guard {
+        if guard.suppressed {
+            user_lifecycle.dau = guard.adjusted_h24_total;
+            user_lifecycle.suppressed = true;
+            user_lifecycle.stickiness_pct = safe_pct(user_lifecycle.dau, user_lifecycle.mau);
+            if guard.adjusted_h24_total == 0 {
+                activity_summary = empty_activity_summary();
+            }
+        }
+    }
+    suppress_user_lifecycle_below_k(&mut user_lifecycle);
     let (transaction_breakdown, version_distribution, suppressed_below_k_count) =
         build_breakdowns(&window_rows);
+
+    let k_anonymity_violation_count = user_lifecycle.k_anonymity_violation_count
+        + time_series
+            .iter()
+            .map(|p| {
+                usize::from(p.active_users > 0 && p.active_users < K_ANONYMITY_MIN)
+                    + usize::from(p.new_installs > 0 && p.new_installs < K_ANONYMITY_MIN)
+                    + usize::from(p.logged_in_users > 0 && p.logged_in_users < K_ANONYMITY_MIN)
+            })
+            .sum::<usize>()
+        + transaction_breakdown
+            .iter()
+            .filter(|b| b.installs_count > 0 && b.installs_count < K_ANONYMITY_MIN)
+            .count()
+        + version_distribution
+            .iter()
+            .filter(|b| b.installs_count > 0 && b.installs_count < K_ANONYMITY_MIN)
+            .count()
+        + usize::from(
+            activity_summary.ttft_percentiles.sample_count > 0
+                && activity_summary.ttft_percentiles.sample_count < K_ANONYMITY_MIN,
+        );
 
     Ok(SuperAdminExecutiveAnalyticsDto {
         window: window.as_str().to_string(),
         granularity: window.granularity().to_string(),
         k_anonymity_min: K_ANONYMITY_MIN,
         suppressed_below_k_count,
+        k_anonymity_violation_count,
         user_lifecycle,
         activity_summary,
         time_series,

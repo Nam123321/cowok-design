@@ -8,6 +8,13 @@ import type { IframeToHostDeckMessage } from "../../../lib/validations/presentat
 import type { WebGlShaderUniformValues } from "../../../lib/validations/live-preview";
 import type { DensityScalePreset, FxStackEntry } from "../../../lib/validations/material-vault";
 import { wrapUserHtmlSrcDoc } from "../utils/html-sandbox-wrapper";
+import {
+  applyGestureZoomDelta,
+  createZoomGestureTrackerState,
+  markIframePreviewGestureHandled,
+  syncZoomTrackerWithProps,
+} from "../utils/preview-zoom-gesture-math";
+import { readActiveSketchThemeVars } from "../../sketch-polish/useSketchStageSkin";
 import { useSandboxedIframeBridge, type SpatialTargetSelection } from "../hooks/useSandboxedIframeBridge";
 import type { usePreviewPaneActions } from "../hooks/usePreviewPaneActions";
 import {
@@ -147,10 +154,10 @@ function useNodeScopedFixturesMap(nodeId: string | null | undefined): [
 
 function useLiveHtmlPreviewState(props: CompanionLiveHtmlRightPaneProps) {
   const { t } = useTranslation();
-  const scopeKey = `${props.projectId ?? ""}::${props.selectedNodeId ?? ""}`;
+  const scopeKey = `${props.projectId ?? ""}::${props.sessionId ?? ""}::${props.selectedNodeId ?? ""}`;
   const [localCustomRawHtml, setLocalCustomRawHtml] = useNodeScopedState<string | undefined>(scopeKey, undefined);
   const [localSubState, setLocalSubState] = useNodeScopedState<FixtureVariant | null>(scopeKey, null);
-  const fixturesState = useNodeScopedFixturesMap(props.selectedNodeId);
+  const fixturesState = useNodeScopedFixturesMap(scopeKey);
   const [fixturesByVariant] = fixturesState;
   const [densityScale, setDensityScale] = useState<DensityScalePreset>(DENSITY_DEFAULT);
   const [isReducedMotionEmulated, setIsReducedMotionEmulated] = useState(false);
@@ -215,7 +222,7 @@ function useComposedPreviewHtml(opts: {
   t: (k: string, f: string) => string;
 }): string {
   const { props, rawHtml, activeSubState, isAppShellEnabled, locale, t } = opts;
-  const projectKey = props.projectId ?? "";
+  const projectKey = `${props.projectId ?? ""}::${props.sessionId ?? ""}`;
   const cacheRef = useRef<{ projectId: string; htmlByNodeId: Record<string, string> }>({ projectId: projectKey, htmlByNodeId: {} });
   if (cacheRef.current.projectId !== projectKey) cacheRef.current = { projectId: projectKey, htmlByNodeId: {} };
   const nodes = props.nodes ?? [];
@@ -241,8 +248,8 @@ function useStageMotionAnd3dBindings(opts: {
   const handleSelectDensityScale = useCallback((scale: DensityScalePreset) => { state.setDensityScale(scale); bridge.postDensityScale(scale); }, [bridge, state]);
   const handleToggleReducedMotion = useCallback(() => { state.setIsReducedMotionEmulated((prev) => { const next = !prev; bridge.postReducedMotion(next); return next; }); }, [bridge, state]);
   const baselineRawHtml = useRawPreviewHtml(props, state.activeSubState, undefined);
-  const isolatedThemeMode = props.stageSkin === "sketch-paper" ? "sketch-paper" as const : "neutral-light" as const;
-  const baselineSrcDoc = useMemo(() => wrapUserHtmlSrcDoc(baselineRawHtml, { epoch: bridge.epoch, bootSecret: bridge.bootSecret, artifactSha256: bridge.artifactSha256, subStateLabels: state.subStateLabels, isolatedThemeMode }), [baselineRawHtml, bridge.artifactSha256, bridge.bootSecret, bridge.epoch, isolatedThemeMode, state.subStateLabels]);
+  const isolatedThemeMode = (props.stageSkin ?? "sketch-paper") === "sketch-paper" ? "sketch-paper" as const : "neutral-light" as const;
+  const baselineSrcDoc = useMemo(() => wrapUserHtmlSrcDoc(baselineRawHtml, { artifactSha256: bridge.artifactSha256, subStateLabels: state.subStateLabels, isolatedThemeMode, enableZoomGestures: false }), [baselineRawHtml, bridge.artifactSha256, isolatedThemeMode, state.subStateLabels]);
   useSampleFixtureSyncEffect({ projectId: props.projectId, selectedNodeId: props.selectedNodeId, postFixtureHydrate: bridge.postFixtureHydrate, setLocalSubState: state.setLocalSubState, onSelectSubState: props.onSelectSubState });
   const live3d = useLive3dPreviewController({ projectId: props.projectId, selectedNodeId: props.selectedNodeId, activeSlideId: props.activeSlide.id, rawHtml: state.rawHtml, onQuoteText: props.onQuoteText, onSyncToMainChat: props.onSyncToMainChat, setPrefillFfId: actions.setPrefillFfId });
   useWindowStageEventListeners({ selectedNodeKey: props.selectedNodeKey, bridge, live3d, handleSelectDensityScale, setIsReducedMotionEmulated: state.setIsReducedMotionEmulated, setAppliedWebglStageFx });
@@ -264,17 +271,58 @@ export function useLiveHtmlPaneController(props: CompanionLiveHtmlRightPaneProps
   const spatialSelectRef = useRef<((target: SpatialTargetSelection) => void) | null>(null);
   const { deckWarning, deckSlideCountRef, handleDeckProtocolEvent } = useDeckProtocolCallback(props.onChangeSlideIndex);
   const combinedDeckProtocolEvent = useCallback((msg: IframeToHostDeckMessage) => { handleDeckProtocolEvent(msg); props.onDeckTelemetryEvent?.(msg); }, [handleDeckProtocolEvent, props.onDeckTelemetryEvent]);
-  const isolatedThemeMode = props.stageSkin === "sketch-paper" ? "sketch-paper" as const : "neutral-light" as const;
+  const effectiveStageSkin = props.stageSkin ?? "sketch-paper";
+  const isolatedThemeMode = effectiveStageSkin === "sketch-paper" ? "sketch-paper" as const : "neutral-light" as const;
+  const zoomGestureStateRef = useRef({
+    tracker: createZoomGestureTrackerState(props.previewZoom, props.fitScaleRef?.current ?? 1),
+    fitScaleRef: props.fitScaleRef,
+    onSetPreviewZoom: props.onSetPreviewZoom,
+  });
+  syncZoomTrackerWithProps(zoomGestureStateRef.current.tracker, props.previewZoom, props.fitScaleRef?.current ?? 1);
+  zoomGestureStateRef.current.fitScaleRef = props.fitScaleRef;
+  zoomGestureStateRef.current.onSetPreviewZoom = props.onSetPreviewZoom;
+  const applyUnifiedPreviewZoomGesture = useCallback(
+    (gesture: { kind: "wheel" | "gesturestart" | "gesturechange" | "gestureend"; deltaY?: number; scale?: number }, source: "iframe" | "host") => {
+      if (props.structureLens === "slide-cms") return;
+      if (source === "iframe") markIframePreviewGestureHandled();
+      const st = zoomGestureStateRef.current;
+      if (!st.onSetPreviewZoom) return;
+      const next = applyGestureZoomDelta(st.tracker, gesture, st.fitScaleRef?.current ?? 1);
+      if (next !== null) st.onSetPreviewZoom(next);
+    },
+    [props.structureLens]
+  );
+  const handleIframeZoomGesture = useCallback(
+    (gesture: { kind: "wheel" | "gesturestart" | "gesturechange" | "gestureend"; deltaY?: number; scale?: number }) => {
+      applyUnifiedPreviewZoomGesture(gesture, "iframe");
+    },
+    [applyUnifiedPreviewZoomGesture]
+  );
+  const handleHostPreviewZoomGesture = useCallback(
+    (gesture: { kind: "wheel" | "gesturestart" | "gesturechange" | "gestureend"; deltaY?: number; scale?: number }) => {
+      applyUnifiedPreviewZoomGesture(gesture, "host");
+    },
+    [applyUnifiedPreviewZoomGesture]
+  );
   const activeFixturesMap = state.fixturesState[0];
   const bridge = useSandboxedIframeBridge({
-    projectId: props.projectId, activeTabId: props.activeTab.id, selectedNodeId: props.selectedNodeId, selectedNodeKey: props.selectedNodeKey,
+    projectId: props.projectId, sessionId: props.sessionId, activeTabId: props.activeTab.id, selectedNodeId: props.selectedNodeId, selectedNodeKey: props.selectedNodeKey,
     structureLens: props.structureLens, activeSlideId: props.activeSlide.id, activeSubState: state.activeSubState, activeFixtureJson: activeFixturesMap[state.activeSubState] ?? activeFixturesMap.DEFAULT,
     effectiveCustomHtml: state.effectiveCustomHtml, rawHtml: composedRawHtml, subStateLabels: state.subStateLabels, isolatedThemeMode,
     onQuoteText: props.onQuoteText, committedSlideCacheKey: state.committedSlideCacheKey, pinnedSlideIds: props.pinnedSlideIds, onDeckProtocolEvent: combinedDeckProtocolEvent,
     onRegionClick: (selector, label, ffId) => { if (ffId) { actionsRef.current?.setPrefillFfId(ffId); if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("cowok:active-element-selected", { detail: { ffId } })); } props.onRegionClick(selector, label); },
     onInlineTextCommitted: (ffId, nextText, prevText) => { props.onCmsInlineFieldEdit?.(ffId, nextText, prevText); },
     onSpatialTargetSelect: (target) => spatialSelectRef.current?.(target), onNavigateScreen: props.onNavigateScreen,
+    onPreviewZoomGesture: handleIframeZoomGesture,
   });
+  useEffect(() => {
+    if (!bridge.isPortVerified) return;
+    const effectiveStageSkin = props.stageSkin ?? "sketch-paper";
+    bridge.postStageSkinSwap(
+      effectiveStageSkin,
+      effectiveStageSkin === "sketch-paper" ? readActiveSketchThemeVars() : undefined
+    );
+  }, [bridge.isPortVerified, bridge.postStageSkinSwap, bridge.targetCacheKey, props.stageSkin]);
   const handleSelectSubState = useCallback((v: FixtureVariant) => { state.setLocalSubState(v); props.onSelectSubState?.(v); }, [props, state]);
   const handleHydrateSubState = useCallback((v: FixtureVariant, payloadJson?: string) => { state.setLocalSubState(v); bridge.postFixtureHydrate(v, payloadJson); }, [bridge, state]);
   const { actions, nodeBadgeKey, routeBadge, visiblePins } = usePaneCommentsAndBridgeSync({ props, bridge, onSelectSubState: handleSelectSubState, onHydrateSubState: handleHydrateSubState, deckSlideCountRef, fixturesState: state.fixturesState });
@@ -287,6 +335,6 @@ export function useLiveHtmlPaneController(props: CompanionLiveHtmlRightPaneProps
     isAppShellEnabled, onToggleAppShell: useCallback(() => setIsAppShellEnabled((v) => !v), []), densityScale: state.densityScale, handleSelectDensityScale: ext.handleSelectDensityScale, isLiveCompareSplit, isComparingOriginal, setIsComparingOriginal,
     handleToggleLiveCompare: useCallback(() => setIsLiveCompareSplit((v) => !v), []), isReducedMotionEmulated: state.isReducedMotionEmulated, handleToggleReducedMotion: ext.handleToggleReducedMotion,
     baselineSrcDoc: ext.baselineSrcDoc, bridge: { ...bridge, protocolError: bridge.protocolError || deckWarning }, actions, spatial, handleApplyInlineHtml, wrappedSrcDoc, nodeBadgeKey, routeBadge, visiblePins, live3d: ext.live3d, rawHtml: composedRawHtml,
-    appliedWebglStageFx, dismissWebglStageFx: () => setAppliedWebglStageFx(null), ...ext.live3dUi,
+    appliedWebglStageFx, dismissWebglStageFx: () => setAppliedWebglStageFx(null), onPreviewZoomGesture: handleHostPreviewZoomGesture, ...ext.live3dUi,
   };
 }

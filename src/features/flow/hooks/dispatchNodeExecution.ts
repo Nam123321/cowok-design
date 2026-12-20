@@ -87,7 +87,11 @@ export interface DispatchExecutionParams {
   primaryNode: WorkbenchNode | null;
   selectedNodeIds: string[];
   prompt: string;
+  capsuleId?: string;
+  portalKey?: string;
+  attachmentIds?: string[];
   sourceCommentId?: string;
+  signal?: AbortSignal;
   coordinator: ReturnType<typeof useKeyedParallelCoordinator>;
   streamAbortRef?: React.MutableRefObject<AbortController | null>;
   onAppendMsg: (msg: FloatingChatMessage) => void;
@@ -227,21 +231,29 @@ async function tryExecuteBotFleetPrompt(
   const rawEff = (persisted.reasoningEffort || "").trim().toLowerCase();
   const reasoningEffort = rawEff && rawEff !== "auto" && VALID_EFFORTS.has(rawEff) ? rawEff : undefined;
   try {
-    const res = await apiBotFleet.executePrompt({
-      projectId: params.projectId,
-      sessionId: params.sessionId,
-      nodeId: params.primaryNode?.id,
-      mode: "auto",
-      prompt: params.prompt,
-      ...(modelId ? { modelId } : {}),
-      ...(reasoningEffort ? { reasoningEffort: reasoningEffort as never } : {}),
-      timeoutMs: BOT_FLEET_DEFAULT_TIMEOUT_MS,
-    });
+    const execOptions = params.signal ? { signal: params.signal } : undefined;
+    const res = await apiBotFleet.executePrompt(
+      {
+        projectId: params.projectId,
+        sessionId: params.sessionId,
+        nodeId: params.primaryNode?.id,
+        ...(params.capsuleId ? { capsuleId: params.capsuleId } : {}),
+        ...(params.portalKey ? { portalKey: params.portalKey } : {}),
+        ...(params.attachmentIds?.length ? { attachmentIds: params.attachmentIds } : {}),
+        mode: "auto",
+        prompt: params.prompt,
+        ...(modelId ? { modelId } : {}),
+        ...(reasoningEffort ? { reasoningEffort: reasoningEffort as never } : {}),
+        timeoutMs: BOT_FLEET_DEFAULT_TIMEOUT_MS,
+      },
+      ...(execOptions ? [execOptions] : [])
+    );
     if (res.data.previewHtml && typeof window !== "undefined") {
       window.dispatchEvent(
         new CustomEvent("cowok:chat-preview-html", {
           detail: {
             projectId: params.projectId,
+            sessionId: params.sessionId,
             html: res.data.previewHtml,
             reactTrace: res.data.reactTrace ?? [],
             skillTrace: res.data.skillTrace ?? null,
@@ -254,6 +266,7 @@ async function tryExecuteBotFleetPrompt(
         new CustomEvent("cowok:ui-events", {
           detail: {
             projectId: params.projectId,
+            sessionId: params.sessionId,
             uiEvents: res.data.uiEvents,
           },
         })
@@ -271,6 +284,9 @@ async function tryExecuteBotFleetPrompt(
     }
     return [params.prompt, res.data.normalizedContent].filter(Boolean).join("\n\n");
   } catch (err) {
+    if ((err as Error)?.name === "AbortError" || params.signal?.aborted) {
+      return null;
+    }
     params.onAppendMsg({
       id: `fleet-err-${Date.now()}`,
       nodeId: params.primaryNode?.id || "unknown",
@@ -292,7 +308,14 @@ async function runEnqueueAndCompile(params: DispatchExecutionParams): Promise<vo
   globalKeyedParallelCoordinator.reconcileFromDaemon(enq.jobs, apiFlowExecution.getLastProjectSeq(params.projectId));
   sharedChatStore.bumpSubSessionsVersion();
 
-  const intent = await apiSdiEngine.compileIntent(params.projectId, { rawPrompt: params.prompt, targetNodeId: params.primaryNode?.id });
+  if (params.signal?.aborted) return;
+  const compileOptions = params.signal ? { signal: params.signal } : undefined;
+  const intent = await apiSdiEngine.compileIntent(
+    params.projectId,
+    { rawPrompt: params.prompt, targetNodeId: params.primaryNode?.id },
+    ...(compileOptions ? [compileOptions] : [])
+  );
+  if (params.signal?.aborted) return;
   const clarifyPct = params.formatNumber(Math.round(intent.ambiguityScore * PERCENT_SCALE));
   const summary = intent.status === "clarifying"
     ? `${params.t("chat.clarifyPrefix", "Cần làm rõ")} (${clarifyPct}%): ${intent.clarificationVariants?.map((v) => v.title).join(" | ") || intent.intentType}`
@@ -310,6 +333,7 @@ async function runEnqueueAndCompile(params: DispatchExecutionParams): Promise<vo
   params.onAppendMsg({ id: `resp-${intent.id}`, nodeId: params.primaryNode?.id || "unknown", role: "assistant", content: summary, timestamp: Date.now(), sdiClarification });
 
   const proposalPrompt = await tryExecuteBotFleetPrompt(params);
+  if (params.signal?.aborted) return;
   if (proposalPrompt !== null) {
     await synthesizeProposalAndCompleteJobs({ ...params, prompt: proposalPrompt }, enq.jobs, intent.intentType);
   } else {
@@ -336,6 +360,9 @@ export async function dispatchNodeExecutionToDaemon(params: DispatchExecutionPar
   try {
     await runEnqueueAndCompile(params);
   } catch (err) {
+    if ((err as Error)?.name === "AbortError" || params.signal?.aborted) {
+      return;
+    }
     const msg = err instanceof Error ? err.message : params.t("floatingChat.daemonRequestFailed", "Yêu cầu Daemon thất bại");
     params.onAppendMsg({ id: `err-${Date.now()}`, nodeId: params.primaryNode?.id || "unknown", role: "assistant", content: `${params.t("floatingChat.daemonSyncError", "Không thể đồng bộ với Rust daemon")}: ${msg}`, timestamp: Date.now() });
     await syncCoordinatorFromDaemon(params.projectId, params.coordinator);

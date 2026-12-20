@@ -182,7 +182,7 @@ export interface WorkbenchShellProps {
 
 function createWorkbenchShellStyle(fontSize: string): React.CSSProperties {
   return {
-    display: "flex", flexDirection: "column", width: "100vw", height: "100vh",
+    display: "flex", flexDirection: "column", width: "100%", height: "100%", minHeight: 0,
     overflow: "hidden", backgroundColor: "var(--bg-canvas)", color: "var(--text-primary)",
     fontFamily: "var(--font-sans)", fontSize,
   };
@@ -304,7 +304,7 @@ const WorkbenchConnectedBody: React.FC<{
             if (typeof window !== "undefined") {
               window.dispatchEvent(
                 new CustomEvent("cowok:open-deliverable-tab", {
-                  detail: { projectId: resolvedProjectId, capsule: res.capsule },
+                  detail: { projectId: resolvedProjectId, sessionId: newSessionId, capsule: res.capsule },
                 })
               );
             }
@@ -505,6 +505,16 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   const settingsUrl = useSettingsUrlSync(settings);
   const overlays = useWorkbenchDrawerOverlays(proj.resolvedProjectId, shell.activeTabId, shell.activeSession?.id);
   const [isOverviewOpen, setIsOverviewOpen] = React.useState(false);
+  const [overviewInitialFocus, setOverviewInitialFocus] = React.useState<"overview" | "specs" | null>(null);
+  React.useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onOpenSpecs = () => {
+      setOverviewInitialFocus("specs");
+      setIsOverviewOpen(true);
+    };
+    window.addEventListener("cowok:open-hidden-specs", onOpenSpecs);
+    return () => window.removeEventListener("cowok:open-hidden-specs", onOpenSpecs);
+  }, []);
   const effectiveOverviewCount = useOverviewInputsCount(proj.resolvedProjectId, shell.attachments.attachmentChips);
   const activeTabKind = resolveStageTabKind(shell.activeTabId, shell.state.activeFormatTab);
   const activeTabTitle = resolveStageTabTitle(shell.activeTabId, shell.state.activeFormatTab);
@@ -519,7 +529,10 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         themeMode={settings.themeMode}
         onOpenSupportDrawer={overlays.openSupport}
         isSessionOverviewOpen={isOverviewOpen}
-        onToggleSessionOverview={() => setIsOverviewOpen((v) => !v)}
+        onToggleSessionOverview={() => {
+          setOverviewInitialFocus("overview");
+          setIsOverviewOpen((v) => !v);
+        }}
         overviewCount={effectiveOverviewCount}
         stageToolbarSlot={
           <ContextualStageToolbar
@@ -539,12 +552,15 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
       <WorkbenchOverlayDrawers overlays={overlays} resolvedProjectId={proj.resolvedProjectId} activeProjectId={proj.activeProjectId} activeTabTitle={activeTabTitle} activeTabKind={activeTabKind} locale={settings.currentLocale} />
       <SessionOverviewPanel
         isOpen={isOverviewOpen}
-        onClose={() => setIsOverviewOpen(false)}
+        onClose={() => { setIsOverviewOpen(false); setOverviewInitialFocus(null); }}
         projectId={proj.resolvedProjectId}
         activeSessionId={shell.activeSession?.id}
+        activePortalKey={shell.state.activePortalKey}
+        activeScreenId={shell.state.nodes.find((n) => n.id === shell.state.selectedNodeId)?.screenKey || shell.state.nodes[0]?.screenKey}
         attachmentChips={shell.attachments.attachmentChips}
         attachmentSnippets={shell.attachments.attachmentSnippets}
         activeTournamentRunCount={overlays.tournamentRunCount}
+        initialFocus={overviewInitialFocus}
       />
     </div>
   );

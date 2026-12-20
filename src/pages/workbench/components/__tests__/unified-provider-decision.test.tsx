@@ -664,7 +664,7 @@ describe("Story 16.2: Unified 3-Group Provider Frame, 2-Tab Decision Engine Setu
       target: { value: "agy-work" },
     });
     expect(screen.getByTestId("byos-drawer-terminal-cmd").textContent).toContain(
-      "HOME=~/.cowok-design/byos-profiles/agy/agy-work agy"
+      "HOME=~/.cowok-design/byos-profiles/agy/agy-work agy login"
     );
     fireEvent.click(termToggle);
     expect(screen.queryByTestId("byos-drawer-advanced-terminal-panel")).toBeNull();
@@ -1195,5 +1195,203 @@ describe("Story 16.2: Unified 3-Group Provider Frame, 2-Tab Decision Engine Setu
     fireEvent.click(screen.getByTestId("byos-account-disconnect-acc-2"));
     fireEvent.click(screen.getByTestId("byos-account-disconnect-confirm-acc-2"));
     await waitFor(() => expect(onDisconnect).toHaveBeenCalledWith("acc-2"));
+  });
+
+  it("renders waiting OAuth banner for pending AGY isolated profile and auto-polls detect until authenticated", async () => {
+    setGlobalLocale("vi");
+    const { ByosAccountsRightDrawer } = await import("../ByosAccountsRightDrawer");
+    const onRefreshAccounts = vi.fn().mockResolvedValue(undefined);
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+
+    vi.spyOn(apiDecision, "setupByosCli")
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          providerId: "agy",
+          displayName: "Google Antigravity (agy)",
+          installed: true,
+          authenticated: false,
+          status: "needs_auth",
+          accountLabel: "sub account",
+          profileKey: "sub-account",
+          profileIsolationMode: "ISOLATED_HOME",
+          switchPolicy: "manual_only",
+          message: "Isolated standby created",
+          setupSteps: [],
+          accounts: [],
+          alreadyInProgress: false,
+          requiresTerminalInteraction: false,
+          fallbackCommand: "HOME=~/.cowok-design/byos-profiles/agy/sub-account agy login",
+        },
+        requestId: "req-agy-reg",
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          providerId: "agy",
+          displayName: "Google Antigravity (agy)",
+          installed: true,
+          authenticated: false,
+          status: "needs_auth",
+          accountLabel: "sub account",
+          profileKey: "sub-account",
+          profileIsolationMode: "ISOLATED_HOME",
+          switchPolicy: "manual_only",
+          message: "Browser OAuth launched",
+          setupSteps: [],
+          accounts: [],
+          alreadyInProgress: false,
+          requiresTerminalInteraction: false,
+          authUrl: "https://accounts.google.com/o/oauth2/v2/auth?test=agy",
+          fallbackCommand: "HOME=~/.cowok-design/byos-profiles/agy/sub-account agy login",
+        },
+        requestId: "req-agy-login",
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          providerId: "agy",
+          displayName: "Google Antigravity (agy)",
+          installed: true,
+          authenticated: true,
+          status: "ready",
+          accountLabel: "sub account (luutrudata1188@gmail.com)",
+          profileKey: "sub-account",
+          profileIsolationMode: "ISOLATED_HOME",
+          switchPolicy: "manual_only",
+          message: "Connected",
+          setupSteps: [],
+          accounts: [],
+          alreadyInProgress: false,
+          requiresTerminalInteraction: false,
+        },
+        requestId: "req-agy-poll-detect",
+      });
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(
+        <ByosAccountsRightDrawer
+          isOpen={true}
+          initialProviderId="agy"
+          accounts={[]}
+          onClose={vi.fn()}
+          onRefreshAccounts={onRefreshAccounts}
+          onSwitchAccount={vi.fn()}
+          onRenameAccount={vi.fn()}
+          onDisconnectAccount={vi.fn()}
+        />
+      );
+
+      fireEvent.change(screen.getByTestId("byos-drawer-alias-input"), {
+        target: { value: "sub account" },
+      });
+      fireEvent.click(screen.getByTestId("byos-drawer-connect-btn"));
+
+      await waitFor(() => expect(screen.getByTestId("byos-oauth-waiting-banner")).toBeTruthy());
+      fireEvent.click(screen.getByTestId("byos-oauth-reopen-btn"));
+      expect(openSpy).toHaveBeenLastCalledWith(
+        "https://accounts.google.com/o/oauth2/v2/auth?test=agy",
+        "_blank",
+        "noopener,noreferrer"
+      );
+
+      await vi.advanceTimersByTimeAsync(2600);
+
+      await waitFor(() =>
+        expect(apiDecision.setupByosCli).toHaveBeenLastCalledWith({
+          providerId: "agy",
+          action: "detect",
+          profileKey: "sub-account",
+        })
+      );
+      await waitFor(() => expect(screen.queryByTestId("byos-oauth-waiting-banner")).toBeNull());
+      expect(onRefreshAccounts.mock.calls.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      vi.useRealTimers();
+      openSpy.mockRestore();
+    }
+  });
+
+  it("allows clicking + Add & Connect Account with empty alias and launches OAuth with auto-generated alias", async () => {
+    setGlobalLocale("vi");
+    const { ByosAccountsRightDrawer } = await import("../ByosAccountsRightDrawer");
+    const onRefreshAccounts = vi.fn().mockResolvedValue(undefined);
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+
+    vi.spyOn(apiDecision, "setupByosCli")
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          providerId: "agy",
+          displayName: "Google Antigravity (agy)",
+          installed: true,
+          authenticated: false,
+          status: "needs_auth",
+          accountLabel: "Google Antigravity",
+          profileKey: "account",
+          profileIsolationMode: "ISOLATED_HOME",
+          switchPolicy: "manual_only",
+          message: "Created",
+          setupSteps: [],
+          accounts: [],
+          alreadyInProgress: false,
+          requiresTerminalInteraction: false,
+        },
+        requestId: "req-empty-reg",
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          providerId: "agy",
+          displayName: "Google Antigravity (agy)",
+          installed: true,
+          authenticated: false,
+          status: "needs_auth",
+          profileKey: "account",
+          profileIsolationMode: "ISOLATED_HOME",
+          switchPolicy: "manual_only",
+          message: "Browser launched",
+          setupSteps: [],
+          accounts: [],
+          alreadyInProgress: false,
+          requiresTerminalInteraction: false,
+          authUrl: "https://accounts.google.com/o/oauth2/v2/auth?empty-alias=1",
+        },
+        requestId: "req-empty-login",
+      });
+
+    try {
+      render(
+        <ByosAccountsRightDrawer
+          isOpen={true}
+          initialProviderId="agy"
+          accounts={[]}
+          onClose={vi.fn()}
+          onRefreshAccounts={onRefreshAccounts}
+        />
+      );
+
+      const btn = screen.getByTestId("byos-drawer-connect-btn");
+      expect(btn.getAttribute("disabled")).toBeNull();
+      fireEvent.click(btn);
+
+      await waitFor(() =>
+        expect(apiDecision.setupByosCli).toHaveBeenCalledWith({
+          providerId: "agy",
+          action: "register_account",
+          accountLabel: "Google Antigravity",
+          profileKey: undefined,
+        })
+      );
+      await waitFor(() => expect(screen.getByTestId("byos-oauth-waiting-banner")).toBeTruthy());
+      expect(openSpy).toHaveBeenCalledWith(
+        "https://accounts.google.com/o/oauth2/v2/auth?empty-alias=1",
+        "_blank",
+        "noopener,noreferrer"
+      );
+    } finally {
+      openSpy.mockRestore();
+    }
   });
 });

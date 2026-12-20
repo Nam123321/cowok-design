@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { ensureAppFlowTabActive } from "./helpers/workbench-tabs";
 
 const STORY_DIR = path.resolve(
   process.cwd(),
@@ -141,6 +142,7 @@ test.describe("Story 05.6 Full E2E Brand Visual Studio & Hidden Spec Userflow", 
     });
 
     const sessionToken = await bootEditorSession(page, baseUrl, qaNonce);
+    await ensureAppFlowTabActive(page);
     const apiHeaders = {
       "Content-Type": "application/json",
       Authorization: `Bearer ${sessionToken}`,
@@ -206,16 +208,32 @@ test.describe("Story 05.6 Full E2E Brand Visual Studio & Hidden Spec Userflow", 
     await page.screenshot({ path: path.join(EVIDENCE_DIR, "03-brand-studio-night.png"), fullPage: false });
     await page.getByTestId("close-brand-studio-btn").click();
 
-    // 6. Open Bidirectional Hidden Spec Drawer from Left Tab 1 Project Lifecycle (Stage 1 Sketch) + FE Data Contract + OCC 409 verification
+    // 6. Open Unified Master-Detail Session Overview Panel from Left Tab 1 Project Lifecycle + FE Data Contract + OCC 409 verification
     await setWorkspaceTheme(page, "warm");
     await page.getByTestId("lens-lifecycle-btn").click();
     await page.getByTestId("lifecycle-stage-sketch").click();
     await page.getByTestId("lifecycle-open-specs-btn").click();
-    await expect(page.getByTestId("hidden-spec-drawer")).toBeVisible({ timeout: 5000 });
-    await page.getByTestId("drawer-tab-fe-contract").click();
+    await expect(page.getByTestId("session-overview-panel")).toBeVisible({ timeout: 5000 });
+    await expect(page.locator("[data-testid^='overview-spec-']").first()).toBeVisible({ timeout: 5000 });
+    const dataContractRow = page
+      .locator(
+        '[data-testid="overview-spec-legacy-DATA_CONTRACT"], [data-testid="overview-spec-tier2-DATA_CONTRACT"], button[data-testid^="overview-spec-tier2-"][data-testid$="-DATA_CONTRACT"]'
+      )
+      .first();
+    for (let i = 0; i < 5 && !(await dataContractRow.isVisible().catch(() => false)); i += 1) {
+      const collapsedToggle = page
+        .locator('[data-testid^="overview-spec-folder-toggle-"][aria-expanded="false"], [data-testid^="overview-capsule-toggle-"][aria-expanded="false"], .overview-capsule-folder[aria-expanded="false"]')
+        .first();
+      if (!(await collapsedToggle.isVisible().catch(() => false))) break;
+      await collapsedToggle.click();
+    }
+    await expect(dataContractRow).toBeVisible({ timeout: 5000 });
+    await dataContractRow.click();
+    await page.getByTestId("overview-detail-mode-fe-contract").click();
+    await expect(page.getByTestId("overview-detail-fe-contract")).toBeVisible({ timeout: 5000 });
     await expect(page.getByTestId("fe-contract-boundary-banner")).toContainText("FE_REQUIRED_VIEWMODEL_AND_ACTIONS_ONLY");
     await page.screenshot({ path: path.join(EVIDENCE_DIR, "04-hidden-spec-fe-contract.png"), fullPage: false });
-    await page.getByTestId("close-hidden-spec-drawer-btn").click();
+    await page.getByTestId("session-overview-close-btn").click();
 
     // Verify live OCC 409 STALE_MAPPING on hidden-specs PUT
     expectingConflict409 = true;

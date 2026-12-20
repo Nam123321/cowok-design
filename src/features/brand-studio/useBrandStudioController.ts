@@ -33,6 +33,7 @@ const MAX_REFERENCE_APPS = 6;
 export interface BrandStudioControllerParams {
   projectId?: string;
   screenId?: string;
+  portalKey?: string;
   locale: string;
   initialThemeModes?: string[];
   onApplyBrandTokens?: (proposal: BrandProposalV1, activeModeId: string) => void;
@@ -183,7 +184,12 @@ function useSequencedComponentScanner(opts: {
   }, [isValidProject, projectId, setAuditItems, setExtractedKinds]);
 }
 
-function useStudioSideData(projectId: string | undefined, screenId: string, isValidProject: boolean) {
+function useStudioSideData(
+  projectId: string | undefined,
+  screenId: string,
+  portalKey: string | undefined,
+  isValidProject: boolean
+) {
   const [feContract, setFeContract] = useState<FeDataContractDraft | null>(null);
   const [feContractTs, setFeContractTs] = useState("");
   const [feContractDiskPath, setFeContractDiskPath] = useState(".cowok-design/specs/fe-data-contract.draft.ts");
@@ -192,12 +198,12 @@ function useStudioSideData(projectId: string | undefined, screenId: string, isVa
   const loadFeContract = useCallback(async () => {
     if (!isValidProject || !projectId) return;
     try {
-      const res = await getFeDataContract(projectId, screenId);
+      const res = await getFeDataContract(projectId, screenId, portalKey);
       setFeContract(res.data.draft);
       setFeContractTs(res.data.draftTsSource);
       if (res.data.diskPath) setFeContractDiskPath(res.data.diskPath);
     } catch { /* preserve existing contract */ }
-  }, [isValidProject, projectId, screenId]);
+  }, [isValidProject, portalKey, projectId, screenId]);
 
   const loadHeritagePacksList = useCallback(async () => {
     if (!isValidProject) return;
@@ -221,12 +227,12 @@ function useStudioSideData(projectId: string | undefined, screenId: string, isVa
 }
 
 export function useBrandStudioController(params: BrandStudioControllerParams) {
-  const { projectId, screenId = "default", locale, initialThemeModes, onApplyBrandTokens, onSyncToMainChat } = params;
+  const { projectId, screenId = "default", portalKey, locale, initialThemeModes, onApplyBrandTokens, onSyncToMainChat } = params;
   const isValidProject = Boolean(projectId && UUID_RE.test(projectId));
   const core = useStudioCoreState(initialThemeModes);
   const refs = useStudioRefs(core);
   const hiddenSpec = useHiddenSpecsState(projectId, isValidProject);
-  const sideData = useStudioSideData(projectId, screenId, isValidProject);
+  const sideData = useStudioSideData(projectId, screenId, portalKey, isValidProject);
   const fetchBrandProposals = useSequencedBrandFetcher({
     projectId, isValidProject, locale, ...refs,
     setProposals: core.setProposals, setActiveModeId: core.setActiveModeId, setSelectedProposalId: core.setSelectedProposalId,

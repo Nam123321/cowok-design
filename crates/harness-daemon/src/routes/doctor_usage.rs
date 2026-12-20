@@ -1199,7 +1199,65 @@ fn extract_claude_label_at(cfg_path: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
+fn parse_agy_login_status_email(stdout: &str) -> Option<String> {
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("Signed in as ") {
+            let token = rest
+                .split_whitespace()
+                .next()?
+                .trim_matches(|c: char| matches!(c, '(' | ')' | ',' | '.' | ';' | '"' | '\''));
+            if token.contains('@') && token.len() <= 160 {
+                return Some(token.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn extract_agy_login_status_email(home: &Path) -> Option<String> {
+    if !home
+        .join(".gemini/antigravity-cli/antigravity-oauth-token")
+        .is_file()
+    {
+        return None;
+    }
+    let exe = resolve_cli_binary_path_pub("agy")?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["login", "--status"]).env_clear();
+    for var in ["PATH", "USER", "LOGNAME", "TERM", "LANG", "TMPDIR"] {
+        if let Ok(val) = std::env::var(var) {
+            cmd.env(var, val);
+        }
+    }
+    cmd.env("HOME", home)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().ok()?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let out = child.wait_with_output().ok()?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    parse_agy_login_status_email(&stdout)
+}
+
 fn extract_gemini_label(home: &Path) -> Option<String> {
+    if let Some(email) = extract_agy_login_status_email(home) {
+        return Some(email);
+    }
     let raw = std::fs::read_to_string(home.join(".gemini/google_accounts.json")).ok()?;
     let json: Value = serde_json::from_str(&raw).ok()?;
     json.get("active")
@@ -1981,6 +2039,16 @@ mod tests {
             email_from_jwt_payload(&jwt).as_deref(),
             Some("dev@cowok.ai")
         );
+    }
+
+    #[test]
+    fn parses_agy_login_status_signed_in_email() {
+        assert_eq!(
+            parse_agy_login_status_email("Signed in as luutrudata1188@gmail.com (Google OAuth).")
+                .as_deref(),
+            Some("luutrudata1188@gmail.com")
+        );
+        assert_eq!(parse_agy_login_status_email("Not signed in."), None);
     }
 
     #[test]

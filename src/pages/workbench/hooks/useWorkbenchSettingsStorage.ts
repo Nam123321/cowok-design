@@ -3,10 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   DEFAULT_PERFORMANCE_PREFS,
-  normalizeSettingsTab,
   type LegacySettingsTabId,
   type PerformancePrefs,
-  type SettingsTabId,
   type UiDensity,
   type UpdateChannel,
   type VerifiedLicenseSummary,
@@ -19,6 +17,7 @@ import {
   WORKBENCH_SETTINGS_STORAGE_KEY,
 } from "../../../utils/workbench-settings-storage";
 import type { ThemeMode } from "../components/WorkbenchTopNav";
+import { applyAppFontSize } from "../../../lib/ui-scale";
 
 export { WORKBENCH_SETTINGS_STORAGE_KEY, loadPersistedSettings, savePersistedSettings };
 
@@ -34,21 +33,20 @@ function useDocumentThemeAndDensityEffect(
       document.documentElement.dataset.theme = themeMode;
       document.documentElement.dataset.density = uiDensity;
       document.documentElement.dataset.reduceMotion = String(reduceMotion);
-      document.documentElement.dataset.fontSize = currentFontSize;
-      document.documentElement.style.setProperty("--app-font-size", currentFontSize);
+      applyAppFontSize(currentFontSize);
     }
   }, [themeMode, uiDensity, reduceMotion, currentFontSize]);
 }
 
 function useSettingsModalState() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [settingsActiveTab, setSettingsActiveTabState] = useState<SettingsTabId>("general");
+  const [settingsActiveTab, setSettingsActiveTabState] = useState<LegacySettingsTabId>("general");
 
   const setSettingsActiveTab = useCallback((tab: LegacySettingsTabId) => {
-    setSettingsActiveTabState(normalizeSettingsTab(tab));
+    setSettingsActiveTabState(tab);
   }, []);
   const openSettings = useCallback((tab: LegacySettingsTabId = "general") => {
-    setSettingsActiveTabState(normalizeSettingsTab(tab));
+    setSettingsActiveTabState(tab);
     setIsSettingsOpen(true);
   }, []);
 

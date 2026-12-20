@@ -8,16 +8,21 @@ export const FORBIDDEN_RECORD_KEYS = new Set(["__proto__", "constructor", "proto
 export interface AppCmsStorageScope {
   tenantId?: string | null;
   projectId?: string | null;
+  sessionId?: string | null;
   portalKey?: string | null;
 }
 
 export function buildAppCmsStorageKey(scope?: AppCmsStorageScope): string {
   const safeTenant = (scope?.tenantId?.trim() || "default").replace(/[^a-zA-Z0-9._-]/g, "_");
   const safeProject = (scope?.projectId?.trim() || "draft").replace(/[^a-zA-Z0-9._-]/g, "_");
+  const cleanSession = scope?.sessionId?.trim();
+  const safeSession = cleanSession ? cleanSession.replace(/[^a-zA-Z0-9._-]/g, "_") : null;
   const cleanPortal = scope?.portalKey?.trim().toLowerCase() || "default";
-  if (cleanPortal === "default") return `${APP_CMS_STORAGE_PREFIX}:${safeTenant}:${safeProject}`;
-  const safePortal = cleanPortal.replace(/[^a-zA-Z0-9._-]/g, "_");
-  return `${APP_CMS_STORAGE_PREFIX}:${safeTenant}:${safeProject}:${safePortal}`;
+  const safePortal = cleanPortal === "default" ? null : cleanPortal.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const parts = [APP_CMS_STORAGE_PREFIX, safeTenant, safeProject];
+  if (safeSession) parts.push(safeSession);
+  if (safePortal) parts.push(safePortal);
+  return parts.join(":");
 }
 
 export function sanitizeStringRecord(raw: unknown): Record<string, string> {
@@ -79,6 +84,7 @@ export function readPersistedAppCmsState(scope?: AppCmsStorageScope): {
 export function writePersistedAppCmsState(opts: {
   tenantId?: string | null;
   projectId?: string | null;
+  sessionId?: string | null;
   portalKey?: string | null;
   overrides?: Record<string, Record<string, string>>;
   notes?: Record<string, string>;
@@ -87,7 +93,7 @@ export function writePersistedAppCmsState(opts: {
   if (typeof window === "undefined") return;
   if (opts.portalKey?.trim().toLowerCase() === "all") return;
   try {
-    const scope = { tenantId: opts.tenantId, projectId: opts.projectId, portalKey: opts.portalKey };
+    const scope = { tenantId: opts.tenantId, projectId: opts.projectId, sessionId: opts.sessionId, portalKey: opts.portalKey };
     const key = buildAppCmsStorageKey(scope);
     const prev = opts.overrides === undefined || opts.notes === undefined || opts.elementPatches === undefined
       ? readPersistedAppCmsState(scope)

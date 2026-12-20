@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "@playwright/test";
-import { openOrSelectCanvasTab } from "./helpers/workbench-tabs";
+import { openOrSelectCanvasTab, restoreAppFlowTabActive } from "./helpers/workbench-tabs";
 
 const EVIDENCE_DIR = process.env.EVIDENCE_DIR || "";
 const QA_NONCE = process.env.QA_NONCE || "";
@@ -56,6 +56,10 @@ async function bootWorkbenchSession(page: import("@playwright/test").Page) {
 }
 
 test.describe("Story 06.1: HTML Slide Studio 16:9 / 16:10 / Auto Stage & HostRuntimeContract", () => {
+  test.afterEach(async ({ page }) => {
+    await restoreAppFlowTabActive(page);
+  });
+
   test("E2E-01 & E2E-02: deck tab switch auto-collapses chat rail, preserves aspect/zoom controls & slide-scale >= 0.45 at 1440px", async ({
     page,
   }) => {

@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { ensureAppFlowTabActive } from "./helpers/workbench-tabs";
 
 const EVIDENCE_DIR = path.resolve(
   process.cwd(),
@@ -270,7 +271,7 @@ test.describe("Story 05.1 Live E2E Acceptance Suite", () => {
       });
       expect(onboardRes.ok()).toBeTruthy();
       await page.reload({ waitUntil: "networkidle" });
-
+      await ensureAppFlowTabActive(page);
       const saveShot = async (name: string) => {
         await page.screenshot({ path: path.join(EVIDENCE_DIR, name), fullPage: true });
       };

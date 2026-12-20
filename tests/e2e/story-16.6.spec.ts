@@ -121,7 +121,7 @@ test.describe("Story 16.6: Full-Viewport Settings Workspace, Interactive Footer 
 
       const customBtn = page.getByTestId("sidebar-customizations-btn");
       await expect(customBtn).toBeVisible();
-      await expect(customBtn).toHaveAttribute("href", /\/plugins/);
+      await expect(customBtn).toHaveAttribute("data-href", /\/settings\?tab=extensions&sub=plugins/);
 
       // 2. Interactive SidebarFooter Theme & Locale popovers (including click-outside dismiss)
       const themeBtn = page.getByTestId("sidebar-footer-theme-btn");
@@ -151,9 +151,9 @@ test.describe("Story 16.6: Full-Viewport Settings Workspace, Interactive Footer 
       await page.getByTestId("sidebar-footer-theme-btn").click();
       await page.getByTestId("sidebar-theme-option-warm").click();
 
-      // 2b. Click Customizations -> verify navigation to /plugins, then go back to Workbench
+      // 2b. Click Customizations -> verify navigation to Settings Extensions -> Plugins, then go back to Workbench
       await customBtn.click();
-      await expect(page).toHaveURL(/\/plugins/, { timeout: 10000 });
+      await expect(page).toHaveURL(/\/settings\?.*tab=extensions/, { timeout: 10000 });
       await expect(page.locator("#root")).not.toBeEmpty();
       await page.goBack({ waitUntil: "domcontentloaded", timeout: 15000 });
       await dismissOnboardingWizard(page);
@@ -163,7 +163,7 @@ test.describe("Story 16.6: Full-Viewport Settings Workspace, Interactive Footer 
       await page.getByTestId("sidebar-footer-settings-btn").click();
       const settingsPage = page.getByTestId("settings-workspace-page");
       await expect(settingsPage).toBeVisible({ timeout: 10000 });
-      await expect(page).toHaveURL(/\/settings\?.*tab=agents/);
+      await expect(page).toHaveURL(/\/settings\?.*tab=ai/);
       await expect(page.getByTestId("settings-pane-agents")).toBeVisible();
       await page.screenshot({
         path: path.join(STORY_16_6_EVIDENCE, "story-16.6-settings-agents-light.png"),
@@ -189,7 +189,7 @@ test.describe("Story 16.6: Full-Viewport Settings Workspace, Interactive Footer 
       await page.getByTestId("license-verify-btn").click();
       await expect(page.getByTestId("license-error-alert")).toBeVisible();
 
-      await page.getByTestId("settings-nav-updates").click();
+      await page.getByTestId("settings-subtab-updates").click();
       await expect(page.getByTestId("settings-pane-updates")).toBeVisible();
       await page.screenshot({
         path: path.join(STORY_16_6_EVIDENCE, "story-16.6-settings-license-updates-light.png"),
@@ -208,12 +208,12 @@ test.describe("Story 16.6: Full-Viewport Settings Workspace, Interactive Footer 
       await expect(settingsPage).toHaveCount(0);
       await expect(page).not.toHaveURL(/\/settings/);
 
-      // 6. Direct unknown tab fallback (/settings?tab=unknown -> agents) & Mobile 390px view
+      // 6. Direct unknown tab fallback (/settings?tab=unknown -> general) & Mobile 390px view
       await page.goto(new URL("/settings?tab=unknown", baseUrl).toString(), {
         waitUntil: "domcontentloaded",
         timeout: 20000,
       });
-      await expect(page.getByTestId("settings-pane-agents")).toBeVisible({ timeout: 10000 });
+      await expect(page.getByTestId("settings-pane-general")).toBeVisible({ timeout: 10000 });
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(page.getByTestId("settings-mobile-nav-strip")).toBeVisible();
       await page.screenshot({

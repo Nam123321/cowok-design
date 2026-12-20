@@ -10,22 +10,30 @@ import { BrandIcon } from "../../components/ui/BrandIcon";
 import { ContextMeterWidget } from "../../features/context-meter/ContextMeterWidget";
 import { useTranslation } from "../../hooks/useTranslation";
 import type { SignedLatestReleaseManifest } from "../../lib/validations/distribution-ops";
-import type { UpdateChannel, VerifiedLicenseSummary } from "../../lib/validations/settings-workspace";
+import type {
+  LicenseSubTabId,
+  ObservabilitySubTabId,
+  SettingsSubTabId,
+  SupportSubTabId,
+  UpdateChannel,
+  VerifiedLicenseSummary,
+} from "../../lib/validations/settings-workspace";
 import { loadPersistedSettings, WORKBENCH_SETTINGS_STORAGE_KEY } from "../../utils/workbench-settings-storage";
 import { TelemetryPrivacyCard } from "../workbench/components/SettingsGeneralModelsPane";
-import { SettingsMcpAutomationsPane } from "../workbench/components/SettingsMcpAutomationsPane";
 import { SettingsRuntimeSummaryBento } from "../workbench/components/SettingsRuntimeSummaryBento";
 import type { useSettingsDialogState } from "../workbench/hooks/useSettingsModalState";
 import { normalizeVaultMode } from "./SettingsFooterActions";
-import { AccountSettingsPane } from "./AccountSettingsPane";
-import { LicenseApplicationTab, UsageApplicationTab } from "./SettingsUsageLicensePanes";
+import { SettingsObservabilityPane } from "./SettingsObservabilityPane";
+import { LicenseApplicationTab } from "./SettingsUsageLicensePanes";
 import { SupportSubmitForm, type SupportTicketDraft } from "../../features/support/SupportRequestDrawer";
 import { SupportTicketListPane, formatSupportErrorMessage } from "../../features/support/SupportTicketListPane";
 import { DEFAULT_SUPPORT_TICKETS_LIMIT, type LocalSupportTicket } from "../../lib/validations/support";
 
 export interface SettingsApplicationPanesProps {
-  activeTab: "account" | "mcp" | "privacy" | "usage" | "license" | "support" | "updates";
+  activeTab: "observability" | "privacy" | "license" | "support";
+  activeSubTab: SettingsSubTabId | null;
   projectId: string;
+  activeSessionId?: string;
   currentLocale: string;
   updateChannel: UpdateChannel;
   onUpdateChannelChange: (channel: UpdateChannel) => void;
@@ -325,7 +333,7 @@ const UpdatesApplicationTab: React.FC<{ projectId: string; updateChannel: Update
   </div>
 );
 
-const SupportApplicationTab: React.FC<{ locale: string }> = ({ locale }) => {
+function useSupportTicketController(locale: string) {
   const { t } = useTranslation(locale);
   const [tickets, setTickets] = useState<LocalSupportTicket[]>([]);
   const [loading, setLoading] = useState(false);
@@ -356,11 +364,7 @@ const SupportApplicationTab: React.FC<{ locale: string }> = ({ locale }) => {
     setSubmitNotice(null);
     try {
       const resp = await apiSupport.createSupportTicket({
-        ...draft,
-        channel: "desktop",
-        locale,
-        recentErrorCodes: [],
-        activeSkills: ["design-craft"],
+        ...draft, channel: "desktop", locale, recentErrorCodes: [], activeSkills: ["design-craft"],
       });
       setTickets((prev) => [resp.data, ...prev.filter((item) => item.id !== resp.data.id)]);
       setSubmitNotice(`${t("support.submitSuccessPrefix", "Đã gửi yêu cầu thành công")} (${resp.data.ticketCode})`);
@@ -373,41 +377,59 @@ const SupportApplicationTab: React.FC<{ locale: string }> = ({ locale }) => {
     }
   };
 
+  return { t, tickets, loading, loadError, isSubmitting, submitNotice, loadTickets, handleSubmit };
+}
+
+const SupportApplicationTab: React.FC<{ locale: string; activeSubTab: SupportSubTabId }> = ({
+  locale,
+  activeSubTab,
+}) => {
+  const { t, tickets, loading, loadError, isSubmitting, submitNotice, loadTickets, handleSubmit } =
+    useSupportTicketController(locale);
+
   return (
     <div data-testid="settings-pane-support" style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-      <div style={CARD_STYLE}>
-        <div style={{ fontSize: "13px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>
-          {t("support.tabSubmit", "Gửi phản hồi")}
+      {activeSubTab === "history" ? (
+        <div style={CARD_STYLE}>
+          <SupportTicketListPane locale={locale} tickets={tickets} loading={loading} loadError={loadError} onRefresh={() => void loadTickets()} />
         </div>
-        {submitNotice && (
-          <div role="status" data-testid="settings-support-submit-notice" style={{ padding: "8px 10px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-subtle)", fontSize: "11.5px", color: "var(--text-primary)" }}>
-            {submitNotice}
+      ) : (
+        <div style={CARD_STYLE}>
+          <div style={{ fontSize: "13px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>
+            {t("support.tabSubmit", "Gửi phản hồi")}
           </div>
-        )}
-        <SupportSubmitForm locale={locale} activeSkills={["design-craft"]} recentErrorCodes={[]} isSubmitting={isSubmitting} onSubmit={handleSubmit} />
-      </div>
-      <div style={CARD_STYLE}>
-        <SupportTicketListPane locale={locale} tickets={tickets} loading={loading} loadError={loadError} onRefresh={() => void loadTickets()} />
-      </div>
+          {submitNotice && (
+            <div role="status" data-testid="settings-support-submit-notice" style={{ padding: "8px 10px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-subtle)", fontSize: "11.5px", color: "var(--text-primary)" }}>
+              {submitNotice}
+            </div>
+          )}
+          <SupportSubmitForm locale={locale} activeSkills={["design-craft"]} recentErrorCodes={[]} isSubmitting={isSubmitting} onSubmit={handleSubmit} />
+        </div>
+      )}
     </div>
   );
 };
 
 export const SettingsApplicationPanes: React.FC<SettingsApplicationPanesProps> = (p) => {
   switch (p.activeTab) {
-    case "account":
-      return <AccountSettingsPane onClearLicense={() => p.onVerifiedLicenseChange(null)} />;
-    case "mcp":
-      return <div data-testid="settings-pane-mcp" style={{ display: "flex", flexDirection: "column", gap: "12px" }}><SettingsMcpAutomationsPane selectedTab="mcp" projectId={p.projectId} /></div>;
+    case "observability":
+      return (
+        <SettingsObservabilityPane
+          projectId={p.projectId}
+          activeSessionId={p.activeSessionId}
+          activeSubTab={(p.activeSubTab || "overview") as ObservabilitySubTabId}
+        />
+      );
     case "privacy":
       return <PrivacyApplicationTab locale={p.currentLocale} dialogState={p.dialogState} onResetLocalPrefs={p.onResetLocalPrefs} />;
-    case "usage":
-      return <UsageApplicationTab projectId={p.projectId} locale={p.currentLocale} />;
-    case "license":
+    case "license": {
+      const sub = (p.activeSubTab || "license") as LicenseSubTabId;
+      if (sub === "updates") {
+        return <UpdatesApplicationTab projectId={p.projectId} updateChannel={p.updateChannel} onUpdateChannelChange={p.onUpdateChannelChange} />;
+      }
       return <LicenseApplicationTab locale={p.currentLocale} summary={p.verifiedLicenseSummary} onChange={p.onVerifiedLicenseChange} />;
+    }
     case "support":
-      return <SupportApplicationTab locale={p.currentLocale} />;
-    case "updates":
-      return <UpdatesApplicationTab projectId={p.projectId} updateChannel={p.updateChannel} onUpdateChannelChange={p.onUpdateChannelChange} />;
+      return <SupportApplicationTab locale={p.currentLocale} activeSubTab={(p.activeSubTab || "submit") as SupportSubTabId} />;
   }
 };

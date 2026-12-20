@@ -103,6 +103,8 @@ describe("Pilot UX & Dogfooding Regressions", () => {
         messagesEndRef={React.createRef<HTMLDivElement>()}
       />
     );
+    expect(screen.queryByTestId("chat-floating-nav-dock")).toBeNull();
+    fireEvent.scroll(screen.getByTestId("chat-message-stream"));
     const dock = screen.getByTestId("chat-floating-nav-dock");
     expect(dock.style.position).toBe("absolute");
     expect(dock.style.left).toBe("50%");
@@ -245,11 +247,18 @@ describe("Pilot UX & Dogfooding Regressions", () => {
       />
     );
     expect(screen.getByTestId("chat-msg-time-msg-h2").textContent).toBeTruthy();
-    fireEvent.click(screen.getByTestId("chat-human-bubble"));
-    expect(screen.getByTestId("chat-human-actions-msg-h2")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("chat-copy-msg-btn-msg-h2"));
+    const strip = screen.getByTestId("chat-human-actions-msg-h2");
+    expect(strip.getAttribute("data-visible")).toBe("false");
+    fireEvent.mouseEnter(screen.getByTestId("chat-human-bubble"));
+    expect(strip.getAttribute("data-visible")).toBe("true");
+    const copyBtn = screen.getByTestId("chat-copy-msg-btn-msg-h2");
+    const recallBtn = screen.getByTestId("chat-recall-msg-btn-msg-h2");
+    expect(copyBtn.getAttribute("title")).toBeTruthy();
+    expect(recallBtn.getAttribute("title")).toBeTruthy();
+    expect(copyBtn.textContent).toBe("");
+    fireEvent.click(copyBtn);
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("Prompt gốc cần sửa"));
-    fireEvent.click(screen.getByTestId("chat-recall-msg-btn-msg-h2"));
+    fireEvent.click(recallBtn);
     expect(onRecall).toHaveBeenCalledTimes(1);
 
     vi.spyOn(apiFlowExecution, "streamJobEvents").mockImplementation(() => Promise.resolve());
@@ -693,6 +702,9 @@ describe("Pilot UX & Dogfooding Regressions", () => {
       expect(panelEl.textContent).toContain("map-userflow");
       expect(panelEl.textContent).toContain("cowok_userflow_graph");
       fireEvent.click(screen.getByTestId("overview-spec-tier1-PROJECT_CONTEXT"));
+      expect(screen.getByTestId("session-overview-detail-pane")).toBeTruthy();
+      expect(screen.getByTestId("hidden-spec-friendly-view")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("overview-detail-open-canvas-btn"));
       expect(openedTabs.some((t) => t.format === "md" && t.title === "PROJECT_CONTEXT.md")).toBe(true);
       expect(onClose).toHaveBeenCalled();
 
@@ -967,5 +979,121 @@ describe("Pilot UX & Dogfooding Regressions", () => {
     expect(document.body.textContent).not.toContain("Main Flow");
     expect(document.body.textContent).not.toContain("BẢN ĐỒ RADAR");
     expect(document.body.textContent).not.toContain("Nút (Nodes)");
+  });
+
+  it("Master-Detail SessionOverviewPanel loads full .md content via readProjectInputFile, supports Edit & opens in Canvas", async () => {
+    const projectId = "22222222-2222-4222-8222-222222222222";
+    vi.spyOn(cognitiveStudioApi, "getHiddenSpecs").mockResolvedValue({
+      ok: true,
+      requestId: "req-md-detail",
+      data: { projectId, specs: [] },
+    });
+    vi.spyOn(apiDeliverables, "listDeliverables").mockResolvedValue({ capsules: [] });
+    vi.spyOn(apiHarnessDaemon, "listProjectInputFiles").mockResolvedValue([]);
+    const readSpy = vi.spyOn(apiHarnessDaemon, "readProjectInputFile").mockResolvedValue({
+      fileName: "mvp-prd-flowops-studio-v2.md",
+      relPath: ".cowok-design/inputs/mvp-prd-flowops-studio-v2.md",
+      sizeBytes: 58,
+      mimeType: "text/markdown",
+      isTextPreviewable: true,
+      contentText: "# FlowOps Video PRD\nRealtime storyboard timeline pipeline.",
+    });
+
+    const openedTabs: Array<{ tabId: string; format: string; title: string; markdownContent?: string }> = [];
+    const onOpenTab = (ev: Event) => openedTabs.push((ev as CustomEvent<{ tabId: string; format: string; title: string; markdownContent?: string }>).detail);
+    window.addEventListener("cowok:open-canvas-file-tab", onOpenTab);
+    try {
+      const onClose = vi.fn();
+      render(
+        <SessionOverviewPanel
+          isOpen={true}
+          onClose={onClose}
+          projectId={projectId}
+          attachmentChips={["@[File: mvp-prd-flowops-studio-v2.md]"]}
+          attachmentSnippets={{}}
+        />
+      );
+
+      fireEvent.click(screen.getByTestId("overview-attached-mvp-prd-flowops-studio-v2.md"));
+      await waitFor(() => expect(readSpy).toHaveBeenCalledWith(projectId, "mvp-prd-flowops-studio-v2.md"));
+      await waitFor(() => {
+        expect(screen.getByTestId("session-overview-detail-pane").textContent).toContain("Realtime storyboard timeline pipeline.");
+      });
+
+      fireEvent.click(screen.getByTestId("overview-detail-mode-edit"));
+      const editor = screen.getByTestId("overview-input-markdown-editor") as HTMLTextAreaElement;
+      expect(editor.value).toContain("Realtime storyboard timeline pipeline.");
+
+      fireEvent.click(screen.getByTestId("overview-detail-open-canvas-btn"));
+      expect(openedTabs.some((t) => t.title === "mvp-prd-flowops-studio-v2.md" && t.markdownContent?.includes("Realtime storyboard timeline pipeline."))).toBe(true);
+      expect(onClose).toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("cowok:open-canvas-file-tab", onOpenTab);
+    }
+  });
+
+  it("SessionOverviewPanel Save Spec persists edited DESIGN_TOKENS.md via putHiddenSpec, bumps rev 18 -> 19 & renders confirmation badge", async () => {
+    const projectId = "33333333-3333-4333-8333-333333333333";
+    vi.spyOn(cognitiveStudioApi, "getHiddenSpecs").mockResolvedValue({
+      ok: true,
+      requestId: "req-spec-save-load",
+      data: {
+        projectId,
+        specs: [
+          {
+            specKey: "04_DESIGN_TOKENS",
+            title: "DESIGN_TOKENS",
+            revision: 18,
+            contentSha256: "sha18",
+            contentMarkdown: "# 04 · Design Tokens & Contrast\n- `--action-primary`: `#0054BD`",
+            updatedAt: 1800,
+          },
+        ],
+      },
+    });
+    const putSpy = vi.spyOn(cognitiveStudioApi, "putHiddenSpec").mockResolvedValue({
+      ok: true,
+      requestId: "req-spec-save-put",
+      data: {
+        specKey: "04_DESIGN_TOKENS",
+        title: "DESIGN_TOKENS",
+        revision: 19,
+        contentSha256: "sha19",
+        contentMarkdown: "# 04 · Design Tokens & Contrast\n- `--action-primary`: `#004499`",
+        updatedAt: 1900,
+      },
+    });
+    vi.spyOn(apiDeliverables, "listDeliverables").mockResolvedValue({ capsules: [] });
+    vi.spyOn(apiHarnessDaemon, "listProjectInputFiles").mockResolvedValue([]);
+
+    render(
+      <SessionOverviewPanel
+        isOpen={true}
+        onClose={vi.fn()}
+        projectId={projectId}
+        attachmentChips={[]}
+      />
+    );
+
+    await waitFor(() => expect(screen.getByTestId("overview-spec-tier1-DESIGN_TOKENS")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("overview-spec-tier1-DESIGN_TOKENS"));
+    fireEvent.click(screen.getByTestId("overview-detail-mode-edit"));
+
+    const editor = screen.getByTestId("hidden-spec-markdown-editor") as HTMLTextAreaElement;
+    fireEvent.change(editor, {
+      target: { value: "# 04 · Design Tokens & Contrast\n- `--action-primary`: `#004499`" },
+    });
+    fireEvent.click(screen.getByTestId("save-hidden-spec-btn"));
+
+    await waitFor(() =>
+      expect(putSpy).toHaveBeenCalledWith({
+        projectId,
+        specKey: "04_DESIGN_TOKENS",
+        contentMarkdown: "# 04 · Design Tokens & Contrast\n- `--action-primary`: `#004499`",
+        expectedRevision: 18,
+      })
+    );
+    await waitFor(() => expect(screen.getByTestId("spec-save-success-badge")).toBeTruthy());
+    expect(screen.getByTestId("overview-detail-spec-rev").textContent).toContain("19");
   });
 });

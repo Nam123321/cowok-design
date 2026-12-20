@@ -12,7 +12,8 @@
     "test": "vitest run",
     "typecheck": "pnpm --filter @cowok-design/shared-types build && tsc --noEmit -p tsconfig.flow.json",
     "cargo:test": "cargo test --workspace",
-    "build": "pnpm --filter @cowok-design/shared-types build && pnpm --filter @cowok-design/builtin-skills build && vite build",
+    "generate:bridge": "node scripts/generate-sandbox-bridge.mjs",
+    "build": "node scripts/generate-sandbox-bridge.mjs && pnpm --filter @cowok-design/shared-types build && pnpm --filter @cowok-design/builtin-skills build && vite build",
     "build:release": "cargo build --release -p plugin-host --bin plugin_host_repackager && pnpm --filter @cowok-design/builtin-skills run pin-bridge && pnpm --filter @cowok-design/builtin-skills run verify-bridge-pin && VITE_ENABLE_CLOUD_ADMIN=false pnpm run build",
     "build:internal-admin": "VITE_ENABLE_CLOUD_ADMIN=true pnpm run build",
     "admin:portal": "node scripts/launch-superadmin-portal.mjs",
@@ -43,5 +44,12 @@
     "typescript": "^5.6.3",
     "vite": "^8.0.12",
     "vitest": "^2.1.4"
+  },
+  "pnpm": {
+    "overrides": {
+      "vitest>vite": "6.4.6",
+      "@vitest/mocker>vite": "6.4.6",
+      "vite-node>vite": "6.4.6"
+    }
   }
 }

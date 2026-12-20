@@ -112,7 +112,15 @@ function useCanvasWindowPointerListeners(args: WindowPointerListenerArgs) {
       if (wiringSource) {
         const w = clientToWorld(e.clientX, e.clientY, getContainerOffset(cur.containerRef), cur.state.viewport);
         const target = findTargetNodeUnderCursor(cur.visibleNodes ?? cur.state.nodes, wiringSource.nodeId, w.x, w.y);
-        if (target) cur.onAddTransition(wiringSource.nodeId, target.id, wiringSource.portType === "out-branch" ? "fallback" : "main");
+        if (target) {
+          const edgeType =
+            wiringSource.portType === "out-branch"
+              ? "fallback"
+              : wiringSource.portType === "out-top"
+                ? "branch"
+                : "main";
+          cur.onAddTransition(wiringSource.nodeId, target.id, edgeType);
+        }
         setWiringSource(null);
         setWiringCurrentPos(null);
       }

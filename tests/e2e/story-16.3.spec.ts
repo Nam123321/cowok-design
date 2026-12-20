@@ -256,14 +256,16 @@ test.describe("Story 16.3: Deep Harness Observability, Active /learn & Sanitized
       await page.getByTestId("sanitized-drawer-close-btn").click();
       await expect(drawer).toBeHidden({ timeout: 5000 });
 
-      // 4. Switch to MCP tab to verify active /learn queue shows proposed card with sourceTrigger badge
-      await page.getByRole("button", { name: /MCP/i }).click();
+      // 4. Switch to Extensions -> Plugins sub-tab to verify active /learn queue shows proposed card with sourceTrigger badge
+      await page.getByTestId("settings-nav-extensions").click();
+      await page.getByTestId("settings-subtab-plugins").click();
       await expect(page.getByTestId(`learn-card-${proposeJson.data.cardId}`)).toBeVisible({ timeout: 10000 });
       await expect(page.getByTestId(`learn-card-applied-${proposeJson.data.cardId}`)).toBeVisible();
       await expect(page.getByTestId(`learn-card-trigger-${proposeJson.data.cardId}`)).toHaveText("chat_slash_learn");
 
       // 5. Responsive Mobile (390x844) screenshot on Observability tab after telemetry finishes loading
-      await page.getByTestId("plugin-center-tab-telemetry").click();
+      await page.getByTestId("settings-nav-observability").click();
+      await page.getByTestId("settings-subtab-overview").click();
       await expect(page.getByTestId("harness-telemetry-panel")).toBeVisible({ timeout: 10000 });
       await expect(page.getByTestId("harness-metric-line")).toBeVisible({ timeout: 10000 });
       await expect(page.getByTestId("harness-plugin-usage-table")).toBeVisible({ timeout: 10000 });

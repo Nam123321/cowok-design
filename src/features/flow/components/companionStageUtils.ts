@@ -157,13 +157,14 @@ export function buildLiveRightPaneProps(opts: {
   const isInlineReadOnly = isHistoricalReadOnly || isDeckResolving;
   const handlers = buildRightPaneToolbarHandlers({ p, isHistoricalReadOnly, isInlineReadOnly, editor });
   return {
-    projectId: p.projectId, projectTitle: p.projectTitle, activePortalKey: p.activePortalKey, nodes: p.nodes, transitions: p.transitions,
+    projectId: p.projectId, sessionId: p.sessionId, projectTitle: p.projectTitle, activePortalKey: p.activePortalKey, nodes: p.nodes, transitions: p.transitions,
     onDeckGenerated, onSyncToMainChat, onEmbedIntoActiveSlide, activeTab,
     structureLens: effectiveStageLens, selectedNodeId: p.selectedNodeId, selectedNodeKey: selectedNode?.screenKey || undefined, selectedNodeType: selectedNode?.nodeType,
     activeSlide, activeScreenData, activeSubState: normalizeFixtureRef(selectedNode?.activeSubState ?? vp.activeSubState),
     pointerMode: vp.pointerMode, isInlineCodeOpen: vp.isInlineCodeOpen, dirtyBuffer: vp.dirtyBuffer,
     showDirtyGuardPrompt: vp.showDirtyGuardPrompt, inlineCodeText: vp.htmlCodeText, viewportPreset: vp.viewportPreset,
     aspectRatio: vp.aspectRatio, onSetAspectRatio: vp.setAspectRatio, zoomMode: vp.zoomMode, onSetZoomMode: vp.setZoomMode,
+    previewZoom: vp.previewZoom, onSetPreviewZoom: vp.setPreviewZoom, onZoomInPreview: vp.zoomInPreview, onZoomOutPreview: vp.zoomOutPreview, onResetPreviewZoom: vp.resetPreviewZoom, fitScaleRef: vp.fitScaleRef,
     isPresenting: vp.isPresenting, isSampleDataOpen: p.isSampleDataOpen, isWalkthroughActive: p.isWalkthroughActive,
     onToggleWalkthrough: p.onToggleWalkthrough, walkthroughViewMode: p.walkthroughViewMode,
     onSetWalkthroughViewMode: p.onSetWalkthroughViewMode, walkthroughStepLabel: p.walkthroughStepLabel,

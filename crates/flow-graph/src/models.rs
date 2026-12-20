@@ -74,11 +74,13 @@ pub struct FlowPortalSummaryDto {
     pub node_count: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateFlowPortalInput {
     pub portal_key: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -132,6 +134,8 @@ pub struct CreateFlowNodeInput {
     pub id: Option<String>,
     #[serde(default)]
     pub portal_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
     #[serde(default = "default_portal")]
     pub portal_id: String,
     pub screen_key: String,
@@ -203,6 +207,8 @@ pub struct BatchPositionItem {
 pub struct BatchUpdatePositionsInput {
     #[serde(default)]
     pub portal_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
     pub positions: Vec<BatchPositionItem>,
 }
 
@@ -236,6 +242,8 @@ pub struct CreateFlowTransitionInput {
     pub id: Option<String>,
     #[serde(default)]
     pub portal_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
     pub source_node_id: String,
     pub target_node_id: String,
     #[serde(default = "default_flow_type")]
@@ -299,6 +307,8 @@ pub struct DeployFlowDraftInput {
     pub draft_id: String,
     #[serde(default)]
     pub portal_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
     pub expected_graph_version: i64,
     #[serde(default)]
     pub created_nodes: Vec<CreateFlowNodeInput>,
@@ -440,6 +450,7 @@ impl Default for CreateFlowNodeInput {
         Self {
             id: None,
             portal_key: None,
+            session_id: None,
             portal_id: default_portal(),
             screen_key: String::new(),
             title: String::new(),
@@ -466,6 +477,7 @@ impl Default for CreateFlowTransitionInput {
         Self {
             id: None,
             portal_key: None,
+            session_id: None,
             source_node_id: String::new(),
             target_node_id: String::new(),
             flow_type: default_flow_type(),
@@ -484,6 +496,7 @@ impl Default for DeployFlowDraftInput {
         Self {
             draft_id: String::new(),
             portal_key: None,
+            session_id: None,
             expected_graph_version: 1,
             created_nodes: Vec::new(),
             updated_nodes: Vec::new(),

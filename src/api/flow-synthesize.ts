@@ -77,11 +77,14 @@ export class FlowSynthesizeApiClient extends HarnessDaemonTransport {
   async synthesize(
     payload: z.input<typeof FlowSynthesizeRequestSchema>,
     signal?: AbortSignal,
-    portalKey?: string
+    portalKey?: string,
+    sessionId?: string
   ): Promise<SynthesizeFlowResponse> {
     const validated: FlowSynthesizeRequest = FlowSynthesizeRequestSchema.parse(payload);
-    const cleanPortal = portalKey?.trim();
-    const qs = cleanPortal ? `?portalKey=${encodeURIComponent(cleanPortal)}` : "";
+    const search = new URLSearchParams();
+    if (portalKey?.trim()) search.set("portalKey", portalKey.trim());
+    if (sessionId?.trim()) search.set("sessionId", sessionId.trim());
+    const qs = search.toString() ? `?${search.toString()}` : "";
     const res = await this.fetchAuthedResponse(`/api/v1/flows/synthesize${qs}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -93,13 +96,16 @@ export class FlowSynthesizeApiClient extends HarnessDaemonTransport {
   }
 
   async listSubstates(
-    params: { projectId: string; portalKey?: string; flowTier?: FlowTier },
+    params: { projectId: string; portalKey?: string; sessionId?: string; flowTier?: FlowTier },
     signal?: AbortSignal
   ): Promise<FlowSubstatesListResponse> {
     const validated = FlowSubstatesQuerySchema.parse(params);
     const search = new URLSearchParams({ projectId: validated.projectId });
     if (validated.portalKey && validated.portalKey !== "all") {
       search.set("portalKey", validated.portalKey);
+    }
+    if (validated.sessionId) {
+      search.set("sessionId", validated.sessionId);
     }
     if (validated.flowTier) {
       search.set("flowTier", validated.flowTier);
@@ -115,13 +121,16 @@ export class FlowSynthesizeApiClient extends HarnessDaemonTransport {
 
   async detectEdgeCases(
     payload: z.input<typeof DetectEdgeCasesRequestSchema>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    sessionId?: string
   ): Promise<DetectEdgeCasesResponse> {
     const validated: DetectEdgeCasesRequest = DetectEdgeCasesRequestSchema.parse(payload);
-    const qs =
-      validated.portalKey && validated.portalKey !== "all"
-        ? `?portalKey=${encodeURIComponent(validated.portalKey)}`
-        : "";
+    const search = new URLSearchParams();
+    if (validated.portalKey && validated.portalKey !== "all") {
+      search.set("portalKey", validated.portalKey);
+    }
+    if (sessionId?.trim()) search.set("sessionId", sessionId.trim());
+    const qs = search.toString() ? `?${search.toString()}` : "";
     const res = await this.fetchAuthedResponse(`/api/v1/flows/detect-edge-cases${qs}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -134,13 +143,16 @@ export class FlowSynthesizeApiClient extends HarnessDaemonTransport {
 
   async applyEdgeCases(
     payload: z.input<typeof ApplyEdgeCasesRequestSchema>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    sessionId?: string
   ): Promise<ApplyEdgeCasesResponse> {
     const validated: ApplyEdgeCasesRequest = ApplyEdgeCasesRequestSchema.parse(payload);
-    const qs =
-      validated.portalKey && validated.portalKey !== "all"
-        ? `?portalKey=${encodeURIComponent(validated.portalKey)}`
-        : "";
+    const search = new URLSearchParams();
+    if (validated.portalKey && validated.portalKey !== "all") {
+      search.set("portalKey", validated.portalKey);
+    }
+    if (sessionId?.trim()) search.set("sessionId", sessionId.trim());
+    const qs = search.toString() ? `?${search.toString()}` : "";
     const res = await this.fetchAuthedResponse(`/api/v1/flows/apply-edge-cases${qs}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },

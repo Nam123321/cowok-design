@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { ensureAppFlowTabActive } from "./helpers/workbench-tabs";
 
 const EVIDENCE_DIR = path.resolve(
   process.cwd(),
@@ -60,10 +61,17 @@ async function verifyLiveProposalApiLifecycle(
     data: { title: "Story 05.2 Session" },
   });
   expect(sessRes.ok()).toBeTruthy();
+  const session = (await sessRes.json()) as { id: string };
 
   const nodeRes = await request.post(`${baseUrl}api/projects/${project.id}/flow/nodes`, {
     headers,
-    data: { screenKey: "SCR-CHECKOUT", title: "Checkout Card", nodeType: "screen", routePath: "/checkout" },
+    data: {
+      screenKey: "SCR-CHECKOUT",
+      title: "Checkout Card",
+      nodeType: "screen",
+      routePath: "/checkout",
+      sessionId: session.id,
+    },
   });
   expect(nodeRes.status()).toBe(201);
   const node = (await nodeRes.json()) as { id: string };
@@ -282,6 +290,7 @@ test.describe("Story 05.2 Live E2E Acceptance Suite", () => {
       }, scratchProjectId);
       await page.reload({ waitUntil: "networkidle" });
       await expect(page.locator('.workbench-shell[data-flow-hydrated="true"]')).toBeVisible({ timeout: 15_000 });
+      await ensureAppFlowTabActive(page);
 
       const saveShot = async (name: string) => {
         await page.screenshot({ path: path.join(EVIDENCE_DIR, name), fullPage: true });

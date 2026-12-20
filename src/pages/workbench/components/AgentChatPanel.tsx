@@ -1,9 +1,9 @@
 // @story 04.1, 04.4
 // @implements AC-02, AC-04 (Left-Open Chat Drawer with Node Scope Chips, Zero useEffect)
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { CowokToast } from "../../../components/ui/CowokToast";
-import { apiChatVault } from "../../../api/chat-vault";
+import { persistPastedChatFiles } from "../../../features/chat-vault/chat-image-preview-store";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
 import type { DeliverableKind } from "../../../lib/validations/deliverables";
@@ -34,6 +34,7 @@ export type { ChatMessage, ChatProposalControls, ScopeNodeChip };
 export interface AgentChatPanelProps {
   projectId?: string;
   activeSessionId?: string;
+  availableNodes?: ReadonlyArray<{ id: string; screenKey: string; title?: string }>;
   selectedNodes?: ScopeNodeChip[];
   onDeselectNode?: (nodeId: string) => void;
   onFocusNode?: (nodeId: string) => void;
@@ -82,20 +83,6 @@ const ChatLearnProposeStrip: React.FC<{ busy: boolean; onPropose: () => void }> 
   );
 };
 
-function uploadPastedChatFiles(opts: {
-  files: File[];
-  sessionId: string;
-  projectId?: string;
-  onError: (msg: string) => void;
-  fallbackError: string;
-}): void {
-  for (const f of opts.files) {
-    apiChatVault
-      .uploadAttachment({ sessionId: opts.sessionId, projectId: opts.projectId ?? null, file: f, filename: f.name })
-      .catch((err) => { opts.onError(err instanceof Error ? err.message : opts.fallbackError); });
-  }
-}
-
 function focusChatComposerInput(): void {
   if (typeof document === "undefined") return;
   document.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer-textarea"]')?.focus();
@@ -113,8 +100,10 @@ function useExpandedChatTurnState(opts: {
   const bookmarks = useChatBookmarks(sessionKey, chat.messages);
   const queue = useChatTurnQueue({
     sessionKey, projectId: props.projectId, activeSessionId: props.activeSessionId, isProcessing: chat.isProcessing,
-    stoppedManuallyRef: chat.stoppedManuallyRef, setInputValue: chat.setInputValue, onClearAttachments: props.onClearAttachments,
-    onStopActiveTurn: chat.handleStop, onDispatchExplicitTurn: chat.dispatchExplicitTurn, formatTime, t,
+    processingBySession: chat.processingBySession, stoppedManuallyRef: chat.stoppedManuallyRef,
+    stoppedManuallyBySessionRef: chat.stoppedManuallyBySessionRef, setInputValue: chat.setInputValue,
+    onClearAttachments: props.onClearAttachments, onStopActiveTurn: chat.handleStop,
+    onDispatchExplicitTurn: chat.dispatchExplicitTurn, formatTime, t,
   });
 
   useEffect(() => {
@@ -136,7 +125,7 @@ function useExpandedChatTurnState(opts: {
     handleQueueSend: () => queue.enqueueTurn({ text: chat.inputValue, attachmentChips: props.attachmentChips || [], attachmentSnippets: props.attachmentSnippets }),
     handlePasteBinaryFiles: (files: File[]) => {
       chat.setChatVaultError(null);
-      uploadPastedChatFiles({ files, sessionId: props.activeSessionId || "session-1", projectId: props.projectId, onError: chat.setChatVaultError, fallbackError: t("cas.uploadFailed", "Upload failed") });
+      persistPastedChatFiles({ files, sessionId: props.activeSessionId || "session-1", projectId: props.projectId, onError: chat.setChatVaultError, fallbackError: t("cas.uploadFailed", "Upload failed") });
     },
     onProposeCta: () => learn.triggerLearnProposal(candidateInsight, "chat_cta", latestHumanMsg ? `chat_cta:${latestHumanMsg.id}` : "chat_cta:draft").catch(() => undefined),
   };
@@ -155,20 +144,18 @@ const AgentChatExpandedBody: React.FC<{
   const { t, sessionKey, bookmarks, queue, candidateInsight, activeHitlQuestion, conversationMessageCount, handleQueueSend, handlePasteBinaryFiles, onProposeCta } = useExpandedChatTurnState({ props, chat, learn });
 
   return (
-    <aside className="workbench-chat-panel" aria-label={t("chat.agentTitle", "cowok Agent")} style={{ width: `${props.width}px`, height: "100%", display: "flex", flexDirection: "column", backgroundColor: "var(--bg-canvas)", borderRight: "1px solid var(--border-subtle)", boxSizing: "border-box", flexShrink: 0, position: "relative", fontFamily: "var(--font-sans)" }}>
-      <AgentChatHeader
-        onToggleShorten={props.onToggleShorten}
-        proposalControls={props.proposalControls}
-      />
+    <aside className="workbench-chat-panel" aria-label={t("chat.agentTitle", "cowok Agent")} style={{ width: `${props.width}px`, height: "100%", minHeight: 0, overflow: "hidden", display: "flex", flexDirection: "column", backgroundColor: "var(--bg-canvas)", borderRight: "1px solid var(--border-subtle)", boxSizing: "border-box", flexShrink: 0, position: "relative", fontFamily: "var(--font-sans)" }}>
+      <AgentChatHeader onToggleShorten={props.onToggleShorten} proposalControls={props.proposalControls} />
       <AgentChatStream
-        messages={chat.messages} liveStream={chat.liveStream} showScrollBottom={chat.showScrollBottom}
+        messages={chat.messages} projectId={props.projectId} availableNodes={props.availableNodes} onFocusNode={props.onFocusNode}
+        liveStream={chat.liveStream} showScrollBottom={chat.showScrollBottom}
         onScrollMessages={chat.handleScrollMessages} onScrollToBottom={chat.scrollToBottom} messagesEndRef={chat.messagesEndRef}
         onSelectSdiVariant={(intentId, pid, variantId) => { chat.handleSelectSdiVariant(intentId, pid, variantId).catch(() => undefined); }}
         onForkFromMessage={(msg) => { chat.handleForkFromMessage(msg).catch(() => undefined); }}
         onReplaceVaultReceipt={chat.handleReplaceVaultReceipt} onRevokeVaultReceipt={chat.handleRevokeVaultReceipt}
         bookmarkedIds={bookmarks.bookmarkedIds} orderedBookmarks={bookmarks.orderedBookmarks} activeBookmarkId={bookmarks.activeBookmarkId}
         highlightedMessageId={bookmarks.highlightedMessageId} onToggleBookmark={bookmarks.toggleBookmark}
-        onRecallMessage={(msg) => { chat.setInputValue(msg.text); focusChatComposerInput(); }}
+        onRecallMessage={(msg) => { void chat.handleRecallMessage(msg).finally(() => focusChatComposerInput()); }}
         onRemoveBookmark={bookmarks.removeBookmark} onClearAllBookmarks={bookmarks.clearAllBookmarks}
         onJumpToBookmark={bookmarks.jumpToBookmark} onJumpPrevBookmark={bookmarks.jumpPrevBookmark} onJumpNextBookmark={bookmarks.jumpNextBookmark}
       />
@@ -190,7 +177,7 @@ const AgentChatExpandedBody: React.FC<{
       <ChatQueueTray items={queue.queuedTurns} onEdit={queue.editQueuedTurn} onRunNow={queue.runQueuedTurnNow} onRemove={queue.removeQueuedTurn} />
       <LeftChatScopeChips projectId={props.projectId} sessionId={props.activeSessionId} selectedNodes={props.selectedNodes || []} activeElementFfId={props.activeElementFfId} onClearElementFfId={props.onClearElementFfId} onDeselectNode={props.onDeselectNode} onFocusNode={props.onFocusNode} />
       <AgentChatComposer
-        inputValue={chat.inputValue} onInputChange={chat.setInputValue} onSend={p.onSendWithDeliverableIntent} onQueueSend={handleQueueSend} isProcessing={chat.isProcessing} onStop={chat.handleStop}
+        projectId={props.projectId} inputValue={chat.inputValue} onInputChange={chat.setInputValue} onSend={p.onSendWithDeliverableIntent} onQueueSend={handleQueueSend} isProcessing={chat.isProcessing} onStop={chat.handleStop}
         attachmentChips={props.attachmentChips || []} attachmentSnippets={props.attachmentSnippets} onRemoveAttachmentChip={props.onRemoveAttachmentChip} onAttachClick={props.onAttachClick} onAttachFiles={props.onAttachFiles}
         onPasteBinaryFiles={handlePasteBinaryFiles} onOpenSettings={props.onOpenSettings} conversationMessageCount={conversationMessageCount}
         activeDeliverableIntent={p.activeDeliverableIntent} onSelectDeliverableIntent={p.onSelectDeliverableIntent} onClearDeliverableIntent={p.onClearDeliverableIntent}

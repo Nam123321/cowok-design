@@ -246,6 +246,7 @@ const CanaryUpsertForm: React.FC<{
 }> = ({ canEdit, submitting, onUpsertCanary }) => {
   const { t } = useTranslation();
   const [experimentKey, setExperimentKey] = useState("exp-jit-v2");
+  const [tenantId, setTenantId] = useState("");
   const [treatmentVersion, setTreatmentVersion] = useState("v2.1-jit");
   const [controlVersion, setControlVersion] = useState("v2.0-base");
   const [canaryPercent, setCanaryPercent] = useState(DEFAULT_CANARY_PCT);
@@ -256,12 +257,21 @@ const CanaryUpsertForm: React.FC<{
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (disabledBtn) return;
-    await onUpsertCanary({ experimentKey: experimentKey.trim(), treatmentVersion: treatmentVersion.trim(), controlVersion: controlVersion.trim(), canaryPercent, cohortSampleCount, status: "active" });
+    await onUpsertCanary({
+      experimentKey: experimentKey.trim(),
+      ...(tenantId.trim() ? { tenantId: tenantId.trim() } : {}),
+      treatmentVersion: treatmentVersion.trim(),
+      controlVersion: controlVersion.trim(),
+      canaryPercent,
+      cohortSampleCount,
+      status: "active",
+    });
   };
 
   return (
-    <form onSubmit={handleCreate} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: "8px", alignItems: "center" }} data-testid="superadmin-canary-form">
+    <form onSubmit={handleCreate} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: "8px", alignItems: "center" }} data-testid="superadmin-canary-form">
       <input type="text" disabled={!canEdit} value={experimentKey} onChange={(e) => setExperimentKey(e.target.value)} data-testid="superadmin-canary-key-input" placeholder="exp-key" style={INPUT_STYLE} />
+      <input type="text" disabled={!canEdit} value={tenantId} onChange={(e) => setTenantId(e.target.value)} data-testid="superadmin-canary-tenant-input" placeholder={t("superadmin.harness.tenantPlaceholder", "tenant-id (optional)")} style={INPUT_STYLE} />
       <input type="text" disabled={!canEdit} value={treatmentVersion} onChange={(e) => setTreatmentVersion(e.target.value)} data-testid="superadmin-canary-treatment-input" placeholder="treatment" style={INPUT_STYLE} />
       <input type="text" disabled={!canEdit} value={controlVersion} onChange={(e) => setControlVersion(e.target.value)} data-testid="superadmin-canary-control-input" placeholder="control" style={INPUT_STYLE} />
       <input type="number" disabled={!canEdit} min={0} max={PCT_SCALE} value={canaryPercent} onChange={(e) => setCanaryPercent(Number(e.target.value))} data-testid="superadmin-canary-pct-input" style={INPUT_STYLE} />
@@ -270,6 +280,65 @@ const CanaryUpsertForm: React.FC<{
         {t("superadmin.harness.upsertCanaryBtn", "Save Canary")}
       </button>
     </form>
+  );
+};
+
+const DEFAULT_TREATMENT_CACHE_HIT = 0.86;
+const DEFAULT_CONTROL_CACHE_HIT = 0.72;
+const DEFAULT_TREATMENT_DRIFT = 0.14;
+const DEFAULT_CONTROL_DRIFT = 0.04;
+const DEFAULT_TREATMENT_QC_RETRY = 0.18;
+const DEFAULT_CONTROL_QC_RETRY = 0.05;
+
+const COMPACT_NUM_INPUT_STYLE: React.CSSProperties = { ...INPUT_STYLE, width: "62px", padding: "4px 6px" };
+
+const PairedRatioField: React.FC<{
+  label: string;
+  treatment: number;
+  control: number;
+  tTestId: string;
+  cTestId: string;
+  onChangeT: (v: number) => void;
+  onChangeC: (v: number) => void;
+}> = ({ label, treatment, control, tTestId, cTestId, onChangeT, onChangeC }) => (
+  <label style={{ fontSize: "10.5px", color: "var(--text-muted)", display: "flex", flexDirection: "column", gap: "2px" }}>
+    <span>{label}</span>
+    <span style={{ display: "inline-flex", gap: "4px" }}>
+      <input type="number" step="0.01" min={0} max={1} value={treatment} onChange={(e) => onChangeT(Number(e.target.value))} data-testid={tTestId} style={COMPACT_NUM_INPUT_STYLE} />
+      <input type="number" step="0.01" min={0} max={1} value={control} onChange={(e) => onChangeC(Number(e.target.value))} data-testid={cTestId} style={COMPACT_NUM_INPUT_STYLE} />
+    </span>
+  </label>
+);
+
+const CanaryAntiGoodhartPanel: React.FC<{
+  experimentKey: string;
+  disabled: boolean;
+  onEvaluateCanary: (input: EvaluateEvalCanaryRequest) => Promise<boolean>;
+}> = ({ experimentKey, disabled, onEvaluateCanary }) => {
+  const { t } = useTranslation();
+  const [tCache, setTCache] = useState(DEFAULT_TREATMENT_CACHE_HIT);
+  const [cCache, setCCache] = useState(DEFAULT_CONTROL_CACHE_HIT);
+  const [tDrift, setTDrift] = useState(DEFAULT_TREATMENT_DRIFT);
+  const [cDrift, setCDrift] = useState(DEFAULT_CONTROL_DRIFT);
+  const [tQc, setTQc] = useState(DEFAULT_TREATMENT_QC_RETRY);
+  const [cQc, setCQc] = useState(DEFAULT_CONTROL_QC_RETRY);
+  const submitPaired = () => {
+    void onEvaluateCanary({
+      experimentKey, action: "evaluate",
+      treatmentCacheHitRatio: tCache, controlCacheHitRatio: cCache,
+      treatmentDriftRate: tDrift, controlDriftRate: cDrift,
+      treatmentQcRetryRate: tQc, controlQcRetryRate: cQc,
+    });
+  };
+  return (
+    <div data-testid={`superadmin-canary-ag-panel-${experimentKey}`} style={{ marginTop: "8px", padding: "8px", borderRadius: "8px", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-workspace)", display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "flex-end" }}>
+      <PairedRatioField label={t("superadmin.harness.agCacheHitLabel", "Cache Hit (T/C)")} treatment={tCache} control={cCache} tTestId={`superadmin-canary-ag-tcache-${experimentKey}`} cTestId={`superadmin-canary-ag-ccache-${experimentKey}`} onChangeT={setTCache} onChangeC={setCCache} />
+      <PairedRatioField label={t("superadmin.harness.agDriftLabel", "Drift (T/C)")} treatment={tDrift} control={cDrift} tTestId={`superadmin-canary-ag-tdrift-${experimentKey}`} cTestId={`superadmin-canary-ag-cdrift-${experimentKey}`} onChangeT={setTDrift} onChangeC={setCDrift} />
+      <PairedRatioField label={t("superadmin.harness.agQcRetryLabel", "QC Retry (T/C)")} treatment={tQc} control={cQc} tTestId={`superadmin-canary-ag-tqc-${experimentKey}`} cTestId={`superadmin-canary-ag-cqc-${experimentKey}`} onChangeT={setTQc} onChangeC={setCQc} />
+      <button type="button" disabled={disabled} data-testid={`superadmin-canary-ag-submit-${experimentKey}`} onClick={submitPaired} style={{ height: "28px", padding: "0 10px", borderRadius: "6px", border: "1px solid var(--action-primary)", backgroundColor: "var(--bg-selected, var(--bg-subtle))", color: "var(--action-primary)", fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD, cursor: disabled ? "not-allowed" : "pointer" }}>
+        {t("superadmin.harness.agRunBtn", "Run Anti-Goodhart Gate")}
+      </button>
+    </div>
   );
 };
 
@@ -282,9 +351,11 @@ const CanaryExperimentRow: React.FC<{
 }> = ({ exp, sessionSignatures, canEdit, submitting, onEvaluateCanary }) => {
   const { t, locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
+  const [showAgPanel, setShowAgPanel] = useState(false);
   const badge = canaryBadgeColors(exp.status);
   const disabled = !canEdit || submitting;
   const observedDrift = computeObservedDriftRates(sessionSignatures);
+  const isAntiGoodhartRollback = Boolean(exp.rollbackReason?.toLowerCase().includes("anti_goodhart"));
   return (
     <tr data-testid={`superadmin-canary-row-${exp.experimentKey}`}>
       <td style={TD_STYLE}><code>{exp.experimentKey}</code></td>
@@ -292,13 +363,23 @@ const CanaryExperimentRow: React.FC<{
       <td style={TD_STYLE}>{formatNumber(exp.canaryPercent)}%</td>
       <td style={TD_STYLE}>{formatNumber(exp.cohortSampleCount)}</td>
       <td style={TD_STYLE}>
-        <span style={{ padding: "2px 8px", borderRadius: "999px", fontSize: "11px", fontWeight: FONT_WEIGHT_BOLD, backgroundColor: badge.bg, color: badge.fg }}>{exp.status}</span>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", alignItems: "center" }}>
+          <span style={{ padding: "2px 8px", borderRadius: "999px", fontSize: "11px", fontWeight: FONT_WEIGHT_BOLD, backgroundColor: badge.bg, color: badge.fg }}>{exp.status}</span>
+          {isAntiGoodhartRollback && (
+            <span data-testid={`superadmin-canary-anti-goodhart-badge-${exp.experimentKey}`} style={{ padding: "2px 7px", borderRadius: "999px", fontSize: "10.5px", fontWeight: FONT_WEIGHT_BOLD, backgroundColor: "var(--state-danger-soft)", color: "var(--state-danger)" }}>
+              {t("superadmin.harness.antiGoodhartBadge", "Anti-Goodhart Rollback")}
+            </span>
+          )}
+        </div>
         {exp.rollbackReason && <div style={{ fontSize: "10.5px", color: "var(--state-danger)", marginTop: "2px" }}>{exp.rollbackReason}</div>}
       </td>
       <td style={TD_STYLE}>
         <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
           <button type="button" disabled={disabled} data-testid={`superadmin-canary-eval-${exp.experimentKey}`} onClick={() => void onEvaluateCanary({ experimentKey: exp.experimentKey, action: "evaluate", ...observedDrift })} style={{ padding: "3px 8px", borderRadius: "6px", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-subtle)", color: "var(--text-primary)", fontSize: "11px", cursor: canEdit ? "pointer" : "not-allowed" }}>
             {t("superadmin.harness.evalGateBtn", "Evaluate Drift")}
+          </button>
+          <button type="button" disabled={disabled} data-testid={`superadmin-canary-ag-toggle-${exp.experimentKey}`} onClick={() => setShowAgPanel((v) => !v)} style={{ padding: "3px 8px", borderRadius: "6px", border: "1px solid var(--action-primary)", backgroundColor: showAgPanel ? "var(--bg-selected, var(--bg-subtle))" : "var(--bg-subtle)", color: "var(--action-primary)", fontSize: "11px", cursor: canEdit ? "pointer" : "not-allowed" }}>
+            {t("superadmin.harness.agToggleBtn", "Anti-Goodhart A/B")}
           </button>
           <button type="button" disabled={disabled} data-testid={`superadmin-canary-rollback-${exp.experimentKey}`} onClick={() => void onEvaluateCanary({ experimentKey: exp.experimentKey, action: "rollback", reason: "operator_override" })} style={{ padding: "3px 8px", borderRadius: "6px", border: "1px solid var(--state-danger)", backgroundColor: "var(--state-danger-soft)", color: "var(--state-danger)", fontSize: "11px", cursor: canEdit ? "pointer" : "not-allowed" }}>
             {t("superadmin.harness.rollbackBtn", "Rollback 0%")}
@@ -307,6 +388,9 @@ const CanaryExperimentRow: React.FC<{
             {t("superadmin.harness.promoteBtn", "Promote 100%")}
           </button>
         </div>
+        {showAgPanel && (
+          <CanaryAntiGoodhartPanel experimentKey={exp.experimentKey} disabled={disabled} onEvaluateCanary={onEvaluateCanary} />
+        )}
       </td>
     </tr>
   );

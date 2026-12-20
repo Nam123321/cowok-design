@@ -9,11 +9,14 @@ import type { CanvasTabItem, CmsGuardActionsRef, CompanionCanvasTabProps } from 
 async function commitGuardedSave(opts: {
   vp: ReturnType<typeof useDualPaneViewportState>;
   tabId: string;
+  sessionId?: string;
+  portalKey?: string;
   selectedNodeId: string | null | undefined;
   isCmsDirtyRef: React.MutableRefObject<boolean>;
   cmsGuardRef: React.MutableRefObject<CmsGuardActionsRef | null>;
 }): Promise<boolean> {
-  const { vp, tabId, selectedNodeId, isCmsDirtyRef, cmsGuardRef } = opts;
+  const { vp, tabId, sessionId, portalKey, selectedNodeId, isCmsDirtyRef, cmsGuardRef } = opts;
+  const scopePrefix = `${sessionId || "default"}::${portalKey || "default"}::${tabId}`;
   if (isCmsDirtyRef.current && cmsGuardRef.current) {
     const flushed = await cmsGuardRef.current.flushAll();
     if (!flushed) return false;
@@ -29,18 +32,18 @@ async function commitGuardedSave(opts: {
     }
     vp.setBaselineHtmlText(committed);
     vp.setHtmlCodeText(committed);
-    vp.setCustomHtmlForTarget(`${tabId}::slide-cms::${slideId}`, committed);
+    vp.setCustomHtmlForTarget(`${scopePrefix}::slide-cms::${slideId}`, committed);
     return true;
   }
   vp.setBaselineHtmlText(vp.htmlCodeText);
-  vp.setCustomHtmlForTarget(`${tabId}::userflow::${selectedNodeId || "default"}::screen`, vp.htmlCodeText);
+  vp.setCustomHtmlForTarget(`${scopePrefix}::userflow::${selectedNodeId || "default"}::screen`, vp.htmlCodeText);
   return true;
 }
 
 export function useCanvasGuardedActions(opts: {
   vp: ReturnType<typeof useDualPaneViewportState>;
   nav: ReturnType<typeof useTabNavigationState>;
-  props: Pick<CompanionCanvasTabProps, "selectedNodeId" | "onSelectNode" | "onSelectNodeSubState">;
+  props: Pick<CompanionCanvasTabProps, "sessionId" | "activePortalKey" | "selectedNodeId" | "onSelectNode" | "onSelectNodeSubState">;
   isCmsDirtyRef: React.MutableRefObject<boolean>;
   cmsGuardRef: React.MutableRefObject<CmsGuardActionsRef | null>;
 }) {
@@ -52,7 +55,7 @@ export function useCanvasGuardedActions(opts: {
   }, [isCmsDirtyRef, vp]);
   const flushPending = useCallback(async (savePatch: boolean) => {
     if (savePatch) {
-      const ok = await commitGuardedSave({ vp, tabId: nav.activeTab.id, selectedNodeId: props.selectedNodeId, isCmsDirtyRef, cmsGuardRef });
+      const ok = await commitGuardedSave({ vp, tabId: nav.activeTab.id, sessionId: props.sessionId, portalKey: props.activePortalKey, selectedNodeId: props.selectedNodeId, isCmsDirtyRef, cmsGuardRef });
       if (!ok) { vp.setShowDirtyGuardPrompt(false); setPendingAction(null); return; }
     } else {
       vp.setHtmlCodeText(vp.baselineHtmlText);
@@ -61,7 +64,7 @@ export function useCanvasGuardedActions(opts: {
     vp.setShowDirtyGuardPrompt(false);
     vp.setIsInlineCodeOpen(false);
     if (pendingAction) { pendingAction(); setPendingAction(null); }
-  }, [cmsGuardRef, isCmsDirtyRef, nav.activeTab.id, pendingAction, props.selectedNodeId, vp]);
+  }, [cmsGuardRef, isCmsDirtyRef, nav.activeTab.id, pendingAction, props.activePortalKey, props.selectedNodeId, props.sessionId, vp]);
   return {
     handleGuardedTabSelect: useCallback((tabId: string, format: CanvasTabItem["format"]) => runWithDirtyGuard(() => nav.handleTabSelect(tabId, format)), [nav, runWithDirtyGuard]),
     handleGuardedNodeSelect: useCallback((nodeId: string) => runWithDirtyGuard(() => props.onSelectNode?.(nodeId)), [props, runWithDirtyGuard]),

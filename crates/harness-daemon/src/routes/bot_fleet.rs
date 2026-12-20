@@ -11,10 +11,18 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
+use bot_fleet::adapters::{
+    apply_resume_args_to_spec, apply_session_id_arg_if_supported, parse_cli_structured_output,
+    ByosAuthProfileLock,
+};
+use bot_fleet::byok_gateway::{WireToolCall, WireToolDefinition};
+use bot_fleet::posix_sandbox::NodeCliSandboxSpec;
 use bot_fleet::{
-    canonical_provider_id, validate_model_id, validate_session_id, BotFleetError, ByokCredential,
-    ByokGatewayRouter, CliAdapterRegistry, CliAdapterStatusDto, CooldownTracker,
-    PgidProcessSupervisor, PostExecutionNormalizer, PromptCacheHints, ProviderCooldownDto,
+    canonical_provider_id, normalize_upstream_model_id, validate_model_id, validate_session_id,
+    BotFleetError, ByokCredential, ByokGatewayRouter, ByokWireContext, CliAdapterRegistry,
+    CliAdapterStatusDto, CooldownTracker, PgidProcessSupervisor, PostExecutionNormalizer,
+    PromptCacheHints, ProviderCooldownDto, VisionMediaPart, WireTurnMessage,
     CANONICAL_BYOK_PROVIDERS,
 };
 use chrono::Utc;
@@ -30,12 +38,13 @@ use super::chat_cas_storage::default_project_id_for_tenant;
 use super::legacy_specs::verify_anti_idor_with_caller;
 use super::models_registry::load_tenant_model_registry;
 use super::orchestrator::{
-    compile_orchestrator_turn_prompt_with_trace, infer_turn_phase,
+    compile_orchestrator_turn_prompt_with_trace_and_model, infer_turn_phase,
     load_session_conversation_history, shared_write_actor_for_pool, SkillTraceSummary,
 };
 use super::support_telemetry::{
     classify_jit_skill_hit, classify_visibility_bucket, record_daemon_crash_nonblocking,
-    record_harness_usage_events_nonblocking, HarnessSessionDiagDelta, HarnessUsageEventInput,
+    record_harness_usage_events_v2_nonblocking, HarnessSessionDiagDelta, HarnessSessionDiagV2Extra,
+    HarnessUsageEventInput,
 };
 use super::DaemonAppState;
 use crate::daemon_auth::{
@@ -137,9 +146,32 @@ pub struct BotFleetExecuteRequest {
     pub model_id: Option<String>,
     #[serde(default)]
     pub reasoning_effort: Option<String>,
+    #[serde(default)]
+    pub attachment_ids: Option<Vec<String>>,
+    #[serde(default)]
+    pub portal_key: Option<String>,
     pub prompt: String,
     #[serde(default = "default_timeout_ms")]
     pub timeout_ms: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BotFleetCancelRequest {
+    pub session_id: String,
+    #[serde(default)]
+    pub project_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotFleetCancelData {
+    pub cancelled: bool,
+    pub session_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execution_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub killed_pgid: Option<i32>,
 }
 
 fn default_exec_mode() -> String {
@@ -188,6 +220,8 @@ pub struct BotFleetExecuteData {
     pub ui_events: Vec<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview_html: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub non_vision_attachment_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1059,6 +1093,60 @@ fn truncate_spec_excerpt_cleanly(text: &str, max_chars: usize) -> String {
     prefix.to_string()
 }
 
+fn resolve_bot_observation_session_scope(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    requested_session_id: Option<&str>,
+) -> String {
+    let raw_sid = requested_session_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
+    if raw_sid.is_empty() {
+        return String::new();
+    }
+    let has_scoped: bool = conn
+        .query_row(
+            "SELECT 1 FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND session_id = ?3 LIMIT 1",
+            params![tenant_id, project_id, raw_sid],
+            |_| Ok(true),
+        )
+        .unwrap_or(false);
+    if has_scoped {
+        return raw_sid.to_string();
+    }
+    let has_unowned: bool = conn
+        .query_row(
+            "SELECT 1 FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND session_id = '' LIMIT 1",
+            params![tenant_id, project_id],
+            |_| Ok(true),
+        )
+        .unwrap_or(false);
+    if !has_unowned {
+        return raw_sid.to_string();
+    }
+    let session_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM chat_sessions WHERE tenant_id = ?1 AND project_id = ?2",
+            params![tenant_id, project_id],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let sid_exists: bool = conn
+        .query_row(
+            "SELECT 1 FROM chat_sessions WHERE id = ?1 AND tenant_id = ?2 AND project_id = ?3 LIMIT 1",
+            params![raw_sid, tenant_id, project_id],
+            |_| Ok(true),
+        )
+        .unwrap_or(false);
+    if session_count <= 1 || !sid_exists {
+        String::new()
+    } else {
+        raw_sid.to_string()
+    }
+}
+
 /// Reads Tier-1 hidden specs, Tier-2 deliverable capsule specs (`CRAFT_AND_INTERACTION.md`,
 /// `BLUEPRINT.md`, `DATA_CONTRACT.md`), unified promoted patterns (`project_pattern_entries` +
 /// `project_ux_patterns`), and 2D DAG node titles from SQLite with phase-aware char budgets.
@@ -1067,6 +1155,7 @@ fn observe_project_state_and_specs(
     tenant_id: &str,
     project_id: &str,
     capsule_id: Option<&str>,
+    session_id: Option<&str>,
     phase: &str,
 ) -> (String, ReactTraceStep) {
     let t0 = std::time::Instant::now();
@@ -1116,18 +1205,35 @@ fn observe_project_state_and_specs(
     let target_capsule_id: Option<String> = capsule_id
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| {
+        .and_then(|cid| {
             conn.query_row(
                 "SELECT id FROM deliverable_capsules
-                 WHERE tenant_id = ?1 AND project_id = ?2
-                 ORDER BY updated_at DESC LIMIT 1",
-                params![tenant_id, project_id],
+                 WHERE id = ?1 AND tenant_id = ?2 AND project_id = ?3
+                 LIMIT 1",
+                params![cid, tenant_id, project_id],
                 |r| r.get::<_, String>(0),
             )
             .optional()
             .ok()
             .flatten()
+        })
+        .or_else(|| {
+            if capsule_id.is_some_and(|s| !s.trim().is_empty()) {
+                return None;
+            }
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id FROM deliverable_capsules
+                     WHERE tenant_id = ?1 AND project_id = ?2
+                     LIMIT 2",
+                )
+                .ok()?;
+            let ids: Vec<String> = stmt
+                .query_map(params![tenant_id, project_id], |r| r.get::<_, String>(0))
+                .ok()?
+                .flatten()
+                .collect();
+            (ids.len() == 1).then(|| ids.into_iter().next()).flatten()
         });
     if let Some(ref cap_id) = target_capsule_id {
         let tier2_cap = if compact_phase { 900 } else { 2400 };
@@ -1185,24 +1291,35 @@ fn observe_project_state_and_specs(
         }
     }
     // Also read active MCP/Cognitive Studio UX patterns from `project_ux_patterns` to prevent split-brain
-    if let Ok(mut stmt) = conn.prepare(
-        "SELECT pattern_id, category, pattern_json
-         FROM project_ux_patterns
-         WHERE tenant_id = ?1 AND project_id = ?2
-         ORDER BY locked_at DESC LIMIT 12",
-    ) {
-        if let Ok(rows) = stmt.query_map(params![tenant_id, project_id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        }) {
-            for (pid, cat, pjson) in rows.flatten() {
+    if let Ok(Some((patterns_json, selected_nav))) = conn
+        .query_row(
+            "SELECT patterns_json, selected_navigation
+             FROM project_ux_patterns
+             WHERE tenant_id = ?1 AND project_id = ?2
+             ORDER BY updated_at DESC LIMIT 1",
+            params![tenant_id, project_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()
+    {
+        if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(&patterns_json) {
+            for pat in arr.into_iter().take(12) {
+                let pid = pat
+                    .get("id")
+                    .or_else(|| pat.get("patternId"))
+                    .or_else(|| pat.get("slug"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("ux-pattern")
+                    .to_string();
                 if !seen_pattern_slugs.insert(pid.clone()) {
                     continue;
                 }
-                let compact: String = pjson
+                let cat = pat
+                    .get("category")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("general");
+                let compact: String = pat
+                    .to_string()
                     .split_whitespace()
                     .collect::<Vec<_>>()
                     .join(" ")
@@ -1210,22 +1327,24 @@ fn observe_project_state_and_specs(
                     .take(140)
                     .collect();
                 promoted_lines.push(format!(
-                    "- pattern_slug=`{pid}` | category={cat} | source=ux_pattern | spec={compact}"
+                    "- pattern_slug=`{pid}` | category={cat} | nav={selected_nav} | source=ux_pattern | spec={compact}"
                 ));
             }
         }
     }
 
+    let effective_dag_sid =
+        resolve_bot_observation_session_scope(&conn, tenant_id, project_id, session_id);
     let mut dag_nodes: Vec<(String, String, String, String, String, String, String)> = Vec::new();
     if let Ok(mut stmt) = conn.prepare(
         "SELECT f.id, f.screen_key, f.title, f.portal_id, f.node_type, f.route_path, COALESCE(fg.portal_key, 'default')
          FROM flow_nodes f
          JOIN projects p ON p.id = f.project_id
          LEFT JOIN flow_graphs fg ON fg.id = f.graph_id
-         WHERE f.project_id = ?1 AND p.tenant_id = ?2
+         WHERE f.project_id = ?1 AND p.tenant_id = ?2 AND COALESCE(fg.session_id, '') = ?3
          ORDER BY COALESCE(fg.portal_key, 'default') ASC, f.rowid ASC LIMIT 128",
     ) {
-        if let Ok(rows) = stmt.query_map(params![project_id, tenant_id], |r| {
+        if let Ok(rows) = stmt.query_map(params![project_id, tenant_id, effective_dag_sid], |r| {
             Ok((
                 r.get::<_, String>(0).unwrap_or_default(),
                 r.get::<_, String>(1).unwrap_or_default(),
@@ -1251,15 +1370,18 @@ fn observe_project_state_and_specs(
             "SELECT fe.source_node_id, dst.screen_key
              FROM flow_edges fe
              JOIN flow_nodes dst ON dst.id = fe.target_node_id AND dst.tenant_id = fe.tenant_id
-             WHERE fe.project_id = ?1 AND fe.tenant_id = ?2
+             LEFT JOIN flow_graphs fg ON fg.id = fe.graph_id
+             WHERE fe.project_id = ?1 AND fe.tenant_id = ?2 AND COALESCE(fg.session_id, '') = ?3
              ORDER BY fe.rowid ASC LIMIT 512",
         ) {
-            if let Ok(rows) = estmt.query_map(params![project_id, tenant_id], |r| {
-                Ok((
-                    r.get::<_, String>(0).unwrap_or_default(),
-                    r.get::<_, String>(1).unwrap_or_default(),
-                ))
-            }) {
+            if let Ok(rows) =
+                estmt.query_map(params![project_id, tenant_id, effective_dag_sid], |r| {
+                    Ok((
+                        r.get::<_, String>(0).unwrap_or_default(),
+                        r.get::<_, String>(1).unwrap_or_default(),
+                    ))
+                })
+            {
                 for (src_id, dst_key) in rows.flatten() {
                     if !dst_key.trim().is_empty() {
                         let list = outgoing_by_id.entry(src_id).or_default();
@@ -1343,58 +1465,596 @@ fn should_disable_react_tools(tool_mode: Option<&str>, prompt: &str) -> bool {
         || low.contains("without calling tools")
 }
 
-fn persist_bot_fleet_turn_to_session_messages(
+#[derive(Debug, Clone, Default)]
+struct HydratedCasAttachments {
+    media_parts: Vec<VisionMediaPart>,
+    cas_media_refs: Vec<serde_json::Value>,
+    inline_notes: Vec<String>,
+    non_vision_warning: Option<String>,
+    block_local_only: bool,
+}
+
+fn model_supports_vision(provider: Option<&str>, model: Option<&str>) -> bool {
+    let p = provider.map(canonical_provider_id).unwrap_or_default();
+    let m = model
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    match p.as_str() {
+        "gemini" => !m.contains("text-only"),
+        "claude" => {
+            m.is_empty()
+                || m.contains("claude-3")
+                || m.contains("claude-4")
+                || m.contains("claude-sonnet-4")
+                || m.contains("claude-opus-4")
+                || m.contains("claude-haiku-4")
+        }
+        "openai" => {
+            m.contains("gpt-4o")
+                || m.contains("gpt-4.1")
+                || m.contains("gpt-4.5")
+                || m.contains("gpt-5")
+                || m.starts_with("o1")
+                || m.starts_with("o3")
+                || m.starts_with("o4")
+        }
+        "openrouter" => {
+            m.contains("claude-3")
+                || m.contains("claude-4")
+                || m.contains("claude-sonnet-4")
+                || m.contains("claude-opus-4")
+                || m.contains("gemini")
+                || m.contains("gpt-4o")
+                || m.contains("gpt-4.1")
+                || m.contains("gpt-5")
+                || m.contains("vision")
+                || m.contains("-vl")
+        }
+        "deepseek" => m.contains("deepseek-vl"),
+        _ => {
+            m.contains("vision")
+                || m.contains("-vl")
+                || m.contains("llava")
+                || m.contains("gemma-3")
+        }
+    }
+}
+
+/// Wraps CAS text attachment bodies inside an IDPI `<untrusted_data label="uploaded_doc" nonce="...">`
+/// delimiter before injecting into Zone 2 context.
+pub fn format_cas_attached_file_note(
+    filename: &str,
+    mime_type: &str,
+    text_body: &str,
+    turn_nonce: &str,
+) -> String {
+    let wrapped =
+        spec_registry::skill_router::wrap_untrusted_data("uploaded_doc", text_body, turn_nonce);
+    format!("[ATTACHED_FILE: {filename} ({mime_type})]\n{wrapped}")
+}
+
+/// Resolves `persistHistory` for `/api/v1/bot-fleet/execute`: defaults to `true` for normal
+/// conversational sessions and `false` only for `"stateless"` probes, while honoring explicit overrides.
+pub fn resolve_default_persist_history(
+    persist_history_opt: Option<bool>,
+    session_id: &str,
+) -> bool {
+    persist_history_opt.unwrap_or(!session_id.eq_ignore_ascii_case("stateless"))
+}
+
+/// Clips and wraps a ReAct tool output inside an IDPI `<untrusted_data label="react_tool_output" nonce="...">`
+/// delimiter so tool observations cannot inject instructions into BYOS or BYOK loops.
+pub fn format_react_tool_observation_content(tool_out: &str, turn_nonce: &str) -> String {
+    let clipped: String = tool_out.chars().take(4000).collect();
+    spec_registry::skill_router::wrap_untrusted_data("react_tool_output", &clipped, turn_nonce)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn hydrate_cas_attachments_for_session(
     state: &DaemonAppState,
     tenant_id: &str,
     project_id: &str,
     session_id: &str,
+    attachment_ids: &[String],
+    supports_vision: bool,
+    local_only_locked: bool,
+    turn_nonce: &str,
+) -> HydratedCasAttachments {
+    let mut out = HydratedCasAttachments::default();
+    if attachment_ids.is_empty() {
+        return out;
+    }
+    let Ok(conn) = state.registry.pool().connection() else {
+        return out;
+    };
+    let is_local_only = local_only_locked
+        || conn
+            .query_row(
+                "SELECT decision_mode FROM decision_engine_prefs WHERE tenant_id = ?1 AND project_id = ?2 LIMIT 1",
+                params![tenant_id, project_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .is_some_and(|m| m.eq_ignore_ascii_case("local_only"));
+
+    let ws_root = state.registry.pool().workspace_root();
+    let canonical_cas_dir = ws_root.join(".cowok-design/cas");
+    let mut seen = std::collections::HashSet::new();
+    let mut skipped_image_names: Vec<String> = Vec::new();
+
+    for raw_id in attachment_ids.iter().take(8) {
+        let aid = raw_id.trim();
+        if aid.is_empty() || !seen.insert(aid.to_string()) {
+            continue;
+        }
+        let row: Option<(String, String, String, String, String)> = conn
+            .query_row(
+                "SELECT ca.filename, cb.sha256, cb.mime_type, cb.file_ext, cb.storage_relpath
+                 FROM cas_attachments ca
+                 INNER JOIN cas_blobs cb ON cb.sha256 = ca.blob_sha256
+                 WHERE ca.id = ?1 AND ca.tenant_id = ?2 AND ca.session_id = ?3",
+                params![aid, tenant_id, session_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        let Some((filename, blob_sha, mime_type, file_ext, relpath)) = row else {
+            continue;
+        };
+
+        out.cas_media_refs.push(serde_json::json!({
+            "attachmentId": aid,
+            "blobSha256": blob_sha,
+            "filename": filename,
+            "mimeType": mime_type,
+        }));
+
+        let rel = std::path::Path::new(&relpath);
+        if rel.is_absolute()
+            || rel.components().any(|c| {
+                matches!(
+                    c,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            })
+        {
+            continue;
+        }
+        let Ok(canon_dir) = std::fs::canonicalize(&canonical_cas_dir) else {
+            continue;
+        };
+        let abs_path = ws_root.join(rel);
+        let Ok(lmeta) = std::fs::symlink_metadata(&abs_path) else {
+            continue;
+        };
+        if lmeta.file_type().is_symlink() {
+            continue;
+        }
+        let Ok(canon_file) = std::fs::canonicalize(&abs_path) else {
+            continue;
+        };
+        if !canon_file.starts_with(&canon_dir) {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&canon_file) else {
+            continue;
+        };
+        let mime_lower = mime_type.trim().to_ascii_lowercase();
+        let ext_lower = file_ext.trim().to_ascii_lowercase();
+        let is_image = mime_lower.starts_with("image/")
+            || matches!(ext_lower.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif");
+        if is_image {
+            if bytes.len() > 8 * 1024 * 1024 {
+                skipped_image_names.push(filename.clone());
+                continue;
+            }
+            if supports_vision {
+                let norm_mime = if mime_lower.starts_with("image/") {
+                    mime_lower
+                } else if ext_lower == "jpg" {
+                    "image/jpeg".to_string()
+                } else {
+                    format!("image/{ext_lower}")
+                };
+                out.media_parts.push(VisionMediaPart {
+                    mime_type: norm_mime,
+                    base64_data: BASE64_STANDARD.encode(&bytes),
+                    filename,
+                });
+            } else {
+                skipped_image_names.push(filename.clone());
+                out.inline_notes.push(format!(
+                    "[IMAGE_CAS_REF: attachmentId={aid}, filename={filename}, mime={mime_type}, sha256={blob_sha}]"
+                ));
+            }
+        } else if matches!(
+            ext_lower.as_str(),
+            "md" | "txt" | "csv" | "json" | "yaml" | "yml" | "html" | "svg"
+        ) || mime_lower.starts_with("text/")
+        {
+            let text_body = String::from_utf8_lossy(&bytes[..bytes.len().min(32 * 1024)]);
+            out.inline_notes.push(format_cas_attached_file_note(
+                &filename, &mime_type, &text_body, turn_nonce,
+            ));
+        }
+    }
+
+    if !skipped_image_names.is_empty() {
+        let joined = skipped_image_names.join(", ");
+        if is_local_only {
+            out.block_local_only = true;
+            out.non_vision_warning = Some(format!(
+                "Local-only / non-vision model cannot inspect attached image(s): {joined}. Switch to a Vision-capable model (Claude, Gemini, GPT-4o/5) or paste a text description."
+            ));
+        } else {
+            out.non_vision_warning = Some(format!(
+                "Selected model does not accept native image blocks; attached image(s) [{joined}] referenced via CAS metadata only."
+            ));
+        }
+    }
+    out
+}
+
+fn compute_tool_error_signature(
+    tool_name: &str,
+    args: &serde_json::Value,
+    tool_out: &str,
+) -> Option<String> {
+    let trimmed = tool_out.trim();
+    if !trimmed.starts_with('{') {
+        return None;
+    }
+    let val = serde_json::from_str::<serde_json::Value>(trimmed).ok()?;
+    let err_tag = val.get("code").or_else(|| val.get("error")).and_then(|v| {
+        v.as_str()
+            .map(str::to_string)
+            .or_else(|| (!v.is_null()).then(|| v.to_string()))
+    })?;
+    let sig_input = format!("{}|{}|{}", tool_name.trim(), args, err_tag);
+    Some(format!("{:x}", Sha256::digest(sig_input.as_bytes())))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn persist_session_turns_and_messages(
+    state: &DaemonAppState,
+    tenant_id: &str,
+    project_id: &str,
+    session_id: &str,
+    execution_id: &str,
+    provider_id: Option<&str>,
+    model_id: Option<&str>,
     user_prompt: &str,
     assistant_reply: &str,
+    cas_media_refs: &[serde_json::Value],
+    provider_opaque_blocks: &[serde_json::Value],
+    extra_wire_turns: &[WireTurnMessage],
+    token_in: i64,
+    token_out: i64,
+    cache_read_tokens: i64,
+    cache_creation_tokens: i64,
+    telemetry_source: &str,
 ) {
-    if project_id == "standalone" {
-        return;
+    if let Err(err) = persist_session_turns_and_messages_with_thread(
+        state,
+        tenant_id,
+        project_id,
+        session_id,
+        execution_id,
+        provider_id,
+        model_id,
+        user_prompt,
+        assistant_reply,
+        cas_media_refs,
+        provider_opaque_blocks,
+        extra_wire_turns,
+        token_in,
+        token_out,
+        cache_read_tokens,
+        cache_creation_tokens,
+        telemetry_source,
+        None,
+    ) {
+        eprintln!("[bot-fleet] {err}");
     }
-    let Ok(actor) = shared_write_actor_for_pool(state.registry.pool()) else {
-        return;
-    };
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn persist_session_turns_and_messages_with_thread(
+    state: &DaemonAppState,
+    tenant_id: &str,
+    project_id: &str,
+    session_id: &str,
+    execution_id: &str,
+    provider_id: Option<&str>,
+    model_id: Option<&str>,
+    user_prompt: &str,
+    assistant_reply: &str,
+    cas_media_refs: &[serde_json::Value],
+    provider_opaque_blocks: &[serde_json::Value],
+    extra_wire_turns: &[WireTurnMessage],
+    token_in: i64,
+    token_out: i64,
+    cache_read_tokens: i64,
+    cache_creation_tokens: i64,
+    telemetry_source: &str,
+    provider_thread: Option<ProviderThreadSyncInfo>,
+) -> Result<(), String> {
+    if project_id == "standalone" {
+        return Ok(());
+    }
+    let actor = shared_write_actor_for_pool(state.registry.pool())
+        .map_err(|e| format!("failed resolving SqliteWriteActor for session {session_id}: {e}"))?;
     let tid = tenant_id.to_string();
     let pid = project_id.to_string();
     let sid = session_id.to_string();
+    let eid = execution_id.to_string();
+    let prov = provider_id.map(str::to_string);
+    let model = model_id.map(str::to_string);
     let sid_log = sid.clone();
-    let u_prose: String = user_prompt.chars().take(2400).collect();
-    let a_prose: String = assistant_reply.chars().take(6000).collect();
+    let u_full = user_prompt.to_string();
+    let a_full = assistant_reply.to_string();
+    let has_cas_refs = !cas_media_refs.is_empty();
+    let refs_json = serde_json::to_string(cas_media_refs).unwrap_or_else(|_| "[]".to_string());
+    let opaque_json =
+        serde_json::to_string(provider_opaque_blocks).unwrap_or_else(|_| "[]".to_string());
+    let extra_turns = extra_wire_turns.to_vec();
+    let source = match telemetry_source {
+        "provider_actual" | "estimated" => telemetry_source.to_string(),
+        _ => "unmeasured_cli".to_string(),
+    };
     let now_ms = Utc::now().timestamp_millis();
-    if let Err(err) = actor.try_enqueue_immediate(move |tx| {
-        let owns_session: bool = tx
+    match actor.try_enqueue_immediate(move |tx| {
+        let active_branch_epoch: Option<i64> = tx
             .query_row(
-                "SELECT 1 FROM chat_sessions cs
+                "SELECT cs.active_branch_epoch FROM chat_sessions cs
                  JOIN projects p ON p.id = cs.project_id
                  WHERE cs.id = ?1 AND cs.project_id = ?2 AND p.tenant_id = ?3",
                 params![sid, pid, tid],
-                |_| Ok(true),
+                |r| r.get(0),
             )
-            .optional()?
-            .unwrap_or(false);
-        if owns_session {
-            let next_seq: i64 = tx.query_row(
+            .optional()?;
+        if let Some(branch_epoch) = active_branch_epoch {
+            let latest_active_turn: Option<(String, String, String, i64)> = tx
+                .query_row(
+                    "SELECT id, role, content_text, created_at_ms
+                     FROM session_turns
+                     WHERE session_id = ?1 AND branch_epoch = ?2 AND superseded_at_ms IS NULL
+                     ORDER BY seq_no DESC LIMIT 1",
+                    params![sid, branch_epoch],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()?;
+            let skip_dup_user_turn = latest_active_turn.as_ref().is_some_and(
+                |(_, role, content, created_at)| {
+                    role == "user"
+                        && content == &u_full
+                        && now_ms.saturating_sub(*created_at) <= 120_000
+                },
+            );
+            let next_turn_seq: i64 = tx.query_row(
+                "SELECT COALESCE(MAX(seq_no), 0) + 1 FROM session_turns WHERE session_id = ?1 AND branch_epoch = ?2",
+                params![sid, branch_epoch],
+                |r| r.get(0),
+            )?;
+            let mut cur_seq = if skip_dup_user_turn {
+                if has_cas_refs {
+                    if let Some((ref existing_turn_id, _, _, _)) = latest_active_turn {
+                        let _ = tx.execute(
+                            "UPDATE session_turns SET cas_media_refs_json = ?1 WHERE id = ?2",
+                            params![refs_json, existing_turn_id],
+                        );
+                    }
+                }
+                next_turn_seq
+            } else {
+                let u_idem = format!("{eid}-u");
+                tx.execute(
+                    "INSERT OR IGNORE INTO session_turns (
+                        id, tenant_id, project_id, session_id, seq_no, branch_epoch,
+                        idempotency_key, role, provider_id, model_id, content_text,
+                        cas_media_refs_json, telemetry_source, created_at_ms
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'user', ?8, ?9, ?10, ?11, ?12, ?13)",
+                    params![
+                        Uuid::new_v4().to_string(),
+                        tid,
+                        pid,
+                        sid,
+                        next_turn_seq,
+                        branch_epoch,
+                        u_idem,
+                        prov,
+                        model,
+                        u_full,
+                        refs_json,
+                        source,
+                        now_ms,
+                    ],
+                )?;
+                next_turn_seq + 1
+            };
+            for (idx, turn) in extra_turns.iter().enumerate() {
+                if idx == 0 && turn.role == "user" {
+                    continue;
+                }
+                let t_role = turn.role.as_str();
+                if !matches!(t_role, "assistant" | "tool" | "user" | "system") {
+                    continue;
+                }
+                let x_idem = format!("{eid}-x{idx}");
+                let tc_json_opt = (!turn.tool_calls.is_empty())
+                    .then(|| serde_json::to_string(&turn.tool_calls).ok())
+                    .flatten();
+                let tr_json_opt = if turn.tool_call_id.is_some() || turn.tool_name.is_some() {
+                    Some(
+                        serde_json::json!({
+                            "toolCallId": turn.tool_call_id,
+                            "toolName": turn.tool_name,
+                        })
+                        .to_string(),
+                    )
+                } else {
+                    None
+                };
+                let t_opaque_json = serde_json::to_string(&turn.provider_opaque_blocks)
+                    .unwrap_or_else(|_| "[]".to_string());
+                let t_prov = turn.provider_id.as_deref().or(prov.as_deref());
+                let t_model = turn.model_id.as_deref().or(model.as_deref());
+                tx.execute(
+                    "INSERT OR IGNORE INTO session_turns (
+                        id, tenant_id, project_id, session_id, seq_no, branch_epoch,
+                        idempotency_key, role, provider_id, model_id, content_text,
+                        cas_media_refs_json, provider_opaque_blocks_json,
+                        tool_calls_json, tool_results_json, telemetry_source, created_at_ms
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, '[]', ?12, ?13, ?14, ?15, ?16)",
+                    params![
+                        Uuid::new_v4().to_string(),
+                        tid,
+                        pid,
+                        sid,
+                        cur_seq,
+                        branch_epoch,
+                        x_idem,
+                        t_role,
+                        t_prov,
+                        t_model,
+                        turn.content,
+                        t_opaque_json,
+                        tc_json_opt,
+                        tr_json_opt,
+                        source,
+                        now_ms + 1,
+                    ],
+                )?;
+                cur_seq += 1;
+            }
+            let a_idem = format!("{eid}-a");
+            let assistant_turn_id = Uuid::new_v4().to_string();
+            tx.execute(
+                "INSERT OR IGNORE INTO session_turns (
+                    id, tenant_id, project_id, session_id, seq_no, branch_epoch,
+                    idempotency_key, role, provider_id, model_id, content_text,
+                    cas_media_refs_json, provider_opaque_blocks_json, token_in, token_out,
+                    cache_read_tokens, cache_creation_tokens, telemetry_source, created_at_ms
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'assistant', ?8, ?9, ?10, '[]', ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                params![
+                    assistant_turn_id,
+                    tid,
+                    pid,
+                    sid,
+                    cur_seq,
+                    branch_epoch,
+                    a_idem,
+                    prov,
+                    model,
+                    a_full,
+                    opaque_json,
+                    if source == "provider_actual" {
+                        Some(token_in.max(0))
+                    } else if source == "estimated" && token_in > 0 {
+                        Some(token_in)
+                    } else {
+                        None
+                    },
+                    if source == "provider_actual" {
+                        Some(token_out.max(0))
+                    } else if source == "estimated" && token_out > 0 {
+                        Some(token_out)
+                    } else {
+                        None
+                    },
+                    (source == "provider_actual").then_some(cache_read_tokens),
+                    (source == "provider_actual").then_some(cache_creation_tokens),
+                    source,
+                    now_ms + 2,
+                ],
+            )?;
+            if let Some(ref pt) = provider_thread {
+                if pt.thread_epoch == branch_epoch {
+                    let effective_head_id: String = tx
+                        .query_row(
+                            "SELECT id FROM session_turns WHERE session_id = ?1 AND idempotency_key = ?2",
+                            params![sid, a_idem],
+                            |r| r.get(0),
+                        )
+                        .optional()?
+                        .unwrap_or(assistant_turn_id);
+                    upsert_session_provider_thread_in_tx(
+                        tx,
+                        &tid,
+                        Some(&pid),
+                        &sid,
+                        &pt.adapter_id,
+                        &pt.profile_key,
+                        pt.external_thread_id.as_deref(),
+                        branch_epoch,
+                        Some(&effective_head_id),
+                        cur_seq,
+                        now_ms + 2,
+                    )?;
+                } else {
+                    eprintln!(
+                        "[bot-fleet] skipping stale provider thread promotion for session {sid}: thread_epoch={} != active branch_epoch={branch_epoch}",
+                        pt.thread_epoch
+                    );
+                }
+            }
+
+            let latest_chat_msg: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT role, prose_markdown FROM chat_messages
+                     WHERE session_id = ?1
+                     ORDER BY COALESCE(seq_no, 0) DESC, created_at DESC LIMIT 1",
+                    params![sid],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let skip_dup_chat_user = latest_chat_msg
+                .is_some_and(|(role, prose)| role == "user" && prose == u_full);
+            let next_msg_seq: i64 = tx.query_row(
                 "SELECT COALESCE(MAX(seq_no), 0) + 1 FROM chat_messages WHERE session_id = ?1",
                 params![sid],
                 |r| r.get(0),
             )?;
-            tx.execute(
-                "INSERT INTO chat_messages (id, tenant_id, session_id, role, prose_markdown, seq_no, created_at)
-                 VALUES (?1, ?2, ?3, 'user', ?4, ?5, ?6)",
-                params![Uuid::new_v4().to_string(), tid, sid, u_prose, next_seq, now_ms],
-            )?;
+            let assistant_msg_seq = if skip_dup_chat_user {
+                next_msg_seq
+            } else {
+                tx.execute(
+                    "INSERT INTO chat_messages (id, tenant_id, session_id, role, prose_markdown, seq_no, created_at)
+                     VALUES (?1, ?2, ?3, 'user', ?4, ?5, ?6)",
+                    params![Uuid::new_v4().to_string(), tid, sid, u_full, next_msg_seq, now_ms],
+                )?;
+                next_msg_seq + 1
+            };
             tx.execute(
                 "INSERT INTO chat_messages (id, tenant_id, session_id, role, prose_markdown, seq_no, created_at)
                  VALUES (?1, ?2, ?3, 'assistant', ?4, ?5, ?6)",
-                params![Uuid::new_v4().to_string(), tid, sid, a_prose, next_seq + 1, now_ms + 1],
+                params![Uuid::new_v4().to_string(), tid, sid, a_full, assistant_msg_seq, now_ms + 1],
             )?;
         }
         Ok(())
     }) {
-        eprintln!("[bot-fleet] failed enqueuing chat_messages write for session {sid_log}: {err}");
+        Ok(receipt) => {
+            if let Err(err) = receipt.wait() {
+                let msg = format!(
+                    "failed committing causal session_turns + chat_messages write for session {sid_log}: {err}"
+                );
+                eprintln!("[bot-fleet] {msg}");
+                return Err(msg);
+            }
+            Ok(())
+        }
+        Err(err) => {
+            let msg = format!(
+                "failed enqueuing causal session_turns + chat_messages write for session {sid_log}: {err}"
+            );
+            eprintln!("[bot-fleet] {msg}");
+            Err(msg)
+        }
     }
 }
 
@@ -1402,6 +2062,7 @@ struct BotFleetTelemetryParams<'a> {
     tenant_id: &'a str,
     project_id: &'a str,
     session_id: &'a str,
+    portal_key: &'a str,
     adapter_kind: &'a str,
     model_family: &'a str,
     prompt_text: &'a str,
@@ -1409,6 +2070,11 @@ struct BotFleetTelemetryParams<'a> {
     skill_trace: Option<&'a SkillTraceSummary>,
     react_trace: &'a [ReactTraceStep],
     cached_tokens: i64,
+    provider_input_tokens: i64,
+    provider_output_tokens: i64,
+    provider_cache_creation_tokens: i64,
+    telemetry_source: &'a str,
+    stall_breaker_count: i64,
     latency_ms: i64,
     had_drift: bool,
     is_stateless_cli_probe: bool,
@@ -1419,6 +2085,7 @@ fn emit_bot_fleet_v39_telemetry(state: &DaemonAppState, p: BotFleetTelemetryPara
         tenant_id,
         project_id,
         session_id,
+        portal_key,
         adapter_kind,
         model_family,
         prompt_text,
@@ -1426,17 +2093,32 @@ fn emit_bot_fleet_v39_telemetry(state: &DaemonAppState, p: BotFleetTelemetryPara
         skill_trace,
         react_trace,
         cached_tokens,
+        provider_input_tokens,
+        provider_output_tokens,
+        provider_cache_creation_tokens,
+        telemetry_source,
+        stall_breaker_count,
         latency_ms,
         had_drift,
         is_stateless_cli_probe,
     } = p;
-    let tok_in = domain::token_budget::count_exact_bpe_tokens(prompt_text) as i64;
-    let tok_out = domain::token_budget::count_exact_bpe_tokens(output_text) as i64;
+    let tok_in = if telemetry_source == "provider_actual" && provider_input_tokens > 0 {
+        provider_input_tokens
+    } else {
+        domain::token_budget::count_exact_bpe_tokens(prompt_text) as i64
+    };
+    let tok_out = if telemetry_source == "provider_actual" && provider_output_tokens > 0 {
+        provider_output_tokens
+    } else {
+        domain::token_budget::count_exact_bpe_tokens(output_text) as i64
+    };
     let groping_errors = react_trace
         .iter()
         .filter(|s| {
             s.phase == "observation"
-                && (s.summary.contains("unsupported_tool") || s.summary.contains("\"error\""))
+                && (s.summary.contains("unsupported_tool")
+                    || s.summary.contains("\"error\"")
+                    || s.summary == OBSERVATION_ERROR_SUMMARY)
         })
         .count() as i64;
     let qc_retries = react_trace
@@ -1518,20 +2200,22 @@ fn emit_bot_fleet_v39_telemetry(state: &DaemonAppState, p: BotFleetTelemetryPara
             latency_ms,
         });
     }
-    record_context_assembly_telemetry_nonblocking(
+    record_context_assembly_telemetry_with_portal_nonblocking(
         state.registry.pool(),
         tenant_id,
         project_id,
+        portal_key,
         prompt_text,
         skill_trace,
         latency_ms,
     );
-    let cache_bp = if !is_stateless_cli_probe && tok_in > 0 {
+    let cache_bp = if !is_stateless_cli_probe && telemetry_source == "provider_actual" && tok_in > 0
+    {
         ((cached_tokens.saturating_mul(10_000)) / tok_in).clamp(0, 10_000)
     } else {
         0
     };
-    record_harness_usage_events_nonblocking(
+    record_harness_usage_events_v2_nonblocking(
         state.registry.pool(),
         events,
         Some(HarnessSessionDiagDelta {
@@ -1549,6 +2233,16 @@ fn emit_bot_fleet_v39_telemetry(state: &DaemonAppState, p: BotFleetTelemetryPara
             delta_qc_retry_count: qc_retries,
             cache_hit_ratio_bp: cache_bp,
             is_stateless_cli_probe,
+        }),
+        Some(HarnessSessionDiagV2Extra {
+            telemetry_schema_version: 2,
+            telemetry_source: telemetry_source.to_string(),
+            delta_provider_input_tokens: provider_input_tokens.max(0),
+            delta_provider_output_tokens: provider_output_tokens.max(0),
+            delta_provider_cache_read_tokens: cached_tokens.max(0),
+            delta_provider_cache_creation_tokens: provider_cache_creation_tokens.max(0),
+            delta_stall_breaker_count: stall_breaker_count.max(0),
+            delta_recall_count: 0,
         }),
     );
 }
@@ -1605,6 +2299,61 @@ pub fn record_context_assembly_telemetry_nonblocking(
     skill_trace: Option<&SkillTraceSummary>,
     latency_ms: i64,
 ) {
+    record_context_assembly_telemetry_with_portal_nonblocking(
+        pool,
+        tenant_id,
+        project_id,
+        "workspace",
+        prompt_text,
+        skill_trace,
+        latency_ms,
+    );
+}
+
+/// Maps arbitrary dynamic `portalKey` slugs onto the closed V17 `context_assembly_telemetry.portal_id` CHECK enum.
+fn normalize_context_telemetry_portal_id(portal_key: &str) -> &'static str {
+    let trimmed = portal_key.trim();
+    match trimmed {
+        "SuperAdmin" => "SuperAdmin",
+        "TenantAdmin" => "TenantAdmin",
+        "MarketingWeb" => "MarketingWeb",
+        "DeveloperPortal" => "DeveloperPortal",
+        "Presentation" => "Presentation",
+        "SalesApp" => "SalesApp",
+        _ => {
+            let low = trimmed.to_ascii_lowercase();
+            if low.contains("presentation") || low.contains("deck") || low.contains("slide") {
+                "Presentation"
+            } else if low.contains("marketing")
+                || low.contains("public")
+                || low.contains("website")
+                || low.contains("landing")
+            {
+                "MarketingWeb"
+            } else if low.contains("developer")
+                || low.contains("api-portal")
+                || low.contains("docs")
+            {
+                "DeveloperPortal"
+            } else if low.contains("admin") || low.contains("governance") {
+                "TenantAdmin"
+            } else {
+                // V17 DDL CHECK restricts portal_id to ('SuperAdmin','TenantAdmin','SalesApp','MarketingWeb','DeveloperPortal','Presentation')
+                "SalesApp"
+            }
+        }
+    }
+}
+
+pub fn record_context_assembly_telemetry_with_portal_nonblocking(
+    pool: &spec_registry::SqlitePool,
+    tenant_id: &str,
+    project_id: &str,
+    portal_key: &str,
+    prompt_text: &str,
+    skill_trace: Option<&SkillTraceSummary>,
+    latency_ms: i64,
+) {
     let trimmed_pid = project_id.trim();
     let Some(st) = skill_trace else {
         return;
@@ -1612,6 +2361,7 @@ pub fn record_context_assembly_telemetry_nonblocking(
     if trimmed_pid.is_empty() || trimmed_pid == "standalone" {
         return;
     }
+    let portal_id_val = normalize_context_telemetry_portal_id(portal_key);
     let Ok(actor) = shared_write_actor_for_pool(pool) else {
         return;
     };
@@ -1640,13 +2390,23 @@ pub fn record_context_assembly_telemetry_nonblocking(
                 response_json, latency_ms, created_at
              ) VALUES (
                 ?1, ?2, ?3, ?4,
-                'MarketingWeb', 'short', 'ProfileA_Frontier', 'frontier_full', ?5,
-                ?6, ?7, 0, ?8,
-                ?9, ?9, 0, 'atomic_complete',
-                '{}', ?10, ?11
+                ?5, 'short', 'ProfileA_Frontier', 'frontier_full', ?6,
+                ?7, ?8, 0, ?9,
+                ?10, ?10, 0, 'atomic_complete',
+                '{}', ?11, ?12
              )",
             params![
-                id, tid, pid, req_fp, prefix_sha, static_tok, dyn_tok, total_tok, src_cnt, lat,
+                id,
+                tid,
+                pid,
+                req_fp,
+                portal_id_val,
+                prefix_sha,
+                static_tok,
+                dyn_tok,
+                total_tok,
+                src_cnt,
+                lat,
                 now_ms
             ],
         )?;
@@ -1707,12 +2467,22 @@ fn run_design_craft_cli_tool(
     state: &DaemonAppState,
     tool_name: &str,
     args: &serde_json::Value,
+    cancel_flag: Option<&std::sync::atomic::AtomicBool>,
 ) -> String {
+    use std::sync::atomic::Ordering;
+
+    const CLI_TOOL_TIMEOUT_MS: u64 = 15_000;
+    const CLI_TOOL_MAX_BYTES: usize = 256 * 1024;
+
     if !DESIGN_CRAFT_REACT_TOOLS
         .iter()
         .any(|(name, _, _)| *name == tool_name)
+        && !spec_registry::skill_router::is_canonical_design_craft_tool(tool_name)
     {
         return format!("{{\"error\":\"unsupported_tool\",\"tool\":\"{tool_name}\"}}");
+    }
+    if cancel_flag.is_some_and(|f| f.load(Ordering::Acquire)) {
+        return "{\"error\":\"tool_cancelled\"}".to_string();
     }
     let ws_root = state.registry.pool().workspace_root();
     let Some((repo_root, cli_script)) = resolve_design_craft_cli_script(ws_root) else {
@@ -1724,69 +2494,443 @@ fn run_design_craft_cli_tool(
         repo_root.as_path()
     };
     let input_json = serde_json::to_string(args).unwrap_or_else(|_| "{}".to_string());
-    let mut cmd = std::process::Command::new("node");
-    cmd.env_clear();
-    if let Ok(path_env) = std::env::var("PATH") {
-        cmd.env("PATH", path_env);
+    let spec = NodeCliSandboxSpec {
+        node_binary: None,
+        script_path: cli_script,
+        args: vec![
+            "run".to_string(),
+            tool_name.to_string(),
+            "--root".to_string(),
+            effective_root.to_string_lossy().to_string(),
+            "--input".to_string(),
+            input_json,
+        ],
+        working_dir: Some(repo_root),
+        extra_env: Vec::new(),
+        timeout_ms: CLI_TOOL_TIMEOUT_MS,
+        max_output_bytes: CLI_TOOL_MAX_BYTES,
+        redact_secrets: Vec::new(),
+    };
+    let out = match PgidProcessSupervisor::execute_node_cli_cancellable(&spec, cancel_flag, None) {
+        Ok(o) => o,
+        Err(e) => {
+            return serde_json::json!({
+                "error": "design_craft_spawn_failed",
+                "tool": tool_name,
+                "detail": e.to_string()
+            })
+            .to_string();
+        }
+    };
+    if cancel_flag.is_some_and(|f| f.load(Ordering::Acquire)) {
+        return serde_json::json!({ "error": "tool_cancelled", "tool": tool_name }).to_string();
     }
-    if let Ok(home_env) = std::env::var("HOME") {
-        cmd.env("HOME", home_env);
+    if out.timed_out {
+        return serde_json::json!({
+            "error": "design_craft_tool_timeout",
+            "tool": tool_name,
+            "timeoutMs": CLI_TOOL_TIMEOUT_MS
+        })
+        .to_string();
     }
-    cmd.current_dir(&repo_root)
-        .arg(&cli_script)
-        .arg("run")
-        .arg(tool_name)
-        .arg("--root")
-        .arg(effective_root)
-        .arg("--input")
-        .arg(input_json);
-    match cmd.output() {
-        Ok(out) if out.status.success() => {
-            let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    match out.exit_code {
+        Some(0) => {
+            let txt = out.stdout.trim().to_string();
             if txt.is_empty() {
                 "{\"ok\":true}".to_string()
             } else {
                 txt
             }
         }
-        Ok(out) => {
-            let stderr_s = String::from_utf8_lossy(&out.stderr);
-            serde_json::json!({
-                "error": "design_craft_tool_failed",
-                "tool": tool_name,
-                "exitCode": out.status.code(),
-                "detail": stderr_s.chars().take(240).collect::<String>()
-            })
-            .to_string()
-        }
-        Err(e) => serde_json::json!({
-            "error": "design_craft_spawn_failed",
+        code => serde_json::json!({
+            "error": "design_craft_tool_failed",
             "tool": tool_name,
-            "detail": e.to_string()
+            "exitCode": code,
+            "detail": out.stderr.chars().take(240).collect::<String>()
         })
         .to_string(),
     }
 }
 
+fn inject_execution_scope_into_tool_args(
+    args: &serde_json::Value,
+    portal_key: &str,
+    capsule_id: Option<&str>,
+    node_id: Option<&str>,
+) -> serde_json::Value {
+    let mut obj = match args {
+        serde_json::Value::Object(map) => map.clone(),
+        _ => serde_json::Map::new(),
+    };
+    let pk = portal_key.trim();
+    if !pk.is_empty()
+        && pk != "default"
+        && !obj.contains_key("portalKey")
+        && !obj.contains_key("portal_key")
+    {
+        obj.insert("portalKey".to_string(), serde_json::json!(pk));
+    }
+    if let Some(cid) = capsule_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if !obj.contains_key("capsuleId") && !obj.contains_key("capsule_id") {
+            obj.insert("capsuleId".to_string(), serde_json::json!(cid));
+        }
+    }
+    if let Some(nid) = node_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if !obj.contains_key("nodeId") && !obj.contains_key("node_id") {
+            obj.insert("nodeId".to_string(), serde_json::json!(nid));
+        }
+    }
+    serde_json::Value::Object(obj)
+}
+
+pub fn load_byok_wire_history_turns(
+    state: &DaemonAppState,
+    tenant_id: &str,
+    project_id: &str,
+    session_id: &str,
+    fallback_history: &[spec_registry::skill_router::ConversationTurn],
+) -> Vec<WireTurnMessage> {
+    if let Ok(conn) = state.registry.pool().connection() {
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT st.role, st.content_text, st.provider_id, st.model_id,
+                    st.cas_media_refs_json, st.provider_opaque_blocks_json,
+                    st.tool_calls_json, st.tool_results_json
+             FROM session_turns st
+             JOIN chat_sessions cs ON cs.id = st.session_id
+             WHERE st.session_id = ?1
+               AND st.tenant_id = ?2
+               AND (?3 = 'standalone' OR st.project_id = ?3 OR st.project_id IS NULL)
+               AND st.branch_epoch <= cs.active_branch_epoch
+               AND st.superseded_at_ms IS NULL
+             ORDER BY st.branch_epoch ASC, st.seq_no ASC
+             LIMIT 40",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![session_id, tenant_id, project_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                ))
+            }) {
+                let mut out = Vec::new();
+                for (
+                    role,
+                    content,
+                    provider_id,
+                    model_id,
+                    cas_json,
+                    opaque_json,
+                    tc_json,
+                    tr_json,
+                ) in rows.flatten()
+                {
+                    let cas_media_refs: Vec<String> =
+                        serde_json::from_str::<Vec<serde_json::Value>>(&cas_json)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter_map(|v| {
+                                v.get("blobSha256")
+                                    .and_then(|s| s.as_str())
+                                    .map(|sha| format!("cas://sha256/{sha}"))
+                                    .or_else(|| v.as_str().map(str::to_string))
+                            })
+                            .collect();
+                    let provider_opaque_blocks: Vec<serde_json::Value> =
+                        serde_json::from_str(&opaque_json).unwrap_or_default();
+                    let tool_calls: Vec<WireToolCall> = tc_json
+                        .as_deref()
+                        .and_then(|raw| serde_json::from_str(raw).ok())
+                        .unwrap_or_default();
+                    let tr_val: Option<serde_json::Value> = tr_json
+                        .as_deref()
+                        .and_then(|raw| serde_json::from_str(raw).ok());
+                    let tool_call_id = tr_val
+                        .as_ref()
+                        .and_then(|v| v.get("toolCallId"))
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
+                    let tool_name = tr_val
+                        .as_ref()
+                        .and_then(|v| v.get("toolName"))
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
+                    out.push(WireTurnMessage {
+                        role,
+                        content,
+                        provider_id,
+                        model_id,
+                        provider_opaque_blocks,
+                        tool_calls,
+                        tool_call_id,
+                        tool_name,
+                        cas_media_refs,
+                        ..Default::default()
+                    });
+                }
+                if !out.is_empty() {
+                    return out;
+                }
+            }
+        }
+    }
+    fallback_history
+        .iter()
+        .map(|h| WireTurnMessage {
+            role: h.role.clone(),
+            content: h.content.clone(),
+            ..Default::default()
+        })
+        .collect()
+}
+
+pub fn build_active_wire_tool_definitions(
+    state: &DaemonAppState,
+    tenant_id: &str,
+) -> Vec<WireToolDefinition> {
+    let mut blocked: std::collections::HashSet<String> = std::collections::HashSet::new();
+    if let Ok(conn) = state.registry.pool().connection() {
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT tool_name FROM mcp_tool_policies
+             WHERE tenant_id = ?1
+               AND (enabled = 0 OR mcp_callable = 0 OR UPPER(permission_tier) = 'HUMAN_ONLY')",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![tenant_id], |r| r.get::<_, String>(0)) {
+                for name in rows.flatten() {
+                    blocked.insert(name);
+                }
+            }
+        }
+    }
+    let mut defs = Vec::new();
+    for pol in mcp_gateway::default_tool_policies() {
+        if !pol.enabled
+            || !pol.mcp_callable
+            || matches!(pol.permission_tier, mcp_gateway::PermissionTier::HumanOnly)
+            || blocked.contains(&pol.tool_name)
+            || mcp_gateway::tool_defer_loading(&pol.tool_name)
+        {
+            continue;
+        }
+        defs.push(WireToolDefinition {
+            name: pol.tool_name.clone(),
+            description: pol.description,
+            input_schema: mcp_gateway::tool_input_schema_full(&pol.tool_name),
+        });
+    }
+    for (name, desc, params_hint) in DESIGN_CRAFT_REACT_TOOLS {
+        if blocked.contains(*name) {
+            continue;
+        }
+        if !defs.iter().any(|d| d.name == *name) {
+            defs.push(WireToolDefinition {
+                name: (*name).to_string(),
+                description: (*desc).to_string(),
+                input_schema: schema_from_design_craft_hint(Some(params_hint), name),
+            });
+        }
+    }
+    for &name in spec_registry::skill_router::CANONICAL_DEFERRED_DESIGN_CRAFT_TOOLS.iter() {
+        if blocked.contains(name) || defs.iter().any(|d| d.name == name) {
+            continue;
+        }
+        defs.push(WireToolDefinition {
+            name: name.to_string(),
+            description: format!("Canonical design-craft utility/QC tool '{name}'"),
+            input_schema: schema_from_design_craft_hint(None, name),
+        });
+    }
+    defs
+}
+
+fn schema_from_design_craft_hint(hint_opt: Option<&str>, tool_name: &str) -> serde_json::Value {
+    if let Some(raw_hint) = hint_opt {
+        if let Ok(serde_json::Value::Object(map)) = serde_json::from_str(raw_hint) {
+            let mut props = serde_json::Map::new();
+            for (k, v) in map {
+                let prop_schema = match v {
+                    serde_json::Value::String(ref s) if s.contains('|') => {
+                        let choices: Vec<String> = s
+                            .split('|')
+                            .map(str::trim)
+                            .filter(|c| !c.is_empty())
+                            .map(str::to_string)
+                            .collect();
+                        serde_json::json!({ "type": "string", "enum": choices })
+                    }
+                    serde_json::Value::Number(_) => serde_json::json!({ "type": "number" }),
+                    serde_json::Value::Bool(_) => serde_json::json!({ "type": "boolean" }),
+                    serde_json::Value::Array(_) => {
+                        serde_json::json!({ "type": "array", "items": { "type": "object" } })
+                    }
+                    serde_json::Value::Object(_) => serde_json::json!({ "type": "object" }),
+                    _ => serde_json::json!({ "type": "string" }),
+                };
+                props.insert(k, prop_schema);
+            }
+            if !props.is_empty() {
+                return serde_json::json!({ "type": "object", "properties": props });
+            }
+        }
+    }
+    if tool_name.starts_with("qc-") {
+        return serde_json::json!({
+            "type": "object",
+            "properties": {
+                "html": { "type": "string" },
+                "css": { "type": "string" },
+                "projectRoot": { "type": "string" }
+            }
+        });
+    }
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "project": { "type": "string" },
+            "slug": { "type": "string" },
+            "target": { "type": "string" },
+            "html": { "type": "string" }
+        }
+    })
+}
+
 /// Executes a single deterministic ReAct tool call requested by the LLM.
+#[allow(clippy::too_many_arguments)]
 fn execute_react_tool(
     state: &DaemonAppState,
     tenant_id: &str,
     project_id: &str,
+    session_id: Option<&str>,
+    principal_role: &str,
     tool_name: &str,
     args: &serde_json::Value,
+    cancel_flag: Option<&std::sync::atomic::AtomicBool>,
 ) -> (String, Vec<serde_json::Value>) {
     use super::mcp_sqlite_backend::SqliteMcpWorkspaceBackend;
     use mcp_gateway::McpWorkspaceBackend;
+
+    let raw_lower = tool_name.trim().to_ascii_lowercase();
+    let canonical_tool_name = mcp_gateway::catalog::canonical_mcp_tool_name(tool_name);
+    if mcp_gateway::catalog::is_human_only_alias(&raw_lower)
+        || mcp_gateway::catalog::is_human_only_alias(canonical_tool_name)
+    {
+        return (
+            serde_json::json!({
+                "code": "TOOL_DISABLED",
+                "error": "TOOL_DISABLED",
+                "tool": tool_name,
+                "canonicalTool": canonical_tool_name,
+                "permissionTier": "HUMAN_ONLY",
+                "mcpCallable": 0,
+                "message": format!("Tool '{tool_name}' is HUMAN_ONLY and cannot be invoked by automated ReAct agents.")
+            })
+            .to_string(),
+            Vec::new(),
+        );
+    }
+    let Ok(conn) = state.registry.pool().connection() else {
+        return (
+            serde_json::json!({
+                "code": "TOOL_POLICY_UNAVAILABLE",
+                "error": "TOOL_POLICY_UNAVAILABLE",
+                "tool": tool_name,
+                "message": "Fail-closed: unable to verify MCP tool policy from SQLite."
+            })
+            .to_string(),
+            Vec::new(),
+        );
+    };
+    match conn
+        .query_row(
+            "SELECT enabled, mcp_callable, permission_tier
+             FROM mcp_tool_policies
+             WHERE tenant_id = ?1 AND tool_name = ?2 LIMIT 1",
+            params![tenant_id, canonical_tool_name],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .optional()
+    {
+        Ok(Some((enabled, mcp_callable, permission_tier))) => {
+            if enabled == 0
+                || mcp_callable == 0
+                || permission_tier.trim().eq_ignore_ascii_case("HUMAN_ONLY")
+            {
+                return (
+                    serde_json::json!({
+                        "code": "TOOL_DISABLED",
+                        "error": "TOOL_DISABLED",
+                        "tool": tool_name,
+                        "canonicalTool": canonical_tool_name,
+                        "permissionTier": permission_tier,
+                        "mcpCallable": mcp_callable,
+                        "message": format!("Tool '{tool_name}' is blocked by MCP policy settings (enabled={enabled}, mcp_callable={mcp_callable}, tier={permission_tier}).")
+                    })
+                    .to_string(),
+                    Vec::new(),
+                );
+            }
+        }
+        Ok(None) => {
+            if let Some(default_pol) = mcp_gateway::default_tool_policies()
+                .into_iter()
+                .find(|p| p.tool_name == canonical_tool_name)
+            {
+                if !default_pol.enabled
+                    || !default_pol.mcp_callable
+                    || matches!(
+                        default_pol.permission_tier,
+                        mcp_gateway::PermissionTier::HumanOnly
+                    )
+                {
+                    return (
+                        serde_json::json!({
+                            "code": "TOOL_DISABLED",
+                            "error": "TOOL_DISABLED",
+                            "tool": tool_name,
+                            "canonicalTool": canonical_tool_name,
+                            "permissionTier": format!("{:?}", default_pol.permission_tier),
+                            "mcpCallable": i64::from(default_pol.mcp_callable),
+                            "message": format!("Tool '{tool_name}' is blocked by default MCP policy.")
+                        })
+                        .to_string(),
+                        Vec::new(),
+                    );
+                }
+            }
+        }
+        Err(e) => {
+            return (
+                serde_json::json!({
+                    "code": "TOOL_POLICY_UNAVAILABLE",
+                    "error": "TOOL_POLICY_UNAVAILABLE",
+                    "tool": tool_name,
+                    "message": format!("Fail-closed: mcp_tool_policies check failed for {canonical_tool_name}: {e}")
+                })
+                .to_string(),
+                Vec::new(),
+            );
+        }
+    }
 
     let backend = SqliteMcpWorkspaceBackend::new(
         std::sync::Arc::clone(&state.registry),
         state.registry.pool().workspace_root(),
         tenant_id,
         (project_id != "standalone").then(|| project_id.to_string()),
-        "editor",
+        principal_role,
         false,
-    );
+    )
+    .with_session_id(session_id.map(str::to_string));
     if let Err(err) = backend.authorize_capability(tool_name, args) {
         return (
             serde_json::to_string(&err)
@@ -1807,8 +2951,9 @@ fn execute_react_tool(
 
     match tool_name {
         "get_app_state" | "read_hidden_spec" => {
-            let (obs, _) =
-                observe_project_state_and_specs(state, tenant_id, project_id, None, "design");
+            let (obs, _) = observe_project_state_and_specs(
+                state, tenant_id, project_id, None, session_id, "design",
+            );
             let out = if obs.trim().is_empty() {
                 "{\"status\":\"empty\",\"note\":\"No hidden specs or DAG nodes yet\"}".to_string()
             } else {
@@ -1838,26 +2983,31 @@ fn execute_react_tool(
                 Vec::new(),
             )
         }
-        "de-catalog-lookup"
-        | "de-chart-scaffold"
-        | "de-diagram-scaffold"
-        | "de-design-system-audit"
-        | "qc-anti-slop-linter"
-        | "de-design-loop"
-        | "de-detect-3d"
-        | "de-tokens-oklch"
-        | "de-prep-media" => (
-            run_design_craft_cli_tool(state, tool_name, args),
-            Vec::new(),
-        ),
-        other => (
-            format!("{{\"error\":\"unsupported_tool\",\"tool\":\"{other}\"}}"),
-            Vec::new(),
-        ),
+        other => {
+            let (canonical_cli, _) =
+                spec_registry::skill_router::resolve_design_craft_tool_alias(other);
+            if DESIGN_CRAFT_REACT_TOOLS
+                .iter()
+                .any(|(name, _, _)| *name == canonical_cli)
+                || spec_registry::skill_router::is_canonical_design_craft_tool(canonical_cli)
+            {
+                return (
+                    run_design_craft_cli_tool(state, canonical_cli, args, cancel_flag),
+                    Vec::new(),
+                );
+            }
+            (
+                format!("{{\"error\":\"unsupported_tool\",\"tool\":\"{other}\"}}"),
+                Vec::new(),
+            )
+        }
     }
 }
 
 const MAX_REACT_ROUNDS: u8 = 8;
+const FINAL_SYNTHESIS_RESERVE_MS: u64 = 45_000;
+const OBSERVATION_ERROR_SUMMARY: &str =
+    "Thao tác công cụ trả về lỗi kiểm tra (không làm thay đổi dữ liệu).";
 
 fn contains_ascii_word(haystack_lower: &str, word: &str) -> bool {
     let bytes = haystack_lower.as_bytes();
@@ -1939,8 +3089,9 @@ pub(crate) fn build_autonomous_react_contract(full_web_mode: bool) -> &'static s
          - `cowok_project_context`: {\"includeSpecs\":true}\n\
          - `cowok_userflow_graph`: {\"action\":\"get|validate_closure|upsert\",\"portalKey\":\"default\",\"portalTitle\":\"...\",\"replaceExisting\":false,\"nodes\":[{\"screenKey\":\"...\",\"title\":\"...\",\"nodeType\":\"screen|modal|condition|action\",\"featureGroup\":\"core-workspace|settings|brand-assets|...\",\"routePath\":\"/...\"}],\"edges\":[{\"source\":\"<screenKey>\",\"target\":\"<screenKey>\",\"triggerEvent\":\"onClick...\"}]}\n\
          - `cowok_screen_studio`: {\"action\":\"list|get|upsert_screen|batch_upsert_screens\",\"portalKey\":\"<optionalPortalKey>\",\"nodeId\":\"<exactDagScreenKey>\",\"title\":\"...\",\"html\":\"<!DOCTYPE html>...\",\"screens\":[{\"nodeId\":\"<exactDagScreenKey>\",\"html\":\"<!DOCTYPE html>...\"}],\"kind\":\"page|modal|drawer|terminal\"}\n\
+         - `cowok_export_and_specs`: {\"action\":\"read|upsert_spec|batch_upsert_specs\",\"specKey\":\"PROJECT_CONTEXT.md|BLUEPRINT.md|SURFACE_SPECS.md|DATA_CONTRACT.md|CRAFT_AND_INTERACTION.md|QA_AND_BINDING.md\",\"contentMarkdown\":\"# ...\",\"specs\":[{\"specKey\":\"01_PRODUCT_BRIEF\",\"contentMarkdown\":\"# ...\"}]}\n\
          - `cowok_brand_and_patterns`: {\"action\":\"get|launch_tournament|lock_ux_patterns\",\"selectedNavigation\":\"...\",\"patterns\":[...],\"prompt\":\"...\"}\n\
-         DEFERRED / QC TOOLS: `cowok_qc_audit`, `cowok_export_and_specs`, `cowok_submit_feedback`, `audit_html_qc`, `list_skills`.\n\
+         DEFERRED / QC TOOLS: `cowok_qc_audit`, `cowok_submit_feedback`, `audit_html_qc`, `list_skills`.\n\
          To call a tool before answering, emit a single block and STOP immediately to wait for `[TOOL_OBSERVATION]`:\n\
          ```tool_call\n{\"tool\":\"...\",\"args\":{...}}\n```\n\
          FULL WEB ENGINEERING & ART DIRECTION RULES:\n\
@@ -1949,7 +3100,8 @@ pub(crate) fn build_autonomous_react_contract(full_web_mode: bool) -> &'static s
          3. Deliver complete, production-grade code in the exact format requested (React/TSX modules, WebGL2/GLSL shaders, or clean `index.html` + `styles.css` + `app.js` code blocks, or a full interactive HTML5 document) with zero placeholder stubs or truncation.\n\
          4. Honor project Tier-1 `BRAND_IDENTITY`, `DESIGN_TOKENS`, and `creative-direction` Art Direction principles (derive colors, typography, and motion choreography from the project's brand identity and brief; use accessible neutral contrast only when no project tokens exist).\n\
          5. Ensure clean responsive layout (`@media (max-width: 900px)` zero horizontal overflow `scrollWidth <= clientWidth`), accessible semantic markup, and clean GPU-accelerated motion.\n\
-         6. APP ARCHITECTURE & DOMAIN SKETCH PERSISTENCE: Group nodes by explicit `featureGroup` (separating global `settings` like API Keys / CLI Bridge from shared `brand-assets` and core per-project flows; use distinct `portalKey` when designing multi-portal apps; pass `replaceExisting: true` when reorganizing), and ALWAYS persist real domain-authentic HTML wireframes for primary screens via `cowok_screen_studio(action=\"batch_upsert_screens\")`. When calling `cowok_screen_studio`, `nodeId` MUST match an EXACT `screenKey` listed in `[LIVE_PROJECT_OBSERVATION]`, every navigation button `data-cowok-nav=\"<targetScreenKey>\"` MUST match the node's `outgoing=[...]` DAG targets 1:1 (do NOT invent aliases or undocumented jumps to `settings` from workspace pages), and EVERY screen MUST include all 4 states (`data-cowok-tab=\"default|loading|empty|error\"` + matching `data-cowok-tab-panel`). If `[TOOL_OBSERVATION]` reports `parityAudit.allPassed == false`, immediately self-heal by calling `cowok_screen_studio` again with exact keys/CTAs/states before answering."
+         6. APP ARCHITECTURE & DOMAIN SKETCH PERSISTENCE: Group nodes by explicit `featureGroup` (separating global `settings` like API Keys / CLI Bridge from shared `brand-assets` and core per-project flows; use distinct `portalKey` when designing multi-portal apps; pass `replaceExisting: true` when reorganizing), and ALWAYS persist real domain-authentic HTML wireframes for primary screens via `cowok_screen_studio(action=\"batch_upsert_screens\")`. When calling `cowok_screen_studio`, `nodeId` MUST match an EXACT `screenKey` listed in `[LIVE_PROJECT_OBSERVATION]`, every navigation button `data-cowok-nav=\"<targetScreenKey>\"` MUST match the node's `outgoing=[...]` DAG targets 1:1 (do NOT invent aliases or undocumented jumps to `settings` from workspace pages), and EVERY screen MUST include all 4 states (`data-cowok-tab=\"default|loading|empty|error\"` + matching `data-cowok-tab-panel`). If `[TOOL_OBSERVATION]` reports `parityAudit.allPassed == false`, immediately self-heal by calling `cowok_screen_studio` again with exact keys/CTAs/states before answering.\n\
+         7. SPEC PERSISTENCE & BOUNDED WAVE EXECUTION: Whenever the user approves decisions/plans or asks to update `PROJECT_CONTEXT.md`, `BLUEPRINT.md`, or any Living Spec, call `cowok_export_and_specs(action=\"batch_upsert_specs\", specs=[...])` directly in your first actions (do NOT search via `cowok_discover` for spec writers). For multi-wave requests, complete Wave 1 cleanly in this turn (persist specs + update DAG) instead of attempting host-only commands like `/swarm`, then clearly tell the user what was saved, what waves remain next, and one concise action to continue Wave 2."
     } else {
         "\n\n[REACT_TOOL_CONTRACT]\n\
          You are inside `cowok-design` with live workspace MCP tools (the user does NOT know tool names — invoke them proactively whenever helpful).\n\
@@ -1958,8 +3110,9 @@ pub(crate) fn build_autonomous_react_contract(full_web_mode: bool) -> &'static s
          - `cowok_project_context`: {\"includeSpecs\":true}\n\
          - `cowok_userflow_graph`: {\"action\":\"get|validate_closure|upsert\",\"portalKey\":\"default\",\"portalTitle\":\"...\",\"replaceExisting\":false,\"nodes\":[{\"screenKey\":\"...\",\"title\":\"...\",\"nodeType\":\"screen|modal|condition|action\",\"featureGroup\":\"core-workspace|settings|brand-assets|...\",\"routePath\":\"/...\"}],\"edges\":[{\"source\":\"<screenKey>\",\"target\":\"<screenKey>\",\"triggerEvent\":\"onClick...\"}]}\n\
          - `cowok_screen_studio`: {\"action\":\"list|get|upsert_screen|batch_upsert_screens\",\"portalKey\":\"<optionalPortalKey>\",\"nodeId\":\"<exactDagScreenKey>\",\"title\":\"...\",\"html\":\"<!DOCTYPE html>...\",\"screens\":[{\"nodeId\":\"<exactDagScreenKey>\",\"html\":\"<!DOCTYPE html>...\"}],\"kind\":\"page|modal|drawer|terminal\"}\n\
+         - `cowok_export_and_specs`: {\"action\":\"read|upsert_spec|batch_upsert_specs\",\"specKey\":\"PROJECT_CONTEXT.md|BLUEPRINT.md|SURFACE_SPECS.md|DATA_CONTRACT.md|CRAFT_AND_INTERACTION.md|QA_AND_BINDING.md\",\"contentMarkdown\":\"# ...\",\"specs\":[{\"specKey\":\"01_PRODUCT_BRIEF\",\"contentMarkdown\":\"# ...\"}]}\n\
          - `cowok_brand_and_patterns`: {\"action\":\"get|launch_tournament|lock_ux_patterns\",\"selectedNavigation\":\"...\",\"patterns\":[...],\"prompt\":\"...\"}\n\
-         DEFERRED / QC TOOLS: `cowok_qc_audit`, `cowok_export_and_specs`, `cowok_submit_feedback`, `audit_html_qc`, `list_skills`.\n\
+         DEFERRED / QC TOOLS: `cowok_qc_audit`, `cowok_submit_feedback`, `audit_html_qc`, `list_skills`.\n\
          To call a tool before answering, emit a single block and STOP immediately to wait for `[TOOL_OBSERVATION]`:\n\
          ```tool_call\n{\"tool\":\"...\",\"args\":{...}}\n```\n\
          CREATIVE MOTION, PRIOR-ART & HTML5 CRAFT RULES:\n\
@@ -1972,7 +3125,8 @@ pub(crate) fn build_autonomous_react_contract(full_web_mode: bool) -> &'static s
             - `button[data-cowok-motion=\"hyperframes-play\"]` MUST be paired with `<input type=\"range\" data-cowok-motion=\"hyperframes-scrubber\" role=\"slider\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"0\">` and >= 2 `[data-cowok-frame]` panels.\n\
             - Topbar `.nav-links` MUST wrap cleanly (`flex-wrap: wrap`) or collapse cleanly under `@media (max-width: 900px)` so mobile `390px` has `scrollWidth <= clientWidth` (`0px` horizontal overflow).\n\
          5. Honor project Tier-1 `BRAND_IDENTITY`, `DESIGN_TOKENS`, and `creative-direction` Art Direction principles (using accessible neutral contrast only when no project tokens exist). Use declarative `data-cowok-motion` attributes (`scroll-progress`, `reveal-up`, `stagger`, `counter`, `tabs`) where appropriate and enforce `@media (max-width: 900px)` zero horizontal overflow.\n\
-         6. APP ARCHITECTURE & DOMAIN SKETCH PERSISTENCE: Group nodes by explicit `featureGroup` (separating global `settings` like API Keys / CLI Bridge from shared `brand-assets` and core per-project flows; use distinct `portalKey` when designing multi-portal apps; pass `replaceExisting: true` when reorganizing), and ALWAYS persist real domain-authentic HTML wireframes for primary screens via `cowok_screen_studio(action=\"batch_upsert_screens\")`. When calling `cowok_screen_studio`, `nodeId` MUST match an EXACT `screenKey` listed in `[LIVE_PROJECT_OBSERVATION]`, every navigation button `data-cowok-nav=\"<targetScreenKey>\"` MUST match the node's `outgoing=[...]` DAG targets 1:1 (do NOT invent aliases or undocumented jumps to `settings` from workspace pages), and EVERY screen MUST include all 4 states (`data-cowok-tab=\"default|loading|empty|error\"` + matching `data-cowok-tab-panel`). If `[TOOL_OBSERVATION]` reports `parityAudit.allPassed == false`, immediately self-heal by calling `cowok_screen_studio` again with exact keys/CTAs/states before answering."
+         6. APP ARCHITECTURE & DOMAIN SKETCH PERSISTENCE: Group nodes by explicit `featureGroup` (separating global `settings` like API Keys / CLI Bridge from shared `brand-assets` and core per-project flows; use distinct `portalKey` when designing multi-portal apps; pass `replaceExisting: true` when reorganizing), and ALWAYS persist real domain-authentic HTML wireframes for primary screens via `cowok_screen_studio(action=\"batch_upsert_screens\")`. When calling `cowok_screen_studio`, `nodeId` MUST match an EXACT `screenKey` listed in `[LIVE_PROJECT_OBSERVATION]`, every navigation button `data-cowok-nav=\"<targetScreenKey>\"` MUST match the node's `outgoing=[...]` DAG targets 1:1 (do NOT invent aliases or undocumented jumps to `settings` from workspace pages), and EVERY screen MUST include all 4 states (`data-cowok-tab=\"default|loading|empty|error\"` + matching `data-cowok-tab-panel`). If `[TOOL_OBSERVATION]` reports `parityAudit.allPassed == false`, immediately self-heal by calling `cowok_screen_studio` again with exact keys/CTAs/states before answering.\n\
+         7. SPEC PERSISTENCE & BOUNDED WAVE EXECUTION: Whenever the user approves decisions/plans or asks to update `PROJECT_CONTEXT.md`, `BLUEPRINT.md`, or any Living Spec, call `cowok_export_and_specs(action=\"batch_upsert_specs\", specs=[...])` directly in your first actions (do NOT search via `cowok_discover` for spec writers). For multi-wave requests, complete Wave 1 cleanly in this turn (persist specs + update DAG) instead of attempting host-only commands like `/swarm`, then clearly tell the user what was saved, what waves remain next, and one concise action to continue Wave 2."
     }
 }
 
@@ -1985,32 +3139,130 @@ fn is_unclosed_html_fence(raw: &str) -> bool {
     !rest.contains("</html>") || !rest.contains("```")
 }
 
+fn strip_fenced_tool_call_blocks(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(idx) = rest.to_ascii_lowercase().find("```tool_call") {
+        out.push_str(&rest[..idx]);
+        let after_start = &rest[idx + "```tool_call".len()..];
+        if let Some(end_idx) = after_start.find("```") {
+            rest = &after_start[end_idx + 3..];
+        } else {
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_string()
+}
+
+fn humanize_tool_observation(tool_name: &str, tool_out: &str) -> Option<String> {
+    let trimmed = tool_out.trim();
+    if trimmed.starts_with('{') {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            if val.get("code").is_some_and(|v| !v.is_null())
+                || val.get("error").is_some_and(|v| !v.is_null())
+            {
+                return None;
+            }
+            if tool_name == "cowok_project_context" {
+                let count = val.get("nodeCount").and_then(|n| n.as_u64()).unwrap_or(0);
+                return Some(if count > 0 {
+                    format!("Đã đọc ngữ cảnh dự án ({count} màn hình trong luồng hiện tại).")
+                } else {
+                    "Đã đọc ngữ cảnh và cấu hình hiện tại của dự án.".to_string()
+                });
+            }
+            if matches!(
+                tool_name,
+                "cowok_export_and_specs" | "cowok_write_spec" | "cowok_spec_store"
+            ) {
+                let updated = val
+                    .get("updatedCount")
+                    .and_then(|n| n.as_u64())
+                    .unwrap_or(0);
+                if updated > 0 {
+                    return Some(format!(
+                        "Đã lưu và cập nhật {updated} tài liệu đặc tả chính thức của dự án."
+                    ));
+                }
+                if val.get("livingSpecCount").is_some()
+                    || val.get("livingSpecs").is_some()
+                    || val.get("screenIds").is_some()
+                {
+                    return Some("Đã đọc bộ tài liệu đặc tả hiện tại của dự án.".to_string());
+                }
+                return Some("Đã đọc bộ tài liệu đặc tả hiện tại của dự án.".to_string());
+            }
+        } else if trimmed.contains("\"code\"") || trimmed.contains("\"error\"") {
+            return None;
+        }
+    } else if trimmed.starts_with('[')
+        && (trimmed.contains("\"code\"") || trimmed.contains("\"error\""))
+    {
+        return None;
+    }
+    let label = match tool_name {
+        "cowok_project_context" => "Đã đọc ngữ cảnh và cấu hình hiện tại của dự án.",
+        "cowok_userflow_graph" => "Đã cập nhật sơ đồ luồng người dùng.",
+        "cowok_screen_studio" => "Đã cập nhật bản xem trước màn hình trên Canvas.",
+        "cowok_discover" => "Đã tra cứu danh mục công cụ và kỹ năng thiết kế.",
+        "cowok_export_and_specs"
+        | "cowok_write_spec"
+        | "cowok_spec_store"
+        | "cowok_brand_tokens"
+        | "cowok_design_systems" => "Đã cập nhật đặc tả và hệ thống thiết kế dự án.",
+        "cowok_brand_and_patterns" => "Đã cập nhật nhận diện thương hiệu và mẫu UX.",
+        "cowok_qc_audit" | "audit_html_qc" => "Đã kiểm tra chất lượng và độ an toàn giao diện.",
+        "cowok_submit_feedback" => "Đã ghi nhận góp ý thiết kế vào dự án.",
+        "cowok_create_project" => "Đã khởi tạo không gian dự án mới.",
+        _ => "Đã đồng bộ dữ liệu thiết kế trong không gian làm việc.",
+    };
+    Some(label.to_string())
+}
+
+fn summarize_react_step_for_user(tool_name: &str, raw_summary: &str) -> Option<String> {
+    let trimmed = raw_summary.trim();
+    if trimmed == OBSERVATION_ERROR_SUMMARY {
+        return None;
+    }
+    if !trimmed.is_empty() && !trimmed.starts_with('{') && !trimmed.starts_with('[') {
+        return Some(trimmed.to_string());
+    }
+    humanize_tool_observation(tool_name, trimmed)
+}
+
 fn sanitize_raw_tool_call_only_reply(raw: &str, react_trace: &[ReactTraceStep]) -> String {
     let trimmed = raw.trim();
-    if !trimmed.starts_with("```tool_call") {
+    let stripped = strip_fenced_tool_call_blocks(trimmed);
+    if !stripped.is_empty() && !stripped.starts_with('{') && !stripped.starts_with('[') {
+        return stripped;
+    }
+    if !trimmed.to_ascii_lowercase().starts_with("```tool_call")
+        && !trimmed.starts_with('{')
+        && !trimmed.starts_with('[')
+    {
         return raw.to_string();
     }
-    let steps_note = react_trace
-        .iter()
-        .filter(|s| {
-            s.phase == "observation"
-                && s.tool_name.as_deref() != Some("get_app_state+read_hidden_specs")
-        })
-        .map(|s| {
-            format!(
-                "- **{}**: {}",
-                s.tool_name.as_deref().unwrap_or("tool"),
-                s.summary.chars().take(160).collect::<String>()
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    if steps_note.is_empty() {
-        "Tôi đã hoàn tất phân tích ngữ cảnh dự án. Hãy cho tôi biết bạn muốn đi sâu vào luồng màn hình hay phong cách thiết kế nào tiếp theo nhé.".to_string()
+    let mut seen = std::collections::HashSet::new();
+    let mut friendly_lines = Vec::new();
+    for s in react_trace.iter().filter(|s| {
+        s.phase == "observation"
+            && s.tool_name.as_deref() != Some("get_app_state+read_hidden_specs")
+    }) {
+        let tool = s.tool_name.as_deref().unwrap_or("workspace");
+        if let Some(line) = summarize_react_step_for_user(tool, &s.summary) {
+            if seen.insert(line.clone()) {
+                friendly_lines.push(format!("- {line}"));
+            }
+        }
+    }
+    if friendly_lines.is_empty() {
+        "Lượt thực thi vừa đạt giới hạn thời gian xử lý. Bạn hãy nhắn \"Tiếp tục Wave tiếp theo\" để tôi triển khai tiếp ngay từ điểm dừng này nhé.".to_string()
     } else {
         format!(
-            "Tôi đã thực thi đồng bộ công cụ workspace cho dự án:\n{}\n\nHãy cho tôi biết bước tiếp theo bạn muốn triển khai chi tiết nhé.",
-            steps_note
+            "Tôi đã hoàn tất cập nhật không gian thiết kế cho dự án trong lượt này:\n{}\n\nLượt thực thi vừa chạm giới hạn thời gian xử lý. Bạn hãy nhắn \"Tiếp tục Wave tiếp theo\" để tôi triển khai các phần còn lại nhé.",
+            friendly_lines.join("\n")
         )
     }
 }
@@ -2044,11 +3296,710 @@ fn wrap_agy_stream_json_delta(delta: &str) -> String {
     )
 }
 
+struct ByosExecutionExtra {
+    live_scope: String,
+    portal_key: String,
+    node_id: Option<String>,
+    cas_media_refs: Vec<serde_json::Value>,
+    non_vision_warning: Option<String>,
+    turn_nonce: String,
+    resumed_base_prompt: String,
+}
+
+/// Persisted external CLI thread metadata from `session_provider_threads` (V57).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderThreadRecord {
+    pub id: String,
+    pub tenant_id: String,
+    pub project_id: Option<String>,
+    pub session_id: String,
+    pub adapter_id: String,
+    pub profile_key: String,
+    pub external_thread_id: Option<String>,
+    pub thread_epoch: i64,
+    pub head_turn_id: Option<String>,
+    pub last_synced_seq: i64,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinearDivergenceReason {
+    NoExistingThread,
+    MissingExternalThreadId,
+    BranchEpochMismatch {
+        thread_epoch: i64,
+        active_branch_epoch: i64,
+    },
+    HeadTurnMissingOrSuperseded,
+    ForeignAdapterInterleaved {
+        foreign_provider_id: String,
+        foreign_seq_no: i64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinearAncestorVerdict {
+    Resume {
+        external_thread_id: String,
+        thread_epoch: i64,
+        head_turn_id: Option<String>,
+        last_synced_seq: i64,
+    },
+    MintFresh {
+        reason: LinearDivergenceReason,
+        target_branch_epoch: i64,
+        delta_summary: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct ProviderThreadSyncInfo {
+    pub adapter_id: String,
+    pub profile_key: String,
+    pub external_thread_id: Option<String>,
+    pub thread_epoch: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlotAcquireError {
+    Cancelled,
+    TimedOut(u64),
+}
+
+/// Acquires a BYOS semaphore slot with a bounded wait loop that preserves Tokio FIFO queue fairness
+/// (via a single pinned `acquire_owned()` future), wakes within `<= 100ms` on cancellation, emits
+/// SSE `waiting_for_slot` heartbeats, and emits a terminal `turn.timeout` SSE event on expiry.
+#[allow(clippy::too_many_arguments)]
+pub async fn acquire_byos_adapter_slot_with_sse(
+    semaphore: Arc<Semaphore>,
+    live_scope: &str,
+    execution_id: &str,
+    session_id: &str,
+    project_id: &str,
+    adapter_id: &str,
+    profile_key: &str,
+    cancel_flag: &std::sync::atomic::AtomicBool,
+    max_wait: std::time::Duration,
+    heartbeat_interval: std::time::Duration,
+) -> Result<tokio::sync::OwnedSemaphorePermit, SlotAcquireError> {
+    if let Ok(permit) = semaphore.clone().try_acquire_owned() {
+        return Ok(permit);
+    }
+    if cancel_flag.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(SlotAcquireError::Cancelled);
+    }
+    let start = std::time::Instant::now();
+    let deadline = start + max_wait;
+    let hb_interval = heartbeat_interval.max(std::time::Duration::from_millis(20));
+    let cancel_poll = std::time::Duration::from_millis(100).min(hb_interval);
+    super::bot_fleet_stream::emit_waiting_for_slot_event(
+        live_scope,
+        execution_id,
+        session_id,
+        project_id,
+        adapter_id,
+        profile_key,
+        0,
+    );
+    let mut last_heartbeat = start;
+    let mut acquire_fut = std::pin::pin!(semaphore.clone().acquire_owned());
+    loop {
+        if cancel_flag.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(SlotAcquireError::Cancelled);
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            let waited_ms = start.elapsed().as_millis() as u64;
+            let mut ev_to =
+                build_live_stream_ev("turn.timeout", execution_id, session_id, project_id);
+            ev_to.adapter_id = Some(adapter_id.to_string());
+            ev_to.duration_ms = Some(waited_ms);
+            ev_to.summary = Some(format!(
+                "BYOS slot queue timed out after {waited_ms}ms for {adapter_id}/{profile_key}"
+            ));
+            super::bot_fleet_stream::emit_live_event(live_scope, ev_to);
+            return Err(SlotAcquireError::TimedOut(waited_ms));
+        }
+        let step = cancel_poll.min(deadline.saturating_duration_since(now));
+        tokio::select! {
+            biased;
+            res = &mut acquire_fut => {
+                return match res {
+                    Ok(permit) => Ok(permit),
+                    Err(_closed) => Err(SlotAcquireError::Cancelled),
+                };
+            }
+            _ = tokio::time::sleep(step) => {
+                if cancel_flag.load(std::sync::atomic::Ordering::Acquire) {
+                    return Err(SlotAcquireError::Cancelled);
+                }
+                let now_after = std::time::Instant::now();
+                let waited_ms = start.elapsed().as_millis() as u64;
+                if now_after >= deadline {
+                    let mut ev_to =
+                        build_live_stream_ev("turn.timeout", execution_id, session_id, project_id);
+                    ev_to.adapter_id = Some(adapter_id.to_string());
+                    ev_to.duration_ms = Some(waited_ms);
+                    ev_to.summary = Some(format!(
+                        "BYOS slot queue timed out after {waited_ms}ms for {adapter_id}/{profile_key}"
+                    ));
+                    super::bot_fleet_stream::emit_live_event(live_scope, ev_to);
+                    return Err(SlotAcquireError::TimedOut(waited_ms));
+                }
+                if now_after.saturating_duration_since(last_heartbeat) >= hb_interval {
+                    last_heartbeat = now_after;
+                    super::bot_fleet_stream::emit_waiting_for_slot_event(
+                        live_scope,
+                        execution_id,
+                        session_id,
+                        project_id,
+                        adapter_id,
+                        profile_key,
+                        waited_ms,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Builds a deterministic delta bridge summary exclusively from active, non-superseded
+/// `session_turns` (`superseded_at_ms IS NULL`) up to `active_branch_epoch`.
+pub fn build_deterministic_delta_summary(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    session_id: &str,
+    active_branch_epoch: i64,
+    after_seq_in_same_epoch: Option<i64>,
+) -> Option<String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT branch_epoch, seq_no, role, provider_id, content_text
+             FROM session_turns
+             WHERE session_id = ?1
+               AND tenant_id = ?2
+               AND branch_epoch <= ?3
+               AND superseded_at_ms IS NULL
+             ORDER BY branch_epoch ASC, seq_no ASC",
+        )
+        .ok()?;
+    let rows = stmt
+        .query_map(params![session_id, tenant_id, active_branch_epoch], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })
+        .ok()?;
+    let mut collected: Vec<(i64, i64, String, Option<String>, String)> = Vec::new();
+    for row in rows.flatten() {
+        if let Some(min_seq) = after_seq_in_same_epoch {
+            if row.0 < active_branch_epoch || (row.0 == active_branch_epoch && row.1 <= min_seq) {
+                continue;
+            }
+        }
+        collected.push(row);
+    }
+    if collected.is_empty() {
+        return None;
+    }
+    let start_idx = collected.len().saturating_sub(24);
+    let mut lines = Vec::with_capacity(collected.len() - start_idx + 2);
+    lines.push("[LINEAR_ANCESTOR_DELTA_BRIDGE]".to_string());
+    lines.push(format!(
+        "Synchronized active causal turns (branch_epoch={active_branch_epoch}, turns={}):",
+        collected.len() - start_idx
+    ));
+    for (epoch, seq, role, prov_opt, content) in &collected[start_idx..] {
+        let prov_tag = prov_opt
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|p| format!(" provider={p}"))
+            .unwrap_or_default();
+        let compact: String = content
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(600)
+            .collect();
+        lines.push(format!(
+            "- [epoch={epoch} seq={seq} role={role}{prov_tag}] {compact}"
+        ));
+    }
+    Some(lines.join("\n"))
+}
+
+/// Evaluates the Linear-Ancestor Gate before passing `--resume <external_thread_id>` to any BYOS CLI.
+pub fn evaluate_linear_ancestor_gate(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    session_id: &str,
+    adapter_id: &str,
+    profile_key: &str,
+) -> Result<LinearAncestorVerdict, HarnessError> {
+    evaluate_linear_ancestor_gate_scoped(conn, tenant_id, None, session_id, adapter_id, profile_key)
+}
+
+/// Evaluates the Linear-Ancestor Gate with optional `project_id` scoping so threads cannot
+/// resume across project boundaries.
+pub fn evaluate_linear_ancestor_gate_scoped(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: Option<&str>,
+    session_id: &str,
+    adapter_id: &str,
+    profile_key: &str,
+) -> Result<LinearAncestorVerdict, HarnessError> {
+    let scoped_project_id = project_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "standalone");
+    let active_branch_epoch: Option<i64> = if let Some(pid) = scoped_project_id {
+        conn.query_row(
+            "SELECT active_branch_epoch FROM chat_sessions WHERE id = ?1 AND tenant_id = ?2 AND project_id = ?3",
+            params![session_id, tenant_id, pid],
+            |r| r.get(0),
+        )
+    } else {
+        conn.query_row(
+            "SELECT active_branch_epoch FROM chat_sessions WHERE id = ?1 AND tenant_id = ?2",
+            params![session_id, tenant_id],
+            |r| r.get(0),
+        )
+    }
+    .optional()
+    .map_err(|e| HarnessError::ValidationFailed {
+        reason: format!("LINEAR_GATE_SESSION_QUERY_FAILED: {e}"),
+    })?;
+    let Some(active_epoch) = active_branch_epoch else {
+        return Ok(LinearAncestorVerdict::MintFresh {
+            reason: LinearDivergenceReason::NoExistingThread,
+            target_branch_epoch: 1,
+            delta_summary: None,
+        });
+    };
+
+    let row: Option<ProviderThreadRecord> = conn
+        .query_row(
+            "SELECT id, tenant_id, project_id, session_id, adapter_id, profile_key,
+                    external_thread_id, thread_epoch, head_turn_id, last_synced_seq, updated_at_ms
+             FROM session_provider_threads
+             WHERE tenant_id = ?1 AND session_id = ?2 AND adapter_id = ?3 AND profile_key = ?4",
+            params![tenant_id, session_id, adapter_id, profile_key],
+            |r| {
+                Ok(ProviderThreadRecord {
+                    id: r.get(0)?,
+                    tenant_id: r.get(1)?,
+                    project_id: r.get(2)?,
+                    session_id: r.get(3)?,
+                    adapter_id: r.get(4)?,
+                    profile_key: r.get(5)?,
+                    external_thread_id: r.get(6)?,
+                    thread_epoch: r.get(7)?,
+                    head_turn_id: r.get(8)?,
+                    last_synced_seq: r.get(9)?,
+                    updated_at_ms: r.get(10)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| HarnessError::ValidationFailed {
+            reason: format!("LINEAR_GATE_THREAD_QUERY_FAILED: {e}"),
+        })?;
+
+    let Some(rec) = row else {
+        return Ok(LinearAncestorVerdict::MintFresh {
+            reason: LinearDivergenceReason::NoExistingThread,
+            target_branch_epoch: active_epoch,
+            delta_summary: build_deterministic_delta_summary(
+                conn,
+                tenant_id,
+                session_id,
+                active_epoch,
+                None,
+            ),
+        });
+    };
+    if let (Some(expected_pid), Some(rec_pid)) = (
+        scoped_project_id,
+        rec.project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+    ) {
+        if expected_pid != rec_pid {
+            return Ok(LinearAncestorVerdict::MintFresh {
+                reason: LinearDivergenceReason::NoExistingThread,
+                target_branch_epoch: active_epoch,
+                delta_summary: build_deterministic_delta_summary(
+                    conn,
+                    tenant_id,
+                    session_id,
+                    active_epoch,
+                    None,
+                ),
+            });
+        }
+    }
+
+    let Some(ext_id) = rec
+        .external_thread_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
+        return Ok(LinearAncestorVerdict::MintFresh {
+            reason: LinearDivergenceReason::MissingExternalThreadId,
+            target_branch_epoch: active_epoch,
+            delta_summary: build_deterministic_delta_summary(
+                conn,
+                tenant_id,
+                session_id,
+                active_epoch,
+                None,
+            ),
+        });
+    };
+
+    if rec.thread_epoch != active_epoch {
+        return Ok(LinearAncestorVerdict::MintFresh {
+            reason: LinearDivergenceReason::BranchEpochMismatch {
+                thread_epoch: rec.thread_epoch,
+                active_branch_epoch: active_epoch,
+            },
+            target_branch_epoch: active_epoch,
+            delta_summary: build_deterministic_delta_summary(
+                conn,
+                tenant_id,
+                session_id,
+                active_epoch,
+                None,
+            ),
+        });
+    }
+
+    if let Some(ref head_id) = rec.head_turn_id {
+        let head_active: bool = conn
+            .query_row(
+                "SELECT 1 FROM session_turns
+                 WHERE id = ?1 AND session_id = ?2 AND tenant_id = ?3
+                   AND superseded_at_ms IS NULL AND branch_epoch <= ?4
+                 LIMIT 1",
+                params![head_id, session_id, tenant_id, active_epoch],
+                |_| Ok(true),
+            )
+            .optional()
+            .map_err(|e| HarnessError::ValidationFailed {
+                reason: format!("LINEAR_GATE_HEAD_QUERY_FAILED: {e}"),
+            })?
+            .unwrap_or(false);
+        if !head_active {
+            return Ok(LinearAncestorVerdict::MintFresh {
+                reason: LinearDivergenceReason::HeadTurnMissingOrSuperseded,
+                target_branch_epoch: active_epoch,
+                delta_summary: build_deterministic_delta_summary(
+                    conn,
+                    tenant_id,
+                    session_id,
+                    active_epoch,
+                    None,
+                ),
+            });
+        }
+    } else {
+        let has_assistant_turn: bool = conn
+            .query_row(
+                "SELECT 1 FROM session_turns
+                 WHERE session_id = ?1 AND tenant_id = ?2
+                   AND role = 'assistant' AND superseded_at_ms IS NULL AND branch_epoch <= ?3
+                 LIMIT 1",
+                params![session_id, tenant_id, active_epoch],
+                |_| Ok(true),
+            )
+            .optional()
+            .unwrap_or(None)
+            .unwrap_or(false);
+        if has_assistant_turn {
+            return Ok(LinearAncestorVerdict::MintFresh {
+                reason: LinearDivergenceReason::HeadTurnMissingOrSuperseded,
+                target_branch_epoch: active_epoch,
+                delta_summary: build_deterministic_delta_summary(
+                    conn,
+                    tenant_id,
+                    session_id,
+                    active_epoch,
+                    None,
+                ),
+            });
+        }
+    }
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT seq_no, role, provider_id
+             FROM session_turns
+             WHERE session_id = ?1
+               AND tenant_id = ?2
+               AND superseded_at_ms IS NULL
+               AND branch_epoch = ?3
+               AND seq_no > ?4
+             ORDER BY seq_no ASC",
+        )
+        .map_err(|e| HarnessError::ValidationFailed {
+            reason: format!("LINEAR_GATE_INTERLEAVE_PREP_FAILED: {e}"),
+        })?;
+    let later_rows = stmt
+        .query_map(
+            params![session_id, tenant_id, rec.thread_epoch, rec.last_synced_seq],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .map_err(|e| HarnessError::ValidationFailed {
+            reason: format!("LINEAR_GATE_INTERLEAVE_QUERY_FAILED: {e}"),
+        })?;
+    for row_res in later_rows {
+        let (seq_no, role, provider_opt) = row_res.map_err(|e| HarnessError::ValidationFailed {
+            reason: format!("LINEAR_GATE_INTERLEAVE_ROW_FAILED: {e}"),
+        })?;
+        let prov_clean = provider_opt
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let is_foreign_provider =
+            prov_clean.is_some_and(|p| !p.eq_ignore_ascii_case(adapter_id.trim()));
+        if role == "assistant" || is_foreign_provider {
+            let foreign_provider_id = prov_clean.unwrap_or("unknown").to_string();
+            return Ok(LinearAncestorVerdict::MintFresh {
+                reason: LinearDivergenceReason::ForeignAdapterInterleaved {
+                    foreign_provider_id,
+                    foreign_seq_no: seq_no,
+                },
+                target_branch_epoch: active_epoch,
+                delta_summary: build_deterministic_delta_summary(
+                    conn,
+                    tenant_id,
+                    session_id,
+                    active_epoch,
+                    Some(rec.last_synced_seq),
+                ),
+            });
+        }
+    }
+
+    Ok(LinearAncestorVerdict::Resume {
+        external_thread_id: ext_id,
+        thread_epoch: rec.thread_epoch,
+        head_turn_id: rec.head_turn_id,
+        last_synced_seq: rec.last_synced_seq,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn upsert_session_provider_thread_in_tx(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: Option<&str>,
+    session_id: &str,
+    adapter_id: &str,
+    profile_key: &str,
+    external_thread_id: Option<&str>,
+    thread_epoch: i64,
+    head_turn_id: Option<&str>,
+    last_synced_seq: i64,
+    updated_at_ms: i64,
+) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT INTO session_provider_threads (
+            id, tenant_id, project_id, session_id, adapter_id, profile_key,
+            external_thread_id, thread_epoch, head_turn_id, last_synced_seq, updated_at_ms
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT(tenant_id, session_id, adapter_id, profile_key) DO UPDATE SET
+            project_id = COALESCE(excluded.project_id, session_provider_threads.project_id),
+            external_thread_id = excluded.external_thread_id,
+            thread_epoch = excluded.thread_epoch,
+            head_turn_id = excluded.head_turn_id,
+            last_synced_seq = excluded.last_synced_seq,
+            updated_at_ms = excluded.updated_at_ms",
+        params![
+            Uuid::new_v4().to_string(),
+            tenant_id,
+            project_id,
+            session_id,
+            adapter_id,
+            profile_key,
+            external_thread_id,
+            thread_epoch,
+            head_turn_id,
+            last_synced_seq,
+            updated_at_ms,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Verifies at ReAct `round > 0` for `claude`/`codex` that `candidate_tid` still belongs to
+/// `expected_epoch` and has not been invalidated by a concurrent `/rewind`.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_cli_round_resume_valid(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    session_id: &str,
+    adapter_id: &str,
+    profile_key: &str,
+    candidate_tid: &str,
+    expected_epoch: i64,
+) -> bool {
+    if bot_fleet::adapters::validate_external_thread_id(candidate_tid).is_none() {
+        return false;
+    }
+    if project_id == "standalone" {
+        return true;
+    }
+    let active_epoch: Option<i64> = conn
+        .query_row(
+            "SELECT active_branch_epoch FROM chat_sessions WHERE id = ?1 AND tenant_id = ?2 AND project_id = ?3",
+            params![session_id, tenant_id, project_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    if active_epoch != Some(expected_epoch) {
+        return false;
+    }
+    let thread_row: Option<(Option<String>, i64)> = conn
+        .query_row(
+            "SELECT external_thread_id, thread_epoch
+             FROM session_provider_threads
+             WHERE tenant_id = ?1 AND session_id = ?2 AND adapter_id = ?3 AND profile_key = ?4",
+            params![tenant_id, session_id, adapter_id, profile_key],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    match thread_row {
+        Some((Some(db_tid), db_epoch)) => db_epoch == expected_epoch && db_tid == candidate_tid,
+        Some((None, db_epoch)) => db_epoch == expected_epoch,
+        None => true,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn byos_slot_error_response(
+    state: &DaemonAppState,
+    err: SlotAcquireError,
+    is_global_queue: bool,
+    live_scope: &str,
+    execution_id: &str,
+    session_id: &str,
+    project_id: &str,
+    chosen_adapter: &str,
+    model_id: Option<String>,
+    skill_trace: Option<SkillTraceSummary>,
+    non_vision_warning: Option<String>,
+    request_id: String,
+) -> Response {
+    match err {
+        SlotAcquireError::Cancelled => {
+            let mut ev_done =
+                build_live_stream_ev("turn.cancelled", execution_id, session_id, project_id);
+            ev_done.duration_ms = Some(0);
+            super::bot_fleet_stream::emit_live_event(live_scope, ev_done);
+            ok_response(
+                BotFleetExecuteData {
+                    execution_id: execution_id.to_string(),
+                    mode: "byos".to_string(),
+                    adapter_id: Some(chosen_adapter.to_string()),
+                    provider_id: None,
+                    model_id,
+                    normalized_content: "Stopped response as requested.".to_string(),
+                    extracted_json: None,
+                    ansi_sequences_stripped: 0,
+                    json_blocks_extracted: 0,
+                    svg_viewboxes_injected: 0,
+                    cooldown_applied: false,
+                    failover_providers: Vec::new(),
+                    pgid_reaped: true,
+                    timed_out: false,
+                    duration_ms: 0,
+                    executed_at: Utc::now().timestamp_millis(),
+                    skill_trace,
+                    react_trace: Vec::new(),
+                    ui_events: Vec::new(),
+                    preview_html: None,
+                    non_vision_attachment_warning: non_vision_warning,
+                },
+                request_id,
+            )
+        }
+        SlotAcquireError::TimedOut(waited_ms) => {
+            if is_global_queue {
+                record_daemon_crash_nonblocking(
+                    state.registry.pool(),
+                    "BOT_FLEET_CONCURRENCY_SATURATED",
+                    &format!("BYOS global concurrency queue timed out after {waited_ms}ms"),
+                    &format!("adapter={chosen_adapter}"),
+                );
+                let mut resp = error_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "STORAGE_BUSY",
+                    "BYOS execution concurrency limit reached; retry shortly",
+                    None,
+                    Some(serde_json::json!({
+                        "reason": "CONCURRENCY_SATURATED",
+                        "maxConcurrent": MAX_CONCURRENT_BYOS_EXECUTIONS,
+                        "waitedMs": waited_ms,
+                    })),
+                    request_id,
+                );
+                resp.headers_mut()
+                    .insert("retry-after", "5".parse().expect("valid retry-after"));
+                resp
+            } else {
+                record_daemon_crash_nonblocking(
+                    state.registry.pool(),
+                    "BYOS_ADAPTER_SERIAL_BUSY",
+                    &format!("BYOS per-adapter semaphore queue timed out after {waited_ms}ms"),
+                    &format!("adapter={chosen_adapter}"),
+                );
+                let mut resp = error_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "STORAGE_BUSY",
+                    "BYOS local CLI adapter queue wait exceeded upper bound (concurrency=1 compliance guard); retry shortly",
+                    Some("adapterId".to_string()),
+                    Some(serde_json::json!({
+                        "reason": "BYOS_ADAPTER_SERIAL_BUSY",
+                        "adapterId": chosen_adapter,
+                        "waitedMs": waited_ms,
+                    })),
+                    request_id,
+                );
+                resp.headers_mut()
+                    .insert("retry-after", "3".parse().expect("valid retry-after"));
+                resp
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn execute_byos_adapter(
     state: &DaemonAppState,
     tenant_id: &str,
     project_id: &str,
+    principal_role: String,
     capsule_id: Option<String>,
     execution_id: String,
     session_id: String,
@@ -2063,71 +4014,200 @@ async fn execute_byos_adapter(
     persist_history: bool,
     timeout_ms: u64,
     skill_trace: Option<SkillTraceSummary>,
+    extra: ByosExecutionExtra,
     request_id: String,
 ) -> Response {
-    let Ok(_permit) = byos_concurrency_semaphore().try_acquire_owned() else {
-        record_daemon_crash_nonblocking(
-            state.registry.pool(),
-            "BOT_FLEET_CONCURRENCY_SATURATED",
-            "BYOS execution concurrency limit reached",
-            &format!("adapter={chosen_adapter}"),
-        );
-        let mut resp = error_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "STORAGE_BUSY",
-            "BYOS execution concurrency limit reached; retry shortly",
-            None,
-            Some(
-                serde_json::json!({ "reason": "CONCURRENCY_SATURATED", "maxConcurrent": MAX_CONCURRENT_BYOS_EXECUTIONS }),
-            ),
-            request_id,
-        );
-        resp.headers_mut()
-            .insert("retry-after", "5".parse().expect("valid retry-after"));
-        return resp;
-    };
+    if let Some(prev_cancel) = state
+        .active_bot_fleet_runs
+        .cancel_session(tenant_id, &session_id)
+    {
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_millis(1200),
+            prev_cancel.done_notify.notified(),
+        )
+        .await;
+    }
+    let (cancel_flag, child_pgid, _active_run_guard) =
+        state
+            .active_bot_fleet_runs
+            .register(tenant_id, &session_id, &execution_id);
+
     let st_acct = state.clone();
     let tid_acct = tenant_id.to_string();
     let adapter_acct = chosen_adapter.clone();
-    let active_byos_account = tokio::task::spawn_blocking(move || {
+    let initial_byos_account = tokio::task::spawn_blocking(move || {
         load_active_byos_account_for_adapter(&st_acct, &tid_acct, &adapter_acct)
     })
     .await
     .ok()
     .flatten();
 
-    let sem_profile_key = active_byos_account
+    let mut sem_profile_key = initial_byos_account
         .as_ref()
-        .map(|a| a.profile_key.as_str())
-        .unwrap_or("default");
-    let adapter_sem = byos_per_adapter_semaphore(tenant_id, sem_profile_key, &chosen_adapter);
-    let _adapter_permit = match tokio::time::timeout(
-        std::time::Duration::from_millis(timeout_ms.min(5000)),
-        adapter_sem.acquire_owned(),
+        .map(|a| a.profile_key.clone())
+        .unwrap_or_else(|| "default".to_string());
+    let slot_wait_budget = std::time::Duration::from_millis(timeout_ms.clamp(15_000, 120_000));
+    let adapter_sem = byos_per_adapter_semaphore(tenant_id, &sem_profile_key, &chosen_adapter);
+    let mut _adapter_permit = match acquire_byos_adapter_slot_with_sse(
+        adapter_sem,
+        &extra.live_scope,
+        &execution_id,
+        &session_id,
+        project_id,
+        &chosen_adapter,
+        &sem_profile_key,
+        &cancel_flag,
+        slot_wait_budget,
+        std::time::Duration::from_secs(2),
     )
     .await
     {
-        Ok(Ok(p)) => p,
-        _ => {
-            record_daemon_crash_nonblocking(
-                state.registry.pool(),
-                "BYOS_ADAPTER_SERIAL_BUSY",
-                "BYOS per-adapter semaphore starved after 5000ms",
-                &format!("adapter={chosen_adapter}"),
-            );
-            let mut resp = error_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "STORAGE_BUSY",
-                "BYOS local CLI adapter is busy with an active request for this tenant profile (concurrency=1 compliance guard); retry shortly",
-                Some("adapterId".to_string()),
-                Some(serde_json::json!({ "reason": "BYOS_ADAPTER_SERIAL_BUSY", "adapterId": chosen_adapter })),
+        Ok(p) => p,
+        Err(err) => {
+            return byos_slot_error_response(
+                state,
+                err,
+                false,
+                &extra.live_scope,
+                &execution_id,
+                &session_id,
+                project_id,
+                &chosen_adapter,
+                model_id,
+                skill_trace,
+                extra.non_vision_warning,
                 request_id,
             );
-            resp.headers_mut()
-                .insert("retry-after", "3".parse().expect("valid retry-after"));
-            return resp;
         }
     };
+    let mut _permit = match acquire_byos_adapter_slot_with_sse(
+        byos_concurrency_semaphore(),
+        &extra.live_scope,
+        &execution_id,
+        &session_id,
+        project_id,
+        &chosen_adapter,
+        &sem_profile_key,
+        &cancel_flag,
+        slot_wait_budget,
+        std::time::Duration::from_secs(2),
+    )
+    .await
+    {
+        Ok(p) => p,
+        Err(err) => {
+            return byos_slot_error_response(
+                state,
+                err,
+                true,
+                &extra.live_scope,
+                &execution_id,
+                &session_id,
+                project_id,
+                &chosen_adapter,
+                model_id,
+                skill_trace,
+                extra.non_vision_warning,
+                request_id,
+            );
+        }
+    };
+
+    struct ByosInferenceGuard(Arc<std::sync::atomic::AtomicUsize>);
+    impl Drop for ByosInferenceGuard {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    state
+        .byos_active_inferences
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let _byos_inf_guard = ByosInferenceGuard(Arc::clone(&state.byos_active_inferences));
+
+    let st_acct2 = state.clone();
+    let tid_acct2 = tenant_id.to_string();
+    let adapter_acct2 = chosen_adapter.clone();
+    let active_byos_account = tokio::task::spawn_blocking(move || {
+        load_active_byos_account_for_adapter(&st_acct2, &tid_acct2, &adapter_acct2)
+    })
+    .await
+    .ok()
+    .flatten();
+    let effective_profile_key = active_byos_account
+        .as_ref()
+        .map(|a| a.profile_key.clone())
+        .unwrap_or_else(|| "default".to_string());
+    if effective_profile_key != sem_profile_key {
+        sem_profile_key = effective_profile_key;
+        drop(_permit);
+        drop(_adapter_permit);
+        let new_adapter_sem =
+            byos_per_adapter_semaphore(tenant_id, &sem_profile_key, &chosen_adapter);
+        _adapter_permit = match acquire_byos_adapter_slot_with_sse(
+            new_adapter_sem,
+            &extra.live_scope,
+            &execution_id,
+            &session_id,
+            project_id,
+            &chosen_adapter,
+            &sem_profile_key,
+            &cancel_flag,
+            slot_wait_budget,
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        {
+            Ok(p) => p,
+            Err(err) => {
+                return byos_slot_error_response(
+                    state,
+                    err,
+                    false,
+                    &extra.live_scope,
+                    &execution_id,
+                    &session_id,
+                    project_id,
+                    &chosen_adapter,
+                    model_id,
+                    skill_trace,
+                    extra.non_vision_warning,
+                    request_id,
+                );
+            }
+        };
+        _permit = match acquire_byos_adapter_slot_with_sse(
+            byos_concurrency_semaphore(),
+            &extra.live_scope,
+            &execution_id,
+            &session_id,
+            project_id,
+            &chosen_adapter,
+            &sem_profile_key,
+            &cancel_flag,
+            slot_wait_budget,
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        {
+            Ok(p) => p,
+            Err(err) => {
+                return byos_slot_error_response(
+                    state,
+                    err,
+                    true,
+                    &extra.live_scope,
+                    &execution_id,
+                    &session_id,
+                    project_id,
+                    &chosen_adapter,
+                    model_id,
+                    skill_trace,
+                    extra.non_vision_warning,
+                    request_id,
+                );
+            }
+        };
+    }
 
     if let Some(ref acc) = active_byos_account {
         let now_ms = Utc::now().timestamp_millis();
@@ -2160,7 +4240,9 @@ async fn execute_byos_adapter(
 
     let mut react_trace: Vec<ReactTraceStep> = Vec::new();
     let mut collected_ui_events: Vec<serde_json::Value> = Vec::new();
+    let turn_nonce = extra.turn_nonce.clone();
     let mut active_prompt = prompt;
+    let mut resumed_prompt = extra.resumed_base_prompt.clone();
     let enable_react = chosen_adapter != "echo-test" && !disable_react_tools;
     if chosen_adapter != "echo-test" {
         if project_id != "standalone" {
@@ -2168,6 +4250,7 @@ async fn execute_byos_adapter(
             let tid_obs = tenant_id.to_string();
             let pid_obs = project_id.to_string();
             let cap_obs = capsule_id.clone();
+            let sid_obs = session_id.clone();
             let ph_obs = phase.clone();
             if let Ok((obs_block, obs_step)) = tokio::task::spawn_blocking(move || {
                 observe_project_state_and_specs(
@@ -2175,6 +4258,7 @@ async fn execute_byos_adapter(
                     &tid_obs,
                     &pid_obs,
                     cap_obs.as_deref(),
+                    Some(sid_obs.as_str()),
                     &ph_obs,
                 )
             })
@@ -2183,11 +4267,14 @@ async fn execute_byos_adapter(
                 react_trace.push(obs_step);
                 if !obs_block.is_empty() {
                     active_prompt.push_str(&obs_block);
+                    resumed_prompt.push_str(&obs_block);
                 }
             }
         }
         if !disable_react_tools {
-            active_prompt.push_str(build_autonomous_react_contract(full_web_mode));
+            let contract = build_autonomous_react_contract(full_web_mode);
+            active_prompt.push_str(contract);
+            resumed_prompt.push_str(contract);
         }
     }
 
@@ -2201,7 +4288,29 @@ async fn execute_byos_adapter(
         let adapter_for_models = chosen_adapter.clone();
         let tid_for_models = tenant_id.to_string();
         let pk_for_models = active_byos_account.as_ref().map(|a| a.profile_key.clone());
+        let cancel_for_models = Arc::clone(&cancel_flag);
         let discovery = tokio::task::spawn_blocking(move || {
+            let _auth_guard =
+                if let Some(home_dir) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
+                    let lock_root = home_dir.join(".cowok-design/byos-auth-locks");
+                    let profile_for_lock = pk_for_models.as_deref().unwrap_or("default");
+                    match ByosAuthProfileLock::acquire_with_timeout(
+                        &lock_root,
+                        &adapter_for_models,
+                        profile_for_lock,
+                        std::time::Duration::from_secs(10),
+                        Some(cancel_for_models.as_ref()),
+                    ) {
+                        Ok(g) => Some(g),
+                        Err(e) => {
+                            return Err(format!(
+                                "LIVE_MODEL_DISCOVERY_FAILED({adapter_for_models}): {e}"
+                            ));
+                        }
+                    }
+                } else {
+                    None
+                };
             super::doctor_usage::discover_live_models_for_cli_with_profile(
                 &adapter_for_models,
                 Some(&tid_for_models),
@@ -2209,6 +4318,22 @@ async fn execute_byos_adapter(
             )
         })
         .await;
+        if cancel_flag.load(std::sync::atomic::Ordering::Acquire) {
+            return byos_slot_error_response(
+                state,
+                SlotAcquireError::Cancelled,
+                false,
+                &extra.live_scope,
+                &execution_id,
+                &session_id,
+                project_id,
+                &chosen_adapter,
+                model_id,
+                skill_trace,
+                extra.non_vision_warning,
+                request_id,
+            );
+        }
         let live_models = match discovery {
             Ok(Ok(list)) if !list.is_empty() => list,
             Ok(Ok(_)) => {
@@ -2319,43 +4444,298 @@ async fn execute_byos_adapter(
     };
 
     let total_budget_ms = if chosen_adapter == "agy" {
-        timeout_ms.max(240_000)
+        timeout_ms.max(480_000)
     } else {
         timeout_ms
     };
     let loop_start = std::time::Instant::now();
-    let live_scope = super::bot_fleet_stream::live_scope_key(tenant_id, project_id, &session_id);
+    let live_scope = extra.live_scope.clone();
     let max_rounds = if enable_react { MAX_REACT_ROUNDS } else { 1 };
     let mut last_pgid_reaped = false;
     let mut last_timed_out = false;
+    let mut was_cancelled = false;
+    let mut forced_final_synthesis_used = false;
+    let mut last_round_ran_tool = false;
+    let mut last_tool_error_sig: Option<String> = None;
+    let mut consecutive_tool_errors = 0u32;
+    let mut stall_breaker_count = 0i64;
     let mut raw_text_owned = String::new();
     let mut verified_preview_html: Option<String> = None;
 
-    let mut agy_conversation_id: Option<String> = None;
-    let mut agy_pending_delta_prompt: Option<String> = None;
+    let mut total_provider_input_tokens = 0i64;
+    let mut total_provider_output_tokens = 0i64;
+    let mut total_provider_cache_read_tokens = 0i64;
+    let mut total_provider_cache_creation_tokens = 0i64;
+    let mut executed_rounds_count = 0usize;
+    let mut all_rounds_provider_actual = true;
+
+    let active_profile_key_owned = active_byos_account
+        .as_ref()
+        .map(|acc| acc.profile_key.clone())
+        .unwrap_or_else(|| "default".to_string());
+
+    // Auth Plane (flock keyed by (adapter_id, profile_key)): resolve & validate profile env once
+    // before inference, NEVER holding an exclusive auth lock across the long CLI subprocess.
+    let auth_env_overrides: Vec<(String, String)> = {
+        let tid_auth = tenant_id.to_string();
+        let adapter_auth = chosen_adapter.clone();
+        let profile_auth = active_profile_key_owned.clone();
+        let cancel_auth = Arc::clone(&cancel_flag);
+        match tokio::task::spawn_blocking(move || -> Result<Vec<(String, String)>, String> {
+            let mut envs = Vec::new();
+            let Some(home_dir) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+                return Ok(envs);
+            };
+            let lock_root = home_dir.join(".cowok-design/byos-auth-locks");
+            let _auth_guard = ByosAuthProfileLock::acquire_with_timeout(
+                &lock_root,
+                &adapter_auth,
+                &profile_auth,
+                std::time::Duration::from_secs(10),
+                Some(cancel_auth.as_ref()),
+            )
+            .map_err(|e| format!("Failed acquiring BYOS auth lock: {e}"))?;
+            let normalized_tid = tid_auth.trim();
+            let is_non_default_tenant =
+                !normalized_tid.is_empty() && normalized_tid != "local-default";
+            if is_non_default_tenant
+                && profile_auth == "default"
+                && matches!(adapter_auth.as_str(), "agy" | "claude" | "codex")
+            {
+                let tenant_home = bot_fleet::ensure_default_tenant_profile_dir(
+                    &home_dir,
+                    normalized_tid,
+                    &adapter_auth,
+                )
+                .map_err(|e| format!("Failed isolating default tenant CLI directory: {e}"))?;
+                let val = tenant_home.to_string_lossy().to_string();
+                let env_k = match adapter_auth.as_str() {
+                    "claude" => "CLAUDE_CONFIG_DIR",
+                    "codex" => "CODEX_HOME",
+                    _ => "HOME",
+                };
+                envs.push((env_k.to_string(), val.clone()));
+                envs.push(("HOME".to_string(), val));
+            } else if let Ok(Some((env_k, env_v))) =
+                bot_fleet::runtime_profile_env_override_for_tenant(
+                    &home_dir,
+                    &tid_auth,
+                    &adapter_auth,
+                    &profile_auth,
+                )
+            {
+                envs.push((env_k.to_string(), env_v));
+            }
+            Ok(envs)
+        })
+        .await
+        {
+            Ok(Ok(envs)) => envs,
+            Ok(Err(msg)) => {
+                return error_response(
+                    StatusCode::FORBIDDEN,
+                    "BYOS_PROFILE_ISOLATION_FAILED",
+                    &msg,
+                    Some("tenantId".to_string()),
+                    None,
+                    request_id,
+                );
+            }
+            Err(join_err) => {
+                return error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "INTERNAL_ERROR",
+                    &format!("Auth plane worker panicked: {join_err}"),
+                    None,
+                    None,
+                    request_id,
+                );
+            }
+        }
+    };
+
+    // Transcript Plane (Linear-Ancestor Gate before any --resume)
+    let linear_verdict = if chosen_adapter != "echo-test" && project_id != "standalone" {
+        let st_lg = state.clone();
+        let tid_lg = tenant_id.to_string();
+        let pid_lg = project_id.to_string();
+        let sid_lg = session_id.clone();
+        let adapter_lg = chosen_adapter.clone();
+        let profile_lg = active_profile_key_owned.clone();
+        tokio::task::spawn_blocking(move || {
+            let Ok(conn) = st_lg.registry.pool().connection() else {
+                return LinearAncestorVerdict::MintFresh {
+                    reason: LinearDivergenceReason::NoExistingThread,
+                    target_branch_epoch: 1,
+                    delta_summary: None,
+                };
+            };
+            evaluate_linear_ancestor_gate_scoped(
+                &conn,
+                &tid_lg,
+                Some(&pid_lg),
+                &sid_lg,
+                &adapter_lg,
+                &profile_lg,
+            )
+            .unwrap_or(LinearAncestorVerdict::MintFresh {
+                reason: LinearDivergenceReason::NoExistingThread,
+                target_branch_epoch: 1,
+                delta_summary: None,
+            })
+        })
+        .await
+        .unwrap_or(LinearAncestorVerdict::MintFresh {
+            reason: LinearDivergenceReason::NoExistingThread,
+            target_branch_epoch: 1,
+            delta_summary: None,
+        })
+    } else {
+        LinearAncestorVerdict::MintFresh {
+            reason: LinearDivergenceReason::NoExistingThread,
+            target_branch_epoch: 1,
+            delta_summary: None,
+        }
+    };
+
+    let (mut persisted_resume_thread_id, target_thread_epoch, mut minted_claude_session_id) =
+        match linear_verdict {
+            LinearAncestorVerdict::Resume {
+                external_thread_id,
+                thread_epoch,
+                ..
+            } => (Some(external_thread_id), thread_epoch, None),
+            LinearAncestorVerdict::MintFresh {
+                target_branch_epoch,
+                delta_summary,
+                ..
+            } => {
+                if let Some(delta) = delta_summary {
+                    if !active_prompt.contains("[LINEAR_ANCESTOR_DELTA_BRIDGE]") {
+                        active_prompt.push_str("\n\n");
+                        active_prompt.push_str(&delta);
+                    }
+                }
+                let fresh_claude_sid =
+                    (chosen_adapter == "claude").then(|| Uuid::new_v4().to_string());
+                (None, target_branch_epoch, fresh_claude_sid)
+            }
+        };
+
+    let mut agy_conversation_id: Option<String> = if chosen_adapter == "agy" {
+        persisted_resume_thread_id.clone()
+    } else {
+        None
+    };
+    let mut active_external_thread_id: Option<String> = persisted_resume_thread_id
+        .clone()
+        .or_else(|| minted_claude_session_id.clone());
+    let mut agy_pending_delta_prompt: Option<String> =
+        if chosen_adapter == "agy" && persisted_resume_thread_id.is_some() {
+            Some(resumed_prompt.clone())
+        } else {
+            None
+        };
+    let mut cli_pending_delta_prompt: Option<String> = None;
     let mut agy_resume_disabled = false;
+    let mut cli_resume_disabled = false;
 
     'round_loop: for round in 0..max_rounds {
+        if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+            was_cancelled = true;
+            last_pgid_reaped = true;
+            break 'round_loop;
+        }
         let elapsed_ms = loop_start.elapsed().as_millis() as u64;
         let remaining_ms = total_budget_ms.saturating_sub(elapsed_ms);
-        if round > 0 && remaining_ms < 20_000 {
-            break;
+        let mut is_forced_final_round = false;
+        if round > 0 {
+            if !forced_final_synthesis_used
+                && last_round_ran_tool
+                && (5_000..=FINAL_SYNTHESIS_RESERVE_MS + 20_000).contains(&remaining_ms)
+            {
+                forced_final_synthesis_used = true;
+                is_forced_final_round = true;
+                let final_directive = "[FINAL_SYNTHESIS_REQUIRED] Do NOT emit any ```tool_call``` block. Summarize clearly in the user's language: (1) exactly which specs, userflow nodes, or screens were saved/updated in this turn, (2) which waves or tasks remain next, and (3) one clear next prompt the user can reply with to continue.";
+                active_prompt.push_str("\n\n");
+                active_prompt.push_str(final_directive);
+                agy_pending_delta_prompt = Some(final_directive.to_string());
+                cli_pending_delta_prompt = Some(match cli_pending_delta_prompt {
+                    Some(prev) => format!("{prev}\n\n{final_directive}"),
+                    None => final_directive.to_string(),
+                });
+            } else if remaining_ms < 5_000
+                || (remaining_ms <= FINAL_SYNTHESIS_RESERVE_MS && !last_round_ran_tool)
+            {
+                break;
+            }
         }
-        let round_timeout = if round == 0 {
+        last_round_ran_tool = false;
+        let round_timeout = if is_forced_final_round {
+            remaining_ms
+        } else if round == 0 {
             timeout_ms.min(total_budget_ms)
         } else {
-            remaining_ms.max(20_000)
+            remaining_ms
+                .saturating_sub(FINAL_SYNTHESIS_RESERVE_MS)
+                .max(5_000)
+                .min(remaining_ms)
         };
 
         let mut try_resume = chosen_adapter == "agy"
-            && round > 0
             && !agy_resume_disabled
             && agy_conversation_id.is_some()
             && agy_pending_delta_prompt.is_some();
 
-        let (output, parsed_agy_response, agy_err) = loop {
+        let (output, parsed_agy_response, agy_err, parsed_cli_structured) = loop {
             let resume_cid = if try_resume {
                 agy_conversation_id.clone()
+            } else {
+                None
+            };
+            let round_cli_resume_id = if chosen_adapter != "agy" && !cli_resume_disabled {
+                if round == 0 {
+                    persisted_resume_thread_id.clone()
+                } else if matches!(chosen_adapter.as_str(), "claude" | "codex")
+                    && cli_pending_delta_prompt.is_some()
+                {
+                    if let Some(ref tid) = active_external_thread_id {
+                        let st_v = state.clone();
+                        let tid_v = tenant_id.to_string();
+                        let pid_v = project_id.to_string();
+                        let sid_v = session_id.clone();
+                        let ad_v = chosen_adapter.clone();
+                        let pk_v = active_profile_key_owned.clone();
+                        let cand_v = tid.clone();
+                        let valid = tokio::task::spawn_blocking(move || {
+                            let Ok(conn) = st_v.registry.pool().connection() else {
+                                return false;
+                            };
+                            verify_cli_round_resume_valid(
+                                &conn,
+                                &tid_v,
+                                &pid_v,
+                                &sid_v,
+                                &ad_v,
+                                &pk_v,
+                                &cand_v,
+                                target_thread_epoch,
+                            )
+                        })
+                        .await
+                        .unwrap_or(false);
+                        if valid {
+                            Some(tid.clone())
+                        } else {
+                            cli_resume_disabled = true;
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
             } else {
                 None
             };
@@ -2367,7 +4747,18 @@ async fn execute_byos_adapter(
                             .unwrap_or(&active_prompt),
                     )
                 } else {
-                    wrap_agy_stream_json_prompt(&active_prompt, disable_react_tools)
+                    wrap_agy_stream_json_prompt(
+                        &active_prompt,
+                        disable_react_tools || is_forced_final_round,
+                    )
+                }
+            } else if round_cli_resume_id.is_some() {
+                if round == 0 {
+                    resumed_prompt.clone()
+                } else {
+                    cli_pending_delta_prompt
+                        .clone()
+                        .unwrap_or_else(|| active_prompt.clone())
                 }
             } else {
                 active_prompt.clone()
@@ -2405,8 +4796,14 @@ async fn execute_byos_adapter(
                 }
             };
             if let Some(ref cid) = resume_cid {
-                spec.args.push("--resume".to_string());
-                spec.args.push(cid.clone());
+                let _ = apply_resume_args_to_spec(&mut spec, &chosen_adapter, cid);
+            } else if let Some(ref tid) = round_cli_resume_id {
+                let _ = apply_resume_args_to_spec(&mut spec, &chosen_adapter, tid);
+            } else if round == 0 {
+                if let Some(ref fresh_sid) = minted_claude_session_id {
+                    let _ =
+                        apply_session_id_arg_if_supported(&mut spec, &chosen_adapter, fresh_sid);
+                }
             }
 
             // Forward explicit reasoning effort using each official CLI's native documented flags
@@ -2476,114 +4873,89 @@ async fn execute_byos_adapter(
                     "COWOK_BYOS_ISOLATION_MODE".to_string(),
                     Zeroizing::new(acc.profile_isolation_mode.clone()),
                 ));
-                spec.extra_env.push((
-                    "COWOK_BYOS_CREDENTIAL_REF".to_string(),
-                    Zeroizing::new(acc.credential_ref.clone()),
-                ));
-            }
-            let active_profile_key = active_byos_account
-                .as_ref()
-                .map(|acc| acc.profile_key.as_str())
-                .unwrap_or("default");
-            if let Some(home_dir) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
-                let normalized_tid = tenant_id.trim();
-                let is_non_default_tenant =
-                    !normalized_tid.is_empty() && normalized_tid != "local-default";
-                if is_non_default_tenant
-                    && active_profile_key == "default"
-                    && matches!(chosen_adapter.as_str(), "agy" | "claude" | "codex")
-                {
-                    match bot_fleet::ensure_default_tenant_profile_dir(
-                        &home_dir,
-                        normalized_tid,
-                        &chosen_adapter,
-                    ) {
-                        Ok(tenant_home) => {
-                            let val = tenant_home.to_string_lossy().to_string();
-                            let env_k = match chosen_adapter.as_str() {
-                                "claude" => "CLAUDE_CONFIG_DIR",
-                                "codex" => "CODEX_HOME",
-                                _ => "HOME",
-                            };
-                            spec.extra_env
-                                .push((env_k.to_string(), Zeroizing::new(val.clone())));
-                            spec.extra_env
-                                .push(("HOME".to_string(), Zeroizing::new(val)));
-                        }
-                        Err(e) => {
-                            return error_response(
-                                StatusCode::FORBIDDEN,
-                                "BYOS_PROFILE_ISOLATION_FAILED",
-                                &format!("Failed isolating default tenant CLI directory: {e}"),
-                                Some("tenantId".to_string()),
-                                None,
-                                request_id,
-                            );
-                        }
-                    }
-                } else if let Ok(Some((env_k, env_v))) =
-                    bot_fleet::runtime_profile_env_override_for_tenant(
-                        &home_dir,
-                        tenant_id,
-                        &chosen_adapter,
-                        active_profile_key,
-                    )
-                {
-                    spec.extra_env
-                        .push((env_k.to_string(), Zeroizing::new(env_v)));
+                if acc.credential_ref.trim().starts_with("cli://") {
+                    spec.extra_env.push((
+                        "COWOK_BYOS_CREDENTIAL_REF".to_string(),
+                        Zeroizing::new(acc.credential_ref.clone()),
+                    ));
                 }
+            }
+            for (env_k, env_v) in &auth_env_overrides {
+                spec.extra_env
+                    .push((env_k.clone(), Zeroizing::new(env_v.clone())));
             }
 
             let round_session_id = if round == 0 {
                 session_id.clone()
-            } else if resume_cid.is_some() {
+            } else if resume_cid.is_some() || round_cli_resume_id.is_some() {
                 format!("{session_id}-r{round}-res")
             } else {
                 format!("{session_id}-r{round}")
             };
-            struct ByosInferenceGuard(Arc<std::sync::atomic::AtomicUsize>);
-            impl Drop for ByosInferenceGuard {
-                fn drop(&mut self) {
-                    self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-                }
-            }
-            state
-                .byos_active_inferences
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let _byos_inf_guard = ByosInferenceGuard(Arc::clone(&state.byos_active_inferences));
-            let output =
-                match PgidProcessSupervisor::execute_ephemeral(round_session_id, spec).await {
-                    Ok(out) => out,
-                    Err(e) => {
-                        if resume_cid.is_some() {
-                            agy_resume_disabled = true;
-                            agy_conversation_id = None;
-                            try_resume = false;
-                            continue;
-                        }
-                        if round > 0 && !raw_text_owned.is_empty() {
-                            break 'round_loop;
-                        }
-                        return error_response(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            "INTERNAL_ERROR",
-                            &e.to_string(),
-                            None,
-                            None,
-                            request_id,
-                        );
+            let exec_res = PgidProcessSupervisor::execute_ephemeral_cancellable(
+                round_session_id,
+                spec,
+                Some(std::sync::Arc::clone(&cancel_flag)),
+                Some(std::sync::Arc::clone(&child_pgid)),
+            )
+            .await;
+            child_pgid.store(0, std::sync::atomic::Ordering::SeqCst);
+            let output = match exec_res {
+                Ok(out) => out,
+                Err(e) => {
+                    if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                        was_cancelled = true;
+                        last_pgid_reaped = true;
+                        break 'round_loop;
                     }
-                };
+                    if resume_cid.is_some() {
+                        agy_resume_disabled = true;
+                        agy_conversation_id = None;
+                        try_resume = false;
+                        continue;
+                    }
+                    if round_cli_resume_id.is_some() {
+                        cli_resume_disabled = true;
+                        persisted_resume_thread_id = None;
+                        minted_claude_session_id =
+                            (chosen_adapter == "claude").then(|| Uuid::new_v4().to_string());
+                        active_external_thread_id = minted_claude_session_id.clone();
+                        continue;
+                    }
+                    if round > 0 && !raw_text_owned.is_empty() {
+                        break 'round_loop;
+                    }
+                    return error_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "INTERNAL_ERROR",
+                        &e.to_string(),
+                        None,
+                        None,
+                        request_id,
+                    );
+                }
+            };
+            if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                was_cancelled = true;
+                last_pgid_reaped = output.pgid_reaped;
+                break 'round_loop;
+            }
 
             if chosen_adapter == "agy" {
                 if let Some(cid) = extract_agy_conversation_id(&output.stdout) {
-                    agy_conversation_id = Some(cid);
+                    agy_conversation_id = Some(cid.clone());
+                    active_external_thread_id = Some(cid);
                 }
             }
             let (parsed_agy_response, agy_err) = if chosen_adapter == "agy" {
                 parse_agy_stream_json_output(&output.stdout)
             } else {
                 (None, None)
+            };
+            let parsed_cli_structured = if chosen_adapter != "agy" {
+                Some(parse_cli_structured_output(&chosen_adapter, &output.stdout))
+            } else {
+                None
             };
 
             let resume_non_429_failed = resume_cid.is_some()
@@ -2601,13 +4973,155 @@ async fn execute_byos_adapter(
                 });
                 agy_resume_disabled = true;
                 agy_conversation_id = None;
+                persisted_resume_thread_id = None;
+                active_external_thread_id = None;
                 try_resume = false;
                 continue;
             }
-            break (output, parsed_agy_response, agy_err);
+
+            let cli_resume_non_429_failed = round_cli_resume_id.is_some()
+                && !output.timed_out
+                && (output.exit_code.is_some_and(|c| c != 0)
+                    || parsed_cli_structured
+                        .as_ref()
+                        .is_none_or(|p| p.assistant_text.is_none()))
+                && !parsed_cli_structured
+                    .as_ref()
+                    .and_then(|p| p.error_message.as_deref())
+                    .is_some_and(is_rate_limit_error_text)
+                && !is_rate_limit_error_text(&output.stderr);
+            if cli_resume_non_429_failed {
+                react_trace.push(ReactTraceStep {
+                    step: (react_trace.len() as u8).saturating_add(1),
+                    phase: "verify".to_string(),
+                    tool_name: Some("byos_cli_resume".to_string()),
+                    summary: format!(
+                        "{chosen_adapter} --resume failed; falling back cleanly to fresh thread"
+                    ),
+                    duration_ms: output.duration_ms,
+                });
+                cli_resume_disabled = true;
+                persisted_resume_thread_id = None;
+                minted_claude_session_id =
+                    (chosen_adapter == "claude").then(|| Uuid::new_v4().to_string());
+                active_external_thread_id = minted_claude_session_id.clone();
+                continue;
+            }
+            break (output, parsed_agy_response, agy_err, parsed_cli_structured);
         };
 
+        executed_rounds_count += 1;
+        if chosen_adapter == "agy" {
+            all_rounds_provider_actual = false;
+        } else if let Some(ref parsed_cli) = parsed_cli_structured {
+            if let Some(ref ext_tid) = parsed_cli.external_thread_id {
+                active_external_thread_id = Some(ext_tid.clone());
+            }
+            let round_has_valid_usage = parsed_cli.telemetry_source == "provider_actual"
+                && parsed_cli.usage.is_some()
+                && parsed_cli.error_message.is_none()
+                && !output.timed_out
+                && output.exit_code.unwrap_or(0) == 0;
+            if round_has_valid_usage {
+                if let Some(ref usage) = parsed_cli.usage {
+                    total_provider_input_tokens =
+                        total_provider_input_tokens.saturating_add(usage.input_tokens);
+                    total_provider_output_tokens =
+                        total_provider_output_tokens.saturating_add(usage.output_tokens);
+                    total_provider_cache_read_tokens =
+                        total_provider_cache_read_tokens.saturating_add(usage.cache_read_tokens);
+                    total_provider_cache_creation_tokens = total_provider_cache_creation_tokens
+                        .saturating_add(usage.cache_creation_tokens);
+                }
+            } else {
+                all_rounds_provider_actual = false;
+            }
+            if let Some(ref err_detail) = parsed_cli.error_message {
+                if parsed_cli.assistant_text.is_none() {
+                    if is_rate_limit_error_text(err_detail) {
+                        let st_cd = state.clone();
+                        let tid_cd = tenant_id.to_string();
+                        let pid_cd = chosen_adapter.clone();
+                        let until_ms = tokio::task::spawn_blocking(move || {
+                            persist_byos_account_rate_limit(
+                                &st_cd, &tid_cd, &pid_cd, 60, "HTTP_429",
+                            )
+                        })
+                        .await
+                        .unwrap_or_else(|_| Utc::now().timestamp_millis() + 60_000);
+                        let mut resp = error_response(
+                            StatusCode::TOO_MANY_REQUESTS,
+                            "RATE_LIMIT",
+                            err_detail,
+                            Some("adapterId".to_string()),
+                            Some(serde_json::json!({
+                                "reason": "BYOS_CLI_429_COOLDOWN",
+                                "adapterId": chosen_adapter,
+                                "cooldownUntil": until_ms,
+                                "retryAfterSecs": 60,
+                                "switchPolicy": "manual_only",
+                            })),
+                            request_id,
+                        );
+                        resp.headers_mut()
+                            .insert("retry-after", "60".parse().expect("valid retry-after"));
+                        return resp;
+                    }
+                    if round > 0 && !raw_text_owned.is_empty() {
+                        react_trace.push(ReactTraceStep {
+                            step: (react_trace.len() as u8).saturating_add(1),
+                            phase: "verify".to_string(),
+                            tool_name: Some(chosen_adapter.clone()),
+                            summary: format!(
+                                "Round {} errored: {}",
+                                round + 1,
+                                err_detail.chars().take(180).collect::<String>()
+                            ),
+                            duration_ms: output.duration_ms,
+                        });
+                        break;
+                    }
+                    return error_response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "UPSTREAM_PROVIDER_ERROR",
+                        err_detail,
+                        Some("adapterId".to_string()),
+                        Some(serde_json::json!({
+                            "reason": "BYOS_CLI_ERROR",
+                            "adapterId": chosen_adapter,
+                            "exitCode": output.exit_code,
+                            "durationMs": output.duration_ms,
+                            "skillTrace": skill_trace,
+                        })),
+                        request_id,
+                    );
+                }
+            }
+        } else {
+            all_rounds_provider_actual = false;
+        }
+
         if chosen_adapter == "agy" && output.timed_out && parsed_agy_response.is_none() {
+            if round > 0
+                && (!raw_text_owned.is_empty()
+                    || !react_trace.is_empty()
+                    || !collected_ui_events.is_empty())
+            {
+                last_timed_out = true;
+                last_pgid_reaped = output.pgid_reaped;
+                react_trace.push(ReactTraceStep {
+                    step: (react_trace.len() as u8).saturating_add(1),
+                    phase: "verify".to_string(),
+                    tool_name: Some("byos_agy".to_string()),
+                    summary: format!(
+                        "Round {} timed out after {}ms; returning completed tool actions and partial synthesis",
+                        round + 1,
+                        output.duration_ms
+                    ),
+                    duration_ms: output.duration_ms,
+                });
+                break 'round_loop;
+            }
             record_daemon_crash_nonblocking(
                 state.registry.pool(),
                 "BYOS_AGY_TIMEOUT",
@@ -2620,6 +5134,7 @@ async fn execute_byos_adapter(
                     tenant_id,
                     project_id,
                     session_id: &session_id,
+                    portal_key: &extra.portal_key,
                     adapter_kind: &chosen_adapter,
                     model_family: resolved_model_id.as_deref().unwrap_or("agy"),
                     prompt_text: &active_prompt,
@@ -2627,6 +5142,11 @@ async fn execute_byos_adapter(
                     skill_trace: skill_trace.as_ref(),
                     react_trace: &react_trace,
                     cached_tokens: 0,
+                    provider_input_tokens: 0,
+                    provider_output_tokens: 0,
+                    provider_cache_creation_tokens: 0,
+                    telemetry_source: "unmeasured_cli",
+                    stall_breaker_count,
                     latency_ms: output.duration_ms as i64,
                     had_drift: true,
                     is_stateless_cli_probe: true,
@@ -2732,13 +5252,15 @@ async fn execute_byos_adapter(
             );
         }
 
-        let round_text = parsed_agy_response.unwrap_or_else(|| {
-            if output.stdout.trim().is_empty() {
-                output.stderr.clone()
-            } else {
-                output.stdout.clone()
-            }
-        });
+        let round_text = parsed_agy_response
+            .or_else(|| parsed_cli_structured.and_then(|p| p.assistant_text))
+            .unwrap_or_else(|| {
+                if output.stdout.trim().is_empty() {
+                    output.stderr.clone()
+                } else {
+                    output.stdout.clone()
+                }
+            });
         let norm_round = PostExecutionNormalizer::normalize(&round_text);
         if !output.timed_out
             && output.exit_code.is_some_and(|code| code != 0)
@@ -2823,7 +5345,7 @@ async fn execute_byos_adapter(
         last_pgid_reaped = output.pgid_reaped;
         last_timed_out = output.timed_out;
 
-        if enable_react && round + 1 < max_rounds {
+        if enable_react && !is_forced_final_round && round + 1 < max_rounds {
             if let Some((tool_name, tool_args)) = extract_react_tool_call(&round_text) {
                 let step_idx = (react_trace.len() as u8).saturating_add(1);
                 react_trace.push(ReactTraceStep {
@@ -2836,7 +5358,16 @@ async fn execute_byos_adapter(
                 let st_tool = state.clone();
                 let tid_tool = tenant_id.to_string();
                 let pid_tool = project_id.to_string();
+                let sid_tool = session_id.clone();
+                let role_tool = principal_role.clone();
                 let tname_clone = tool_name.clone();
+                let targs_clone = inject_execution_scope_into_tool_args(
+                    &tool_args,
+                    &extra.portal_key,
+                    capsule_id.as_deref(),
+                    extra.node_id.as_deref(),
+                );
+                let cflag_tool = Arc::clone(&cancel_flag);
                 let mut ev_start =
                     build_live_stream_ev("step.tool_start", &execution_id, &session_id, project_id);
                 ev_start.tool_name = Some(tool_name.clone());
@@ -2845,29 +5376,70 @@ async fn execute_byos_adapter(
                 super::bot_fleet_stream::emit_live_event(&live_scope, ev_start);
                 let t0_tool = std::time::Instant::now();
                 let (tool_out, mut new_evts) = tokio::task::spawn_blocking(move || {
-                    execute_react_tool(&st_tool, &tid_tool, &pid_tool, &tname_clone, &tool_args)
+                    execute_react_tool(
+                        &st_tool,
+                        &tid_tool,
+                        &pid_tool,
+                        Some(sid_tool.as_str()),
+                        &role_tool,
+                        &tname_clone,
+                        &targs_clone,
+                        Some(cflag_tool.as_ref()),
+                    )
                 })
                 .await
                 .unwrap_or_else(|_| ("{\"error\":\"tool_worker_failed\"}".to_string(), Vec::new()));
                 collected_ui_events.append(&mut new_evts);
                 let tool_dur_ms = t0_tool.elapsed().as_millis() as u64;
+                let obs_summary = humanize_tool_observation(&tool_name, &tool_out)
+                    .unwrap_or_else(|| OBSERVATION_ERROR_SUMMARY.to_string());
                 let mut ev_end =
                     build_live_stream_ev("step.tool_end", &execution_id, &session_id, project_id);
                 ev_end.tool_name = Some(tool_name.clone());
                 ev_end.duration_ms = Some(tool_dur_ms);
-                ev_end.summary = Some(tool_out.chars().take(180).collect());
+                ev_end.summary = Some(obs_summary.clone());
                 super::bot_fleet_stream::emit_live_event(&live_scope, ev_end);
                 react_trace.push(ReactTraceStep {
                     step: step_idx.saturating_add(1),
                     phase: "observation".to_string(),
-                    tool_name: Some(tool_name),
-                    summary: tool_out.chars().take(240).collect(),
+                    tool_name: Some(tool_name.clone()),
+                    summary: obs_summary,
                     duration_ms: tool_dur_ms,
                 });
-                let next_hint = if round + 2 >= max_rounds {
-                    "This is your final synthesis round. Reply cleanly for the user without emitting another tool_call."
+                if let Some(err_sig) =
+                    compute_tool_error_signature(&tool_name, &tool_args, &tool_out)
+                {
+                    if last_tool_error_sig.as_deref() == Some(err_sig.as_str()) {
+                        consecutive_tool_errors = consecutive_tool_errors.saturating_add(1);
+                    } else {
+                        last_tool_error_sig = Some(err_sig);
+                        consecutive_tool_errors = 1;
+                    }
+                    if consecutive_tool_errors >= 3 {
+                        stall_breaker_count = stall_breaker_count.saturating_add(1);
+                        react_trace.push(ReactTraceStep {
+                            step: (react_trace.len() as u8).saturating_add(1),
+                            phase: "error".to_string(),
+                            tool_name: Some(tool_name),
+                            summary:
+                                "Stall breaker triggered after 3 consecutive identical tool errors"
+                                    .to_string(),
+                            duration_ms: 0,
+                        });
+                        break 'round_loop;
+                    }
                 } else {
-                    "You may call one more `cowok_*` tool if needed, or synthesize your final natural-language answer with the requested deliverable."
+                    last_tool_error_sig = None;
+                    consecutive_tool_errors = 0;
+                }
+                let remaining_after_tool =
+                    total_budget_ms.saturating_sub(loop_start.elapsed().as_millis() as u64);
+                let next_hint = if round + 2 >= max_rounds
+                    || remaining_after_tool <= FINAL_SYNTHESIS_RESERVE_MS + 35_000
+                {
+                    "This is your final synthesis round. Do NOT emit another tool_call. Summarize cleanly in the user's language: (1) which specs, userflow nodes, or screens were saved/updated, (2) which waves/tasks remain next, and (3) one clear prompt the user can send to continue."
+                } else {
+                    "You may call one more `cowok_*` tool if needed, or synthesize your final natural-language answer with clear progress and next steps."
                 };
                 let steer_tail = drain_checkpoint_steers_for_round(
                     &live_scope,
@@ -2877,16 +5449,20 @@ async fn execute_byos_adapter(
                 )
                 .map(|s| format!("\n\n{s}"))
                 .unwrap_or_default();
+                let wrapped_tool_out =
+                    format_react_tool_observation_content(&tool_out, &turn_nonce);
                 let delta_msg = format!(
                     "[TOOL_OBSERVATION round={}]\n{}\n\n{}{}",
                     round + 1,
-                    tool_out.chars().take(4000).collect::<String>(),
+                    wrapped_tool_out,
                     next_hint,
                     steer_tail
                 );
                 active_prompt.push_str("\n\n");
                 active_prompt.push_str(&delta_msg);
-                agy_pending_delta_prompt = Some(delta_msg);
+                agy_pending_delta_prompt = Some(delta_msg.clone());
+                cli_pending_delta_prompt = Some(delta_msg);
+                last_round_ran_tool = true;
                 continue;
             }
         }
@@ -2898,8 +5474,10 @@ async fn execute_byos_adapter(
             if preview_opt.is_none()
                 && is_unclosed_html_fence(&raw_text_owned)
                 && enable_react
+                && !is_forced_final_round
                 && round + 1 < max_rounds
-                && total_budget_ms.saturating_sub(loop_start.elapsed().as_millis() as u64) > 25_000
+                && total_budget_ms.saturating_sub(loop_start.elapsed().as_millis() as u64)
+                    > FINAL_SYNTHESIS_RESERVE_MS + 10_000
             {
                 react_trace.push(ReactTraceStep {
                     step: verify_step_num,
@@ -2911,7 +5489,8 @@ async fn execute_byos_adapter(
                 let delta_msg = "[PREVIEW_TRUNCATED_FEEDBACK]\nYour previous ```html block was truncated before closing `</html>` and closing ```` ``` ````.\nEmit a sleek, compact HTML5 prototype strictly <= 24 KiB (~350-500 lines using concise single-line CSS classes) so the complete document finishes cleanly with `</html>` and closing ```` ``` ````.".to_string();
                 active_prompt.push_str("\n\n");
                 active_prompt.push_str(&delta_msg);
-                agy_pending_delta_prompt = Some(delta_msg);
+                agy_pending_delta_prompt = Some(delta_msg.clone());
+                cli_pending_delta_prompt = Some(delta_msg);
                 continue;
             }
             let sanitizer_failed = preview_opt.is_none()
@@ -2922,9 +5501,10 @@ async fn execute_byos_adapter(
                 react_trace.push(vs.clone());
                 if sanitizer_failed
                     && enable_react
+                    && !is_forced_final_round
                     && round + 1 < max_rounds
                     && total_budget_ms.saturating_sub(loop_start.elapsed().as_millis() as u64)
-                        > 25_000
+                        > FINAL_SYNTHESIS_RESERVE_MS + 10_000
                 {
                     let delta_msg = format!(
                         "[PREVIEW_SANITIZER_FEEDBACK]\nYour HTML prototype failed Live Preview sanitization: {}.\nRemove forbidden constructs/tags (no `<script>`, no `on*`, keep valid semantic SVG/CSS) and emit your fixed complete response now.",
@@ -2932,7 +5512,8 @@ async fn execute_byos_adapter(
                     );
                     active_prompt.push_str("\n\n");
                     active_prompt.push_str(&delta_msg);
-                    agy_pending_delta_prompt = Some(delta_msg);
+                    agy_pending_delta_prompt = Some(delta_msg.clone());
+                    cli_pending_delta_prompt = Some(delta_msg);
                     continue;
                 }
             }
@@ -2941,43 +5522,101 @@ async fn execute_byos_adapter(
         break;
     }
 
-    let safe_reply_raw = sanitize_raw_tool_call_only_reply(&raw_text_owned, &react_trace);
+    let safe_reply_raw = if was_cancelled && raw_text_owned.trim().is_empty() {
+        "Stopped response as requested.".to_string()
+    } else {
+        sanitize_raw_tool_call_only_reply(&raw_text_owned, &react_trace)
+    };
     let norm = PostExecutionNormalizer::normalize(&safe_reply_raw);
     let byos_elapsed_ms = loop_start.elapsed().as_millis() as u64;
     let byos_had_drift = last_timed_out || norm.normalized_content.trim().is_empty();
+    let byos_telemetry_source = if executed_rounds_count > 0 && all_rounds_provider_actual {
+        "provider_actual"
+    } else {
+        "unmeasured_cli"
+    };
+    let (emit_in_toks, emit_out_toks, emit_cache_read, emit_cache_create) =
+        if byos_telemetry_source == "provider_actual" {
+            (
+                total_provider_input_tokens,
+                total_provider_output_tokens,
+                total_provider_cache_read_tokens,
+                total_provider_cache_creation_tokens,
+            )
+        } else {
+            (0, 0, 0, 0)
+        };
     emit_bot_fleet_v39_telemetry(
         state,
         BotFleetTelemetryParams {
             tenant_id,
             project_id,
             session_id: &session_id,
+            portal_key: &extra.portal_key,
             adapter_kind: &chosen_adapter,
             model_family: resolved_model_id.as_deref().unwrap_or(&chosen_adapter),
             prompt_text: &active_prompt,
             output_text: &norm.normalized_content,
             skill_trace: skill_trace.as_ref(),
             react_trace: &react_trace,
-            cached_tokens: 0,
+            cached_tokens: emit_cache_read,
+            provider_input_tokens: emit_in_toks,
+            provider_output_tokens: emit_out_toks,
+            provider_cache_creation_tokens: emit_cache_create,
+            telemetry_source: byos_telemetry_source,
+            stall_breaker_count,
             latency_ms: byos_elapsed_ms as i64,
             had_drift: byos_had_drift,
             is_stateless_cli_probe: false,
         },
     );
-    if persist_history {
-        persist_bot_fleet_turn_to_session_messages(
+    if persist_history && !was_cancelled {
+        if let Err(err) = persist_session_turns_and_messages_with_thread(
             state,
             tenant_id,
             project_id,
             &session_id,
+            &execution_id,
+            Some(&chosen_adapter),
+            resolved_model_id.as_deref(),
             &raw_user_prompt,
             &norm.normalized_content,
-        );
+            &extra.cas_media_refs,
+            &[],
+            &[],
+            emit_in_toks,
+            emit_out_toks,
+            emit_cache_read,
+            emit_cache_create,
+            byos_telemetry_source,
+            Some(ProviderThreadSyncInfo {
+                adapter_id: chosen_adapter.clone(),
+                profile_key: active_profile_key_owned,
+                external_thread_id: active_external_thread_id,
+                thread_epoch: target_thread_epoch,
+            }),
+        ) {
+            record_daemon_crash_nonblocking(
+                state.registry.pool(),
+                "BOT_FLEET_PERSIST_FAILED",
+                "Failed persisting BYOS session turns/thread",
+                &err,
+            );
+        }
     }
     let mut ev_delta = build_live_stream_ev("text.delta", &execution_id, &session_id, project_id);
     ev_delta.delta = Some(norm.normalized_content.clone());
     super::bot_fleet_stream::emit_live_event(&live_scope, ev_delta);
-    let mut ev_done =
-        build_live_stream_ev("turn.completed", &execution_id, &session_id, project_id);
+    let mut ev_done = build_live_stream_ev(
+        if was_cancelled {
+            "turn.cancelled"
+        } else {
+            "turn.completed"
+        },
+        &execution_id,
+        &session_id,
+        project_id,
+    );
     ev_done.duration_ms = Some(byos_elapsed_ms);
     super::bot_fleet_stream::emit_live_event(&live_scope, ev_done);
     ok_response(
@@ -3002,6 +5641,7 @@ async fn execute_byos_adapter(
             react_trace,
             ui_events: collected_ui_events,
             preview_html: verified_preview_html,
+            non_vision_attachment_warning: extra.non_vision_warning,
         },
         request_id,
     )
@@ -3222,7 +5862,32 @@ pub async fn handle_bot_fleet_execute(
             &principal,
             &request_id,
         ) {
-            Ok(tid) => (tid, project_id.to_string()),
+            Ok(tid) => {
+                if let Ok(conn) = state.registry.pool().connection() {
+                    let existing_session_tenant: Option<String> = conn
+                        .query_row(
+                            "SELECT tenant_id FROM chat_sessions WHERE id = ?1",
+                            params![&safe_session_id],
+                            |r| r.get(0),
+                        )
+                        .optional()
+                        .ok()
+                        .flatten();
+                    if let Some(ref sess_tenant) = existing_session_tenant {
+                        if sess_tenant.trim() != tid.trim() {
+                            return error_response(
+                                StatusCode::FORBIDDEN,
+                                "SESSION_TENANT_MISMATCH",
+                                "Cross-tenant session access forbidden",
+                                Some("sessionId".to_string()),
+                                None,
+                                request_id,
+                            );
+                        }
+                    }
+                }
+                (tid, project_id.to_string())
+            }
             Err(resp) => return resp,
         },
         None => match ensure_standalone_project_access(
@@ -3237,8 +5902,19 @@ pub async fn handle_bot_fleet_execute(
     };
 
     let execution_id = Uuid::new_v4().to_string();
-    let live_scope =
-        super::bot_fleet_stream::live_scope_key(&tenant_id, &resolved_project_id, &safe_session_id);
+    let live_scope = super::bot_fleet_stream::canonical_live_scope_key(
+        &tenant_id,
+        req.project_id.as_deref(),
+        &safe_session_id,
+    );
+    let portal_key = req
+        .portal_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("default")
+        .to_string();
+    let requested_attachment_ids = req.attachment_ids.clone().unwrap_or_default();
 
     // Compile 2-breakpoint progressive skill context (Tier-1 index + Tier-2 JIT SKILL.md + Tier-3 refs + SQLite history)
     // upfront so BOTH BYOS CLI and BYOK HTTP lanes benefit from UnifiedSkillCatalog and emit skillTrace telemetry.
@@ -3247,9 +5923,11 @@ pub async fn handle_bot_fleet_execute(
     let pid_meta = resolved_project_id.clone();
     let sid_meta = safe_session_id.clone();
     let prompt_meta = prompt.to_string();
+    let model_for_compile = cleaned_model_id.clone();
     let raw_user_prompt = prompt.to_string();
     let disable_react_tools = should_disable_react_tools(req.tool_mode.as_deref(), prompt);
-    let persist_history = req.persist_history.unwrap_or(false);
+    let persist_history = resolve_default_persist_history(req.persist_history, &safe_session_id);
+    let turn_nonce = spec_registry::skill_router::generate_turn_nonce();
     let routing_intent = plugin_host::UnifiedSkillCatalog::extract_routing_intent(prompt);
     let computed_phase = infer_turn_phase(&routing_intent).to_string();
 
@@ -3257,23 +5935,54 @@ pub async fn handle_bot_fleet_execute(
         model_registry,
         cache_hints,
         compiled_zone2_dynamic,
+        compiled_agy_prompt,
         compiled_byos_prompt,
         skill_trace,
         allow_cross_provider_failover,
+        history_wire,
+        wire_tools,
+        estimated_zone1_tokens,
     ) = match tokio::task::spawn_blocking(move || {
         let models = load_tenant_model_registry(&state_meta, &tid_meta);
         let history =
             load_session_conversation_history(&state_meta, &tid_meta, &pid_meta, &sid_meta);
+        let history_wire =
+            load_byok_wire_history_turns(&state_meta, &tid_meta, &pid_meta, &sid_meta, &history);
+        let wire_tools = if disable_react_tools {
+            Vec::new()
+        } else {
+            build_active_wire_tool_definitions(&state_meta, &tid_meta)
+        };
         let allow_cross =
             super::decision::load_cross_provider_failover_pref(&state_meta, &tid_meta, &pid_meta);
-        let (catalog_sha, compiled, trace) = compile_orchestrator_turn_prompt_with_trace(
+        let (catalog_sha, compiled, trace) = compile_orchestrator_turn_prompt_with_trace_and_model(
             &state_meta,
             &tid_meta,
             &pid_meta,
             &prompt_meta,
             history,
+            model_for_compile.as_deref(),
         );
         let zone2_dynamic = compiled.zone2_dynamic_tail.clone();
+        let zone1_toks = compiled.zone1_tokens;
+        let skill_ids: Vec<&str> = trace
+            .activated_skills
+            .iter()
+            .map(|s| s.skill_id.as_str())
+            .collect();
+        let tier1_summary = if skill_ids.is_empty() {
+            String::new()
+        } else {
+            format!("[TIER1_SKILL_SUMMARY] {}\n\n", skill_ids.join(", "))
+        };
+        let hist_section = compiled
+            .history_breakpoint_block
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|h| format!("[CONVERSATION_HISTORY]\n{h}\n\n"))
+            .unwrap_or_default();
+        let agy_full = format!("{tier1_summary}{hist_section}{zone2_dynamic}");
         let byos_full = format!(
             "{}\n\n{}",
             compiled.zone1_static_prefix, compiled.zone2_turn_tail
@@ -3289,15 +5998,19 @@ pub async fn handle_bot_fleet_execute(
             models,
             hints,
             zone2_dynamic,
+            agy_full,
             byos_full,
             Some(trace),
             allow_cross,
+            history_wire,
+            wire_tools,
+            zone1_toks,
         )
     })
     .await
     {
         Ok(tuple) => {
-            if let Some(ref tr) = tuple.4 {
+            if let Some(ref tr) = tuple.5 {
                 let skills: Vec<String> = tr
                     .activated_skills
                     .iter()
@@ -3327,8 +6040,12 @@ pub async fn handle_bot_fleet_execute(
                 PromptCacheHints::default(),
                 prompt.to_string(),
                 prompt.to_string(),
+                prompt.to_string(),
                 None,
                 false,
+                Vec::new(),
+                Vec::new(),
+                0,
             )
         }
     };
@@ -3359,15 +6076,79 @@ pub async fn handle_bot_fleet_execute(
                 request_id,
             );
         };
-        let byos_payload = if chosen_adapter == "echo-test" {
+        let mut byos_payload = if chosen_adapter == "echo-test" {
             prompt.to_string()
         } else if chosen_adapter == "agy" {
-            // `agy` carries its own 24K system prompt; send the lean JIT Tier-2/3 dynamic tail
-            // without duplicating redundant static [TOOL_SCHEMAS] so Neon-High completes swiftly.
-            compiled_zone2_dynamic.clone()
+            compiled_agy_prompt.clone()
         } else {
             compiled_byos_prompt
         };
+        let mut resumed_base_prompt = if chosen_adapter == "echo-test" {
+            prompt.to_string()
+        } else {
+            compiled_zone2_dynamic.clone()
+        };
+        let st_att = state.clone();
+        let tid_att = tenant_id.clone();
+        let pid_att = resolved_project_id.clone();
+        let sid_att = safe_session_id.clone();
+        let att_ids = requested_attachment_ids.clone();
+        let supports_vis =
+            model_supports_vision(Some(&chosen_adapter), cleaned_model_id.as_deref());
+        let local_provider = matches!(chosen_adapter.as_str(), "ollama" | "lmstudio" | "local");
+        let nonce_att = turn_nonce.clone();
+        let hydrated = tokio::task::spawn_blocking(move || {
+            hydrate_cas_attachments_for_session(
+                &st_att,
+                &tid_att,
+                &pid_att,
+                &sid_att,
+                &att_ids,
+                supports_vis,
+                local_provider,
+                &nonce_att,
+            )
+        })
+        .await
+        .unwrap_or_default();
+        if hydrated.block_local_only {
+            let warn_msg = hydrated.non_vision_warning.clone().unwrap_or_else(|| {
+                "Local-only non-vision model cannot inspect attached image(s).".to_string()
+            });
+            return ok_response(
+                BotFleetExecuteData {
+                    execution_id,
+                    mode: "byos".to_string(),
+                    adapter_id: Some(chosen_adapter),
+                    provider_id: None,
+                    model_id: cleaned_model_id,
+                    normalized_content: warn_msg.clone(),
+                    extracted_json: None,
+                    ansi_sequences_stripped: 0,
+                    json_blocks_extracted: 0,
+                    svg_viewboxes_injected: 0,
+                    cooldown_applied: false,
+                    failover_providers: Vec::new(),
+                    pgid_reaped: false,
+                    timed_out: false,
+                    duration_ms: 0,
+                    executed_at: Utc::now().timestamp_millis(),
+                    skill_trace,
+                    react_trace: Vec::new(),
+                    ui_events: Vec::new(),
+                    preview_html: None,
+                    non_vision_attachment_warning: Some(warn_msg),
+                },
+                request_id,
+            );
+        }
+        if !hydrated.inline_notes.is_empty() {
+            let joined_notes = hydrated.inline_notes.join("\n\n");
+            byos_payload.push_str("\n\n");
+            byos_payload.push_str(&joined_notes);
+            resumed_base_prompt.push_str("\n\n");
+            resumed_base_prompt.push_str(&joined_notes);
+        }
         let effective_byos_timeout = if chosen_adapter == "agy" {
             timeout_ms.clamp(180_000, MAX_TIMEOUT_MS)
         } else {
@@ -3377,6 +6158,7 @@ pub async fn handle_bot_fleet_execute(
             &state,
             &tenant_id,
             &resolved_project_id,
+            principal.role.clone(),
             req.capsule_id.clone(),
             execution_id,
             safe_session_id,
@@ -3391,6 +6173,15 @@ pub async fn handle_bot_fleet_execute(
             persist_history,
             effective_byos_timeout,
             skill_trace,
+            ByosExecutionExtra {
+                live_scope,
+                portal_key,
+                node_id: req.node_id,
+                cas_media_refs: hydrated.cas_media_refs,
+                non_vision_warning: hydrated.non_vision_warning,
+                turn_nonce,
+                resumed_base_prompt,
+            },
             request_id,
         )
         .await;
@@ -3440,13 +6231,79 @@ pub async fn handle_bot_fleet_execute(
                 .ok()
                 .flatten();
                 if let Some(chosen_adapter) = ready_match {
-                    let byos_payload = if chosen_adapter == "echo-test" {
+                    let mut byos_payload = if chosen_adapter == "echo-test" {
                         prompt.to_string()
                     } else if chosen_adapter == "agy" {
-                        compiled_zone2_dynamic.clone()
+                        compiled_agy_prompt.clone()
                     } else {
                         compiled_byos_prompt
                     };
+                    let mut resumed_base_prompt = if chosen_adapter == "echo-test" {
+                        prompt.to_string()
+                    } else {
+                        compiled_zone2_dynamic.clone()
+                    };
+                    let st_att = state.clone();
+                    let tid_att = tenant_id.clone();
+                    let pid_att = resolved_project_id.clone();
+                    let sid_att = safe_session_id.clone();
+                    let att_ids = requested_attachment_ids.clone();
+                    let supports_vis =
+                        model_supports_vision(Some(&chosen_adapter), cleaned_model_id.as_deref());
+                    let nonce_att = turn_nonce.clone();
+                    let hydrated = tokio::task::spawn_blocking(move || {
+                        hydrate_cas_attachments_for_session(
+                            &st_att,
+                            &tid_att,
+                            &pid_att,
+                            &sid_att,
+                            &att_ids,
+                            supports_vis,
+                            false,
+                            &nonce_att,
+                        )
+                    })
+                    .await
+                    .unwrap_or_default();
+                    if hydrated.block_local_only {
+                        let warn_msg = hydrated.non_vision_warning.clone().unwrap_or_else(|| {
+                            "Local-only non-vision model cannot inspect attached image(s)."
+                                .to_string()
+                        });
+                        return ok_response(
+                            BotFleetExecuteData {
+                                execution_id,
+                                mode: "byos".to_string(),
+                                adapter_id: Some(chosen_adapter),
+                                provider_id: None,
+                                model_id: cleaned_model_id,
+                                normalized_content: warn_msg.clone(),
+                                extracted_json: None,
+                                ansi_sequences_stripped: 0,
+                                json_blocks_extracted: 0,
+                                svg_viewboxes_injected: 0,
+                                cooldown_applied: false,
+                                failover_providers: Vec::new(),
+                                pgid_reaped: false,
+                                timed_out: false,
+                                duration_ms: 0,
+                                executed_at: Utc::now().timestamp_millis(),
+                                skill_trace,
+                                react_trace: Vec::new(),
+                                ui_events: Vec::new(),
+                                preview_html: None,
+                                non_vision_attachment_warning: Some(warn_msg),
+                            },
+                            request_id,
+                        );
+                    }
+                    if !hydrated.inline_notes.is_empty() {
+                        let joined_notes = hydrated.inline_notes.join("\n\n");
+                        byos_payload.push_str("\n\n");
+                        byos_payload.push_str(&joined_notes);
+                        resumed_base_prompt.push_str("\n\n");
+                        resumed_base_prompt.push_str(&joined_notes);
+                    }
                     let effective_byos_timeout = if chosen_adapter == "agy" {
                         timeout_ms.clamp(180_000, MAX_TIMEOUT_MS)
                     } else {
@@ -3456,6 +6313,7 @@ pub async fn handle_bot_fleet_execute(
                         &state,
                         &tenant_id,
                         &resolved_project_id,
+                        principal.role.clone(),
                         req.capsule_id.clone(),
                         execution_id,
                         safe_session_id,
@@ -3470,6 +6328,15 @@ pub async fn handle_bot_fleet_execute(
                         persist_history,
                         effective_byos_timeout,
                         skill_trace,
+                        ByosExecutionExtra {
+                            live_scope,
+                            portal_key,
+                            node_id: req.node_id,
+                            cas_media_refs: hydrated.cas_media_refs,
+                            non_vision_warning: hydrated.non_vision_warning,
+                            turn_nonce,
+                            resumed_base_prompt,
+                        },
                         request_id,
                     )
                     .await;
@@ -3548,13 +6415,78 @@ pub async fn handle_bot_fleet_execute(
             .ok()
             .flatten();
             if let Some(chosen_adapter) = ready_adapter {
-                let byos_payload = if chosen_adapter == "echo-test" {
+                let mut byos_payload = if chosen_adapter == "echo-test" {
                     prompt.to_string()
                 } else if chosen_adapter == "agy" {
-                    compiled_zone2_dynamic.clone()
+                    compiled_agy_prompt
                 } else {
                     compiled_byos_prompt
                 };
+                let mut resumed_base_prompt = if chosen_adapter == "echo-test" {
+                    prompt.to_string()
+                } else {
+                    compiled_zone2_dynamic.clone()
+                };
+                let st_att = state.clone();
+                let tid_att = tenant_id.clone();
+                let pid_att = resolved_project_id.clone();
+                let sid_att = safe_session_id.clone();
+                let att_ids = requested_attachment_ids.clone();
+                let supports_vis =
+                    model_supports_vision(Some(&chosen_adapter), cleaned_model_id.as_deref());
+                let nonce_att = turn_nonce.clone();
+                let hydrated = tokio::task::spawn_blocking(move || {
+                    hydrate_cas_attachments_for_session(
+                        &st_att,
+                        &tid_att,
+                        &pid_att,
+                        &sid_att,
+                        &att_ids,
+                        supports_vis,
+                        false,
+                        &nonce_att,
+                    )
+                })
+                .await
+                .unwrap_or_default();
+                if hydrated.block_local_only {
+                    let warn_msg = hydrated.non_vision_warning.clone().unwrap_or_else(|| {
+                        "Local-only non-vision model cannot inspect attached image(s).".to_string()
+                    });
+                    return ok_response(
+                        BotFleetExecuteData {
+                            execution_id,
+                            mode: "byos".to_string(),
+                            adapter_id: Some(chosen_adapter),
+                            provider_id: None,
+                            model_id: cleaned_model_id,
+                            normalized_content: warn_msg.clone(),
+                            extracted_json: None,
+                            ansi_sequences_stripped: 0,
+                            json_blocks_extracted: 0,
+                            svg_viewboxes_injected: 0,
+                            cooldown_applied: false,
+                            failover_providers: Vec::new(),
+                            pgid_reaped: false,
+                            timed_out: false,
+                            duration_ms: 0,
+                            executed_at: Utc::now().timestamp_millis(),
+                            skill_trace,
+                            react_trace: Vec::new(),
+                            ui_events: Vec::new(),
+                            preview_html: None,
+                            non_vision_attachment_warning: Some(warn_msg),
+                        },
+                        request_id,
+                    );
+                }
+                if !hydrated.inline_notes.is_empty() {
+                    let joined_notes = hydrated.inline_notes.join("\n\n");
+                    byos_payload.push_str("\n\n");
+                    byos_payload.push_str(&joined_notes);
+                    resumed_base_prompt.push_str("\n\n");
+                    resumed_base_prompt.push_str(&joined_notes);
+                }
                 let effective_byos_timeout = if chosen_adapter == "agy" {
                     timeout_ms.clamp(180_000, MAX_TIMEOUT_MS)
                 } else {
@@ -3564,6 +6496,7 @@ pub async fn handle_bot_fleet_execute(
                     &state,
                     &tenant_id,
                     &resolved_project_id,
+                    principal.role.clone(),
                     req.capsule_id.clone(),
                     execution_id,
                     safe_session_id,
@@ -3578,6 +6511,15 @@ pub async fn handle_bot_fleet_execute(
                     persist_history,
                     effective_byos_timeout,
                     skill_trace,
+                    ByosExecutionExtra {
+                        live_scope,
+                        portal_key,
+                        node_id: req.node_id,
+                        cas_media_refs: hydrated.cas_media_refs,
+                        non_vision_warning: hydrated.non_vision_warning,
+                        turn_nonce,
+                        resumed_base_prompt,
+                    },
                     request_id,
                 )
                 .await;
@@ -3593,12 +6535,106 @@ pub async fn handle_bot_fleet_execute(
         );
     }
 
+    let (cand_provider, cand_model) = {
+        let preferred = effective_provider_id.as_deref().map(canonical_provider_id);
+        let picked = preferred
+            .as_deref()
+            .and_then(|p| {
+                creds
+                    .iter()
+                    .find(|c| canonical_provider_id(&c.provider_id) == p)
+            })
+            .or_else(|| creds.first());
+        let p = picked
+            .map(|c| canonical_provider_id(&c.provider_id))
+            .unwrap_or_else(|| "openai".to_string());
+        let m = normalize_upstream_model_id(&p, cleaned_model_id.as_deref(), &model_registry);
+        (p, m)
+    };
+    let byok_supports_vision = model_supports_vision(Some(&cand_provider), Some(&cand_model));
+    let byok_local_provider = matches!(cand_provider.as_str(), "ollama" | "lmstudio" | "local");
+    let st_byok_att = state.clone();
+    let tid_byok_att = tenant_id.clone();
+    let pid_byok_att = resolved_project_id.clone();
+    let sid_byok_att = safe_session_id.clone();
+    let att_ids_byok = requested_attachment_ids.clone();
+    let nonce_byok_att = turn_nonce.clone();
+    let byok_hydrated = tokio::task::spawn_blocking(move || {
+        hydrate_cas_attachments_for_session(
+            &st_byok_att,
+            &tid_byok_att,
+            &pid_byok_att,
+            &sid_byok_att,
+            &att_ids_byok,
+            byok_supports_vision,
+            byok_local_provider,
+            &nonce_byok_att,
+        )
+    })
+    .await
+    .unwrap_or_default();
+    if byok_hydrated.block_local_only {
+        let warn_msg = byok_hydrated.non_vision_warning.clone().unwrap_or_else(|| {
+            "Local-only non-vision model cannot inspect attached image(s).".to_string()
+        });
+        return ok_response(
+            BotFleetExecuteData {
+                execution_id,
+                mode: "byok".to_string(),
+                adapter_id: None,
+                provider_id: Some(cand_provider),
+                model_id: Some(cand_model),
+                normalized_content: warn_msg.clone(),
+                extracted_json: None,
+                ansi_sequences_stripped: 0,
+                json_blocks_extracted: 0,
+                svg_viewboxes_injected: 0,
+                cooldown_applied: false,
+                failover_providers: Vec::new(),
+                pgid_reaped: false,
+                timed_out: false,
+                duration_ms: 0,
+                executed_at: Utc::now().timestamp_millis(),
+                skill_trace,
+                react_trace: Vec::new(),
+                ui_events: Vec::new(),
+                preview_html: None,
+                non_vision_attachment_warning: Some(warn_msg),
+            },
+            request_id,
+        );
+    }
+
     let router = ByokGatewayRouter::new(gateway_cooldowns())
         .with_cross_provider_failover(allow_cross_provider_failover)
         .with_model_registry(model_registry);
     let mut react_trace: Vec<ReactTraceStep> = Vec::new();
     let mut collected_ui_events: Vec<serde_json::Value> = Vec::new();
     let mut active_zone2 = compiled_zone2_dynamic;
+    if !byok_hydrated.inline_notes.is_empty() {
+        active_zone2.push_str("\n\n");
+        active_zone2.push_str(&byok_hydrated.inline_notes.join("\n\n"));
+    }
+    let initial_wire_hist_len = history_wire.len();
+    let mut byok_wire_ctx = ByokWireContext {
+        session_id: Some(safe_session_id.clone()),
+        zone1_prefix_sha256: skill_trace.as_ref().map(|s| s.zone1_prefix_sha256.clone()),
+        multi_turn_messages: history_wire,
+        media_parts: byok_hydrated.media_parts,
+        tools: wire_tools,
+        active_multimodal_window_turns: None,
+        estimated_zone1_tokens,
+        prefer_gemini_implicit_default: true,
+        enable_extended_ttl: true,
+    };
+    if portal_key != "default" || req.capsule_id.is_some() || req.node_id.is_some() {
+        active_zone2.push_str(&format!(
+            "\n\n[ACTIVE_SCOPE portalKey={} capsuleId={} nodeId={}]",
+            portal_key,
+            req.capsule_id.as_deref().unwrap_or("none"),
+            req.node_id.as_deref().unwrap_or("none"),
+        ));
+    }
 
     // Step 1 (Real Project Observation): preload Tier-1 + Tier-2 specs + unified promoted patterns
     if resolved_project_id != "standalone" {
@@ -3606,6 +6642,7 @@ pub async fn handle_bot_fleet_execute(
         let tid_obs = tenant_id.clone();
         let pid_obs = resolved_project_id.clone();
         let cap_obs = req.capsule_id.clone();
+        let sid_obs = safe_session_id.clone();
         let ph_obs = computed_phase.clone();
         if let Ok((obs_block, obs_step)) = tokio::task::spawn_blocking(move || {
             observe_project_state_and_specs(
@@ -3613,6 +6650,7 @@ pub async fn handle_bot_fleet_execute(
                 &tid_obs,
                 &pid_obs,
                 cap_obs.as_deref(),
+                Some(sid_obs.as_str()),
                 &ph_obs,
             )
         })
@@ -3629,10 +6667,35 @@ pub async fn handle_bot_fleet_execute(
     }
 
     let loop_start = std::time::Instant::now();
+    if let Some(prev_cancel) = state
+        .active_bot_fleet_runs
+        .cancel_session(&tenant_id, &safe_session_id)
+    {
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_millis(1200),
+            prev_cancel.done_notify.notified(),
+        )
+        .await;
+    }
+    let (byok_cancel_flag, _byok_pgid, _byok_run_guard) =
+        state
+            .active_bot_fleet_runs
+            .register(&tenant_id, &safe_session_id, &execution_id);
     let mut total_duration_ms = 0u64;
+    let mut total_provider_input_tokens = 0i64;
+    let mut total_provider_output_tokens = 0i64;
+    let mut total_provider_cache_read_tokens = 0i64;
+    let mut total_provider_cache_creation_tokens = 0i64;
+    let mut any_provider_actual = false;
+    let mut byok_cancelled = false;
+    let mut byok_last_error_sig: Option<String> = None;
+    let mut byok_consecutive_errors = 0u32;
+    let mut byok_stall_breaker_count = 0i64;
     let mut final_res: Option<bot_fleet::ByokExecutionResult> = None;
     let mut verified_preview_html: Option<String> = None;
     let mut last_err: Option<BotFleetError> = None;
+    let mut forced_final_synthesis_used = false;
+    let mut last_round_ran_tool = false;
     let byok_max_rounds = if disable_react_tools {
         1
     } else {
@@ -3640,28 +6703,45 @@ pub async fn handle_bot_fleet_execute(
     };
 
     for round in 0..byok_max_rounds {
-        let remaining_ms = timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64);
-        if round > 0 && remaining_ms < 8_000 {
-            let step_num = (react_trace.len() as u8).saturating_add(1);
-            react_trace.push(ReactTraceStep {
-                step: step_num,
-                phase: "error".to_string(),
-                tool_name: None,
-                summary: format!(
-                    "Remaining budget ({remaining_ms}ms) below 8000ms threshold before round {}",
-                    round + 1
-                ),
-                duration_ms: loop_start.elapsed().as_millis() as u64,
-            });
+        if byok_cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+            byok_cancelled = true;
             break;
         }
+        let remaining_ms = timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64);
+        let mut is_forced_final_round = false;
+        if round > 0 {
+            if !forced_final_synthesis_used
+                && last_round_ran_tool
+                && (8_000..=FINAL_SYNTHESIS_RESERVE_MS + 20_000).contains(&remaining_ms)
+            {
+                forced_final_synthesis_used = true;
+                is_forced_final_round = true;
+                active_zone2.push_str("\n\n[FINAL_SYNTHESIS_REQUIRED] Do NOT emit any ```tool_call``` block. Summarize clearly in the user's language: (1) exactly which specs, userflow nodes, or screens were saved/updated in this turn, (2) which waves or tasks remain next, and (3) one clear next prompt the user can reply with to continue.");
+            } else if remaining_ms < 8_000
+                || (remaining_ms <= FINAL_SYNTHESIS_RESERVE_MS && !last_round_ran_tool)
+            {
+                let step_num = (react_trace.len() as u8).saturating_add(1);
+                react_trace.push(ReactTraceStep {
+                    step: step_num,
+                    phase: "error".to_string(),
+                    tool_name: None,
+                    summary: format!(
+                        "Remaining budget ({remaining_ms}ms) below synthesis reserve threshold before round {}",
+                        round + 1
+                    ),
+                    duration_ms: loop_start.elapsed().as_millis() as u64,
+                });
+                break;
+            }
+        }
+        last_round_ran_tool = false;
         let turn_timeout = if timeout_ms <= 30_000 {
             remaining_ms
         } else {
             remaining_ms.min(120_000)
         };
         match router
-            .execute_with_failover_and_options(
+            .execute_with_failover_and_context(
                 &tenant_id,
                 &active_zone2,
                 effective_provider_id.as_deref(),
@@ -3670,74 +6750,39 @@ pub async fn handle_bot_fleet_execute(
                 turn_timeout,
                 Some(&cache_hints),
                 req.reasoning_effort.as_deref(),
+                Some(&byok_wire_ctx),
             )
             .await
         {
             Ok(res) => {
                 total_duration_ms = total_duration_ms.saturating_add(res.duration_ms);
-                if round + 1 < MAX_REACT_ROUNDS {
-                    if let Some((tool_name, tool_args)) = extract_react_tool_call(&res.raw_content)
-                    {
-                        let step_idx = (react_trace.len() as u8).saturating_add(1);
-                        react_trace.push(ReactTraceStep {
-                            step: step_idx,
-                            phase: "action".to_string(),
-                            tool_name: Some(tool_name.clone()),
-                            summary: format!("LLM requested live tool '{tool_name}'"),
-                            duration_ms: res.duration_ms,
-                        });
-                        let st_tool = state.clone();
-                        let tid_tool = tenant_id.clone();
-                        let pid_tool = resolved_project_id.clone();
-                        let tname_clone = tool_name.clone();
-                        let mut ev_start = build_live_stream_ev(
-                            "step.tool_start",
-                            &execution_id,
-                            &safe_session_id,
-                            &resolved_project_id,
-                        );
-                        ev_start.tool_name = Some(tool_name.clone());
-                        ev_start.focus = Some(format!("Đang chạy {tool_name}..."));
-                        ev_start.summary = Some(format!("Invoke tool '{tool_name}'"));
-                        super::bot_fleet_stream::emit_live_event(&live_scope, ev_start);
-                        let t0_tool = std::time::Instant::now();
-                        let (tool_out, mut new_evts) = tokio::task::spawn_blocking(move || {
-                            execute_react_tool(
-                                &st_tool,
-                                &tid_tool,
-                                &pid_tool,
-                                &tname_clone,
-                                &tool_args,
-                            )
-                        })
-                        .await
-                        .unwrap_or_else(|_| {
-                            ("{\"error\":\"tool_worker_failed\"}".to_string(), Vec::new())
-                        });
-                        collected_ui_events.append(&mut new_evts);
-                        let tool_dur_ms = t0_tool.elapsed().as_millis() as u64;
-                        let mut ev_end = build_live_stream_ev(
-                            "step.tool_end",
-                            &execution_id,
-                            &safe_session_id,
-                            &resolved_project_id,
-                        );
-                        ev_end.tool_name = Some(tool_name.clone());
-                        ev_end.duration_ms = Some(tool_dur_ms);
-                        ev_end.summary = Some(tool_out.chars().take(180).collect());
-                        super::bot_fleet_stream::emit_live_event(&live_scope, ev_end);
-                        react_trace.push(ReactTraceStep {
-                            step: step_idx.saturating_add(1),
-                            phase: "observation".to_string(),
-                            tool_name: Some(tool_name),
-                            summary: tool_out.chars().take(240).collect(),
-                            duration_ms: tool_dur_ms,
-                        });
-                        let next_hint = if round + 2 >= MAX_REACT_ROUNDS {
-                            "This is your final synthesis round. Now synthesize your final response cleanly without emitting another tool_call."
-                        } else {
-                            "You may call one more tool if needed, or synthesize your final natural-language answer with an HTML5 ```html ... ``` prototype."
-                        };
+                total_provider_input_tokens = total_provider_input_tokens
+                    .saturating_add(res.cache_telemetry.input_tokens as i64);
+                total_provider_output_tokens = total_provider_output_tokens
+                    .saturating_add(res.cache_telemetry.output_tokens as i64);
+                total_provider_cache_read_tokens = total_provider_cache_read_tokens
+                    .saturating_add(res.cache_telemetry.cache_read_tokens as i64);
+                total_provider_cache_creation_tokens = total_provider_cache_creation_tokens
+                    .saturating_add(res.cache_telemetry.cache_creation_tokens as i64);
+                if res.cache_telemetry.telemetry_source == "provider_actual" {
+                    any_provider_actual = true;
+                }
+                if byok_cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    byok_cancelled = true;
+                    final_res = Some(res);
+                    break;
+                }
+                if !is_forced_final_round && round + 1 < byok_max_rounds {
+                    let native_calls: Vec<_> =
+                        res.native_tool_calls.iter().take(8).cloned().collect();
+                    let fallback_call = if native_calls.is_empty() {
+                        extract_react_tool_call(&res.raw_content)
+                    } else {
+                        None
+                    };
+                    if !native_calls.is_empty() || fallback_call.is_some() {
+                        let remaining_after_tool_est =
+                            timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64);
                         let steer_tail = drain_checkpoint_steers_for_round(
                             &live_scope,
                             &execution_id,
@@ -3746,14 +6791,263 @@ pub async fn handle_bot_fleet_execute(
                         )
                         .map(|s| format!("\n\n{s}"))
                         .unwrap_or_default();
-                        active_zone2.push_str(&format!(
-                            "\n\n[TOOL_OBSERVATION round={}]\n{}\n\n{}{}",
-                            round + 1,
-                            tool_out.chars().take(4000).collect::<String>(),
-                            next_hint,
-                            steer_tail
-                        ));
+                        let next_hint = if round + 2 >= byok_max_rounds
+                            || remaining_after_tool_est <= FINAL_SYNTHESIS_RESERVE_MS + 20_000
+                        {
+                            "This is your final synthesis round. Now synthesize your final response cleanly without emitting another tool_call."
+                        } else {
+                            "You may call one more tool if needed, or synthesize your final natural-language answer with an HTML5 ```html ... ``` prototype."
+                        };
+                        let mut hit_stall_breaker = false;
+                        if !native_calls.is_empty() {
+                            if round == 0 {
+                                byok_wire_ctx.multi_turn_messages.push(WireTurnMessage {
+                                    role: "user".to_string(),
+                                    content: active_zone2.clone(),
+                                    ..Default::default()
+                                });
+                            } else if !steer_tail.trim().is_empty() {
+                                byok_wire_ctx.multi_turn_messages.push(WireTurnMessage {
+                                    role: "user".to_string(),
+                                    content: steer_tail.trim().to_string(),
+                                    ..Default::default()
+                                });
+                            }
+                            byok_wire_ctx.multi_turn_messages.push(WireTurnMessage {
+                                role: "assistant".to_string(),
+                                content: res.raw_content.clone(),
+                                provider_id: Some(res.provider_id.clone()),
+                                model_id: Some(res.model_id.clone()),
+                                provider_opaque_blocks: res.provider_opaque_blocks.clone(),
+                                tool_calls: native_calls.clone(),
+                                ..Default::default()
+                            });
+                            for native_tc in native_calls {
+                                let tool_name = native_tc.name.clone();
+                                let tool_args = native_tc.arguments.clone();
+                                let step_idx = (react_trace.len() as u8).saturating_add(1);
+                                react_trace.push(ReactTraceStep {
+                                    step: step_idx,
+                                    phase: "action".to_string(),
+                                    tool_name: Some(tool_name.clone()),
+                                    summary: format!("LLM requested live tool '{tool_name}'"),
+                                    duration_ms: res.duration_ms,
+                                });
+                                let st_tool = state.clone();
+                                let tid_tool = tenant_id.clone();
+                                let pid_tool = resolved_project_id.clone();
+                                let sid_tool = safe_session_id.clone();
+                                let role_tool = principal.role.clone();
+                                let tname_clone = tool_name.clone();
+                                let targs_clone = inject_execution_scope_into_tool_args(
+                                    &tool_args,
+                                    &portal_key,
+                                    req.capsule_id.as_deref(),
+                                    req.node_id.as_deref(),
+                                );
+                                let mut ev_start = build_live_stream_ev(
+                                    "step.tool_start",
+                                    &execution_id,
+                                    &safe_session_id,
+                                    &resolved_project_id,
+                                );
+                                ev_start.tool_name = Some(tool_name.clone());
+                                ev_start.focus = Some(format!("Đang chạy {tool_name}..."));
+                                ev_start.summary = Some(format!("Invoke tool '{tool_name}'"));
+                                super::bot_fleet_stream::emit_live_event(&live_scope, ev_start);
+                                let t0_tool = std::time::Instant::now();
+                                let cflag_tool = Arc::clone(&byok_cancel_flag);
+                                let (tool_out, mut new_evts) =
+                                    tokio::task::spawn_blocking(move || {
+                                        execute_react_tool(
+                                            &st_tool,
+                                            &tid_tool,
+                                            &pid_tool,
+                                            Some(sid_tool.as_str()),
+                                            &role_tool,
+                                            &tname_clone,
+                                            &targs_clone,
+                                            Some(cflag_tool.as_ref()),
+                                        )
+                                    })
+                                    .await
+                                    .unwrap_or_else(|_| {
+                                        (
+                                            "{\"error\":\"tool_worker_failed\"}".to_string(),
+                                            Vec::new(),
+                                        )
+                                    });
+                                collected_ui_events.append(&mut new_evts);
+                                let tool_dur_ms = t0_tool.elapsed().as_millis() as u64;
+                                let obs_summary = humanize_tool_observation(&tool_name, &tool_out)
+                                    .unwrap_or_else(|| OBSERVATION_ERROR_SUMMARY.to_string());
+                                let mut ev_end = build_live_stream_ev(
+                                    "step.tool_end",
+                                    &execution_id,
+                                    &safe_session_id,
+                                    &resolved_project_id,
+                                );
+                                ev_end.tool_name = Some(tool_name.clone());
+                                ev_end.duration_ms = Some(tool_dur_ms);
+                                ev_end.summary = Some(obs_summary.clone());
+                                super::bot_fleet_stream::emit_live_event(&live_scope, ev_end);
+                                react_trace.push(ReactTraceStep {
+                                    step: step_idx.saturating_add(1),
+                                    phase: "observation".to_string(),
+                                    tool_name: Some(tool_name.clone()),
+                                    summary: obs_summary,
+                                    duration_ms: tool_dur_ms,
+                                });
+                                byok_wire_ctx.multi_turn_messages.push(WireTurnMessage {
+                                    role: "tool".to_string(),
+                                    content: format_react_tool_observation_content(
+                                        &tool_out,
+                                        &turn_nonce,
+                                    ),
+                                    tool_call_id: Some(native_tc.id),
+                                    tool_name: Some(tool_name.clone()),
+                                    ..Default::default()
+                                });
+                                if let Some(err_sig) =
+                                    compute_tool_error_signature(&tool_name, &tool_args, &tool_out)
+                                {
+                                    if byok_last_error_sig.as_deref() == Some(err_sig.as_str()) {
+                                        byok_consecutive_errors =
+                                            byok_consecutive_errors.saturating_add(1);
+                                    } else {
+                                        byok_last_error_sig = Some(err_sig);
+                                        byok_consecutive_errors = 1;
+                                    }
+                                    if byok_consecutive_errors >= 3 {
+                                        byok_stall_breaker_count =
+                                            byok_stall_breaker_count.saturating_add(1);
+                                        react_trace.push(ReactTraceStep {
+                                            step: (react_trace.len() as u8).saturating_add(1),
+                                            phase: "error".to_string(),
+                                            tool_name: Some(tool_name),
+                                            summary: "Stall breaker triggered after 3 consecutive identical tool errors".to_string(),
+                                            duration_ms: 0,
+                                        });
+                                        hit_stall_breaker = true;
+                                        break;
+                                    }
+                                } else {
+                                    byok_last_error_sig = None;
+                                    byok_consecutive_errors = 0;
+                                }
+                            }
+                            if hit_stall_breaker {
+                                final_res = Some(res);
+                                break;
+                            }
+                            active_zone2 = format!("{next_hint}{steer_tail}");
+                        } else if let Some((tool_name, tool_args)) = fallback_call {
+                            let step_idx = (react_trace.len() as u8).saturating_add(1);
+                            react_trace.push(ReactTraceStep {
+                                step: step_idx,
+                                phase: "action".to_string(),
+                                tool_name: Some(tool_name.clone()),
+                                summary: format!("LLM requested live tool '{tool_name}'"),
+                                duration_ms: res.duration_ms,
+                            });
+                            let st_tool = state.clone();
+                            let tid_tool = tenant_id.clone();
+                            let pid_tool = resolved_project_id.clone();
+                            let sid_tool = safe_session_id.clone();
+                            let role_tool = principal.role.clone();
+                            let tname_clone = tool_name.clone();
+                            let targs_clone = inject_execution_scope_into_tool_args(
+                                &tool_args,
+                                &portal_key,
+                                req.capsule_id.as_deref(),
+                                req.node_id.as_deref(),
+                            );
+                            let mut ev_start = build_live_stream_ev(
+                                "step.tool_start",
+                                &execution_id,
+                                &safe_session_id,
+                                &resolved_project_id,
+                            );
+                            ev_start.tool_name = Some(tool_name.clone());
+                            ev_start.focus = Some(format!("Đang chạy {tool_name}..."));
+                            ev_start.summary = Some(format!("Invoke tool '{tool_name}'"));
+                            super::bot_fleet_stream::emit_live_event(&live_scope, ev_start);
+                            let t0_tool = std::time::Instant::now();
+                            let cflag_tool = Arc::clone(&byok_cancel_flag);
+                            let (tool_out, mut new_evts) = tokio::task::spawn_blocking(move || {
+                                execute_react_tool(
+                                    &st_tool,
+                                    &tid_tool,
+                                    &pid_tool,
+                                    Some(sid_tool.as_str()),
+                                    &role_tool,
+                                    &tname_clone,
+                                    &targs_clone,
+                                    Some(cflag_tool.as_ref()),
+                                )
+                            })
+                            .await
+                            .unwrap_or_else(|_| {
+                                ("{\"error\":\"tool_worker_failed\"}".to_string(), Vec::new())
+                            });
+                            collected_ui_events.append(&mut new_evts);
+                            let tool_dur_ms = t0_tool.elapsed().as_millis() as u64;
+                            let obs_summary = humanize_tool_observation(&tool_name, &tool_out)
+                                .unwrap_or_else(|| OBSERVATION_ERROR_SUMMARY.to_string());
+                            let mut ev_end = build_live_stream_ev(
+                                "step.tool_end",
+                                &execution_id,
+                                &safe_session_id,
+                                &resolved_project_id,
+                            );
+                            ev_end.tool_name = Some(tool_name.clone());
+                            ev_end.duration_ms = Some(tool_dur_ms);
+                            ev_end.summary = Some(obs_summary.clone());
+                            super::bot_fleet_stream::emit_live_event(&live_scope, ev_end);
+                            react_trace.push(ReactTraceStep {
+                                step: step_idx.saturating_add(1),
+                                phase: "observation".to_string(),
+                                tool_name: Some(tool_name.clone()),
+                                summary: obs_summary,
+                                duration_ms: tool_dur_ms,
+                            });
+                            if let Some(err_sig) =
+                                compute_tool_error_signature(&tool_name, &tool_args, &tool_out)
+                            {
+                                if byok_last_error_sig.as_deref() == Some(err_sig.as_str()) {
+                                    byok_consecutive_errors =
+                                        byok_consecutive_errors.saturating_add(1);
+                                } else {
+                                    byok_last_error_sig = Some(err_sig);
+                                    byok_consecutive_errors = 1;
+                                }
+                                if byok_consecutive_errors >= 3 {
+                                    byok_stall_breaker_count =
+                                        byok_stall_breaker_count.saturating_add(1);
+                                    react_trace.push(ReactTraceStep {
+                                        step: (react_trace.len() as u8).saturating_add(1),
+                                        phase: "error".to_string(),
+                                        tool_name: Some(tool_name),
+                                        summary: "Stall breaker triggered after 3 consecutive identical tool errors".to_string(),
+                                        duration_ms: 0,
+                                    });
+                                    final_res = Some(res);
+                                    break;
+                                }
+                            } else {
+                                byok_last_error_sig = None;
+                                byok_consecutive_errors = 0;
+                            }
+                            active_zone2.push_str(&format!(
+                                "\n\n[TOOL_OBSERVATION round={}]\n{}\n\n{}{}",
+                                round + 1,
+                                format_react_tool_observation_content(&tool_out, &turn_nonce),
+                                next_hint,
+                                steer_tail
+                            ));
+                        }
                         final_res = Some(res);
+                        last_round_ran_tool = true;
                         continue;
                     }
                 }
@@ -3771,7 +7065,7 @@ pub async fn handle_bot_fleet_execute(
                         if sanitizer_failed
                             && round + 1 < MAX_REACT_ROUNDS
                             && timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64)
-                                > 20_000
+                                > FINAL_SYNTHESIS_RESERVE_MS + 10_000
                         {
                             active_zone2.push_str(&format!(
                                 "\n\n[PREVIEW_SANITIZER_FEEDBACK]\nYour HTML prototype failed Live Preview sanitization: {}.\nFix the disallowed construct (no `<script>`, no `on*`, valid semantic SVG/CSS) and emit your complete fixed response now.",
@@ -3788,7 +7082,7 @@ pub async fn handle_bot_fleet_execute(
                         if !contract_defects.is_empty()
                             && round + 1 < MAX_REACT_ROUNDS
                             && timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64)
-                                > 20_000
+                                > FINAL_SYNTHESIS_RESERVE_MS + 10_000
                         {
                             let t0_ic = std::time::Instant::now();
                             let defects_summary: Vec<String> = contract_defects
@@ -3851,39 +7145,61 @@ pub async fn handle_bot_fleet_execute(
             if res.cooldown_applied {
                 persist_live_gateway_cooldowns_for_tenant(&state, &tenant_id);
             }
-            let safe_content = if res.raw_content.trim().starts_with("```tool_call") {
-                sanitize_raw_tool_call_only_reply(&res.raw_content, &react_trace)
+            let safe_content = if byok_cancelled && res.raw_content.trim().is_empty() {
+                "Stopped response as requested.".to_string()
             } else {
-                res.raw_content
+                sanitize_raw_tool_call_only_reply(&res.raw_content, &react_trace)
             };
             let norm = PostExecutionNormalizer::normalize(&safe_content);
             let final_dur = total_duration_ms.max(res.duration_ms);
+            let telemetry_src = if any_provider_actual {
+                "provider_actual"
+            } else {
+                "estimated"
+            };
             emit_bot_fleet_v39_telemetry(
                 &state,
                 BotFleetTelemetryParams {
                     tenant_id: &tenant_id,
                     project_id: &resolved_project_id,
                     session_id: &safe_session_id,
+                    portal_key: &portal_key,
                     adapter_kind: &format!("byok:{}", res.provider_id),
                     model_family: &res.model_id,
                     prompt_text: &active_zone2,
                     output_text: &norm.normalized_content,
                     skill_trace: skill_trace.as_ref(),
                     react_trace: &react_trace,
-                    cached_tokens: res.cache_telemetry.cache_read_tokens as i64,
+                    cached_tokens: total_provider_cache_read_tokens,
+                    provider_input_tokens: total_provider_input_tokens,
+                    provider_output_tokens: total_provider_output_tokens,
+                    provider_cache_creation_tokens: total_provider_cache_creation_tokens,
+                    telemetry_source: telemetry_src,
+                    stall_breaker_count: byok_stall_breaker_count,
                     latency_ms: final_dur as i64,
                     had_drift: norm.normalized_content.trim().is_empty(),
                     is_stateless_cli_probe: false,
                 },
             );
-            if persist_history {
-                persist_bot_fleet_turn_to_session_messages(
+            if persist_history && !byok_cancelled {
+                persist_session_turns_and_messages(
                     &state,
                     &tenant_id,
                     &resolved_project_id,
                     &safe_session_id,
+                    &execution_id,
+                    Some(&res.provider_id),
+                    Some(&res.model_id),
                     &raw_user_prompt,
                     &norm.normalized_content,
+                    &byok_hydrated.cas_media_refs,
+                    &res.provider_opaque_blocks,
+                    &byok_wire_ctx.multi_turn_messages[initial_wire_hist_len..],
+                    total_provider_input_tokens,
+                    total_provider_output_tokens,
+                    total_provider_cache_read_tokens,
+                    total_provider_cache_creation_tokens,
+                    telemetry_src,
                 );
             }
             let mut ev_delta = build_live_stream_ev(
@@ -3895,7 +7211,11 @@ pub async fn handle_bot_fleet_execute(
             ev_delta.delta = Some(norm.normalized_content.clone());
             super::bot_fleet_stream::emit_live_event(&live_scope, ev_delta);
             let mut ev_done = build_live_stream_ev(
-                "turn.completed",
+                if byok_cancelled {
+                    "turn.cancelled"
+                } else {
+                    "turn.completed"
+                },
                 &execution_id,
                 &safe_session_id,
                 &resolved_project_id,
@@ -3916,7 +7236,7 @@ pub async fn handle_bot_fleet_execute(
                     svg_viewboxes_injected: norm.svg_viewboxes_injected,
                     cooldown_applied: res.cooldown_applied,
                     failover_providers: res.failover_providers,
-                    pgid_reaped: false,
+                    pgid_reaped: byok_cancelled,
                     timed_out: false,
                     duration_ms: final_dur,
                     executed_at: Utc::now().timestamp_millis(),
@@ -3924,11 +7244,50 @@ pub async fn handle_bot_fleet_execute(
                     react_trace,
                     ui_events: collected_ui_events,
                     preview_html: verified_preview_html,
+                    non_vision_attachment_warning: byok_hydrated.non_vision_warning,
                 },
                 request_id,
             )
         }
         None => {
+            if byok_cancelled {
+                let cancelled_reply = "Stopped response as requested.".to_string();
+                let ev_scope = live_scope.clone();
+                let mut ev_done = build_live_stream_ev(
+                    "turn.cancelled",
+                    &execution_id,
+                    &safe_session_id,
+                    &resolved_project_id,
+                );
+                ev_done.duration_ms = Some(loop_start.elapsed().as_millis() as u64);
+                super::bot_fleet_stream::emit_live_event(&ev_scope, ev_done);
+                return ok_response(
+                    BotFleetExecuteData {
+                        execution_id,
+                        mode: "byok".to_string(),
+                        adapter_id: None,
+                        provider_id: None,
+                        model_id: cleaned_model_id,
+                        normalized_content: cancelled_reply,
+                        extracted_json: None,
+                        ansi_sequences_stripped: 0,
+                        json_blocks_extracted: 0,
+                        svg_viewboxes_injected: 0,
+                        cooldown_applied: false,
+                        failover_providers: Vec::new(),
+                        pgid_reaped: true,
+                        timed_out: false,
+                        duration_ms: loop_start.elapsed().as_millis() as u64,
+                        executed_at: Utc::now().timestamp_millis(),
+                        skill_trace,
+                        react_trace,
+                        ui_events: collected_ui_events,
+                        preview_html: verified_preview_html,
+                        non_vision_attachment_warning: byok_hydrated.non_vision_warning,
+                    },
+                    request_id,
+                );
+            }
             let err_obj = last_err.unwrap_or_else(|| {
                 BotFleetError::NoConfiguredProvider("BYOK execution returned no result".into())
             });
@@ -3984,11 +7343,95 @@ pub async fn handle_bot_fleet_execute(
     }
 }
 
-/// Canonical Axum sub-router for Story 11.1 (`POST /api/v1/bot-fleet/execute`, `GET /api/v1/bot-fleet/providers/status`).
+/// `POST /api/v1/bot-fleet/cancel` — Cooperatively cancels and reaps `-PGID` of an active session run.
+pub async fn handle_bot_fleet_cancel(
+    State(state): State<DaemonAppState>,
+    headers: HeaderMap,
+    caller: Option<Extension<VerifiedLegacyIngress>>,
+    principal_ext: Option<Extension<FlowPrincipal>>,
+    Json(req): Json<BotFleetCancelRequest>,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let principal = match resolve_principal(
+        caller.as_ref().map(|e| &e.0),
+        principal_ext.as_ref().map(|e| &e.0),
+        &headers,
+        &request_id,
+    ) {
+        Ok(p) => p.clone(),
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = require_write_role(&principal, &request_id) {
+        return resp;
+    }
+    let safe_sid = match validate_session_id(&req.session_id) {
+        Ok(s) => s,
+        Err(_) => {
+            return error_response(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_REQUEST",
+                "sessionId must match ^[A-Za-z0-9._-]+$ without '..'",
+                Some("sessionId".to_string()),
+                None,
+                request_id,
+            );
+        }
+    };
+    let tenant_id = principal.tenant_id.clone();
+    let scope_key = super::bot_fleet_stream::canonical_live_scope_key(
+        &tenant_id,
+        req.project_id.as_deref(),
+        &safe_sid,
+    );
+    let project_label = req
+        .project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("standalone");
+    if let Some(cancel) = state
+        .active_bot_fleet_runs
+        .cancel_session(&tenant_id, &safe_sid)
+    {
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_millis(1200),
+            cancel.done_notify.notified(),
+        )
+        .await;
+        let ev = build_live_stream_ev(
+            "turn.cancelled",
+            &cancel.execution_id,
+            &safe_sid,
+            project_label,
+        );
+        super::bot_fleet_stream::emit_live_event(&scope_key, ev);
+        return ok_response(
+            BotFleetCancelData {
+                cancelled: true,
+                session_id: safe_sid,
+                execution_id: Some(cancel.execution_id),
+                killed_pgid: cancel.killed_pgid,
+            },
+            request_id,
+        );
+    }
+    ok_response(
+        BotFleetCancelData {
+            cancelled: false,
+            session_id: safe_sid,
+            execution_id: None,
+            killed_pgid: None,
+        },
+        request_id,
+    )
+}
+
+/// Canonical Axum sub-router for Story 11.1 (`POST /api/v1/bot-fleet/execute`, `POST /api/v1/bot-fleet/cancel`, `GET /api/v1/bot-fleet/providers/status`).
 /// Merge inside `crates/harness-daemon/src/routes/legacy_router.rs` under `build_protected_legacy_router`.
 pub fn build_bot_fleet_router() -> Router<DaemonAppState> {
     Router::new()
         .route("/api/v1/bot-fleet/execute", post(handle_bot_fleet_execute))
+        .route("/api/v1/bot-fleet/cancel", post(handle_bot_fleet_cancel))
         .route(
             "/api/v1/bot-fleet/providers/status",
             get(handle_get_bot_fleet_providers_status),
@@ -4016,6 +7459,7 @@ fn build_live_stream_ev(
         session_id: session_id.to_string(),
         project_id: project_id.to_string(),
         focus: None,
+        adapter_id: None,
         tool_name: None,
         summary: None,
         delta: None,
@@ -4172,5 +7616,220 @@ mod t7_and_cooldown_tests {
             "should truncate cleanly at line boundary: tail={:?}",
             &excerpt[excerpt.len().saturating_sub(40)..]
         );
+    }
+
+    #[test]
+    fn sanitize_raw_tool_call_only_reply_never_leaks_json_or_snake_case_tool_names() {
+        let trace = vec![
+            ReactTraceStep {
+                step: 1,
+                phase: "observation".to_string(),
+                tool_name: Some("cowok_project_context".to_string()),
+                summary: r#"{"nodeCount":117,"projectId":"1564be97-175c-40e6-b08d-9cf606dc9d51","resolvedProject":{"brandIdentityExcerpt":"..."}}"#.to_string(),
+                duration_ms: 12,
+            },
+            ReactTraceStep {
+                step: 2,
+                phase: "observation".to_string(),
+                tool_name: Some("cowok_userflow_graph".to_string()),
+                summary: r#"{"code":"INVALID_PORTAL_KEY","message":"Invalid portalKey '[REDACTED]'","recoveryHint":"Call cowok_..."}"#.to_string(),
+                duration_ms: 8,
+            },
+            ReactTraceStep {
+                step: 3,
+                phase: "observation".to_string(),
+                tool_name: Some("cowok_screen_studio".to_string()),
+                summary: r#"{"resolvedProject":{"id":"1564be97"},"screens":[{"byteSize":4866}]}"#.to_string(),
+                duration_ms: 18,
+            },
+            ReactTraceStep {
+                step: 4,
+                phase: "observation".to_string(),
+                tool_name: Some("cowok_userflow_graph".to_string()),
+                summary: r#"{"code":"OWNERSHIP_OR_PORTAL_CONFLICT","message":"Node id '92da15ce' already belongs to another tenant"}"#.to_string(),
+                duration_ms: 9,
+            },
+        ];
+
+        let raw_only = "```tool_call\n{\"tool\":\"cowok_screen_studio\",\"args\":{}}\n```";
+        let sanitized = sanitize_raw_tool_call_only_reply(raw_only, &trace);
+        for forbidden in [
+            "{\"nodeCount",
+            "projectId",
+            "INVALID_PORTAL_KEY",
+            "OWNERSHIP_OR_PORTAL_CONFLICT",
+            "cowok_project_context",
+            "cowok_userflow_graph",
+            "cowok_screen_studio",
+        ] {
+            assert!(
+                !sanitized.contains(forbidden),
+                "reply must not expose raw JSON/tool symbol '{forbidden}': {sanitized}"
+            );
+        }
+        assert!(sanitized.contains("117 màn hình"));
+        assert!(sanitized.contains("Canvas"));
+
+        let mixed = "```tool_call\n{\"tool\":\"cowok_userflow_graph\"}\n```\nĐã cập nhật xong 3 cổng cho ứng dụng của bạn.";
+        assert_eq!(
+            sanitize_raw_tool_call_only_reply(mixed, &trace),
+            "Đã cập nhật xong 3 cổng cho ứng dụng của bạn."
+        );
+
+        let spec_trace = vec![
+            ReactTraceStep {
+                step: 1,
+                phase: "observation".to_string(),
+                tool_name: Some("cowok_export_and_specs".to_string()),
+                summary: r#"{"updatedCount":2,"resolvedProject":{"id":"1564be97"}}"#.to_string(),
+                duration_ms: 15,
+            },
+            ReactTraceStep {
+                step: 2,
+                phase: "observation".to_string(),
+                tool_name: Some("cowok_discover".to_string()),
+                summary: r#"{"category":"tools","matches":[]}"#.to_string(),
+                duration_ms: 4,
+            },
+        ];
+        let spec_fallback = sanitize_raw_tool_call_only_reply(raw_only, &spec_trace);
+        assert!(spec_fallback.contains("2 tài liệu đặc tả"));
+        assert!(spec_fallback.contains("Tiếp tục Wave tiếp theo"));
+        assert!(!spec_fallback.contains("cowok_discover"));
+        assert!(!spec_fallback.contains("cowok_export_and_specs"));
+    }
+
+    #[test]
+    fn humanize_tool_observation_handles_large_json_payloads_and_errors() {
+        let padding = "x".repeat(320);
+        let read_json = serde_json::json!({
+            "resolvedProject": { "id": "proj-1", "slug": "studio", "padding": padding },
+            "screenIds": ["home", "dashboard", "settings"],
+            "livingSpecCount": 9,
+            "livingSpecs": [{ "specKey": "01_PRODUCT_BRIEF", "contentMarkdown": format!("# Brief\n{padding}") }]
+        })
+        .to_string();
+        assert!(read_json.len() > 300);
+        assert_eq!(
+            humanize_tool_observation("cowok_export_and_specs", &read_json).as_deref(),
+            Some("Đã đọc bộ tài liệu đặc tả hiện tại của dự án.")
+        );
+
+        let write_json = serde_json::json!({
+            "resolvedProject": { "id": "proj-1", "slug": "studio", "padding": padding },
+            "updatedCount": 3,
+            "updatedSpecs": [
+                { "specKey": "01_PRODUCT_BRIEF", "revision": 2 },
+                { "specKey": "03_UX_FLOW", "revision": 4 },
+                { "specKey": "05_SCREEN_SPECS", "revision": 1 }
+            ],
+            "note": "Specs persisted to SQLite (revision >= 1) and mirrored to .cowok-design/specs/."
+        })
+        .to_string();
+        assert!(write_json.len() > 300);
+        assert_eq!(
+            humanize_tool_observation("cowok_export_and_specs", &write_json).as_deref(),
+            Some("Đã lưu và cập nhật 3 tài liệu đặc tả chính thức của dự án.")
+        );
+
+        let err_json = serde_json::json!({
+            "error": "TOOL_DISABLED",
+            "tool": "cowok_export_and_specs",
+            "detail": format!("Disabled in MCP policy settings: {padding}")
+        })
+        .to_string();
+        assert!(err_json.len() > 300);
+        assert_eq!(
+            humanize_tool_observation("cowok_export_and_specs", &err_json),
+            None
+        );
+
+        let code_err_json = serde_json::json!({
+            "code": "SPEC_WRITE_REJECTED",
+            "message": format!("Invalid specKey: {padding}")
+        })
+        .to_string();
+        assert!(code_err_json.len() > 300);
+        assert_eq!(
+            humanize_tool_observation("cowok_export_and_specs", &code_err_json),
+            None
+        );
+
+        let trace = vec![
+            ReactTraceStep {
+                step: 1,
+                phase: "observation".to_string(),
+                tool_name: Some("cowok_export_and_specs".to_string()),
+                summary: humanize_tool_observation("cowok_export_and_specs", &read_json)
+                    .expect("read summary"),
+                duration_ms: 10,
+            },
+            ReactTraceStep {
+                step: 2,
+                phase: "observation".to_string(),
+                tool_name: Some("cowok_export_and_specs".to_string()),
+                summary: humanize_tool_observation("cowok_export_and_specs", &write_json)
+                    .expect("write summary"),
+                duration_ms: 20,
+            },
+            ReactTraceStep {
+                step: 3,
+                phase: "observation".to_string(),
+                tool_name: Some("cowok_export_and_specs".to_string()),
+                summary: humanize_tool_observation("cowok_export_and_specs", &err_json)
+                    .unwrap_or_else(|| OBSERVATION_ERROR_SUMMARY.to_string()),
+                duration_ms: 5,
+            },
+        ];
+        let sanitized = sanitize_raw_tool_call_only_reply(
+            "```tool_call\n{\"tool\":\"cowok_export_and_specs\",\"args\":{}}\n```",
+            &trace,
+        );
+        assert!(sanitized.contains("Đã đọc bộ tài liệu đặc tả hiện tại của dự án."));
+        assert!(sanitized.contains("Đã lưu và cập nhật 3 tài liệu đặc tả chính thức của dự án."));
+        assert!(!sanitized.contains(OBSERVATION_ERROR_SUMMARY));
+        assert!(!sanitized.contains("TOOL_DISABLED"));
+        assert!(!sanitized.contains('{'));
+    }
+
+    #[test]
+    fn story_18_1_case_insensitive_tool_call_strip_and_stall_sig_and_vision_gate() {
+        let stripped = strip_fenced_tool_call_blocks(
+            "```TOOL_CALL\n{\"tool\":\"cowok_project_context\",\"args\":{}}\n```\nDone.",
+        );
+        assert_eq!(stripped, "Done.");
+
+        let sig1 = compute_tool_error_signature(
+            "cowok_userflow_graph",
+            &serde_json::json!({"node":"n1"}),
+            r#"{"code":"ERR_X","message":"boom"}"#,
+        );
+        let sig2 = compute_tool_error_signature(
+            "cowok_userflow_graph",
+            &serde_json::json!({"node":"n1"}),
+            r#"{"code":"ERR_X","message":"boom"}"#,
+        );
+        let sig_ok = compute_tool_error_signature(
+            "cowok_userflow_graph",
+            &serde_json::json!({"node":"n1"}),
+            r#"{"ok":true}"#,
+        );
+        assert!(sig1.is_some());
+        assert_eq!(sig1, sig2);
+        assert!(sig_ok.is_none());
+
+        assert!(model_supports_vision(
+            Some("claude"),
+            Some("claude-sonnet-4-6")
+        ));
+        assert!(model_supports_vision(
+            Some("gemini"),
+            Some("gemini-2.5-pro")
+        ));
+        assert!(model_supports_vision(Some("openai"), Some("gpt-5")));
+        assert!(!model_supports_vision(
+            Some("deepseek"),
+            Some("deepseek-chat")
+        ));
     }
 }

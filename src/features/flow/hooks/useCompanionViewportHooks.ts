@@ -38,10 +38,19 @@ function useEditorBufferState() {
   const [customHtmlByTarget, setCustomHtmlByTarget] = useState<Record<string, string>>({});
   const dirtyBuffer = isInlineCodeOpen && htmlCodeText !== baselineHtmlText;
   const setCustomHtmlForTarget = useCallback((k: string, h: string) => setCustomHtmlByTarget((prev) => ({ ...prev, [k]: h })), []);
+  const resetEditorBuffers = useCallback(() => {
+    setIsInlineCodeOpen(false);
+    setInlineCodeText(DEFAULT_INLINE_CODE);
+    setHtmlCodeText("");
+    setBaselineHtmlText("");
+    setShowDirtyGuardPrompt(false);
+    setCustomHtmlByTarget({});
+  }, []);
   return {
     isInlineCodeOpen, setIsInlineCodeOpen, inlineCodeText, setInlineCodeText,
     htmlCodeText, setHtmlCodeText, baselineHtmlText, setBaselineHtmlText,
     dirtyBuffer, showDirtyGuardPrompt, setShowDirtyGuardPrompt, customHtmlByTarget, setCustomHtmlForTarget,
+    resetEditorBuffers,
   };
 }
 
@@ -92,8 +101,9 @@ function useSyncViewportOnContextChange(opts: {
   setStructureLens: React.Dispatch<React.SetStateAction<"userflow" | "slide-cms">>;
   setAspectRatio: React.Dispatch<React.SetStateAction<"auto" | "16-9" | "16-10">>;
   setIsPresenting: React.Dispatch<React.SetStateAction<boolean>>;
+  onSessionSwitch?: () => void;
 }) {
-  const { activeTab, sessionKey, sessionEntryKind, setStructureLens, setAspectRatio, setIsPresenting } = opts;
+  const { activeTab, sessionKey, sessionEntryKind, setStructureLens, setAspectRatio, setIsPresenting, onSessionSwitch } = opts;
   const lastSyncContextRef = useRef({ tabId: activeTab.id, sessionKey: sessionKey || "", entryKind: sessionEntryKind });
 
   useEffect(() => {
@@ -101,8 +111,9 @@ function useSyncViewportOnContextChange(opts: {
     const nextKey = sessionKey || "";
     const tabChanged = prev.tabId !== activeTab.id;
     const entryKindChanged = prev.entryKind !== sessionEntryKind;
-    const switchedSession = Boolean(prev.sessionKey) && prev.sessionKey !== nextKey;
+    const switchedSession = prev.sessionKey !== nextKey;
     lastSyncContextRef.current = { tabId: activeTab.id, sessionKey: nextKey, entryKind: sessionEntryKind };
+    if (switchedSession) onSessionSwitch?.();
     if (!tabChanged && !entryKindChanged && !switchedSession) return;
 
     const targetLens = (tabChanged ? resolveTabLens(activeTab) : null)
@@ -111,8 +122,8 @@ function useSyncViewportOnContextChange(opts: {
     if (!targetLens) return;
     setStructureLens(targetLens);
     setAspectRatio(targetLens === "slide-cms" ? "16-9" : "auto");
-    if (tabChanged || entryKindChanged) setIsPresenting(false);
-  }, [activeTab, sessionEntryKind, sessionKey, setAspectRatio, setIsPresenting, setStructureLens]);
+    if (tabChanged || entryKindChanged || switchedSession) setIsPresenting(false);
+  }, [activeTab, onSessionSwitch, sessionEntryKind, sessionKey, setAspectRatio, setIsPresenting, setStructureLens]);
 }
 
 function useSlideDeckSelection() {
@@ -130,6 +141,16 @@ function useSlideDeckSelection() {
   return { slides, setSlides, activeSlideUid, setActiveSlideUid, activeSlideIndex, setActiveSlideIndex };
 }
 
+const PREVIEW_ZOOM_MIN = 0.25;
+const PREVIEW_ZOOM_MAX = 2.0;
+const PREVIEW_ZOOM_STEP = 0.15;
+const PREVIEW_ZOOM_PRECISION = 10000;
+
+export function clampPreviewZoom(value: number): number {
+  const clamped = Math.max(PREVIEW_ZOOM_MIN, Math.min(PREVIEW_ZOOM_MAX, value));
+  return Math.round(clamped * PREVIEW_ZOOM_PRECISION) / PREVIEW_ZOOM_PRECISION;
+}
+
 export function useDualPaneViewportState(
   activeTab: CanvasTabItem,
   sessionKey?: string,
@@ -145,6 +166,8 @@ export function useDualPaneViewportState(
   const [viewportPreset, setViewportPreset] = useState<ViewportPreset>("desktop-1440");
   const [aspectRatio, setAspectRatio] = useState<"auto" | "16-9" | "16-10">(structureLens === "slide-cms" ? "16-9" : "auto");
   const [zoomMode, setZoomMode] = useState<"fit" | "pan-100">("fit");
+  const [previewZoom, setPreviewZoomState] = useState<number | "fit">("fit");
+  const fitScaleRef = useRef<number>(1);
   const [isPresenting, setIsPresenting] = useState(false);
   const [highlightedRegionId, setHighlightedRegionId] = useState<string>("");
   const [isCmsDrawerOpen, setIsCmsDrawerOpen] = useState<boolean>(false);
@@ -152,15 +175,41 @@ export function useDualPaneViewportState(
   const slideDeck = useSlideDeckSelection();
   const editor = useEditorBufferState();
 
+  const setPreviewZoom = useCallback((next: number | "fit") => {
+    setPreviewZoomState(next === "fit" ? "fit" : clampPreviewZoom(next));
+  }, []);
+  const zoomInPreview = useCallback(() => {
+    setPreviewZoomState((prev) => clampPreviewZoom((prev === "fit" ? fitScaleRef.current : prev) + PREVIEW_ZOOM_STEP));
+  }, []);
+  const zoomOutPreview = useCallback(() => {
+    setPreviewZoomState((prev) => clampPreviewZoom((prev === "fit" ? fitScaleRef.current : prev) - PREVIEW_ZOOM_STEP));
+  }, []);
+  const resetPreviewZoom = useCallback(() => {
+    setPreviewZoomState("fit");
+  }, []);
+
+  const { resetEditorBuffers } = editor;
+  const { setSlides, setActiveSlideUid } = slideDeck;
+  const handleSessionSwitch = useCallback(() => {
+    resetEditorBuffers();
+    setActiveSubState("DEFAULT");
+    setHighlightedRegionId("");
+    setIsCmsDrawerOpen(false);
+    setSlides(INITIAL_SLIDES);
+    setActiveSlideUid(INITIAL_SLIDES[0]?.id ?? "");
+  }, [resetEditorBuffers, setActiveSlideUid, setSlides]);
+
   useSlideStudioLifecycle({ structureLens, isSlideStudioActive: structureLens === "slide-cms" && activeTab.format === "slide-cms", setAspectRatio, setIsPresenting });
   useInspectHotkeyShortcut(setPointerMode);
-  useSyncViewportOnContextChange({ activeTab, sessionKey, sessionEntryKind, setStructureLens, setAspectRatio, setIsPresenting });
+  useSyncViewportOnContextChange({ activeTab, sessionKey, sessionEntryKind, setStructureLens, setAspectRatio, setIsPresenting, onSessionSwitch: handleSessionSwitch });
 
   return {
     structureLens, setStructureLens, leftPanePercent, setLeftPanePercent,
     isDraggingInternalSplit, setIsDraggingInternalSplit, isLeftStructureHidden, setIsLeftStructureHidden,
     isRightPreviewHidden, setIsRightPreviewHidden, pointerMode, setPointerMode,
-    viewportPreset, setViewportPreset, aspectRatio, setAspectRatio, zoomMode, setZoomMode, isPresenting, setIsPresenting,
+    viewportPreset, setViewportPreset, aspectRatio, setAspectRatio, zoomMode, setZoomMode,
+    previewZoom, setPreviewZoom, zoomInPreview, zoomOutPreview, resetPreviewZoom, fitScaleRef,
+    isPresenting, setIsPresenting,
     highlightedRegionId, setHighlightedRegionId, isCmsDrawerOpen, setIsCmsDrawerOpen,
     activeSubState, setActiveSubState, ...slideDeck, ...editor,
   };

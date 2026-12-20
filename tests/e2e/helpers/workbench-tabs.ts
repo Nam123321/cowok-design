@@ -23,7 +23,59 @@ export async function openOrSelectCanvasTab(
   return tabLocator;
 }
 
+export async function ensureAppFlowTabActive(page: Page): Promise<void> {
+  const userflowTab = page.getByTestId("canvas-tab-tab-userflow");
+  if (await userflowTab.isVisible({ timeout: 2000 }).catch(() => false)) {
+    const selected = await userflowTab.getAttribute("aria-selected");
+    if (selected !== "true") {
+      await userflowTab.click();
+    }
+    return;
+  }
+  await openOrSelectCanvasTab(page, "app-flow", "app-flow.html");
+}
+
+/**
+ * Restores `tab-userflow` (`app-flow.html`) as the active tab and flushes the
+ * debounced workspace-tabs save so tests sharing the default SQLite project
+ * never leave `presentation-deck.html` active (which auto-collapses chat).
+ */
+export async function restoreAppFlowTabActive(page: Page): Promise<void> {
+  if (page.isClosed()) return;
+  const userflowTab = page.getByTestId("canvas-tab-tab-userflow");
+  const isVisible = await userflowTab.isVisible({ timeout: 1500 }).catch(() => false);
+  if (!isVisible) return;
+  const selected = await userflowTab.getAttribute("aria-selected").catch(() => null);
+  if (selected === "true") return;
+  const savePromise = page
+    .waitForResponse(
+      (res) =>
+        res.url().includes("/workspace-tabs") &&
+        res.request().method() === "PUT" &&
+        res.status() < 400,
+      { timeout: 4000 }
+    )
+    .catch(() => null);
+  await userflowTab.click().catch(() => undefined);
+  await savePromise;
+}
+
 export async function ensureLiveUserflowScreenOnStage(page: Page): Promise<void> {
+  // Always ensure we are on an HTML/app-flow tab rather than returning early on a slide-deck iframe.
+  const stageToolbar = page.getByTestId("contextual-stage-toolbar");
+  const currentKind = (await stageToolbar.getAttribute("data-tab-kind").catch(() => null)) || "";
+  if (currentKind && currentKind !== "html") {
+    await ensureAppFlowTabActive(page);
+    await expect(stageToolbar).toHaveAttribute("data-tab-kind", "html", { timeout: 10000 });
+  } else {
+    const userflowTab = page.getByTestId("canvas-tab-tab-userflow");
+    if (await userflowTab.isVisible().catch(() => false)) {
+      if ((await userflowTab.getAttribute("aria-selected")) !== "true") {
+        await userflowTab.click();
+      }
+    }
+  }
+
   const iframe = page.getByTestId("sandboxed-html-iframe").first();
   if (await iframe.isVisible().catch(() => false)) {
     return;
@@ -36,12 +88,12 @@ export async function ensureLiveUserflowScreenOnStage(page: Page): Promise<void>
       await flowTab.click();
     }
   } else {
-    await openOrSelectCanvasTab(page, "app-flow", "app-flow.html");
+    await ensureAppFlowTabActive(page);
   }
 
   const nodeCards = page.locator(".dag-node-card");
   if ((await nodeCards.count()) === 0) {
-    const addBtn = page.getByRole("button", { name: /Thêm Node mới|Add Node/i }).first();
+    const addBtn = page.locator(".dag-right-vertical-dock button").first();
     await expect(addBtn).toBeVisible({ timeout: 10000 });
     await addBtn.click();
     await expect(nodeCards.first()).toBeVisible({ timeout: 10000 });

@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { ensureAppFlowTabActive } from "./helpers/workbench-tabs";
 
 const EVIDENCE_DIR = process.env.EVIDENCE_DIR || "";
 const QA_NONCE = process.env.QA_NONCE || "";
@@ -73,6 +74,7 @@ test.describe("Story 04.6: SQLite Chat Persistence, CAS Intake & Zero-Leak Vault
     const page = await context.newPage();
     try {
       const tok = await bootWorkbenchAndToken(page);
+      await ensureAppFlowTabActive(page);
       await maybeCaptureScreenshot(page, "screenshot-initial.png");
 
       const composer = page.locator("[data-ff-id='chat-composer-input']").first();

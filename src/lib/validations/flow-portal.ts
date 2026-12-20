@@ -19,6 +19,7 @@ export const CreateFlowPortalPayloadSchema = z.object({
     .regex(/^[a-z0-9][a-z0-9_-]{0,47}$/, "portalKey must be 1..48 lowercase alphanumeric/-/_ chars")
     .refine((v) => v !== "all", "portalKey cannot be 'all'"),
   title: z.string().trim().min(1).max(MAX_PORTAL_TITLE_LEN),
+  sessionId: z.string().trim().min(1).max(128).optional(),
 });
 export type CreateFlowPortalInput = z.input<typeof CreateFlowPortalPayloadSchema>;
 

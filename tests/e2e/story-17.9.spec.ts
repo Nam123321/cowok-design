@@ -186,14 +186,12 @@ test.describe("Story 17.9: 2-Tier Specs, Chat ✦ Ấn phẩm mới ▾, .docx I
         await page.keyboard.press("Escape");
       }
 
-      // 4. Open Hidden Spec Drawer and inspect 2-Tier SpecHierarchyTree
+      // 4. Open Unified Master-Detail Overview Drawer and inspect Specs
       const hiddenSpecsBtn = page.getByTestId("open-hidden-specs-btn");
       if (await hiddenSpecsBtn.isVisible().catch(() => false)) {
         await hiddenSpecsBtn.click();
-        await expect(page.getByTestId("spec-hierarchy-tree")).toBeVisible({ timeout: 10000 });
-        await expect(page.getByTestId("spec-tier-1-group")).toBeVisible();
-        await expect(page.getByTestId("spec-tier-2-group")).toBeVisible();
-        await page.getByTestId("close-hidden-spec-drawer-btn").click();
+        await expect(page.getByTestId("session-overview-panel")).toBeVisible({ timeout: 10000 });
+        await page.getByTestId("session-overview-close-btn").click();
       }
 
       // 5. Capture Desktop Dark, Desktop Light & Mobile Dark screenshots

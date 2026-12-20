@@ -189,6 +189,15 @@ Every specialized studio drawer in `cowok-design` MUST mount `<StudioDrawerShell
    - **Row 3 (Optional Contextual Strip):** Rendered only when the studio has live contextual micro-tools (e.g., Dashboard Storytelling Arc bar; Brand Studio Radius/Density/Typography strip). Project-wide controls (global Export Bundle, global Version History, Inline Code Editor, DAG Walkthrough) stay strictly on the Main Canvas.
 4. **Spatial Interaction & Right-Click Action Bar (`StudioSpatialActionBar`):** Triggered by clicking an element (`data-ff-id`), dragging a marquee region (`>=16x16px`), or right-clicking (`onContextMenu`) on the Detail Canvas. Exposes 4 Core Actions (`Hỏi AI [S]`, `Ghim [C]` with inline comment composer that posts directly into Sub-Chat + syncs to Main Chat, `Sửa nhanh [E]`, `Soi [I]`) plus optional Studio Domain Actions, with keyboard shortcuts suppressed inside editable inputs and on modifier chords (`Meta/Ctrl/Alt`).
 
+### 5.5 Unified 7-Tab Settings Shell & Non-Tech Metric Guides (`[5.27]` / Law of Simplicity)
+
+All workspace preferences, extensions, MCP access, automations, lessons, and tenant observability MUST live inside the unified **7-tab Settings Shell** (`src/pages/settings/SettingsWorkspacePage.tsx` + `src/pages/settings/settings-nav-config.ts`):
+1. **7 Canonical Sidebar Groups + Horizontal Sub-Tabs (`SettingsSubTabBar.tsx`):**
+   - `general` (`general` | `appearance` | `account`), `ai` (`agents` | `quota` | `performance`), `extensions` (`plugins` | `mcp` | `automations` | `lessons`), `observability` (`overview` | `session`), `privacy` (single flow), `license` (`license` | `updates`), `support` (`submit` | `history`).
+   - Deep-links (`/plugins`, `/settings?tab=telemetry|cron|lessons|models|usage|updates`) MUST normalize into this unified shell via `resolveSettingsRoute` (`src/lib/validations/settings-workspace.ts`).
+2. **Zero Workbench Chat Chrome Clutter:** Never mount telemetry/diagnostic HUD pills or slide-over diagnostic drawers inside the Workbench chat header (`AgentChatPanel` / `AgentChatPanelRail`).
+3. **Non-Tech Metric Guide Mandate (`<MetricInfoPopover>`):** Every user-facing KPI card in Observability and Session FinOps MUST attach `<MetricInfoPopover>` (`src/components/ui/MetricInfoPopover.tsx` + `src/features/plugins/metric-guides.ts`) with 3-part plain-language copy (*What is it?*, *What is good?*, *Improvement tip*), symmetric auto-fit grids (`minmax(215px, 1fr)` for 6-card strips), semantic CSS variables only (zero Tailwind `dark:`), and 100% 9-locale parity (non-English strings distinct from English).
+
 ---
 
 ## 6. AI UX Lifecycle, Risk Tiers (`R0..R3`) & Governance Gates (`E1..E4`)
@@ -645,7 +654,7 @@ Không gian cài đặt đầy đủ (`SettingsWorkspacePage` được mount qua
    - Phân tách tự động 5 kiểu tuyến đường qua thuộc tính `data-route-kind`: `vertical-child`, `horizontal-forward`, hành lang ngoài `corridor-left` / `corridor-right` (đi làn tách biệt ngoài bao card với góc bo tròn `Q` và né card trung gian), và `loopback`.
    - Quạt đều cổng vào/ra (`srcFanout`/`dstFanout`), giãn nhãn chống chồng (`deoverlapLabelPositions`), và áp dụng **Focus Lifting** (`1.0` cho cạnh đang chọn/hover/nối node đang chọn, `0.85` cạnh nội cụm, `0.42` cạnh chéo cụm nền).
 3. **Thanh Chuyển Cổng Multi-Portal Opt 1 & Responsive Dropdown Card (`DagPortalSwitcherBar.tsx`):**
-   - Ẩn hoàn toàn khi dự án có `< 2` portal; ở dự án đa cổng, chế độ `Liên cổng` (`portalKey = "all"`) ẩn nút `+`, khóa `Undo`/mutation trên canvas và chặn ghi phía backend bằng `403 READ_ONLY_OVERVIEW`.
+   - Hiển thị thanh portal ngay khi dự án có `>= 1` portal; ẩn tab `Liên cổng` (`portalKey = "all"`) khi `< 2` portal. Ở dự án đa cổng (`>= 2` portal), chế độ `Liên cổng` (`portalKey = "all"`) ẩn nút `+`, khóa `Undo`/mutation trên canvas và chặn ghi phía backend bằng `403 READ_ONLY_OVERVIEW`.
    - Dùng callback-ref `ResizeObserver` (`useContainerMeasuredWidth`) để tự động giữ **1 hàng pills** (`data-layout-mode="pills"`, `flexWrap: nowrap`) khi đủ chiều rộng và gộp thành thẻ **Dropdown một dòng** (`data-layout-mode="dropdown"`, `[data-testid="portal-switcher-dropdown-trigger"]` + `[data-testid="portal-switcher-dropdown-menu"]` `role="listbox"`) kèm `flow.switchPortal` đồng bộ **9/9** ngôn ngữ (`vi..it.json`) khi khung DAG hẹp.
 
 ## 18. Pilot R24 Workbench Chrome, Project Inputs Vault & Responsive Preview Toolbar (SSOT v5.11)
@@ -658,6 +667,10 @@ Không gian cài đặt đầy đủ (`SettingsWorkspacePage` được mount qua
 3. **Kho Tài Liệu Dự Án `.cowok-design/inputs/` & TopNav Pill (`project_inputs_routes.rs`, `SessionOverviewInputsSection.tsx`, `WorkbenchTopNav.tsx`):**
    - Tệp và thư mục (`folderPath` qua `POST /api/v1/projects/:id/inputs/import-folder` bị giam `O_NOFOLLOW` + chặn đường dẫn hệ thống `fs_jail::is_sensitive_or_system_path`) từ Launchpad được lưu bền vững vào `.cowok-design/inputs/`, chấm dứt spam `[fe-dag:prompt_prd]` trong chat stream.
    - `nav-session-overview-btn` hiển thị dạng pill `"Tệp & Đặc tả"` (`9/9` locales) kèm badge số lượng từ `useOverviewInputsCount`; `SessionOverviewPanel` quản lý CRUD thật (`GET/POST/DELETE .cowok-design/inputs/`), mở tệp trên tab Canvas, `@` đính kèm vào Chat, và thêm tệp/thư mục.
+   - **`SessionOverviewPanel` / `SessionOverviewDetailPane` Living Spec Preview, Option A Data Contract Merge & Live Refresh (`spec-synthesized-preview-banner`):**
+     - Khi Living Spec ở trạng thái tổng hợp chưa lưu (`revision === 0`), hiển thị `spec-synthesized-preview-banner` kèm nút 1 chạm **`Lưu bản v1`** (đầy đủ `9/9` locales) có **khóa gửi trùng đồng bộ** (synchronous double-submit lock); sau khi lưu/đồng bộ hoặc khi mở capsule Tầng 2 thực hiện **Tier-2 OCC reload hydration** theo revision mới nhất; lắng nghe sự kiện nền **`SPECS_UPDATED`** (`cowok:specs-updated`) để làm mới các tài liệu sạch trong khi **bảo toàn nguyên vẹn bản nháp đang sửa dở (`dirty draft`)** của người dùng.
+     - **Option A Data Contract Merge (`DATA_CONTRACT.md`):** Loại bỏ hàng nút rời `Step 6 · FE Data Contract` (`overview-fe-contract-btn`) khỏi danh sách spec; khi mở `DATA_CONTRACT.md` (`06_DATA_CONTRACT`), `SessionOverviewDetailPane` hiển thị thêm pill thứ 3 **`Bản nháp TypeScript`** (`overview-detail-mode-fe-contract`, `viewModeTsDraft` trên `9/9` locales) để dựng `FeDataContractTabView` (`overview-detail-fe-contract`) cùng các nút sao chép / mở `.cowok-design/specs/fe-data-contract.draft.ts`.
+   - **Cách Ly Trạng Thái Hội Thoại, Multi-Portal & HTML Preview Theo Phiên (`2026-12-17`):** Cô lập trạng thái `isProcessing` / `abortController` theo từng hội thoại (`processingBySession` / `abortBySessionRef`); tự động fallback portal hợp lệ kèm guard phát hiện lệch portal trên `DagPortalSwitcherBar`; và cô lập bản xem trước HTML theo từng phiên.
 4. **Responsive Preview Viewport Switcher (`HtmlPreviewToolbar.tsx`, `HtmlPreviewSlideControls.tsx`, `ToolbarStateControls.tsx`):**
    - Khi khung preview `< 620px` (`VIEWPORT_ICON_ONLY_BREAKPOINT_PX`), `ViewportSwitcherControl` tự thu về icon + chevron (`hideLabel`) để `SubStateSwitcher` (`DEFAULT ▾`, `flexShrink: 0`) luôn nguyên vẹn không bị cắt chữ; `canvas-mode-group` giữ `overflow: "visible"` trong hàng thanh cuộn ngang ẩn scrollbar.
 
@@ -687,6 +700,14 @@ Không gian cài đặt đầy đủ (`SettingsWorkspacePage` được mount qua
 3. **Chuẩn Hóa Dropdown `Quét ngoại lệ`, Thanh 1 Hàng & Bảng Màu Minimap Theo Brand (`DagEdgeCaseDetectPopover.tsx`, `DagEdgeCaseLensBar.tsx`, `DagRadarMinimap.tsx`):**
    - `DagEdgeCaseDetectPopover` dùng hàng phẳng tối giản chuẩn `MENU_PANEL_STYLE` (bỏ khung viền đậm bao từng item); `DagEdgeCaseLensBar` giữ **1 hàng duy nhất** bằng `ResizeObserver` khi cột DAG hẹp (`< 480px`), gộp chi tiết `E1..E6` vào tooltip của `Hiện ngoại lệ (N)`.
    - `DagRadarMinimap` phân loại màu node nghiêm ngặt theo `DESIGN.md` §3.2 (tuyệt đối không dùng màu tím): `Màn hình chính` (`var(--human-accent)`), `Hộp thoại / Điều kiện` (`var(--text-secondary)` trung tính), `Nhánh ngoại lệ` (`var(--state-warning)`), `Chưa lưu (Nháp)` (nét đứt `var(--agent-accent)`), `Đang chọn` (`var(--action-primary)`), kèm nút chú giải `minimap-legend-trigger` (hover/click).
+
+## 21. Change History
+
+| Date | Version | Description | Author |
+| :--- | :--- | :--- | :--- |
+| 2026-12-17 | 5.13.1 | Cập nhật `SessionOverviewPanel` / `SessionOverviewDetailPane` (§18.3) với `spec-synthesized-preview-banner` (`revision === 0`) + nút 1 chạm `Lưu bản v1` (`9/9` locales), khóa gửi trùng đồng bộ, Tier-2 OCC reload hydration và bảo toàn dirty draft trước sự kiện nền `SPECS_UPDATED` (`cowok:specs-updated`). | SSOT Sync (`0fdf21c`) |
+| 2026-12-17 | 5.13.2 | Cập nhật §18.3 cho Option A merge (`DATA_CONTRACT.md` thêm pill thứ 3 `TypeScript Draft` / `Bản nháp TypeScript`, gỡ hàng `Step 6` rời), cô lập `isProcessing` theo phiên chat, portal auto-fallback + guard lệch switcher và HTML preview cô lập theo phiên. | Option A SSOT Sync |
+| 2026-12-17 | 5.13.3 | Hoàn thiện UX Canvas & Chat: thumbnail xem trước ảnh khi dán/gửi trong `ChatComposerControls` & `HumanAttachmentStrip`, thu gọn nhanh `ChatBookmarkDock` (`900ms`), pill node bấm nhảy trực tiếp DAG + HTML trong `ChatMessageProse`, vá lỗi `NaN` ở `dag-edge-path.ts`, định tuyến cục bộ cùng hàng + focus 1-hop trên `DagSvgEdges`, luôn hiển thị `DagPortalSwitcherBar` khi có >= 1 portal, kích hoạt đồng bộ `sketch-paper` ngay khi nạp HTML sandbox và hỗ trợ chụm 2 ngón trackpad zoom trực tiếp bên trong iframe xem trước (`PREVIEW_ZOOM_GESTURE`). | Live UX Polish |
 
 
 

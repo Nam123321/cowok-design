@@ -3,6 +3,7 @@
 import { z } from "zod";
 
 const MAX_VERSION_LEN = 64;
+const MAX_TENANT_ID_LEN = 96;
 const MAX_REASON_LEN = 320;
 const MIN_REGRESSION_THRESHOLD = 0.001;
 const DEFAULT_REGRESSION_THRESHOLD = 0.05;
@@ -108,6 +109,7 @@ export type SuperadminHarnessDiagnosticsResponse = z.infer<typeof SuperadminHarn
 
 export const UpsertEvalCanaryRequestSchema = z.object({
   experimentKey: z.string().regex(CanaryExperimentKeyRegex),
+  tenantId: z.string().trim().min(1).max(MAX_TENANT_ID_LEN).optional(),
   treatmentVersion: z.string().trim().min(1).max(MAX_VERSION_LEN),
   controlVersion: z.string().trim().min(1).max(MAX_VERSION_LEN),
   canaryPercent: z.number().int().min(0).max(MAX_PCT),
@@ -122,6 +124,11 @@ export const EvaluateEvalCanaryRequestSchema = z.object({
   treatmentDriftRate: z.number().min(0).max(1).optional(),
   controlDriftRate: z.number().min(0).max(1).optional().default(0),
   regressionThreshold: z.number().min(MIN_REGRESSION_THRESHOLD).max(1).optional().default(DEFAULT_REGRESSION_THRESHOLD),
+  treatmentCacheHitRatio: z.number().min(0).max(1).optional(),
+  controlCacheHitRatio: z.number().min(0).max(1).optional(),
+  treatmentQcRetryRate: z.number().min(0).max(1).optional(),
+  controlQcRetryRate: z.number().min(0).max(1).optional(),
+  qcRetryRegressionThreshold: z.number().min(MIN_REGRESSION_THRESHOLD).max(1).optional(),
   reason: z.string().trim().max(MAX_REASON_LEN).optional(),
 });
 export type EvaluateEvalCanaryRequest = z.input<typeof EvaluateEvalCanaryRequestSchema>;

@@ -29,14 +29,15 @@ pub use adapters::{
 };
 pub use byok_gateway::{
     build_gemini_cached_content_create_payload, build_provider_wire_payload,
-    build_provider_wire_payload_with_effort, canonical_provider_id, default_model_for_provider,
-    extract_cache_telemetry_from_provider_json, format_openai_prompt_cache_key,
+    build_provider_wire_payload_with_context, build_provider_wire_payload_with_effort,
+    canonical_provider_id, default_model_for_provider, extract_cache_telemetry_from_provider_json,
+    format_openai_prompt_cache_key, format_openai_prompt_cache_key_scoped,
     normalize_upstream_model_id, resolve_and_pin_provider_endpoint, resolve_default_model_id,
     resolve_gemini_cached_contents_endpoint, shared_gemini_cache_registry, AccountSwitchPolicy,
-    ByokCredential, ByokExecutionResult, ByokGatewayRouter, CooldownTracker,
+    ByokCredential, ByokExecutionResult, ByokGatewayRouter, ByokWireContext, CooldownTracker,
     GeminiCacheHandleRegistry, GeminiCachedContentCreateRequest, GeminiCachedContentHandle,
-    PromptCacheHints, PromptCacheTelemetry, ProviderCooldownDto, CANONICAL_BYOK_PROVIDERS,
-    DEFAULT_GEMINI_CACHE_TTL_SECS, PROHIBITED_LOCAL_PORTS,
+    PromptCacheHints, PromptCacheTelemetry, ProviderCooldownDto, VisionMediaPart, WireTurnMessage,
+    CANONICAL_BYOK_PROVIDERS, DEFAULT_GEMINI_CACHE_TTL_SECS, PROHIBITED_LOCAL_PORTS,
 };
 pub use byos_profiles::{
     canonical_byos_flagship_provider_id, default_isolation_mode_for_provider,

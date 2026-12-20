@@ -14,7 +14,6 @@ import {
 import type { useBrandStudioController } from "./useBrandStudioController";
 import { SpecHierarchyTree } from "./SpecHierarchyTree";
 
-type DrawerTab = "specs" | "fe-contract";
 type Controller = ReturnType<typeof useBrandStudioController>;
 
 const DRAWER_Z = 56;
@@ -118,7 +117,7 @@ const FeContractActionsRow: React.FC<{
   );
 };
 
-const FeDataContractTabView: React.FC<{
+export const FeDataContractTabView: React.FC<{
   draft: FeDataContractDraft | null;
   draftTsSource: string;
   diskPath: string;
@@ -164,38 +163,13 @@ const DrawerHeader: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
         <BrandIcon name="file-text" size={ICON_SM} strokeWidth={STROKE_MONO} color="var(--action-primary)" />
         <strong style={{ fontSize: "13.5px", color: "var(--text-primary)" }}>
-          {t("brandStudio.hiddenSpecsTitleFinal", "Bước 6 (Cuối) · Đặc tả 01..09 & Hợp đồng FE")}
+          {t("brandStudio.hiddenSpecsTitleFinal", "Đặc tả 01..09 & Hợp đồng FE")}
         </strong>
       </div>
       <button type="button" aria-label={t("common.close", "Đóng")} data-testid="close-hidden-spec-drawer-btn" onClick={onClose} style={{ height: "28px", width: "28px", display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", color: "var(--text-secondary)", cursor: "pointer" }}>
         <BrandIcon name="x" size={ICON_SM} strokeWidth={STROKE_MONO} />
       </button>
     </header>
-  );
-};
-
-const DrawerTabs: React.FC<{ activeTab: DrawerTab; onChange: (t: DrawerTab) => void }> = ({ activeTab, onChange }) => {
-  const { t } = useTranslation();
-  const tabBtnStyle = (selected: boolean): React.CSSProperties => ({
-    height: "26px",
-    padding: "0 10px",
-    borderRadius: "var(--radius-pill)",
-    border: selected ? "1px solid var(--action-primary)" : "1px solid var(--border-default)",
-    backgroundColor: "var(--bg-surface)",
-    color: selected ? "var(--action-primary)" : "var(--text-secondary)",
-    fontSize: "11.5px",
-    fontWeight: FONT_WEIGHT_SEMIBOLD,
-    cursor: "pointer",
-  });
-  return (
-    <div role="tablist" style={{ display: "flex", gap: "6px", padding: "8px 14px", borderBottom: "1px solid var(--border-default)" }}>
-      <button type="button" role="tab" aria-selected={activeTab === "specs"} data-testid="drawer-tab-specs" onClick={() => onChange("specs")} style={tabBtnStyle(activeTab === "specs")}>
-        {t("brandStudio.tabSpecs0109", "Đặc tả 01..09")}
-      </button>
-      <button type="button" role="tab" aria-selected={activeTab === "fe-contract"} data-testid="drawer-tab-fe-contract" onClick={() => onChange("fe-contract")} style={tabBtnStyle(activeTab === "fe-contract")}>
-        {t("brandStudio.tabFeContractFinal", "Bước 6 · Hợp đồng dữ liệu FE")}
-      </button>
-    </div>
   );
 };
 
@@ -244,7 +218,7 @@ const PROVENANCE_BADGE_MAP: Readonly<Record<NonNullable<FriendlySpecLine["proven
   MISSING: { key: "specQc.provenanceMissing", fb: "Còn thiếu", color: "var(--state-warning)", bg: "var(--state-warning-soft)" },
 };
 
-const FriendlySpecReader: React.FC<{
+export const FriendlySpecReader: React.FC<{
   markdown: string;
   specTitle: string;
   onSwitchToEdit: () => void;
@@ -291,13 +265,25 @@ const FriendlySpecReader: React.FC<{
 const HiddenSpecsEditorPane: React.FC<{
   projectId?: string;
   hiddenSpec: Controller["hiddenSpec"];
+  feContract: Controller["feContract"];
+  feContractTs: Controller["feContractTs"];
+  feContractDiskPath: Controller["feContractDiskPath"];
+  onOpenSpecsFolder: Controller["openSpecsFolder"];
   onCloseDrawer: () => void;
-}> = ({ projectId, hiddenSpec, onCloseDrawer }) => {
+}> = ({ projectId, hiddenSpec, feContract, feContractTs, feContractDiskPath, onOpenSpecsFolder, onCloseDrawer }) => {
   const { t, locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
-  const [viewMode, setViewMode] = useState<"friendly" | "markdown">("friendly");
+  const [viewMode, setViewMode] = useState<"friendly" | "markdown" | "fe-contract">("friendly");
   const activeDoc = hiddenSpec.specs.find((s) => s.specKey === hiddenSpec.selectedSpecKey);
   const activeRev = hiddenSpec.selectedTier2?.revision ?? activeDoc?.revision ?? 0;
+  const activeSpecKey = hiddenSpec.selectedTier2?.specKey ?? hiddenSpec.selectedSpecKey;
+  const isDataContract = normalizeTwoTierSpecKey(activeSpecKey).canonicalKey === "DATA_CONTRACT";
+
+  useEffect(() => {
+    if (!isDataContract && viewMode === "fe-contract") {
+      setViewMode("friendly");
+    }
+  }, [isDataContract, viewMode]);
   const activeStatus = classifyLivingSpecStatus({
     revision: activeRev,
     contentMarkdown: hiddenSpec.draftMarkdown,
@@ -380,13 +366,18 @@ const HiddenSpecsEditorPane: React.FC<{
         </div>
       )}
       <div data-testid="hidden-spec-view-toggle" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", flexWrap: "wrap" }}>
-        <div role="group" style={{ display: "inline-flex", gap: "4px" }}>
+        <div role="group" style={{ display: "inline-flex", gap: "4px", flexWrap: "wrap" }}>
           <button type="button" data-testid="hidden-spec-mode-friendly" aria-pressed={viewMode === "friendly"} onClick={() => setViewMode("friendly")} style={modeBtn(viewMode === "friendly")}>
             {t("brandStudio.viewModeFriendly", "Xem dễ đọc")}
           </button>
           <button type="button" data-testid="hidden-spec-mode-markdown" aria-pressed={viewMode === "markdown"} onClick={() => setViewMode("markdown")} style={modeBtn(viewMode === "markdown")}>
             {t("brandStudio.viewModeMarkdown", "Sửa Markdown")}
           </button>
+          {isDataContract && (
+            <button type="button" data-testid="overview-detail-mode-fe-contract" aria-pressed={viewMode === "fe-contract"} onClick={() => setViewMode("fe-contract")} style={modeBtn(viewMode === "fe-contract")}>
+              {t("brandStudio.viewModeTsDraft", "Bản nháp TypeScript")}
+            </button>
+          )}
         </div>
         <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
           <span style={{ fontSize: "10.5px", color: statusMeta.color, fontWeight: FONT_WEIGHT_SEMIBOLD }}>
@@ -424,6 +415,13 @@ const HiddenSpecsEditorPane: React.FC<{
       )}
       {viewMode === "friendly" ? (
         <FriendlySpecReader markdown={hiddenSpec.draftMarkdown} specTitle={hiddenSpec.selectedTier2?.specKey ?? activeDoc?.title ?? hiddenSpec.selectedSpecKey} onSwitchToEdit={() => setViewMode("markdown")} />
+      ) : viewMode === "fe-contract" && isDataContract ? (
+        <FeDataContractTabView
+          draft={feContract}
+          draftTsSource={feContractTs}
+          diskPath={feContractDiskPath}
+          onOpenFolder={onOpenSpecsFolder}
+        />
       ) : (
         <>
           <textarea data-testid="hidden-spec-markdown-editor" value={hiddenSpec.draftMarkdown} onChange={(e) => hiddenSpec.setDraftMarkdown(e.target.value)} rows={EDITOR_ROWS} style={{ width: "100%", flex: 1, minHeight: "280px", padding: "10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-canvas)", color: "var(--text-primary)", fontFamily: "var(--font-mono, monospace)", fontSize: "12px", boxSizing: "border-box" }} />
@@ -440,7 +438,6 @@ const HiddenSpecsEditorPane: React.FC<{
 
 export const HiddenSpecDrawer: React.FC<HiddenSpecDrawerProps> = ({ controller }) => {
   const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useState<DrawerTab>("specs");
 
   useEffect(() => {
     if (!controller.isHiddenSpecOpen) return;
@@ -456,22 +453,16 @@ export const HiddenSpecDrawer: React.FC<HiddenSpecDrawerProps> = ({ controller }
   return (
     <aside role="dialog" aria-label={t("brandStudio.hiddenSpecsTitle", "Đặc tả ẩn 01..09")} data-testid="hidden-spec-drawer" style={{ position: "fixed", top: 0, right: 0, bottom: 0, width: "min(480px, 100vw)", zIndex: DRAWER_Z, backgroundColor: "var(--bg-surface)", borderLeft: "1px solid var(--border-default)", boxShadow: "var(--shadow-lg)", display: "flex", flexDirection: "column" }}>
       <DrawerHeader onClose={controller.closeHiddenSpec} />
-      <DrawerTabs activeTab={activeTab} onChange={setActiveTab} />
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "14px", display: "flex", flexDirection: "column", gap: "10px" }}>
-        {activeTab === "specs" ? (
-          <HiddenSpecsEditorPane
-            projectId={controller.projectId}
-            hiddenSpec={controller.hiddenSpec}
-            onCloseDrawer={controller.closeHiddenSpec}
-          />
-        ) : (
-          <FeDataContractTabView
-            draft={controller.feContract}
-            draftTsSource={controller.feContractTs}
-            diskPath={controller.feContractDiskPath}
-            onOpenFolder={controller.openSpecsFolder}
-          />
-        )}
+        <HiddenSpecsEditorPane
+          projectId={controller.projectId}
+          hiddenSpec={controller.hiddenSpec}
+          feContract={controller.feContract}
+          feContractTs={controller.feContractTs}
+          feContractDiskPath={controller.feContractDiskPath}
+          onOpenSpecsFolder={controller.openSpecsFolder}
+          onCloseDrawer={controller.closeHiddenSpec}
+        />
       </div>
     </aside>
   );

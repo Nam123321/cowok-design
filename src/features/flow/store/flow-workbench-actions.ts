@@ -22,6 +22,9 @@ export function createCoordinateSyncTarget(
     get projectId() {
       return stateRef().projectId;
     },
+    get sessionId() {
+      return stateRef().sessionId;
+    },
     get activePortalKey() {
       return stateRef().activePortalKey;
     },
@@ -40,7 +43,7 @@ export function createCoordinateSyncTarget(
       const initial = stateRef();
       const targetPortal = (initial.activePortalKey || "default").trim();
       if (targetPortal === "all" || !initial.projectId) return;
-      const snap = await apiFlowWorkbench.getSnapshot(initial.projectId, targetPortal);
+      const snap = await apiFlowWorkbench.getSnapshot(initial.projectId, targetPortal, initial.sessionId);
       const latest = stateRef();
       if ((latest.activePortalKey || "default").trim() !== targetPortal) return;
       const serverSnap = snapshotDtoToStructural(snap);
@@ -159,7 +162,7 @@ export function applyDiscardDraft(state: FlowWorkbenchState): void {
   state.undoStack = [];
   state.redoStack = [];
   state.lastCoalescedNoteNodeId = null;
-  clearSessionDraft(state.projectId, state.activePortalKey || "default");
+  clearSessionDraft(state.projectId, state.activePortalKey || "default", state.sessionId);
 }
 
 export function applyHydrateLocal(
@@ -190,7 +193,7 @@ export function applyHydrateFromSnapshotDto(
   const prevPortal = state.activePortalKey || "default";
   const prevSelectedId = state.selectedNodeId;
   const targetPortal = dto.portalKey || "default";
-  const saved = restoreSessionDraft && targetPortal !== "all" ? loadSessionDraft(state.projectId, targetPortal) : null;
+  const saved = restoreSessionDraft && targetPortal !== "all" ? loadSessionDraft(state.projectId, targetPortal, state.sessionId) : null;
   const shouldRestoreDraft = Boolean(saved && saved.baseSnapshot.graphVersion === dto.graphVersion);
   const serverSnap = snapshotDtoToStructural(dto);
   applyServerSnapshotToState(state, serverSnap, { preserveSessionDraft: shouldRestoreDraft });
@@ -203,7 +206,7 @@ export function applyHydrateFromSnapshotDto(
     state.ephemeralDraftNodeIds = saved.nodes.filter((n) => !baseIds.has(n.id)).map((n) => n.id);
     state.isDraftDirty = true;
   } else if (saved) {
-    clearSessionDraft(state.projectId, targetPortal);
+    clearSessionDraft(state.projectId, targetPortal, state.sessionId);
   }
   if (prevPortal === targetPortal && prevSelectedId && state.nodes.some((n) => n.id === prevSelectedId)) {
     state.selectedNodeId = prevSelectedId;

@@ -1,13 +1,12 @@
 // @story 04.1, 04.3, 04.5
 // @implements AC-03 (3-Way Contextual Feedback & Attachment Tray)
 import { useState, useCallback, useEffect } from "react";
+import { formatShortInlineQuoteToken } from "../../../components/workbench/composer-list-helper";
 import { StructuredCommentEnvelopeSchema } from "../../../lib/validations/element-comment";
 import { MIN_SELECTION_LENGTH } from "../constants";
 
 import { DEFAULT_FLOW_PROJECT_ID } from "../constants";
 
-const MAX_QUOTE_LEN = 90;
-const QUOTE_SLICE_LEN = 87;
 const MAX_COMMENT_CHIP_LEN = 42;
 const COMMENT_CHIP_SLICE_LEN = 39;
 const TOOLTIP_RIGHT_MARGIN = 140;
@@ -67,10 +66,42 @@ function doesProjectScopeMatch(envProjectId?: string, activeProjectId?: string):
   return envProjectId === activeProjectId;
 }
 
-export function useWorkbenchAttachments(projectId?: string) {
-  const [attachmentChips, setAttachmentChips] = useState<string[]>([]);
-  const [attachmentSnippets, setAttachmentSnippets] = useState<Record<string, string>>({});
+const EMPTY_CHIPS: string[] = [];
+const EMPTY_SNIPPETS: Record<string, string> = {};
+
+export function useWorkbenchAttachments(projectId?: string, sessionId?: string) {
+  const scopeKey = `${projectId ?? "standalone"}::${sessionId ?? "default"}`;
+  const [chipsByScope, setChipsByScope] = useState<Record<string, string[]>>({});
+  const [snippetsByScope, setSnippetsByScope] = useState<Record<string, Record<string, string>>>({});
   const [quoteTooltip, setQuoteTooltip] = useState<QuoteTooltipState | null>(null);
+  const attachmentChips = chipsByScope[scopeKey] ?? EMPTY_CHIPS;
+  const attachmentSnippets = snippetsByScope[scopeKey] ?? EMPTY_SNIPPETS;
+
+  useEffect(() => {
+    setQuoteTooltip(null);
+  }, [scopeKey]);
+
+  const setAttachmentChips = useCallback(
+    (updater: React.SetStateAction<string[]>) => {
+      setChipsByScope((prev) => {
+        const cur = prev[scopeKey] ?? EMPTY_CHIPS;
+        const nextVal = typeof updater === "function" ? updater(cur) : updater;
+        return { ...prev, [scopeKey]: nextVal };
+      });
+    },
+    [scopeKey]
+  );
+
+  const setAttachmentSnippets = useCallback(
+    (updater: React.SetStateAction<Record<string, string>>) => {
+      setSnippetsByScope((prev) => {
+        const cur = prev[scopeKey] ?? EMPTY_SNIPPETS;
+        const nextVal = typeof updater === "function" ? updater(cur) : updater;
+        return { ...prev, [scopeKey]: nextVal };
+      });
+    },
+    [scopeKey]
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -108,14 +139,14 @@ export function useWorkbenchAttachments(projectId?: string) {
     };
     window.addEventListener("cowok:structured-comment", onStructuredComment);
     return () => window.removeEventListener("cowok:structured-comment", onStructuredComment);
-  }, [projectId]);
+  }, [projectId, setAttachmentChips, setAttachmentSnippets]);
 
   const handleCommentOnNode = useCallback((nodeKeyOrChip: string) => {
     const trimmed = nodeKeyOrChip.trim();
     if (!trimmed) return;
     const chip = trimmed.startsWith("@[") || trimmed.startsWith("[") ? trimmed : `[Node ${trimmed}]`;
     setAttachmentChips((prev) => (prev.includes(chip) ? prev : [...prev, chip]));
-  }, []);
+  }, [setAttachmentChips]);
 
   const handleRemoveAttachmentChip = useCallback((chip: string) => {
     setAttachmentChips((prev) => prev.filter((c) => c !== chip));
@@ -125,16 +156,24 @@ export function useWorkbenchAttachments(projectId?: string) {
       delete next[chip];
       return next;
     });
-  }, []);
+  }, [setAttachmentChips, setAttachmentSnippets]);
 
   const handleAddQuoteChip = useCallback((rawText: string) => {
     const trimmed = rawText.trim();
     if (!trimmed) return;
-    const truncated = trimmed.length > MAX_QUOTE_LEN ? `${trimmed.slice(0, QUOTE_SLICE_LEN)}...` : trimmed;
-    const chip = `@[Quote: "${truncated}"]`;
-    setAttachmentChips((prev) => (prev.includes(chip) ? prev : [...prev, chip]));
+    const shortToken = formatShortInlineQuoteToken(trimmed);
+    if (!shortToken) return;
+    setAttachmentSnippets((prev) => ({ ...prev, [shortToken]: trimmed }));
     setQuoteTooltip(null);
-  }, []);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("cowok:ensure-chat-open"));
+      window.dispatchEvent(
+        new CustomEvent("cowok:insert-composer-token", {
+          detail: { token: shortToken, fullText: trimmed, kind: "quote" },
+        })
+      );
+    }
+  }, [setAttachmentSnippets]);
 
   const handleAddFileChips = useCallback((fileNames: string[], snippetsByName?: Record<string, string>) => {
     const cleanNames = fileNames.map((n) => n.trim()).filter(Boolean);
@@ -157,7 +196,7 @@ export function useWorkbenchAttachments(projectId?: string) {
         return next;
       });
     }
-  }, []);
+  }, [setAttachmentChips, setAttachmentSnippets]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -179,7 +218,7 @@ export function useWorkbenchAttachments(projectId?: string) {
   const handleClearAttachments = useCallback(() => {
     setAttachmentChips([]);
     setAttachmentSnippets({});
-  }, []);
+  }, [setAttachmentChips, setAttachmentSnippets]);
 
   const handleDismissQuote = useCallback(() => setQuoteTooltip(null), []);
   useWindowQuoteListener(setQuoteTooltip);

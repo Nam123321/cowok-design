@@ -113,6 +113,26 @@ function buildLifecycleBoxes(
   ];
 }
 
+function buildTtftBox(
+  ttft: SuperAdminExecutiveAnalytics["activitySummary"]["ttftPercentiles"],
+  t: TranslateFn,
+  formatNumber: FormatNumFn
+): KpiBox {
+  const sampleCount = ttft?.sampleCount ?? 0;
+  const value =
+    ttft && sampleCount > 0
+      ? `${formatNumber(ttft.p50Ms)} / ${formatNumber(ttft.p95Ms)} / ${formatNumber(ttft.p99Ms)} ms`
+      : "—";
+  return {
+    id: "ttft-percentiles",
+    testId: "exec-kpi-ttft-percentiles",
+    label: t("superadmin.executive.kpiTtftPercentiles", "TTFT (p50 / p95 / p99)"),
+    value,
+    accent: "var(--state-info, var(--action-primary))",
+    sublabel: `${formatNumber(sampleCount)} ${t("superadmin.executive.ttftSamplesLabel", "histogram samples")}`,
+  };
+}
+
 function buildActivityBoxes(
   activity: SuperAdminExecutiveAnalytics["activitySummary"] | undefined,
   t: TranslateFn,
@@ -159,6 +179,7 @@ function buildActivityBoxes(
       accent: errorPct > ERROR_RATE_DANGER_THRESHOLD ? "var(--state-danger)" : "var(--text-primary)",
       sublabel: t("superadmin.executive.sloMonitor", "Window 95th percentile"),
     },
+    buildTtftBox(activity?.ttftPercentiles, t, formatNumber),
   ];
 }
 
@@ -253,13 +274,16 @@ const WindowFilterPills: React.FC<{
 const ExecutiveControlBar: React.FC<{
   kAnonMin: number;
   suppressedCount: number;
+  kViolationCount: number;
+  h24Suppressed: boolean;
   windowRange: ExecutiveWindow;
   loading: boolean;
   onWindowChange: (nextWindow: ExecutiveWindow) => void;
   onRefresh: () => void;
-}> = ({ kAnonMin, suppressedCount, windowRange, loading, onWindowChange, onRefresh }) => {
+}> = ({ kAnonMin, suppressedCount, kViolationCount, h24Suppressed, windowRange, loading, onWindowChange, onRefresh }) => {
   const { t, locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
+  const hasViolation = kViolationCount > 0;
   return (
     <div data-testid="executive-privacy-banner" data-pattern="AdvancedFilterBar-5.22" style={{ ...CARD_STYLE, flexDirection: "row", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", padding: "12px 16px" }}>
       <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
@@ -267,6 +291,14 @@ const ExecutiveControlBar: React.FC<{
         <span style={{ padding: "3px 9px", borderRadius: "999px", backgroundColor: "var(--state-success-soft)", color: "var(--state-success)", fontSize: "11.5px", fontWeight: FONT_WEIGHT_BOLD }}>
           {`${t("superadmin.executive.zeroPiiKPrefix", "Zero-PII · k ≥")} ${formatNumber(kAnonMin)}`}
         </span>
+        <span data-testid="executive-k-violations-badge" style={{ padding: "3px 9px", borderRadius: "999px", backgroundColor: hasViolation ? "var(--state-danger-soft)" : "var(--state-success-soft)", color: hasViolation ? "var(--state-danger)" : "var(--state-success)", fontSize: "11.5px", fontWeight: FONT_WEIGHT_BOLD, fontVariantNumeric: "tabular-nums" }}>
+          {`${t("superadmin.executive.kViolationsLabel", "k-Violations")}: ${formatNumber(kViolationCount)}`}
+        </span>
+        {h24Suppressed && (
+          <span data-testid="executive-h24-suppressed-badge" style={{ padding: "3px 9px", borderRadius: "999px", backgroundColor: "var(--state-warning-soft)", color: "var(--state-warning)", fontSize: "11.5px", fontWeight: FONT_WEIGHT_BOLD }}>
+            {t("superadmin.executive.h24ShieldActive", "H24 / <k=5 Privacy Shield Active")}
+          </span>
+        )}
         <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>
           {t("superadmin.executive.suppressedLabel", "Suppressed (<k=5)")}:{" "}
           <strong style={{ color: "var(--text-primary)", fontVariantNumeric: "tabular-nums" }}>{formatNumber(suppressedCount)}</strong>
@@ -295,12 +327,16 @@ export const ExecutiveOverviewTab: React.FC<ExecutiveOverviewTabProps> = ({
   const lifecycleBoxes = buildLifecycleBoxes(analytics?.userLifecycle, t, formatNumber);
   const activityBoxes = buildActivityBoxes(analytics?.activitySummary, t, formatNumber);
   const defaultGranularity = windowRange === "24h" ? "hour" : "day";
+  const kViolationCount =
+    analytics?.kAnonymityViolationCount ?? analytics?.userLifecycle?.kAnonymityViolationCount ?? 0;
 
   return (
     <section data-ff-id="superadmin-executive-overview-panel" data-testid="superadmin-panel-executive-overview" style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
       <ExecutiveControlBar
         kAnonMin={analytics?.kAnonymityMin ?? DEFAULT_K_ANON}
         suppressedCount={analytics?.suppressedBelowKCount ?? 0}
+        kViolationCount={kViolationCount}
+        h24Suppressed={Boolean(analytics?.userLifecycle?.suppressed)}
         windowRange={windowRange}
         loading={loading}
         onWindowChange={onWindowChange}

@@ -228,6 +228,7 @@ export const FlowSubstatesQuerySchema = z
   .object({
     projectId: z.string().trim().min(1).max(MAX_PROJECT_ID_LEN),
     portalKey: z.string().trim().min(1).max(MAX_PORTAL_KEY_LEN).optional(),
+    sessionId: z.string().trim().min(1).max(MAX_PROJECT_ID_LEN).optional(),
     flowTier: FlowTierSchema.optional(),
   })
   .strict();

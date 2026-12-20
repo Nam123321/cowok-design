@@ -19,8 +19,10 @@ use crate::mutations::{
     apply_node_patch_in_tx, batch_positions_in_tx, delete_node_in_tx, insert_node_in_tx,
 };
 use crate::queries::{
-    ensure_project_and_graph_for_portal, list_project_portals_in_tx, load_node_graph_id_in_tx,
-    load_snapshot_for_portal_in_tx, load_transition_graph_id_in_tx,
+    ensure_project_and_graph, ensure_project_and_graph_for_portal_in_session,
+    list_project_portals_for_session_in_tx, load_node_graph_id_in_tx,
+    load_snapshot_for_portal_in_session_in_tx, load_transition_graph_id_in_tx,
+    resolve_effective_session_scope_in_tx,
 };
 
 const DRAFT_TTL_MS: i64 = 24 * 60 * 60 * 1_000;
@@ -136,11 +138,20 @@ pub(crate) fn deploy_draft_in_tx(
         ));
     }
 
+    let _proj_check = ensure_project_and_graph(tx, tenant_id, project_id, false)?;
+    let effective_sid = resolve_effective_session_scope_in_tx(
+        tx,
+        tenant_id,
+        project_id,
+        input.session_id.as_deref(),
+    )?;
+    let sid_opt = (!effective_sid.is_empty()).then_some(effective_sid.as_str());
     let explicit_portal = validate_write_portal_key(input.portal_key.as_deref())?;
     let target_portal = match explicit_portal {
         Some(pk) => pk,
         None => {
-            let portals = list_project_portals_in_tx(tx, tenant_id, project_id)?;
+            let portals =
+                list_project_portals_for_session_in_tx(tx, tenant_id, project_id, sid_opt)?;
             if portals.len() > 1 {
                 return Err(FlowServiceError::new(
                     400,
@@ -156,10 +167,11 @@ pub(crate) fn deploy_draft_in_tx(
         }
     };
     let allow_create = target_portal == "default";
-    let hdr = ensure_project_and_graph_for_portal(
+    let hdr = ensure_project_and_graph_for_portal_in_session(
         tx,
         tenant_id,
         project_id,
+        sid_opt,
         &target_portal,
         None,
         allow_create,
@@ -239,6 +251,7 @@ pub(crate) fn deploy_draft_in_tx(
         tenant_id,
         project_id,
         &hdr.id,
+        sid_opt,
         &target_portal,
         input,
         now_ms,
@@ -259,8 +272,14 @@ pub(crate) fn deploy_draft_in_tx(
         FlowServiceError::from_harness(map_sqlite_error(e, "commit_draft_graph_version"))
     })?;
 
-    let snapshot =
-        load_snapshot_for_portal_in_tx(tx, tenant_id, project_id, Some(&target_portal), false)?;
+    let snapshot = load_snapshot_for_portal_in_session_in_tx(
+        tx,
+        tenant_id,
+        project_id,
+        sid_opt,
+        Some(&target_portal),
+        false,
+    )?;
     let resp_json = serde_json::to_string(&snapshot).map_err(|e| {
         FlowServiceError::new(
             500,
@@ -289,11 +308,13 @@ pub(crate) fn deploy_draft_in_tx(
     Ok(snapshot)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_draft_operations(
     tx: &Transaction<'_>,
     tenant_id: &str,
     project_id: &str,
     graph_id: &str,
+    session_id: Option<&str>,
     target_portal: &str,
     input: &DeployFlowDraftInput,
     now_ms: i64,
@@ -380,6 +401,7 @@ fn apply_draft_operations(
             tx,
             tenant_id,
             project_id,
+            session_id,
             Some(target_portal),
             &input.updated_node_positions,
             false,
@@ -389,6 +411,9 @@ fn apply_draft_operations(
         let mut ct_clone = ct.clone();
         if ct_clone.portal_key.is_none() {
             ct_clone.portal_key = Some(target_portal.to_string());
+        }
+        if ct_clone.session_id.is_none() {
+            ct_clone.session_id = session_id.map(str::to_string);
         }
         if ct_clone.allow_confirmed_loopback.is_none() {
             ct_clone.allow_confirmed_loopback = input.allow_confirmed_loopback;

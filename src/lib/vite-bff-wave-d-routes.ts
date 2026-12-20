@@ -65,6 +65,28 @@ async function parseOptionalJsonBody(
   }
 }
 
+type WaveDPayloadResult =
+  | { ok: true; body?: unknown; rawBodyBytes?: Uint8Array; contentType?: string }
+  | { ok: false; response: Response };
+
+async function readWaveDRequestPayload(
+  req: Request,
+  allowRawMultipart: boolean,
+  isReadMethod: boolean
+): Promise<WaveDPayloadResult> {
+  const reqContentType = req.headers.get("content-type") || "";
+  const isMultipart =
+    allowRawMultipart &&
+    !isReadMethod &&
+    reqContentType.toLowerCase().startsWith("multipart/form-data");
+  if (isMultipart) {
+    return { ok: true, rawBodyBytes: new Uint8Array(await req.arrayBuffer()), contentType: reqContentType };
+  }
+  const parsed = await parseOptionalJsonBody(req);
+  if (!parsed.ok) return parsed;
+  return { ok: true, body: parsed.body };
+}
+
 function forwardWaveD(method: string, daemonPath: string, opts?: boolean | WaveDRouteOptions): RouteFn {
   const {
     forwardAdminHeaders = false,
@@ -76,33 +98,17 @@ function forwardWaveD(method: string, daemonPath: string, opts?: boolean | WaveD
   return guardedRoute(
     async (req, ctx) => {
       const url = new URL(req.url || "/", "http://127.0.0.1");
-      const reqContentType = req.headers.get("content-type") || "";
-      const isMultipart =
-        allowRawMultipart &&
-        !isReadMethod &&
-        reqContentType.toLowerCase().startsWith("multipart/form-data");
-      let body: unknown;
-      let rawBodyBytes: Uint8Array | undefined;
-      let contentType: string | undefined;
-      if (isMultipart) {
-        rawBodyBytes = new Uint8Array(await req.arrayBuffer());
-        contentType = reqContentType;
-      } else {
-        const parsed = await parseOptionalJsonBody(req);
-        if (!parsed.ok) return parsed.response;
-        body = parsed.body;
-      }
+      const payload = await readWaveDRequestPayload(req, allowRawMultipart, isReadMethod);
+      if (!payload.ok) return payload.response;
       return forwardToDaemonFlow({
         method: req.method,
         daemonPath,
         rawQuery: url.search.replace(/^\?/, ""),
-        body,
-        rawBodyBytes,
-        contentType,
+        body: payload.body,
+        rawBodyBytes: payload.rawBodyBytes,
+        contentType: payload.contentType,
         inboundHeaders: req.headers,
-        extraHeaders: forwardAdminHeaders
-          ? extractAdminAuthHeaders(req.headers, allowPptxQaOverride)
-          : undefined,
+        extraHeaders: forwardAdminHeaders ? extractAdminAuthHeaders(req.headers, allowPptxQaOverride) : undefined,
         principal: {
           tenantId: ctx.tenantId || "local-default",
           userId: ctx.userId || "local-operator",
@@ -115,11 +121,7 @@ function forwardWaveD(method: string, daemonPath: string, opts?: boolean | WaveD
         signal: req.signal,
       });
     },
-    {
-      authMode: "strict-loopback",
-      roles: isReadMethod ? READ_ROLES : MUTATION_ROLES,
-      requireHumanAction,
-    }
+    { authMode: "strict-loopback", roles: isReadMethod ? READ_ROLES : MUTATION_ROLES, requireHumanAction }
   );
 }
 
@@ -499,5 +501,22 @@ export const WAVE_D_ROUTES: RouteEntry[] = [
     "POST",
     /^\/api\/(?:v1\/)?design-systems\/([^/]+)\/audit$/,
     (m) => `/api/v1/design-systems/${safeEncodeSegment(m[1])}/audit`
+  ),
+
+  // Story 18.4 — Tenant Advanced KV-Cache HUD, Cache-Miss Inspector & Counterfactual USD FinOps
+  entryDynamic(
+    "GET",
+    /^\/api\/(?:v1\/)?harness\/session-metrics\/([^/]+)$/,
+    (m) => `/api/v1/harness/session-metrics/${safeEncodeSegment(m[1])}`
+  ),
+  entryDynamic(
+    "GET",
+    /^\/api\/(?:v1\/)?harness\/cache-miss-inspector\/([^/]+)$/,
+    (m) => `/api/v1/harness/cache-miss-inspector/${safeEncodeSegment(m[1])}`
+  ),
+  entry(
+    "GET",
+    /^\/api\/(?:v1\/)?harness\/finops-counterfactual$/,
+    "/api/v1/harness/finops-counterfactual"
   ),
 ];

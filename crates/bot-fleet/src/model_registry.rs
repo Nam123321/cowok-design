@@ -347,7 +347,7 @@ const DEFAULT_MODEL_REGISTRY_SEED_JSON: &str = r#"[
     "tier": "tier1_frontier",
     "contextWindow": 200000,
     "supportsPromptCache": true,
-    "cacheStrategy": "openai_cache_key",
+    "cacheStrategy": "anthropic_ephemeral",
     "isDefaultForProvider": true,
     "enabled": true
   },
@@ -358,7 +358,7 @@ const DEFAULT_MODEL_REGISTRY_SEED_JSON: &str = r#"[
     "displayName": "DeepSeek Chat",
     "tier": "tier2_fast",
     "contextWindow": 128000,
-    "supportsPromptCache": false,
+    "supportsPromptCache": true,
     "cacheStrategy": "none",
     "isDefaultForProvider": true,
     "enabled": true
@@ -370,7 +370,7 @@ const DEFAULT_MODEL_REGISTRY_SEED_JSON: &str = r#"[
     "displayName": "DeepSeek Reasoner (R1)",
     "tier": "tier1_frontier",
     "contextWindow": 128000,
-    "supportsPromptCache": false,
+    "supportsPromptCache": true,
     "cacheStrategy": "none",
     "isDefaultForProvider": false,
     "enabled": true
@@ -462,6 +462,14 @@ pub fn resolve_cache_strategy(
     model_id: &str,
 ) -> CacheStrategy {
     let canon = canonical_provider_id(provider_id);
+    if canon == "openrouter"
+        && model_id
+            .trim()
+            .to_ascii_lowercase()
+            .starts_with("anthropic/")
+    {
+        return CacheStrategy::AnthropicEphemeral;
+    }
     let seeds = builtin_seed_models();
     let search = |slice: &[ModelRegistryEntry]| -> Option<CacheStrategy> {
         slice

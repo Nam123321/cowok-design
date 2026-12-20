@@ -4,7 +4,10 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
+import { JSDOM } from "jsdom";
+import { buildStaticExternalBridgeScriptSource } from "../utils/html-sandbox-bridge";
 import { composeAppShellPreviewHtml } from "../utils/app-shell-preview-composer";
+import { wrapUserHtmlSrcDoc } from "../utils/html-sandbox-wrapper";
 import { DagRightVerticalDock } from "../components/DagRightVerticalDock";
 import { DagRadarMinimap } from "../components/DagRadarMinimap";
 import { DagEdgeCaseDetectPopover } from "../components/DagEdgeCaseDetectPopover";
@@ -71,12 +74,14 @@ describe("Pilot R26 — App-Shell Sketch, Inline Dock Save DAG & Minimap Legend"
     expect(out).toContain('data-cowok-nav="hero-studio"');
   });
 
-  it("bypasses App Shell for chromeless, auth routes, or existing nav landmarks", () => {
+  it("bypasses App Shell wrapping for chromeless, auth routes, or authentic full App Shell landmarks", () => {
     const raw = "<div>Login form</div>";
     const loginNode = makeNode({ id: "n-login", screenKey: "login", title: "Sign in", routePath: "/login" });
     expect(composeAppShellPreviewHtml({ enabled: true, selectedNode: loginNode, nodes: [loginNode], transitions: [], rawHtml: raw, labels })).toBe(raw);
-    const navRaw = "<nav>Custom Nav</nav><div>Content</div>";
-    expect(composeAppShellPreviewHtml({ enabled: true, selectedNode: hero, nodes: [hero], transitions: [], rawHtml: navRaw, labels })).toBe(navRaw);
+    const fullShellRaw = '<div class="cowok-app-frame"><header>Top</header><nav>Custom Nav</nav><main>Content</main></div>';
+    const fullShellOut = composeAppShellPreviewHtml({ enabled: true, selectedNode: hero, nodes: [hero], transitions: [], rawHtml: fullShellRaw, labels });
+    expect(fullShellOut).toContain("Custom Nav");
+    expect(fullShellOut).not.toContain('data-testid="app-shell-sidebar"');
   });
 
   it("renders inline Save DAG and Discard Draft buttons beside Undo/Redo on DagRightVerticalDock", () => {
@@ -131,5 +136,92 @@ describe("Pilot R26 — App-Shell Sketch, Inline Dock Save DAG & Minimap Legend"
     expect(screen.getByTestId("dag-edge-case-lens-bar").style.flexWrap).toBe("nowrap");
     expect(screen.getByTestId("show-edge-case-flows-toggle").getAttribute("title")).toContain("E2: 1");
     expect(screen.getByTestId("edge-case-candidate-c1").style.borderStyle).not.toBe("solid");
+  });
+
+  it("wires ff-action-cta with data-cowok-nav, binds Tauri WKWebView INIT_PORT safely, and switches [role=tab] + internal routes", () => {
+    const fallbackCardHtml = `<!doctype html><html><body><section><button type="button" data-ff-id="ff-action-cta">Open /checkout</button></section></body></html>`;
+    const shell = composeAppShellPreviewHtml({
+      enabled: true, selectedNode: hero, nodes: [hero, checkout, modal], transitions,
+      viewportPreset: "desktop-1440", projectTitle: "FlowOps", rawHtml: fallbackCardHtml, labels,
+    });
+    expect(shell).toContain('data-ff-id="ff-action-cta" data-cowok-nav="checkout-payment"');
+
+    const richHtml = `<!doctype html><html><body>
+      <div role="tablist">
+        <button id="t1" role="tab" aria-selected="true" aria-controls="p1">Tab 1</button>
+        <button id="t2" role="tab" aria-selected="false" aria-controls="p2">Tab 2</button>
+      </div>
+      <div id="p1" role="tabpanel">Panel 1</div>
+      <div id="p2" role="tabpanel" hidden>Panel 2</div>
+      <a id="nav-link" href="/checkout-payment?tab=1">Next</a>
+    </body></html>`;
+
+    const epoch = 7;
+    const bootSecret = "secret_tauri_test_1234567890abcdef";
+    const tauriWrapped = wrapUserHtmlSrcDoc(richHtml, { epoch, bootSecret, parentOrigin: "tauri://localhost" });
+    expect(tauriWrapped).toContain('src="tauri://localhost/cowok-sandbox-bridge.js"');
+    expect(tauriWrapped).toContain('name="cowok-bridge-config"');
+    const externalBridgeJs = buildStaticExternalBridgeScriptSource();
+    expect(externalBridgeJs).toContain('routeLink = targetEl.closest(\'a[href^="/"],[data-href^="/"]\')');
+
+    const tauriDom = new JSDOM(tauriWrapped, { runScripts: "dangerously", url: "about:srcdoc" });
+    const parentPosts: Array<{ msg: unknown; targetOrigin: string }> = [];
+    const mockParent = {
+      postMessage: (msg: unknown, targetOrigin: string) => {
+        parentPosts.push({ msg, targetOrigin });
+      },
+    };
+    Object.defineProperty(tauriDom.window, "parent", { value: mockParent, configurable: true });
+    const bridgeScriptEl = tauriDom.window.document.querySelector('script[data-cowok-sandbox-bridge="v1"]');
+    expect(bridgeScriptEl).toBeTruthy();
+    tauriDom.window.eval(externalBridgeJs);
+    expect(tauriDom.window.document.querySelector('meta[name="cowok-bridge-config"]')).toBeNull();
+
+    const evilPosted: unknown[] = [];
+    const evilPort = { postMessage: (m: unknown) => evilPosted.push(m), onmessage: null };
+    const evilEv = new tauriDom.window.MessageEvent("message", {
+      origin: "https://evil.example",
+      data: { type: "INIT_PORT", epoch, bootSecret },
+      ports: [evilPort as unknown as MessagePort],
+    });
+    Object.defineProperty(evilEv, "source", { value: tauriDom.window.parent });
+    tauriDom.window.dispatchEvent(evilEv);
+    expect(evilPosted.length).toBe(0);
+
+    // Tauri WKWebView serializes srcdoc parent origins as "null"; must bind and emit PORT_ACK
+    const goodPosted: Array<{ type?: string }> = [];
+    const goodPort = { postMessage: (m: { type?: string }) => goodPosted.push(m), onmessage: null };
+    const goodEv = new tauriDom.window.MessageEvent("message", {
+      origin: "null",
+      data: { type: "INIT_PORT", epoch, bootSecret },
+      ports: [goodPort as unknown as MessagePort],
+    });
+    Object.defineProperty(goodEv, "source", { value: tauriDom.window.parent });
+    tauriDom.window.dispatchEvent(goodEv);
+    expect(goodPosted.some((m) => m.type === "PORT_ACK")).toBe(true);
+
+    // Real click on standard [role="tab"] toggles aria-selected and panel hidden state
+    const tab2 = tauriDom.window.document.getElementById("t2")!;
+    const p1 = tauriDom.window.document.getElementById("p1") as HTMLElement;
+    const p2 = tauriDom.window.document.getElementById("p2") as HTMLElement;
+    tab2.click();
+    expect(tab2.getAttribute("aria-selected")).toBe("true");
+    expect(tauriDom.window.document.getElementById("t1")!.getAttribute("aria-selected")).toBe("false");
+    expect(p1.hidden).toBe(true);
+    expect(p2.hidden).toBe(false);
+
+    // HTTP parent origin still strictly rejects null origin
+    const httpWrapped = wrapUserHtmlSrcDoc(richHtml, { epoch, bootSecret, parentOrigin: "http://localhost:5173" });
+    const httpDom = new JSDOM(httpWrapped, { runScripts: "dangerously", url: "about:srcdoc" });
+    const httpNullPosted: unknown[] = [];
+    const httpNullPort = { postMessage: (m: unknown) => httpNullPosted.push(m), onmessage: null };
+    const httpEv = new httpDom.window.MessageEvent("message", {
+      origin: "null",
+      data: { type: "INIT_PORT", epoch, bootSecret },
+      ports: [httpNullPort as unknown as MessagePort],
+    });
+    Object.defineProperty(httpEv, "source", { value: httpDom.window.parent });
+    httpDom.window.dispatchEvent(httpEv);
+    expect(httpNullPosted.length).toBe(0);
   });
 });

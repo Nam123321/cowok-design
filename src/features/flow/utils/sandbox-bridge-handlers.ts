@@ -23,6 +23,7 @@ export interface BridgeCallbackParams {
   onInlineTextCommitted?: (ffId: string, nextText: string, prevText: string) => void;
   onQuoteText?: (text: string) => void;
   onNavigateScreen?: (screenId: string) => void;
+  onPreviewZoomGesture?: (gesture: { kind: "wheel" | "gesturestart" | "gesturechange" | "gestureend"; deltaY?: number; scale?: number }) => void;
   onDeckProtocolEvent?: (msg: IframeToHostDeckMessage) => void;
 }
 
@@ -160,6 +161,10 @@ function dispatchSlotMessageByType(
   }
   if (msg.type === "NAVIGATE_SCREEN" && (!deps.isActiveSlot || deps.isActiveSlot())) {
     latestParamsRef.current.onNavigateScreen?.(msg.screenId);
+    return;
+  }
+  if (msg.type === "PREVIEW_ZOOM_GESTURE" && (!deps.isActiveSlot || deps.isActiveSlot())) {
+    latestParamsRef.current.onPreviewZoomGesture?.({ kind: msg.kind, deltaY: msg.deltaY, scale: msg.scale });
   }
 }
 

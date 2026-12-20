@@ -98,9 +98,10 @@ function collectSafeElementAttributes(el: Element | null): string {
 }
 
 function scrubStyleElements(doc: Document, styleNonce: string): void {
-  doc.querySelectorAll("meta[http-equiv]").forEach((el) => {
+  doc.querySelectorAll("meta[http-equiv], meta[name='cowok-bridge-config']").forEach((el) => {
     const eq = (el.getAttribute("http-equiv") || "").trim().toLowerCase();
-    if (eq === "refresh" || eq === "content-security-policy") el.remove();
+    const nm = (el.getAttribute("name") || "").trim().toLowerCase();
+    if (eq === "refresh" || eq === "content-security-policy" || nm === "cowok-bridge-config") el.remove();
   });
   doc.querySelectorAll("style").forEach((styleEl) => {
     const cleanCss = sanitizeCssContent(styleEl.textContent || "");
@@ -135,24 +136,54 @@ function hoistInlineStyles(doc: Document, styleNonce: string): void {
   }
 }
 
+const RESERVED_BRIDGE_ELEMENT_IDS = [
+  "cowok-sketch-paper-art",
+  "cowok-reduced-motion-style",
+  "cowok-steering-chip-style",
+  "cowok-deck-blackout-layer",
+] as const;
+
 function scrubParsedDocument(doc: Document, styleNonce: string): void {
   doc.querySelectorAll(FORBIDDEN_TAGS.join(",")).forEach((el) => el.remove());
+  for (const reservedId of RESERVED_BRIDGE_ELEMENT_IDS) {
+    doc.querySelectorAll(`[id="${reservedId}"]`).forEach((el) => el.remove());
+  }
+  doc.querySelectorAll("style[data-cowok-applied],style[data-cowok-bridge-css],style[data-cowok-editplane-css]").forEach((el) => el.remove());
   sanitizeSvgElements(doc);
   scrubStyleElements(doc, styleNonce);
   hoistInlineStyles(doc, styleNonce);
 }
 
-export function sanitizeViaDomParser(rawHtml: string, headPrefixHtml: string, styleNonce: string): string {
+export interface SanitizeViaDomParserOptions {
+  htmlStageSkin?: "sketch-paper";
+  sketchPaperCss?: string;
+}
+
+export function sanitizeViaDomParser(
+  rawHtml: string,
+  headPrefixHtml: string,
+  styleNonce: string,
+  opts?: SanitizeViaDomParserOptions,
+): string {
+  const skinAttr = opts?.htmlStageSkin ? ` data-stage-skin="${escapeHtmlAttr(opts.htmlStageSkin)}"` : "";
+  const sanitizedSketchCss = opts?.htmlStageSkin === "sketch-paper" && opts?.sketchPaperCss
+    ? sanitizeCssContent(opts.sketchPaperCss)
+    : "";
+  const headSuffix = sanitizedSketchCss
+    ? `<style id="cowok-sketch-paper-art" nonce="${escapeHtmlAttr(styleNonce)}">${sanitizedSketchCss}</style>`
+    : "";
   if (typeof DOMParser === "undefined") {
-    return `<!DOCTYPE html><html><head>${headPrefixHtml}</head><body><pre>${escapeHtmlAttr(rawHtml)}</pre></body></html>`;
+    return `<!DOCTYPE html><html${skinAttr}><head>${headPrefixHtml}${headSuffix}</head><body><pre>${escapeHtmlAttr(rawHtml)}</pre></body></html>`;
   }
   const parser = new DOMParser();
   const pass1 = parser.parseFromString(rawHtml, "text/html");
   scrubParsedDocument(pass1, styleNonce);
+  if (pass1.documentElement) pass1.documentElement.removeAttribute("data-stage-skin");
   const pass1Html = `<!DOCTYPE html><html${collectSafeElementAttributes(pass1.documentElement)}><head>${pass1.head?.innerHTML || ""}</head><body${collectSafeElementAttributes(pass1.body)}>${pass1.body?.innerHTML || ""}</body></html>`;
   const pass2 = parser.parseFromString(pass1Html, "text/html");
   scrubParsedDocument(pass2, styleNonce);
-  return `<!DOCTYPE html><html${collectSafeElementAttributes(pass2.documentElement)}><head>${headPrefixHtml}${pass2.head?.innerHTML || ""}</head><body${collectSafeElementAttributes(pass2.body)}>${pass2.body?.innerHTML || ""}</body></html>`;
+  if (pass2.documentElement) pass2.documentElement.removeAttribute("data-stage-skin");
+  return `<!DOCTYPE html><html${collectSafeElementAttributes(pass2.documentElement)}${skinAttr}><head>${headPrefixHtml}${pass2.head?.innerHTML || ""}${headSuffix}</head><body${collectSafeElementAttributes(pass2.body)}>${pass2.body?.innerHTML || ""}</body></html>`;
 }
 
 export function prepareHtmlForApplyBridge(rawHtml: string, scriptNonce?: string): string {

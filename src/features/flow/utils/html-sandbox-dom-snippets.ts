@@ -65,34 +65,60 @@ const BRIDGE_CSS_LINES = [
   `"@media print{html [data-cowok-motion],html [data-cowok-motion]>*,html [data-cowok-motion] *,[data-hf-reveal]{opacity:1!important;transform:none!important;transition:none!important;animation:none!important}[data-cowok-modal]{display:none!important}}"`,
 ].join(",\n      ");
 
-const SKETCH_ART_CSS_LINES = [
-  `"html[data-stage-skin='sketch-paper'], html[data-stage-skin='sketch-paper'] body {"`,
-  `"  background-color: var(--stage-sketch-bg) !important;"`,
-  `"  background-image: radial-gradient(var(--stage-sketch-grid) 1.1px, transparent 1.1px) !important;"`,
-  `"  background-size: 14px 14px !important;"`,
-  `"  color: var(--stage-sketch-ink) !important;"`,
-  `"  font-family: 'Chalkboard SE', 'Noteworthy', 'Segoe Print', 'Bradley Hand', cursive !important;"`,
-  `"}"`,
-  `"html[data-stage-skin='sketch-paper'] * { font-family: inherit !important; }"`,
-  `"html[data-stage-skin='sketch-paper'] .card, html[data-stage-skin='sketch-paper'] section {"`,
-  `"  background: var(--stage-sketch-card) !important; color: var(--stage-sketch-ink) !important;"`,
-  `"  border: 1.75px solid var(--stage-sketch-border) !important;"`,
-  `"  border-radius: 255px 15px 225px 15px / 15px 225px 15px 255px !important;"`,
-  `"  box-shadow: 3px 3px 0px var(--stage-sketch-shadow) !important;"`,
-  `"}"`,
-  `"html[data-stage-skin='sketch-paper'] .kpi { background: transparent !important; border: 1.5px dashed var(--stage-sketch-border) !important; border-radius: 14px 22px 16px 20px / 20px 14px 22px 14px !important; }"`,
-  `"html[data-stage-skin='sketch-paper'] h1, html[data-stage-skin='sketch-paper'] h2, html[data-stage-skin='sketch-paper'] h3 { color: var(--stage-sketch-ink) !important; letter-spacing: 0.01em !important; text-decoration: underline wavy var(--stage-sketch-grid) 1px !important; text-underline-offset: 4px !important; }"`,
-  `"html[data-stage-skin='sketch-paper'] p, html[data-stage-skin='sketch-paper'] span, html[data-stage-skin='sketch-paper'] div { color: inherit !important; }"`,
-  `"html[data-stage-skin='sketch-paper'] [data-ff-id$='-label'], html[data-stage-skin='sketch-paper'] [data-ff-id='ff-slide-subtitle'], html[data-stage-skin='sketch-paper'] [data-ff-id='ff-action-hint'] { color: var(--stage-sketch-muted) !important; }"`,
-  `"html[data-stage-skin='sketch-paper'] button, html[data-stage-skin='sketch-paper'] .cta { background: transparent !important; color: var(--stage-sketch-ink) !important; border: 2px solid var(--stage-sketch-ink) !important; border-radius: 255px 18px 225px 18px / 18px 225px 18px 255px !important; box-shadow: 2.5px 2.5px 0px var(--stage-sketch-ink) !important; font-weight: 700 !important; }"`,
-].join(",\n    ");
+const SKETCH_ART_CSS_RULES: readonly string[] = [
+  "html[data-stage-skin='sketch-paper'] {",
+  "  --stage-sketch-bg: #FAF9F6;",
+  "  --stage-sketch-card: #FFFDF8;",
+  "  --stage-sketch-ink: #2E2D2B;",
+  "  --stage-sketch-muted: #5C5850;",
+  "  --stage-sketch-border: #3E3B35;",
+  "  --stage-sketch-grid: rgba(44, 42, 38, 0.09);",
+  "  --stage-sketch-shadow: rgba(44, 42, 38, 0.16);",
+  "}",
+  "html[data-stage-skin='sketch-paper'], html[data-stage-skin='sketch-paper'] body {",
+  "  background-color: var(--stage-sketch-bg, #FAF9F6) !important;",
+  "  background-image: radial-gradient(var(--stage-sketch-grid, rgba(44, 42, 38, 0.09)) 1.1px, transparent 1.1px) !important;",
+  "  background-size: 14px 14px !important;",
+  "  color: var(--stage-sketch-ink, #2E2D2B) !important;",
+  "  font-family: 'Chalkboard SE', 'Noteworthy', 'Segoe Print', 'Bradley Hand', cursive !important;",
+  "}",
+  "html[data-stage-skin='sketch-paper'] * { font-family: inherit !important; }",
+  "html[data-stage-skin='sketch-paper'] .cw-shell-root, html[data-stage-skin='sketch-paper'] .cw-shell-main { background: transparent !important; }",
+  "html[data-stage-skin='sketch-paper'] header, html[data-stage-skin='sketch-paper'] aside, html[data-stage-skin='sketch-paper'] nav, html[data-stage-skin='sketch-paper'] .bar, html[data-stage-skin='sketch-paper'] .panel, html[data-stage-skin='sketch-paper'] .card, html[data-stage-skin='sketch-paper'] .side, html[data-stage-skin='sketch-paper'] .cw-modal-dialog, html[data-stage-skin='sketch-paper'] section {",
+  "  background: var(--stage-sketch-card, #FFFDF8) !important; color: var(--stage-sketch-ink, #2E2D2B) !important;",
+  "  border: 1.75px solid var(--stage-sketch-border, #3E3B35) !important;",
+  "  border-radius: 255px 15px 225px 15px / 15px 225px 15px 255px !important;",
+  "  box-shadow: 3px 3px 0px var(--stage-sketch-shadow, rgba(44, 42, 38, 0.16)) !important;",
+  "}",
+  "html[data-stage-skin='sketch-paper'] .cw-shell-topbar { background: var(--stage-sketch-card, #FFFDF8) !important; border: none !important; border-bottom: 1.75px solid var(--stage-sketch-border, #3E3B35) !important; border-radius: 0 !important; box-shadow: none !important; }",
+  "html[data-stage-skin='sketch-paper'] input, html[data-stage-skin='sketch-paper'] select, html[data-stage-skin='sketch-paper'] textarea, html[data-stage-skin='sketch-paper'] table, html[data-stage-skin='sketch-paper'] th, html[data-stage-skin='sketch-paper'] td {",
+  "  border-color: var(--stage-sketch-border, #3E3B35) !important; background: var(--stage-sketch-card, #FFFDF8) !important; color: var(--stage-sketch-ink, #2E2D2B) !important;",
+  "}",
+  "html[data-stage-skin='sketch-paper'] .kpi { background: transparent !important; border: 1.5px dashed var(--stage-sketch-border, #3E3B35) !important; border-radius: 14px 22px 16px 20px / 20px 14px 22px 14px !important; box-shadow: none !important; }",
+  "html[data-stage-skin='sketch-paper'] .badge, html[data-stage-skin='sketch-paper'] .pill, html[data-stage-skin='sketch-paper'] .cw-shell-portal-pill { background: transparent !important; color: var(--stage-sketch-ink, #2E2D2B) !important; border: 1.25px dashed var(--stage-sketch-border, #3E3B35) !important; border-radius: 255px 12px 225px 12px / 12px 225px 12px 255px !important; }",
+  "html[data-stage-skin='sketch-paper'] h1, html[data-stage-skin='sketch-paper'] h2, html[data-stage-skin='sketch-paper'] h3 { color: var(--stage-sketch-ink, #2E2D2B) !important; letter-spacing: 0.01em !important; text-decoration: underline wavy var(--stage-sketch-grid, rgba(44, 42, 38, 0.09)) 1px !important; text-underline-offset: 4px !important; }",
+  "html[data-stage-skin='sketch-paper'] p, html[data-stage-skin='sketch-paper'] span, html[data-stage-skin='sketch-paper'] div { color: inherit !important; }",
+  "html[data-stage-skin='sketch-paper'] [data-ff-id$='-label'], html[data-stage-skin='sketch-paper'] [data-ff-id='ff-slide-subtitle'], html[data-stage-skin='sketch-paper'] [data-ff-id='ff-action-hint'] { color: var(--stage-sketch-muted, #5C5850) !important; }",
+  "html[data-stage-skin='sketch-paper'] button, html[data-stage-skin='sketch-paper'] .btn, html[data-stage-skin='sketch-paper'] .cta { background: transparent !important; color: var(--stage-sketch-ink, #2E2D2B) !important; border: 2px solid var(--stage-sketch-ink, #2E2D2B) !important; border-radius: 255px 18px 225px 18px / 18px 225px 18px 255px !important; box-shadow: 2.5px 2.5px 0px var(--stage-sketch-ink, #2E2D2B) !important; font-weight: 700 !important; }",
+  "html[data-stage-skin='sketch-paper'] .btn.primary, html[data-stage-skin='sketch-paper'] button.primary, html[data-stage-skin='sketch-paper'] .cw-shell-nav-btn.is-active { background: repeating-linear-gradient(-45deg, rgba(46, 45, 43, 0.08), rgba(46, 45, 43, 0.08) 4px, transparent 4px, transparent 8px) !important; }",
+  "html[data-stage-skin='sketch-paper'] .cw-shell-nav-btn { box-shadow: 1.5px 1.5px 0px var(--stage-sketch-shadow, rgba(44, 42, 38, 0.16)) !important; border-width: 1.5px !important; font-weight: 600 !important; }",
+  "html[data-stage-skin='sketch-paper'] .cw-shell-sidebar { background: var(--stage-sketch-card, #FFFDF8) !important; border: none !important; border-right: 1.75px solid var(--stage-sketch-border, #3E3B35) !important; border-radius: 0 !important; box-shadow: 2px 0 0 var(--stage-sketch-shadow, rgba(44, 42, 38, 0.16)) !important; }",
+];
+
+export const SKETCH_ART_CSS_TEXT = SKETCH_ART_CSS_RULES.join("\n");
+const SKETCH_ART_CSS_LINES = SKETCH_ART_CSS_RULES.map((line) => JSON.stringify(line)).join(",\n    ");
 
 function buildUrlAndDomHashSnippet(): string {
-  return `  function sanitizeCss(cssText) {
+  return `  function sanitizeCss(cssText, inlineMode) {
     if (!cssText || typeof cssText !== "string") return "";
     if (cssText.indexOf("\\u0000") !== -1 || cssText.indexOf("\\\\") !== -1) return "";
-    var s = cssText.replace(/\\/\\*[\\s\\S]*?\\*\\//g, " ");
+    var s = cssText, prev = "";
+    while (prev !== s) {
+      prev = s;
+      s = s.replace(/\\/\\*[\\s\\S]*?\\*\\//g, " ");
+    }
     if (s.indexOf("/*") !== -1 || s.indexOf("*/") !== -1) return "";
+    if (inlineMode && (s.indexOf("{") !== -1 || s.indexOf("}") !== -1)) return "";
     var low = s.toLowerCase(), compact = low.replace(/\\s+/g, "");
     var banned = ["@import", "@charset", "@namespace", "@document", "url(", "image-set(", "expression(", "-moz-binding", "behavior:", "javascript:", "vbscript:", "data:", "</style", "<"];
     for (var i = 0; i < banned.length; i++) {
@@ -112,7 +138,7 @@ function buildUrlAndDomHashSnippet(): string {
         var n = attr.name.trim().toLowerCase();
         if (/^on/i.test(n) || n === "srcdoc") { el.removeAttribute(attr.name); return; }
         if (n === "style") {
-          var cleanStyle = sanitizeCss(attr.value);
+          var cleanStyle = sanitizeCss(attr.value, true);
           el.removeAttribute("style");
           if (cleanStyle && cleanStyle.trim() && hoistedRules) {
             var sid = "a" + (styleIdx++);
@@ -135,6 +161,10 @@ function buildUrlAndDomHashSnippet(): string {
 
 function buildSanitizeAndMountStylesSnippet(): string {
   return `    parsed.querySelectorAll("meta,base,script,iframe,object,embed,foreignobject,math,link,applet,template,noscript").forEach(function(el){ el.remove(); });
+    ["cowok-sketch-paper-art","cowok-reduced-motion-style","cowok-steering-chip-style","cowok-deck-blackout-layer"].forEach(function(rid){
+      parsed.querySelectorAll('[id="' + rid + '"]').forEach(function(el){ el.remove(); });
+    });
+    parsed.querySelectorAll("style[data-cowok-applied],style[data-cowok-bridge-css],style[data-cowok-editplane-css]").forEach(function(el){ el.remove(); });
     parsed.querySelectorAll("svg").forEach(function(svgEl){
       svgEl.querySelectorAll("foreignobject,script,style,animate,animatemotion,animatetransform,set,use").forEach(function(bad){ bad.remove(); });
       svgEl.removeAttribute("href"); svgEl.removeAttribute("xlink:href");
@@ -451,7 +481,7 @@ function buildFixtureHydrationSnippet(labels?: SandboxSubStateLabels): string {
     EMPTY: [merged.emptyTitle, merged.emptyBody],
     ERROR: [merged.errorTitle, merged.errorBody],
   });
-  return `  var SUBSTATE_TEXT = ${labelMapJson};
+  return `  var SUBSTATE_TEXT = (typeof RUNTIME_SUBSTATE_TEXT !== "undefined" && RUNTIME_SUBSTATE_TEXT) ? RUNTIME_SUBSTATE_TEXT : ${labelMapJson};
   function applyHeaderSubState(hdr, norm, parsedRows) {
     if (!hdr) return;
     var h2 = hdr.querySelector("h2"), p = hdr.querySelector("p");
@@ -645,8 +675,15 @@ function buildSkinSwapSnippet(): string {
   var SKETCH_ART_CSS = [\n    ${SKETCH_ART_CSS_LINES}\n  ].join("\\n");
   function syncSketchArtStyleTag(enabled) {
     if (!document.head) return;
-    var existing = document.getElementById("cowok-sketch-paper-art");
-    if (!enabled) { if (existing) existing.remove(); return; }
+    var allExisting = document.querySelectorAll("#cowok-sketch-paper-art");
+    if (!enabled) {
+      allExisting.forEach(function(n) { if (n && n.parentNode) n.parentNode.removeChild(n); });
+      return;
+    }
+    var existing = allExisting.length > 0 ? allExisting[0] : null;
+    for (var di = 1; di < allExisting.length; di++) {
+      if (allExisting[di] && allExisting[di].parentNode) allExisting[di].parentNode.removeChild(allExisting[di]);
+    }
     if (!existing) {
       existing = document.createElement("style"); existing.id = "cowok-sketch-paper-art";
       var activeNonce = SCRIPT_NONCE || (document.currentScript && document.currentScript.nonce) || (document.querySelector("script[nonce]") && document.querySelector("script[nonce]").nonce) || "";

@@ -63,6 +63,22 @@ export const ActivityHeartbeatAckResponseSchema = z.object({
 });
 export type ActivityHeartbeatAckResponse = z.infer<typeof ActivityHeartbeatAckResponseSchema>;
 
+export const TtftHistogramBucketSchema = z.object({
+  leMs: z.number().int().nonnegative(),
+  label: z.string(),
+  count: z.number().int().nonnegative(),
+});
+export type TtftHistogramBucket = z.infer<typeof TtftHistogramBucketSchema>;
+
+export const TtftPercentilesSchema = z.object({
+  sampleCount: z.number().int().nonnegative(),
+  p50Ms: z.number().int().nonnegative(),
+  p95Ms: z.number().int().nonnegative(),
+  p99Ms: z.number().int().nonnegative(),
+  buckets: z.array(TtftHistogramBucketSchema),
+});
+export type TtftPercentiles = z.infer<typeof TtftPercentilesSchema>;
+
 export const ExecutiveTimeSeriesPointSchema = z.object({
   bucketStartMs: z.number().int().nonnegative(),
   bucketLabel: z.string(),
@@ -73,6 +89,7 @@ export const ExecutiveTimeSeriesPointSchema = z.object({
   aiTurns: z.number().int().nonnegative(),
   activeMinutes: z.number().nonnegative(),
   errorRatePct: z.number().min(0).max(MAX_PERCENT),
+  suppressed: z.boolean().optional(),
 });
 export type ExecutiveTimeSeriesPoint = z.infer<typeof ExecutiveTimeSeriesPointSchema>;
 
@@ -96,6 +113,7 @@ export const SuperAdminExecutiveAnalyticsSchema = z.object({
   granularity: z.enum(["hour", "day"]),
   kAnonymityMin: z.number().int().min(K_ANON_FLOOR),
   suppressedBelowKCount: z.number().int().nonnegative(),
+  kAnonymityViolationCount: z.number().int().nonnegative().optional(),
   userLifecycle: z.object({
     totalInstalledDevices: z.number().int().nonnegative(),
     newInstallsWindow: z.number().int().nonnegative(),
@@ -109,6 +127,8 @@ export const SuperAdminExecutiveAnalyticsSchema = z.object({
     retentionD7Pct: z.number().min(0).max(MAX_PERCENT),
     retentionD30Pct: z.number().min(0).max(MAX_PERCENT),
     planBreakdown: z.array(PlanBreakdownItemSchema),
+    suppressed: z.boolean().optional(),
+    kAnonymityViolationCount: z.number().int().nonnegative().optional(),
   }),
   activitySummary: z.object({
     totalTransactions: z.number().int().nonnegative(),
@@ -121,6 +141,7 @@ export const SuperAdminExecutiveAnalyticsSchema = z.object({
     crashFreeSessionPct: z.number().min(0).max(MAX_PERCENT),
     errorRatePct: z.number().min(0).max(MAX_PERCENT),
     p95LatencyMs: z.number().int().nonnegative(),
+    ttftPercentiles: TtftPercentilesSchema.optional(),
   }),
   timeSeries: z.array(ExecutiveTimeSeriesPointSchema),
   transactionBreakdown: z.array(ExecutiveCohortBucketSchema),

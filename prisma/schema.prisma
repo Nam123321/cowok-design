@@ -45,6 +45,7 @@ model Project {
   decisionAuditLogs        DecisionAuditLog[]
   studioCorrectionSignals  StudioCorrectionSignal[]
   canvasTabs               ProjectCanvasTab[]
+  sessionCanvasTabs        SessionCanvasTab[]
   dashboardChartDrafts     DashboardChartDraft[]
   uxPatterns               ProjectUxPattern[]
 
@@ -96,6 +97,7 @@ model Project {
   tournamentRuns                      TournamentRun[]
   creativeMemoryEvents                CreativeMemoryEvent[]
   evalBenchmarkRuns                   EvalBenchmarkRun[]
+  projectInputChunks                  ProjectInputChunk[]
 
   @@unique([id, tenantId], map: "uq_projects_id_tenant")
   @@index([inheritBrandFromProjectId], map: "projects_inherit_brand_idx")
@@ -384,6 +386,7 @@ model FlowGraph {
   id            String @id
   tenantId      String @default("local-default") @map("tenant_id")
   projectId     String @map("project_id")
+  sessionId     String @default("") @map("session_id")
   portalKey     String @default("default") @map("portal_key")
   title         String @default("Default Flow")
   version       Int    @default(1)
@@ -396,10 +399,10 @@ model FlowGraph {
   flowNodes       FlowNode[]
   flowTransitions FlowTransition[]
 
-  @@unique([projectId, portalKey])
+  @@unique([projectId, sessionId, portalKey])
   @@unique([id, tenantId, projectId], map: "sqlite_autoindex_flow_graphs_3")
-  @@unique([projectId, portalKey], map: "sqlite_autoindex_flow_graphs_2")
   @@index([tenantId, projectId], map: "idx_flow_graphs_tenant_project")
+  @@index([tenantId, projectId, sessionId], map: "idx_flow_graphs_project_session")
   @@index([projectId])
   @@map("flow_graphs")
 }
@@ -661,6 +664,7 @@ model ChatSession {
   forkedFromMessageId String? @map("forked_from_message_id")
   isPinned            Int     @default(0) @map("is_pinned")
   sessionScope        String  @default("project") @map("session_scope")
+  activeBranchEpoch   Int     @default(1) @map("active_branch_epoch")
   createdAt           BigInt  @default(dbgenerated("strftime('%s', 'now') * 1000")) @map("created_at")
   updatedAt           BigInt  @default(dbgenerated("strftime('%s', 'now') * 1000")) @map("updated_at")
 
@@ -676,6 +680,9 @@ model ChatSession {
   chatArtifactSnapshots                                             ChatArtifactSnapshot[]
   casAttachments                                                    CasAttachment[]
   casCommandIdempotencys                                            CasCommandIdempotency[]
+  sessionTurns                                                      SessionTurn[]
+  sessionCompactionAnchors                                          SessionCompactionAnchor[]
+  sessionProviderThreads                                            SessionProviderThread[]
 
   @@index([forkedFromSessionId, forkedFromMessageId], map: "idx_chat_sessions_forked_from")
   @@index([projectId, updatedAt(sort: Desc)], map: "idx_chat_sessions_project")
@@ -1389,6 +1396,7 @@ model ScreenArtifactPatch {
   id                String  @id
   tenantId          String  @default("local-default") @map("tenant_id")
   projectId         String  @map("project_id")
+  sessionId         String? @map("session_id")
   screenId          String  @map("screen_id")
   astRevision       BigInt  @default(1) @map("ast_revision")
   baseArtifactSha   String  @map("base_artifact_sha")
@@ -1406,6 +1414,7 @@ model ScreenArtifactPatch {
 
   @@unique([tenantId, projectId, screenId, astRevision], map: "sqlite_autoindex_screen_artifact_patches_2")
   @@index([tenantId, projectId, screenId, astRevision(sort: Desc)], map: "idx_screen_artifact_patches_proj_screen")
+  @@index([tenantId, projectId, sessionId, screenId, astRevision(sort: Desc)], map: "idx_screen_artifact_patches_session_screen")
   @@map("screen_artifact_patches")
 }
 
@@ -2075,6 +2084,22 @@ model ProjectCanvasTab {
   @@map("project_canvas_tabs")
 }
 
+model SessionCanvasTab {
+  tenantId    String  @default("local-default") @map("tenant_id")
+  sessionId   String  @map("session_id")
+  projectId   String? @map("project_id")
+  tabsJson    String  @default("[]") @map("tabs_json")
+  activeTabId String? @map("active_tab_id")
+  revision    Int     @default(1)
+  updatedAt   BigInt  @map("updated_at")
+
+  project Project? @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([tenantId, sessionId])
+  @@index([tenantId, projectId], map: "idx_session_canvas_tabs_project")
+  @@map("session_canvas_tabs")
+}
+
 model DashboardChartDraft {
   tenantId     String @map("tenant_id")
   projectId    String @map("project_id")
@@ -2213,9 +2238,17 @@ model HarnessSessionDiagnostic {
   gropingCount        Int    @default(0) @map("groping_count")
   userCorrectionTurns Int    @default(0) @map("user_correction_turns")
   qcRetryCount        Int    @default(0) @map("qc_retry_count")
-  cacheHitRatioBp     Int    @default(0) @map("cache_hit_ratio_bp")
-  isStatelessCliProbe Int    @default(0) @map("is_stateless_cli_probe")
-  updatedAt           Int    @map("updated_at")
+  cacheHitRatioBp             Int    @default(0) @map("cache_hit_ratio_bp")
+  isStatelessCliProbe         Int    @default(0) @map("is_stateless_cli_probe")
+  telemetrySchemaVersion      Int    @default(1) @map("telemetry_schema_version")
+  telemetrySource             String @default("unmeasured_cli") @map("telemetry_source")
+  providerInputTokens         Int    @default(0) @map("provider_input_tokens")
+  providerOutputTokens        Int    @default(0) @map("provider_output_tokens")
+  providerCacheReadTokens     Int    @default(0) @map("provider_cache_read_tokens")
+  providerCacheCreationTokens Int    @default(0) @map("provider_cache_creation_tokens")
+  recallCount                 Int    @default(0) @map("recall_count")
+  stallBreakerCount           Int    @default(0) @map("stall_breaker_count")
+  updatedAt                   Int    @map("updated_at")
 
   @@id([tenantId, projectId, sessionId])
   @@map("harness_session_diagnostics")
@@ -2515,4 +2548,131 @@ model LocalAccountProfile {
   @@unique([tenantId, email])
   @@index([tenantId, signedIn], map: "idx_local_account_profiles_tenant_signed_in")
   @@map("local_account_profiles")
+}
+
+model SessionTurn {
+  id                  String  @id
+  tenantId            String  @default("local-default") @map("tenant_id")
+  projectId           String? @map("project_id")
+  sessionId           String  @map("session_id")
+  seqNo               Int     @map("seq_no")
+  parentTurnId        String? @map("parent_turn_id")
+  branchEpoch         Int     @default(1) @map("branch_epoch")
+  supersededAtMs      BigInt? @map("superseded_at_ms")
+  idempotencyKey      String? @map("idempotency_key")
+  role                String
+  providerId          String? @map("provider_id")
+  modelId             String? @map("model_id")
+  contentText              String  @map("content_text")
+  casMediaRefsJson         String  @default("[]") @map("cas_media_refs_json")
+  providerOpaqueBlocksJson String  @default("[]") @map("provider_opaque_blocks_json")
+  toolCallsJson            String? @map("tool_calls_json")
+  toolResultsJson     String? @map("tool_results_json")
+  tokenIn             Int?    @map("token_in")
+  tokenOut            Int?    @map("token_out")
+  cacheReadTokens     Int?    @map("cache_read_tokens")
+  cacheCreationTokens Int?    @map("cache_creation_tokens")
+  telemetrySource     String  @default("unmeasured_cli") @map("telemetry_source")
+  createdAtMs         BigInt  @map("created_at_ms")
+
+  session ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([sessionId, branchEpoch, seqNo])
+  @@unique([sessionId, idempotencyKey], map: "idx_session_turns_idempotency", where: raw("idempotency_key IS NOT NULL"))
+  @@index([sessionId, branchEpoch, supersededAtMs, seqNo], map: "idx_session_turns_active")
+  @@index([tenantId, sessionId, createdAtMs], map: "idx_session_turns_tenant_session")
+  @@map("session_turns")
+}
+
+model SessionCompactionAnchor {
+  id              String  @id
+  tenantId        String  @default("local-default") @map("tenant_id")
+  sessionId       String  @map("session_id")
+  branchEpoch     Int     @default(1) @map("branch_epoch")
+  compactionEpoch Int     @map("compaction_epoch")
+  upToSeq         Int     @map("up_to_seq")
+  summaryMd       String  @map("summary_md")
+  summarySha256   String  @map("summary_sha256")
+  compilerVersion String  @default("v2-causal") @map("compiler_version")
+  sourceModelId   String? @map("source_model_id")
+  createdAtMs     BigInt  @map("created_at_ms")
+
+  session ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([sessionId, branchEpoch, compactionEpoch])
+  @@index([tenantId, sessionId, branchEpoch, compactionEpoch], map: "idx_session_compaction_lookup")
+  @@map("session_compaction_anchors")
+}
+
+model GeminiCacheHandle {
+  cacheKeySha256     String @id @map("cache_key_sha256")
+  tenantId           String @default("local-default") @map("tenant_id")
+  projectId          String @map("project_id")
+  modelId            String @map("model_id")
+  zone1PrefixSha256  String @map("zone1_prefix_sha256")
+  cacheName          String @map("cache_name")
+  expiresAtMs        BigInt @map("expires_at_ms")
+  createdAtMs        BigInt @map("created_at_ms")
+
+  @@index([tenantId, projectId, modelId, expiresAtMs], map: "idx_gemini_cache_handles_expiry")
+  @@map("gemini_cache_handles")
+}
+
+model SessionProviderThread {
+  id               String  @id
+  tenantId         String  @default("local-default") @map("tenant_id")
+  projectId        String? @map("project_id")
+  sessionId        String  @map("session_id")
+  adapterId        String  @map("adapter_id")
+  profileKey       String  @default("default") @map("profile_key")
+  externalThreadId String? @map("external_thread_id")
+  threadEpoch      Int     @default(1) @map("thread_epoch")
+  headTurnId       String? @map("head_turn_id")
+  lastSyncedSeq    Int     @default(0) @map("last_synced_seq")
+  updatedAtMs      BigInt  @map("updated_at_ms")
+
+  session ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([tenantId, sessionId, adapterId, profileKey])
+  @@index([tenantId, projectId, sessionId], map: "idx_session_provider_threads_lookup")
+  @@map("session_provider_threads")
+}
+
+/// Note: SQLite FTS5 virtual table `project_input_chunks_fts` (V57) is managed natively in SQLite WAL.
+model ProjectInputChunk {
+  id               String @id
+  tenantId         String @default("local-default") @map("tenant_id")
+  projectId        String @map("project_id")
+  fileRelpath      String @map("file_relpath")
+  chunkIndex       Int    @map("chunk_index")
+  contentText      String @map("content_text")
+  contentSha256    String @map("content_sha256")
+  quarantineStatus String @default("clean") @map("quarantine_status")
+  createdAtMs      BigInt @map("created_at_ms")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([projectId, fileRelpath, chunkIndex])
+  @@index([tenantId, projectId, quarantineStatus], map: "idx_project_input_chunks_scope")
+  @@map("project_input_chunks")
+}
+
+model OrchestratorWave {
+  id                   String @id
+  tenantId             String @default("local-default") @map("tenant_id")
+  projectId            String @map("project_id")
+  sessionId            String @map("session_id")
+  waveIndex            Int    @map("wave_index")
+  maxWaves             Int    @map("max_waves")
+  status               String
+  cumulativeTokens     Int    @default(0) @map("cumulative_tokens")
+  cumulativeCostMicros BigInt @default(0) @map("cumulative_cost_micros")
+  outputSha256         String @map("output_sha256")
+  checkpointJson       String @map("checkpoint_json")
+  createdAtMs          BigInt @map("created_at_ms")
+  updatedAtMs          BigInt @map("updated_at_ms")
+
+  @@unique([tenantId, projectId, sessionId, waveIndex])
+  @@index([tenantId, projectId, sessionId, waveIndex], map: "idx_orchestrator_waves_scope")
+  @@map("orchestrator_waves")
 }

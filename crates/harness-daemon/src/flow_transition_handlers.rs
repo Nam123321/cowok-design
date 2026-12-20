@@ -24,10 +24,11 @@ pub(crate) async fn handle_list_transitions(
     let pid = check_uuid(&id, "project")?;
     let reg = state.registry.clone();
     let out = run_blocking(move || {
-        flow_graph::list_transitions_for_portal(
+        flow_graph::list_transitions_for_portal_in_session(
             reg.pool(),
             &principal.tenant_id,
             &pid,
+            query.session_id.as_deref(),
             query.portal_key.as_deref(),
         )
     })

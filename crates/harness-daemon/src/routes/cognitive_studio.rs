@@ -1,6 +1,6 @@
 // @story 05.6
 // @implements AC-01, AC-02, AC-03, AC-04, AC-05, AC-06
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
@@ -194,6 +194,8 @@ struct PutHiddenSpecRequest {
     spec_key: String,
     content_markdown: String,
     expected_revision: i64,
+    #[serde(default, alias = "capsuleId")]
+    capsule_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -267,8 +269,72 @@ fn default_locale() -> String {
     "vi".to_string()
 }
 
-fn default_portal_id() -> String {
-    "SalesApp".to_string()
+pub(crate) fn default_portal_id() -> String {
+    "studio-workspace".to_string()
+}
+
+pub(crate) fn resolve_active_ssot_portal(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    requested: &str,
+) -> String {
+    let trimmed = requested.trim();
+    if !trimmed.is_empty() && trimmed != "studio-workspace" {
+        return trimmed.to_string();
+    }
+    if let Ok(Some(p)) = conn
+        .query_row(
+            "SELECT portal_id FROM app_shell_locks
+             WHERE tenant_id = ?1 AND project_id = ?2
+             ORDER BY updated_at DESC LIMIT 1",
+            params![tenant_id, project_id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+    {
+        if is_valid_ssot_portal(&p) {
+            return p;
+        }
+    }
+    if let Ok(Some(p)) = conn
+        .query_row(
+            "SELECT portal_id FROM component_patterns
+             WHERE tenant_id = ?1 AND project_id = ?2
+             ORDER BY updated_at DESC LIMIT 1",
+            params![tenant_id, project_id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+    {
+        if is_valid_ssot_portal(&p) {
+            return p;
+        }
+    }
+    if let Ok(Some(kind)) = conn
+        .query_row(
+            "SELECT kind FROM deliverable_capsules
+             WHERE tenant_id = ?1 AND project_id = ?2
+             ORDER BY updated_at DESC LIMIT 1",
+            params![tenant_id, project_id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+    {
+        let mapped = match kind.as_str() {
+            "website" => "MarketingWeb",
+            "deck" => "Presentation",
+            _ => "TenantAdmin",
+        };
+        if is_valid_ssot_portal(mapped) {
+            return mapped.to_string();
+        }
+    }
+    spec_registry::locks::ALLOWED_SSOT_PORTALS
+        .get(1)
+        .copied()
+        .unwrap_or("TenantAdmin")
+        .to_string()
 }
 
 fn default_surface() -> String {
@@ -846,100 +912,298 @@ pub(crate) fn load_project_sketch_pages_for_portal(
     project_id: &str,
     portal_key: Option<&str>,
 ) -> (Vec<SketchPageInput>, bool) {
+    load_project_sketch_pages_with_limit_in_session(
+        conn, tenant_id, project_id, portal_key, None, 32,
+    )
+}
+
+pub fn load_project_sketch_pages_for_portal_in_session(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    portal_key: Option<&str>,
+    session_id: Option<&str>,
+) -> (Vec<SketchPageInput>, bool) {
+    load_project_sketch_pages_with_limit_in_session(
+        conn, tenant_id, project_id, portal_key, session_id, 32,
+    )
+}
+
+fn screen_patches_has_session_col(conn: &rusqlite::Connection) -> bool {
+    conn.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('screen_artifact_patches') WHERE name = 'session_id'",
+        [],
+        |r| r.get::<_, i64>(0),
+    )
+    .unwrap_or(0)
+        > 0
+}
+
+pub(crate) fn load_project_sketch_pages_with_limit_in_session(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    portal_key: Option<&str>,
+    session_id: Option<&str>,
+    limit: i64,
+) -> (Vec<SketchPageInput>, bool) {
+    let page_limit = limit.clamp(1, 512);
     let norm_portal = portal_key
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
         .and_then(|s| flow_graph::models::validate_portal_key(s).ok());
+    let norm_session = session_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let has_session_col = screen_patches_has_session_col(conn);
+    let session_null_clause = if has_session_col {
+        " AND session_id IS NULL"
+    } else {
+        ""
+    };
+    let use_session_col = norm_session.is_some() && has_session_col;
     let patch_rows: Vec<SketchPageInput> = match norm_portal.as_deref() {
         Some(pk) if pk != "default" => {
-            let escaped = pk.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+            let escaped = pk
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
             let like_pat = format!("{escaped}::%");
             let prefix = format!("{pk}::");
-            conn.prepare(
-                "WITH ranked AS (
-                    SELECT screen_id, html_snapshot, created_at,
-                           ROW_NUMBER() OVER (PARTITION BY screen_id ORDER BY ast_revision DESC, rowid DESC) AS rn
-                    FROM screen_artifact_patches
-                    WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id LIKE ?3 ESCAPE '\\'
-                 )
-                 SELECT screen_id, html_snapshot FROM ranked WHERE rn = 1 ORDER BY created_at DESC LIMIT 32",
-            )
-            .ok()
-            .and_then(|mut stmt| {
-                stmt.query_map(params![tenant_id, project_id, like_pat], |r| {
-                    let raw_sid: String = r.get(0)?;
-                    let clean_sid = raw_sid.strip_prefix(&prefix).unwrap_or(&raw_sid).to_string();
-                    let html: String = r.get(1)?;
-                    Ok(SketchPageInput {
-                        title: clean_sid.clone(),
-                        screen_id: clean_sid,
-                        page_role: String::new(),
-                        html,
-                    })
-                })
-                .ok()
-                .map(|it| it.flatten().filter(|p| !p.html.trim().is_empty()).collect())
-            })
-            .unwrap_or_default()
+            if let Some(ref sid_filter) = norm_session.filter(|_| use_session_col) {
+                match conn.prepare(
+                    "WITH ranked AS (
+                        SELECT screen_id, html_snapshot, created_at,
+                               ROW_NUMBER() OVER (
+                                   PARTITION BY screen_id
+                                   ORDER BY CASE WHEN session_id = ?4 THEN 0 ELSE 1 END, ast_revision DESC, rowid DESC
+                               ) AS rn
+                        FROM screen_artifact_patches
+                        WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id LIKE ?3 ESCAPE '\\'
+                          AND (session_id = ?4 OR session_id IS NULL)
+                     )
+                     SELECT screen_id, html_snapshot FROM ranked WHERE rn = 1 ORDER BY created_at DESC LIMIT ?5",
+                ) {
+                    Ok(mut stmt) => match stmt.query_map(
+                        params![tenant_id, project_id, like_pat, sid_filter, page_limit],
+                        |r| {
+                            let raw_sid: String = r.get(0)?;
+                            let clean_sid =
+                                raw_sid.strip_prefix(&prefix).unwrap_or(&raw_sid).to_string();
+                            let html: String = r.get(1)?;
+                            Ok(SketchPageInput {
+                                title: clean_sid.clone(),
+                                screen_id: clean_sid,
+                                page_role: String::new(),
+                                html,
+                            })
+                        },
+                    ) {
+                        Ok(it) => it.flatten().filter(|p| !p.html.trim().is_empty()).collect(),
+                        Err(e) => {
+                            eprintln!("[cognitive_studio] query screen_artifact_patches (portal={pk}, session) failed: {e}");
+                            Vec::new()
+                        }
+                    },
+                    Err(e) => {
+                        eprintln!("[cognitive_studio] prepare screen_artifact_patches (portal={pk}, session) failed: {e}");
+                        Vec::new()
+                    }
+                }
+            } else {
+                let sql_portal = format!(
+                    "WITH ranked AS (
+                        SELECT screen_id, html_snapshot, created_at,
+                               ROW_NUMBER() OVER (PARTITION BY screen_id ORDER BY ast_revision DESC, rowid DESC) AS rn
+                        FROM screen_artifact_patches
+                        WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id LIKE ?3 ESCAPE '\\'{session_null_clause}
+                     )
+                     SELECT screen_id, html_snapshot FROM ranked WHERE rn = 1 ORDER BY created_at DESC LIMIT ?4"
+                );
+                match conn.prepare(&sql_portal) {
+                    Ok(mut stmt) => match stmt.query_map(
+                        params![tenant_id, project_id, like_pat, page_limit],
+                        |r| {
+                            let raw_sid: String = r.get(0)?;
+                            let clean_sid = raw_sid
+                                .strip_prefix(&prefix)
+                                .unwrap_or(&raw_sid)
+                                .to_string();
+                            let html: String = r.get(1)?;
+                            Ok(SketchPageInput {
+                                title: clean_sid.clone(),
+                                screen_id: clean_sid,
+                                page_role: String::new(),
+                                html,
+                            })
+                        },
+                    ) {
+                        Ok(it) => it.flatten().filter(|p| !p.html.trim().is_empty()).collect(),
+                        Err(e) => {
+                            eprintln!("[cognitive_studio] query screen_artifact_patches (portal={pk}) failed: {e}");
+                            Vec::new()
+                        }
+                    },
+                    Err(e) => {
+                        eprintln!("[cognitive_studio] prepare screen_artifact_patches (portal={pk}) failed: {e}");
+                        Vec::new()
+                    }
+                }
+            }
         }
-        Some(_) => conn
-            .prepare(
-                "WITH ranked AS (
-                    SELECT screen_id, html_snapshot, created_at,
-                           ROW_NUMBER() OVER (PARTITION BY screen_id ORDER BY ast_revision DESC, rowid DESC) AS rn
-                    FROM screen_artifact_patches
-                    WHERE tenant_id = ?1 AND project_id = ?2 AND instr(screen_id, '::') = 0
-                 )
-                 SELECT screen_id, html_snapshot FROM ranked WHERE rn = 1 ORDER BY created_at DESC LIMIT 32",
-            )
-            .ok()
-            .and_then(|mut stmt| {
-                stmt.query_map(params![tenant_id, project_id], |r| {
-                    let sid: String = r.get(0)?;
-                    let html: String = r.get(1)?;
-                    Ok(SketchPageInput {
-                        title: sid.clone(),
-                        screen_id: sid,
-                        page_role: String::new(),
-                        html,
-                    })
-                })
-                .ok()
-                .map(|it| it.flatten().filter(|p| !p.html.trim().is_empty()).collect())
-            })
-            .unwrap_or_default(),
-        None => conn
-            .prepare(
-                "WITH ranked AS (
-                    SELECT screen_id, html_snapshot, created_at,
-                           ROW_NUMBER() OVER (PARTITION BY screen_id ORDER BY ast_revision DESC, rowid DESC) AS rn
-                    FROM screen_artifact_patches
-                    WHERE tenant_id = ?1 AND project_id = ?2
-                 )
-                 SELECT screen_id, html_snapshot FROM ranked WHERE rn = 1 ORDER BY created_at DESC LIMIT 32",
-            )
-            .ok()
-            .and_then(|mut stmt| {
-                stmt.query_map(params![tenant_id, project_id], |r| {
-                    let sid: String = r.get(0)?;
-                    let html: String = r.get(1)?;
-                    Ok(SketchPageInput {
-                        title: sid.clone(),
-                        screen_id: sid,
-                        page_role: String::new(),
-                        html,
-                    })
-                })
-                .ok()
-                .map(|it| it.flatten().filter(|p| !p.html.trim().is_empty()).collect())
-            })
-            .unwrap_or_default(),
+        Some(_) => {
+            if let Some(ref sid_filter) = norm_session.filter(|_| use_session_col) {
+                match conn.prepare(
+                    "WITH ranked AS (
+                        SELECT screen_id, html_snapshot, created_at,
+                               ROW_NUMBER() OVER (
+                                   PARTITION BY screen_id
+                                   ORDER BY CASE WHEN session_id = ?3 THEN 0 ELSE 1 END, ast_revision DESC, rowid DESC
+                               ) AS rn
+                        FROM screen_artifact_patches
+                        WHERE tenant_id = ?1 AND project_id = ?2 AND instr(screen_id, '::') = 0
+                          AND (session_id = ?3 OR session_id IS NULL)
+                     )
+                     SELECT screen_id, html_snapshot FROM ranked WHERE rn = 1 ORDER BY created_at DESC LIMIT ?4",
+                ) {
+                    Ok(mut stmt) => match stmt.query_map(params![tenant_id, project_id, sid_filter, page_limit], |r| {
+                        let sid: String = r.get(0)?;
+                        let html: String = r.get(1)?;
+                        Ok(SketchPageInput {
+                            title: sid.clone(),
+                            screen_id: sid,
+                            page_role: String::new(),
+                            html,
+                        })
+                    }) {
+                        Ok(it) => it.flatten().filter(|p| !p.html.trim().is_empty()).collect(),
+                        Err(e) => {
+                            eprintln!("[cognitive_studio] query screen_artifact_patches (default, session) failed: {e}");
+                            Vec::new()
+                        }
+                    },
+                    Err(e) => {
+                        eprintln!("[cognitive_studio] prepare screen_artifact_patches (default, session) failed: {e}");
+                        Vec::new()
+                    }
+                }
+            } else {
+                let sql_def = format!(
+                    "WITH ranked AS (
+                        SELECT screen_id, html_snapshot, created_at,
+                               ROW_NUMBER() OVER (PARTITION BY screen_id ORDER BY ast_revision DESC, rowid DESC) AS rn
+                        FROM screen_artifact_patches
+                        WHERE tenant_id = ?1 AND project_id = ?2 AND instr(screen_id, '::') = 0{session_null_clause}
+                     )
+                     SELECT screen_id, html_snapshot FROM ranked WHERE rn = 1 ORDER BY created_at DESC LIMIT ?3"
+                );
+                match conn.prepare(&sql_def) {
+                    Ok(mut stmt) => {
+                        match stmt.query_map(params![tenant_id, project_id, page_limit], |r| {
+                            let sid: String = r.get(0)?;
+                            let html: String = r.get(1)?;
+                            Ok(SketchPageInput {
+                                title: sid.clone(),
+                                screen_id: sid,
+                                page_role: String::new(),
+                                html,
+                            })
+                        }) {
+                            Ok(it) => it.flatten().filter(|p| !p.html.trim().is_empty()).collect(),
+                            Err(e) => {
+                                eprintln!("[cognitive_studio] query screen_artifact_patches (default) failed: {e}");
+                                Vec::new()
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("[cognitive_studio] prepare screen_artifact_patches (default) failed: {e}");
+                        Vec::new()
+                    }
+                }
+            }
+        }
+        None => {
+            if let Some(ref sid_filter) = norm_session.filter(|_| use_session_col) {
+                match conn.prepare(
+                    "WITH ranked AS (
+                        SELECT screen_id, html_snapshot, created_at,
+                               ROW_NUMBER() OVER (
+                                   PARTITION BY screen_id
+                                   ORDER BY CASE WHEN session_id = ?3 THEN 0 ELSE 1 END, ast_revision DESC, rowid DESC
+                               ) AS rn
+                        FROM screen_artifact_patches
+                        WHERE tenant_id = ?1 AND project_id = ?2
+                          AND (session_id = ?3 OR session_id IS NULL)
+                     )
+                     SELECT screen_id, html_snapshot FROM ranked WHERE rn = 1 ORDER BY created_at DESC LIMIT ?4",
+                ) {
+                    Ok(mut stmt) => match stmt.query_map(params![tenant_id, project_id, sid_filter, page_limit], |r| {
+                        let sid: String = r.get(0)?;
+                        let html: String = r.get(1)?;
+                        Ok(SketchPageInput {
+                            title: sid.clone(),
+                            screen_id: sid,
+                            page_role: String::new(),
+                            html,
+                        })
+                    }) {
+                        Ok(it) => it.flatten().filter(|p| !p.html.trim().is_empty()).collect(),
+                        Err(e) => {
+                            eprintln!("[cognitive_studio] query screen_artifact_patches (all, session) failed: {e}");
+                            Vec::new()
+                        }
+                    },
+                    Err(e) => {
+                        eprintln!("[cognitive_studio] prepare screen_artifact_patches (all, session) failed: {e}");
+                        Vec::new()
+                    }
+                }
+            } else {
+                let sql_all = format!(
+                    "WITH ranked AS (
+                        SELECT screen_id, html_snapshot, created_at,
+                               ROW_NUMBER() OVER (PARTITION BY screen_id ORDER BY ast_revision DESC, rowid DESC) AS rn
+                        FROM screen_artifact_patches
+                        WHERE tenant_id = ?1 AND project_id = ?2{session_null_clause}
+                     )
+                     SELECT screen_id, html_snapshot FROM ranked WHERE rn = 1 ORDER BY created_at DESC LIMIT ?3"
+                );
+                match conn.prepare(&sql_all) {
+                    Ok(mut stmt) => {
+                        match stmt.query_map(params![tenant_id, project_id, page_limit], |r| {
+                            let sid: String = r.get(0)?;
+                            let html: String = r.get(1)?;
+                            Ok(SketchPageInput {
+                                title: sid.clone(),
+                                screen_id: sid,
+                                page_role: String::new(),
+                                html,
+                            })
+                        }) {
+                            Ok(it) => it.flatten().filter(|p| !p.html.trim().is_empty()).collect(),
+                            Err(e) => {
+                                eprintln!("[cognitive_studio] query screen_artifact_patches (all) failed: {e}");
+                                Vec::new()
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "[cognitive_studio] prepare screen_artifact_patches (all) failed: {e}"
+                        );
+                        Vec::new()
+                    }
+                }
+            }
+        }
     };
     if !patch_rows.is_empty() {
         return (patch_rows, false);
     }
 
-    let (project_name, product_brief) = conn
+    let (project_name, product_brief) = match conn
         .query_row(
             "SELECT name, product_brief
              FROM projects
@@ -948,56 +1212,98 @@ pub(crate) fn load_project_sketch_pages_for_portal(
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
         )
         .optional()
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| ("Untitled Project".to_string(), String::new()));
+    {
+        Ok(Some(pair)) => pair,
+        Ok(None) => ("Untitled Project".to_string(), String::new()),
+        Err(e) => {
+            eprintln!("[cognitive_studio] load_project_sketch_pages project lookup failed: {e}");
+            ("Untitled Project".to_string(), String::new())
+        }
+    };
 
+    let norm_session = session_id.map(str::trim).filter(|s| !s.is_empty());
     let scoped_graph_id: Option<String> = norm_portal.as_deref().and_then(|pk| {
-        conn.query_row(
-            "SELECT id FROM flow_graphs WHERE tenant_id = ?1 AND project_id = ?2 AND portal_key = ?3 LIMIT 1",
-            params![tenant_id, project_id, pk],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
+        if let Some(sid) = norm_session {
+            match conn
+                .query_row(
+                    "SELECT id FROM flow_graphs
+                     WHERE tenant_id = ?1 AND project_id = ?2 AND session_id = ?3 AND portal_key = ?4
+                     ORDER BY updated_at DESC, id ASC LIMIT 1",
+                    params![tenant_id, project_id, sid, pk],
+                    |r| r.get(0),
+                )
+                .optional()
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("[cognitive_studio] load_project_sketch_pages session flow_graphs lookup failed: {e}");
+                    None
+                }
+            }
+        } else {
+            match conn
+                .query_row(
+                    "SELECT id FROM flow_graphs
+                     WHERE tenant_id = ?1 AND project_id = ?2 AND portal_key = ?3
+                     ORDER BY updated_at DESC, id ASC LIMIT 1",
+                    params![tenant_id, project_id, pk],
+                    |r| r.get(0),
+                )
+                .optional()
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("[cognitive_studio] load_project_sketch_pages flow_graphs lookup failed: {e}");
+                    None
+                }
+            }
+        }
     });
     let flow_nodes: Vec<(String, String, String, String)> = match scoped_graph_id {
-        Some(gid) => conn
-            .prepare(
-                "SELECT screen_key, title, route_path, COALESCE(note, '')
-                 FROM flow_nodes
-                 WHERE tenant_id = ?1 AND project_id = ?2 AND graph_id = ?3
-                 ORDER BY updated_at DESC
-                 LIMIT 32",
-            )
-            .ok()
-            .and_then(|mut stmt| {
-                stmt.query_map(params![tenant_id, project_id, gid], |r| {
+        Some(gid) => match conn.prepare(
+            "SELECT screen_key, title, route_path, COALESCE(note, '')
+             FROM flow_nodes
+             WHERE tenant_id = ?1 AND project_id = ?2 AND graph_id = ?3
+             ORDER BY updated_at DESC
+             LIMIT ?4",
+        ) {
+            Ok(mut stmt) => match stmt
+                .query_map(params![tenant_id, project_id, gid, page_limit], |r| {
                     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-                })
-                .ok()
-                .map(|it| it.flatten().collect())
-            })
-            .unwrap_or_default(),
+                }) {
+                Ok(it) => it.flatten().collect(),
+                Err(e) => {
+                    eprintln!("[cognitive_studio] query flow_nodes (scoped) failed: {e}");
+                    Vec::new()
+                }
+            },
+            Err(e) => {
+                eprintln!("[cognitive_studio] prepare flow_nodes (scoped) failed: {e}");
+                Vec::new()
+            }
+        },
         None if norm_portal.is_some() => Vec::new(),
-        None => conn
-            .prepare(
-                "SELECT screen_key, title, route_path, COALESCE(note, '')
-                 FROM flow_nodes
-                 WHERE tenant_id = ?1 AND project_id = ?2
-                 ORDER BY updated_at DESC
-                 LIMIT 32",
-            )
-            .ok()
-            .and_then(|mut stmt| {
-                stmt.query_map(params![tenant_id, project_id], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-                })
-                .ok()
-                .map(|it| it.flatten().collect())
-            })
-            .unwrap_or_default(),
+        None => match conn.prepare(
+            "SELECT screen_key, title, route_path, COALESCE(note, '')
+             FROM flow_nodes
+             WHERE tenant_id = ?1 AND project_id = ?2
+             ORDER BY updated_at DESC
+             LIMIT ?3",
+        ) {
+            Ok(mut stmt) => match stmt.query_map(params![tenant_id, project_id, page_limit], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            }) {
+                Ok(it) => it.flatten().collect(),
+                Err(e) => {
+                    eprintln!("[cognitive_studio] query flow_nodes (all) failed: {e}");
+                    Vec::new()
+                }
+            },
+            Err(e) => {
+                eprintln!("[cognitive_studio] prepare flow_nodes (all) failed: {e}");
+                Vec::new()
+            }
+        },
     };
 
     if !flow_nodes.is_empty() {
@@ -1125,19 +1431,35 @@ fn sync_project_specs_in_tx(
     Ok(())
 }
 
-fn upsert_hidden_spec_in_tx(
+fn map_hidden_key_to_tier2_deliverable_key(hidden_spec_key: &str) -> Option<&'static str> {
+    match normalize_hidden_spec_key(hidden_spec_key)? {
+        "03_UX_FLOW" => Some("BLUEPRINT.md"),
+        "05_SCREEN_SPECS" => Some("SURFACE_SPECS.md"),
+        "06_DATA_CONTRACT" => Some("DATA_CONTRACT.md"),
+        "08_INTERACTION_STATES" => Some("CRAFT_AND_INTERACTION.md"),
+        "09_QA_ACCEPTANCE" => Some("QA_AND_BINDING.md"),
+        _ => None,
+    }
+}
+
+/// 3-way Spec SSOT Reconciliation (`hidden_spec_documents` <-> `project_specs` <-> `deliverable_spec_documents`):
+/// keeps Tier-1 hidden specs, normalized `project_specs`, and active Tier-2 capsule specs in lockstep.
+pub fn reconcile_three_way_spec_ssot_in_tx(
     tx: &rusqlite::Transaction<'_>,
     tenant_id: &str,
     project_id: &str,
-    spec_key: &str,
+    spec_key_or_alias: &str,
     content_markdown: &str,
+    capsule_id_opt: Option<&str>,
     now_ms: i64,
 ) -> Result<i64, rusqlite::Error> {
+    let canonical_hidden_key =
+        normalize_hidden_spec_key(spec_key_or_alias).unwrap_or(spec_key_or_alias);
     let current_rev: i64 = tx
         .query_row(
             "SELECT revision FROM hidden_spec_documents
              WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = ?3",
-            params![tenant_id, project_id, spec_key],
+            params![tenant_id, project_id, canonical_hidden_key],
             |r| r.get(0),
         )
         .optional()?
@@ -1155,15 +1477,108 @@ fn upsert_hidden_spec_in_tx(
             Uuid::new_v4().to_string(),
             tenant_id,
             project_id,
-            spec_key,
+            canonical_hidden_key,
             next_rev,
             sha,
             content_markdown,
             now_ms
         ],
     )?;
-    sync_project_specs_in_tx(tx, project_id, spec_key, content_markdown, now_ms)?;
+    sync_project_specs_in_tx(
+        tx,
+        project_id,
+        canonical_hidden_key,
+        content_markdown,
+        now_ms,
+    )?;
+
+    if let Some(tier2_key) = map_hidden_key_to_tier2_deliverable_key(canonical_hidden_key) {
+        let has_deliverable_specs: bool = tx
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'deliverable_spec_documents'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+            > 0;
+        if has_deliverable_specs {
+            let target_capsule_id: Option<String> =
+                match capsule_id_opt.map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(cid) => {
+                        let owned_cid: Option<String> = tx
+                            .query_row(
+                                "SELECT id FROM deliverable_capsules
+                             WHERE id = ?1 AND tenant_id = ?2 AND project_id = ?3
+                             LIMIT 1",
+                                params![cid, tenant_id, project_id],
+                                |r| r.get::<_, String>(0),
+                            )
+                            .optional()?;
+                        if owned_cid.is_none() {
+                            return Err(rusqlite::Error::QueryReturnedNoRows);
+                        }
+                        owned_cid
+                    }
+                    None => {
+                        let mut stmt = tx.prepare(
+                            "SELECT id FROM deliverable_capsules
+                         WHERE tenant_id = ?1 AND project_id = ?2
+                         LIMIT 2",
+                        )?;
+                        let ids: Vec<String> = stmt
+                            .query_map(params![tenant_id, project_id], |r| r.get::<_, String>(0))?
+                            .collect::<Result<Vec<_>, _>>()?;
+                        if ids.len() == 1 {
+                            ids.into_iter().next()
+                        } else {
+                            None
+                        }
+                    }
+                };
+            if let Some(cid) = target_capsule_id {
+                tx.execute(
+                    "INSERT INTO deliverable_spec_documents (
+                        id, tenant_id, capsule_id, project_id, spec_key, revision, content_sha256, content_markdown, updated_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7, ?8)
+                    ON CONFLICT(tenant_id, capsule_id, spec_key)
+                    DO UPDATE SET revision = deliverable_spec_documents.revision + 1,
+                                  content_sha256 = excluded.content_sha256,
+                                  content_markdown = excluded.content_markdown,
+                                  updated_at = excluded.updated_at",
+                    params![
+                        Uuid::new_v4().to_string(),
+                        tenant_id,
+                        cid,
+                        project_id,
+                        tier2_key,
+                        sha,
+                        content_markdown,
+                        now_ms
+                    ],
+                )?;
+            }
+        }
+    }
     Ok(next_rev)
+}
+
+pub(crate) fn upsert_hidden_spec_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    tenant_id: &str,
+    project_id: &str,
+    spec_key: &str,
+    content_markdown: &str,
+    now_ms: i64,
+) -> Result<i64, rusqlite::Error> {
+    reconcile_three_way_spec_ssot_in_tx(
+        tx,
+        tenant_id,
+        project_id,
+        spec_key,
+        content_markdown,
+        None,
+        now_ms,
+    )
 }
 
 fn ensure_project_specs_dir_fd(
@@ -1192,21 +1607,21 @@ fn ensure_project_specs_dir_fd(
     Some((specs_dir, specs_fd))
 }
 
-fn mirror_hidden_spec_to_workspace(
+pub(crate) fn mirror_hidden_spec_to_workspace(
     conn: &rusqlite::Connection,
     tenant_id: &str,
     project_id: &str,
     spec_key: &str,
     markdown: &str,
-) {
+) -> bool {
     if spec_title_for_key(spec_key).is_none() {
-        return;
+        return false;
     }
     let Some((_, specs_fd)) = ensure_project_specs_dir_fd(conn, tenant_id, project_id) else {
         eprintln!(
             "[cognitive_studio] skipped workspace mirror for {spec_key} (project={project_id}): jailed specs dir unavailable"
         );
-        return;
+        return false;
     };
     let file_name = format!("{spec_key}.md");
     if let Err(err) = fs_jail::write_file_in_dir_fd(
@@ -1218,7 +1633,9 @@ fn mirror_hidden_spec_to_workspace(
         eprintln!(
             "[cognitive_studio] failed mirroring {file_name} to workspace for project={project_id}: {err}"
         );
+        return false;
     }
+    true
 }
 
 fn mirror_fe_contract_to_workspace(
@@ -1889,7 +2306,7 @@ pub async fn handle_post_scan_components(
             );
         }
     };
-    if !is_valid_ssot_portal(&req.portal_id) {
+    if req.portal_id != "studio-workspace" && !is_valid_ssot_portal(&req.portal_id) {
         return err_resp(
             StatusCode::UNPROCESSABLE_ENTITY,
             "INVALID_REQUEST",
@@ -1954,6 +2371,8 @@ pub async fn handle_post_scan_components(
         }
     }
 
+    let effective_portal_id =
+        resolve_active_ssot_portal(&conn, &tenant_id, &req.project_id, &req.portal_id);
     let now_ms = Utc::now().timestamp_millis();
     let mut synced_count = 0usize;
     let selected_slugs: HashSet<String> = scan
@@ -1962,7 +2381,8 @@ pub async fn handle_post_scan_components(
         .filter(|i| i.selected)
         .map(|i| format!("studio-{}", i.component_kind))
         .collect();
-    let mut registry_md = render_component_registry_markdown(&req.portal_id, &scan.audit_items);
+    let mut registry_md =
+        render_component_registry_markdown(&effective_portal_id, &scan.audit_items);
     let existing_07: Option<String> = conn
         .query_row(
             "SELECT content_markdown FROM hidden_spec_documents
@@ -1989,9 +2409,10 @@ pub async fn handle_post_scan_components(
                  WHERE tenant_id = ?1 AND project_id = ?2 AND portal_id = ?3
                    AND pattern_slug LIKE 'studio-%'",
             )?;
-            let rows = stmt.query_map(params![tenant_id, req.project_id, req.portal_id], |r| {
-                r.get::<_, String>(0)
-            })?;
+            let rows = stmt.query_map(
+                params![tenant_id, req.project_id, effective_portal_id],
+                |r| r.get::<_, String>(0),
+            )?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
         for old_slug in existing_slugs {
@@ -1999,7 +2420,7 @@ pub async fn handle_post_scan_components(
                 tx.execute(
                     "DELETE FROM component_patterns
                      WHERE tenant_id = ?1 AND project_id = ?2 AND portal_id = ?3 AND pattern_slug = ?4",
-                    params![tenant_id, req.project_id, req.portal_id, old_slug],
+                    params![tenant_id, req.project_id, effective_portal_id, old_slug],
                 )?;
             }
         }
@@ -2023,7 +2444,7 @@ pub async fn handle_post_scan_components(
                     Uuid::new_v4().to_string(),
                     tenant_id,
                     req.project_id,
-                    req.portal_id,
+                    effective_portal_id,
                     slug,
                     item.component_kind,
                     sig,
@@ -2064,7 +2485,7 @@ pub async fn handle_post_scan_components(
     ok_resp(
         ScanComponentsResponseData {
             project_id: req.project_id,
-            portal_id: req.portal_id,
+            portal_id: effective_portal_id,
             extracted_kinds: scan.extracted_kinds,
             audit_items: scan.audit_items,
             detected_count: scan.detected_count,
@@ -2076,7 +2497,7 @@ pub async fn handle_post_scan_components(
     )
 }
 
-/// `GET /api/v1/cognitive/fe-data-contract?projectId=...&screenId=...`
+/// `GET /api/v1/cognitive/fe-data-contract?projectId=...&screenId=...&portalKey=...`
 pub async fn handle_get_fe_data_contract(
     State(state): State<DaemonAppState>,
     headers: HeaderMap,
@@ -2095,6 +2516,14 @@ pub async fn handle_get_fe_data_contract(
         .cloned()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "default".to_string());
+    let portal_key_opt = qp
+        .get("portalKey")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let session_id_opt = qp
+        .get("sessionId")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let tenant_id =
         match resolve_tenant_for_project(&state, &project_id, &headers, verified, &request_id) {
             Ok(t) => t,
@@ -2113,22 +2542,119 @@ pub async fn handle_get_fe_data_contract(
             );
         }
     };
-    let html_opt: Option<String> = conn
-        .query_row(
+    let is_all_portal = portal_key_opt
+        .as_deref()
+        .is_some_and(|pk| pk.eq_ignore_ascii_case("all"));
+    let explicit_portal = portal_key_opt
+        .as_deref()
+        .filter(|pk| !pk.eq_ignore_ascii_case("default") && !pk.eq_ignore_ascii_case("all"))
+        .and_then(|pk| flow_graph::models::validate_portal_key(pk).ok());
+    let has_session_col = screen_patches_has_session_col(&conn);
+    let session_null_clause = if has_session_col {
+        " AND session_id IS NULL"
+    } else {
+        ""
+    };
+    let use_session_col = session_id_opt.is_some() && has_session_col;
+    let html_opt: Option<String> = if is_all_portal {
+        let escaped_sid = screen_id
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let suffix_like = format!("%::{escaped_sid}");
+        if let Some(sid_filter) = session_id_opt.as_deref().filter(|_| use_session_col) {
+            conn.query_row(
+                "SELECT html_snapshot FROM screen_artifact_patches
+                 WHERE tenant_id = ?1 AND project_id = ?2 AND (screen_id = ?3 OR screen_id LIKE ?4 ESCAPE '\\')
+                   AND (session_id = ?5 OR session_id IS NULL)
+                 ORDER BY CASE WHEN session_id = ?5 THEN 0 ELSE 1 END, ast_revision DESC, rowid DESC LIMIT 1",
+                params![tenant_id, project_id, screen_id, suffix_like, sid_filter],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .unwrap_or(None)
+            .filter(|s| !s.trim().is_empty())
+        } else {
+            let sql_all_preview = format!(
+                "SELECT html_snapshot FROM screen_artifact_patches
+                 WHERE tenant_id = ?1 AND project_id = ?2 AND (screen_id = ?3 OR screen_id LIKE ?4 ESCAPE '\\'){session_null_clause}
+                 ORDER BY ast_revision DESC, rowid DESC LIMIT 1"
+            );
+            conn.query_row(
+                &sql_all_preview,
+                params![tenant_id, project_id, screen_id, suffix_like],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .unwrap_or(None)
+            .filter(|s| !s.trim().is_empty())
+        }
+    } else if let Some(pk) = explicit_portal.as_deref() {
+        let scoped_sid = format!("{pk}::{screen_id}");
+        if let Some(sid_filter) = session_id_opt.as_deref().filter(|_| use_session_col) {
+            conn.query_row(
+                "SELECT html_snapshot FROM screen_artifact_patches
+                 WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
+                   AND (session_id = ?4 OR session_id IS NULL)
+                 ORDER BY CASE WHEN session_id = ?4 THEN 0 ELSE 1 END, ast_revision DESC, rowid DESC LIMIT 1",
+                params![tenant_id, project_id, scoped_sid, sid_filter],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .unwrap_or(None)
+            .filter(|s| !s.trim().is_empty())
+        } else {
+            let sql_pk_preview = format!(
+                "SELECT html_snapshot FROM screen_artifact_patches
+                 WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3{session_null_clause}
+                 ORDER BY ast_revision DESC, rowid DESC LIMIT 1"
+            );
+            conn.query_row(
+                &sql_pk_preview,
+                params![tenant_id, project_id, scoped_sid],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .unwrap_or(None)
+            .filter(|s| !s.trim().is_empty())
+        }
+    } else if let Some(sid_filter) = session_id_opt.as_deref().filter(|_| use_session_col) {
+        conn.query_row(
             "SELECT html_snapshot FROM screen_artifact_patches
              WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
-             ORDER BY ast_revision DESC LIMIT 1",
-            params![tenant_id, project_id, screen_id],
-            |r| r.get(0),
+               AND (session_id = ?4 OR session_id IS NULL)
+             ORDER BY CASE WHEN session_id = ?4 THEN 0 ELSE 1 END, ast_revision DESC, rowid DESC LIMIT 1",
+            params![tenant_id, project_id, screen_id, sid_filter],
+            |r| r.get::<_, String>(0),
         )
         .optional()
-        .unwrap_or(None);
-    let html = html_opt
+        .unwrap_or(None)
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| {
-            let (pages, _) = load_project_sketch_pages(&conn, &tenant_id, &project_id);
-            combine_project_pages_for_fe_contract(&pages)
-        });
+    } else {
+        let sql_unscoped_preview = format!(
+            "SELECT html_snapshot FROM screen_artifact_patches
+             WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3{session_null_clause}
+             ORDER BY ast_revision DESC, rowid DESC LIMIT 1"
+        );
+        conn.query_row(
+            &sql_unscoped_preview,
+            params![tenant_id, project_id, screen_id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .unwrap_or(None)
+        .filter(|s| !s.trim().is_empty())
+    };
+    let html = html_opt.unwrap_or_else(|| {
+        let (pages, _) = load_project_sketch_pages_for_portal_in_session(
+            &conn,
+            &tenant_id,
+            &project_id,
+            portal_key_opt.as_deref(),
+            session_id_opt.as_deref(),
+        );
+        combine_project_pages_for_fe_contract(&pages)
+    });
     let draft = extract_fe_data_contract(&project_id, &screen_id, &html);
     let draft_ts_source = render_fe_data_contract_ts(&draft);
     let disk_path = if verified.principal.role != "viewer" {
@@ -2338,13 +2864,98 @@ pub async fn handle_post_reveal_specs_folder(
     )
 }
 
-fn normalize_hidden_spec_key(key: &str) -> Option<&'static str> {
-    if let Some((canonical, _)) = CANONICAL_HIDDEN_SPECS.iter().find(|(k, _)| *k == key) {
+pub(crate) fn normalize_hidden_spec_key(key: &str) -> Option<&'static str> {
+    let trimmed = key.trim();
+    if let Some((canonical, _)) = CANONICAL_HIDDEN_SPECS.iter().find(|(k, _)| *k == trimmed) {
         return Some(*canonical);
     }
-    domain::CanonicalSpecKey::parse_hidden_key(key.trim())
+    let upper = trimmed
+        .strip_suffix(".md")
+        .or_else(|| trimmed.strip_suffix(".MD"))
+        .unwrap_or(trimmed)
+        .to_ascii_uppercase();
+    match upper.as_str() {
+        "01_PRODUCT_BRIEF" | "PROJECT_CONTEXT" => return Some("01_PRODUCT_BRIEF"),
+        "02_BRAND_IDENTITY" | "BRAND_IDENTITY" => return Some("02_BRAND_IDENTITY"),
+        "03_UX_FLOW" | "BLUEPRINT" => return Some("03_UX_FLOW"),
+        "04_DESIGN_TOKENS" | "DESIGN_TOKENS" => return Some("04_DESIGN_TOKENS"),
+        "05_SCREEN_SPECS" | "SURFACE_SPECS" => return Some("05_SCREEN_SPECS"),
+        "06_DATA_CONTRACT" | "DATA_CONTRACT" => return Some("06_DATA_CONTRACT"),
+        "07_COMPONENT_REGISTRY" | "PATTERN_LIBRARY" => return Some("07_COMPONENT_REGISTRY"),
+        "08_INTERACTION_STATES" | "CRAFT_AND_INTERACTION" => return Some("08_INTERACTION_STATES"),
+        "09_QA_ACCEPTANCE" | "QA_AND_BINDING" | "QA_ACCEPTANCE" => return Some("09_QA_ACCEPTANCE"),
+        _ => {}
+    }
+    domain::CanonicalSpecKey::parse_hidden_key(trimmed)
         .ok()
         .map(|k| k.hidden_spec_key())
+}
+
+pub(crate) fn persist_hidden_specs_batch(
+    conn: &mut rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    items: &[(String, String)],
+) -> Result<Vec<(&'static str, i64, String, bool)>, String> {
+    if items.is_empty() || items.len() > 18 {
+        return Err(format!(
+            "Spec batch size {} out of range; expected between 1 and 18 specs.",
+            items.len()
+        ));
+    }
+    let mut validated: Vec<(&'static str, &str, String)> = Vec::with_capacity(items.len());
+    for (raw_spec_key, content_markdown) in items {
+        let canonical_key = normalize_hidden_spec_key(raw_spec_key)
+            .ok_or_else(|| format!("Unsupported specKey '{raw_spec_key}'. Expected PROJECT_CONTEXT.md, BLUEPRINT.md, SURFACE_SPECS.md, DATA_CONTRACT.md, CRAFT_AND_INTERACTION.md, QA_AND_BINDING.md, or 01_PRODUCT_BRIEF..09_QA_ACCEPTANCE."))?;
+        let body = content_markdown.trim();
+        if body.is_empty() {
+            return Err(format!(
+                "contentMarkdown for '{canonical_key}' must not be empty"
+            ));
+        }
+        if body.len() > 250_000 {
+            return Err(format!(
+                "contentMarkdown for '{canonical_key}' exceeds 250 KB cap"
+            ));
+        }
+        let sha = compute_sha256_hex(body.as_bytes());
+        validated.push((canonical_key, body, sha));
+    }
+
+    let now_ms = Utc::now().timestamp_millis();
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| format!("Failed starting transaction for spec batch: {e}"))?;
+    let project_exists: bool = tx
+        .query_row(
+            "SELECT 1 FROM projects WHERE id = ?1 AND tenant_id = ?2 AND trash_deleted_at IS NULL LIMIT 1",
+            params![project_id, tenant_id],
+            |_| Ok(true),
+        )
+        .optional()
+        .map_err(|e| format!("Failed verifying project {project_id}: {e}"))?
+        .unwrap_or(false);
+    if !project_exists {
+        return Err("Project not found or deleted".to_string());
+    }
+
+    let mut committed: Vec<(&'static str, i64, String, &str)> = Vec::with_capacity(validated.len());
+    for (canonical_key, body, sha) in validated {
+        let next_rev =
+            upsert_hidden_spec_in_tx(&tx, tenant_id, project_id, canonical_key, body, now_ms)
+                .map_err(|e| format!("Failed writing spec {canonical_key}: {e}"))?;
+        committed.push((canonical_key, next_rev, sha, body));
+    }
+    tx.commit()
+        .map_err(|e| format!("Failed committing spec batch: {e}"))?;
+
+    let mut results = Vec::with_capacity(committed.len());
+    for (canonical_key, next_rev, sha, body) in committed {
+        let mirrored =
+            mirror_hidden_spec_to_workspace(conn, tenant_id, project_id, canonical_key, body);
+        results.push((canonical_key, next_rev, sha, mirrored));
+    }
+    Ok(results)
 }
 
 fn spec_title_for_key(key: &str) -> Option<&'static str> {
@@ -2379,7 +2990,7 @@ pub(crate) fn synthesize_project_hidden_spec(
     spec_key: &str,
     title: &str,
 ) -> String {
-    let (project_name, product_brief, project_status) = conn
+    let (project_name, product_brief, project_status) = match conn
         .query_row(
             "SELECT name, product_brief, status
              FROM projects
@@ -2394,28 +3005,63 @@ pub(crate) fn synthesize_project_hidden_spec(
             },
         )
         .optional()
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| {
+    {
+        Ok(Some(triple)) => triple,
+        Ok(None) => (
+            "Untitled Project".to_string(),
+            "No product brief captured yet.".to_string(),
+            "ACTIVE".to_string(),
+        ),
+        Err(e) => {
+            eprintln!(
+                "[cognitive_studio] synthesize_project_hidden_spec projects query failed: {e}"
+            );
             (
                 "Untitled Project".to_string(),
                 "No product brief captured yet.".to_string(),
                 "ACTIVE".to_string(),
             )
-        });
+        }
+    };
 
-    // (id, screen_key, title, route_path, node_type, note)
-    let flow_nodes: Vec<(String, String, String, String, String, String)> = conn
-        .prepare(
-            "SELECT id, screen_key, title, route_path, node_type, COALESCE(note, '')
-             FROM flow_nodes
+    let latest_session_row: Option<Option<String>> = match conn
+        .query_row(
+            "SELECT session_id
+             FROM flow_graphs
              WHERE tenant_id = ?1 AND project_id = ?2
-             ORDER BY updated_at ASC
-             LIMIT 64",
+             ORDER BY updated_at DESC, rowid DESC
+             LIMIT 1",
+            params![tenant_id, project_id],
+            |r| r.get::<_, Option<String>>(0),
         )
-        .ok()
-        .and_then(|mut stmt| {
-            stmt.query_map(params![tenant_id, project_id], |r| {
+        .optional()
+    {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!(
+                "[cognitive_studio] synthesize_project_hidden_spec latest flow_graphs session query failed: {e}"
+            );
+            None
+        }
+    };
+    let has_graph_session = i64::from(latest_session_row.is_some());
+    let target_session_id = latest_session_row.as_ref().and_then(|o| o.as_deref());
+
+    // (id, screen_key, title, route_path, node_type, note, portal_key)
+    let flow_nodes: Vec<(String, String, String, String, String, String, String)> = match conn
+        .prepare(
+            "SELECT n.id, n.screen_key, n.title, n.route_path, n.node_type, COALESCE(n.note, ''),
+                    COALESCE(g.portal_key, 'default')
+             FROM flow_nodes n
+             LEFT JOIN flow_graphs g ON g.id = n.graph_id
+             WHERE n.tenant_id = ?1 AND n.project_id = ?2
+               AND (?3 = 0 OR g.session_id IS ?4)
+             ORDER BY COALESCE(g.portal_key, 'default') ASC, n.updated_at ASC
+             LIMIT 512",
+        ) {
+        Ok(mut stmt) => match stmt.query_map(
+            params![tenant_id, project_id, has_graph_session, target_session_id],
+            |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -2423,51 +3069,75 @@ pub(crate) fn synthesize_project_hidden_spec(
                     r.get::<_, String>(3)?,
                     r.get::<_, String>(4)?,
                     r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
                 ))
-            })
-            .ok()
-            .map(|it| it.flatten().collect())
-        })
-        .unwrap_or_default();
+            },
+        ) {
+            Ok(it) => it.flatten().collect(),
+            Err(e) => {
+                eprintln!("[cognitive_studio] synthesize_project_hidden_spec flow_nodes query failed: {e}");
+                Vec::new()
+            }
+        },
+        Err(e) => {
+            eprintln!(
+                "[cognitive_studio] synthesize_project_hidden_spec flow_nodes prepare failed: {e}"
+            );
+            Vec::new()
+        }
+    };
 
     // (source_node_id, target_node_id, trigger_event, flow_type)
-    let flow_edges: Vec<(String, String, String, String)> = conn
-        .prepare(
-            "SELECT source_node_id, target_node_id, trigger_event, flow_type
-             FROM flow_edges
-             WHERE tenant_id = ?1 AND project_id = ?2
-             ORDER BY updated_at ASC
-             LIMIT 128",
-        )
-        .ok()
-        .and_then(|mut stmt| {
-            stmt.query_map(params![tenant_id, project_id], |r| {
+    let flow_edges: Vec<(String, String, String, String)> = match conn.prepare(
+        "SELECT e.source_node_id, e.target_node_id, e.trigger_event, e.flow_type
+         FROM flow_edges e
+         LEFT JOIN flow_graphs g ON g.id = e.graph_id
+         WHERE e.tenant_id = ?1 AND e.project_id = ?2
+           AND (?3 = 0 OR g.session_id IS ?4)
+         ORDER BY e.updated_at ASC
+         LIMIT 1024",
+    ) {
+        Ok(mut stmt) => match stmt.query_map(
+            params![tenant_id, project_id, has_graph_session, target_session_id],
+            |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, String>(3)?,
                 ))
-            })
-            .ok()
-            .map(|it| it.flatten().collect())
-        })
-        .unwrap_or_default();
+            },
+        ) {
+            Ok(it) => it.flatten().collect(),
+            Err(e) => {
+                eprintln!("[cognitive_studio] synthesize_project_hidden_spec flow_edges query failed: {e}");
+                Vec::new()
+            }
+        },
+        Err(e) => {
+            eprintln!(
+                "[cognitive_studio] synthesize_project_hidden_spec flow_edges prepare failed: {e}"
+            );
+            Vec::new()
+        }
+    };
 
     let mut outgoing_counts: BTreeMap<String, usize> = BTreeMap::new();
-    for (src, _, _, _) in &flow_edges {
-        *outgoing_counts.entry(src.clone()).or_insert(0) += 1;
+    for (src, _, _, ftype) in &flow_edges {
+        if ftype != "loopback" {
+            *outgoing_counts.entry(src.clone()).or_insert(0) += 1;
+        }
     }
-    let popup_nodes: Vec<&(String, String, String, String, String, String)> = flow_nodes
+    let popup_nodes: Vec<_> = flow_nodes
         .iter()
-        .filter(|(_, _, _, _, ntype, _)| ntype == "modal" || ntype == "action")
+        .filter(|(_, _, _, _, ntype, _, _)| ntype == "modal" || ntype == "action")
         .collect();
-    let terminal_leaf_nodes: Vec<&(String, String, String, String, String, String)> = flow_nodes
+    let terminal_leaf_nodes: Vec<_> = flow_nodes
         .iter()
-        .filter(|(id, _, _, _, _, _)| outgoing_counts.get(id).copied().unwrap_or(0) == 0)
+        .filter(|(id, _, _, _, _, _, _)| outgoing_counts.get(id).copied().unwrap_or(0) == 0)
         .collect();
 
-    let ux_state: Option<(String, String, i64, Option<i64>)> = conn
+    let ux_state: Option<(String, String, i64, Option<i64>)> = match conn
         .query_row(
             "SELECT selected_navigation, patterns_json, revision, locked_at
              FROM project_ux_patterns
@@ -2476,47 +3146,79 @@ pub(crate) fn synthesize_project_hidden_spec(
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()
-        .unwrap_or(None);
+    {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("[cognitive_studio] synthesize_project_hidden_spec project_ux_patterns query failed: {e}");
+            None
+        }
+    };
 
-    let patch_count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM screen_artifact_patches WHERE tenant_id = ?1 AND project_id = ?2",
-            params![tenant_id, project_id],
-            |r| r.get(0),
-        )
-        .unwrap_or(0);
+    let patch_count: i64 = match conn.query_row(
+        "SELECT COUNT(*) FROM screen_artifact_patches
+         WHERE tenant_id = ?1 AND project_id = ?2
+           AND (?3 = 0 OR session_id IS ?4)",
+        params![tenant_id, project_id, has_graph_session, target_session_id],
+        |r| r.get(0),
+    ) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("[cognitive_studio] synthesize_project_hidden_spec screen_artifact_patches count failed: {e}");
+            0
+        }
+    };
 
-    let components: Vec<(String, String, String)> = conn
-        .prepare(
-            "SELECT component_name, pattern_slug, portal_id
-             FROM component_patterns
-             WHERE tenant_id = ?1 AND project_id = ?2
-             ORDER BY component_name ASC
-             LIMIT 64",
-        )
-        .ok()
-        .and_then(|mut stmt| {
-            stmt.query_map(params![tenant_id, project_id], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
-            })
-            .ok()
-            .map(|it| it.flatten().collect())
-        })
-        .unwrap_or_default();
+    let components: Vec<(String, String, String)> = match conn.prepare(
+        "SELECT component_name, pattern_slug, portal_id
+         FROM component_patterns
+         WHERE tenant_id = ?1 AND project_id = ?2
+         ORDER BY component_name ASC
+         LIMIT 64",
+    ) {
+        Ok(mut stmt) => match stmt.query_map(params![tenant_id, project_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        }) {
+            Ok(it) => it.flatten().collect(),
+            Err(e) => {
+                eprintln!("[cognitive_studio] synthesize_project_hidden_spec component_patterns query failed: {e}");
+                Vec::new()
+            }
+        },
+        Err(e) => {
+            eprintln!("[cognitive_studio] synthesize_project_hidden_spec component_patterns prepare failed: {e}");
+            Vec::new()
+        }
+    };
 
-    let tournament_count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM tournament_runs WHERE project_id = ?1",
-            params![project_id],
-            |r| r.get(0),
-        )
-        .unwrap_or(0);
+    let tournament_count: i64 = match conn.query_row(
+        "SELECT COUNT(*) FROM tournament_runs WHERE project_id = ?1",
+        params![project_id],
+        |r| r.get(0),
+    ) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("[cognitive_studio] synthesize_project_hidden_spec tournament_runs count failed: {e}");
+            0
+        }
+    };
 
-    let (pages, is_starter) = load_project_sketch_pages(conn, tenant_id, project_id);
+    let page_limit = if spec_key == "05_SCREEN_SPECS" {
+        256
+    } else {
+        32
+    };
+    let (pages, is_starter) = load_project_sketch_pages_with_limit_in_session(
+        conn,
+        tenant_id,
+        project_id,
+        None,
+        target_session_id,
+        page_limit,
+    );
 
     match spec_key {
         "01_PRODUCT_BRIEF" => format!(
@@ -2531,22 +3233,43 @@ pub(crate) fn synthesize_project_hidden_spec(
             }
         ),
         "02_BRAND_IDENTITY" => {
-            let heritage_count: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM heritage_design_packs WHERE tenant_id = ?1",
-                    params![tenant_id],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            let heritage_count: i64 = match conn.query_row(
+                "SELECT COUNT(*) FROM heritage_design_packs WHERE tenant_id = ?1",
+                params![tenant_id],
+                |r| r.get(0),
+            ) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("[cognitive_studio] synthesize_project_hidden_spec heritage_design_packs count failed: {e}");
+                    0
+                }
+            };
             format!(
                 "# {title}\n\n- **Project:** {project_name}\n- **Tournament Explorations Recorded:** {tournament_count}\n- **Heritage Packs in Tenant:** {heritage_count}\n- **Active Page Sketches Analyzed:** {} (starter_fallback={is_starter})\n\n## Aesthetic Direction & Theme Modes\nSemantic CSS tokens govern `light`, `warm`, `dark`, and `dim` surfaces without hardcoded palette drift. Run Stage 2 Taste Discovery + Tournament and Stage 4 Brand Studio to refine contrast-checked token presets.\n",
                 pages.len()
             )
         }
         "03_UX_FLOW" => {
+            type FlowNodeSummaryTuple = (String, String, String, String, String, String, String);
+            let mut by_portal: BTreeMap<String, Vec<&FlowNodeSummaryTuple>> = BTreeMap::new();
+            for node in &flow_nodes {
+                by_portal.entry(node.6.clone()).or_default().push(node);
+            }
+            let multi_portal = by_portal.len() > 1;
+            let mut node_id_to_label: HashMap<&str, String> =
+                HashMap::with_capacity(flow_nodes.len());
+            for (id, key, _, _, _, _, portal_key) in &flow_nodes {
+                let label = if multi_portal {
+                    format!("{portal_key}/{key}")
+                } else {
+                    key.clone()
+                };
+                node_id_to_label.insert(id.as_str(), label);
+            }
             let mut out = format!(
-                "# {title}\n\n- **Screens & Popups:** {} total nodes ({} popup/modal nodes)\n- **Transitions:** {} directed E2E edges\n- **Terminal Leaf Nodes (0 outgoing edges):** {}\n\n## Screen Inventory\n",
+                "# {title}\n\n- **Screens & Popups:** {} total nodes across {} portals ({} popup/modal nodes)\n- **Transitions:** {} directed E2E edges\n- **Terminal Leaf Nodes (0 outgoing edges):** {}\n\n## Screen Inventory\n",
                 flow_nodes.len(),
+                by_portal.len().max(1),
                 popup_nodes.len(),
                 flow_edges.len(),
                 terminal_leaf_nodes.len()
@@ -2554,22 +3277,35 @@ pub(crate) fn synthesize_project_hidden_spec(
             if flow_nodes.is_empty() {
                 out.push_str("- Default entry screen `/` awaiting E2E userflow nodes.\n");
             } else {
-                for (id, key, ntitle, route, ntype, note) in &flow_nodes {
-                    let deg = outgoing_counts.get(id).copied().unwrap_or(0);
-                    out.push_str(&format!(
-                        "- `{key}` **{}** (`{route}`, `{ntype}`, outgoing={deg}){}\n",
-                        ntitle,
-                        if note.trim().is_empty() {
-                            String::new()
-                        } else {
-                            format!(" — {}", note.trim())
-                        }
-                    ));
+                for (portal_key, pnodes) in &by_portal {
+                    out.push_str(&format!("\n### Portal: `{portal_key}` ({} nodes)\n", pnodes.len()));
+                    for (id, key, ntitle, route, ntype, note, _) in pnodes {
+                        let deg = outgoing_counts.get(id).copied().unwrap_or(0);
+                        out.push_str(&format!(
+                            "- `{key}` **{}** (`{route}`, `{ntype}`, outgoing={deg}){}\n",
+                            ntitle,
+                            if note.trim().is_empty() {
+                                String::new()
+                            } else {
+                                format!(" — {}", note.trim())
+                            }
+                        ));
+                    }
                 }
             }
             out.push_str("\n## E2E Edge Transitions\n");
             for (src, dst, trig, ftype) in &flow_edges {
-                out.push_str(&format!("- `{src}` --[{trig} / {ftype}]--> `{dst}`\n"));
+                let src_label = node_id_to_label
+                    .get(src.as_str())
+                    .map(String::as_str)
+                    .unwrap_or(src.as_str());
+                let dst_label = node_id_to_label
+                    .get(dst.as_str())
+                    .map(String::as_str)
+                    .unwrap_or(dst.as_str());
+                out.push_str(&format!(
+                    "- `{src_label}` --[{trig} / {ftype}]--> `{dst_label}`\n"
+                ));
             }
             out
         }
@@ -2595,7 +3331,12 @@ pub(crate) fn synthesize_project_hidden_spec(
         }
         "06_DATA_CONTRACT" => {
             let combined = combine_project_pages_for_fe_contract(&pages);
-            let draft = extract_fe_data_contract(project_id, "default", &combined);
+            let contract_portal = flow_nodes
+                .first()
+                .map(|n| n.6.as_str())
+                .filter(|p| !p.trim().is_empty())
+                .unwrap_or("workspace");
+            let draft = extract_fe_data_contract(project_id, contract_portal, &combined);
             let ts_source = render_fe_data_contract_ts(&draft);
             format!(
                 "# {title}\n\n- **Boundary Policy:** `{}`\n- **ViewModel Fields Extracted:** {}\n- **User Action Triggers:** {}\n\n```ts\n{}\n```\n",
@@ -2904,35 +3645,57 @@ pub async fn handle_put_hidden_spec(
         );
     }
 
-    let next_rev = current_rev + 1;
-    let exec_res = tx.execute(
-        "INSERT INTO hidden_spec_documents (
-            id, tenant_id, project_id, spec_key, revision, content_sha256, content_markdown, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-        ON CONFLICT(tenant_id, project_id, spec_key)
-        DO UPDATE SET revision = excluded.revision, content_sha256 = excluded.content_sha256,
-                      content_markdown = excluded.content_markdown, updated_at = excluded.updated_at",
-        params![
-            Uuid::new_v4().to_string(),
-            tenant_id,
-            req.project_id,
-            req.spec_key,
-            next_rev,
-            sha,
-            req.content_markdown,
-            now_ms
-        ],
-    );
-    let sync_res = exec_res.and_then(|_| {
-        sync_project_specs_in_tx(
-            &tx,
-            &req.project_id,
-            &req.spec_key,
-            &req.content_markdown,
-            now_ms,
-        )
-    });
-    if sync_res.is_err() || tx.commit().is_err() {
+    if let Some(cid) = req
+        .capsule_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let capsule_owned: bool = tx
+            .query_row(
+                "SELECT 1 FROM deliverable_capsules
+                 WHERE id = ?1 AND tenant_id = ?2 AND project_id = ?3
+                 LIMIT 1",
+                params![cid, tenant_id, req.project_id],
+                |_| Ok(()),
+            )
+            .optional()
+            .unwrap_or(None)
+            .is_some();
+        if !capsule_owned {
+            return err_resp(
+                StatusCode::NOT_FOUND,
+                "CAPSULE_NOT_FOUND",
+                "Referenced deliverable capsule does not belong to this tenant/project",
+                Some("capsuleId"),
+                Some(serde_json::json!({ "capsuleId": cid, "projectId": req.project_id })),
+                request_id,
+            );
+        }
+    }
+
+    let next_rev = match reconcile_three_way_spec_ssot_in_tx(
+        &tx,
+        &tenant_id,
+        &req.project_id,
+        &req.spec_key,
+        &req.content_markdown,
+        req.capsule_id.as_deref(),
+        now_ms,
+    ) {
+        Ok(rev) => rev,
+        Err(_) => {
+            return err_resp(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                "Failed to persist hidden spec update",
+                None,
+                None,
+                request_id,
+            );
+        }
+    };
+    if tx.commit().is_err() {
         return err_resp(
             StatusCode::INTERNAL_SERVER_ERROR,
             "INTERNAL_ERROR",
@@ -3747,5 +4510,48 @@ mod starter_sanitizer_tests {
         assert!(page.html.contains("starter-kpis"));
         assert!(page.html.contains("data-ff-id=\"ff-starter-primary-btn\""));
         assert!(!page.html.contains("[fe-dag:prompt_prd]"));
+    }
+
+    #[test]
+    fn load_project_sketch_pages_in_session_isolates_portal_and_session() {
+        let conn = rusqlite::Connection::open_in_memory().expect("open in-memory db");
+        conn.execute_batch(
+            "CREATE TABLE projects (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, name TEXT NOT NULL, product_brief TEXT NOT NULL DEFAULT '', trash_deleted_at TEXT);
+             CREATE TABLE flow_graphs (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, session_id TEXT NOT NULL, portal_key TEXT NOT NULL, updated_at TEXT NOT NULL);
+             CREATE TABLE flow_nodes (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, graph_id TEXT NOT NULL, screen_key TEXT NOT NULL, title TEXT NOT NULL, route_path TEXT NOT NULL, note TEXT, updated_at TEXT NOT NULL);
+             CREATE TABLE screen_artifact_patches (tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, session_id TEXT, screen_id TEXT NOT NULL, ast_revision INTEGER NOT NULL, html_snapshot TEXT NOT NULL, created_at TEXT NOT NULL);",
+        )
+        .expect("create tables");
+        conn.execute(
+            "INSERT INTO projects (id, tenant_id, name, product_brief) VALUES ('p1', 't1', 'Demo', 'Brief')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO flow_graphs VALUES ('g1', 't1', 'p1', 'sess-1', 'billing', '2026-12-17T10:00:00Z'), ('g2', 't1', 'p1', 'sess-2', 'billing', '2026-12-17T10:05:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO flow_nodes VALUES ('n1', 't1', 'p1', 'g1', 'inv-list', 'Invoices S1', '/billing', '', '2026-12-17T10:00:00Z'), ('n2', 't1', 'p1', 'g2', 'wrong-s2', 'Wrong S2', '/wrong', '', '2026-12-17T10:05:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO screen_artifact_patches VALUES ('t1', 'p1', NULL, 'SCR-01', 1, '<div>DefaultHtml</div>', '2026-12-17T10:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+        let (pages, _) = super::load_project_sketch_pages_for_portal_in_session(
+            &conn,
+            "t1",
+            "p1",
+            Some("billing"),
+            Some("sess-1"),
+        );
+        assert!(pages.iter().any(|p| p.screen_id == "inv-list"));
+        assert!(!pages.iter().any(|p| p.screen_id == "wrong-s2"));
+        assert!(!pages.iter().any(|p| p.html.contains("DefaultHtml")));
     }
 }

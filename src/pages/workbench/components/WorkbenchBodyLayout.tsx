@@ -81,10 +81,19 @@ function useSlideStudioAutoCollapse(isChatShortened: boolean, toggleShortenChat:
   }, [isChatShortened, toggleShortenChat]);
 }
 
-function useWorkbenchBodyController(p: WorkbenchBodyLayoutProps) {
+function useWorkbenchBodyController(p: WorkbenchBodyLayoutProps, canvasProjectId: string | undefined) {
   useSlideStudioAutoCollapse(p.splitter.isChatShortened, p.splitter.handleToggleShortenChat);
-  const resolvedProjectId = p.projectId || DEFAULT_FLOW_PROJECT_ID;
+  const resolvedProjectId = canvasProjectId ?? "";
   const focusNode = (nodeId: string) => {
+    p.store.selectNode(nodeId, false);
+    const hasDagViewport =
+      typeof document !== "undefined" && Boolean(document.querySelector('[data-testid="dag-canvas-2d"]'));
+    if (hasDagViewport) {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("cowok:focus-dag-node", { detail: { nodeId, targetZoom: 1 } }));
+      }
+      return;
+    }
     const target = p.state.nodes.find((n) => n.id === nodeId);
     if (target) p.store.setViewport({ panX: -target.posX + VIEWPORT_FOCUS_OFFSET_X, panY: -target.posY + VIEWPORT_FOCUS_OFFSET_Y, zoom: 1 });
   };
@@ -99,8 +108,9 @@ function useWorkbenchBodyController(p: WorkbenchBodyLayoutProps) {
   };
   const selectedScopeNodes = p.state.nodes.filter((n) => n.id === p.state.selectedNodeId || (p.state.selectedNodeIds && p.state.selectedNodeIds.includes(n.id)));
   const primaryNode = selectedScopeNodes.find((n) => n.id === p.state.selectedNodeId) || selectedScopeNodes[0] || null;
+  const sessionNodeIds = React.useMemo(() => p.state.nodes.map((n) => n.id), [p.state.nodes]);
   const proposalCtrl = useNodeProposalController({
-    projectId: resolvedProjectId, selectedNodeId: p.state.selectedNodeId,
+    projectId: canvasProjectId, activeSessionId: p.activeSessionId, sessionNodeIds, selectedNodeId: p.state.selectedNodeId,
     selectedNodeKey: primaryNode?.screenKey || null, isModalOpen: Boolean(p.isModalOpen), isInlineCodeOpen: false,
   });
   return { resolvedProjectId, focusNode, handleSelectNodeSubSession, selectedScopeNodes, primaryNode, proposalCtrl };
@@ -112,6 +122,7 @@ const QuoteFloatingPill: React.FC<{ quoteTooltip: WorkbenchBodyLayoutProps["atta
   return (
     <div
       className="quote-floating-pill" data-testid="quote-floating-pill"
+      onMouseDown={(e) => e.preventDefault()}
       onClick={() => onQuote(quoteTooltip.text)}
       style={{ position: "fixed", left: `${quoteTooltip.x}px`, top: `${quoteTooltip.y}px`, zIndex: QUOTE_PILL_Z_INDEX, display: "flex", alignItems: "center", gap: "4px", padding: "4px 10px", borderRadius: "var(--radius-pill)", backgroundColor: "var(--bg-elevated)", border: "1px solid var(--action-primary)", boxShadow: "var(--shadow-lg)", color: "var(--text-primary)", fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD, cursor: "pointer", userSelect: "none" }}
     >
@@ -122,14 +133,21 @@ const QuoteFloatingPill: React.FC<{ quoteTooltip: WorkbenchBodyLayoutProps["atta
 
 export const WorkbenchBodyLayout: React.FC<WorkbenchBodyLayoutProps> = (p) => {
   const { t } = useTranslation();
-  const { resolvedProjectId, focusNode, handleSelectNodeSubSession, selectedScopeNodes, primaryNode, proposalCtrl } = useWorkbenchBodyController(p);
-  const activeSubSessionKey = p.state.selectedNodeId ? `${resolvedProjectId}::${p.activeSessionId}::${p.state.selectedNodeId}` : null;
   const activeSession = p.sessions.find((s) => s.id === p.activeSessionId);
-  const chatProjectId = activeSession && !activeSession.projectId ? undefined : resolvedProjectId;
+  const isStandaloneSession = Boolean(activeSession && !activeSession.projectId);
+  const canvasProjectId = isStandaloneSession ? undefined : (p.projectId || DEFAULT_FLOW_PROJECT_ID);
+  const { resolvedProjectId, focusNode, handleSelectNodeSubSession, selectedScopeNodes, primaryNode, proposalCtrl } = useWorkbenchBodyController(p, canvasProjectId);
+  const sidebarProjectId = p.projectId || DEFAULT_FLOW_PROJECT_ID;
+  const activeSubSessionKey = canvasProjectId && p.state.selectedNodeId ? `${canvasProjectId}::${p.activeSessionId}::${p.state.selectedNodeId}` : null;
+  const chatProjectId = isStandaloneSession ? undefined : resolvedProjectId;
+  const chatAvailableNodes = React.useMemo(
+    () => p.state.nodes.map((n) => ({ id: n.id, screenKey: n.screenKey, title: n.title })),
+    [p.state.nodes]
+  );
   return (
-    <div className="workbench-body-layout" aria-label={t("workbench.appName", "cowok-design")} style={{ display: "flex", flex: 1, overflowX: "auto", overflowY: "hidden", position: "relative", scrollBehavior: "smooth", width: "100%", height: "100%" }}>
+    <div className="workbench-body-layout" aria-label={t("workbench.appName", "cowok-design")} style={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0, overflowX: "auto", overflowY: "hidden", position: "relative", scrollBehavior: "smooth", width: "100%" }}>
       <MainSidebar
-        projectName={p.projectName} projectId={resolvedProjectId} projects={p.projects} sessions={p.sessions}
+        projectName={p.projectName} projectId={sidebarProjectId} projects={p.projects} sessions={p.sessions}
         activeSessionId={p.activeSessionId} nodes={p.state.nodes} activeSubSessionKey={activeSubSessionKey}
         onSelectSession={p.onSelectSession} onSelectNodeSubSession={handleSelectNodeSubSession}
         onOpenNewConversationModal={p.onOpenNewConversationModal} onOpenSettings={p.onOpenSettings}
@@ -142,9 +160,9 @@ export const WorkbenchBodyLayout: React.FC<WorkbenchBodyLayoutProps> = (p) => {
         onArchiveProject={p.onArchiveProject} onUnarchiveProject={p.onUnarchiveProject}
         onArchiveSession={p.onArchiveSession} onUnarchiveSession={p.onUnarchiveSession}
       />
-      <div className="dual-main-panel" style={{ display: "flex", flex: 1, minWidth: 0, overflow: "hidden", position: "relative" }}>
+      <div className="dual-main-panel" style={{ display: "flex", flex: 1, minWidth: 0, minHeight: 0, height: "100%", overflow: "hidden", position: "relative" }}>
         <AgentChatPanel
-          projectId={chatProjectId} activeSessionId={p.activeSessionId} selectedNodes={selectedScopeNodes}
+          projectId={chatProjectId} activeSessionId={p.activeSessionId} availableNodes={chatAvailableNodes} selectedNodes={selectedScopeNodes}
           onDeselectNode={(id) => p.store.selectNode(id, true)} onFocusNode={focusNode}
           width={p.splitter.chatWidth} isShortened={p.splitter.isChatShortened}
           onToggleShorten={p.splitter.handleToggleShortenChat} attachmentChips={p.attachments.attachmentChips}
@@ -156,7 +174,7 @@ export const WorkbenchBodyLayout: React.FC<WorkbenchBodyLayoutProps> = (p) => {
         />
         <WorkbenchSplitterDivider isDragging={p.splitter.isDraggingSplitter} onMouseDown={p.splitter.handleSplitterMouseDown} />
         <WorkbenchCanvasTabArea
-          state={p.state} store={p.store} projectId={resolvedProjectId} chatProjectId={chatProjectId} sessionId={p.activeSessionId}
+          state={p.state} store={p.store} projectId={canvasProjectId} chatProjectId={chatProjectId} sessionId={p.activeSessionId}
           sessionTitle={activeSession?.title} sessionEntryKind={activeSession?.entryKind} activeTabId={p.activeTabId} onTabChange={p.onTabChange}
           graphHandlers={p.graphHandlers} onCommentOnNode={p.attachments.handleCommentOnNode}
           onAddQuoteChip={p.attachments.handleAddQuoteChip} isLeftChatCollapsed={p.splitter.isChatShortened}

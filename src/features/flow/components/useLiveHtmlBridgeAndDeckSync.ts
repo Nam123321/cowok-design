@@ -152,10 +152,10 @@ export function usePaneSpatialAndApply(opts: {
     onHighlightRegion: (selector) => props.onRegionClick(selector, selector),
   });
   const handleApplyInlineHtml = usePaneInlineApplyHandler({ props, postApplyHtml: bridge.postApplyHtml, setHtmlEditorError: opts.setHtmlEditorError, setLocalCustomRawHtml: opts.setLocalCustomRawHtml, t });
-  const isolatedThemeMode = props.stageSkin === "sketch-paper" ? "sketch-paper" : "neutral-light";
+  const isolatedThemeMode = (props.stageSkin ?? "sketch-paper") === "sketch-paper" ? "sketch-paper" : "neutral-light";
   const wrappedSrcDoc = useMemo(() => {
-    if (bridge.poolSlots.length > 0) return "";
-    return wrapUserHtmlSrcDoc(opts.rawHtml, { epoch: bridge.epoch, bootSecret: bridge.bootSecret, artifactSha256: bridge.artifactSha256, subStateLabels: opts.subStateLabels, isolatedThemeMode });
-  }, [bridge.artifactSha256, bridge.bootSecret, bridge.epoch, bridge.poolSlots.length, isolatedThemeMode, opts.rawHtml, opts.subStateLabels]);
+    if (bridge.poolSlots.length > 0 || !bridge.bootSecret) return "";
+    return wrapUserHtmlSrcDoc(opts.rawHtml, { epoch: bridge.epoch, bootSecret: bridge.bootSecret, artifactSha256: bridge.artifactSha256, subStateLabels: opts.subStateLabels, isolatedThemeMode, enableZoomGestures: props.structureLens !== "slide-cms" });
+  }, [bridge.artifactSha256, bridge.bootSecret, bridge.epoch, bridge.poolSlots.length, isolatedThemeMode, opts.rawHtml, opts.subStateLabels, props.structureLens]);
   return { spatial, handleApplyInlineHtml, wrappedSrcDoc };
 }

@@ -189,9 +189,9 @@ test.describe("Story 16.4: 3-Tier Registry Governance & User Lesson Library E2E"
       expect(svOff?.defaultOptIn).toBe(false);
       expect(svOff?.optInEnabled).toBe(false);
 
-      // 2. Navigate to Plugin Center MCP tab -> verify ExternalGovernancePanel
+      // 2. Navigate to unified Settings Extensions -> Plugins tab -> verify ExternalGovernancePanel
       await page.goto(
-        new URL(`/plugins?projectId=${encodeURIComponent(projectId)}&tab=mcp`, baseUrl).toString(),
+        new URL(`/plugins?projectId=${encodeURIComponent(projectId)}&tab=plugins`, baseUrl).toString(),
         { waitUntil: "domcontentloaded", timeout: 20000 }
       );
       await expect(page.getByTestId("external-governance-panel")).toBeVisible({ timeout: 15000 });
@@ -216,8 +216,8 @@ test.describe("Story 16.4: 3-Tier Registry Governance & User Lesson Library E2E"
         animations: "disabled",
       });
 
-      // 3. Switch to Lesson Library tab -> filter, open RightDrawer, pin to Zone 2, Escape close
-      await page.getByTestId("plugin-center-tab-lessons").click();
+      // 3. Switch to Lesson Library sub-tab -> filter, open RightDrawer, pin to Zone 2, Escape close
+      await page.getByTestId("settings-subtab-lessons").click();
       await expect(page.getByTestId("lesson-library-panel")).toBeVisible({ timeout: 15000 });
       await expect(page.getByTestId("lesson-library-filter-bar")).toBeVisible();
       const zone1HashBeforePin = await page.getByTestId("lesson-library-zone1-hash").textContent();

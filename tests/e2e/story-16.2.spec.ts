@@ -513,8 +513,9 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
     await expect(settingsBtn).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
     await settingsBtn.click();
 
-    // A. Quota Panel (in Usage tab per Story 16.6): zero redundant "Xem hạn mức ↗" links, live AGY 2-group refresh, add-account drawer button
-    await page.getByTestId("settings-nav-usage").click();
+    // A. Quota Panel (in AI & Quota -> Quota sub-tab per Solution C): zero redundant "Xem hạn mức ↗" links, live AGY 2-group refresh, add-account drawer button
+    await page.getByTestId("settings-nav-ai").click();
+    await page.getByTestId("settings-subtab-quota").click();
     await setWorkspaceTheme(page, "warm");
     const quotaPanel = page.getByTestId("settings-provider-quota-panel");
     await expect(quotaPanel).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
@@ -530,8 +531,8 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
     await rightDrawer.getByTestId("byos-drawer-close-btn").click();
     await expect(rightDrawer).toHaveCount(0);
 
-    // Switch to Agents tab for Groups B & C Unified Provider Groups + BYOS Drawer
-    await page.getByTestId("settings-nav-agents").click();
+    // Switch to AI -> Agents sub-tab for Groups B & C Unified Provider Groups + BYOS Drawer
+    await page.getByTestId("settings-subtab-agents").click();
     const unifiedGroups = page.getByTestId("unified-provider-groups");
     await expect(unifiedGroups).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
 
@@ -611,8 +612,8 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
     await rightDrawer.getByTestId("byos-drawer-close-btn").click();
     await expect(rightDrawer).toHaveCount(0);
 
-    // C. Quota Panel Screenshot + Full Controls (Chuyển / Sửa / Ngắt) on Usage tab
-    await page.getByTestId("settings-nav-usage").click();
+    // C. Quota Panel Screenshot + Full Controls (Chuyển / Sửa / Ngắt) on AI -> Quota sub-tab
+    await page.getByTestId("settings-subtab-quota").click();
     await quotaPanel.scrollIntoViewIfNeeded();
     await expect(quotaPanel).not.toContainText("BYOS CLI");
     await expect(quotaPanel).toContainText("BYOS");
@@ -633,8 +634,8 @@ test.describe("Story 16.2 Unified Provider, 2-Tab Decision Engine & BYOS agy Man
     await quotaPrimaryRow.locator("button[data-testid^='quota-account-disconnect-confirm-']").click();
     await expect(quotaPanel).not.toContainText("Codex Primary QA", { timeout: ACTION_TIMEOUT_MS });
 
-    // D. Model Visibility Selector (on Agents tab): toggle single checkbox & group Chọn tất cả / Bỏ hết cleanly
-    await page.getByTestId("settings-nav-agents").click();
+    // D. Model Visibility Selector (on AI -> Agents sub-tab): toggle single checkbox & group Chọn tất cả / Bỏ hết cleanly
+    await page.getByTestId("settings-subtab-agents").click();
     const visSection = page.getByTestId("settings-model-visibility-section");
     await visSection.scrollIntoViewIfNeeded();
     const firstVisCheckbox = visSection.locator("[data-testid^='model-visibility-checkbox-']").first();

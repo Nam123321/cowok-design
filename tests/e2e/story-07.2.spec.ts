@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { dismissOnboardingWizardLoop, ensureLiveUserflowScreenOnStage, openOrSelectCanvasTab } from "./helpers/workbench-tabs";
+import { dismissOnboardingWizardLoop, ensureAppFlowTabActive, ensureLiveUserflowScreenOnStage, openOrSelectCanvasTab } from "./helpers/workbench-tabs";
 
 const STORY_DIR = path.resolve(
   process.cwd(),
@@ -220,6 +220,7 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
 
     const stageToolbar = page.getByTestId("contextual-stage-toolbar");
     await expect(stageToolbar).toBeVisible({ timeout: 10000 });
+    await ensureAppFlowTabActive(page);
     await expect(stageToolbar).toHaveAttribute("data-tab-kind", "html");
     await ensureLiveUserflowScreenOnStage(page);
 

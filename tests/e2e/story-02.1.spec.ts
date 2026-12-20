@@ -30,11 +30,14 @@ test.describe("Story 02.1 Context Meter Widget & Context Assembly E2E", () => {
     const pageErrors: string[] = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
-    // ContextMeterWidget relocated in Batch 1 from WorkbenchTopNav into Settings -> Updates & Diagnostics
+    // ContextMeterWidget relocated in Batch 1 from WorkbenchTopNav into Settings -> License & Updates -> Updates & Diagnostics
     await page.getByRole("button", { name: /Cài đặt|Settings/i }).first().click();
-    const updatesNavBtn = page.getByTestId("settings-nav-updates");
-    await expect(updatesNavBtn).toBeVisible({ timeout: 10000 });
-    await updatesNavBtn.click();
+    const licenseNavBtn = page.getByTestId("settings-nav-license");
+    await expect(licenseNavBtn).toBeVisible({ timeout: 10000 });
+    await licenseNavBtn.click();
+    const updatesSubTab = page.getByTestId("settings-subtab-updates");
+    await expect(updatesSubTab).toBeVisible({ timeout: 10000 });
+    await updatesSubTab.click();
     await expect(page.getByTestId("settings-pane-updates")).toBeVisible({ timeout: 10000 });
 
     const trigger = page.locator("[data-ff-id='context-meter-trigger']").first();

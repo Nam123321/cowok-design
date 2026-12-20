@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Cowok Design accesses your selected design project folders to read and sync local specification and design files.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Cowok Design accesses your selected design project folders to read and sync local specification and design files.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Cowok Design accesses downloaded specification and design assets you import into your project.</string>
+</dict>
+</plist>

@@ -131,6 +131,7 @@ async function main() {
 
   runStep('Verify pnpm lockfile parity', 'pnpm install --frozen-lockfile --lockfile-only --ignore-scripts');
   runStep('Validate Prisma DDL Mirror (ADR-091)', 'npx --yes prisma@7.8.0 validate');
+  runStep('Verify harness hygiene & zero rule-rot', 'node scripts/verify-harness-hygiene.mjs');
   runStep('Check Rust formatting', 'cargo fmt --all --check');
 
   cleanSharedTypesDist();

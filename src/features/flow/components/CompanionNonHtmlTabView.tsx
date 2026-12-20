@@ -8,6 +8,7 @@ import { ChatMessageProse } from "../../../components/workbench/ChatMessageProse
 import { useTranslation } from "../../../hooks/useTranslation";
 import type { HiddenSpecKey } from "../../../lib/validations/cognitive-studio";
 import { normalizeTwoTierSpecKey } from "../../../lib/validations/deliverables";
+import { extractSafeImageDataUrl } from "../../chat-vault/safe-image-data-url";
 import type { CanvasTabItem } from "./CompanionCanvasTab";
 
 const FONT_WEIGHT_SEMIBOLD = 600;
@@ -451,8 +452,9 @@ export const NonHtmlTabView: React.FC<{
 
   if (activeTab.format === "assets") {
     const resolvedAssetUrl =
-      activeTab.assetUrl ||
-      (activeTab.markdownContent?.startsWith("data:image/") ? activeTab.markdownContent : undefined);
+      extractSafeImageDataUrl(activeTab.assetUrl) ??
+      extractSafeImageDataUrl(activeTab.markdownContent) ??
+      undefined;
     return (
       <div
         style={{

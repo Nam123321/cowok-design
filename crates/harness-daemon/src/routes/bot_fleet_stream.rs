@@ -2,7 +2,8 @@
 // @implements Wave 2 Live Bot-Fleet SSE Execution Stream & Safe-Checkpoint Steer Queue
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use axum::{
@@ -41,6 +42,8 @@ pub struct BotFleetStreamEvent {
     pub project_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub focus: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -83,6 +86,144 @@ pub fn live_scope_key(tenant_id: &str, project_id: &str, session_id: &str) -> St
         project_id.trim()
     };
     format!("{}::{}::{}", tenant_id.trim(), pid, session_id.trim())
+}
+
+/// Canonical live SSE/cancel scope key that normalizes empty/`"standalone"` raw project IDs
+/// identically across `POST /execute`, `POST /cancel`, and `GET /stream`.
+pub fn canonical_live_scope_key(
+    tenant_id: &str,
+    raw_project_id: Option<&str>,
+    session_id: &str,
+) -> String {
+    let normalized = raw_project_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "standalone")
+        .unwrap_or("standalone");
+    live_scope_key(tenant_id, normalized, session_id)
+}
+
+#[derive(Clone)]
+struct ActiveBotFleetRunEntry {
+    execution_id: String,
+    cancel_flag: Arc<AtomicBool>,
+    child_pgid: Arc<AtomicI32>,
+    done_notify: Arc<tokio::sync::Notify>,
+}
+
+/// Registry of active BYOS/BYOK bot-fleet executions per `(tenant_id, session_id)` so
+/// `/api/v1/bot-fleet/cancel` and `/api/v1/chat-sessions/:sid/rewind` can cooperatively cancel
+/// and immediately signal `-PGID` before awaiting cleanup.
+#[derive(Clone, Default)]
+pub struct ActiveBotFleetRunRegistry {
+    runs: Arc<Mutex<HashMap<String, ActiveBotFleetRunEntry>>>,
+}
+
+pub struct ActiveBotFleetRunGuard {
+    registry: ActiveBotFleetRunRegistry,
+    key: String,
+    execution_id: String,
+    done_notify: Arc<tokio::sync::Notify>,
+}
+
+impl Drop for ActiveBotFleetRunGuard {
+    fn drop(&mut self) {
+        {
+            let mut guard = self.registry.runs.lock().unwrap_or_else(|e| e.into_inner());
+            if guard
+                .get(&self.key)
+                .is_some_and(|e| e.execution_id == self.execution_id)
+            {
+                guard.remove(&self.key);
+            }
+        }
+        self.done_notify.notify_waiters();
+    }
+}
+
+pub struct ActiveBotFleetCancelReceipt {
+    pub execution_id: String,
+    pub killed_pgid: Option<i32>,
+    pub done_notify: Arc<tokio::sync::Notify>,
+}
+
+impl ActiveBotFleetRunRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn key(tenant_id: &str, session_id: &str) -> String {
+        format!("{}::{}", tenant_id.trim(), session_id.trim())
+    }
+
+    pub fn register(
+        &self,
+        tenant_id: &str,
+        session_id: &str,
+        execution_id: &str,
+    ) -> (Arc<AtomicBool>, Arc<AtomicI32>, ActiveBotFleetRunGuard) {
+        let key = Self::key(tenant_id, session_id);
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let child_pgid = Arc::new(AtomicI32::new(0));
+        let done_notify = Arc::new(tokio::sync::Notify::new());
+        let entry = ActiveBotFleetRunEntry {
+            execution_id: execution_id.to_string(),
+            cancel_flag: Arc::clone(&cancel_flag),
+            child_pgid: Arc::clone(&child_pgid),
+            done_notify: Arc::clone(&done_notify),
+        };
+        let displaced_pgid = {
+            let mut guard = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(prev) = guard.insert(key.clone(), entry) {
+                prev.cancel_flag.store(true, Ordering::SeqCst);
+                prev.child_pgid.load(Ordering::SeqCst)
+            } else {
+                0
+            }
+        };
+        if displaced_pgid > 0 {
+            #[cfg(unix)]
+            {
+                let _ = unsafe { libc::kill(-displaced_pgid, libc::SIGTERM) };
+                let _ = unsafe { libc::kill(-displaced_pgid, libc::SIGKILL) };
+            }
+        }
+        let drop_guard = ActiveBotFleetRunGuard {
+            registry: self.clone(),
+            key,
+            execution_id: execution_id.to_string(),
+            done_notify,
+        };
+        (cancel_flag, child_pgid, drop_guard)
+    }
+
+    pub fn cancel_session(
+        &self,
+        tenant_id: &str,
+        session_id: &str,
+    ) -> Option<ActiveBotFleetCancelReceipt> {
+        let key = Self::key(tenant_id, session_id);
+        let entry = {
+            let guard = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+            guard.get(&key).cloned()
+        }?;
+        entry.cancel_flag.store(true, Ordering::SeqCst);
+        let pgid = entry.child_pgid.load(Ordering::SeqCst);
+        let killed_pgid = if pgid > 0 {
+            #[cfg(unix)]
+            {
+                let _ = unsafe { libc::kill(-pgid, libc::SIGTERM) };
+                let _ = unsafe { libc::kill(-pgid, libc::SIGKILL) };
+            }
+            Some(pgid)
+        } else {
+            None
+        };
+        Some(ActiveBotFleetCancelReceipt {
+            execution_id: entry.execution_id,
+            killed_pgid,
+            done_notify: entry.done_notify,
+        })
+    }
 }
 
 impl BotFleetLiveHub {
@@ -156,6 +297,40 @@ pub fn emit_live_event(scope_key: &str, event: BotFleetStreamEvent) {
     bot_fleet_live_hub().publish(scope_key, event);
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn emit_waiting_for_slot_event(
+    scope_key: &str,
+    execution_id: &str,
+    session_id: &str,
+    project_id: &str,
+    adapter_id: &str,
+    profile_key: &str,
+    waited_ms: u64,
+) {
+    emit_live_event(
+        scope_key,
+        BotFleetStreamEvent {
+            event_type: "waiting_for_slot".to_string(),
+            execution_id: execution_id.to_string(),
+            session_id: session_id.to_string(),
+            project_id: project_id.to_string(),
+            focus: Some(format!(
+                "Đang chờ slot thực thi cho {adapter_id} ({profile_key})..."
+            )),
+            adapter_id: Some(adapter_id.to_string()),
+            tool_name: Some(adapter_id.to_string()),
+            summary: Some(format!(
+                "Waiting for BYOS adapter slot ({adapter_id}/{profile_key})"
+            )),
+            delta: None,
+            duration_ms: Some(waited_ms),
+            activated_skills: None,
+            steer_ids: None,
+            timestamp_ms: Utc::now().timestamp_millis(),
+        },
+    );
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamBotFleetQuery {
@@ -223,7 +398,7 @@ fn resolve_scope_for_request(
         }
         _ => (principal.tenant_id.clone(), "standalone".to_string()),
     };
-    let scope = live_scope_key(&tenant_id, &resolved_pid, &safe_sid);
+    let scope = canonical_live_scope_key(&tenant_id, Some(&resolved_pid), &safe_sid);
     Ok((scope, safe_sid, resolved_pid))
 }
 
@@ -368,6 +543,7 @@ mod tests {
                 session_id: "sess-1".to_string(),
                 project_id: "proj-a".to_string(),
                 focus: Some("Đang phân tích cấu trúc app...".to_string()),
+                adapter_id: None,
                 tool_name: None,
                 summary: None,
                 delta: None,

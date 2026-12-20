@@ -12,7 +12,8 @@ use uuid::Uuid;
 
 use crate::models::{validate_write_portal_key, FlowServiceError};
 use crate::queries::{
-    ensure_project_and_graph, ensure_project_and_graph_for_portal, list_project_portals_in_tx,
+    ensure_project_and_graph, ensure_project_and_graph_for_portal_in_session,
+    list_project_portals_for_session_in_tx, resolve_effective_session_scope_in_tx,
 };
 use crate::{with_deferred_tx, with_immediate_tx};
 
@@ -1972,15 +1973,38 @@ pub fn synthesize_and_persist_flow_for_portal(
     req: &FlowSynthesizeRequest,
     decision_kind: ConfidenceKind,
 ) -> Result<SynthesizedFlowPlan, FlowServiceError> {
+    synthesize_and_persist_flow_for_portal_in_session(
+        pool,
+        tenant_id,
+        None,
+        portal_key,
+        req,
+        decision_kind,
+    )
+}
+
+pub fn synthesize_and_persist_flow_for_portal_in_session(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    session_id: Option<&str>,
+    portal_key: Option<&str>,
+    req: &FlowSynthesizeRequest,
+    decision_kind: ConfidenceKind,
+) -> Result<SynthesizedFlowPlan, FlowServiceError> {
     validate_synthesize_request(req)?;
     let project_id = req.project_id.trim().to_string();
     let explicit_portal = validate_write_portal_key(portal_key)?;
 
     with_immediate_tx(pool, |tx| {
+        let _proj_check = ensure_project_and_graph(tx, tenant_id, &project_id, false)?;
+        let effective_sid =
+            resolve_effective_session_scope_in_tx(tx, tenant_id, &project_id, session_id)?;
+        let sid_opt = (!effective_sid.is_empty()).then_some(effective_sid.as_str());
         let target_portal = match explicit_portal.as_deref() {
             Some(pk) => pk.to_string(),
             None => {
-                let portals = list_project_portals_in_tx(tx, tenant_id, &project_id)?;
+                let portals =
+                    list_project_portals_for_session_in_tx(tx, tenant_id, &project_id, sid_opt)?;
                 if portals.len() > 1 {
                     return Err(FlowServiceError::new(
                         400,
@@ -1996,10 +2020,11 @@ pub fn synthesize_and_persist_flow_for_portal(
             }
         };
         let allow_create = target_portal == "default";
-        let hdr = ensure_project_and_graph_for_portal(
+        let hdr = ensure_project_and_graph_for_portal_in_session(
             tx,
             tenant_id,
             &project_id,
+            sid_opt,
             &target_portal,
             None,
             allow_create,
@@ -2101,16 +2126,32 @@ pub fn list_flow_substates_for_portal(
     portal_key: Option<&str>,
     flow_tier: Option<FlowTier>,
 ) -> Result<Vec<StoredFlowSubstateDto>, FlowServiceError> {
+    list_flow_substates_for_portal_in_session(
+        pool, tenant_id, project_id, None, portal_key, flow_tier,
+    )
+}
+
+pub fn list_flow_substates_for_portal_in_session(
+    pool: &SqlitePool,
+    tenant_id: &str,
+    project_id: &str,
+    session_id: Option<&str>,
+    portal_key: Option<&str>,
+    flow_tier: Option<FlowTier>,
+) -> Result<Vec<StoredFlowSubstateDto>, FlowServiceError> {
     with_deferred_tx(pool, |tx| {
-        let portals = list_project_portals_in_tx(tx, tenant_id, project_id)?;
         let _proj_check = ensure_project_and_graph(tx, tenant_id, project_id, false)?;
+        let effective_sid =
+            resolve_effective_session_scope_in_tx(tx, tenant_id, project_id, session_id)?;
+        let sid_opt = (!effective_sid.is_empty()).then_some(effective_sid.as_str());
+        let portals = list_project_portals_for_session_in_tx(tx, tenant_id, project_id, sid_opt)?;
         let scoped_portal = portal_key
             .map(str::trim)
             .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"));
         let scoped_graph_id: Option<String> = match scoped_portal {
             Some(pk) => {
-                let hdr = ensure_project_and_graph_for_portal(
-                    tx, tenant_id, project_id, pk, None, false,
+                let hdr = ensure_project_and_graph_for_portal_in_session(
+                    tx, tenant_id, project_id, sid_opt, pk, None, false,
                 )?;
                 if hdr.id.starts_with("virtual-") {
                     return Ok(Vec::new());
@@ -2118,6 +2159,7 @@ pub fn list_flow_substates_for_portal(
                 Some(hdr.id)
             }
             None if portals.len() == 1 => Some(portals[0].graph_id.clone()),
+            None if portals.is_empty() => return Ok(Vec::new()),
             None => None,
         };
 

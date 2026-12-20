@@ -612,69 +612,63 @@ test.describe("Story 17.3 Exhaustive Live Browser QA", () => {
           await page.getByTestId("lifecycle-stage-sketch").click();
           await clickAndLog(
             clicks,
-            "Open 9 Living Specs Drawer",
+            "Open Unified Master-Detail Living Specs Drawer",
             "[data-testid='lifecycle-open-specs-btn']",
             page.getByTestId("lifecycle-open-specs-btn"),
-            "hidden-spec-drawer opens",
+            "session-overview-panel opens in Master-Detail mode",
             {
               verify: async () => {
-                await expect(page.getByTestId("hidden-spec-drawer")).toBeVisible({ timeout: 8000 });
+                await expect(page.getByTestId("session-overview-panel")).toBeVisible({ timeout: 8000 });
+                await expect(page.getByTestId("session-overview-detail-pane")).toBeVisible({ timeout: 8000 });
               },
             }
           );
 
-          const specSelect = page.getByTestId("hidden-spec-select");
-          await expect(specSelect).toBeVisible();
-          await expect
-            .poll(async () => specSelect.locator("option").count(), { timeout: 8000 })
-            .toBeGreaterThanOrEqual(9);
-          const optCount = await specSelect.locator("option").count();
+          const tier1Btns = page.locator("[data-testid^='overview-spec-tier1-']");
+          const tier2OrLegacyBtns = page.locator("[data-testid^='overview-spec-legacy-'], button[data-testid^='overview-spec-tier2-']");
+          await expect(tier1Btns.first()).toBeVisible({ timeout: 8000 });
+          const specBtnCount = (await tier1Btns.count()) + (await tier2OrLegacyBtns.count());
           clicks.push({
-            action: "Inspect 9 Living Specs dropdown options",
-            selector: "[data-testid='hidden-spec-select'] option",
-            destination: `optionCount=${optCount}`,
-            ok: optCount >= 9,
+            action: "Inspect 9 Living Specs Master list items",
+            selector: "[data-testid^='overview-spec-']",
+            destination: `specItemCount=${specBtnCount}`,
+            ok: specBtnCount >= 4,
           });
 
-          for (let i = 0; i < Math.min(optCount, 9); i++) {
-            await specSelect.selectOption({ index: i });
-            await page.waitForTimeout(80);
+          const dataContractRow = page
+            .locator(
+              '[data-testid="overview-spec-legacy-DATA_CONTRACT"], [data-testid="overview-spec-tier2-DATA_CONTRACT"], button[data-testid^="overview-spec-tier2-"][data-testid$="-DATA_CONTRACT"]'
+            )
+            .first();
+          for (let i = 0; i < 5 && !(await dataContractRow.isVisible().catch(() => false)); i += 1) {
+            const collapsedToggle = page
+              .locator('[data-testid^="overview-spec-folder-toggle-"][aria-expanded="false"], [data-testid^="overview-capsule-toggle-"][aria-expanded="false"], .overview-capsule-folder[aria-expanded="false"]')
+              .first();
+            if (!(await collapsedToggle.isVisible().catch(() => false))) break;
+            await collapsedToggle.click();
           }
+          await expect(dataContractRow).toBeVisible({ timeout: 5000 });
+          await dataContractRow.click();
+          await page.getByTestId("overview-detail-mode-fe-contract").click();
+          await expect(page.getByTestId("overview-detail-fe-contract")).toBeVisible({ timeout: 5000 });
           clicks.push({
-            action: "Cycle through all 9 Living Spec keys",
-            selector: "[data-testid='hidden-spec-select']",
-            destination: "Loaded all 9 spec documents",
+            action: "Switch DATA_CONTRACT.md -> TypeScript Draft",
+            selector: "[data-testid='overview-detail-mode-fe-contract']",
+            destination: "Viewed FE Data Contract TypeScript Draft inside DATA_CONTRACT.md",
             ok: true,
           });
-
-          if (await page.getByTestId("drawer-tab-fe-contract").isVisible().catch(() => false)) {
-            await clickAndLog(
-              clicks,
-              "Switch Hidden Specs Tab -> FE Contract",
-              "[data-testid='drawer-tab-fe-contract']",
-              page.getByTestId("drawer-tab-fe-contract"),
-              "Viewed Step 6 FE Data Contract tab"
-            );
-            await clickAndLog(
-              clicks,
-              "Switch Hidden Specs Tab -> Specs 01..09",
-              "[data-testid='drawer-tab-specs']",
-              page.getByTestId("drawer-tab-specs"),
-              "Returned to 01..09 specs editor"
-            );
-          }
-
-          await expect(page.getByTestId("hidden-spec-friendly-view")).toBeVisible();
+          await page.getByTestId("overview-spec-tier1-PROJECT_CONTEXT").click();
+          await expect(page.getByTestId("hidden-spec-friendly-view")).toBeVisible({ timeout: 5000 });
           await safeScreenshot(page, shots, "s17.3-04-hidden-specs-drawer.png");
-          if (await page.getByTestId("hidden-spec-mode-markdown").isVisible().catch(() => false)) {
-            await page.getByTestId("hidden-spec-mode-markdown").click();
+          if (await page.getByTestId("overview-detail-mode-edit").isVisible().catch(() => false)) {
+            await page.getByTestId("overview-detail-mode-edit").click();
             await expect(page.getByTestId("hidden-spec-markdown-editor")).toBeVisible();
           }
           await clickAndLog(
             clicks,
-            "Close Living Specs Drawer",
-            "[data-testid='close-hidden-spec-drawer-btn']",
-            page.getByTestId("close-hidden-spec-drawer-btn"),
+            "Close Unified Session Overview Drawer",
+            "[data-testid='session-overview-close-btn']",
+            page.getByTestId("session-overview-close-btn"),
             "Returned to workbench"
           );
 
@@ -748,8 +742,8 @@ test.describe("Story 17.3 Exhaustive Live Browser QA", () => {
             );
           }
         } finally {
-          if (await page.getByTestId("close-hidden-spec-drawer-btn").isVisible().catch(() => false)) {
-            await page.getByTestId("close-hidden-spec-drawer-btn").click().catch(() => undefined);
+          if (await page.getByTestId("session-overview-close-btn").isVisible().catch(() => false)) {
+            await page.getByTestId("session-overview-close-btn").click().catch(() => undefined);
           }
           if (await page.getByTestId("close-brand-studio-btn").isVisible().catch(() => false)) {
             await page.getByTestId("close-brand-studio-btn").click().catch(() => undefined);

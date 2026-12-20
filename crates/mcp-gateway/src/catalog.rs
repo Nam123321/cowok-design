@@ -52,9 +52,18 @@ pub fn discover_design_lesson_count() -> Option<usize> {
     None
 }
 
+/// Normalizes legacy/alias MCP tool names to their canonical policy tool name.
+pub fn canonical_mcp_tool_name(tool_name: &str) -> &str {
+    let trimmed = tool_name.trim();
+    match trimmed {
+        "cowok_write_spec" | "cowok_spec_store" => "cowok_export_and_specs",
+        _ => trimmed,
+    }
+}
+
 /// Maps an MCP tool name to the gated capability ID enforced by `plugin_host::CapabilityEnforcer`.
 pub fn required_capability_for_mcp_tool(tool_name: &str) -> Option<String> {
-    let trimmed = tool_name.trim();
+    let trimmed = canonical_mcp_tool_name(tool_name);
     let lower = trimmed.to_ascii_lowercase();
     if lower == "rea"
         || lower == "rea-upstream"
@@ -69,6 +78,16 @@ pub fn required_capability_for_mcp_tool(tool_name: &str) -> Option<String> {
     } else if lower.contains("ephemeral_tool") {
         Some("ephemeral-tool-jail".to_string())
     } else if lower.starts_with("cowok_") {
+        Some(trimmed.to_string())
+    } else if lower.starts_with("de-")
+        || lower.starts_with("qc-")
+        || matches!(
+            lower.as_str(),
+            "get_app_state" | "read_hidden_spec" | "list_skills" | "audit_html_qc"
+        )
+    {
+        // Story 18.1: Close 4-Gate bypass so design-craft CLI & internal ReAct tools
+        // ALWAYS resolve to a non-empty capability evaluated by CapabilityEnforcer.
         Some(trimmed.to_string())
     } else {
         None
@@ -203,10 +222,10 @@ pub fn cohesive_tool_policies(now: i64) -> Vec<ToolPolicyRecord> {
         },
         ToolPolicyRecord {
             tool_name: "cowok_export_and_specs".to_string(),
-            permission_tier: PermissionTier::Inspect,
+            permission_tier: PermissionTier::RevisePropose,
             enabled: true,
             mcp_callable: true,
-            description: "Synthesize non-stub specs 01..09, USERFLOW_E2E matrix, UX_PATTERNS, FE Data Contract, and multi-page handoff preview.".to_string(),
+            description: "Read, synthesize, or persist Living Specs 01..09 (PROJECT_CONTEXT, BLUEPRINT, SURFACE_SPECS, DATA_CONTRACT, CRAFT_AND_INTERACTION, QA_AND_BINDING), USERFLOW_E2E matrix, and FE Data Contract.".to_string(),
             updated_at: now,
         },
         ToolPolicyRecord {
@@ -405,6 +424,20 @@ pub fn tool_input_schema_full(tool_name: &str) -> Value {
             "type": "object",
             "properties": {
                 "project": { "type": "string" },
+                "action": { "type": "string", "enum": ["read", "upsert_spec", "batch_upsert_specs"] },
+                "specKey": { "type": "string" },
+                "contentMarkdown": { "type": "string" },
+                "specs": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["specKey", "contentMarkdown"],
+                        "properties": {
+                            "specKey": { "type": "string" },
+                            "contentMarkdown": { "type": "string" }
+                        }
+                    }
+                },
                 "format": { "type": "string", "enum": ["summary", "specs_and_contract", "handoff_manifest"] }
             }
         }),

@@ -321,4 +321,44 @@ describe("Story 16.5 SuperAdmin ExecutiveOverviewTab", () => {
     expect(result.current.data).toBeNull();
     expect(result.current.error).toBeNull();
   });
+
+  it("renders TTFT p50/p95/p99 KPI card, k-Violations = 0 badge, and H24 Privacy Shield badge", () => {
+    const ttftShieldAnalytics: SuperAdminExecutiveAnalytics = {
+      ...SAMPLE_ANALYTICS,
+      window: "24h",
+      granularity: "hour",
+      kAnonymityViolationCount: 0,
+      userLifecycle: {
+        ...SAMPLE_ANALYTICS.userLifecycle,
+        suppressed: true,
+        kAnonymityViolationCount: 0,
+      },
+      activitySummary: {
+        ...SAMPLE_ANALYTICS.activitySummary,
+        ttftPercentiles: {
+          sampleCount: 42,
+          p50Ms: 250,
+          p95Ms: 1000,
+          p99Ms: 2500,
+          buckets: [{ leMs: 250, label: "<=250ms", count: 21 }],
+        },
+      },
+    };
+    expect(() => SuperAdminExecutiveAnalyticsSchema.parse(ttftShieldAnalytics)).not.toThrow();
+
+    render(
+      <ExecutiveOverviewTab
+        analytics={ttftShieldAnalytics}
+        windowRange="24h"
+        loading={false}
+        error={null}
+        onWindowChange={vi.fn()}
+        onRefresh={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId("exec-kpi-ttft-percentiles").textContent).toMatch(/250\s*\/\s*1[.,]000\s*\/\s*2[.,]500 ms/);
+    expect(screen.getByTestId("executive-k-violations-badge").textContent).toContain("0");
+    expect(screen.getByTestId("executive-h24-suppressed-badge")).toBeTruthy();
+  });
 });

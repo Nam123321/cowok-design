@@ -342,8 +342,12 @@ describe("Story 05.6 — Brand Visual Studio, Dynamic themeModes, Gallery, Hidde
     fireEvent.click(screen.getByTestId("reload-hidden-spec-btn"));
     await waitFor(() => expect(screen.queryByTestId("hidden-spec-occ-conflict-banner")).toBeNull());
 
-    // Switch to FE Data Contract tab & verify Icon Buttons (Copy + Open Specs Folder)
-    fireEvent.click(screen.getByTestId("drawer-tab-fe-contract"));
+    // Legacy standalone tab is removed; TypeScript Draft pill lives inside DATA_CONTRACT (06_DATA_CONTRACT) view
+    expect(screen.queryByTestId("drawer-tab-fe-contract")).toBeNull();
+    expect(screen.queryByTestId("overview-detail-mode-fe-contract")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("spec-tree-legacy-DATA_CONTRACT"));
+    fireEvent.click(await screen.findByTestId("overview-detail-mode-fe-contract"));
     await waitFor(() => expect(screen.getByTestId("fe-contract-boundary-banner")).toBeTruthy());
     expect(screen.getByTestId("fe-contract-boundary-banner").textContent).toContain(
       "FE_REQUIRED_VIEWMODEL_AND_ACTIONS_ONLY"

@@ -9,9 +9,13 @@ import {
 } from "../store/flow-workbench-store";
 import { calculateCubicBezier, Point2D, PortType } from "../utils/dag-algorithms";
 import {
+  applyOrthogonalLineJumps,
+  buildChamferedOrthogonalPath,
+  buildRoundedOrthogonalPath,
   computeEdgeRoutingContext,
   deoverlapLabelPositions,
   routeTransitionEdge,
+  type DagEdgeStyle,
   type RoutedEdgeResult,
 } from "../utils/dag-edge-router";
 import { DagSvgDefs, DagTransitionEdge } from "./DagEdgeRenderers";
@@ -29,6 +33,7 @@ export interface DagSvgEdgesProps {
   nodeHeight: number;
   nodeSizes?: Record<string, { width: number; height: number }>;
   edgeTiers?: Map<string, string>;
+  edgeStyle?: DagEdgeStyle;
 }
 
 const CLUSTER_PADDING_X = 24;
@@ -106,25 +111,50 @@ interface PreparedEdgeEntry {
   showLabel: boolean;
 }
 
-function buildSinglePreparedEdge(opts: {
-  tr: WorkbenchTransition;
-  nodeById: ReadonlyMap<string, WorkbenchNode>;
-  routingCtx: ReturnType<typeof computeEdgeRoutingContext>;
+function collectConnectedEdgeIds(opts: {
+  transitions: ReadonlyArray<WorkbenchTransition>;
   selectedNodeId?: string | null;
   selectedTransitionId: string | null;
   hoveredTransitionId: string | null;
+}): Set<string> {
+  const focusEdgeId = opts.selectedTransitionId ?? opts.hoveredTransitionId;
+  const focusedEdges = new Set<string>();
+  if (focusEdgeId) {
+    focusedEdges.add(focusEdgeId);
+  }
+  if (opts.selectedNodeId) {
+    for (const tr of opts.transitions) {
+      if (tr.sourceNodeId === opts.selectedNodeId || tr.targetNodeId === opts.selectedNodeId) {
+        focusedEdges.add(tr.id);
+      }
+    }
+  }
+  return focusedEdges;
+}
+
+function buildSinglePreparedEdge(opts: {
+  tr: WorkbenchTransition;
+  nodeById: ReadonlyMap<string, WorkbenchNode>;
+  routed: RoutedEdgeResult;
+  focusedEdgeIds: ReadonlySet<string>;
   hasFocus: boolean;
   denseGraph: boolean;
 }): PreparedEdgeEntry | null {
   const source = opts.nodeById.get(opts.tr.sourceNodeId);
   const target = opts.nodeById.get(opts.tr.targetNodeId);
   if (!source || !target) return null;
-  const routed = routeTransitionEdge({ transition: opts.tr, source, target, ctx: opts.routingCtx });
-  const isEndpointSelected = Boolean(opts.selectedNodeId && (source.id === opts.selectedNodeId || target.id === opts.selectedNodeId));
-  const isFocused = opts.tr.id === opts.selectedTransitionId || opts.tr.id === opts.hoveredTransitionId || isEndpointSelected;
-  const isDimmed = !isFocused && (opts.hasFocus || (routed.isCrossCluster && opts.denseGraph));
-  const showLabel = isFocused || !routed.isCrossCluster || !opts.denseGraph;
-  return { tr: opts.tr, source, target, routed, isFocused, isDimmed, showLabel };
+  const isFocused = opts.focusedEdgeIds.has(opts.tr.id);
+  const isDimmed = !isFocused && (opts.hasFocus || (opts.routed.isCrossCluster && opts.denseGraph));
+  const showLabel = isFocused || (!opts.hasFocus && (!opts.routed.isCrossCluster || !opts.denseGraph));
+  return { tr: opts.tr, source, target, routed: opts.routed, isFocused, isDimmed, showLabel };
+}
+
+interface TrunkJunctionDot {
+  key: string;
+  x: number;
+  y: number;
+  isFocused: boolean;
+  isDimmed: boolean;
 }
 
 function buildPreparedEdges(opts: {
@@ -136,7 +166,8 @@ function buildPreparedEdges(opts: {
   selectedNodeId?: string | null;
   selectedTransitionId: string | null;
   hoveredTransitionId: string | null;
-}): { ordered: PreparedEdgeEntry[]; labelPositions: Map<string, Point2D> } {
+  edgeStyle: DagEdgeStyle;
+}): { ordered: PreparedEdgeEntry[]; labelPositions: Map<string, Point2D>; junctions: TrunkJunctionDot[] } {
   const nodeById = new Map(opts.nodes.map((n) => [n.id, n]));
   const routingCtx = computeEdgeRoutingContext({
     nodes: opts.nodes,
@@ -144,27 +175,96 @@ function buildPreparedEdges(opts: {
     defaultW: opts.nodeWidth,
     defaultH: opts.nodeHeight,
     nodeSizes: opts.nodeSizes,
+    edgeStyle: opts.edgeStyle,
   });
-  const hasFocus = Boolean(opts.selectedNodeId || opts.selectedTransitionId || opts.hoveredTransitionId);
+  const focusedEdgeIds = collectConnectedEdgeIds({
+    transitions: opts.transitions,
+    selectedNodeId: opts.selectedNodeId,
+    selectedTransitionId: opts.selectedTransitionId,
+    hoveredTransitionId: opts.hoveredTransitionId,
+  });
+  const hasFocus = focusedEdgeIds.size > 0 || Boolean(opts.selectedNodeId || opts.selectedTransitionId || opts.hoveredTransitionId);
   const denseGraph = opts.transitions.length > DENSE_GRAPH_EDGE_THRESHOLD;
-  const entries = opts.transitions
-    .map((tr) => buildSinglePreparedEdge({ tr, nodeById, routingCtx, selectedNodeId: opts.selectedNodeId, selectedTransitionId: opts.selectedTransitionId, hoveredTransitionId: opts.hoveredTransitionId, hasFocus, denseGraph }))
+
+  const baseRouted = opts.transitions
+    .map((tr) => {
+      const source = nodeById.get(tr.sourceNodeId);
+      const target = nodeById.get(tr.targetNodeId);
+      if (!source || !target) return null;
+      return { tr, routed: routeTransitionEdge({ transition: tr, source, target, ctx: routingCtx }) };
+    })
+    .filter((item): item is { tr: WorkbenchTransition; routed: RoutedEdgeResult } => item !== null);
+
+  const crossingInputs = baseRouted.map((item) => ({
+    id: item.tr.id,
+    sourceNodeId: item.tr.sourceNodeId,
+    targetNodeId: item.tr.targetNodeId,
+    waypoints: item.routed.waypoints,
+  }));
+
+  const entries = baseRouted
+    .map((item, idx) => {
+      const jumpedD = applyOrthogonalLineJumps(crossingInputs[idx]!, crossingInputs, opts.edgeStyle);
+      const finalRouted = jumpedD ? { ...item.routed, d: jumpedD } : item.routed;
+      return buildSinglePreparedEdge({
+        tr: item.tr,
+        nodeById,
+        routed: finalRouted,
+        focusedEdgeIds,
+        hasFocus,
+        denseGraph,
+      });
+    })
     .filter((entry): entry is PreparedEdgeEntry => entry !== null);
+
   const ordered = [...entries.filter((e) => !e.isFocused), ...entries.filter((e) => e.isFocused)];
   const labelPositions = deoverlapLabelPositions(ordered.map((e) => ({ id: e.tr.id, pos: e.routed.midpoint, showLabel: e.showLabel && Boolean(e.tr.conditionLabel) })));
-  return { ordered, labelPositions };
+  const junctionMap = new Map<string, TrunkJunctionDot>();
+  for (const e of ordered) {
+    const jp = e.routed.junctionPoint;
+    if (!jp) continue;
+    const key = `${Math.round(jp.x)}:${Math.round(jp.y)}`;
+    const prev = junctionMap.get(key);
+    junctionMap.set(key, {
+      key,
+      x: jp.x,
+      y: jp.y,
+      isFocused: Boolean(prev?.isFocused || e.isFocused),
+      isDimmed: prev ? prev.isDimmed && e.isDimmed : e.isDimmed,
+    });
+  }
+  return { ordered, labelPositions, junctions: Array.from(junctionMap.values()) };
+}
+
+function buildLiveWirePreviewPath(
+  source: { portType: PortType; startX: number; startY: number },
+  targetPos: Point2D,
+  edgeStyle: DagEdgeStyle
+): string {
+  const p0 = { x: source.startX, y: source.startY };
+  if (edgeStyle === "smooth") {
+    return calculateCubicBezier(p0, targetPos, source.portType, "in").d;
+  }
+  const midX = (p0.x + targetPos.x) / 2;
+  const midY = (p0.y + targetPos.y) / 2;
+  const pts =
+    source.portType === "out-branch" || source.portType === "out-top"
+      ? [p0, { x: p0.x, y: midY }, { x: targetPos.x, y: midY }, targetPos]
+      : [p0, { x: midX, y: p0.y }, { x: midX, y: targetPos.y }, targetPos];
+  return edgeStyle === "chamfer45" ? buildChamferedOrthogonalPath(pts) : buildRoundedOrthogonalPath(pts);
 }
 
 export const DagSvgEdges = React.memo(function DagSvgEdges(p: DagSvgEdgesProps) {
   const { t } = useTranslation();
   const [hoveredTransitionId, setHoveredTransitionId] = useState<string | null>(null);
+  const edgeStyle: DagEdgeStyle = p.edgeStyle ?? "branching";
   const wirePath =
     p.wiringSource && p.wiringCurrentPos
-      ? calculateCubicBezier({ x: p.wiringSource.startX, y: p.wiringSource.startY }, p.wiringCurrentPos, p.wiringSource.portType, "in").d
+      ? buildLiveWirePreviewPath(p.wiringSource, p.wiringCurrentPos, edgeStyle)
       : null;
   const prepared = useMemo(
-    () => buildPreparedEdges({ nodes: p.nodes, transitions: p.transitions, nodeWidth: p.nodeWidth, nodeHeight: p.nodeHeight, nodeSizes: p.nodeSizes, selectedNodeId: p.selectedNodeId, selectedTransitionId: p.selectedTransitionId, hoveredTransitionId }),
-    [p.nodes, p.transitions, p.nodeWidth, p.nodeHeight, p.nodeSizes, p.selectedNodeId, p.selectedTransitionId, hoveredTransitionId]
+    () => buildPreparedEdges({ nodes: p.nodes, transitions: p.transitions, nodeWidth: p.nodeWidth, nodeHeight: p.nodeHeight, nodeSizes: p.nodeSizes, selectedNodeId: p.selectedNodeId, selectedTransitionId: p.selectedTransitionId, hoveredTransitionId, edgeStyle }),
+    [p.nodes, p.transitions, p.nodeWidth, p.nodeHeight, p.nodeSizes, p.selectedNodeId, p.selectedTransitionId, hoveredTransitionId, edgeStyle]
   );
 
   return (
@@ -190,6 +290,17 @@ export const DagSvgEdges = React.memo(function DagSvgEdges(p: DagSvgEdgesProps) 
           isDimmed={item.isDimmed}
           showLabel={item.showLabel}
           onHoverChange={(hovered) => setHoveredTransitionId(hovered ? item.tr.id : null)}
+        />
+      ))}
+      {prepared.junctions.map((j) => (
+        <circle
+          key={j.key}
+          className="dag-trunk-junction-dot"
+          cx={j.x}
+          cy={j.y}
+          r="3.2"
+          fill="var(--action-primary)"
+          opacity={j.isFocused ? 1 : j.isDimmed ? 0.18 : 0.85}
         />
       ))}
       {wirePath && <path d={wirePath} fill="none" stroke="var(--action-primary)" strokeWidth="2" strokeDasharray="4,4" markerEnd="url(#arrow-main)" />}

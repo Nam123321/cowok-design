@@ -50,6 +50,9 @@ export interface BridgeScriptOptions {
   scriptNonce?: string;
   parentOrigin?: string;
   subStateLabels?: SandboxSubStateLabels;
+  initialStageSkin?: "sketch-paper" | "brand-color";
+  enableZoomGestures?: boolean;
+  externalBridgeScriptUrl?: string;
 }
 
 export function generateEpochNonce(): number {

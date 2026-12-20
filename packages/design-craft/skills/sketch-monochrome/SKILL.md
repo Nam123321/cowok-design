@@ -23,8 +23,9 @@ Enforce the structural wireframe floor below (semantic HTML landmarks, hairline 
 1. **Colorless Restraint:** Render layouts strictly with neutral semantic tokens (`var(--bg-workspace)`, `var(--bg-surface)`, `var(--border-subtle)`, `var(--text-primary)`, `var(--text-muted)`). Reserve a single high-contrast ink strictly for primary CTA or active focus.
 2. **Real Domain Copy Over Placeholders:** Use realistic domain labels, concrete numbers, and authentic action verbs—never `Lorem ipsum` or empty grey boxes without semantic labels.
 3. **Semantic Landmarks & Anchors:** Structure every screen using `<header>`, `<nav>`, `<main>`, `<aside>`, `<footer>` and stable semantic `data-ff-id` / `data-ff-role` hooks for Phase 3 DOM patching.
-4. **State Coverage Floor:** Wire explicit `default`, `loading`, `empty`, and `error` (plus domain states like `permission-denied` or `offline`) before locking the sketch.
-5. **Deep Reference:** Load [references/monochrome-wireframe-spec.md](references/monochrome-wireframe-spec.md) for wireframe anatomy, density rhythm, and review sign-off gates.
+4. **Portal Shared App Shell & Interactive Navigation:** Every non-modal `screen` (unless explicitly chromeless auth/onboarding) MUST render the portal's consistent App Shell (`<aside>` sidebar + `<nav>` items + `<header>` bar) rather than isolated standalone boxes. Every sidebar item, tab, cross-screen CTA, and completion screen return button (for example back-to-hub / create-next on export-done screens) MUST carry `data-cowok-nav="<target-screen-key>"` matching the DAG node `screenKey` so users can click directly between screens.
+5. **State Coverage Floor:** Wire explicit `default`, `loading`, `empty`, and `error` (plus domain states like `permission-denied` or `offline`) before locking the sketch.
+6. **Deep Reference:** Load [references/monochrome-wireframe-spec.md](references/monochrome-wireframe-spec.md) for wireframe anatomy, density rhythm, and review sign-off gates.
 
 ## Living Spec Sync Targets (2-Tier 4+5)
 - **Tier 1 Project SSOT (`.cowok-design/specs/`):** Ground user goals and personas from `PROJECT_CONTEXT.md` (`01_PRODUCT_BRIEF.md`).

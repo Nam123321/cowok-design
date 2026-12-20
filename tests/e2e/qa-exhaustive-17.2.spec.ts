@@ -1220,7 +1220,13 @@ test.describe("Story 17.2 Exhaustive Live Browser QA", () => {
             await popup.waitForLoadState("domcontentloaded").catch(() => undefined);
             const popupClose = popup.getByTestId("btn-close-presenter");
             if (await popupClose.isVisible({ timeout: 5000 }).catch(() => false)) {
-              await popupClose.click();
+              await Promise.all([
+                popup.waitForEvent("close", { timeout: 5000 }).catch(() => undefined),
+                popupClose.click().catch((err) => {
+                  // The close button calls window.close(), which may finish closing before Playwright's click ack.
+                  if (!popup.isClosed()) throw err;
+                }),
+              ]);
               clicks.push({
                 action: "Close Presenter Popup Cockpit",
                 selector: "popup [data-testid='btn-close-presenter']",

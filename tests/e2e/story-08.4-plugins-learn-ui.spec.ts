@@ -190,9 +190,10 @@ test.describe("Story 08.4: AgentSkills Plugin Registry, Isolated Staging & LEARN
       expect(seeded.learnStatus).toBe(200);
       expect(seeded.schedStatus).toBe(200);
 
-      // Open Settings -> MCP & Utilities
+      // Open Settings -> Extensions & Automation -> Plugins
       await page.getByRole("button", { name: /Cài đặt|Settings/i }).first().click();
-      await page.getByRole("button", { name: /MCP/i }).click();
+      await page.getByTestId("settings-nav-extensions").click();
+      await page.getByTestId("settings-subtab-plugins").click();
 
       await expect(page.getByTestId("plugin-registry-panel")).toBeVisible({ timeout: 10000 });
       await expect(page.getByTestId(`plugin-card-${seeded.plugin.pluginSlug}`)).toBeVisible({ timeout: 10000 });
@@ -214,8 +215,8 @@ test.describe("Story 08.4: AgentSkills Plugin Registry, Isolated Staging & LEARN
       await expect(page.locator('[data-ff-id="skill-plugin-manager"]')).toBeVisible();
       await expect(page.locator('[data-ff-id="learn-card-review-queue"]')).toBeVisible();
 
-      // Check Automations tab inside Settings modal for CronSyncStatus
-      await page.getByTestId("settings-nav-automations").click();
+      // Check Automations sub-tab inside Settings Extensions tab for CronSyncStatus
+      await page.getByTestId("settings-subtab-automations").click();
       await expect(page.getByTestId("cron-sync-status")).toBeVisible({ timeout: 10000 });
       await expect(page.getByTestId(`cron-card-${seeded.plugin.pluginSlug}`)).toBeVisible({ timeout: 10000 });
       await page.screenshot({ path: path.join(evidenceDir, "02-cron-sync-status.png"), fullPage: true });
@@ -224,7 +225,8 @@ test.describe("Story 08.4: AgentSkills Plugin Registry, Isolated Staging & LEARN
       await page.reload({ waitUntil: "domcontentloaded" });
       await expect(page.locator("#root")).not.toBeEmpty({ timeout: 15000 });
       await page.getByRole("button", { name: /Cài đặt|Settings/i }).first().click();
-      await page.getByRole("button", { name: /MCP/i }).click();
+      await page.getByTestId("settings-nav-extensions").click();
+      await page.getByTestId("settings-subtab-plugins").click();
       await expect(page.getByTestId(`learn-card-status-${seeded.card.id}`)).toHaveText("ACCEPTED", { timeout: 10000 });
       await page.screenshot({ path: path.join(evidenceDir, "03-f5-persisted.png"), fullPage: true });
 

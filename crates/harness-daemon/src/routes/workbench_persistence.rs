@@ -1,7 +1,7 @@
 // @story 15.1
 // @implements Wave 1B Persistent Workbench Routes (Standalone Chat Sessions, Project Canvas Tabs & Chart Drafts OCC)
 use axum::{
-    extract::{Extension, Path as AxumPath, State},
+    extract::{Extension, Path as AxumPath, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, patch},
@@ -107,6 +107,13 @@ pub struct WorkspaceTabsResponse {
     pub updated_at: i64,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceTabsQuery {
+    #[serde(default)]
+    pub session_id: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PutWorkspaceTabsBody {
@@ -158,6 +165,10 @@ pub fn workbench_persistence_routes() -> Router<DaemonAppState> {
         .route(
             "/api/v1/chat-sessions/:sid",
             patch(handle_patch_chat_session).delete(handle_delete_chat_session),
+        )
+        .route(
+            "/api/v1/chat-sessions/:sid/canvas-tabs",
+            get(handle_get_session_canvas_tabs).put(handle_put_session_canvas_tabs),
         )
         .route(
             "/api/v1/projects/:id/workspace-tabs",
@@ -648,11 +659,43 @@ pub async fn handle_delete_chat_session(
     }
 }
 
+fn query_workspace_tabs_row(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    session_id: Option<&str>,
+) -> Option<(String, String, i64, i64)> {
+    if let Some(sid) = session_id.map(str::trim).filter(|s| !s.is_empty()) {
+        return conn
+            .query_row(
+                "SELECT tabs_json, COALESCE(active_tab_id, ''), revision, updated_at
+                 FROM session_canvas_tabs
+                 WHERE tenant_id = ?1 AND session_id = ?2",
+                params![tenant_id, sid],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()
+            .ok()
+            .flatten();
+    }
+    conn.query_row(
+        "SELECT tabs_json, active_tab_id, revision, updated_at
+         FROM project_canvas_tabs
+         WHERE tenant_id = ?1 AND project_id = ?2",
+        params![tenant_id, project_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )
+    .optional()
+    .ok()
+    .flatten()
+}
+
 pub async fn handle_get_workspace_tabs(
     State(state): State<DaemonAppState>,
     Extension(caller): Extension<VerifiedLegacyIngress>,
     headers: HeaderMap,
     AxumPath(project_id_raw): AxumPath<String>,
+    Query(query): Query<WorkspaceTabsQuery>,
 ) -> Response {
     let project_id = match verify_project_access(&state, &project_id_raw, &headers, &caller) {
         Ok(id) => id,
@@ -668,17 +711,12 @@ pub async fn handle_get_workspace_tabs(
         );
     };
     let pid_str = project_id.to_string();
-    let row: Option<(String, String, i64, i64)> = conn
-        .query_row(
-            "SELECT tabs_json, active_tab_id, revision, updated_at
-             FROM project_canvas_tabs
-             WHERE tenant_id = ?1 AND project_id = ?2",
-            params![caller.principal.tenant_id, pid_str],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
-        .optional()
-        .ok()
-        .flatten();
+    let row = query_workspace_tabs_row(
+        &conn,
+        &caller.principal.tenant_id,
+        &pid_str,
+        query.session_id.as_deref(),
+    );
 
     let (tabs, active_tab_id, revision, updated_at) = match row {
         Some((tabs_json, active_tab_id, revision, updated_at)) => {
@@ -707,6 +745,7 @@ pub async fn handle_put_workspace_tabs(
     Extension(caller): Extension<VerifiedLegacyIngress>,
     headers: HeaderMap,
     AxumPath(project_id_raw): AxumPath<String>,
+    Query(query): Query<WorkspaceTabsQuery>,
     Json(body): Json<PutWorkspaceTabsBody>,
 ) -> Response {
     if let Err(resp) = require_editor_role(&caller.principal) {
@@ -753,27 +792,57 @@ pub async fn handle_put_workspace_tabs(
     let tenant_id = caller.principal.tenant_id.clone();
     let pid_str = project_id.to_string();
     let now_ms = Utc::now().timestamp_millis();
+    let clean_sid = query
+        .session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
     let res = retry_on_busy("put_workspace_tabs", || {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let current_rev: Option<i64> = tx
-            .query_row(
-                "SELECT revision FROM project_canvas_tabs WHERE tenant_id = ?1 AND project_id = ?2",
-                params![tenant_id, pid_str],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let next_rev = current_rev.unwrap_or(0).saturating_add(1);
-        tx.execute(
-            "INSERT INTO project_canvas_tabs (tenant_id, project_id, tabs_json, active_tab_id, revision, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(tenant_id, project_id) DO UPDATE SET
-               tabs_json = excluded.tabs_json,
-               active_tab_id = excluded.active_tab_id,
-               revision = excluded.revision,
-               updated_at = excluded.updated_at",
-            params![tenant_id, pid_str, tabs_json, body.active_tab_id, next_rev, now_ms],
-        )?;
+        let next_rev = if let Some(ref sid) = clean_sid {
+            let current_rev: Option<i64> = tx
+                .query_row(
+                    "SELECT revision FROM session_canvas_tabs WHERE tenant_id = ?1 AND session_id = ?2",
+                    params![tenant_id, sid],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let rev = current_rev.unwrap_or(0).saturating_add(1);
+            tx.execute(
+                "INSERT INTO session_canvas_tabs (tenant_id, session_id, project_id, tabs_json, active_tab_id, revision, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(tenant_id, session_id) DO UPDATE SET
+                   project_id = excluded.project_id,
+                   tabs_json = excluded.tabs_json,
+                   active_tab_id = excluded.active_tab_id,
+                   revision = excluded.revision,
+                   updated_at = excluded.updated_at",
+                params![tenant_id, sid, pid_str, tabs_json, body.active_tab_id, rev, now_ms],
+            )?;
+            rev
+        } else {
+            let current_rev: Option<i64> = tx
+                .query_row(
+                    "SELECT revision FROM project_canvas_tabs WHERE tenant_id = ?1 AND project_id = ?2",
+                    params![tenant_id, pid_str],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let rev = current_rev.unwrap_or(0).saturating_add(1);
+            tx.execute(
+                "INSERT INTO project_canvas_tabs (tenant_id, project_id, tabs_json, active_tab_id, revision, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(tenant_id, project_id) DO UPDATE SET
+                   tabs_json = excluded.tabs_json,
+                   active_tab_id = excluded.active_tab_id,
+                   revision = excluded.revision,
+                   updated_at = excluded.updated_at",
+                params![tenant_id, pid_str, tabs_json, body.active_tab_id, rev, now_ms],
+            )?;
+            rev
+        };
         tx.commit()?;
         Ok(next_rev)
     });
@@ -783,6 +852,196 @@ pub async fn handle_put_workspace_tabs(
             StatusCode::OK,
             Json(WorkspaceTabsResponse {
                 project_id: pid_str,
+                tabs: body.tabs,
+                active_tab_id: body.active_tab_id,
+                revision,
+                updated_at: now_ms,
+            }),
+        )
+            .into_response(),
+        Err(err) => map_error_to_response(err),
+    }
+}
+
+pub async fn handle_get_session_canvas_tabs(
+    State(state): State<DaemonAppState>,
+    Extension(caller): Extension<VerifiedLegacyIngress>,
+    AxumPath(sid): AxumPath<String>,
+) -> Response {
+    let clean_sid = sid.trim().to_string();
+    if !is_valid_safe_id(&clean_sid, MAX_DRAFT_KEY_LEN) {
+        return safe_api_error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "VALIDATION_FAILED",
+            "Invalid session identifier",
+            false,
+            None,
+        );
+    }
+    let Ok(conn) = state.registry.pool().connection() else {
+        return safe_api_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "Database unavailable",
+            false,
+            None,
+        );
+    };
+    let owner_project: Option<String> = conn
+        .query_row(
+            "SELECT project_id FROM chat_sessions WHERE id = ?1 AND tenant_id = ?2",
+            params![clean_sid, caller.principal.tenant_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let Some(project_id) = owner_project else {
+        return safe_api_error_response(
+            StatusCode::NOT_FOUND,
+            "RESOURCE_NOT_FOUND",
+            "Session not found",
+            false,
+            None,
+        );
+    };
+    let row = query_workspace_tabs_row(
+        &conn,
+        &caller.principal.tenant_id,
+        &project_id,
+        Some(&clean_sid),
+    );
+    let (tabs, active_tab_id, revision, updated_at) = match row {
+        Some((tabs_json, active_tab_id, revision, updated_at)) => {
+            let parsed: Vec<WorkspaceCanvasTabItem> =
+                serde_json::from_str(&tabs_json).unwrap_or_default();
+            (parsed, active_tab_id, revision, updated_at)
+        }
+        None => (Vec::new(), String::new(), 0, 0),
+    };
+    (
+        StatusCode::OK,
+        Json(WorkspaceTabsResponse {
+            project_id,
+            tabs,
+            active_tab_id,
+            revision,
+            updated_at,
+        }),
+    )
+        .into_response()
+}
+
+pub async fn handle_put_session_canvas_tabs(
+    State(state): State<DaemonAppState>,
+    Extension(caller): Extension<VerifiedLegacyIngress>,
+    AxumPath(sid): AxumPath<String>,
+    Json(body): Json<PutWorkspaceTabsBody>,
+) -> Response {
+    if let Err(resp) = require_editor_role(&caller.principal) {
+        return resp;
+    }
+    let clean_sid = sid.trim().to_string();
+    if !is_valid_safe_id(&clean_sid, MAX_DRAFT_KEY_LEN) {
+        return safe_api_error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "VALIDATION_FAILED",
+            "Invalid session identifier",
+            false,
+            None,
+        );
+    }
+    if let Err(resp) = validate_tabs(&body.tabs, &body.active_tab_id) {
+        return resp;
+    }
+    let tabs_json = match serde_json::to_string(&body.tabs) {
+        Ok(s) if s.len() <= MAX_TABS_JSON_BYTES => s,
+        Ok(_) => {
+            return safe_api_error_response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "PAYLOAD_TOO_LARGE",
+                "Workspace tabs payload exceeds maximum allowed size",
+                false,
+                None,
+            );
+        }
+        Err(_) => {
+            return safe_api_error_response(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "VALIDATION_FAILED",
+                "Unable to serialize workspace tabs",
+                false,
+                None,
+            );
+        }
+    };
+    let Ok(mut conn) = state.registry.pool().connection() else {
+        return safe_api_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "Database unavailable",
+            false,
+            None,
+        );
+    };
+    let tenant_id = caller.principal.tenant_id.clone();
+    let owner_project: Option<String> = conn
+        .query_row(
+            "SELECT project_id FROM chat_sessions WHERE id = ?1 AND tenant_id = ?2",
+            params![clean_sid, tenant_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let Some(project_id) = owner_project else {
+        return safe_api_error_response(
+            StatusCode::NOT_FOUND,
+            "RESOURCE_NOT_FOUND",
+            "Session not found",
+            false,
+            None,
+        );
+    };
+    let now_ms = Utc::now().timestamp_millis();
+    let res = retry_on_busy("put_session_canvas_tabs", || {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current_rev: Option<i64> = tx
+            .query_row(
+                "SELECT revision FROM session_canvas_tabs WHERE tenant_id = ?1 AND session_id = ?2",
+                params![tenant_id, clean_sid],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let next_rev = current_rev.unwrap_or(0).saturating_add(1);
+        tx.execute(
+            "INSERT INTO session_canvas_tabs (tenant_id, session_id, project_id, tabs_json, active_tab_id, revision, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(tenant_id, session_id) DO UPDATE SET
+               project_id = excluded.project_id,
+               tabs_json = excluded.tabs_json,
+               active_tab_id = excluded.active_tab_id,
+               revision = excluded.revision,
+               updated_at = excluded.updated_at",
+            params![
+                tenant_id,
+                clean_sid,
+                project_id,
+                tabs_json,
+                body.active_tab_id,
+                next_rev,
+                now_ms
+            ],
+        )?;
+        tx.commit()?;
+        Ok(next_rev)
+    });
+
+    match res {
+        Ok(revision) => (
+            StatusCode::OK,
+            Json(WorkspaceTabsResponse {
+                project_id,
                 tabs: body.tabs,
                 active_tab_id: body.active_tab_id,
                 revision,

@@ -2,6 +2,7 @@
 // @implements AC-01, AC-04, ADR-008 (Compile-time stripped SuperAdmin Plane 2 entry via VITE_ENABLE_CLOUD_ADMIN)
 import React, { Suspense, useEffect } from "react";
 import { loadPersistedSettings } from "./utils/workbench-settings-storage";
+import { applyAppFontSize } from "./lib/ui-scale";
 import { PluginCenterPage } from "./pages/plugins/PluginCenterPage";
 import { SettingsWorkspacePage } from "./pages/settings/SettingsWorkspacePage";
 import { PresenterConsoleWindow } from "./features/flow/components/PresenterConsoleWindow";
@@ -56,8 +57,7 @@ function useGlobalThemeSync() {
       const persisted = loadPersistedSettings();
       if (persisted.theme) document.documentElement.dataset.theme = persisted.theme;
       if (persisted.fontSize) {
-        document.documentElement.dataset.fontSize = persisted.fontSize;
-        document.documentElement.style.setProperty("--app-font-size", persisted.fontSize);
+        applyAppFontSize(persisted.fontSize);
       }
       if (persisted.uiDensity) document.documentElement.dataset.density = persisted.uiDensity;
     };

@@ -25,6 +25,7 @@ function buildToolbarProps(props: CompanionLiveHtmlRightPaneProps, c: ReturnType
     isInlineCodeOpen: props.isInlineCodeOpen, dirtyBuffer: props.dirtyBuffer, onToggleInlineCode: props.onToggleInlineCode,
     viewportPreset: props.viewportPreset, onSetViewportPreset: (vp: Parameters<typeof c.actions.handlePersistViewport>[0]) => { c.actions.handlePersistViewport(vp).catch(() => undefined); },
     aspectRatio: props.aspectRatio, onSetAspectRatio: props.onSetAspectRatio, zoomMode: props.zoomMode, onSetZoomMode: props.onSetZoomMode,
+    previewZoom: props.previewZoom, onSetPreviewZoom: props.onSetPreviewZoom, onZoomInPreview: props.onZoomInPreview, onZoomOutPreview: props.onZoomOutPreview, onResetPreviewZoom: props.onResetPreviewZoom,
     isPresenting: props.isPresenting, onTogglePresenting: props.onTogglePresenting, isLeftStructureHidden: props.isLeftStructureHidden,
     onToggleLeftStructureHidden: props.onToggleLeftStructureHidden, isCommentsDrawerOpen: c.isCommentsDrawerOpen, commentCount: c.actions.comments.length,
     onToggleCommentsDrawer: () => c.setIsCommentsDrawerOpen((v) => !v), isSampleDataOpen: props.isSampleDataOpen, onToggleSampleData: props.onToggleSampleData,
@@ -43,7 +44,7 @@ export const CompanionLiveHtmlRightPane: React.FC<CompanionLiveHtmlRightPaneProp
   const c = useLiveHtmlPaneController(props);
   return (
     <div
-      id="htmlSubPane" className="canvas-live-html-right-pane" data-stage-skin={props.stageSkin ?? "brand-color"}
+      id="htmlSubPane" className="canvas-live-html-right-pane" data-stage-skin={props.stageSkin ?? "sketch-paper"}
       data-live-compare={resolveLiveCompareMode(c.isComparingOriginal, c.isLiveCompareSplit)}
       data-reduced-motion={c.isReducedMotionEmulated ? "true" : "false"} aria-label={c.t("canvas.liveHtmlPane", "Live HTML Preview Sandbox")}
       style={{ flex: 1, minWidth: 0, height: "100%", display: "flex", flexDirection: "column", backgroundColor: "var(--bg-surface)", overflow: "hidden", position: "relative" }}
@@ -57,6 +58,7 @@ export const CompanionLiveHtmlRightPane: React.FC<CompanionLiveHtmlRightPaneProp
           visiblePins={c.visiblePins} isCommentsDrawerOpen={c.isCommentsDrawerOpen} setIsCommentsDrawerOpen={c.setIsCommentsDrawerOpen}
           actions={c.actions} spatial={c.spatial} live3d={c.live3d} rawHtml={c.rawHtml}
           appliedWebglStageFx={c.appliedWebglStageFx} onDismissWebglStageFx={c.dismissWebglStageFx}
+          onPreviewZoomGesture={c.onPreviewZoomGesture}
           onRegisterLive3dActions={c.registerLive3dActions} onLive3dInspectChange={c.setLive3dInspectMode}
           onLive3dVerifyingChange={c.setLive3dVerifying} onLive3dShowUrlBarChange={c.setLive3dShowUrlBar}
         />

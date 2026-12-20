@@ -21,6 +21,7 @@ export const INVALID_HTML_MSG_MAP: Record<"empty" | "too_large" | "invalid_html"
 
 export interface CompanionLiveHtmlRightPaneProps {
   projectId?: string;
+  sessionId?: string;
   projectTitle?: string;
   activePortalKey?: string;
   nodes?: import("../store/flow-workbench-types").WorkbenchNode[];
@@ -53,6 +54,12 @@ export interface CompanionLiveHtmlRightPaneProps {
   onSetAspectRatio: (ar: "auto" | "16-9" | "16-10") => void;
   zoomMode?: "fit" | "pan-100";
   onSetZoomMode?: (mode: "fit" | "pan-100") => void;
+  previewZoom?: number | "fit";
+  onSetPreviewZoom?: (next: number | "fit") => void;
+  onZoomInPreview?: () => void;
+  onZoomOutPreview?: () => void;
+  onResetPreviewZoom?: () => void;
+  fitScaleRef?: React.MutableRefObject<number>;
   isPresenting: boolean;
   onTogglePresenting: () => void;
   isLeftStructureHidden: boolean;

@@ -1,7 +1,18 @@
 import { defineConfig } from "vitest/config";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
+const TEST_FS_ALLOW = Array.from(
+  new Set([__dirname, os.tmpdir(), fs.realpathSync(os.tmpdir())])
+);
+
 export default defineConfig({
+  server: {
+    fs: {
+      allow: TEST_FS_ALLOW,
+    },
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

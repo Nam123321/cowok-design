@@ -56,6 +56,8 @@ class SharedChatSyncStore {
   private messagesByScope = new Map<string, SharedChatMessage[]>();
   private draftByScope = new Map<string, string>();
   private clearedScopes = new Set<string>();
+  private pendingPersistByMsgId = new Map<string, Promise<string>>();
+  private reconciledIdByMsgId = new Map<string, string>();
   private listeners = new Set<() => void>();
   private snapshot: SharedChatSnapshot = { version: 0, subSessionsVersion: 0 };
 
@@ -101,6 +103,20 @@ class SharedChatSyncStore {
     return loaded;
   }
 
+  public async waitForPersistedMessageId(msgId: string): Promise<string> {
+    const existing = this.reconciledIdByMsgId.get(msgId);
+    if (existing) return existing;
+    const pending = this.pendingPersistByMsgId.get(msgId);
+    if (pending) {
+      try {
+        return await pending;
+      } catch {
+        return msgId;
+      }
+    }
+    return msgId;
+  }
+
   public async persistAndAppend(
     scopeKey: string,
     sessionId: string,
@@ -108,25 +124,38 @@ class SharedChatSyncStore {
     projectId?: string
   ): Promise<void> {
     this.appendMessage(scopeKey, msg);
-    const saved = await apiChatVault.appendMessage(sessionId, {
-      role: msg.sender === "human" ? "user" : "assistant",
-      proseMarkdown: msg.text,
-      projectId: projectId ?? null,
-      vaultReceipt: msg.vaultReceipt ?? undefined,
-      ...(msg.executionId ? { executionId: msg.executionId } : {}),
-      ...(msg.modelId ? { modelId: msg.modelId } : {}),
-      ...(msg.adapterId ? { adapterId: msg.adapterId } : {}),
-      ...(msg.reactTrace ? { reactTrace: msg.reactTrace } : {}),
-      ...(msg.skillTrace ? { skillTrace: msg.skillTrace } : {}),
-    });
-    const list = this.messagesByScope.get(scopeKey);
-    if (!list) return;
-    const deduped = list.filter((item) => item.id !== saved.id || item.id === msg.id);
-    const reconciled = deduped.map((item) =>
-      item.id === msg.id ? { ...item, id: saved.id, projectSeq: saved.seqNo } : item
-    );
-    this.messagesByScope.set(scopeKey, reconciled);
-    this.emit(false);
+    const persistPromise = (async () => {
+      const saved = await apiChatVault.appendMessage(sessionId, {
+        role: msg.sender === "human" ? "user" : "assistant",
+        proseMarkdown: msg.text,
+        projectId: projectId ?? null,
+        vaultReceipt: msg.vaultReceipt ?? undefined,
+        ...(msg.executionId ? { executionId: msg.executionId } : {}),
+        ...(msg.modelId ? { modelId: msg.modelId } : {}),
+        ...(msg.adapterId ? { adapterId: msg.adapterId } : {}),
+        ...(msg.reactTrace ? { reactTrace: msg.reactTrace } : {}),
+        ...(msg.skillTrace ? { skillTrace: msg.skillTrace } : {}),
+      });
+      this.reconciledIdByMsgId.set(msg.id, saved.id);
+      const list = this.messagesByScope.get(scopeKey);
+      if (list) {
+        const deduped = list.filter((item) => item.id !== saved.id || item.id === msg.id);
+        const reconciled = deduped.map((item) =>
+          item.id === msg.id ? { ...item, id: saved.id, projectSeq: saved.seqNo } : item
+        );
+        this.messagesByScope.set(scopeKey, reconciled);
+        this.emit(false);
+      }
+      return saved.id;
+    })();
+    this.pendingPersistByMsgId.set(msg.id, persistPromise);
+    try {
+      await persistPromise;
+    } finally {
+      if (this.pendingPersistByMsgId.get(msg.id) === persistPromise) {
+        this.pendingPersistByMsgId.delete(msg.id);
+      }
+    }
   }
 
   public updateVaultReceipt(
@@ -241,6 +270,18 @@ class SharedChatSyncStore {
     if (slice.length === 0) return;
     this.messagesByScope.set(targetScopeKey, slice.map((m) => ({ ...m })));
     this.emit(false);
+  }
+
+  public rewindToBeforeMessage(scopeKey: string, messageId: string): SharedChatMessage | null {
+    const list = this.messagesByScope.get(scopeKey);
+    if (!list || list.length === 0) return null;
+    const idx = list.findIndex((m) => m.id === messageId);
+    if (idx < 0) return null;
+    const target = list[idx];
+    const next = list.slice(0, idx);
+    this.messagesByScope.set(scopeKey, next);
+    this.emit(false);
+    return target;
   }
 
   public clearAll(): void {

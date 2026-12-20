@@ -190,7 +190,10 @@ async fn ac01_and_ac05_unified_catalog_4_sources_reload_delta_vi_en_routing_and_
         1
     );
     assert_ne!(snap_a.catalog_sha256, snap_b.catalog_sha256);
-    assert_ne!(snap_a.tier1_index_sha256, snap_b.tier1_index_sha256);
+    assert_eq!(
+        snap_a.tier1_index_sha256, snap_b.tier1_index_sha256,
+        "Story 18.3 H3: Zone-1 tier1_index_sha256 remains invariant when SqlitePlugin/LearnCard mutate"
+    );
 
     // 3. Vietnamese + English multilingual routing
     let vi_matches =

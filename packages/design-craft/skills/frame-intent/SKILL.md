@@ -26,7 +26,7 @@ Understand what the user is truly building, who uses it, how it reaches customer
    - If the user pitches a commercial, SaaS, marketplace, or booking product but only mentions the core workspace, proactively estimate & ask whether V1 should also include: Landing Page + Pricing, Trial/Paywall/Checkout & Invoices, Tenant Admin/RBAC, or Moderation/Ops.
 2. **Distribution Channel & Platform Fit (`cowok://design-craft/lessons/03-distribution-and-platform-shells`):**
    - Clarify primary delivery channel (Web/PWA vs Desktop App vs iOS/Android Mobile vs Plugin/CLI) so navigation and system screens match reality.
-3. **Adaptive Routing (`de-phase-router` / `cowok_workspace_context`):**
+3. **Adaptive Routing (`de-phase-router` / `cowok_project_context`):**
    - Classify entry intent (`GREENFIELD`, `NEW_DELIVERABLE`, `UPDATE_ACTIVE_DELIVERABLE`, `PROMOTE_TO_PROJECT_T1`, `ADD_FEATURE`, `REVAMP`, `MICRO_POLISH`, `DECK_FROM_APP`), skipping `L2` brand selection in `NEW_DELIVERABLE` when Tier-1 `BRAND_IDENTITY.md` is `CONFIRMED`.
    - Enforce the **Same-Kind Ambiguity Gate** when a `.docx`/PDF/CSV attachment arrives while a same-kind deliverable is active (`Create new deliverable` [Recommended] | `Update active` | `Save as reference`).
    - Persist shared Company Facts & Deliverable Index to Tier-1 `cowok://projects/{project}/specs/PROJECT_CONTEXT.md` (`01_PRODUCT_BRIEF.md` alias) and per-deliverable intent to `cowok://projects/{project}/deliverables/{kind}/{slug}/BLUEPRINT.md` (`de-deliverable-capsule`).

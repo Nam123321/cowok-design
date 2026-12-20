@@ -27,6 +27,7 @@ import {
   PutChartDraftRequestSchema,
   PutWorkspaceTabsRequestSchema,
 } from "./validations/workbench-persistence";
+import { BotFleetCancelRequestSchema } from "./validations/bot-fleet";
 import {
   FLOW_AND_WORKBENCH_ROUTES,
   proxyRoute,
@@ -263,6 +264,8 @@ const ROUTE_TABLE: RouteEntry[] = [
   proxyRoute("POST", /^\/api\/chat-sessions\/standalone$/, () => "/api/v1/chat-sessions/standalone", CreateStandaloneChatSessionRequestSchema),
   proxyRoute("PATCH", /^\/api\/chat-sessions\/([^/]+)$/, (m) => `/api/v1/chat-sessions/${safeEncodeSegment(m[1])}`, PatchChatSessionRequestSchema),
   proxyRoute("DELETE", /^\/api\/chat-sessions\/([^/]+)$/, (m) => `/api/v1/chat-sessions/${safeEncodeSegment(m[1])}`),
+  proxyRoute("GET", /^\/api\/chat-sessions\/([^/]+)\/canvas-tabs$/, (m) => `/api/v1/chat-sessions/${safeEncodeSegment(m[1])}/canvas-tabs`),
+  proxyRoute("PUT", /^\/api\/chat-sessions\/([^/]+)\/canvas-tabs$/, (m) => `/api/v1/chat-sessions/${safeEncodeSegment(m[1])}/canvas-tabs`, PutWorkspaceTabsRequestSchema),
   proxyRoute("GET", /^\/api\/projects\/([^/]+)\/workspace-tabs$/, (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/workspace-tabs`),
   proxyRoute("PUT", /^\/api\/projects\/([^/]+)\/workspace-tabs$/, (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/workspace-tabs`, PutWorkspaceTabsRequestSchema),
   proxyRoute("GET", /^\/api\/projects\/([^/]+)\/chart-drafts\/([^/]+)$/, (m) => `/api/v1/projects/${safeEncodeSegment(m[1])}/chart-drafts/${safeEncodeSegment(m[2])}`),
@@ -288,6 +291,8 @@ const ROUTE_TABLE: RouteEntry[] = [
   { method: "GET", pattern: /^\/api\/bot-fleet\/stream$/, extractParams: noParams, resolveHandler: () => botFleetStreamRoute.GET },
   { method: "POST", pattern: /^\/api\/bot-fleet\/steer$/, extractParams: noParams, resolveHandler: () => botFleetSteerRoute.POST },
   { method: "DELETE", pattern: /^\/api\/bot-fleet\/steer$/, extractParams: noParams, resolveHandler: () => botFleetSteerRoute.DELETE },
+  proxyRoute("POST", /^\/api\/bot-fleet\/cancel$/, () => "/api/v1/bot-fleet/cancel", { body: BotFleetCancelRequestSchema }),
+  proxyRoute("GET", /^\/api\/harness\/session-metrics\/([^/]+)$/, (m) => `/api/v1/harness/session-metrics/${safeEncodeSegment(m[1])}`),
   { method: "POST", pattern: /^\/api\/rea\/ingest$/, extractParams: noParams, resolveHandler: () => reaIngestRoute.POST },
   { method: "GET", pattern: /^\/api\/rea\/search$/, extractParams: noParams, resolveHandler: () => reaSearchRoute.GET },
   { method: "GET", pattern: /^\/api\/rea\/catalog$/, extractParams: noParams, resolveHandler: () => reaCatalogRoute.GET },

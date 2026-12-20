@@ -11,6 +11,7 @@
 pub mod context_slicer;
 pub mod errors;
 pub mod exports;
+pub mod fts5_rag;
 pub mod lock;
 pub mod locks;
 pub mod plugin_store;

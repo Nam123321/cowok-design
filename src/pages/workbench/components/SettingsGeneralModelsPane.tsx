@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { apiSupport } from "../../../api/support";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { CowokSelect } from "../../../components/ui/CowokSelect";
+import { useTenantAdvancedHudEnabled } from "../../../features/plugins/hooks/useHarnessTelemetry";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
 import type { TelemetryPreferences } from "../../../lib/validations/support";
@@ -189,6 +190,64 @@ const TelemetryStatusDetails: React.FC<{
   );
 };
 
+const TenantAdvancedDiagnosticsRow: React.FC<{ locale: string }> = ({ locale }) => {
+  const { t } = useTranslation(locale);
+  const [enabled, setEnabled] = useTenantAdvancedHudEnabled();
+  return (
+    <div
+      data-testid="settings-tenant-advanced-hud-card"
+      style={{
+        paddingTop: "8px",
+        borderTop: "1px solid var(--border-subtle)",
+        display: "flex",
+        flexDirection: "column",
+        gap: "6px",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+          <span style={{ fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>
+            {t("harnessTelemetry.settingsAdvancedTitle", "Chẩn đoán KV-Cache & FinOps nâng cao")}
+          </span>
+          <span style={{ fontSize: "10.5px", color: "var(--text-muted)", lineHeight: LINE_HEIGHT_COMPACT }}>
+            {t("harnessTelemetry.settingsAdvancedDesc", "Bật bảng phân tích KV-Cache, nguyên nhân mất Cache và ước tính chi phí FinOps trong mục Hiệu suất & Chi phí của Cài đặt.")}
+          </span>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          aria-label={t("harnessTelemetry.settingsAdvancedToggleAria", "Bật hoặc tắt chẩn đoán KV-Cache nâng cao")}
+          data-testid="settings-tenant-advanced-hud-toggle"
+          onClick={() => setEnabled(!enabled)}
+          style={{
+            flexShrink: 0,
+            minWidth: "42px",
+            height: "24px",
+            padding: "2px",
+            borderRadius: "var(--radius-pill)",
+            border: "1px solid var(--border-default)",
+            backgroundColor: enabled ? "var(--action-primary)" : "var(--bg-subtle)",
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: enabled ? "flex-end" : "flex-start",
+            cursor: "pointer",
+          }}
+        >
+          <span style={{ width: "18px", height: "18px", borderRadius: "50%", backgroundColor: enabled ? "var(--action-primary-fg)" : "var(--text-muted)", display: "inline-block" }} />
+        </button>
+      </div>
+      <a
+        href="/settings?tab=observability&sub=session"
+        data-testid="settings-open-observability-link"
+        style={{ fontSize: "10.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--action-primary)", textDecoration: "none", alignSelf: "flex-start" }}
+      >
+        {t("harnessTelemetry.settingsOpenObservability", "Mở Hiệu suất & Chi phí →")}
+      </a>
+    </div>
+  );
+};
+
 export const TelemetryPrivacyCard: React.FC<{ locale: string }> = ({ locale }) => {
   const { t } = useTranslation(locale);
   const st = useTelemetryPrivacyState(locale);
@@ -242,6 +301,7 @@ export const TelemetryPrivacyCard: React.FC<{ locale: string }> = ({ locale }) =
         </button>
       </div>
       <TelemetryStatusDetails locale={locale} loadState={st.loadState} prefs={st.prefs} isLocked={st.isLocked} statusNotice={st.statusNotice} />
+      <TenantAdvancedDiagnosticsRow locale={locale} />
     </div>
   );
 };

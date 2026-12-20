@@ -16,25 +16,40 @@ import { useKeyedParallelCoordinator } from "../hooks/useKeyedParallelCoordinato
 import { dispatchTransitionToDaemon } from "../hooks/dispatchNodeExecution";
 import { deriveDagLensSignals } from "./DagEdgeCaseLensBar";
 import { findOrphanNodes } from "../utils/graph-analysis";
+import type { DagEdgeStyle } from "../utils/dag-edge-path";
 import { resolveCanvasCursor, useDagCanvasInteractions } from "./useDagCanvasInteractions";
 import type { DagCanvas2DProps } from "./DagCanvas2D";
+
+const EDGE_STYLE_STORAGE_KEY = "cowok-dag-edge-style";
+
+function readInitialEdgeStyle(): DagEdgeStyle {
+  if (typeof window === "undefined") return "branching";
+  try {
+    const raw = window.localStorage.getItem(EDGE_STYLE_STORAGE_KEY);
+    if (raw === "branching" || raw === "chamfer45" || raw === "smooth") return raw;
+  } catch {
+    /* ignore storage errors */
+  }
+  return "branching";
+}
 
 const NOOP = () => {};
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function useHydrateProjectSubstates(opts: {
   activeProjectId: string;
+  sessionId?: string;
   portalKey: string;
   refreshTick: number;
   setAuxMeta: React.Dispatch<React.SetStateAction<AuxFlowMetadata>>;
   setShowEdgeCaseFlows: React.Dispatch<React.SetStateAction<boolean>>;
 }) {
-  const { activeProjectId, portalKey, refreshTick, setAuxMeta, setShowEdgeCaseFlows } = opts;
+  const { activeProjectId, sessionId, portalKey, refreshTick, setAuxMeta, setShowEdgeCaseFlows } = opts;
   const reqSeqRef = useRef(0);
   const scopeKeyRef = useRef("");
   useEffect(() => {
     const seq = ++reqSeqRef.current;
-    const scopeKey = `${activeProjectId}::${portalKey}`;
+    const scopeKey = `${activeProjectId}::${sessionId ?? ""}::${portalKey}`;
     const isPortalSwitch = scopeKeyRef.current !== scopeKey;
     scopeKeyRef.current = scopeKey;
     if (isPortalSwitch) {
@@ -46,7 +61,7 @@ function useHydrateProjectSubstates(opts: {
     const controller = new AbortController();
     void apiFlowSynthesize
       .listSubstates(
-        { projectId: activeProjectId, portalKey: portalKey !== "all" ? portalKey : undefined },
+        { projectId: activeProjectId, portalKey: portalKey !== "all" ? portalKey : undefined, sessionId },
         controller.signal
       )
       .then((resp) => {
@@ -63,7 +78,7 @@ function useHydrateProjectSubstates(opts: {
       .catch(() => undefined);
 
     return () => { controller.abort(); };
-  }, [activeProjectId, portalKey, refreshTick, setAuxMeta, setShowEdgeCaseFlows]);
+  }, [activeProjectId, portalKey, refreshTick, sessionId, setAuxMeta, setShowEdgeCaseFlows]);
 }
 
 function useThreeTierCanvasView(
@@ -165,8 +180,19 @@ export function useDagCanvasSetup(props: DagCanvas2DProps, t: ReturnType<typeof 
   const [showEdgeCaseFlows, setShowEdgeCaseFlows] = useState(false);
   const [auxMeta, setAuxMeta] = useState<AuxFlowMetadata>(emptyAuxMetadata);
   const [substateRefreshTick, setSubstateRefreshTick] = useState(0);
+  const [edgeStyle, setEdgeStyle] = useState<DagEdgeStyle>(readInitialEdgeStyle);
+  const handleChangeEdgeStyle = useCallback((next: DagEdgeStyle) => {
+    setEdgeStyle(next);
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(EDGE_STYLE_STORAGE_KEY, next);
+      } catch {
+        /* ignore storage errors */
+      }
+    }
+  }, []);
   const { nodeSizes, handleMeasureNodeSize } = useNodeSizeRegistry();
-  useHydrateProjectSubstates({ activeProjectId, portalKey, refreshTick: substateRefreshTick, setAuxMeta, setShowEdgeCaseFlows });
+  useHydrateProjectSubstates({ activeProjectId, sessionId: props.sessionId, portalKey, refreshTick: substateRefreshTick, setAuxMeta, setShowEdgeCaseFlows });
 
   const handleUpdateNodePos = props.onUpdateNodePosition || props.onUpdatePosition || NOOP;
   const handleUpdateVp = props.onUpdateViewport || props.onSetViewport || NOOP;
@@ -207,10 +233,44 @@ export function useDagCanvasSetup(props: DagCanvas2DProps, t: ReturnType<typeof 
       }),
     [view.baseNodes, auxMeta.lastSummary, props.targetPersonas, props.provenanceCounts, props.edgeCaseCategoryCounts]
   );
-  useAutoFitOnPortalSwitch(`${activeProjectId}::${portalKey}`, view.visibleNodes.length, ix.handleFitView);
+  useAutoFitOnPortalSwitch(`${activeProjectId}::${props.sessionId ?? ""}::${portalKey}`, view.visibleNodes.length, ix.handleFitView);
+  const nodesRef = useRef(state.nodes);
+  nodesRef.current = state.nodes;
+  const nodeSizesRef = useRef(nodeSizes);
+  nodeSizesRef.current = nodeSizes;
+  const zoomRef = useRef(state.viewport.zoom || 1);
+  zoomRef.current = state.viewport.zoom || 1;
+  const handleUpdateVpRef = useRef(handleUpdateVp);
+  handleUpdateVpRef.current = handleUpdateVp;
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onFocusDagNode = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ nodeId?: string; targetZoom?: number }>).detail;
+      const nodeId = detail?.nodeId;
+      if (!nodeId) return;
+      const target = nodesRef.current.find((n) => n.id === nodeId);
+      if (!target) return;
+      const el = containerRef.current;
+      const viewW = el?.clientWidth || 720;
+      const viewH = el?.clientHeight || 520;
+      const hasExplicitZoom = typeof detail?.targetZoom === "number" && Number.isFinite(detail.targetZoom);
+      const z = hasExplicitZoom ? (detail.targetZoom as number) : zoomRef.current;
+      const sz = nodeSizesRef.current[target.id];
+      const centerX = target.posX + (sz?.width ?? 220) / 2;
+      const centerY = target.posY + (sz?.height ?? 96) / 2;
+      handleUpdateVpRef.current({
+        panX: Math.round(viewW / 2 - centerX * z),
+        panY: Math.round(viewH / 2 - centerY * z),
+        ...(hasExplicitZoom ? { zoom: z } : {}),
+      });
+    };
+    window.addEventListener("cowok:focus-dag-node", onFocusDagNode);
+    return () => window.removeEventListener("cowok:focus-dag-node", onFocusDagNode);
+  }, []);
   return {
     isReadOnly, coordinator, containerRef, activeProjectId, showEdgeCaseFlows, setShowEdgeCaseFlows,
     auxMeta, nodeSizes, handleMeasureNodeSize, handleUpdateVp, view, ix, cursor, orphanNodeIds,
     activeJobs, handleCancelJob, scopedStatus, handleAppliedEdgeCases, lensMeta,
+    edgeStyle, handleChangeEdgeStyle,
   };
 }

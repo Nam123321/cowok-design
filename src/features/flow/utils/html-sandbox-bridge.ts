@@ -90,7 +90,7 @@ function buildApplyStylePatchSnippet(): string {
     if (!stylePatch || typeof stylePatch !== "object") return;
     Object.keys(stylePatch).forEach(function(key) {
       var val = String(stylePatch[key] || "").trim();
-      if (!val || val.length > 160 || !sanitizeCss(val)) return;
+      if (!val || val.length > 160 || !sanitizeCss(val, true)) return;
       if (key.indexOf("--") === 0 && /^--[a-zA-Z0-9_-]{1,64}$/.test(key)) target.style.setProperty(key, val);
       else if (/^[a-zA-Z]{2,32}$/.test(key)) target.style[key] = val;
     });
@@ -168,13 +168,23 @@ function buildIconPatchHelperSnippet(): string {
       if (useEl) useEl.setAttribute("href", "#icon-" + iconPatch.name);
     }
     if (typeof iconPatch.brandAssetSlot === "string" && /^(light|dark|monochrome)$/.test(iconPatch.brandAssetSlot)) target.setAttribute("data-cowok-brand-slot", iconPatch.brandAssetSlot);
-    if (typeof iconPatch.colorToken === "string" && sanitizeCss(iconPatch.colorToken)) target.style.color = iconPatch.colorToken;
+    if (typeof iconPatch.colorToken === "string" && sanitizeCss(iconPatch.colorToken, true)) target.style.color = iconPatch.colorToken;
     if (typeof iconPatch.customSvg === "string" && typeof DOMParser === "function") {
       var rawSvg = iconPatch.customSvg.trim();
-      if (rawSvg.length > 0 && rawSvg.length <= 16384 && /^<svg[\\s>]/i.test(rawSvg) && !/<(script|foreignobject|iframe|object|embed|style|use)\\b|on[a-z]+\\s*=|javascript:/i.test(rawSvg)) {
+      if (rawSvg.length > 0 && rawSvg.length <= 16384 && /^<svg[\\s>]/i.test(rawSvg) && !/<(script|foreignobject|iframe|object|embed|style|use|animate|set|feimage)\\b|on[a-z]+\\s*=|javascript:/i.test(rawSvg)) {
         var doc = new DOMParser().parseFromString(rawSvg, "image/svg+xml");
         if (!doc.querySelector("parsererror") && doc.documentElement && doc.documentElement.tagName.toLowerCase() === "svg") {
           var imported = document.importNode(doc.documentElement, true);
+          var SAFE_SVG_TAGS = /^(svg|g|path|circle|ellipse|rect|line|polyline|polygon|defs|clippath|lineargradient|radialgradient|stop|title|desc)$/i;
+          var svgAll = [imported].concat(Array.from(imported.querySelectorAll("*")));
+          svgAll.forEach(function(node) {
+            if (!SAFE_SVG_TAGS.test(node.tagName || "")) { if (node !== imported && node.parentNode) node.parentNode.removeChild(node); return; }
+            Array.from(node.attributes).forEach(function(a) {
+              var an = a.name.trim().toLowerCase();
+              if (/^on/i.test(an) || an === "href" || an === "xlink:href" || an === "style" || an === "srcdoc" || hasBadUrlScheme(a.value)) node.removeAttribute(a.name);
+            });
+          });
+          if (typeof sanitizeDomTreeAttrs === "function") sanitizeDomTreeAttrs(imported, null);
           if (typeof iconPatch.size === "number") { var px = Math.max(12, Math.min(96, Math.round(iconPatch.size))); imported.setAttribute("width", String(px)); imported.setAttribute("height", String(px)); }
           var existingSvg = target.tagName && target.tagName.toLowerCase() === "svg" ? target : (target.querySelector ? target.querySelector("svg") : null);
           if (existingSvg && existingSvg !== target && existingSvg.parentNode) existingSvg.parentNode.replaceChild(imported, existingSvg);
@@ -316,16 +326,135 @@ function buildActivateLiveStateHelperSnippet(): string {
   }`;
 }
 
+function escapeMetaAttr(val: string): string {
+  return val
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+const DEFAULT_SKETCH_BOOTSTRAP_VARS = {
+  "--stage-sketch-bg": "#FAF9F6",
+  "--stage-sketch-card": "#FFFDF8",
+  "--stage-sketch-ink": "#2E2D2B",
+  "--stage-sketch-muted": "#5C5850",
+  "--stage-sketch-border": "#3E3B35",
+  "--stage-sketch-grid": "rgba(44, 42, 38, 0.09)",
+  "--stage-sketch-shadow": "rgba(44, 42, 38, 0.16)",
+};
+
+export function isTauriParentOrigin(origin?: string): boolean {
+  if (typeof origin !== "string") return false;
+  const trimmed = origin.trim();
+  return /^tauri:\/\//i.test(trimmed) || /^https?:\/\/tauri\.localhost$/i.test(trimmed);
+}
+
+function buildBridgeRuntimeBody(subStateLabels?: SandboxSubStateLabels): string {
+  const defaultSketchJson = safeInlineJson(DEFAULT_SKETCH_BOOTSTRAP_VARS);
+  return `  if (typeof MessagePort !== "undefined" && MessagePort.prototype) Object.freeze(MessagePort.prototype);
+  window.addEventListener("submit", function(e) { e.preventDefault(); e.stopImmediatePropagation(); }, true);
+${buildEditPlaneStyleSnippet()}
+${buildStyleAndFxHelpersSnippet()}
+${buildIconPatchHelperSnippet()}
+${buildTableAndBlockHelperSnippet()}
+${buildLiveStateChipsHelperSnippet()}
+${buildActivateLiveStateHelperSnippet()}
+${buildDomAndPatchSnippets(subStateLabels)}
+${buildBridgeListenersSnippet()}
+  function cowokSyncInitialBridgeState() {
+    ensureFixtureAndHoverStyleTag();
+    ensureEditPlaneStyleTag();
+    if (INITIAL_STAGE_SKIN === "sketch-paper" && typeof applyStageSkinSwap === "function") {
+      if (document.readyState !== "loading" || !document.getElementById("cowok-sketch-paper-art")) {
+        applyStageSkinSwap("sketch-paper", ${defaultSketchJson});
+      } else if (document.documentElement) {
+        currentStageSkin = "sketch-paper";
+        currentStageSkinVars = ${defaultSketchJson};
+        document.documentElement.setAttribute("data-stage-skin", "sketch-paper");
+      }
+    }
+    if (typeof hydrateDeclarativeMotion === "function") hydrateDeclarativeMotion();
+    if (typeof ensureAutoFfIds === "function") ensureAutoFfIds();
+    if (typeof publishElementRects === "function") publishElementRects();
+    if (bridgePort && document.documentElement) {
+      bridgePort.postMessage({ type: "HEIGHT_CHANGED", epoch: EPOCH, bootSecretAck: BOOT_SECRET, channelSecret: CHANNEL_SECRET, seq: ++localSeq, height: document.documentElement.scrollHeight || 0 });
+    }
+  }
+  cowokSyncInitialBridgeState();
+  if (document.readyState === "loading" && typeof document.addEventListener === "function") {
+    document.addEventListener("DOMContentLoaded", cowokSyncInitialBridgeState, { once: true });
+  }`;
+}
+
+export function buildStaticExternalBridgeScriptSource(): string {
+  return `/* Auto-generated by scripts/generate-sandbox-bridge.mjs — do not edit manually */
+(function(){
+  "use strict";
+  var cfgMeta = document.querySelector ? document.querySelector('meta[name="cowok-bridge-config"]') : null;
+  var cfgRaw = cfgMeta ? (cfgMeta.getAttribute("content") || "") : "";
+  if (cfgMeta && cfgMeta.parentNode) cfgMeta.parentNode.removeChild(cfgMeta);
+  var cfg = {};
+  try { cfg = cfgRaw ? JSON.parse(cfgRaw) : {}; } catch (_) { return; }
+  var EPOCH = Number(cfg.epoch);
+  if (!Number.isInteger(EPOCH) || EPOCH < 1) return;
+  var CURRENT_NONCE = (document.currentScript && (document.currentScript.nonce || document.currentScript.getAttribute("nonce"))) || "";
+  var SCRIPT_NONCE = typeof cfg.scriptNonce === "string" && cfg.scriptNonce ? cfg.scriptNonce : CURRENT_NONCE;
+  var BOOT_SECRET = typeof cfg.bootSecret === "string" ? cfg.bootSecret : "";
+  if (!BOOT_SECRET) return;
+  var CHANNEL_SECRET = BOOT_SECRET;
+  var ARTIFACT_SHA256 = typeof cfg.artifactSha256 === "string" ? cfg.artifactSha256 : "";
+  var DOM_ANCHOR_HASH = typeof cfg.domAnchorHash === "string" ? cfg.domAnchorHash : "";
+  var EXPECTED_PARENT_ORIGIN = typeof cfg.parentOrigin === "string" && cfg.parentOrigin && cfg.parentOrigin !== "null" ? cfg.parentOrigin : null;
+  var ZOOM_GESTURES_ENABLED = cfg.enableZoomGestures !== false;
+  var INITIAL_STAGE_SKIN = cfg.initialStageSkin === "sketch-paper" ? "sketch-paper" : "brand-color";
+  var RUNTIME_SUBSTATE_TEXT = cfg.subStateMap && typeof cfg.subStateMap === "object" ? cfg.subStateMap : null;
+  var channelBound = false;
+  var bridgePort = null;
+  var lastAcceptedSeq = 0;
+  var localSeq = 0;
+${buildBridgeRuntimeBody()}
+})();
+`;
+}
+
 export function buildByteZeroBridgeScript(opts: BridgeScriptOptions): string {
   const safeEpoch = Number.isInteger(opts.epoch) && opts.epoch >= 1 ? opts.epoch : 1;
-  const safeOrigin =
+  const cleanOrigin =
     typeof opts.parentOrigin === "string" &&
-    opts.parentOrigin.length > 0 &&
+    opts.parentOrigin.trim().length > 0 &&
     opts.parentOrigin !== "null"
-      ? safeInlineJson(opts.parentOrigin)
-      : "null";
+      ? opts.parentOrigin.trim().replace(/\/+$/, "")
+      : undefined;
   const cleanNonce = opts.scriptNonce && NONCE_SAFE_RE.test(opts.scriptNonce) ? opts.scriptNonce : "";
   const nonceAttr = cleanNonce ? ` nonce="${cleanNonce}"` : "";
+
+  const externalSrc =
+    opts.externalBridgeScriptUrl ??
+    (cleanOrigin && isTauriParentOrigin(cleanOrigin) ? `${cleanOrigin}/cowok-sandbox-bridge.js` : undefined);
+  if (externalSrc) {
+    const labels = opts.subStateLabels ?? {};
+    const subStateMap = {
+      LOADING: [labels.loadingTitle || "Synchronizing screen state...", labels.loadingBody || "Loading live fixture data from Rust SQLite WAL."],
+      EMPTY: [labels.emptyTitle || "No data available (0 Records)", labels.emptyBody || "Create a record or inject sample fixtures to preview this screen."],
+      ERROR: [labels.errorTitle || "Validation error (422 Unprocessable)", labels.errorBody || "ERR_INSUFFICIENT_QUORUM: Additional signature or constraint check required."],
+    };
+    const metaConfigJson = safeInlineJson({
+      epoch: safeEpoch,
+      scriptNonce: cleanNonce,
+      bootSecret: opts.bootSecret,
+      artifactSha256: opts.artifactSha256,
+      domAnchorHash: opts.domAnchorHash,
+      parentOrigin: cleanOrigin ?? null,
+      enableZoomGestures: opts.enableZoomGestures !== false,
+      initialStageSkin: opts.initialStageSkin === "sketch-paper" ? "sketch-paper" : "brand-color",
+      subStateMap,
+    });
+    return `<meta name="cowok-bridge-config" content="${escapeMetaAttr(metaConfigJson)}"><script data-cowok-sandbox-bridge="v1"${nonceAttr} src="${escapeMetaAttr(externalSrc)}"></script>`;
+  }
+
+  const safeOrigin = cleanOrigin ? safeInlineJson(cleanOrigin) : "null";
+  const initialSkin = opts.initialStageSkin === "sketch-paper" ? "sketch-paper" : "brand-color";
 
   return `<script data-cowok-sandbox-bridge="v1"${nonceAttr}>(function(){
   "use strict";
@@ -336,22 +465,14 @@ export function buildByteZeroBridgeScript(opts: BridgeScriptOptions): string {
   var ARTIFACT_SHA256 = ${safeInlineJson(opts.artifactSha256)};
   var DOM_ANCHOR_HASH = ${safeInlineJson(opts.domAnchorHash)};
   var EXPECTED_PARENT_ORIGIN = ${safeOrigin};
+  var ZOOM_GESTURES_ENABLED = ${opts.enableZoomGestures !== false ? "true" : "false"};
+  var INITIAL_STAGE_SKIN = ${safeInlineJson(initialSkin)};
+  var RUNTIME_SUBSTATE_TEXT = null;
   var channelBound = false;
   var bridgePort = null;
   var lastAcceptedSeq = 0;
   var localSeq = 0;
-  if (typeof MessagePort !== "undefined" && MessagePort.prototype) Object.freeze(MessagePort.prototype);
-  window.addEventListener("submit", function(e) { e.preventDefault(); e.stopImmediatePropagation(); }, true);
-${buildEditPlaneStyleSnippet()}
-${buildStyleAndFxHelpersSnippet()}
-${buildIconPatchHelperSnippet()}
-${buildTableAndBlockHelperSnippet()}
-${buildLiveStateChipsHelperSnippet()}
-${buildActivateLiveStateHelperSnippet()}
-${buildDomAndPatchSnippets(opts.subStateLabels)}
-${buildBridgeListenersSnippet()}
-  ensureFixtureAndHoverStyleTag();
-  ensureEditPlaneStyleTag();
-  if (typeof hydrateDeclarativeMotion === "function") hydrateDeclarativeMotion();
+${buildBridgeRuntimeBody(opts.subStateLabels)}
+  ${initialSkin === "sketch-paper" ? `if (typeof applyStageSkinSwap === "function") applyStageSkinSwap("sketch-paper", ${safeInlineJson(DEFAULT_SKETCH_BOOTSTRAP_VARS)});` : ""}
 })();</script>`;
 }

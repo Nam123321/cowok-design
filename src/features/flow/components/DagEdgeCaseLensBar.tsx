@@ -32,6 +32,7 @@ const ULTRA_COMPACT_LENS_BAR_PX = 256;
 
 export interface DagEdgeCaseLensBarProps {
   projectId?: string;
+  sessionId?: string;
   activePortalKey?: string;
   nodes: WorkbenchNode[];
   showEdgeCaseFlows: boolean;
@@ -118,7 +119,7 @@ export const DagEdgeCaseLensBar: React.FC<DagEdgeCaseLensBarProps> = (props) => 
   const containerWidth = useContainerWidthObserver(barRef);
   useEffect(() => () => { if (focusTimerRef.current !== null) window.clearTimeout(focusTimerRef.current); }, []);
   const detect = useEdgeCaseDetectionAction({
-    projectId: resolvedProjectId, activePortalKey: props.activePortalKey, onToggleEdgeCaseFlows: props.onToggleEdgeCaseFlows,
+    projectId: resolvedProjectId, sessionId: props.sessionId, activePortalKey: props.activePortalKey, onToggleEdgeCaseFlows: props.onToggleEdgeCaseFlows,
     isReadOnly, isDraftDirty: props.isDraftDirty,
     confirmDiscardDraftMsg: t("flowSynthesize.confirmApplyDiscardDraft", "Bạn có thay đổi nháp chưa triển khai. Thêm nhánh ngoại lệ và bỏ thay đổi nháp?"),
     onAppliedEdgeCases: props.onAppliedEdgeCases,

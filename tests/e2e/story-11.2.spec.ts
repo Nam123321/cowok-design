@@ -129,14 +129,9 @@ async function verifySettingsCompactAndPluginsFullView(page: Page, targetPort: s
     .locator("[data-ff-id='open-settings-btn'], [data-testid='open-settings-btn'], button[aria-label*='Cài đặt'], button[aria-label*='Settings']")
     .first();
   await settingsBtn.click();
-  const mcpTab = page.getByTestId("settings-nav-mcp");
-  await mcpTab.click();
+  await page.getByTestId("settings-nav-extensions").click();
+  await page.getByTestId("settings-subtab-mcp").click();
 
-  await expect(page.locator("[data-ff-id='mcp-host-installer-list']")).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
-  await expect(page.getByTestId("open-full-mcp-center-btn")).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
-  await expect(page.locator("[data-ff-id='mcp-tool-permission-matrix']")).toHaveCount(0);
-
-  await page.goto(`http://127.0.0.1:${targetPort}/plugins`, { waitUntil: "domcontentloaded" });
   await expect(page.locator("[data-ff-id='mcp-host-installer-list']")).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
   const matrix = page.locator("[data-ff-id='mcp-tool-permission-matrix']");
   await expect(matrix).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
@@ -149,6 +144,11 @@ async function verifySettingsCompactAndPluginsFullView(page: Page, targetPort: s
   await expect(
     page.locator("[data-ff-id='mcp-external-activity-table'] [data-status='DENIED_HUMAN_ONLY']").first()
   ).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
+
+  // Deep-link /plugins?tab=mcp also projects cleanly into unified Extensions -> MCP Access
+  await page.goto(`http://127.0.0.1:${targetPort}/plugins?tab=mcp`, { waitUntil: "domcontentloaded" });
+  await expect(page.locator("[data-ff-id='mcp-host-installer-list']")).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
+  await expect(page.locator("[data-ff-id='mcp-tool-permission-matrix']")).toBeVisible({ timeout: BOOT_TIMEOUT_MS });
 }
 
 test.describe("Story 11.2 Bidirectional Open MCP Server & 1-Click Host Installer Live E2E", () => {

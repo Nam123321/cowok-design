@@ -169,8 +169,10 @@ function resolveDockControlProps(opts: {
   props: DagCanvas2DProps;
   ix: ReturnType<typeof useDagCanvasInteractions>;
   addTitle: string;
+  edgeStyle: import("../utils/dag-edge-path").DagEdgeStyle;
+  onChangeEdgeStyle: (style: import("../utils/dag-edge-path").DagEdgeStyle) => void;
 }) {
-  const { isReadOnly, state, props, ix, addTitle } = opts;
+  const { isReadOnly, state, props, ix, addTitle, edgeStyle, onChangeEdgeStyle } = opts;
   const { onAddNode, onAutoLayout, onUndo, onRedo, onToggleMinimap, onDeployDraft, onDiscardDraft, orphanCount } = props;
   const handleAdd = () => (onAddNode ? onAddNode(addTitle) : undefined);
   return {
@@ -181,6 +183,8 @@ function resolveDockControlProps(opts: {
     orphanCount: orphanCount ?? 0,
     isMinimapOpen: Boolean(state.isMinimapOpen),
     isReadOnly,
+    edgeStyle,
+    onChangeEdgeStyle,
     onAddNode: isReadOnly ? NOOP : handleAdd,
     onAutoLayout: isReadOnly ? undefined : onAutoLayout,
     onUndo: isReadOnly ? NOOP : onUndo || NOOP,
@@ -204,13 +208,15 @@ const DagCanvasHudLayer: React.FC<{
   summary: NodeQueueSummary;
   activeJobs: NodeExecutionJob[];
   onCancelJob: (jobId: string) => void;
-}> = ({ props, visibleNodes, nodeTiers, ix, handleUpdateVp, summary, activeJobs, onCancelJob }) => {
+  edgeStyle: import("../utils/dag-edge-path").DagEdgeStyle;
+  onChangeEdgeStyle: (style: import("../utils/dag-edge-path").DagEdgeStyle) => void;
+}> = ({ props, visibleNodes, nodeTiers, ix, handleUpdateVp, summary, activeJobs, onCancelJob, edgeStyle, onChangeEdgeStyle }) => {
   const { t } = useTranslation();
   const isContextReadOnly = useContext(ReadOnlyCanvasContext);
   const isReadOnly = isContextReadOnly || props.state.activePortalKey === "all";
   const selectedTransition = props.state.transitions.find((tr) => tr.id === props.state.selectedTransitionId) || null;
   const edgeActions = resolveEdgeInspectorActions(isReadOnly, props);
-  const dockProps = resolveDockControlProps({ isReadOnly, state: props.state, props, ix, addTitle: t("flow.defaultNewNodeTitle", "Màn hình mới") });
+  const dockProps = resolveDockControlProps({ isReadOnly, state: props.state, props, ix, addTitle: t("flow.defaultNewNodeTitle", "Màn hình mới"), edgeStyle, onChangeEdgeStyle });
   return (
     <>
       <DagExecutionSummaryBadge summary={summary} activeJobs={activeJobs} onCancelJob={onCancelJob} />
@@ -251,7 +257,7 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = (props) => {
     <div ref={vm.containerRef} className="dag-canvas-2d-container" data-testid="dag-canvas-2d" aria-label={t("flow.dagCanvas", "DAG 2D Canvas")} onMouseDown={vm.ix.handleCanvasMouseDown} onDoubleClick={vm.ix.handleCanvasDoubleClick} style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden", backgroundColor: "var(--bg-canvas)", cursor: vm.cursor, userSelect: "none", touchAction: "none" }}>
       <div className="dag-canvas-bg" style={{ position: "absolute", inset: 0, backgroundImage: "radial-gradient(circle, var(--border-subtle) 1px, transparent 1px)", backgroundSize: `${gridPx} ${gridPx}`, backgroundPosition: `${state.viewport.panX}px ${state.viewport.panY}px`, pointerEvents: "none" }} />
       <div className="dag-zoom-stage" style={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%", transformOrigin: "0 0", transform: stageTransform, pointerEvents: "none" }}>
-        <DagSvgEdges nodes={vm.view.visibleNodes} transitions={vm.view.visibleTransitions} clusters={state.clusters} selectedNodeId={state.selectedNodeId} selectedTransitionId={state.selectedTransitionId} onSelectTransition={stableSelectTransition} wiringSource={vm.ix.wiringSource} wiringCurrentPos={vm.ix.wiringCurrentPos} nodeWidth={NODE_WIDTH} nodeHeight={NODE_HEIGHT} nodeSizes={vm.nodeSizes} edgeTiers={vm.view.meta.edgeTiers} />
+        <DagSvgEdges nodes={vm.view.visibleNodes} transitions={vm.view.visibleTransitions} clusters={state.clusters} selectedNodeId={state.selectedNodeId} selectedTransitionId={state.selectedTransitionId} onSelectTransition={stableSelectTransition} wiringSource={vm.ix.wiringSource} wiringCurrentPos={vm.ix.wiringCurrentPos} nodeWidth={NODE_WIDTH} nodeHeight={NODE_HEIGHT} nodeSizes={vm.nodeSizes} edgeTiers={vm.view.meta.edgeTiers} edgeStyle={vm.edgeStyle} />
         <DagNodesList
           nodes={vm.view.visibleNodes}
           orphanNodeIds={vm.orphanNodeIds}
@@ -270,10 +276,10 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = (props) => {
         />
       </div>
       <div style={{ position: "absolute", top: "12px", left: "12px", right: "64px", zIndex: OVERLAY_BAR_Z_INDEX, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "8px", pointerEvents: "none" }}>
-        <DagEdgeCaseLensBar stackedInOverlay projectId={vm.activeProjectId} activePortalKey={portalKey} nodes={vm.view.baseNodes} showEdgeCaseFlows={vm.showEdgeCaseFlows} onToggleEdgeCaseFlows={vm.setShowEdgeCaseFlows} edgeCaseBranchCount={vm.view.edgeCaseCount} lastSummary={vm.auxMeta.lastSummary} onAppliedEdgeCases={vm.handleAppliedEdgeCases} isReadOnly={vm.isReadOnly} isDraftDirty={Boolean(props.isDraftDirty ?? state.isDraftDirty)} targetPersonas={vm.lensMeta.targetPersonas} provenanceCounts={vm.lensMeta.provenanceCounts} edgeCaseCategoryCounts={vm.lensMeta.edgeCaseCategoryCounts} />
+        <DagEdgeCaseLensBar stackedInOverlay projectId={vm.activeProjectId} sessionId={props.sessionId} activePortalKey={portalKey} nodes={vm.view.baseNodes} showEdgeCaseFlows={vm.showEdgeCaseFlows} onToggleEdgeCaseFlows={vm.setShowEdgeCaseFlows} edgeCaseBranchCount={vm.view.edgeCaseCount} lastSummary={vm.auxMeta.lastSummary} onAppliedEdgeCases={vm.handleAppliedEdgeCases} isReadOnly={vm.isReadOnly} isDraftDirty={Boolean(props.isDraftDirty ?? state.isDraftDirty)} targetPersonas={vm.lensMeta.targetPersonas} provenanceCounts={vm.lensMeta.provenanceCounts} edgeCaseCategoryCounts={vm.lensMeta.edgeCaseCategoryCounts} />
         <DagPortalSwitcherBar activePortalKey={portalKey} availablePortals={portals} onSelectPortal={props.onSelectPortal} onCreatePortal={props.onCreatePortal} isReadOnly={vm.isReadOnly} />
       </div>
-      <DagCanvasHudLayer props={props} visibleNodes={vm.view.visibleNodes} nodeTiers={vm.view.meta.nodeTiers} ix={vm.ix} handleUpdateVp={vm.handleUpdateVp} summary={vm.coordinator.summary} activeJobs={vm.activeJobs} onCancelJob={vm.handleCancelJob} />
+      <DagCanvasHudLayer props={props} visibleNodes={vm.view.visibleNodes} nodeTiers={vm.view.meta.nodeTiers} ix={vm.ix} handleUpdateVp={vm.handleUpdateVp} summary={vm.coordinator.summary} activeJobs={vm.activeJobs} onCancelJob={vm.handleCancelJob} edgeStyle={vm.edgeStyle} onChangeEdgeStyle={vm.handleChangeEdgeStyle} />
     </div>
   );
 };
