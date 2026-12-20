@@ -3,11 +3,26 @@
 import { useEffect, useState } from "react";
 import { apiChatVault } from "@/api/chat-vault";
 import { apiHarnessDaemon } from "@/api/harness-daemon";
-import { extractAttachmentFilename } from "@/features/flow/utils/open-canvas-file";
-import { IMAGE_DATA_URL_SNIPPET_PREFIX } from "./read-selected-chat-files";
+import {
+  awaitPendingChatAttachmentIds,
+  buildChatAttachmentScopeKey,
+  clearPendingChatUpload,
+  getChatAttachmentIdsForChips,
+  hasPendingChatAttachments,
+  normalizeChatAttachmentName,
+  registerChatAttachmentId,
+  trackPendingChatUpload,
+} from "./chat-attachment-registry";
+import { CAS_SUPPORTED_EXT_RE, IMAGE_DATA_URL_SNIPPET_PREFIX } from "./read-selected-chat-files";
 import { extractSafeImageDataUrl, RASTER_IMAGE_EXT_RE } from "./safe-image-data-url";
 
-export { extractSafeImageDataUrl };
+export {
+  awaitPendingChatAttachmentIds,
+  extractSafeImageDataUrl,
+  getChatAttachmentIdsForChips,
+  hasPendingChatAttachments,
+  registerChatAttachmentId,
+};
 
 const MAX_PREVIEW_ENTRIES = 64;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -16,16 +31,8 @@ const previewCache = new Map<string, string>();
 const listeners = new Set<() => void>();
 const inflightReads = new Set<string>();
 
-function normalizeFileName(fileNameOrChip: string): string {
-  return extractAttachmentFilename(fileNameOrChip).trim();
-}
-
-function buildScopedKey(fileName: string, projectId?: string): string {
-  return `${(projectId || "").trim()}::${fileName}`;
-}
-
 export function isRasterImageAttachment(fileNameOrChip: string): boolean {
-  return RASTER_IMAGE_EXT_RE.test(normalizeFileName(fileNameOrChip));
+  return RASTER_IMAGE_EXT_RE.test(normalizeChatAttachmentName(fileNameOrChip));
 }
 
 function setBoundedEntry(key: string, dataUrl: string): void {
@@ -45,11 +52,11 @@ export function registerChatImagePreview(
   rawDataUrl: string,
   projectId?: string
 ): void {
-  const cleanName = normalizeFileName(fileNameOrChip);
+  const cleanName = normalizeChatAttachmentName(fileNameOrChip);
   const safeUrl = extractSafeImageDataUrl(rawDataUrl);
   if (!cleanName || !safeUrl) return;
   const scope = projectId?.trim() || undefined;
-  setBoundedEntry(buildScopedKey(cleanName, scope), safeUrl);
+  setBoundedEntry(buildChatAttachmentScopeKey(cleanName, scope), safeUrl);
   listeners.forEach((fn) => fn());
 }
 
@@ -66,10 +73,10 @@ export function registerChatImageSnippets(
 }
 
 export function getChatImagePreview(fileNameOrChip: string, projectId?: string): string | null {
-  const cleanName = normalizeFileName(fileNameOrChip);
+  const cleanName = normalizeChatAttachmentName(fileNameOrChip);
   if (!cleanName) return null;
   const scope = projectId?.trim() || undefined;
-  return previewCache.get(buildScopedKey(cleanName, scope)) ?? null;
+  return previewCache.get(buildChatAttachmentScopeKey(cleanName, scope)) ?? null;
 }
 
 export function useChatImagePreviewUrl(
@@ -77,7 +84,7 @@ export function useChatImagePreviewUrl(
   snippet?: string,
   projectId?: string
 ): string | null {
-  const cleanName = normalizeFileName(fileNameOrChip);
+  const cleanName = normalizeChatAttachmentName(fileNameOrChip);
   const fromSnippet = extractSafeImageDataUrl(snippet);
   const [cachedUrl, setCachedUrl] = useState<string | null>(
     () => fromSnippet ?? getChatImagePreview(cleanName, projectId)
@@ -94,7 +101,7 @@ export function useChatImagePreviewUrl(
     listeners.add(onUpdate);
 
     if (!direct && isRasterImageAttachment(cleanName) && projectId && UUID_RE.test(projectId)) {
-      const fetchKey = buildScopedKey(cleanName, projectId);
+      const fetchKey = buildChatAttachmentScopeKey(cleanName, projectId);
       if (!inflightReads.has(fetchKey)) {
         inflightReads.add(fetchKey);
         void apiHarnessDaemon
@@ -142,11 +149,26 @@ export function persistPastedChatFiles(opts: {
 }): void {
   const canPersistInput = Boolean(opts.projectId && UUID_RE.test(opts.projectId));
   for (const f of opts.files) {
-    apiChatVault
-      .uploadAttachment({ sessionId: opts.sessionId, projectId: opts.projectId ?? null, file: f, filename: f.name })
-      .catch((err) => {
-        opts.onError?.(err instanceof Error ? err.message : (opts.fallbackError || "Upload failed"));
-      });
+    if (CAS_SUPPORTED_EXT_RE.test(f.name)) {
+      const uploadKey = buildChatAttachmentScopeKey(normalizeChatAttachmentName(f.name), opts.projectId, opts.sessionId);
+      const uploadPromise = apiChatVault
+        .uploadAttachment({ sessionId: opts.sessionId, projectId: opts.projectId ?? null, file: f, filename: f.name })
+        .then((dto) => {
+          if (dto?.id) {
+            registerChatAttachmentId(f.name, dto.id, opts.projectId, opts.sessionId);
+            return dto.id;
+          }
+          return null;
+        })
+        .catch((err) => {
+          opts.onError?.(err instanceof Error ? err.message : (opts.fallbackError || "Upload failed"));
+          return null;
+        })
+        .finally(() => {
+          clearPendingChatUpload(uploadKey, uploadPromise);
+        });
+      trackPendingChatUpload(uploadKey, uploadPromise);
+    }
     if (canPersistInput && opts.projectId && isRasterImageAttachment(f.name)) {
       const targetProjectId = opts.projectId;
       void readFileBase64Payload(f).then((contentBase64) => {

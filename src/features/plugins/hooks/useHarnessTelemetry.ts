@@ -1,12 +1,12 @@
 // @story 16.3
 // @implements AC-04, AC-05 (Local Harness Telemetry & Sanitized Ticket Preview State Hook)
 import { useCallback, useEffect, useRef, useState } from "react";
+import { fetchCacheMissInspector, fetchFinopsCounterfactual, fetchSessionMetrics } from "../../../api/harness-telemetry";
 import { apiPluginCenter, type PluginEcosystemClient } from "../../../api/plugin-center";
 import type {
-  DiagnosticStage,
-  HarnessMetricsData,
-  HarnessMetricsScope,
-  SanitizedTicketPreviewData,
+  CacheMissInspectorData, CacheMissInspectorResponse, DiagnosticStage,
+  FinopsCounterfactualData, FinopsCounterfactualResponse, HarnessMetricsData,
+  HarnessMetricsScope, SanitizedTicketPreviewData, SessionMetricsData, SessionMetricsResponse,
 } from "../../../lib/validations/harness-telemetry";
 
 export type HarnessTelemetryPort = Pick<
@@ -188,4 +188,162 @@ export function useHarnessTelemetry(opts: UseHarnessTelemetryOptions) {
   }, []);
   const ticket = useTicketDrawerState(opts.projectId, port, opts.initialPreview ?? null);
   return { scope, metrics, loading, error, setScope, refresh: () => fetchMetrics(scope), ticket };
+}
+
+export const TENANT_HUD_STORAGE_KEY = "cowok.tenantAdvancedHudEnabled";
+export const TENANT_HUD_CHANGE_EVENT = "cowok:tenant-advanced-hud-changed";
+export type TenantHudTab = "hud" | "misses" | "finops";
+
+export interface TenantAdvancedHudPort {
+  fetchSessionMetrics: (sessionId: string) => Promise<SessionMetricsResponse>;
+  fetchCacheMissInspector: (sessionId: string) => Promise<CacheMissInspectorResponse>;
+  fetchFinopsCounterfactual: (sessionId?: string) => Promise<FinopsCounterfactualResponse>;
+}
+
+export interface UseTenantAdvancedHudOptions {
+  activeSessionId: string;
+  port?: TenantAdvancedHudPort;
+  initialTab?: TenantHudTab;
+}
+
+interface TenantHudDataBundle {
+  loadedSessionId: string | null;
+  sessionMetrics: SessionMetricsData | null;
+  cacheMisses: CacheMissInspectorData | null;
+  finops: FinopsCounterfactualData | null;
+  metricsError: string | null;
+  missesError: string | null;
+  finopsError: string | null;
+}
+
+const EMPTY_HUD_DATA: TenantHudDataBundle = {
+  loadedSessionId: null,
+  sessionMetrics: null,
+  cacheMisses: null,
+  finops: null,
+  metricsError: null,
+  missesError: null,
+  finopsError: null,
+};
+const DEFAULT_TENANT_HUD_PORT: TenantAdvancedHudPort = { fetchSessionMetrics, fetchCacheMissInspector, fetchFinopsCounterfactual };
+
+export function readTenantHudOptIn(): boolean {
+  if (typeof window === "undefined") return false;
+  try { return window.localStorage.getItem(TENANT_HUD_STORAGE_KEY) === "true"; } catch { return false; }
+}
+
+export function writeTenantHudOptIn(next: boolean): void {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(TENANT_HUD_STORAGE_KEY, next ? "true" : "false"); } catch { /* ignore */ }
+  try { window.dispatchEvent(new CustomEvent<boolean>(TENANT_HUD_CHANGE_EVENT, { detail: next })); } catch { /* ignore */ }
+}
+
+export function useTenantAdvancedHudEnabled(): [boolean, (next: boolean) => void] {
+  const [enabled, setEnabledState] = useState<boolean>(readTenantHudOptIn);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onCustom = (ev: Event) => {
+      const detail = (ev as CustomEvent<boolean>).detail;
+      setEnabledState(typeof detail === "boolean" ? detail : readTenantHudOptIn());
+    };
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === TENANT_HUD_STORAGE_KEY) setEnabledState(readTenantHudOptIn());
+    };
+    window.addEventListener(TENANT_HUD_CHANGE_EVENT, onCustom);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(TENANT_HUD_CHANGE_EVENT, onCustom);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+  const setEnabled = useCallback((next: boolean) => {
+    writeTenantHudOptIn(next);
+    setEnabledState(next);
+  }, []);
+  return [enabled, setEnabled];
+}
+
+function unwrapSettled<T>(
+  result: PromiseSettledResult<{ data: T }>,
+  fallbackError: string
+): { data: T | null; error: string | null } {
+  if (result.status === "fulfilled") return { data: result.value.data, error: null };
+  return { data: null, error: toErrMessage(result.reason, fallbackError) };
+}
+
+async function loadTenantHudData(port: TenantAdvancedHudPort, sid: string): Promise<TenantHudDataBundle> {
+  if (!sid) {
+    const [finopsRes] = await Promise.allSettled([port.fetchFinopsCounterfactual(undefined)]);
+    const finops = unwrapSettled(finopsRes, "Failed to load counterfactual FinOps");
+    return { ...EMPTY_HUD_DATA, loadedSessionId: "", finops: finops.data, finopsError: finops.error };
+  }
+  const [mRes, cRes, fRes] = await Promise.allSettled([
+    port.fetchSessionMetrics(sid),
+    port.fetchCacheMissInspector(sid),
+    port.fetchFinopsCounterfactual(sid),
+  ]);
+  const m = unwrapSettled(mRes, "Failed to load session KV-cache metrics");
+  const c = unwrapSettled(cRes, "Failed to load cache-miss inspector");
+  const f = unwrapSettled(fRes, "Failed to load counterfactual FinOps");
+  return {
+    loadedSessionId: sid,
+    sessionMetrics: m.data,
+    cacheMisses: c.data,
+    finops: f.data,
+    metricsError: m.error,
+    missesError: c.error,
+    finopsError: f.error,
+  };
+}
+
+function selectActiveTabError(
+  activeTab: TenantHudTab,
+  bundle: Pick<TenantHudDataBundle, "metricsError" | "missesError" | "finopsError">
+): string | null {
+  if (activeTab === "hud") return bundle.metricsError;
+  if (activeTab === "misses") return bundle.missesError;
+  return bundle.finopsError;
+}
+
+export function useTenantAdvancedHud(opts: UseTenantAdvancedHudOptions) {
+  const portRef = useRef<TenantAdvancedHudPort>(opts.port ?? DEFAULT_TENANT_HUD_PORT);
+  portRef.current = opts.port ?? DEFAULT_TENANT_HUD_PORT;
+  const sid = opts.activeSessionId.trim();
+  const [enabled, setEnabledGlobal] = useTenantAdvancedHudEnabled();
+  const [activeTab, setActiveTab] = useState<TenantHudTab>(opts.initialTab ?? "hud");
+  const [data, setData] = useState<TenantHudDataBundle>(EMPTY_HUD_DATA);
+  const [loading, setLoading] = useState<boolean>(false);
+  const reqSeqRef = useRef(0);
+
+  const setEnabled = useCallback((next: boolean) => {
+    setEnabledGlobal(next);
+    if (!next) { reqSeqRef.current += 1; setData(EMPTY_HUD_DATA); setLoading(false); }
+  }, [setEnabledGlobal]);
+
+  const refresh = useCallback(async () => {
+    if (!enabled) { setData(EMPTY_HUD_DATA); setLoading(false); return; }
+    const seq = ++reqSeqRef.current;
+    setData(EMPTY_HUD_DATA);
+    setLoading(true);
+    const next = await loadTenantHudData(portRef.current, sid);
+    if (reqSeqRef.current === seq) { setData(next); setLoading(false); }
+  }, [enabled, sid]);
+
+  useEffect(() => { if (enabled) void refresh(); }, [enabled, refresh]);
+  useEffect(() => () => { reqSeqRef.current += 1; }, []);
+
+  const scoped = data.loadedSessionId === sid ? data : EMPTY_HUD_DATA;
+  const effectiveLoading = loading || (enabled && data.loadedSessionId !== sid);
+  const error = selectActiveTabError(activeTab, scoped);
+  return {
+    enabled,
+    setEnabled,
+    activeTab,
+    setActiveTab,
+    hasActiveSession: sid.length > 0,
+    ...scoped,
+    loading: effectiveLoading,
+    error,
+    refresh,
+  };
 }

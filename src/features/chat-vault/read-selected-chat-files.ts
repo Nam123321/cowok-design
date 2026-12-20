@@ -5,7 +5,7 @@ const MAX_IMAGE_DATA_URL_BYTES = 4 * 1024 * 1024;
 export const IMAGE_DATA_URL_SNIPPET_PREFIX = "__COWOK_IMAGE_DATA_URL__:";
 const TEXT_READABLE_EXT_RE = /\.(md|markdown|txt|html|htm|css|json|svg|csv|tsv|ts|tsx|js|jsx|yaml|yml)$/i;
 const IMAGE_PREVIEW_EXT_RE = /\.(png|jpe?g|webp|gif|svg)$/i;
-const CAS_SUPPORTED_EXT_RE = /\.(csv|tsv|xlsx|docx|fig|pdf|png|jpe?g|webp|gif|svg|txt|md|markdown)$/i;
+export const CAS_SUPPORTED_EXT_RE = /\.(csv|tsv|xlsx|docx|fig|pdf|png|svg|txt|md|markdown)$/i;
 
 export const ALLOWED_CHAT_ATTACHMENT_ACCEPT =
   ".csv,.tsv,.xlsx,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.fig,.pdf,.png,.jpg,.jpeg,.webp,.gif,.svg,.txt,.md,.markdown";

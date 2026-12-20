@@ -87,6 +87,9 @@ export interface DispatchExecutionParams {
   primaryNode: WorkbenchNode | null;
   selectedNodeIds: string[];
   prompt: string;
+  capsuleId?: string;
+  portalKey?: string;
+  attachmentIds?: string[];
   sourceCommentId?: string;
   signal?: AbortSignal;
   coordinator: ReturnType<typeof useKeyedParallelCoordinator>;
@@ -234,6 +237,9 @@ async function tryExecuteBotFleetPrompt(
         projectId: params.projectId,
         sessionId: params.sessionId,
         nodeId: params.primaryNode?.id,
+        ...(params.capsuleId ? { capsuleId: params.capsuleId } : {}),
+        ...(params.portalKey ? { portalKey: params.portalKey } : {}),
+        ...(params.attachmentIds?.length ? { attachmentIds: params.attachmentIds } : {}),
         mode: "auto",
         prompt: params.prompt,
         ...(modelId ? { modelId } : {}),

@@ -9,6 +9,8 @@ import {
   IdempotencyKeySchema,
   ReplaceVaultReceiptRequestSchema,
   RevokeVaultReceiptResponseSchema,
+  RewindChatSessionRequestSchema,
+  RewindChatSessionResponseSchema,
   VaultReceiptDtoSchema,
   type CasAttachmentDto,
   type ChatMessageDto,
@@ -17,6 +19,8 @@ import {
   type CreateChatMessageRequest,
   type ReplaceVaultReceiptRequest,
   type RevokeVaultReceiptResponse,
+  type RewindChatSessionRequest,
+  type RewindChatSessionResponse,
   type VaultReceiptDto,
 } from "../lib/validations/chat-vault";
 import {
@@ -122,6 +126,22 @@ export class ChatVaultClient extends HarnessDaemonTransport {
     return this.request(`/api/v1/vault/receipts/${rid}`, RevokeVaultReceiptResponseSchema, {
       method: "DELETE",
     });
+  }
+
+  rewindSession(
+    sessionId: string,
+    input: RewindChatSessionRequest = {}
+  ): Promise<RewindChatSessionResponse> {
+    const validated = RewindChatSessionRequestSchema.parse(input);
+    const sid = encodeURIComponent(sessionId);
+    return this.request(
+      `/api/v1/chat-sessions/${sid}/rewind`,
+      RewindChatSessionResponseSchema,
+      {
+        method: "POST",
+        body: JSON.stringify(validated),
+      }
+    );
   }
 }
 

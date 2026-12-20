@@ -18,10 +18,11 @@ use uuid::Uuid;
 use crate::eval_runner_suites::{
     canonical_sealed_fixture_files, compute_eval_verdict, evaluate_decision_calibration,
     evaluate_fault_injections, evaluate_mandatory_security_sim_cases, evaluate_paired_ablation,
-    evaluate_routing_eval_suite, evaluate_sim_user_25_cases, sha256_hex, summarize_milestones,
-    DecisionCalibrationSummary, EvalBenchmarkRunDto, EvalTier, EvalVerdict, EvalVerdictInput,
-    FaultInjectionSummary, ManifestPinSource, MilestoneSummary, PairedAblationSummary,
-    RoutingEvalSummary, SealedBriefsFixture, SealedCalibrationFixture,
+    evaluate_routing_eval_suite, evaluate_sim_user_25_cases,
+    run_epic18_continuity_and_efficiency_evals, sha256_hex, summarize_milestones,
+    DecisionCalibrationSummary, Epic18ContinuityEvalReport, EvalBenchmarkRunDto, EvalTier,
+    EvalVerdict, EvalVerdictInput, FaultInjectionSummary, ManifestPinSource, MilestoneSummary,
+    PairedAblationSummary, RoutingEvalSummary, SealedBriefsFixture, SealedCalibrationFixture,
     SealedFaultInjectionsFixture, SealedSimCasesFixture, SimCaseResult, SimEvalContext,
     MANDATORY_SECURITY_GATE_CASE_IDS,
 };
@@ -1145,6 +1146,28 @@ pub fn execute_eval_run(
         }
     }
 
+    let epic18_eval: Option<Epic18ContinuityEvalReport> =
+        if matches!(opts.tier, EvalTier::Stage | EvalTier::Release) || opts.run_simulated_users {
+            let report = run_epic18_continuity_and_efficiency_evals(&eval_root);
+            if !report.all_passed {
+                let failed_kpis: Vec<String> = report
+                    .kpis
+                    .iter()
+                    .filter(|k| !k.passed)
+                    .map(|k| format!("{}:{}", k.kpi_id, k.name))
+                    .collect();
+                security_gates_passed = false;
+                security_blockers.push(format!(
+                    "UC-EPIC18:CONTINUITY_EFFICIENCY_GATE_FAILED:{}",
+                    failed_kpis.join(",")
+                ));
+                verdict = EvalVerdict::Fail;
+            }
+            Some(report)
+        } else {
+            None
+        };
+
     let dto = EvalBenchmarkRunDto {
         run_id,
         project_id: opts.project_id,
@@ -1169,6 +1192,7 @@ pub fn execute_eval_run(
         calibration,
         fault_injection,
         routing_eval,
+        epic18_eval,
         ledger_path,
         triggered_by: opts.triggered_by,
         created_at,
@@ -1211,6 +1235,7 @@ fn build_tamper_run_dto(
         calibration: DecisionCalibrationSummary::default(),
         fault_injection: FaultInjectionSummary::default(),
         routing_eval: None,
+        epic18_eval: None,
         ledger_path,
         triggered_by: opts.triggered_by.clone(),
         created_at,
@@ -1424,6 +1449,7 @@ fn append_gate_history_jsonl_atomic(
         "designCraftSemverPassed": dto.ablation.design_craft_semver_passed,
         "faultCatchRate": dto.fault_injection.catch_rate_percent,
         "routingEval": dto.routing_eval,
+        "epic18Eval": dto.epic18_eval,
         "simCasesPassed": dto.sim_cases_passed,
         "simCasesBlocked": dto.sim_cases_blocked,
         "simCasesGap": dto.sim_cases_gap,
@@ -1577,6 +1603,7 @@ pub fn list_eval_history(
                 calibration: serde_json::from_str(&calibration_raw).unwrap_or_default(),
                 fault_injection: serde_json::from_str(&fault_raw).unwrap_or_default(),
                 routing_eval: None,
+                epic18_eval: None,
                 security_blockers: serde_json::from_str(&blockers_raw).unwrap_or_default(),
                 duration_ms: r.get::<_, i64>(20)?.max(0) as u64,
                 estimated_cost_usd: r.get(21)?,

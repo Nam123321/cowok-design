@@ -50,7 +50,7 @@ function toSafeServerSlug(rawName: string): string {
   return ascii || `mcp-${Date.now()}`;
 }
 
-const McpHostNoticeCard: React.FC = () => {
+export const McpHostNoticeCard: React.FC = () => {
   const { t } = useTranslation();
   return (
     <div style={{ padding: "12px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-subtle)", border: "1px solid var(--border-subtle)" }}>
@@ -113,7 +113,7 @@ const McpCenterSummaryCard: React.FC<{
         <SummaryMetricTile label={t("mcpGateway.summaryLockedActions", "Tác vụ khóa bảo mật")} value={lockedToolsCount} color="var(--state-danger)" />
         <SummaryMetricTile label={t("mcpGateway.summaryRecentActivity", "Hoạt động gần đây")} value={gateway.activities.length} color="var(--text-primary)" />
       </div>
-      <a href="/plugins" data-testid="open-full-mcp-center-btn" className="cowok-btn cowok-btn-secondary" style={OPEN_CENTER_LINK_STYLE}>
+      <a href="/settings?tab=extensions&sub=mcp" data-testid="open-full-mcp-center-btn" className="cowok-btn cowok-btn-secondary" style={OPEN_CENTER_LINK_STYLE}>
         <BrandIcon name="external-link" size={LINK_ICON_SIZE} color="currentColor" />
         <span>{t("mcpGateway.openFullCenterBtn", "Mở Trung tâm MCP & Nhật ký đầy đủ")}</span>
       </a>
@@ -195,7 +195,7 @@ const McpServerRows: React.FC<{
   );
 };
 
-const McpClientRegistryList: React.FC = () => {
+export const McpClientRegistryList: React.FC = () => {
   const { t } = useTranslation();
   const { servers, setServers, mcpError, setMcpError } = useMcpServersState();
   const [adding, setAdding] = useState(false);

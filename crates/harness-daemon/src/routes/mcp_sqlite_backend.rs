@@ -90,7 +90,29 @@ fn read_jailed_recipe_markdown(
     Ok(Some(body))
 }
 
-fn deterministic_node_uuid(project_id: &str, screen_key: &str) -> String {
+pub fn deterministic_node_uuid(
+    tenant_id: &str,
+    project_id: &str,
+    session_id: &str,
+    portal_key: &str,
+    screen_key: &str,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(
+        format!(
+            "cowok-flow-node:v2:{tenant_id}:{project_id}:{session_id}:{portal_key}:{screen_key}"
+        )
+        .as_bytes(),
+    );
+    let digest = hasher.finalize();
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Uuid::from_bytes(bytes).to_string()
+}
+
+pub fn legacy_deterministic_node_uuid(project_id: &str, screen_key: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(format!("cowok-flow-node:{project_id}:{screen_key}").as_bytes());
     let digest = hasher.finalize();
@@ -175,22 +197,25 @@ impl SqliteMcpWorkspaceBackend {
         self
     }
 
-    fn resolve_mcp_session_id(
-        &self,
-        conn: &Connection,
-        tenant_id: &str,
-        project_id: &str,
-        args: &Value,
-    ) -> String {
-        let raw_sid = args
-            .get("sessionId")
+    fn resolve_mcp_write_session_id(&self, args: &Value) -> String {
+        args.get("sessionId")
             .or_else(|| args.get("session_id"))
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .or_else(|| self.default_session_id.clone())
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+
+    fn resolve_mcp_read_session_id(
+        &self,
+        conn: &Connection,
+        tenant_id: &str,
+        project_id: &str,
+        args: &Value,
+    ) -> String {
+        let raw_sid = self.resolve_mcp_write_session_id(args);
         if raw_sid.is_empty() {
             return String::new();
         }
@@ -920,17 +945,24 @@ impl SqliteMcpWorkspaceBackend {
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
+        let target_session_id =
+            self.resolve_mcp_read_session_id(conn, &proj.tenant_id, &proj.id, args);
         let nodes_count: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM flow_nodes WHERE project_id = ?1 AND tenant_id = ?2",
-                params![proj.id, proj.tenant_id],
+                "SELECT COUNT(*) FROM flow_nodes fn
+                 INNER JOIN flow_graphs fg ON fg.id = fn.graph_id
+                 WHERE fn.project_id = ?1 AND fn.tenant_id = ?2
+                   AND (fg.session_id = ?3 OR fg.session_id = '')",
+                params![proj.id, proj.tenant_id, target_session_id],
                 |r| r.get(0),
             )
             .unwrap_or(0);
         let screens_count: i64 = conn
             .query_row(
-                "SELECT COUNT(DISTINCT screen_id) FROM screen_artifact_patches WHERE project_id = ?1 AND tenant_id = ?2",
-                params![proj.id, proj.tenant_id],
+                "SELECT COUNT(DISTINCT screen_id) FROM screen_artifact_patches
+                 WHERE project_id = ?1 AND tenant_id = ?2
+                   AND (session_id = ?3 OR session_id IS NULL)",
+                params![proj.id, proj.tenant_id, target_session_id],
                 |r| r.get(0),
             )
             .unwrap_or(0);
@@ -1068,8 +1100,7 @@ impl SqliteMcpWorkspaceBackend {
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            let target_session_id =
-                self.resolve_mcp_session_id(conn, &proj.tenant_id, &proj.id, args);
+            let target_session_id = self.resolve_mcp_write_session_id(args);
             let now = Utc::now().timestamp_millis();
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -1201,14 +1232,15 @@ impl SqliteMcpWorkspaceBackend {
                             self_err("DB_ERROR", &format!("Failed checking flow_nodes: {e}"))
                         })?
                         .filter(|s: &String| Uuid::parse_str(s).is_ok());
-                    let fallback_seed = if portal_key == "default" {
-                        skey.clone()
-                    } else {
-                        format!("{portal_key}::{skey}")
-                    };
-                    let nid = explicit_uuid
-                        .or(existing_uuid)
-                        .unwrap_or_else(|| deterministic_node_uuid(&proj.id, &fallback_seed));
+                    let nid = explicit_uuid.or(existing_uuid).unwrap_or_else(|| {
+                        deterministic_node_uuid(
+                            &proj.tenant_id,
+                            &proj.id,
+                            &target_session_id,
+                            &portal_key,
+                            &skey,
+                        )
+                    });
                     if let Some((owner_tenant, owner_project, owner_graph)) = tx
                         .query_row(
                             "SELECT tenant_id, project_id, graph_id FROM flow_nodes WHERE id = ?1 LIMIT 1",
@@ -1541,7 +1573,8 @@ impl SqliteMcpWorkspaceBackend {
         }
 
         // `get` or `validate_closure`
-        let target_session_id = self.resolve_mcp_session_id(conn, &proj.tenant_id, &proj.id, args);
+        let target_session_id =
+            self.resolve_mcp_read_session_id(conn, &proj.tenant_id, &proj.id, args);
         let req_portal_key = resolve_mcp_portal_key(args, true)?;
         let effective_portal_key: Option<String> = match req_portal_key.as_deref() {
             Some("all") => Some("all".to_string()),
@@ -1820,6 +1853,7 @@ impl SqliteMcpWorkspaceBackend {
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|e| self_err("STORAGE_BUSY", &e.to_string()))?;
+            let target_session_id = self.resolve_mcp_write_session_id(args);
             let mut saved_dtos = Vec::with_capacity(items.len());
             let mut events = Vec::with_capacity(items.len());
             let mut audit_inputs: Vec<(String, String)> = Vec::with_capacity(items.len());
@@ -1865,9 +1899,9 @@ impl SqliteMcpWorkspaceBackend {
                     .map_err(|e| self_err("DB_ERROR", &format!("query screen patch rev: {e}")))?;
                 tx.execute(
                     "INSERT INTO screen_artifact_patches
-                        (id, tenant_id, project_id, screen_id, ast_revision, base_artifact_sha, result_artifact_sha, ff_id, op_kind, apply_tier, reconciled_ff_ids, html_snapshot, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 'mcp-screen', 'TEXT_EDIT', 'INSTANT_UNDO', 0, ?7, ?8)",
-                    params![Uuid::new_v4().to_string(), proj.tenant_id, proj.id, patch_sid, next_rev, sha, clean_html, now],
+                        (id, tenant_id, project_id, session_id, screen_id, ast_revision, base_artifact_sha, result_artifact_sha, ff_id, op_kind, apply_tier, reconciled_ff_ids, html_snapshot, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 'mcp-screen', 'TEXT_EDIT', 'INSTANT_UNDO', 0, ?8, ?9)",
+                    params![Uuid::new_v4().to_string(), proj.tenant_id, proj.id, target_session_id, patch_sid, next_rev, sha, clean_html, now],
                 )
                 .map_err(|e| self_err("DB_ERROR", &format!("insert screen patch: {e}")))?;
                 saved_dtos.push(json!({
@@ -1887,8 +1921,7 @@ impl SqliteMcpWorkspaceBackend {
                     "html": clean_html,
                 }));
             }
-            let target_session_id =
-                self.resolve_mcp_session_id(&tx, &proj.tenant_id, &proj.id, args);
+            let target_session_id = self.resolve_mcp_write_session_id(args);
             let target_pk_for_audit = req_portal_key.as_deref().unwrap_or("default");
             let scoped_graph_id: String = tx
                 .query_row(
@@ -1964,8 +1997,7 @@ impl SqliteMcpWorkspaceBackend {
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|e| self_err("STORAGE_BUSY", &e.to_string()))?;
 
-            let target_session_id =
-                self.resolve_mcp_session_id(&tx, &proj.tenant_id, &proj.id, args);
+            let target_session_id = self.resolve_mcp_write_session_id(args);
             let target_pk_for_audit = req_portal_key.as_deref().unwrap_or("default");
             let scoped_graph_id: String = tx
                 .query_row(
@@ -1990,9 +2022,9 @@ impl SqliteMcpWorkspaceBackend {
                 .map_err(|e| self_err("DB_ERROR", &format!("query screen patch rev: {e}")))?;
             tx.execute(
                 "INSERT INTO screen_artifact_patches
-                    (id, tenant_id, project_id, screen_id, ast_revision, base_artifact_sha, result_artifact_sha, ff_id, op_kind, apply_tier, reconciled_ff_ids, html_snapshot, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 'mcp-screen', 'TEXT_EDIT', 'INSTANT_UNDO', 0, ?7, ?8)",
-                params![Uuid::new_v4().to_string(), proj.tenant_id, proj.id, patch_sid, next_rev, sha, clean_html, now],
+                    (id, tenant_id, project_id, session_id, screen_id, ast_revision, base_artifact_sha, result_artifact_sha, ff_id, op_kind, apply_tier, reconciled_ff_ids, html_snapshot, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 'mcp-screen', 'TEXT_EDIT', 'INSTANT_UNDO', 0, ?8, ?9)",
+                params![Uuid::new_v4().to_string(), proj.tenant_id, proj.id, target_session_id, patch_sid, next_rev, sha, clean_html, now],
             )
             .map_err(|e| self_err("DB_ERROR", &format!("insert screen patch: {e}")))?;
 
@@ -2036,6 +2068,8 @@ impl SqliteMcpWorkspaceBackend {
                 .and_then(Value::as_str)
                 .unwrap_or("default");
             let req_portal_key = resolve_mcp_portal_key(args, false)?;
+            let target_session_id =
+                self.resolve_mcp_read_session_id(conn, &proj.tenant_id, &proj.id, args);
             let patch_sid = match req_portal_key.as_deref() {
                 Some(pk) if pk != "default" => format!("{pk}::{sid}"),
                 _ => sid.to_string(),
@@ -2044,8 +2078,10 @@ impl SqliteMcpWorkspaceBackend {
                 .query_row(
                     "SELECT ast_revision, html_snapshot FROM screen_artifact_patches
                      WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
-                     ORDER BY ast_revision DESC LIMIT 1",
-                    params![proj.tenant_id, proj.id, patch_sid],
+                       AND (session_id = ?4 OR session_id IS NULL)
+                     ORDER BY CASE WHEN session_id = ?4 THEN 0 ELSE 1 END, ast_revision DESC
+                     LIMIT 1",
+                    params![proj.tenant_id, proj.id, patch_sid, target_session_id],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()
@@ -2074,6 +2110,8 @@ impl SqliteMcpWorkspaceBackend {
             ));
         }
 
+        let target_session_id =
+            self.resolve_mcp_read_session_id(conn, &proj.tenant_id, &proj.id, args);
         let list_portal_key = resolve_mcp_portal_key(args, true)?;
         let screens: Vec<Value> = match list_portal_key.as_deref() {
             Some(pk) if pk != "default" && pk != "all" => {
@@ -2087,25 +2125,33 @@ impl SqliteMcpWorkspaceBackend {
                     .prepare(
                         "WITH ranked AS (
                             SELECT screen_id, ast_revision, LENGTH(html_snapshot) AS byte_len,
-                                   ROW_NUMBER() OVER (PARTITION BY screen_id ORDER BY ast_revision DESC, rowid DESC) AS rn
+                                   ROW_NUMBER() OVER (
+                                       PARTITION BY screen_id
+                                       ORDER BY CASE WHEN session_id = ?4 THEN 0 ELSE 1 END, ast_revision DESC, rowid DESC
+                                   ) AS rn
                             FROM screen_artifact_patches
                             WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id LIKE ?3 ESCAPE '\\'
+                              AND (session_id = ?4 OR session_id IS NULL)
                          )
                          SELECT screen_id, ast_revision, byte_len
                          FROM ranked WHERE rn = 1 ORDER BY screen_id ASC",
                     )
                     .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
                 let rows: Vec<Value> = stmt
-                    .query_map(params![proj.tenant_id, proj.id, like_pattern], |r| {
-                        let raw_id: String = r.get(0)?;
-                        let clean_id = raw_id.strip_prefix(&prefix).unwrap_or(&raw_id).to_string();
-                        Ok(json!({
-                            "screenId": clean_id,
-                            "portalKey": pk,
-                            "revision": r.get::<_, i64>(1)?,
-                            "byteSize": r.get::<_, i64>(2)?,
-                        }))
-                    })
+                    .query_map(
+                        params![proj.tenant_id, proj.id, like_pattern, target_session_id],
+                        |r| {
+                            let raw_id: String = r.get(0)?;
+                            let clean_id =
+                                raw_id.strip_prefix(&prefix).unwrap_or(&raw_id).to_string();
+                            Ok(json!({
+                                "screenId": clean_id,
+                                "portalKey": pk,
+                                "revision": r.get::<_, i64>(1)?,
+                                "byteSize": r.get::<_, i64>(2)?,
+                            }))
+                        },
+                    )
                     .map_err(|e| self_err("DB_ERROR", &e.to_string()))?
                     .flatten()
                     .collect();
@@ -2116,16 +2162,20 @@ impl SqliteMcpWorkspaceBackend {
                     .prepare(
                         "WITH ranked AS (
                             SELECT screen_id, ast_revision, LENGTH(html_snapshot) AS byte_len,
-                                   ROW_NUMBER() OVER (PARTITION BY screen_id ORDER BY ast_revision DESC, rowid DESC) AS rn
+                                   ROW_NUMBER() OVER (
+                                       PARTITION BY screen_id
+                                       ORDER BY CASE WHEN session_id = ?3 THEN 0 ELSE 1 END, ast_revision DESC, rowid DESC
+                                   ) AS rn
                             FROM screen_artifact_patches
                             WHERE tenant_id = ?1 AND project_id = ?2 AND instr(screen_id, '::') = 0
+                              AND (session_id = ?3 OR session_id IS NULL)
                          )
                          SELECT screen_id, ast_revision, byte_len
                          FROM ranked WHERE rn = 1 ORDER BY screen_id ASC",
                     )
                     .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
                 let rows: Vec<Value> = stmt
-                    .query_map(params![proj.tenant_id, proj.id], |r| {
+                    .query_map(params![proj.tenant_id, proj.id, target_session_id], |r| {
                         Ok(json!({
                             "screenId": r.get::<_, String>(0)?,
                             "portalKey": "default",
@@ -2143,16 +2193,20 @@ impl SqliteMcpWorkspaceBackend {
                     .prepare(
                         "WITH ranked AS (
                             SELECT screen_id, ast_revision, LENGTH(html_snapshot) AS byte_len,
-                                   ROW_NUMBER() OVER (PARTITION BY screen_id ORDER BY ast_revision DESC, rowid DESC) AS rn
+                                   ROW_NUMBER() OVER (
+                                       PARTITION BY screen_id
+                                       ORDER BY CASE WHEN session_id = ?3 THEN 0 ELSE 1 END, ast_revision DESC, rowid DESC
+                                   ) AS rn
                             FROM screen_artifact_patches
                             WHERE tenant_id = ?1 AND project_id = ?2
+                              AND (session_id = ?3 OR session_id IS NULL)
                          )
                          SELECT screen_id, ast_revision, byte_len
                          FROM ranked WHERE rn = 1 ORDER BY screen_id ASC",
                     )
                     .map_err(|e| self_err("DB_ERROR", &e.to_string()))?;
                 let rows: Vec<Value> = stmt
-                    .query_map(params![proj.tenant_id, proj.id], |r| {
+                    .query_map(params![proj.tenant_id, proj.id, target_session_id], |r| {
                         let raw_id: String = r.get(0)?;
                         let (pk, sid) = match raw_id.split_once("::") {
                             Some((p, s)) => (p.to_string(), s.to_string()),
@@ -2421,6 +2475,8 @@ impl SqliteMcpWorkspaceBackend {
                     .and_then(Value::as_str)
                     .unwrap_or("default");
                 let req_portal_key = resolve_mcp_portal_key(args, false)?;
+                let target_session_id =
+                    self.resolve_mcp_read_session_id(conn, &proj.tenant_id, &proj.id, args);
                 let patch_sid = match req_portal_key.as_deref() {
                     Some(pk) if pk != "default" => format!("{pk}::{sid}"),
                     _ => sid.to_string(),
@@ -2431,8 +2487,10 @@ impl SqliteMcpWorkspaceBackend {
                     conn.query_row(
                         "SELECT html_snapshot FROM screen_artifact_patches
                          WHERE tenant_id = ?1 AND project_id = ?2 AND instr(screen_id, '::') = 0
-                         ORDER BY ast_revision DESC LIMIT 1",
-                        params![proj.tenant_id, proj.id],
+                           AND (session_id = ?3 OR session_id IS NULL)
+                         ORDER BY CASE WHEN session_id = ?3 THEN 0 ELSE 1 END, ast_revision DESC
+                         LIMIT 1",
+                        params![proj.tenant_id, proj.id, target_session_id],
                         |r| r.get::<_, String>(0),
                     )
                     .optional()
@@ -2440,8 +2498,10 @@ impl SqliteMcpWorkspaceBackend {
                     conn.query_row(
                         "SELECT html_snapshot FROM screen_artifact_patches
                          WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
-                         ORDER BY ast_revision DESC LIMIT 1",
-                        params![proj.tenant_id, proj.id, patch_sid],
+                           AND (session_id = ?4 OR session_id IS NULL)
+                         ORDER BY CASE WHEN session_id = ?4 THEN 0 ELSE 1 END, ast_revision DESC
+                         LIMIT 1",
+                        params![proj.tenant_id, proj.id, patch_sid, target_session_id],
                         |r| r.get::<_, String>(0),
                     )
                     .optional()
@@ -2510,11 +2570,14 @@ impl SqliteMcpWorkspaceBackend {
         }
         let proj = self.resolve_project(conn, args.get("project").and_then(Value::as_str))?;
         let req_portal_key = resolve_mcp_portal_key(args, true)?;
-        let (pages, _) = super::cognitive_studio::load_project_sketch_pages_for_portal(
+        let target_session_id =
+            self.resolve_mcp_read_session_id(conn, &proj.tenant_id, &proj.id, args);
+        let (pages, _) = super::cognitive_studio::load_project_sketch_pages_for_portal_in_session(
             conn,
             &proj.tenant_id,
             &proj.id,
             req_portal_key.as_deref(),
+            Some(&target_session_id),
         );
         let screen_ids: Vec<String> = pages.iter().map(|p| p.screen_id.clone()).collect();
         let combined_html = super::cognitive_studio::combine_project_pages_for_fe_contract(&pages);
@@ -3091,11 +3154,15 @@ impl SqliteMcpWorkspaceBackend {
                     .get("nodeId")
                     .and_then(Value::as_str)
                     .unwrap_or("default");
+                let target_session_id =
+                    self.resolve_mcp_read_session_id(conn, &proj.tenant_id, &proj.id, args);
                 conn.query_row(
                     "SELECT html_snapshot FROM screen_artifact_patches
                      WHERE tenant_id = ?1 AND project_id = ?2 AND (?3 = 'default' OR screen_id = ?3)
-                     ORDER BY ast_revision DESC LIMIT 1",
-                    params![proj.tenant_id, proj.id, sid],
+                       AND (session_id = ?4 OR session_id IS NULL)
+                     ORDER BY CASE WHEN session_id = ?4 THEN 0 ELSE 1 END, ast_revision DESC
+                     LIMIT 1",
+                    params![proj.tenant_id, proj.id, sid, target_session_id],
                     |r| r.get::<_, String>(0),
                 )
                 .optional()

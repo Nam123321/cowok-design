@@ -458,7 +458,10 @@ async fn ac02_ac05_executive_analytics_auth_empty_db_retention_and_k_anonymity()
     assert_eq!(data["userLifecycle"]["totalInstalledDevices"], 8);
     assert_eq!(data["userLifecycle"]["newInstallsWindow"], 8);
     assert_eq!(data["userLifecycle"]["loggedInUsers"], 6);
-    assert_eq!(data["userLifecycle"]["licensedUsers"], 4);
+    // licensedUsers is 4 (< k=5), so Story 18.4 k-anonymity suppresses it to 0 with 0 violations
+    assert_eq!(data["userLifecycle"]["licensedUsers"], 0);
+    assert_eq!(data["userLifecycle"]["suppressed"], true);
+    assert_eq!(data["kAnonymityViolationCount"], 0);
     assert_eq!(data["userLifecycle"]["dau"], 8);
     assert_eq!(data["userLifecycle"]["mau"], 8);
     assert_eq!(data["userLifecycle"]["stickinessPct"], 100.0);
@@ -597,11 +600,11 @@ async fn p1_p2_hardening_non_hex_install_key_ascii_bounds_v40_check_and_weighted
     );
     assert_eq!(body_bad_ver["error"]["code"], "VALIDATION_ERROR");
 
-    // 4. P2 #8: Median active minutes weighted by sessions_count
+    // 4. P2 #8: Median active minutes weighted by sessions_count (seeded with >= 5 distinct installs for k>=5 anonymity)
     // Row A: 10 sessions * 1 min = 600_000 ms (per-session = 1 min, weight = 10)
     // Row B: 1 session * 20 min = 1_200_000 ms (per-session = 20 min, weight = 1)
-    // Plus 1 existing row from crafted_install above: 1 session * 1 min (weight = 1)
-    // Total weight = 12 (11 @ 1 min, 1 @ 20 min) -> weighted median = 1.0 min!
+    // Rows C, D + existing crafted_install: 3 installs * 1 session * 1 min (weight = 3)
+    // Total distinct installs = 5 (>= k=5), total weight = 14 (13 @ 1 min, 1 @ 20 min) -> weighted median = 1.0 min!
     let now_ms = Utc::now().timestamp_millis();
     let hour_ms: i64 = 3_600_000;
     let bucket_now = (now_ms / hour_ms) * hour_ms;
@@ -612,7 +615,9 @@ async fn p1_p2_hardening_non_hex_install_key_ascii_bounds_v40_check_and_weighted
                 (id, bucket_start_ms, granularity, install_id, auth_state, plan_tier, transaction_type, transactions_count, turns_count, active_duration_ms, sessions_count, error_count, p95_latency_ms, app_version, host_client, created_at)
              VALUES
                 ('w-a', ?1, 'hour', 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'anonymous', 'free', 'chat_turn', 10, 10, 600000, 10, 0, 100, '1.0.0', 'cli', ?1),
-                ('w-b', ?1, 'hour', 'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'anonymous', 'free', 'chat_turn', 1, 1, 1200000, 1, 0, 100, '1.0.0', 'cli', ?1)",
+                ('w-b', ?1, 'hour', 'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'anonymous', 'free', 'chat_turn', 1, 1, 1200000, 1, 0, 100, '1.0.0', 'cli', ?1),
+                ('w-c', ?1, 'hour', 'sha256:cccccccccccccccccccccccccccccccc', 'anonymous', 'free', 'chat_turn', 1, 1, 60000, 1, 0, 100, '1.0.0', 'cli', ?1),
+                ('w-d', ?1, 'hour', 'sha256:dddddddddddddddddddddddddddddddd', 'anonymous', 'free', 'chat_turn', 1, 1, 60000, 1, 0, 100, '1.0.0', 'cli', ?1)",
             params![bucket_now],
         )
         .unwrap();
@@ -853,14 +858,36 @@ async fn real_route_collectors_persist_when_opted_in_respect_opt_out_and_feed_ex
     )
     .await;
     assert_eq!(st_exec, StatusCode::OK, "executive analytics: {body_exec}");
-    assert_eq!(body_exec["data"]["activitySummary"]["totalTransactions"], 3);
-    assert_eq!(body_exec["data"]["activitySummary"]["exportsCount"], 2);
+    // Verify raw rollup table recorded all 3 transactions & 2 exports before k>=5 suppression
+    {
+        let conn = state.registry.pool().connection().expect("conn");
+        let (raw_tx, raw_exp): (i64, i64) = conn
+            .query_row(
+                "SELECT COALESCE(SUM(transactions_count), 0),
+                        COALESCE(SUM(CASE WHEN transaction_type = 'export_artifact' THEN transactions_count ELSE 0 END), 0)
+                 FROM cloud_activity_rollups",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .expect("raw rollup sums");
+        assert_eq!(raw_tx, 3);
+        assert_eq!(raw_exp, 2);
+    }
+    // Single install (< k=5) MUST be suppressed to 0 across both activitySummary and userLifecycle with 0 k-anonymity violations
+    assert_eq!(body_exec["data"]["activitySummary"]["totalTransactions"], 0);
+    assert_eq!(body_exec["data"]["activitySummary"]["exportsCount"], 0);
+    assert_eq!(
+        body_exec["data"]["activitySummary"]["transactionsPerActiveUser"],
+        0.0
+    );
     assert_eq!(
         body_exec["data"]["userLifecycle"]["totalInstalledDevices"],
-        1
+        0
     );
-    assert_eq!(body_exec["data"]["userLifecycle"]["licensedUsers"], 1);
-    assert_eq!(body_exec["data"]["userLifecycle"]["dau"], 1);
+    assert_eq!(body_exec["data"]["userLifecycle"]["licensedUsers"], 0);
+    assert_eq!(body_exec["data"]["userLifecycle"]["dau"], 0);
+    assert_eq!(body_exec["data"]["userLifecycle"]["suppressed"], true);
+    assert_eq!(body_exec["data"]["kAnonymityViolationCount"], 0);
 
     // 4. Opt-out (telemetry_enabled = 0) inserts 0 new rows
     {

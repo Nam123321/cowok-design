@@ -2272,15 +2272,20 @@ impl UnifiedSkillCatalog {
 
         let entries: Vec<UnifiedSkillEntry> = entries_by_id.into_values().collect();
         let catalog_sha256 = compute_catalog_sha256(&entries);
-        // Keep Zone-1 `tier1_index_sha256` 100% byte-invariant when user-saved V20 skills
-        // or V42 user_global_materials are added (Story 17.2 AC-03 / BS-08).
+        // Keep Zone-1 `tier1_index_sha256` 100% byte-invariant when user-saved V20 skills,
+        // V42 user_global_materials, accepted LearnCards (`learn:*`), or dynamic SQLite plugins
+        // (`plugin:*`) are added/mutated (Story 17.2 AC-03 / Story 18.3 H3 / BS-08).
         let zone1_entries: Vec<&UnifiedSkillEntry> = entries
             .iter()
             .filter(|e| {
                 !matches!(
                     e.bucket,
-                    SkillSourceBucket::UserSkill | SkillSourceBucket::UserMaterial
-                )
+                    SkillSourceBucket::UserSkill
+                        | SkillSourceBucket::UserMaterial
+                        | SkillSourceBucket::LearnCard
+                        | SkillSourceBucket::SqlitePlugin
+                ) && !e.skill_id.starts_with("learn:")
+                    && !e.skill_id.starts_with("plugin:")
             })
             .collect();
         let zone1_tier1_index = render_deterministic_tier1_index(&zone1_entries);
@@ -3368,6 +3373,57 @@ mod tests {
             UnifiedSkillCatalog::discover(&workspace_root(), Some(&conn), "tenant-other", None);
         assert!(other_tenant.user_skills().is_empty());
         assert!(other_tenant.user_global_materials().is_empty());
+    }
+
+    #[test]
+    fn zone1_tier1_sha256_is_invariant_to_learn_cards_and_sqlite_plugins() {
+        let db_dir = tempfile::tempdir().expect("db tempdir");
+        let pool = spec_registry::SqlitePool::open_wal(spec_registry::SqliteWalConfig::new(
+            db_dir.path().join(".cowok-design/cowok-design.sqlite3"),
+            db_dir.path(),
+        ))
+        .expect("open wal");
+        let conn = pool.connection().expect("conn");
+        conn.execute(
+            "INSERT INTO projects (id, tenant_id, name, slug, workspace_root, product_brief, status, created_at, updated_at)
+             VALUES ('proj-z1', 'tenant-z1', 'Proj Z1', 'proj-z1', '.', '', 'ACTIVE', 1763960000000, 1763960000000)",
+            [],
+        )
+        .expect("seed project");
+
+        let before = UnifiedSkillCatalog::discover(
+            &workspace_root(),
+            Some(&conn),
+            "tenant-z1",
+            Some("proj-z1"),
+        );
+        let baseline_tier1_sha = before.tier1_index_sha256().to_string();
+        let baseline_tier1_index = before.render_zone1_tier1_index().to_string();
+
+        conn.execute(
+            "INSERT INTO skill_plugins (id, tenant_id, project_id, plugin_slug, version, lifecycle_state, source_type, source_repo_url, manifest_json, updated_at)
+             VALUES ('plg-z1', 'tenant-z1', 'proj-z1', 'custom-z1-plugin', '1.0.0', 'ACTIVE', 'local', 'local://z1', '{\"description\":\"Dynamic plugin\"}', 1763960000001)",
+            [],
+        )
+        .expect("insert skill_plugin");
+        conn.execute(
+            "INSERT INTO knowledge_cards (id, tenant_id, project_id, category, title, content, content_sha256, source_evidence, status, created_at)
+             VALUES ('kc-z1', 'tenant-z1', 'proj-z1', 'RULE', 'Zone 1 purity rule', 'Never invalidate Zone 1 cache.', ?1, 'ev', 'ACCEPTED', 1763960000002)",
+            params!["a".repeat(64)],
+        )
+        .expect("insert learn card");
+
+        let after = UnifiedSkillCatalog::discover(
+            &workspace_root(),
+            Some(&conn),
+            "tenant-z1",
+            Some("proj-z1"),
+        );
+        assert_eq!(after.tier1_index_sha256(), baseline_tier1_sha);
+        assert_eq!(after.render_zone1_tier1_index(), baseline_tier1_index);
+        assert_ne!(after.catalog_sha256(), before.catalog_sha256());
+        assert!(after.get("learn:kc-z1").is_some());
+        assert!(after.get("plugin:custom-z1-plugin").is_some());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 // @story 04.1, 04.4
 // @implements AC-02, AC-04 (Left-Open Chat Drawer with Node Scope Chips, Zero useEffect)
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { CowokToast } from "../../../components/ui/CowokToast";
 import { persistPastedChatFiles } from "../../../features/chat-vault/chat-image-preview-store";
@@ -145,10 +145,7 @@ const AgentChatExpandedBody: React.FC<{
 
   return (
     <aside className="workbench-chat-panel" aria-label={t("chat.agentTitle", "cowok Agent")} style={{ width: `${props.width}px`, height: "100%", minHeight: 0, overflow: "hidden", display: "flex", flexDirection: "column", backgroundColor: "var(--bg-canvas)", borderRight: "1px solid var(--border-subtle)", boxSizing: "border-box", flexShrink: 0, position: "relative", fontFamily: "var(--font-sans)" }}>
-      <AgentChatHeader
-        onToggleShorten={props.onToggleShorten}
-        proposalControls={props.proposalControls}
-      />
+      <AgentChatHeader onToggleShorten={props.onToggleShorten} proposalControls={props.proposalControls} />
       <AgentChatStream
         messages={chat.messages} projectId={props.projectId} availableNodes={props.availableNodes} onFocusNode={props.onFocusNode}
         liveStream={chat.liveStream} showScrollBottom={chat.showScrollBottom}
@@ -158,7 +155,7 @@ const AgentChatExpandedBody: React.FC<{
         onReplaceVaultReceipt={chat.handleReplaceVaultReceipt} onRevokeVaultReceipt={chat.handleRevokeVaultReceipt}
         bookmarkedIds={bookmarks.bookmarkedIds} orderedBookmarks={bookmarks.orderedBookmarks} activeBookmarkId={bookmarks.activeBookmarkId}
         highlightedMessageId={bookmarks.highlightedMessageId} onToggleBookmark={bookmarks.toggleBookmark}
-        onRecallMessage={(msg) => { chat.setInputValue(msg.text); focusChatComposerInput(); }}
+        onRecallMessage={(msg) => { void chat.handleRecallMessage(msg).finally(() => focusChatComposerInput()); }}
         onRemoveBookmark={bookmarks.removeBookmark} onClearAllBookmarks={bookmarks.clearAllBookmarks}
         onJumpToBookmark={bookmarks.jumpToBookmark} onJumpPrevBookmark={bookmarks.jumpPrevBookmark} onJumpNextBookmark={bookmarks.jumpNextBookmark}
       />
@@ -180,8 +177,7 @@ const AgentChatExpandedBody: React.FC<{
       <ChatQueueTray items={queue.queuedTurns} onEdit={queue.editQueuedTurn} onRunNow={queue.runQueuedTurnNow} onRemove={queue.removeQueuedTurn} />
       <LeftChatScopeChips projectId={props.projectId} sessionId={props.activeSessionId} selectedNodes={props.selectedNodes || []} activeElementFfId={props.activeElementFfId} onClearElementFfId={props.onClearElementFfId} onDeselectNode={props.onDeselectNode} onFocusNode={props.onFocusNode} />
       <AgentChatComposer
-        projectId={props.projectId}
-        inputValue={chat.inputValue} onInputChange={chat.setInputValue} onSend={p.onSendWithDeliverableIntent} onQueueSend={handleQueueSend} isProcessing={chat.isProcessing} onStop={chat.handleStop}
+        projectId={props.projectId} inputValue={chat.inputValue} onInputChange={chat.setInputValue} onSend={p.onSendWithDeliverableIntent} onQueueSend={handleQueueSend} isProcessing={chat.isProcessing} onStop={chat.handleStop}
         attachmentChips={props.attachmentChips || []} attachmentSnippets={props.attachmentSnippets} onRemoveAttachmentChip={props.onRemoveAttachmentChip} onAttachClick={props.onAttachClick} onAttachFiles={props.onAttachFiles}
         onPasteBinaryFiles={handlePasteBinaryFiles} onOpenSettings={props.onOpenSettings} conversationMessageCount={conversationMessageCount}
         activeDeliverableIntent={p.activeDeliverableIntent} onSelectDeliverableIntent={p.onSelectDeliverableIntent} onClearDeliverableIntent={p.onClearDeliverableIntent}

@@ -21,7 +21,7 @@ Think like an **Information Architect & Flow Director**: explore the full journe
 
 ## Minimum Floor Invariants (Non-Negotiable)
 1. **Multi-Page Per-Node Wireframes (`!= 1 single static page`):**
-   - Every `screen`, `modal`, or `drawer` node on the 2D DAG MUST have its own monochrome wireframe describing its **goal, visible info blocks, primary/secondary actions, and clickable `data-cowok-nav="<targetScreenKey>"` navigation links** (`cowok_screen_studio` + `cowok_userflow_dag`).
+   - Every `screen`, `modal`, or `drawer` node on the 2D DAG MUST have its own monochrome wireframe describing its **goal, visible info blocks, primary/secondary actions, and clickable `data-cowok-nav="<targetScreenKey>"` navigation links** (`cowok_screen_studio` + `cowok_userflow_graph`).
    - **Strict 1:1 `screenKey` & `outgoing_edges` Parity:** Every `cowok_screen_studio` `nodeId` MUST match an existing DAG `screenKey` verbatim, every `data-cowok-nav="<targetScreenKey>"` CTA MUST match the node's outgoing DAG edges 1:1 (never invent aliases like `scene-inspect` for `scene-inspector` or wire undocumented jumps to `settings` from workspace pages), and every screen MUST render all 4 states (`default`, `loading`, `empty`, `error`) using matching `[data-cowok-tab]` + `[data-cowok-tab-panel]` attributes.
 2. **Terminal Leaf Closure Law (`cowok://design-craft/lessons/04-e2e-flow-closure-and-overlays`):**
    - A flow branch **ONLY ends** on a screen that has **ZERO forward CTAs** leading to a next page — only `Close/Dismiss` or `Back`. Any dangling forward CTA MUST connect to an existing or newly synthesized target node.

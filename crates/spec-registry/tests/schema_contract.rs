@@ -226,14 +226,14 @@ fn mig_01_concurrent_open_wal_is_idempotent() {
         let conn = pool.connection().expect("conn");
         let table_count: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'project_input_chunks_fts%'",
                 [],
                 |r| r.get(0),
             )
             .expect("count");
         assert_eq!(
-            table_count, 118,
-            "17 V1 + 8 V2 + flow_draft_deployments + schema_migrations + 4 V4 + 8 V6 + 3 V8 + 1 V9 + 3 V10 + 3 V12 + 6 V16 + 1 V17 + 2 V18 + 2 V19 + 2 V20 + 1 V21 + 1 V22 + 3 V23 + 2 V24 + 3 V25 + 1 V26 + 2 V27 + 3 V28 + 6 V29 + 1 V30 + 3 V31 + 5 V32 + 1 V33 + 2 V34 + 2 V35 + 1 V36 + 2 V37 + 3 V39 + 1 V40 + 1 V41 + 2 V42 + 3 V43 + 3 V48 + 2 V49 + 1 V51 + 1 V54 = 118 tables"
+            table_count, 124,
+            "17 V1 + 8 V2 + flow_draft_deployments + schema_migrations + 4 V4 + 8 V6 + 3 V8 + 1 V9 + 3 V10 + 3 V12 + 6 V16 + 1 V17 + 2 V18 + 2 V19 + 2 V20 + 1 V21 + 1 V22 + 3 V23 + 2 V24 + 3 V25 + 1 V26 + 2 V27 + 3 V28 + 6 V29 + 1 V30 + 3 V31 + 5 V32 + 1 V33 + 2 V34 + 2 V35 + 1 V36 + 2 V37 + 3 V39 + 1 V40 + 1 V41 + 2 V42 + 3 V43 + 3 V48 + 2 V49 + 1 V51 + 1 V54 + 3 V55 + 3 V57 = 124 tables (excluding FTS5 virtual/shadow tables)"
         );
     }
 }
@@ -988,4 +988,290 @@ fn tc_v54_01_upgrade_backfills_legacy_graph_and_tabs_to_messaged_session() {
     drop(pool);
     SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path()))
         .expect("idempotent V54 reopen must succeed");
+}
+
+#[test]
+fn tc_v55_01_causal_turn_ledger_and_truthful_telemetry_constraints() {
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join("v55-contract.db");
+    let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path())).expect("open v55");
+    let conn = pool.connection().expect("conn");
+
+    conn.execute(
+        "INSERT INTO projects (id, tenant_id, slug, name, workspace_root, product_brief, status, created_at, updated_at)
+         VALUES ('p-v55', 'tenant-v55', 'p-v55', 'V55 Proj', '/tmp/v55', '', 'ACTIVE', 1000, 1000)",
+        [],
+    )
+    .expect("seed project");
+    conn.execute(
+        "INSERT INTO chat_sessions (id, tenant_id, project_id, title, model_provider, created_at, updated_at)
+         VALUES ('s-v55', 'tenant-v55', 'p-v55', 'Causal Session', 'anthropic', 1000, 1000)",
+        [],
+    )
+    .expect("seed session");
+
+    let active_epoch: i64 = conn
+        .query_row(
+            "SELECT active_branch_epoch FROM chat_sessions WHERE id = 's-v55'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("read active_branch_epoch");
+    assert_eq!(active_epoch, 1);
+
+    conn.execute(
+        "INSERT INTO session_turns (id, tenant_id, project_id, session_id, seq_no, branch_epoch, idempotency_key, role, provider_id, model_id, content_text, telemetry_source, created_at_ms)
+         VALUES ('t1', 'tenant-v55', 'p-v55', 's-v55', 1, 1, 'idem-1', 'user', 'anthropic', 'claude-sonnet', 'Hello', 'provider_actual', 1000)",
+        [],
+    )
+    .expect("insert first causal turn");
+
+    // Duplicate (session_id, branch_epoch, seq_no) must fail closed
+    assert!(
+        conn.execute(
+            "INSERT INTO session_turns (id, tenant_id, project_id, session_id, seq_no, branch_epoch, role, content_text, created_at_ms)
+             VALUES ('t1-dup', 'tenant-v55', 'p-v55', 's-v55', 1, 1, 'user', 'Dup', 1001)",
+            [],
+        )
+        .is_err()
+    );
+
+    // Duplicate (session_id, idempotency_key) must fail closed
+    assert!(
+        conn.execute(
+            "INSERT INTO session_turns (id, tenant_id, project_id, session_id, seq_no, branch_epoch, idempotency_key, role, content_text, created_at_ms)
+             VALUES ('t2-dup-idem', 'tenant-v55', 'p-v55', 's-v55', 2, 1, 'idem-1', 'user', 'Dup idem', 1002)",
+            [],
+        )
+        .is_err()
+    );
+
+    // Same seq_no in branch_epoch = 2 succeeds cleanly (Recall/Rewind branch)
+    conn.execute(
+        "INSERT INTO session_turns (id, tenant_id, project_id, session_id, seq_no, branch_epoch, idempotency_key, role, content_text, created_at_ms)
+         VALUES ('t1-b2', 'tenant-v55', 'p-v55', 's-v55', 1, 2, 'idem-2', 'user', 'Rewound prompt', 2000)",
+        [],
+    )
+    .expect("insert rewound branch turn");
+
+    // Verify harness_session_diagnostics v2 columns exist
+    let schema_ver: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('harness_session_diagnostics')
+             WHERE name IN ('telemetry_schema_version','telemetry_source','provider_input_tokens','provider_cache_read_tokens','recall_count','stall_breaker_count')",
+            [],
+            |r| r.get(0),
+        )
+        .expect("pragma v55 diag cols");
+    assert_eq!(schema_ver, 6);
+}
+
+#[test]
+fn tc_v56_01_switch_adapter_and_session_isolation_schema_and_checksum() {
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join("v56-contract.db");
+    let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path())).expect("open v56");
+    let conn = pool.connection().expect("conn");
+
+    let has_patch_session_id: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('screen_artifact_patches') WHERE name = 'session_id'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("pragma screen_artifact_patches.session_id");
+    assert_eq!(has_patch_session_id, 1);
+
+    let has_patch_idx: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_screen_artifact_patches_session_screen'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("idx_screen_artifact_patches_session_screen");
+    assert_eq!(has_patch_idx, 1);
+
+    let has_opaque_blocks_col: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('session_turns') WHERE name = 'provider_opaque_blocks_json'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("pragma session_turns.provider_opaque_blocks_json");
+    assert_eq!(has_opaque_blocks_col, 1);
+
+    // Checksum tamper detection must fail closed on reopen
+    conn.execute(
+        "UPDATE schema_migrations SET checksum_sha256 = 'tampered-v56-sha' WHERE version = 56",
+        [],
+    )
+    .expect("tamper v56 checksum");
+    drop(conn);
+    drop(pool);
+
+    let err = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path()))
+        .expect_err("tampered V56 checksum must fail closed");
+    assert!(
+        err.to_string()
+            .contains("MIGRATION_CHECKSUM_MISMATCH [V56]"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn tc_v57_01_byos_threads_and_project_input_chunks_fts5_schema_and_checksum() {
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join("v57-contract.db");
+    let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path())).expect("open v57");
+    let conn = pool.connection().expect("conn");
+
+    let spt_cols = get_table_columns(&conn, "session_provider_threads");
+    for col in [
+        "id",
+        "tenant_id",
+        "project_id",
+        "session_id",
+        "adapter_id",
+        "profile_key",
+        "external_thread_id",
+        "thread_epoch",
+        "head_turn_id",
+        "last_synced_seq",
+        "updated_at_ms",
+    ] {
+        assert!(
+            spt_cols.contains(col),
+            "session_provider_threads missing column {col}"
+        );
+    }
+
+    let pic_cols = get_table_columns(&conn, "project_input_chunks");
+    for col in [
+        "id",
+        "tenant_id",
+        "project_id",
+        "file_relpath",
+        "chunk_index",
+        "content_text",
+        "content_sha256",
+        "quarantine_status",
+        "created_at_ms",
+    ] {
+        assert!(
+            pic_cols.contains(col),
+            "project_input_chunks missing column {col}"
+        );
+    }
+
+    let fts_exists: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='project_input_chunks_fts'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("fts5 table");
+    assert_eq!(fts_exists, 1);
+
+    let wave_cols = get_table_columns(&conn, "orchestrator_waves");
+    for col in [
+        "id",
+        "tenant_id",
+        "project_id",
+        "session_id",
+        "wave_index",
+        "max_waves",
+        "status",
+        "cumulative_tokens",
+        "cumulative_cost_micros",
+        "output_sha256",
+        "checkpoint_json",
+        "created_at_ms",
+        "updated_at_ms",
+    ] {
+        assert!(
+            wave_cols.contains(col),
+            "orchestrator_waves missing column {col}"
+        );
+    }
+    let has_wave_idx: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_orchestrator_waves_scope'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("idx_orchestrator_waves_scope");
+    assert_eq!(has_wave_idx, 1);
+    assert!(
+        conn.execute(
+            "INSERT INTO orchestrator_waves (id, tenant_id, project_id, session_id, wave_index, max_waves, status, cumulative_tokens, cumulative_cost_micros, output_sha256, checkpoint_json, created_at_ms, updated_at_ms)
+             VALUES ('ow-bad', 't-v57', 'p-v57', 's-v57', 4, 3, 'running', 0, 0, 'sha', '{}', 1000, 1000)",
+            [],
+        )
+        .is_err(),
+        "wave_index > 3 must fail CHECK constraint"
+    );
+    conn.execute(
+        "INSERT INTO orchestrator_waves (id, tenant_id, project_id, session_id, wave_index, max_waves, status, cumulative_tokens, cumulative_cost_micros, output_sha256, checkpoint_json, created_at_ms, updated_at_ms)
+         VALUES ('ow-1', 't-v57', 'p-v57', 's-v57', 1, 3, 'completed', 120, 240, 'sha', '{}', 1000, 1000)",
+        [],
+    )
+    .expect("seed orchestrator_waves");
+
+    // Verify FKs & ON DELETE CASCADE
+    conn.execute(
+        "INSERT INTO projects (id, tenant_id, slug, name, workspace_root, product_brief, status, created_at, updated_at)
+         VALUES ('p-v57', 't-v57', 'p-v57', 'V57 Proj', '/tmp/v57', '', 'ACTIVE', 1000, 1000)",
+        [],
+    )
+    .expect("seed project");
+    conn.execute(
+        "INSERT INTO chat_sessions (id, tenant_id, project_id, title, model_provider, created_at, updated_at)
+         VALUES ('s-v57', 't-v57', 'p-v57', 'V57 Session', 'claude', 1000, 1000)",
+        [],
+    )
+    .expect("seed session");
+    conn.execute(
+        "INSERT INTO session_provider_threads (id, tenant_id, project_id, session_id, adapter_id, profile_key, external_thread_id, thread_epoch, head_turn_id, last_synced_seq, updated_at_ms)
+         VALUES ('spt-1', 't-v57', 'p-v57', 's-v57', 'claude', 'default', 'ext-1', 1, 'turn-1', 2, 1000)",
+        [],
+    )
+    .expect("seed provider thread");
+    conn.execute(
+        "INSERT INTO project_input_chunks (id, tenant_id, project_id, file_relpath, chunk_index, content_text, content_sha256, quarantine_status, created_at_ms)
+         VALUES ('pic-1', 't-v57', 'p-v57', '.cowok-design/inputs/brief.md', 0, 'hello world', 'sha', 'clean', 1000)",
+        [],
+    )
+    .expect("seed chunk");
+
+    conn.execute("DELETE FROM projects WHERE id = 'p-v57'", [])
+        .expect("cascade delete");
+    let spt_cnt: i64 = conn
+        .query_row("SELECT COUNT(*) FROM session_provider_threads", [], |r| {
+            r.get(0)
+        })
+        .expect("spt count");
+    let pic_cnt: i64 = conn
+        .query_row("SELECT COUNT(*) FROM project_input_chunks", [], |r| {
+            r.get(0)
+        })
+        .expect("pic count");
+    assert_eq!(spt_cnt, 0);
+    assert_eq!(pic_cnt, 0);
+
+    // Checksum tamper detection must fail closed on reopen
+    conn.execute(
+        "UPDATE schema_migrations SET checksum_sha256 = 'tampered-v57-sha' WHERE version = 57",
+        [],
+    )
+    .expect("tamper v57 checksum");
+    drop(conn);
+    drop(pool);
+
+    let err = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path()))
+        .expect_err("tampered V57 checksum must fail closed");
+    assert!(
+        err.to_string()
+            .contains("MIGRATION_CHECKSUM_MISMATCH [V57]"),
+        "unexpected error: {err}"
+    );
 }

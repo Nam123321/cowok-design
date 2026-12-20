@@ -74,12 +74,14 @@ describe("Pilot R26 — App-Shell Sketch, Inline Dock Save DAG & Minimap Legend"
     expect(out).toContain('data-cowok-nav="hero-studio"');
   });
 
-  it("bypasses App Shell for chromeless, auth routes, or existing nav landmarks", () => {
+  it("bypasses App Shell wrapping for chromeless, auth routes, or authentic full App Shell landmarks", () => {
     const raw = "<div>Login form</div>";
     const loginNode = makeNode({ id: "n-login", screenKey: "login", title: "Sign in", routePath: "/login" });
     expect(composeAppShellPreviewHtml({ enabled: true, selectedNode: loginNode, nodes: [loginNode], transitions: [], rawHtml: raw, labels })).toBe(raw);
-    const navRaw = "<nav>Custom Nav</nav><div>Content</div>";
-    expect(composeAppShellPreviewHtml({ enabled: true, selectedNode: hero, nodes: [hero], transitions: [], rawHtml: navRaw, labels })).toBe(navRaw);
+    const fullShellRaw = '<div class="cowok-app-frame"><header>Top</header><nav>Custom Nav</nav><main>Content</main></div>';
+    const fullShellOut = composeAppShellPreviewHtml({ enabled: true, selectedNode: hero, nodes: [hero], transitions: [], rawHtml: fullShellRaw, labels });
+    expect(fullShellOut).toContain("Custom Nav");
+    expect(fullShellOut).not.toContain('data-testid="app-shell-sidebar"');
   });
 
   it("renders inline Save DAG and Discard Draft buttons beside Undo/Redo on DagRightVerticalDock", () => {

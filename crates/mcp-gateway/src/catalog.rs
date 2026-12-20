@@ -79,6 +79,16 @@ pub fn required_capability_for_mcp_tool(tool_name: &str) -> Option<String> {
         Some("ephemeral-tool-jail".to_string())
     } else if lower.starts_with("cowok_") {
         Some(trimmed.to_string())
+    } else if lower.starts_with("de-")
+        || lower.starts_with("qc-")
+        || matches!(
+            lower.as_str(),
+            "get_app_state" | "read_hidden_spec" | "list_skills" | "audit_html_qc"
+        )
+    {
+        // Story 18.1: Close 4-Gate bypass so design-craft CLI & internal ReAct tools
+        // ALWAYS resolve to a non-empty capability evaluated by CapabilityEnforcer.
+        Some(trimmed.to_string())
     } else {
         None
     }

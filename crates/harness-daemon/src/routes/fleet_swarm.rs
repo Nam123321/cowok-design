@@ -601,6 +601,74 @@ fn next_fencing_token_tx(
     Ok(current_max.saturating_add(1))
 }
 
+fn validate_lease_ttl_and_pgid(
+    ttl_ms: i64,
+    worker_pgid: Option<i32>,
+    ttl_field: &str,
+    pgid_field: &str,
+    request_id: &str,
+) -> Result<(), Response> {
+    if !(MIN_LEASE_TTL_MS..=MAX_LEASE_TTL_MS).contains(&ttl_ms) {
+        return Err(json_err(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            format!("ttlMs must be between {MIN_LEASE_TTL_MS} and {MAX_LEASE_TTL_MS}"),
+            Some(ttl_field),
+            None,
+            request_id.to_string(),
+        ));
+    }
+    if let Some(pgid) = worker_pgid {
+        if !is_safe_worker_pgid(pgid) {
+            return Err(json_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_REQUEST",
+                format!(
+                    "workerPgid {pgid} is unsafe (must be > 1 and distinct from daemon process group)"
+                ),
+                Some(pgid_field),
+                None,
+                request_id.to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn insert_worker_lease_tx(
+    tx: &rusqlite::Transaction<'_>,
+    lease_id: &str,
+    project_id: &str,
+    worker_id: &str,
+    worker_role: WorkerRole,
+    worker_pgid: Option<i32>,
+    fencing_token: i64,
+    owned_paths: &[String],
+    expires_at: i64,
+    created_at: i64,
+) -> Result<(), rusqlite::Error> {
+    let owned_paths_json = serde_json::to_string(owned_paths).unwrap_or_else(|_| "[]".to_string());
+    tx.execute(
+        "INSERT INTO worker_file_leases (
+            lease_id, project_id, worker_id, worker_role, worker_pgid,
+            fencing_token, owned_paths_json, expires_at, released, created_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9)",
+        params![
+            lease_id,
+            project_id,
+            worker_id,
+            worker_role.as_str(),
+            worker_pgid,
+            fencing_token,
+            owned_paths_json,
+            expires_at,
+            created_at,
+        ],
+    )?;
+    Ok(())
+}
+
 /// `POST /api/v1/fleet/leases/acquire`
 pub async fn handle_acquire_worker_lease(
     State(state): State<DaemonAppState>,
@@ -624,30 +692,14 @@ pub async fn handle_acquire_worker_lease(
         Err(resp) => return resp,
     };
 
-    if !(MIN_LEASE_TTL_MS..=MAX_LEASE_TTL_MS).contains(&req.ttl_ms) {
-        return json_err(
-            StatusCode::BAD_REQUEST,
-            "VALIDATION_ERROR",
-            format!("ttlMs must be between {MIN_LEASE_TTL_MS} and {MAX_LEASE_TTL_MS}"),
-            Some("ttlMs"),
-            None,
-            request_id,
-        );
-    }
-
-    if let Some(pgid) = req.worker_pgid {
-        if !is_safe_worker_pgid(pgid) {
-            return json_err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "INVALID_REQUEST",
-                format!(
-                    "workerPgid {pgid} is unsafe (must be > 1 and distinct from daemon process group)"
-                ),
-                Some("workerPgid"),
-                None,
-                request_id,
-            );
-        }
+    if let Err(resp) = validate_lease_ttl_and_pgid(
+        req.ttl_ms,
+        req.worker_pgid,
+        "ttlMs",
+        "workerPgid",
+        &request_id,
+    ) {
+        return resp;
     }
 
     let worker_id = match validate_safe_worker_id(&req.worker_id, "workerId") {
@@ -708,25 +760,17 @@ pub async fn handle_acquire_worker_lease(
                 let fencing_token = next_fencing_token_tx(tx, &project_id)?;
                 let lease_id = Uuid::new_v4().to_string();
                 let expires_at = now_ms.saturating_add(ttl_ms);
-                let owned_paths_json =
-                    serde_json::to_string(&canonical_paths).unwrap_or_else(|_| "[]".to_string());
-
-                tx.execute(
-                    "INSERT INTO worker_file_leases (
-                    lease_id, project_id, worker_id, worker_role, worker_pgid,
-                    fencing_token, owned_paths_json, expires_at, released, created_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9)",
-                    params![
-                        lease_id,
-                        project_id,
-                        worker_id,
-                        worker_role.as_str(),
-                        worker_pgid,
-                        fencing_token,
-                        owned_paths_json,
-                        expires_at,
-                        now_ms,
-                    ],
+                insert_worker_lease_tx(
+                    tx,
+                    &lease_id,
+                    &project_id,
+                    &worker_id,
+                    worker_role,
+                    worker_pgid,
+                    fencing_token,
+                    &canonical_paths,
+                    expires_at,
+                    now_ms,
                 )?;
 
                 Ok(Ok(AcquireWorkerLeaseData {
@@ -803,29 +847,14 @@ pub async fn handle_dispatch_fleet_swarm(
     };
 
     for task in &req.tasks {
-        if !(MIN_LEASE_TTL_MS..=MAX_LEASE_TTL_MS).contains(&task.ttl_ms) {
-            return json_err(
-                StatusCode::BAD_REQUEST,
-                "VALIDATION_ERROR",
-                format!("Each task ttlMs must be {MIN_LEASE_TTL_MS}..={MAX_LEASE_TTL_MS}"),
-                Some("tasks"),
-                None,
-                request_id,
-            );
-        }
-        if let Some(pgid) = task.worker_pgid {
-            if !is_safe_worker_pgid(pgid) {
-                return json_err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "INVALID_REQUEST",
-                    format!(
-                        "Task workerPgid {pgid} is unsafe (must be > 1 and distinct from daemon process group)"
-                    ),
-                    Some("tasks"),
-                    None,
-                    request_id,
-                );
-            }
+        if let Err(resp) = validate_lease_ttl_and_pgid(
+            task.ttl_ms,
+            task.worker_pgid,
+            "tasks",
+            "tasks",
+            &request_id,
+        ) {
+            return resp;
         }
         if task.one_job.trim().is_empty()
             || task.never_rules.is_empty()
@@ -939,25 +968,17 @@ pub async fn handle_dispatch_fleet_swarm(
                 let fencing_token = next_token;
                 next_token = next_token.saturating_add(1);
                 let expires_at = now_ms.saturating_add(task.ttl_ms);
-                let owned_paths_json =
-                    serde_json::to_string(&task.owned_paths).unwrap_or_else(|_| "[]".to_string());
-
-                tx.execute(
-                    "INSERT INTO worker_file_leases (
-                        lease_id, project_id, worker_id, worker_role, worker_pgid,
-                        fencing_token, owned_paths_json, expires_at, released, created_at
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9)",
-                    params![
-                        lease_id,
-                        project_id_for_tx,
-                        task.worker_id,
-                        task.worker_role.as_str(),
-                        task.worker_pgid,
-                        fencing_token,
-                        owned_paths_json,
-                        expires_at,
-                        now_ms,
-                    ],
+                insert_worker_lease_tx(
+                    tx,
+                    &lease_id,
+                    &project_id_for_tx,
+                    &task.worker_id,
+                    task.worker_role,
+                    task.worker_pgid,
+                    fencing_token,
+                    &task.owned_paths,
+                    expires_at,
+                    now_ms,
                 )?;
 
                 issued.push((task, lease_id, fencing_token, expires_at, now_ms));
@@ -1587,4 +1608,142 @@ pub fn fleet_swarm_router() -> Router<DaemonAppState> {
 /// Alias matching sibling `build_*_router()` naming convention in `legacy_router.rs`.
 pub fn build_fleet_swarm_router() -> Router<DaemonAppState> {
     fleet_swarm_router()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spec_registry::{SqlitePool, SqliteWalConfig};
+
+    #[test]
+    fn story_18_4_fleet_swarm_lease_validation_and_insert_parity() {
+        // 1. validate_lease_ttl_and_pgid enforces bounds and safe PGID
+        assert!(validate_lease_ttl_and_pgid(
+            MIN_LEASE_TTL_MS - 1,
+            None,
+            "ttlMs",
+            "workerPgid",
+            "req-1"
+        )
+        .is_err());
+        assert!(validate_lease_ttl_and_pgid(
+            MAX_LEASE_TTL_MS + 1,
+            None,
+            "ttlMs",
+            "workerPgid",
+            "req-1"
+        )
+        .is_err());
+        assert!(validate_lease_ttl_and_pgid(
+            DEFAULT_LEASE_TTL_MS,
+            Some(1),
+            "ttlMs",
+            "workerPgid",
+            "req-1"
+        )
+        .is_err());
+        assert!(validate_lease_ttl_and_pgid(
+            DEFAULT_LEASE_TTL_MS,
+            Some(-5),
+            "ttlMs",
+            "workerPgid",
+            "req-1"
+        )
+        .is_err());
+        assert!(validate_lease_ttl_and_pgid(
+            DEFAULT_LEASE_TTL_MS,
+            None,
+            "ttlMs",
+            "workerPgid",
+            "req-1"
+        )
+        .is_ok());
+
+        // 2. Unified insert_worker_lease_tx + load_unreleased_leases_tx + reap_expired_leases_in_tx
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pool = SqlitePool::open_wal(SqliteWalConfig::new(
+            dir.path().join(".cowok-design/fleet-unit.sqlite3"),
+            dir.path(),
+        ))
+        .expect("open wal");
+        let mut conn = pool.connection().expect("conn");
+        let proj_id = Uuid::new_v4().to_string();
+        conn.execute(
+            "INSERT INTO projects (id, tenant_id, slug, name, workspace_root, product_brief, status, created_at, updated_at)
+             VALUES (?1, 'tenant-fleet', 'proj-fleet', 'Fleet Unit', ?2, '', 'ACTIVE', 1000, 1000)",
+            params![proj_id, dir.path().to_string_lossy().as_ref()],
+        )
+        .expect("seed project");
+
+        let now_ms = Utc::now().timestamp_millis();
+        let tx = conn.transaction().expect("tx");
+        let tok1 = next_fencing_token_tx(&tx, &proj_id).expect("tok1");
+        assert_eq!(tok1, 1);
+        insert_worker_lease_tx(
+            &tx,
+            "lease-expired",
+            &proj_id,
+            "worker-a",
+            WorkerRole::Builder,
+            None,
+            tok1,
+            &["src/a.rs".to_string()],
+            now_ms - 5_000,
+            now_ms - 10_000,
+        )
+        .expect("insert expired lease");
+
+        let tok2 = next_fencing_token_tx(&tx, &proj_id).expect("tok2");
+        assert_eq!(tok2, 2);
+        insert_worker_lease_tx(
+            &tx,
+            "lease-active",
+            &proj_id,
+            "worker-b",
+            WorkerRole::VerifierQc,
+            None,
+            tok2,
+            &["src/b.rs".to_string()],
+            now_ms + 60_000,
+            now_ms,
+        )
+        .expect("insert active lease");
+
+        let mut unreleased = load_unreleased_leases_tx(&tx, &proj_id).expect("load");
+        assert_eq!(unreleased.len(), 2);
+
+        let registry = ActiveWorkerRegistry::new();
+        let reaped = reap_expired_leases_in_tx(&tx, &mut unreleased, now_ms, &registry, &proj_id)
+            .expect("reap");
+        assert_eq!(reaped, 1);
+        let remaining = load_unreleased_leases_tx(&tx, &proj_id).expect("load remaining");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].lease_id, "lease-active");
+        tx.commit().expect("commit");
+    }
+
+    #[test]
+    fn story_18_4_daemon_owned_pgid_killer_and_rate_semaphore_isolation() {
+        let killer = DaemonOwnedPgidKiller {
+            active_workers: ActiveWorkerRegistry::new(),
+            project_id: "proj-pgid".to_string(),
+        };
+        assert!(matches!(
+            killer.kill_pgid(0),
+            Err(SwarmLeaseError::UnsafePgid(0))
+        ));
+        assert!(matches!(
+            killer.kill_pgid(1),
+            Err(SwarmLeaseError::UnsafePgid(1))
+        ));
+        // Unowned positive PGID (distinct from daemon pgid) safely no-ops without touching external procs
+        let fake_pgid = (std::process::id() as i32).saturating_add(100_000);
+        assert!(killer.kill_pgid(fake_pgid).is_ok());
+
+        let sem_a = shared_project_rate_semaphore("t1", "p-alpha");
+        let sem_b = shared_project_rate_semaphore("t1", "p-beta");
+        let tr = sem_a.on_http_429(Some(250), 10_000);
+        assert_eq!(tr.current_limit, 1);
+        assert_eq!(sem_b.snapshot().current_limit, 3);
+    }
 }

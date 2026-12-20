@@ -857,8 +857,8 @@ async fn ac05_zero_pii_sanitized_ticket_k_anonymity_and_canary_auto_rollback() {
     );
     assert_eq!(body_bad_float["error"]["code"], "VALIDATION_ERROR");
 
-    // 4c. Omitting treatmentDriftRate computes real drift server-side from harness_session_diagnostics
-    //     and atomically updates eval_canary_experiments + admin_audit_logs
+    // 4c. Omitting paired controlDriftRate or relying on unscoped global diagnostics MUST fail closed 422,
+    //     while experiment-scoped diagnostics + explicit controlDriftRate atomically roll back + audit.
     let (st_re_upsert, _, _) = send_req(
         &router,
         Method::POST,
@@ -890,7 +890,8 @@ async fn ac05_zero_pii_sanitized_ticket_k_anonymity_and_canary_auto_rollback() {
         )
         .expect("composite PK must allow same session_id across tenants");
     }
-    let (st_srv_drift, _, body_srv_drift) = send_req(
+    // Missing paired controlDriftRate -> 422 INVALID_REQUEST (fail-closed, never global scan)
+    let (st_unpaired, _, body_unpaired) = send_req(
         &router,
         Method::POST,
         "/api/v1/superadmin/telemetry/canary-experiments/evaluate",
@@ -904,9 +905,67 @@ async fn ac05_zero_pii_sanitized_ticket_k_anonymity_and_canary_auto_rollback() {
     )
     .await;
     assert_eq!(
+        st_unpaired,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "missing paired metrics must fail closed 422: {body_unpaired}"
+    );
+    assert_eq!(body_unpaired["error"]["code"], "INVALID_REQUEST");
+
+    // Even with explicit controlDriftRate, unscoped cross-tenant rows must NOT poison server drift -> 422
+    let (st_unscoped, _, body_unscoped) = send_req(
+        &router,
+        Method::POST,
+        "/api/v1/superadmin/telemetry/canary-experiments/evaluate",
+        None,
+        Some(("x-admin-session", &admin_tok)),
+        Some(json!({
+            "experimentKey": "canary-163",
+            "action": "evaluate",
+            "controlDriftRate": 0.05,
+            "regressionThreshold": 0.10
+        })),
+    )
+    .await;
+    assert_eq!(
+        st_unscoped,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "unscoped global diagnostics must not be scanned: {body_unscoped}"
+    );
+    assert_eq!(body_unscoped["error"]["code"], "INVALID_REQUEST");
+
+    // Seed 5 distinct experiment-scoped diagnostics for canary-163 (tenant 'default') so server-side drift satisfies k >= 5 & rolls back
+    {
+        let conn = state.registry.pool().connection().expect("conn");
+        for idx in 1..=5 {
+            conn.execute(
+                "INSERT INTO harness_session_diagnostics (
+                    session_id, tenant_id, project_id, adapter_kind, model_family, decision_tier_used,
+                    total_turns, drift_turns, drift_steps, groping_count, user_correction_turns,
+                    qc_retry_count, cache_hit_ratio_bp, is_stateless_cli_probe, updated_at
+                 ) VALUES (?1, 'default', ?2, 'chat', 'gemini', 'canary-163', 10, 4, 4, 0, 0, 0, 0, 0, 2000)",
+                params![format!("canary-163:sess-{idx}"), project_a],
+            )
+            .expect("seed experiment-scoped diagnostics");
+        }
+    }
+    let (st_srv_drift, _, body_srv_drift) = send_req(
+        &router,
+        Method::POST,
+        "/api/v1/superadmin/telemetry/canary-experiments/evaluate",
+        None,
+        Some(("x-admin-session", &admin_tok)),
+        Some(json!({
+            "experimentKey": "canary-163",
+            "action": "evaluate",
+            "controlDriftRate": 0.05,
+            "regressionThreshold": 0.10
+        })),
+    )
+    .await;
+    assert_eq!(
         st_srv_drift,
         StatusCode::OK,
-        "server-side drift evaluate: {body_srv_drift}"
+        "experiment-scoped server-side drift evaluate: {body_srv_drift}"
     );
     assert_eq!(body_srv_drift["data"]["outcomeStatus"], "rolled_back");
     assert_eq!(body_srv_drift["data"]["experiment"]["canaryPercent"], 0);

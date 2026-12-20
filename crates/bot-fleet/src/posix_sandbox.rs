@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -441,6 +441,20 @@ fn verify_argv_has_no_secret_or_prompt(
     Ok(())
 }
 
+/// Specification for running a hardened `node` CLI subprocess with `env_clear()`,
+/// allowlisted environment variables, bounded timeout, and `-PGID` process-group cleanup.
+#[derive(Debug, Clone)]
+pub struct NodeCliSandboxSpec {
+    pub node_binary: Option<PathBuf>,
+    pub script_path: PathBuf,
+    pub args: Vec<String>,
+    pub working_dir: Option<PathBuf>,
+    pub extra_env: Vec<(String, Zeroizing<String>)>,
+    pub timeout_ms: u64,
+    pub max_output_bytes: usize,
+    pub redact_secrets: Vec<Zeroizing<String>>,
+}
+
 /// Supervises isolated POSIX BYOS CLI execution using `0o600` FD staging, `$COWOK_SESSION_DIR`,
 /// strict `env_clear()` allowlist isolation, `setpgid(0, 0)`, and `kill(-pgid, SIGKILL)` + `waitpid` reaping.
 pub struct PgidProcessSupervisor;
@@ -450,6 +464,18 @@ impl PgidProcessSupervisor {
     pub fn execute_in_session(
         session: &IsolatedSessionDir,
         spec: &SandboxExecutionSpec,
+    ) -> Result<SandboxExecutionOutput, BotFleetError> {
+        Self::execute_in_session_cancellable(session, spec, None, None)
+    }
+
+    /// Executes a sandboxed child process synchronously with optional cooperative cancellation
+    /// (`cancel_flag`) and live PGID registration (`child_pgid_slot`) so the full process tree
+    /// (`-PGID`) is terminated and reaped BEFORE releasing permits on `/cancel` or `/rewind`.
+    pub fn execute_in_session_cancellable(
+        session: &IsolatedSessionDir,
+        spec: &SandboxExecutionSpec,
+        cancel_flag: Option<&AtomicBool>,
+        child_pgid_slot: Option<&AtomicI32>,
     ) -> Result<SandboxExecutionOutput, BotFleetError> {
         let effective_secrets = collect_effective_redact_secrets(spec);
         verify_argv_has_no_secret_or_prompt(spec, &effective_secrets)?;
@@ -519,6 +545,9 @@ impl PgidProcessSupervisor {
         let mut guard = PgidProcessGuard::new(child);
         let pid = guard.pid();
         let pgid = guard.pgid;
+        if let Some(slot) = child_pgid_slot {
+            slot.store(pgid, Ordering::Release);
+        }
 
         let max_bytes = spec.max_output_bytes.clamp(1024, 4 * 1024 * 1024);
         let stdout_rx = guard
@@ -547,6 +576,11 @@ impl PgidProcessSupervisor {
             if let Some(status) = status_opt {
                 exit_code = status.code();
                 // Even after leader exits, kill any lingering backgrounded descendants in -PGID.
+                guard.kill_and_reap_group();
+                break;
+            }
+
+            if cancel_flag.is_some_and(|f| f.load(Ordering::Acquire)) {
                 guard.kill_and_reap_group();
                 break;
             }
@@ -592,12 +626,294 @@ impl PgidProcessSupervisor {
         session_id: String,
         spec: SandboxExecutionSpec,
     ) -> Result<SandboxExecutionOutput, BotFleetError> {
+        Self::execute_ephemeral_cancellable(session_id, spec, None, None).await
+    }
+
+    /// Cancellable async wrapper: checks `cancel_flag` every 10ms inside the blocking poll loop and
+    /// immediately terminates + reaps `-PGID` before this future resolves.
+    pub async fn execute_ephemeral_cancellable(
+        session_id: String,
+        spec: SandboxExecutionSpec,
+        cancel_flag: Option<std::sync::Arc<AtomicBool>>,
+        child_pgid_slot: Option<std::sync::Arc<AtomicI32>>,
+    ) -> Result<SandboxExecutionOutput, BotFleetError> {
         tokio::task::spawn_blocking(move || {
             let session = IsolatedSessionDir::create_ephemeral(&session_id)?;
-            Self::execute_in_session(&session, &spec)
+            Self::execute_in_session_cancellable(
+                &session,
+                &spec,
+                cancel_flag.as_deref(),
+                child_pgid_slot.as_deref(),
+            )
         })
         .await
         .map_err(|e| BotFleetError::Io(format!("Sandbox task panicked or cancelled: {e}")))?
+    }
+
+    /// Executes a `node` CLI script inside a strict `env_clear()` + allowlist + `-PGID` sandbox
+    /// with bounded timeout and cooperative cancellation.
+    pub fn execute_node_cli_cancellable(
+        spec: &NodeCliSandboxSpec,
+        cancel_flag: Option<&AtomicBool>,
+        child_pgid_slot: Option<&AtomicI32>,
+    ) -> Result<SandboxExecutionOutput, BotFleetError> {
+        let raw_script_str = spec.script_path.to_string_lossy();
+        if raw_script_str.trim().is_empty()
+            || raw_script_str.starts_with('-')
+            || raw_script_str.trim_start().starts_with('-')
+            || raw_script_str.contains('\0')
+        {
+            return Err(BotFleetError::InvalidPath(format!(
+                "Refusing unsafe node CLI script path '{}'",
+                spec.script_path.display()
+            )));
+        }
+        let script_meta = std::fs::symlink_metadata(&spec.script_path).map_err(|e| {
+            BotFleetError::InvalidPath(format!(
+                "Node CLI script '{}' unavailable: {e}",
+                spec.script_path.display()
+            ))
+        })?;
+        if script_meta.file_type().is_symlink() {
+            return Err(BotFleetError::SymlinkViolation(format!(
+                "Refusing symlinked node CLI script '{}'",
+                spec.script_path.display()
+            )));
+        }
+        if !script_meta.file_type().is_file() {
+            return Err(BotFleetError::InvalidPath(format!(
+                "Node CLI script '{}' is not a regular file",
+                spec.script_path.display()
+            )));
+        }
+        if let Some(parent) = spec
+            .script_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            let parent_meta = std::fs::symlink_metadata(parent).map_err(|e| {
+                BotFleetError::InvalidPath(format!(
+                    "Node CLI script parent '{}' unavailable: {e}",
+                    parent.display()
+                ))
+            })?;
+            if parent_meta.file_type().is_symlink() {
+                return Err(BotFleetError::SymlinkViolation(format!(
+                    "Refusing node CLI script under symlinked parent '{}'",
+                    parent.display()
+                )));
+            }
+            if !parent_meta.file_type().is_dir() {
+                return Err(BotFleetError::InvalidPath(format!(
+                    "Node CLI script parent '{}' is not a directory",
+                    parent.display()
+                )));
+            }
+        }
+        let canonical_script = std::fs::canonicalize(&spec.script_path).map_err(|e| {
+            BotFleetError::InvalidPath(format!(
+                "Failed canonicalizing node CLI script '{}': {e}",
+                spec.script_path.display()
+            ))
+        })?;
+        let canon_str = canonical_script.to_string_lossy();
+        if canon_str.trim().is_empty()
+            || canon_str.starts_with('-')
+            || canon_str.trim_start().starts_with('-')
+        {
+            return Err(BotFleetError::InvalidPath(format!(
+                "Refusing unsafe canonical node CLI script path '{}'",
+                canonical_script.display()
+            )));
+        }
+        let canon_meta = std::fs::symlink_metadata(&canonical_script).map_err(|e| {
+            BotFleetError::InvalidPath(format!(
+                "Canonical node CLI script '{}' unavailable: {e}",
+                canonical_script.display()
+            ))
+        })?;
+        if canon_meta.file_type().is_symlink() || !canon_meta.file_type().is_file() {
+            return Err(BotFleetError::SymlinkViolation(format!(
+                "Canonical node CLI script '{}' is not a non-symlink regular file",
+                canonical_script.display()
+            )));
+        }
+        if let Some(canon_parent) = canonical_script
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            let cp_meta = std::fs::symlink_metadata(canon_parent).map_err(|e| {
+                BotFleetError::InvalidPath(format!(
+                    "Canonical node CLI script parent '{}' unavailable: {e}",
+                    canon_parent.display()
+                ))
+            })?;
+            if cp_meta.file_type().is_symlink() || !cp_meta.file_type().is_dir() {
+                return Err(BotFleetError::SymlinkViolation(format!(
+                    "Canonical node CLI script parent '{}' is not a non-symlink directory",
+                    canon_parent.display()
+                )));
+            }
+        }
+        #[cfg(unix)]
+        {
+            let c_path = CString::new(canonical_script.as_os_str().as_bytes()).map_err(|_| {
+                BotFleetError::InvalidPath("Canonical node CLI script path contains NUL".into())
+            })?;
+            // SAFETY: Verify non-symlink regular file via O_NOFOLLOW prior to spawn.
+            let fd = unsafe {
+                libc::open(
+                    c_path.as_ptr(),
+                    libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                )
+            };
+            if fd < 0 {
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() == Some(libc::ELOOP) {
+                    return Err(BotFleetError::SymlinkViolation(format!(
+                        "O_NOFOLLOW rejected symlink node CLI script '{}'",
+                        canonical_script.display()
+                    )));
+                }
+                return Err(BotFleetError::InvalidPath(format!(
+                    "Failed verifying node CLI script '{}': {err}",
+                    canonical_script.display()
+                )));
+            }
+            unsafe {
+                libc::close(fd);
+            }
+        }
+
+        let mut secrets = spec.redact_secrets.clone();
+        for (k, v) in &spec.extra_env {
+            if !is_non_secret_metadata_env_key(k) && v.trim().len() >= 6 {
+                secrets.push(v.clone());
+            }
+        }
+        for arg in &spec.args {
+            for s in &secrets {
+                let st = s.trim();
+                if st.len() >= 6 && arg.contains(st) {
+                    return Err(BotFleetError::ArgvSecretLeakBlocked(
+                        "Secret MUST NOT be passed via node CLI argv".into(),
+                    ));
+                }
+            }
+        }
+
+        let bin = spec
+            .node_binary
+            .as_deref()
+            .unwrap_or_else(|| Path::new("node"));
+        let mut cmd = Command::new(bin);
+        cmd.env_clear();
+        for key in SANDBOX_PARENT_ENV_ALLOWLIST {
+            if let Some(val) = std::env::var_os(key) {
+                cmd.env(key, val);
+            }
+        }
+        for (k, v) in &spec.extra_env {
+            if v.is_empty() {
+                cmd.env_remove(k);
+            } else {
+                cmd.env(k, v.as_str());
+            }
+        }
+        cmd.arg(&canonical_script)
+            .args(&spec.args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(ref wd) = spec.working_dir {
+            cmd.current_dir(wd);
+        }
+
+        #[cfg(unix)]
+        {
+            unsafe {
+                cmd.pre_exec(|| {
+                    if libc::setpgid(0, 0) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
+
+        let start = Instant::now();
+        let child = cmd.spawn().map_err(|e| {
+            BotFleetError::SpawnFailed(format!("Failed spawning '{}': {e}", bin.display()))
+        })?;
+
+        let mut guard = PgidProcessGuard::new(child);
+        let pid = guard.pid();
+        let pgid = guard.pgid;
+        if let Some(slot) = child_pgid_slot {
+            slot.store(pgid, Ordering::Release);
+        }
+
+        let max_bytes = spec.max_output_bytes.clamp(1024, 4 * 1024 * 1024);
+        let stdout_rx = guard
+            .child
+            .as_mut()
+            .and_then(|c| c.stdout.take())
+            .map(|r| spawn_bounded_reader(r, max_bytes, secrets.clone()));
+        let stderr_rx = guard
+            .child
+            .as_mut()
+            .and_then(|c| c.stderr.take())
+            .map(|r| spawn_bounded_reader(r, max_bytes, secrets.clone()));
+
+        let bounded_timeout_ms = spec.timeout_ms.clamp(50, 60_000);
+        let deadline = Instant::now() + Duration::from_millis(bounded_timeout_ms);
+        let mut exit_code: Option<i32> = None;
+        let mut timed_out = false;
+
+        loop {
+            let status_opt = match guard.child.as_mut() {
+                Some(c) => c
+                    .try_wait()
+                    .map_err(|e| BotFleetError::Io(format!("Failed polling node child: {e}")))?,
+                None => None,
+            };
+            if let Some(status) = status_opt {
+                exit_code = status.code();
+                guard.kill_and_reap_group();
+                break;
+            }
+            if cancel_flag.is_some_and(|f| f.load(Ordering::Acquire)) {
+                guard.kill_and_reap_group();
+                break;
+            }
+            if Instant::now() >= deadline {
+                timed_out = true;
+                guard.kill_and_reap_group();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let pgid_reaped = guard.reaped_group;
+        let drain_timeout = Duration::from_millis(READER_DRAIN_GRACE_MS);
+        let raw_stdout = stdout_rx
+            .and_then(|rx| rx.recv_timeout(drain_timeout).ok())
+            .unwrap_or_default();
+        let raw_stderr = stderr_rx
+            .and_then(|rx| rx.recv_timeout(drain_timeout).ok())
+            .unwrap_or_default();
+
+        Ok(SandboxExecutionOutput {
+            stdout: redact_secrets_from_text(&raw_stdout, &secrets),
+            stderr: redact_secrets_from_text(&raw_stderr, &secrets),
+            exit_code,
+            timed_out,
+            pgid_reaped,
+            duration_ms: start.elapsed().as_millis() as u64,
+            pid,
+            pgid,
+            prompt_sha256: String::new(),
+        })
     }
 }
 
@@ -705,5 +1021,100 @@ mod tests {
             ],
         );
         assert_eq!(redacted, "alpha [REDACTED] omega [REDACTED] tail");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn execute_node_cli_cancellable_enforces_env_clear_and_pgid_timeout_cleanup() {
+        use tempfile::tempdir;
+        let dir = tempdir().expect("tempdir");
+        let script = dir.path().join("env_check.js");
+        std::fs::write(
+            &script,
+            "console.log(JSON.stringify({superadmin: process.env.COWOK_SUPERADMIN_SECRET || 'UNSET', pathSet: Boolean(process.env.PATH)}));",
+        )
+        .expect("write js");
+        std::env::set_var("COWOK_SUPERADMIN_SECRET", "top-secret-node-leak");
+        let out = PgidProcessSupervisor::execute_node_cli_cancellable(
+            &NodeCliSandboxSpec {
+                node_binary: None,
+                script_path: script,
+                args: vec![],
+                working_dir: Some(dir.path().to_path_buf()),
+                extra_env: vec![],
+                timeout_ms: 5_000,
+                max_output_bytes: 32 * 1024,
+                redact_secrets: vec![],
+            },
+            None,
+            None,
+        )
+        .expect("node exec");
+        assert_eq!(out.exit_code, Some(0));
+        assert!(out.stdout.contains("\"superadmin\":\"UNSET\""));
+        assert!(out.stdout.contains("\"pathSet\":true"));
+
+        let slow_script = dir.path().join("hang.js");
+        std::fs::write(
+            &slow_script,
+            "setTimeout(() => console.log('never'), 30000);",
+        )
+        .expect("write hang js");
+        let timed = PgidProcessSupervisor::execute_node_cli_cancellable(
+            &NodeCliSandboxSpec {
+                node_binary: None,
+                script_path: slow_script,
+                args: vec![],
+                working_dir: Some(dir.path().to_path_buf()),
+                extra_env: vec![],
+                timeout_ms: 150,
+                max_output_bytes: 32 * 1024,
+                redact_secrets: vec![],
+            },
+            None,
+            None,
+        )
+        .expect("node timeout");
+        assert!(timed.timed_out);
+        assert!(timed.pgid_reaped);
+
+        let flag_err = PgidProcessSupervisor::execute_node_cli_cancellable(
+            &NodeCliSandboxSpec {
+                node_binary: None,
+                script_path: PathBuf::from("--eval=process.exit(1)"),
+                args: vec![],
+                working_dir: Some(dir.path().to_path_buf()),
+                extra_env: vec![],
+                timeout_ms: 1_000,
+                max_output_bytes: 8 * 1024,
+                redact_secrets: vec![],
+            },
+            None,
+            None,
+        )
+        .err()
+        .expect("leading '-' script path must be rejected");
+        assert!(matches!(flag_err, BotFleetError::InvalidPath(_)));
+
+        let symlink_script = dir.path().join("link.js");
+        std::os::unix::fs::symlink(dir.path().join("env_check.js"), &symlink_script)
+            .expect("create symlink");
+        let sym_err = PgidProcessSupervisor::execute_node_cli_cancellable(
+            &NodeCliSandboxSpec {
+                node_binary: None,
+                script_path: symlink_script,
+                args: vec![],
+                working_dir: Some(dir.path().to_path_buf()),
+                extra_env: vec![],
+                timeout_ms: 1_000,
+                max_output_bytes: 8 * 1024,
+                redact_secrets: vec![],
+            },
+            None,
+            None,
+        )
+        .err()
+        .expect("symlinked script must be rejected");
+        assert!(matches!(sym_err, BotFleetError::SymlinkViolation(_)));
     }
 }

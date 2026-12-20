@@ -29,6 +29,7 @@ import {
   type DispatchTurnOverride,
   GREETING_HOUR,
   mapDaemonStatus,
+  recallConversationMessage,
   replaceChatVaultReceipt,
   revokeChatVaultReceipt,
   SCROLL_BOTTOM_THRESHOLD_PX,
@@ -78,7 +79,19 @@ function usePrefillChatPromptListener(setInputValue: (val: string) => void) {
 
 function appendHydratedVaultMessages(
   sessionKey: string,
-  messages: Array<{ id: string; role: string; proseMarkdown: string; createdAt: number; seqNo: number; vaultReceipt?: ChatMessage["vaultReceipt"] }>,
+  messages: Array<{
+    id: string;
+    role: string;
+    proseMarkdown: string;
+    createdAt: number;
+    seqNo: number;
+    vaultReceipt?: ChatMessage["vaultReceipt"];
+    executionId?: string | null;
+    modelId?: string | null;
+    adapterId?: string | null;
+    reactTrace?: ChatMessage["reactTrace"];
+    skillTrace?: ChatMessage["skillTrace"];
+  }>,
   formatTime: (v: number) => string
 ): void {
   const mapped = messages.map((m) => ({
@@ -89,6 +102,11 @@ function appendHydratedVaultMessages(
     createdAtMs: m.createdAt,
     projectSeq: m.seqNo,
     vaultReceipt: m.vaultReceipt ?? null,
+    executionId: m.executionId ?? undefined,
+    modelId: m.modelId ?? undefined,
+    adapterId: m.adapterId ?? undefined,
+    reactTrace: m.reactTrace ?? undefined,
+    skillTrace: m.skillTrace ?? undefined,
   }));
   sharedChatStore.appendMessagesBatch(sessionKey, mapped);
 }
@@ -325,15 +343,29 @@ export function useAgentChatConversation(opts: UseAgentChatConversationOpts) {
   };
   const handleStop = () => {
     stoppedManuallyBySessionRef.current.set(sessionKey, true);
-    stopActiveConversationTurn({ abortBySessionRef, setSessionProcessing, sessionKey, t, formatTime });
+    stopActiveConversationTurn({ abortBySessionRef, setSessionProcessing, sessionKey, activeSid: opts.activeSessionId, projectId: opts.projectId, t, formatTime });
   };
+  const handleRecallMessage = (msg: ChatMessage) =>
+    recallConversationMessage({
+      message: msg,
+      sessionKey,
+      activeSid: opts.activeSessionId,
+      projectId: opts.projectId,
+      abortBySessionRef,
+      stoppedManuallyBySessionRef,
+      setSessionProcessing,
+      setInputValue,
+      setChatVaultError,
+      t,
+      formatTime,
+    });
   const setSteerInjectedHandler = useCallback((handler: ((steerIds: string[]) => void) | null) => { onSteerInjectedRef.current = handler; }, []);
   const handleForkFromMessage = (msg: ChatMessage) => forkConversationFromMessage({ projectId: opts.projectId, sourceSessionId: opts.activeSessionId, messageId: msg.id });
   const handleReplaceVaultReceipt = (receiptId: string, nextSecret: string) => replaceChatVaultReceipt({ sessionKey, receiptId, nextSecret, enterpriseLocalOnlyLock: decision.enterpriseLocalOnlyLock });
   const handleRevokeVaultReceipt = (receiptId: string) => revokeChatVaultReceipt(sessionKey, receiptId);
   usePrefillChatPromptListener(setInputValue);
 
-  return { messages, inputValue, setInputValue, showScrollBottom, messagesEndRef, handleScrollMessages, scrollToBottom, handleSend, dispatchExplicitTurn, handleStop, isProcessing, processingBySession, liveStream, stoppedManuallyRef, stoppedManuallyBySessionRef, setSteerInjectedHandler, handleSelectSdiVariant, handleForkFromMessage, handleReplaceVaultReceipt, handleRevokeVaultReceipt, ...decision, chatVaultError, setChatVaultError };
+  return { messages, inputValue, setInputValue, showScrollBottom, messagesEndRef, handleScrollMessages, scrollToBottom, handleSend, dispatchExplicitTurn, handleStop, handleRecallMessage, isProcessing, processingBySession, liveStream, stoppedManuallyRef, stoppedManuallyBySessionRef, setSteerInjectedHandler, handleSelectSdiVariant, handleForkFromMessage, handleReplaceVaultReceipt, handleRevokeVaultReceipt, ...decision, chatVaultError, setChatVaultError };
 }
 
 export function useV7NodeSubSessions(projectId?: string, activeSessionId?: string) {

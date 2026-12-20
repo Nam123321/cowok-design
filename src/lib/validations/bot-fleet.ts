@@ -4,14 +4,35 @@ import { z } from "zod";
 
 const MAX_SESSION_ID_LEN = 128;
 const MAX_NODE_ID_LEN = 128;
+const MAX_PORTAL_KEY_LEN = 64;
 const MAX_PROVIDER_ID_LEN = 64;
 const MAX_MODEL_ID_LEN = 128;
 const MAX_PROMPT_LEN = 120_000;
+const MAX_ATTACHMENT_IDS = 8;
+const MAX_STEER_TEXT_LEN = 2000;
 const MIN_TIMEOUT_MS = 500;
 const MAX_TIMEOUT_MS = 300_000;
 const DEFAULT_TIMEOUT_MS = 240_000;
 const SAFE_SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
+const SAFE_SCOPE_ID_RE = /^[A-Za-z0-9._:-]+$/;
 const SAFE_MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/;
+
+function optionalSafeScopeField(label: string, maxLen: number, pattern: RegExp) {
+  return z
+    .union([
+      z
+        .string()
+        .trim()
+        .min(1)
+        .max(maxLen)
+        .regex(pattern, `${label} contains unsupported characters`)
+        .refine((v) => !v.includes(".."), `${label} must not contain '..'`),
+      z.literal(""),
+    ])
+    .nullable()
+    .optional()
+    .transform((v) => (typeof v === "string" && v.length > 0 ? v : undefined));
+}
 
 export const BotFleetModeSchema = z.enum(["byos", "byok", "auto"]);
 export type BotFleetMode = z.infer<typeof BotFleetModeSchema>;
@@ -26,8 +47,8 @@ export const BotFleetExecuteRequestSchema = z
       .max(MAX_SESSION_ID_LEN)
       .regex(SAFE_SESSION_ID_RE, "sessionId must contain only [A-Za-z0-9._-]")
       .refine((v) => !v.includes(".."), "sessionId must not contain '..'"),
-    nodeId: z.string().trim().min(1).max(MAX_NODE_ID_LEN).optional(),
-    capsuleId: z.string().trim().min(1).max(MAX_NODE_ID_LEN).optional(),
+    nodeId: optionalSafeScopeField("nodeId", MAX_NODE_ID_LEN, SAFE_SCOPE_ID_RE),
+    capsuleId: optionalSafeScopeField("capsuleId", MAX_NODE_ID_LEN, SAFE_SCOPE_ID_RE),
     toolMode: z.enum(["auto", "none", "tools"]).optional(),
     persistHistory: z.boolean().optional(),
     mode: BotFleetModeSchema.default("auto"),
@@ -44,6 +65,8 @@ export const BotFleetExecuteRequestSchema = z
     reasoningEffort: z
       .enum(["auto", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"])
       .optional(),
+    attachmentIds: z.array(z.string().trim().min(1).max(MAX_NODE_ID_LEN)).max(MAX_ATTACHMENT_IDS).optional(),
+    portalKey: optionalSafeScopeField("portalKey", MAX_PORTAL_KEY_LEN, SAFE_SESSION_ID_RE),
     prompt: z.string().trim().min(1).max(MAX_PROMPT_LEN),
     timeoutMs: z
       .number()
@@ -137,6 +160,7 @@ export const BotFleetExecuteDataSchema = z
     reactTrace: z.array(ReactTraceStepSchema).optional(),
     previewHtml: z.string().nullable().optional(),
     uiEvents: z.array(BotFleetUiEventSchema).optional(),
+    nonVisionAttachmentWarning: z.string().nullable().optional(),
   })
   .strict();
 
@@ -220,7 +244,7 @@ export const BotFleetSteerEnqueueSchema = z
       .refine((v) => !v.includes(".."), "sessionId must not contain '..'"),
     projectId: z.union([z.string().trim().min(1).max(MAX_SESSION_ID_LEN), z.literal("")]).nullable().optional(),
     id: z.string().trim().min(1).max(MAX_SESSION_ID_LEN),
-    text: z.string().trim().min(1).max(2000),
+    text: z.string().trim().min(1).max(MAX_STEER_TEXT_LEN),
   })
   .strict();
 
@@ -241,3 +265,74 @@ export const BotFleetSteerDeleteSchema = z
   .strict();
 
 export type BotFleetSteerDelete = z.infer<typeof BotFleetSteerDeleteSchema>;
+
+export const BotFleetCancelRequestSchema = z
+  .object({
+    sessionId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_SESSION_ID_LEN)
+      .regex(SAFE_SESSION_ID_RE, "sessionId must contain only [A-Za-z0-9._-]")
+      .refine((v) => !v.includes(".."), "sessionId must not contain '..'"),
+    projectId: z.union([z.string().trim().min(1).max(MAX_SESSION_ID_LEN), z.literal("")]).nullable().optional(),
+  })
+  .strict();
+export type BotFleetCancelRequest = z.infer<typeof BotFleetCancelRequestSchema>;
+
+export const BotFleetCancelDataSchema = z
+  .object({
+    cancelled: z.boolean(),
+    sessionId: z.string().min(1),
+    executionId: z.string().nullable().optional(),
+    killedPgid: z.number().int().nullable().optional(),
+  })
+  .strict();
+export type BotFleetCancelData = z.infer<typeof BotFleetCancelDataSchema>;
+
+export const BotFleetCancelResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    data: BotFleetCancelDataSchema,
+    requestId: z.string().min(1),
+  })
+  .strict();
+export type BotFleetCancelResponse = z.infer<typeof BotFleetCancelResponseSchema>;
+
+export const HarnessSessionMetricsV2Schema = z
+  .object({
+    sessionId: z.string().min(1),
+    telemetrySchemaVersion: z.number().int().min(1),
+    telemetrySource: z.string().min(1),
+    activeBranchEpoch: z.number().int().min(1),
+    activeTurns: z.number().int().min(0),
+    supersededTurns: z.number().int().min(0),
+    totalTurns: z.number().int().min(0),
+    driftTurns: z.number().int().min(0),
+    driftSteps: z.number().int().min(0),
+    gropingCount: z.number().int().min(0),
+    recallCount: z.number().int().min(0),
+    stallBreakerCount: z.number().int().min(0),
+    qcRetryCount: z.number().int().min(0),
+    userCorrectionTurns: z.number().int().min(0),
+    providerInputTokens: z.number().int().min(0),
+    providerOutputTokens: z.number().int().min(0),
+    providerCacheReadTokens: z.number().int().min(0),
+    providerCacheCreationTokens: z.number().int().min(0),
+    cacheHitRatioBp: z.number().int().min(0),
+    cacheHitRatio: z.number().min(0),
+    adapterKind: z.string(),
+    modelFamily: z.string(),
+    updatedAt: z.number().int().min(0),
+  })
+  .strict();
+export type HarnessSessionMetricsV2 = z.infer<typeof HarnessSessionMetricsV2Schema>;
+
+export const HarnessSessionMetricsResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    data: HarnessSessionMetricsV2Schema,
+    requestId: z.string().min(1),
+  })
+  .strict();
+export type HarnessSessionMetricsResponse = z.infer<typeof HarnessSessionMetricsResponseSchema>;

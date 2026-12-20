@@ -71,15 +71,23 @@ const POPOVER_SURFACE_STYLE: React.CSSProperties = {
   gap: "2px",
 };
 
+function buildExtensionsHref(projectId?: string, activeSessionId?: string): string {
+  const params = new URLSearchParams({ tab: "extensions", sub: "plugins" });
+  if (projectId) params.set("projectId", projectId);
+  if (activeSessionId) params.set("sessionId", activeSessionId);
+  return `/settings?${params.toString()}`;
+}
+
 const SidebarTopActions: React.FC<{
   projectId?: string;
+  activeSessionId?: string;
   onOpenNewConversationModal: () => void;
   onToggleCollapse?: () => void;
   onOpenSettings: (tab?: LegacySettingsTabId) => void;
-}> = ({ projectId, onOpenNewConversationModal, onToggleCollapse, onOpenSettings }) => {
+}> = ({ projectId, activeSessionId, onOpenNewConversationModal, onToggleCollapse, onOpenSettings }) => {
   const { t } = useTranslation();
   const collapseLabel = t("workbench.collapseSidebar", "Thu gọn thanh bên");
-  const pluginsHref = projectId ? `/plugins?projectId=${encodeURIComponent(projectId)}` : "/plugins";
+  const extensionsHref = buildExtensionsHref(projectId, activeSessionId);
 
   return (
     <>
@@ -99,10 +107,17 @@ const SidebarTopActions: React.FC<{
           <BrandIcon name="clock" size={13} color="var(--text-muted)" />
           <span>{t("workbench.automations", "Automations")}</span>
         </button>
-        <a href={pluginsHref} data-testid="sidebar-customizations-btn" title={t("plugins.centerTitle", "Skills, Plugins & Lesson Library")} style={{ display: "flex", alignItems: "center", gap: "8px", padding: "5px 8px", fontSize: "12px", color: "var(--text-secondary)", borderRadius: "var(--radius-xs)", cursor: "pointer", textDecoration: "none" }}>
+        <button
+          type="button"
+          data-testid="sidebar-customizations-btn"
+          onClick={() => onOpenSettings("plugins")}
+          title={t("plugins.centerTitle", "Skills, Plugins & Lesson Library")}
+          data-href={extensionsHref}
+          style={{ width: "100%", display: "flex", alignItems: "center", gap: "8px", padding: "5px 8px", fontSize: "12px", color: "var(--text-secondary)", borderRadius: "var(--radius-xs)", cursor: "pointer", border: "none", background: "transparent", textAlign: "left" }}
+        >
           <BrandIcon name="customizations" size={13} color="var(--text-muted)" />
           <span>{t("workbench.customizations", "Customizations")}</span>
-        </a>
+        </button>
       </div>
     </>
   );
@@ -342,7 +357,7 @@ export const MainSidebar: React.FC<MainSidebarProps> = (p) => {
 
   return (
     <aside className="workbench-main-sidebar" aria-label={t("workbench.sidebarAria", "Cây thư mục dự án và phiên hội thoại")} style={{ width: "240px", height: "100%", minHeight: 0, display: "flex", flexDirection: "column", backgroundColor: "var(--bg-workspace)", borderRight: "1px solid var(--border-subtle)", boxSizing: "border-box", flexShrink: 0, overflow: "hidden", fontFamily: "var(--font-sans)", position: "relative" }}>
-      <SidebarTopActions projectId={p.projectId} onOpenNewConversationModal={p.onOpenNewConversationModal} onToggleCollapse={p.onToggleCollapse} onOpenSettings={p.onOpenSettings} />
+      <SidebarTopActions projectId={p.projectId} activeSessionId={p.activeSessionId} onOpenNewConversationModal={p.onOpenNewConversationModal} onToggleCollapse={p.onToggleCollapse} onOpenSettings={p.onOpenSettings} />
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "8px 6px" }}>
         <SidebarArchivedFilterBanner archivedOnly={archivedOnly} onReset={() => setArchivedOnly(false)} />
         {pinned.length > 0 && (

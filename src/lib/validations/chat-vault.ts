@@ -138,3 +138,23 @@ export const RevokeVaultReceiptResponseSchema = z.object({
   status: z.literal("REVOKED"),
 });
 export type RevokeVaultReceiptResponse = z.infer<typeof RevokeVaultReceiptResponseSchema>;
+
+export const RewindChatSessionRequestSchema = z
+  .object({
+    targetMessageId: z.string().trim().min(1).max(MAX_IDEMPOTENCY_KEY_LEN).optional(),
+    targetSeqNo: z.number().int().positive().optional(),
+  })
+  .strict();
+export type RewindChatSessionRequest = z.infer<typeof RewindChatSessionRequestSchema>;
+
+export const RewindChatSessionResponseSchema = z
+  .object({
+    sessionId: z.string().min(1),
+    projectId: z.string().min(1),
+    activeBranchEpoch: z.number().int().min(1),
+    deletedMessageCount: z.number().int().min(0),
+    supersededTurnCount: z.number().int().min(0),
+    recalledPrompt: z.string(),
+  })
+  .strict();
+export type RewindChatSessionResponse = z.infer<typeof RewindChatSessionResponseSchema>;

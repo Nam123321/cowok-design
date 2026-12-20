@@ -42,6 +42,7 @@ pub mod fleet_swarm;
 pub mod flow_synthesize;
 pub mod fs_jail;
 pub mod github_ide_integrations;
+pub mod harness_telemetry;
 pub mod learn_studio_corrections;
 pub mod legacy_proposals;
 pub mod legacy_router;
@@ -114,6 +115,7 @@ pub struct DaemonAppState {
     pub auth: Arc<DaemonAuthState>,
     pub ram_vault: crate::vault::RamVaultStore,
     pub active_workers: execution_reaper::ActiveWorkerRegistry,
+    pub active_bot_fleet_runs: bot_fleet_stream::ActiveBotFleetRunRegistry,
     pub sse_tx: tokio::sync::broadcast::Sender<String>,
     pub cas_sha_locks:
         Arc<tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
@@ -142,6 +144,7 @@ impl DaemonAppState {
             auth,
             ram_vault: crate::vault::RamVaultStore::default(),
             active_workers: execution_reaper::ActiveWorkerRegistry::new(),
+            active_bot_fleet_runs: bot_fleet_stream::ActiveBotFleetRunRegistry::new(),
             sse_tx,
             cas_sha_locks: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             byos_active_inferences: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -170,6 +173,7 @@ impl DaemonAppState {
             auth,
             ram_vault: crate::vault::RamVaultStore::default(),
             active_workers: execution_reaper::ActiveWorkerRegistry::new(),
+            active_bot_fleet_runs: bot_fleet_stream::ActiveBotFleetRunRegistry::new(),
             sse_tx,
             cas_sha_locks: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             byos_active_inferences: Arc::new(std::sync::atomic::AtomicUsize::new(0)),

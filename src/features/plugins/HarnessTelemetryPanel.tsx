@@ -2,8 +2,10 @@
 // @implements AC-04, AC-05 (Local Harness Observability UI & Opt-In Sanitized Ticket Preview Drawer)
 import React from "react";
 import { BrandIcon } from "../../components/ui/BrandIcon";
+import { MetricInfoPopover } from "../../components/ui/MetricInfoPopover";
 import { useFormatter } from "../../hooks/useFormatter";
 import { useTranslation } from "../../hooks/useTranslation";
+import { resolveMetricGuide } from "./metric-guides";
 import type {
   HarnessMetricsBreakdownRow,
   HarnessMetricsData,
@@ -33,8 +35,8 @@ export interface HarnessTelemetryPanelProps {
 
 const METRIC_STRIP_STYLE: React.CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-  gap: "8px",
+  gridTemplateColumns: "repeat(auto-fit, minmax(215px, 1fr))",
+  gap: "10px",
 };
 
 const METRIC_CARD_STYLE: React.CSSProperties = {
@@ -135,7 +137,10 @@ const TelemetryMetricStrip: React.FC<{ summary: HarnessMetricsSummary }> = ({ su
       <div data-pattern="MetricLine-5.10" data-testid="harness-metric-line" style={METRIC_STRIP_STYLE}>
         {items.map((item) => (
           <div key={item.id} data-testid={`harness-metric-${item.id}`} style={METRIC_CARD_STYLE}>
-            <span className="plugin-eco-meta">{item.label}</span>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+              <span className="plugin-eco-meta">{item.label}</span>
+              <MetricInfoPopover metricId={item.id} label={item.label} guide={resolveMetricGuide(item.id, t)} />
+            </div>
             <span style={{ ...METRIC_VALUE_STYLE, color: item.accent }}>{item.value}</span>
           </div>
         ))}

@@ -3,10 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   DEFAULT_PERFORMANCE_PREFS,
-  normalizeSettingsTab,
   type LegacySettingsTabId,
   type PerformancePrefs,
-  type SettingsTabId,
   type UiDensity,
   type UpdateChannel,
   type VerifiedLicenseSummary,
@@ -42,13 +40,13 @@ function useDocumentThemeAndDensityEffect(
 
 function useSettingsModalState() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [settingsActiveTab, setSettingsActiveTabState] = useState<SettingsTabId>("general");
+  const [settingsActiveTab, setSettingsActiveTabState] = useState<LegacySettingsTabId>("general");
 
   const setSettingsActiveTab = useCallback((tab: LegacySettingsTabId) => {
-    setSettingsActiveTabState(normalizeSettingsTab(tab));
+    setSettingsActiveTabState(tab);
   }, []);
   const openSettings = useCallback((tab: LegacySettingsTabId = "general") => {
-    setSettingsActiveTabState(normalizeSettingsTab(tab));
+    setSettingsActiveTabState(tab);
     setIsSettingsOpen(true);
   }, []);
 

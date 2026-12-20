@@ -163,3 +163,99 @@ export type SanitizedTicketPreviewData = z.infer<typeof SanitizedTicketPreviewDa
 export type SanitizedTicketPreviewResponse = z.infer<typeof SanitizedTicketPreviewResponseSchema>;
 export type SanitizedTicketSubmitRequest = z.input<typeof SanitizedTicketSubmitRequestSchema>;
 export type SanitizedTicketSubmitResponse = z.infer<typeof SanitizedTicketSubmitResponseSchema>;
+
+// @story 18.4 (Tenant Advanced KV-Cache HUD, Cache-Miss Inspector & Counterfactual USD FinOps)
+export const TelemetrySourceEnum = z.enum([
+  "provider_actual",
+  "unmeasured_cli",
+  "estimated",
+  "mixed",
+]);
+
+export const SessionMetricsDataSchema = z.object({
+  sessionId: z.string(),
+  projectId: z.string().nullable(),
+  telemetrySchemaVersion: z.number().int(),
+  telemetrySource: TelemetrySourceEnum,
+  activeBranchEpoch: z.number().int().min(0),
+  activeTurns: z.number().int().min(0),
+  supersededTurns: z.number().int().min(0),
+  cacheHitRatio: z.number().nullable(),
+  cachedInputTokens: z.number().int().min(0),
+  uncachedInputTokens: z.number().int().min(0),
+  outputTokens: z.number().int().min(0),
+  providerActualTurns: z.number().int().min(0),
+  unmeasuredCliTurns: z.number().int().min(0),
+  walWriteP95Ms: z.number().min(0),
+  retentionCount: z.number().int().min(0),
+  retentionLimit: z.number().int().min(0),
+});
+
+export const SessionMetricsResponseSchema = z.object({
+  ok: z.literal(true),
+  data: SessionMetricsDataSchema,
+  requestId: z.string().optional(),
+});
+
+export const CacheMissCauseEnum = z.enum([
+  "model_switch_missing_opaque_blocks",
+  "zone2_turn_overflow",
+  "compaction_boundary",
+  "prefix_drift",
+  "recall_rewind_epoch",
+  "foreign_adapter_interleave",
+]);
+
+export const CacheMissSeverityEnum = z.enum(["high", "medium", "low"]);
+
+export const CacheMissEventSchema = z.object({
+  id: z.string(),
+  turnSeqNo: z.number().int().min(0),
+  cause: CacheMissCauseEnum,
+  severity: CacheMissSeverityEnum,
+  detail: z.string(),
+  lostCachedTokens: z.number().int().min(0),
+  occurredAtMs: z.number().int().min(0),
+});
+
+export const CacheMissInspectorDataSchema = z.object({
+  sessionId: z.string(),
+  totalMissEvents: z.number().int().min(0),
+  events: z.array(CacheMissEventSchema),
+});
+
+export const CacheMissInspectorResponseSchema = z.object({
+  ok: z.literal(true),
+  data: CacheMissInspectorDataSchema,
+  requestId: z.string().optional(),
+});
+
+export const FinopsCounterfactualDataSchema = z.object({
+  sessionId: z.string().nullable(),
+  providerActualTurns: z.number().int().min(0),
+  unmeasuredCliTurnsExcluded: z.number().int().min(0),
+  actualBilledInputUsd: z.number().min(0),
+  uncachedBaselineInputUsd: z.number().min(0),
+  estimatedSavingsUsd: z.number(),
+  costReductionPct: z.number(),
+  cachedInputTokens: z.number().int().min(0),
+  uncachedInputTokens: z.number().int().min(0),
+  sourceNote: z.string(),
+});
+
+export const FinopsCounterfactualResponseSchema = z.object({
+  ok: z.literal(true),
+  data: FinopsCounterfactualDataSchema,
+  requestId: z.string().optional(),
+});
+
+export type TelemetrySource = z.infer<typeof TelemetrySourceEnum>;
+export type SessionMetricsData = z.infer<typeof SessionMetricsDataSchema>;
+export type SessionMetricsResponse = z.infer<typeof SessionMetricsResponseSchema>;
+export type CacheMissCause = z.infer<typeof CacheMissCauseEnum>;
+export type CacheMissSeverity = z.infer<typeof CacheMissSeverityEnum>;
+export type CacheMissEvent = z.infer<typeof CacheMissEventSchema>;
+export type CacheMissInspectorData = z.infer<typeof CacheMissInspectorDataSchema>;
+export type CacheMissInspectorResponse = z.infer<typeof CacheMissInspectorResponseSchema>;
+export type FinopsCounterfactualData = z.infer<typeof FinopsCounterfactualDataSchema>;
+export type FinopsCounterfactualResponse = z.infer<typeof FinopsCounterfactualResponseSchema>;

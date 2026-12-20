@@ -506,6 +506,36 @@ pub fn v54_migration_checksum() -> String {
     static CACHE: OnceLock<String> = OnceLock::new();
     cached_migration_sha256(&CACHE, V54_MIGRATION_SQL)
 }
+
+pub const V55_MIGRATION_VERSION: i64 = 55;
+pub const V55_MIGRATION_SQL: &str =
+    include_str!("../migrations/V55__epic18_causal_turn_ledger_and_truthful_telemetry.sql");
+pub const V55_MIGRATION_NAME: &str = "V55__epic18_causal_turn_ledger_and_truthful_telemetry.sql";
+
+pub fn v55_migration_checksum() -> String {
+    static CACHE: OnceLock<String> = OnceLock::new();
+    cached_migration_sha256(&CACHE, V55_MIGRATION_SQL)
+}
+
+pub const V56_MIGRATION_VERSION: i64 = 56;
+pub const V56_MIGRATION_SQL: &str =
+    include_str!("../migrations/V56__epic18_wave2_switch_adapter_and_session_isolation.sql");
+pub const V56_MIGRATION_NAME: &str = "V56__epic18_wave2_switch_adapter_and_session_isolation.sql";
+
+pub fn v56_migration_checksum() -> String {
+    static CACHE: OnceLock<String> = OnceLock::new();
+    cached_migration_sha256(&CACHE, V56_MIGRATION_SQL)
+}
+
+pub const V57_MIGRATION_VERSION: i64 = 57;
+pub const V57_MIGRATION_SQL: &str =
+    include_str!("../migrations/V57__epic18_wave3_byos_threads_and_fts5_rag.sql");
+pub const V57_MIGRATION_NAME: &str = "V57__epic18_wave3_byos_threads_and_fts5_rag.sql";
+
+pub fn v57_migration_checksum() -> String {
+    static CACHE: OnceLock<String> = OnceLock::new();
+    cached_migration_sha256(&CACHE, V57_MIGRATION_SQL)
+}
 /// Configuration for the embedded SQLite WAL connection pool.
 #[derive(Debug, Clone)]
 pub struct SqliteWalConfig {
@@ -679,6 +709,23 @@ impl Drop for PooledSqliteConnection {
             return;
         };
         if !conn.is_autocommit() {
+            return;
+        }
+        if conn
+            .execute_batch(
+                "PRAGMA journal_mode = WAL;
+                 PRAGMA synchronous = NORMAL;
+                 PRAGMA foreign_keys = ON;",
+            )
+            .is_err()
+        {
+            return;
+        }
+        let is_wal = conn
+            .query_row("PRAGMA journal_mode;", [], |r| r.get::<_, String>(0))
+            .map(|m| m.eq_ignore_ascii_case("wal"))
+            .unwrap_or(false);
+        if !is_wal {
             return;
         }
         let _ = conn.busy_timeout(Duration::from_millis(u64::from(
@@ -882,6 +929,9 @@ impl SqlitePool {
             Self::apply_v52_migration_if_needed(&mut conn, &config.db_path)?;
             Self::apply_v53_migration_if_needed(&mut conn, &config.db_path)?;
             Self::apply_v54_migration_if_needed(&mut conn, &config.db_path)?;
+            Self::apply_v55_migration_if_needed(&mut conn, &config.db_path)?;
+            Self::apply_v56_migration_if_needed(&mut conn, &config.db_path)?;
+            Self::apply_v57_migration_if_needed(&mut conn, &config.db_path)?;
         }
         harden_sqlite_files(&config.db_path)?;
 
@@ -1780,6 +1830,12 @@ impl SqlitePool {
             .map_err(|e| map_sqlite_error(e, "genesis_v53"))?;
         tx.execute_batch(V54_MIGRATION_SQL)
             .map_err(|e| map_sqlite_error(e, "genesis_v54"))?;
+        tx.execute_batch(V55_MIGRATION_SQL)
+            .map_err(|e| map_sqlite_error(e, "genesis_v55"))?;
+        tx.execute_batch(V56_MIGRATION_SQL)
+            .map_err(|e| map_sqlite_error(e, "genesis_v56"))?;
+        tx.execute_batch(V57_MIGRATION_SQL)
+            .map_err(|e| map_sqlite_error(e, "genesis_v57"))?;
 
         let now = Utc::now().timestamp_millis();
         for (version, name, sha) in [
@@ -1918,6 +1974,21 @@ impl SqlitePool {
                 V54_MIGRATION_VERSION,
                 V54_MIGRATION_NAME,
                 v54_migration_checksum(),
+            ),
+            (
+                V55_MIGRATION_VERSION,
+                V55_MIGRATION_NAME,
+                v55_migration_checksum(),
+            ),
+            (
+                V56_MIGRATION_VERSION,
+                V56_MIGRATION_NAME,
+                v56_migration_checksum(),
+            ),
+            (
+                V57_MIGRATION_VERSION,
+                V57_MIGRATION_NAME,
+                v57_migration_checksum(),
             ),
         ] {
             tx.execute(
@@ -4651,6 +4722,138 @@ impl SqlitePool {
         Ok(())
     }
 
+    fn apply_v55_migration_if_needed(
+        conn: &mut Connection,
+        _db_path: &Path,
+    ) -> Result<(), HarnessError> {
+        let expected_sha = v55_migration_checksum();
+        let recorded_sha: Option<String> = conn
+            .query_row(
+                "SELECT checksum_sha256 FROM schema_migrations WHERE version = ?1",
+                params![V55_MIGRATION_VERSION],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| map_sqlite_error(e, "V55"))?;
+        if let Some(actual_sha) = recorded_sha {
+            if actual_sha != expected_sha {
+                return Err(HarnessError::ValidationFailed {
+                    reason: format!(
+                        "MIGRATION_CHECKSUM_MISMATCH [V55]: expected {expected_sha}, found {actual_sha}"
+                    ),
+                });
+            }
+            return Ok(());
+        }
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| map_sqlite_error(e, "begin_immediate_v55"))?;
+        tx.execute_batch(V55_MIGRATION_SQL)
+            .map_err(|e| map_sqlite_error(e, "execute_v55_sql"))?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, checksum_sha256, applied_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                V55_MIGRATION_VERSION,
+                V55_MIGRATION_NAME,
+                expected_sha,
+                Utc::now().timestamp_millis()
+            ],
+        )
+        .map_err(|e| map_sqlite_error(e, "insert_v55_schema_migration"))?;
+        tx.commit()
+            .map_err(|e| map_sqlite_error(e, "commit_v55_migration"))?;
+        Ok(())
+    }
+
+    fn apply_v56_migration_if_needed(
+        conn: &mut Connection,
+        _db_path: &Path,
+    ) -> Result<(), HarnessError> {
+        let expected_sha = v56_migration_checksum();
+        let recorded_sha: Option<String> = conn
+            .query_row(
+                "SELECT checksum_sha256 FROM schema_migrations WHERE version = ?1",
+                params![V56_MIGRATION_VERSION],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| map_sqlite_error(e, "V56"))?;
+        if let Some(actual_sha) = recorded_sha {
+            if actual_sha != expected_sha {
+                return Err(HarnessError::ValidationFailed {
+                    reason: format!(
+                        "MIGRATION_CHECKSUM_MISMATCH [V56]: expected {expected_sha}, found {actual_sha}"
+                    ),
+                });
+            }
+            return Ok(());
+        }
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| map_sqlite_error(e, "begin_immediate_v56"))?;
+        tx.execute_batch(V56_MIGRATION_SQL)
+            .map_err(|e| map_sqlite_error(e, "execute_v56_sql"))?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, checksum_sha256, applied_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                V56_MIGRATION_VERSION,
+                V56_MIGRATION_NAME,
+                expected_sha,
+                Utc::now().timestamp_millis()
+            ],
+        )
+        .map_err(|e| map_sqlite_error(e, "insert_v56_schema_migration"))?;
+        tx.commit()
+            .map_err(|e| map_sqlite_error(e, "commit_v56_migration"))?;
+        Ok(())
+    }
+
+    fn apply_v57_migration_if_needed(
+        conn: &mut Connection,
+        _db_path: &Path,
+    ) -> Result<(), HarnessError> {
+        let expected_sha = v57_migration_checksum();
+        let recorded_sha: Option<String> = conn
+            .query_row(
+                "SELECT checksum_sha256 FROM schema_migrations WHERE version = ?1",
+                params![V57_MIGRATION_VERSION],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| map_sqlite_error(e, "V57"))?;
+        if let Some(actual_sha) = recorded_sha {
+            if actual_sha != expected_sha {
+                return Err(HarnessError::ValidationFailed {
+                    reason: format!(
+                        "MIGRATION_CHECKSUM_MISMATCH [V57]: expected {expected_sha}, found {actual_sha}"
+                    ),
+                });
+            }
+            return Ok(());
+        }
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| map_sqlite_error(e, "begin_immediate_v57"))?;
+        tx.execute_batch(V57_MIGRATION_SQL)
+            .map_err(|e| map_sqlite_error(e, "execute_v57_sql"))?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, checksum_sha256, applied_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                V57_MIGRATION_VERSION,
+                V57_MIGRATION_NAME,
+                expected_sha,
+                Utc::now().timestamp_millis()
+            ],
+        )
+        .map_err(|e| map_sqlite_error(e, "insert_v57_schema_migration"))?;
+        tx.commit()
+            .map_err(|e| map_sqlite_error(e, "commit_v57_migration"))?;
+        Ok(())
+    }
+
     fn compute_screen_artifacts_digest(conn: &Connection) -> Result<(usize, String), HarnessError> {
         let mut stmt = conn
             .prepare(
@@ -4897,5 +5100,49 @@ mod pool_reuse_tests {
             assert!(!conn.is_autocommit());
         }
         assert_eq!(pool.idle_connection_count(), 0);
+    }
+
+    #[test]
+    fn foreign_keys_off_does_not_leak_across_pooled_reuse() {
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join("pool-fk-test.sqlite3");
+        let pool = SqlitePool::open_wal(SqliteWalConfig::new(&db_path, dir.path())).expect("open");
+
+        {
+            let conn = pool.connection().expect("conn1");
+            conn.execute_batch("PRAGMA foreign_keys = OFF; PRAGMA synchronous = OFF;")
+                .expect("disable pragmas");
+            let fk: i64 = conn
+                .query_row("PRAGMA foreign_keys;", [], |r| r.get(0))
+                .expect("fk1");
+            assert_eq!(fk, 0);
+            let sync_mode: i64 = conn
+                .query_row("PRAGMA synchronous;", [], |r| r.get(0))
+                .expect("sync1");
+            assert_eq!(sync_mode, 0);
+        }
+        assert_eq!(pool.idle_connection_count(), 1);
+
+        {
+            let conn2 = pool.connection().expect("conn2");
+            let fk2: i64 = conn2
+                .query_row("PRAGMA foreign_keys;", [], |r| r.get(0))
+                .expect("fk2");
+            assert_eq!(
+                fk2, 1,
+                "pooled connection must restore PRAGMA foreign_keys = ON on return"
+            );
+            let sync2: i64 = conn2
+                .query_row("PRAGMA synchronous;", [], |r| r.get(0))
+                .expect("sync2");
+            assert_eq!(
+                sync2, 1,
+                "pooled connection must restore PRAGMA synchronous = NORMAL on return"
+            );
+            let jmode: String = conn2
+                .query_row("PRAGMA journal_mode;", [], |r| r.get(0))
+                .expect("jmode");
+            assert_eq!(jmode.to_ascii_lowercase(), "wal");
+        }
     }
 }

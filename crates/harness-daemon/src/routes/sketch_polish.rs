@@ -87,7 +87,7 @@ struct HttpClarifyRequest {
 }
 
 fn default_portal_id() -> String {
-    "SalesApp".to_string()
+    "studio-workspace".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -126,6 +126,8 @@ struct HttpSurgicalPatchRequest {
     portal_id: String,
     #[serde(default)]
     portal_key: Option<String>,
+    #[serde(default)]
+    session_id: Option<String>,
     #[serde(default)]
     confirm_locked_rule_override: bool,
 }
@@ -847,7 +849,7 @@ pub async fn handle_sdi_clarify(
             request_id,
         );
     }
-    if !is_valid_ssot_portal(&req.portal_id) {
+    if req.portal_id != "studio-workspace" && !is_valid_ssot_portal(&req.portal_id) {
         return error_response(
             StatusCode::UNPROCESSABLE_ENTITY,
             "INVALID_REQUEST",
@@ -867,6 +869,30 @@ pub async fn handle_sdi_clarify(
     ) {
         Ok(t) => t,
         Err(resp) => return resp,
+    };
+
+    let effective_portal_id = if req.portal_id == "studio-workspace" {
+        state
+            .registry
+            .pool()
+            .connection()
+            .map(|c| {
+                super::cognitive_studio::resolve_active_ssot_portal(
+                    &c,
+                    &tenant_id,
+                    &req.project_id,
+                    &req.portal_id,
+                )
+            })
+            .unwrap_or_else(|_| {
+                spec_registry::locks::ALLOWED_SSOT_PORTALS
+                    .get(1)
+                    .copied()
+                    .unwrap_or("TenantAdmin")
+                    .to_string()
+            })
+    } else {
+        req.portal_id.clone()
     };
 
     let directions = build_live_directions(&locale);
@@ -889,7 +915,7 @@ pub async fn handle_sdi_clarify(
     let routed = CachePreservingSkillRouter::route(&SkillRouteCommand {
         project_id: req.project_id.clone(),
         intent_summary: goal_prompt.to_string(),
-        portal_id: req.portal_id.clone(),
+        portal_id: effective_portal_id,
         requested_slugs: Some(vec![
             "sketch-monochrome".to_string(),
             "impeccable-polish".to_string(),
@@ -1227,6 +1253,7 @@ fn resolve_canonical_patch_screen_id(
     tenant_id: &str,
     project_id: &str,
     portal_key: Option<&str>,
+    session_id: Option<&str>,
     raw_screen_id: &str,
 ) -> String {
     let norm_pk = resolve_patch_portal_key(portal_key);
@@ -1242,8 +1269,9 @@ fn resolve_canonical_patch_screen_id(
             .query_row(
                 "SELECT 1 FROM screen_artifact_patches
                  WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
+                   AND (session_id IS NULL OR (?4 IS NOT NULL AND session_id = ?4))
                  LIMIT 1",
-                params![tenant_id, project_id, cand],
+                params![tenant_id, project_id, cand, session_id],
                 |_| Ok(()),
             )
             .optional()
@@ -1375,6 +1403,10 @@ pub async fn handle_get_sketch_patch_history(
     let project_id = qp.get("projectId").cloned().unwrap_or_default();
     let screen_id = qp.get("screenId").cloned().unwrap_or_default();
     let portal_key = qp.get("portalKey").cloned();
+    let session_id = qp
+        .get("sessionId")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     if screen_id.trim().is_empty() || screen_id.len() > MAX_SCREEN_ID_LEN {
         return error_response(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -1420,7 +1452,8 @@ pub async fn handle_get_sketch_patch_history(
                     apply_tier, reconciled_ff_ids, payload_json, html_snapshot, locked_rule_json, created_at
              FROM screen_artifact_patches
              WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
-             ORDER BY ast_revision DESC
+               AND (session_id IS NULL OR (?4 IS NOT NULL AND session_id = ?4))
+             ORDER BY CASE WHEN ?4 IS NOT NULL AND session_id = ?4 THEN 0 ELSE 1 END, ast_revision DESC
              LIMIT 200",
         ) {
             Ok(s) => s,
@@ -1436,34 +1469,35 @@ pub async fn handle_get_sketch_patch_history(
             }
         };
 
-        let fetched = match stmt.query_map(params![tenant_id, project_id, cand_id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, String>(5)?,
-                r.get::<_, String>(6)?,
-                r.get::<_, i64>(7)?,
-                r.get::<_, String>(8)?,
-                r.get::<_, String>(9)?,
-                r.get::<_, Option<String>>(10)?,
-                r.get::<_, i64>(11)?,
-            ))
-        }) {
-            Ok(iter) => iter.filter_map(Result::ok).collect::<Vec<_>>(),
-            Err(e) => {
-                return error_response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "STORAGE_ERROR",
-                    &format!("Failed to read screen patches: {e}"),
-                    None,
-                    None,
-                    request_id,
-                );
-            }
-        };
+        let fetched =
+            match stmt.query_map(params![tenant_id, project_id, cand_id, session_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, String>(9)?,
+                    r.get::<_, Option<String>>(10)?,
+                    r.get::<_, i64>(11)?,
+                ))
+            }) {
+                Ok(iter) => iter.filter_map(Result::ok).collect::<Vec<_>>(),
+                Err(e) => {
+                    return error_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "STORAGE_ERROR",
+                        &format!("Failed to read screen patches: {e}"),
+                        None,
+                        None,
+                        request_id,
+                    );
+                }
+            };
         if !fetched.is_empty() {
             rows = fetched;
             break;
@@ -1481,10 +1515,11 @@ pub async fn handle_get_sketch_patch_history(
              FROM screen_artifact_patches
              WHERE tenant_id = ?1 AND project_id = ?2 AND instr(screen_id, '::') = 0
                AND length(trim(html_snapshot)) > 0
-             ORDER BY created_at DESC, ast_revision DESC
+               AND (session_id IS NULL OR (?3 IS NOT NULL AND session_id = ?3))
+             ORDER BY CASE WHEN ?3 IS NOT NULL AND session_id = ?3 THEN 0 ELSE 1 END, created_at DESC, ast_revision DESC
              LIMIT 1",
         ) {
-            if let Ok(iter) = stmt.query_map(params![tenant_id, project_id], |r| {
+            if let Ok(iter) = stmt.query_map(params![tenant_id, project_id, session_id], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, i64>(1)?,
@@ -1629,7 +1664,7 @@ pub async fn handle_apply_sketch_patch(
             request_id,
         );
     }
-    if !is_valid_ssot_portal(&req.portal_id) {
+    if req.portal_id != "studio-workspace" && !is_valid_ssot_portal(&req.portal_id) {
         return error_response(
             StatusCode::UNPROCESSABLE_ENTITY,
             "INVALID_REQUEST",
@@ -1689,12 +1724,27 @@ pub async fn handle_apply_sketch_patch(
 
     let screen_id_owned = screen_id.to_string();
     let req_portal_key = req.portal_key.clone();
+    let req_session_id = req
+        .session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            headers
+                .get("x-cowok-session-id")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        });
     let receipt = match actor.try_enqueue_immediate(move |tx| {
         let effective_screen_id = resolve_canonical_patch_screen_id(
             tx,
             &tenant_id,
             &req.project_id,
             req_portal_key.as_deref(),
+            req_session_id.as_deref(),
             screen_id_owned.as_str(),
         );
         let screen_id = effective_screen_id.as_str();
@@ -1703,13 +1753,24 @@ pub async fn handle_apply_sketch_patch(
                 "SELECT ast_revision, result_artifact_sha, html_snapshot
                  FROM screen_artifact_patches
                  WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
-                 ORDER BY ast_revision DESC
+                   AND (session_id IS NULL OR (?4 IS NOT NULL AND session_id = ?4))
+                 ORDER BY CASE WHEN ?4 IS NOT NULL AND session_id = ?4 THEN 0 ELSE 1 END, ast_revision DESC
                  LIMIT 1",
-                params![tenant_id, req.project_id, screen_id],
+                params![tenant_id, req.project_id, screen_id, req_session_id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()
             .unwrap_or(None);
+
+        let global_max_rev: i64 = tx
+            .query_row(
+                "SELECT COALESCE(MAX(ast_revision), 0)
+                 FROM screen_artifact_patches
+                 WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3",
+                params![tenant_id, req.project_id, screen_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
 
         let current_rev = latest.as_ref().map(|r| r.0).unwrap_or(0);
         if let Some((rev, ref latest_sha, _)) = latest {
@@ -1809,12 +1870,18 @@ pub async fn handle_apply_sketch_patch(
             };
 
         let now_ms = Utc::now().timestamp_millis();
+        let effective_portal_id = super::cognitive_studio::resolve_active_ssot_portal(
+            tx,
+            &tenant_id,
+            &req.project_id,
+            &req.portal_id,
+        );
         let locked_rule_receipt = match check_active_locked_slot(
             tx,
             &LockedSlotCheckInput {
                 tenant_id: &tenant_id,
                 project_id: &req.project_id,
-                portal_id: &req.portal_id,
+                portal_id: &effective_portal_id,
                 ff_id: &req.ff_id,
                 op_kind: &req.op_kind,
                 now_ms,
@@ -1886,6 +1953,7 @@ pub async fn handle_apply_sketch_patch(
                 tx,
                 &tenant_id,
                 &req.project_id,
+                req_session_id.as_deref(),
                 screen_id,
                 current_rev,
                 &working_html,
@@ -1943,7 +2011,7 @@ pub async fn handle_apply_sketch_patch(
             }
         };
 
-        let next_rev = current_rev + 1;
+        let next_rev = global_max_rev.max(current_rev) + 1;
         let patch_id = Uuid::new_v4().to_string();
         let payload_serialized =
             serde_json::to_string(&persisted_payload).unwrap_or_else(|_| "{}".to_string());
@@ -1953,14 +2021,15 @@ pub async fn handle_apply_sketch_patch(
 
         if let Err(e) = tx.execute(
             "INSERT INTO screen_artifact_patches (
-                id, tenant_id, project_id, screen_id, ast_revision, base_artifact_sha,
+                id, tenant_id, project_id, session_id, screen_id, ast_revision, base_artifact_sha,
                 result_artifact_sha, ff_id, op_kind, apply_tier, reconciled_ff_ids,
                 payload_json, html_snapshot, locked_rule_json, created_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 patch_id,
                 tenant_id,
                 req.project_id,
+                req_session_id,
                 screen_id,
                 next_rev,
                 req.base_artifact_sha256,
@@ -2111,6 +2180,7 @@ fn resolve_monotonic_undo_snapshot(
     tx: &rusqlite::Transaction<'_>,
     tenant_id: &str,
     project_id: &str,
+    session_id: Option<&str>,
     screen_id: &str,
     current_rev: i64,
     fallback_html: &str,
@@ -2122,10 +2192,11 @@ fn resolve_monotonic_undo_snapshot(
          FROM screen_artifact_patches
          WHERE tenant_id = ?1 AND project_id = ?2 AND screen_id = ?3
            AND ast_revision <= ?4
+           AND (session_id IS NULL OR (?5 IS NOT NULL AND session_id = ?5))
          ORDER BY ast_revision ASC",
     ) {
         if let Ok(rows) = stmt.query_map(
-            params![tenant_id, project_id, screen_id, current_rev],
+            params![tenant_id, project_id, screen_id, current_rev, session_id],
             |r| {
                 Ok((
                     r.get::<_, i64>(0)?,

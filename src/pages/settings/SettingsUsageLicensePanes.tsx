@@ -3,12 +3,11 @@
 import React, { useEffect, useState } from "react";
 import { apiDecision } from "../../api/decision";
 import { inspectOfflineLicenseToken } from "../../api/offline-license-verifier";
-import { apiPluginCenter } from "../../api/plugin-center";
+import { BrandIcon } from "../../components/ui/BrandIcon";
 import { useDoctorProvidersUsage } from "../../hooks/useDoctorProvidersUsage";
 import { useFormatter } from "../../hooks/useFormatter";
 import { useTranslation } from "../../hooks/useTranslation";
 import type { ByosAccountDto, ByosFlagshipProviderId } from "../../lib/validations/decision";
-import type { HarnessMetricsData } from "../../lib/validations/harness-telemetry";
 import type { VerifiedLicenseSummary } from "../../lib/validations/settings-workspace";
 import { ByosAccountsRightDrawer } from "../workbench/components/ByosAccountsRightDrawer";
 import { SettingsProviderQuotaPanel } from "../workbench/components/SettingsProviderQuotaPanel";
@@ -16,7 +15,8 @@ import { SettingsProviderQuotaPanel } from "../workbench/components/SettingsProv
 const PINNED_VENDOR_LICENSE_PUBKEY =
   (typeof import.meta !== "undefined" && import.meta.env?.VITE_COWOK_LICENSE_PUBLIC_KEY?.trim()) || "";
 const MS_PER_SEC = 1000;
-const PCT_SCALE = 100;
+const ICON_SIZE_SM = 13;
+const ICON_STROKE = 1.85;
 const WEIGHT_SEMIBOLD = 600;
 const LICENSE_TEXTAREA_ROWS = 3;
 
@@ -46,67 +46,30 @@ function resolveErrorNotice(err: unknown, fallback: string): string {
   return err instanceof Error && err.message.trim() ? err.message : fallback;
 }
 
-const UsageHarnessCard: React.FC<{ metrics: HarnessMetricsData | null; offline: boolean; locale: string }> = ({
-  metrics,
-  offline,
-  locale,
-}) => {
-  const { t } = useTranslation();
-  const fmt = useFormatter({ locale });
-  const tiles = [
-    { label: t("settings.metricTotalEvents", "Tổng sự kiện"), val: fmt.formatNumber(metrics?.summary.totalEvents ?? 0) },
-    { label: t("settings.metricFirstTryHit", "First-Try Hit Rate"), val: `${Math.round((metrics?.summary.firstTryHitRate ?? 0) * PCT_SCALE)}%` },
-    { label: t("settings.metricCacheHit", "Cache Hit Ratio"), val: `${Math.round((metrics?.summary.cacheHitRatio ?? 0) * PCT_SCALE)}%` },
-    { label: t("settings.metricLatencyP50", "P50 Latency"), val: `${fmt.formatNumber(metrics?.summary.p50LatencyMs ?? 0)} ms` },
-  ];
-  return (
-    <div data-testid="settings-harness-observability-card" style={CARD_STYLE}>
-      <div style={{ fontSize: "13px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>{t("settings.harnessUsageTitle", "Tóm tắt Telemetry & Hiệu suất Harness Cục bộ")}</div>
-      {offline && !metrics && <div style={{ fontSize: "11.5px", color: "var(--text-muted)" }}>{t("settings.harnessUsageOffline", "Chưa kết nối được dịch vụ telemetry cục bộ — hiển thị 0 lượt ghi nhận.")}</div>}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "10px" }}>
-        {tiles.map((tile) => (
-          <div key={tile.label} style={{ padding: "10px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-workspace)", border: "1px solid var(--border-subtle)" }}>
-            <div style={{ fontSize: "10.5px", color: "var(--text-muted)" }}>{tile.label}</div>
-            <div style={{ fontSize: "15px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)", marginTop: "2px" }}>{tile.val}</div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-};
-
-function useInitialUsageMetrics(
-  projectId: string,
-  setByosAccounts: (accounts: ByosAccountDto[]) => void,
-  setMetrics: (m: HarnessMetricsData) => void,
-  setMetricsOffline: (offline: boolean) => void
-) {
+function useInitialByosAccounts(setByosAccounts: (accounts: ByosAccountDto[]) => void) {
   useEffect(() => {
     let active = true;
-    Promise.allSettled([
-      apiDecision.listByosAccounts(),
-      apiPluginCenter.getHarnessMetrics({ scope: "global", projectId }),
-    ]).then(([byosRes, metricsRes]) => {
-      if (!active) return;
-      setByosAccounts(byosRes.status === "fulfilled" ? byosRes.value.data.accounts : []);
-      if (metricsRes.status === "fulfilled") { setMetrics(metricsRes.value.data); setMetricsOffline(false); }
-      else setMetricsOffline(true);
-    });
+    apiDecision
+      .listByosAccounts()
+      .then((res) => {
+        if (active) setByosAccounts(res.data.accounts);
+      })
+      .catch(() => {
+        if (active) setByosAccounts([]);
+      });
     return () => { active = false; };
-  }, [projectId, setByosAccounts, setMetrics, setMetricsOffline]);
+  }, [setByosAccounts]);
 }
 
-function useUsageByosState(projectId: string) {
+function useUsageByosState() {
   const { t } = useTranslation();
   const doctor = useDoctorProvidersUsage(true);
   const [byosAccounts, setByosAccounts] = useState<ByosAccountDto[]>([]);
-  const [metrics, setMetrics] = useState<HarnessMetricsData | null>(null);
-  const [metricsOffline, setMetricsOffline] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerProviderId, setDrawerProviderId] = useState<ByosFlagshipProviderId>("claude");
   const [byosNotice, setByosNotice] = useState<string | null>(null);
 
-  useInitialUsageMetrics(projectId, setByosAccounts, setMetrics, setMetricsOffline);
+  useInitialByosAccounts(setByosAccounts);
 
   const refreshUsageAndAccounts = async () => {
     const res = await apiDecision.listByosAccounts().catch(() => null);
@@ -120,7 +83,7 @@ function useUsageByosState(projectId: string) {
   };
 
   return {
-    doctor, byosAccounts, metrics, metricsOffline, drawerOpen, setDrawerOpen, drawerProviderId, byosNotice, refreshUsageAndAccounts,
+    doctor, byosAccounts, drawerOpen, setDrawerOpen, drawerProviderId, byosNotice, refreshUsageAndAccounts,
     handleOpenAdd: (providerId?: ByosFlagshipProviderId) => { setDrawerProviderId(providerId ?? "claude"); setDrawerOpen(true); },
     handleSwitch: (providerId: ByosAccountDto["providerId"], accountId: string) =>
       runByosAction(() => apiDecision.switchByosAccount({ providerId, accountId }), t("byos.switchFailed", "Không thể chuyển tài khoản.")),
@@ -131,13 +94,29 @@ function useUsageByosState(projectId: string) {
   };
 }
 
-export const UsageApplicationTab: React.FC<{ projectId: string; locale: string }> = ({ projectId, locale }) => {
-  const u = useUsageByosState(projectId);
+export const UsageApplicationTab: React.FC<{
+  projectId?: string;
+  locale?: string;
+  onOpenObservability?: () => void;
+}> = ({ onOpenObservability }) => {
+  const { t } = useTranslation();
+  const u = useUsageByosState();
   return (
     <div data-testid="settings-pane-usage" style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
       {u.byosNotice && <div role="status" data-testid="usage-byos-notice" style={{ ...CARD_STYLE, padding: "8px 12px", fontSize: "11.5px", color: "var(--text-secondary)" }}>{u.byosNotice}</div>}
       <SettingsProviderQuotaPanel usageProviders={u.doctor.usageProviders} checkedAtMs={u.doctor.checkedAtEpochMs} loading={u.doctor.loading} onRefresh={() => { u.refreshUsageAndAccounts().catch(() => undefined); }} byosAccounts={u.byosAccounts} onOpenAddAccount={u.handleOpenAdd} onSwitchByosAccount={u.handleSwitch} onRenameByosAccount={u.handleRename} onDisconnectByosAccount={u.handleDisconnect} />
-      <UsageHarnessCard metrics={u.metrics} offline={u.metricsOffline} locale={locale} />
+      {onOpenObservability && (
+        <div style={{ ...CARD_STYLE, flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", padding: "12px 14px" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+            <span style={{ fontSize: "12px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>{t("settings.quotaObservabilityLinkTitle", "Xem hiệu suất AI & chi phí tiết kiệm KV-Cache")}</span>
+            <span style={{ fontSize: "11px", color: "var(--text-muted)" }}>{t("settings.quotaObservabilityLinkDesc", "Theo dõi tỷ lệ dùng lại bộ nhớ đệm, nguyên nhân mất Cache và ước tính chi phí tiết kiệm trong tab Hiệu suất & Chi phí.")}</span>
+          </div>
+          <button type="button" data-testid="usage-jump-observability-btn" onClick={onOpenObservability} className="cowok-btn cowok-btn-secondary" style={{ padding: "6px 12px", fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, borderRadius: "var(--radius-xs)", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "6px" }}>
+            <BrandIcon name="analytics" size={ICON_SIZE_SM} strokeWidth={ICON_STROKE} color="var(--action-primary)" />
+            <span>{t("settings.navObservability", "Hiệu suất & Chi phí")}</span>
+          </button>
+        </div>
+      )}
       <ByosAccountsRightDrawer isOpen={u.drawerOpen} initialProviderId={u.drawerProviderId} accounts={u.byosAccounts} onClose={() => u.setDrawerOpen(false)} onRefreshAccounts={u.refreshUsageAndAccounts} onSwitchAccount={u.handleSwitch} onRenameAccount={u.handleRename} onDisconnectAccount={u.handleDisconnect} />
     </div>
   );

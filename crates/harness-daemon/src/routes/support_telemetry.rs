@@ -83,7 +83,7 @@ pub struct UpdateTelemetryPreferencesBody {
     pub telemetry_enabled: bool,
 }
 
-fn extract_request_id(headers: &HeaderMap) -> String {
+pub(crate) fn extract_request_id(headers: &HeaderMap) -> String {
     headers
         .get("x-correlation-id")
         .and_then(|v| v.to_str().ok())
@@ -93,7 +93,7 @@ fn extract_request_id(headers: &HeaderMap) -> String {
         .unwrap_or_else(|| Uuid::new_v4().to_string())
 }
 
-fn json_ok<T: Serialize>(status: StatusCode, data: T, request_id: String) -> Response {
+pub(crate) fn json_ok<T: Serialize>(status: StatusCode, data: T, request_id: String) -> Response {
     (
         status,
         Json(ApiSuccessEnvelope {
@@ -105,7 +105,7 @@ fn json_ok<T: Serialize>(status: StatusCode, data: T, request_id: String) -> Res
         .into_response()
 }
 
-fn json_err(
+pub(crate) fn json_err(
     status: StatusCode,
     code: &str,
     message: impl Into<String>,
@@ -126,7 +126,7 @@ fn json_err(
         .into_response()
 }
 
-fn extract_principal_strict(
+pub(crate) fn extract_principal_strict(
     headers: &HeaderMap,
     flow_principal: Option<Extension<FlowPrincipal>>,
     legacy_ingress: Option<Extension<VerifiedLegacyIngress>>,
@@ -509,6 +509,7 @@ pub fn router() -> Router<DaemonAppState> {
             "/api/v1/telemetry/harness-metrics",
             get(handle_get_harness_metrics),
         )
+        .merge(super::harness_telemetry::build_harness_telemetry_router())
         .route(
             "/api/v1/telemetry/sanitized-ticket/preview",
             post(handle_preview_sanitized_ticket),
@@ -621,7 +622,7 @@ pub(crate) fn classify_visibility_bucket(entity_id: &str) -> &'static str {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct HarnessUsageEventInput {
+pub struct HarnessUsageEventInput {
     pub tenant_id: String,
     pub project_id: String,
     pub session_id: String,
@@ -638,7 +639,7 @@ pub(crate) struct HarnessUsageEventInput {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct HarnessSessionDiagDelta {
+pub struct HarnessSessionDiagDelta {
     pub session_id: String,
     pub tenant_id: String,
     pub project_id: String,
@@ -653,6 +654,26 @@ pub(crate) struct HarnessSessionDiagDelta {
     pub delta_qc_retry_count: i64,
     pub cache_hit_ratio_bp: i64,
     pub is_stateless_cli_probe: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct HarnessSessionDiagV2Extra {
+    pub telemetry_schema_version: i64,
+    pub telemetry_source: String,
+    pub delta_provider_input_tokens: i64,
+    pub delta_provider_output_tokens: i64,
+    pub delta_provider_cache_read_tokens: i64,
+    pub delta_provider_cache_creation_tokens: i64,
+    pub delta_stall_breaker_count: i64,
+    pub delta_recall_count: i64,
+}
+
+fn normalize_telemetry_source(raw: &str) -> &'static str {
+    match raw.trim() {
+        "provider_actual" => "provider_actual",
+        "estimated" => "estimated",
+        _ => "unmeasured_cli",
+    }
 }
 
 pub(crate) fn increment_learn_cards_applied_count_nonblocking(
@@ -810,16 +831,106 @@ pub fn record_daemon_crash_nonblocking(
     }
 }
 
-/// Non-blocking V39 harness telemetry writer routed strictly through `SqliteWriteActor`.
+const TELEMETRY_MIRROR_QUEUE_CAPACITY: usize = 256;
+
+struct TelemetryMirrorBatch {
+    ws_root: std::path::PathBuf,
+    events: Vec<super::harness_telemetry::TelemetryStoreEventInput>,
+}
+
+static DROPPED_TELEMETRY_MIRROR_BATCHES: AtomicU64 = AtomicU64::new(0);
+static TELEMETRY_MIRROR_TX: std::sync::OnceLock<std::sync::mpsc::SyncSender<TelemetryMirrorBatch>> =
+    std::sync::OnceLock::new();
+
+pub fn dropped_telemetry_mirror_batches() -> u64 {
+    DROPPED_TELEMETRY_MIRROR_BATCHES.load(Ordering::Relaxed)
+}
+
+fn telemetry_mirror_sender() -> &'static std::sync::mpsc::SyncSender<TelemetryMirrorBatch> {
+    TELEMETRY_MIRROR_TX.get_or_init(|| {
+        let (tx, rx) =
+            std::sync::mpsc::sync_channel::<TelemetryMirrorBatch>(TELEMETRY_MIRROR_QUEUE_CAPACITY);
+        let _ = std::thread::Builder::new()
+            .name("telemetry-mirror-worker".to_string())
+            .spawn(move || {
+                while let Ok(batch) = rx.recv() {
+                    for ev in &batch.events {
+                        let _ = super::harness_telemetry::record_telemetry_event_to_store(
+                            &batch.ws_root,
+                            ev,
+                        );
+                    }
+                }
+            });
+        tx
+    })
+}
+
+/// Non-blocking V39/V55 harness telemetry writer routed strictly through `SqliteWriteActor`.
 pub(crate) fn record_harness_usage_events_nonblocking(
     pool: &SqlitePool,
     events: Vec<HarnessUsageEventInput>,
     session_diag: Option<HarnessSessionDiagDelta>,
 ) {
+    record_harness_usage_events_v2_nonblocking(pool, events, session_diag, None);
+}
+
+/// Truthful v2 harness telemetry writer (`telemetry_schema_version = 2`):
+/// only `telemetry_source = 'provider_actual'` contributes to `provider_*` token accumulators
+/// and cumulative `cache_hit_ratio_bp`, preventing unmeasured CLI zeros from polluting cache KPIs.
+pub fn record_harness_usage_events_v2_nonblocking(
+    pool: &SqlitePool,
+    events: Vec<HarnessUsageEventInput>,
+    session_diag: Option<HarnessSessionDiagDelta>,
+    v2_extra: Option<HarnessSessionDiagV2Extra>,
+) {
     if events.is_empty() && session_diag.is_none() {
         return;
     }
     let event_drop_weight = (events.len() + usize::from(session_diag.is_some())) as u64;
+    let ws_root = pool.workspace_root().to_path_buf();
+    // Never infer `provider_actual` from `diag.cache_hit_ratio_bp` when `v2_extra` is None:
+    // local tools (e.g. visual_qc) may set cache_hit_ratio_bp=10_000 with 0 LLM tokens.
+    let resolved_source: &'static str = v2_extra
+        .as_ref()
+        .map(|v| normalize_telemetry_source(&v.telemetry_source))
+        .unwrap_or("unmeasured_cli");
+    let mirror_source = resolved_source.to_string();
+    let mirror_model = session_diag.as_ref().map(|d| d.model_family.clone());
+    let mirror_events: Vec<super::harness_telemetry::TelemetryStoreEventInput> = events
+        .iter()
+        .map(|ev| super::harness_telemetry::TelemetryStoreEventInput {
+            tenant_id: ev.tenant_id.clone(),
+            project_id: ev.project_id.clone(),
+            session_id: ev.session_id.clone(),
+            stage_name: ev.stage_name.clone(),
+            entity_kind: ev.entity_kind.clone(),
+            entity_id: ev.entity_id.clone(),
+            visibility_bucket: ev.visibility_bucket.clone(),
+            jit_hit_kind: ev.jit_hit_kind.clone(),
+            applied_to_output: ev.applied_to_output,
+            tokens_in: ev.tokens_in,
+            tokens_out: ev.tokens_out,
+            cached_tokens: ev.cached_tokens,
+            latency_ms: ev.latency_ms,
+            telemetry_source: mirror_source.clone(),
+            model_id: mirror_model.clone(),
+            created_at_ms: None,
+        })
+        .collect();
+    if !mirror_events.is_empty() {
+        let batch_len = mirror_events.len() as u64;
+        if telemetry_mirror_sender()
+            .try_send(TelemetryMirrorBatch {
+                ws_root,
+                events: mirror_events,
+            })
+            .is_err()
+        {
+            DROPPED_TELEMETRY_MIRROR_BATCHES.fetch_add(1, Ordering::Relaxed);
+            DROPPED_TELEMETRY_EVENTS.fetch_add(batch_len, Ordering::Relaxed);
+        }
+    }
     let Ok(actor) = shared_write_actor_for_pool(pool) else {
         DROPPED_TELEMETRY_EVENTS.fetch_add(event_drop_weight, Ordering::Relaxed);
         return;
@@ -859,13 +970,52 @@ pub(crate) fn record_harness_usage_events_nonblocking(
             )?;
         }
         if let Some(diag) = session_diag {
+            let extra = v2_extra.unwrap_or_else(|| HarnessSessionDiagV2Extra {
+                telemetry_schema_version: 2,
+                telemetry_source: resolved_source.to_string(),
+                ..Default::default()
+            });
+            let schema_ver = extra.telemetry_schema_version.max(2);
+            let source = resolved_source;
+            let is_actual = source == "provider_actual";
+            let actual_in = if is_actual {
+                extra.delta_provider_input_tokens.max(0)
+            } else {
+                0
+            };
+            let actual_out = if is_actual {
+                extra.delta_provider_output_tokens.max(0)
+            } else {
+                0
+            };
+            let actual_cache_read = if is_actual {
+                extra.delta_provider_cache_read_tokens.max(0)
+            } else {
+                0
+            };
+            let actual_cache_create = if is_actual {
+                extra.delta_provider_cache_creation_tokens.max(0)
+            } else {
+                0
+            };
+            let initial_cache_bp = if is_actual && actual_in > 0 {
+                ((actual_cache_read.saturating_mul(10_000)) / actual_in).clamp(0, 10_000)
+            } else if is_actual {
+                diag.cache_hit_ratio_bp.clamp(0, 10_000)
+            } else {
+                0
+            };
             tx.execute(
                 "INSERT INTO harness_session_diagnostics (
                     session_id, tenant_id, project_id, adapter_kind, model_family,
                     decision_tier_used, total_turns, drift_turns, drift_steps,
                     groping_count, user_correction_turns, qc_retry_count,
-                    cache_hit_ratio_bp, is_stateless_cli_probe, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                    cache_hit_ratio_bp, is_stateless_cli_probe,
+                    telemetry_schema_version, telemetry_source,
+                    provider_input_tokens, provider_output_tokens,
+                    provider_cache_read_tokens, provider_cache_creation_tokens,
+                    recall_count, stall_breaker_count, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
                  ON CONFLICT(tenant_id, project_id, session_id) DO UPDATE SET
                     adapter_kind = excluded.adapter_kind,
                     model_family = excluded.model_family,
@@ -876,7 +1026,30 @@ pub(crate) fn record_harness_usage_events_nonblocking(
                     groping_count = harness_session_diagnostics.groping_count + excluded.groping_count,
                     user_correction_turns = harness_session_diagnostics.user_correction_turns + excluded.user_correction_turns,
                     qc_retry_count = harness_session_diagnostics.qc_retry_count + excluded.qc_retry_count,
-                    cache_hit_ratio_bp = excluded.cache_hit_ratio_bp,
+                    telemetry_schema_version = MAX(harness_session_diagnostics.telemetry_schema_version, excluded.telemetry_schema_version),
+                    telemetry_source = CASE
+                        WHEN excluded.telemetry_source = 'provider_actual' THEN 'provider_actual'
+                        WHEN harness_session_diagnostics.telemetry_source = 'provider_actual' THEN 'provider_actual'
+                        ELSE excluded.telemetry_source
+                    END,
+                    provider_input_tokens = harness_session_diagnostics.provider_input_tokens + excluded.provider_input_tokens,
+                    provider_output_tokens = harness_session_diagnostics.provider_output_tokens + excluded.provider_output_tokens,
+                    provider_cache_read_tokens = harness_session_diagnostics.provider_cache_read_tokens + excluded.provider_cache_read_tokens,
+                    provider_cache_creation_tokens = harness_session_diagnostics.provider_cache_creation_tokens + excluded.provider_cache_creation_tokens,
+                    recall_count = harness_session_diagnostics.recall_count + excluded.recall_count,
+                    stall_breaker_count = harness_session_diagnostics.stall_breaker_count + excluded.stall_breaker_count,
+                    cache_hit_ratio_bp = CASE
+                        WHEN excluded.telemetry_source = 'provider_actual'
+                             AND (harness_session_diagnostics.provider_input_tokens + excluded.provider_input_tokens) > 0
+                        THEN MIN(
+                            10000,
+                            ((harness_session_diagnostics.provider_cache_read_tokens + excluded.provider_cache_read_tokens) * 10000)
+                                / (harness_session_diagnostics.provider_input_tokens + excluded.provider_input_tokens)
+                        )
+                        WHEN excluded.telemetry_source = 'provider_actual'
+                        THEN excluded.cache_hit_ratio_bp
+                        ELSE harness_session_diagnostics.cache_hit_ratio_bp
+                    END,
                     is_stateless_cli_probe = MAX(harness_session_diagnostics.is_stateless_cli_probe, excluded.is_stateless_cli_probe),
                     updated_at = excluded.updated_at",
                 params![
@@ -892,8 +1065,16 @@ pub(crate) fn record_harness_usage_events_nonblocking(
                     diag.delta_groping_count.max(0),
                     diag.delta_user_correction_turns.max(0),
                     diag.delta_qc_retry_count.max(0),
-                    diag.cache_hit_ratio_bp.clamp(0, 10_000),
+                    initial_cache_bp,
                     i64::from(diag.is_stateless_cli_probe),
+                    schema_ver,
+                    source,
+                    actual_in,
+                    actual_out,
+                    actual_cache_read,
+                    actual_cache_create,
+                    extra.delta_recall_count.max(0),
+                    extra.delta_stall_breaker_count.max(0),
                     now_ms,
                 ],
             )?;
@@ -1117,38 +1298,46 @@ fn query_harness_metrics_db(
     }
     latencies.sort_unstable();
 
-    let (total_turns, drift_turns, diag_groping, stateless_probes, avg_cache_bp): (
-        i64,
-        i64,
-        i64,
-        i64,
-        f64,
-    ) = if let Some(pid) = project_id.filter(|_| scope == "project") {
+    let (
+        total_turns,
+        drift_turns,
+        diag_groping,
+        stateless_probes,
+        avg_cache_bp,
+        actual_in_sum,
+        actual_cache_read_sum,
+    ): (i64, i64, i64, i64, f64, i64, i64) = if let Some(pid) =
+        project_id.filter(|_| scope == "project")
+    {
         conn.query_row(
             "SELECT COALESCE(SUM(total_turns), 0),
                     COALESCE(SUM(drift_turns), 0),
                     COALESCE(SUM(groping_count), 0),
                     COALESCE(SUM(is_stateless_cli_probe), 0),
-                    COALESCE(AVG(cache_hit_ratio_bp), 0.0)
+                    COALESCE(AVG(CASE WHEN telemetry_source = 'provider_actual' THEN cache_hit_ratio_bp END), 0.0),
+                    COALESCE(SUM(CASE WHEN telemetry_source = 'provider_actual' THEN provider_input_tokens ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN telemetry_source = 'provider_actual' THEN provider_cache_read_tokens ELSE 0 END), 0)
              FROM harness_session_diagnostics
              WHERE tenant_id = ?1 AND project_id = ?2",
             params![tenant_id, pid],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
         )
-        .unwrap_or((0, 0, 0, 0, 0.0))
+        .unwrap_or((0, 0, 0, 0, 0.0, 0, 0))
     } else {
         conn.query_row(
             "SELECT COALESCE(SUM(total_turns), 0),
                     COALESCE(SUM(drift_turns), 0),
                     COALESCE(SUM(groping_count), 0),
                     COALESCE(SUM(is_stateless_cli_probe), 0),
-                    COALESCE(AVG(cache_hit_ratio_bp), 0.0)
+                    COALESCE(AVG(CASE WHEN telemetry_source = 'provider_actual' THEN cache_hit_ratio_bp END), 0.0),
+                    COALESCE(SUM(CASE WHEN telemetry_source = 'provider_actual' THEN provider_input_tokens ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN telemetry_source = 'provider_actual' THEN provider_cache_read_tokens ELSE 0 END), 0)
              FROM harness_session_diagnostics
              WHERE tenant_id = ?1",
             params![tenant_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
         )
-        .unwrap_or((0, 0, 0, 0, 0.0))
+        .unwrap_or((0, 0, 0, 0, 0.0, 0, 0))
     };
 
     let total_events = rows.len();
@@ -1169,8 +1358,8 @@ fn query_harness_metrics_db(
     } else {
         round_4((drift_turns.max(0) as f64) / (total_turns as f64))
     };
-    let cache_hit_ratio = if tokens_in_sum > 0 {
-        round_4((cached_tokens_sum as f64 / tokens_in_sum as f64).clamp(0.0, 1.0))
+    let cache_hit_ratio = if actual_in_sum > 0 {
+        round_4((actual_cache_read_sum as f64 / actual_in_sum as f64).clamp(0.0, 1.0))
     } else {
         round_4((avg_cache_bp / 10_000.0).clamp(0.0, 1.0))
     };
@@ -1458,6 +1647,11 @@ const ALLOWED_MODEL_FAMILY_BUCKETS: &[&str] = &[
     "gpt",
     "openai",
     "anthropic",
+    "gemini-3",
+    "deepseek",
+    "openrouter",
+    "agy",
+    "codex",
     "ollama",
     "byok",
     "other",

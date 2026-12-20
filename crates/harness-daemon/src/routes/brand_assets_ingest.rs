@@ -147,6 +147,8 @@ pub struct BrandAssetJsonIngestRequest {
     pub min_clearspace_px: u32,
     #[serde(default = "default_min_width_px")]
     pub min_width_px: u32,
+    #[serde(default, alias = "forceOverwrite")]
+    pub force: bool,
 }
 
 fn default_confirmed_status() -> String {
@@ -530,6 +532,7 @@ struct ParsedBrandAssetUpload {
     min_clearspace_px: u32,
     min_width_px: u32,
     raw_bytes: Vec<u8>,
+    force: bool,
 }
 
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -582,6 +585,7 @@ fn parse_multipart_brand_upload(
     let mut provenance_status = "CONFIRMED".to_string();
     let mut min_clearspace_px = default_clearspace_px();
     let mut min_width_px = default_min_width_px();
+    let mut force = false;
     let mut filename = None;
     let mut file_bytes = None;
 
@@ -646,6 +650,10 @@ fn parse_multipart_brand_upload(
                     min_width_px = v;
                 }
             }
+            Some("force") | Some("forceOverwrite") => {
+                let s = String::from_utf8_lossy(body).trim().to_ascii_lowercase();
+                force = matches!(s.as_str(), "true" | "1" | "yes");
+            }
             Some("file") => {
                 filename = extract_multipart_attr(hdr_str, "filename");
                 file_bytes = Some(body.to_vec());
@@ -679,6 +687,7 @@ fn parse_multipart_brand_upload(
         min_clearspace_px,
         min_width_px,
         raw_bytes,
+        force,
     })
 }
 
@@ -744,6 +753,7 @@ fn parse_brand_asset_upload(
         min_clearspace_px: json_req.min_clearspace_px,
         min_width_px: json_req.min_width_px,
         raw_bytes: decoded,
+        force: json_req.force,
     })
 }
 
@@ -1226,6 +1236,11 @@ pub async fn handle_ingest_brand_asset(
         Err(resp) => return resp,
     };
 
+    let force_overwrite = upload.force
+        || headers
+            .get("x-cowok-force-overwrite")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
     let asset_slot = upload.asset_slot.trim().to_ascii_lowercase();
     if !is_valid_asset_slot(&asset_slot) {
         return err_resp(
@@ -1308,26 +1323,7 @@ pub async fn handle_ingest_brand_asset(
     let req_id_clone = request_id.clone();
     let res =
         tokio::task::spawn_blocking(move || -> Result<BrandAssetIngestResponseData, Response> {
-            let asset_target_abs = canon_project_root
-                .join(".cowok-design")
-                .join("brand-assets")
-                .join(&stored_filename);
-            let asset_existed_before = std::fs::symlink_metadata(&asset_target_abs).is_ok();
-            let relative_path = write_jailed_brand_asset_nofollow(
-                &canon_project_root,
-                &stored_filename,
-                &safe_bytes,
-            )
-            .map_err(|e| {
-                err_resp(
-                    StatusCode::FORBIDDEN,
-                    "PATH_TRAVERSAL_DENIED",
-                    &format!("Failed writing brand asset inside O_NOFOLLOW jail: {e}"),
-                    Some("file"),
-                    None,
-                    req_id_clone.clone(),
-                )
-            })?;
+            let relative_path = format!(".cowok-design/brand-assets/{stored_filename}");
 
             let now_ms = Utc::now().timestamp_millis();
             let asset_id = Uuid::new_v4().to_string();
@@ -1484,6 +1480,39 @@ pub async fn handle_ingest_brand_asset(
                     })
                     .to_string();
 
+                    let existing_asset_guard: Option<(i64, String)> = tx
+                        .query_row(
+                            "SELECT byte_size, provenance_status FROM project_brand_assets
+                             WHERE tenant_id = ?1 AND project_id = ?2 AND asset_slot = ?3 AND display_mode_id = ?4",
+                            params![tenant_id, project_id, asset_slot, display_mode_id],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        )
+                        .optional()
+                        .unwrap_or(None);
+                    if !force_overwrite {
+                        if let Some((old_bytes, prev_prov)) = existing_asset_guard {
+                            if prev_prov.eq_ignore_ascii_case("CONFIRMED")
+                                && old_bytes >= 64
+                                && byte_size.saturating_mul(2) < old_bytes
+                            {
+                                return Err(err_resp(
+                                    StatusCode::CONFLICT,
+                                    "SPEC_OVERWRITE_GUARD",
+                                    "Refusing to overwrite CONFIRMED brand asset with >50% smaller payload without force=true.",
+                                    Some("file"),
+                                    Some(serde_json::json!({
+                                        "reason": "SHRINK_OVER_50_PERCENT",
+                                        "assetSlot": asset_slot,
+                                        "displayModeId": display_mode_id,
+                                        "existingBytes": old_bytes,
+                                        "incomingBytes": byte_size,
+                                    })),
+                                    req_id_clone.clone(),
+                                ));
+                            }
+                        }
+                    }
+
                     tx.execute(
                         "INSERT INTO project_brand_assets (
                     id, tenant_id, project_id, asset_slot, display_mode_id,
@@ -1615,6 +1644,23 @@ pub async fn handle_ingest_brand_asset(
                         &declared_modes,
                         &all_assets,
                     );
+                    if let Err((msg, details)) = check_confirmed_spec_overwrite_guard(
+                        &tx,
+                        &tenant_id,
+                        &project_id,
+                        "02_BRAND_IDENTITY",
+                        &brand_md,
+                        force_overwrite,
+                    ) {
+                        return Err(err_resp(
+                            StatusCode::CONFLICT,
+                            "SPEC_OVERWRITE_GUARD",
+                            &msg,
+                            Some("contentMarkdown"),
+                            Some(details),
+                            req_id_clone.clone(),
+                        ));
+                    }
                     let tokens_md = ensure_design_tokens_modes_markdown(
                         existing_04.as_deref(),
                         &declared_modes,
@@ -1628,12 +1674,21 @@ pub async fn handle_ingest_brand_asset(
                         &brand_md,
                         now_ms,
                     )
+                    .and_then(|()| {
+                        upsert_project_spec_mirror_tx(
+                            &tx,
+                            &project_id,
+                            CanonicalSpecKey::BRAND_IDENTITY,
+                            &brand_md,
+                            now_ms,
+                        )
+                    })
                     .map_err(|e| {
                         err_resp(
                             StatusCode::INTERNAL_SERVER_ERROR,
                             "DB_WRITE_FAILED",
                             &format!(
-                                "Failed syncing 02_BRAND_IDENTITY to hidden_spec_documents: {e}"
+                                "Failed syncing 02_BRAND_IDENTITY to hidden_spec_documents/project_specs: {e}"
                             ),
                             None,
                             None,
@@ -1648,14 +1703,39 @@ pub async fn handle_ingest_brand_asset(
                         &tokens_md,
                         now_ms,
                     )
+                    .and_then(|()| {
+                        upsert_project_spec_mirror_tx(
+                            &tx,
+                            &project_id,
+                            CanonicalSpecKey::DESIGN_TOKENS,
+                            &tokens_md,
+                            now_ms,
+                        )
+                    })
                     .map_err(|e| {
                         err_resp(
                             StatusCode::INTERNAL_SERVER_ERROR,
                             "DB_WRITE_FAILED",
                             &format!(
-                                "Failed syncing 04_DESIGN_TOKENS to hidden_spec_documents: {e}"
+                                "Failed syncing 04_DESIGN_TOKENS to hidden_spec_documents/project_specs: {e}"
                             ),
                             None,
+                            None,
+                            req_id_clone.clone(),
+                        )
+                    })?;
+
+                    write_jailed_brand_asset_nofollow(
+                        &canon_project_root,
+                        &stored_filename,
+                        &safe_bytes,
+                    )
+                    .map_err(|e| {
+                        err_resp(
+                            StatusCode::FORBIDDEN,
+                            "PATH_TRAVERSAL_DENIED",
+                            &format!("Failed writing brand asset inside O_NOFOLLOW jail: {e}"),
+                            Some("file"),
                             None,
                             req_id_clone.clone(),
                         )
@@ -1675,15 +1755,7 @@ pub async fn handle_ingest_brand_asset(
                     Ok((all_assets, declared_modes, brand_md, tokens_md))
                 })();
 
-            let (all_assets, declared_modes, brand_md, tokens_md) = match db_res {
-                Ok(v) => v,
-                Err(resp) => {
-                    if !asset_existed_before {
-                        let _ = std::fs::remove_file(&asset_target_abs);
-                    }
-                    return Err(resp);
-                }
-            };
+            let (all_assets, declared_modes, brand_md, tokens_md) = db_res?;
             let mut conn = conn_opt.expect("conn populated on Ok");
 
             write_jailed_spec_doc_nofollow(
@@ -2482,6 +2554,91 @@ pub async fn handle_list_design_waivers(
 pub struct ProjectInputUploadRequest {
     pub file_name: String,
     pub content_base64: String,
+    #[serde(default, alias = "forceOverwrite")]
+    pub force: bool,
+}
+
+pub(crate) fn check_confirmed_spec_overwrite_guard(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    hidden_spec_key: &str,
+    incoming_markdown: &str,
+    force: bool,
+) -> Result<(), (String, serde_json::Value)> {
+    if force {
+        return Ok(());
+    }
+    let existing_md: Option<String> = conn
+        .query_row(
+            "SELECT content_markdown FROM hidden_spec_documents
+             WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = ?3",
+            params![tenant_id, project_id, hidden_spec_key],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let Some(old_md) = existing_md.filter(|s| !s.trim().is_empty()) else {
+        return Ok(());
+    };
+    let canonical_spec_key = domain::CanonicalSpecKey::parse_hidden_key(hidden_spec_key)
+        .map(|k| k.as_str().to_string())
+        .unwrap_or_else(|_| hidden_spec_key.to_string());
+    let spec_status: Option<String> = conn
+        .query_row(
+            "SELECT status FROM project_specs WHERE project_id = ?1 AND spec_key = ?2",
+            params![project_id, canonical_spec_key],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let is_confirmed = spec_status
+        .as_deref()
+        .is_some_and(|s| s.eq_ignore_ascii_case("CONFIRMED"))
+        || old_md.contains("[CONFIRMED]");
+    if !is_confirmed {
+        return Ok(());
+    }
+
+    let old_len = old_md.trim().len();
+    let new_len = incoming_markdown.trim().len();
+    if old_len >= 64 && new_len.saturating_mul(2) < old_len {
+        return Err((
+            format!(
+                "Overwrite guard blocked shrinking CONFIRMED spec '{hidden_spec_key}' by >50% ({old_len} -> {new_len} bytes). Pass force=true to override."
+            ),
+            serde_json::json!({
+                "reason": "SHRINK_OVER_50_PERCENT",
+                "specKey": hidden_spec_key,
+                "existingBytes": old_len,
+                "incomingBytes": new_len,
+            }),
+        ));
+    }
+
+    let upper_in = incoming_markdown.to_ascii_uppercase();
+    let has_ambiguity_marker = upper_in.contains("[AMBIGUOUS]")
+        || upper_in.contains("[MISSING]")
+        || incoming_markdown
+            .lines()
+            .any(|l| l.trim().eq_ignore_ascii_case("TBD") || l.trim().ends_with(": TBD"));
+    if has_ambiguity_marker {
+        return Err((
+            format!(
+                "Overwrite guard blocked ambiguous replacement of CONFIRMED spec '{hidden_spec_key}'. Pass force=true to override."
+            ),
+            serde_json::json!({
+                "reason": "CONFIRMED_SPEC_AMBIGUITY",
+                "specKey": hidden_spec_key,
+                "existingBytes": old_len,
+                "incomingBytes": new_len,
+            }),
+        ));
+    }
+
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2603,39 +2760,62 @@ fn infer_modes_from_brand_input(md: &str) -> Vec<String> {
     modes
 }
 
-pub(crate) fn sync_uploaded_input_to_specs_and_brand_assets(
+pub(crate) fn sync_uploaded_input_to_specs_and_brand_assets_checked(
     state: &DaemonAppState,
     canon_project_root: &Path,
     tenant_id: &str,
     project_id: &str,
     safe_name: &str,
     decoded: &[u8],
-) -> (Vec<String>, Vec<String>) {
+    force: bool,
+    request_id: &str,
+) -> Result<(Vec<String>, Vec<String>), Response> {
     let mut synced_spec_keys = Vec::new();
     let mut synced_asset_slots = Vec::new();
     let lower_name = safe_name.to_ascii_lowercase();
     let now_ms = Utc::now().timestamp_millis();
 
     let Ok(mut conn) = state.registry.pool().connection() else {
-        return (synced_spec_keys, synced_asset_slots);
+        return Ok((synced_spec_keys, synced_asset_slots));
     };
     let _ = ensure_v43_tables(&conn);
 
     // Case 1: Markdown / CSS / Text Brand & Product Spec Documents
     if lower_name.ends_with(".md") || lower_name.ends_with(".css") || lower_name.ends_with(".txt") {
         let Ok(raw_text) = std::str::from_utf8(decoded) else {
-            return (synced_spec_keys, synced_asset_slots);
+            return Ok((synced_spec_keys, synced_asset_slots));
         };
-        let target_spec = if lower_name.contains("brand") || lower_name == "02_brand_identity.md" {
+        let target_spec = if lower_name.contains("brand")
+            || lower_name == "02_brand_identity.md"
+            || lower_name == "brand_identity.md"
+        {
             Some(CanonicalSpecKey::BRAND_IDENTITY)
         } else if lower_name.contains("token")
             || lower_name.ends_with(".css")
             || lower_name == "04_design_tokens.md"
+            || lower_name == "design_tokens.md"
         {
             Some(CanonicalSpecKey::DESIGN_TOKENS)
+        } else if lower_name.contains("blueprint")
+            || lower_name == "blueprint.md"
+            || lower_name == "03_ux_flow.md"
+        {
+            Some(CanonicalSpecKey::UX_FLOW)
+        } else if lower_name == "surface_specs.md" || lower_name == "05_screen_specs.md" {
+            Some(CanonicalSpecKey::SCREEN_SPECS)
+        } else if lower_name == "data_contract.md" || lower_name == "06_data_contract.md" {
+            Some(CanonicalSpecKey::DATA_CONTRACT)
+        } else if lower_name == "pattern_library.md" || lower_name == "07_component_registry.md" {
+            Some(CanonicalSpecKey::COMPONENT_REGISTRY)
+        } else if lower_name == "craft_and_interaction.md"
+            || lower_name == "08_interaction_states.md"
+        {
+            Some(CanonicalSpecKey::INTERACTION_STATES)
+        } else if lower_name == "qa_and_binding.md" || lower_name == "09_qa_acceptance.md" {
+            Some(CanonicalSpecKey::QA_ACCEPTANCE)
         } else if lower_name.contains("brief")
             || lower_name.contains("prd")
-            || lower_name.contains("blueprint")
+            || lower_name == "project_context.md"
             || lower_name == "01_product_brief.md"
         {
             Some(CanonicalSpecKey::PRODUCT_BRIEF)
@@ -2713,18 +2893,41 @@ pub(crate) fn sync_uploaded_input_to_specs_and_brand_assets(
                     _ => raw_text.to_string(),
                 };
 
-                if upsert_hidden_spec_doc_tx(
-                    &tx, tenant_id, project_id, spec_key, &final_md, now_ms,
-                )
-                .is_ok()
-                {
-                    let _ =
-                        upsert_project_spec_mirror_tx(&tx, project_id, spec_key, &final_md, now_ms);
-                    if tx.commit().is_ok() {
-                        let _ =
-                            write_jailed_spec_doc_nofollow(canon_project_root, spec_key, &final_md);
-                        synced_spec_keys.push(spec_key.as_str().to_string());
-                    }
+                if let Err((msg, details)) = check_confirmed_spec_overwrite_guard(
+                    &tx,
+                    tenant_id,
+                    project_id,
+                    spec_key.hidden_spec_key(),
+                    &final_md,
+                    force,
+                ) {
+                    return Err(err_resp(
+                        StatusCode::CONFLICT,
+                        "SPEC_OVERWRITE_GUARD",
+                        &msg,
+                        Some("contentBase64"),
+                        Some(details),
+                        request_id.to_string(),
+                    ));
+                }
+
+                upsert_hidden_spec_doc_tx(&tx, tenant_id, project_id, spec_key, &final_md, now_ms)
+                    .and_then(|()| {
+                        upsert_project_spec_mirror_tx(&tx, project_id, spec_key, &final_md, now_ms)
+                    })
+                    .map_err(|e| {
+                        err_resp(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "DB_WRITE_FAILED",
+                            &format!("Failed persisting synced spec to SQLite SSOT: {e}"),
+                            None,
+                            None,
+                            request_id.to_string(),
+                        )
+                    })?;
+                if tx.commit().is_ok() {
+                    let _ = write_jailed_spec_doc_nofollow(canon_project_root, spec_key, &final_md);
+                    synced_spec_keys.push(spec_key.as_str().to_string());
                 }
             }
             let _ = SpecConstraintCompiler::compile_from_specs(
@@ -2736,8 +2939,61 @@ pub(crate) fn sync_uploaded_input_to_specs_and_brand_assets(
                 now_ms,
             );
         }
-        return (synced_spec_keys, synced_asset_slots);
+        return Ok((synced_spec_keys, synced_asset_slots));
     }
+
+    sync_uploaded_input_legacy_tail(
+        &mut conn,
+        canon_project_root,
+        tenant_id,
+        project_id,
+        safe_name,
+        decoded,
+        now_ms,
+        force,
+        request_id,
+        &mut synced_spec_keys,
+        &mut synced_asset_slots,
+    )?;
+    Ok((synced_spec_keys, synced_asset_slots))
+}
+
+#[allow(dead_code)]
+pub(crate) fn sync_uploaded_input_to_specs_and_brand_assets(
+    state: &DaemonAppState,
+    canon_project_root: &Path,
+    tenant_id: &str,
+    project_id: &str,
+    safe_name: &str,
+    decoded: &[u8],
+) -> (Vec<String>, Vec<String>) {
+    sync_uploaded_input_to_specs_and_brand_assets_checked(
+        state,
+        canon_project_root,
+        tenant_id,
+        project_id,
+        safe_name,
+        decoded,
+        false,
+        "internal",
+    )
+    .unwrap_or_default()
+}
+
+fn sync_uploaded_input_legacy_tail(
+    conn: &mut rusqlite::Connection,
+    canon_project_root: &Path,
+    tenant_id: &str,
+    project_id: &str,
+    safe_name: &str,
+    decoded: &[u8],
+    now_ms: i64,
+    force_overwrite: bool,
+    request_id: &str,
+    synced_spec_keys: &mut Vec<String>,
+    synced_asset_slots: &mut Vec<String>,
+) -> Result<(), Response> {
+    let lower_name = safe_name.to_ascii_lowercase();
 
     // Case 2: Binary Brand Logo / Favicon Images
     let looks_like_brand_asset = lower_name.contains("logo")
@@ -2748,150 +3004,249 @@ pub(crate) fn sync_uploaded_input_to_specs_and_brand_assets(
     if looks_like_brand_asset {
         if let Ok((mime_type, _ext, safe_bytes)) = validate_and_sanitize_brand_asset_bytes(decoded)
         {
-            if let Ok(rel_path) =
-                write_jailed_brand_asset_nofollow(canon_project_root, safe_name, &safe_bytes)
-            {
-                let asset_slot = if lower_name.contains("favicon") {
-                    "favicon"
-                } else {
-                    "logo-primary"
-                };
-                if let Ok(tx) = conn.transaction_with_behavior(TransactionBehavior::Immediate) {
-                    let existing_02: Option<String> = tx
-                        .query_row(
-                            "SELECT content_markdown FROM hidden_spec_documents
-                             WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '02_BRAND_IDENTITY'",
-                            params![tenant_id, project_id],
-                            |r| r.get(0),
-                        )
-                        .optional()
-                        .ok()
-                        .flatten();
-                    let target_modes: Vec<String> =
-                        if lower_name.contains("night") || lower_name.contains("dark") {
-                            vec!["night".to_string()]
-                        } else if lower_name.contains("light") {
-                            vec!["light".to_string()]
+            let asset_slot = if lower_name.contains("favicon") {
+                "favicon"
+            } else {
+                "logo-primary"
+            };
+            let rel_path = format!(".cowok-design/brand-assets/{safe_name}");
+            let mut tx_committed = false;
+            if let Ok(tx) = conn.transaction_with_behavior(TransactionBehavior::Immediate) {
+                let existing_02: Option<String> = tx
+                    .query_row(
+                        "SELECT content_markdown FROM hidden_spec_documents
+                         WHERE tenant_id = ?1 AND project_id = ?2 AND spec_key = '02_BRAND_IDENTITY'",
+                        params![tenant_id, project_id],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .ok()
+                    .flatten();
+                let target_modes: Vec<String> =
+                    if lower_name.contains("night") || lower_name.contains("dark") {
+                        vec!["night".to_string()]
+                    } else if lower_name.contains("light") {
+                        vec!["light".to_string()]
+                    } else {
+                        let inferred = existing_02
+                            .as_deref()
+                            .map(infer_modes_from_brand_input)
+                            .unwrap_or_default();
+                        if inferred.is_empty() {
+                            vec!["light".to_string(), "night".to_string()]
                         } else {
-                            let inferred = existing_02
-                                .as_deref()
-                                .map(infer_modes_from_brand_input)
-                                .unwrap_or_default();
-                            if inferred.is_empty() {
-                                vec!["light".to_string(), "night".to_string()]
-                            } else {
-                                inferred
-                            }
-                        };
-                    let sha = sha256_hex(&safe_bytes);
-                    let byte_size = safe_bytes.len() as i64;
-                    let constraints_json = serde_json::json!({
-                        "minClearspacePx": 8,
-                        "minWidthPx": 24,
-                        "declaredModes": target_modes,
-                    })
-                    .to_string();
+                            inferred
+                        }
+                    };
+                let sha = sha256_hex(&safe_bytes);
+                let byte_size = safe_bytes.len() as i64;
+                if !force_overwrite {
                     for mode_id in &target_modes {
-                        let _ = tx.execute(
-                            "INSERT INTO project_brand_assets (
-                                id, tenant_id, project_id, asset_slot, display_mode_id,
+                        let existing_asset_guard: Option<(i64, String)> = tx
+                            .query_row(
+                                "SELECT byte_size, provenance_status FROM project_brand_assets
+                                 WHERE tenant_id = ?1 AND project_id = ?2 AND asset_slot = ?3 AND display_mode_id = ?4",
+                                params![tenant_id, project_id, asset_slot, mode_id],
+                                |r| Ok((r.get(0)?, r.get(1)?)),
+                            )
+                            .optional()
+                            .unwrap_or(None);
+                        if let Some((old_bytes, prev_prov)) = existing_asset_guard {
+                            if prev_prov.eq_ignore_ascii_case("CONFIRMED")
+                                && old_bytes >= 64
+                                && byte_size.saturating_mul(2) < old_bytes
+                            {
+                                return Err(err_resp(
+                                    StatusCode::CONFLICT,
+                                    "SPEC_OVERWRITE_GUARD",
+                                    "Refusing to overwrite CONFIRMED brand asset with >50% smaller payload without force=true.",
+                                    Some("contentBase64"),
+                                    Some(serde_json::json!({
+                                        "reason": "SHRINK_OVER_50_PERCENT",
+                                        "assetSlot": asset_slot,
+                                        "displayModeId": mode_id,
+                                        "existingBytes": old_bytes,
+                                        "incomingBytes": byte_size,
+                                    })),
+                                    request_id.to_string(),
+                                ));
+                            }
+                        }
+                    }
+                }
+                let constraints_json = serde_json::json!({
+                    "minClearspacePx": 8,
+                    "minWidthPx": 24,
+                    "declaredModes": target_modes,
+                })
+                .to_string();
+                for mode_id in &target_modes {
+                    tx.execute(
+                        "INSERT INTO project_brand_assets (
+                            id, tenant_id, project_id, asset_slot, display_mode_id,
+                            relative_path, mime_type, byte_size, sha256_hex,
+                            provenance_status, constraints_json, created_at, updated_at
+                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'CONFIRMED', ?10, ?11, ?11)
+                         ON CONFLICT(tenant_id, project_id, asset_slot, display_mode_id) DO UPDATE SET
+                            relative_path = excluded.relative_path,
+                            mime_type = excluded.mime_type,
+                            byte_size = excluded.byte_size,
+                            sha256_hex = excluded.sha256_hex,
+                            provenance_status = excluded.provenance_status,
+                            constraints_json = excluded.constraints_json,
+                            updated_at = excluded.updated_at",
+                        params![
+                            Uuid::new_v4().to_string(),
+                            tenant_id,
+                            project_id,
+                            asset_slot,
+                            mode_id,
+                            rel_path,
+                            mime_type,
+                            byte_size,
+                            sha,
+                            constraints_json,
+                            now_ms,
+                        ],
+                    )
+                    .map_err(|e| {
+                        err_resp(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "DB_WRITE_FAILED",
+                            &format!("Failed persisting project_brand_assets: {e}"),
+                            None,
+                            None,
+                            request_id.to_string(),
+                        )
+                    })?;
+                }
+                let all_assets: Vec<ProjectBrandAssetDto> = tx
+                    .prepare(
+                        "SELECT id, tenant_id, project_id, asset_slot, display_mode_id,
                                 relative_path, mime_type, byte_size, sha256_hex,
                                 provenance_status, constraints_json, created_at, updated_at
-                             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'CONFIRMED', ?10, ?11, ?11)
-                             ON CONFLICT(tenant_id, project_id, asset_slot, display_mode_id) DO UPDATE SET
-                                relative_path = excluded.relative_path,
-                                mime_type = excluded.mime_type,
-                                byte_size = excluded.byte_size,
-                                sha256_hex = excluded.sha256_hex,
-                                provenance_status = excluded.provenance_status,
-                                constraints_json = excluded.constraints_json,
-                                updated_at = excluded.updated_at",
-                            params![
-                                Uuid::new_v4().to_string(),
-                                tenant_id,
-                                project_id,
-                                asset_slot,
-                                mode_id,
-                                rel_path,
-                                mime_type,
-                                byte_size,
-                                sha,
-                                constraints_json,
-                                now_ms,
-                            ],
-                        );
-                    }
-                    let all_assets: Vec<ProjectBrandAssetDto> = tx
-                        .prepare(
-                            "SELECT id, tenant_id, project_id, asset_slot, display_mode_id,
-                                    relative_path, mime_type, byte_size, sha256_hex,
-                                    provenance_status, constraints_json, created_at, updated_at
-                             FROM project_brand_assets
-                             WHERE tenant_id = ?1 AND project_id = ?2
-                             ORDER BY display_mode_id ASC, asset_slot ASC",
-                        )
-                        .and_then(|mut st| {
-                            st.query_map(params![tenant_id, project_id], |r| {
-                                Ok(ProjectBrandAssetDto {
-                                    id: r.get(0)?,
-                                    tenant_id: r.get(1)?,
-                                    project_id: r.get(2)?,
-                                    asset_slot: r.get(3)?,
-                                    display_mode_id: r.get(4)?,
-                                    relative_path: r.get(5)?,
-                                    mime_type: r.get(6)?,
-                                    byte_size: r.get(7)?,
-                                    sha256_hex: r.get(8)?,
-                                    provenance_status: r.get(9)?,
-                                    constraints_json: r.get(10)?,
-                                    created_at: r.get(11)?,
-                                    updated_at: r.get(12)?,
-                                })
-                            })?
-                            .collect::<Result<Vec<_>, _>>()
-                        })
-                        .unwrap_or_default();
-                    let mut final_modes: BTreeSet<String> = target_modes.into_iter().collect();
-                    for m in extract_declared_modes_from_assets(&all_assets) {
-                        final_modes.insert(m);
-                    }
-                    let declared_modes: Vec<String> = final_modes.into_iter().collect();
-                    let brand_md = render_brand_identity_with_asset_matrix(
-                        existing_02.as_deref(),
-                        &declared_modes,
-                        &all_assets,
-                    );
-                    if upsert_hidden_spec_doc_tx(
+                         FROM project_brand_assets
+                         WHERE tenant_id = ?1 AND project_id = ?2
+                         ORDER BY display_mode_id ASC, asset_slot ASC",
+                    )
+                    .and_then(|mut st| {
+                        st.query_map(params![tenant_id, project_id], |r| {
+                            Ok(ProjectBrandAssetDto {
+                                id: r.get(0)?,
+                                tenant_id: r.get(1)?,
+                                project_id: r.get(2)?,
+                                asset_slot: r.get(3)?,
+                                display_mode_id: r.get(4)?,
+                                relative_path: r.get(5)?,
+                                mime_type: r.get(6)?,
+                                byte_size: r.get(7)?,
+                                sha256_hex: r.get(8)?,
+                                provenance_status: r.get(9)?,
+                                constraints_json: r.get(10)?,
+                                created_at: r.get(11)?,
+                                updated_at: r.get(12)?,
+                            })
+                        })?
+                        .collect::<Result<Vec<_>, _>>()
+                    })
+                    .unwrap_or_default();
+                let mut final_modes: BTreeSet<String> = target_modes.into_iter().collect();
+                for m in extract_declared_modes_from_assets(&all_assets) {
+                    final_modes.insert(m);
+                }
+                let declared_modes: Vec<String> = final_modes.into_iter().collect();
+                let brand_md = render_brand_identity_with_asset_matrix(
+                    existing_02.as_deref(),
+                    &declared_modes,
+                    &all_assets,
+                );
+                if let Err((msg, details)) = check_confirmed_spec_overwrite_guard(
+                    &tx,
+                    tenant_id,
+                    project_id,
+                    "02_BRAND_IDENTITY",
+                    &brand_md,
+                    force_overwrite,
+                ) {
+                    return Err(err_resp(
+                        StatusCode::CONFLICT,
+                        "SPEC_OVERWRITE_GUARD",
+                        &msg,
+                        Some("contentMarkdown"),
+                        Some(details),
+                        request_id.to_string(),
+                    ));
+                }
+                upsert_hidden_spec_doc_tx(
+                    &tx,
+                    tenant_id,
+                    project_id,
+                    CanonicalSpecKey::BRAND_IDENTITY,
+                    &brand_md,
+                    now_ms,
+                )
+                .and_then(|()| {
+                    upsert_project_spec_mirror_tx(
                         &tx,
-                        tenant_id,
                         project_id,
                         CanonicalSpecKey::BRAND_IDENTITY,
                         &brand_md,
                         now_ms,
                     )
-                    .is_ok()
-                    {
-                        let _ = upsert_project_spec_mirror_tx(
-                            &tx,
-                            project_id,
-                            CanonicalSpecKey::BRAND_IDENTITY,
-                            &brand_md,
-                            now_ms,
-                        );
-                        if tx.commit().is_ok() {
-                            let _ = write_jailed_spec_doc_nofollow(
-                                canon_project_root,
-                                CanonicalSpecKey::BRAND_IDENTITY,
-                                &brand_md,
-                            );
-                            synced_spec_keys
-                                .push(CanonicalSpecKey::BRAND_IDENTITY.as_str().to_string());
-                            synced_asset_slots.push(asset_slot.to_string());
-                        }
-                    }
-                }
+                })
+                .map_err(|e| {
+                    err_resp(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "DB_WRITE_FAILED",
+                        &format!("Failed syncing 02_BRAND_IDENTITY: {e}"),
+                        None,
+                        None,
+                        request_id.to_string(),
+                    )
+                })?;
+                write_jailed_brand_asset_nofollow(canon_project_root, safe_name, &safe_bytes)
+                    .map_err(|e| {
+                        err_resp(
+                            StatusCode::FORBIDDEN,
+                            "PATH_TRAVERSAL_DENIED",
+                            &format!("Failed writing brand asset inside O_NOFOLLOW jail: {e}"),
+                            Some("fileName"),
+                            None,
+                            request_id.to_string(),
+                        )
+                    })?;
+                tx.commit().map_err(|e| {
+                    err_resp(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "DB_WRITE_FAILED",
+                        &format!("Failed committing legacy brand asset tx: {e}"),
+                        None,
+                        None,
+                        request_id.to_string(),
+                    )
+                })?;
+                tx_committed = true;
+                write_jailed_spec_doc_nofollow(
+                    canon_project_root,
+                    CanonicalSpecKey::BRAND_IDENTITY,
+                    &brand_md,
+                )
+                .map_err(|e| {
+                    err_resp(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "SPEC_SYNC_DISK_FAILED",
+                        &format!("Failed mirroring 02_BRAND_IDENTITY.md to workspace disk: {e}"),
+                        None,
+                        None,
+                        request_id.to_string(),
+                    )
+                })?;
+                synced_spec_keys.push(CanonicalSpecKey::BRAND_IDENTITY.as_str().to_string());
+                synced_asset_slots.push(asset_slot.to_string());
+            }
+            if tx_committed {
                 let _ = SpecConstraintCompiler::compile_from_specs(
-                    &mut conn,
+                    conn,
                     canon_project_root,
                     tenant_id,
                     project_id,
@@ -2902,7 +3257,7 @@ pub(crate) fn sync_uploaded_input_to_specs_and_brand_assets(
         }
     }
 
-    (synced_spec_keys, synced_asset_slots)
+    Ok(())
 }
 
 /// `POST /api/v1/projects/:id/inputs/upload` — Persists project reference files into `.cowok-design/inputs/`.
@@ -2993,6 +3348,11 @@ pub async fn handle_upload_project_input_file(
         Err(resp) => return resp,
     };
 
+    let force_overwrite = req.force
+        || headers
+            .get("x-cowok-force-overwrite")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
     let size_bytes = decoded.len();
     let sha256 = format!("{:x}", Sha256::digest(&decoded));
     let safe_name_clone = safe_name.clone();
@@ -3000,6 +3360,31 @@ pub async fn handle_upload_project_input_file(
     let state_clone = state.clone();
 
     let res = tokio::task::spawn_blocking(move || {
+        let prev_input_bytes: Option<Vec<u8>> = (|| {
+            let root_fd = fs_jail::open_dir_abs_nofollow(&canon_project_root).ok()?;
+            let cowok_fd =
+                fs_jail::open_child_dir_fd_nofollow(&root_fd, OsStr::new(".cowok-design"))
+                    .ok()??;
+            let inputs_fd =
+                fs_jail::open_child_dir_fd_nofollow(&cowok_fd, OsStr::new("inputs")).ok()??;
+            fs_jail::read_file_in_dir_fd(
+                &inputs_fd,
+                OsStr::new(&safe_name_clone),
+                MAX_BRAND_ASSET_BYTES,
+            )
+            .ok()
+        })();
+        let (synced_spec_keys, synced_asset_slots) =
+            sync_uploaded_input_to_specs_and_brand_assets_checked(
+                &state_clone,
+                &canon_project_root,
+                &tenant_id,
+                &project_id,
+                &safe_name_clone,
+                &decoded,
+                force_overwrite,
+                &req_id_clone,
+            )?;
         let rel_path = write_jailed_cowok_subdir_file_nofollow(
             &canon_project_root,
             "inputs",
@@ -3013,17 +3398,48 @@ pub async fn handle_upload_project_input_file(
                 &format!("Failed writing project input file inside O_NOFOLLOW jail: {e}"),
                 Some("fileName"),
                 None,
-                req_id_clone,
+                req_id_clone.clone(),
             )
         })?;
-        let (synced_spec_keys, synced_asset_slots) = sync_uploaded_input_to_specs_and_brand_assets(
+        if let Err(err) = super::project_inputs_routes::index_project_input_bytes_into_fts5(
             &state_clone,
-            &canon_project_root,
             &tenant_id,
             &project_id,
+            &rel_path,
             &safe_name_clone,
             &decoded,
-        );
+        ) {
+            eprintln!("[project-inputs] FTS5 indexing failed on upload for '{rel_path}': {err}");
+            if let Some(prev_bytes) = prev_input_bytes {
+                let _ = write_jailed_cowok_subdir_file_nofollow(
+                    &canon_project_root,
+                    "inputs",
+                    &safe_name_clone,
+                    &prev_bytes,
+                );
+            } else if let Ok(root_fd) = fs_jail::open_dir_abs_nofollow(&canon_project_root) {
+                if let Ok(Some(cowok_fd)) =
+                    fs_jail::open_child_dir_fd_nofollow(&root_fd, OsStr::new(".cowok-design"))
+                {
+                    if let Ok(Some(inputs_fd)) =
+                        fs_jail::open_child_dir_fd_nofollow(&cowok_fd, OsStr::new("inputs"))
+                    {
+                        let _ = fs_jail::remove_rel_file_in_dir_fd(
+                            &inputs_fd,
+                            Path::new(&safe_name_clone),
+                        );
+                    }
+                }
+            }
+            return Err(err_resp(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "FTS5_INDEX_FAILED",
+                &format!("Failed indexing uploaded project input file: {err}"),
+                Some("fileName"),
+                None,
+                req_id_clone,
+            ));
+        }
         Ok((rel_path, synced_spec_keys, synced_asset_slots))
     })
     .await;
@@ -3072,6 +3488,10 @@ pub fn brand_assets_and_waivers_router() -> Router<DaemonAppState> {
         .route(
             "/api/v1/projects/:id/inputs/upload",
             post(handle_upload_project_input_file),
+        )
+        .route(
+            "/api/v1/projects/:id/inputs/search",
+            get(super::project_inputs_routes::handle_search_project_inputs),
         )
         .route(
             "/api/v1/projects/:id/inputs/:file_name",

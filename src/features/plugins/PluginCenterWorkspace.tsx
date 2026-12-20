@@ -1,6 +1,7 @@
 // @story 08.4, 11.2
 // @implements AC-01, AC-04, AC-05
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { apiHarnessDaemon } from "../../api/harness-daemon";
 import { useTranslation } from "../../hooks/useTranslation";
 import { isMacTauriOverlay } from "../../utils/desktop-window-chrome";
 import {
@@ -14,6 +15,7 @@ import { HarnessTelemetryPanel } from "./HarnessTelemetryPanel";
 import { LearnCardReviewQueue } from "./LearnCardReviewQueue";
 import { LessonLibraryPanel } from "./LessonLibraryPanel";
 import { PluginRegistryPanel } from "./PluginRegistryPanel";
+import { TenantHarnessHudPanel, type TenantHudSessionOption } from "./TenantHarnessHudPanel";
 import { usePluginRegistry } from "./hooks/usePluginRegistry";
 import { DeToolsStatusList } from "../plugin-center/DeToolsStatusList";
 import { EphemeralToolAuditDrawerPanel } from "../plugin-center/EphemeralToolAuditDrawerPanel";
@@ -36,18 +38,74 @@ export interface PluginCenterWorkspaceProps {
   headerTabIds?: readonly string[];
 }
 
-function resolveActiveSessionId(explicitSessionId?: string): string {
+function resolveActiveSessionId(explicitSessionId?: string, projectId?: string): string {
   if (explicitSessionId?.trim()) return explicitSessionId.trim();
-  if (typeof window === "undefined") return "session-1";
+  if (typeof window === "undefined") return "";
   const fromQuery = new URLSearchParams(window.location.search).get("sessionId")?.trim();
   if (fromQuery) return fromQuery;
   try {
+    const scopedKey = projectId?.trim() ? `cowok.activeSessionId.${projectId.trim()}` : "";
     const stored =
+      (scopedKey ? window.localStorage.getItem(scopedKey)?.trim() : "") ||
       window.localStorage.getItem("cowok.activeSessionId")?.trim() ||
       window.localStorage.getItem("cowok:active-session-id")?.trim();
     if (stored) return stored;
   } catch { /* ignore storage restrictions */ }
-  return "session-1";
+  return "";
+}
+
+function syncSessionQueryAndStorage(projectId: string, nextSessionId: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (projectId.trim() && nextSessionId.trim()) {
+      window.localStorage.setItem(`cowok.activeSessionId.${projectId.trim()}`, nextSessionId.trim());
+    }
+  } catch { /* ignore storage restrictions */ }
+  const url = new URL(window.location.href);
+  if (url.pathname !== "/plugins" && url.pathname !== "/plugins/") return;
+  if (nextSessionId.trim()) url.searchParams.set("sessionId", nextSessionId.trim());
+  else url.searchParams.delete("sessionId");
+  window.history.replaceState({}, "", `${url.pathname}${url.search}`);
+}
+
+function useProjectSessionPicker(projectId: string, explicitSessionId?: string) {
+  const [selectedSessionId, setSelectedSessionId] = useState<string>(() =>
+    resolveActiveSessionId(explicitSessionId, projectId)
+  );
+  const [sessions, setSessions] = useState<TenantHudSessionOption[]>([]);
+
+  useEffect(() => {
+    const nextResolved = resolveActiveSessionId(explicitSessionId, projectId);
+    if (nextResolved) setSelectedSessionId(nextResolved);
+  }, [explicitSessionId, projectId]);
+
+  useEffect(() => {
+    if (!projectId.trim()) {
+      setSessions([]);
+      return;
+    }
+    let cancelled = false;
+    apiHarnessDaemon
+      .listSessions(projectId)
+      .then((rows) => {
+        if (cancelled) return;
+        const mapped = Array.isArray(rows)
+          ? rows.map((row) => ({ id: row.id, title: row.title || row.id }))
+          : [];
+        setSessions(mapped);
+      })
+      .catch(() => {
+        if (!cancelled) setSessions([]);
+      });
+    return () => { cancelled = true; };
+  }, [projectId]);
+
+  const onSelectSession = (nextId: string) => {
+    setSelectedSessionId(nextId);
+    syncSessionQueryAndStorage(projectId, nextId);
+  };
+
+  return { selectedSessionId, sessions, onSelectSession };
 }
 
 function updateTabQueryParam(nextScope: PluginCenterTabScope, preserveLearnTab: boolean): void {
@@ -119,10 +177,13 @@ const PluginCenterMcpGatewaySection: React.FC<{
 
 const PluginCenterMcpContent: React.FC<{
   projectId: string;
+  activeSessionId: string;
+  sessions: TenantHudSessionOption[];
+  onSelectSession: (sessionId: string) => void;
   registry: ReturnType<typeof usePluginRegistry>;
   gateway: ReturnType<typeof useMcpGatewayController>;
   initialLearnFilter: "ALL" | "PROPOSED" | "ACCEPTED" | "REJECTED";
-}> = ({ projectId, registry, gateway, initialLearnFilter }) => {
+}> = ({ projectId, activeSessionId, sessions, onSelectSession, registry, gateway, initialLearnFilter }) => {
   const pluginCheck = validatePluginCards(registry.plugins);
   const cardCheck = validateLearnCards(registry.learnCards);
   return (
@@ -160,6 +221,11 @@ const PluginCenterMcpContent: React.FC<{
         onReject={(card, reason) => void registry.rejectLearnCard(card, reason)}
       />
       <HarnessTelemetryPanel projectId={projectId} />
+      <TenantHarnessHudPanel
+        activeSessionId={activeSessionId}
+        sessions={sessions}
+        onSelectSession={onSelectSession}
+      />
     </>
   );
 };
@@ -225,6 +291,63 @@ const PluginCenterAutomationsBody: React.FC<{
   );
 };
 
+const MAC_DRAG_REGION_Z_INDEX = 55;
+const MAC_DRAG_REGION_HEIGHT = "32px";
+
+const MacOverlayDragBar: React.FC = () => (
+  <div
+    data-tauri-drag-region=""
+    style={{
+      position: "fixed",
+      top: 0,
+      left: 0,
+      right: 0,
+      height: MAC_DRAG_REGION_HEIGHT,
+      zIndex: MAC_DRAG_REGION_Z_INDEX,
+      WebkitAppRegion: "drag",
+    } as React.CSSProperties}
+  />
+);
+
+const PluginCenterScopeBody: React.FC<{
+  scope: PluginCenterTabScope;
+  projectId: string;
+  activeSessionId: string;
+  sessions: TenantHudSessionOption[];
+  onSelectSession: (sessionId: string) => void;
+  registry: ReturnType<typeof usePluginRegistry>;
+  gateway: ReturnType<typeof useMcpGatewayController>;
+  initialLearnFilter: "ALL" | "PROPOSED" | "ACCEPTED" | "REJECTED";
+}> = ({ scope, projectId, activeSessionId, sessions, onSelectSession, registry, gateway, initialLearnFilter }) => {
+  if (scope === "mcp") {
+    return (
+      <PluginCenterMcpContent
+        projectId={projectId}
+        activeSessionId={activeSessionId}
+        sessions={sessions}
+        onSelectSession={onSelectSession}
+        registry={registry}
+        gateway={gateway}
+        initialLearnFilter={initialLearnFilter}
+      />
+    );
+  }
+  if (scope === "automations") return <PluginCenterAutomationsBody registry={registry} />;
+  if (scope === "telemetry") {
+    return (
+      <>
+        <HarnessTelemetryPanel projectId={projectId} />
+        <TenantHarnessHudPanel
+          activeSessionId={activeSessionId}
+          sessions={sessions}
+          onSelectSession={onSelectSession}
+        />
+      </>
+    );
+  }
+  return <LessonLibraryPanel projectId={projectId} activeSessionId={activeSessionId} />;
+};
+
 export const PluginCenterWorkspace: React.FC<PluginCenterWorkspaceProps> = ({
   projectId,
   activeSessionId,
@@ -235,7 +358,10 @@ export const PluginCenterWorkspace: React.FC<PluginCenterWorkspaceProps> = ({
   headerTabIds = [],
 }) => {
   const [scope, setScope] = useState<PluginCenterTabScope>(initialScope);
-  const resolvedSessionId = resolveActiveSessionId(activeSessionId);
+  const { selectedSessionId, sessions, onSelectSession } = useProjectSessionPicker(
+    projectId,
+    activeSessionId
+  );
   const registryScope: "mcp" | "automations" = scope === "automations" ? "automations" : "mcp";
   const registry = usePluginRegistry(projectId, registryScope);
   const mcpGateway = useMcpGatewayController(scope === "mcp");
@@ -257,32 +383,18 @@ export const PluginCenterWorkspace: React.FC<PluginCenterWorkspaceProps> = ({
         margin: isMacOverlay ? "38px auto 24px" : "24px auto",
       }}
     >
-      {isMacOverlay && (
-        <div
-          data-tauri-drag-region=""
-          style={{
-            position: "fixed",
-            top: 0,
-            left: 0,
-            right: 0,
-            height: "32px",
-            zIndex: 55,
-            WebkitAppRegion: "drag",
-          } as React.CSSProperties}
-        />
-      )}
+      {isMacOverlay && <MacOverlayDragBar />}
       <PluginCenterHeader scope={scope} onSwitchScope={switchScope} />
-      {scope === "mcp" && (
-        <PluginCenterMcpContent
-          projectId={projectId}
-          registry={registry}
-          gateway={mcpGateway}
-          initialLearnFilter={initialLearnFilter}
-        />
-      )}
-      {scope === "automations" && <PluginCenterAutomationsBody registry={registry} />}
-      {scope === "telemetry" && <HarnessTelemetryPanel projectId={projectId} />}
-      {scope === "lessons" && <LessonLibraryPanel projectId={projectId} activeSessionId={resolvedSessionId} />}
+      <PluginCenterScopeBody
+        scope={scope}
+        projectId={projectId}
+        activeSessionId={selectedSessionId}
+        sessions={sessions}
+        onSelectSession={onSelectSession}
+        registry={registry}
+        gateway={mcpGateway}
+        initialLearnFilter={initialLearnFilter}
+      />
     </main>
   );
 };

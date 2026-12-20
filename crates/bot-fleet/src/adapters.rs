@@ -130,7 +130,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         command: "claude",
         category: CliAdapterCategory::Cli,
         prompt_transport: PromptTransport::StdinFd,
-        base_args: &["--print", "--output-format", "text"],
+        base_args: &["--print", "--output-format", "json"],
         model_flag: Some("--model"),
         sandbox_flags: &["--permission-mode", "plan"],
         env_keys: &["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
@@ -144,7 +144,7 @@ pub const CLI_ADAPTER_CATALOG: &[CliAdapterSpec] = &[
         command: "codex",
         category: CliAdapterCategory::Cli,
         prompt_transport: PromptTransport::StdinFd,
-        base_args: &["exec", "--skip-git-repo-check", "-"],
+        base_args: &["exec", "--json", "--skip-git-repo-check", "-"],
         model_flag: Some("--model"),
         sandbox_flags: &["--sandbox", "read-only"],
         env_keys: &["OPENAI_API_KEY", "CODEX_API_KEY"],
@@ -820,4 +820,832 @@ pub const BYOS_ONE_CLICK_SPECS: &[ByosOneClickSetupSpec] = &[
 pub fn get_byos_one_click_spec(provider_id: &str) -> Option<&'static ByosOneClickSetupSpec> {
     let norm = crate::byos_profiles::canonical_byos_flagship_provider_id(provider_id);
     BYOS_ONE_CLICK_SPECS.iter().find(|s| s.provider_id == norm)
+}
+
+/// Authoritative token and cache usage metrics emitted directly by a BYOS CLI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliStructuredUsage {
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_creation_tokens: i64,
+}
+
+/// Structured output parsed from BYOS CLIs (`claude --output-format json`, `codex exec --json`).
+/// When authoritative usage is absent, `usage` stays `None` and `telemetry_source` is `"unmeasured_cli"`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliStructuredOutput {
+    pub assistant_text: Option<String>,
+    pub external_thread_id: Option<String>,
+    pub error_message: Option<String>,
+    pub usage: Option<CliStructuredUsage>,
+    pub telemetry_source: String,
+}
+
+impl Default for CliStructuredOutput {
+    fn default() -> Self {
+        Self {
+            assistant_text: None,
+            external_thread_id: None,
+            error_message: None,
+            usage: None,
+            telemetry_source: "unmeasured_cli".to_string(),
+        }
+    }
+}
+
+/// Validates an external CLI thread/session ID before storing or forwarding to `--resume`.
+pub fn validate_external_thread_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 128 || trimmed.contains("..") {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    if !bytes[0].is_ascii_alphanumeric() {
+        return None;
+    }
+    if bytes
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+fn non_neg_i64(val: Option<&serde_json::Value>) -> Option<i64> {
+    val.and_then(|v| v.as_i64()).map(|n| n.max(0))
+}
+
+fn extract_usage_object(usage_val: &serde_json::Value) -> Option<CliStructuredUsage> {
+    let obj = usage_val.as_object()?;
+    let input_opt = non_neg_i64(obj.get("input_tokens"));
+    let output_opt = non_neg_i64(obj.get("output_tokens"));
+    if input_opt.is_none() && output_opt.is_none() {
+        return None;
+    }
+    let cache_read = non_neg_i64(obj.get("cache_read_input_tokens"))
+        .or_else(|| non_neg_i64(obj.get("cached_input_tokens")))
+        .or_else(|| non_neg_i64(obj.get("cache_read_tokens")))
+        .unwrap_or(0);
+    let cache_create = non_neg_i64(obj.get("cache_creation_input_tokens"))
+        .or_else(|| non_neg_i64(obj.get("cache_creation_tokens")))
+        .unwrap_or(0);
+    Some(CliStructuredUsage {
+        input_tokens: input_opt.unwrap_or(0),
+        output_tokens: output_opt.unwrap_or(0),
+        cache_read_tokens: cache_read,
+        cache_creation_tokens: cache_create,
+    })
+}
+
+fn extract_claude_content_text(val: &serde_json::Value) -> Option<String> {
+    if let Some(res) = val
+        .get("result")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+    {
+        return Some(res.to_string());
+    }
+    let content = val
+        .get("message")
+        .and_then(|m| m.get("content"))
+        .or_else(|| val.get("content"))
+        .and_then(|c| c.as_array())?;
+    let mut parts = Vec::new();
+    for item in content {
+        if let Some(text) = item
+            .get("text")
+            .and_then(|t| t.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
+            parts.push(text.to_string());
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("\n"))
+}
+
+/// Parses `claude --print --output-format json` (or `stream-json` NDJSON) output.
+/// Extracts authoritative token/cache usage (`provider_actual`) and `session_id` without ever guessing.
+pub fn parse_claude_json_output(raw_stdout: &str) -> CliStructuredOutput {
+    let mut out = CliStructuredOutput::default();
+    let trimmed = raw_stdout.trim();
+    if trimmed.is_empty() {
+        return out;
+    }
+
+    let mut json_values: Vec<serde_json::Value> = Vec::new();
+    if let Ok(single) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        if let Some(arr) = single.as_array() {
+            json_values.extend(arr.iter().cloned());
+        } else {
+            json_values.push(single);
+        }
+    } else {
+        for line in trimmed.lines() {
+            let l = line.trim();
+            if l.starts_with('{') {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(l) {
+                    json_values.push(v);
+                }
+            }
+        }
+    }
+
+    if json_values.is_empty() {
+        out.assistant_text = Some(raw_stdout.to_string());
+        return out;
+    }
+
+    let mut saw_error = false;
+    let mut text_fragments = Vec::new();
+    for val in &json_values {
+        if let Some(sid) = val
+            .get("session_id")
+            .or_else(|| val.get("sessionId"))
+            .or_else(|| val.get("thread_id"))
+            .and_then(|v| v.as_str())
+            .and_then(validate_external_thread_id)
+        {
+            out.external_thread_id = Some(sid);
+        }
+
+        let is_err = val.get("is_error").and_then(|v| v.as_bool()) == Some(true)
+            || val.get("type").and_then(|v| v.as_str()) == Some("error");
+        if is_err {
+            saw_error = true;
+            let msg = val
+                .get("error")
+                .and_then(|v| {
+                    v.as_str()
+                        .or_else(|| v.get("message").and_then(|m| m.as_str()))
+                })
+                .or_else(|| val.get("message").and_then(|v| v.as_str()))
+                .or_else(|| val.get("result").and_then(|v| v.as_str()))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            if msg.is_some() {
+                out.error_message = msg;
+            }
+        } else if let Some(txt) = extract_claude_content_text(val) {
+            if val.get("type").and_then(|v| v.as_str()) == Some("result") {
+                out.assistant_text = Some(txt);
+            } else {
+                text_fragments.push(txt);
+            }
+        }
+
+        let usage_val = val
+            .get("usage")
+            .or_else(|| val.get("message").and_then(|m| m.get("usage")));
+        if let Some(u) = usage_val.and_then(extract_usage_object) {
+            out.usage = Some(u);
+            out.telemetry_source = "provider_actual".to_string();
+        }
+    }
+
+    if saw_error || out.error_message.is_some() {
+        out.usage = None;
+        out.telemetry_source = "unmeasured_cli".to_string();
+    }
+    if out.assistant_text.is_none() && !text_fragments.is_empty() {
+        out.assistant_text = Some(text_fragments.join("\n"));
+    }
+    out
+}
+
+/// Parses `codex exec --json` NDJSON event streams.
+/// Extracts `thread.started` thread ID, `agent_message` text, and `turn.completed` token/cache usage.
+pub fn parse_codex_json_output(raw_stdout: &str) -> CliStructuredOutput {
+    let mut out = CliStructuredOutput::default();
+    let trimmed = raw_stdout.trim();
+    if trimmed.is_empty() {
+        return out;
+    }
+
+    let mut json_count = 0usize;
+    let mut messages: Vec<String> = Vec::new();
+    let mut total_usage: Option<CliStructuredUsage> = None;
+
+    for line in trimmed.lines() {
+        let l = line.trim();
+        if !l.starts_with('{') {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(l) else {
+            continue;
+        };
+        json_count += 1;
+
+        if let Some(tid) = val
+            .get("thread_id")
+            .or_else(|| val.get("session_id"))
+            .or_else(|| val.get("conversation_id"))
+            .and_then(|v| v.as_str())
+            .and_then(validate_external_thread_id)
+        {
+            out.external_thread_id = Some(tid);
+        }
+
+        match val.get("type").and_then(|v| v.as_str()) {
+            Some("item.completed") => {
+                if let Some(item) = val.get("item") {
+                    let item_type = item.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                    if item_type == "agent_message"
+                        || item_type == "message"
+                        || item_type.is_empty()
+                    {
+                        if let Some(txt) = item
+                            .get("text")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.trim().is_empty())
+                        {
+                            messages.push(txt.to_string());
+                        } else if let Some(content_arr) =
+                            item.get("content").and_then(|c| c.as_array())
+                        {
+                            for part in content_arr {
+                                if let Some(txt) = part
+                                    .get("text")
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.trim().is_empty())
+                                {
+                                    messages.push(txt.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Some("turn.completed") => {
+                if let Some(u) = val.get("usage").and_then(extract_usage_object) {
+                    let acc = total_usage.get_or_insert(CliStructuredUsage {
+                        input_tokens: 0,
+                        output_tokens: 0,
+                        cache_read_tokens: 0,
+                        cache_creation_tokens: 0,
+                    });
+                    acc.input_tokens = acc.input_tokens.saturating_add(u.input_tokens);
+                    acc.output_tokens = acc.output_tokens.saturating_add(u.output_tokens);
+                    acc.cache_read_tokens =
+                        acc.cache_read_tokens.saturating_add(u.cache_read_tokens);
+                    acc.cache_creation_tokens = acc
+                        .cache_creation_tokens
+                        .saturating_add(u.cache_creation_tokens);
+                }
+            }
+            Some("turn.failed") | Some("error") => {
+                let err = val
+                    .get("error")
+                    .and_then(|e| {
+                        e.get("message")
+                            .and_then(|m| m.as_str())
+                            .or_else(|| e.as_str())
+                    })
+                    .or_else(|| val.get("message").and_then(|m| m.as_str()))
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                if err.is_some() {
+                    out.error_message = err;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if json_count == 0 {
+        out.assistant_text = Some(raw_stdout.to_string());
+        return out;
+    }
+    if !messages.is_empty() {
+        out.assistant_text = Some(messages.join("\n\n"));
+    }
+    if let Some(u) = total_usage {
+        out.usage = Some(u);
+        out.telemetry_source = "provider_actual".to_string();
+    }
+    out
+}
+
+/// Dispatches structured CLI JSON output parsing by adapter ID.
+pub fn parse_cli_structured_output(adapter_id: &str, raw_stdout: &str) -> CliStructuredOutput {
+    match adapter_id.trim().to_ascii_lowercase().as_str() {
+        "claude" => parse_claude_json_output(raw_stdout),
+        "codex" => parse_codex_json_output(raw_stdout),
+        _ => CliStructuredOutput {
+            assistant_text: (!raw_stdout.trim().is_empty()).then(|| raw_stdout.to_string()),
+            ..Default::default()
+        },
+    }
+}
+
+/// Rewrites/appends CLI arguments on a `SandboxExecutionSpec` to resume a verified linear ancestor thread.
+pub fn apply_resume_args_to_spec(
+    spec: &mut SandboxExecutionSpec,
+    adapter_id: &str,
+    external_thread_id: &str,
+) -> Result<(), BotFleetError> {
+    let safe_tid = validate_external_thread_id(external_thread_id).ok_or_else(|| {
+        BotFleetError::InvalidSessionSegment(
+            "Invalid external_thread_id for BYOS CLI --resume".into(),
+        )
+    })?;
+    let canon = adapter_id.trim().to_ascii_lowercase();
+    if canon == "codex" {
+        let mut model_pair: Option<String> = None;
+        let mut config_pairs: Vec<String> = Vec::new();
+        let mut idx = 0usize;
+        while idx < spec.args.len() {
+            let arg = &spec.args[idx];
+            if (arg == "--model" || arg == "-m") && idx + 1 < spec.args.len() {
+                model_pair = Some(spec.args[idx + 1].clone());
+                idx += 2;
+                continue;
+            }
+            if arg == "-c" && idx + 1 < spec.args.len() {
+                config_pairs.push(spec.args[idx + 1].clone());
+                idx += 2;
+                continue;
+            }
+            idx += 1;
+        }
+        let mut rebuilt = vec![
+            "exec".to_string(),
+            "--sandbox".to_string(),
+            "read-only".to_string(),
+            "resume".to_string(),
+            "--json".to_string(),
+            "--skip-git-repo-check".to_string(),
+        ];
+        if let Some(m) = model_pair {
+            rebuilt.push("--model".to_string());
+            rebuilt.push(m);
+        }
+        for cfg in config_pairs {
+            rebuilt.push("-c".to_string());
+            rebuilt.push(cfg);
+        }
+        rebuilt.push(safe_tid);
+        rebuilt.push("-".to_string());
+        spec.args = rebuilt;
+    } else {
+        spec.args.push("--resume".to_string());
+        spec.args.push(safe_tid);
+    }
+    Ok(())
+}
+
+/// Attaches an explicit deterministic `--session-id` when supported (e.g. `claude`) on fresh threads,
+/// keeping the Transcript Plane isolated per session without touching Auth Plane state.
+pub fn apply_session_id_arg_if_supported(
+    spec: &mut SandboxExecutionSpec,
+    adapter_id: &str,
+    external_session_id: &str,
+) -> Result<(), BotFleetError> {
+    if !adapter_id.trim().eq_ignore_ascii_case("claude") {
+        return Ok(());
+    }
+    let safe_tid = validate_external_thread_id(external_session_id).ok_or_else(|| {
+        BotFleetError::InvalidSessionSegment(
+            "Invalid external_session_id for Claude --session-id".into(),
+        )
+    })?;
+    spec.args.push("--session-id".to_string());
+    spec.args.push(safe_tid);
+    Ok(())
+}
+
+fn sanitize_lock_segment(raw: &str, fallback: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(48)
+        .collect();
+    if cleaned.is_empty() {
+        fallback.to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// Computes the deterministic Auth Plane lock key `(adapter_id, profile_key)` and filename.
+/// Completely decoupled from `session_id` / Transcript Plane so multiple chat tabs or sessions
+/// sharing an account coordinate only short auth checks and distinct profiles never block each other.
+pub fn byos_auth_lock_key_and_filename(
+    adapter_id: &str,
+    profile_key: &str,
+) -> Result<(String, String), BotFleetError> {
+    let canon = crate::byos_profiles::canonical_byos_flagship_provider_id(adapter_id);
+    let safe_adapter = sanitize_lock_segment(&canon, "adapter");
+    let safe_profile = crate::byos_profiles::validate_profile_key(profile_key)?;
+    let key = format!("{safe_adapter}::{safe_profile}");
+    let filename = format!("{safe_adapter}__{safe_profile}.auth.lock");
+    Ok((key, filename))
+}
+
+fn in_proc_auth_slot_for_path(
+    path_key: &str,
+) -> std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Condvar, Mutex, OnceLock};
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<(Mutex<bool>, Condvar)>>>> = OnceLock::new();
+    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    Arc::clone(
+        guard
+            .entry(path_key.to_string())
+            .or_insert_with(|| Arc::new((Mutex::new(false), Condvar::new()))),
+    )
+}
+
+/// `flock`-backed Auth Plane guard keyed strictly by `(adapter_id, profile_key)`.
+/// Must ONLY be held during short auth/OAuth check/refresh windows, NEVER across long inference.
+pub struct ByosAuthProfileLock {
+    lock_key: String,
+    lock_path: PathBuf,
+    in_proc_slot: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    in_proc_locked: bool,
+    #[cfg(unix)]
+    file: std::fs::File,
+}
+
+impl ByosAuthProfileLock {
+    fn open_lock_file(lock_root: &Path, filename: &str) -> Result<std::fs::File, BotFleetError> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+            if let Ok(meta) = std::fs::symlink_metadata(lock_root) {
+                if meta.file_type().is_symlink() {
+                    return Err(BotFleetError::SymlinkViolation(format!(
+                        "Refusing symlinked auth lock dir '{}'",
+                        lock_root.display()
+                    )));
+                }
+            } else {
+                std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(lock_root)
+                    .map_err(|e| {
+                        BotFleetError::Io(format!(
+                            "Failed creating auth lock dir '{}': {e}",
+                            lock_root.display()
+                        ))
+                    })?;
+            }
+            let _ = std::fs::set_permissions(lock_root, std::fs::Permissions::from_mode(0o700));
+            let lock_path = lock_root.join(filename);
+            if let Ok(meta) = std::fs::symlink_metadata(&lock_path) {
+                if meta.file_type().is_symlink() {
+                    return Err(BotFleetError::SymlinkViolation(format!(
+                        "Refusing symlinked auth lock file '{}'",
+                        lock_path.display()
+                    )));
+                }
+            }
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&lock_path)
+                .map_err(|e| {
+                    if e.raw_os_error() == Some(libc::ELOOP) {
+                        BotFleetError::SymlinkViolation(format!(
+                            "O_NOFOLLOW rejected symlink auth lock '{}'",
+                            lock_path.display()
+                        ))
+                    } else {
+                        BotFleetError::Io(format!(
+                            "Failed opening auth lock '{}': {e}",
+                            lock_path.display()
+                        ))
+                    }
+                })
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::create_dir_all(lock_root)
+                .map_err(|e| BotFleetError::Io(format!("Failed creating auth lock dir: {e}")))?;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .open(lock_root.join(filename))
+                .map_err(|e| BotFleetError::Io(format!("Failed opening auth lock: {e}")))
+        }
+    }
+
+    /// Acquires an exclusive `flock` for `(adapter_id, profile_key)` with a bounded timeout
+    /// and optional cooperative `cancel_flag`, polling non-blockingly (`LOCK_EX | LOCK_NB`)
+    /// so auth checks never hang indefinitely.
+    pub fn acquire_with_timeout(
+        lock_root: &Path,
+        adapter_id: &str,
+        profile_key: &str,
+        timeout: std::time::Duration,
+        cancel_flag: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<Self, BotFleetError> {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            if cancel_flag.is_some_and(|f| f.load(std::sync::atomic::Ordering::Acquire)) {
+                return Err(BotFleetError::Io(format!(
+                    "Auth lock acquisition cancelled for {adapter_id}::{profile_key}"
+                )));
+            }
+            if let Some(guard) = Self::try_acquire(lock_root, adapter_id, profile_key)? {
+                return Ok(guard);
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                return Err(BotFleetError::Io(format!(
+                    "Timed out waiting for auth lock {adapter_id}::{profile_key} after {}ms",
+                    timeout.as_millis()
+                )));
+            }
+            let sleep_dur =
+                std::time::Duration::from_millis(15).min(deadline.saturating_duration_since(now));
+            std::thread::sleep(sleep_dur);
+        }
+    }
+
+    /// Acquires an exclusive `flock` for `(adapter_id, profile_key)` with a bounded default 15s wait.
+    pub fn acquire(
+        lock_root: &Path,
+        adapter_id: &str,
+        profile_key: &str,
+    ) -> Result<Self, BotFleetError> {
+        Self::acquire_with_timeout(
+            lock_root,
+            adapter_id,
+            profile_key,
+            std::time::Duration::from_secs(15),
+            None,
+        )
+    }
+
+    /// Attempts to acquire an exclusive `flock` non-blockingly (`LOCK_EX | LOCK_NB`).
+    /// Returns `Ok(None)` immediately when another thread/process holds the same `(adapter_id, profile_key)` lock.
+    pub fn try_acquire(
+        lock_root: &Path,
+        adapter_id: &str,
+        profile_key: &str,
+    ) -> Result<Option<Self>, BotFleetError> {
+        let (lock_key, filename) = byos_auth_lock_key_and_filename(adapter_id, profile_key)?;
+        let lock_path = lock_root.join(&filename);
+        let path_id = format!("{}::{}", lock_path.display(), lock_key);
+        let in_proc_slot = in_proc_auth_slot_for_path(&path_id);
+        {
+            let (lock, _) = &*in_proc_slot;
+            let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if *held {
+                return Ok(None);
+            }
+            *held = true;
+        }
+        let release_in_proc = || {
+            let (lock, cvar) = &*in_proc_slot;
+            let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
+            *held = false;
+            cvar.notify_one();
+        };
+        let file = match Self::open_lock_file(lock_root, &filename) {
+            Ok(f) => f,
+            Err(e) => {
+                release_in_proc();
+                return Err(e);
+            }
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+            if rc != 0 {
+                let err = std::io::Error::last_os_error();
+                release_in_proc();
+                if err.kind() == std::io::ErrorKind::WouldBlock
+                    || err.raw_os_error() == Some(libc::EWOULDBLOCK)
+                {
+                    return Ok(None);
+                }
+                return Err(BotFleetError::Io(format!(
+                    "Auth try_flock failed for {lock_key}: {err}"
+                )));
+            }
+        }
+        Ok(Some(Self {
+            lock_key,
+            lock_path,
+            in_proc_slot,
+            in_proc_locked: true,
+            #[cfg(unix)]
+            file,
+        }))
+    }
+
+    pub fn lock_key(&self) -> &str {
+        &self.lock_key
+    }
+
+    pub fn lock_path(&self) -> &Path {
+        &self.lock_path
+    }
+}
+
+impl Drop for ByosAuthProfileLock {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            unsafe {
+                libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
+            }
+        }
+        if self.in_proc_locked {
+            self.in_proc_locked = false;
+            let (lock, cvar) = &*self.in_proc_slot;
+            let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
+            *held = false;
+            cvar.notify_one();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn claude_and_codex_use_structured_json_flags_and_parse_authoritative_usage() {
+        let claude_spec = CliAdapterRegistry::get("claude").expect("claude spec");
+        assert!(claude_spec.base_args.contains(&"--output-format"));
+        assert!(claude_spec.base_args.contains(&"json"));
+
+        let codex_spec = CliAdapterRegistry::get("codex").expect("codex spec");
+        assert!(codex_spec.base_args.contains(&"exec"));
+        assert!(codex_spec.base_args.contains(&"--json"));
+
+        let claude_json = r#"{
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "result": "Layout updated",
+            "session_id": "550e8400-e29b-41d4-a716-446655440000",
+            "usage": {
+                "input_tokens": 1200,
+                "output_tokens": 340,
+                "cache_read_input_tokens": 800,
+                "cache_creation_input_tokens": 150
+            }
+        }"#;
+        let parsed_claude = parse_cli_structured_output("claude", claude_json);
+        assert_eq!(
+            parsed_claude.assistant_text.as_deref(),
+            Some("Layout updated")
+        );
+        assert_eq!(
+            parsed_claude.external_thread_id.as_deref(),
+            Some("550e8400-e29b-41d4-a716-446655440000")
+        );
+        assert_eq!(parsed_claude.telemetry_source, "provider_actual");
+        assert_eq!(
+            parsed_claude.usage,
+            Some(CliStructuredUsage {
+                input_tokens: 1200,
+                output_tokens: 340,
+                cache_read_tokens: 800,
+                cache_creation_tokens: 150,
+            })
+        );
+
+        let codex_ndjson = concat!(
+            r#"{"type":"thread.started","thread_id":"0194-codex-thread-99"}"#,
+            "\n",
+            r#"{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"Codex patch ready"}}"#,
+            "\n",
+            r#"{"type":"turn.completed","usage":{"input_tokens":950,"cached_input_tokens":420,"output_tokens":180}}"#,
+            "\n"
+        );
+        let parsed_codex = parse_cli_structured_output("codex", codex_ndjson);
+        assert_eq!(
+            parsed_codex.assistant_text.as_deref(),
+            Some("Codex patch ready")
+        );
+        assert_eq!(
+            parsed_codex.external_thread_id.as_deref(),
+            Some("0194-codex-thread-99")
+        );
+        assert_eq!(parsed_codex.telemetry_source, "provider_actual");
+        assert_eq!(
+            parsed_codex.usage,
+            Some(CliStructuredUsage {
+                input_tokens: 950,
+                output_tokens: 180,
+                cache_read_tokens: 420,
+                cache_creation_tokens: 0,
+            })
+        );
+
+        let unstructured = parse_cli_structured_output("claude", "Plain text output without usage");
+        assert_eq!(
+            unstructured.assistant_text.as_deref(),
+            Some("Plain text output without usage")
+        );
+        assert_eq!(unstructured.usage, None);
+        assert_eq!(unstructured.telemetry_source, "unmeasured_cli");
+    }
+
+    #[test]
+    fn auth_flock_is_keyed_by_adapter_and_profile_independently_of_session_transcripts() {
+        let dir = tempdir().expect("tempdir");
+        let g1 = ByosAuthProfileLock::try_acquire(dir.path(), "claude", "work")
+            .expect("try acquire")
+            .expect("work lock acquired");
+        assert_eq!(g1.lock_key(), "claude::work");
+
+        // Same (adapter, profile) contends even across different sessions
+        assert!(
+            ByosAuthProfileLock::try_acquire(dir.path(), "claude", "work")
+                .expect("contended try")
+                .is_none()
+        );
+
+        // Different profile_key does NOT block
+        let g2 = ByosAuthProfileLock::try_acquire(dir.path(), "claude", "personal")
+            .expect("try acquire personal")
+            .expect("different profile must not block");
+        assert_eq!(g2.lock_key(), "claude::personal");
+
+        // Different adapter does NOT block
+        let g3 = ByosAuthProfileLock::try_acquire(dir.path(), "codex", "work")
+            .expect("try acquire codex")
+            .expect("different adapter must not block");
+        assert_eq!(g3.lock_key(), "codex::work");
+
+        drop(g1);
+        let reacquired = ByosAuthProfileLock::try_acquire(dir.path(), "claude", "work")
+            .expect("reacquire")
+            .expect("lock released on drop");
+        assert_eq!(reacquired.lock_key(), "claude::work");
+    }
+
+    #[test]
+    fn parse_claude_error_never_counts_as_provider_actual_and_auth_lock_timeout_cancels() {
+        let err_json = r#"{
+            "type": "result",
+            "is_error": true,
+            "result": "Overloaded",
+            "session_id": "550e8400-e29b-41d4-a716-446655440001",
+            "usage": {
+                "input_tokens": 500,
+                "output_tokens": 12
+            }
+        }"#;
+        let parsed = parse_claude_json_output(err_json);
+        assert_eq!(parsed.error_message.as_deref(), Some("Overloaded"));
+        assert_eq!(parsed.usage, None);
+        assert_eq!(parsed.telemetry_source, "unmeasured_cli");
+
+        let dir = tempdir().expect("tempdir");
+        let _held = ByosAuthProfileLock::try_acquire(dir.path(), "codex", "work")
+            .expect("acquire")
+            .expect("held");
+        let err = ByosAuthProfileLock::acquire_with_timeout(
+            dir.path(),
+            "codex",
+            "work",
+            std::time::Duration::from_millis(40),
+            None,
+        )
+        .err()
+        .expect("contended lock must time out");
+        assert!(err.to_string().contains("Timed out"));
+
+        let cancel = std::sync::atomic::AtomicBool::new(true);
+        let cerr = ByosAuthProfileLock::acquire_with_timeout(
+            dir.path(),
+            "codex",
+            "work",
+            std::time::Duration::from_secs(5),
+            Some(&cancel),
+        )
+        .err()
+        .expect("cancelled lock must return immediately");
+        assert!(cerr.to_string().contains("cancelled"));
+    }
 }

@@ -15,6 +15,7 @@ import { apiWorkbenchSettings } from "../../../api/workbench-settings";
 import { setGlobalLocale } from "../../../hooks/useTranslation";
 import {
   normalizeSettingsTab,
+  resolveSettingsRoute,
   SETTINGS_APPLICATION_TABS,
   SETTINGS_STUDIO_TABS,
 } from "../../../lib/validations/settings-workspace";
@@ -211,13 +212,19 @@ describe("Story 16.6: Full-Viewport Settings Workspace, Interactive Footer & IA 
     setGlobalLocale("vi-VN");
   });
 
-  it("UT-16.6-01: normalizes legacy and unknown tabs safely and persists zero-secret preferences", () => {
-    expect(SETTINGS_STUDIO_TABS).toEqual(["agents", "general", "appearance", "performance", "automations"]);
-    expect(SETTINGS_APPLICATION_TABS).toEqual(["account", "mcp", "privacy", "usage", "license", "support", "updates"]);
-    expect(normalizeSettingsTab("models")).toBe("agents");
-    expect(normalizeSettingsTab("unknown-tab")).toBe("agents");
-    expect(normalizeSettingsTab(null)).toBe("agents");
+  it("UT-16.6-01: normalizes 7-tab + horizontal sub-tab routes safely and persists zero-secret preferences", () => {
+    expect(SETTINGS_STUDIO_TABS).toEqual(["general", "ai", "extensions"]);
+    expect(SETTINGS_APPLICATION_TABS).toEqual(["observability", "privacy", "license", "support"]);
+    expect(normalizeSettingsTab("models")).toBe("ai");
+    expect(normalizeSettingsTab("unknown-tab")).toBe("general");
+    expect(normalizeSettingsTab(null)).toBe("general");
     expect(normalizeSettingsTab("privacy")).toBe("privacy");
+    expect(resolveSettingsRoute("models", null)).toEqual({ tab: "ai", subTab: "agents" });
+    expect(resolveSettingsRoute("appearance", null)).toEqual({ tab: "general", subTab: "appearance" });
+    expect(resolveSettingsRoute("usage", null)).toEqual({ tab: "ai", subTab: "quota" });
+    expect(resolveSettingsRoute("telemetry", null)).toEqual({ tab: "observability", subTab: "overview" });
+    expect(resolveSettingsRoute("cron", null)).toEqual({ tab: "extensions", subTab: "automations" });
+    expect(resolveSettingsRoute("updates", null)).toEqual({ tab: "license", subTab: "updates" });
 
     savePersistedSettings({
       theme: "night",
@@ -243,12 +250,13 @@ describe("Story 16.6: Full-Viewport Settings Workspace, Interactive Footer & IA 
     expect(loaded.performancePrefs?.reduceMotion).toBe(true);
   });
 
-  it("UT-16.6-02: renders all 10 STUDIO + APPLICATION tabs, supports Escape back, and preserves SettingsModal wrapper", async () => {
+  it("UT-16.6-02: renders all 7 top-level tabs + horizontal sub-tabs, supports Escape back, and preserves SettingsModal wrapper", async () => {
     const onBack = vi.fn();
     render(<SettingsWorkspacePage initialTab="models" onBack={onBack} syncUrl={false} />);
 
     expect(screen.getByTestId("settings-workspace-page")).toBeTruthy();
     expect(screen.getByTestId("settings-pane-agents")).toBeTruthy();
+    expect(screen.getByTestId("settings-subtab-bar")).toBeTruthy();
     expect(screen.queryByTestId("agents-jump-usage-btn")).toBeNull();
     expect(screen.queryByTestId("agents-jump-privacy-btn")).toBeNull();
 
@@ -258,9 +266,20 @@ describe("Story 16.6: Full-Viewport Settings Workspace, Interactive Footer & IA 
       expect(navBtn).toBeTruthy();
       fireEvent.click(navBtn);
       await waitFor(() => {
-        expect(screen.getByTestId(`settings-pane-${tabId}`)).toBeTruthy();
+        expect(screen.getByTestId("settings-workspace-page")).toBeTruthy();
       });
     }
+
+    // Verify horizontal sub-tab navigation inside Observability & Extensions
+    fireEvent.click(screen.getByTestId("settings-nav-observability"));
+    await waitFor(() => expect(screen.getByTestId("settings-observability-overview")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("settings-subtab-session"));
+    await waitFor(() => expect(screen.getByTestId("settings-observability-session")).toBeTruthy());
+
+    fireEvent.click(screen.getByTestId("settings-nav-extensions"));
+    await waitFor(() => expect(screen.getByTestId("settings-pane-extensions")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("settings-subtab-mcp"));
+    await waitFor(() => expect(screen.getByTestId("settings-pane-mcp")).toBeTruthy());
 
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onBack).toHaveBeenCalledTimes(1);
@@ -300,7 +319,7 @@ describe("Story 16.6: Full-Viewport Settings Workspace, Interactive Footer & IA 
     });
     expect(screen.queryByTestId("license-verified-badge")).toBeNull();
 
-    fireEvent.click(screen.getByTestId("settings-nav-updates"));
+    fireEvent.click(screen.getByTestId("settings-subtab-updates"));
     fireEvent.click(screen.getByTestId("updates-channel-beta"));
     fireEvent.click(screen.getByTestId("updates-check-btn"));
     await waitFor(() => {
@@ -337,8 +356,10 @@ describe("Story 16.6: Full-Viewport Settings Workspace, Interactive Footer & IA 
     expect(screen.queryByTestId("nav-plugin-center")).toBeNull();
     expect(screen.getByTestId("nav-support-drawer-btn")).toBeTruthy();
 
-    const customLink = screen.getByTestId("sidebar-customizations-btn") as HTMLAnchorElement;
-    expect(customLink.getAttribute("href")).toBe("/plugins?projectId=proj-166");
+    const customBtn = screen.getByTestId("sidebar-customizations-btn");
+    expect(customBtn.getAttribute("data-href")).toBe("/settings?tab=extensions&sub=plugins&projectId=proj-166");
+    fireEvent.click(customBtn);
+    expect(onOpenSettings).toHaveBeenCalledWith("plugins");
 
     fireEvent.click(screen.getByTestId("sidebar-automations-btn"));
     expect(onOpenSettings).toHaveBeenCalledWith("automations");

@@ -27,6 +27,7 @@ import {
   PutChartDraftRequestSchema,
   PutWorkspaceTabsRequestSchema,
 } from "./validations/workbench-persistence";
+import { BotFleetCancelRequestSchema } from "./validations/bot-fleet";
 import {
   FLOW_AND_WORKBENCH_ROUTES,
   proxyRoute,
@@ -290,6 +291,8 @@ const ROUTE_TABLE: RouteEntry[] = [
   { method: "GET", pattern: /^\/api\/bot-fleet\/stream$/, extractParams: noParams, resolveHandler: () => botFleetStreamRoute.GET },
   { method: "POST", pattern: /^\/api\/bot-fleet\/steer$/, extractParams: noParams, resolveHandler: () => botFleetSteerRoute.POST },
   { method: "DELETE", pattern: /^\/api\/bot-fleet\/steer$/, extractParams: noParams, resolveHandler: () => botFleetSteerRoute.DELETE },
+  proxyRoute("POST", /^\/api\/bot-fleet\/cancel$/, () => "/api/v1/bot-fleet/cancel", { body: BotFleetCancelRequestSchema }),
+  proxyRoute("GET", /^\/api\/harness\/session-metrics\/([^/]+)$/, (m) => `/api/v1/harness/session-metrics/${safeEncodeSegment(m[1])}`),
   { method: "POST", pattern: /^\/api\/rea\/ingest$/, extractParams: noParams, resolveHandler: () => reaIngestRoute.POST },
   { method: "GET", pattern: /^\/api\/rea\/search$/, extractParams: noParams, resolveHandler: () => reaSearchRoute.GET },
   { method: "GET", pattern: /^\/api\/rea\/catalog$/, extractParams: noParams, resolveHandler: () => reaCatalogRoute.GET },

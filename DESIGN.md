@@ -189,6 +189,15 @@ Every specialized studio drawer in `cowok-design` MUST mount `<StudioDrawerShell
    - **Row 3 (Optional Contextual Strip):** Rendered only when the studio has live contextual micro-tools (e.g., Dashboard Storytelling Arc bar; Brand Studio Radius/Density/Typography strip). Project-wide controls (global Export Bundle, global Version History, Inline Code Editor, DAG Walkthrough) stay strictly on the Main Canvas.
 4. **Spatial Interaction & Right-Click Action Bar (`StudioSpatialActionBar`):** Triggered by clicking an element (`data-ff-id`), dragging a marquee region (`>=16x16px`), or right-clicking (`onContextMenu`) on the Detail Canvas. Exposes 4 Core Actions (`Hỏi AI [S]`, `Ghim [C]` with inline comment composer that posts directly into Sub-Chat + syncs to Main Chat, `Sửa nhanh [E]`, `Soi [I]`) plus optional Studio Domain Actions, with keyboard shortcuts suppressed inside editable inputs and on modifier chords (`Meta/Ctrl/Alt`).
 
+### 5.5 Unified 7-Tab Settings Shell & Non-Tech Metric Guides (`[5.27]` / Law of Simplicity)
+
+All workspace preferences, extensions, MCP access, automations, lessons, and tenant observability MUST live inside the unified **7-tab Settings Shell** (`src/pages/settings/SettingsWorkspacePage.tsx` + `src/pages/settings/settings-nav-config.ts`):
+1. **7 Canonical Sidebar Groups + Horizontal Sub-Tabs (`SettingsSubTabBar.tsx`):**
+   - `general` (`general` | `appearance` | `account`), `ai` (`agents` | `quota` | `performance`), `extensions` (`plugins` | `mcp` | `automations` | `lessons`), `observability` (`overview` | `session`), `privacy` (single flow), `license` (`license` | `updates`), `support` (`submit` | `history`).
+   - Deep-links (`/plugins`, `/settings?tab=telemetry|cron|lessons|models|usage|updates`) MUST normalize into this unified shell via `resolveSettingsRoute` (`src/lib/validations/settings-workspace.ts`).
+2. **Zero Workbench Chat Chrome Clutter:** Never mount telemetry/diagnostic HUD pills or slide-over diagnostic drawers inside the Workbench chat header (`AgentChatPanel` / `AgentChatPanelRail`).
+3. **Non-Tech Metric Guide Mandate (`<MetricInfoPopover>`):** Every user-facing KPI card in Observability and Session FinOps MUST attach `<MetricInfoPopover>` (`src/components/ui/MetricInfoPopover.tsx` + `src/features/plugins/metric-guides.ts`) with 3-part plain-language copy (*What is it?*, *What is good?*, *Improvement tip*), symmetric auto-fit grids (`minmax(215px, 1fr)` for 6-card strips), semantic CSS variables only (zero Tailwind `dark:`), and 100% 9-locale parity (non-English strings distinct from English).
+
 ---
 
 ## 6. AI UX Lifecycle, Risk Tiers (`R0..R3`) & Governance Gates (`E1..E4`)

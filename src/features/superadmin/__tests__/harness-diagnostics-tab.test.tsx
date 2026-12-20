@@ -169,4 +169,64 @@ describe("Story 16.3 SuperAdmin HarnessDiagnosticsTab", () => {
     expect(screen.getByTestId("superadmin-ai-ops-check-de-bridge").textContent).toMatch(/OK|Khớp/);
     expect(screen.getByTestId("superadmin-ai-ops-check-bot-telemetry").textContent).toMatch(/OK|Khớp/);
   });
+
+  it("supports optional tenantId upsert, Anti-Goodhart paired evaluation controls, and Anti-Goodhart rollback badge", async () => {
+    const onUpsert = vi.fn().mockResolvedValue(true);
+    const onEval = vi.fn().mockResolvedValue(true);
+    const withRollback: SuperadminHarnessDiagnosticsData = {
+      ...SAMPLE_DIAGNOSTICS,
+      canaryExperiments: [
+        ...SAMPLE_DIAGNOSTICS.canaryExperiments,
+        {
+          experimentKey: "exp-184-ag",
+          treatmentVersion: "v18.4-cache",
+          controlVersion: "v18.3-base",
+          canaryPercent: 0,
+          cohortSampleCount: 10,
+          status: "rolled_back",
+          rollbackReason: "anti_goodhart_regression:cache_hit=+0.140,drift=+0.100,qc_retry=+0.130",
+          updatedAt: 1700000100000,
+        },
+      ],
+    };
+
+    render(
+      <HarnessDiagnosticsTab
+        diagnostics={withRollback}
+        operatorRole="SUPER_ADMIN"
+        loading={false}
+        submitting={false}
+        error={null}
+        onRefresh={vi.fn()}
+        onUpsertCanary={onUpsert}
+        onEvaluateCanary={onEval}
+      />
+    );
+
+    expect(screen.getByTestId("superadmin-canary-anti-goodhart-badge-exp-184-ag")).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("superadmin-canary-tenant-input"), { target: { value: "tenant-alpha" } });
+    fireEvent.click(screen.getByTestId("superadmin-canary-upsert-btn"));
+    await waitFor(() =>
+      expect(onUpsert).toHaveBeenCalledWith(expect.objectContaining({ tenantId: "tenant-alpha" }))
+    );
+
+    fireEvent.click(screen.getByTestId("superadmin-canary-ag-toggle-exp-163-jit"));
+    expect(screen.getByTestId("superadmin-canary-ag-panel-exp-163-jit")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("superadmin-canary-ag-submit-exp-163-jit"));
+    await waitFor(() =>
+      expect(onEval).toHaveBeenCalledWith(
+        expect.objectContaining({
+          experimentKey: "exp-163-jit",
+          action: "evaluate",
+          treatmentCacheHitRatio: 0.86,
+          controlCacheHitRatio: 0.72,
+          treatmentDriftRate: 0.14,
+          controlDriftRate: 0.04,
+          treatmentQcRetryRate: 0.18,
+          controlQcRetryRate: 0.05,
+        })
+      )
+    );
+  });
 });

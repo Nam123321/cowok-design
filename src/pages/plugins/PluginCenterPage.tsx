@@ -1,14 +1,15 @@
-// @story 08.4
-// @implements AC-01, AC-04, AC-05
+// @story 08.4, 18.4
+// @implements Unified /plugins Route Projection into Settings Workspace Shell (Extensions & Observability)
 import React, { useEffect, useState } from "react";
 import { apiHarnessDaemon } from "../../api/harness-daemon";
-import { PLUGIN_CENTER_CARDS } from "../../features/plugin-center/cards";
 import { PLUGIN_CENTER_ENTRYPOINTS } from "../../features/plugin-center/entrypoints";
+import { registerFeatureEntrypoints } from "../../host/slot-registry";
 import {
-  PluginCenterWorkspace,
-  type PluginCenterTabScope,
-} from "../../features/plugins/PluginCenterWorkspace";
-import { registerFeatureEntrypoints, resolveHostSlotEntrypoints } from "../../host/slot-registry";
+  resolveSettingsRoute,
+  type SettingsSubTabId,
+  type SettingsTabId,
+} from "../../lib/validations/settings-workspace";
+import { SettingsWorkspacePage } from "../settings/SettingsWorkspacePage";
 import { DEFAULT_FLOW_PROJECT_ID } from "../workbench/constants";
 import { writeActiveProjectHint } from "../workbench/hooks/useProjectTrashAndBrowse";
 
@@ -18,20 +19,22 @@ export interface PluginCenterPageProps {
   projectId?: string;
 }
 
-function resolveScopeFromTab(tab: string): PluginCenterTabScope {
-  if (tab === "cron" || tab === "automations") return "automations";
-  if (tab === "telemetry") return "telemetry";
-  if (tab === "lessons") return "lessons";
-  return "mcp";
+interface PluginsRouteContext {
+  projectId: string;
+  activeSessionId?: string;
+  initialTab: SettingsTabId;
+  initialSubTab: SettingsSubTabId | null;
+  initialLearnFilter: "ALL" | "PROPOSED" | "ACCEPTED" | "REJECTED";
 }
 
-function resolveRouteContext(explicitProjectId?: string): {
-  projectId: string;
-  initialScope: PluginCenterTabScope;
-  initialLearnFilter: "ALL" | "PROPOSED" | "ACCEPTED" | "REJECTED";
-} {
+function resolvePluginsRouteContext(explicitProjectId?: string): PluginsRouteContext {
   if (typeof window === "undefined") {
-    return { projectId: explicitProjectId || DEFAULT_FLOW_PROJECT_ID, initialScope: "mcp", initialLearnFilter: "ALL" };
+    return {
+      projectId: explicitProjectId || DEFAULT_FLOW_PROJECT_ID,
+      initialTab: "extensions",
+      initialSubTab: "plugins",
+      initialLearnFilter: "ALL",
+    };
   }
   const params = new URLSearchParams(window.location.search);
   let storedProj = "";
@@ -41,19 +44,24 @@ function resolveRouteContext(explicitProjectId?: string): {
     storedProj = "";
   }
   const projectId = explicitProjectId || params.get("projectId")?.trim() || storedProj || DEFAULT_FLOW_PROJECT_ID;
-  const tab = (params.get("tab") || "").trim().toLowerCase();
+  const sessionId = params.get("sessionId")?.trim() || undefined;
+  const rawTab = (params.get("tab") || "").trim().toLowerCase();
+  const rawSub = params.get("sub")?.trim() || undefined;
+  const resolved = rawTab
+    ? resolveSettingsRoute(rawTab, rawSub)
+    : { tab: "extensions" as SettingsTabId, subTab: "plugins" as SettingsSubTabId };
   return {
     projectId,
-    initialScope: resolveScopeFromTab(tab),
-    initialLearnFilter: tab === "learn" ? "PROPOSED" : "ALL",
+    activeSessionId: sessionId,
+    initialTab: resolved.tab,
+    initialSubTab: resolved.subTab,
+    initialLearnFilter: rawTab === "learn" ? "PROPOSED" : "ALL",
   };
 }
 
 export const PluginCenterPage: React.FC<PluginCenterPageProps> = ({ projectId }) => {
-  const ctx = resolveRouteContext(projectId);
+  const ctx = resolvePluginsRouteContext(projectId);
   const [resolvedProjectId, setResolvedProjectId] = useState<string>(ctx.projectId);
-  const slotEntrypoints = resolveHostSlotEntrypoints("host-plugin-center", "catalogSlot");
-  const headerTabIds = resolveHostSlotEntrypoints("host-plugin-center", "headerTabsSlot").map((ep) => ep.id);
 
   useEffect(() => {
     if (ctx.projectId) {
@@ -78,13 +86,12 @@ export const PluginCenterPage: React.FC<PluginCenterPageProps> = ({ projectId })
   }, [ctx.projectId]);
 
   return (
-    <PluginCenterWorkspace
+    <SettingsWorkspacePage
       projectId={resolvedProjectId}
-      hostSlotId={slotEntrypoints[0]?.id ?? "plugin-center-registry-catalog"}
-      cardSchemaVersion={PLUGIN_CENTER_CARDS.pluginSummaryCard.schemaVersion}
-      initialScope={ctx.initialScope}
+      activeSessionId={ctx.activeSessionId}
+      initialTab={ctx.initialTab}
+      initialSubTab={ctx.initialSubTab}
       initialLearnFilter={ctx.initialLearnFilter}
-      headerTabIds={headerTabIds}
     />
   );
 };

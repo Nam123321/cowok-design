@@ -168,11 +168,35 @@ fn default_custom_provider() -> String {
     "custom".to_string()
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RewindChatSessionBody {
+    #[serde(default)]
+    pub target_message_id: Option<String>,
+    #[serde(default)]
+    pub target_seq_no: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RewindChatSessionResponse {
+    pub session_id: String,
+    pub project_id: String,
+    pub active_branch_epoch: i64,
+    pub deleted_message_count: usize,
+    pub superseded_turn_count: usize,
+    pub recalled_prompt: String,
+}
+
 pub fn chat_cas_vault_routes() -> Router<DaemonAppState> {
     Router::new()
         .route(
             "/api/v1/chat-sessions/:sid/messages",
             get(handle_get_chat_messages).post(handle_post_chat_message),
+        )
+        .route(
+            "/api/v1/chat-sessions/:sid/rewind",
+            post(handle_rewind_chat_session),
         )
         .route("/api/v1/cas/upload", post(handle_cas_upload))
         .route("/api/v1/vault/chat-ingest", post(handle_vault_chat_ingest))
@@ -457,6 +481,47 @@ pub async fn handle_post_chat_message(
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![msg_id, tenant_id, sid, body.role, clean_prose, receipt_json, next_seq, now_ms],
             )?;
+            let active_branch_epoch: i64 = tx
+                .query_row(
+                    "SELECT active_branch_epoch FROM chat_sessions WHERE id = ?1 AND tenant_id = ?2",
+                    params![sid, tenant_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .unwrap_or(1);
+            let next_turn_seq: i64 = tx.query_row(
+                "SELECT COALESCE(MAX(seq_no), 0) + 1 FROM session_turns WHERE session_id = ?1 AND branch_epoch = ?2",
+                params![sid, active_branch_epoch],
+                |r| r.get(0),
+            )?;
+            let turn_role = match body.role.trim().to_ascii_lowercase().as_str() {
+                "assistant" | "model" => "assistant",
+                "tool" => "tool",
+                _ => "user",
+            };
+            let turn_idem = execution_id
+                .as_deref()
+                .map(|eid| format!("chat-{eid}-{turn_role}-{next_seq}"));
+            let _ = tx.execute(
+                "INSERT OR IGNORE INTO session_turns (
+                    id, tenant_id, project_id, session_id, seq_no, branch_epoch,
+                    idempotency_key, role, model_id, content_text,
+                    cas_media_refs_json, telemetry_source, created_at_ms
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, '[]', 'unmeasured_cli', ?11)",
+                params![
+                    Uuid::new_v4().to_string(),
+                    tenant_id,
+                    project_id,
+                    sid,
+                    next_turn_seq,
+                    active_branch_epoch,
+                    turn_idem,
+                    turn_role,
+                    model_id,
+                    clean_prose,
+                    now_ms,
+                ],
+            )?;
             Ok(ChatMessageDto {
                 id: msg_id,
                 session_id: sid.clone(),
@@ -479,6 +544,244 @@ pub async fn handle_post_chat_message(
         Ok(dto) => {
             let _ = state.sse_tx.send(dto.project_id.clone());
             (StatusCode::CREATED, Json(dto)).into_response()
+        }
+        Err(resp) => resp,
+    }
+}
+
+pub async fn handle_rewind_chat_session(
+    State(state): State<DaemonAppState>,
+    AxumPath(sid): AxumPath<String>,
+    Extension(caller): Extension<VerifiedLegacyIngress>,
+    Json(body): Json<RewindChatSessionBody>,
+) -> Response {
+    if caller.principal.role == "viewer" {
+        return safe_api_error_response(
+            StatusCode::FORBIDDEN,
+            "AUTH_FORBIDDEN",
+            "Viewer role cannot rewind chat sessions",
+            false,
+            None,
+        );
+    }
+    let clean_sid = sid.trim().to_string();
+    if clean_sid.is_empty() {
+        return safe_api_error_response(
+            StatusCode::BAD_REQUEST,
+            "INVALID_SESSION_ID",
+            "sessionId is required",
+            false,
+            None,
+        );
+    }
+    let tenant_id = caller.principal.tenant_id.clone();
+
+    // Stop and reap any active BYOS/BYOK execution before mutating causal history.
+    if let Some(cancel) = state
+        .active_bot_fleet_runs
+        .cancel_session(&tenant_id, &clean_sid)
+    {
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_millis(1200),
+            cancel.done_notify.notified(),
+        )
+        .await;
+    }
+
+    let now_ms = Utc::now().timestamp_millis();
+    let target_msg_id = body
+        .target_message_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let target_seq_no = body.target_seq_no;
+
+    let res = execute_immediate_with_retry(
+        || {
+            state.registry.pool().connection().map_err(|_| {
+                safe_api_error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "INTERNAL_ERROR",
+                    "Database unavailable",
+                    false,
+                    None,
+                )
+            })
+        },
+        |tx| {
+            let session_row: Option<(String, i64)> = tx
+                .query_row(
+                    "SELECT project_id, active_branch_epoch FROM chat_sessions WHERE id = ?1 AND tenant_id = ?2",
+                    params![clean_sid, tenant_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let Some((project_id, old_epoch)) = session_row else {
+                return Err(ChatCasTxError::Http(safe_api_error_response(
+                    StatusCode::NOT_FOUND,
+                    "SESSION_NOT_FOUND",
+                    "Chat session not found",
+                    false,
+                    None,
+                )));
+            };
+
+            let target_msg: Option<(String, Option<i64>, i64, String)> = if let Some(ref mid) = target_msg_id {
+                tx.query_row(
+                    "SELECT id, seq_no, created_at, prose_markdown FROM chat_messages
+                     WHERE id = ?1 AND session_id = ?2 AND tenant_id = ?3",
+                    params![mid, clean_sid, tenant_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()?
+            } else if let Some(seq) = target_seq_no {
+                tx.query_row(
+                    "SELECT id, seq_no, created_at, prose_markdown FROM chat_messages
+                     WHERE session_id = ?1 AND tenant_id = ?2 AND seq_no = ?3",
+                    params![clean_sid, tenant_id, seq],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()?
+            } else {
+                tx.query_row(
+                    "SELECT id, seq_no, created_at, prose_markdown FROM chat_messages
+                     WHERE session_id = ?1 AND tenant_id = ?2 AND role = 'user'
+                     ORDER BY COALESCE(seq_no, 0) DESC, created_at DESC LIMIT 1",
+                    params![clean_sid, tenant_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()?
+            };
+
+            let Some((matched_msg_id, cutoff_seq_opt, cutoff_created_at, recalled_prompt)) = target_msg else {
+                return Err(ChatCasTxError::Http(safe_api_error_response(
+                    StatusCode::NOT_FOUND,
+                    "TARGET_MESSAGE_NOT_FOUND",
+                    "Target turn to recall was not found in this session",
+                    false,
+                    None,
+                )));
+            };
+
+            let new_epoch = old_epoch.saturating_add(1);
+            tx.execute(
+                "UPDATE chat_sessions SET active_branch_epoch = ?1, updated_at = ?2
+                 WHERE id = ?3 AND tenant_id = ?4",
+                params![new_epoch, now_ms, clean_sid, tenant_id],
+            )?;
+            tx.execute(
+                "UPDATE session_provider_threads
+                 SET external_thread_id = NULL, head_turn_id = NULL, thread_epoch = ?1, updated_at_ms = ?2
+                 WHERE tenant_id = ?3 AND session_id = ?4",
+                params![new_epoch, now_ms, tenant_id, clean_sid],
+            )?;
+
+            let match_ordinal: i64 = if let Some(cutoff_seq) = cutoff_seq_opt {
+                tx.query_row(
+                    "SELECT COUNT(*) FROM chat_messages
+                     WHERE session_id = ?1
+                       AND tenant_id = ?2
+                       AND prose_markdown = ?3
+                       AND (COALESCE(seq_no, 0) < ?4 OR (COALESCE(seq_no, 0) = ?4 AND id < ?5))",
+                    params![clean_sid, tenant_id, recalled_prompt, cutoff_seq, matched_msg_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0)
+            } else {
+                tx.query_row(
+                    "SELECT COUNT(*) FROM chat_messages
+                     WHERE session_id = ?1
+                       AND tenant_id = ?2
+                       AND prose_markdown = ?3
+                       AND (created_at < ?4 OR (created_at = ?4 AND id < ?5))",
+                    params![clean_sid, tenant_id, recalled_prompt, cutoff_created_at, matched_msg_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0)
+            };
+
+            let matched_turn: Option<(i64, i64)> = tx
+                .query_row(
+                    "SELECT branch_epoch, seq_no
+                     FROM session_turns
+                     WHERE session_id = ?1
+                       AND tenant_id = ?2
+                       AND branch_epoch <= ?3
+                       AND superseded_at_ms IS NULL
+                       AND content_text = ?4
+                     ORDER BY branch_epoch ASC, seq_no ASC
+                     LIMIT 1 OFFSET ?5",
+                    params![clean_sid, tenant_id, old_epoch, recalled_prompt, match_ordinal],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+
+            let superseded_turn_count = if let Some((target_epoch, target_seq)) = matched_turn {
+                tx.execute(
+                    "UPDATE session_turns
+                     SET superseded_at_ms = ?1
+                     WHERE session_id = ?2
+                       AND tenant_id = ?3
+                       AND superseded_at_ms IS NULL
+                       AND ((branch_epoch = ?4 AND seq_no >= ?5) OR branch_epoch > ?4)",
+                    params![now_ms, clean_sid, tenant_id, target_epoch, target_seq],
+                )?
+            } else {
+                tx.execute(
+                    "UPDATE session_turns
+                     SET superseded_at_ms = ?1
+                     WHERE session_id = ?2
+                       AND tenant_id = ?3
+                       AND branch_epoch <= ?4
+                       AND superseded_at_ms IS NULL
+                       AND created_at_ms >= ?5",
+                    params![now_ms, clean_sid, tenant_id, old_epoch, cutoff_created_at],
+                )?
+            };
+
+            let deleted_message_count = if let Some(cutoff_seq) = cutoff_seq_opt {
+                tx.execute(
+                    "DELETE FROM chat_messages
+                     WHERE session_id = ?1 AND tenant_id = ?2 AND (seq_no >= ?3 OR (seq_no IS NULL AND created_at >= ?4))",
+                    params![clean_sid, tenant_id, cutoff_seq, cutoff_created_at],
+                )?
+            } else {
+                tx.execute(
+                    "DELETE FROM chat_messages
+                     WHERE session_id = ?1 AND tenant_id = ?2 AND created_at >= ?3",
+                    params![clean_sid, tenant_id, cutoff_created_at],
+                )?
+            };
+
+            tx.execute(
+                "INSERT INTO harness_session_diagnostics (
+                    session_id, tenant_id, project_id, adapter_kind, model_family,
+                    decision_tier_used, total_turns, telemetry_schema_version, telemetry_source,
+                    recall_count, updated_at
+                 ) VALUES (?1, ?2, ?3, 'recall_rewind', 'other', 'DETERMINISTIC', 0, 2, 'unmeasured_cli', 1, ?4)
+                 ON CONFLICT(tenant_id, project_id, session_id) DO UPDATE SET
+                    recall_count = harness_session_diagnostics.recall_count + 1,
+                    updated_at = excluded.updated_at",
+                params![clean_sid, tenant_id, project_id, now_ms],
+            )?;
+
+            Ok(RewindChatSessionResponse {
+                session_id: clean_sid.clone(),
+                project_id,
+                active_branch_epoch: new_epoch,
+                deleted_message_count,
+                superseded_turn_count,
+                recalled_prompt,
+            })
+        },
+    )
+    .await;
+
+    match res {
+        Ok(dto) => {
+            let _ = state.sse_tx.send(dto.project_id.clone());
+            (StatusCode::OK, Json(dto)).into_response()
         }
         Err(resp) => resp,
     }

@@ -408,6 +408,9 @@ function openMigratedMemoryDb(): InstanceType<typeof DatabaseSync> {
     "V52__local_account_salutation.sql",
     "V53__flow_nodes_per_portal_screen_key.sql",
     "V54__session_scoped_canvas_and_tabs.sql",
+    "V55__epic18_causal_turn_ledger_and_truthful_telemetry.sql",
+    "V56__epic18_wave2_switch_adapter_and_session_isolation.sql",
+    "V57__epic18_wave3_byos_threads_and_fts5_rag.sql",
   ]) {
     db.exec(fs.readFileSync(path.join(migrationsDir, migFile), "utf-8"));
   }
@@ -532,7 +535,13 @@ describe("P1 Persistence Contract & SQLite WAL V1-V15 Mirror Verification (ADR-0
     expect(mappedTables).toContain("scene_choreography_timelines");
     expect(mappedTables).toContain("prep_lab_assets");
     expect(mappedTables).toContain("local_account_profiles");
-    expect(mappedTables).toHaveLength(118);
+    expect(mappedTables).toContain("session_turns");
+    expect(mappedTables).toContain("session_compaction_anchors");
+    expect(mappedTables).toContain("gemini_cache_handles");
+    expect(mappedTables).toContain("session_provider_threads");
+    expect(mappedTables).toContain("project_input_chunks");
+    expect(mappedTables).toContain("orchestrator_waves");
+    expect(mappedTables).toHaveLength(124);
   });
 
   it("UT-DB-02: executes V1-V34 Rust migrations cleanly and matches 1:1 with schema.prisma @@map tables and columns", () => {
@@ -541,7 +550,7 @@ describe("P1 Persistence Contract & SQLite WAL V1-V15 Mirror Verification (ADR-0
 
     const tables = db
       .prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'project_input_chunks_fts%' ORDER BY name"
       )
       .all() as { name: string }[];
     const sqliteTableNames = tables.map((t) => t.name);
@@ -1143,5 +1152,96 @@ describe("P1 Persistence Contract & SQLite WAL V1-V15 Mirror Verification (ADR-0
       db.prepare("SELECT COUNT(*) as c FROM project_ux_patterns").get() as { c: number }
     ).c;
     expect(uxCount).toBe(0);
+  });
+
+  it("UT-DB-16: verifies V57 session_provider_threads, project_input_chunks, orchestrator_waves, FTS5 virtual table, constraints, and cascade", () => {
+    const db = openMigratedMemoryDb();
+    const schemaText = fs.readFileSync(schemaPath, "utf-8");
+
+    for (const [modelName, tableName] of [
+      ["SessionProviderThread", "session_provider_threads"],
+      ["ProjectInputChunk", "project_input_chunks"],
+      ["OrchestratorWave", "orchestrator_waves"],
+    ] as const) {
+      const pragmaRows = db
+        .prepare(`PRAGMA table_info(${tableName})`)
+        .all() as Array<{ name: string }>;
+      const sqliteCols = pragmaRows.map((r) => r.name).sort();
+      const prismaCols = parsePrismaModelColumns(schemaText, modelName);
+      expect(sqliteCols, `Column parity for ${tableName} <-> ${modelName}`).toEqual(prismaCols);
+    }
+
+    const threadIdx = (
+      db.prepare("PRAGMA index_list(session_provider_threads)").all() as Array<{ name: string }>
+    ).map((r) => r.name);
+    expect(threadIdx).toContain("idx_session_provider_threads_lookup");
+
+    const chunkIdx = (
+      db.prepare("PRAGMA index_list(project_input_chunks)").all() as Array<{ name: string }>
+    ).map((r) => r.name);
+    expect(chunkIdx).toContain("idx_project_input_chunks_scope");
+
+    const waveIdx = (
+      db.prepare("PRAGMA index_list(orchestrator_waves)").all() as Array<{ name: string }>
+    ).map((r) => r.name);
+    expect(waveIdx).toContain("idx_orchestrator_waves_scope");
+
+    const ftsRow = db
+      .prepare(
+        "SELECT name, sql FROM sqlite_master WHERE type='table' AND name='project_input_chunks_fts'"
+      )
+      .get() as { name: string; sql: string } | undefined;
+    expect(ftsRow?.name).toBe("project_input_chunks_fts");
+    expect(ftsRow?.sql).toContain("fts5");
+
+    const now = Date.now();
+    expect(() => {
+      db.prepare(
+        "INSERT INTO orchestrator_waves (id, tenant_id, project_id, session_id, wave_index, max_waves, status, cumulative_tokens, cumulative_cost_micros, output_sha256, checkpoint_json, created_at_ms, updated_at_ms) VALUES ('ow-bad-idx', 'tenant-a', 'p-v57', 'cs-v57', 4, 3, 'running', 0, 0, 'sha', '{}', ?, ?)"
+      ).run(now, now);
+    }).toThrow();
+    expect(() => {
+      db.prepare(
+        "INSERT INTO orchestrator_waves (id, tenant_id, project_id, session_id, wave_index, max_waves, status, cumulative_tokens, cumulative_cost_micros, output_sha256, checkpoint_json, created_at_ms, updated_at_ms) VALUES ('ow-bad-status', 'tenant-a', 'p-v57', 'cs-v57', 1, 3, 'invalid_status', 0, 0, 'sha', '{}', ?, ?)"
+      ).run(now, now);
+    }).toThrow();
+    db.prepare(
+      "INSERT INTO orchestrator_waves (id, tenant_id, project_id, session_id, wave_index, max_waves, status, cumulative_tokens, cumulative_cost_micros, output_sha256, checkpoint_json, created_at_ms, updated_at_ms) VALUES ('ow-1', 'tenant-a', 'p-v57', 'cs-v57', 1, 3, 'completed', 100, 200, 'sha', '{}', ?, ?)"
+    ).run(now, now);
+    db.prepare(
+      "INSERT INTO projects (id, tenant_id, name, slug, created_at, updated_at) VALUES ('p-v57', 'tenant-a', 'Proj V57', 'p-v57', ?, ?)"
+    ).run(now, now);
+    db.prepare(
+      "INSERT INTO chat_sessions (id, tenant_id, project_id, title, created_at, updated_at) VALUES ('cs-v57', 'tenant-a', 'p-v57', 'S57', ?, ?)"
+    ).run(now, now);
+
+    db.prepare(
+      "INSERT INTO session_provider_threads (id, tenant_id, project_id, session_id, adapter_id, profile_key, external_thread_id, thread_epoch, head_turn_id, last_synced_seq, updated_at_ms) VALUES ('spt-1', 'tenant-a', 'p-v57', 'cs-v57', 'claude', 'default', 'ext-1', 1, 't-1', 2, ?)"
+    ).run(now);
+    expect(() => {
+      db.prepare(
+        "INSERT INTO session_provider_threads (id, tenant_id, project_id, session_id, adapter_id, profile_key, external_thread_id, thread_epoch, head_turn_id, last_synced_seq, updated_at_ms) VALUES ('spt-dup', 'tenant-a', 'p-v57', 'cs-v57', 'claude', 'default', 'ext-2', 1, 't-2', 3, ?)"
+      ).run(now);
+    }).toThrow();
+
+    expect(() => {
+      db.prepare(
+        "INSERT INTO project_input_chunks (id, tenant_id, project_id, file_relpath, chunk_index, content_text, content_sha256, quarantine_status, created_at_ms) VALUES ('pic-bad', 'tenant-a', 'p-v57', 'brief.md', 0, 'hi', 'sha', 'invalid_status', ?)"
+      ).run(now);
+    }).toThrow();
+
+    db.prepare(
+      "INSERT INTO project_input_chunks (id, tenant_id, project_id, file_relpath, chunk_index, content_text, content_sha256, quarantine_status, created_at_ms) VALUES ('pic-1', 'tenant-a', 'p-v57', 'brief.md', 0, 'Design system governance tokens', 'sha1', 'clean', ?)"
+    ).run(now);
+
+    db.prepare("DELETE FROM projects WHERE id = 'p-v57'").run();
+    const sptRemaining = (
+      db.prepare("SELECT COUNT(*) as c FROM session_provider_threads").get() as { c: number }
+    ).c;
+    const picRemaining = (
+      db.prepare("SELECT COUNT(*) as c FROM project_input_chunks").get() as { c: number }
+    ).c;
+    expect(sptRemaining).toBe(0);
+    expect(picRemaining).toBe(0);
   });
 });

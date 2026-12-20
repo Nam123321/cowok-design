@@ -3032,6 +3032,8 @@ pub struct SuperadminHarnessDiagnosticsData {
 #[serde(rename_all = "camelCase")]
 pub struct UpsertEvalCanaryRequest {
     pub experiment_key: String,
+    #[serde(default)]
+    pub tenant_id: Option<String>,
     pub treatment_version: String,
     pub control_version: String,
     pub canary_percent: i64,
@@ -3057,22 +3059,72 @@ pub struct EvaluateEvalCanaryRequest {
     pub control_drift_rate: Option<f64>,
     #[serde(default = "default_regression_threshold")]
     pub regression_threshold: f64,
+    #[serde(default)]
+    pub treatment_cache_hit_ratio: Option<f64>,
+    #[serde(default)]
+    pub control_cache_hit_ratio: Option<f64>,
+    #[serde(default)]
+    pub treatment_qc_retry_rate: Option<f64>,
+    #[serde(default)]
+    pub control_qc_retry_rate: Option<f64>,
+    #[serde(default = "default_regression_threshold")]
+    pub qc_retry_regression_threshold: f64,
     pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanaryAutoRollbackInput {
+    pub cohort_sample_count: i64,
+    pub treatment_cache_hit_ratio: f64,
+    pub control_cache_hit_ratio: f64,
+    pub treatment_drift_rate: f64,
+    pub control_drift_rate: f64,
+    pub treatment_qc_retry_rate: f64,
+    pub control_qc_retry_rate: f64,
+    pub drift_regression_threshold: f64,
+    pub qc_retry_regression_threshold: f64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CanaryAutoRollbackDecision {
+    pub auto_rollback: bool,
+    pub anti_goodhart_triggered: bool,
+    pub reason: Option<String>,
+    pub drift_delta: f64,
+    pub qc_retry_delta: f64,
+    pub cache_hit_delta: f64,
 }
 
 fn is_valid_unit_float(v: f64) -> bool {
     v.is_finite() && (0.0..=1.0).contains(&v)
 }
 
-fn compute_server_session_drift_rate(tx: &rusqlite::Connection) -> Result<f64, rusqlite::Error> {
-    let (drift_turns, total_turns): (i64, i64) = tx.query_row(
-        "SELECT COALESCE(SUM(drift_turns), 0), COALESCE(SUM(total_turns), 0)
-         FROM harness_session_diagnostics",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+fn compute_server_session_drift_rate(
+    tx: &rusqlite::Connection,
+    experiment_key: &str,
+    experiment_tenant_id: &str,
+) -> Result<Option<(f64, i64)>, rusqlite::Error> {
+    let (sample_sessions, drift_turns, total_turns): (i64, i64, i64) = tx.query_row(
+        "SELECT COUNT(DISTINCT session_id),
+                COALESCE(SUM(drift_turns), 0),
+                COALESCE(SUM(total_turns), 0)
+         FROM harness_session_diagnostics
+         WHERE tenant_id = ?1
+           AND (
+               session_id = ?2
+               OR substr(session_id, 1, length(?2) + 1) = (?2 || ':')
+               OR decision_tier_used = ?2
+           )",
+        params![experiment_tenant_id, experiment_key],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    let rate = (drift_turns.max(0) as f64) / (total_turns.max(1) as f64);
-    Ok(rate.clamp(0.0, 1.0))
+    if sample_sessions <= 0 || total_turns <= 0 {
+        return Ok(None);
+    }
+    let rate = (drift_turns.max(0) as f64) / (total_turns as f64);
+    Ok(Some((rate.clamp(0.0, 1.0), sample_sessions)))
 }
 
 fn default_eval_canary_action() -> String {
@@ -3107,6 +3159,146 @@ fn normalize_canary_status(raw: &str) -> Option<&'static str> {
         "rolled_back" => Some("rolled_back"),
         _ => None,
     }
+}
+
+fn evaluate_canary_auto_rollback_validated(
+    input: &CanaryAutoRollbackInput,
+) -> CanaryAutoRollbackDecision {
+    let drift_delta = input.treatment_drift_rate - input.control_drift_rate;
+    let qc_retry_delta = input.treatment_qc_retry_rate - input.control_qc_retry_rate;
+    let cache_hit_delta = input.treatment_cache_hit_ratio - input.control_cache_hit_ratio;
+
+    if input.cohort_sample_count < K_ANONYMITY_MIN as i64 {
+        return CanaryAutoRollbackDecision {
+            auto_rollback: false,
+            anti_goodhart_triggered: false,
+            reason: None,
+            drift_delta: round_4(drift_delta),
+            qc_retry_delta: round_4(qc_retry_delta),
+            cache_hit_delta: round_4(cache_hit_delta),
+        };
+    }
+
+    let drift_degraded = drift_delta > input.drift_regression_threshold;
+    let qc_degraded = qc_retry_delta > input.qc_retry_regression_threshold;
+    let cache_improved_or_high = cache_hit_delta >= 0.0 || input.treatment_cache_hit_ratio >= 0.70;
+
+    if drift_degraded || qc_degraded {
+        let anti_goodhart_triggered = cache_improved_or_high;
+        let reason = if anti_goodhart_triggered {
+            format!(
+                "anti_goodhart_rollback:cache_hit={:.4}(delta={:+.4}),drift_delta={:+.4},qc_retry_delta={:+.4}",
+                input.treatment_cache_hit_ratio, cache_hit_delta, drift_delta, qc_retry_delta
+            )
+        } else if drift_degraded {
+            format!(
+                "auto_rollback_drift_regression:delta={:.4}>threshold={:.4}",
+                drift_delta, input.drift_regression_threshold
+            )
+        } else {
+            format!(
+                "auto_rollback_qc_retry_regression:delta={:.4}>threshold={:.4}",
+                qc_retry_delta, input.qc_retry_regression_threshold
+            )
+        };
+        return CanaryAutoRollbackDecision {
+            auto_rollback: true,
+            anti_goodhart_triggered,
+            reason: Some(reason),
+            drift_delta: round_4(drift_delta),
+            qc_retry_delta: round_4(qc_retry_delta),
+            cache_hit_delta: round_4(cache_hit_delta),
+        };
+    }
+
+    CanaryAutoRollbackDecision {
+        auto_rollback: false,
+        anti_goodhart_triggered: false,
+        reason: None,
+        drift_delta: round_4(drift_delta),
+        qc_retry_delta: round_4(qc_retry_delta),
+        cache_hit_delta: round_4(cache_hit_delta),
+    }
+}
+
+/// Evaluates paired Anti-Goodhart Canary A/B signals: if `cacheHitRatio` improves OR stays high
+/// (`>= 0.70` or `>= control`) while paired `driftRate` or `qcRetryRate` degrades beyond threshold,
+/// returns `auto_rollback = true` with an explicit Anti-Goodhart reason.
+pub fn evaluate_canary_auto_rollback(
+    input: &CanaryAutoRollbackInput,
+) -> Result<CanaryAutoRollbackDecision, String> {
+    for (name, val) in [
+        ("treatmentCacheHitRatio", input.treatment_cache_hit_ratio),
+        ("controlCacheHitRatio", input.control_cache_hit_ratio),
+        ("treatmentDriftRate", input.treatment_drift_rate),
+        ("controlDriftRate", input.control_drift_rate),
+        ("treatmentQcRetryRate", input.treatment_qc_retry_rate),
+        ("controlQcRetryRate", input.control_qc_retry_rate),
+        ("driftRegressionThreshold", input.drift_regression_threshold),
+        (
+            "qcRetryRegressionThreshold",
+            input.qc_retry_regression_threshold,
+        ),
+    ] {
+        if !is_valid_unit_float(val) {
+            return Err(format!(
+                "VALIDATION_ERROR: {name} must be a finite float in [0.0, 1.0]"
+            ));
+        }
+    }
+
+    Ok(evaluate_canary_auto_rollback_validated(input))
+}
+
+/// Atomically evaluates paired Anti-Goodhart Canary A/B thresholds against `eval_canary_experiments`.
+pub fn evaluate_canary_auto_rollback_db(
+    pool: &SqlitePool,
+    experiment_key: &str,
+    input: &CanaryAutoRollbackInput,
+) -> Result<(String, CanaryAutoRollbackDecision), String> {
+    // Validate all float inputs BEFORE opening any SQLite write transaction.
+    let prevalidated = evaluate_canary_auto_rollback(input)?;
+    let mut conn = pool.connection().map_err(|e| format!("db conn: {e}"))?;
+    let now_ms = Utc::now().timestamp_millis();
+    retry_on_busy("eval_canary_anti_goodhart_rollback", || {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let row: Option<(i64, String)> = tx
+            .query_row(
+                "SELECT cohort_sample_count, status FROM eval_canary_experiments WHERE experiment_key = ?1",
+                params![experiment_key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((db_samples, current_status)) = row else {
+            let mut empty_decision = prevalidated.clone();
+            empty_decision.auto_rollback = false;
+            empty_decision.anti_goodhart_triggered = false;
+            empty_decision.reason = None;
+            return Ok(("not_found".to_string(), empty_decision));
+        };
+        let mut scoped_input = input.clone();
+        // Use authoritative DB sample count ONLY (never caller-supplied `.max(...)` bypass).
+        scoped_input.cohort_sample_count = db_samples;
+        let decision = evaluate_canary_auto_rollback_validated(&scoped_input);
+        let next_status = if decision.auto_rollback {
+            let reason = decision
+                .reason
+                .as_deref()
+                .unwrap_or("anti_goodhart_rollback");
+            tx.execute(
+                "UPDATE eval_canary_experiments
+                 SET status = 'rolled_back', canary_percent = 0, rollback_reason = ?1, updated_at = ?2
+                 WHERE experiment_key = ?3",
+                params![reason, now_ms, experiment_key],
+            )?;
+            "rolled_back".to_string()
+        } else {
+            current_status
+        };
+        tx.commit()?;
+        Ok((next_status, decision))
+    })
+    .map_err(|e| format!("canary anti-goodhart rollback tx failed: {e}"))
 }
 
 /// Evaluates Canary A/B drift/regression and atomically auto-rolls back `eval_canary_experiments`
@@ -3644,6 +3836,13 @@ fn upsert_eval_canary_db(
     norm_status: &str,
 ) -> Result<EvalCanaryExperimentDto, String> {
     let key = req.experiment_key.trim().to_string();
+    let tenant_id = req
+        .tenant_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("default")
+        .to_string();
     let treatment = req.treatment_version.trim().to_string();
     let control = req.control_version.trim().to_string();
     let canary_pct = req.canary_percent.clamp(0, 100);
@@ -3656,10 +3855,11 @@ fn upsert_eval_canary_db(
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
             "INSERT INTO eval_canary_experiments (
-                experiment_key, treatment_version, control_version, canary_percent,
+                experiment_key, tenant_id, treatment_version, control_version, canary_percent,
                 cohort_sample_count, status, rollback_reason, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7)
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8)
              ON CONFLICT(experiment_key) DO UPDATE SET
+                tenant_id = excluded.tenant_id,
                 treatment_version = excluded.treatment_version,
                 control_version = excluded.control_version,
                 canary_percent = excluded.canary_percent,
@@ -3667,10 +3867,11 @@ fn upsert_eval_canary_db(
                 status = excluded.status,
                 rollback_reason = CASE WHEN excluded.status = 'active' THEN NULL ELSE rollback_reason END,
                 updated_at = excluded.updated_at",
-            params![key, treatment, control, canary_pct, sample_count, norm_status, now_ms],
+            params![key, tenant_id, treatment, control, canary_pct, sample_count, norm_status, now_ms],
         )?;
         let details = json!({
             "experimentKey": key,
+            "tenantId": tenant_id,
             "canaryPercent": canary_pct,
             "cohortSampleCount": sample_count,
             "status": norm_status,
@@ -3698,47 +3899,186 @@ fn upsert_eval_canary_db(
         .ok_or_else(|| "Canary experiment missing after upsert".to_string())
 }
 
+enum CanaryEvalError {
+    InvalidRequest {
+        field: &'static str,
+        message: String,
+    },
+    Storage(String),
+}
+
 fn evaluate_eval_canary_db(
     pool: &SqlitePool,
     claims: &AdminSessionClaims,
     req: EvaluateEvalCanaryRequest,
-) -> Result<Option<(EvalCanaryExperimentDto, String)>, String> {
+) -> Result<Option<(EvalCanaryExperimentDto, String)>, CanaryEvalError> {
     let key = req.experiment_key.trim().to_string();
     let action = req.action.trim().to_ascii_lowercase();
     if !matches!(action.as_str(), "evaluate" | "rollback" | "promote") {
-        return Err("UNSUPPORTED_CANARY_ACTION".to_string());
+        return Err(CanaryEvalError::InvalidRequest {
+            field: "action",
+            message: "action must be evaluate | rollback | promote".to_string(),
+        });
     }
+
+    // Validate paired metrics and numeric ranges strictly BEFORE starting any SQLite write tx.
+    let validated_eval_params = if action == "evaluate" {
+        if !is_valid_unit_float(req.regression_threshold) {
+            return Err(CanaryEvalError::InvalidRequest {
+                field: "regressionThreshold",
+                message: "regressionThreshold must be a finite float in [0.0, 1.0]".to_string(),
+            });
+        }
+        if !is_valid_unit_float(req.qc_retry_regression_threshold) {
+            return Err(CanaryEvalError::InvalidRequest {
+                field: "qcRetryRegressionThreshold",
+                message: "qcRetryRegressionThreshold must be a finite float in [0.0, 1.0]"
+                    .to_string(),
+            });
+        }
+        let control_drift =
+            req.control_drift_rate
+                .ok_or_else(|| CanaryEvalError::InvalidRequest {
+                    field: "controlDriftRate",
+                    message: "controlDriftRate is required for paired canary evaluation"
+                        .to_string(),
+                })?;
+        if !is_valid_unit_float(control_drift) {
+            return Err(CanaryEvalError::InvalidRequest {
+                field: "controlDriftRate",
+                message: "controlDriftRate must be a finite float in [0.0, 1.0]".to_string(),
+            });
+        }
+        if let Some(td) = req.treatment_drift_rate {
+            if !is_valid_unit_float(td) {
+                return Err(CanaryEvalError::InvalidRequest {
+                    field: "treatmentDriftRate",
+                    message: "treatmentDriftRate must be a finite float in [0.0, 1.0]".to_string(),
+                });
+            }
+        }
+        let (treatment_cache, control_cache) =
+            match (req.treatment_cache_hit_ratio, req.control_cache_hit_ratio) {
+                (Some(t), Some(c)) => {
+                    if !is_valid_unit_float(t) || !is_valid_unit_float(c) {
+                        return Err(CanaryEvalError::InvalidRequest {
+                            field: "treatmentCacheHitRatio",
+                            message: "cacheHitRatio metrics must be finite floats in [0.0, 1.0]"
+                                .to_string(),
+                        });
+                    }
+                    (t, c)
+                }
+                (None, None) => (0.0, 0.0),
+                _ => {
+                    return Err(CanaryEvalError::InvalidRequest {
+                    field: "treatmentCacheHitRatio",
+                    message:
+                        "treatmentCacheHitRatio and controlCacheHitRatio must be provided as a pair"
+                            .to_string(),
+                });
+                }
+            };
+        let (treatment_qc, control_qc) =
+            match (req.treatment_qc_retry_rate, req.control_qc_retry_rate) {
+                (Some(t), Some(c)) => {
+                    if !is_valid_unit_float(t) || !is_valid_unit_float(c) {
+                        return Err(CanaryEvalError::InvalidRequest {
+                            field: "treatmentQcRetryRate",
+                            message: "qcRetryRate metrics must be finite floats in [0.0, 1.0]"
+                                .to_string(),
+                        });
+                    }
+                    (t, c)
+                }
+                (None, None) => (0.0, 0.0),
+                _ => {
+                    return Err(CanaryEvalError::InvalidRequest {
+                        field: "treatmentQcRetryRate",
+                        message:
+                            "treatmentQcRetryRate and controlQcRetryRate must be provided as a pair"
+                                .to_string(),
+                    });
+                }
+            };
+        Some((
+            control_drift,
+            treatment_cache,
+            control_cache,
+            treatment_qc,
+            control_qc,
+            req.regression_threshold.clamp(0.001, 1.0),
+            req.qc_retry_regression_threshold.clamp(0.001, 1.0),
+        ))
+    } else {
+        None
+    };
+
     let now_ms = Utc::now().timestamp_millis();
     let audit_id = format!("aud-canary-eval-{}", Uuid::new_v4());
-    let mut conn = pool.connection().map_err(|e| format!("db conn: {e}"))?;
+    let mut conn = pool
+        .connection()
+        .map_err(|e| CanaryEvalError::Storage(format!("db conn: {e}")))?;
 
-    retry_on_busy("eval_canary_evaluate_tx", || {
+    let mut invalid_inside_tx: Option<(&'static str, String)> = None;
+    let tx_res = retry_on_busy("eval_canary_evaluate_tx", || {
+        invalid_inside_tx = None;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing: Option<(i64, String)> = tx
+        let existing: Option<(String, i64, String)> = tx
             .query_row(
-                "SELECT cohort_sample_count, status FROM eval_canary_experiments WHERE experiment_key = ?1",
+                "SELECT tenant_id, cohort_sample_count, status FROM eval_canary_experiments WHERE experiment_key = ?1",
                 params![key],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        let Some((samples, current_status)) = existing else {
+        let Some((exp_tenant_id, samples, current_status)) = existing else {
             return Ok(None);
         };
 
         let (outcome_status, audit_action, details) = match action.as_str() {
             "evaluate" => {
-                let threshold = req.regression_threshold.clamp(0.001, 1.0);
-                let treatment_drift = match req.treatment_drift_rate {
-                    Some(v) => v,
-                    None => compute_server_session_drift_rate(&tx)?,
+                let (
+                    control_drift,
+                    treatment_cache,
+                    control_cache,
+                    treatment_qc,
+                    control_qc,
+                    threshold,
+                    qc_threshold,
+                ) = validated_eval_params.expect("pre-validated for evaluate");
+                let (treatment_drift, effective_samples, scoped_session_samples) = match req
+                    .treatment_drift_rate
+                {
+                    Some(v) => (v, samples, None),
+                    None => match compute_server_session_drift_rate(&tx, &key, &exp_tenant_id)? {
+                        Some((rate, scoped_samples)) => {
+                            (rate, samples.min(scoped_samples), Some(scoped_samples))
+                        }
+                        None => {
+                            invalid_inside_tx = Some((
+                                    "treatmentDriftRate",
+                                    "treatmentDriftRate is required when no experiment-scoped session diagnostics exist".to_string(),
+                                ));
+                            return Ok(None);
+                        }
+                    },
                 };
-                let control_drift = req.control_drift_rate.unwrap_or(0.0);
-                let delta = treatment_drift - control_drift;
-                let next_status = if samples >= K_ANONYMITY_MIN as i64 && delta > threshold {
-                    let reason = format!(
-                        "auto_rollback_drift_regression:delta={:.4}>threshold={:.4}",
-                        delta, threshold
-                    );
+                let decision = evaluate_canary_auto_rollback_validated(&CanaryAutoRollbackInput {
+                    cohort_sample_count: effective_samples,
+                    treatment_cache_hit_ratio: treatment_cache,
+                    control_cache_hit_ratio: control_cache,
+                    treatment_drift_rate: treatment_drift,
+                    control_drift_rate: control_drift,
+                    treatment_qc_retry_rate: treatment_qc,
+                    control_qc_retry_rate: control_qc,
+                    drift_regression_threshold: threshold,
+                    qc_retry_regression_threshold: qc_threshold,
+                });
+                let next_status = if decision.auto_rollback {
+                    let reason = decision
+                        .reason
+                        .as_deref()
+                        .unwrap_or("auto_rollback_drift_regression");
                     tx.execute(
                         "UPDATE eval_canary_experiments
                          SET status = 'rolled_back', canary_percent = 0, rollback_reason = ?1, updated_at = ?2
@@ -3753,9 +4093,14 @@ fn evaluate_eval_canary_db(
                     "experimentKey": key,
                     "action": action,
                     "outcomeStatus": next_status,
+                    "autoRollback": decision.auto_rollback,
+                    "antiGoodhartTriggered": decision.anti_goodhart_triggered,
+                    "rollbackReason": decision.reason,
                     "treatmentDriftRate": round_4(treatment_drift),
                     "controlDriftRate": round_4(control_drift),
                     "regressionThreshold": round_4(threshold),
+                    "effectiveSampleCount": effective_samples,
+                    "scopedSessionSamples": scoped_session_samples,
                     "driftComputedServerSide": req.treatment_drift_rate.is_none(),
                 })
                 .to_string();
@@ -3781,7 +4126,11 @@ fn evaluate_eval_canary_db(
                     "outcomeStatus": "rolled_back",
                 })
                 .to_string();
-                ("rolled_back".to_string(), "eval_canary.rolled_back", details)
+                (
+                    "rolled_back".to_string(),
+                    "eval_canary.rolled_back",
+                    details,
+                )
             }
             "promote" => {
                 tx.execute(
@@ -3838,8 +4187,11 @@ fn evaluate_eval_canary_db(
             .optional()?;
         tx.commit()?;
         Ok(row.map(|exp| (exp, outcome_status)))
-    })
-    .map_err(|e| format!("evaluate eval canary tx: {e}"))
+    });
+    if let Some((field, message)) = invalid_inside_tx {
+        return Err(CanaryEvalError::InvalidRequest { field, message });
+    }
+    tx_res.map_err(|e| CanaryEvalError::Storage(format!("evaluate eval canary tx: {e}")))
 }
 
 /// `POST /api/v1/superadmin/telemetry/canary-experiments`
@@ -4007,6 +4359,33 @@ pub async fn handle_evaluate_eval_canary_experiment(
             );
         }
     }
+    if !is_valid_unit_float(req.qc_retry_regression_threshold) {
+        return json_err(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            "qcRetryRegressionThreshold must be a finite float in [0.0, 1.0]",
+            Some("qcRetryRegressionThreshold"),
+            request_id,
+        );
+    }
+    for (field, opt_val) in [
+        ("treatmentCacheHitRatio", req.treatment_cache_hit_ratio),
+        ("controlCacheHitRatio", req.control_cache_hit_ratio),
+        ("treatmentQcRetryRate", req.treatment_qc_retry_rate),
+        ("controlQcRetryRate", req.control_qc_retry_rate),
+    ] {
+        if let Some(v) = opt_val {
+            if !is_valid_unit_float(v) {
+                return json_err(
+                    StatusCode::BAD_REQUEST,
+                    "VALIDATION_ERROR",
+                    format!("{field} must be a finite float in [0.0, 1.0]"),
+                    Some(field),
+                    request_id,
+                );
+            }
+        }
+    }
     let pool = state.registry.pool().clone();
     match tokio::task::spawn_blocking(move || evaluate_eval_canary_db(&pool, &claims, req)).await {
         Ok(Ok(Some((experiment, outcome_status)))) => json_ok(
@@ -4021,14 +4400,14 @@ pub async fn handle_evaluate_eval_canary_experiment(
             Some("experimentKey"),
             request_id,
         ),
-        Ok(Err(msg)) if msg == "UNSUPPORTED_CANARY_ACTION" => json_err(
+        Ok(Err(CanaryEvalError::InvalidRequest { field, message })) => json_err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "INVALID_REQUEST",
-            "action must be evaluate | rollback | promote",
-            Some("action"),
+            message,
+            Some(field),
             request_id,
         ),
-        Ok(Err(msg)) => json_err(
+        Ok(Err(CanaryEvalError::Storage(msg))) => json_err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "STORAGE_ERROR",
             msg,

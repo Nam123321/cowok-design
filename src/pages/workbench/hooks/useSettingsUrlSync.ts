@@ -2,8 +2,9 @@
 // @implements AC-01, AC-02, AC-03
 import React from "react";
 import {
-  normalizeSettingsTab,
+  resolveSettingsRoute,
   type LegacySettingsTabId,
+  type SettingsSubTabId,
   type SettingsTabId,
 } from "../../../lib/validations/settings-workspace";
 
@@ -22,6 +23,7 @@ export interface SettingsUrlSyncResult {
 
 function pushOrUpdateSettingsUrl(
   normalized: SettingsTabId,
+  subTab: SettingsSubTabId | null,
   previousUrlRef: React.MutableRefObject<string | null>,
 ): void {
   if (typeof window === "undefined") return;
@@ -29,14 +31,16 @@ function pushOrUpdateSettingsUrl(
     previousUrlRef.current = `${window.location.pathname}${window.location.search}`;
     const params = new URLSearchParams(window.location.search);
     params.set("tab", normalized);
+    if (subTab) params.set("sub", subTab);
+    else params.delete("sub");
     window.history.pushState({ cowokSettings: true }, "", `/settings?${params.toString()}`);
     return;
   }
   const url = new URL(window.location.href);
-  if (url.searchParams.get("tab") !== normalized) {
-    url.searchParams.set("tab", normalized);
-    window.history.replaceState({ cowokSettings: true }, "", `${url.pathname}${url.search}`);
-  }
+  url.searchParams.set("tab", normalized);
+  if (subTab) url.searchParams.set("sub", subTab);
+  else url.searchParams.delete("sub");
+  window.history.replaceState({ cowokSettings: true }, "", `${url.pathname}${url.search}`);
 }
 
 function useSettingsPopStateSync(
@@ -48,8 +52,11 @@ function useSettingsPopStateSync(
     if (typeof window === "undefined") return;
     const onPopState = () => {
       if (window.location.pathname.startsWith("/settings")) {
-        const rawTab = new URLSearchParams(window.location.search).get("tab");
-        openSettings(normalizeSettingsTab(rawTab));
+        const params = new URLSearchParams(window.location.search);
+        const rawTab = params.get("tab");
+        const rawSub = params.get("sub");
+        const resolved = resolveSettingsRoute(rawTab, rawSub);
+        openSettings((resolved.subTab || resolved.tab) as LegacySettingsTabId);
         return;
       }
       if (isSettingsOpen) setIsSettingsOpen(false);
@@ -70,9 +77,9 @@ export function useSettingsUrlSync({
 
   const openSettingsWithUrl = React.useCallback(
     (tab?: LegacySettingsTabId) => {
-      const normalized = normalizeSettingsTab(tab);
-      pushOrUpdateSettingsUrl(normalized, previousUrlRef);
-      openSettings(normalized);
+      const resolved = resolveSettingsRoute(tab);
+      pushOrUpdateSettingsUrl(resolved.tab, resolved.subTab, previousUrlRef);
+      openSettings(tab || resolved.tab);
     },
     [openSettings],
   );
