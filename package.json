@@ -44,5 +44,12 @@
     "typescript": "^5.6.3",
     "vite": "^8.0.12",
     "vitest": "^2.1.4"
+  },
+  "pnpm": {
+    "overrides": {
+      "vitest>vite": "6.4.6",
+      "@vitest/mocker>vite": "6.4.6",
+      "vite-node>vite": "6.4.6"
+    }
   }
 }

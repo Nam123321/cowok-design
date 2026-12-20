@@ -39,3 +39,7 @@ b510ad2b5f29a32897447621b620a4f40960e47b:tests/unit/story-17.3-spec-compiled-qc.
 b510ad2b5f29a32897447621b620a4f40960e47b:tests/unit/story-17.3-spec-compiled-qc.test.ts:generic-api-key:570
 b510ad2b5f29a32897447621b620a4f40960e47b:crates/html-forge/src/visual_qc.rs:generic-api-key:6450
 b510ad2b5f29a32897447621b620a4f40960e47b:crates/html-forge/src/visual_qc.rs:generic-api-key:6478
+
+# False-positive synthetic redaction test fixtures from PR #33 commit 99a35ef (zero real credentials)
+99a35ef92bbba2b62eea4b960693e7301fba877d:crates/bot-fleet/src/posix_sandbox.rs:generic-api-key:648
+99a35ef92bbba2b62eea4b960693e7301fba877d:crates/bot-fleet/src/posix_sandbox.rs:generic-api-key:673

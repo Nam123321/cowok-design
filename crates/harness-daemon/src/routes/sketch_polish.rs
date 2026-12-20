@@ -2176,6 +2176,7 @@ fn is_unapplied_locked_receipt(apply_tier: &str, locked_rule_json: Option<&str>)
         .is_some_and(|applied| !applied)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_monotonic_undo_snapshot(
     tx: &rusqlite::Transaction<'_>,
     tenant_id: &str,

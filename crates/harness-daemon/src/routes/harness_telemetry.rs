@@ -269,7 +269,8 @@ fn compute_p95_us_from_samples(samples: &[i64]) -> i64 {
     }
     let mut sorted = samples.to_vec();
     sorted.sort_unstable();
-    let idx = ((sorted.len() * 95 + 99) / 100)
+    let idx = (sorted.len() * 95)
+        .div_ceil(100)
         .saturating_sub(1)
         .min(sorted.len() - 1);
     sorted[idx].max(0)
@@ -855,7 +856,7 @@ fn query_session_metrics(
         )
         .unwrap_or((0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
 
-    let diag_row: Option<(
+    type DiagAggregateTuple = (
         i64,
         i64,
         i64,
@@ -871,7 +872,8 @@ fn query_session_metrics(
         i64,
         i64,
         i64,
-    )> = conn
+    );
+    let diag_row: Option<DiagAggregateTuple> = conn
         .query_row(
             "SELECT COALESCE(MAX(telemetry_schema_version), 2),
                     COALESCE(MAX(CASE telemetry_source WHEN 'provider_actual' THEN 3 WHEN 'estimated' THEN 2 ELSE 1 END), 1),

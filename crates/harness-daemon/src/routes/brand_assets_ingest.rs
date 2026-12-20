@@ -2760,6 +2760,7 @@ fn infer_modes_from_brand_input(md: &str) -> Vec<String> {
     modes
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_uploaded_input_to_specs_and_brand_assets_checked(
     state: &DaemonAppState,
     canon_project_root: &Path,
@@ -2980,6 +2981,7 @@ pub(crate) fn sync_uploaded_input_to_specs_and_brand_assets(
     .unwrap_or_default()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sync_uploaded_input_legacy_tail(
     conn: &mut rusqlite::Connection,
     canon_project_root: &Path,

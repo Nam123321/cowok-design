@@ -1092,8 +1092,7 @@ mod tests {
             None,
             None,
         )
-        .err()
-        .expect("leading '-' script path must be rejected");
+        .expect_err("leading '-' script path must be rejected");
         assert!(matches!(flag_err, BotFleetError::InvalidPath(_)));
 
         let symlink_script = dir.path().join("link.js");
@@ -1113,8 +1112,7 @@ mod tests {
             None,
             None,
         )
-        .err()
-        .expect("symlinked script must be rejected");
+        .expect_err("symlinked script must be rejected");
         assert!(matches!(sym_err, BotFleetError::SymlinkViolation(_)));
     }
 }

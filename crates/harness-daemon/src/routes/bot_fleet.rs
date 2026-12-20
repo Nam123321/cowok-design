@@ -1549,6 +1549,7 @@ pub fn format_react_tool_observation_content(tool_out: &str, turn_nonce: &str) -
     spec_registry::skill_router::wrap_untrusted_data("react_tool_output", &clipped, turn_nonce)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn hydrate_cas_attachments_for_session(
     state: &DaemonAppState,
     tenant_id: &str,
@@ -4651,8 +4652,7 @@ async fn execute_byos_adapter(
         if round > 0 {
             if !forced_final_synthesis_used
                 && last_round_ran_tool
-                && remaining_ms <= FINAL_SYNTHESIS_RESERVE_MS + 20_000
-                && remaining_ms >= 5_000
+                && (5_000..=FINAL_SYNTHESIS_RESERVE_MS + 20_000).contains(&remaining_ms)
             {
                 forced_final_synthesis_used = true;
                 is_forced_final_round = true;
@@ -6712,8 +6712,7 @@ pub async fn handle_bot_fleet_execute(
         if round > 0 {
             if !forced_final_synthesis_used
                 && last_round_ran_tool
-                && remaining_ms <= FINAL_SYNTHESIS_RESERVE_MS + 20_000
-                && remaining_ms >= 8_000
+                && (8_000..=FINAL_SYNTHESIS_RESERVE_MS + 20_000).contains(&remaining_ms)
             {
                 forced_final_synthesis_used = true;
                 is_forced_final_round = true;

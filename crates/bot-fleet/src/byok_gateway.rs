@@ -1410,7 +1410,7 @@ pub fn dehydrate_aged_vision_parts(turns: &mut [WireTurnMessage], active_window_
         if turn.inline_media.is_empty() {
             continue;
         }
-        let drained: Vec<VisionMediaPart> = turn.inline_media.drain(..).collect();
+        let drained: Vec<VisionMediaPart> = std::mem::take(&mut turn.inline_media);
         for (idx, media) in drained.into_iter().enumerate() {
             let cas_ref = if let Some(existing) = turn.cas_media_refs.get(idx) {
                 existing.clone()
@@ -3058,7 +3058,7 @@ impl ByokGatewayRouter {
 
             let should_create_explicit_gemini = provider == "gemini"
                 && active_strategy == CacheStrategy::GeminiCachedContent
-                && wire_ctx.map_or(true, |c| {
+                && wire_ctx.is_none_or(|c| {
                     !c.prefer_gemini_implicit_default || c.estimated_zone1_tokens >= 32_768
                 });
             if should_create_explicit_gemini {

@@ -3250,8 +3250,8 @@ pub(crate) fn synthesize_project_hidden_spec(
             )
         }
         "03_UX_FLOW" => {
-            let mut by_portal: BTreeMap<String, Vec<&(String, String, String, String, String, String, String)>> =
-                BTreeMap::new();
+            type FlowNodeSummaryTuple = (String, String, String, String, String, String, String);
+            let mut by_portal: BTreeMap<String, Vec<&FlowNodeSummaryTuple>> = BTreeMap::new();
             for node in &flow_nodes {
                 by_portal.entry(node.6.clone()).or_default().push(node);
             }

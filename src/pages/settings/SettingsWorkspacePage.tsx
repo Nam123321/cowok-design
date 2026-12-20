@@ -373,7 +373,7 @@ export const SettingsWorkspacePage: React.FC<SettingsWorkspacePageProps> = (p) =
         <div data-tauri-drag-region="" style={{ position: "fixed", top: 0, left: 0, right: 0, height: "32px", zIndex: MAC_DRAG_REGION_Z_INDEX, WebkitAppRegion: "drag" } as React.CSSProperties} />
       )}
       {compact ? <SettingsMobileNavStrip selectedTab={effectiveTab} onSelect={(tab) => handleSelectTab(tab)} onBack={handleBack} /> : <SettingsDesktopSidebar selectedTab={effectiveTab} onSelect={(tab) => handleSelectTab(tab)} onBack={handleBack} isMacOverlay={isMacOverlay} />}
-      <main style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+      <main data-project-id={ctx.projectId} style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
         <SettingsWorkspaceMainContent p={p} ctx={ctx} s={s} effectiveTab={effectiveTab} effectiveSubTab={effectiveSubTab} handleSelectTab={handleSelectTab} handleSelectSubTab={handleSelectSubTab} compact={compact} />
         <SettingsFooterActions savedFeedback={s.savedFeedback} isSaving={s.isSaving} syncWarning={s.syncWarning} showSaveButton={isSaveableSettingsPane(effectiveTab, effectiveSubTab)} backLabel={t("settings.backToWorkbench", "Quay lại")} onBack={handleBack} onSave={() => void executeWorkspaceSettingsSave({ currentTheme: ctx.currentTheme, currentLocale: ctx.currentLocale, currentFontSize: ctx.currentFontSize, state: s, onSavedDone: p.isModalWrapper ? handleBack : undefined, closeTimerRef })} />
       </main>

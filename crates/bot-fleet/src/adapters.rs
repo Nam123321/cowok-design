@@ -1256,12 +1256,13 @@ pub fn byos_auth_lock_key_and_filename(
     Ok((key, filename))
 }
 
-fn in_proc_auth_slot_for_path(
-    path_key: &str,
-) -> std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)> {
+type AuthSlotGate = std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>;
+type AuthSlotMap = std::sync::Mutex<std::collections::HashMap<String, AuthSlotGate>>;
+
+fn in_proc_auth_slot_for_path(path_key: &str) -> AuthSlotGate {
     use std::collections::HashMap;
     use std::sync::{Arc, Condvar, Mutex, OnceLock};
-    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<(Mutex<bool>, Condvar)>>>> = OnceLock::new();
+    static LOCKS: OnceLock<AuthSlotMap> = OnceLock::new();
     let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
     Arc::clone(

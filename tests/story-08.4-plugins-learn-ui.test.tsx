@@ -830,15 +830,17 @@ describe("Story 08.4 BFF guardedRoute, Routing Table, SDK & XSS/UI States", () =
     );
     expect(screen.getByTestId("cron-sync-empty")).toBeTruthy();
 
-    // 6. ?tab=learn preserved when switching to automations and back to mcp
+    // 6. Unified 7-tab Settings Shell normalizes legacy ?tab=learn and switches horizontal sub-tabs cleanly
     const prevUrl = window.location.href;
     window.history.replaceState({}, "", "/plugins?projectId=proj-custom-084&tab=learn");
     try {
       render(<PluginCenterPage />);
-      fireEvent.click(screen.getByRole("button", { name: /Automations|Tự động hóa/i }));
-      expect(window.location.search).toContain("tab=cron");
-      fireEvent.click(screen.getByRole("button", { name: /MCP/i }));
-      expect(window.location.search).toContain("tab=learn");
+      fireEvent.click(screen.getByTestId("settings-subtab-automations"));
+      expect(window.location.search).toContain("tab=extensions");
+      expect(window.location.search).toContain("sub=automations");
+      fireEvent.click(screen.getByTestId("settings-subtab-plugins"));
+      expect(window.location.search).toContain("tab=extensions");
+      expect(window.location.search).toContain("sub=plugins");
     } finally {
       window.history.replaceState({}, "", prevUrl);
     }
