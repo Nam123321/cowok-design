@@ -219,8 +219,38 @@ test.describe("Story 16.5: SuperAdmin Executive Overview & Activity Time-Series 
       await expect(page.getByTestId("executive-chart-tooltip")).toBeVisible();
 
       // Switch window 7d -> 24h -> 30d
+      const h24RespPromise = page.waitForResponse(
+        (res) =>
+          res.url().includes("/api/superadmin/analytics/executive") &&
+          res.url().includes("window=24h") &&
+          res.request().method() === "GET",
+        { timeout: 10000 }
+      );
       await page.getByTestId("executive-window-btn-24h").click();
-      await expect(page.getByTestId("executive-chart-bucket-23")).toBeVisible({ timeout: 10000 });
+      const h24Resp = await h24RespPromise;
+      expect(h24Resp.status()).toBe(200);
+      const h24Json = (await h24Resp.json()) as {
+        ok: boolean;
+        data: {
+          window: string;
+          granularity: string;
+          kAnonymityViolationCount?: number;
+          userLifecycle: { suppressed?: boolean };
+          timeSeries: Array<{ activeUsers: number }>;
+        };
+      };
+      expect(h24Json.ok).toBe(true);
+      expect(h24Json.data.window).toBe("24h");
+      expect(h24Json.data.granularity).toBe("hour");
+      expect(h24Json.data.timeSeries).toHaveLength(24);
+      expect(h24Json.data.kAnonymityViolationCount ?? 0).toBe(0);
+      const hasVisibleH24Bucket = h24Json.data.timeSeries.some((pt) => pt.activeUsers >= 5);
+      if (hasVisibleH24Bucket) {
+        await expect(page.getByTestId("executive-chart-bucket-23")).toBeVisible({ timeout: 10000 });
+      } else {
+        expect(h24Json.data.userLifecycle.suppressed).toBe(true);
+        await expect(page.getByTestId("executive-chart-empty")).toBeVisible({ timeout: 10000 });
+      }
       await page.getByTestId("executive-window-btn-7d").click();
       await expect(page.getByTestId("executive-chart-bucket-6")).toBeVisible({ timeout: 10000 });
 

@@ -1,9 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
-const QA_SCREENSHOT_DIR =
-  "/Users/hatrang20061988/.gemini/antigravity/brain/93948a54-3a85-41d3-9b02-82d51d7ae26e/font-size-scroll-qa";
+const QA_SCREENSHOT_DIR = path.join(os.tmpdir(), "cowok-font-size-scroll-qa");
 
 async function assertFullLayoutContainmentAndScroll(page: Page, expectedFontSize: string) {
   const metrics = await page.evaluate(() => {
@@ -119,7 +119,8 @@ test.describe("Font-Size Scaling Containment & Hybrid DAG Edge Style + 4 Ports",
 
     // 2. Switch font size to 15px via real Settings UI
     await page.getByTestId("sidebar-footer-settings-btn").click();
-    await page.getByTestId("settings-nav-appearance").click();
+    await page.getByTestId("settings-nav-general").click();
+    await page.getByTestId("settings-subtab-appearance").click();
     await page.getByTestId("settings-fontsize-15px").click();
     await page.waitForTimeout(150);
     await page.screenshot({ path: path.join(QA_SCREENSHOT_DIR, "03-settings-15px.png") });
@@ -142,7 +143,8 @@ test.describe("Font-Size Scaling Containment & Hybrid DAG Edge Style + 4 Ports",
 
     // 3. Verify 14px & compact viewport + 12px containment & real wheel scrolling
     await page.getByTestId("sidebar-footer-settings-btn").click();
-    await page.getByTestId("settings-nav-appearance").click();
+    await page.getByTestId("settings-nav-general").click();
+    await page.getByTestId("settings-subtab-appearance").click();
     await page.getByTestId("settings-fontsize-14px").click();
     await page.getByTestId("settings-back-to-workbench-btn").click();
     await expect(page.locator('.workbench-shell[data-flow-hydrated="true"]')).toBeVisible({ timeout: 10000 });
@@ -150,7 +152,8 @@ test.describe("Font-Size Scaling Containment & Hybrid DAG Edge Style + 4 Ports",
 
     await page.setViewportSize({ width: 1024, height: 680 });
     await page.getByTestId("sidebar-footer-settings-btn").click();
-    await page.getByTestId("settings-nav-appearance").click();
+    await page.getByTestId("settings-nav-general").click();
+    await page.getByTestId("settings-subtab-appearance").click();
     await page.getByTestId("settings-fontsize-12px").click();
     await page.getByTestId("settings-back-to-workbench-btn").click();
     await expect(page.locator('.workbench-shell[data-flow-hydrated="true"]')).toBeVisible({ timeout: 10000 });

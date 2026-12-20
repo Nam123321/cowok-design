@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { ensureAppFlowTabActive } from "./helpers/workbench-tabs";
 
 const STORY_DIR = path.resolve(
   process.cwd(),
@@ -141,6 +142,7 @@ test.describe("Story 05.6 Full E2E Brand Visual Studio & Hidden Spec Userflow", 
     });
 
     const sessionToken = await bootEditorSession(page, baseUrl, qaNonce);
+    await ensureAppFlowTabActive(page);
     const apiHeaders = {
       "Content-Type": "application/json",
       Authorization: `Bearer ${sessionToken}`,

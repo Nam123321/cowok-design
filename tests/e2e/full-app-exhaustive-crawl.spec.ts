@@ -53,6 +53,7 @@ interface CrawlSectionReport {
 const SKIP_CLICK_PATTERNS = [
   /sign\s*out|đăng\s*xuất/i,
   /delete|xóa|thu\s*hồi|revoke|kill|ngắt|reset\s*to\s*default|đặt\s*lại\s*mặc\s*định|clear\s*all/i,
+  /đóng\s*tab|close\s*tab/i,
   /export\s*support\s*bundle|xuất\s*support|download/i,
   /mở\s*trình\s*duyệt|open\s*browser|login\s*browser|cài\s*đặt\s*cli|install\s*cli/i,
 ];
@@ -63,6 +64,7 @@ function shouldSkipGenericClick(label: string, testId: string): boolean {
     testId === "superadmin-signout-btn" ||
     testId === "settings-back-btn" ||
     testId === "plugin-center-back-btn" ||
+    testId.startsWith("canvas-tab-close-") ||
     testId.includes("disconnect") ||
     testId.includes("delete") ||
     testId.includes("kill") ||

@@ -1,7 +1,7 @@
 // @story 04.5, 05.1, 05.2, 06.2
 // @implements AC-05, AC-10, AC-08, AC-07 (Multi-Slot CMS 200 OK, Right-Click in Interact, Context-Aware Pill, Dual-Mode Edit & CommentPod)
 import { test, expect } from "@playwright/test";
-import { ensureLiveUserflowScreenOnStage, openOrSelectCanvasTab } from "./helpers/workbench-tabs";
+import { ensureLiveUserflowScreenOnStage, openOrSelectCanvasTab, restoreAppFlowTabActive } from "./helpers/workbench-tabs";
 
 async function bootWorkbenchSession(page: import("@playwright/test").Page) {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -40,6 +40,10 @@ async function bootWorkbenchSession(page: import("@playwright/test").Page) {
 }
 
 test.describe("Spatial 4-Action Pill, Right-Click Interact, Multi-Slot CMS & Comment-First Flow", () => {
+  test.afterEach(async ({ page }) => {
+    await restoreAppFlowTabActive(page);
+  });
+
   test("E2E-SPATIAL-01: /slots returns 200 OK (0 404s), CMS exposes multi-slot blocks, Right-Click in Interact opens context-aware Pill (no Link to DAG on Presentation), Direct Inline Edit & CommentPod work", async ({ page }) => {
     const slotsResponses: Array<{ url: string; status: number }> = [];
     page.on("response", (res) => {
@@ -126,12 +130,15 @@ test.describe("Spatial 4-Action Pill, Right-Click Interact, Multi-Slot CMS & Com
       page.getByTestId("chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]').filter({ hasText: /@\[Comment/ })
     ).toHaveCount(2);
 
-    // Collapsing Left Chat shows the Floating Chat Pill (2 comments), and clicking it expands Floating Chat Card!
+    // Collapsing Left Chat surfaces the Floating Chat with 2 queued comments (auto-expanded when comments exist with no node selected).
     await page.locator("button.btn-shorten-chat").first().click();
+    const floatingChat = page.getByTestId("contextual-node-floating-chat");
     const floatingTrigger = page.getByTestId("floating-chat-open-trigger");
-    await expect(floatingTrigger).toBeVisible();
-    await floatingTrigger.click();
-    await expect(page.getByTestId("contextual-node-floating-chat")).toBeVisible();
+    if (!(await floatingChat.isVisible({ timeout: 1500 }).catch(() => false))) {
+      await expect(floatingTrigger).toBeVisible();
+      await floatingTrigger.click();
+    }
+    await expect(floatingChat).toBeVisible();
     await expect(page.getByTestId("floating-chat-composer-wrapper")).toContainText("@[Comment");
     await expect(
       page.getByTestId("floating-chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]').filter({ hasText: /@\[Comment/ })

@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "@playwright/test";
-import { openOrSelectCanvasTab } from "./helpers/workbench-tabs";
+import { openOrSelectCanvasTab, restoreAppFlowTabActive } from "./helpers/workbench-tabs";
 
 const EVIDENCE_DIR = process.env.EVIDENCE_DIR || "";
 const QA_NONCE = process.env.QA_NONCE || "";
@@ -59,6 +59,10 @@ async function bootWorkbenchSession(page: import("@playwright/test").Page) {
 }
 
 test.describe("Story 06.2: Slide-Over CMS Drawer, Live <16ms Patch, Undo & Recovery", () => {
+  test.afterEach(async ({ page }) => {
+    await restoreAppFlowTabActive(page);
+  });
+
   test("E2E-01 & E2E-02: slide card opens 200% translateX(-50%) drawer with symmetric inert & live non-reloading iframe patch", async ({
     browser,
   }) => {
@@ -130,6 +134,7 @@ test.describe("Story 06.2: Slide-Over CMS Drawer, Live <16ms Patch, Undo & Recov
       await page.getByTestId("btn-back-slide-list").click();
       await expect(listHalf).not.toHaveAttribute("inert", "");
     } finally {
+      await restoreAppFlowTabActive(page);
       await context.close();
     }
   });
