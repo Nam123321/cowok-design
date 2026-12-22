@@ -3681,7 +3681,7 @@
     "guideDefaultGood": "エラーが少なく安定している状態です。",
     "guideDefaultTip": "更新ボタンを押すと最新値を再取得します。",
     "modelBreakdownTitle": "Provider / Model 別トークン内訳",
-    "colModelProvider": "Provider / Model",
+    "colModelProvider": "プロバイダー / モデル",
     "colTurns": "ターン",
     "colTokensIn": "入力",
     "colTokensOut": "出力",

@@ -117,38 +117,66 @@ test.describe("Spatial 4-Action Pill, Right-Click Interact, Multi-Slot CMS & Com
     await page.getByTestId("comment-pod-send-agent").click();
     await expect(page.getByTestId("comment-pod-popover")).toHaveCount(0);
 
-    // Pilot R24: pinning a comment dispatches cowok:ensure-chat-open so chips appear immediately in Left Chat tray!
-    await expect(page.getByTestId("chat-composer-wrapper")).toContainText("@[Comment");
-
-    // Pin a 2nd comment -> must queue alongside 1st comment in Left Chat tray
-    await firstFfEl.click({ button: "right" });
-    await page.getByTestId("spatial-action-comment").click();
-    await page.getByTestId("comment-pod-input").fill("Thêm icon bảo mật cho CTA");
-    await page.getByTestId("comment-pod-send-agent").click();
-    await expect(page.getByTestId("comment-pod-popover")).toHaveCount(0);
-    await expect(
-      page.getByTestId("chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]').filter({ hasText: /@\[Comment/ })
-    ).toHaveCount(2);
-
-    // Collapsing Left Chat surfaces the Floating Chat with 2 queued comments (auto-expanded when comments exist with no node selected).
-    await page.locator("button.btn-shorten-chat").first().click();
+    // Per 5.14.12: if Left Chat is collapsed (e.g. after Slide CMS drawer), pinning a comment keeps it collapsed
+    // and queues chips in Floating Chat; otherwise chips appear directly in Left Chat tray.
+    const collapsedRail = page.getByTestId("chat-collapsed-rail");
     const floatingChat = page.getByTestId("contextual-node-floating-chat");
     const floatingTrigger = page.getByTestId("floating-chat-open-trigger");
-    if (!(await floatingChat.isVisible({ timeout: 1500 }).catch(() => false))) {
-      await expect(floatingTrigger).toBeVisible();
-      await floatingTrigger.click();
-    }
-    await expect(floatingChat).toBeVisible();
-    await expect(page.getByTestId("floating-chat-composer-wrapper")).toContainText("@[Comment");
-    await expect(
-      page.getByTestId("floating-chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]').filter({ hasText: /@\[Comment/ })
-    ).toHaveCount(2);
+    if (await collapsedRail.isVisible().catch(() => false)) {
+      if (!(await floatingChat.isVisible({ timeout: 1500 }).catch(() => false))) {
+        await expect(floatingTrigger).toBeVisible();
+        await floatingTrigger.click();
+      }
+      await expect(floatingChat).toBeVisible();
+      await expect(page.getByTestId("floating-chat-composer-wrapper")).toContainText("@[Comment");
 
-    // Re-expanding Left Chat preserves the 2 queued comments seamlessly
-    await page.getByTestId("chat-collapsed-rail").locator("button.btn-shorten-chat").click();
-    await expect(
-      page.getByTestId("chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]').filter({ hasText: /@\[Comment/ })
-    ).toHaveCount(2);
+      // Pin a 2nd comment -> must queue alongside 1st comment while Left Chat stays collapsed
+      await firstFfEl.click({ button: "right" });
+      await page.getByTestId("spatial-action-comment").click();
+      await page.getByTestId("comment-pod-input").fill("Thêm icon bảo mật cho CTA");
+      await page.getByTestId("comment-pod-send-agent").click();
+      await expect(page.getByTestId("comment-pod-popover")).toHaveCount(0);
+      await expect(collapsedRail).toBeVisible();
+      await expect(
+        page.getByTestId("floating-chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]').filter({ hasText: /@\[Comment/ })
+      ).toHaveCount(2);
+
+      // Re-expanding Left Chat preserves the 2 queued comments seamlessly
+      await collapsedRail.locator("button.btn-shorten-chat").click();
+      await expect(
+        page.getByTestId("chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]').filter({ hasText: /@\[Comment/ })
+      ).toHaveCount(2);
+    } else {
+      await expect(page.getByTestId("chat-composer-wrapper")).toContainText("@[Comment");
+
+      // Pin a 2nd comment -> must queue alongside 1st comment in Left Chat tray
+      await firstFfEl.click({ button: "right" });
+      await page.getByTestId("spatial-action-comment").click();
+      await page.getByTestId("comment-pod-input").fill("Thêm icon bảo mật cho CTA");
+      await page.getByTestId("comment-pod-send-agent").click();
+      await expect(page.getByTestId("comment-pod-popover")).toHaveCount(0);
+      await expect(
+        page.getByTestId("chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]').filter({ hasText: /@\[Comment/ })
+      ).toHaveCount(2);
+
+      // Collapsing Left Chat surfaces the Floating Chat with 2 queued comments (auto-expanded when comments exist with no node selected).
+      await page.locator("button.btn-shorten-chat").first().click();
+      if (!(await floatingChat.isVisible({ timeout: 1500 }).catch(() => false))) {
+        await expect(floatingTrigger).toBeVisible();
+        await floatingTrigger.click();
+      }
+      await expect(floatingChat).toBeVisible();
+      await expect(page.getByTestId("floating-chat-composer-wrapper")).toContainText("@[Comment");
+      await expect(
+        page.getByTestId("floating-chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]').filter({ hasText: /@\[Comment/ })
+      ).toHaveCount(2);
+
+      // Re-expanding Left Chat preserves the 2 queued comments seamlessly
+      await collapsedRail.locator("button.btn-shorten-chat").click();
+      await expect(
+        page.getByTestId("chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]').filter({ hasText: /@\[Comment/ })
+      ).toHaveCount(2);
+    }
 
     // 5. Right-click again -> Inspect Property (read-only metadata + CSS vars)
     await firstFfEl.click({ button: "right" });

@@ -808,7 +808,7 @@ fn execute_agy_usage_blocking(
     if !exit_ok && stdout_str.trim().is_empty() {
         return unavailable_result(profile_key, switch_epoch, "CLI_EXEC_FAILED");
     }
-    if let (Some(ref exp), Some(ref act)) = (expected_email, actual_email.as_ref()) {
+    if let (Some(ref exp), Some(act)) = (expected_email, actual_email.as_ref()) {
         if !exp.eq_ignore_ascii_case(act) {
             return identity_mismatch_result(
                 profile_key,

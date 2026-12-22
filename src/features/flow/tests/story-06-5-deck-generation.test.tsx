@@ -540,9 +540,9 @@ describe("Story 06.5 — Option D v2 Chart & Dashboard Studio (Data Storytelling
     fireEvent.click(screen.getByTestId("studio-chart-stage"), { clientX: 120, clientY: 90 });
     expect(screen.getByTestId("studio-comment-pin-1")).toBeTruthy();
     expect(screen.getByTestId("studio-mode-pin-count").textContent).toBe("1");
-    fireEvent.change(screen.getByTestId("studio-subchat-input"), {
-      target: { value: "Chuyển biểu đồ đường và xử lý ghim" },
-    });
+    const subchatInput1 = screen.getByTestId("studio-subchat-input") as HTMLElement;
+    subchatInput1.textContent = "Chuyển biểu đồ đường và xử lý ghim";
+    fireEvent.input(subchatInput1);
     fireEvent.click(screen.getByTestId("studio-subchat-send-btn"));
     expect(screen.getByTestId("studio-svg-line")).toBeTruthy();
     expect(screen.queryByTestId("studio-comment-pin-1")).toBeNull();
@@ -667,9 +667,9 @@ describe("Story 06.5 — Option D v2 Chart & Dashboard Studio (Data Storytelling
     render(<DeckCsvGeneratorModal isOpen={true} projectId={projectUuid} onClose={vi.fn()} />);
 
     // Natural language prompt -> dispatches real bot-fleet execute (no fake ack!)
-    fireEvent.change(screen.getByTestId("studio-subchat-input"), {
-      target: { value: "Viết nhận xét điều hành về rủi ro tập trung doanh thu" },
-    });
+    const subchatInput2 = screen.getByTestId("studio-subchat-input") as HTMLElement;
+    subchatInput2.textContent = "Viết nhận xét điều hành về rủi ro tập trung doanh thu";
+    fireEvent.input(subchatInput2);
     fireEvent.click(screen.getByTestId("studio-subchat-send-btn"));
 
     await waitFor(() => {
@@ -686,9 +686,9 @@ describe("Story 06.5 — Option D v2 Chart & Dashboard Studio (Data Storytelling
     await new Promise((r) => setTimeout(r, 270));
 
     // Provider error -> honest localized error in sub-chat
-    fireEvent.change(screen.getByTestId("studio-subchat-input"), {
-      target: { value: "Đề xuất 2 hành động Q1" },
-    });
+    const subchatInput3 = screen.getByTestId("studio-subchat-input") as HTMLElement;
+    subchatInput3.textContent = "Đề xuất 2 hành động Q1";
+    fireEvent.input(subchatInput3);
     fireEvent.click(screen.getByTestId("studio-subchat-send-btn"));
     await waitFor(() => {
       expect(screen.getByTestId("studio-subchat-messages").textContent).toContain("Settings");

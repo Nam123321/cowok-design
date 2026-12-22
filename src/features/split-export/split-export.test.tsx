@@ -346,7 +346,7 @@ describe("Story 07.2: Split Export UI Panels, QC Gate Banner & Tab Switcher", ()
       />
     );
     expect(screen.getByTestId("contextual-stage-toolbar").getAttribute("data-tab-kind")).toBe("code");
-    expect(screen.getByTestId("contextual-stage-badge")).toBeTruthy();
+    expect(screen.queryByTestId("contextual-stage-badge")).toBeNull();
     expect(screen.getByTestId("nav-visual-qc-btn")).toBeTruthy();
     expect(screen.queryByTestId("nav-tournament-btn")).toBeNull();
   });

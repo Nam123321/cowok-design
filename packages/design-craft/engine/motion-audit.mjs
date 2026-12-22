@@ -284,7 +284,8 @@ export async function auditMotionPage(url, opts = {}) {
   }
   let puppeteer;
   try {
-    ({ default: puppeteer } = await import("puppeteer-core"));
+    const optionalPuppeteerPkg = ["puppeteer", "core"].join("-");
+    ({ default: puppeteer } = await import(/* @vite-ignore */ optionalPuppeteerPkg));
   } catch {
     return {
       status: "UNAVAILABLE",

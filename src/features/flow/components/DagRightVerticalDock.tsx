@@ -341,6 +341,9 @@ export const DagRightVerticalDock: React.FC<DagRightVerticalDockProps> = (p) => 
   const addLabel = t("flow.addNodeButton", "Thêm Node mới");
   return (
     <aside className="dag-right-vertical-dock" aria-label={t("flow.dagDockAria", "Thanh công cụ đồ thị 2D")} style={DOCK_CONTAINER_STYLE}>
+      <DockButton testId="dag-dock-add-node-btn" onClick={p.onAddNode} disabled={isReadOnly} title={addLabel} ariaLabel={addLabel} fontWeight={FONT_WEIGHT_SEMIBOLD}>
+        <BrandIcon name="plus" size={DOCK_ICON_SIZE_LG} color="currentColor" />
+      </DockButton>
       {p.onToggleSearch && (
         <DockButton
           testId="dag-dock-search-btn"
@@ -352,9 +355,6 @@ export const DagRightVerticalDock: React.FC<DagRightVerticalDockProps> = (p) => 
           <BrandIcon name="search" size={DOCK_ICON_SIZE} color="currentColor" />
         </DockButton>
       )}
-      <DockButton onClick={p.onAddNode} disabled={isReadOnly} title={addLabel} ariaLabel={addLabel} fontWeight={FONT_WEIGHT_SEMIBOLD}>
-        <BrandIcon name="plus" size={DOCK_ICON_SIZE_LG} color="currentColor" />
-      </DockButton>
       {p.onAutoLayout && (
         <DockButton onClick={p.onAutoLayout} title={t("flow.autoLayoutTitle", "Tự động sắp xếp bố cục (Auto-Layout)")} ariaLabel={t("flow.autoLayout", "Tự động sắp xếp bố cục")}>
           <BrandIcon name="layout" size={DOCK_ICON_SIZE} color="currentColor" />

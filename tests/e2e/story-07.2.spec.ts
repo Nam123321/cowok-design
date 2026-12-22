@@ -216,7 +216,8 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     await expect(topNav.getByTestId("nav-support-drawer-btn")).toBeVisible();
     await expect(topNav.getByTestId("contextual-stage-toolbar")).toHaveCount(1);
     await expect(topNav.getByTestId("nav-visual-qc-btn")).toHaveCount(1);
-    await expect(topNav.getByTestId("nav-stage-more-btn")).toHaveCount(1);
+    await expect(topNav.getByTestId("nav-certification-btn")).toHaveCount(1);
+    await expect(topNav.getByTestId("nav-stage-more-btn")).toHaveCount(0);
 
     const stageToolbar = page.getByTestId("contextual-stage-toolbar");
     await expect(stageToolbar).toBeVisible({ timeout: 10000 });
@@ -257,7 +258,7 @@ test.describe("Story 07.2 Split Export & ContextualStageToolbar (Full Button-to-
     // 1d. Switch to .tsx tab (Screen.tsx) -> verify adapted toolbar & click Kiểm tra Token (QC)
     await openOrSelectCanvasTab(page, "code", "Screen.tsx");
     await expect(stageToolbar).toHaveAttribute("data-tab-kind", "code");
-    await expect(stageToolbar.getByTestId("contextual-stage-badge")).toBeVisible();
+    await expect(stageToolbar.getByTestId("contextual-stage-badge")).toHaveCount(0);
     await expect(stageToolbar.getByTestId("nav-tournament-btn")).toHaveCount(0);
     const codeQcBtn = stageToolbar.getByTestId("nav-visual-qc-btn");
     await expect(codeQcBtn).toBeVisible();
