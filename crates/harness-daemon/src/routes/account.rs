@@ -69,6 +69,19 @@ pub struct AccountUpdateProfileRequest {
     pub workspace_role: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountAutoDetectRequest {
+    #[serde(default)]
+    pub force: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalOsIdentity {
+    pub display_name: String,
+    pub email: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeleteAccountResponse {
@@ -381,6 +394,161 @@ pub async fn handle_update_account_me(
     Ok(Json(res))
 }
 
+fn sanitize_os_name(raw: Option<&str>) -> Option<String> {
+    let clean: String = raw?
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_DISPLAY_NAME_LEN)
+        .collect();
+    let trimmed = clean.trim();
+    if trimmed.is_empty() || trimmed.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "root" | "nobody" | "daemon" | "www-data" | "system" | "guest" | "administrator" | "user"
+    ) || lower.starts_with('_')
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+fn sanitize_optional_email(raw: Option<&str>) -> String {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return String::new();
+    };
+    validate_email(trimmed).unwrap_or_default()
+}
+
+pub fn detect_local_os_identity_from(
+    full_name: Option<&str>,
+    git_name: Option<&str>,
+    git_email: Option<&str>,
+    env_user: Option<&str>,
+) -> Option<LocalOsIdentity> {
+    let email = sanitize_optional_email(git_email);
+    let display_name = sanitize_os_name(full_name)
+        .or_else(|| sanitize_os_name(git_name))
+        .or_else(|| sanitize_os_name(env_user))
+        .or_else(|| {
+            email
+                .split('@')
+                .next()
+                .and_then(|local| sanitize_os_name(Some(local)))
+        })?;
+    Some(LocalOsIdentity {
+        display_name,
+        email,
+    })
+}
+
+fn read_cmd_stdout(program: &str, args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
+pub fn detect_local_os_identity() -> Option<LocalOsIdentity> {
+    let full_name = if cfg!(unix) {
+        read_cmd_stdout("id", &["-F"])
+    } else {
+        None
+    };
+    let git_name = read_cmd_stdout("git", &["config", "--global", "--get", "user.name"]);
+    let git_email = read_cmd_stdout("git", &["config", "--global", "--get", "user.email"]);
+    let env_user = std::env::var("USER")
+        .or_else(|_| std::env::var("LOGNAME"))
+        .or_else(|_| std::env::var("USERNAME"))
+        .ok();
+    detect_local_os_identity_from(
+        full_name.as_deref(),
+        git_name.as_deref(),
+        git_email.as_deref(),
+        env_user.as_deref(),
+    )
+}
+
+pub async fn handle_auto_detect_account(
+    State(state): State<DaemonAppState>,
+    Extension(principal): Extension<FlowPrincipal>,
+    body_opt: Option<Json<AccountAutoDetectRequest>>,
+) -> Result<Json<AccountSessionStateResponse>, Response> {
+    let force = body_opt.map(|Json(v)| v.force).unwrap_or(false);
+    let detected = tokio::task::spawn_blocking(detect_local_os_identity)
+        .await
+        .ok()
+        .flatten();
+    let pool = state.registry.pool().clone();
+    let tid = principal.tenant_id.clone();
+
+    let state_out = run_db(move || {
+        let mut conn = pool.connection().map_err(|e| map_harness_resp(e, "conn"))?;
+        let now_ms = Utc::now().timestamp_millis();
+        let new_id = format!("acct-{}", Uuid::new_v4());
+        retry_on_busy("account_auto_detect", || {
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let current = query_account_state(&tx, &tid)?;
+            if !force && (current.signed_in || current.has_registered_account) {
+                tx.commit()?;
+                return Ok::<AccountSessionStateResponse, rusqlite::Error>(current);
+            }
+            let Some(ref ident) = detected else {
+                tx.commit()?;
+                return Ok::<AccountSessionStateResponse, rusqlite::Error>(current);
+            };
+            let auth_provider = if ident.email.is_empty() {
+                "local_os"
+            } else {
+                "local_os_email"
+            };
+            let existing: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT id, salutation FROM local_account_profiles WHERE tenant_id = ?1 ORDER BY updated_at DESC LIMIT 1",
+                    params![tid],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            tx.execute(
+                "UPDATE local_account_profiles SET signed_in = 0, updated_at = ?2 WHERE tenant_id = ?1",
+                params![tid, now_ms],
+            )?;
+            if let Some((acct_id, existing_salutation)) = existing {
+                tx.execute(
+                    "UPDATE local_account_profiles
+                     SET email = ?1, display_name = ?2, salutation = ?3, signed_in = 1, auth_provider = ?4, last_signed_in_at = ?5, updated_at = ?5
+                     WHERE id = ?6 AND tenant_id = ?7",
+                    params![ident.email, ident.display_name, existing_salutation, auth_provider, now_ms, acct_id, tid],
+                )?;
+            } else {
+                tx.execute(
+                    "INSERT INTO local_account_profiles (
+                        id, tenant_id, email, display_name, salutation, workspace_role, signed_in, auth_provider, last_signed_in_at, created_at, updated_at
+                     ) VALUES (?1, ?2, ?3, ?4, '', 'owner', 1, ?5, ?6, ?6, ?6)",
+                    params![new_id, tid, ident.email, ident.display_name, auth_provider, now_ms],
+                )?;
+            }
+            let out = query_account_state(&tx, &tid)?;
+            tx.commit()?;
+            Ok::<AccountSessionStateResponse, rusqlite::Error>(out)
+        })
+        .map_err(|e| map_harness_resp(e, "account_auto_detect"))
+    })
+    .await?;
+
+    Ok(Json(state_out))
+}
+
 pub async fn handle_account_sign_out(
     State(state): State<DaemonAppState>,
     Extension(principal): Extension<FlowPrincipal>,
@@ -559,5 +727,77 @@ mod tests {
             .expect("get after delete");
         assert!(!after_delete.signed_in);
         assert!(after_delete.account.is_none());
+    }
+
+    #[test]
+    fn ut_detect_local_os_identity_prioritizes_full_name_sanitizes_and_rejects_system_users() {
+        assert_eq!(
+            detect_local_os_identity_from(
+                Some("  Nam Nguyen\n"),
+                Some("Nam123321"),
+                Some("Nam@Example.COM"),
+                Some("hatrang"),
+            ),
+            Some(LocalOsIdentity {
+                display_name: "Nam Nguyen".to_string(),
+                email: "nam@example.com".to_string(),
+            })
+        );
+        assert_eq!(
+            detect_local_os_identity_from(
+                Some("root"),
+                Some("   "),
+                Some("not-an-email"),
+                Some("devuser")
+            ),
+            Some(LocalOsIdentity {
+                display_name: "devuser".to_string(),
+                email: String::new(),
+            })
+        );
+        assert_eq!(
+            detect_local_os_identity_from(
+                Some("nobody"),
+                Some("_daemon"),
+                Some("bad email"),
+                Some("root")
+            ),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn ut_account_auto_detect_respects_existing_and_signed_out_profiles_unless_forced() {
+        let (_tmp, state, principal) = setup_account_test_state();
+        let Json(manual) = handle_account_sign_in(
+            State(state.clone()),
+            Extension(principal.clone()),
+            Json(AccountSignInRequest {
+                email: Some("manual@cowok.design".to_string()),
+                display_name: "Manual User".to_string(),
+                salutation: Some("Anh".to_string()),
+                workspace_role: Some("owner".to_string()),
+            }),
+        )
+        .await
+        .expect("manual sign in");
+        assert_eq!(manual.account.as_ref().unwrap().display_name, "Manual User");
+
+        let Json(after_out) =
+            handle_account_sign_out(State(state.clone()), Extension(principal.clone()))
+                .await
+                .expect("sign out");
+        assert!(!after_out.signed_in);
+        assert!(after_out.has_registered_account);
+
+        let Json(auto_skipped) = handle_auto_detect_account(
+            State(state),
+            Extension(principal),
+            Some(Json(AccountAutoDetectRequest { force: false })),
+        )
+        .await
+        .expect("auto detect skipped when signed out");
+        assert!(!auto_skipped.signed_in);
+        assert!(auto_skipped.has_registered_account);
     }
 }

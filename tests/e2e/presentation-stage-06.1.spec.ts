@@ -112,7 +112,7 @@ test.describe("Story 06.1: HTML Slide Studio 16:9 / 16:10 / Auto Stage & HostRun
     // Switch back to Userflow app tab keeps FE stage functional
     await page.getByTestId("canvas-tab-tab-userflow").click();
     await expect(page.getByTestId("viewport-preset-dropdown")).toBeVisible();
-    await expect(page.getByTestId("fixture-substate-dropdown")).toBeVisible();
+    await expect(page.getByTestId("fixture-substate-switcher")).toBeVisible();
   });
 
   test("E2E-03 & E2E-04: Present vs Walkthrough mutual exclusivity, floating bar parity (without Dual Screen toggle), Esc exit, and Dark-in-Warm isolation", async ({

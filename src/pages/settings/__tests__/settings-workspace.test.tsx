@@ -141,6 +141,7 @@ function mockDaemonEndpoints() {
     };
   } = { signedIn: false, hasRegisteredAccount: false, account: null };
   vi.spyOn(apiAccount, "getMe").mockImplementation(async () => ({ ...mockAcct }));
+  vi.spyOn(apiAccount, "autoDetect").mockImplementation(async () => ({ ...mockAcct }));
   vi.spyOn(apiAccount, "signIn").mockImplementation(async (input) => {
     const nowIso = new Date().toISOString();
     const cleanEmail = (input.email ?? "").trim();
@@ -234,8 +235,10 @@ describe("Story 16.6: Full-Viewport Settings Workspace, Interactive Footer & IA 
       performancePrefs: {
         autoContextSlice: false,
         qcConcurrencyLimit: 4,
+        executionTimeoutMinutes: 15,
         reduceMotion: true,
         hardwareAcceleration: true,
+        spellCheckEnabled: false,
       },
       ...({ apiKey: "sk-secret-must-not-persist", oauthToken: "tok-secret" } as Record<string, unknown>),
     });

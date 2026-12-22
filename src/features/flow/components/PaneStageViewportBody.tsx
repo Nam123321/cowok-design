@@ -97,6 +97,7 @@ export interface PaneStageViewportBodyProps {
   bridge: ReturnType<typeof useSandboxedIframeBridge>; wrappedSrcDoc: string; baselineSrcDoc: string;
   isLiveCompareSplit: boolean; isComparingOriginal: boolean; isReducedMotionEmulated?: boolean; visiblePins: ElementCommentResponse[];
   isCommentsDrawerOpen: boolean; setIsCommentsDrawerOpen: (v: boolean) => void;
+  highlightedCommentId?: string | null; highlightedShortId?: string | null;
   actions: ReturnType<typeof usePreviewPaneActions>; spatial: ReturnType<typeof useStageSpatialController>;
   live3d: ReturnType<typeof useLive3dPreviewController>; rawHtml: string;
   appliedWebglStageFx?: AppliedWebglStageFxState | null; onDismissWebglStageFx?: () => void;
@@ -271,7 +272,14 @@ export const PaneStageViewportBody: React.FC<PaneStageViewportBodyProps> = (p) =
         overlayStageHeight={observedPreviewH || stageHeight}
       />
       {p.isCommentsDrawerOpen && !props.isInlineCodeOpen && !showShowcase && (
-        <CommentsDrawerAside nodeId={props.selectedNodeId || props.activeSlide.id} actions={p.actions} overlayMode={stageWidth > 0 && stageWidth < OVERLAY_BREAKPOINT_PX} onClose={() => p.setIsCommentsDrawerOpen(false)} />
+        <CommentsDrawerAside
+          nodeId={props.selectedNodeId || props.activeSlide.id}
+          actions={p.actions}
+          overlayMode={stageWidth > 0 && stageWidth < OVERLAY_BREAKPOINT_PX}
+          highlightedCommentId={p.highlightedCommentId}
+          highlightedShortId={p.highlightedShortId}
+          onClose={() => p.setIsCommentsDrawerOpen(false)}
+        />
       )}
     </div>
   );

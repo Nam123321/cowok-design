@@ -161,7 +161,7 @@ const AccountProfileHeader: React.FC<{
 
 export const AccountSettingsPane: React.FC<{ onClearLicense: () => void }> = ({ onClearLicense }) => {
   const { t, locale } = useTranslation();
-  const { state, saving, error, signIn, updateProfile, deleteAccount } = useLocalAccount();
+  const { state, saving, error, autoDetect, signIn, updateProfile, deleteAccount } = useLocalAccount();
   const presets = useMemo(() => getSalutationPresets(locale, t), [locale, t]);
 
   const activeAccount = state.signedIn ? state.account : null;
@@ -223,6 +223,21 @@ export const AccountSettingsPane: React.FC<{ onClearLicense: () => void }> = ({ 
         });
       }
       setNotice(t("account.localProfileSavedNotice", "Đã lưu tên và cách xưng hô vào SQLite trên máy."));
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : t("account.saveProfileError", "Không thể lưu hồ sơ cục bộ."));
+    }
+  };
+
+  const handleAutoDetect = async () => {
+    setValidationError(null);
+    setNotice(null);
+    try {
+      const next = await autoDetect(true);
+      setNotice(
+        next.signedIn && next.account
+          ? t("account.detectedLocalNotice", "Đã tự động nhận diện tài khoản trên máy.")
+          : t("account.detectLocalEmptyNotice", "Không tìm thấy thông tin người dùng trên máy. Bạn có thể nhập thủ công.")
+      );
     } catch (err) {
       setNotice(err instanceof Error ? err.message : t("account.saveProfileError", "Không thể lưu hồ sơ cục bộ."));
     }
@@ -356,6 +371,26 @@ export const AccountSettingsPane: React.FC<{ onClearLicense: () => void }> = ({ 
             >
               {saving ? t("common.saving", "Đang lưu...") : t("account.saveProfileBtn", "Lưu hồ sơ")}
             </button>
+
+            {!activeAccount && (
+              <button
+                type="button"
+                data-testid="account-detect-local-btn"
+                disabled={saving}
+                onClick={() => void handleAutoDetect()}
+                className="cowok-btn cowok-btn-secondary"
+                style={{
+                  height: "34px",
+                  padding: "0 12px",
+                  fontSize: "11.5px",
+                  fontWeight: WEIGHT_SEMIBOLD,
+                  borderRadius: "var(--radius-xs)",
+                  cursor: saving ? "wait" : "pointer",
+                }}
+              >
+                {t("account.detectLocalBtn", "Tự nhận diện từ máy")}
+              </button>
+            )}
 
             {activeAccount && !confirmDelete && (
               <button

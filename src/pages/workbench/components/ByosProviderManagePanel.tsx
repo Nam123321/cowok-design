@@ -6,7 +6,7 @@ import { BrandIcon } from "@/components/ui/BrandIcon";
 import { LlmProviderLogo } from "@/components/ui/LlmProviderLogo";
 import { useTranslation } from "@/hooks/useTranslation";
 import type { ByosAccountDto, ByosFlagshipProviderId } from "@/lib/validations/decision";
-import type { CliDiagnosticItem } from "@/lib/validations/workbench-settings";
+import type { CliDiagnosticItem, ProviderUsageDto } from "@/lib/validations/workbench-settings";
 import { ByosAccountActionRow } from "./ByosAccountActionRow";
 import { ByosBrowserAuthSection } from "./ByosBrowserAuthSection";
 import type { FlagshipByosMeta, FlagshipUnifiedState } from "./ByosFlagshipProviderCard";
@@ -22,6 +22,7 @@ export interface ByosProviderManagePanelProps {
   meta: FlagshipByosMeta;
   unifiedState: FlagshipUnifiedState;
   detectedTool?: CliDiagnosticItem;
+  usageProvider?: ProviderUsageDto;
   accounts: ByosAccountDto[];
   isProviderEnabled?: boolean;
   onToggleProviderEnabled?: () => void;
@@ -53,7 +54,7 @@ function resolveComplianceHint(providerId: string, t: (k: string, fb: string) =>
     case "codex":
       return t("byos.complianceCodex", "Mỗi hồ sơ Codex CLI lưu phiên đăng nhập tách biệt để giữ ranh giới dữ liệu giữa tài khoản cá nhân và doanh nghiệp, luôn chuyển thủ công.");
     case "agy":
-      return t("byos.complianceAgy", "Mỗi tài khoản Google Antigravity được cách ly qua thư mục HOME riêng biệt, giữ đúng 1 tài khoản đang dùng và luôn chuyển thủ công.");
+      return t("byos.complianceAgy", "Trên macOS, agy CLI hiện dùng chung macOS Keychain với Antigravity 2.0 nên tại 1 thời điểm chỉ chạy 1 phiên Google OAuth trên cùng user macOS. Muốn tách tài khoản độc lập, hãy dùng Gemini API Key (BYOK Vault).");
     case "github-copilot":
       return t("byos.complianceCopilot", "Chuyển đổi tài khoản GitHub Copilot thực hiện trực tiếp qua GitHub CLI chính chủ, giữ đúng 1 tài khoản đang dùng.");
     case "opencode":
@@ -144,26 +145,33 @@ const PrimaryLocalCliManageRow: React.FC<{
 const AccountListSection: React.FC<{
   accounts: ByosAccountDto[];
   busyId: string | null;
+  usageProvider?: ProviderUsageDto;
   onSwitch: (acc: ByosAccountDto) => void;
   onRename?: (accountId: string, accountLabel: string) => void | Promise<void>;
   onDisconnect?: (accountId: string) => void | Promise<void>;
-}> = ({ accounts, busyId, onSwitch, onRename, onDisconnect }) => {
+}> = ({ accounts, busyId, usageProvider, onSwitch, onRename, onDisconnect }) => {
   if (accounts.length === 0) return null;
+  const isMismatch = Boolean(usageProvider?.quotaSource?.includes("identity_mismatch"));
+  const noneActive = accounts.every((a) => !a.isActive);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-      {accounts.map((acc) => (
+      {accounts.map((acc) => {
+        const showMismatch = isMismatch && (acc.isActive || (noneActive && acc.profileKey === "default"));
+        return (
         <ByosAccountActionRow
           key={acc.id}
           account={acc}
           sameProviderCount={accounts.length}
           busy={busyId === acc.id}
+          identityMismatchWarning={showMismatch ? (usageProvider?.note || "IDENTITY_MISMATCH") : null}
           testIdPrefix="byos-account"
           switchBtnTestId={`byos-switch-account-btn-${acc.id}`}
           onSwitch={onSwitch}
           onRename={onRename}
           onDisconnect={onDisconnect}
         />
-      ))}
+        );
+      })}
     </div>
   );
 };
@@ -233,6 +241,8 @@ export const ByosProviderManagePanel: React.FC<ByosProviderManagePanelProps> = (
 
   const noticeText = localNotice ?? p.externalNotice;
   const triggerRefresh = () => { void p.onRefreshAccounts(); };
+  const isMacOs = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+  const blockAgyMultiAccountOnMac = p.meta.id === "agy" && isMacOs && p.accounts.length > 0;
 
   return (
     <div data-testid="byos-provider-manage-panel" style={CARD_STYLE}>
@@ -243,6 +253,7 @@ export const ByosProviderManagePanel: React.FC<ByosProviderManagePanelProps> = (
         <AccountListSection
           accounts={p.accounts}
           busyId={switchingId}
+          usageProvider={p.usageProvider}
           onSwitch={(acc) => void handleManualSwitch(acc)}
           onRename={p.onRenameAccount}
           onDisconnect={p.onDisconnectAccount}
@@ -258,19 +269,38 @@ export const ByosProviderManagePanel: React.FC<ByosProviderManagePanelProps> = (
           />
         )
       )}
-      {p.unifiedState !== "not_installed" && p.meta.id !== "ollama" && p.onOpenAddDrawer && (
-        <button
-          type="button"
-          data-testid={`byos-add-account-toggle-${p.meta.id}`}
-          onClick={() => p.onOpenAddDrawer?.(p.meta.id)}
-          style={{ alignSelf: "flex-start", border: "none", background: "transparent", padding: 0, fontSize: "10.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--action-primary)", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "4px" }}
+      {blockAgyMultiAccountOnMac ? (
+        <div
+          data-testid="byos-agy-macos-single-session-notice"
+          style={{
+            padding: "7px 9px",
+            borderRadius: "var(--radius-xs)",
+            backgroundColor: "var(--state-warning-soft)",
+            border: "1px solid var(--state-warning)",
+            fontSize: "10.5px",
+            color: "var(--state-warning)",
+            lineHeight: FOOTER_LINE_HEIGHT,
+          }}
         >
-          <BrandIcon name="plus" size={ICON_PLUS_SIZE} color="currentColor" />
-          <span>{t("byos.addAccountBtn", "Thêm tài khoản khác")}</span>
-        </button>
+          {resolveComplianceHint("agy", t)}
+        </div>
+      ) : (
+        p.unifiedState !== "not_installed" && p.meta.id !== "ollama" && p.onOpenAddDrawer && (
+          <button
+            type="button"
+            data-testid={`byos-add-account-toggle-${p.meta.id}`}
+            onClick={() => p.onOpenAddDrawer?.(p.meta.id)}
+            style={{ alignSelf: "flex-start", border: "none", background: "transparent", padding: 0, fontSize: "10.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--action-primary)", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "4px" }}
+          >
+            <BrandIcon name="plus" size={ICON_PLUS_SIZE} color="currentColor" />
+            <span>{t("byos.addAccountBtn", "Thêm tài khoản khác")}</span>
+          </button>
+        )
       )}
       {noticeText && <div data-testid="byos-setup-notice" style={{ padding: "6px 8px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-subtle)", border: "1px solid var(--border-subtle)", fontSize: "10.5px", color: "var(--text-primary)" }}>{noticeText}</div>}
-      <div style={{ fontSize: "10px", color: "var(--text-muted)", lineHeight: FOOTER_LINE_HEIGHT }}>{resolveComplianceHint(p.meta.id, t)}</div>
+      {!blockAgyMultiAccountOnMac && (
+        <div style={{ fontSize: "10px", color: "var(--text-muted)", lineHeight: FOOTER_LINE_HEIGHT }}>{resolveComplianceHint(p.meta.id, t)}</div>
+      )}
     </div>
   );
 };

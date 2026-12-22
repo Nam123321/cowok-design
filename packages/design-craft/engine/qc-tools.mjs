@@ -3,6 +3,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PathJailError, readJailedFile } from "./path-jail.mjs";
 import { computeFileSha256, resolveHostUpgrade, verifySessionReceipts } from "./builder-tools.mjs";
+import {
+  analyzeMotionFrames,
+  classifyEasingCurve,
+  expandTraceFrames,
+  scoreMotionReport,
+} from "./motion-audit.mjs";
 
 const ENGINE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const BUNDLE_ROOT = path.resolve(ENGINE_DIR, "..");
@@ -1065,6 +1071,26 @@ export function qcLiveMotion(input = {}, ctx = {}) {
     }
   }
 
+  let motionAuditResult = null;
+  if (Array.isArray(input.traceFrames) && input.traceFrames.length > 0) {
+    const expanded = expandTraceFrames(input.traceFrames);
+    const analysis = analyzeMotionFrames(expanded, typeof input.actFrame === "number" ? input.actFrame : -1);
+    motionAuditResult = { ...analysis, ...scoreMotionReport(analysis.issues) };
+    if (motionAuditResult.status === "FAIL") {
+      issues.push({
+        ruleId: "MOTION_TRACE_AUDIT_FAIL",
+        severity: motionAuditResult.blockerCount > 0 ? "P0" : "P1",
+        score: motionAuditResult.score,
+        blockerCount: motionAuditResult.blockerCount,
+        message: `Motion trace audit scored ${motionAuditResult.score}/100 with ${motionAuditResult.blockerCount} blocker(s)`,
+      });
+    }
+  }
+  let easingCheckResult = null;
+  if (Array.isArray(input.easingSample) && input.easingSample.length >= 4) {
+    easingCheckResult = classifyEasingCurve(input.easingSample);
+  }
+
   return {
     tool: "qc-live-motion",
     passed: issues.length === 0,
@@ -1079,6 +1105,8 @@ export function qcLiveMotion(input = {}, ctx = {}) {
       lessonsLoadedCount: lessonsLoadedSet.size,
     },
     ...(hmacAudit ? { hmacAudit: { valid: hmacAudit.valid, receiptCount: hmacAudit.receiptCount, verifiedCount: hmacAudit.verifiedCount } } : {}),
+    ...(motionAuditResult ? { motionAudit: motionAuditResult } : {}),
+    ...(easingCheckResult ? { easingCheck: easingCheckResult } : {}),
     hostUpgrade: resolveHostUpgrade("qc-live-motion", ctx.env),
   };
 }

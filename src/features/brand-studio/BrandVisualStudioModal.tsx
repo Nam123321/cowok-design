@@ -20,6 +20,7 @@ import {
 } from "../../components/ui/studio-drawer";
 import { useTranslation } from "../../hooks/useTranslation";
 import type { BrandProposalV1, TokenizedPagePreview } from "../../lib/validations/cognitive-studio";
+import { transformHtmlPreviewDom } from "../flow/utils/app-shell-preview-dom";
 import { interpretBrandSubChatCommand } from "./brandSubChatEngine";
 import { HeritagePackPicker } from "./HeritagePackPicker";
 import { PopularComponentAuditTable } from "./PopularComponentAuditTable";
@@ -89,17 +90,17 @@ export function stripScriptsForStaticSandbox(rawHtml: string): string {
       }
     }
   });
-  return doc.documentElement ? doc.documentElement.outerHTML : "";
+  const rawClean = doc.documentElement ? doc.documentElement.outerHTML : "";
+  return transformHtmlPreviewDom({
+    rawHtml: rawClean,
+    stripSubstateAttrs: false,
+    ensureAppBodySubstate: false,
+    syncNavBindings: false,
+    selectedNode: null,
+    nodes: [],
+    transitions: [],
+  });
 }
-
-const VIEWPORT_GRID_STYLES: Readonly<Record<StudioViewportPreset, React.CSSProperties>> = {
-  "fold-outer-344": { maxWidth: "344px", margin: "0 auto", display: "flex", flexDirection: "column", gap: "12px" },
-  "mobile-390": { maxWidth: "390px", margin: "0 auto", display: "flex", flexDirection: "column", gap: "12px" },
-  "fold-inner-712": { maxWidth: "712px", margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "12px" },
-  "tablet-768": { maxWidth: "768px", margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "12px" },
-  "laptop-1280x720": { maxWidth: "1280px", margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "12px" },
-  "desktop-1440": { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "12px" },
-};
 
 export interface BrandVisualStudioModalProps {
   controller: Controller;
@@ -154,7 +155,22 @@ const ProposalCard: React.FC<{
 };
 
 const ModeSwitcherGroup: React.FC<{ controller: Controller; label: string }> = ({ controller, label }) => {
-  if (controller.requestedModes.length <= 1) return null;
+  if (controller.requestedModes.length <= 1) {
+    if (!controller.linkedDesignSystemModes || !controller.activeModeId) return null;
+    return (
+      <span
+        data-testid="brand-linked-mode-badge"
+        style={{
+          display: "inline-flex", alignItems: "center", height: "22px", padding: "0 8px",
+          borderRadius: "var(--radius-pill)", border: "1px solid var(--border-default)",
+          backgroundColor: "var(--bg-subtle)", color: "var(--text-secondary)",
+          fontSize: "10.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, whiteSpace: "nowrap",
+        }}
+      >
+        {controller.activeModeId}
+      </span>
+    );
+  }
   return (
     <div role="group" data-testid="dynamic-theme-mode-switcher" aria-label={label} style={{ display: "inline-flex", gap: "3px", padding: "2px", borderRadius: "var(--radius-pill)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-workspace)" }}>
       {controller.requestedModes.map((modeId) => {
@@ -173,16 +189,41 @@ const ModeSwitcherGroup: React.FC<{ controller: Controller; label: string }> = (
   );
 };
 
-const BrandModesAndRefsControls: React.FC<{ controller: Controller }> = ({ controller }) => {
+const BrandModesAndRefsControls: React.FC<{
+  controller: Controller;
+  onRequestCustomMode?: () => void;
+}> = ({ controller, onRequestCustomMode }) => {
   const { t } = useTranslation();
+  const linkedModes = controller.linkedDesignSystemModes;
+  const visibleModes = linkedModes
+    ? Array.from(new Set([...linkedModes, ...controller.requestedModes]))
+    : [...AVAILABLE_USER_MODES];
+  const linkedName = controller.referenceAppsText.trim().split(",")[0]?.trim() || "";
   return (
     <>
       <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
-        <span style={{ fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-secondary)" }}>
-          {t("brandStudio.userThemeModesLabel", "Chế độ màu dự án (tùy chọn)")}
-        </span>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+          <span style={{ fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-secondary)" }}>
+            {linkedModes
+              ? t("brandStudio.libraryModesLabel", "Chế độ màu gốc từ {{name}}", { name: linkedName || "Design System" })
+              : t("brandStudio.userThemeModesLabel", "Chế độ màu dự án (tùy chọn)")}
+          </span>
+          {linkedModes && onRequestCustomMode && (
+            <button
+              type="button"
+              data-testid="brand-request-custom-mode-btn"
+              onClick={onRequestCustomMode}
+              style={{
+                border: "none", background: "transparent", color: "var(--action-primary)",
+                fontSize: "10px", fontWeight: FONT_WEIGHT_SEMIBOLD, cursor: "pointer", padding: 0, whiteSpace: "nowrap",
+              }}
+            >
+              {t("brandStudio.askAgentAddModeBtn", "+ Nhờ Agent thêm mode")}
+            </button>
+          )}
+        </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: "5px" }}>
-          {AVAILABLE_USER_MODES.map((modeId) => {
+          {visibleModes.map((modeId) => {
             const on = controller.requestedModes.includes(modeId);
             return (
               <button key={modeId} type="button" data-testid={`studio-request-mode-${modeId}`} aria-pressed={on} onClick={() => controller.toggleRequestedMode(modeId)} style={{ height: "23px", padding: "0 8px", borderRadius: "var(--radius-pill)", border: on ? "1px solid var(--action-primary)" : "1px solid var(--border-default)", backgroundColor: on ? "var(--bg-selected)" : "var(--bg-surface)", color: on ? "var(--action-primary)" : "var(--text-secondary)", fontSize: "11px", fontWeight: on ? FONT_WEIGHT_SEMIBOLD : FONT_WEIGHT_MEDIUM, cursor: "pointer" }}>
@@ -191,13 +232,18 @@ const BrandModesAndRefsControls: React.FC<{ controller: Controller }> = ({ contr
             );
           })}
         </div>
+        {linkedModes && (
+          <span data-testid="brand-library-modes-hint" style={{ fontSize: "10px", color: "var(--text-muted)", lineHeight: LINE_HEIGHT_BODY }}>
+            {t("brandStudio.libraryModesHint", "Đang tuân thủ đúng các mode sẵn có của hệ này. Muốn thêm mode khác, hãy yêu cầu Agent tự thiết kế.")}
+          </span>
+        )}
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
         <label htmlFor="brand-studio-ref-apps" style={{ fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-secondary)" }}>
           {t("brandStudio.referenceAppsLabel", "Ứng dụng tham chiếu")}
         </label>
         <div style={{ display: "flex", gap: "6px" }}>
-          <input id="brand-studio-ref-apps" type="text" data-testid="brand-studio-reference-apps-input" value={controller.referenceAppsText} onChange={(e) => controller.setReferenceAppsText(e.target.value)} placeholder="Linear, Stripe, Notion" style={{ flex: 1, minWidth: 0, height: "28px", padding: "0 8px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", color: "var(--text-primary)", fontSize: "11.5px" }} />
+          <input id="brand-studio-ref-apps" type="text" data-testid="brand-studio-reference-apps-input" value={controller.referenceAppsText} onChange={(e) => { controller.setReferenceAppsText(e.target.value); if (!e.target.value.trim()) controller.unlinkDesignSystemModes(); }} placeholder="Linear, Stripe, Notion" style={{ flex: 1, minWidth: 0, height: "28px", padding: "0 8px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", color: "var(--text-primary)", fontSize: "11.5px" }} />
           <button type="button" data-testid="brand-studio-regenerate-btn" disabled={controller.isLoadingStudio} onClick={() => { void controller.fetchBrandProposals({ refsText: controller.referenceAppsText }); }} style={{ height: "28px", padding: "0 10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--action-primary)", backgroundColor: "var(--action-primary)", color: "var(--action-primary-fg)", fontSize: "11px", fontWeight: FONT_WEIGHT_SEMIBOLD, cursor: "pointer" }}>
             {t("brandStudio.regenerateBtn", "Tạo lại")}
           </button>
@@ -212,7 +258,8 @@ const BrandMasterSidebar: React.FC<{
   activeProposal: BrandProposalV1 | null;
   showHeritage: boolean;
   onToggleHeritage: () => void;
-}> = ({ controller, activeProposal, showHeritage, onToggleHeritage }) => {
+  onRequestCustomMode: () => void;
+}> = ({ controller, activeProposal, showHeritage, onToggleHeritage, onRequestCustomMode }) => {
   const { t } = useTranslation();
   const [sidebarTab, setSidebarTab] = useState<SidebarModeTab>("proposals");
   const tabBtnStyle = (active: boolean): React.CSSProperties => ({
@@ -236,7 +283,7 @@ const BrandMasterSidebar: React.FC<{
       {sidebarTab === "proposals" ? (
         <div style={{ flex: 1, overflowY: "auto", padding: "10px 12px", display: "flex", flexDirection: "column", gap: "10px", minHeight: 0 }}>
           <BrandDesignSystemSelector controller={controller} />
-          <BrandModesAndRefsControls controller={controller} />
+          <BrandModesAndRefsControls controller={controller} onRequestCustomMode={onRequestCustomMode} />
           <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
             {controller.proposals.map((prop) => (
               <ProposalCard key={prop.id} proposal={prop} activeModeId={controller.activeModeId} isSelected={prop.id === activeProposal?.id} onSelect={() => controller.selectProposal(prop.id)} />
@@ -326,18 +373,80 @@ const BrandContextualTier3Strip: React.FC<{
 const SINGLE_PAGE_IFRAME_HEIGHT = "calc(100vh - 230px)";
 const SINGLE_PAGE_IFRAME_MIN_H = "520px";
 const SINGLE_PAGE_IFRAME_MAX_H = "840px";
-const MULTI_PAGE_IFRAME_HEIGHT = "440px";
+const MULTI_PAGE_FALLBACK_HEIGHT = "440px";
 
-function resolveSketchIframeStyle(pageCount: number, pointerMode: StudioPointerMode): React.CSSProperties {
+const VIEWPORT_TARGET_DIMS: Readonly<Record<StudioViewportPreset, { w: number; h: number }>> = {
+  "desktop-1440": { w: 1440, h: 900 },
+  "laptop-1280x720": { w: 1280, h: 720 },
+  "tablet-768": { w: 768, h: 1024 },
+  "fold-inner-712": { w: 712, h: 884 },
+  "mobile-390": { w: 390, h: 844 },
+  "fold-outer-344": { w: 344, h: 884 },
+};
+
+function useContainerInnerWidth(ref: React.RefObject<HTMLDivElement | null>): number {
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const sync = () => setWidth(el.clientWidth);
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref]);
+  return width;
+}
+
+function resolveSketchViewportMetrics(
+  viewportPreset: StudioViewportPreset,
+  containerWidth: number,
+  pageCount: number,
+  pointerMode: StudioPointerMode
+): {
+  outerStyle: React.CSSProperties;
+  iframeStyle: React.CSSProperties;
+  scaleLabel: string;
+} {
+  const target = VIEWPORT_TARGET_DIMS[viewportPreset];
   const isSingle = pageCount <= 1;
+  if (containerWidth <= 0) {
+    return {
+      outerStyle: { width: "100%", overflow: "hidden" },
+      iframeStyle: {
+        width: "100%",
+        height: isSingle ? SINGLE_PAGE_IFRAME_HEIGHT : MULTI_PAGE_FALLBACK_HEIGHT,
+        minHeight: isSingle ? SINGLE_PAGE_IFRAME_MIN_H : undefined,
+        maxHeight: isSingle ? SINGLE_PAGE_IFRAME_MAX_H : undefined,
+        border: "none",
+        display: "block",
+        pointerEvents: pointerMode === "interact" ? "auto" : "none",
+      },
+      scaleLabel: `${target.w}×${target.h}`,
+    };
+  }
+  const scale = Math.min(1, Math.max(0.28, containerWidth / target.w));
+  const scaledW = Math.round(target.w * scale);
+  const scaledH = Math.round(target.h * scale);
+  const pct = Math.round(scale * 100);
   return {
-    width: "100%",
-    height: isSingle ? SINGLE_PAGE_IFRAME_HEIGHT : MULTI_PAGE_IFRAME_HEIGHT,
-    minHeight: isSingle ? SINGLE_PAGE_IFRAME_MIN_H : undefined,
-    maxHeight: isSingle ? SINGLE_PAGE_IFRAME_MAX_H : undefined,
-    border: "none",
-    display: "block",
-    pointerEvents: pointerMode === "interact" ? "auto" : "none",
+    outerStyle: {
+      width: `${scaledW}px`,
+      height: `${scaledH}px`,
+      margin: scaledW < containerWidth ? "0 auto" : undefined,
+      overflow: "hidden",
+      position: "relative",
+    },
+    iframeStyle: {
+      width: `${target.w}px`,
+      height: `${target.h}px`,
+      border: "none",
+      display: "block",
+      transform: scale < 0.999 ? `scale(${scale})` : undefined,
+      transformOrigin: "top left",
+      pointerEvents: pointerMode === "interact" ? "auto" : "none",
+    },
+    scaleLabel: `${target.w}×${target.h} · ${pct}%`,
   };
 }
 
@@ -347,25 +456,78 @@ const SketchPagesGrid: React.FC<{
   viewportPreset: StudioViewportPreset;
   selectedFfId: string | null;
 }> = ({ pages, pointerMode, viewportPreset, selectedFfId }) => {
-  const baseGridStyle = VIEWPORT_GRID_STYLES[viewportPreset];
+  const { t } = useTranslation();
+  const wrapRef = React.useRef<HTMLDivElement | null>(null);
+  const [focusedScreenId, setFocusedScreenId] = useState<string | null>(null);
+  const containerWidth = useContainerInnerWidth(wrapRef);
+  const effectiveFocus = focusedScreenId && pages.some((p) => p.screenId === focusedScreenId) ? focusedScreenId : null;
+  const visiblePages = effectiveFocus ? pages.filter((p) => p.screenId === effectiveFocus) : pages;
+  const isWideViewport = viewportPreset === "desktop-1440" || viewportPreset === "laptop-1280x720";
   const gridStyle: React.CSSProperties =
-    pages.length <= 1 ? { ...baseGridStyle, gridTemplateColumns: "1fr" } : baseGridStyle;
-  const iframeStyle = resolveSketchIframeStyle(pages.length, pointerMode);
+    isWideViewport || visiblePages.length <= 1
+      ? { display: "flex", flexDirection: "column", gap: "16px", width: "100%" }
+      : { display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "16px", width: "100%" };
+  const frameWidth = isWideViewport || visiblePages.length <= 1
+    ? containerWidth
+    : Math.min(VIEWPORT_TARGET_DIMS[viewportPreset].w, Math.max(300, Math.floor((containerWidth - 16) / 2)));
+  const metrics = resolveSketchViewportMetrics(viewportPreset, frameWidth, visiblePages.length, pointerMode);
+
   return (
-    <div data-testid="sketch-pages-preview-grid" style={gridStyle}>
-      {pages.map((p) => {
-        const ffId = `sketch-page:${p.screenId}`;
-        const isSel = selectedFfId === ffId;
-        return (
-          <div key={p.screenId} data-ff-id={ffId} data-ff-label={p.title} style={{ border: isSel ? "1.5px solid var(--action-primary)" : "1px solid var(--border-default)", borderRadius: "var(--radius-sm)", overflow: "hidden", backgroundColor: "var(--bg-elevated)", cursor: pointerMode === "select-region" ? "crosshair" : "default" }}>
-            <div style={{ padding: "6px 10px", fontSize: "11.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)", borderBottom: "1px solid var(--border-default)", display: "flex", justifyContent: "space-between" }}>
-              <span>{p.title}</span>
-              <span style={{ color: "var(--text-secondary)", fontSize: "10.5px" }}>{p.pageRole}</span>
+    <div ref={wrapRef} style={{ display: "flex", flexDirection: "column", gap: "10px", width: "100%" }}>
+      {pages.length > 1 && (
+        <div role="tablist" data-testid="sketch-pages-focus-strip" style={{ display: "flex", alignItems: "center", gap: "5px", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!effectiveFocus}
+            onClick={() => setFocusedScreenId(null)}
+            style={{ height: "22px", padding: "0 9px", borderRadius: "var(--radius-pill)", border: !effectiveFocus ? "1px solid var(--action-primary)" : "1px solid var(--border-default)", backgroundColor: !effectiveFocus ? "var(--bg-selected)" : "var(--bg-surface)", color: !effectiveFocus ? "var(--action-primary)" : "var(--text-secondary)", fontSize: "10.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, cursor: "pointer" }}
+          >
+            {t("common.all", "Tất cả")} ({pages.length})
+          </button>
+          {pages.map((p, idx) => {
+            const active = effectiveFocus === p.screenId;
+            return (
+              <button
+                key={p.screenId}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`sketch-page-focus-${p.screenId}`}
+                onClick={() => setFocusedScreenId(p.screenId)}
+                style={{ height: "22px", padding: "0 9px", borderRadius: "var(--radius-pill)", border: active ? "1px solid var(--action-primary)" : "1px solid var(--border-default)", backgroundColor: active ? "var(--bg-selected)" : "var(--bg-surface)", color: active ? "var(--action-primary)" : "var(--text-secondary)", fontSize: "10.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, cursor: "pointer", maxWidth: "220px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+              >
+                {`${idx + 1}. ${p.title}`}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <div data-testid="sketch-pages-preview-grid" style={gridStyle}>
+        {visiblePages.map((p) => {
+          const ffId = `sketch-page:${p.screenId}`;
+          const isSel = selectedFfId === ffId;
+          const cardStyle: React.CSSProperties = {
+            border: isSel ? "1.5px solid var(--action-primary)" : "1px solid var(--border-default)",
+            borderRadius: "var(--radius-sm)",
+            overflow: "hidden",
+            backgroundColor: "var(--bg-elevated)",
+            cursor: pointerMode === "select-region" ? "crosshair" : "default",
+            width: isWideViewport || visiblePages.length <= 1 ? "100%" : undefined,
+          };
+          return (
+            <div key={p.screenId} data-ff-id={ffId} data-ff-label={p.title} style={cardStyle}>
+              <div style={{ padding: "6px 10px", fontSize: "11.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)", borderBottom: "1px solid var(--border-default)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.title}</span>
+                <span style={{ color: "var(--text-secondary)", fontSize: "10px", fontFamily: "var(--font-mono)", flexShrink: 0 }}>{`${p.pageRole} · ${metrics.scaleLabel}`}</span>
+              </div>
+              <div style={metrics.outerStyle}>
+                <iframe title={p.title} sandbox="" srcDoc={stripScriptsForStaticSandbox(p.renderedHtml)} data-testid={`sketch-preview-iframe-${p.screenId}`} style={metrics.iframeStyle} />
+              </div>
             </div>
-            <iframe title={p.title} sandbox="" srcDoc={stripScriptsForStaticSandbox(p.renderedHtml)} data-testid={`sketch-preview-iframe-${p.screenId}`} style={iframeStyle} />
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
     </div>
   );
 };
@@ -611,6 +773,18 @@ export const BrandVisualStudioModal: React.FC<BrandVisualStudioModalProps> = ({ 
   const handleInspectTarget = useCallback(() => setActiveTab("component-gallery"), []);
   const ws = useBrandStudioWorkspaceState(controller, activeProposal, layout.expandSubChatPanel, handleInspectTarget);
 
+  const handleRequestCustomMode = useCallback(() => {
+    const linkedName = controller.referenceAppsText.trim().split(",")[0]?.trim() || "Design System";
+    const missingHint = controller.requestedModes.includes("light") ? "dark" : "light";
+    layout.expandSubChatPanel();
+    ws.setSubChatInput(
+      t("brandStudio.askAgentAddModePrompt", "Từ hệ {{name}}, hãy đọc token gốc và thiết kế thêm {{mode}} mode giữ đúng tương phản WCAG AA.", {
+        name: linkedName,
+        mode: missingHint,
+      })
+    );
+  }, [controller.referenceAppsText, controller.requestedModes, layout, t, ws]);
+
   return (
     <StudioDrawerShell
       isOpen={controller.isStudioOpen}
@@ -622,7 +796,7 @@ export const BrandVisualStudioModal: React.FC<BrandVisualStudioModalProps> = ({ 
           {t("brandStudio.applyBrandBtn", "Áp dụng Brand ID")}
         </button>
       }
-      masterContent={<BrandMasterSidebar controller={controller} activeProposal={activeProposal} showHeritage={showHeritage} onToggleHeritage={() => setShowHeritage((v) => !v)} />}
+      masterContent={<BrandMasterSidebar controller={controller} activeProposal={activeProposal} showHeritage={showHeritage} onToggleHeritage={() => setShowHeritage((v) => !v)} onRequestCustomMode={handleRequestCustomMode} />}
       subChat={{
         selectedFfId: ws.selectedFfId, pinCount: ws.pinnedComments.length, inputValue: ws.subChatInput, messages: ws.messages,
         attachmentChips: ws.attachmentChips, onRemoveAttachmentChip: ws.handleRemoveChip, onAttachFiles: ws.handleAttachFiles,

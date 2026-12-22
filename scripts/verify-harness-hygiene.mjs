@@ -120,18 +120,172 @@ function checkLegacyAllowlistFreshness(violations) {
   }
 }
 
+const NON_RUNTIME_CATALOG_FILES = new Set([]);
+
+function resolvePackPathJailed(packDir, relPath) {
+  if (typeof relPath !== 'string' || !relPath.trim() || path.isAbsolute(relPath)) return null;
+  const root = path.resolve(packDir);
+  const full = path.resolve(root, relPath);
+  if (!full.startsWith(root + path.sep)) return null;
+  return full;
+}
+
+function checkSetParity(label, setA, setB, violations) {
+  const missingInB = [...setA].filter((x) => !setB.has(x));
+  const extraInB = [...setB].filter((x) => !setA.has(x));
+  if (missingInB.length > 0 || extraInB.length > 0) {
+    violations.push(
+      `[META-DRIFT] ${label} set mismatch (missing=${missingInB.slice(0, 5).join(',')}, extra=${extraInB.slice(0, 5).join(',')}).`
+    );
+  }
+}
+
+function checkDesignCraftMetadataParity(violations) {
+  const dcRoot = path.join(REPO_ROOT, 'packages', 'design-craft');
+  if (!fs.existsSync(dcRoot)) return;
+
+  // 1. Lessons parity (set identity between index.json <-> *.md, no stale "23 Craft Lessons")
+  const lessonsDir = path.join(dcRoot, 'lessons');
+  const lessonsIdxPath = path.join(lessonsDir, 'index.json');
+  if (fs.existsSync(lessonsIdxPath)) {
+    const lessonsIdx = JSON.parse(fs.readFileSync(lessonsIdxPath, 'utf8'));
+    const diskLessons = new Set(fs.readdirSync(lessonsDir).filter((f) => f.endsWith('.md')));
+    const idxLessons = new Set((lessonsIdx.lessons ?? []).map((l) => String(l.file || '')));
+    if (lessonsIdx.count !== diskLessons.size) {
+      violations.push(
+        `[META-DRIFT] lessons/index.json count (${lessonsIdx.count}) does not match disk (${diskLessons.size} .md files).`
+      );
+    }
+    checkSetParity('lessons', diskLessons, idxLessons, violations);
+    const instrPath = path.join(dcRoot, 'mcp', 'instructions.md');
+    if (fs.existsSync(instrPath)) {
+      const instrTxt = fs.readFileSync(instrPath, 'utf8');
+      if (/\b23\s+Craft\s+Lessons\b/i.test(instrTxt)) {
+        violations.push('[META-DRIFT] packages/design-craft/mcp/instructions.md contains stale "23 Craft Lessons".');
+      }
+    }
+  }
+
+  // 2. Design systems parity (set identity across index.json, md/*.md, slices.typography, slices.palettes)
+  const dsDir = path.join(dcRoot, 'catalogs', 'design-systems');
+  const dsIdxPath = path.join(dsDir, 'index.json');
+  if (fs.existsSync(dsIdxPath)) {
+    const dsIdx = JSON.parse(fs.readFileSync(dsIdxPath, 'utf8'));
+    const idxSlugs = new Set((dsIdx.items ?? []).map((x) => x.slug));
+    const mdSlugs = new Set(fs.readdirSync(path.join(dsDir, 'md')).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)));
+    const slices = JSON.parse(fs.readFileSync(path.join(dsDir, 'slices.json'), 'utf8'));
+    const typoSlugs = new Set((slices.typography ?? []).map((x) => x.slug));
+    const palSlugs = new Set((slices.palettes ?? []).map((x) => x.slug));
+    if (dsIdx.count !== dsIdx.items.length) {
+      violations.push(`[META-DRIFT] design-systems index count=${dsIdx.count} != items.length=${dsIdx.items.length}.`);
+    }
+    checkSetParity('design-systems md', idxSlugs, mdSlugs, violations);
+    checkSetParity('design-systems slices.typography', idxSlugs, typoSlugs, violations);
+    checkSetParity('design-systems slices.palettes', idxSlugs, palSlugs, violations);
+    for (const rel of ['mcp/server.mjs', 'skills/direct-brand-style/SKILL.md']) {
+      const txt = fs.readFileSync(path.join(dcRoot, rel), 'utf8');
+      if (/\b134\b.{0,25}(?:design[- ]system|bundled\s+brand)/i.test(txt)) {
+        violations.push(`[META-DRIFT] packages/design-craft/${rel} still hardcodes stale "134" design-system count.`);
+      }
+    }
+  }
+
+  // 3. Runtime catalogs/*.json must be registered in builder-tools.mjs CATALOG_FILE_ALLOWLIST
+  const btTxt = fs.readFileSync(path.join(dcRoot, 'engine', 'builder-tools.mjs'), 'utf8');
+  const catalogsDir = path.join(dcRoot, 'catalogs');
+  for (const file of fs.readdirSync(catalogsDir).filter((f) => f.endsWith('.json'))) {
+    if (NON_RUNTIME_CATALOG_FILES.has(file)) continue;
+    if (!btTxt.includes(`"${file}"`)) {
+      violations.push(
+        `[UNWIRED-CATALOG] packages/design-craft/catalogs/${file} is not registered in CATALOG_FILE_ALLOWLIST in engine/builder-tools.mjs.`
+      );
+    }
+  }
+
+  // 4. Optional packs manifest integrity (jailed paths, no symlink escape), trigger collision guard & plugin.json parity
+  const packsDir = path.join(dcRoot, 'optional-packs');
+  const pluginJson = JSON.parse(fs.readFileSync(path.join(dcRoot, 'plugin.json'), 'utf8'));
+  const pluginPeers = new Map(
+    (pluginJson.optionalPeers || []).filter((p) => p && typeof p.id === 'string').map((p) => [p.id, p])
+  );
+  const normList = (arr) => [...new Set((arr || []).map((v) => String(v).toLowerCase()))].sort();
+  if (fs.existsSync(packsDir)) {
+    const trigOwners = new Map();
+    const diskPackIds = new Set();
+    for (const ent of fs.readdirSync(packsDir, { withFileTypes: true })) {
+      if (!ent.isDirectory()) continue;
+      const packDir = path.join(packsDir, ent.name);
+      const mp = path.join(packDir, 'manifest.json');
+      if (!fs.existsSync(mp)) {
+        violations.push(`[PACK-INVALID] Missing manifest.json in optional-packs/${ent.name}.`);
+        continue;
+      }
+      const m = JSON.parse(fs.readFileSync(mp, 'utf8'));
+      diskPackIds.add(m.id);
+      if (m.id !== ent.name) {
+        violations.push(`[PACK-INVALID] optional-packs/${ent.name}/manifest.json id '${m.id}' != dir name.`);
+      }
+      const entryRel = m.skillEntry || 'SKILL.md';
+      const entryFull = resolvePackPathJailed(packDir, entryRel);
+      if (!entryFull || !fs.existsSync(entryFull) || fs.lstatSync(entryFull).isSymbolicLink()) {
+        violations.push(`[PACK-INVALID] Missing or escaped skillEntry '${entryRel}' in optional-packs/${ent.name}.`);
+      }
+      for (const r of m.referencePaths || []) {
+        const refFull = resolvePackPathJailed(packDir, r);
+        if (!refFull || !fs.existsSync(refFull) || fs.lstatSync(refFull).isSymbolicLink()) {
+          violations.push(`[PACK-INVALID] Missing or escaped reference '${r}' in optional-packs/${ent.name}.`);
+        }
+      }
+      for (const trig of m.triggers || []) {
+        const key = String(trig).toLowerCase();
+        if (trigOwners.has(key) && trigOwners.get(key) !== m.id) {
+          violations.push(`[PACK-COLLISION] Trigger '${trig}' shared by '${trigOwners.get(key)}' and '${m.id}'.`);
+        }
+        trigOwners.set(key, m.id);
+      }
+      const peer = pluginPeers.get(m.id);
+      if (!peer) {
+        violations.push(`[PACK-PLUGIN-DRIFT] optional-packs/${ent.name} is missing from plugin.json optionalPeers.`);
+      } else {
+        if (m.kind === 'local-jit-pack' && peer.localPath !== `optional-packs/${ent.name}`) {
+          violations.push(`[PACK-PLUGIN-DRIFT] plugin.json '${m.id}' localPath='${peer.localPath}' != 'optional-packs/${ent.name}'.`);
+        }
+        if (Boolean(peer.defaultOptIn) !== Boolean(m.defaultOptIn)) {
+          violations.push(`[PACK-PLUGIN-DRIFT] plugin.json '${m.id}' defaultOptIn mismatch vs manifest.json.`);
+        }
+        const mTrigs = normList(m.triggers);
+        const pTrigs = normList(peer.triggers);
+        if (JSON.stringify(mTrigs) !== JSON.stringify(pTrigs)) {
+          violations.push(`[PACK-PLUGIN-DRIFT] plugin.json '${m.id}' triggers drifted from optional-packs/${ent.name}/manifest.json.`);
+        }
+        const mNegs = normList(m.negativeKeywords);
+        const pNegs = normList(peer.negativeKeywords);
+        if (JSON.stringify(mNegs) !== JSON.stringify(pNegs)) {
+          violations.push(`[PACK-PLUGIN-DRIFT] plugin.json '${m.id}' negativeKeywords drifted from optional-packs/${ent.name}/manifest.json.`);
+        }
+      }
+    }
+    for (const [peerId, peer] of pluginPeers.entries()) {
+      if (peer.kind === 'local-jit-pack' && !diskPackIds.has(peerId)) {
+        violations.push(`[PACK-PLUGIN-DRIFT] plugin.json local-jit-pack '${peerId}' has no directory in optional-packs/.`);
+      }
+    }
+  }
+}
+
 function main() {
   const violations = [];
   checkRootAgentsTable(violations);
   walkSrcTestLeaks(path.join(REPO_ROOT, 'src'), violations);
   checkLegacyAllowlistFreshness(violations);
   checkScopedAgentsFiles(violations);
+  checkDesignCraftMetadataParity(violations);
 
   if (violations.length > 0) {
     console.error('\n❌ [verify-harness-hygiene] FAILED:\n' + violations.map((v) => `  - ${v}`).join('\n'));
     process.exit(1);
   }
-  console.log('✅ [verify-harness-hygiene] PASS — 0 stale rules, 0 Story/Epic test filename leaks, scoped AGENTS.md healthy.');
+  console.log('✅ [verify-harness-hygiene] PASS — 0 stale rules, 0 Story/Epic test filename leaks, scoped AGENTS.md & design-craft metadata healthy.');
 }
 
 main();

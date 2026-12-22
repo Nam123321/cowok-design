@@ -42,6 +42,7 @@ export interface BrandStudioControllerParams {
 
 interface BrandFetcherOpts {
   projectId: string | undefined;
+  screenId: string;
   isValidProject: boolean;
   locale: string;
   requestedModesRef: React.MutableRefObject<string[]>;
@@ -108,6 +109,7 @@ async function executeBrandProposalsFetch(p: {
       projectId: opts.projectId!,
       referenceApps: parseReferenceApps(callOpts?.refsText ?? opts.referenceAppsRef.current),
       themeModes: modes, locale: opts.locale, activeModeId: mode, selectedProposalId: requestedProposalId || undefined,
+      activeScreenId: opts.screenId && opts.screenId !== "default" ? opts.screenId : undefined,
     }, controller.signal);
     if (seq !== seqRef.current || controller.signal.aborted) return;
     opts.setStudioError(null);
@@ -126,7 +128,7 @@ async function executeBrandProposalsFetch(p: {
 
 function useSequencedBrandFetcher(opts: BrandFetcherOpts) {
   const {
-    projectId, isValidProject, locale, requestedModesRef, activeModeRef, selectedProposalRef,
+    projectId, screenId, isValidProject, locale, requestedModesRef, activeModeRef, selectedProposalRef,
     referenceAppsRef, styleOverridesRef, setProposals, setActiveModeId, setSelectedProposalId,
     setPreviewBundle, setIsLoadingStudio, setStudioError,
   } = opts;
@@ -138,7 +140,7 @@ function useSequencedBrandFetcher(opts: BrandFetcherOpts) {
     const seq = ++seqRef.current;
     abortRef.current?.abort();
     const stableOpts: BrandFetcherOpts = {
-      projectId, isValidProject, locale, requestedModesRef, activeModeRef, selectedProposalRef,
+      projectId, screenId, isValidProject, locale, requestedModesRef, activeModeRef, selectedProposalRef,
       referenceAppsRef, styleOverridesRef, setProposals, setActiveModeId, setSelectedProposalId,
       setPreviewBundle, setIsLoadingStudio, setStudioError,
     };
@@ -149,7 +151,7 @@ function useSequencedBrandFetcher(opts: BrandFetcherOpts) {
     setStudioError(null);
     await executeBrandProposalsFetch({ opts: stableOpts, callOpts, seq, seqRef, controller });
   }, [
-    activeModeRef, isValidProject, locale, projectId, referenceAppsRef, requestedModesRef,
+    activeModeRef, isValidProject, locale, projectId, referenceAppsRef, requestedModesRef, screenId,
     selectedProposalRef, setActiveModeId, setIsLoadingStudio, setPreviewBundle, setProposals,
     setSelectedProposalId, setStudioError, styleOverridesRef,
   ]);
@@ -234,7 +236,7 @@ export function useBrandStudioController(params: BrandStudioControllerParams) {
   const hiddenSpec = useHiddenSpecsState(projectId, isValidProject);
   const sideData = useStudioSideData(projectId, screenId, portalKey, isValidProject);
   const fetchBrandProposals = useSequencedBrandFetcher({
-    projectId, isValidProject, locale, ...refs,
+    projectId, screenId, isValidProject, locale, ...refs,
     setProposals: core.setProposals, setActiveModeId: core.setActiveModeId, setSelectedProposalId: core.setSelectedProposalId,
     setPreviewBundle: core.setPreviewBundle, setIsLoadingStudio: core.setIsLoadingStudio, setStudioError: core.setStudioError,
   });
@@ -257,7 +259,7 @@ export function useBrandStudioController(params: BrandStudioControllerParams) {
     projectId,
     isStudioOpen: core.isStudioOpen, openStudio: () => core.setIsStudioOpen(true), closeStudio: () => core.setIsStudioOpen(false),
     isHiddenSpecOpen: core.isHiddenSpecOpen, openHiddenSpec: () => core.setIsHiddenSpecOpen(true), closeHiddenSpec: () => core.setIsHiddenSpecOpen(false),
-    requestedModes: core.requestedModes, activeModeId: core.activeModeId, referenceAppsText: core.referenceAppsText, setReferenceAppsText: core.setReferenceAppsText,
+    requestedModes: core.requestedModes, linkedDesignSystemModes: core.linkedDesignSystemModes, activeModeId: core.activeModeId, referenceAppsText: core.referenceAppsText, setReferenceAppsText: core.setReferenceAppsText,
     proposals: core.proposals, selectedProposalId: core.selectedProposalId, previewBundle: core.previewBundle, auditItems: core.auditItems, extractedKinds: core.extractedKinds,
     feContract: sideData.feContract, feContractTs: sideData.feContractTs, feContractDiskPath: sideData.feContractDiskPath, openSpecsFolder: sideData.openSpecsFolder,
     heritagePacks: sideData.heritagePacks, entryMode: core.entryMode, setEntryMode: core.setEntryMode,

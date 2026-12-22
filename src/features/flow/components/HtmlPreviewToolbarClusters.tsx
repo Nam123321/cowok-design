@@ -163,7 +163,8 @@ export const StageCenterZoneControls: React.FC<{
   p: HtmlPreviewToolbarProps;
   isCompactLabels: boolean;
   isIconOnlyViewport?: boolean;
-}> = ({ p, isCompactLabels, isIconOnlyViewport = false }) => {
+  isCompactSubState?: boolean;
+}> = ({ p, isCompactLabels, isIconOnlyViewport = false, isCompactSubState = true }) => {
   const stageMode = resolveStageMode(p.structureLens);
   const capability = STAGE_CAPABILITY_BY_MODE[stageMode];
   const activePreset = normalizeViewportPreset(p.viewportPreset);
@@ -179,7 +180,7 @@ export const StageCenterZoneControls: React.FC<{
   return (
     <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", minWidth: 0, flexShrink: 0 }}>
       {capability.showViewportPresets && <ViewportSwitcherControl activePreset={activePreset} isReadOnly={p.isReadOnly} isCompact isIconOnly={isIconOnlyViewport} onSetViewportPreset={p.onSetViewportPreset} />}
-      <SubStateSwitcher activeSubState={p.activeSubState} availableVariants={p.availableSubStates} isReadOnly={p.isReadOnly} isCompact onSelectSubState={p.onSelectSubState} />
+      <SubStateSwitcher activeSubState={p.activeSubState} availableVariants={p.availableSubStates} isReadOnly={p.isReadOnly} isCompact={isCompactSubState} onSelectSubState={p.onSelectSubState} />
       {p.onToggleAppShell && <AppShellModeToggleBtn enabled={Boolean(p.isAppShellEnabled)} isCompactLabels={isCompactLabels} onToggle={p.onToggleAppShell} />}
       <LiveStateChipsStrip chips={p.liveStateChips} isReadOnly={p.isReadOnly} onActivateChip={p.onActivateLiveState} />
       {p.live3dControls && <Live3dSplitPillControl controls={p.live3dControls} isCompactLabels={isCompactLabels} />}

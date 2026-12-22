@@ -4,7 +4,7 @@ import React from "react";
 import { LlmProviderLogo } from "@/components/ui/LlmProviderLogo";
 import { useTranslation } from "@/hooks/useTranslation";
 import type { ByosAccountDto, ByosFlagshipProviderId } from "@/lib/validations/decision";
-import type { CliDiagnosticItem } from "@/lib/validations/workbench-settings";
+import type { CliDiagnosticItem, ProviderUsageDto } from "@/lib/validations/workbench-settings";
 
 const LOGO_CARD_SIZE = 20;
 const WEIGHT_SEMIBOLD = 600;
@@ -150,6 +150,7 @@ export interface ByosFlagshipProviderCardProps {
   unifiedState: FlagshipUnifiedState;
   accounts: ByosAccountDto[];
   detectedLabel?: string | null;
+  usageProvider?: ProviderUsageDto;
   onSelect: () => void;
 }
 
@@ -159,14 +160,23 @@ export const ByosFlagshipProviderCard: React.FC<ByosFlagshipProviderCardProps> =
   unifiedState,
   accounts,
   detectedLabel,
+  usageProvider,
   onSelect,
 }) => {
   const { t } = useTranslation();
   const activeAccount = accounts.find((a) => a.isActive) ?? accounts[0];
-  const pill = resolveStatusPillVisual(unifiedState);
-  const statusLabel = resolveStatusLabel(unifiedState, t);
+  const isMismatch = Boolean(usageProvider?.quotaSource?.includes("identity_mismatch"));
+  const effectiveState: FlagshipUnifiedState = isMismatch ? "needs_auth" : unifiedState;
+  const pill = resolveStatusPillVisual(effectiveState);
+  const statusLabel = isMismatch
+    ? t("byos.statusMismatch", "Lệch tài khoản")
+    : resolveStatusLabel(unifiedState, t);
   const fallbackSub = unifiedState === "not_installed" ? meta.vendorSubtitle : meta.command;
-  const subLabel = activeAccount?.accountLabel || detectedLabel || fallbackSub;
+  const subLabel =
+    (isMismatch ? usageProvider?.accountLabel : null)
+    || activeAccount?.accountLabel
+    || detectedLabel
+    || fallbackSub;
 
   return (
     <button

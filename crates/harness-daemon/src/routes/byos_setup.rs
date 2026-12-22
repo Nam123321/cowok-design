@@ -245,7 +245,11 @@ fn byos_setup_steps_for(
                 format_scoped_login_command_for_tenant(tenant_id, "agy", profile_key)
             ),
             if profile_key == "default" {
-                "Hồ sơ agy mặc định dùng chung OS Keychain trên máy (SHARED_OS_KEYCHAIN); tạo hồ sơ phụ để tách biệt qua biến HOME riêng (ISOLATED_HOME).".to_string()
+                if cfg!(target_os = "macos") {
+                    "Trên macOS, agy CLI lưu phiên OAuth trong macOS Keychain dùng chung với Antigravity 2.0 (chỉ 1 tài khoản Google hoạt động tại một thời điểm). Muốn dùng 2 tài khoản song song, thêm Gemini API Key trong BYOK Vault.".to_string()
+                } else {
+                    "Hồ sơ agy mặc định dùng chung OS Keychain trên máy (SHARED_OS_KEYCHAIN); tạo hồ sơ phụ để tách biệt qua biến HOME riêng (ISOLATED_HOME).".to_string()
+                }
             } else {
                 "Hồ sơ agy phụ tách biệt qua biến HOME riêng (ISOLATED_HOME) và luôn chuyển tài khoản thủ công.".to_string()
             },
@@ -441,10 +445,76 @@ pub(crate) fn load_byos_accounts_for_tenant_sync(
     Ok(out)
 }
 
+fn reconcile_byos_login_row_sync(
+    conn: &mut rusqlite::Connection,
+    tenant_id: &str,
+    provider_id: &str,
+    profile_key: &str,
+    detected_label: Option<&str>,
+    now_ms: i64,
+) -> Result<bool, rusqlite::Error> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let existing: Option<(String, String)> = tx
+        .query_row(
+            "SELECT id, account_label FROM byos_accounts
+             WHERE tenant_id = ?1 AND provider_id = ?2 AND profile_key = ?3
+             LIMIT 1",
+            params![tenant_id, provider_id, profile_key],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((eid, prev_label)) = existing else {
+        tx.commit()?;
+        return Ok(false);
+    };
+    let mut final_label = prev_label.clone();
+    if let Some(detected) = detected_label.map(str::trim).filter(|s| !s.is_empty()) {
+        if !prev_label.contains('@') || prev_label.trim().is_empty() {
+            let clash: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM byos_accounts
+                     WHERE tenant_id = ?1 AND provider_id = ?2 AND account_label = ?3 AND id != ?4
+                     LIMIT 1",
+                    params![tenant_id, provider_id, detected, eid],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if clash.is_none() {
+                final_label = detected.to_string();
+            }
+        }
+    }
+    let active_count: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM byos_accounts WHERE tenant_id = ?1 AND provider_id = ?2 AND is_active = 1",
+        params![tenant_id, provider_id],
+        |r| r.get(0),
+    )?;
+    if active_count == 0 {
+        tx.execute(
+            "UPDATE byos_accounts
+             SET account_label = ?1, auth_method = 'cli_oauth', is_active = 1,
+                 cooldown_until = NULL, last_error_code = NULL, updated_at = ?2
+             WHERE id = ?3 AND tenant_id = ?4",
+            params![final_label, now_ms, eid, tenant_id],
+        )?;
+    } else {
+        tx.execute(
+            "UPDATE byos_accounts
+             SET account_label = ?1, auth_method = 'cli_oauth',
+                 cooldown_until = NULL, last_error_code = NULL, updated_at = ?2
+             WHERE id = ?3 AND tenant_id = ?4",
+            params![final_label, now_ms, eid, tenant_id],
+        )?;
+    }
+    tx.commit()?;
+    Ok(true)
+}
+
 fn spawn_detached_byos_login(
     bin: &Path,
     args: &[&str],
     extra_env: &[(&str, &str)],
+    on_exit: Option<Box<dyn FnOnce(bool) + Send + 'static>>,
 ) -> Result<(Option<String>, String), String> {
     let mut cmd = std::process::Command::new(bin);
     cmd.args(args).env_clear();
@@ -514,8 +584,12 @@ fn spawn_detached_byos_login(
     }
 
     // Reap in a detached background thread WITHOUT killing the child so interactive browser OAuth completes.
+    // Once the CLI exits, run optional reconciliation hook so `cli_oauth_pending` transitions to `cli_oauth`.
     std::thread::spawn(move || {
-        let _ = child.wait();
+        let exited_ok = child.wait().map(|s| s.success()).unwrap_or(false);
+        if let Some(cb) = on_exit {
+            cb(exited_ok);
+        }
     });
 
     let deadline = Instant::now() + Duration::from_millis(DETACHED_LOGIN_PEEK_MS);
@@ -1229,7 +1303,84 @@ pub async fn run_byos_setup_for_principal(
                         .iter()
                         .map(|(k, v)| (k.as_str(), v.as_str()))
                         .collect();
-                    match spawn_detached_byos_login(&login_bin, one_click_spec.login_args, &borrowed) {
+                    let pool_reconcile = pool.clone();
+                    let tenant_reconcile = tenant_id.clone();
+                    let provider_reconcile = provider_id.clone();
+                    let profile_reconcile = effective_profile_key.clone();
+                    let home_reconcile = home_dir.clone();
+                    let login_bin_reconcile = login_bin.clone();
+                    let on_exit: Box<dyn FnOnce(bool) + Send + 'static> =
+                        Box::new(move |exited_ok| {
+                            crate::routes::byos_quota_collector::invalidate_byos_quota_cache_for_tenant(
+                                &tenant_reconcile,
+                            );
+                            if !exited_ok {
+                                return;
+                            }
+                            let target_home = if profile_reconcile != "default" {
+                                resolve_provider_profile_dir_for_tenant(
+                                    &home_reconcile,
+                                    &tenant_reconcile,
+                                    &provider_reconcile,
+                                    &profile_reconcile,
+                                )
+                                .ok()
+                                .flatten()
+                                .unwrap_or_else(|| home_reconcile.clone())
+                            } else {
+                                home_reconcile.clone()
+                            };
+                            let mut authed = check_passive_auth_in_home(
+                                &provider_reconcile,
+                                &target_home,
+                                true,
+                            );
+                            let mut detected_email: Option<String> = None;
+                            if provider_reconcile == "agy" {
+                                let (live_email, live_src) =
+                                    crate::routes::byos_quota_collector::probe_agy_live_auth_identity(
+                                        &login_bin_reconcile,
+                                        &target_home,
+                                    );
+                                if live_email.is_some() || live_src.is_some() {
+                                    authed = true;
+                                }
+                                detected_email = live_email;
+                            }
+                            if !authed {
+                                return;
+                            }
+                            if detected_email.is_none() {
+                                let lbl_prov = if provider_reconcile == "github-copilot" {
+                                    "copilot"
+                                } else {
+                                    provider_reconcile.as_str()
+                                };
+                                detected_email =
+                                    crate::routes::doctor_usage::extract_cli_account_label_for_profile_and_tenant(
+                                        lbl_prov,
+                                        &home_reconcile,
+                                        &tenant_reconcile,
+                                        &profile_reconcile,
+                                    );
+                            }
+                            if let Ok(mut conn_r) = pool_reconcile.connection() {
+                                let _ = reconcile_byos_login_row_sync(
+                                    &mut conn_r,
+                                    &tenant_reconcile,
+                                    &provider_reconcile,
+                                    &profile_reconcile,
+                                    detected_email.as_deref(),
+                                    Utc::now().timestamp_millis(),
+                                );
+                            }
+                        });
+                    match spawn_detached_byos_login(
+                        &login_bin,
+                        one_click_spec.login_args,
+                        &borrowed,
+                        Some(on_exit),
+                    ) {
                         Ok((url_opt, snippet)) => {
                             crate::routes::byos_quota_collector::invalidate_byos_quota_cache_for_tenant(&tenant_id);
                             captured_auth_url = url_opt;
@@ -2096,5 +2247,58 @@ mod agy_byos_tests {
             ensure_unique_isolated_profile_key("sub-account", &existing),
             "sub-account-2"
         );
+    }
+
+    #[test]
+    fn reconcile_byos_login_transitions_pending_and_activates_when_none_active() {
+        let mut conn = rusqlite::Connection::open_in_memory().expect("in-memory sqlite");
+        conn.execute_batch(
+            "CREATE TABLE byos_accounts (
+                id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                account_label TEXT NOT NULL,
+                profile_key TEXT NOT NULL,
+                profile_isolation_mode TEXT NOT NULL,
+                auth_method TEXT NOT NULL,
+                credential_ref TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 0,
+                switch_policy TEXT NOT NULL DEFAULT 'manual_only',
+                cooldown_until INTEGER,
+                last_error_code TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );",
+        )
+        .expect("schema");
+        conn.execute(
+            "INSERT INTO byos_accounts VALUES (
+                'a1', 't1', 'agy', 'Google Antigravity #2', 'google-antigravity-2',
+                'ISOLATED_HOME', 'cli_oauth_pending', 'cli://agy/google-antigravity-2',
+                0, 'manual_only', NULL, NULL, 100, 100
+            )",
+            [],
+        )
+        .expect("seed");
+        let updated = reconcile_byos_login_row_sync(
+            &mut conn,
+            "t1",
+            "agy",
+            "google-antigravity-2",
+            Some("user@example.com"),
+            200,
+        )
+        .expect("reconcile");
+        assert!(updated);
+        let (lbl, auth_m, is_act): (String, String, i64) = conn
+            .query_row(
+                "SELECT account_label, auth_method, is_active FROM byos_accounts WHERE id = 'a1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .expect("query");
+        assert_eq!(lbl, "user@example.com");
+        assert_eq!(auth_m, "cli_oauth");
+        assert_eq!(is_act, 1);
     }
 }

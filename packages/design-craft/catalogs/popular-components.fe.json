@@ -91,6 +91,165 @@
       "aliases": ["analytics-card", "trend-chart"],
       "requiredStates": ["default", "loading", "empty", "error"],
       "a11yRole": "figure"
+    },
+    {
+      "id": "thinking-suite",
+      "name": "Agent Thinking Loader Suite",
+      "category": "ai-interaction",
+      "recommended": false,
+      "aliases": ["ai-thinking", "reasoning-trace", "agent-loader"],
+      "requiredStates": ["idle", "thinking", "streaming", "complete"],
+      "a11yRole": "status",
+      "sourceRef": "pnhathuy09/phation (MIT)"
+    },
+    {
+      "id": "ai-aura-input",
+      "name": "AI Aura Prompt Input",
+      "category": "ai-interaction",
+      "recommended": false,
+      "aliases": ["aura-composer", "ai-prompt-bar"],
+      "requiredStates": ["idle", "focused", "thinking", "answering"],
+      "a11yRole": "textbox",
+      "sourceRef": "pnhathuy09/phation (MIT)"
+    },
+    {
+      "id": "gooey-voice",
+      "name": "Liquid Voice Split Button",
+      "category": "ai-interaction",
+      "recommended": false,
+      "aliases": ["voice-trigger", "mic-morph"],
+      "requiredStates": ["idle", "listening", "processing", "error"],
+      "a11yRole": "button",
+      "sourceRef": "pnhathuy09/phation (MIT)"
+    },
+    {
+      "id": "scrub-chart",
+      "name": "Scrub Line Chart",
+      "category": "data-viz",
+      "recommended": false,
+      "aliases": ["interactive-line-chart", "pointer-scrub-chart"],
+      "requiredStates": ["default", "scrubbing", "loading", "empty"],
+      "a11yRole": "figure",
+      "sourceRef": "pnhathuy09/phation (MIT)"
+    },
+    {
+      "id": "donut-explode",
+      "name": "Interactive Donut Explode",
+      "category": "data-viz",
+      "recommended": false,
+      "aliases": ["donut-chart", "breakdown-ring"],
+      "requiredStates": ["default", "slice-active", "loading", "empty"],
+      "a11yRole": "figure",
+      "sourceRef": "pnhathuy09/phation (MIT)"
+    },
+    {
+      "id": "holo-metrics",
+      "name": "Spatial Metric Card Carousel",
+      "category": "data-display",
+      "recommended": false,
+      "aliases": ["metric-carousel", "spatial-kpi"],
+      "requiredStates": ["idle", "dragging", "focused"],
+      "a11yRole": "region",
+      "sourceRef": "pnhathuy09/phation (MIT)"
+    },
+    {
+      "id": "globe-telemetry",
+      "name": "Dotted Globe Telemetry",
+      "category": "data-viz",
+      "recommended": false,
+      "aliases": ["telemetry-globe", "global-traffic-map"],
+      "requiredStates": ["drifting", "dragging", "reduced-motion"],
+      "a11yRole": "img",
+      "sourceRef": "pnhathuy09/phation (MIT)"
+    },
+    {
+      "id": "swipe-confirm",
+      "name": "Swipe to Confirm Control",
+      "category": "controls",
+      "recommended": false,
+      "aliases": ["slide-to-confirm", "safety-slider"],
+      "requiredStates": ["idle", "dragging", "confirmed", "disabled"],
+      "a11yRole": "slider",
+      "sourceRef": "pnhathuy09/phation (MIT)"
+    },
+    {
+      "id": "snap-slider",
+      "name": "Spring Snap Slider",
+      "category": "controls",
+      "recommended": false,
+      "aliases": ["tick-slider", "stepped-slider"],
+      "requiredStates": ["default", "dragging", "snapped", "disabled"],
+      "a11yRole": "slider",
+      "sourceRef": "pnhathuy09/phation (MIT)"
+    },
+    {
+      "id": "buy-morph",
+      "name": "Action Morph Confirm Button",
+      "category": "controls",
+      "recommended": false,
+      "aliases": ["morph-button", "confirm-cta"],
+      "requiredStates": ["idle", "loading", "confirmed", "error"],
+      "a11yRole": "button",
+      "sourceRef": "pnhathuy09/phation (MIT)"
+    },
+    {
+      "id": "tilt-glare",
+      "name": "Tilt & Glare Card",
+      "category": "controls",
+      "recommended": false,
+      "aliases": ["3d-tilt-card", "glare-hover"],
+      "requiredStates": ["rest", "hovered", "reduced-motion"],
+      "a11yRole": "article",
+      "sourceRef": "pnhathuy09/phation (MIT)"
+    },
+    {
+      "id": "bento-expand",
+      "name": "Spring Bento Expand Grid",
+      "category": "layout",
+      "recommended": false,
+      "aliases": ["interactive-bento", "expand-grid"],
+      "requiredStates": ["default", "tile-expanded", "mobile-stacked"],
+      "a11yRole": "region",
+      "sourceRef": "pnhathuy09/phation (MIT)"
+    },
+    {
+      "id": "split-flap",
+      "name": "Split-Flap Display Board",
+      "category": "typography",
+      "recommended": false,
+      "aliases": ["flap-counter", "departure-board"],
+      "requiredStates": ["idle", "flipping", "reduced-motion"],
+      "a11yRole": "status",
+      "sourceRef": "pnhathuy09/phation (MIT)"
+    },
+    {
+      "id": "text-on-path",
+      "name": "Kinetic Text on Path",
+      "category": "typography",
+      "recommended": false,
+      "aliases": ["curved-marquee", "wave-text"],
+      "requiredStates": ["drifting", "dragging", "reduced-motion"],
+      "a11yRole": "region",
+      "sourceRef": "pnhathuy09/phation (MIT)"
+    },
+    {
+      "id": "swiss-stack",
+      "name": "Swiss Interactive Card Stack",
+      "category": "layout",
+      "recommended": false,
+      "aliases": ["card-stack", "layered-deck"],
+      "requiredStates": ["default", "swiping", "expanded"],
+      "a11yRole": "list",
+      "sourceRef": "pnhathuy09/phation (MIT)"
+    },
+    {
+      "id": "transparent-paywall",
+      "name": "Transparent Subscription Paywall",
+      "category": "monetization",
+      "recommended": false,
+      "aliases": ["pricing-paywall", "plan-sheet"],
+      "requiredStates": ["default", "annual-selected", "processing", "restore"],
+      "a11yRole": "dialog"
     }
   ]
 }

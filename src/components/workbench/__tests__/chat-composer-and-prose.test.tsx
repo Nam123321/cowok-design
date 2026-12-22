@@ -126,4 +126,25 @@ describe("ModelPickerQuotaPopover chevron alignment", () => {
     expect(svgs[0].getAttribute("width")).toBe("10");
     expect(svgs[0].getAttribute("height")).toBe("10");
   });
+
+  it("prevents provider accordion cards from shrinking vertically inside the scrollable model list", () => {
+    render(
+      <ModelPickerQuotaPopover
+        selectedModel={{ id: "agy:gemini-4-neon-high", label: "Gemini 4 Neon (High)" }}
+        onSelectModel={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId("composer-model-picker-btn"));
+    const popover = screen.getByTestId("composer-model-popover") as HTMLElement;
+    const scrollList = screen.getByTestId("composer-model-scroll-list") as HTMLElement;
+    const groupCard = screen.getByTestId("composer-model-group-Antigravity CLI") as HTMLElement;
+    const toggleBtn = screen.getByTestId("composer-model-group-toggle-Antigravity CLI") as HTMLElement;
+
+    expect(popover.style.overflowY).toBe("hidden");
+    expect(scrollList.style.overflowY).toBe("auto");
+    expect(scrollList.style.overscrollBehavior).toBe("contain");
+    expect(groupCard.style.flexShrink).toBe("0");
+    expect(toggleBtn.style.flexShrink).toBe("0");
+  });
 });

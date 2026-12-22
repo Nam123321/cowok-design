@@ -1,6 +1,6 @@
 // @story 04.4
 // @implements AC-02 (FSD Layer Bridge: Shared Chat Composer Sub-Components)
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { BrandIcon } from "@/components/ui/BrandIcon";
 import { useTranslation } from "@/hooks/useTranslation";
 import { savePersistedSettings } from "@/utils/workbench-settings-storage";
@@ -11,128 +11,30 @@ import {
   type DeliverableIntentSelection,
 } from "./NewDeliverableTrigger";
 import type { DeliverableKind } from "@/lib/validations/deliverables";
+import type { CommentRegionRect } from "@/lib/validations/element-comment";
+import {
+  dispatchNavigateToComment,
+  parseCommentChipMeta,
+  requestCommentRouteByShortId,
+} from "@/features/flow/utils/comment-navigation-registry";
 import {
   dispatchOpenCanvasFileTab,
+  extractAttachmentFilename,
   resolveCanvasTabParamsForFile,
 } from "@/features/flow/utils/open-canvas-file";
+import {
+  resolveOpenCanvasTabContent,
+  shortenFileTagName,
+} from "./FileMentionPopover";
 import { useChatImagePreviewUrl } from "@/features/chat-vault/chat-image-preview-store";
-import { handleComposerListKeyDown, insertTokenAtSelection } from "./composer-list-helper";
+import { RichInlineComposerField } from "./RichInlineComposerField";
 
 export const COMPOSER_MIN_HEIGHT_PX = 22;
-const COMPOSER_MAX_HEIGHT_PX = 168;
 const ICON_PLUS_SIZE = 13;
 const ICON_SEND_SIZE = 12;
 const ATTACH_MENU_Z_INDEX = 70;
 const ATTACH_OPTION_ICON_SIZE = 13;
 const STROKE_DEFAULT = 1.85;
-const IME_COMPOSITION_KEYCODE = 229;
-
-const TEXTAREA_STYLE: React.CSSProperties = {
-  width: "100%",
-  minHeight: `${COMPOSER_MIN_HEIGHT_PX}px`,
-  maxHeight: `${COMPOSER_MAX_HEIGHT_PX}px`,
-  border: "none",
-  background: "transparent",
-  outline: "none",
-  resize: "none",
-  overflowY: "auto",
-  fontSize: "12.5px",
-  fontFamily: "var(--font-sans)",
-  color: "var(--text-primary)",
-  lineHeight: "22px",
-  boxSizing: "border-box",
-};
-
-let sharedMirrorTextarea: HTMLTextAreaElement | null = null;
-
-function getOrCreateMeasureMirror(): HTMLTextAreaElement | null {
-  if (typeof document === "undefined" || !document.body) return null;
-  if (sharedMirrorTextarea && sharedMirrorTextarea.isConnected) return sharedMirrorTextarea;
-  const mirror = document.createElement("textarea");
-  mirror.setAttribute("aria-hidden", "true");
-  mirror.tabIndex = -1;
-  mirror.readOnly = true;
-  Object.assign(mirror.style, {
-    position: "fixed",
-    top: "-9999px",
-    left: "-9999px",
-    visibility: "hidden",
-    pointerEvents: "none",
-    overflow: "hidden",
-    height: "0px",
-    minHeight: "0px",
-    maxHeight: "none",
-    border: "none",
-    resize: "none",
-    margin: "0",
-  });
-  document.body.appendChild(mirror);
-  sharedMirrorTextarea = mirror;
-  return mirror;
-}
-
-function measureTextareaContentHeight(el: HTMLTextAreaElement): number {
-  if (el.clientWidth <= 0) {
-    return el.scrollHeight;
-  }
-  const mirror = getOrCreateMeasureMirror();
-  if (!mirror) return el.scrollHeight;
-  const cs = window.getComputedStyle(el);
-  mirror.style.width = `${el.clientWidth}px`;
-  mirror.style.fontFamily = cs.fontFamily;
-  mirror.style.fontSize = cs.fontSize;
-  mirror.style.fontWeight = cs.fontWeight;
-  mirror.style.lineHeight = cs.lineHeight;
-  mirror.style.letterSpacing = cs.letterSpacing;
-  mirror.style.padding = cs.padding;
-  mirror.style.boxSizing = cs.boxSizing;
-  mirror.style.wordBreak = cs.wordBreak;
-  mirror.style.whiteSpace = cs.whiteSpace;
-  mirror.style.height = "0px";
-  mirror.value = el.value || " ";
-  return mirror.scrollHeight;
-}
-
-function syncTextareaHeight(el: HTMLTextAreaElement | null): void {
-  if (!el) return;
-  const measured = measureTextareaContentHeight(el);
-  const clamped = Math.min(Math.max(measured, COMPOSER_MIN_HEIGHT_PX), COMPOSER_MAX_HEIGHT_PX);
-  const nextHeight = `${clamped}px`;
-  const nextOverflowY = measured > COMPOSER_MAX_HEIGHT_PX ? "auto" : "hidden";
-  if (el.style.overflowY !== nextOverflowY) {
-    el.style.overflowY = nextOverflowY;
-  }
-  if (el.style.height !== nextHeight) {
-    const streamEl = el.closest(".workbench-chat-panel")?.querySelector<HTMLElement>(".chat-message-stream") ?? null;
-    const wasAtBottom = streamEl ? streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight <= 28 : false;
-    el.style.height = nextHeight;
-    if (wasAtBottom && streamEl) {
-      streamEl.dataset.programmaticScrollAt = String(Date.now());
-      streamEl.scrollTop = streamEl.scrollHeight;
-    }
-  }
-}
-
-function useAutoExpandTextarea(textareaRef: React.RefObject<HTMLTextAreaElement | null>, inputValue: string): void {
-  useLayoutEffect(() => {
-    syncTextareaHeight(textareaRef.current);
-  }, [textareaRef, inputValue]);
-
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    let lastWidth = Math.round(el.clientWidth);
-    const ro = new ResizeObserver(() => {
-      const nextWidth = Math.round(el.clientWidth);
-      if (nextWidth !== lastWidth) {
-        lastWidth = nextWidth;
-        syncTextareaHeight(el);
-      }
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [textareaRef]);
-}
 
 const AttachmentChipEntry: React.FC<{
   idx: number;
@@ -143,11 +45,55 @@ const AttachmentChipEntry: React.FC<{
 }> = ({ idx, chip, snippet, projectId, onRemove }) => {
   const { t } = useTranslation();
   const isFileChip = chip.trim().startsWith("@[File:");
+  const isNodeChip = chip.trim().startsWith("[Node ");
+  const commentMeta = parseCommentChipMeta(chip);
+  const isCommentChip = commentMeta !== null;
+  const rawFileName = isFileChip ? extractAttachmentFilename(chip) : "";
+  const shortFileLabel = isFileChip ? shortenFileTagName(rawFileName) : chip;
   const imageUrl = useChatImagePreviewUrl(chip, snippet, projectId);
   const resolvedParams = resolveCanvasTabParamsForFile(chip, snippet);
   const handleOpenChip = () => {
-    if (!isFileChip) return;
-    dispatchOpenCanvasFileTab(imageUrl ? { ...resolvedParams, assetUrl: imageUrl } : resolvedParams);
+    if (isFileChip) {
+      const matched = resolveOpenCanvasTabContent(rawFileName);
+      const targetName = matched?.fileName || rawFileName;
+      const targetContent = snippet ?? matched?.content;
+      const params = resolveCanvasTabParamsForFile(targetName, targetContent);
+      dispatchOpenCanvasFileTab({
+        ...params,
+        ...(projectId ? { projectId } : {}),
+        ...(imageUrl ? { assetUrl: imageUrl } : {}),
+      });
+      return;
+    }
+    if (commentMeta) {
+      if (snippet) {
+        try {
+          const parsed = JSON.parse(snippet) as {
+            nodeId?: string;
+            commentId?: string;
+            elementFfId?: string;
+            regionRect?: CommentRegionRect;
+          };
+          if (parsed.nodeId) {
+            dispatchNavigateToComment({
+              nodeId: parsed.nodeId,
+              commentId: parsed.commentId,
+              shortId: commentMeta.shortId,
+              elementFfId: parsed.elementFfId,
+              regionRect: parsed.regionRect,
+            });
+            return;
+          }
+        } catch {
+          // Fallback to registry/lookup below
+        }
+      }
+      requestCommentRouteByShortId({
+        shortId: commentMeta.shortId,
+        projectId,
+        excerpt: commentMeta.excerpt,
+      });
+    }
   };
 
   if (isFileChip && imageUrl) {
@@ -191,23 +137,74 @@ const AttachmentChipEntry: React.FC<{
     );
   }
 
+  const chipPalette = isFileChip
+    ? { bg: "var(--state-info-soft)", border: "var(--state-info)", iconColor: "var(--state-info)" }
+    : isNodeChip
+      ? { bg: "var(--agent-soft)", border: "var(--agent-border)", iconColor: "var(--agent-accent)" }
+      : { bg: "var(--bg-subtle)", border: "var(--border-subtle)", iconColor: "var(--text-secondary)" };
+
   return (
-    <span data-testid={`attachment-chip-${idx}`} className="cowok-badge cowok-badge-mono" style={{ fontSize: "10px", padding: "2px 7px", borderRadius: "var(--radius-pill)", display: "inline-flex", alignItems: "center", gap: "5px", backgroundColor: "var(--bg-subtle)", border: "1px solid var(--border-subtle)", color: "var(--text-primary)" }}>
-      {isFileChip ? (
+    <span
+      data-testid={`attachment-chip-${idx}`}
+      className="cowok-badge cowok-badge-mono"
+      style={{
+        fontSize: "10.5px",
+        padding: "2px 7px",
+        maxWidth: "220px",
+        borderRadius: "var(--radius-pill)",
+        display: "inline-flex",
+        alignItems: "center",
+        gap: "5px",
+        backgroundColor: chipPalette.bg,
+        border: `1px solid ${chipPalette.border}`,
+        color: "var(--text-primary)",
+        overflow: "hidden",
+        whiteSpace: "nowrap",
+      }}
+    >
+      {isFileChip || isCommentChip ? (
         <button
           type="button"
           data-testid={`attachment-chip-open-${idx}`}
-          title={t("overview.openFileInCanvas", "Mở tệp trên Canvas")}
+          title={
+            isFileChip
+              ? `${t("overview.openFileInCanvas", "Mở tệp trên Canvas")}: ${rawFileName}`
+              : t("chat.commentJumpTitle", "Đi tới màn hình và bình luận")
+          }
           onClick={handleOpenChip}
-          style={{ border: "none", background: "transparent", padding: 0, cursor: "pointer", fontFamily: "inherit", fontSize: "inherit", color: "var(--text-primary)", textDecoration: "underline", textDecorationColor: "var(--border-default)" }}
+          style={{
+            border: "none",
+            background: "transparent",
+            padding: 0,
+            cursor: "pointer",
+            fontFamily: "inherit",
+            fontSize: "inherit",
+            color: "var(--text-primary)",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "4px",
+            minWidth: 0,
+            overflow: "hidden",
+          }}
         >
-          {chip}
+          <BrandIcon
+            name={isFileChip ? "file" : "message-square"}
+            size={11}
+            color={chipPalette.iconColor}
+            style={{ flexShrink: 0 }}
+          />
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {isFileChip ? shortFileLabel : chip}
+          </span>
         </button>
       ) : (
-        <span>{chip}</span>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", minWidth: 0, overflow: "hidden" }}>
+          {isNodeChip && <BrandIcon name="crosshair" size={11} color={chipPalette.iconColor} style={{ flexShrink: 0 }} />}
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{chip}</span>
+        </span>
       )}
       {onRemove && (
-        <button type="button" onClick={() => onRemove(chip)} aria-label={t("workbench.deleteItem", "Xóa")} style={{ border: "none", background: "transparent", cursor: "pointer", padding: 0, fontSize: "11px", lineHeight: 1, color: "var(--text-muted)" }}>×</button>
+        <button type="button" onClick={() => onRemove(chip)} aria-label={t("workbench.deleteItem", "Xóa")} style={{ border: "none", background: "transparent", cursor: "pointer", padding: 0, fontSize: "11px", lineHeight: 1, color: "var(--text-muted)", flexShrink: 0 }}>×</button>
       )}
     </span>
   );
@@ -580,121 +577,38 @@ export function extractClipboardFiles(clipboardData: DataTransfer | null | undef
 }
 
 export function ComposerTextareaField(opts: {
-  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  textareaRef: React.RefObject<HTMLDivElement | null>;
   prefix: string;
+  projectId?: string;
   textareaTestId?: string;
   inputValue: string;
   placeholder: string;
   isComposingRef: React.MutableRefObject<boolean>;
   existingChips?: readonly string[];
+  requestedCaretRef?: React.MutableRefObject<number | null>;
   onInputChange: (val: string) => void;
+  onCaretChange?: (caret: number) => void;
+  onSlashKeyDown?: (e: React.KeyboardEvent<HTMLElement>) => boolean;
   onPasteFiles?: (files: File[]) => void;
   onSend: () => void;
 }) {
-  const { textareaRef, prefix, textareaTestId, inputValue, placeholder, isComposingRef, existingChips, onInputChange, onPasteFiles, onSend } = opts;
-  const inputFfId = prefix === "chat-composer" ? "chat-composer-input" : `${prefix}-input`;
-  const lastSelectionRef = useRef<{ start: number; end: number }>({
-    start: inputValue.length,
-    end: inputValue.length,
-  });
-  const pendingCaretRef = useRef<number | null>(null);
-  const inputValueRef = useRef(inputValue);
-  inputValueRef.current = inputValue;
-  const onInputChangeRef = useRef(onInputChange);
-  onInputChangeRef.current = onInputChange;
-
-  useLayoutEffect(() => {
-    const caret = pendingCaretRef.current;
-    const el = textareaRef.current;
-    if (caret !== null && el) {
-      pendingCaretRef.current = null;
-      el.focus();
-      el.setSelectionRange(caret, caret);
-    }
-  }, [inputValue, textareaRef]);
-
-  useAutoExpandTextarea(textareaRef, inputValue);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return undefined;
-    const onInsertToken = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ token?: string }>).detail;
-      const token = detail?.token?.trim();
-      if (!token) return;
-      const el = textareaRef.current;
-      const isFocusedElsewhere =
-        document.activeElement?.tagName === "TEXTAREA" && document.activeElement !== el;
-      if (isFocusedElsewhere || (prefix !== "chat-composer" && document.activeElement !== el)) {
-        return;
-      }
-      const current = inputValueRef.current;
-      const start = el && typeof el.selectionStart === "number" ? el.selectionStart : lastSelectionRef.current.start;
-      const end = el && typeof el.selectionEnd === "number" ? el.selectionEnd : lastSelectionRef.current.end;
-      const { nextValue, nextCaret } = insertTokenAtSelection(current, token, start, end);
-      lastSelectionRef.current = { start: nextCaret, end: nextCaret };
-      pendingCaretRef.current = nextCaret;
-      onInputChangeRef.current(nextValue);
-    };
-    window.addEventListener("cowok:insert-composer-token", onInsertToken);
-    return () => window.removeEventListener("cowok:insert-composer-token", onInsertToken);
-  }, [prefix, textareaRef]);
-
-  const recordSelection = (el: HTMLTextAreaElement) => {
-    lastSelectionRef.current = {
-      start: el.selectionStart ?? el.value.length,
-      end: el.selectionEnd ?? el.value.length,
-    };
-  };
-
   return (
-    <textarea
-      ref={textareaRef}
-      data-ff-id={inputFfId}
-      data-testid={textareaTestId ?? `${prefix}-textarea`}
-      value={inputValue}
-      onCompositionStart={() => { isComposingRef.current = true; }}
-      onCompositionEnd={(e) => {
-        isComposingRef.current = false;
-        recordSelection(e.currentTarget);
-        syncTextareaHeight(e.currentTarget);
-      }}
-      onSelect={(e) => recordSelection(e.currentTarget)}
-      onClick={(e) => recordSelection(e.currentTarget)}
-      onKeyUp={(e) => recordSelection(e.currentTarget)}
-      onChange={(e) => {
-        recordSelection(e.currentTarget);
-        onInputChange(e.target.value);
-      }}
-      onPaste={(e) => {
-        const files = extractClipboardFiles(e.clipboardData, existingChips);
-        if (files.length === 0) return;
-        e.preventDefault();
-        onPasteFiles?.(files);
-      }}
-      onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing || e.keyCode === IME_COMPOSITION_KEYCODE || isComposingRef.current) return;
-        const el = e.currentTarget;
-        const listResult = handleComposerListKeyDown({
-          value: el.value,
-          selectionStart: el.selectionStart ?? el.value.length,
-          selectionEnd: el.selectionEnd ?? el.value.length,
-          key: e.key,
-          shiftKey: e.shiftKey,
-        });
-        if (listResult) {
-          e.preventDefault();
-          lastSelectionRef.current = { start: listResult.nextCaret, end: listResult.nextCaret };
-          pendingCaretRef.current = listResult.nextCaret;
-          onInputChange(listResult.nextValue);
-          return;
-        }
-        if (e.key !== "Enter" || e.shiftKey || e.repeat) return;
-        e.preventDefault();
-        onSend();
-      }}
-      placeholder={placeholder}
-      rows={1}
-      style={TEXTAREA_STYLE}
+    <RichInlineComposerField
+      editorRef={opts.textareaRef}
+      prefix={opts.prefix}
+      projectId={opts.projectId}
+      textareaTestId={opts.textareaTestId}
+      inputValue={opts.inputValue}
+      placeholder={opts.placeholder}
+      isComposingRef={opts.isComposingRef}
+      existingChips={opts.existingChips}
+      requestedCaretRef={opts.requestedCaretRef}
+      onInputChange={opts.onInputChange}
+      onCaretChange={opts.onCaretChange}
+      onSlashKeyDown={opts.onSlashKeyDown}
+      onPasteFiles={opts.onPasteFiles}
+      extractPasteFiles={extractClipboardFiles}
+      onSend={opts.onSend}
     />
   );
 }

@@ -58,21 +58,34 @@ export function formatDesignSystemAgentQuote(entry: DesignSystemEntryDto): strin
     .join("\n");
 }
 
+function matchesPlatform(item: DesignSystemEntryDto, platform: string): boolean {
+  if (!platform || platform === "all") return true;
+  const plats = item.platforms ?? ["web"];
+  const hasWeb = plats.includes("web");
+  const hasMobile = plats.includes("mobile");
+  if (platform === "cross") return hasWeb && hasMobile;
+  if (platform === "mobile") return hasMobile;
+  if (platform === "web") return hasWeb || (!hasWeb && !hasMobile);
+  return true;
+}
+
 function getFilteredInitialEntries(
   items: DesignSystemEntryDto[],
   query: string,
   category: string,
+  platform: string,
   offset: number,
 ): { pageItems: DesignSystemEntryDto[]; total: number } {
   const q = query.trim().toLowerCase();
   const filtered = items.filter((item) => {
     const catOk = category === "all" || item.category === category;
+    const platOk = matchesPlatform(item, platform);
     const qOk =
       !q ||
       item.title.toLowerCase().includes(q) ||
       item.slug.includes(q) ||
       item.vibeTags.some((v) => v.toLowerCase().includes(q));
-    return catOk && qOk;
+    return catOk && platOk && qOk;
   });
   return { pageItems: filtered.slice(offset, offset + DS_PAGE_LIMIT), total: filtered.length };
 }
@@ -81,8 +94,10 @@ export function useDesignSystemCatalogLoader(opts: {
   initialData?: ListDesignSystemsResponse;
   query: string;
   category: string;
+  platform?: string;
   offset: number;
 }) {
+  const platform = opts.platform ?? "all";
   const [data, setData] = useState<ListDesignSystemsResponse | null>(opts.initialData ?? null);
   const [loadError, setLoadError] = useState<string | null>(null);
   useEffect(() => {
@@ -91,7 +106,7 @@ export function useDesignSystemCatalogLoader(opts: {
       return;
     }
     let cancelled = false;
-    void listDesignSystems({ q: opts.query, category: opts.category, limit: DS_PAGE_LIMIT, offset: opts.offset })
+    void listDesignSystems({ q: opts.query, category: opts.category, platform, limit: DS_PAGE_LIMIT, offset: opts.offset })
       .then((res) => {
         if (!cancelled) {
           setData(res);
@@ -104,16 +119,16 @@ export function useDesignSystemCatalogLoader(opts: {
     return () => {
       cancelled = true;
     };
-  }, [opts.category, opts.initialData, opts.offset, opts.query]);
+  }, [opts.category, opts.initialData, opts.offset, opts.query, platform]);
 
   const { displayedItems, totalCount } = useMemo(() => {
     const items = data?.items ?? [];
     if (opts.initialData) {
-      const { pageItems, total } = getFilteredInitialEntries(items, opts.query, opts.category, opts.offset);
+      const { pageItems, total } = getFilteredInitialEntries(items, opts.query, opts.category, platform, opts.offset);
       return { displayedItems: pageItems, totalCount: total };
     }
     return { displayedItems: items, totalCount: data?.total ?? 0 };
-  }, [data?.items, data?.total, opts.category, opts.initialData, opts.offset, opts.query]);
+  }, [data?.items, data?.total, opts.category, opts.initialData, opts.offset, opts.query, platform]);
 
   return { displayedItems, totalCount, loadError };
 }

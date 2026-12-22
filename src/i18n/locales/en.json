@@ -267,7 +267,22 @@
     "toolSyncFriendlyLead": "I have completed checking and syncing the workspace context for this project.",
     "stoppedNotice": "Stopped response as requested.",
     "focusNodeInCanvas": "Focus screen in DAG & HTML",
-    "quoteJumpTitle": "Jump to quoted message"
+    "quoteJumpTitle": "Jump to quoted message",
+    "commentJumpTitle": "Jump to screen and comment",
+    "slashCommandsLabel": "Slash Commands",
+    "slashActionBadge": "Action",
+    "slashSkillBadge": "Skill",
+    "slashLearnDesc": "Propose a new lesson or rule into the project review queue",
+    "slashCrystallizeDesc": "Promote the winning Design Tournament variant as a project standard",
+    "slashLoading": "Loading skills...",
+    "slashNoMatches": "No matching commands",
+    "slashHint": "↑↓ · Enter/Tab · Esc",
+    "fileMentionLabel": "Attach project file (@)",
+    "mentionTabBadge": "Tab",
+    "mentionVaultBadge": "File",
+    "fileMentionEmpty": "No project files yet",
+    "dropAttachTrayHint": "Release to attach to chat",
+    "dropInsertInlineTagHint": "Release to insert compact tag at cursor"
   },
   "canvas": {
     "userflowLens": "Userflow",
@@ -788,7 +803,13 @@
     "subSupportSubmit": "Submit Request",
     "subSupportHistory": "Request History",
     "quotaObservabilityLinkTitle": "View AI Performance & KV-Cache Cost Savings",
-    "quotaObservabilityLinkDesc": "Inspect cache reuse rates, invalidation causes, and estimated savings in the Performance & Cost tab."
+    "quotaObservabilityLinkDesc": "Inspect cache reuse rates, invalidation causes, and estimated savings in the Performance & Cost tab.",
+    "executionTimeoutLabel": "Max execution timeout per Agent turn (minutes)",
+    "executionTimeoutDesc": "Defaults to 15 minutes for multi-portal/multi-screen tasks; configurable up to 60 minutes.",
+    "minutesDefaultSuffix": "min (Default)",
+    "minutesUnit": "min",
+    "spellCheckTitle": "Auto-correct & Spellcheck",
+    "spellCheckDesc": "Off by default to prevent browsers from rewriting technical terms or code names in chat."
   },
   "flow": {
     "dagCanvas": "DAG 2D Canvas",
@@ -867,7 +888,14 @@
     "edgeStyleTitle": "Connector Line Style",
     "edgeStyleBranching": "Orthogonal Branching",
     "edgeStyleChamfer45": "45° Chamfered",
-    "edgeStyleSmooth": "Smooth Curve"
+    "edgeStyleSmooth": "Smooth Curve",
+    "nodeActiveHtmlBadge": "Selected / Active HTML",
+    "edgeRoleSource": "Source",
+    "edgeRoleTarget": "Target",
+    "edgeRoleTargetEdgeCase": "Target · Edge Case",
+    "searchNodeTitle": "Search screen / node (cross-portal)",
+    "searchNodePlaceholder": "Search title, screenKey, route...",
+    "searchNodeEmpty": "No matching nodes found"
   },
   "brand": {
     "symbolAlt": "cowok brand symbol"
@@ -2177,9 +2205,13 @@
     "openStudioTooltip": "Edit project brand palette, typography, and logo tokens (Brand Studio)",
     "activeDesignSystemLabel": "Linked Design System",
     "switchDesignSystemBtn": "Switch System",
-    "searchSystemPlaceholder": "Search 134 design systems...",
+    "searchSystemPlaceholder": "Search 376 design systems...",
     "noLinkedDesignSystem": "None selected (using project baseline)",
-    "linkedFromStep2": "Synced with Step 2"
+    "linkedFromStep2": "Synced with Step 2",
+    "libraryModesLabel": "Available modes from {{name}}",
+    "libraryModesHint": "Showing only modes declared by this design system. Ask the Agent to design additional modes.",
+    "askAgentAddModeBtn": "+ Ask Agent for mode",
+    "askAgentAddModePrompt": "Based on {{name}}, read its source tokens and design a matching {{mode}} mode meeting WCAG AA contrast."
   },
   "studioDrawer": {
     "askAi": "Ask AI",
@@ -3340,7 +3372,7 @@
     "manualSwitchFooterNote": "Strictly 1 active account per provider at a time with manual switching only — never auto-rotated.",
     "complianceClaude": "Each Claude Code profile uses an isolated config directory via the official CLI (zero OAuth token extraction, strictly 1 active account at a time).",
     "complianceCodex": "Each Codex CLI profile stores separate login credentials to preserve personal/enterprise boundaries with manual switching.",
-    "complianceAgy": "Each Google Antigravity account isolates session state in its own HOME profile directory, keeping strictly 1 active account switched manually.",
+    "complianceAgy": "On macOS, agy CLI shares the macOS Keychain with Antigravity 2.0, so only one Google OAuth session can run per macOS user. To use separate accounts independently, add a Gemini API Key (BYOK Vault).",
     "complianceCopilot": "GitHub Copilot accounts switch directly via the official GitHub CLI while keeping strictly 1 active session.",
     "complianceOllama": "Ollama runs 100% locally on your device with zero outbound data transfer.",
     "showManualCmd": "Or view manual Terminal install command",
@@ -3418,7 +3450,9 @@
     "profileKeyOptionalPlaceholder": "Profile key (optional, auto-created)",
     "oauthWaitingHint": "Waiting for browser sign-in — your account will connect automatically once approved.",
     "reopenBrowserBtn": "Reopen browser",
-    "launchingOAuthHint": "Creating isolated profile and opening browser sign-in..."
+    "launchingOAuthHint": "Creating isolated profile and opening browser sign-in...",
+    "statusMismatch": "Mismatch",
+    "mismatchStatusBadge": "Mismatch"
   },
   "decision": {
     "groupTitle": "3. AI Decision Engine",
@@ -3645,7 +3679,21 @@
     "guideFinopsReductionTip": "If low, inspect Cache-Miss events to avoid unnecessary cache resets.",
     "guideDefaultWhat": "Measures local AI assistant runtime performance and efficiency.",
     "guideDefaultGood": "Steady values with minimal errors.",
-    "guideDefaultTip": "Click Refresh to load the latest measurements."
+    "guideDefaultTip": "Click Refresh to load the latest measurements.",
+    "modelBreakdownTitle": "Token Breakdown by Provider / Model",
+    "colModelProvider": "Provider / Model",
+    "colTurns": "Turns",
+    "colTokensIn": "Input",
+    "colTokensOut": "Output",
+    "colTokensCached": "KV Cache",
+    "colTotalTokens": "Total",
+    "colTotalExCache": "Ex-Cache",
+    "colSource": "Source",
+    "decisionSummaryTitle": "Decision-1 & Routing",
+    "decisionCallsUnit": "calls",
+    "totalTokensLabel": "Total Used Tokens",
+    "totalTokensExCacheLabel": "Total Tokens (ex. KV Cache)",
+    "estimatedCliTokensLabel": "Estimated CLI Tokens (not billed)"
   },
   "learnPropose": {
     "saveAsLessonBtn": "Save as lesson",
@@ -4643,7 +4691,7 @@
     "pinSuccessToast": "Pinned {{name}} to project Reference Library",
     "closeShowcaseBtn": "Close Showcase",
     "agentRecommendedBadge": "Agent Pick",
-    "openLibraryCta": "Explore 134 Design Systems",
+    "openLibraryCta": "Explore 376 Design Systems",
     "uiKitHeading": "Live Component Kit · Pin to project or quote to Agent",
     "colorRolesHeading": "Palette Roles & Surface Ladder",
     "typeScaleHeading": "Typography Pairing & Scale",
@@ -4653,7 +4701,11 @@
     "demoSearchPlaceholder": "Search components or flows...",
     "demoActiveStatus": "Active",
     "typeGlyphSample": "Aa",
-    "spacingRadiusHeading": "Radius, Spacing & Responsive"
+    "spacingRadiusHeading": "Radius, Spacing & Responsive",
+    "platAll": "All Platforms",
+    "platWeb": "Web",
+    "platMobile": "Mobile",
+    "platCross": "Web+Mobile"
   },
   "account": {
     "firstRunTitle": "Sign in to Workspace",
@@ -4701,7 +4753,10 @@
     "saveProfileBtn": "Save Profile",
     "deleteLocalProfileBtn": "Delete Local Profile",
     "cloudBoundaryTitle": "When is Cloud Sign-In needed?",
-    "cloudBoundaryDesc": "With local BYOS CLI or API keys, Cowok Design runs 100% locally with no Cloud account. Cloud OIDC sign-in is only needed if you enable multi-device sync, Hosted Credits, or Team workspaces."
+    "cloudBoundaryDesc": "With local BYOS CLI or API keys, Cowok Design runs 100% locally with no Cloud account. Cloud OIDC sign-in is only needed if you enable multi-device sync, Hosted Credits, or Team workspaces.",
+    "detectLocalBtn": "Detect from this device",
+    "detectedLocalNotice": "Automatically detected your local device account.",
+    "detectLocalEmptyNotice": "No local user info found on this device. You can enter it manually."
   },
   "overview": {
     "toggleBtn": "Session Overview & Specs",
@@ -4735,6 +4790,12 @@
     "backToList": "Back to list",
     "savedSuccess": "Saved",
     "loadingFeContract": "Loading FE data contract...",
-    "feContractLoadError": "Could not load FE data contract."
+    "feContractLoadError": "Could not load FE data contract.",
+    "sessionArtifactsGroup": "Generated in this session",
+    "saveArtifactBtn": "Save to project",
+    "savedArtifactBadge": "Saved",
+    "artifactPreviewTab": "Preview",
+    "artifactSourceTab": "Source",
+    "saveArtifactFailed": "Failed to save file"
   }
 }

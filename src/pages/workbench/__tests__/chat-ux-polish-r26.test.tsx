@@ -102,14 +102,19 @@ describe("Chat UX Polish R26 (Items 1–7)", () => {
     };
 
     render(<Harness />);
-    const ta = screen.getByTestId("chat-composer-textarea") as HTMLTextAreaElement;
+    const ta = screen.getByTestId("chat-composer-textarea") as HTMLDivElement;
     ta.focus();
-    ta.setSelectionRange(6, 6);
-    fireEvent.select(ta);
+    const r = document.createRange();
+    r.setStart(ta.firstChild!, 6);
+    r.collapse(true);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(r);
+    fireEvent.click(ta);
     fireEvent.click(screen.getByTestId("trigger-quote"));
 
     expect(screen.getByTestId("tray-count").textContent).toBe("0");
-    expect(ta.value).toContain(shortToken);
+    expect(ta.getAttribute("data-serialized-value")).toContain(shortToken);
+    expect(ta.contains(screen.getByTestId("chat-composer-quote-pill-0"))).toBe(true);
     expect(screen.getByTestId("compiled-probe").textContent).toContain(longQuote);
   });
 
@@ -154,8 +159,12 @@ describe("Chat UX Polish R26 (Items 1–7)", () => {
         attachmentChips={[]}
       />
     );
-    const ta = screen.getByTestId("chat-composer-textarea") as HTMLTextAreaElement;
-    ta.setSelectionRange("  1. Mục 1".length, "  1. Mục 1".length);
+    const ta = screen.getByTestId("chat-composer-textarea") as HTMLDivElement;
+    const r = document.createRange();
+    r.setStart(ta.firstChild!, "  1. Mục 1".length);
+    r.collapse(true);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(r);
     fireEvent.keyDown(ta, { key: "Enter", shiftKey: true });
     expect(onInputChange).toHaveBeenCalledWith("  1. Mục 1\n  2. ");
     expect(onSend).not.toHaveBeenCalled();

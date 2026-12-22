@@ -78,15 +78,32 @@ const DesignSystemMiniThumb: React.FC<{ entry: DesignSystemEntryDto }> = ({ entr
   );
 };
 
-const DesignSystemCardItem: React.FC<{
+const PLATFORMS = [
+  { id: "all", labelKey: "designSystems.platAll", fallback: "Mọi nền tảng" },
+  { id: "web", labelKey: "designSystems.platWeb", fallback: "Web" },
+  { id: "mobile", labelKey: "designSystems.platMobile", fallback: "Mobile" },
+  { id: "cross", labelKey: "designSystems.platCross", fallback: "Web+Mobile" },
+] as const;
+
+function resolvePlatformBadge(platforms?: string[]): string {
+  const arr = platforms ?? ["web"];
+  const w = arr.includes("web");
+  const m = arr.includes("mobile");
+  if (w && m) return "W+M";
+  if (m) return "Mobile";
+  return "Web";
+}
+
+export const DesignSystemCardItem: React.FC<{
   entry: DesignSystemEntryDto;
   isSelected: boolean;
   isApplied: boolean;
   isRecommended?: boolean;
   isCompared?: boolean;
+  testId?: string;
   onSelect: (entry: DesignSystemEntryDto) => void;
   onToggleCompare?: (entry: DesignSystemEntryDto) => void;
-}> = ({ entry, isSelected, isApplied, isRecommended, isCompared, onSelect, onToggleCompare }) => {
+}> = ({ entry, isSelected, isApplied, isRecommended, isCompared, testId, onSelect, onToggleCompare }) => {
   const { t } = useTranslation();
   return (
     <div
@@ -99,7 +116,7 @@ const DesignSystemCardItem: React.FC<{
     >
       <button
         type="button"
-        data-testid={`design-system-card-${entry.slug}`}
+        data-testid={testId ?? `design-system-card-${entry.slug}`}
         onClick={() => onSelect(entry)}
         style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: "7px", padding: 0, border: "none", background: "transparent", textAlign: "left", cursor: "pointer" }}
       >
@@ -111,6 +128,7 @@ const DesignSystemCardItem: React.FC<{
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "5px", fontSize: "9.5px", color: "var(--text-muted)", minWidth: 0 }}>
             <span style={{ color: isApplied ? "var(--state-success)" : "var(--text-secondary)", flexShrink: 0 }}>{isApplied ? "✓" : localizeDesignSystemCategory(entry.category, t)}</span>
+            <span style={{ fontSize: "8.5px", padding: "0 4px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-surface)", border: "1px solid var(--border-subtle)", color: "var(--text-secondary)", flexShrink: 0 }}>{resolvePlatformBadge(entry.platforms)}</span>
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{entry.typography.headingFont.split(",")[0]}</span>
           </div>
         </div>
@@ -130,7 +148,7 @@ const DesignSystemCardItem: React.FC<{
   );
 };
 
-const DesignSystemPagination: React.FC<{ offset: number; totalCount: number; onChangeOffset: (next: number) => void }> = ({ offset, totalCount, onChangeOffset }) => {
+export const DesignSystemPagination: React.FC<{ offset: number; totalCount: number; onChangeOffset: (next: number) => void }> = ({ offset, totalCount, onChangeOffset }) => {
   const { t } = useTranslation();
   if (totalCount <= DS_PAGE_LIMIT) return null;
   const currentPage = Math.floor(offset / DS_PAGE_LIMIT) + 1;
@@ -144,14 +162,17 @@ const DesignSystemPagination: React.FC<{ offset: number; totalCount: number; onC
   );
 };
 
-const DesignSystemFilterHeader: React.FC<{
+export const DesignSystemFilterHeader: React.FC<{
   query: string;
   category: string;
+  platform: string;
   totalCount: number;
   loadError: string | null;
+  searchTestId?: string;
   onChangeQuery: (q: string) => void;
   onChangeCategory: (c: string) => void;
-}> = ({ query, category, totalCount, loadError, onChangeQuery, onChangeCategory }) => {
+  onChangePlatform: (p: string) => void;
+}> = ({ query, category, platform, totalCount, loadError, searchTestId, onChangeQuery, onChangeCategory, onChangePlatform }) => {
   const { t } = useTranslation();
   const searchPlaceholder = t("designSystems.searchPlaceholder", "Tìm hệ thiết kế (Linear, Stripe, Notion...)");
   return (
@@ -165,13 +186,20 @@ const DesignSystemFilterHeader: React.FC<{
       </div>
       <input
         type="search"
-        data-testid="design-system-search-input"
+        data-testid={searchTestId ?? "design-system-search-input"}
         aria-label={searchPlaceholder}
         value={query}
         onChange={(e) => onChangeQuery(e.target.value)}
         placeholder={searchPlaceholder}
         style={{ width: "100%", boxSizing: "border-box", height: "26px", padding: "0 8px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", color: "var(--text-primary)", fontSize: "11px" }}
       />
+      <div data-testid="design-system-platform-strip" style={{ display: "flex", gap: "4px", overflowX: "auto", paddingBottom: "1px" }}>
+        {PLATFORMS.map((pl) => (
+          <button key={pl.id} type="button" data-testid={`design-system-plat-${pl.id}`} onClick={() => onChangePlatform(pl.id)} style={{ flexShrink: 0, height: "19px", padding: "0 7px", borderRadius: "var(--radius-xs)", border: platform === pl.id ? "1px solid var(--action-primary)" : "1px solid var(--border-subtle)", backgroundColor: platform === pl.id ? "var(--bg-selected)" : "var(--bg-surface)", color: platform === pl.id ? "var(--action-primary)" : "var(--text-secondary)", fontSize: "9.5px", fontWeight: SEMIBOLD, cursor: "pointer" }}>
+            {t(pl.labelKey, pl.fallback)}
+          </button>
+        ))}
+      </div>
       <div data-testid="design-system-category-strip" style={{ display: "flex", gap: "4px", overflowX: "auto", paddingBottom: "2px" }}>
         {CATEGORIES.map((cat) => (
           <button key={cat.id} type="button" data-testid={`design-system-cat-${cat.id}`} onClick={() => onChangeCategory(cat.id)} style={{ flexShrink: 0, height: "20px", padding: "0 7px", borderRadius: "var(--radius-pill)", border: category === cat.id ? "1px solid var(--action-primary)" : "1px solid var(--border-subtle)", backgroundColor: category === cat.id ? "var(--bg-selected)" : "var(--bg-surface)", color: category === cat.id ? "var(--action-primary)" : "var(--text-secondary)", fontSize: "10px", fontWeight: SEMIBOLD, cursor: "pointer" }}>
@@ -191,8 +219,9 @@ export const DesignSystemExplorer: React.FC<DesignSystemExplorerProps> = ({
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
+  const [platform, setPlatform] = useState("all");
   const [offset, setOffset] = useState(0);
-  const { displayedItems, totalCount, loadError } = useDesignSystemCatalogLoader({ initialData, query, category, offset });
+  const { displayedItems, totalCount, loadError } = useDesignSystemCatalogLoader({ initialData, query, category, platform, offset });
   const actions = useDesignSystemActions({ projectId, initialData, onPreviewTokens });
   const recSet = useMemo(() => new Set(recommendedSlugs), [recommendedSlugs]);
   const sortedItems = useMemo(() => {
@@ -209,7 +238,7 @@ export const DesignSystemExplorer: React.FC<DesignSystemExplorerProps> = ({
 
   return (
     <div data-testid="design-system-explorer" style={{ display: "flex", flexDirection: "column", gap: "7px", padding: "8px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}>
-      <DesignSystemFilterHeader query={query} category={category} totalCount={totalCount} loadError={loadError} onChangeQuery={(nextQ) => { setQuery(nextQ); setOffset(0); }} onChangeCategory={(nextCat) => { setCategory(nextCat); setOffset(0); }} />
+      <DesignSystemFilterHeader query={query} category={category} platform={platform} totalCount={totalCount} loadError={loadError} onChangeQuery={(nextQ) => { setQuery(nextQ); setOffset(0); }} onChangeCategory={(nextCat) => { setCategory(nextCat); setOffset(0); }} onChangePlatform={(nextPlat) => { setPlatform(nextPlat); setOffset(0); }} />
       {compareSlugs.length > 0 && (
         <div data-testid="design-system-compare-bar" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", fontSize: "10px", padding: "4px 6px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-selected)", color: "var(--action-primary)" }}>
           <span>{`${t("designSystems.compareActive", "Đang so sánh")}: ${compareSlugs.length}/3 · ${t("designSystems.compareLimitHint", "Tối đa 3 hệ song song")}`}</span>

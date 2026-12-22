@@ -1,6 +1,7 @@
 import {
   type AccountSessionState,
   AccountSessionStateSchema,
+  AccountAutoDetectInputSchema,
   type AccountSignInInput,
   AccountSignInInputSchema,
   type AccountUpdateProfileInput,
@@ -13,6 +14,14 @@ import { HarnessDaemonTransport } from "./harness-daemon-transport";
 export class AccountApiClient extends HarnessDaemonTransport {
   getMe(): Promise<AccountSessionState> {
     return this.request("/api/account/me", AccountSessionStateSchema, { method: "GET" });
+  }
+
+  autoDetect(input?: { force?: boolean }): Promise<AccountSessionState> {
+    const validated = AccountAutoDetectInputSchema.parse(input);
+    return this.request("/api/account/auto-detect", AccountSessionStateSchema, {
+      method: "POST",
+      body: JSON.stringify(validated),
+    });
   }
 
   signIn(input: AccountSignInInput): Promise<AccountSessionState> {

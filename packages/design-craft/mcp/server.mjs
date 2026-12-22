@@ -253,18 +253,30 @@ function loadDiscoveryCatalog(bundleRoot = BUNDLE_ROOT) {
     if (fs.existsSync(dsIndexPath)) {
       try {
         const dsData = JSON.parse(readJailedFile(bundleRoot, "catalogs/design-systems/index.json"));
+        const dsTotal = Number(dsData.count ?? dsData.items?.length ?? 0);
         items.push({
           kind: "catalog",
           id: "design-systems",
           slug: "design-systems",
-          title: `Design Systems (${dsData.count ?? 134} MIT)`,
-          description: `Offline library of ${dsData.count ?? 134} bundled brand design systems (${dsData.sourceRepo ?? "VoltAgent/awesome-design-md"}). Query with de-catalog-lookup.`,
+          title: `Design Systems (${dsTotal} MIT)`,
+          description: `Offline library of ${dsTotal} bundled web & mobile brand design systems (VoltAgent/awesome-design-md + komako-workshop/stringers). Query with de-catalog-lookup.`,
           phases: ["L1", "L2", "L3"],
           uri: "cowok://design-craft/catalogs/design-systems",
         });
       } catch (err) {
         if (err instanceof PathJailError) throw err;
       }
+    }
+    if (fs.existsSync(path.join(catalogsDir, "motion-standard-core.md"))) {
+      items.push({
+        kind: "catalog",
+        id: "motion-standard-core",
+        slug: "motion-standard-core",
+        title: "Motion Standard (Token-Lean Core)",
+        description: "Compact ~550-token motion rules (curves, springs, durations, reduced motion, readable share format).",
+        phases: ["L2", "L3", "L4"],
+        uri: "cowok://design-craft/catalogs/motion-standard-core",
+      });
     }
   }
 
@@ -344,7 +356,7 @@ const TOOL_DESCRIPTIONS = {
   "de-brand-preview": "Renders an interactive HTML brand showcase strictly for requested themeModes.",
   "de-extract-contract": "Builds Design-Only Keep/Change/Do-Not-Copy reference contracts with offline archetype fallback.",
   "de-patch-dom": "Surgically patches HTML elements by data-ff-id inside the Zero-Trust Path Jail.",
-  "de-catalog-lookup": "Queries clean-room motion-archetypes, surface-fx-uniforms, craft-recipes, popular component, reference-archetypes, awesome-re-ui-catalog, domain blueprint, and 134 bundled design-systems catalogs.",
+  "de-catalog-lookup": `Queries clean-room motion-archetypes, motion-feels, surface-fx-uniforms, craft-recipes, popular component, reference-archetypes, awesome-re-ui-catalog, domain blueprint, and bundled web & mobile design-systems catalogs.`,
   "de-compile-motion": "Compiles parametric motion archetypes into deterministic spring linear() curves, Park-Miller LCG stagger order, CSS keyframes, and reduced-motion JS bootstrap.",
   "de-lock-spine": "Locks Wave 1 Shared Design Spine (tokens.css, shared-components.css, motion-spine.json separating commonBehaviors vs climaxScenes, asset-manifest.json) with canonical spineSha256.",
   "de-emit-make-it-yours": "Emits machine-validated .cowok-design/make-it-yours.json customization manifest binding copy, brand, focalAnchor, productLayers, and pacing slots.",
@@ -370,7 +382,7 @@ const TOOL_DESCRIPTIONS = {
   "qc-live-motion": "Verifies M-LIVE-01..04 contracts, sibling bounding-box overlap collisions, WAAPI fill traps, favicon parity, Wave 1 spineSha256 inheritance, HMAC-SHA256 provenance, and surface/wave Tool-Call Receipts.",
   "qc-fx-runtime-parity": "Audits R48..R54 static parity contracts (CSS backdrop root trap, WebGL context cap/fallback, split-text a11y parity, GPU-only motion properties, external CDN egress guard, prefers-reduced-motion active guard, and 1280x720 short-wide fit).",
   cowok_discover:
-    "Searches all 24 design-craft skills, 24 craft lessons (lessons/index.json), 6 agents, catalogs (including 134 design systems), and motion recipes by query, readiness phase (L0..L4), and kind.",
+    "Searches all 24 design-craft skills, 24 craft lessons (lessons/index.json), 6 agents, catalogs (including bundled web & mobile design-systems and motion-feels), and motion recipes by query, readiness phase (L0..L4), and kind.",
   cowok_submit_feedback:
     "Submits a Zero-PII scrubbed non-tech bug report, feature request, skill/template request, or question attributed to the host channel (claude_code, codex, antigravity, cursor, cowok_ai, cli, desktop, docker).",
 };
@@ -561,6 +573,7 @@ export const TOOL_INPUT_SCHEMAS = {
         type: "string",
         enum: [
           "motion-archetypes",
+          "motion-feels",
           "surface-fx-uniforms",
           "craft-recipes",
           "popular-components.fe",
@@ -962,6 +975,9 @@ export const TOOL_INPUT_SCHEMAS = {
       },
       minSkillsLoaded: { type: "number", minimum: 0 },
       minLessonsLoaded: { type: "number", minimum: 0 },
+      traceFrames: { type: "array", items: { type: "array" } },
+      actFrame: { type: "number" },
+      easingSample: { type: "array", items: { type: "number" } },
       requireSurfaceWaveReceipts: {
         type: "object",
         properties: {
@@ -1737,11 +1753,16 @@ export function readResourceByUri(rawUri, ctx = {}) {
       text = readBundleResourceJailed("catalogs/design-systems/index.json", uri, "DesignSystemIndex");
     }
   } else if (catalogMatch) {
-    const rawName = catalogMatch[1].replace(/\.json$/, "");
+    const rawName = catalogMatch[1].replace(/\.(?:json|md)$/i, "");
     slug = rawName;
     kind = "catalog";
-    mimeType = "application/json";
-    text = readBundleResourceJailed(`catalogs/${rawName}.json`, uri, "Catalog");
+    if (rawName === "motion-standard-core") {
+      mimeType = "text/markdown";
+      text = readBundleResourceJailed("catalogs/motion-standard-core.md", uri, "Catalog");
+    } else {
+      mimeType = "application/json";
+      text = readBundleResourceJailed(`catalogs/${rawName}.json`, uri, "Catalog");
+    }
   } else if (refMatch) {
     slug = refMatch[1].replace(/\.md$/, "");
     kind = "reference";

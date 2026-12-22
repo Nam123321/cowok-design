@@ -43,8 +43,10 @@ export const CommentsDrawerAside: React.FC<{
   nodeId: string;
   actions: ReturnType<typeof usePreviewPaneActions>;
   overlayMode?: boolean;
+  highlightedCommentId?: string | null;
+  highlightedShortId?: string | null;
   onClose?: () => void;
-}> = ({ nodeId, actions, overlayMode = false, onClose }) => {
+}> = ({ nodeId, actions, overlayMode = false, highlightedCommentId, highlightedShortId, onClose }) => {
   const { t, locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
   return (
@@ -58,6 +60,7 @@ export const CommentsDrawerAside: React.FC<{
       <ElementCommentThread
         nodeId={nodeId} comments={actions.comments} prefillFfId={actions.prefillFfId}
         collapsedCommentIds={actions.collapsedCommentIds} staleToastMessage={actions.staleToastMessage}
+        highlightedCommentId={highlightedCommentId} highlightedShortId={highlightedShortId}
         toastTone={actions.toastTone} onDismissStaleToast={() => actions.setStaleToastMessage(null)}
         onAddComment={(c, ffId) => actions.handleAddComment(c, ffId)}
         onResolveComment={(id) => { actions.handleResolveComment(id).catch(() => undefined); }}

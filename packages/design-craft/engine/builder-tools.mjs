@@ -1231,6 +1231,7 @@ export function dePatchDom(input = {}, ctx = {}) {
 
 const CATALOG_FILE_ALLOWLIST = {
   "motion-archetypes": "motion-archetypes.json",
+  "motion-feels": "motion-feels.json",
   "surface-fx-uniforms": "surface-fx-uniforms.json",
   "craft-recipes": "craft-recipes.json",
   "popular-components.fe": "popular-components.fe.json",
@@ -1270,6 +1271,7 @@ function extractCatalogItems(catalogKey, data) {
     ];
   }
   if (Array.isArray(data?.archetypes)) return data.archetypes;
+  if (Array.isArray(data?.feels)) return data.feels;
   if (Array.isArray(data?.skins)) return data.skins;
   if (Array.isArray(data?.items)) return data.items;
   if (Array.isArray(data?.components)) return data.components;

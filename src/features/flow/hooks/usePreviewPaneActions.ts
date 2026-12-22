@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { apiElementComment } from "../../../api/element-comment";
 import { apiScreenFixture } from "../../../api/screen-fixture";
 import { HarnessDaemonApiError } from "../../../api/harness-daemon-transport";
+import { registerCommentTarget } from "../utils/comment-navigation-registry";
 import type { AnchorKind, CommentRegionRect, ElementCommentResponse } from "../../../lib/validations/element-comment";
 import { normalizeFixtureRef, type FixtureVariant, type ViewportPreset } from "../../../lib/validations/screen-fixture";
 import type { ElementRectBox } from "./useSandboxedIframeBridge";
@@ -65,6 +66,15 @@ function useInitialNodePreviewSync(params: {
         ]);
         if (cancelled) return;
         setComments(commentList);
+        for (const c of commentList) {
+          registerCommentTarget({
+            commentId: c.id,
+            projectId: c.projectId || projectId,
+            nodeId: c.nodeId || selectedNodeId,
+            elementFfId: c.elementFfId,
+            commentBody: c.content,
+          });
+        }
         setToastState(null);
         const nextMap: Record<string, string> = {};
         let defaultVar: FixtureVariant | null = null;

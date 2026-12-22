@@ -779,7 +779,7 @@
       "slug": "24-design-system-dna-and-qc-heuristics",
       "file": "24-design-system-dna-and-qc-heuristics.md",
       "title": "Design System DNA & Deterministic QC Heuristics",
-      "description": "Palette hierarchy, typography pairings, modular radius/elevation rules, and Do/Don't DNA audit heuristics across 134 bundled design systems.",
+      "description": "Palette hierarchy, typography pairings, modular radius/elevation rules, and Do/Don't DNA audit heuristics across 376 bundled web & mobile design systems.",
       "phases": [
         "L1",
         "L2.5",

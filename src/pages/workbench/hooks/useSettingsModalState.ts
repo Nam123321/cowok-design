@@ -24,7 +24,12 @@ function applyDefaultAgentSettingRow(
 ) {
   if (rows.length === 0) return;
   const def = rows.find((r) => r.isDefault) || rows[0];
-  if (def.modelId) setters.setDefaultModel(def.modelId);
+  const localModel = loadPersistedSettings().defaultModel?.trim() || "";
+  if (localModel && localModel !== "cowok-swarm") {
+    setters.setDefaultModel(localModel);
+  } else if (def.modelId) {
+    setters.setDefaultModel(def.modelId);
+  }
   if (def.endpointUrl) setters.setByosEndpoint(def.endpointUrl);
   const nextVault = def.vaultMode || def.credentialRef;
   if (nextVault) setters.setVaultMode(nextVault);

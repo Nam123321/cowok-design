@@ -3,12 +3,76 @@
   "sourceCommitSha": "69b1e3d195b71f99e6d718c484871cdcc149dd18",
   "typography": [
     {
+      "slug": "032c",
+      "title": "032c",
+      "category": "editorial",
+      "headingFont": "Inter",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "1password",
+      "title": "1password",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "JetBrains Mono"
+    },
+    {
       "slug": "1win",
       "title": "1win",
       "category": "fintech",
       "headingFont": "Inter",
       "bodyFont": "Inter",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "a24",
+      "title": "A24",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "ableton",
+      "title": "Ableton",
+      "category": "consumer",
+      "headingFont": "Futura",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "ace-hotel",
+      "title": "Ace Hotel",
+      "category": "consumer",
+      "headingFont": "DIN",
+      "bodyFont": "DIN",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "acne-studios",
+      "title": "Acne Studios",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "adidas-originals",
+      "title": "Adidas Originals",
+      "category": "consumer",
+      "headingFont": "DIN",
+      "bodyFont": "DIN",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "aesop",
+      "title": "Aesop",
+      "category": "consumer",
+      "headingFont": "SF Pro Display, -apple-system, BlinkMacSystemFont, sans-serif",
+      "bodyFont": "SF Pro Text, -apple-system, BlinkMacSystemFont, sans-serif",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "airbnb",
@@ -27,6 +91,14 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "alfa-romeo",
+      "title": "Alfa Romeo",
+      "category": "automotive-hardware",
+      "headingFont": "DIN",
+      "bodyFont": "Avenir",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "algolia",
       "title": "Algolia",
       "category": "devtools",
@@ -41,6 +113,46 @@
       "headingFont": "Roboto",
       "bodyFont": "Roboto",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "alo-yoga",
+      "title": "Alo Yoga",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "aman",
+      "title": "Aman",
+      "category": "consumer",
+      "headingFont": "Garamond",
+      "bodyFont": "Garamond",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "amie",
+      "title": "Amie",
+      "category": "consumer",
+      "headingFont": "circular",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "ana",
+      "title": "ANA",
+      "category": "saas-workspace",
+      "headingFont": "Noto Sans",
+      "bodyFont": "Avenir",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "analogue",
+      "title": "Analogue",
+      "category": "automotive-hardware",
+      "headingFont": "circular",
+      "bodyFont": "Avenir",
+      "monoFont": "IBM Plex Mono"
     },
     {
       "slug": "anthropic",
@@ -59,12 +171,92 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "arabica",
+      "title": "Arabica",
+      "category": "consumer",
+      "headingFont": "IBM Plex Mono",
+      "bodyFont": "SF Pro",
+      "monoFont": "IBM Plex Mono"
+    },
+    {
       "slug": "arc",
       "title": "Arc",
-      "category": "editorial",
+      "category": "saas-workspace",
       "headingFont": "Exposure VAR",
       "bodyFont": "ABC Oracle",
       "monoFont": "ABC Favorit Mono"
+    },
+    {
+      "slug": "arcteryx",
+      "title": "Arcteryx",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "arena",
+      "title": "Arena",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro Display, -apple-system, BlinkMacSystemFont, sans-serif",
+      "bodyFont": "SF Pro Text, -apple-system, BlinkMacSystemFont, sans-serif",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "artek",
+      "title": "Artek",
+      "category": "consumer",
+      "headingFont": "Futura",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "asics",
+      "title": "Asics",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "aston-martin",
+      "title": "Aston Martin",
+      "category": "automotive-hardware",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "audio-technica",
+      "title": "Audio Technica",
+      "category": "automotive-hardware",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "away",
+      "title": "Away",
+      "category": "consumer",
+      "headingFont": "Graphik",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "balmuda",
+      "title": "Balmuda",
+      "category": "automotive-hardware",
+      "headingFont": "Noto Sans",
+      "bodyFont": "Avenir",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "bang-olufsen",
+      "title": "Bang Olufsen",
+      "category": "automotive-hardware",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "basecamp",
@@ -75,6 +267,54 @@
       "monoFont": "Monaspace"
     },
     {
+      "slug": "bbc",
+      "title": "BBC",
+      "category": "editorial",
+      "headingFont": "SF Pro",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "be-real",
+      "title": "Be Real",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "bear",
+      "title": "Bear",
+      "category": "consumer",
+      "headingFont": "roboto",
+      "bodyFont": "Avenir",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "bell-roy",
+      "title": "Bell Roy",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "bianchi",
+      "title": "Bianchi",
+      "category": "automotive-hardware",
+      "headingFont": "SF Pro",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "bilibili",
+      "title": "Bilibili",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "binance",
       "title": "Binance",
       "category": "fintech",
@@ -83,11 +323,51 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "birkenstock",
+      "title": "Birkenstock",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "bitbucket",
       "title": "Bitbucket",
       "category": "devtools",
       "headingFont": "Charlie Display",
       "bodyFont": "Charlie Text",
+      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "blackmagic",
+      "title": "Blackmagic",
+      "category": "saas-workspace",
+      "headingFont": "Noto Sans",
+      "bodyFont": "IBM Plex Mono",
+      "monoFont": "IBM Plex Mono"
+    },
+    {
+      "slug": "bloomberg",
+      "title": "Bloomberg",
+      "category": "editorial",
+      "headingFont": "SF Pro Display, -apple-system, BlinkMacSystemFont, sans-serif",
+      "bodyFont": "SF Pro Text, -apple-system, BlinkMacSystemFont, sans-serif",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "blue-bottle",
+      "title": "Blue Bottle",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "IBM Plex Mono"
+    },
+    {
+      "slug": "bmw",
+      "title": "Bmw",
+      "category": "automotive-hardware",
+      "headingFont": "Inter, system-ui, sans-serif",
+      "bodyFont": "Inter, system-ui, sans-serif",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
@@ -99,12 +379,44 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
-      "slug": "bmw",
-      "title": "Bmw",
+      "slug": "bottega-veneta",
+      "title": "Bottega Veneta",
+      "category": "consumer",
+      "headingFont": "circular",
+      "bodyFont": "circular",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "bowers-wilkins",
+      "title": "Bowers Wilkins",
       "category": "automotive-hardware",
-      "headingFont": "Inter, system-ui, sans-serif",
-      "bodyFont": "Inter, system-ui, sans-serif",
-      "monoFont": "JetBrains Mono, ui-monospace, monospace"
+      "headingFont": "Newsreader",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "braun",
+      "title": "Braun",
+      "category": "automotive-hardware",
+      "headingFont": "Helvetica Neue",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "brex",
+      "title": "Brex",
+      "category": "fintech",
+      "headingFont": "Inter",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "brompton",
+      "title": "Brompton",
+      "category": "automotive-hardware",
+      "headingFont": "Roboto",
+      "bodyFont": "Roboto",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "bugatti",
@@ -115,12 +427,84 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "byredo",
+      "title": "Byredo",
+      "category": "consumer",
+      "headingFont": "Helvetica Neue",
+      "bodyFont": "Helvetica Neue",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "cal",
       "title": "Cal",
       "category": "saas-workspace",
       "headingFont": "Cal Sans, Inter, sans-serif",
       "bodyFont": "Inter, sans-serif",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "cal-ai",
+      "title": "Cal AI",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "cal-com",
+      "title": "Cal Com",
+      "category": "saas-workspace",
+      "headingFont": "Noto Sans",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "calm",
+      "title": "Calm",
+      "category": "consumer",
+      "headingFont": "SF Pro Rounded",
+      "bodyFont": "SF Pro Rounded",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "canon",
+      "title": "Canon",
+      "category": "automotive-hardware",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "carhartt-wip",
+      "title": "Carhartt Wip",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "JetBrains Mono",
+      "monoFont": "JetBrains Mono"
+    },
+    {
+      "slug": "cash-app",
+      "title": "Cash App",
+      "category": "fintech",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "casio-gshock",
+      "title": "Casio Gshock",
+      "category": "automotive-hardware",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "celine",
+      "title": "Celine",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "Helvetica Neue",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "character",
@@ -137,6 +521,14 @@
       "headingFont": "Open Sans",
       "bodyFont": "Open Sans",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "chatgpt",
+      "title": "Chatgpt",
+      "category": "ai",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "circleci",
@@ -157,10 +549,18 @@
     {
       "slug": "clay",
       "title": "Clay",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "Plain Black, Inter, sans-serif",
       "bodyFont": "Inter, sans-serif",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "clerk",
+      "title": "Clerk",
+      "category": "saas-workspace",
+      "headingFont": "Geist",
+      "bodyFont": "Söhne",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "clickhouse",
@@ -169,6 +569,14 @@
       "headingFont": "Inter, sans-serif",
       "bodyFont": "Inter, sans-serif",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "cloudflare",
+      "title": "Cloudflare",
+      "category": "devtools",
+      "headingFont": "Inter",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "cohere",
@@ -187,12 +595,60 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "comme-des-garcons",
+      "title": "Comme Des Garcons",
+      "category": "consumer",
+      "headingFont": "Helvetica Neue",
+      "bodyFont": "Helvetica Neue",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "composio",
       "title": "Composio",
       "category": "devtools",
       "headingFont": "Inter, system-ui, sans-serif",
       "bodyFont": "Inter, system-ui, sans-serif",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "converse",
+      "title": "Converse",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "JetBrains Mono",
+      "monoFont": "JetBrains Mono"
+    },
+    {
+      "slug": "cos",
+      "title": "COS",
+      "category": "consumer",
+      "headingFont": "Helvetica Neue",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "cosmos",
+      "title": "Cosmos",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "JetBrains Mono"
+    },
+    {
+      "slug": "craft",
+      "title": "Craft",
+      "category": "consumer",
+      "headingFont": "Noto Sans",
+      "bodyFont": "Newsreader",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "criterion",
+      "title": "Criterion",
+      "category": "consumer",
+      "headingFont": "Avenir",
+      "bodyFont": "Avenir",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "cursor",
@@ -203,12 +659,44 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "darkroom",
+      "title": "Darkroom",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro Display",
+      "monoFont": "IBM Plex Mono"
+    },
+    {
       "slug": "databricks",
       "title": "Databricks",
       "category": "devtools",
       "headingFont": "DM Sans",
       "bodyFont": "DM Sans",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "day-one",
+      "title": "Day One",
+      "category": "consumer",
+      "headingFont": "Noto Sans",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "daylight",
+      "title": "Daylight",
+      "category": "consumer",
+      "headingFont": "circular",
+      "bodyFont": "Newsreader",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "dazed",
+      "title": "Dazed",
+      "category": "editorial",
+      "headingFont": "SF Pro",
+      "bodyFont": "JetBrains Mono",
+      "monoFont": "JetBrains Mono"
     },
     {
       "slug": "deepseek",
@@ -221,7 +709,7 @@
     {
       "slug": "dell-1996",
       "title": "Dell 1996",
-      "category": "ai",
+      "category": "automotive-hardware",
       "headingFont": "Arial Black",
       "bodyFont": "Times New Roman",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
@@ -229,10 +717,26 @@
     {
       "slug": "deloitte",
       "title": "Deloitte",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "Open Sans",
       "bodyFont": "Open Sans",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "diptyque",
+      "title": "Diptyque",
+      "category": "consumer",
+      "headingFont": "Playfair Display",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "discord",
+      "title": "Discord",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro Text",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "dji",
@@ -251,12 +755,76 @@
       "monoFont": "GT Mono"
     },
     {
+      "slug": "documents",
+      "title": "Documents",
+      "category": "saas-workspace",
+      "headingFont": "Helvetica Neue",
+      "bodyFont": "Helvetica Neue",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "doordash",
+      "title": "Doordash",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "dr-martens",
+      "title": "Dr Martens",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "dribbble",
       "title": "Dribbble",
       "category": "saas-workspace",
       "headingFont": "Mona Sans",
       "bodyFont": "Mona Sans",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "ducati",
+      "title": "Ducati",
+      "category": "automotive-hardware",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "duolingo",
+      "title": "Duolingo",
+      "category": "consumer",
+      "headingFont": "SF Pro Rounded",
+      "bodyFont": "SF Pro Rounded",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "dyson",
+      "title": "Dyson",
+      "category": "automotive-hardware",
+      "headingFont": "Futura",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "economist",
+      "title": "Economist",
+      "category": "editorial",
+      "headingFont": "Inter",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "edition-hotels",
+      "title": "Edition Hotels",
+      "category": "consumer",
+      "headingFont": "Noto Sans",
+      "bodyFont": "Avenir",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "elevenlabs",
@@ -267,12 +835,52 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "endel",
+      "title": "Endel",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Manrope",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "expo",
       "title": "Expo",
       "category": "devtools",
       "headingFont": "Inter, system-ui, sans-serif",
       "bodyFont": "Inter, system-ui, sans-serif",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "faber-castell",
+      "title": "Faber Castell",
+      "category": "saas-workspace",
+      "headingFont": "DIN",
+      "bodyFont": "DIN",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "fantastical",
+      "title": "Fantastical",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "feishu",
+      "title": "Feishu",
+      "category": "saas-workspace",
+      "headingFont": "Noto Sans",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "fellow",
+      "title": "Fellow",
+      "category": "saas-workspace",
+      "headingFont": "Avenir",
+      "bodyFont": "Manrope",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "ferrari",
@@ -283,6 +891,14 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "field-notes",
+      "title": "Field Notes",
+      "category": "saas-workspace",
+      "headingFont": "Futura",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "figma",
       "title": "Figma",
       "category": "saas-workspace",
@@ -291,12 +907,76 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "financial-times",
+      "title": "Financial Times",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "flighty",
+      "title": "Flighty",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "flos",
+      "title": "Flos",
+      "category": "saas-workspace",
+      "headingFont": "Noto Sans",
+      "bodyFont": "Helvetica Neue",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "fly-io",
+      "title": "Fly Io",
+      "category": "devtools",
+      "headingFont": "Fraunces",
+      "bodyFont": "Newsreader",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "formula-1",
+      "title": "Formula 1",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "four-seasons",
+      "title": "Four Seasons",
+      "category": "saas-workspace",
+      "headingFont": "Baskerville",
+      "bodyFont": "Baskerville",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "framer",
       "title": "Framer",
       "category": "saas-workspace",
       "headingFont": "GT Walsheim Framer Medium",
       "bodyFont": "Inter Variable",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "framework",
+      "title": "Framework",
+      "category": "saas-workspace",
+      "headingFont": "Inter",
+      "bodyFont": "Graphik",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "fujifilm",
+      "title": "Fujifilm",
+      "category": "automotive-hardware",
+      "headingFont": "SF Pro",
+      "bodyFont": "Space Grotesk",
+      "monoFont": "IBM Plex Mono"
     },
     {
       "slug": "gamma",
@@ -315,9 +995,17 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "gentler-streak",
+      "title": "Gentler Streak",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "ghost",
       "title": "Ghost",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "Inter",
       "bodyFont": "Inter",
       "monoFont": "Menlo"
@@ -325,7 +1013,7 @@
     {
       "slug": "gitbook",
       "title": "Gitbook",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "General Sans",
       "bodyFont": "General Sans",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
@@ -347,6 +1035,46 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "glossier",
+      "title": "Glossier",
+      "category": "consumer",
+      "headingFont": "Avenir",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "grand-seiko",
+      "title": "Grand Seiko",
+      "category": "saas-workspace",
+      "headingFont": "circular",
+      "bodyFont": "circular",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "granola",
+      "title": "Granola",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "guggenheim",
+      "title": "Guggenheim",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "halide",
+      "title": "Halide",
+      "category": "consumer",
+      "headingFont": "JetBrains Mono",
+      "bodyFont": "IBM Plex Mono",
+      "monoFont": "JetBrains Mono"
+    },
+    {
       "slug": "hashicorp",
       "title": "Hashicorp",
       "category": "devtools",
@@ -355,9 +1083,65 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "hasselblad",
+      "title": "Hasselblad",
+      "category": "automotive-hardware",
+      "headingFont": "SF Pro",
+      "bodyFont": "Manrope",
+      "monoFont": "IBM Plex Mono"
+    },
+    {
+      "slug": "hay",
+      "title": "Hay",
+      "category": "saas-workspace",
+      "headingFont": "Baskerville",
+      "bodyFont": "Helvetica Neue",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "hbo",
+      "title": "Hbo",
+      "category": "saas-workspace",
+      "headingFont": "Futura",
+      "bodyFont": "Futura",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "headspace",
+      "title": "Headspace",
+      "category": "consumer",
+      "headingFont": "SF Pro Rounded",
+      "bodyFont": "DM Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "herman-miller",
+      "title": "Herman Miller",
+      "category": "saas-workspace",
+      "headingFont": "Söhne",
+      "bodyFont": "Helvetica Neue",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "hobonichi",
+      "title": "Hobonichi",
+      "category": "saas-workspace",
+      "headingFont": "Avenir",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "hoka",
+      "title": "Hoka",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "hp",
       "title": "HP",
-      "category": "ai",
+      "category": "consumer",
       "headingFont": "Forma DJR Micro",
       "bodyFont": "Forma DJR Micro",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
@@ -371,12 +1155,44 @@
       "monoFont": "IBM Plex Mono"
     },
     {
+      "slug": "hypebeast",
+      "title": "Hypebeast",
+      "category": "saas-workspace",
+      "headingFont": "Helvetica Neue",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "ia-writer",
+      "title": "Ia Writer",
+      "category": "saas-workspace",
+      "headingFont": "IBM Plex Mono",
+      "bodyFont": "Noto Sans",
+      "monoFont": "IBM Plex Mono"
+    },
+    {
       "slug": "ibm",
       "title": "Ibm",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "IBM Plex Sans",
       "bodyFont": "IBM Plex Sans",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "ikea",
+      "title": "Ikea",
+      "category": "consumer",
+      "headingFont": "Noto Sans",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "instagram",
+      "title": "Instagram",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "intercom",
@@ -387,20 +1203,108 @@
       "monoFont": "SaansMono"
     },
     {
+      "slug": "issey-miyake",
+      "title": "Issey Miyake",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "jacquemus",
+      "title": "Jacquemus",
+      "category": "saas-workspace",
+      "headingFont": "Helvetica Neue",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "jenkins",
       "title": "Jenkins",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "Georgia",
       "bodyFont": "system-ui",
       "monoFont": "SFMono-Regular"
     },
     {
+      "slug": "jike",
+      "title": "Jike",
+      "category": "saas-workspace",
+      "headingFont": "Helvetica Neue",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "jo-malone",
+      "title": "Jo Malone",
+      "category": "saas-workspace",
+      "headingFont": "Baskerville",
+      "bodyFont": "Baskerville",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "jobright",
       "title": "Jobright",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "Titillium Web",
       "bodyFont": "Inter",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "jr-east",
+      "title": "Jr East",
+      "category": "saas-workspace",
+      "headingFont": "Noto Sans",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "kiehls",
+      "title": "Kiehls",
+      "category": "saas-workspace",
+      "headingFont": "Avenir",
+      "bodyFont": "Avenir",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "kinfolk",
+      "title": "Kinfolk",
+      "category": "editorial",
+      "headingFont": "Garamond",
+      "bodyFont": "Baskerville",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "kinfolk-table",
+      "title": "Kinfolk Table",
+      "category": "editorial",
+      "headingFont": "Garamond",
+      "bodyFont": "Baskerville",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "klarna",
+      "title": "Klarna",
+      "category": "fintech",
+      "headingFont": "Inter",
+      "bodyFont": "SF Pro Display",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "knoll",
+      "title": "Knoll",
+      "category": "saas-workspace",
+      "headingFont": "Helvetica Neue",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "korg",
+      "title": "Korg",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "JetBrains Mono",
+      "monoFont": "JetBrains Mono"
     },
     {
       "slug": "kraken",
@@ -411,6 +1315,14 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "la-marzocco",
+      "title": "La Marzocco",
+      "category": "saas-workspace",
+      "headingFont": "Avenir",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "lamborghini",
       "title": "Lamborghini",
       "category": "automotive-hardware",
@@ -419,12 +1331,68 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "lamy",
+      "title": "Lamy",
+      "category": "saas-workspace",
+      "headingFont": "DIN",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "land-rover",
+      "title": "Land Rover",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "langchain",
       "title": "Langchain",
-      "category": "devtools",
+      "category": "saas-workspace",
       "headingFont": "TWK Lausanne",
       "bodyFont": "TWK Lausanne",
       "monoFont": "Aeonik Mono"
+    },
+    {
+      "slug": "le-labo",
+      "title": "Le Labo",
+      "category": "consumer",
+      "headingFont": "IBM Plex Mono",
+      "bodyFont": "IBM Plex Mono",
+      "monoFont": "IBM Plex Mono"
+    },
+    {
+      "slug": "leica",
+      "title": "Leica",
+      "category": "automotive-hardware",
+      "headingFont": "circular",
+      "bodyFont": "Avenir",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "lemaire",
+      "title": "Lemaire",
+      "category": "consumer",
+      "headingFont": "Garamond",
+      "bodyFont": "Helvetica Neue",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "letterboxd",
+      "title": "Letterboxd",
+      "category": "consumer",
+      "headingFont": "Graphik",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "linear",
+      "title": "Linear",
+      "category": "devtools",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "linear-app",
@@ -433,6 +1401,14 @@
       "headingFont": "Linear Display",
       "bodyFont": "Linear Text",
       "monoFont": "Linear Mono"
+    },
+    {
+      "slug": "loewe",
+      "title": "Loewe",
+      "category": "saas-workspace",
+      "headingFont": "Baskerville",
+      "bodyFont": "Garamond",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "loom",
@@ -451,9 +1427,41 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "lufthansa",
+      "title": "Lufthansa",
+      "category": "saas-workspace",
+      "headingFont": "circular",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "lululemon",
+      "title": "Lululemon",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "lush",
+      "title": "Lush",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "marshall",
+      "title": "Marshall",
+      "category": "automotive-hardware",
+      "headingFont": "Noto Sans",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "mastercard",
       "title": "Mastercard",
-      "category": "editorial",
+      "category": "fintech",
       "headingFont": "MarkForMC",
       "bodyFont": "MarkForMC",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
@@ -461,10 +1469,26 @@
     {
       "slug": "mckinsey",
       "title": "Mckinsey",
-      "category": "editorial",
+      "category": "saas-workspace",
       "headingFont": "McKinsey Sans",
       "bodyFont": "McKinsey Sans",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "mclaren",
+      "title": "Mclaren",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "JetBrains Mono",
+      "monoFont": "JetBrains Mono"
+    },
+    {
+      "slug": "mercedes-amg",
+      "title": "Mercedes Amg",
+      "category": "automotive-hardware",
+      "headingFont": "Noto Sans",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "mercury",
@@ -477,7 +1501,7 @@
     {
       "slug": "meta",
       "title": "Meta",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "Optimistic VF",
       "bodyFont": "Optimistic VF",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
@@ -493,7 +1517,7 @@
     {
       "slug": "minimax",
       "title": "Minimax",
-      "category": "editorial",
+      "category": "ai",
       "headingFont": "DM Sans",
       "bodyFont": "DM Sans",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
@@ -515,6 +1539,14 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "mistral",
+      "title": "Mistral",
+      "category": "ai",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "mistral-ai",
       "title": "Mistral",
       "category": "ai",
@@ -525,15 +1557,39 @@
     {
       "slug": "mixpanel",
       "title": "Mixpanel",
-      "category": "editorial",
+      "category": "saas-workspace",
       "headingFont": "Garnett",
       "bodyFont": "Garnett",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "moleskine",
+      "title": "Moleskine",
+      "category": "consumer",
+      "headingFont": "Garamond",
+      "bodyFont": "Garamond",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "moma",
+      "title": "Moma",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "moncler",
+      "title": "Moncler",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Manrope",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "monday",
       "title": "Monday",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "Poppins",
       "bodyFont": "Poppins",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
@@ -547,28 +1603,116 @@
       "monoFont": "Source Code Pro"
     },
     {
+      "slug": "monocle",
+      "title": "Monocle",
+      "category": "editorial",
+      "headingFont": "Helvetica Neue",
+      "bodyFont": "circular",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "montblanc",
+      "title": "Montblanc",
+      "category": "consumer",
+      "headingFont": "Futura",
+      "bodyFont": "Futura",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "monzo",
+      "title": "Monzo",
+      "category": "fintech",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "moog",
+      "title": "Moog",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "muji",
+      "title": "Muji",
+      "category": "consumer",
+      "headingFont": "SF Pro Display, -apple-system, BlinkMacSystemFont, sans-serif",
+      "bodyFont": "SF Pro Text, -apple-system, BlinkMacSystemFont, sans-serif",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "mydealz",
       "title": "Mydealz",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "Averta CY",
       "bodyFont": "Averta CY",
       "monoFont": "monospace"
     },
     {
+      "slug": "national-geographic",
+      "title": "National Geographic",
+      "category": "editorial",
+      "headingFont": "Futura",
+      "bodyFont": "Futura",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "neon",
+      "title": "Neon",
+      "category": "devtools",
+      "headingFont": "Inter",
+      "bodyFont": "Noto Sans",
+      "monoFont": "JetBrains Mono"
+    },
+    {
       "slug": "nerdwallet",
       "title": "Nerdwallet",
-      "category": "editorial",
+      "category": "fintech",
       "headingFont": "Gotham",
       "bodyFont": "Gotham",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "nespresso",
+      "title": "Nespresso",
+      "category": "saas-workspace",
+      "headingFont": "Baskerville",
+      "bodyFont": "Playfair Display",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "netflix",
+      "title": "Netflix",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "netlify",
       "title": "Netlify",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "Systemia",
       "bodyFont": "Systemia",
       "monoFont": "IBM Plex Mono"
+    },
+    {
+      "slug": "new-balance",
+      "title": "New Balance",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "new-yorker",
+      "title": "New Yorker",
+      "category": "editorial",
+      "headingFont": "Graphik",
+      "bodyFont": "Playfair Display",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "nike",
@@ -579,12 +1723,36 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "nikon",
+      "title": "Nikon",
+      "category": "automotive-hardware",
+      "headingFont": "SF Pro",
+      "bodyFont": "IBM Plex Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "nintendo-2001",
       "title": "Nintendo 2001",
-      "category": "saas-workspace",
+      "category": "automotive-hardware",
       "headingFont": "Arial Black",
       "bodyFont": "Arial",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "nomos",
+      "title": "Nomos",
+      "category": "saas-workspace",
+      "headingFont": "circular",
+      "bodyFont": "Garamond",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "nothing",
+      "title": "Nothing",
+      "category": "automotive-hardware",
+      "headingFont": "circular",
+      "bodyFont": "Geist",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "notion",
@@ -605,18 +1773,74 @@
     {
       "slug": "nvidia",
       "title": "Nvidia",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "NVIDIA-EMEA",
       "bodyFont": "NVIDIA-EMEA",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "nyt",
+      "title": "Nyt",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro Display, -apple-system, BlinkMacSystemFont, sans-serif",
+      "bodyFont": "SF Pro Text, -apple-system, BlinkMacSystemFont, sans-serif",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "nyt-games",
+      "title": "Nyt Games",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "oatly",
+      "title": "Oatly",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "obsidian",
+      "title": "Obsidian",
+      "category": "saas-workspace",
+      "headingFont": "Inter",
+      "bodyFont": "SF Pro",
+      "monoFont": "JetBrains Mono"
+    },
+    {
       "slug": "ollama",
       "title": "Ollama",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "SF Pro Rounded",
       "bodyFont": "ui-sans-serif",
       "monoFont": "ui-monospace"
+    },
+    {
+      "slug": "omega",
+      "title": "Omega",
+      "category": "consumer",
+      "headingFont": "Futura",
+      "bodyFont": "Futura",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "on-running",
+      "title": "On Running",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "opal",
+      "title": "Opal",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro Display",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "openai",
@@ -629,7 +1853,7 @@
     {
       "slug": "opencode-ai",
       "title": "Opencode",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "Berkeley Mono",
       "bodyFont": "Berkeley Mono",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
@@ -637,7 +1861,7 @@
     {
       "slug": "oracle",
       "title": "Oracle",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "Georgia",
       "bodyFont": "Oracle Sans",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
@@ -645,10 +1869,18 @@
     {
       "slug": "oura",
       "title": "Oura",
-      "category": "editorial",
+      "category": "automotive-hardware",
       "headingFont": "Editorial New",
       "bodyFont": "AkkuratLL",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "overcast",
+      "title": "Overcast",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "palantir",
@@ -659,12 +1891,52 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "partiful",
+      "title": "Partiful",
+      "category": "saas-workspace",
+      "headingFont": "Inter",
+      "bodyFont": "Futura",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "patagonia",
+      "title": "Patagonia",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "paypal",
       "title": "Paypal",
       "category": "fintech",
       "headingFont": "PayPal Pro",
       "bodyFont": "Plain",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "peak-design",
+      "title": "Peak Design",
+      "category": "saas-workspace",
+      "headingFont": "Geist",
+      "bodyFont": "SF Pro Rounded",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "penguin-classics",
+      "title": "Penguin Classics",
+      "category": "saas-workspace",
+      "headingFont": "Baskerville",
+      "bodyFont": "circular",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "pentagram",
+      "title": "Pentagram",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "perplexity",
@@ -675,12 +1947,44 @@
       "monoFont": "pplxCodeMono"
     },
     {
+      "slug": "phaidon",
+      "title": "Phaidon",
+      "category": "saas-workspace",
+      "headingFont": "Helvetica Neue",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "phantom",
+      "title": "Phantom",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro Rounded",
+      "bodyFont": "SF Pro Rounded",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "pinterest",
       "title": "Pinterest",
       "category": "consumer",
       "headingFont": "Pin Sans",
       "bodyFont": "Pin Sans",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "pitch",
+      "title": "Pitch",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "pitchfork",
+      "title": "Pitchfork",
+      "category": "editorial",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "planetscale",
@@ -691,12 +1995,68 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "playdate",
+      "title": "Playdate",
+      "category": "saas-workspace",
+      "headingFont": "Noto Sans",
+      "bodyFont": "SF Pro Rounded",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "playstation",
       "title": "Playstation",
-      "category": "editorial",
+      "category": "automotive-hardware",
       "headingFont": "PlayStation SST",
       "bodyFont": "PlayStation SST",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "pocket-casts",
+      "title": "Pocket Casts",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "poizon",
+      "title": "Poizon",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "DIN",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "polaroid",
+      "title": "Polaroid",
+      "category": "automotive-hardware",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "JetBrains Mono"
+    },
+    {
+      "slug": "polestar",
+      "title": "Polestar",
+      "category": "automotive-hardware",
+      "headingFont": "circular",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "poolsuite",
+      "title": "Poolsuite",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro Display, -apple-system, BlinkMacSystemFont, sans-serif",
+      "bodyFont": "SF Pro Text, -apple-system, BlinkMacSystemFont, sans-serif",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "porsche",
+      "title": "Porsche",
+      "category": "automotive-hardware",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "posthog",
@@ -707,12 +2067,60 @@
       "monoFont": "ui-monospace"
     },
     {
+      "slug": "prada",
+      "title": "Prada",
+      "category": "consumer",
+      "headingFont": "Helvetica Neue",
+      "bodyFont": "Helvetica Neue",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "prisma",
       "title": "Prisma",
       "category": "devtools",
       "headingFont": "Sora",
       "bodyFont": "Inter",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "procreate",
+      "title": "Procreate",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "quark",
+      "title": "Quark",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro Rounded",
+      "bodyFont": "SF Pro Rounded",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "rabbit",
+      "title": "Rabbit",
+      "category": "consumer",
+      "headingFont": "Space Grotesk",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "railway",
+      "title": "Railway",
+      "category": "devtools",
+      "headingFont": "Inter",
+      "bodyFont": "JetBrains Mono",
+      "monoFont": "JetBrains Mono"
+    },
+    {
+      "slug": "ralph-lauren",
+      "title": "Ralph Lauren",
+      "category": "saas-workspace",
+      "headingFont": "Baskerville",
+      "bodyFont": "Baskerville",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "ramp",
@@ -723,6 +2131,14 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "rapha",
+      "title": "Rapha",
+      "category": "saas-workspace",
+      "headingFont": "Futura",
+      "bodyFont": "Futura",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "raycast",
       "title": "Raycast",
       "category": "devtools",
@@ -731,9 +2147,33 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "read-cv",
+      "title": "Read Cv",
+      "category": "saas-workspace",
+      "headingFont": "Inter",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "readwise",
+      "title": "Readwise",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro Display, -apple-system, BlinkMacSystemFont, sans-serif",
+      "bodyFont": "SF Pro Text, -apple-system, BlinkMacSystemFont, sans-serif",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "remarkable",
+      "title": "Remarkable",
+      "category": "saas-workspace",
+      "headingFont": "Newsreader",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "renault",
       "title": "Renault",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "NouvelR",
       "bodyFont": "NouvelR",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
@@ -749,7 +2189,7 @@
     {
       "slug": "replit",
       "title": "Replit",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "Replit Diatype",
       "bodyFont": "Replit Diatype",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
@@ -765,7 +2205,7 @@
     {
       "slug": "retool",
       "title": "Retool",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "Saans",
       "bodyFont": "Saans",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
@@ -779,12 +2219,68 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "rimowa",
+      "title": "Rimowa",
+      "category": "consumer",
+      "headingFont": "Helvetica Neue",
+      "bodyFont": "DIN",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "rive",
+      "title": "Rive",
+      "category": "saas-workspace",
+      "headingFont": "Inter",
+      "bodyFont": "Noto Sans",
+      "monoFont": "JetBrains Mono"
+    },
+    {
+      "slug": "rivian",
+      "title": "Rivian",
+      "category": "automotive-hardware",
+      "headingFont": "SF Pro",
+      "bodyFont": "Manrope",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "robinhood",
+      "title": "Robinhood",
+      "category": "fintech",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "roland",
+      "title": "Roland",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "runway",
+      "title": "Runway",
+      "category": "ai",
+      "headingFont": "Geist",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "runwayml",
       "title": "Runwayml",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "Inter, system-ui, sans-serif",
       "bodyFont": "Inter, system-ui, sans-serif",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "salomon",
+      "title": "Salomon",
+      "category": "saas-workspace",
+      "headingFont": "Inter",
+      "bodyFont": "JetBrains Mono",
+      "monoFont": "JetBrains Mono"
     },
     {
       "slug": "sanity",
@@ -797,10 +2293,34 @@
     {
       "slug": "sap",
       "title": "Sap",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "72 Brand Variable",
       "bodyFont": "72 Brand Variable",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "saturnbird",
+      "title": "Saturnbird",
+      "category": "saas-workspace",
+      "headingFont": "JetBrains Mono",
+      "bodyFont": "IBM Plex Mono",
+      "monoFont": "JetBrains Mono"
+    },
+    {
+      "slug": "screen-studio",
+      "title": "Screen Studio",
+      "category": "consumer",
+      "headingFont": "SF Pro Text",
+      "bodyFont": "SF Pro Display",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "sennheiser",
+      "title": "Sennheiser",
+      "category": "automotive-hardware",
+      "headingFont": "JetBrains Mono",
+      "bodyFont": "IBM Plex Mono",
+      "monoFont": "JetBrains Mono"
     },
     {
       "slug": "sentry",
@@ -811,6 +2331,22 @@
       "monoFont": "Monaco, Menlo, Ubuntu Mono, monospace"
     },
     {
+      "slug": "shiseido",
+      "title": "Shiseido",
+      "category": "saas-workspace",
+      "headingFont": "Playfair Display",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "shop",
+      "title": "Shop",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "shopify",
       "title": "Shopify",
       "category": "consumer",
@@ -819,9 +2355,17 @@
       "monoFont": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
     },
     {
+      "slug": "signal",
+      "title": "Signal",
+      "category": "saas-workspace",
+      "headingFont": "Inter",
+      "bodyFont": "SF Pro",
+      "monoFont": "JetBrains Mono"
+    },
+    {
       "slug": "sketch",
       "title": "Sketch",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "Reckless",
       "bodyFont": "Inter",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
@@ -835,20 +2379,68 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "snow-peak",
+      "title": "Snow Peak",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "snowflake",
       "title": "Snowflake",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "Texta",
       "bodyFont": "Lato",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "soho-house",
+      "title": "Soho House",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro Display, -apple-system, BlinkMacSystemFont, sans-serif",
+      "bodyFont": "SF Pro Text, -apple-system, BlinkMacSystemFont, sans-serif",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "sonos",
+      "title": "Sonos",
+      "category": "saas-workspace",
+      "headingFont": "Helvetica Neue",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "sony",
+      "title": "Sony",
+      "category": "automotive-hardware",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "spacex",
       "title": "Spacex",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "D-DIN-Bold, Arial Narrow, Arial, Verdana, sans-serif",
       "bodyFont": "D-DIN, Arial, Verdana, sans-serif",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "specialized",
+      "title": "Specialized",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "spline",
+      "title": "Spline",
+      "category": "saas-workspace",
+      "headingFont": "Geist",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "spotify",
@@ -861,7 +2453,7 @@
     {
       "slug": "squareup",
       "title": "Squareup",
-      "category": "fintech",
+      "category": "consumer",
       "headingFont": "Exact Block",
       "bodyFont": "Square Sans Text VF",
       "monoFont": "Cash Sans Mono"
@@ -869,10 +2461,18 @@
     {
       "slug": "starbucks",
       "title": "Starbucks",
-      "category": "ai",
+      "category": "consumer",
       "headingFont": "Inter, system-ui, sans-serif",
       "bodyFont": "Inter, system-ui, sans-serif",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "stone-island",
+      "title": "Stone Island",
+      "category": "saas-workspace",
+      "headingFont": "Noto Sans",
+      "bodyFont": "SF Pro",
+      "monoFont": "JetBrains Mono"
     },
     {
       "slug": "storybook",
@@ -883,6 +2483,14 @@
       "monoFont": "ui-monospace"
     },
     {
+      "slug": "strava",
+      "title": "Strava",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "stripe",
       "title": "Stripe",
       "category": "fintech",
@@ -891,9 +2499,41 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "stripe-press",
+      "title": "Stripe Press",
+      "category": "fintech",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "stump",
+      "title": "Stump",
+      "category": "saas-workspace",
+      "headingFont": "Roboto",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "stussy",
+      "title": "Stussy",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro Display, -apple-system, BlinkMacSystemFont, sans-serif",
+      "bodyFont": "SF Pro Text, -apple-system, BlinkMacSystemFont, sans-serif",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "substack",
+      "title": "Substack",
+      "category": "editorial",
+      "headingFont": "SF Pro",
+      "bodyFont": "circular",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "suno",
       "title": "Suno",
-      "category": "editorial",
+      "category": "ai",
       "headingFont": "Neue Montreal",
       "bodyFont": "Neue Montreal",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
@@ -909,26 +2549,98 @@
     {
       "slug": "superhuman",
       "title": "Superhuman",
-      "category": "editorial",
+      "category": "saas-workspace",
       "headingFont": "Inter, system-ui, sans-serif",
       "bodyFont": "Inter, system-ui, sans-serif",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "supreme",
+      "title": "Supreme",
+      "category": "saas-workspace",
+      "headingFont": "Futura",
+      "bodyFont": "Futura",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "svelte",
       "title": "Svelte",
-      "category": "editorial",
+      "category": "devtools",
       "headingFont": "DM Serif Display",
       "bodyFont": "Georgia",
       "monoFont": "Fira Mono"
     },
     {
+      "slug": "swatch",
+      "title": "Swatch",
+      "category": "automotive-hardware",
+      "headingFont": "SF Pro Rounded",
+      "bodyFont": "Noto Sans",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "swiss-air",
+      "title": "Swiss Air",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "tailscale",
+      "title": "Tailscale",
+      "category": "saas-workspace",
+      "headingFont": "Inter",
+      "bodyFont": "SF Pro",
+      "monoFont": "JetBrains Mono"
+    },
+    {
       "slug": "tailwindcss",
       "title": "Tailwindcss",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "Inter",
       "bodyFont": "Inter",
       "monoFont": "IBM Plex Mono"
+    },
+    {
+      "slug": "taschen",
+      "title": "Taschen",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "tate",
+      "title": "Tate",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "teenage-engineering",
+      "title": "Teenage Engineering",
+      "category": "automotive-hardware",
+      "headingFont": "Univers",
+      "bodyFont": "Univers",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "tekla",
+      "title": "Tekla",
+      "category": "saas-workspace",
+      "headingFont": "Helvetica Neue",
+      "bodyFont": "Univers",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "telegram",
+      "title": "Telegram",
+      "category": "consumer",
+      "headingFont": "SF Pro Text",
+      "bodyFont": "SF Pro Display",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "tesla",
@@ -939,6 +2651,30 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "the-north-face",
+      "title": "The North Face",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Noto Sans",
+      "monoFont": "JetBrains Mono"
+    },
+    {
+      "slug": "the-ordinary",
+      "title": "The Ordinary",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "the-verge",
+      "title": "The Verge",
+      "category": "editorial",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "theverge",
       "title": "Theverge",
       "category": "editorial",
@@ -947,17 +2683,33 @@
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "things-3",
+      "title": "Things 3",
+      "category": "consumer",
+      "headingFont": "SF Pro Display, -apple-system, BlinkMacSystemFont, sans-serif",
+      "bodyFont": "SF Pro Text, -apple-system, BlinkMacSystemFont, sans-serif",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "threads",
       "title": "Threads",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "system-ui",
       "bodyFont": "system-ui",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
     },
     {
+      "slug": "to-summer",
+      "title": "To Summer",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro Display, -apple-system, BlinkMacSystemFont, sans-serif",
+      "bodyFont": "SF Pro Text, -apple-system, BlinkMacSystemFont, sans-serif",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "todoist",
       "title": "Todoist",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "Graphik",
       "bodyFont": "Inter",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
@@ -971,12 +2723,44 @@
       "monoFont": "PP Neue Montreal Mono, ui-monospace, SF Mono, Menlo, monospace"
     },
     {
+      "slug": "travelers-company",
+      "title": "Travelers Company",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro Display, -apple-system, BlinkMacSystemFont, sans-serif",
+      "bodyFont": "SF Pro Text, -apple-system, BlinkMacSystemFont, sans-serif",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "twg-tea",
+      "title": "Twg Tea",
+      "category": "consumer",
+      "headingFont": "Playfair Display",
+      "bodyFont": "Playfair Display",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "twitch",
+      "title": "Twitch",
+      "category": "consumer",
+      "headingFont": "Avenir",
+      "bodyFont": "Avenir",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "uber",
       "title": "Uber",
       "category": "consumer",
       "headingFont": "UberMove, UberMoveText, system-ui, Helvetica Neue, Arial, sans-serif",
       "bodyFont": "UberMoveText, system-ui, Helvetica Neue, Arial, sans-serif",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "uniqlo",
+      "title": "Uniqlo",
+      "category": "consumer",
+      "headingFont": "Helvetica Neue",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "v0",
@@ -987,12 +2771,60 @@
       "monoFont": "Geist Mono"
     },
     {
+      "slug": "valve-steam",
+      "title": "Valve Steam",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "vanmoof",
+      "title": "Vanmoof",
+      "category": "saas-workspace",
+      "headingFont": "Inter",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "vans",
+      "title": "Vans",
+      "category": "saas-workspace",
+      "headingFont": "IBM Plex Mono",
+      "bodyFont": "JetBrains Mono",
+      "monoFont": "IBM Plex Mono"
+    },
+    {
       "slug": "vercel",
       "title": "Vercel",
       "category": "devtools",
       "headingFont": "Geist, Inter, system-ui, -apple-system, sans-serif",
       "bodyFont": "Geist, Inter, system-ui, -apple-system, sans-serif",
       "monoFont": "Geist Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, monospace"
+    },
+    {
+      "slug": "verve",
+      "title": "Verve",
+      "category": "consumer",
+      "headingFont": "Avenir",
+      "bodyFont": "IBM Plex Mono",
+      "monoFont": "IBM Plex Mono"
+    },
+    {
+      "slug": "vespa",
+      "title": "Vespa",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro Rounded",
+      "bodyFont": "Fraunces",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "victorinox",
+      "title": "Victorinox",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "vite",
@@ -1003,12 +2835,36 @@
       "monoFont": "KH Teka Mono"
     },
     {
+      "slug": "vitra",
+      "title": "Vitra",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "vitsoe",
+      "title": "Vitsoe",
+      "category": "saas-workspace",
+      "headingFont": "Univers",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "vodafone",
       "title": "Vodafone",
-      "category": "editorial",
+      "category": "saas-workspace",
       "headingFont": "Vodafone, Vodafone Rg, Helvetica Neue, Arial, sans-serif",
       "bodyFont": "Vodafone, Vodafone Rg, Helvetica Neue, Arial, sans-serif",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "vogue",
+      "title": "Vogue",
+      "category": "editorial",
+      "headingFont": "Playfair Display",
+      "bodyFont": "Futura",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "voltagent",
@@ -1017,6 +2873,30 @@
       "headingFont": "Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif",
       "bodyFont": "Inter, system-ui, -apple-system, sans-serif",
       "monoFont": "SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace"
+    },
+    {
+      "slug": "volvo",
+      "title": "Volvo",
+      "category": "automotive-hardware",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "vsco",
+      "title": "Vsco",
+      "category": "consumer",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "wallpaper",
+      "title": "Wallpaper",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "Inter",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "warp",
@@ -1033,6 +2913,22 @@
       "headingFont": "WF Visual Sans Variable, Inter, system-ui, -apple-system, sans-serif",
       "bodyFont": "WF Visual Sans Variable, Inter, system-ui, sans-serif",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "wechat",
+      "title": "Wechat",
+      "category": "saas-workspace",
+      "headingFont": "DIN",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "wimbledon",
+      "title": "Wimbledon",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     },
     {
       "slug": "wired",
@@ -1053,15 +2949,39 @@
     {
       "slug": "x-ai",
       "title": "XAI Inspired",
-      "category": "ai",
+      "category": "saas-workspace",
       "headingFont": "universalSans, Inter, system-ui, -apple-system, sans-serif",
       "bodyFont": "universalSans, Inter, system-ui, sans-serif",
       "monoFont": "Geist Mono"
     },
     {
+      "slug": "xiaohongshu",
+      "title": "Xiaohongshu",
+      "category": "saas-workspace",
+      "headingFont": "Noto Sans",
+      "bodyFont": "SF Pro Rounded",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "xiaoyuzhou",
+      "title": "Xiaoyuzhou",
+      "category": "saas-workspace",
+      "headingFont": "Noto Sans",
+      "bodyFont": "SF Pro Rounded",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "yeti",
+      "title": "Yeti",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
+    },
+    {
       "slug": "ysl",
       "title": "Ysl",
-      "category": "ai",
+      "category": "consumer",
       "headingFont": "Inter, system-ui, sans-serif",
       "bodyFont": "Inter, system-ui, sans-serif",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
@@ -1069,1664 +2989,4584 @@
     {
       "slug": "zapier",
       "title": "Zapier",
-      "category": "devtools",
+      "category": "saas-workspace",
       "headingFont": "Degular Display, Inter, system-ui, -apple-system, sans-serif",
       "bodyFont": "Inter, system-ui, sans-serif",
       "monoFont": "JetBrains Mono, ui-monospace, monospace"
+    },
+    {
+      "slug": "zed",
+      "title": "Zed",
+      "category": "saas-workspace",
+      "headingFont": "IBM Plex Sans",
+      "bodyFont": "Noto Sans",
+      "monoFont": "IBM Plex Mono"
+    },
+    {
+      "slug": "zeiss",
+      "title": "Zeiss",
+      "category": "saas-workspace",
+      "headingFont": "SF Pro",
+      "bodyFont": "SF Pro",
+      "monoFont": "SF Mono, JetBrains Mono, ui-monospace, monospace"
     }
   ],
   "palettes": [
     {
+      "slug": "032c",
+      "title": "032c",
+      "category": "editorial",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9a9a9a",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "1password",
+      "title": "1password",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f6f8fc",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#145fe4",
+      "textHex": "#1d1d21"
+    },
+    {
       "slug": "1win",
       "title": "1win",
+      "category": "fintech",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#00b24b",
       "backgroundHex": "#141415",
       "surfaceHex": "#2e3035",
-      "textHex": "#f0f2f5",
-      "accentHex": "#0075ff"
+      "primaryHex": "#00b24b",
+      "textHex": "#f0f2f5"
+    },
+    {
+      "slug": "a24",
+      "title": "A24",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f3f1ec",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#0a0a0a",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "ableton",
+      "title": "Ableton",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#1e1e1e",
+      "surfaceHex": "#2a2a2a",
+      "primaryHex": "#ff9a2e",
+      "textHex": "#dcdcdc"
+    },
+    {
+      "slug": "ace-hotel",
+      "title": "Ace Hotel",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ede6d6",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a09d95",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "acne-studios",
+      "title": "Acne Studios",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#efd5cc",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9f9d9a",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "adidas-originals",
+      "title": "Adidas Originals",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f2f0ea",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#121b33",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "aesop",
+      "title": "Aesop",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#fffef2",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9f9f96",
+      "textHex": "#333333"
     },
     {
       "slug": "airbnb",
       "title": "Airbnb",
+      "category": "consumer",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#ff385c",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f7f7f7",
-      "textHex": "#222222",
-      "accentHex": "#b32505"
+      "primaryHex": "#ff385c",
+      "textHex": "#222222"
     },
     {
       "slug": "airtable",
       "title": "Airtable",
+      "category": "saas-workspace",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#181d26",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f8fafc",
-      "textHex": "#181d26",
-      "accentHex": "#1b61c9"
+      "primaryHex": "#181d26",
+      "textHex": "#181d26"
+    },
+    {
+      "slug": "alfa-romeo",
+      "title": "Alfa Romeo",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0d0c0c",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#686666",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "algolia",
       "title": "Algolia",
+      "category": "devtools",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#1e59ff",
       "backgroundHex": "#f6f6f6",
       "surfaceHex": "#ffffff",
-      "textHex": "#23263b",
-      "accentHex": "#2563eb"
+      "primaryHex": "#1e59ff",
+      "textHex": "#23263b"
     },
     {
       "slug": "aljazeera",
       "title": "Aljazeera",
+      "category": "editorial",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#fa9000",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#ffffff",
-      "textHex": "#000000",
-      "accentHex": "#fa9000"
+      "primaryHex": "#fa9000",
+      "textHex": "#000000"
+    },
+    {
+      "slug": "alo-yoga",
+      "title": "Alo Yoga",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f5f4f1",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#969592",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "aman",
+      "title": "Aman",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f3eee7",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#313131",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "amie",
+      "title": "Amie",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#fbfaf7",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9a9895",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "ana",
+      "title": "ANA",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#00146e",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#333333",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "analogue",
+      "title": "Analogue",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f3f3f3",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9b9b9b",
+      "textHex": "#111827"
     },
     {
       "slug": "anthropic",
       "title": "Anthropic",
+      "category": "ai",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#141413",
       "backgroundHex": "#faf9f5",
       "surfaceHex": "#f5f4ed",
-      "textHex": "#141413",
-      "accentHex": "#141413"
+      "primaryHex": "#141413",
+      "textHex": "#141413"
     },
     {
       "slug": "apple",
       "title": "Apple",
+      "category": "consumer",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#0066cc",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#fafafc",
-      "textHex": "#1d1d1f",
-      "accentHex": "#0066cc"
+      "primaryHex": "#0066cc",
+      "textHex": "#1d1d1f"
+    },
+    {
+      "slug": "arabica",
+      "title": "Arabica",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#faf6ea",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9c988c",
+      "textHex": "#111827"
     },
     {
       "slug": "arc",
       "title": "Arc",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#0b0b0b",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f7f7f7",
-      "textHex": "#000000",
-      "accentHex": "#0b0b0b"
+      "primaryHex": "#0b0b0b",
+      "textHex": "#000000"
+    },
+    {
+      "slug": "arcteryx",
+      "title": "Arcteryx",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0e0f10",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#696a6b",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "arena",
+      "title": "Arena",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9e9e9e",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "artek",
+      "title": "Artek",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f5f0e6",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#968d7e",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "asics",
+      "title": "Asics",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#eef1f5",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9e9fa1",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "aston-martin",
+      "title": "Aston Martin",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#06140f",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#0e3a2c",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "audio-technica",
+      "title": "Audio Technica",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#141311",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6c6a69",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "away",
+      "title": "Away",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f2efe9",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a2a19e",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "balmuda",
+      "title": "Balmuda",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0f0e0c",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6a6967",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "bang-olufsen",
+      "title": "Bang Olufsen",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f7f6f3",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a2a2a2",
+      "textHex": "#191817"
     },
     {
       "slug": "basecamp",
       "title": "Basecamp",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#2377d2",
       "backgroundHex": "#f5faf6",
       "surfaceHex": "#ffffff",
-      "textHex": "#29353c",
-      "accentHex": "#ffdc74"
+      "primaryHex": "#2377d2",
+      "textHex": "#29353c"
+    },
+    {
+      "slug": "bbc",
+      "title": "BBC",
+      "category": "editorial",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9f9f9f",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "be-real",
+      "title": "Be Real",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#000000",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#676767",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "bear",
+      "title": "Bear",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#14161a",
+      "surfaceHex": "#1e2228",
+      "primaryHex": "#444444",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "bell-roy",
+      "title": "Bell Roy",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#eee8df",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a19f9c",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "bianchi",
+      "title": "Bianchi",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9c9d9d",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "bilibili",
+      "title": "Bilibili",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#14161a",
+      "surfaceHex": "#1e2228",
+      "primaryHex": "#59caf2",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "binance",
       "title": "Binance",
+      "category": "fintech",
       "themeModes": [
         "dark",
         "light"
       ],
-      "primaryHex": "#fcd535",
       "backgroundHex": "#0b0e11",
       "surfaceHex": "#1e2329",
-      "textHex": "#ffffff",
-      "accentHex": "#2dbdb6"
+      "primaryHex": "#fcd535",
+      "textHex": "#ffffff"
+    },
+    {
+      "slug": "birkenstock",
+      "title": "Birkenstock",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f4efe6",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#e4d5bf",
+      "textHex": "#111827"
     },
     {
       "slug": "bitbucket",
       "title": "Bitbucket",
+      "category": "devtools",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#1868db",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#e9f2fe",
-      "textHex": "#101214",
-      "accentHex": "#1868db"
+      "primaryHex": "#1868db",
+      "textHex": "#101214"
     },
     {
-      "slug": "bmw-m",
-      "title": "Bmw M",
+      "slug": "blackmagic",
+      "title": "Blackmagic",
+      "category": "saas-workspace",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#ffffff",
+      "backgroundHex": "#121212",
+      "surfaceHex": "#1c1c1c",
+      "primaryHex": "#717171",
+      "textHex": "#e8e8e8"
+    },
+    {
+      "slug": "bloomberg",
+      "title": "Bloomberg",
+      "category": "editorial",
+      "themeModes": [
+        "dark"
+      ],
       "backgroundHex": "#000000",
-      "surfaceHex": "#1a1a1a",
-      "textHex": "#ffffff",
-      "accentHex": "#ffffff"
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#616161",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "blue-bottle",
+      "title": "Blue Bottle",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#4a6a8b",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#00a9e0",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "bmw",
       "title": "Bmw",
+      "category": "automotive-hardware",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#1c69d4",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f7f7f7",
-      "textHex": "#262626",
-      "accentHex": "#1c69d4"
+      "primaryHex": "#1c69d4",
+      "textHex": "#262626"
+    },
+    {
+      "slug": "bmw-m",
+      "title": "Bmw M",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#000000",
+      "surfaceHex": "#1a1a1a",
+      "primaryHex": "#ffffff",
+      "textHex": "#ffffff"
+    },
+    {
+      "slug": "bottega-veneta",
+      "title": "Bottega Veneta",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f4f0e8",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a3a19d",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "bowers-wilkins",
+      "title": "Bowers Wilkins",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0a0a0b",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#656566",
+      "textHex": "#f2efe9"
+    },
+    {
+      "slug": "braun",
+      "title": "Braun",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#efede8",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a1a09e",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "brex",
+      "title": "Brex",
+      "category": "fintech",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#15191e",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#ff5900",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "brompton",
+      "title": "Brompton",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f2ede3",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a3a19c",
+      "textHex": "#111827"
     },
     {
       "slug": "bugatti",
       "title": "Bugatti",
+      "category": "automotive-hardware",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#ffffff",
       "backgroundHex": "#000000",
       "surfaceHex": "#0d0d0d",
-      "textHex": "#ffffff",
-      "accentHex": "#c3d9f3"
+      "primaryHex": "#ffffff",
+      "textHex": "#ffffff"
+    },
+    {
+      "slug": "byredo",
+      "title": "Byredo",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#000000",
+      "textHex": "#111827"
     },
     {
       "slug": "cal",
       "title": "Cal",
+      "category": "saas-workspace",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#111111",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f8f9fa",
-      "textHex": "#111111",
-      "accentHex": "#3b82f6"
+      "primaryHex": "#111111",
+      "textHex": "#111111"
+    },
+    {
+      "slug": "cal-ai",
+      "title": "Cal AI",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f5f5f7",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#0b0b0c",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "cal-com",
+      "title": "Cal Com",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#111111",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "calm",
+      "title": "Calm",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0a1230",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#132657",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "canon",
+      "title": "Canon",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0d0d0e",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#68686a",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "carhartt-wip",
+      "title": "Carhartt Wip",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#eee8da",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#928c7e",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "cash-app",
+      "title": "Cash App",
+      "category": "fintech",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#000000",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#666666",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "casio-gshock",
+      "title": "Casio Gshock",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0b0b0c",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#68686a",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "celine",
+      "title": "Celine",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9d9d9d",
+      "textHex": "#000000"
     },
     {
       "slug": "character",
       "title": "Character",
+      "category": "ai",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#202024",
       "backgroundHex": "#f4f4f5",
       "surfaceHex": "#f8f8f8",
-      "textHex": "#26272b",
-      "accentHex": "#202024"
+      "primaryHex": "#202024",
+      "textHex": "#26272b"
     },
     {
       "slug": "chase",
       "title": "Chase",
+      "category": "fintech",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#0060f0",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#ffffff",
-      "textHex": "#101820",
-      "accentHex": "#005eb8"
+      "primaryHex": "#0060f0",
+      "textHex": "#101820"
+    },
+    {
+      "slug": "chatgpt",
+      "title": "Chatgpt",
+      "category": "ai",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9e9e9e",
+      "textHex": "#111827"
     },
     {
       "slug": "circleci",
       "title": "Circleci",
+      "category": "devtools",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#00db75",
       "backgroundHex": "#f4f6f9",
       "surfaceHex": "#ffffff",
-      "textHex": "#161616",
-      "accentHex": "#0055ff"
+      "primaryHex": "#00db75",
+      "textHex": "#161616"
     },
     {
       "slug": "claude",
       "title": "Claude",
+      "category": "ai",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#cc785c",
       "backgroundHex": "#faf9f5",
       "surfaceHex": "#f5f0e8",
-      "textHex": "#141413",
-      "accentHex": "#5db8a6"
+      "primaryHex": "#cc785c",
+      "textHex": "#141413"
     },
     {
       "slug": "clay",
       "title": "Clay",
+      "category": "saas-workspace",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#0a0a0a",
       "backgroundHex": "#fffaf0",
       "surfaceHex": "#faf5e8",
-      "textHex": "#0a0a0a",
-      "accentHex": "#0a0a0a"
+      "primaryHex": "#0a0a0a",
+      "textHex": "#0a0a0a"
+    },
+    {
+      "slug": "clerk",
+      "title": "Clerk",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#2f3037",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6c47ff",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "clickhouse",
       "title": "Clickhouse",
+      "category": "devtools",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#faff69",
       "backgroundHex": "#0a0a0a",
       "surfaceHex": "#121212",
-      "textHex": "#ffffff",
-      "accentHex": "#22c55e"
+      "primaryHex": "#faff69",
+      "textHex": "#ffffff"
+    },
+    {
+      "slug": "cloudflare",
+      "title": "Cloudflare",
+      "category": "devtools",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#fafaf9",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#ffd43c",
+      "textHex": "#111827"
     },
     {
       "slug": "cohere",
       "title": "Cohere",
+      "category": "ai",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#17171c",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#ffffff",
-      "textHex": "#212121",
-      "accentHex": "#17171c"
+      "primaryHex": "#17171c",
+      "textHex": "#212121"
     },
     {
       "slug": "coinbase",
       "title": "Coinbase",
+      "category": "fintech",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#0052ff",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f7f7f7",
-      "textHex": "#0a0b0d",
-      "accentHex": "#f4b000"
+      "primaryHex": "#0052ff",
+      "textHex": "#0a0b0d"
+    },
+    {
+      "slug": "comme-des-garcons",
+      "title": "Comme Des Garcons",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#fafaf9",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#21297f",
+      "textHex": "#111827"
     },
     {
       "slug": "composio",
       "title": "Composio",
+      "category": "devtools",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#0007cd",
       "backgroundHex": "#0f0f0f",
       "surfaceHex": "#181818",
-      "textHex": "#ffffff",
-      "accentHex": "#00d4ff"
+      "primaryHex": "#0007cd",
+      "textHex": "#ffffff"
+    },
+    {
+      "slug": "converse",
+      "title": "Converse",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#efe9db",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a3a19d",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "cos",
+      "title": "COS",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f4f3f0",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#969592",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "cosmos",
+      "title": "Cosmos",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f7f5f3",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#0d0d0d",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "craft",
+      "title": "Craft",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#fcf9f7",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#030302",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "criterion",
+      "title": "Criterion",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f6f6f6",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#252525",
+      "textHex": "#111827"
     },
     {
       "slug": "cursor",
       "title": "Cursor",
+      "category": "ai",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#f54e00",
       "backgroundHex": "#f7f7f4",
       "surfaceHex": "#fafaf7",
-      "textHex": "#26251e",
-      "accentHex": "#f54e00"
+      "primaryHex": "#f54e00",
+      "textHex": "#26251e"
+    },
+    {
+      "slug": "darkroom",
+      "title": "Darkroom",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#111111",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#ffffff",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "databricks",
       "title": "Databricks",
+      "category": "devtools",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#eb1600",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f9f7f4",
-      "textHex": "#016bc1",
-      "accentHex": "#016bc1"
+      "primaryHex": "#eb1600",
+      "textHex": "#016bc1"
+    },
+    {
+      "slug": "day-one",
+      "title": "Day One",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f4f6f8",
+      "primaryHex": "#44c0ff",
+      "textHex": "#2b3037"
+    },
+    {
+      "slug": "daylight",
+      "title": "Daylight",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#faf5f2",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#18190f",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "dazed",
+      "title": "Dazed",
+      "category": "editorial",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f2f0ea",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#0c0c0c",
+      "textHex": "#111827"
     },
     {
       "slug": "deepseek",
       "title": "Deepseek",
+      "category": "ai",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#4176e6",
       "backgroundHex": "#f9f8f8",
       "surfaceHex": "#ffffff",
-      "textHex": "#1e232c",
-      "accentHex": "#4176e6"
+      "primaryHex": "#4176e6",
+      "textHex": "#1e232c"
     },
     {
       "slug": "dell-1996",
       "title": "Dell 1996",
+      "category": "automotive-hardware",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#e91d2a",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#ffffff",
-      "textHex": "#000000",
-      "accentHex": "#0000ee"
+      "primaryHex": "#e91d2a",
+      "textHex": "#000000"
     },
     {
       "slug": "deloitte",
       "title": "Deloitte",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#007cb0",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#ffffff",
-      "textHex": "#0076a8",
-      "accentHex": "#0076a8"
+      "primaryHex": "#007cb0",
+      "textHex": "#0076a8"
+    },
+    {
+      "slug": "diptyque",
+      "title": "Diptyque",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f2ede3",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a2a09c",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "discord",
+      "title": "Discord",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#1e1f22",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#757679",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "dji",
       "title": "Dji",
+      "category": "automotive-hardware",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#0070d5",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f7f9fa",
-      "textHex": "#262626",
-      "accentHex": "#1890ff"
+      "primaryHex": "#0070d5",
+      "textHex": "#262626"
     },
     {
       "slug": "docker",
       "title": "Docker",
+      "category": "devtools",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#475bff",
       "backgroundHex": "#fffdfa",
       "surfaceHex": "#f5f2ee",
-      "textHex": "#101010",
-      "accentHex": "#475bff"
+      "primaryHex": "#475bff",
+      "textHex": "#101010"
+    },
+    {
+      "slug": "documents",
+      "title": "Documents",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0c0b0a",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#686665",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "doordash",
+      "title": "Doordash",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#191919",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "dr-martens",
+      "title": "Dr Martens",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0e0d0c",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6c6a68",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "dribbble",
       "title": "Dribbble",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#0d0c22",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f3f3f6",
-      "textHex": "#0d0c22",
-      "accentHex": "#ea4c89"
+      "primaryHex": "#0d0c22",
+      "textHex": "#0d0c22"
+    },
+    {
+      "slug": "ducati",
+      "title": "Ducati",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0b0b0c",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#676768",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "duolingo",
+      "title": "Duolingo",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a0a0a0",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "dyson",
+      "title": "Dyson",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#121315",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6a6a6c",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "economist",
+      "title": "Economist",
+      "category": "editorial",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#979a9c",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "edition-hotels",
+      "title": "Edition Hotels",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f6f4ef",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#161513",
+      "textHex": "#111827"
     },
     {
       "slug": "elevenlabs",
       "title": "Elevenlabs",
+      "category": "ai",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#292524",
       "backgroundHex": "#f5f5f5",
       "surfaceHex": "#fafafa",
-      "textHex": "#0c0a09",
-      "accentHex": "#292524"
+      "primaryHex": "#292524",
+      "textHex": "#0c0a09"
+    },
+    {
+      "slug": "endel",
+      "title": "Endel",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#000000",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#696969",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "expo",
       "title": "Expo",
+      "category": "devtools",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#000000",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#fafafa",
-      "textHex": "#0d74ce",
-      "accentHex": "#0d74ce"
+      "primaryHex": "#000000",
+      "textHex": "#0d74ce"
+    },
+    {
+      "slug": "faber-castell",
+      "title": "Faber Castell",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f2eee3",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a3a19d",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "fantastical",
+      "title": "Fantastical",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9e9d9c",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "feishu",
+      "title": "Feishu",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#14161a",
+      "surfaceHex": "#1e2228",
+      "primaryHex": "#00d6b9",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "fellow",
+      "title": "Fellow",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#121211",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#60605f",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "ferrari",
       "title": "Ferrari",
+      "category": "automotive-hardware",
       "themeModes": [
         "dark",
         "light"
       ],
-      "primaryHex": "#da291c",
       "backgroundHex": "#181818",
       "surfaceHex": "#303030",
-      "textHex": "#ffffff",
-      "accentHex": "#9d2211"
+      "primaryHex": "#da291c",
+      "textHex": "#ffffff"
+    },
+    {
+      "slug": "field-notes",
+      "title": "Field Notes",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#14161a",
+      "surfaceHex": "#1e2228",
+      "primaryHex": "#5e4428",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "figma",
       "title": "Figma",
+      "category": "saas-workspace",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#000000",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f7f7f5",
-      "textHex": "#000000",
-      "accentHex": "#ff3d8b"
+      "primaryHex": "#000000",
+      "textHex": "#000000"
+    },
+    {
+      "slug": "financial-times",
+      "title": "Financial Times",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#fff1e5",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9d9085",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "flighty",
+      "title": "Flighty",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#000000",
+      "surfaceHex": "#131417",
+      "primaryHex": "#1d1f23",
+      "textHex": "#ffffff"
+    },
+    {
+      "slug": "flos",
+      "title": "Flos",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#edeae4",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a3a19e",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "fly-io",
+      "title": "Fly Io",
+      "category": "devtools",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f8f4ec",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a2a1a5",
+      "textHex": "#281950"
+    },
+    {
+      "slug": "formula-1",
+      "title": "Formula 1",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#e10600",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#15151e",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "four-seasons",
+      "title": "Four Seasons",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9f9f9d",
+      "textHex": "#111827"
     },
     {
       "slug": "framer",
       "title": "Framer",
+      "category": "saas-workspace",
       "themeModes": [
         "dark",
         "light"
       ],
-      "primaryHex": "#ffffff",
       "backgroundHex": "#090909",
       "surfaceHex": "#141414",
-      "textHex": "#ffffff",
-      "accentHex": "#0099ff"
+      "primaryHex": "#ffffff",
+      "textHex": "#ffffff"
+    },
+    {
+      "slug": "framework",
+      "title": "Framework",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f4f6f8",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#979a9c",
+      "textHex": "#15181c"
+    },
+    {
+      "slug": "fujifilm",
+      "title": "Fujifilm",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f4f2ec",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#989690",
+      "textHex": "#121212"
     },
     {
       "slug": "gamma",
       "title": "Gamma",
+      "category": "ai",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#0540ad",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#ebf3fe",
-      "textHex": "#002253",
-      "accentHex": "#0858f7"
+      "primaryHex": "#0540ad",
+      "textHex": "#002253"
     },
     {
       "slug": "gemini",
       "title": "Gemini",
+      "category": "ai",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#9dd2ff",
       "backgroundHex": "#faf9f9",
       "surfaceHex": "#ffffff",
-      "textHex": "#0b57d0",
-      "accentHex": "#0b57d0"
+      "primaryHex": "#9dd2ff",
+      "textHex": "#0b57d0"
+    },
+    {
+      "slug": "gentler-streak",
+      "title": "Gentler Streak",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#fefefe",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9d9da0",
+      "textHex": "#111827"
     },
     {
       "slug": "ghost",
       "title": "Ghost",
+      "category": "saas-workspace",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#15171a",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#e2e8f0",
-      "textHex": "#000000",
-      "accentHex": "#d1ff19"
+      "primaryHex": "#15171a",
+      "textHex": "#000000"
     },
     {
       "slug": "gitbook",
       "title": "Gitbook",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#1c1917",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#fafaf9",
-      "textHex": "#1c1917",
-      "accentHex": "#fe551b"
+      "primaryHex": "#1c1917",
+      "textHex": "#1c1917"
     },
     {
       "slug": "github",
       "title": "Github",
+      "category": "devtools",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#08872b",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f2f5f3",
-      "textHex": "#0055d5",
-      "accentHex": "#0055d5"
+      "primaryHex": "#08872b",
+      "textHex": "#0055d5"
     },
     {
       "slug": "gitlab",
       "title": "Gitlab",
+      "category": "devtools",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#18171d",
       "backgroundHex": "#fcfbfc",
       "surfaceHex": "#f2f1f5",
-      "textHex": "#7759c2",
-      "accentHex": "#7759c2"
+      "primaryHex": "#18171d",
+      "textHex": "#7759c2"
+    },
+    {
+      "slug": "glossier",
+      "title": "Glossier",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#fffcfb",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#f5dadf",
+      "textHex": "#141213"
+    },
+    {
+      "slug": "grand-seiko",
+      "title": "Grand Seiko",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f3f2ee",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#969592",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "granola",
+      "title": "Granola",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f7f7f2",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#5b6f00",
+      "textHex": "#292929"
+    },
+    {
+      "slug": "guggenheim",
+      "title": "Guggenheim",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f3f0e8",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a3a29f",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "halide",
+      "title": "Halide",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#000000",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#646464",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "hashicorp",
       "title": "Hashicorp",
+      "category": "devtools",
       "themeModes": [
         "dark",
         "light"
       ],
-      "primaryHex": "#2b89ff",
       "backgroundHex": "#000000",
       "surfaceHex": "#15181e",
-      "textHex": "#ffffff",
-      "accentHex": "#2b89ff"
+      "primaryHex": "#2b89ff",
+      "textHex": "#ffffff"
+    },
+    {
+      "slug": "hasselblad",
+      "title": "Hasselblad",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#000000",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#1e1f21",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "hay",
+      "title": "Hay",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0a0a0a",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#fefefe",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "hbo",
+      "title": "Hbo",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#07060a",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#646268",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "headspace",
+      "title": "Headspace",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#fff6ec",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#2d2620",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "herman-miller",
+      "title": "Herman Miller",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f3f0e8",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a3a29f",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "hobonichi",
+      "title": "Hobonichi",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#e2dacb",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#f7f4ec",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "hoka",
+      "title": "Hoka",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f3f6f8",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#5ec4f2",
+      "textHex": "#111827"
     },
     {
       "slug": "hp",
       "title": "HP",
+      "category": "consumer",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#024ad8",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#ffffff",
-      "textHex": "#1a1a1a",
-      "accentHex": "#0e3191"
+      "primaryHex": "#024ad8",
+      "textHex": "#1a1a1a"
     },
     {
       "slug": "huggingface",
       "title": "Huggingface",
+      "category": "ai",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#000000",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f9fafb",
-      "textHex": "#101828",
-      "accentHex": "#155dfc"
+      "primaryHex": "#000000",
+      "textHex": "#101828"
+    },
+    {
+      "slug": "hypebeast",
+      "title": "Hypebeast",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#000000",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "ia-writer",
+      "title": "Ia Writer",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f5f6f6",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a5a5a5",
+      "textHex": "#1a1a1a"
     },
     {
       "slug": "ibm",
       "title": "Ibm",
+      "category": "saas-workspace",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#0f62fe",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f4f4f4",
-      "textHex": "#161616",
-      "accentHex": "#0050e6"
+      "primaryHex": "#0f62fe",
+      "textHex": "#161616"
+    },
+    {
+      "slug": "ikea",
+      "title": "Ikea",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffdb00",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#111111",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "instagram",
+      "title": "Instagram",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#14161a",
+      "surfaceHex": "#1e2228",
+      "primaryHex": "#ffffff",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "intercom",
       "title": "Intercom",
+      "category": "saas-workspace",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#111111",
       "backgroundHex": "#f5f1ec",
       "surfaceHex": "#ffffff",
-      "textHex": "#111111",
-      "accentHex": "#111111"
+      "primaryHex": "#111111",
+      "textHex": "#111111"
+    },
+    {
+      "slug": "issey-miyake",
+      "title": "Issey Miyake",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f1efea",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a1a09d",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "jacquemus",
+      "title": "Jacquemus",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f7f2e8",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a5a39f",
+      "textHex": "#111827"
     },
     {
       "slug": "jenkins",
       "title": "Jenkins",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#006cf6",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f9f9fa",
-      "textHex": "#000c1a",
-      "accentHex": "#eceff3"
+      "primaryHex": "#006cf6",
+      "textHex": "#000c1a"
+    },
+    {
+      "slug": "jike",
+      "title": "Jike",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffe411",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9f8d00",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "jo-malone",
+      "title": "Jo Malone",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f2ead3",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a29f98",
+      "textHex": "#111827"
     },
     {
       "slug": "jobright",
       "title": "Jobright",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#00f0a0",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f2f4f5",
-      "textHex": "#000000",
-      "accentHex": "#00f0a0"
+      "primaryHex": "#00f0a0",
+      "textHex": "#000000"
+    },
+    {
+      "slug": "jr-east",
+      "title": "Jr East",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#14161a",
+      "surfaceHex": "#1e2228",
+      "primaryHex": "#f091b5",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "kiehls",
+      "title": "Kiehls",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#efe8da",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a29f9a",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "kinfolk",
+      "title": "Kinfolk",
+      "category": "editorial",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f2eee7",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#96928b",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "kinfolk-table",
+      "title": "Kinfolk Table",
+      "category": "editorial",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#fffdf9",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#826d40",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "klarna",
+      "title": "Klarna",
+      "category": "fintech",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#f6f4f1",
+      "primaryHex": "#979592",
+      "textHex": "#0b051d"
+    },
+    {
+      "slug": "knoll",
+      "title": "Knoll",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f4f2ee",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#141414",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "korg",
+      "title": "Korg",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#14161a",
+      "surfaceHex": "#1e2228",
+      "primaryHex": "#60a5fa",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "kraken",
       "title": "Kraken",
+      "category": "fintech",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#7132f5",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#ffffff",
-      "textHex": "#101114",
-      "accentHex": "#7132f5"
+      "primaryHex": "#7132f5",
+      "textHex": "#101114"
+    },
+    {
+      "slug": "la-marzocco",
+      "title": "La Marzocco",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f3efe5",
+      "surfaceHex": "#faf8f2",
+      "primaryHex": "#959289",
+      "textHex": "#1b1a18"
     },
     {
       "slug": "lamborghini",
       "title": "Lamborghini",
+      "category": "automotive-hardware",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#ffc000",
       "backgroundHex": "#000000",
       "surfaceHex": "#202020",
-      "textHex": "#ffce3e",
-      "accentHex": "#3860be"
+      "primaryHex": "#ffc000",
+      "textHex": "#ffce3e"
+    },
+    {
+      "slug": "lamy",
+      "title": "Lamy",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f3f2ee",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#1b1a18",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "land-rover",
+      "title": "Land Rover",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#1f271d",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#2f3a2b",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "langchain",
       "title": "Langchain",
+      "category": "saas-workspace",
       "themeModes": [
         "dark",
         "light"
       ],
-      "primaryHex": "#e5f4ff",
       "backgroundHex": "#030710",
       "surfaceHex": "#0d1322",
-      "textHex": "#cce9ff",
-      "accentHex": "#e5f4ff"
+      "primaryHex": "#e5f4ff",
+      "textHex": "#cce9ff"
+    },
+    {
+      "slug": "le-labo",
+      "title": "Le Labo",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#fafaf9",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a98a5e",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "leica",
+      "title": "Leica",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0b0b0b",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6a6a6a",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "lemaire",
+      "title": "Lemaire",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#eee9e1",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#928d85",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "letterboxd",
+      "title": "Letterboxd",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#14181c",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#99aabb",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "linear",
+      "title": "Linear",
+      "category": "devtools",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0e0e10",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#5e6ad2",
+      "textHex": "#ededef"
     },
     {
       "slug": "linear-app",
       "title": "Linear",
+      "category": "devtools",
       "themeModes": [
         "dark",
         "light"
       ],
-      "primaryHex": "#5e6ad2",
       "backgroundHex": "#010102",
       "surfaceHex": "#0f1011",
-      "textHex": "#f7f8f8",
-      "accentHex": "#828fff"
+      "primaryHex": "#5e6ad2",
+      "textHex": "#f7f8f8"
+    },
+    {
+      "slug": "loewe",
+      "title": "Loewe",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f1ece4",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#949089",
+      "textHex": "#111827"
     },
     {
       "slug": "loom",
       "title": "Loom",
+      "category": "saas-workspace",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#1868db",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f0f1f2",
-      "textHex": "#292a2e",
-      "accentHex": "#964ac0"
+      "primaryHex": "#1868db",
+      "textHex": "#292a2e"
     },
     {
       "slug": "lovable",
       "title": "Lovable",
+      "category": "ai",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#1c1c1c",
       "backgroundHex": "#f7f4ed",
       "surfaceHex": "#f7f4ed",
-      "textHex": "#111827",
-      "accentHex": "#1c1c1c"
+      "primaryHex": "#1c1c1c",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "lufthansa",
+      "title": "Lufthansa",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#05164d",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#ffffff",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "lululemon",
+      "title": "Lululemon",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f2ece4",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a3a19e",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "lush",
+      "title": "Lush",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#151614",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6e6f6e",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "marshall",
+      "title": "Marshall",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0f0e0d",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6a6867",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "mastercard",
       "title": "Mastercard",
+      "category": "fintech",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#141413",
       "backgroundHex": "#f3f0ee",
       "surfaceHex": "#f3f0ee",
-      "textHex": "#141413",
-      "accentHex": "#3860be"
+      "primaryHex": "#141413",
+      "textHex": "#141413"
     },
     {
       "slug": "mckinsey",
       "title": "Mckinsey",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#2251ff",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f7f7f7",
-      "textHex": "#000000",
-      "accentHex": "#f1f3fd"
+      "primaryHex": "#2251ff",
+      "textHex": "#000000"
+    },
+    {
+      "slug": "mclaren",
+      "title": "Mclaren",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0b0c0e",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#68696b",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "mercedes-amg",
+      "title": "Mercedes Amg",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#000000",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#616161",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "mercury",
       "title": "Mercury",
+      "category": "fintech",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#5266eb",
       "backgroundHex": "#fbfcfd",
       "surfaceHex": "#ffffff",
-      "textHex": "#28253b",
-      "accentHex": "#554e7b"
+      "primaryHex": "#5266eb",
+      "textHex": "#28253b"
     },
     {
       "slug": "meta",
       "title": "Meta",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#0064e0",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f1f4f7",
-      "textHex": "#000000",
-      "accentHex": "#385898"
+      "primaryHex": "#0064e0",
+      "textHex": "#000000"
     },
     {
       "slug": "midjourney",
       "title": "Midjourney",
+      "category": "ai",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#f2330d",
       "backgroundHex": "#06051d",
       "surfaceHex": "#314062",
-      "textHex": "#ffffff",
-      "accentHex": "#63b3ed"
+      "primaryHex": "#f2330d",
+      "textHex": "#ffffff"
     },
     {
       "slug": "minimax",
       "title": "Minimax",
+      "category": "ai",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#0a0a0a",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f7f8fa",
-      "textHex": "#0a0a0a",
-      "accentHex": "#0a0a0a"
+      "primaryHex": "#0a0a0a",
+      "textHex": "#0a0a0a"
     },
     {
       "slug": "mintlify",
       "title": "Mintlify",
+      "category": "devtools",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#0a0a0a",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f7f7f7",
-      "textHex": "#0a0a0a",
-      "accentHex": "#0a0a0a"
+      "primaryHex": "#0a0a0a",
+      "textHex": "#0a0a0a"
     },
     {
       "slug": "miro",
       "title": "Miro",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#1c1c1e",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f7f8fa",
-      "textHex": "#050038",
-      "accentHex": "#00b473"
+      "primaryHex": "#1c1c1e",
+      "textHex": "#050038"
+    },
+    {
+      "slug": "mistral",
+      "title": "Mistral",
+      "category": "ai",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#fffaeb",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a59c7e",
+      "textHex": "#111827"
     },
     {
       "slug": "mistral-ai",
       "title": "Mistral",
+      "category": "ai",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#fa520f",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#fafafa",
-      "textHex": "#1f1f1f",
-      "accentHex": "#fa520f"
+      "primaryHex": "#fa520f",
+      "textHex": "#1f1f1f"
     },
     {
       "slug": "mixpanel",
       "title": "Mixpanel",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#1f2023",
       "backgroundHex": "#fafafa",
       "surfaceHex": "#ffffff",
-      "textHex": "#1f2023",
-      "accentHex": "#7856ff"
+      "primaryHex": "#1f2023",
+      "textHex": "#1f2023"
+    },
+    {
+      "slug": "moleskine",
+      "title": "Moleskine",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f3ecda",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#979182",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "moma",
+      "title": "Moma",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#000000",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "moncler",
+      "title": "Moncler",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f2f3f5",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#0b0d12",
+      "textHex": "#111827"
     },
     {
       "slug": "monday",
       "title": "Monday",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#6161ff",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f0f3ff",
-      "textHex": "#323338",
-      "accentHex": "#9450fd"
+      "primaryHex": "#6161ff",
+      "textHex": "#323338"
     },
     {
       "slug": "mongodb",
       "title": "Mongodb",
+      "category": "devtools",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#00ed64",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f9fbfa",
-      "textHex": "#001e2b",
-      "accentHex": "#7b3ff2"
+      "primaryHex": "#00ed64",
+      "textHex": "#001e2b"
+    },
+    {
+      "slug": "monocle",
+      "title": "Monocle",
+      "category": "editorial",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f2eee4",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#969289",
+      "textHex": "#151515"
+    },
+    {
+      "slug": "montblanc",
+      "title": "Montblanc",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0b0b0c",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#626263",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "monzo",
+      "title": "Monzo",
+      "category": "fintech",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#091723",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#eef1f5",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "moog",
+      "title": "Moog",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0f0e0d",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#696866",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "muji",
+      "title": "Muji",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ece7dc",
+      "surfaceHex": "#ece7dc",
+      "primaryHex": "#9e9c98",
+      "textHex": "#3a3936"
     },
     {
       "slug": "mydealz",
       "title": "Mydealz",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#30a83c",
       "backgroundHex": "#f3f5f7",
       "surfaceHex": "#defde4",
-      "textHex": "#000000",
-      "accentHex": "#30a83c"
+      "primaryHex": "#30a83c",
+      "textHex": "#000000"
+    },
+    {
+      "slug": "national-geographic",
+      "title": "National Geographic",
+      "category": "editorial",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#000000",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#646464",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "neon",
+      "title": "Neon",
+      "category": "devtools",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#000000",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#00e599",
+      "textHex": "#f4f5f5"
     },
     {
       "slug": "nerdwallet",
       "title": "Nerdwallet",
+      "category": "fintech",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#008254",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f7f7f7",
-      "textHex": "#000000",
-      "accentHex": "#ddfa88"
+      "primaryHex": "#008254",
+      "textHex": "#000000"
+    },
+    {
+      "slug": "nespresso",
+      "title": "Nespresso",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0d0b0a",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#686664",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "netflix",
+      "title": "Netflix",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#000000",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#666666",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "netlify",
       "title": "Netlify",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#01d4e5",
       "backgroundHex": "#f7f6f4",
       "surfaceHex": "#ffffff",
-      "textHex": "#131619",
-      "accentHex": "#10ddc4"
+      "primaryHex": "#01d4e5",
+      "textHex": "#131619"
+    },
+    {
+      "slug": "new-balance",
+      "title": "New Balance",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#e6e4df",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9f9f9c",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "new-yorker",
+      "title": "New Yorker",
+      "category": "editorial",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#231f20",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#dadada",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "nike",
       "title": "Nike",
+      "category": "consumer",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#111111",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#ffffff",
-      "textHex": "#111111",
-      "accentHex": "#ed1aa0"
+      "primaryHex": "#111111",
+      "textHex": "#111111"
+    },
+    {
+      "slug": "nikon",
+      "title": "Nikon",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0a0a0a",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#676767",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "nintendo-2001",
       "title": "Nintendo 2001",
+      "category": "automotive-hardware",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#e60012",
       "backgroundHex": "#7a8aba",
       "surfaceHex": "#9fbee7",
-      "textHex": "#21242e",
-      "accentHex": "#e60012"
+      "primaryHex": "#e60012",
+      "textHex": "#21242e"
+    },
+    {
+      "slug": "nomos",
+      "title": "Nomos",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f2f1ec",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a2a19f",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "nothing",
+      "title": "Nothing",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f4f4f4",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9a9a9a",
+      "textHex": "#111827"
     },
     {
       "slug": "notion",
       "title": "Notion",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#5645d4",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#ffe8d4",
-      "textHex": "#005bab",
-      "accentHex": "#0075de"
+      "primaryHex": "#5645d4",
+      "textHex": "#005bab"
     },
     {
       "slug": "nuxt",
       "title": "Nuxt",
+      "category": "devtools",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#00dc82",
       "backgroundHex": "#0a0a0a",
       "surfaceHex": "#0f0f0f",
-      "textHex": "#fb848e",
-      "accentHex": "#00dc82"
+      "primaryHex": "#00dc82",
+      "textHex": "#fb848e"
     },
     {
       "slug": "nvidia",
       "title": "Nvidia",
+      "category": "saas-workspace",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#76b900",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f7f7f7",
-      "textHex": "#000000",
-      "accentHex": "#0046a4"
+      "primaryHex": "#76b900",
+      "textHex": "#000000"
+    },
+    {
+      "slug": "nyt",
+      "title": "Nyt",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#121212",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#5a5a5a",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "nyt-games",
+      "title": "Nyt Games",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#e3e3e1",
+      "textHex": "#121213"
+    },
+    {
+      "slug": "oatly",
+      "title": "Oatly",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#fffef6",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#98c5d3",
+      "textHex": "#000000"
+    },
+    {
+      "slug": "obsidian",
+      "title": "Obsidian",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#6c31e3",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#a079ff",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "ollama",
       "title": "Ollama",
+      "category": "saas-workspace",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#000000",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#fafafa",
-      "textHex": "#000000",
-      "accentHex": "#000000"
+      "primaryHex": "#000000",
+      "textHex": "#000000"
+    },
+    {
+      "slug": "omega",
+      "title": "Omega",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#050c17",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#0e2744",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "on-running",
+      "title": "On Running",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9d9d9d",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "opal",
+      "title": "Opal",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#07070a",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#2a2140",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "openai",
       "title": "Openai",
+      "category": "ai",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#000000",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#ffffff",
-      "textHex": "#000000",
-      "accentHex": "#ffea8f"
+      "primaryHex": "#000000",
+      "textHex": "#000000"
     },
     {
       "slug": "opencode-ai",
       "title": "Opencode",
+      "category": "saas-workspace",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#201d1d",
       "backgroundHex": "#fdfcfc",
       "surfaceHex": "#f8f7f7",
-      "textHex": "#201d1d",
-      "accentHex": "#007aff"
+      "primaryHex": "#201d1d",
+      "textHex": "#201d1d"
     },
     {
       "slug": "oracle",
       "title": "Oracle",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#312d2a",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#fbf9f8",
-      "textHex": "#161513",
-      "accentHex": "#006b8f"
+      "primaryHex": "#312d2a",
+      "textHex": "#161513"
     },
     {
       "slug": "oura",
       "title": "Oura",
+      "category": "automotive-hardware",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#2a72de",
       "backgroundHex": "#f7f1e8",
       "surfaceHex": "#ffffff",
-      "textHex": "#000000",
-      "accentHex": "#2a72de"
+      "primaryHex": "#2a72de",
+      "textHex": "#000000"
+    },
+    {
+      "slug": "overcast",
+      "title": "Overcast",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#fafaf9",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#2563eb",
+      "textHex": "#111827"
     },
     {
       "slug": "palantir",
       "title": "Palantir",
+      "category": "saas-workspace",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#1e2124",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f7f7f7",
-      "textHex": "#1e2124",
-      "accentHex": "#2b5945"
+      "primaryHex": "#1e2124",
+      "textHex": "#1e2124"
+    },
+    {
+      "slug": "partiful",
+      "title": "Partiful",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#fdfdfb",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#111111",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "patagonia",
+      "title": "Patagonia",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f1ede4",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#fa4616",
+      "textHex": "#141414"
     },
     {
       "slug": "paypal",
       "title": "Paypal",
+      "category": "fintech",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#000000",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f0f2f9",
-      "textHex": "#000000",
-      "accentHex": "#000000"
+      "primaryHex": "#000000",
+      "textHex": "#000000"
+    },
+    {
+      "slug": "peak-design",
+      "title": "Peak Design",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#1a211e",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#606562",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "penguin-classics",
+      "title": "Penguin Classics",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f1eadb",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#e87722",
+      "textHex": "#1c1a17"
+    },
+    {
+      "slug": "pentagram",
+      "title": "Pentagram",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#1a1a1a",
+      "textHex": "#111827"
     },
     {
       "slug": "perplexity",
       "title": "Perplexity",
+      "category": "ai",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#252525",
       "backgroundHex": "#fbfbfb",
       "surfaceHex": "#ffffff",
-      "textHex": "#0b2833",
-      "accentHex": "#016a71"
+      "primaryHex": "#252525",
+      "textHex": "#0b2833"
+    },
+    {
+      "slug": "phaidon",
+      "title": "Phaidon",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f5f4f0",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#969591",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "phantom",
+      "title": "Phantom",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#1c1c1c",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#747474",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "pinterest",
       "title": "Pinterest",
+      "category": "consumer",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#e60023",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#fbfbf9",
-      "textHex": "#000000",
-      "accentHex": "#617bff"
+      "primaryHex": "#e60023",
+      "textHex": "#000000"
+    },
+    {
+      "slug": "pitch",
+      "title": "Pitch",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#5318eb",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#ffffff",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "pitchfork",
+      "title": "Pitchfork",
+      "category": "editorial",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9d9d9c",
+      "textHex": "#111827"
     },
     {
       "slug": "planetscale",
       "title": "Planetscale",
+      "category": "devtools",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#f35815",
       "backgroundHex": "#fafafa",
       "surfaceHex": "#ffffff",
-      "textHex": "#414141",
-      "accentHex": "#0b6ec5"
+      "primaryHex": "#f35815",
+      "textHex": "#414141"
+    },
+    {
+      "slug": "playdate",
+      "title": "Playdate",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffc72c",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#b1aea7",
+      "textHex": "#111827"
     },
     {
       "slug": "playstation",
       "title": "Playstation",
+      "category": "automotive-hardware",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#0070d1",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f3f3f3",
-      "textHex": "#0064b7",
-      "accentHex": "#0064b7"
+      "primaryHex": "#0070d1",
+      "textHex": "#0064b7"
+    },
+    {
+      "slug": "pocket-casts",
+      "title": "Pocket Casts",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#292b2e",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#f43e37",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "poizon",
+      "title": "Poizon",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0b0c0d",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#67686a",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "polaroid",
+      "title": "Polaroid",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ece9e3",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a3a29f",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "polestar",
+      "title": "Polestar",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0e0e0e",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#2a2a2a",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "poolsuite",
+      "title": "Poolsuite",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f4b3c2",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#e597ab",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "porsche",
+      "title": "Porsche",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#010205",
+      "surfaceHex": "#19191b",
+      "primaryHex": "#fafbff",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "posthog",
       "title": "Posthog",
+      "category": "devtools",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#f7a501",
       "backgroundHex": "#eeefe9",
       "surfaceHex": "#e5e7e0",
-      "textHex": "#23251d",
-      "accentHex": "#1d4ed8"
+      "primaryHex": "#f7a501",
+      "textHex": "#23251d"
+    },
+    {
+      "slug": "prada",
+      "title": "Prada",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#e8e8e6",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9e9e9d",
+      "textHex": "#111827"
     },
     {
       "slug": "prisma",
       "title": "Prisma",
+      "category": "devtools",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#000000",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f5f5f5",
-      "textHex": "#151515",
-      "accentHex": "#000000"
+      "primaryHex": "#000000",
+      "textHex": "#151515"
+    },
+    {
+      "slug": "procreate",
+      "title": "Procreate",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#1c1c1e",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#747476",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "quark",
+      "title": "Quark",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9f9fa1",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "rabbit",
+      "title": "Rabbit",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#14161a",
+      "surfaceHex": "#1e2228",
+      "primaryHex": "#e04a0a",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "railway",
+      "title": "Railway",
+      "category": "devtools",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#13111c",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#853bce",
+      "textHex": "#f7f7f8"
+    },
+    {
+      "slug": "ralph-lauren",
+      "title": "Ralph Lauren",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f3ede0",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a3a19c",
+      "textHex": "#111827"
     },
     {
       "slug": "ramp",
       "title": "Ramp",
+      "category": "fintech",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#e4f222",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f4f2f0",
-      "textHex": "#0c0a08",
-      "accentHex": "#e4f222"
+      "primaryHex": "#e4f222",
+      "textHex": "#0c0a08"
+    },
+    {
+      "slug": "rapha",
+      "title": "Rapha",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#111111",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6b6b6b",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "raycast",
       "title": "Raycast",
+      "category": "devtools",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#ffffff",
       "backgroundHex": "#07080a",
       "surfaceHex": "#0d0d0d",
-      "textHex": "#ffffff",
-      "accentHex": "#57c1ff"
+      "primaryHex": "#ffffff",
+      "textHex": "#ffffff"
+    },
+    {
+      "slug": "read-cv",
+      "title": "Read Cv",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#111111",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6f6f6f",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "readwise",
+      "title": "Readwise",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f5f1e8",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a5a4a1",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "remarkable",
+      "title": "Remarkable",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#eeede8",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a09f9d",
+      "textHex": "#111827"
     },
     {
       "slug": "renault",
       "title": "Renault",
+      "category": "saas-workspace",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#ffed00",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f7f7f7",
-      "textHex": "#000000",
-      "accentHex": "#0000ee"
+      "primaryHex": "#ffed00",
+      "textHex": "#000000"
     },
     {
       "slug": "replicate",
       "title": "Replicate",
+      "category": "ai",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#ea2804",
       "backgroundHex": "#f9f7f3",
       "surfaceHex": "#f3f0e8",
-      "textHex": "#202020",
-      "accentHex": "#ea2804"
+      "primaryHex": "#ea2804",
+      "textHex": "#202020"
     },
     {
       "slug": "replit",
       "title": "Replit",
+      "category": "saas-workspace",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#ff3c00",
       "backgroundHex": "#faf6f1",
       "surfaceHex": "#f6f5f4",
-      "textHex": "#18191b",
-      "accentHex": "#e83600"
+      "primaryHex": "#ff3c00",
+      "textHex": "#18191b"
     },
     {
       "slug": "resend",
       "title": "Resend",
+      "category": "devtools",
       "themeModes": [
         "dark",
         "light"
       ],
-      "primaryHex": "#fcfdff",
       "backgroundHex": "#000000",
       "surfaceHex": "#0a0a0c",
-      "textHex": "#fcfdff",
-      "accentHex": "#ff801f"
+      "primaryHex": "#fcfdff",
+      "textHex": "#fcfdff"
     },
     {
       "slug": "retool",
       "title": "Retool",
+      "category": "saas-workspace",
       "themeModes": [
         "dark",
         "light"
       ],
-      "primaryHex": "#e9ebdf",
       "backgroundHex": "#151515",
       "surfaceHex": "#242424",
-      "textHex": "#e9ebdf",
-      "accentHex": "#e9ebdf"
+      "primaryHex": "#e9ebdf",
+      "textHex": "#e9ebdf"
     },
     {
       "slug": "revolut",
       "title": "Revolut",
+      "category": "fintech",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#494fdf",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f4f4f4",
-      "textHex": "#191c1f",
-      "accentHex": "#00a87e"
+      "primaryHex": "#494fdf",
+      "textHex": "#191c1f"
+    },
+    {
+      "slug": "rimowa",
+      "title": "Rimowa",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#eeeff0",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9e9f9f",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "rive",
+      "title": "Rive",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#000000",
+      "surfaceHex": "#141414",
+      "primaryHex": "#9b5cff",
+      "textHex": "#ffffff"
+    },
+    {
+      "slug": "rivian",
+      "title": "Rivian",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#1f2d25",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6f7974",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "robinhood",
+      "title": "Robinhood",
+      "category": "fintech",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#000000",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#646466",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "roland",
+      "title": "Roland",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#1a1917",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#636261",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "runway",
+      "title": "Runway",
+      "category": "ai",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0c0c0c",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#676767",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "runwayml",
       "title": "Runwayml",
+      "category": "saas-workspace",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#e9ecf2",
       "backgroundHex": "#000000",
       "surfaceHex": "#030303",
-      "textHex": "#767d88",
-      "accentHex": "#e9ecf2"
+      "primaryHex": "#e9ecf2",
+      "textHex": "#767d88"
+    },
+    {
+      "slug": "salomon",
+      "title": "Salomon",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0e0f10",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6a6b6c",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "sanity",
       "title": "Sanity",
+      "category": "devtools",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#f36458",
       "backgroundHex": "#0b0b0b",
       "surfaceHex": "#212121",
-      "textHex": "#f8fafc",
-      "accentHex": "#f36458"
+      "primaryHex": "#f36458",
+      "textHex": "#f8fafc"
     },
     {
       "slug": "sap",
       "title": "Sap",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#0057d2",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#ffffff",
-      "textHex": "#000000",
-      "accentHex": "#0057d2"
+      "primaryHex": "#0057d2",
+      "textHex": "#000000"
+    },
+    {
+      "slug": "saturnbird",
+      "title": "Saturnbird",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#efede8",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a1a09e",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "screen-studio",
+      "title": "Screen Studio",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0b0a10",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#7c5cff",
+      "textHex": "#f4f3f8"
+    },
+    {
+      "slug": "sennheiser",
+      "title": "Sennheiser",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0b0c0d",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#66686a",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "sentry",
       "title": "Sentry",
+      "category": "devtools",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#c2ef4e",
       "backgroundHex": "#1f1633",
       "surfaceHex": "#1f1633",
-      "textHex": "#bdb8c0",
-      "accentHex": "#fa7faa"
+      "primaryHex": "#c2ef4e",
+      "textHex": "#bdb8c0"
+    },
+    {
+      "slug": "shiseido",
+      "title": "Shiseido",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#faf8f4",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#1c1a19",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "shop",
+      "title": "Shop",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f4f3ef",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#1b1814",
+      "textHex": "#111827"
     },
     {
       "slug": "shopify",
       "title": "Shopify",
+      "category": "consumer",
       "themeModes": [
         "dark",
         "light"
       ],
-      "primaryHex": "#fbfbf5",
       "backgroundHex": "#000000",
       "surfaceHex": "#1e2c31",
-      "textHex": "#ffffff",
-      "accentHex": "#9dabad"
+      "primaryHex": "#fbfbf5",
+      "textHex": "#ffffff"
+    },
+    {
+      "slug": "signal",
+      "title": "Signal",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#2c6bed",
+      "textHex": "#1b1b1b"
     },
     {
       "slug": "sketch",
       "title": "Sketch",
+      "category": "saas-workspace",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#151515",
       "backgroundHex": "#f5f5f5",
       "surfaceHex": "#fafafa",
-      "textHex": "#212123",
-      "accentHex": "#151515"
+      "primaryHex": "#151515",
+      "textHex": "#212123"
     },
     {
       "slug": "slack",
       "title": "Slack",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#4a154b",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#ffffff",
-      "textHex": "#1d1d1d",
-      "accentHex": "#1264a3"
+      "primaryHex": "#4a154b",
+      "textHex": "#1d1d1d"
+    },
+    {
+      "slug": "snow-peak",
+      "title": "Snow Peak",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f2f0ea",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#66655f",
+      "textHex": "#1a1a18"
     },
     {
       "slug": "snowflake",
       "title": "Snowflake",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#249edc",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#fbfbfb",
-      "textHex": "#000000",
-      "accentHex": "#249edc"
+      "primaryHex": "#249edc",
+      "textHex": "#000000"
+    },
+    {
+      "slug": "soho-house",
+      "title": "Soho House",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#12241d",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#1e3a2f",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "sonos",
+      "title": "Sonos",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0b0b0a",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#666666",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "sony",
+      "title": "Sony",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0a0a0b",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#666667",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "spacex",
       "title": "Spacex",
+      "category": "saas-workspace",
       "themeModes": [
         "dark",
         "light"
       ],
-      "primaryHex": "#f0f0fa",
       "backgroundHex": "#000000",
       "surfaceHex": "#000000",
-      "textHex": "#ffffff",
-      "accentHex": "#0000ee"
+      "primaryHex": "#f0f0fa",
+      "textHex": "#ffffff"
+    },
+    {
+      "slug": "specialized",
+      "title": "Specialized",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0a0a0b",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#e3211b",
+      "textHex": "#f4f4f2"
+    },
+    {
+      "slug": "spline",
+      "title": "Spline",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0e0e10",
+      "surfaceHex": "#1e1e23",
+      "primaryHex": "#6c6c6c",
+      "textHex": "#ffffff"
     },
     {
       "slug": "spotify",
       "title": "Spotify",
+      "category": "consumer",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#1ed760",
       "backgroundHex": "#121212",
       "surfaceHex": "#252525",
-      "textHex": "#ffffff",
-      "accentHex": "#1ed760"
+      "primaryHex": "#1ed760",
+      "textHex": "#ffffff"
     },
     {
       "slug": "squareup",
       "title": "Squareup",
+      "category": "consumer",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#006aff",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#ffffff",
-      "textHex": "#1a1a1a",
-      "accentHex": "#c14f70"
+      "primaryHex": "#006aff",
+      "textHex": "#1a1a1a"
     },
     {
       "slug": "starbucks",
       "title": "Starbucks",
+      "category": "consumer",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#00754a",
       "backgroundHex": "#f2f0eb",
       "surfaceHex": "#f2f0eb",
-      "textHex": "#33433d",
-      "accentHex": "#00754a"
+      "primaryHex": "#00754a",
+      "textHex": "#33433d"
+    },
+    {
+      "slug": "stone-island",
+      "title": "Stone Island",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#20241a",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6a6c67",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "storybook",
       "title": "Storybook",
+      "category": "devtools",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#029cfd",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f8fafc",
-      "textHex": "#0d64ca",
-      "accentHex": "#0d64ca"
+      "primaryHex": "#029cfd",
+      "textHex": "#0d64ca"
+    },
+    {
+      "slug": "strava",
+      "title": "Strava",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#14161a",
+      "surfaceHex": "#1e2228",
+      "primaryHex": "#f2f2f5",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "stripe",
       "title": "Stripe",
+      "category": "fintech",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#533afd",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f6f9fc",
-      "textHex": "#0d253d",
-      "accentHex": "#b9b9f9"
+      "primaryHex": "#533afd",
+      "textHex": "#0d253d"
+    },
+    {
+      "slug": "stripe-press",
+      "title": "Stripe Press",
+      "category": "fintech",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#e8e7e0",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#191715",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "stump",
+      "title": "Stump",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#fafaf9",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#2563eb",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "stussy",
+      "title": "Stussy",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f1eee7",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a2a19d",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "substack",
+      "title": "Substack",
+      "category": "editorial",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#14161a",
+      "surfaceHex": "#1e2228",
+      "primaryHex": "#ffffff",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "suno",
       "title": "Suno",
+      "category": "ai",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#f7f4ef",
       "backgroundHex": "#101012",
       "surfaceHex": "#000000",
-      "textHex": "#fd429c",
-      "accentHex": "#fd429c"
+      "primaryHex": "#f7f4ef",
+      "textHex": "#fd429c"
     },
     {
       "slug": "supabase",
       "title": "Supabase",
+      "category": "devtools",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#3ecf8e",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#fafafa",
-      "textHex": "#171717",
-      "accentHex": "#6b01c2"
+      "primaryHex": "#3ecf8e",
+      "textHex": "#171717"
     },
     {
       "slug": "superhuman",
       "title": "Superhuman",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#1b1938",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#fafaf8",
-      "textHex": "#292827",
-      "accentHex": "#1b1938"
+      "primaryHex": "#1b1938",
+      "textHex": "#292827"
+    },
+    {
+      "slug": "supreme",
+      "title": "Supreme",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9e9e9e",
+      "textHex": "#111827"
     },
     {
       "slug": "svelte",
       "title": "Svelte",
+      "category": "devtools",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#d43008",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#fdfdfd",
-      "textHex": "#262626",
-      "accentHex": "#d43008"
+      "primaryHex": "#d43008",
+      "textHex": "#262626"
+    },
+    {
+      "slug": "swatch",
+      "title": "Swatch",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9d9d9a",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "swiss-air",
+      "title": "Swiss Air",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9d9d9d",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "tailscale",
+      "title": "Tailscale",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f9f7f6",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#2e2d2d",
+      "textHex": "#111827"
     },
     {
       "slug": "tailwindcss",
       "title": "Tailwindcss",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#000000",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#fafafa",
-      "textHex": "#030712",
-      "accentHex": "#000000"
+      "primaryHex": "#000000",
+      "textHex": "#030712"
+    },
+    {
+      "slug": "taschen",
+      "title": "Taschen",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f3eee4",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#151413",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "tate",
+      "title": "Tate",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9c9b98",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "teenage-engineering",
+      "title": "Teenage Engineering",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#0071bb",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#006837",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "tekla",
+      "title": "Tekla",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#181818",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#ffffff",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "telegram",
+      "title": "Telegram",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#3390ec",
+      "textHex": "#000000"
     },
     {
       "slug": "tesla",
       "title": "Tesla",
+      "category": "automotive-hardware",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#3e6ae1",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#ffffff",
-      "textHex": "#171a20",
-      "accentHex": "#3e6ae1"
+      "primaryHex": "#3e6ae1",
+      "textHex": "#171a20"
+    },
+    {
+      "slug": "the-north-face",
+      "title": "The North Face",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#121212",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6c6c6b",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "the-ordinary",
+      "title": "The Ordinary",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9a9a99",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "the-verge",
+      "title": "The Verge",
+      "category": "editorial",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#131313",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6c6c6c",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "theverge",
       "title": "Theverge",
+      "category": "editorial",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#3cffd0",
       "backgroundHex": "#131313",
       "surfaceHex": "#2d2d2d",
-      "textHex": "#ffffff",
-      "accentHex": "#3860be"
+      "primaryHex": "#3cffd0",
+      "textHex": "#ffffff"
+    },
+    {
+      "slug": "things-3",
+      "title": "Things 3",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9d9d9f",
+      "textHex": "#26292e"
     },
     {
       "slug": "threads",
       "title": "Threads",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#000000",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f5f5f5",
-      "textHex": "#002a06",
-      "accentHex": "#0095f6"
+      "primaryHex": "#000000",
+      "textHex": "#002a06"
+    },
+    {
+      "slug": "to-summer",
+      "title": "To Summer",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f2eee6",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a2a19d",
+      "textHex": "#111827"
     },
     {
       "slug": "todoist",
       "title": "Todoist",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#e34432",
       "backgroundHex": "#fefdfc",
       "surfaceHex": "#ffffff",
-      "textHex": "#0f66ae",
-      "accentHex": "#0f66ae"
+      "primaryHex": "#e34432",
+      "textHex": "#0f66ae"
     },
     {
       "slug": "together-ai",
       "title": "Together",
+      "category": "devtools",
       "themeModes": [
         "light",
         "dark"
       ],
-      "primaryHex": "#000000",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#ffffff",
-      "textHex": "#000000",
-      "accentHex": "#fc4c02"
+      "primaryHex": "#000000",
+      "textHex": "#000000"
+    },
+    {
+      "slug": "travelers-company",
+      "title": "Travelers Company",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f1eadb",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#ddd1b9",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "twg-tea",
+      "title": "Twg Tea",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#fafaf9",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#16110a",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "twitch",
+      "title": "Twitch",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#14161a",
+      "surfaceHex": "#1e2228",
+      "primaryHex": "#60a5fa",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "uber",
       "title": "Uber",
+      "category": "consumer",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#000000",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#efefef",
-      "textHex": "#000000",
-      "accentHex": "#0000ee"
+      "primaryHex": "#000000",
+      "textHex": "#000000"
+    },
+    {
+      "slug": "uniqlo",
+      "title": "Uniqlo",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f4f4f4",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#dadada",
+      "textHex": "#111827"
     },
     {
       "slug": "v0",
       "title": "V0",
+      "category": "ai",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#171717",
       "backgroundHex": "#fafafa",
       "surfaceHex": "#ffffff",
-      "textHex": "#171717",
-      "accentHex": "#171717"
+      "primaryHex": "#171717",
+      "textHex": "#171717"
+    },
+    {
+      "slug": "valve-steam",
+      "title": "Valve Steam",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#171a21",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6a737d",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "vanmoof",
+      "title": "Vanmoof",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#17181a",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6f7071",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "vans",
+      "title": "Vans",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f2efe7",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#111111",
+      "textHex": "#111827"
     },
     {
       "slug": "vercel",
       "title": "Vercel",
+      "category": "devtools",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#171717",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#fafafa",
-      "textHex": "#171717",
-      "accentHex": "#0070f3"
+      "primaryHex": "#171717",
+      "textHex": "#171717"
+    },
+    {
+      "slug": "verve",
+      "title": "Verve",
+      "category": "consumer",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f5eee2",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a5a39e",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "vespa",
+      "title": "Vespa",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#8c5a3a",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#ffffff",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "victorinox",
+      "title": "Victorinox",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f4f3f0",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#161616",
+      "textHex": "#111827"
     },
     {
       "slug": "vite",
       "title": "Vite",
+      "category": "devtools",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#6b1eb9",
       "backgroundHex": "#16171d",
       "surfaceHex": "#14121a",
-      "textHex": "#ffffff",
-      "accentHex": "#6b1eb9"
+      "primaryHex": "#6b1eb9",
+      "textHex": "#ffffff"
+    },
+    {
+      "slug": "vitra",
+      "title": "Vitra",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#fbfaf7",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9a9895",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "vitsoe",
+      "title": "Vitsoe",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f3f1eb",
+      "surfaceHex": "#faf9f5",
+      "primaryHex": "#979590",
+      "textHex": "#1b1b19"
     },
     {
       "slug": "vodafone",
       "title": "Vodafone",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#e60000",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f2f2f2",
-      "textHex": "#25282b",
-      "accentHex": "#e60000"
+      "primaryHex": "#e60000",
+      "textHex": "#25282b"
+    },
+    {
+      "slug": "vogue",
+      "title": "Vogue",
+      "category": "editorial",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ffffff",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#9e9d9a",
+      "textHex": "#111827"
     },
     {
       "slug": "voltagent",
       "title": "Voltagent",
+      "category": "devtools",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#00d992",
       "backgroundHex": "#101010",
       "surfaceHex": "#1a1a1a",
-      "textHex": "#bdbdbd",
-      "accentHex": "#00d992"
+      "primaryHex": "#00d992",
+      "textHex": "#bdbdbd"
+    },
+    {
+      "slug": "volvo",
+      "title": "Volvo",
+      "category": "automotive-hardware",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#2a609d",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#ffffff",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "vsco",
+      "title": "Vsco",
+      "category": "consumer",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#111213",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6a6b6c",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "wallpaper",
+      "title": "Wallpaper",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f4f3ef",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#979692",
+      "textHex": "#111827"
     },
     {
       "slug": "warp",
       "title": "Warp",
+      "category": "devtools",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#f7f5f0",
       "backgroundHex": "#2b2622",
       "surfaceHex": "#383330",
-      "textHex": "#c9c0ad",
-      "accentHex": "#f7f5f0"
+      "primaryHex": "#f7f5f0",
+      "textHex": "#c9c0ad"
     },
     {
       "slug": "webflow",
       "title": "Webflow",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#080808",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#ffffff",
-      "textHex": "#080808",
-      "accentHex": "#7a3dff"
+      "primaryHex": "#080808",
+      "textHex": "#080808"
+    },
+    {
+      "slug": "wechat",
+      "title": "Wechat",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#ededed",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#a0a0a0",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "wimbledon",
+      "title": "Wimbledon",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f6f4ec",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#0e3b26",
+      "textHex": "#111827"
     },
     {
       "slug": "wired",
       "title": "Wired",
+      "category": "editorial",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#000000",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#f5f5f5",
-      "textHex": "#000000",
-      "accentHex": "#057dbc"
+      "primaryHex": "#000000",
+      "textHex": "#000000"
     },
     {
       "slug": "wise",
       "title": "Wise",
+      "category": "fintech",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#9fe870",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#e8ebe6",
-      "textHex": "#0e0f0c",
-      "accentHex": "#ffc091"
+      "primaryHex": "#9fe870",
+      "textHex": "#0e0f0c"
     },
     {
       "slug": "x-ai",
       "title": "XAI Inspired",
+      "category": "saas-workspace",
       "themeModes": [
         "dark"
       ],
-      "primaryHex": "#ffffff",
       "backgroundHex": "#0a0a0a",
       "surfaceHex": "#1a1c20",
-      "textHex": "#dadbdf",
-      "accentHex": "#fafaf7"
+      "primaryHex": "#ffffff",
+      "textHex": "#dadbdf"
+    },
+    {
+      "slug": "xiaohongshu",
+      "title": "Xiaohongshu",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#14161a",
+      "surfaceHex": "#1e2228",
+      "primaryHex": "#60a5fa",
+      "textHex": "#f3f4f6"
+    },
+    {
+      "slug": "xiaoyuzhou",
+      "title": "Xiaoyuzhou",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f4f7fa",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#16222d",
+      "textHex": "#111827"
+    },
+    {
+      "slug": "yeti",
+      "title": "Yeti",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#172131",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#6e7682",
+      "textHex": "#f3f4f6"
     },
     {
       "slug": "ysl",
       "title": "Ysl",
+      "category": "consumer",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#000000",
       "backgroundHex": "#ffffff",
       "surfaceHex": "#ffffff",
-      "textHex": "#000000",
-      "accentHex": "#999999"
+      "primaryHex": "#000000",
+      "textHex": "#000000"
     },
     {
       "slug": "zapier",
       "title": "Zapier",
+      "category": "saas-workspace",
       "themeModes": [
         "light"
       ],
-      "primaryHex": "#ff4f00",
       "backgroundHex": "#fffefb",
       "surfaceHex": "#f8f4f0",
-      "textHex": "#201515",
-      "accentHex": "#ff4f00"
+      "primaryHex": "#ff4f00",
+      "textHex": "#201515"
+    },
+    {
+      "slug": "zed",
+      "title": "Zed",
+      "category": "saas-workspace",
+      "themeModes": [
+        "dark"
+      ],
+      "backgroundHex": "#282c33",
+      "surfaceHex": "#1c1f24",
+      "primaryHex": "#777b81",
+      "textHex": "#dce0e5"
+    },
+    {
+      "slug": "zeiss",
+      "title": "Zeiss",
+      "category": "saas-workspace",
+      "themeModes": [
+        "light"
+      ],
+      "backgroundHex": "#f4f6f9",
+      "surfaceHex": "#ffffff",
+      "primaryHex": "#141a22",
+      "textHex": "#111827"
     }
   ],
   "components": [

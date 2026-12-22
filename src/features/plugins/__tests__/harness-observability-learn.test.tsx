@@ -222,8 +222,9 @@ describe("Story 16.3 Deep Harness Observability & Active /learn Frontend", () =>
       />
     );
 
-    const textarea = screen.getByTestId("chat-composer-textarea") as HTMLTextAreaElement;
-    fireEvent.change(textarea, { target: { value: "/learn Always keep primary CTA contrast >= 4.5:1" } });
+    const textarea = screen.getByTestId("chat-composer-textarea") as HTMLDivElement;
+    textarea.textContent = "/learn Always keep primary CTA contrast >= 4.5:1";
+    fireEvent.input(textarea);
     fireEvent.click(screen.getByTestId("chat-composer-send-btn"));
 
     await waitFor(() =>
@@ -470,8 +471,9 @@ describe("Story 16.3 Deep Harness Observability & Active /learn Frontend", () =>
         width={340}
       />
     );
-    const textarea = screen.getByTestId("chat-composer-textarea") as HTMLTextAreaElement;
-    fireEvent.change(textarea, { target: { value: "/learn Never fabricate default-project" } });
+    const textarea = screen.getByTestId("chat-composer-textarea") as HTMLDivElement;
+    textarea.textContent = "/learn Never fabricate default-project";
+    fireEvent.input(textarea);
     fireEvent.click(screen.getByTestId("chat-composer-send-btn"));
 
     await waitFor(() => expect(screen.getByTestId("chat-learn-toast")).toBeTruthy());

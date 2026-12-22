@@ -875,6 +875,69 @@ pub(crate) fn record_harness_usage_events_nonblocking(
     record_harness_usage_events_v2_nonblocking(pool, events, session_diag, None);
 }
 
+const RE_REQUEST_LOOKBACK_MS: i64 = 1_800_000;
+
+/// Loads `(entity_kind, entity_id)` skills/lessons from the immediately preceding turn
+/// (within 30 min in the same tenant/project/session) that remained unused or errored.
+pub(crate) fn load_prev_turn_unapplied_entities(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    project_id: &str,
+    session_id: &str,
+    now_ms: i64,
+) -> BTreeSet<(String, String)> {
+    let min_ms = now_ms.saturating_sub(RE_REQUEST_LOOKBACK_MS);
+    let prev_ts: Option<i64> = conn
+        .query_row(
+            "SELECT MAX(created_at) FROM harness_plugin_usage_events
+             WHERE tenant_id = ?1 AND project_id = ?2 AND session_id = ?3
+               AND created_at < ?4 AND created_at >= ?5
+               AND entity_kind IN ('skill', 'lesson')",
+            params![tenant_id, project_id, session_id, now_ms, min_ms],
+            |r| r.get(0),
+        )
+        .ok()
+        .flatten();
+    let Some(target_ts) = prev_ts else {
+        return BTreeSet::new();
+    };
+    let mut set = BTreeSet::new();
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT entity_kind, entity_id FROM harness_plugin_usage_events
+         WHERE tenant_id = ?1 AND project_id = ?2 AND session_id = ?3
+           AND created_at = ?4
+           AND entity_kind IN ('skill', 'lesson')
+           AND jit_hit_kind IN ('injected_unused', 'groping_error')",
+    ) {
+        if let Ok(rows) = stmt
+            .query_map(params![tenant_id, project_id, session_id, target_ts], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+        {
+            for row in rows.flatten() {
+                set.insert(row);
+            }
+        }
+    }
+    set
+}
+
+/// Promotes a consecutive-turn unused skill/lesson re-injection to `"re_requested"`.
+pub(crate) fn resolve_effective_jit_hit_kind(
+    raw_hit_kind: &str,
+    entity_kind: &str,
+    entity_id: &str,
+    prev_unapplied: &BTreeSet<(String, String)>,
+) -> String {
+    if raw_hit_kind == "injected_unused"
+        && matches!(entity_kind, "skill" | "lesson")
+        && prev_unapplied.contains(&(entity_kind.to_string(), entity_id.to_string()))
+    {
+        return "re_requested".to_string();
+    }
+    raw_hit_kind.to_string()
+}
+
 /// Truthful v2 harness telemetry writer (`telemetry_schema_version = 2`):
 /// only `telemetry_source = 'provider_actual'` contributes to `provider_*` token accumulators
 /// and cumulative `cache_hit_ratio_bp`, preventing unmeasured CLI zeros from polluting cache KPIs.
@@ -937,12 +1000,32 @@ pub fn record_harness_usage_events_v2_nonblocking(
     };
     let now_ms = Utc::now().timestamp_millis();
     if actor.try_enqueue_immediate(move |tx| {
+        let mut prev_cache: BTreeMap<(String, String, String), BTreeSet<(String, String)>> =
+            BTreeMap::new();
         for ev in events {
             let pid = if ev.project_id.trim().is_empty() {
                 "__global__".to_string()
             } else {
                 ev.project_id.trim().to_string()
             };
+            let scope_key = (ev.tenant_id.clone(), pid.clone(), ev.session_id.clone());
+            let prev_unapplied = prev_cache
+                .entry(scope_key)
+                .or_insert_with(|| {
+                    load_prev_turn_unapplied_entities(
+                        tx,
+                        &ev.tenant_id,
+                        &pid,
+                        &ev.session_id,
+                        now_ms,
+                    )
+                });
+            let effective_hit_kind = resolve_effective_jit_hit_kind(
+                &ev.jit_hit_kind,
+                &ev.entity_kind,
+                &ev.entity_id,
+                prev_unapplied,
+            );
             let id = Uuid::new_v4().to_string();
             tx.execute(
                 "INSERT INTO harness_plugin_usage_events (
@@ -959,7 +1042,7 @@ pub fn record_harness_usage_events_v2_nonblocking(
                     ev.entity_kind,
                     ev.entity_id,
                     ev.visibility_bucket,
-                    ev.jit_hit_kind,
+                    effective_hit_kind,
                     ev.applied_to_output,
                     ev.tokens_in.max(0),
                     ev.tokens_out.max(0),
@@ -1098,11 +1181,18 @@ pub struct HarnessMetricsQuery {
 #[serde(rename_all = "camelCase")]
 pub struct HarnessMetricsSummaryDto {
     pub total_events: usize,
+    /// Distinct `(session_id, created_at)` proxy turns (zero-DDL; legacy usage events lack `turn_id`).
+    pub turn_count: usize,
     pub first_try_hit_rate: f64,
+    /// Share of proxy turns with a `first_try_hit` and no `groping_error`.
+    pub turn_first_try_hit_rate: f64,
     pub re_request_rate: f64,
     pub groping_count: usize,
     pub primary_goal_drift_rate: f64,
+    pub schema_v2_drift_rate: Option<f64>,
+    pub schema_v2_turns: i64,
     pub cache_hit_ratio: f64,
+    pub cache_hit_measured: bool,
     pub stateless_probe_count: usize,
     pub tokens_in: i64,
     pub tokens_out: i64,
@@ -1128,11 +1218,24 @@ pub struct HarnessMetricsBreakdownRowDto {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProviderCacheBreakdownDto {
+    pub provider_kind: String,
+    pub telemetry_source: String,
+    pub turns: i64,
+    pub measured: bool,
+    pub cache_hit_ratio: Option<f64>,
+    pub provider_input_tokens: i64,
+    pub provider_cache_read_tokens: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HarnessMetricsDataDto {
     pub scope: String,
     pub project_id: Option<String>,
     pub summary: HarnessMetricsSummaryDto,
     pub breakdown: Vec<HarnessMetricsBreakdownRowDto>,
+    pub cache_by_provider: Vec<ProviderCacheBreakdownDto>,
 }
 
 fn round_4(v: f64) -> f64 {
@@ -1186,60 +1289,63 @@ fn query_harness_metrics_db(
         }
     }
 
-    type UsageEventRow = (String, String, String, String, i64, i64, i64, i64, i64);
+    type UsageEventRow = (
+        String,
+        i64,
+        String,
+        String,
+        String,
+        String,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+    );
+    let map_usage_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<UsageEventRow> {
+        Ok((
+            r.get(0)?,
+            r.get(1)?,
+            r.get(2)?,
+            r.get(3)?,
+            r.get(4)?,
+            r.get(5)?,
+            r.get(6)?,
+            r.get(7)?,
+            r.get(8)?,
+            r.get(9)?,
+            r.get(10)?,
+        ))
+    };
     let rows: Vec<UsageEventRow> = if let Some(pid) = project_id.filter(|_| scope == "project") {
         let mut stmt = conn
             .prepare(
-                "SELECT entity_kind, entity_id, visibility_bucket, jit_hit_kind,
+                "SELECT session_id, created_at, entity_kind, entity_id, visibility_bucket, jit_hit_kind,
                         applied_to_output, tokens_in, tokens_out, cached_tokens, latency_ms
                  FROM harness_plugin_usage_events
                  WHERE tenant_id = ?1 AND project_id = ?2",
             )
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
-        let collected: Vec<UsageEventRow> = stmt
-            .query_map(params![tenant_id, pid], |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                    r.get(6)?,
-                    r.get(7)?,
-                    r.get(8)?,
-                ))
-            })
+        let collected = stmt
+            .query_map(params![tenant_id, pid], map_usage_row)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?
-            .flatten()
-            .collect();
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
         collected
     } else {
         let mut stmt = conn
             .prepare(
-                "SELECT entity_kind, entity_id, visibility_bucket, jit_hit_kind,
+                "SELECT session_id, created_at, entity_kind, entity_id, visibility_bucket, jit_hit_kind,
                         applied_to_output, tokens_in, tokens_out, cached_tokens, latency_ms
                  FROM harness_plugin_usage_events
                  WHERE tenant_id = ?1",
             )
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
-        let collected: Vec<UsageEventRow> = stmt
-            .query_map(params![tenant_id], |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                    r.get(6)?,
-                    r.get(7)?,
-                    r.get(8)?,
-                ))
-            })
+        let collected = stmt
+            .query_map(params![tenant_id], map_usage_row)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?
-            .flatten()
-            .collect();
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
         collected
     };
 
@@ -1254,20 +1360,36 @@ fn query_harness_metrics_db(
         latency_sum: i64,
     }
 
+    #[derive(Default)]
+    struct TurnAgg {
+        max_latency_ms: i64,
+        max_tokens_in: i64,
+        max_tokens_out: i64,
+        max_cached_tokens: i64,
+        has_first_try_hit: bool,
+        has_groping_error: bool,
+    }
+
     let mut groups: BTreeMap<(String, String), GroupAgg> = BTreeMap::new();
-    let mut latencies = Vec::with_capacity(rows.len());
+    // Best-effort turn proxy using (session_id, created_at) because legacy
+    // harness_plugin_usage_events has no turn_id column (zero-DDL invariant).
+    let mut turns: BTreeMap<(String, i64), TurnAgg> = BTreeMap::new();
     let mut total_first_try = 0usize;
     let mut total_re_requests = 0usize;
-    let mut total_groping_events = 0usize;
-    let mut tokens_in_sum = 0i64;
-    let mut tokens_out_sum = 0i64;
-    let mut cached_tokens_sum = 0i64;
 
-    for (kind, id, vis, jit_kind, applied, t_in, t_out, t_cached, lat) in &rows {
-        latencies.push((*lat).max(0));
-        tokens_in_sum += (*t_in).max(0);
-        tokens_out_sum += (*t_out).max(0);
-        cached_tokens_sum += (*t_cached).max(0);
+    for (sess_id, created_at, kind, id, vis, jit_kind, applied, t_in, t_out, t_cached, lat) in &rows
+    {
+        let clamped_lat = (*lat).max(0);
+        let turn_entry = turns.entry((sess_id.clone(), *created_at)).or_default();
+        turn_entry.max_latency_ms = turn_entry.max_latency_ms.max(clamped_lat);
+        turn_entry.max_tokens_in = turn_entry.max_tokens_in.max((*t_in).max(0));
+        turn_entry.max_tokens_out = turn_entry.max_tokens_out.max((*t_out).max(0));
+        turn_entry.max_cached_tokens = turn_entry.max_cached_tokens.max((*t_cached).max(0));
+        if jit_kind == "first_try_hit" {
+            turn_entry.has_first_try_hit = true;
+        } else if jit_kind == "groping_error" {
+            turn_entry.has_groping_error = true;
+        }
 
         let entry = groups
             .entry((kind.clone(), id.clone()))
@@ -1276,7 +1398,7 @@ fn query_harness_metrics_db(
                 ..Default::default()
             });
         entry.usage_count += 1;
-        entry.latency_sum += (*lat).max(0);
+        entry.latency_sum += clamped_lat;
         if *applied > 0 {
             entry.applied_count += (*applied) as usize;
         }
@@ -1290,54 +1412,85 @@ fn query_harness_metrics_db(
                 entry.re_requests += 1;
             }
             "groping_error" => {
-                total_groping_events += 1;
                 entry.groping_errors += 1;
             }
             _ => {}
         }
     }
+    let turn_count = turns.len();
+    let tokens_in_sum: i64 = turns.values().map(|t| t.max_tokens_in).sum();
+    let tokens_out_sum: i64 = turns.values().map(|t| t.max_tokens_out).sum();
+    let cached_tokens_sum: i64 = turns.values().map(|t| t.max_cached_tokens).sum();
+    let deduped_groping_turns = turns.values().filter(|t| t.has_groping_error).count();
+    let turn_hit_count = turns
+        .values()
+        .filter(|t| t.has_first_try_hit && !t.has_groping_error)
+        .count();
+    let mut latencies: Vec<i64> = turns.values().map(|t| t.max_latency_ms).collect();
     latencies.sort_unstable();
 
+    type DiagRollupTuple = (i64, i64, i64, i64, i64, f64, i64, i64, i64, i64);
+    let diag_mapper = |r: &rusqlite::Row<'_>| -> rusqlite::Result<DiagRollupTuple> {
+        Ok((
+            r.get(0)?,
+            r.get(1)?,
+            r.get(2)?,
+            r.get(3)?,
+            r.get(4)?,
+            r.get(5)?,
+            r.get(6)?,
+            r.get(7)?,
+            r.get(8)?,
+            r.get(9)?,
+        ))
+    };
     let (
         total_turns,
         drift_turns,
         diag_groping,
         stateless_probes,
+        actual_rows_count,
         avg_cache_bp,
         actual_in_sum,
         actual_cache_read_sum,
-    ): (i64, i64, i64, i64, f64, i64, i64) = if let Some(pid) =
-        project_id.filter(|_| scope == "project")
-    {
+        v2_turns,
+        v2_drift_turns,
+    ): DiagRollupTuple = if let Some(pid) = project_id.filter(|_| scope == "project") {
         conn.query_row(
             "SELECT COALESCE(SUM(total_turns), 0),
                     COALESCE(SUM(drift_turns), 0),
                     COALESCE(SUM(groping_count), 0),
                     COALESCE(SUM(is_stateless_cli_probe), 0),
+                    COALESCE(SUM(CASE WHEN telemetry_source = 'provider_actual' THEN 1 ELSE 0 END), 0),
                     COALESCE(AVG(CASE WHEN telemetry_source = 'provider_actual' THEN cache_hit_ratio_bp END), 0.0),
                     COALESCE(SUM(CASE WHEN telemetry_source = 'provider_actual' THEN provider_input_tokens ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN telemetry_source = 'provider_actual' THEN provider_cache_read_tokens ELSE 0 END), 0)
+                    COALESCE(SUM(CASE WHEN telemetry_source = 'provider_actual' THEN provider_cache_read_tokens ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN telemetry_schema_version >= 2 THEN total_turns ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN telemetry_schema_version >= 2 THEN drift_turns ELSE 0 END), 0)
              FROM harness_session_diagnostics
              WHERE tenant_id = ?1 AND project_id = ?2",
             params![tenant_id, pid],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+            diag_mapper,
         )
-        .unwrap_or((0, 0, 0, 0, 0.0, 0, 0))
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?
     } else {
         conn.query_row(
             "SELECT COALESCE(SUM(total_turns), 0),
                     COALESCE(SUM(drift_turns), 0),
                     COALESCE(SUM(groping_count), 0),
                     COALESCE(SUM(is_stateless_cli_probe), 0),
+                    COALESCE(SUM(CASE WHEN telemetry_source = 'provider_actual' THEN 1 ELSE 0 END), 0),
                     COALESCE(AVG(CASE WHEN telemetry_source = 'provider_actual' THEN cache_hit_ratio_bp END), 0.0),
                     COALESCE(SUM(CASE WHEN telemetry_source = 'provider_actual' THEN provider_input_tokens ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN telemetry_source = 'provider_actual' THEN provider_cache_read_tokens ELSE 0 END), 0)
+                    COALESCE(SUM(CASE WHEN telemetry_source = 'provider_actual' THEN provider_cache_read_tokens ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN telemetry_schema_version >= 2 THEN total_turns ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN telemetry_schema_version >= 2 THEN drift_turns ELSE 0 END), 0)
              FROM harness_session_diagnostics
              WHERE tenant_id = ?1",
             params![tenant_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+            diag_mapper,
         )
-        .unwrap_or((0, 0, 0, 0, 0.0, 0, 0))
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?
     };
 
     let total_events = rows.len();
@@ -1347,21 +1500,36 @@ fn query_harness_metrics_db(
     } else {
         round_4(total_first_try as f64 / denom)
     };
+    let turn_first_try_hit_rate = if turn_count == 0 {
+        0.0
+    } else {
+        round_4(turn_hit_count as f64 / turn_count as f64)
+    };
     let re_request_rate = if total_events == 0 {
         0.0
     } else {
         round_4(total_re_requests as f64 / denom)
     };
-    let groping_count = total_groping_events.max(diag_groping.max(0) as usize);
+    // Reconcile turn-deduped usage events against session diagnostics without undercounting
+    // sessions that lack a diagnostics row, while avoiding 4x co-injected event inflation.
+    let groping_count = deduped_groping_turns.max(diag_groping.max(0) as usize);
     let primary_goal_drift_rate = if total_turns <= 0 {
         0.0
     } else {
         round_4((drift_turns.max(0) as f64) / (total_turns as f64))
     };
+    let schema_v2_drift_rate =
+        (v2_turns > 0).then(|| round_4((v2_drift_turns.max(0) as f64) / (v2_turns as f64)));
+    let cache_hit_measured = actual_rows_count > 0;
     let cache_hit_ratio = if actual_in_sum > 0 {
-        round_4((actual_cache_read_sum as f64 / actual_in_sum as f64).clamp(0.0, 1.0))
-    } else {
+        round_4(
+            (actual_cache_read_sum.max(0).min(actual_in_sum) as f64 / actual_in_sum as f64)
+                .clamp(0.0, 1.0),
+        )
+    } else if cache_hit_measured {
         round_4((avg_cache_bp / 10_000.0).clamp(0.0, 1.0))
+    } else {
+        0.0
     };
 
     let mut breakdown: Vec<HarnessMetricsBreakdownRowDto> = groups
@@ -1397,6 +1565,8 @@ fn query_harness_metrics_db(
             .then_with(|| a.entity_id.cmp(&b.entity_id))
     });
 
+    let cache_by_provider = query_cache_by_provider_db(&conn, tenant_id, scope, project_id)?;
+
     Ok(HarnessMetricsDataDto {
         scope: scope.to_string(),
         project_id: if scope == "project" {
@@ -1406,11 +1576,16 @@ fn query_harness_metrics_db(
         },
         summary: HarnessMetricsSummaryDto {
             total_events,
+            turn_count,
             first_try_hit_rate,
+            turn_first_try_hit_rate,
             re_request_rate,
             groping_count,
             primary_goal_drift_rate,
+            schema_v2_drift_rate,
+            schema_v2_turns: v2_turns.max(0),
             cache_hit_ratio,
+            cache_hit_measured,
             stateless_probe_count: stateless_probes.max(0) as usize,
             tokens_in: tokens_in_sum,
             tokens_out: tokens_out_sum,
@@ -1419,7 +1594,111 @@ fn query_harness_metrics_db(
             p95_latency_ms: percentile_sorted(&latencies, 95),
         },
         breakdown,
+        cache_by_provider,
     })
+}
+
+fn query_cache_by_provider_db(
+    conn: &rusqlite::Connection,
+    tenant_id: &str,
+    scope: &str,
+    project_id: Option<&str>,
+) -> Result<Vec<ProviderCacheBreakdownDto>, (StatusCode, &'static str, String)> {
+    let mapper = |r: &rusqlite::Row<'_>| -> rusqlite::Result<(String, i64, i64, i64, i64, f64)> {
+        Ok((
+            r.get(0)?,
+            r.get(1)?,
+            r.get(2)?,
+            r.get(3)?,
+            r.get(4)?,
+            r.get(5)?,
+        ))
+    };
+    let rows: Vec<(String, i64, i64, i64, i64, f64)> = if let Some(pid) =
+        project_id.filter(|_| scope == "project")
+    {
+        let mut stmt = conn
+                .prepare(
+                    "SELECT adapter_kind,
+                            COALESCE(SUM(total_turns), 0),
+                            COALESCE(SUM(CASE WHEN telemetry_source = 'provider_actual' THEN 1 ELSE 0 END), 0),
+                            COALESCE(SUM(CASE WHEN telemetry_source = 'provider_actual' THEN provider_input_tokens ELSE 0 END), 0),
+                            COALESCE(SUM(CASE WHEN telemetry_source = 'provider_actual' THEN provider_cache_read_tokens ELSE 0 END), 0),
+                            COALESCE(AVG(CASE WHEN telemetry_source = 'provider_actual' THEN cache_hit_ratio_bp END), 0.0)
+                     FROM harness_session_diagnostics
+                     WHERE tenant_id = ?1 AND project_id = ?2
+                     GROUP BY adapter_kind",
+                )
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+        let collected = stmt
+            .query_map(params![tenant_id, pid], mapper)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+        collected
+    } else {
+        let mut stmt = conn
+                .prepare(
+                    "SELECT adapter_kind,
+                            COALESCE(SUM(total_turns), 0),
+                            COALESCE(SUM(CASE WHEN telemetry_source = 'provider_actual' THEN 1 ELSE 0 END), 0),
+                            COALESCE(SUM(CASE WHEN telemetry_source = 'provider_actual' THEN provider_input_tokens ELSE 0 END), 0),
+                            COALESCE(SUM(CASE WHEN telemetry_source = 'provider_actual' THEN provider_cache_read_tokens ELSE 0 END), 0),
+                            COALESCE(AVG(CASE WHEN telemetry_source = 'provider_actual' THEN cache_hit_ratio_bp END), 0.0)
+                     FROM harness_session_diagnostics
+                     WHERE tenant_id = ?1
+                     GROUP BY adapter_kind",
+                )
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+        let collected = stmt
+            .query_map(params![tenant_id], mapper)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+        collected
+    };
+
+    let mut out: Vec<ProviderCacheBreakdownDto> = rows
+        .into_iter()
+        .filter(|(kind, turns, _, _, _, _)| !kind.trim().is_empty() && *turns > 0)
+        .map(
+            |(provider_kind, turns, actual_rows, in_sum, read_sum, avg_bp)| {
+                let measured = actual_rows > 0;
+                let ratio = if !measured {
+                    None
+                } else if in_sum > 0 {
+                    Some(round_4(
+                        (read_sum.max(0).min(in_sum) as f64 / in_sum as f64).clamp(0.0, 1.0),
+                    ))
+                } else {
+                    Some(round_4((avg_bp / 10_000.0).clamp(0.0, 1.0)))
+                };
+                let telemetry_source = if measured {
+                    "provider_actual".to_string()
+                } else if provider_kind == "orchestrator_chat" {
+                    "estimated".to_string()
+                } else {
+                    "unmeasured_cli".to_string()
+                };
+                ProviderCacheBreakdownDto {
+                    provider_kind,
+                    telemetry_source,
+                    turns,
+                    measured,
+                    cache_hit_ratio: ratio,
+                    provider_input_tokens: in_sum.max(0),
+                    provider_cache_read_tokens: read_sum.max(0),
+                }
+            },
+        )
+        .collect();
+    out.sort_by(|a, b| {
+        b.measured
+            .cmp(&a.measured)
+            .then_with(|| b.turns.cmp(&a.turns))
+            .then_with(|| a.provider_kind.cmp(&b.provider_kind))
+    });
+    Ok(out)
 }
 
 /// `GET /api/v1/telemetry/harness-metrics?scope=global|project&projectId=<id>`
@@ -2108,5 +2387,65 @@ mod visibility_catalog_tests {
             classify_visibility_bucket("org-private-custom-skill"),
             "custom_private"
         );
+    }
+
+    #[test]
+    fn consecutive_turn_unused_skill_promotes_to_re_requested() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE harness_plugin_usage_events (
+                id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                project_id TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                entity_kind TEXT NOT NULL,
+                entity_id TEXT NOT NULL,
+                jit_hit_kind TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );",
+        )
+        .unwrap();
+        let t1 = 1_700_000_000_000_i64;
+        let t2 = t1 + 60_000;
+        conn.execute(
+            "INSERT INTO harness_plugin_usage_events VALUES ('1', 't1', 'p1', 's1', 'skill', 'map-userflow', 'injected_unused', ?1)",
+            rusqlite::params![t1],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO harness_plugin_usage_events VALUES ('2', 't1', 'p1', 's1', 'skill', 'sketch-monochrome', 'first_try_hit', ?1)",
+            rusqlite::params![t1],
+        )
+        .unwrap();
+
+        let prev = super::load_prev_turn_unapplied_entities(&conn, "t1", "p1", "s1", t2);
+        assert!(prev.contains(&("skill".to_string(), "map-userflow".to_string())));
+        assert!(!prev.contains(&("skill".to_string(), "sketch-monochrome".to_string())));
+
+        assert_eq!(
+            super::resolve_effective_jit_hit_kind(
+                "injected_unused",
+                "skill",
+                "map-userflow",
+                &prev
+            ),
+            "re_requested"
+        );
+        assert_eq!(
+            super::resolve_effective_jit_hit_kind("first_try_hit", "skill", "map-userflow", &prev),
+            "first_try_hit"
+        );
+        assert_eq!(
+            super::resolve_effective_jit_hit_kind(
+                "injected_unused",
+                "skill",
+                "sketch-monochrome",
+                &prev
+            ),
+            "injected_unused"
+        );
+        let empty_other_sess =
+            super::load_prev_turn_unapplied_entities(&conn, "t1", "p1", "s2", t2);
+        assert!(empty_other_sess.is_empty());
     }
 }

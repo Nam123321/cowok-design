@@ -254,4 +254,116 @@ describe("UX Alignment: Dark Monochrome Tokens, Comment Draft Guard, Auto-Detect
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("closes popover on outside click and Escape, and collapses inactive provider groups with account labels", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/auth/local-session")) {
+        return new Response(JSON.stringify({ sessionToken: "tok", tenantId: "t1", userId: "u1", role: "editor" }), { status: 200 });
+      }
+      if (url.includes("/api/doctor/cli-matrix")) {
+        return new Response(
+          JSON.stringify({
+            scannedAt: new Date().toISOString(),
+            clis: [
+              {
+                id: "agy",
+                name: "Google Antigravity CLI",
+                command: "agy",
+                installed: true,
+                authenticated: true,
+                status: "ready",
+                latencyMs: 3,
+                models: [{ id: "agy:gemini-4", label: "Gemini 4", providerId: "agy", recommended: true }],
+              },
+              {
+                id: "codex",
+                name: "OpenAI Codex CLI",
+                command: "codex",
+                installed: true,
+                authenticated: true,
+                status: "ready",
+                latencyMs: 4,
+                models: [{ id: "codex:gpt-5", label: "GPT-5", providerId: "codex", recommended: true }],
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/api/doctor/usage")) {
+        return new Response(
+          JSON.stringify({
+            checkedAt: new Date().toISOString(),
+            checkedAtEpochMs: Date.now(),
+            providers: [
+              {
+                id: "agy",
+                name: "Google Antigravity CLI",
+                providerGroup: "google",
+                status: "ready",
+                accountLabel: "luutrudata1188@gmail.com",
+                ok: true,
+                checkedAt: new Date().toISOString(),
+                checkedAtEpochMs: Date.now(),
+                quotaStatus: "UNAVAILABLE",
+                quotaSource: "agy_identity_mismatch",
+                note: "IDENTITY_MISMATCH",
+                models: [{ id: "agy:gemini-4", label: "Gemini 4", providerId: "agy", recommended: true }],
+              },
+              {
+                id: "codex",
+                name: "OpenAI Codex CLI",
+                providerGroup: "openai",
+                status: "ready",
+                accountLabel: "namtrongnguyen11@gmail.com",
+                ok: true,
+                checkedAt: new Date().toISOString(),
+                checkedAtEpochMs: Date.now(),
+                fiveHour: { available: true, usedPercent: 18, remainingPercent: 82, windowMinutes: 300, resetPassed: false },
+                models: [{ id: "codex:gpt-5", label: "GPT-5", providerId: "codex", recommended: true }],
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      render(
+        <div>
+          <button type="button" data-testid="outside-area">outside</button>
+          <ModelPickerQuotaPopover
+            selectedModel={{ id: "agy:gemini-4", label: "Gemini 4" }}
+            onSelectModel={vi.fn()}
+          />
+        </div>
+      );
+
+      fireEvent.click(screen.getByTestId("composer-model-picker-btn"));
+      expect(screen.getByTestId("composer-model-popover")).toBeTruthy();
+
+      await screen.findByTestId("composer-model-group-toggle-OpenAI Codex CLI");
+      expect(screen.getByTestId("composer-model-group-toggle-Google Antigravity CLI").getAttribute("aria-expanded")).toBe("true");
+      expect(screen.getByTestId("composer-model-group-toggle-OpenAI Codex CLI").getAttribute("aria-expanded")).toBe("false");
+      expect(screen.queryByTestId("composer-model-option-codex:gpt-5")).toBeNull();
+      expect(screen.getByTestId("composer-model-group-OpenAI Codex CLI").textContent).toContain("namtrongnguyen11@gmail.com");
+
+      fireEvent.click(screen.getByTestId("composer-model-group-toggle-OpenAI Codex CLI"));
+      expect(screen.getByTestId("composer-model-option-codex:gpt-5")).toBeTruthy();
+
+      fireEvent.mouseDown(screen.getByTestId("outside-area"));
+      expect(screen.queryByTestId("composer-model-popover")).toBeNull();
+
+      fireEvent.click(screen.getByTestId("composer-model-picker-btn"));
+      expect(screen.getByTestId("composer-model-popover")).toBeTruthy();
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.queryByTestId("composer-model-popover")).toBeNull();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

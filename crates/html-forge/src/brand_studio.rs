@@ -446,6 +446,31 @@ fn density_spacing_css(density: DensityScale) -> (&'static str, &'static str) {
     }
 }
 
+fn ensure_font_fallback(raw: &str, is_mono: bool) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return if is_mono {
+            "ui-monospace, monospace".to_string()
+        } else {
+            "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif".to_string()
+        };
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("sans-serif")
+        || lower.contains("serif")
+        || lower.contains("monospace")
+        || lower.contains("system-ui")
+        || lower.contains("cursive")
+    {
+        return trimmed.to_string();
+    }
+    if is_mono {
+        format!("{trimmed}, ui-monospace, monospace")
+    } else {
+        format!("{trimmed}, -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif")
+    }
+}
+
 fn build_active_mode_style_css(
     proposal: &BrandProposalV1,
     active_mode: &BrandModeTokens,
@@ -456,15 +481,34 @@ fn build_active_mode_style_css(
     for (k, v) in &active_mode.tokens {
         vars.push_str(&format!("  {k}: {v};\n"));
     }
+    // Bridge legacy/wireframe CSS token names to canonical Brand Studio tokens so
+    // monochrome sketch screens adopt the selected Design System faithfully.
+    vars.push_str("  --bg-workspace: var(--bg-canvas);\n");
+    vars.push_str("  --bg-muted: var(--bg-surface);\n");
+    vars.push_str("  --ink-primary: var(--action-primary);\n");
+    vars.push_str("  --ink-on-primary: var(--text-on-accent);\n");
+    vars.push_str("  --action-primary-fg: var(--text-on-accent);\n");
+    vars.push_str("  --primary: var(--action-primary);\n");
+    vars.push_str("  --primary-foreground: var(--text-on-accent);\n");
+    vars.push_str("  --accent-primary: var(--action-primary);\n");
+    vars.push_str("  --text-muted: var(--text-secondary);\n");
+    vars.push_str("  --border-subtle: var(--border-default);\n");
+    vars.push_str("  --border-strong: var(--border-default);\n");
     vars.push_str(&format!("  --brand-radius: {radius};\n"));
     vars.push_str(&format!("  --brand-pad: {pad};\n"));
     vars.push_str(&format!("  --brand-gap: {gap};\n"));
     vars.push_str(&format!(
         "  --font-heading: {};\n",
-        proposal.font_pairing.heading
+        ensure_font_fallback(&proposal.font_pairing.heading, false)
     ));
-    vars.push_str(&format!("  --font-body: {};\n", proposal.font_pairing.body));
-    vars.push_str(&format!("  --font-mono: {};\n", proposal.font_pairing.mono));
+    vars.push_str(&format!(
+        "  --font-body: {};\n",
+        ensure_font_fallback(&proposal.font_pairing.body, false)
+    ));
+    vars.push_str(&format!(
+        "  --font-mono: {};\n",
+        ensure_font_fallback(&proposal.font_pairing.mono, true)
+    ));
 
     let mut overrides_css = String::new();
     for (kind, rules) in &proposal.component_style_overrides {
@@ -478,10 +522,14 @@ fn build_active_mode_style_css(
     let css = format!(
         ":root[data-brand-mode=\"{mode}\"], [data-brand-mode=\"{mode}\"] {{\n{vars}}}\n\
          body {{ background-color: var(--bg-canvas, var(--bg-surface, #FFFFFF)); color: var(--text-primary, #111111); font-family: var(--font-body); margin: 0; padding: var(--brand-pad); }}\n\
-         h1, h2, h3 {{ font-family: var(--font-heading); }}\n\
-         code, pre {{ font-family: var(--font-mono); }}\n\
-         .card, section {{ background-color: var(--bg-surface, #FFFFFF); border: 1px solid var(--border-default, #D4D1C7); border-radius: var(--brand-radius); padding: var(--brand-pad); }}\n\
-         button {{ background-color: var(--action-primary, #2563EB); color: var(--text-on-accent, #FFFFFF); border-radius: var(--brand-radius); border: 1px solid transparent; padding: 8px 14px; font-weight: 600; }}\n\
+         h1, h2, h3, h4 {{ font-family: var(--font-heading); color: var(--text-primary); }}\n\
+         code, pre, .codebox {{ font-family: var(--font-mono); }}\n\
+         header, .card, section {{ background-color: var(--bg-surface, #FFFFFF); border: 1px solid var(--border-default, #D4D1C7); border-radius: var(--brand-card-radius, var(--brand-radius)); color: var(--text-primary); }}\n\
+         .card, section {{ padding: var(--brand-pad); }}\n\
+         .kicker, .muted, small, footer {{ color: var(--text-secondary, var(--text-primary)); font-family: var(--font-body); }}\n\
+         button, .btn {{ background-color: var(--bg-surface); color: var(--text-primary); border-radius: var(--brand-btn-radius, var(--brand-radius)); border: 1px solid var(--border-default); padding: 8px 14px; font-weight: 600; font-family: var(--font-body); }}\n\
+         .btn-primary, button.primary, button[data-ff-id=\"ff-action-cta\"], .tab-btn[aria-selected=\"true\"] {{ background-color: var(--action-primary, #2563EB); color: var(--text-on-accent, #FFFFFF); border-color: var(--action-primary, #2563EB); }}\n\
+         input, select, textarea {{ background-color: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: var(--brand-btn-radius, var(--brand-radius)); font-family: var(--font-body); }}\n\
          {overrides_css}",
         mode = active_mode.mode_id
     );
@@ -690,6 +738,19 @@ pub fn derive_mode_tokens_from_oklch_seed(
         oklch_to_hex(OklchColor {
             l: text_l,
             c: surface_chroma * 0.5,
+            h: surface_hue,
+        }),
+    );
+    let muted_l = if is_dark_family || is_dim_family {
+        0.72
+    } else {
+        0.42
+    };
+    tokens.insert(
+        "--text-secondary".to_string(),
+        oklch_to_hex(OklchColor {
+            l: muted_l,
+            c: surface_chroma * 0.45,
             h: surface_hue,
         }),
     );
@@ -921,8 +982,27 @@ pub fn generate_spec_driven_brand_proposals(
         let modes = requested_modes
             .iter()
             .map(|m| {
-                let overrides = seed.mode_token_overrides.get(m);
-                derive_mode_tokens_from_oklch_seed(m, proposal_hue, proposal_chroma, overrides)
+                let raw_overrides = seed.mode_token_overrides.get(m);
+                let variant_overrides = raw_overrides.map(|ov| {
+                    if id == "brand-spec-primary" {
+                        ov.clone()
+                    } else {
+                        ov.iter()
+                            .filter(|(k, _)| {
+                                k.as_str() != "--action-primary"
+                                    && k.as_str() != "--text-on-accent"
+                                    && k.as_str() != "--action-primary-fg"
+                            })
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect()
+                    }
+                });
+                derive_mode_tokens_from_oklch_seed(
+                    m,
+                    proposal_hue,
+                    proposal_chroma,
+                    variant_overrides.as_ref(),
+                )
             })
             .collect();
         let raw = BrandProposalV1 {

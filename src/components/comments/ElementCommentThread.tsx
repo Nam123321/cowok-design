@@ -11,6 +11,8 @@ export interface ElementCommentThreadProps {
   nodeId: string;
   prefillFfId?: string;
   collapsedCommentIds?: string[];
+  highlightedCommentId?: string | null;
+  highlightedShortId?: string | null;
   staleToastMessage?: string | null;
   toastTone?: "warning" | "danger";
   onDismissStaleToast?: () => void;
@@ -23,6 +25,8 @@ export const ElementCommentThread: React.FC<ElementCommentThreadProps> = ({
   comments,
   prefillFfId,
   collapsedCommentIds = [],
+  highlightedCommentId,
+  highlightedShortId,
   staleToastMessage,
   toastTone = "warning",
   onDismissStaleToast,
@@ -52,15 +56,22 @@ export const ElementCommentThread: React.FC<ElementCommentThreadProps> = ({
             {t("comments.emptyThread", "Chưa có bình luận ghim trên node này.")}
           </div>
         ) : (
-          comments.map((comment) => (
-            <ElementCommentItem
-              key={comment.id}
-              comment={comment}
-              isZeroRectCollapsed={collapsedSet.has(comment.id)}
-              onResolve={onResolveComment}
-              onReanchor={onReanchorComment}
-            />
-          ))
+          comments.map((comment) => {
+            const isHighlighted = Boolean(
+              (highlightedCommentId && comment.id === highlightedCommentId) ||
+              (highlightedShortId && comment.id.endsWith(highlightedShortId))
+            );
+            return (
+              <ElementCommentItem
+                key={comment.id}
+                comment={comment}
+                isZeroRectCollapsed={collapsedSet.has(comment.id)}
+                isHighlighted={isHighlighted}
+                onResolve={onResolveComment}
+                onReanchor={onReanchorComment}
+              />
+            );
+          })
         )}
       </div>
       <NewCommentForm prefillFfId={prefillFfId} onAddComment={onAddComment} />

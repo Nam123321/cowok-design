@@ -267,7 +267,22 @@
     "toolSyncFriendlyLead": "我已完成该项目工作区上下文的检查与同步。",
     "stoppedNotice": "已按您的要求停止回复。",
     "focusNodeInCanvas": "在 DAG 与 HTML 中定位页面",
-    "quoteJumpTitle": "跳转到引用消息"
+    "quoteJumpTitle": "跳转到引用消息",
+    "commentJumpTitle": "跳转到页面和评论",
+    "slashCommandsLabel": "斜杠命令",
+    "slashActionBadge": "命令",
+    "slashSkillBadge": "技能",
+    "slashLearnDesc": "向项目审核队列提议新的经验或规则",
+    "slashCrystallizeDesc": "将 Design Tournament 获胜方案固化为项目标准",
+    "slashLoading": "正在加载技能...",
+    "slashNoMatches": "未找到匹配的命令",
+    "slashHint": "↑↓ · Enter/Tab · Esc",
+    "fileMentionLabel": "附加项目文件 (@)",
+    "mentionTabBadge": "标签",
+    "mentionVaultBadge": "文件",
+    "fileMentionEmpty": "暂无项目文件",
+    "dropAttachTrayHint": "松开以附加到聊天",
+    "dropInsertInlineTagHint": "松开以在光标处插入标签"
   },
   "canvas": {
     "userflowLens": "用户流程",
@@ -788,7 +803,13 @@
     "subSupportSubmit": "提交反馈",
     "subSupportHistory": "反馈记录",
     "quotaObservabilityLinkTitle": "查看 AI 性能与 KV 缓存成本节省",
-    "quotaObservabilityLinkDesc": "在“性能与成本”标签页查看缓存命中率、失效原因和预估节省费用。"
+    "quotaObservabilityLinkDesc": "在“性能与成本”标签页查看缓存命中率、失效原因和预估节省费用。",
+    "executionTimeoutLabel": "每轮 Agent 最大超时时间（分钟）",
+    "executionTimeoutDesc": "多门户/多页面任务默认 15 分钟，最高可调至 60 分钟。",
+    "minutesDefaultSuffix": "分钟（默认）",
+    "minutesUnit": "分钟",
+    "spellCheckTitle": "自动纠错与拼写检查",
+    "spellCheckDesc": "默认关闭，避免在聊天中自动改写技术术语或代码名称。"
   },
   "flow": {
     "dagCanvas": "DAG 2D 画布",
@@ -867,7 +888,14 @@
     "edgeStyleTitle": "连线样式",
     "edgeStyleBranching": "直角树状分支",
     "edgeStyleChamfer45": "45° 倒角折线",
-    "edgeStyleSmooth": "平滑曲线"
+    "edgeStyleSmooth": "平滑曲线",
+    "nodeActiveHtmlBadge": "当前选中 / HTML 预览",
+    "edgeRoleSource": "起点",
+    "edgeRoleTarget": "目标",
+    "edgeRoleTargetEdgeCase": "目标 · 异常",
+    "searchNodeTitle": "跨门户搜索页面 / 节点",
+    "searchNodePlaceholder": "搜索名称、screenKey、路由...",
+    "searchNodeEmpty": "未找到匹配节点"
   },
   "brand": {
     "symbolAlt": "cowok 品牌标识"
@@ -2177,9 +2205,13 @@
     "openStudioTooltip": "编辑项目品牌色板、字体与标识（Brand Studio）",
     "activeDesignSystemLabel": "已关联设计系统",
     "switchDesignSystemBtn": "切换系统",
-    "searchSystemPlaceholder": "搜索并选择 134 套系统...",
+    "searchSystemPlaceholder": "搜索并选择 376 套系统...",
     "noLinkedDesignSystem": "未选择（使用项目默认基准）",
-    "linkedFromStep2": "已与第 2 步同步"
+    "linkedFromStep2": "已与第 2 步同步",
+    "libraryModesLabel": "{{name}} 原生模式",
+    "libraryModesHint": "仅显示该设计系统原生支持的模式。如需新增模式，请让 Agent 自动设计。",
+    "askAgentAddModeBtn": "+ 让 Agent 新增模式",
+    "askAgentAddModePrompt": "请基于 {{name}} 的原始 Token，设计符合 WCAG AA 对比度的 {{mode}} 模式。"
   },
   "studioDrawer": {
     "askAi": "询问 AI",
@@ -3340,7 +3372,7 @@
     "manualSwitchFooterNote": "每个提供商同一时间仅保持 1 个活跃账号，并仅支持手动切换——绝不自动轮换。",
     "complianceClaude": "Claude Code 通过官方 CLI 为每个配置目录独立隔离运行（不提取 OAuth 令牌，同时仅 1 个账号激活）。",
     "complianceCodex": "Codex CLI 为每个配置文件隔离保存登录凭证，保护个人与企业边界并手动切换。",
-    "complianceAgy": "每个 Google Antigravity 账号均在独立的 HOME 配置文件目录中隔离，仅保留 1 个活跃账号且始终手动切换。",
+    "complianceAgy": "在 macOS 上，agy CLI 与 Antigravity 2.0 共享系统钥匙串，同一 macOS 用户下同时只能运行一个 Google OAuth 会话。如需独立使用多个账号，请添加 Gemini API Key（BYOK Vault）。",
     "complianceCopilot": "GitHub Copilot 通过官方 GitHub CLI 手动切换账号并保持单一活跃会话。",
     "complianceOllama": "Ollama 完全在本地设备运行，零外部数据发送。",
     "showManualCmd": "或查看终端手动安装命令",
@@ -3418,7 +3450,9 @@
     "profileKeyOptionalPlaceholder": "配置文件键（可选，留空自动生成）",
     "oauthWaitingHint": "正在等待浏览器登录验证 — 授权完成后将自动连接。",
     "reopenBrowserBtn": "重新打开浏览器",
-    "launchingOAuthHint": "正在创建隔离配置文件并打开浏览器登录..."
+    "launchingOAuthHint": "正在创建隔离配置文件并打开浏览器登录...",
+    "statusMismatch": "账号不匹配",
+    "mismatchStatusBadge": "会话不匹配"
   },
   "decision": {
     "groupTitle": "3. AI 决策仲裁引擎 (Decision Engine)",
@@ -3484,7 +3518,7 @@
     "tabLabel": "可观测性",
     "panelTitle": "Harness 可观测性与 JIT 效率",
     "scopeFilterAria": "遥测范围",
-    "scopeProject": "当前项目",
+    "scopeProject": "项目",
     "scopeGlobal": "全局工作区",
     "refreshBtn": "刷新",
     "previewTicketBtn": "脱敏诊断工单预览",
@@ -3645,7 +3679,21 @@
     "guideFinopsReductionTip": "若比例偏低，请检查缓存失效记录避免频繁重置。",
     "guideDefaultWhat": "衡量本地 AI 助手运行效率的核心指标。",
     "guideDefaultGood": "数值稳定且异常偏低。",
-    "guideDefaultTip": "点击刷新获取最新统计数据。"
+    "guideDefaultTip": "点击刷新获取最新统计数据。",
+    "modelBreakdownTitle": "按 Provider / Model 拆分的 Token",
+    "colModelProvider": "Provider / Model",
+    "colTurns": "轮次",
+    "colTokensIn": "输入",
+    "colTokensOut": "输出",
+    "colTokensCached": "KV 缓存",
+    "colTotalTokens": "总计",
+    "colTotalExCache": "去除缓存",
+    "colSource": "来源",
+    "decisionSummaryTitle": "Decision-1 与路由",
+    "decisionCallsUnit": "次调用",
+    "totalTokensLabel": "已用总 Token",
+    "totalTokensExCacheLabel": "总 Token（不含 KV 缓存）",
+    "estimatedCliTokensLabel": "估算 CLI Token（未计费）"
   },
   "learnPropose": {
     "saveAsLessonBtn": "保存为经验",
@@ -4643,7 +4691,7 @@
     "pinSuccessToast": "已将 {{name}} 固定到项目参考库",
     "closeShowcaseBtn": "关闭预览",
     "agentRecommendedBadge": "Agent 推荐",
-    "openLibraryCta": "浏览 134 套设计系统库",
+    "openLibraryCta": "浏览 376 套设计系统库",
     "uiKitHeading": "实时组件库 · 点击固定到项目或发送给 Agent",
     "colorRolesHeading": "色彩角色与层级",
     "typeScaleHeading": "字体搭配与阶梯",
@@ -4653,7 +4701,11 @@
     "demoSearchPlaceholder": "搜索组件或流程...",
     "demoActiveStatus": "运行中",
     "typeGlyphSample": "文a",
-    "spacingRadiusHeading": "圆角、间距与响应式"
+    "spacingRadiusHeading": "圆角、间距与响应式",
+    "platAll": "全部平台",
+    "platWeb": "Web",
+    "platMobile": "移动端",
+    "platCross": "Web+移动端"
   },
   "account": {
     "firstRunTitle": "登录工作区",
@@ -4701,7 +4753,10 @@
     "saveProfileBtn": "保存资料",
     "deleteLocalProfileBtn": "删除本地资料",
     "cloudBoundaryTitle": "何时才需要云端登录？",
-    "cloudBoundaryDesc": "使用本地 BYOS CLI 或 API 密钥时，Cowok Design 完全在本地运行且无需云账户。仅当启用多端同步、托管额度或团队协作时才需要云端登录。"
+    "cloudBoundaryDesc": "使用本地 BYOS CLI 或 API 密钥时，Cowok Design 完全在本地运行且无需云账户。仅当启用多端同步、托管额度或团队协作时才需要云端登录。",
+    "detectLocalBtn": "从本机自动检测",
+    "detectedLocalNotice": "已自动检测并绑定本机账户。",
+    "detectLocalEmptyNotice": "未在本机检测到用户信息，请手动填写。"
   },
   "overview": {
     "toggleBtn": "会话概览与规范",
@@ -4735,6 +4790,12 @@
     "backToList": "返回列表",
     "savedSuccess": "已保存",
     "loadingFeContract": "正在加载前端数据契约...",
-    "feContractLoadError": "无法加载前端数据契约。"
+    "feContractLoadError": "无法加载前端数据契约。",
+    "sessionArtifactsGroup": "本会话生成的文档与 HTML",
+    "saveArtifactBtn": "保存到项目",
+    "savedArtifactBadge": "已保存",
+    "artifactPreviewTab": "预览",
+    "artifactSourceTab": "源码",
+    "saveArtifactFailed": "保存文件失败"
   }
 }

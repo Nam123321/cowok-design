@@ -8,7 +8,8 @@ import { useTranslation } from "../../hooks/useTranslation";
 import { resolveMetricGuide } from "./metric-guides";
 import type {
   CacheMissCause, CacheMissEvent, CacheMissInspectorData, CacheMissSeverity,
-  FinopsCounterfactualData, SessionMetricsData, TelemetrySource,
+  FinopsCounterfactualData, SessionDecisionSummary, SessionMetricsData,
+  SessionModelBreakdownRow, TelemetrySource,
 } from "../../lib/validations/harness-telemetry";
 import "./plugins.css";
 
@@ -129,13 +130,188 @@ function formatCacheHitMetric(
   return { value: `${formatNumber(pct, PERCENT_DECIMALS)}%`, accent: pct >= CACHE_HIT_GOOD_PCT ? "var(--state-success)" : "var(--state-warning)" };
 }
 
+const ModelBreakdownTable: React.FC<{ rows: SessionModelBreakdownRow[] }> = ({ rows }) => {
+  const { t } = useTranslation();
+  const { formatNumber } = useFormatter();
+  if (rows.length === 0) return null;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+      <span style={{ fontSize: "11.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>
+        {t("harnessTelemetry.modelBreakdownTitle", "Token Breakdown by Provider / Model")}
+      </span>
+      <div style={{ overflowX: "auto", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-xs)" }}>
+        <table data-pattern="DataTableView-5.21" data-testid="tenant-hud-model-breakdown-table" style={{ width: "100%", borderCollapse: "collapse", backgroundColor: "var(--bg-workspace)" }}>
+          <caption style={{ position: "absolute", width: "1px", height: "1px", padding: 0, margin: "-1px", overflow: "hidden", clip: "rect(0, 0, 0, 0)", whiteSpace: "nowrap", border: 0 }}>
+            {t("harnessTelemetry.modelBreakdownTitle", "Token Breakdown by Provider / Model")}
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col" style={TABLE_CELL_STYLE}>{t("harnessTelemetry.colModelProvider", "Provider / Model")}</th>
+              <th scope="col" style={TABLE_CELL_STYLE}>{t("harnessTelemetry.colTurns", "Turns")}</th>
+              <th scope="col" style={TABLE_CELL_STYLE}>{t("harnessTelemetry.colTokensIn", "Input")}</th>
+              <th scope="col" style={TABLE_CELL_STYLE}>{t("harnessTelemetry.colTokensOut", "Output")}</th>
+              <th scope="col" style={TABLE_CELL_STYLE}>{t("harnessTelemetry.colTokensCached", "KV Cache")}</th>
+              <th scope="col" style={TABLE_CELL_STYLE}>{t("harnessTelemetry.colTotalTokens", "Total")}</th>
+              <th scope="col" style={TABLE_CELL_STYLE}>{t("harnessTelemetry.colTotalExCache", "Ex-Cache")}</th>
+              <th scope="col" style={TABLE_CELL_STYLE}>{t("harnessTelemetry.colLatency", "Avg Latency")}</th>
+              <th scope="col" style={TABLE_CELL_STYLE}>{t("harnessTelemetry.colSource", "Source")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => {
+              const showMeasuredRatio = r.telemetrySource === "provider_actual" && r.cacheHitRatio !== null;
+              const latencyLabel = r.telemetrySource === "provider_actual" && r.avgLatencyMs <= 0
+                ? "—"
+                : `${formatNumber(r.avgLatencyMs)} ms`;
+              return (
+              <tr key={`${r.providerKind}:${r.modelId}:${r.telemetrySource}`} data-testid={`tenant-hud-model-row-${r.modelId}`}>
+                <td style={TABLE_CELL_STYLE}>
+                  <span className="plugin-eco-slug">{`${r.providerKind} / ${r.modelId}`}</span>
+                </td>
+                <td style={TABLE_CELL_STYLE}>{formatNumber(r.turns)}</td>
+                <td style={TABLE_CELL_STYLE}>{formatNumber(r.tokensIn)}</td>
+                <td style={TABLE_CELL_STYLE}>{formatNumber(r.tokensOut)}</td>
+                <td style={TABLE_CELL_STYLE}>
+                  {showMeasuredRatio
+                    ? `${formatNumber(r.cachedTokens)} (${formatNumber(r.cacheHitRatio! * PERCENT_SCALE, PERCENT_DECIMALS)}%)`
+                    : `${formatNumber(r.cachedTokens)}`}
+                </td>
+                <td style={TABLE_CELL_STYLE}>{formatNumber(r.totalTokens)}</td>
+                <td style={TABLE_CELL_STYLE}>{formatNumber(r.totalTokensExCache)}</td>
+                <td style={TABLE_CELL_STYLE}>{latencyLabel}</td>
+                <td style={TABLE_CELL_STYLE}>
+                  <span className="plugin-eco-badge" style={SOURCE_STYLE_MAP[r.telemetrySource]}>
+                    {resolveSourceLabel(r.telemetrySource, t)}
+                  </span>
+                </td>
+              </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+const DecisionSummaryCard: React.FC<{ summary: SessionDecisionSummary }> = ({ summary }) => {
+  const { t } = useTranslation();
+  const { formatNumber } = useFormatter();
+  return (
+    <div
+      data-testid="tenant-hud-decision-summary"
+      style={{
+        padding: "8px 10px",
+        borderRadius: "var(--radius-xs)",
+        border: "1px solid var(--border-subtle)",
+        backgroundColor: "var(--bg-workspace)",
+        display: "flex",
+        flexDirection: "column",
+        gap: "5px",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "6px" }}>
+        <span style={{ fontSize: "11.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>
+          {`${t("harnessTelemetry.decisionSummaryTitle", "Decision-1 & Routing")}${summary.scope === "project" ? ` (${t("harnessTelemetry.scopeProject", "Project")})` : ""}`}
+        </span>
+        <span className="plugin-eco-meta" style={{ fontVariantNumeric: "tabular-nums" }}>
+          {`${formatNumber(summary.totalCalls)} ${t("harnessTelemetry.decisionCallsUnit", "calls")} · ${formatNumber(summary.exactMatchCount)} Exact · ${formatNumber(summary.fallbackCount)} Fallback${summary.breakerTrippedCount > 0 ? ` · ${formatNumber(summary.breakerTrippedCount)} Breaker` : ""} · ${formatNumber(summary.avgLatencyMs, PERCENT_DECIMALS)} ms`}
+        </span>
+      </div>
+      {summary.tiers.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+          {summary.tiers.map((tr) => (
+            <span key={tr.tierUsed} className="plugin-eco-badge">
+              {`${tr.tierUsed}: ${formatNumber(tr.calls)} (${formatNumber(tr.avgLatencyMs, PERCENT_DECIMALS)} ms)`}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface AggregatedProviderCacheEntry {
+  providerKind: string;
+  measured: boolean;
+  ratio: number | null;
+}
+
+function aggregateCacheHitByProvider(rows: readonly SessionModelBreakdownRow[]): AggregatedProviderCacheEntry[] {
+  const buckets = new Map<string, { actualIn: number; actualCached: number; actualRows: number }>();
+  for (const r of rows) {
+    const key = (r.providerKind || "unknown").trim();
+    const cur = buckets.get(key) ?? { actualIn: 0, actualCached: 0, actualRows: 0 };
+    if (r.telemetrySource === "provider_actual") {
+      cur.actualRows += 1;
+      cur.actualIn += Math.max(0, r.tokensIn);
+      cur.actualCached += Math.max(0, r.cachedTokens);
+    }
+    buckets.set(key, cur);
+  }
+  return Array.from(buckets.entries())
+    .map(([providerKind, b]) => {
+      const measured = b.actualRows > 0;
+      const ratio = measured && b.actualIn > 0
+        ? Math.min(1, Math.max(0, b.actualCached / b.actualIn))
+        : null;
+      return { providerKind, measured, ratio };
+    })
+    .sort((a, b) => Number(b.measured) - Number(a.measured) || a.providerKind.localeCompare(b.providerKind));
+}
+
+const SessionProviderCacheBreakdown: React.FC<{ entries: readonly AggregatedProviderCacheEntry[] }> = ({ entries }) => {
+  const { t } = useTranslation();
+  const { formatNumber } = useFormatter();
+  return (
+    <div data-testid="tenant-hud-cache-by-provider" style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+      {entries.map((entry) => {
+        const formatted = formatCacheHitMetric(entry.measured ? entry.ratio : null, formatNumber, t);
+        return (
+          <div
+            key={entry.providerKind}
+            data-testid={`tenant-hud-cache-provider-${entry.providerKind}`}
+            style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", fontSize: "11.5px", fontFamily: "var(--font-mono)", fontVariantNumeric: "tabular-nums" }}
+          >
+            <span style={{ color: "var(--text-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {entry.providerKind}
+            </span>
+            <span style={{ color: formatted.accent, fontWeight: FONT_WEIGHT_BOLD, flexShrink: 0 }}>
+              {formatted.value}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
 export const SessionHudView: React.FC<{ data: SessionMetricsData }> = ({ data }) => {
   const { t } = useTranslation();
   const { formatNumber } = useFormatter();
-  const cacheHit = formatCacheHitMetric(data.cacheHitRatio, formatNumber, t);
+  const hasActualTokens = data.providerActualTurns > 0;
+  const cacheHit = formatCacheHitMetric(hasActualTokens ? data.cacheHitRatio : null, formatNumber, t);
+  const providerCacheEntries = aggregateCacheHitByProvider(data.modelBreakdown ?? []);
   const walAccent = data.walWriteP95Ms <= WAL_P95_BUDGET_MS ? "var(--state-success)" : "var(--state-warning)";
+  const estIn = data.estimatedInputTokens ?? 0;
+  const estOut = data.estimatedOutputTokens ?? 0;
+  const estCached = data.estimatedCachedTokens ?? 0;
+  const hasEstimatedTokens = estIn > 0 || estOut > 0;
+  const totalTokens = data.totalTokens ?? (hasActualTokens
+    ? data.cachedInputTokens + data.uncachedInputTokens + data.outputTokens
+    : estIn + estOut);
+  const totalExCache = data.totalTokensExCache ?? (hasActualTokens
+    ? data.uncachedInputTokens + data.outputTokens
+    : Math.max(0, estIn - estCached) + estOut);
+  const totalLabelSuffix = hasActualTokens && hasEstimatedTokens
+    ? ` (${t("harnessTelemetry.sourceProviderActual", "Provider Actual")})`
+    : !hasActualTokens && (hasEstimatedTokens || totalTokens > 0)
+      ? ` (${t("harnessTelemetry.sourceEstimated", "Estimated")})`
+      : "";
   const cards = [
     { id: "cache-hit-value", label: t("harnessTelemetry.cacheHitRatio", "Cache Hit Ratio"), ...cacheHit },
+    { id: "total-tokens", label: `${t("harnessTelemetry.totalTokensLabel", "Total Used Tokens")}${totalLabelSuffix}`, value: formatNumber(totalTokens), accent: "var(--text-primary)" },
+    { id: "total-tokens-ex-cache", label: `${t("harnessTelemetry.totalTokensExCacheLabel", "Total Tokens (ex. KV Cache)")}${totalLabelSuffix}`, value: formatNumber(totalExCache), accent: "var(--state-info)" },
     { id: "branch-epoch", label: t("harnessTelemetry.activeBranchEpoch", "Branch Epoch"), value: `#${formatNumber(data.activeBranchEpoch)}`, accent: "var(--text-primary)" },
     { id: "turns-summary", label: t("harnessTelemetry.turnsActiveSuperseded", "Active / Superseded Turns"), value: `${formatNumber(data.activeTurns)} / ${formatNumber(data.supersededTurns)}`, accent: "var(--text-primary)" },
     { id: "wal-p95", label: t("harnessTelemetry.walWriteP95", "WAL Write p95"), value: `${formatNumber(data.walWriteP95Ms, PERCENT_DECIMALS)} ms`, accent: walAccent },
@@ -164,13 +340,24 @@ export const SessionHudView: React.FC<{ data: SessionMetricsData }> = ({ data })
               <span className="plugin-eco-meta">{c.label}</span>
               <MetricInfoPopover metricId={c.id} label={c.label} guide={resolveMetricGuide(c.id, t)} />
             </div>
-            <span style={{ ...METRIC_VALUE_STYLE, color: c.accent }}>{c.value}</span>
+            {c.id === "cache-hit-value" && providerCacheEntries.length > 0 ? (
+              <SessionProviderCacheBreakdown entries={providerCacheEntries} />
+            ) : (
+              <span style={{ ...METRIC_VALUE_STYLE, color: c.accent }}>{c.value}</span>
+            )}
           </div>
         ))}
       </div>
       <div className="plugin-eco-meta" data-testid="tenant-hud-token-breakdown" style={{ fontVariantNumeric: "tabular-nums" }}>
         {`${t("harnessTelemetry.cachedTokensLabel", "Cached Input")}: ${formatNumber(data.cachedInputTokens)} · ${t("harnessTelemetry.uncachedTokensLabel", "Uncached Input")}: ${formatNumber(data.uncachedInputTokens)} · ${t("harnessTelemetry.outputTokensLabel", "Output")}: ${formatNumber(data.outputTokens)} · ${t("harnessTelemetry.providerActualTurnsLabel", "Provider Actual")}: ${formatNumber(data.providerActualTurns)} · ${t("harnessTelemetry.unmeasuredCliTurnsLabel", "Unmeasured CLI")}: ${formatNumber(data.unmeasuredCliTurns)}`}
       </div>
+      {(estIn > 0 || estOut > 0) && (
+        <div className="plugin-eco-meta" data-testid="tenant-hud-estimated-token-note" style={{ fontVariantNumeric: "tabular-nums" }}>
+          {`${t("harnessTelemetry.estimatedCliTokensLabel", "Estimated CLI Tokens (not billed)")}: ${formatNumber(estIn)} in / ${formatNumber(estOut)} out · ${formatNumber(estCached)} cached`}
+        </div>
+      )}
+      {data.decisionSummary && <DecisionSummaryCard summary={data.decisionSummary} />}
+      <ModelBreakdownTable rows={data.modelBreakdown ?? []} />
     </div>
   );
 };

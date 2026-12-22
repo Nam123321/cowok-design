@@ -1,6 +1,7 @@
 // @story 04.3, 04.4
 // @implements AC-02, AC-01 (Contextual Multi-Node Floating Chat v2 — Zero useEffect, FSD Clean)
 import React, { useState, useRef, useCallback, useEffect } from "react";
+import { apiPluginCenter } from "@/api/plugin-center";
 import { AgentChatComposer } from "@/components/workbench/ChatPrimitivesBridge";
 import { BrandIcon } from "@/components/ui/BrandIcon";
 import { useFormatter } from "@/hooks/useFormatter";
@@ -25,6 +26,10 @@ import { useKeyedParallelCoordinator } from "../hooks/useKeyedParallelCoordinato
 import { sharedChatStore, toSessionChatKey } from "../store/shared-chat-sync";
 import { FloatingChatCollapsedPill } from "./FloatingChatCollapsedPill";
 import { FloatingChatStreamPanel } from "./FloatingChatStreamPanel";
+import {
+  TAB_DRAG_STATE_EVENT,
+  type CanvasTabDragState,
+} from "../utils/canvas-tab-pointer-drag";
 
 export interface ContextualNodeFloatingChatProps {
   projectId: string;
@@ -206,6 +211,36 @@ function executeFloatingSendPrompt(opts: {
 }) {
   const { inputPrompt, chips, props, primaryNode, selectedIds, lastSendRef, appendMsg, t } = opts;
   if (!inputPrompt.trim() && chips.length === 0) return;
+  const learnMatch = /^\/learn(?:\s+([\s\S]*))?$/i.exec(inputPrompt.trim());
+  if (learnMatch) {
+    const insight = (learnMatch[1] ?? "").trim();
+    opts.setInputPrompt("");
+    if (!props.projectId.trim()) {
+      appendMsg({ id: `learn-warn-${Date.now()}`, nodeId: primaryNode?.id || "batch", role: "assistant", content: t("learnPropose.missingProjectWarning", "Select or create a project before proposing a lesson."), timestamp: Date.now() });
+      return;
+    }
+    if (insight.length < 3) {
+      appendMsg({ id: `learn-warn-${Date.now()}`, nodeId: primaryNode?.id || "batch", role: "assistant", content: t("learnPropose.emptyInsightWarning", "Enter at least 3 characters to propose a lesson."), timestamp: Date.now() });
+      return;
+    }
+    void apiPluginCenter
+      .proposeLearnFromChat({
+        projectId: props.projectId.trim(),
+        insight,
+        sourceTrigger: "chat_slash_learn",
+        sourceEvidence: "chat_slash_learn:floating_composer",
+      })
+      .then((res) => {
+        const msgText = res.data.deduplicated
+          ? t("learnPropose.deduplicatedToast", "Similar lesson already proposed ({{cardId}}).").replace("{{cardId}}", res.data.cardId)
+          : t("learnPropose.proposedToast", "Proposed lesson card {{cardId}} for HUMAN_ONLY review.").replace("{{cardId}}", res.data.cardId);
+        appendMsg({ id: `learn-ok-${Date.now()}`, nodeId: primaryNode?.id || "batch", role: "assistant", content: msgText, timestamp: Date.now() });
+      })
+      .catch((err) => {
+        appendMsg({ id: `learn-err-${Date.now()}`, nodeId: primaryNode?.id || "batch", role: "assistant", content: err instanceof Error ? err.message : t("learnPropose.proposeFailed", "Failed to propose lesson."), timestamp: Date.now() });
+      });
+    return;
+  }
   const { displayMessage, compiledPrompt } = composePromptWithAttachments(
     inputPrompt,
     chips,
@@ -294,7 +329,7 @@ function buildExpandedChatStyle(c: ReturnType<typeof useFloatingChatController>,
     position: "fixed", left: `${winX}px`, bottom: `${winBottom}px`,
     width: `${c.geo.width}px`, minWidth: `${FLOATING_CHAT_BOUNDS.MIN_WIDTH}px`, maxWidth: `${FLOATING_CHAT_BOUNDS.MAX_WIDTH}px`,
     minHeight: `${FLOATING_CHAT_BOUNDS.MIN_HEIGHT}px`, height: c.geo.customHeight ? `${c.geo.customHeight}px` : "auto",
-    maxHeight: `min(${FLOATING_CHAT_BOUNDS.MAX_HEIGHT}px, calc(100vh - 96px))`,
+    maxHeight: `min(${FLOATING_CHAT_BOUNDS.MAX_HEIGHT}px, 58vh)`,
     backgroundColor: "var(--bg-canvas)", border: "1px solid var(--border-default)", borderRadius: "var(--radius-lg)", boxShadow: "var(--shadow-lg)",
     display: "flex", flexDirection: "column", overflow: "hidden", zIndex: 55, boxSizing: "border-box", willChange: c.geo.isDragging ? "transform" : undefined,
   };
@@ -310,12 +345,30 @@ const ExpandedFloatingChatWindow: React.FC<{
     if (next.height !== undefined) c.geo.setCustomHeight(next.height);
     if (next.x !== undefined || next.bottom !== undefined) c.geo.setAnchor({ x: next.x ?? winX, bottom: next.bottom ?? winBottom });
   };
+  const [pointerDragState, setPointerDragState] = useState<CanvasTabDragState | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onDragState = (ev: Event) => {
+      const detail = (ev as CustomEvent<CanvasTabDragState>).detail;
+      setPointerDragState(detail && detail.active ? detail : null);
+    };
+    window.addEventListener(TAB_DRAG_STATE_EVENT, onDragState);
+    return () => window.removeEventListener(TAB_DRAG_STATE_EVENT, onDragState);
+  }, []);
+  const isHoveringFloating =
+    Boolean(pointerDragState?.active && pointerDragState.hoverTarget === "floating-chat-composer");
+  const isAnyTabDragging = Boolean(pointerDragState?.active);
+  const dropHint = c.inputPrompt.trim()
+    ? c.t("chat.dropInsertInlineTagHint", "Thả để chèn thẻ gọn tại con trỏ")
+    : c.t("chat.dropAttachTrayHint", "Thả để đính kèm vào khung chat");
+
   return (
     <div
       ref={c.containerRef}
       role="dialog"
       aria-label={titleText}
       tabIndex={-1}
+      data-drag-over={isHoveringFloating ? "true" : undefined}
       onKeyDown={(ev) => {
         if (ev.key === "Escape") {
           ev.stopPropagation();
@@ -324,8 +377,77 @@ const ExpandedFloatingChatWindow: React.FC<{
       }}
       className="contextual-node-floating-chat"
       data-testid="contextual-node-floating-chat"
-      style={buildExpandedChatStyle(c, winX, winBottom)}
+      style={{
+        ...buildExpandedChatStyle(c, winX, winBottom),
+        outline: isHoveringFloating
+          ? "2px solid var(--action-primary)"
+          : isAnyTabDragging
+            ? "1.5px dashed var(--border-focus)"
+            : undefined,
+        boxShadow: isHoveringFloating
+          ? "0 16px 40px rgba(75, 127, 255, 0.28), 0 0 0 4px var(--focus-ring)"
+          : buildExpandedChatStyle(c, winX, winBottom).boxShadow,
+        transition: "outline-color 140ms ease, box-shadow 140ms ease",
+      }}
     >
+      {isAnyTabDragging && (
+        <div
+          data-testid="floating-chat-tab-drop-overlay"
+          style={{
+            position: "absolute",
+            inset: "8px",
+            borderRadius: "var(--radius-md)",
+            backgroundColor: "var(--bg-selected)",
+            border: isHoveringFloating
+              ? "2px dashed var(--action-primary)"
+              : "1.5px dashed var(--border-focus)",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: "6px",
+            padding: "12px",
+            textAlign: "center",
+            opacity: isHoveringFloating ? 0.94 : 0.72,
+            zIndex: 60,
+            pointerEvents: "none",
+            transition: "opacity 140ms ease, transform 140ms ease",
+            transform: isHoveringFloating ? "scale(1)" : "scale(0.98)",
+          }}
+        >
+          <span
+            style={{
+              width: "32px",
+              height: "32px",
+              borderRadius: "50%",
+              backgroundColor: isHoveringFloating ? "var(--action-primary)" : "var(--bg-surface)",
+              color: isHoveringFloating ? "var(--action-primary-fg)" : "var(--action-primary)",
+              border: "1px solid var(--border-focus)",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <BrandIcon name="file" size={14} color="currentColor" />
+          </span>
+          <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--action-primary)" }}>
+            {dropHint}
+          </span>
+          <span
+            style={{
+              fontFamily: "var(--font-mono)",
+              fontSize: "10.5px",
+              color: "var(--text-secondary)",
+              maxWidth: "90%",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {pointerDragState?.shortLabel}
+          </span>
+        </div>
+      )}
       <FloatingChatHeader titleText={titleText} selectedCount={props.selectedNodes.length} isMulti={isMulti} isDragging={c.geo.isDragging} isRunning={c.primaryStatus?.status === "running"} isQueued={c.primaryStatus?.status === "queued"} isPaused={c.primaryStatus?.status === "paused"} isInterrupted={c.primaryStatus?.status === "interrupted"} queuePosition={c.primaryStatus?.queuePosition} fencingToken={c.primaryStatus?.fencingToken} onMouseDown={c.geo.handleHeaderMouseDown} onRedock={c.geo.handleRedockToBottom} onOpenLeftChat={props.onOpenLeftChat} onCollapse={() => c.setIsCollapsed(true)} onClose={props.onClearSelection} />
       {props.activeElementFfId && (
         <div data-testid="floating-chat-target-ff-chip" style={{ padding: "4px 10px", backgroundColor: "var(--bg-workspace)", borderBottom: "1px solid var(--border-subtle)", display: "flex", alignItems: "center", gap: "6px" }}>

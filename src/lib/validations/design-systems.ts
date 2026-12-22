@@ -57,6 +57,8 @@ export const DesignSystemEntrySchema = z.object({
   slug: z.string(),
   title: z.string(),
   category: z.string(),
+  platforms: z.array(z.string()).optional(),
+  sourceRepo: z.string().optional(),
   vibeTags: z.array(z.string()).default([]),
   themeModes: z.array(z.string()).default([]),
   summary: z.string().default(""),

@@ -552,17 +552,15 @@ pub fn audit_screens_dag_parity(
             Vec::new()
         };
 
-        let tabs: BTreeSet<String> = extract_attr_values(html, "data-cowok-tab")
-            .into_iter()
-            .map(|s| s.to_ascii_lowercase())
-            .collect();
         let panels: BTreeSet<String> = extract_attr_values(html, "data-cowok-tab-panel")
             .into_iter()
             .map(|s| s.to_ascii_lowercase())
             .collect();
+        // Canvas toolbar coordinates default/loading/empty/error switching directly via
+        // [data-cowok-tab-panel]; inline [data-cowok-tab] buttons are optional for legacy screens.
         let missing_states: Vec<String> = ["default", "loading", "empty", "error"]
             .iter()
-            .filter(|st| !tabs.contains(**st) || !panels.contains(**st))
+            .filter(|st| !panels.contains(**st))
             .map(|st| (*st).to_string())
             .collect();
 
@@ -596,7 +594,7 @@ pub fn audit_screens_dag_parity(
             }
             if !missing_states.is_empty() {
                 hints.push(format!(
-                    "Screen '{node_id}' is missing required [data-cowok-tab]/[data-cowok-tab-panel] states: [{}]",
+                    "Screen '{node_id}' is missing required [data-cowok-tab-panel] states: [{}] (do NOT render visible inline Default/Loading/Empty/Error button strips; the Canvas toolbar coordinates state switching)",
                     missing_states.join(", ")
                 ));
             }
@@ -725,6 +723,18 @@ mod tests {
             &[("studio-workspace", good_html)],
         );
         assert_eq!(ok["allPassed"], json!(true));
+
+        let panel_only_html = r#"<button data-cowok-nav="animatic-preview">Go</button>
+          <div data-cowok-tab-panel="default"></div><div data-cowok-tab-panel="loading" hidden></div>
+          <div data-cowok-tab-panel="empty" hidden></div><div data-cowok-tab-panel="error" hidden></div>"#;
+        let ok_panel_only = audit_screens_dag_parity(
+            &conn,
+            "t1",
+            "p1",
+            Some("g1"),
+            &[("studio-workspace", panel_only_html)],
+        );
+        assert_eq!(ok_panel_only["allPassed"], json!(true));
 
         let bad_html = r#"<button data-cowok-nav="wrong-target">Go</button>"#;
         let drift = audit_screens_dag_parity(

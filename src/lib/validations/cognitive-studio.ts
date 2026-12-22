@@ -94,6 +94,7 @@ export const GenerateBrandProposalsRequestSchema = z.object({
   locale: z.string().min(2).max(16).optional(),
   activeModeId: ThemeModeIdSchema.optional(),
   selectedProposalId: z.string().min(1).max(64).optional(),
+  activeScreenId: z.string().min(1).max(160).optional(),
   sketchPages: z.array(SketchPageInputSchema).max(64).optional(),
 });
 

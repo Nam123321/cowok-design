@@ -56,6 +56,7 @@ export const CompanionLiveHtmlRightPane: React.FC<CompanionLiveHtmlRightPaneProp
           handleApplyInlineHtml={c.handleApplyInlineHtml} routeBadge={c.routeBadge} bridge={c.bridge} wrappedSrcDoc={c.wrappedSrcDoc}
           baselineSrcDoc={c.baselineSrcDoc} isLiveCompareSplit={c.isLiveCompareSplit} isComparingOriginal={c.isComparingOriginal} isReducedMotionEmulated={c.isReducedMotionEmulated}
           visiblePins={c.visiblePins} isCommentsDrawerOpen={c.isCommentsDrawerOpen} setIsCommentsDrawerOpen={c.setIsCommentsDrawerOpen}
+          highlightedCommentId={c.highlightedComment?.commentId ?? null} highlightedShortId={c.highlightedComment?.shortId ?? null}
           actions={c.actions} spatial={c.spatial} live3d={c.live3d} rawHtml={c.rawHtml}
           appliedWebglStageFx={c.appliedWebglStageFx} onDismissWebglStageFx={c.dismissWebglStageFx}
           onPreviewZoomGesture={c.onPreviewZoomGesture}

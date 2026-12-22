@@ -6,7 +6,22 @@ import { apiSdiEngine } from "@/api/sdi-engine";
 import { buildUiChangeProposalInput, notifyProposalsChanged } from "@/features/proposals/utils/proposal-events";
 import type { BotFleetExecuteData } from "@/lib/validations/bot-fleet";
 import { MAX_PROMPT_LENGTH } from "@/lib/validations/sdi";
+import {
+  EXECUTION_TIMEOUT_DEFAULT_MINUTES,
+  EXECUTION_TIMEOUT_MAX_MINUTES,
+  EXECUTION_TIMEOUT_MIN_MINUTES,
+} from "@/lib/validations/settings-workspace";
+import { loadPersistedSettings } from "@/utils/workbench-settings-storage";
 import { sharedChatStore } from "../store/shared-chat-sync";
+
+function resolveConfiguredTimeoutMs(): number {
+  const configured = loadPersistedSettings().performancePrefs?.executionTimeoutMinutes;
+  const mins =
+    typeof configured === "number" && Number.isFinite(configured)
+      ? Math.min(EXECUTION_TIMEOUT_MAX_MINUTES, Math.max(EXECUTION_TIMEOUT_MIN_MINUTES, Math.round(configured)))
+      : EXECUTION_TIMEOUT_DEFAULT_MINUTES;
+  return mins * 60_000;
+}
 import {
   extractBotFleetReplyText,
   formatBotFleetErrorMessage,
@@ -117,6 +132,7 @@ export async function sendStandaloneBotFleetTurn(params: SendStandaloneBotFleetP
     const res = await apiBotFleet.execute(
       {
         prompt: scope.prefixedPrompt, sessionId: safeSid,
+        timeoutMs: resolveConfiguredTimeoutMs(),
         ...(scope.modelId ? { modelId: scope.modelId } : {}),
         ...(scope.reasoningEffort ? { reasoningEffort: scope.reasoningEffort } : {}),
         ...(params.attachmentIds?.length ? { attachmentIds: params.attachmentIds } : {}),
@@ -181,6 +197,7 @@ async function tryExecuteProjectBotFleet(params: SendSdiCompileParams): Promise<
     const res = await apiBotFleet.execute(
       {
         projectId: params.projectId, prompt: scope.prefixedPrompt, sessionId: sanitizeBotFleetSessionId(activeSid),
+        timeoutMs: resolveConfiguredTimeoutMs(),
         ...(scope.modelId ? { modelId: scope.modelId } : {}),
         ...(scope.reasoningEffort ? { reasoningEffort: scope.reasoningEffort } : {}),
         ...(params.attachmentIds?.length ? { attachmentIds: params.attachmentIds } : {}),

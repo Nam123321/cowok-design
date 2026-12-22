@@ -617,6 +617,88 @@ impl TelemetryStore {
         0
     }
 
+    pub fn query_session_model_breakdown(
+        &self,
+        tenant_id: &str,
+        session_id: &str,
+        fallback_provider: &str,
+    ) -> Result<Vec<SessionModelBreakdownRowDto>, String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| "Telemetry SQLite connection lock poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT COALESCE(NULLIF(TRIM(model_id), ''), 'unknown'),
+                        COALESCE(NULLIF(TRIM(telemetry_source), ''), 'unmeasured_cli'),
+                        SUM(CASE WHEN tokens_in > 0 OR tokens_out > 0 THEN 1 ELSE 0 END),
+                        COUNT(DISTINCT created_at_ms / 1000),
+                        COALESCE(SUM(MAX(tokens_in, 0)), 0),
+                        COALESCE(SUM(MAX(tokens_out, 0)), 0),
+                        COALESCE(SUM(MAX(cached_tokens, 0)), 0),
+                        COALESCE(AVG(CASE WHEN tokens_in > 0 OR tokens_out > 0 THEN MAX(latency_ms, 0) END), AVG(MAX(latency_ms, 0)), 0.0)
+                 FROM harness_telemetry_events
+                 WHERE tenant_id = ?1 AND session_id = ?2
+                 GROUP BY 1, 2
+                 ORDER BY 5 DESC, 1 ASC",
+            )
+            .map_err(|e| format!("telemetry breakdown prepare: {e}"))?;
+        let rows = stmt
+            .query_map(params![tenant_id, session_id], |r| {
+                let model_id: String = r.get(0)?;
+                let source: String = r.get(1)?;
+                let token_turns: i64 = r.get(2)?;
+                let bucket_turns: i64 = r.get(3)?;
+                let turns = if token_turns > 0 {
+                    token_turns
+                } else {
+                    bucket_turns
+                };
+                let t_in: i64 = r.get(4)?;
+                let t_out: i64 = r.get(5)?;
+                let t_cached_raw: i64 = r.get(6)?;
+                let avg_lat: f64 = r.get(7)?;
+                Ok((model_id, source, turns, t_in, t_out, t_cached_raw, avg_lat))
+            })
+            .map_err(|e| format!("telemetry breakdown query: {e}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("telemetry breakdown row decode: {e}"))?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(model_id, raw_src, turns, t_in, t_out, t_cached_raw, avg_lat)| {
+                    let clamped_in = t_in.max(0);
+                    let clamped_out = t_out.max(0);
+                    let clamped_cached = t_cached_raw.max(0).min(clamped_in);
+                    let norm_src = match raw_src.as_str() {
+                        "provider_actual" | "estimated" | "mixed" => raw_src,
+                        _ => "unmeasured_cli".to_string(),
+                    };
+                    let ratio = (norm_src == "provider_actual" && clamped_in > 0).then(|| {
+                        round_4((clamped_cached as f64 / clamped_in as f64).clamp(0.0, 1.0))
+                    });
+                    let total = clamped_in.saturating_add(clamped_out);
+                    let ex_cache = clamped_in
+                        .saturating_sub(clamped_cached)
+                        .saturating_add(clamped_out);
+                    SessionModelBreakdownRowDto {
+                        provider_kind: fallback_provider.to_string(),
+                        model_id,
+                        telemetry_source: norm_src,
+                        turns: turns.max(0),
+                        tokens_in: clamped_in,
+                        tokens_out: clamped_out,
+                        cached_tokens: clamped_cached,
+                        total_tokens: total,
+                        total_tokens_ex_cache: ex_cache,
+                        cache_hit_ratio: ratio,
+                        avg_latency_ms: round_2(avg_lat.max(0.0)),
+                    }
+                },
+            )
+            .collect())
+    }
+
     pub fn wal_write_p95_ms(&self) -> f64 {
         round_4(self.wal_write_p95_us() as f64 / 1000.0)
     }
@@ -702,6 +784,42 @@ fn normalize_miss_severity(raw: &str) -> &'static str {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SessionModelBreakdownRowDto {
+    pub provider_kind: String,
+    pub model_id: String,
+    pub telemetry_source: String,
+    pub turns: i64,
+    pub tokens_in: i64,
+    pub tokens_out: i64,
+    pub cached_tokens: i64,
+    pub total_tokens: i64,
+    pub total_tokens_ex_cache: i64,
+    pub cache_hit_ratio: Option<f64>,
+    pub avg_latency_ms: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDecisionTierRowDto {
+    pub tier_used: String,
+    pub calls: i64,
+    pub avg_latency_ms: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDecisionSummaryDto {
+    pub scope: String,
+    pub total_calls: i64,
+    pub exact_match_count: i64,
+    pub fallback_count: i64,
+    pub breaker_tripped_count: i64,
+    pub avg_latency_ms: f64,
+    pub tiers: Vec<SessionDecisionTierRowDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SessionMetricsDto {
     pub session_id: String,
     pub project_id: String,
@@ -714,11 +832,18 @@ pub struct SessionMetricsDto {
     pub cached_input_tokens: i64,
     pub uncached_input_tokens: i64,
     pub output_tokens: i64,
+    pub total_tokens: i64,
+    pub total_tokens_ex_cache: i64,
+    pub estimated_input_tokens: i64,
+    pub estimated_output_tokens: i64,
+    pub estimated_cached_tokens: i64,
     pub provider_actual_turns: i64,
     pub unmeasured_cli_turns: i64,
     pub wal_write_p95_ms: f64,
     pub retention_count: usize,
     pub retention_limit: usize,
+    pub model_breakdown: Vec<SessionModelBreakdownRowDto>,
+    pub decision_summary: Option<SessionDecisionSummaryDto>,
     // Backward-compatible Story 18.1 diagnostics fields
     pub total_turns: i64,
     pub drift_turns: i64,
@@ -799,6 +924,193 @@ fn verify_session_owned_by_tenant(
             "Chat session not found for caller tenant".to_string(),
         )
     })
+}
+
+fn query_decision_summary(
+    conn: &Connection,
+    tenant_id: &str,
+    project_id: &str,
+) -> Result<Option<SessionDecisionSummaryDto>, (StatusCode, &'static str, String)> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT tier_used,
+                    COUNT(*),
+                    COALESCE(SUM(CASE WHEN confidence_kind = 'ExactMatch' THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN confidence_kind LIKE '%Fallback%' THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN breaker_tripped != 0 THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(MAX(latency_ms, 0)), 0)
+             FROM decision_audit_log
+             WHERE tenant_id = ?1 AND project_id = ?2
+             GROUP BY tier_used
+             ORDER BY 2 DESC, 1 ASC",
+        )
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+    let tier_rows = stmt
+        .query_map(params![tenant_id, project_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(5)?,
+            ))
+        })
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+    if tier_rows.is_empty() {
+        return Ok(None);
+    }
+    let mut total_calls = 0i64;
+    let mut exact_match_count = 0i64;
+    let mut fallback_count = 0i64;
+    let mut breaker_tripped_count = 0i64;
+    let mut latency_sum = 0i64;
+    let mut tiers = Vec::with_capacity(tier_rows.len());
+    for (tier_used, calls, exact, fallback, breaker, lat_sum) in tier_rows {
+        let c = calls.max(0);
+        total_calls += c;
+        exact_match_count += exact.max(0);
+        fallback_count += fallback.max(0);
+        breaker_tripped_count += breaker.max(0);
+        latency_sum += lat_sum.max(0);
+        tiers.push(SessionDecisionTierRowDto {
+            tier_used,
+            calls: c,
+            avg_latency_ms: if c > 0 {
+                round_2(lat_sum.max(0) as f64 / c as f64)
+            } else {
+                0.0
+            },
+        });
+    }
+    Ok(Some(SessionDecisionSummaryDto {
+        scope: "project".to_string(),
+        total_calls,
+        exact_match_count,
+        fallback_count,
+        breaker_tripped_count,
+        avg_latency_ms: if total_calls > 0 {
+            round_2(latency_sum as f64 / total_calls as f64)
+        } else {
+            0.0
+        },
+        tiers,
+    }))
+}
+
+fn query_fallback_plugin_usage_breakdown(
+    conn: &Connection,
+    tenant_id: &str,
+    session_id: &str,
+    adapter_kind: &str,
+    model_family: &str,
+    telemetry_source: &str,
+) -> Result<Option<SessionModelBreakdownRowDto>, (StatusCode, &'static str, String)> {
+    let row: (i64, i64, i64, i64, f64) = conn
+        .query_row(
+            "SELECT COUNT(DISTINCT created_at),
+                    COALESCE(SUM(MAX(tokens_in, 0)), 0),
+                    COALESCE(SUM(MAX(tokens_out, 0)), 0),
+                    COALESCE(SUM(MAX(cached_tokens, 0)), 0),
+                    COALESCE(AVG(MAX(latency_ms, 0)), 0.0)
+             FROM harness_plugin_usage_events
+             WHERE tenant_id = ?1 AND session_id = ?2",
+            params![tenant_id, session_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+    let (turns, t_in, t_out, t_cached_raw, avg_lat) = row;
+    if turns == 0 && t_in == 0 && t_out == 0 {
+        return Ok(None);
+    }
+    let clamped_in = t_in.max(0);
+    let clamped_out = t_out.max(0);
+    let clamped_cached = t_cached_raw.max(0).min(clamped_in);
+    let src = if telemetry_source == "provider_actual" {
+        "estimated".to_string()
+    } else {
+        telemetry_source.to_string()
+    };
+    Ok(Some(SessionModelBreakdownRowDto {
+        provider_kind: adapter_kind.to_string(),
+        model_id: model_family.to_string(),
+        telemetry_source: src,
+        turns: turns.max(0),
+        tokens_in: clamped_in,
+        tokens_out: clamped_out,
+        cached_tokens: clamped_cached,
+        total_tokens: clamped_in.saturating_add(clamped_out),
+        total_tokens_ex_cache: clamped_in
+            .saturating_sub(clamped_cached)
+            .saturating_add(clamped_out),
+        cache_hit_ratio: None,
+        avg_latency_ms: round_2(avg_lat.max(0.0)),
+    }))
+}
+
+fn query_session_turns_provider_breakdown(
+    conn: &Connection,
+    tenant_id: &str,
+    session_id: &str,
+    active_branch_epoch: i64,
+) -> Result<Vec<SessionModelBreakdownRowDto>, (StatusCode, &'static str, String)> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT COALESCE(NULLIF(TRIM(provider_id), ''), 'unknown'),
+                    COALESCE(NULLIF(TRIM(model_id), ''), 'unknown'),
+                    COUNT(*),
+                    COALESCE(SUM(MAX(COALESCE(token_in, 0), 0)), 0),
+                    COALESCE(SUM(MAX(COALESCE(token_out, 0), 0)), 0),
+                    COALESCE(SUM(MAX(COALESCE(cache_read_tokens, 0), 0)), 0)
+             FROM session_turns
+             WHERE tenant_id = ?1 AND session_id = ?2
+               AND branch_epoch <= ?3 AND superseded_at_ms IS NULL
+               AND telemetry_source = 'provider_actual'
+             GROUP BY 1, 2
+             ORDER BY 4 DESC, 1 ASC",
+        )
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+    let rows = stmt
+        .query_map(params![tenant_id, session_id, active_branch_epoch], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(5)?,
+            ))
+        })
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e.to_string()))?;
+    Ok(rows
+        .into_iter()
+        .map(|(provider_kind, model_id, turns, t_in, t_out, t_read)| {
+            let clamped_in = t_in.max(0);
+            let clamped_out = t_out.max(0);
+            let clamped_cached = t_read.max(0).min(clamped_in);
+            let ratio = (clamped_in > 0)
+                .then(|| round_4((clamped_cached as f64 / clamped_in as f64).clamp(0.0, 1.0)));
+            SessionModelBreakdownRowDto {
+                provider_kind,
+                model_id,
+                telemetry_source: "provider_actual".to_string(),
+                turns: turns.max(0),
+                tokens_in: clamped_in,
+                tokens_out: clamped_out,
+                cached_tokens: clamped_cached,
+                total_tokens: clamped_in.saturating_add(clamped_out),
+                total_tokens_ex_cache: clamped_in
+                    .saturating_sub(clamped_cached)
+                    .saturating_add(clamped_out),
+                cache_hit_ratio: ratio,
+                avg_latency_ms: 0.0,
+            }
+        })
+        .collect())
 }
 
 fn query_session_metrics(
@@ -1012,12 +1324,63 @@ fn query_session_metrics(
             (0, None, 0, 0, 0)
         };
 
-    let (wal_write_p95_ms, retention_count) = match TelemetryStore::open(pool.workspace_root()) {
-        Ok(store) => (
-            store.wal_write_p95_ms(),
-            store.retention_count().unwrap_or(0),
-        ),
-        Err(_) => (0.0, 0),
+    let store = TelemetryStore::open(pool.workspace_root())
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e))?;
+    let wal_write_p95_ms = store.wal_write_p95_ms();
+    let retention_count = store
+        .retention_count()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e))?;
+    let store_breakdown = store
+        .query_session_model_breakdown(tenant_id, session_id, &adapter_kind)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, "DB_ERROR", e))?;
+
+    let mut model_breakdown =
+        query_session_turns_provider_breakdown(&conn, tenant_id, session_id, active_branch_epoch)?;
+    let (mut est_in, mut est_out, mut est_cached) = (0i64, 0i64, 0i64);
+    let non_actual_store_rows: Vec<SessionModelBreakdownRowDto> = store_breakdown
+        .into_iter()
+        .filter(|r| r.telemetry_source != "provider_actual")
+        .collect();
+    if !non_actual_store_rows.is_empty() {
+        for r in &non_actual_store_rows {
+            est_in = est_in.saturating_add(r.tokens_in);
+            est_out = est_out.saturating_add(r.tokens_out);
+            est_cached = est_cached.saturating_add(r.cached_tokens);
+        }
+        model_breakdown.extend(non_actual_store_rows);
+    } else if model_breakdown.is_empty() {
+        if let Some(fb) = query_fallback_plugin_usage_breakdown(
+            &conn,
+            tenant_id,
+            session_id,
+            &adapter_kind,
+            &model_family,
+            &telemetry_source,
+        )? {
+            est_in = fb.tokens_in;
+            est_out = fb.tokens_out;
+            est_cached = fb.cached_tokens;
+            model_breakdown.push(fb);
+        }
+    }
+
+    let decision_summary = query_decision_summary(&conn, tenant_id, &project_id)?;
+
+    let norm_p_in = p_in.max(0);
+    let norm_p_out = p_out.max(0);
+    let norm_p_read = p_read.max(0).min(norm_p_in);
+    let norm_p_create = p_create.max(0);
+    let total_tokens = if provider_actual_turns > 0 {
+        cached_input_tokens
+            .saturating_add(uncached_input_tokens)
+            .saturating_add(output_tokens)
+    } else {
+        est_in.saturating_add(est_out)
+    };
+    let total_tokens_ex_cache = if provider_actual_turns > 0 {
+        uncached_input_tokens.saturating_add(output_tokens)
+    } else {
+        est_in.saturating_sub(est_cached).saturating_add(est_out)
     };
 
     Ok(SessionMetricsDto {
@@ -1032,11 +1395,18 @@ fn query_session_metrics(
         cached_input_tokens,
         uncached_input_tokens,
         output_tokens,
+        total_tokens,
+        total_tokens_ex_cache,
+        estimated_input_tokens: est_in,
+        estimated_output_tokens: est_out,
+        estimated_cached_tokens: est_cached,
         provider_actual_turns,
         unmeasured_cli_turns,
         wal_write_p95_ms,
         retention_count,
         retention_limit: MAX_TELEMETRY_ROWS,
+        model_breakdown,
+        decision_summary,
         total_turns,
         drift_turns,
         drift_steps,
@@ -1045,10 +1415,10 @@ fn query_session_metrics(
         stall_breaker_count,
         qc_retry_count,
         user_correction_turns,
-        provider_input_tokens: p_in,
-        provider_output_tokens: p_out,
-        provider_cache_read_tokens: p_read,
-        provider_cache_creation_tokens: p_create,
+        provider_input_tokens: norm_p_in,
+        provider_output_tokens: norm_p_out,
+        provider_cache_read_tokens: norm_p_read,
+        provider_cache_creation_tokens: norm_p_create,
         cache_hit_ratio_bp: cache_bp,
         adapter_kind,
         model_family,

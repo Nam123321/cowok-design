@@ -1696,10 +1696,26 @@ fn assemble_unified_jit_prompt_with_attachments(
 
     // Converge optional peer packs (`diagram-infographic`, `motion-hyperframes`, `3d-shader`, `sprite-pixel`)
     // into orchestrator/bot-fleet JIT compilation alongside `design_tournament.rs`.
+    // Pick at most 1 highest-ranked eligible pack deterministically to prevent stacking bloat.
     if matches!(phase, "design" | "code") {
-        for eval in catalog.evaluate_jit_optional_packs(&routing_intent, &[]) {
+        let mut eligible_packs: Vec<_> = catalog
+            .evaluate_jit_optional_packs(&routing_intent, &[])
+            .into_iter()
+            .filter(|ev| ev.jit_injected)
+            .collect();
+        eligible_packs.sort_by(|a, b| {
+            b.matched_triggers
+                .len()
+                .cmp(&a.matched_triggers.len())
+                .then_with(|| a.pack_id.cmp(&b.pack_id))
+        });
+        let mut injected_packs = 0usize;
+        for eval in eligible_packs {
+            if injected_packs >= 1 {
+                break;
+            }
             let remaining = MAX_JIT_BODY_CHARS.saturating_sub(used_jit_chars);
-            if !eval.jit_injected || remaining < 1_400 {
+            if remaining < 1_400 {
                 continue;
             }
             if let Ok(pack_body) = catalog.load_optional_pack_body(&eval.pack_id) {
@@ -1718,6 +1734,7 @@ fn assemble_unified_jit_prompt_with_attachments(
                     tier2_loaded: true,
                     tier3_refs_loaded: 0,
                 });
+                injected_packs += 1;
             }
         }
     }

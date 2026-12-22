@@ -55,8 +55,8 @@ use crate::vault::VaultStore;
 const MAX_EXECUTE_BODY_BYTES: usize = 262_144;
 const MAX_PROMPT_LEN: usize = 120_000;
 const MIN_TIMEOUT_MS: u64 = 500;
-const MAX_TIMEOUT_MS: u64 = 300_000;
-const DEFAULT_TIMEOUT_MS: u64 = 240_000;
+const MAX_TIMEOUT_MS: u64 = 3_600_000;
+const DEFAULT_TIMEOUT_MS: u64 = 900_000;
 const MAX_CONCURRENT_BYOS_EXECUTIONS: usize = 8;
 
 fn gateway_cooldowns() -> CooldownTracker {
@@ -969,6 +969,72 @@ pub(crate) fn build_agy_timeout_error_response(
     )
 }
 
+/// Extracts native host tool names / rules that `agy` auto-denied in headless mode
+/// from `result.denied_actions` and `step_update` `TOOL_ERROR` permission failures.
+pub(crate) fn extract_agy_denied_tools(raw_stdout: &str) -> Vec<String> {
+    let mut denied: Vec<String> = Vec::new();
+    let mut push_unique = |label: String| {
+        let trimmed = label.trim();
+        if !trimmed.is_empty() && !denied.iter().any(|existing| existing == trimmed) {
+            denied.push(trimmed.to_string());
+        }
+    };
+    for line in raw_stdout.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('{') {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            continue;
+        };
+        match val.get("event").and_then(|v| v.as_str()) {
+            Some("result") => {
+                if let Some(arr) = val
+                    .get("result")
+                    .and_then(|r| r.get("denied_actions"))
+                    .and_then(|v| v.as_array())
+                {
+                    for item in arr {
+                        let label = item
+                            .get("display_name")
+                            .or_else(|| item.get("action"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        if !label.trim().is_empty() {
+                            push_unique(label.to_string());
+                        }
+                    }
+                }
+            }
+            Some("step_update") => {
+                if let Some(su) = val.get("step_update") {
+                    let is_err = su
+                        .get("state")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|s| s.eq_ignore_ascii_case("ERROR"));
+                    let err_msg = su
+                        .get("tool_info")
+                        .and_then(|ti| ti.get("error"))
+                        .and_then(|e| e.get("message"))
+                        .and_then(|m| m.as_str())
+                        .unwrap_or("");
+                    let lower_err = err_msg.to_ascii_lowercase();
+                    if is_err
+                        && (lower_err.contains("permission check failed")
+                            || lower_err.contains("denied permission"))
+                    {
+                        if let Some(tname) = su.get("tool_name").and_then(|v| v.as_str()) {
+                            push_unique(tname.to_string());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    denied
+}
+
 /// Extracts assistant response text (and detects ERROR status) from `agy --output-format stream-json` NDJSON lines.
 pub(crate) fn parse_agy_stream_json_output(raw_stdout: &str) -> (Option<String>, Option<String>) {
     let mut final_response: Option<String> = None;
@@ -984,12 +1050,15 @@ pub(crate) fn parse_agy_stream_json_output(raw_stdout: &str) -> (Option<String>,
         };
         match val.get("event").and_then(|v| v.as_str()) {
             Some("step_update") => {
-                if let Some(delta) = val
-                    .get("step_update")
-                    .and_then(|s| s.get("text_delta"))
-                    .and_then(|v| v.as_str())
-                {
-                    deltas.push_str(delta);
+                if let Some(su) = val.get("step_update") {
+                    if let Some(delta) = su
+                        .get("text_delta")
+                        .or_else(|| su.get("text"))
+                        .or_else(|| su.get("content"))
+                        .and_then(|v| v.as_str())
+                    {
+                        deltas.push_str(delta);
+                    }
                 }
             }
             Some("result") => {
@@ -1003,6 +1072,7 @@ pub(crate) fn parse_agy_stream_json_output(raw_stdout: &str) -> (Option<String>,
                     }
                     if let Some(resp) = res
                         .get("response")
+                        .or_else(|| res.get("text"))
                         .and_then(|v| v.as_str())
                         .filter(|s| !s.trim().is_empty())
                     {
@@ -1010,7 +1080,17 @@ pub(crate) fn parse_agy_stream_json_output(raw_stdout: &str) -> (Option<String>,
                     }
                 }
             }
-            _ => {}
+            _ => {
+                if final_response.is_none() {
+                    if let Some(resp) = val
+                        .get("response")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        final_response = Some(resp.to_string());
+                    }
+                }
+            }
         }
     }
     if final_response.is_none() && !deltas.trim().is_empty() {
@@ -3100,7 +3180,7 @@ pub(crate) fn build_autonomous_react_contract(full_web_mode: bool) -> &'static s
          3. Deliver complete, production-grade code in the exact format requested (React/TSX modules, WebGL2/GLSL shaders, or clean `index.html` + `styles.css` + `app.js` code blocks, or a full interactive HTML5 document) with zero placeholder stubs or truncation.\n\
          4. Honor project Tier-1 `BRAND_IDENTITY`, `DESIGN_TOKENS`, and `creative-direction` Art Direction principles (derive colors, typography, and motion choreography from the project's brand identity and brief; use accessible neutral contrast only when no project tokens exist).\n\
          5. Ensure clean responsive layout (`@media (max-width: 900px)` zero horizontal overflow `scrollWidth <= clientWidth`), accessible semantic markup, and clean GPU-accelerated motion.\n\
-         6. APP ARCHITECTURE & DOMAIN SKETCH PERSISTENCE: Group nodes by explicit `featureGroup` (separating global `settings` like API Keys / CLI Bridge from shared `brand-assets` and core per-project flows; use distinct `portalKey` when designing multi-portal apps; pass `replaceExisting: true` when reorganizing), and ALWAYS persist real domain-authentic HTML wireframes for primary screens via `cowok_screen_studio(action=\"batch_upsert_screens\")`. When calling `cowok_screen_studio`, `nodeId` MUST match an EXACT `screenKey` listed in `[LIVE_PROJECT_OBSERVATION]`, every navigation button `data-cowok-nav=\"<targetScreenKey>\"` MUST match the node's `outgoing=[...]` DAG targets 1:1 (do NOT invent aliases or undocumented jumps to `settings` from workspace pages), and EVERY screen MUST include all 4 states (`data-cowok-tab=\"default|loading|empty|error\"` + matching `data-cowok-tab-panel`). If `[TOOL_OBSERVATION]` reports `parityAudit.allPassed == false`, immediately self-heal by calling `cowok_screen_studio` again with exact keys/CTAs/states before answering.\n\
+         6. APP ARCHITECTURE, PORTAL SHELL & CANVAS-COORDINATED 4-STATE SKETCH PERSISTENCE: Group nodes by explicit `featureGroup` (separating global `settings` like API Keys / CLI Bridge from shared `brand-assets` and core per-project flows; use distinct `portalKey` when designing multi-portal apps; pass `replaceExisting: true` when reorganizing). ALWAYS assign a consistent `sharedAppShellId` (`sidebar-topbar|topbar|mobile-tabs|chromeless`) per portal so every non-chromeless page renders inside one cohesive Portal Shell navigation frame (sidebar/topbar tabs) — NEVER replace portal navigation with isolated \"Back to Projects Hub\" buttons. ALWAYS persist real domain-authentic HTML wireframes for primary screens via `cowok_screen_studio(action=\"batch_upsert_screens\")`. When calling `cowok_screen_studio`, `nodeId` MUST match an EXACT `screenKey` listed in `[LIVE_PROJECT_OBSERVATION]`, every navigation button `data-cowok-nav=\"<targetScreenKey>\"` MUST match the node's `outgoing=[...]` DAG targets 1:1 (do NOT invent aliases or undocumented jumps to `settings` from workspace pages), and EVERY screen MUST provide all 4 state panels (`data-cowok-tab-panel=\"default|loading|empty|error\"` with `hidden` on non-default panels). Do NOT render duplicate inline `[Default][Loading][Empty][Error]` button strips inside pages — the `cowok-design` Canvas toolbar coordinates state switching automatically. If `[TOOL_OBSERVATION]` reports `parityAudit.allPassed == false`, immediately self-heal by calling `cowok_screen_studio` again with exact keys/CTAs/state panels before answering.\n\
          7. SPEC PERSISTENCE & BOUNDED WAVE EXECUTION: Whenever the user approves decisions/plans or asks to update `PROJECT_CONTEXT.md`, `BLUEPRINT.md`, or any Living Spec, call `cowok_export_and_specs(action=\"batch_upsert_specs\", specs=[...])` directly in your first actions (do NOT search via `cowok_discover` for spec writers). For multi-wave requests, complete Wave 1 cleanly in this turn (persist specs + update DAG) instead of attempting host-only commands like `/swarm`, then clearly tell the user what was saved, what waves remain next, and one concise action to continue Wave 2."
     } else {
         "\n\n[REACT_TOOL_CONTRACT]\n\
@@ -3125,7 +3205,7 @@ pub(crate) fn build_autonomous_react_contract(full_web_mode: bool) -> &'static s
             - `button[data-cowok-motion=\"hyperframes-play\"]` MUST be paired with `<input type=\"range\" data-cowok-motion=\"hyperframes-scrubber\" role=\"slider\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"0\">` and >= 2 `[data-cowok-frame]` panels.\n\
             - Topbar `.nav-links` MUST wrap cleanly (`flex-wrap: wrap`) or collapse cleanly under `@media (max-width: 900px)` so mobile `390px` has `scrollWidth <= clientWidth` (`0px` horizontal overflow).\n\
          5. Honor project Tier-1 `BRAND_IDENTITY`, `DESIGN_TOKENS`, and `creative-direction` Art Direction principles (using accessible neutral contrast only when no project tokens exist). Use declarative `data-cowok-motion` attributes (`scroll-progress`, `reveal-up`, `stagger`, `counter`, `tabs`) where appropriate and enforce `@media (max-width: 900px)` zero horizontal overflow.\n\
-         6. APP ARCHITECTURE & DOMAIN SKETCH PERSISTENCE: Group nodes by explicit `featureGroup` (separating global `settings` like API Keys / CLI Bridge from shared `brand-assets` and core per-project flows; use distinct `portalKey` when designing multi-portal apps; pass `replaceExisting: true` when reorganizing), and ALWAYS persist real domain-authentic HTML wireframes for primary screens via `cowok_screen_studio(action=\"batch_upsert_screens\")`. When calling `cowok_screen_studio`, `nodeId` MUST match an EXACT `screenKey` listed in `[LIVE_PROJECT_OBSERVATION]`, every navigation button `data-cowok-nav=\"<targetScreenKey>\"` MUST match the node's `outgoing=[...]` DAG targets 1:1 (do NOT invent aliases or undocumented jumps to `settings` from workspace pages), and EVERY screen MUST include all 4 states (`data-cowok-tab=\"default|loading|empty|error\"` + matching `data-cowok-tab-panel`). If `[TOOL_OBSERVATION]` reports `parityAudit.allPassed == false`, immediately self-heal by calling `cowok_screen_studio` again with exact keys/CTAs/states before answering.\n\
+         6. APP ARCHITECTURE, PORTAL SHELL & CANVAS-COORDINATED 4-STATE SKETCH PERSISTENCE: Group nodes by explicit `featureGroup` (separating global `settings` like API Keys / CLI Bridge from shared `brand-assets` and core per-project flows; use distinct `portalKey` when designing multi-portal apps; pass `replaceExisting: true` when reorganizing). ALWAYS assign a consistent `sharedAppShellId` (`sidebar-topbar|topbar|mobile-tabs|chromeless`) per portal so every non-chromeless page renders inside one cohesive Portal Shell navigation frame (sidebar/topbar tabs) — NEVER replace portal navigation with isolated \"Back to Projects Hub\" buttons. ALWAYS persist real domain-authentic HTML wireframes for primary screens via `cowok_screen_studio(action=\"batch_upsert_screens\")`. When calling `cowok_screen_studio`, `nodeId` MUST match an EXACT `screenKey` listed in `[LIVE_PROJECT_OBSERVATION]`, every navigation button `data-cowok-nav=\"<targetScreenKey>\"` MUST match the node's `outgoing=[...]` DAG targets 1:1 (do NOT invent aliases or undocumented jumps to `settings` from workspace pages), and EVERY screen MUST provide all 4 state panels (`data-cowok-tab-panel=\"default|loading|empty|error\"` with `hidden` on non-default panels). Do NOT render duplicate inline `[Default][Loading][Empty][Error]` button strips inside pages — the `cowok-design` Canvas toolbar coordinates state switching automatically. If `[TOOL_OBSERVATION]` reports `parityAudit.allPassed == false`, immediately self-heal by calling `cowok_screen_studio` again with exact keys/CTAs/state panels before answering.\n\
          7. SPEC PERSISTENCE & BOUNDED WAVE EXECUTION: Whenever the user approves decisions/plans or asks to update `PROJECT_CONTEXT.md`, `BLUEPRINT.md`, or any Living Spec, call `cowok_export_and_specs(action=\"batch_upsert_specs\", specs=[...])` directly in your first actions (do NOT search via `cowok_discover` for spec writers). For multi-wave requests, complete Wave 1 cleanly in this turn (persist specs + update DAG) instead of attempting host-only commands like `/swarm`, then clearly tell the user what was saved, what waves remain next, and one concise action to continue Wave 2."
     }
 }
@@ -3267,23 +3347,51 @@ fn sanitize_raw_tool_call_only_reply(raw: &str, react_trace: &[ReactTraceStep]) 
     }
 }
 
-fn wrap_agy_stream_json_prompt(text: &str, disable_react_tools: bool) -> String {
-    let wrapped = if disable_react_tools {
-        format!(
-            "[HEADLESS_DIRECT_SYNTHESIS] Do NOT invoke IDE filesystem, terminal shell, host browser tools, or emit ```tool_call``` blocks. Answer directly in the exact requested output format.\n\n{text}"
-        )
-    } else {
-        format!(
-            "[HEADLESS_WORKBENCH_MODE] Do NOT invoke IDE filesystem, terminal shell, or host browser tools. For `cowok-design` workspace actions (discovering 24 design lessons / 134 design systems / craft-recipes / references, calling `de-chart-scaffold` / `de-diagram-scaffold` / `de-design-system-audit`, reading brief/context, or saving prototype screens), emit ```tool_call\\n{{\"tool\":\"...\",\"args\":{{}}}}\\n``` blocks per `[REACT_TOOL_CONTRACT]` and wait for `[TOOL_OBSERVATION]`.\n\n{text}"
-        )
-    };
+fn build_agy_stream_json_user_message(content: &str) -> String {
     format!(
         "{}\n",
         serde_json::json!({
             "event": "user",
-            "message": { "content": wrapped }
+            "message": { "content": content }
         })
     )
+}
+
+fn wrap_agy_stream_json_prompt(text: &str, disable_react_tools: bool) -> String {
+    let denied_notice = "Do NOT invoke ANY native host/IDE tools (filesystem, terminal shell, host browser, web search / `search_web` / `WebSearch`, URL fetch / `read_url_content`, MCP tools, subagents, workflows, or marketplace search) — they are disabled and auto-denied in headless mode. If the user references an external URL, GitHub repo, or live web resource not already included in context, do NOT attempt to search or fetch it; answer thoroughly from your existing knowledge and the provided workspace context, and briefly note that live web/URL fetch is unavailable in this mode.";
+    let wrapped = if disable_react_tools {
+        format!(
+            "[HEADLESS_DIRECT_SYNTHESIS] {denied_notice} Do NOT emit ```tool_call``` blocks. Answer directly in the exact requested output format.\n\n{text}"
+        )
+    } else {
+        format!(
+            "[HEADLESS_WORKBENCH_MODE] {denied_notice} For `cowok-design` workspace actions (discovering 24 design lessons / 134 design systems / craft-recipes / references, calling `de-chart-scaffold` / `de-diagram-scaffold` / `de-design-system-audit`, reading brief/context, or saving prototype screens), emit ```tool_call\\n{{\"tool\":\"...\",\"args\":{{}}}}\\n``` blocks per `[REACT_TOOL_CONTRACT]` and wait for `[TOOL_OBSERVATION]`.\n\n{text}"
+        )
+    };
+    build_agy_stream_json_user_message(&wrapped)
+}
+
+fn wrap_agy_stream_json_no_tool_retry(
+    text: &str,
+    denied_tools: &[String],
+    disable_react_tools: bool,
+) -> String {
+    let tools_label = if denied_tools.is_empty() {
+        "native host tools".to_string()
+    } else {
+        denied_tools.join(", ")
+    };
+    let retry_note = format!(
+        "[NATIVE_TOOL_UNAVAILABLE_RETRY] Your previous attempt tried to call ({tools_label}), which is auto-denied in headless mode and produced no output. Do NOT invoke ANY native host/IDE tools (`search_web`, `read_url_content`, browser, shell, filesystem, MCP, subagents, or workflows). Answer the user's request directly right now using your existing knowledge and the provided workspace context, and briefly mention if live web/repo fetching was unavailable."
+    );
+    let combined = format!("{retry_note}\n\n{text}");
+    if disable_react_tools {
+        build_agy_stream_json_user_message(&combined)
+    } else {
+        build_agy_stream_json_user_message(&format!(
+            "{combined}\n\n(Only `cowok-design` workspace ```tool_call``` blocks from `[REACT_TOOL_CONTRACT]` are available in this environment.)"
+        ))
+    }
 }
 
 fn wrap_agy_stream_json_delta(delta: &str) -> String {
@@ -4686,6 +4794,7 @@ async fn execute_byos_adapter(
             && !agy_resume_disabled
             && agy_conversation_id.is_some()
             && agy_pending_delta_prompt.is_some();
+        let mut agy_denied_retry_tools: Option<Vec<String>> = None;
 
         let (output, parsed_agy_response, agy_err, parsed_cli_structured) = loop {
             let resume_cid = if try_resume {
@@ -4740,7 +4849,13 @@ async fn execute_byos_adapter(
                 None
             };
             let transport_prompt = if chosen_adapter == "agy" {
-                if resume_cid.is_some() {
+                if let Some(ref denied_tools) = agy_denied_retry_tools {
+                    wrap_agy_stream_json_no_tool_retry(
+                        &active_prompt,
+                        denied_tools,
+                        disable_react_tools || is_forced_final_round,
+                    )
+                } else if resume_cid.is_some() {
                     wrap_agy_stream_json_delta(
                         agy_pending_delta_prompt
                             .as_deref()
@@ -4977,6 +5092,33 @@ async fn execute_byos_adapter(
                 active_external_thread_id = None;
                 try_resume = false;
                 continue;
+            }
+
+            if chosen_adapter == "agy"
+                && !output.timed_out
+                && parsed_agy_response.is_none()
+                && agy_denied_retry_tools.is_none()
+                && !agy_err.as_deref().is_some_and(is_rate_limit_error_text)
+                && !is_rate_limit_error_text(&output.stderr)
+            {
+                let denied_tools = extract_agy_denied_tools(&output.stdout);
+                if !denied_tools.is_empty() {
+                    react_trace.push(ReactTraceStep {
+                        step: (react_trace.len() as u8).saturating_add(1),
+                        phase: "verify".to_string(),
+                        tool_name: Some("byos_agy_denied_retry".to_string()),
+                        summary: format!(
+                            "agy soft-denied native host tool(s) [{}]; retrying once without native tools",
+                            denied_tools.join(", ")
+                        ),
+                        duration_ms: output.duration_ms,
+                    });
+                    agy_conversation_id = None;
+                    active_external_thread_id = None;
+                    try_resume = false;
+                    agy_denied_retry_tools = Some(denied_tools);
+                    continue;
+                }
             }
 
             let cli_resume_non_429_failed = round_cli_resume_id.is_some()
@@ -5235,17 +5377,104 @@ async fn execute_byos_adapter(
                 });
                 break;
             }
+            if is_rate_limit_error_text(&output.stderr) || is_rate_limit_error_text(&output.stdout)
+            {
+                let st_cd = state.clone();
+                let tid_cd = tenant_id.to_string();
+                let pid_cd = chosen_adapter.clone();
+                let until_ms = tokio::task::spawn_blocking(move || {
+                    persist_byos_account_rate_limit(&st_cd, &tid_cd, &pid_cd, 60, "HTTP_429")
+                })
+                .await
+                .unwrap_or_else(|_| Utc::now().timestamp_millis() + 60_000);
+                let mut resp = error_response(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "RATE_LIMIT",
+                    "BYOS CLI adapter 'agy' reported rate limit / quota exhaustion",
+                    Some("adapterId".to_string()),
+                    Some(serde_json::json!({
+                        "reason": "BYOS_CLI_429_COOLDOWN",
+                        "adapterId": chosen_adapter,
+                        "cooldownUntil": until_ms,
+                        "retryAfterSecs": 60,
+                        "switchPolicy": "manual_only",
+                    })),
+                    request_id,
+                );
+                resp.headers_mut()
+                    .insert("retry-after", "60".parse().expect("valid retry-after"));
+                return resp;
+            }
+            let denied_tools = extract_agy_denied_tools(&output.stdout);
+            let stderr_excerpt: String = output
+                .stderr
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .rev()
+                .take(3)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join(" | ")
+                .chars()
+                .take(480)
+                .collect();
+            let stdout_tail: String = output
+                .stdout
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with('{'))
+                .rev()
+                .take(3)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join(" | ")
+                .chars()
+                .take(480)
+                .collect();
+            let detail_msg = if !denied_tools.is_empty() {
+                format!(
+                    "BYOS CLI adapter 'agy' could not finish because headless mode auto-denied native tool(s) [{}]. Please rephrase without requiring live host web/file tools, or configure a workspace MCP tool.",
+                    denied_tools.join(", ")
+                )
+            } else if !stderr_excerpt.is_empty() {
+                format!(
+                    "BYOS CLI adapter 'agy' returned no assistant response before exiting (exit={:?}): {stderr_excerpt}",
+                    output.exit_code
+                )
+            } else if !stdout_tail.is_empty() {
+                format!(
+                    "BYOS CLI adapter 'agy' returned no assistant response before exiting (exit={:?}): {stdout_tail}",
+                    output.exit_code
+                )
+            } else {
+                format!(
+                    "BYOS CLI adapter 'agy' returned no assistant response before exiting (exit={:?})",
+                    output.exit_code
+                )
+            };
             return error_response(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "UPSTREAM_PROVIDER_ERROR",
-                "BYOS CLI adapter 'agy' returned no assistant response before exiting",
+                &detail_msg,
                 Some("adapterId".to_string()),
                 Some(serde_json::json!({
-                    "reason": "BYOS_CLI_EMPTY_RESPONSE",
+                    "reason": if denied_tools.is_empty() {
+                        "BYOS_CLI_EMPTY_RESPONSE"
+                    } else {
+                        "BYOS_CLI_TOOL_PERMISSION_DENIED"
+                    },
                     "adapterId": chosen_adapter,
                     "exitCode": output.exit_code,
                     "durationMs": output.duration_ms,
                     "conversationId": agy_conversation_id,
+                    "deniedTools": (!denied_tools.is_empty()).then_some(denied_tools),
+                    "stderrExcerpt": (!stderr_excerpt.is_empty()).then_some(stderr_excerpt),
+                    "stdoutTail": (!stdout_tail.is_empty()).then_some(stdout_tail),
                     "skillTrace": skill_trace,
                 })),
                 request_id,
@@ -7598,6 +7827,35 @@ mod t7_and_cooldown_tests {
             !body_str.contains(r#""event":"init""#) && !body_str.contains("step_update"),
             "timeout response must never leak raw NDJSON lines: {body_str}"
         );
+    }
+
+    #[test]
+    fn agy_extracts_denied_tools_and_forbids_native_web_search_in_headless_prompts() {
+        let denied_ndjson = concat!(
+            r#"{"event":"step_update","step_update":{"state":"ERROR","step_type":"tool","tool_name":"search_web","tool_info":{"error":{"type":"TOOL_ERROR","message":"permission check failed for custom \"tool:search_web\": user denied permission for custom(tool:search_web)"}}}}"#,
+            "\n",
+            r#"{"event":"result","result":{"status":"SUCCESS","response":"","denied_actions":[{"action":"custom","display_name":"WebSearch"}]}}"#,
+            "\n"
+        );
+        let denied = extract_agy_denied_tools(denied_ndjson);
+        assert_eq!(denied, vec!["search_web", "WebSearch"]);
+
+        let wb_prompt = wrap_agy_stream_json_prompt(
+            "Analyze https://github.com/trieu/leo-video-creator",
+            false,
+        );
+        assert!(
+            wb_prompt.contains("search_web"),
+            "workbench prompt must forbid search_web"
+        );
+        assert!(
+            wb_prompt.contains("read_url_content"),
+            "workbench prompt must forbid read_url_content"
+        );
+
+        let retry_prompt = wrap_agy_stream_json_no_tool_retry("Analyze repo", &denied, true);
+        assert!(retry_prompt.contains("NATIVE_TOOL_UNAVAILABLE_RETRY"));
+        assert!(retry_prompt.contains("search_web, WebSearch"));
     }
 
     #[test]

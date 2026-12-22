@@ -2,6 +2,11 @@
 // @implements AC-01, AC-02, AC-04, AC-06, AC-07, AC-08
 import React from "react";
 import { apiFlowExecution } from "@/api/flow-execution";
+import { apiElementComment } from "@/api/element-comment";
+import {
+  dispatchNavigateToComment,
+  registerCommentTarget,
+} from "@/features/flow/utils/comment-navigation-registry";
 import { useTranslation } from "../../../hooks/useTranslation";
 import { FlowWorkbenchState, createNewFlowWorkbenchStore } from "../../../features/flow/store/flow-workbench-store";
 import { sharedChatStore } from "../../../features/flow/store/shared-chat-sync";
@@ -84,7 +89,7 @@ function useSlideStudioAutoCollapse(isChatShortened: boolean, toggleShortenChat:
 function useWorkbenchBodyController(p: WorkbenchBodyLayoutProps, canvasProjectId: string | undefined) {
   useSlideStudioAutoCollapse(p.splitter.isChatShortened, p.splitter.handleToggleShortenChat);
   const resolvedProjectId = canvasProjectId ?? "";
-  const focusNode = (nodeId: string) => {
+  const focusNode = React.useCallback((nodeId: string) => {
     p.store.selectNode(nodeId, false);
     const hasDagViewport =
       typeof document !== "undefined" && Boolean(document.querySelector('[data-testid="dag-canvas-2d"]'));
@@ -96,7 +101,56 @@ function useWorkbenchBodyController(p: WorkbenchBodyLayoutProps, canvasProjectId
     }
     const target = p.state.nodes.find((n) => n.id === nodeId);
     if (target) p.store.setViewport({ panX: -target.posX + VIEWPORT_FOCUS_OFFSET_X, panY: -target.posY + VIEWPORT_FOCUS_OFFSET_Y, zoom: 1 });
-  };
+  }, [p.state.nodes, p.store]);
+  React.useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onNavigateToComment = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ nodeId?: string }>).detail;
+      if (!detail?.nodeId) return;
+      focusNode(detail.nodeId);
+    };
+    const onLookupByShortId = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ shortId?: string; projectId?: string }>).detail;
+      const shortId = detail?.shortId?.trim();
+      const targetProjId = detail?.projectId || canvasProjectId;
+      if (!shortId || !targetProjId || !UUID_RE.test(targetProjId)) return;
+      const candidateNodes = p.state.nodes.slice(0, 40);
+      void Promise.allSettled(
+        candidateNodes.map(async (node) => {
+          const list = await apiElementComment.getComments(targetProjId, node.id);
+          for (const c of list) {
+            registerCommentTarget({
+              commentId: c.id,
+              projectId: c.projectId || targetProjId,
+              nodeId: c.nodeId || node.id,
+              elementFfId: c.elementFfId,
+              commentBody: c.content,
+            });
+          }
+          return list.find((c) => c.id.endsWith(shortId)) ?? null;
+        })
+      ).then((results) => {
+        for (const res of results) {
+          if (res.status === "fulfilled" && res.value) {
+            const c = res.value;
+            dispatchNavigateToComment({
+              nodeId: c.nodeId,
+              commentId: c.id,
+              shortId,
+              elementFfId: c.elementFfId,
+            });
+            return;
+          }
+        }
+      });
+    };
+    window.addEventListener("cowok:navigate-to-comment", onNavigateToComment);
+    window.addEventListener("cowok:navigate-to-comment-lookup", onLookupByShortId);
+    return () => {
+      window.removeEventListener("cowok:navigate-to-comment", onNavigateToComment);
+      window.removeEventListener("cowok:navigate-to-comment-lookup", onLookupByShortId);
+    };
+  }, [canvasProjectId, focusNode, p.state.nodes]);
   const handleSelectNodeSubSession = (compositeKey: string, projId: string, sessId: string, nodeId: string) => {
     p.onSelectSession(sessId);
     p.store.selectNode(nodeId);

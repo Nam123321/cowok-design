@@ -2,9 +2,12 @@
 // @story 18.2
 // @implements AC-02, AC-03 (Frontend Capsule/Node/Portal Forwarding, App-Only 4-State Canvas Contract & Authentic App Frame Detection)
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
 import { apiBotFleet } from "@/api/bot-fleet";
 import { apiChangeProposal } from "@/api/change-proposal";
 import { apiSdiEngine } from "@/api/sdi-engine";
+import { HtmlPreviewToolbar } from "@/features/flow/components/HtmlPreviewToolbar";
+import { LiveStateChipsStrip } from "@/features/flow/components/ToolbarStateControls";
 import { sharedChatStore } from "@/features/flow/store/shared-chat-sync";
 import type { WorkbenchNode, WorkbenchTransition } from "@/features/flow/store/flow-workbench-types";
 import {
@@ -15,6 +18,7 @@ import {
   composeAppShellPreviewHtml,
   hasAuthenticAppShellChrome,
 } from "@/features/flow/utils/app-shell-preview-composer";
+import { buildStaticExternalBridgeScriptSource } from "@/features/flow/utils/html-sandbox-bridge";
 import { BotFleetExecuteRequestSchema } from "@/lib/validations/bot-fleet";
 import { dispatchConversationTurn } from "@/pages/workbench/hooks/agent-chat-conversation-helpers";
 
@@ -469,6 +473,175 @@ describe("Story 18.2 Track 2C — Capsule/Portal Forwarding, Canvas 4-State & Ap
       expect(out).not.toContain("Mặc định");
       expect(out).not.toContain("デフォルト");
       expect(out).toContain('data-cowok-nav="invoices"');
+    });
+
+    it("strips duplicate [data-cowok-tab] & mixed-bar 4-state buttons while preserving nav tabs and [data-cowok-tab-panel] views", () => {
+      const mixedHtml = `<!doctype html><html><body>
+        <div class="bottom-bar" data-cowok-motion="tabs">
+          <div class="workflow-tabs">
+            <button>1. Script</button>
+            <button>2. Storyboard &amp; Shots</button>
+            <button>3. Pipeline &amp; Arena</button>
+            <button>4. Timeline &amp; QC</button>
+          </div>
+          <div class="state-toggle">
+            <button data-cowok-tab="default">Default</button>
+            <button data-cowok-tab="loading">Loading</button>
+            <button data-cowok-tab="empty">Empty</button>
+            <button data-cowok-tab="error">Error</button>
+          </div>
+        </div>
+        <div data-cowok-tab-panel="default"><p>Ready rows</p></div>
+        <div data-cowok-tab-panel="loading" hidden><p>Loading skeleton</p></div>
+        <div data-cowok-tab-panel="empty" hidden><p>Empty state</p></div>
+        <div data-cowok-tab-panel="error" hidden><p>Error banner</p></div>
+      </body></html>`;
+
+      for (const enabled of [true, false]) {
+        const out = composeAppShellPreviewHtml({
+          enabled,
+          selectedNode: overview,
+          nodes: [overview, invoices],
+          transitions,
+          deliverableKind: "app",
+          rawHtml: mixedHtml,
+          labels,
+        });
+        expect(out).toContain("1. Script");
+        expect(out).toContain("2. Storyboard &amp; Shots");
+        expect(out).toContain("3. Pipeline &amp; Arena");
+        expect(out).toContain("4. Timeline &amp; QC");
+        expect(out).not.toContain('data-cowok-tab="default"');
+        expect(out).not.toContain('data-cowok-tab="loading"');
+        expect(out).not.toContain('data-cowok-tab="empty"');
+        expect(out).not.toContain('data-cowok-tab="error"');
+        expect(out).not.toContain("state-toggle");
+        expect(out).toContain('data-cowok-tab-panel="default"');
+        expect(out).toContain('data-cowok-tab-panel="loading"');
+        expect(out).toContain('data-cowok-tab-panel="empty"');
+        expect(out).toContain('data-cowok-tab-panel="error"');
+      }
+    });
+
+    it("deduplicates 4-state tab chips in LiveStateChipsStrip while keeping modals, billing, and lone 'Default' tabs", () => {
+      const { container, rerender } = render(
+        <LiveStateChipsStrip
+          chips={[
+            { id: "default", kind: "tab", label: "Default", selector: '[data-cowok-tab="default"]', active: true },
+            { id: "loading", kind: "tab", label: "Loading", selector: '[data-cowok-tab="loading"]', active: false },
+            { id: "empty", kind: "tab", label: "Empty", selector: '[data-cowok-tab="empty"]', active: false },
+            { id: "error", kind: "tab", label: "Error", selector: '[data-cowok-tab="error"]', active: false },
+          ]}
+        />
+      );
+      expect(container.querySelector('[data-testid="toolbar-live-state-chips"]')).toBeNull();
+
+      rerender(
+        <LiveStateChipsStrip
+          chips={[
+            { id: "default", kind: "tab", label: "Default", selector: '[data-cowok-tab="default"]', active: true },
+            { id: "loading", kind: "tab", label: "Loading", selector: '[data-cowok-tab="loading"]', active: false },
+            { id: "empty", kind: "tab", label: "Empty", selector: '[data-cowok-tab="empty"]', active: false },
+            { id: "error", kind: "tab", label: "Error", selector: '[data-cowok-tab="error"]', active: false },
+            { id: "pricing-modal", kind: "modal", label: "Modal: Pricing", selector: '[data-cowok-modal="pricing-modal"]', active: false },
+          ]}
+        />
+      );
+      expect(screen.getByTestId("toolbar-live-chip-modal-pricing-modal")).toBeTruthy();
+      expect(screen.queryByTestId("toolbar-live-chip-tab-default")).toBeNull();
+
+      // Lone 'Default' settings tab is NOT stripped
+      rerender(
+        <LiveStateChipsStrip
+          chips={[
+            { id: "default", kind: "tab", label: "Default", selector: '[data-cowok-tab="default"]', active: true },
+            { id: "advanced", kind: "tab", label: "Advanced", selector: '[data-cowok-tab="advanced"]', active: false },
+          ]}
+        />
+      );
+      expect(screen.getByTestId("toolbar-live-chip-tab-default")).toBeTruthy();
+      expect(screen.getByTestId("toolbar-live-chip-tab-advanced")).toBeTruthy();
+    });
+
+    it("compiles sandbox bridge script with valid JS syntax including syncSubstateTabPanels and substate chip filtering", () => {
+      const script = buildStaticExternalBridgeScriptSource();
+      expect(script).toContain("function syncSubstateTabPanels(norm)");
+      expect(script).toContain("var isSubstateGroup = bucket.tokCount >= 3;");
+      expect(() => new Function(script)).not.toThrow();
+    });
+
+    it("prioritizes expanding SubStateSwitcher (>=620px) on a distinct semantic tray before secondary button labels (>=1040px)", () => {
+      const origRO = globalThis.ResizeObserver;
+      let roCb: ResizeObserverCallback | null = null;
+      globalThis.ResizeObserver = class {
+        constructor(cb: ResizeObserverCallback) {
+          roCb = cb;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      } as unknown as typeof ResizeObserver;
+      try {
+        const { container } = render(
+          <HtmlPreviewToolbar
+            structureLens="userflow"
+            pointerMode="interact"
+            onSetPointerMode={vi.fn()}
+            activeSubState="DEFAULT"
+            onSelectSubState={vi.fn()}
+            onToggleAppShell={vi.fn()}
+            isAppShellEnabled
+            isInlineCodeOpen={false}
+            onToggleInlineCode={vi.fn()}
+            viewportPreset="desktop-1440"
+            onSetViewportPreset={vi.fn()}
+            aspectRatio="auto"
+            onSetAspectRatio={vi.fn()}
+            isPresenting={false}
+            onTogglePresenting={vi.fn()}
+            isLeftStructureHidden={false}
+            onToggleLeftStructureHidden={vi.fn()}
+          />
+        );
+        const bar = container.querySelector('[data-testid="canvas-stage-bar"]') as HTMLElement;
+        expect(screen.getByTestId("fixture-substate-dropdown")).toBeTruthy();
+
+        // Tier 0 (<620px): dropdown + compact secondary buttons
+        Object.defineProperty(bar, "clientWidth", { configurable: true, value: 560 });
+        act(() => {
+          roCb?.([], {} as ResizeObserver);
+        });
+        expect(screen.getByTestId("fixture-substate-dropdown")).toBeTruthy();
+        expect(screen.getByTestId("toggle-app-shell-btn").textContent).toBe("");
+
+        // Tier 1 (620..1039px, e.g. 820px): SubStateSwitcher expands FIRST into 4 inline buttons on var(--bg-subtle) tray,
+        // while secondary buttons stay icon-only!
+        Object.defineProperty(bar, "clientWidth", { configurable: true, value: 820 });
+        act(() => {
+          roCb?.([], {} as ResizeObserver);
+        });
+        expect(screen.queryByTestId("fixture-substate-dropdown")).toBeNull();
+        const switcher = screen.getByTestId("fixture-substate-switcher") as HTMLElement;
+        expect(switcher.getAttribute("data-substate-layout")).toBe("inline");
+        expect(switcher.style.backgroundColor).toBe("var(--bg-subtle)");
+        for (const variant of ["DEFAULT", "LOADING", "EMPTY", "ERROR"]) {
+          expect(screen.getByTestId(`fixture-variant-${variant}`)).toBeTruthy();
+        }
+        expect(screen.getByTestId("pointer-mode-toggle").textContent).toBe("");
+        expect(screen.getByTestId("toggle-app-shell-btn").textContent).toBe("");
+        expect(screen.getByTestId("viewport-preset-dropdown").textContent).not.toContain("Desktop");
+
+        // Tier 2 (>=1040px): BOTH 4 inline substate buttons AND secondary text labels expand!
+        Object.defineProperty(bar, "clientWidth", { configurable: true, value: 1120 });
+        act(() => {
+          roCb?.([], {} as ResizeObserver);
+        });
+        expect(screen.queryByTestId("fixture-substate-dropdown")).toBeNull();
+        expect(screen.getByTestId("pointer-mode-toggle").textContent).not.toBe("");
+        expect(screen.getByTestId("toggle-app-shell-btn").textContent).not.toBe("");
+      } finally {
+        globalThis.ResizeObserver = origRO;
+      }
     });
   });
 });

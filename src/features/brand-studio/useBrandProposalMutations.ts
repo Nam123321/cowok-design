@@ -38,6 +38,7 @@ export function useStudioCoreState(initialThemeModes?: string[]) {
   const [requestedModes, setRequestedModes] = useState<string[]>(
     initialThemeModes && initialThemeModes.length > 0 ? initialThemeModes : [...DEFAULT_SINGLE_MODE]
   );
+  const [linkedDesignSystemModes, setLinkedDesignSystemModes] = useState<string[] | null>(null);
   const [activeModeId, setActiveModeId] = useState<string>(requestedModes[0] ?? "warm");
   const [referenceAppsText, setReferenceAppsText] = useState("");
   const [proposals, setProposals] = useState<BrandProposalV1[]>([]);
@@ -52,7 +53,7 @@ export function useStudioCoreState(initialThemeModes?: string[]) {
 
   return {
     isStudioOpen, setIsStudioOpen, isHiddenSpecOpen, setIsHiddenSpecOpen,
-    requestedModes, setRequestedModes, activeModeId, setActiveModeId,
+    requestedModes, setRequestedModes, linkedDesignSystemModes, setLinkedDesignSystemModes, activeModeId, setActiveModeId,
     referenceAppsText, setReferenceAppsText, proposals, setProposals,
     selectedProposalId, setSelectedProposalId, previewBundle, setPreviewBundle,
     auditItems, setAuditItems, extractedKinds, setExtractedKinds,
@@ -219,8 +220,35 @@ function useBrandProposalMutations(opts: StudioMutationsOpts) {
     core.setSelectedProposalId(proposalId);
     void fetchBrandProposals({ proposalId });
   }, [core, fetchBrandProposals, refs]);
+  const selectDesignSystem = useCallback((title: string, availableModes?: string[]) => {
+    const cleanModes = (availableModes ?? [])
+      .map((m) => m.trim().toLowerCase())
+      .filter((m, idx, arr) => m.length > 0 && arr.indexOf(m) === idx)
+      .slice(0, MAX_REQUESTED_MODES);
+    const nextModes = cleanModes.length > 0 ? cleanModes : ["light"];
+    const nextActive = nextModes[0];
+    refs.styleOverridesRef.current = {};
+    refs.referenceAppsRef.current = title;
+    refs.requestedModesRef.current = nextModes;
+    refs.activeModeRef.current = nextActive;
+    refs.selectedProposalRef.current = "brand-spec-primary";
+    core.setReferenceAppsText(title);
+    core.setLinkedDesignSystemModes(nextModes);
+    core.setRequestedModes(nextModes);
+    core.setActiveModeId(nextActive);
+    core.setSelectedProposalId("brand-spec-primary");
+    void fetchBrandProposals({
+      refsText: title,
+      modes: nextModes,
+      activeMode: nextActive,
+      proposalId: "brand-spec-primary",
+    });
+  }, [core, fetchBrandProposals, refs]);
+  const unlinkDesignSystemModes = useCallback(() => {
+    core.setLinkedDesignSystemModes(null);
+  }, [core]);
 
-  return { updateActiveProposalStyle, updateActiveProposalTokens, applySubChatBatch, selectMode, selectProposal };
+  return { updateActiveProposalStyle, updateActiveProposalTokens, applySubChatBatch, selectMode, selectProposal, selectDesignSystem, unlinkDesignSystemModes };
 }
 
 interface StandardizeSpecInput {

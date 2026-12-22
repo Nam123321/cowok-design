@@ -205,7 +205,7 @@ export const HumanMessageItem: React.FC<HumanMessageItemProps> = ({
           <ForkFromTurnButton msg={msg} onForkFromMessage={onForkFromMessage} />
           <div onClick={handleBubbleClick} className="chat-human-bubble" data-testid="chat-human-bubble" style={{ backgroundColor: "var(--human-soft)", color: "var(--text-primary)", border: "1px solid var(--human-border)", padding: "8px 12px", borderRadius: "12px 12px 2px 12px", fontSize: "12.5px", lineHeight: "1.5", whiteSpace: "pre-wrap", wordBreak: "break-word", cursor: isLong ? "pointer" : "text", maxWidth: "100%" }}>
             <div ref={bodyRef} data-testid={`chat-human-bubble-body-${msg.id}`} style={isLong && !expanded ? { maxHeight: `${HUMAN_BUBBLE_MAX_HEIGHT_PX}px`, overflow: "hidden", position: "relative" } : { position: "relative" }}>
-              {renderHumanBodyWithQuotePills(cleanBody, msg.id, msgRootRef, t)}
+              {renderHumanBodyWithQuotePills(cleanBody, msg.id, msgRootRef, t, projectId)}
               {isLong && !expanded && <div aria-hidden="true" style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: `${FADE_OVERLAY_HEIGHT_PX}px`, background: "linear-gradient(to bottom, transparent, var(--human-soft))", pointerEvents: "none" }} />}
             </div>
             {isLong && <HumanExpandToggleButton msgId={msg.id} expanded={expanded} onToggle={toggleExpanded} />}

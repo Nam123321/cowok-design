@@ -14,8 +14,11 @@ import type { LiveStageStateChip } from "../utils/sandbox-bridge-protocol";
 
 type ToolbarViewportPreset = ViewportPreset | "desktop" | "tablet" | "mobile";
 
-const ULTRA_NARROW_TOOLBAR_BREAKPOINT_PX = 580;
-const VIEWPORT_ICON_ONLY_BREAKPOINT_PX = 620;
+// Priority 1: expand 4-state SubStateSwitcher (DEFAULT | LOADING | EMPTY | ERROR) first before other button labels.
+const SUBSTATE_INLINE_BREAKPOINT_PX = 620;
+// Priority 2: expand secondary text labels (Interact, Desktop, App Frame, Brainstorm, Lock Shell, Components, Walkthrough)
+// only after the 4 inline sub-state buttons already fit with comfortable breathing room.
+const SECONDARY_LABELS_BREAKPOINT_PX = 1040;
 
 const ROW_STYLE: React.CSSProperties = {
   minHeight: "34px",
@@ -158,8 +161,9 @@ export const HtmlPreviewToolbar: React.FC<HtmlPreviewToolbarProps> = (props) => 
 
   useSpacebarCompareHold(props.isReadOnly, setComparingOriginal);
 
-  const isUltraNarrow = toolbarWidth > 0 && toolbarWidth < ULTRA_NARROW_TOOLBAR_BREAKPOINT_PX;
-  const isIconOnlyViewport = toolbarWidth > 0 && toolbarWidth < VIEWPORT_ICON_ONLY_BREAKPOINT_PX;
+  const isCompactLabels = toolbarWidth > 0 && toolbarWidth < SECONDARY_LABELS_BREAKPOINT_PX;
+  const isIconOnlyViewport = toolbarWidth > 0 && toolbarWidth < SECONDARY_LABELS_BREAKPOINT_PX;
+  const isCompactSubState = toolbarWidth === 0 || toolbarWidth < SUBSTATE_INLINE_BREAKPOINT_PX;
   const cmsDensity = resolveCmsToolbarDensity(toolbarWidth);
   const isSlideLens = props.structureLens === "slide-cms";
 
@@ -167,11 +171,11 @@ export const HtmlPreviewToolbar: React.FC<HtmlPreviewToolbarProps> = (props) => 
     <div ref={toolbarRef} role="toolbar" aria-label={t("canvas.togglePreviewPane", "Preview toolbar")} data-testid="canvas-stage-bar" className="html-pane-toolbar" style={{ padding: "3px 8px", backgroundColor: "var(--bg-surface)", borderBottom: "1px solid var(--border-default)", display: "flex", alignItems: "center" }}>
       <div style={{ ...ROW_STYLE, width: "100%" }}>
         <div data-testid="canvas-mode-group" style={{ display: "flex", alignItems: "center", gap: "4px", flexWrap: "nowrap", minWidth: 0, overflow: "visible", flexShrink: 0 }}>
-          <StageLeftModeButton p={props} isCompactLabels={isUltraNarrow} />
-          <StageCenterZoneControls p={props} isCompactLabels={isUltraNarrow} isIconOnlyViewport={isIconOnlyViewport} />
+          <StageLeftModeButton p={props} isCompactLabels={isCompactLabels} />
+          <StageCenterZoneControls p={props} isCompactLabels={isCompactLabels} isIconOnlyViewport={isIconOnlyViewport} isCompactSubState={isCompactSubState} />
         </div>
         <StageBarRightCluster
-          p={props} isUltraNarrow={isUltraNarrow} cmsDensity={cmsDensity}
+          p={props} isUltraNarrow={isCompactLabels} cmsDensity={cmsDensity}
           effectiveLiveCompareSplit={effectiveLiveCompareSplit} effectiveComparingOriginal={effectiveComparingOriginal}
           onToggleLiveCompare={handleToggleLiveCompare} onOpenSlideDeckGenerator={() => setIsSlideGeneratorOpen(true)}
         />

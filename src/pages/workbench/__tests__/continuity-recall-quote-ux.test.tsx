@@ -139,13 +139,14 @@ describe("Story 18.1 Wave 1 continuity UX", () => {
 
     const srcEl = document.querySelector<HTMLElement>('[data-chat-msg-id="msg-src-1"]')!;
     const scrollSpy = vi.fn();
-    srcEl.scrollIntoView = scrollSpy;
+    Element.prototype.scrollIntoView = scrollSpy;
 
     act(() => {
       fireEvent.click(pill);
     });
 
     expect(scrollSpy).toHaveBeenCalledWith({ behavior: "smooth", block: "center" });
+    expect(srcEl.querySelector("mark[data-quote-match='true']")).toBeTruthy();
     expect(srcEl.getAttribute("data-quote-highlighted")).toBe("true");
   });
 

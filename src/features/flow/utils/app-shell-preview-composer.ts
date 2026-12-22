@@ -103,11 +103,22 @@ function resolveBypassedHtml(opts: ComposeAppShellPreviewOpts): string | null {
 
 export function composeAppShellPreviewHtml(opts: ComposeAppShellPreviewOpts): string {
   const { enabled, selectedNode, nodes, transitions, viewportPreset, deliverableKind, portalKey, projectTitle, rawHtml, parentScreenHtml, labels } = opts;
-  if (!enabled || !selectedNode || !rawHtml.trim()) return rawHtml;
+  if (!selectedNode || !rawHtml.trim()) return rawHtml;
+  const isAppDeliverable = isAppDeliverablePreview(deliverableKind, rawHtml);
+  if (!enabled) {
+    return transformHtmlPreviewDom({
+      rawHtml,
+      stripSubstateAttrs: !isAppDeliverable,
+      ensureAppBodySubstate: isAppDeliverable && /<(?:!doctype|html|head|body)\b/i.test(rawHtml),
+      syncNavBindings: false,
+      selectedNode,
+      nodes,
+      transitions,
+    });
+  }
   const bypassed = resolveBypassedHtml(opts);
   if (bypassed !== null) return bypassed;
 
-  const isAppDeliverable = isAppDeliverablePreview(deliverableKind, rawHtml);
   const variant = resolveShellVariant(selectedNode, viewportPreset);
   const primaryScreens = getSortedPrimaryScreens(nodes);
   const cleanedRawHtml = transformHtmlPreviewDom({ rawHtml, stripSubstateAttrs: !isAppDeliverable, ensureAppBodySubstate: false, syncNavBindings: false, selectedNode, nodes, transitions });

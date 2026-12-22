@@ -1,0 +1,33 @@
+{
+  "id": "mobile-ios-craft",
+  "kind": "local-jit-pack",
+  "version": "1.0.0",
+  "title": "Mobile & iOS Craft Floor Pack",
+  "description": "Opt-in mobile craft floor (safe areas, 44pt targets, Hard Bans vs Lazy Defaults) and transparent paywall/onboarding guidelines for SwiftUI, Expo, React Native, and mobile app screens.",
+  "skillEntry": "SKILL.md",
+  "triggers": [
+    "swiftui",
+    "react native",
+    "expo app",
+    "ios app",
+    "mobile paywall",
+    "storekit",
+    "app store screenshot",
+    "ung dung ios",
+    "app di dong"
+  ],
+  "negativeKeywords": [
+    "desktop dashboard",
+    "landing page",
+    "slide deck",
+    "diagram",
+    "architecture map",
+    "admin table",
+    "dag studio",
+    "monochrome wireframe"
+  ],
+  "defaultOptIn": false,
+  "referencePaths": [
+    "references/craft-floor.md"
+  ]
+}

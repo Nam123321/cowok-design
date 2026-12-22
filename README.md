@@ -10,7 +10,7 @@
 | :--- | :--- | :--- |
 | **Rust Core Harness** | `crates/*` (12 crates) | Loopback Axum HTTP daemon (`harness-daemon`), SQLite WAL spec registry (`spec-registry`), 2D Userflow DAG engine (`flow-graph`), HTML/OKLCH forge (`html-forge`), plugin host & 4-Gate `CapabilityEnforcer` (`plugin-host`), MCP gateway (`mcp-gateway`), and unified CLI (`cowok-design`). |
 | **React 19 Hybrid Workbench** | `src/` | Interactive 2D Userflow DAG, Live HTML Preview Sandbox, Slide Deck CMS, Brand & Token Studio, Plugin Center, and 9-locale i18n (`vi, en, zh, ja, ko, fr, es, pt, it`). |
-| **Standalone `design-craft` Kit** | `packages/design-craft/` | Zero-dependency, multi-host `agentskills.io/v1` skill catalog (flat 1-level `skills/<slug>/SKILL.md`), 6 role agents, 23 craft lessons, 26+ Zero-Shell stdio MCP tools, and multi-host installer (`cowok`, `claude`, `codex`, `cursor`, `vscode`, `antigravity`, `openclaw`). |
+| **Standalone `design-craft` Kit** | `packages/design-craft/` | Zero-dependency, multi-host `agentskills.io/v1` skill catalog (flat 1-level `skills/<slug>/SKILL.md`), 6 role agents, 24 craft lessons, 376 offline web & mobile design systems, 7 opt-in JIT packs (`optional-packs/`), 28+ Zero-Shell stdio MCP tools, and multi-host installer (`cowok`, `claude`, `codex`, `cursor`, `vscode`, `antigravity`, `openclaw`). |
 | **Shared Workspace Packages** | `packages/shared-types`, `packages/ui-shell`, `packages/host-skills`, `packages/builtin-skills` | Generated TypeScript contracts, shared UI shell primitives, and host runtime integration bridges. |
 
 ---

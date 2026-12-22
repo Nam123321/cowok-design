@@ -14,7 +14,8 @@ use serde_json::Value;
 use crate::daemon_auth::FlowPrincipal;
 use crate::routes::bot_fleet::load_tenant_byok_credentials;
 use crate::routes::byos_quota_collector::{
-    get_agy_quota_cached_or_trigger, AgyQuotaCollectionResult, QuotaGroupBucketDto,
+    extract_agy_token_email_at, get_agy_quota_cached_or_trigger, AgyQuotaCollectionResult,
+    QuotaGroupBucketDto,
 };
 use crate::routes::byos_setup::check_passive_auth_in_home;
 use crate::routes::doctor_vault::{
@@ -1126,7 +1127,7 @@ pub(crate) fn extract_cli_account_label_for_profile_and_tenant(
     match id {
         "codex" => extract_codex_label_at(&profile_dir.join("auth.json")),
         "claude" => extract_claude_label_at(&profile_dir.join(".claude.json")),
-        "agy" => extract_gemini_label(&profile_dir),
+        "agy" => extract_agy_label(&profile_dir),
         _ => None,
     }
 }
@@ -1140,7 +1141,8 @@ fn extract_cli_account_label_in_home(id: &str, home: &Path) -> Option<String> {
     match id {
         "codex" => extract_codex_label(home),
         "claude" => extract_claude_label(home),
-        "agy" => extract_gemini_label(home),
+        "agy" => extract_agy_label(home),
+        "gemini" => extract_gemini_label(home),
         "opencode" => has_any_nonempty(
             home,
             &[
@@ -1254,10 +1256,13 @@ fn extract_agy_login_status_email(home: &Path) -> Option<String> {
     parse_agy_login_status_email(&stdout)
 }
 
+fn extract_agy_label(home: &Path) -> Option<String> {
+    extract_agy_token_email_at(&home.join(".gemini/antigravity-cli/antigravity-oauth-token"))
+        .or_else(|| extract_gemini_label(home))
+        .or_else(|| extract_agy_login_status_email(home))
+}
+
 fn extract_gemini_label(home: &Path) -> Option<String> {
-    if let Some(email) = extract_agy_login_status_email(home) {
-        return Some(email);
-    }
     let raw = std::fs::read_to_string(home.join(".gemini/google_accounts.json")).ok()?;
     let json: Value = serde_json::from_str(&raw).ok()?;
     json.get("active")
@@ -1601,31 +1606,34 @@ pub async fn handle_get_doctor_usage(
                 agy_installed = true;
             }
             let account_label = match def.id {
-                "codex" => codex_db_lbl.clone().or_else(|| {
-                    extract_cli_account_label_for_profile_and_tenant(
-                        "codex", &home_dir, &tid_scan, &codex_pk,
-                    )
-                }),
+                "codex" => extract_cli_account_label_for_profile_and_tenant(
+                    "codex", &home_dir, &tid_scan, &codex_pk,
+                )
+                .or_else(|| codex_db_lbl.clone()),
                 "agy" => {
                     if agy_pk == "default" {
-                        agy_db_lbl
-                            .clone()
-                            .or_else(|| extract_cli_account_label("agy"))
+                        extract_agy_token_email_at(
+                            &home_dir.join(".gemini/antigravity-cli/antigravity-oauth-token"),
+                        )
+                        .or_else(|| agy_db_lbl.clone())
+                        .or_else(|| extract_cli_account_label("agy"))
                     } else {
-                        let iso_authed = bot_fleet::resolve_provider_profile_dir_for_tenant(
+                        let iso_dir = bot_fleet::resolve_provider_profile_dir_for_tenant(
                             &home_dir, &tid_scan, "agy", &agy_pk,
                         )
                         .ok()
-                        .flatten()
-                        .is_some_and(|d| {
-                            d.is_dir() && check_passive_auth_in_home("agy", &d, false)
-                        });
-                        if iso_authed {
-                            agy_db_lbl
-                                .clone()
+                        .flatten();
+                        match iso_dir {
+                            Some(d)
+                                if d.is_dir() && check_passive_auth_in_home("agy", &d, false) =>
+                            {
+                                extract_agy_token_email_at(
+                                    &d.join(".gemini/antigravity-cli/antigravity-oauth-token"),
+                                )
+                                .or_else(|| agy_db_lbl.clone())
                                 .or_else(|| Some(format!("agy ({agy_pk})")))
-                        } else {
-                            None
+                            }
+                            _ => None,
                         }
                     }
                 }
@@ -1639,8 +1647,10 @@ pub async fn handle_get_doctor_usage(
             discovered,
             codex_snapshot,
             codex_pk,
+            codex_db_lbl,
             agy_installed,
             agy_pk,
+            agy_db_lbl,
             captured_epoch,
             byok_creds,
             registry_entries,
@@ -1652,8 +1662,10 @@ pub async fn handle_get_doctor_usage(
             Vec::new(),
             None,
             "default".to_string(),
+            None,
             false,
             "default".to_string(),
+            None,
             state
                 .byos_switch_epoch
                 .load(std::sync::atomic::Ordering::SeqCst),
@@ -1666,8 +1678,10 @@ pub async fn handle_get_doctor_usage(
         discovered,
         codex_snapshot,
         codex_pk,
+        codex_db_lbl,
         agy_installed,
         agy_pk,
+        agy_db_lbl,
         captured_epoch,
         byok_creds,
         registry_entries,
@@ -1680,6 +1694,7 @@ pub async fn handle_get_doctor_usage(
                 captured_epoch,
                 Some(std::sync::Arc::clone(&state.byos_switch_epoch)),
                 force_refresh,
+                agy_db_lbl.as_deref(),
             )
             .await,
         )
@@ -1818,6 +1833,33 @@ pub async fn handle_get_doctor_usage(
                     Some(captured_epoch),
                 ),
                 |snap| {
+                    let db_email = codex_db_lbl
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| s.contains('@') && !s.chars().any(char::is_whitespace));
+                    let live_email = account_label
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| s.contains('@') && !s.chars().any(char::is_whitespace));
+                    if let (Some(expected), Some(actual)) = (db_email, live_email) {
+                        if !expected.eq_ignore_ascii_case(actual) {
+                            return (
+                                None,
+                                None,
+                                snap.plan.clone(),
+                                Some(format!(
+                                    "IDENTITY_MISMATCH: Codex CLI đang đăng nhập bằng {actual}, khác với tài khoản profile {expected}. Đã chặn hiển thị quota sai tài khoản."
+                                )),
+                                Vec::new(),
+                                Some("codex_identity_mismatch".to_string()),
+                                Some("UNAVAILABLE".to_string()),
+                                Some(codex_pk.clone()),
+                                Some(0),
+                                Some(15),
+                                Some(captured_epoch),
+                            );
+                        }
+                    }
                     let has_win = snap.five_hour.is_some() || snap.weekly.is_some();
                     (
                         snap.five_hour.clone(),

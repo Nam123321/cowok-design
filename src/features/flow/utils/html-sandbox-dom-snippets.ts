@@ -2,6 +2,7 @@
 // @implements AC-02, AC-03 (Sandbox DOM Sanitization, Motion Runtime Parity, Patch-by-FF-ID, Deck Nav & Skin Swap Snippets)
 import { buildRender2DChartSnippet as buildChart2DRenderSnippet } from "./html-sandbox-chart-snippet";
 import { safeInlineJson, type SandboxSubStateLabels } from "./html-sandbox-crypto";
+import { SUBSTATE_TEXT_ALIASES } from "./app-shell-preview-dom";
 
 const DEFAULT_SUBSTATE_LABELS: Required<SandboxSubStateLabels> = {
   loadingTitle: "Synchronizing screen state...",
@@ -496,12 +497,53 @@ function buildFixtureHydrationSnippet(labels?: SandboxSubStateLabels): string {
       if (r1.value && r1 !== r0) p.textContent = String(r1.key ? (r1.key + ": " + r1.value) : r1.value);
     }
   }
+  function syncSubstateTabPanels(norm) {
+    if (!document.querySelectorAll) return;
+    var targetTok = String(norm || "DEFAULT").trim().toLowerCase();
+    var aliases = ${safeInlineJson(SUBSTATE_TEXT_ALIASES)};
+    var panelEls = Array.prototype.slice.call(document.querySelectorAll("[data-cowok-tab-panel],[data-cowok-panel]"));
+    if (panelEls.length === 0) return;
+    var groups = [];
+    function normPanelTok(raw) { var k = String(raw || "").trim().toLowerCase(); return k ? (aliases[k] || "") : ""; }
+    function getBucket(root) {
+      for (var i = 0; i < groups.length; i++) { if (groups[i].root === root) return groups[i]; }
+      var b = { root: root, items: [], toks: Object.create(null), tokCount: 0 };
+      groups.push(b);
+      return b;
+    }
+    panelEls.forEach(function(p) {
+      var raw = p.getAttribute("data-cowok-tab-panel") || p.getAttribute("data-cowok-panel") || "";
+      var tok = normPanelTok(raw);
+      if (!tok) return;
+      var root = (p.closest && p.closest('[data-cowok-motion="tabs"]')) || document;
+      var b = getBucket(root);
+      b.items.push({ el: p, tok: tok });
+      if (!b.toks[tok]) { b.toks[tok] = true; b.tokCount += 1; }
+    });
+    groups.forEach(function(b) {
+      if (b.tokCount < 3 || !b.toks[targetTok]) return;
+      b.items.forEach(function(entry) {
+        var show = entry.tok === targetTok;
+        entry.el.hidden = !show;
+        entry.el.setAttribute("aria-hidden", String(!show));
+        if (entry.el.classList) { entry.el.classList.toggle("active", show); entry.el.classList.toggle("is-active", show); }
+      });
+      b.root.querySelectorAll("[data-cowok-tab]").forEach(function(tb) {
+        var tok = normPanelTok(tb.getAttribute("data-cowok-tab")) || normPanelTok(tb.textContent);
+        if (!tok) return;
+        var act = tok === targetTok;
+        tb.setAttribute("aria-selected", String(act));
+        if (tb.classList) { tb.classList.toggle("active", act); tb.classList.toggle("is-active", act); }
+      });
+    });
+  }
   function applyFixtureHydration(variant, fixtureJson) {
     if (!document.body) return;
     ensureFixtureAndHoverStyleTag();
     var norm = String(variant || "DEFAULT").toUpperCase();
     document.body.setAttribute("data-ff-substate", norm);
     document.querySelectorAll("[data-ff-fixture-slot]").forEach(function(el){ el.textContent = norm; });
+    syncSubstateTabPanels(norm);
     var parsedRows = [];
     try {
       var rawObj = fixtureJson ? JSON.parse(String(fixtureJson)) : null;

@@ -1,29 +1,23 @@
 // @story 17.11
-// @implements AC-03, AC-08 (Brand Studio 134 Design System Linkage & Live Switcher)
-import React, { useEffect, useMemo, useState } from "react";
-import { listDesignSystems } from "@/api/design-systems";
+// @implements AC-03, AC-08 (Brand Studio Shared Design System Library Picker — Unified w/ Stage-2 Explorer)
+import React, { useState } from "react";
 import { BrandIcon } from "@/components/ui/BrandIcon";
 import { useTranslation } from "@/hooks/useTranslation";
 import type { DesignSystemEntryDto } from "@/lib/validations/design-systems";
+import {
+  DesignSystemCardItem,
+  DesignSystemFilterHeader,
+  DesignSystemPagination,
+} from "../flow/components/DesignSystemExplorer";
+import { useDesignSystemCatalogLoader } from "../flow/components/useDesignSystemExplorer";
 import type { useBrandStudioController } from "./useBrandStudioController";
 
 type Controller = ReturnType<typeof useBrandStudioController>;
 
 const ICON_SIZE_SM = 13;
 const ICON_STROKE = 1.85;
-const MAX_VISIBLE_OPTIONS = 24;
-const MAX_SWATCH_DOTS = 3;
 const WEIGHT_SEMIBOLD = 600;
-const CATALOG_FETCH_LIMIT = 150;
-
-function extractSwatches(item: DesignSystemEntryDto): string[] {
-  const candidates = [
-    item.palette.backgroundHex,
-    item.palette.surfaceHex,
-    item.palette.accentHex ?? item.palette.primaryHex,
-  ];
-  return candidates.filter((hex): hex is string => Boolean(hex)).slice(0, MAX_SWATCH_DOTS);
-}
+const LIST_MAX_HEIGHT_PX = 240;
 
 function resolveCurrentSystemLabel(controller: Controller): string {
   const manualRef = controller.referenceAppsText.trim();
@@ -34,52 +28,70 @@ function resolveCurrentSystemLabel(controller: Controller): string {
   return proposalRef?.trim() ?? "";
 }
 
-const BrandDesignSystemDropdown: React.FC<{
-  query: string;
-  items: DesignSystemEntryDto[];
-  onQueryChange: (val: string) => void;
+const BrandDesignSystemPickerPanel: React.FC<{
+  linkedLabel: string;
   onSelect: (item: DesignSystemEntryDto) => void;
-}> = ({ query, items, onQueryChange, onSelect }) => {
+}> = ({ linkedLabel, onSelect }) => {
   const { t } = useTranslation();
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("all");
+  const [platform, setPlatform] = useState("all");
+  const [offset, setOffset] = useState(0);
+  const { displayedItems, totalCount, loadError } = useDesignSystemCatalogLoader({
+    query,
+    category,
+    platform,
+    offset,
+  });
+  const linkedLower = linkedLabel.toLowerCase();
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "6px", marginTop: "4px" }}>
-      <input
-        type="search"
-        value={query}
-        onChange={(e) => onQueryChange(e.target.value)}
-        data-testid="brand-ds-search-input"
-        placeholder={t("brandStudio.searchSystemPlaceholder", "Tìm & chọn trong 134 hệ...")}
-        style={{
-          height: "28px", padding: "0 8px", borderRadius: "var(--radius-xs)",
-          border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)",
-          color: "var(--text-primary)", fontSize: "11.5px",
-        }}
+    <div
+      data-testid="brand-ds-picker-panel"
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: "7px",
+        marginTop: "2px",
+        padding: "8px",
+        borderRadius: "var(--radius-xs)",
+        border: "1px solid var(--border-subtle)",
+        backgroundColor: "var(--bg-canvas)",
+      }}
+    >
+      <DesignSystemFilterHeader
+        query={query}
+        category={category}
+        platform={platform}
+        totalCount={totalCount}
+        loadError={loadError}
+        searchTestId="brand-ds-search-input"
+        onChangeQuery={(nextQ) => { setQuery(nextQ); setOffset(0); }}
+        onChangeCategory={(nextCat) => { setCategory(nextCat); setOffset(0); }}
+        onChangePlatform={(nextPlat) => { setPlatform(nextPlat); setOffset(0); }}
       />
-      <div style={{ maxHeight: "170px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "3px" }}>
-        {items.map((item) => (
-          <button
-            key={item.slug}
-            type="button"
-            data-testid={`brand-ds-option-${item.slug}`}
-            onClick={() => onSelect(item)}
-            style={{
-              display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px",
-              padding: "5px 8px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)",
-              backgroundColor: "var(--bg-surface)", color: "var(--text-primary)", fontSize: "11px",
-              cursor: "pointer", textAlign: "left",
-            }}
-          >
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: WEIGHT_SEMIBOLD }}>
-              {item.title}
-            </span>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: "3px", flexShrink: 0 }}>
-              {extractSwatches(item).map((hex, idx) => (
-                <span key={`${item.slug}-${idx}`} style={{ width: "8px", height: "8px", borderRadius: "50%", backgroundColor: hex, border: "1px solid var(--border-default)" }} />
-              ))}
-            </span>
-          </button>
-        ))}
+      <div style={{ display: "flex", flexDirection: "column", gap: "5px", maxHeight: `${LIST_MAX_HEIGHT_PX}px`, overflowY: "auto" }}>
+        {displayedItems.length === 0 ? (
+          <div style={{ fontSize: "10.5px", color: "var(--text-muted)", padding: "6px 2px" }}>
+            {t("designSystems.emptySearch", "Không tìm thấy hệ thiết kế phù hợp.")}
+          </div>
+        ) : (
+          displayedItems.map((entry) => {
+            const isSelected = Boolean(linkedLower) && (entry.title.toLowerCase() === linkedLower || entry.slug.toLowerCase() === linkedLower);
+            return (
+              <DesignSystemCardItem
+                key={entry.slug}
+                entry={entry}
+                isSelected={isSelected}
+                isApplied={isSelected}
+                testId={`brand-ds-option-${entry.slug}`}
+                onSelect={onSelect}
+              />
+            );
+          })
+        )}
       </div>
+      <DesignSystemPagination offset={offset} totalCount={totalCount} onChangeOffset={setOffset} />
     </div>
   );
 };
@@ -116,36 +128,18 @@ const BrandDesignSystemHeader: React.FC<{
 };
 
 export const BrandDesignSystemSelector: React.FC<{ controller: Controller }> = ({ controller }) => {
-  const [items, setItems] = useState<DesignSystemEntryDto[]>([]);
   const [isOpen, setIsOpen] = useState(false);
-  const [query, setQuery] = useState("");
-
-  useEffect(() => {
-    let active = true;
-    listDesignSystems({ limit: CATALOG_FETCH_LIMIT })
-      .then((res) => { if (active) setItems(res.items); })
-      .catch(() => { /* offline fallback */ });
-    return () => { active = false; };
-  }, []);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const list = q ? items.filter((it) => it.title.toLowerCase().includes(q) || it.slug.toLowerCase().includes(q) || it.category.toLowerCase().includes(q)) : items;
-    return list.slice(0, MAX_VISIBLE_OPTIONS);
-  }, [items, query]);
-
   const linkedLabel = resolveCurrentSystemLabel(controller);
+
   const handleSelectSystem = (item: DesignSystemEntryDto) => {
-    controller.setReferenceAppsText(item.title);
     setIsOpen(false);
-    setQuery("");
-    void controller.fetchBrandProposals({ refsText: item.title });
+    controller.selectDesignSystem(item.title, item.themeModes);
   };
 
   return (
     <div data-testid="brand-design-system-selector" style={{ display: "flex", flexDirection: "column", gap: "6px", padding: "8px 10px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-elevated)" }}>
       <BrandDesignSystemHeader linkedLabel={linkedLabel} isOpen={isOpen} onToggle={() => setIsOpen((prev) => !prev)} />
-      {isOpen && <BrandDesignSystemDropdown query={query} items={filtered} onQueryChange={setQuery} onSelect={handleSelectSystem} />}
+      {isOpen && <BrandDesignSystemPickerPanel linkedLabel={linkedLabel} onSelect={handleSelectSystem} />}
     </div>
   );
 };

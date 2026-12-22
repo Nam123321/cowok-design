@@ -8,7 +8,7 @@ const MAX_SUBSTATE_STRIP_TEXT_LEN = 96;
 const MIN_SUBSTATE_LABELS_MATCH = 3;
 const MAX_SUBSTATE_STRIP_ITEMS = 8;
 const MAX_BALANCED_REMOVE_PASSES = 20;
-const SUBSTATE_TEXT_ALIASES: Record<string, string> = {
+export const SUBSTATE_TEXT_ALIASES: Record<string, string> = {
   // en & vi
   default: "default",
   "mặc định": "default",
@@ -144,13 +144,59 @@ function resolveNavTargetNode(
   return titleMatches.length === 1 ? titleMatches[0] ?? null : null;
 }
 
+export function resolveSubstateToken(raw: string | null | undefined): string | null {
+  const key = (raw || "").trim().toLowerCase();
+  return key ? (SUBSTATE_TEXT_ALIASES[key] ?? null) : null;
+}
+
 function collectSubstateToken(item: Element): string | null {
-  const attr = (item.getAttribute("data-substate") || item.getAttribute("data-ff-substate") || "")
-    .trim()
-    .toLowerCase();
-  if (attr && SUBSTATE_TEXT_ALIASES[attr]) return SUBSTATE_TEXT_ALIASES[attr];
-  const txt = (item.textContent || "").trim().toLowerCase();
-  return SUBSTATE_TEXT_ALIASES[txt] ?? null;
+  const tabAttr = resolveSubstateToken(item.getAttribute("data-cowok-tab"));
+  if (tabAttr) return tabAttr;
+  const subAttr = resolveSubstateToken(item.getAttribute("data-substate") || item.getAttribute("data-ff-substate"));
+  if (subAttr) return subAttr;
+  return resolveSubstateToken(item.textContent);
+}
+
+function removeEmptyNonLandmarkAncestors(start: Element | null): void {
+  let cur = start;
+  while (cur && cur.isConnected) {
+    const tag = cur.tagName.toLowerCase();
+    if (["html", "body", "main", "header", "footer", "aside", "section", "article"].includes(tag)) break;
+    if (cur.children.length > 0 || (cur.textContent || "").trim().length > 0) break;
+    const next = cur.parentElement;
+    cur.remove();
+    cur = next;
+  }
+}
+
+function stripMixedSubstateControlGroups(doc: Document): boolean {
+  let mutated = false;
+  const groups = new Map<Element, Array<{ el: Element; tok: string }>>();
+  const selector = "[data-cowok-tab], button, a, [role='button'], [role='tab'], [role='radio'], [data-substate], [data-ff-substate]";
+  doc.querySelectorAll(selector).forEach((el) => {
+    const tag = el.tagName.toLowerCase();
+    if (tag === "html" || tag === "body" || el.hasAttribute("data-cowok-tab-panel") || el.hasAttribute("data-cowok-panel")) return;
+    if (el.querySelector("main, aside, table, textarea, select, [data-cowok-tab-panel], [data-cowok-panel]")) return;
+    const tok = collectSubstateToken(el);
+    if (!tok) return;
+    const scope = el.closest('[data-cowok-motion="tabs"]') ?? el.parentElement ?? doc.body;
+    if (!scope) return;
+    const list = groups.get(scope) ?? [];
+    list.push({ el, tok });
+    groups.set(scope, list);
+  });
+  for (const entries of groups.values()) {
+    const distinct = new Set(entries.map((e) => e.tok));
+    if (distinct.size < MIN_SUBSTATE_LABELS_MATCH) continue;
+    for (const { el } of entries) {
+      if (!el.isConnected) continue;
+      const parent = el.parentElement;
+      el.remove();
+      removeEmptyNonLandmarkAncestors(parent);
+      mutated = true;
+    }
+  }
+  return mutated;
 }
 
 function isInlineSubstateControlStrip(el: Element): boolean {
@@ -260,6 +306,7 @@ function stripInlineSubstateBars(doc: Document, stripSubstateAttrs: boolean, ens
       mutated = true;
     }
   }
+  if (stripMixedSubstateControlGroups(doc)) mutated = true;
   if (stripSubstateAttrs) {
     doc.querySelectorAll("[data-ff-substate]").forEach((el) => {
       el.removeAttribute("data-ff-substate");

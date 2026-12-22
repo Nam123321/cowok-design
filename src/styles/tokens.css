@@ -138,6 +138,11 @@ html[data-theme="light"],
   --primary: var(--action-primary);
   --primary-foreground: var(--action-primary-fg);
   --tab-indicator-active: var(--action-primary);
+  --focus-ring: rgba(0, 87, 255, 0.24);
+  --dag-selected-ring: rgba(0, 87, 255, 0.26);
+  --dag-source-ring: rgba(0, 87, 255, 0.26);
+  --dag-target-ring: rgba(22, 155, 98, 0.24);
+  --dag-edgecase-ring: rgba(217, 130, 43, 0.26);
 
   --state-success: #169B62;
   --state-success-soft: #E9F9F1;
@@ -271,6 +276,11 @@ html[data-theme="dim"],
   --primary: var(--action-primary);
   --primary-foreground: var(--action-primary-fg);
   --tab-indicator-active: var(--action-primary);
+  --focus-ring: rgba(49, 95, 182, 0.24);
+  --dag-selected-ring: rgba(49, 95, 182, 0.28);
+  --dag-source-ring: rgba(49, 95, 182, 0.28);
+  --dag-target-ring: rgba(22, 155, 98, 0.24);
+  --dag-edgecase-ring: rgba(201, 119, 36, 0.26);
 
   --state-success: #169B62;
   --state-success-soft: #EAF7F0;
@@ -402,6 +412,11 @@ html[data-theme="night"],
   --primary: var(--action-primary);
   --primary-foreground: var(--action-primary-fg);
   --tab-indicator-active: var(--action-primary);
+  --focus-ring: rgba(106, 150, 255, 0.34);
+  --dag-selected-ring: rgba(106, 150, 255, 0.38);
+  --dag-source-ring: rgba(106, 150, 255, 0.38);
+  --dag-target-ring: rgba(42, 209, 137, 0.34);
+  --dag-edgecase-ring: rgba(243, 164, 71, 0.36);
 
   --state-success: #2AD189;
   --state-success-soft: rgba(42, 209, 137, 0.14);
@@ -543,6 +558,11 @@ html[data-theme="night"][data-focus="low"],
   --action-hover: #FFFFFF;
   --link: #8FAECF;
   --primary: var(--action-primary);
+  --focus-ring: rgba(143, 174, 207, 0.30);
+  --dag-selected-ring: rgba(143, 174, 207, 0.34);
+  --dag-source-ring: rgba(143, 174, 207, 0.34);
+  --dag-target-ring: rgba(69, 196, 134, 0.30);
+  --dag-edgecase-ring: rgba(229, 160, 77, 0.32);
   --primary-foreground: var(--text-on-action);
   --tab-indicator-active: var(--text-primary);
 
@@ -669,6 +689,11 @@ html[data-theme="monochrome"],
   --action-hover: #FFFFFF;
   --link: #D4D4D8;
   --primary: var(--action-primary);
+  --focus-ring: rgba(244, 244, 245, 0.32);
+  --dag-selected-ring: rgba(244, 244, 245, 0.36);
+  --dag-source-ring: rgba(244, 244, 245, 0.36);
+  --dag-target-ring: rgba(212, 212, 216, 0.34);
+  --dag-edgecase-ring: rgba(228, 228, 231, 0.34);
   --primary-foreground: var(--text-on-action);
   --tab-indicator-active: var(--text-primary);
 
@@ -5050,4 +5075,21 @@ input[type="checkbox"]:indeterminate::after {
 input[type="checkbox"]:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.cowok-rich-composer[data-empty="true"]::before {
+  content: attr(data-placeholder);
+  color: var(--text-muted);
+  pointer-events: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cowok-inline-pill:hover {
+  filter: brightness(0.97);
 }

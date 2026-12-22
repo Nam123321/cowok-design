@@ -2985,7 +2985,7 @@ async fn synthesize_llm_tournament_candidates(
                     }
                     let transport_prompt = if adapter_id == "agy" {
                         let wrapped = format!(
-                            "[HEADLESS_PRINT_MODE] Do NOT invoke any filesystem, browser, MCP, or shell tools. Output ONLY the raw complete HTML5 document directly.\n\n{axis_prompt}"
+                            "[HEADLESS_PRINT_MODE] Do NOT invoke ANY native host/IDE tools (filesystem, browser, web search / `search_web` / `WebSearch`, URL fetch / `read_url_content`, MCP, subagents, workflows, or shell tools). Output ONLY the raw complete HTML5 document directly.\n\n{axis_prompt}"
                         );
                         format!(
                             "{}\n",

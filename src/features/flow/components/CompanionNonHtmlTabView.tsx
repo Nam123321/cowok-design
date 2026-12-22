@@ -1,14 +1,20 @@
 // @story 04.1, 05.1, 05.6
 // @implements Interactive Markdown Reader/Editor w/ OCC Save, @[Quote] & Inline Agent Comment + Real Asset Image Preview
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { putHiddenSpec } from "../../../api/cognitive-studio";
 import { apiDeliverables } from "../../../api/deliverables";
+import { apiHarnessDaemon } from "../../../api/harness-daemon";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { ChatMessageProse } from "../../../components/workbench/ChatMessageProse";
 import { useTranslation } from "../../../hooks/useTranslation";
 import type { HiddenSpecKey } from "../../../lib/validations/cognitive-studio";
 import { normalizeTwoTierSpecKey } from "../../../lib/validations/deliverables";
 import { extractSafeImageDataUrl } from "../../chat-vault/safe-image-data-url";
+import { sharedChatStore, toSessionChatKey } from "../store/shared-chat-sync";
+import {
+  extractSessionChatArtifacts,
+  stripScriptsForArtifactPreview,
+} from "../utils/chat-artifact-extractor";
 import type { CanvasTabItem } from "./CompanionCanvasTab";
 
 const FONT_WEIGHT_SEMIBOLD = 600;
@@ -122,12 +128,16 @@ const MdCommentThreadList: React.FC<{
 export const NonHtmlTabView: React.FC<{
   activeTab: CanvasTabItem;
   inlineCodeText: string;
+  projectId?: string;
+  sessionId?: string;
   onUpdateMarkdown?: (nextMarkdown: string, nextRevision?: number) => void;
   onQuoteText?: (text: string) => void;
   onAttachRegionToChat?: (chipLabel: string) => void;
 }> = ({
   activeTab,
   inlineCodeText,
+  projectId,
+  sessionId,
   onUpdateMarkdown,
   onQuoteText,
   onAttachRegionToChat,
@@ -508,6 +518,221 @@ export const NonHtmlTabView: React.FC<{
   }
 
   return (
+    <CodeOrHtmlCanvasTabView
+      activeTab={activeTab}
+      inlineCodeText={inlineCodeText}
+      projectId={projectId}
+      sessionId={sessionId}
+    />
+  );
+};
+
+const UUID_RE_LOCAL = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function matchArtifactByFileName(
+  messages: ReturnType<typeof sharedChatStore.getMessages>,
+  fileName: string
+): string | null {
+  const target = fileName.trim().toLowerCase();
+  if (!target) return null;
+  const artifacts = extractSessionChatArtifacts(messages);
+  const exact = artifacts.find((a) => a.fileName.toLowerCase() === target);
+  if (exact) return exact.content;
+  const targetStem = target.replace(/\.html?$/i, "").replace(/[^a-z0-9]/g, "");
+  if (targetStem.length >= 8) {
+    const prefixMatch = artifacts.find((a) => {
+      const stem = a.fileName.replace(/\.html?$/i, "").replace(/[^a-z0-9]/g, "").toLowerCase();
+      return stem.startsWith(targetStem) || targetStem.startsWith(stem);
+    });
+    if (prefixMatch) return prefixMatch.content;
+  }
+  return null;
+}
+
+const CodeOrHtmlCanvasTabView: React.FC<{
+  activeTab: CanvasTabItem;
+  inlineCodeText: string;
+  projectId?: string;
+  sessionId?: string;
+}> = ({ activeTab, inlineCodeText, projectId, sessionId }) => {
+  const { t } = useTranslation();
+  const label = activeTab.filePath || activeTab.title;
+  const isFileTab = activeTab.id.startsWith("tab-file-") || /\.html?$/i.test(label);
+  const chatSnap = useSyncExternalStore(
+    sharedChatStore.subscribe,
+    sharedChatStore.getSnapshot,
+    sharedChatStore.getSnapshot
+  );
+  const [rehydratedContent, setRehydratedContent] = useState<string>("");
+  const [rehydrating, setRehydrating] = useState(false);
+
+  useEffect(() => {
+    setRehydratedContent("");
+    if (!isFileTab || activeTab.markdownContent?.trim()) {
+      setRehydrating(false);
+      return undefined;
+    }
+    const sessionKey = toSessionChatKey(projectId, sessionId);
+    const fromChat = matchArtifactByFileName(sharedChatStore.getMessages(sessionKey), label);
+    if (fromChat) {
+      setRehydratedContent(fromChat);
+      setRehydrating(false);
+      return undefined;
+    }
+    if (!projectId || !UUID_RE_LOCAL.test(projectId)) {
+      setRehydrating(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setRehydrating(true);
+    void apiHarnessDaemon
+      .readProjectInputFile(projectId, label)
+      .then((res) => {
+        if (!cancelled && res.contentText) setRehydratedContent(res.contentText);
+      })
+      .catch(() => {
+        // Leave empty if file is not stored in vault
+      })
+      .finally(() => {
+        if (!cancelled) setRehydrating(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab.id, activeTab.markdownContent, chatSnap.version, isFileTab, label, projectId, sessionId]);
+
+  const content = activeTab.markdownContent || rehydratedContent || (isFileTab ? "" : inlineCodeText || "");
+  const isHtmlDoc =
+    /\.html?$/i.test(label) ||
+    /^\s*(?:<!doctype\s+html|<html\b)/i.test(content);
+  const [viewMode, setViewMode] = useState<"preview" | "source">(isHtmlDoc ? "preview" : "source");
+
+  useEffect(() => {
+    setViewMode(isHtmlDoc ? "preview" : "source");
+  }, [activeTab.id, isHtmlDoc]);
+
+  const pillStyle = (active: boolean): React.CSSProperties => ({
+    height: "24px",
+    padding: "0 10px",
+    borderRadius: "var(--radius-pill)",
+    border: active ? "1px solid var(--action-primary)" : "1px solid var(--border-default)",
+    backgroundColor: active ? "var(--bg-selected)" : "var(--bg-surface)",
+    color: active ? "var(--action-primary)" : "var(--text-secondary)",
+    fontSize: "11px",
+    fontWeight: FONT_WEIGHT_SEMIBOLD,
+    cursor: "pointer",
+  });
+
+  if (isHtmlDoc) {
+    return (
+      <div
+        data-testid="canvas-html-doc-view"
+        style={{
+          flex: 1,
+          display: "flex",
+          flexDirection: "column",
+          minHeight: 0,
+          backgroundColor: "var(--bg-canvas)",
+          color: "var(--text-primary)",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "8px",
+            padding: "8px 54px 8px 12px",
+            borderBottom: "1px solid var(--border-subtle)",
+            backgroundColor: "var(--bg-elevated)",
+            flexShrink: 0,
+          }}
+        >
+          <span
+            title={label}
+            style={{
+              fontFamily: "var(--font-mono)",
+              fontSize: "11px",
+              color: "var(--text-muted)",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              minWidth: 0,
+            }}
+          >
+            {label}
+          </span>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+            <button
+              type="button"
+              data-testid="canvas-html-mode-preview"
+              onClick={() => setViewMode("preview")}
+              style={pillStyle(viewMode === "preview")}
+            >
+              {t("overview.artifactPreviewTab", "Xem trước")}
+            </button>
+            <button
+              type="button"
+              data-testid="canvas-html-mode-source"
+              onClick={() => setViewMode("source")}
+              style={pillStyle(viewMode === "source")}
+            >
+              {t("overview.artifactSourceTab", "Mã nguồn")}
+            </button>
+          </div>
+        </div>
+        {!content ? (
+          <div
+            data-testid="canvas-html-empty-state"
+            style={{
+              flex: 1,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: "24px",
+              fontSize: "12px",
+              color: "var(--text-muted)",
+            }}
+          >
+            {rehydrating ? "..." : t("overview.emptyDeliverables", "Chưa có ấn phẩm riêng")}
+          </div>
+        ) : viewMode === "preview" ? (
+          <iframe
+            title={activeTab.title}
+            data-testid="canvas-html-preview-iframe"
+            sandbox=""
+            srcDoc={stripScriptsForArtifactPreview(content)}
+            style={{
+              flex: 1,
+              width: "100%",
+              minHeight: 0,
+              border: "none",
+              backgroundColor: "var(--bg-canvas)",
+            }}
+          />
+        ) : (
+          <div style={{ flex: 1, minHeight: 0, padding: "16px 20px", overflowY: "auto", boxSizing: "border-box" }}>
+            <pre
+              data-testid="non-html-code-pre"
+              style={{
+                margin: 0,
+                fontFamily: "var(--font-mono)",
+                fontSize: "12px",
+                lineHeight: "1.55",
+                overflowX: "auto",
+                whiteSpace: "pre-wrap",
+                wordBreak: "break-word",
+              }}
+            >
+              {content}
+            </pre>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
     <div
       style={{
         flex: 1,
@@ -520,7 +745,7 @@ export const NonHtmlTabView: React.FC<{
         overflowY: "auto",
       }}
     >
-      <div style={{ color: "var(--text-muted)", marginBottom: "8px" }}>// {activeTab.filePath || activeTab.title}</div>
+      <div style={{ color: "var(--text-muted)", marginBottom: "8px" }}>// {label}</div>
       <pre
         data-testid="non-html-code-pre"
         style={{
@@ -531,7 +756,7 @@ export const NonHtmlTabView: React.FC<{
           wordBreak: "break-word",
         }}
       >
-        {inlineCodeText || activeTab.markdownContent || ""}
+        {content}
       </pre>
     </div>
   );

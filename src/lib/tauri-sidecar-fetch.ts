@@ -219,20 +219,35 @@ export function installTauriSidecarFetchBridge(
       typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     if (rawUrl.startsWith("/api/") || rawUrl === "/api") {
       const base = cachedBaseUrl ?? (await resolveSidecarUrl());
-      if (base) {
-        const rewritten = rewriteApiRequestUrl(rawUrl, base);
-        const forwardInit = buildSidecarRequestInit(
-          rawUrl,
-          input,
-          init,
-          cachedDaemonNonce,
-          cachedHumanSessionToken,
+      if (!base) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            code: "SIDECAR_UNAVAILABLE",
+            error: {
+              code: "SIDECAR_UNAVAILABLE",
+              message:
+                "Desktop sidecar daemon is not ready yet. Please wait a moment or restart Cowok Design.",
+            },
+          }),
+          {
+            status: 503,
+            headers: { "Content-Type": "application/json" },
+          },
         );
-        if (typeof input === "string" || input instanceof URL) {
-          return originalFetch(rewritten, forwardInit);
-        }
-        return originalFetch(new Request(rewritten, input), forwardInit);
       }
+      const rewritten = rewriteApiRequestUrl(rawUrl, base);
+      const forwardInit = buildSidecarRequestInit(
+        rawUrl,
+        input,
+        init,
+        cachedDaemonNonce,
+        cachedHumanSessionToken,
+      );
+      if (typeof input === "string" || input instanceof URL) {
+        return originalFetch(rewritten, forwardInit);
+      }
+      return originalFetch(new Request(rewritten, input), forwardInit);
     }
     return originalFetch(input, init);
   };

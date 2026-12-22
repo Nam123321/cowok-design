@@ -11,6 +11,7 @@ import type {
   HarnessMetricsData,
   HarnessMetricsScope,
   HarnessMetricsSummary,
+  ProviderCacheBreakdownRow,
   SanitizedTicketPreviewData,
 } from "../../lib/validations/harness-telemetry";
 import { type HarnessTelemetryPort, useHarnessTelemetry } from "./hooks/useHarnessTelemetry";
@@ -75,10 +76,20 @@ function buildMetricItems(
   formatNumber: (v: number, decimals?: number) => string,
   t: (key: string, fallback: string) => string
 ) {
-  const hitPct = normalizeRatePercent(summary.firstTryHitRate);
+  const hitPct = normalizeRatePercent(summary.turnFirstTryHitRate ?? summary.firstTryHitRate);
   const reReqPct = normalizeRatePercent(summary.reRequestRate);
-  const driftPct = normalizeRatePercent(summary.primaryGoalDriftRate);
+  const legacyDriftPct = normalizeRatePercent(summary.primaryGoalDriftRate);
+  const hasV2Drift =
+    summary.schemaV2DriftRate !== null
+    && summary.schemaV2DriftRate !== undefined
+    && (summary.schemaV2Turns ?? 0) > 0;
+  const v2DriftPct = hasV2Drift ? normalizeRatePercent(summary.schemaV2DriftRate!) : legacyDriftPct;
+  const primaryDriftPct = hasV2Drift ? v2DriftPct : legacyDriftPct;
+  const driftValue = hasV2Drift
+    ? `${formatNumber(v2DriftPct, PERCENT_DECIMALS)}% (all: ${formatNumber(legacyDriftPct, PERCENT_DECIMALS)}%)`
+    : `${formatNumber(legacyDriftPct, PERCENT_DECIMALS)}%`;
   const cachePct = normalizeRatePercent(summary.cacheHitRatio);
+  const cacheUnmeasured = summary.cacheHitMeasured === false;
   return [
     {
       id: "first-try-hit",
@@ -101,14 +112,16 @@ function buildMetricItems(
     {
       id: "drift",
       label: t("harnessTelemetry.primaryGoalDrift", "Primary Goal Drift"),
-      value: `${formatNumber(driftPct, PERCENT_DECIMALS)}%`,
-      accent: driftPct > WARN_DRIFT_RATE ? "var(--state-danger)" : "var(--state-success)",
+      value: driftValue,
+      accent: primaryDriftPct > WARN_DRIFT_RATE ? "var(--state-danger)" : "var(--state-success)",
     },
     {
       id: "cache-hit",
       label: t("harnessTelemetry.cacheHitRatio", "Cache Hit Ratio"),
-      value: `${formatNumber(cachePct, PERCENT_DECIMALS)}%`,
-      accent: "var(--action-primary)",
+      value: cacheUnmeasured
+        ? t("harnessTelemetry.cacheHitUnmeasuredNa", "N/A (CLI)")
+        : `${formatNumber(cachePct, PERCENT_DECIMALS)}%`,
+      accent: cacheUnmeasured ? "var(--state-info)" : "var(--action-primary)",
     },
     {
       id: "latency",
@@ -119,7 +132,44 @@ function buildMetricItems(
   ];
 }
 
-const TelemetryMetricStrip: React.FC<{ summary: HarnessMetricsSummary }> = ({ summary }) => {
+const ProviderCacheHitList: React.FC<{
+  entries: readonly ProviderCacheBreakdownRow[];
+}> = ({ entries }) => {
+  const { t } = useTranslation();
+  const { formatNumber } = useFormatter();
+  return (
+    <div data-testid="harness-cache-by-provider" style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+      {entries.map((entry) => {
+        const pct = entry.cacheHitRatio !== null ? normalizeRatePercent(entry.cacheHitRatio) : null;
+        const accent = !entry.measured || pct === null
+          ? "var(--state-info)"
+          : pct >= 65
+            ? "var(--state-success)"
+            : "var(--state-warning)";
+        const label = !entry.measured || pct === null
+          ? t("harnessTelemetry.cacheHitUnmeasuredNa", "N/A (CLI)")
+          : `${formatNumber(pct, PERCENT_DECIMALS)}%`;
+        return (
+          <div
+            key={entry.providerKind}
+            data-testid={`harness-cache-provider-${entry.providerKind}`}
+            style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", fontSize: "11.5px", fontFamily: "var(--font-mono)", fontVariantNumeric: "tabular-nums" }}
+          >
+            <span style={{ color: "var(--text-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {entry.providerKind}
+            </span>
+            <span style={{ color: accent, fontWeight: FONT_WEIGHT_BOLD, flexShrink: 0 }}>{label}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+const TelemetryMetricStrip: React.FC<{
+  summary: HarnessMetricsSummary;
+  cacheByProvider?: ProviderCacheBreakdownRow[];
+}> = ({ summary, cacheByProvider = [] }) => {
   const { t } = useTranslation();
   const { formatNumber } = useFormatter();
   const items = buildMetricItems(summary, formatNumber, t);
@@ -141,13 +191,17 @@ const TelemetryMetricStrip: React.FC<{ summary: HarnessMetricsSummary }> = ({ su
               <span className="plugin-eco-meta">{item.label}</span>
               <MetricInfoPopover metricId={item.id} label={item.label} guide={resolveMetricGuide(item.id, t)} />
             </div>
-            <span style={{ ...METRIC_VALUE_STYLE, color: item.accent }}>{item.value}</span>
+            {item.id === "cache-hit" && cacheByProvider.length > 0 ? (
+              <ProviderCacheHitList entries={cacheByProvider} />
+            ) : (
+              <span style={{ ...METRIC_VALUE_STYLE, color: item.accent }}>{item.value}</span>
+            )}
           </div>
         ))}
       </div>
       <div className="plugin-eco-actions" style={{ justifyContent: "space-between" }}>
         <span className="plugin-eco-meta" style={{ fontVariantNumeric: "tabular-nums" }}>
-          {`${t("harnessTelemetry.tokenSummaryLabel", "Tokens")}: ${formatNumber(summary.tokensIn)} ${t("harnessTelemetry.tokensInUnit", "in")} / ${formatNumber(summary.tokensOut)} ${t("harnessTelemetry.tokensOutUnit", "out")} · ${formatNumber(summary.cachedTokens)} ${t("harnessTelemetry.tokensCachedUnit", "cached")} · ${formatNumber(summary.totalEvents)} ${t("harnessTelemetry.eventsUnit", "events")}`}
+          {`${t("harnessTelemetry.tokenSummaryLabel", "Tokens")}: ${formatNumber(summary.tokensIn)} ${t("harnessTelemetry.tokensInUnit", "in")} / ${formatNumber(summary.tokensOut)} ${t("harnessTelemetry.tokensOutUnit", "out")} · ${formatNumber(summary.cachedTokens)} ${t("harnessTelemetry.tokensCachedUnit", "cached")} · ${summary.turnCount ? `${formatNumber(summary.turnCount)} ${t("harnessTelemetry.colTurns", "turns").toLowerCase()} (` : ""}${formatNumber(summary.totalEvents)} ${t("harnessTelemetry.eventsUnit", "events")}${summary.turnCount ? ")" : ""}`}
         </span>
         {summary.statelessProbeCount > 0 && (
           <span className="plugin-eco-badge plugin-eco-badge-warning" data-testid="harness-stateless-probe-badge" title={probeTooltip}>
@@ -276,7 +330,7 @@ const TelemetryPanelBody: React.FC<{
       )}
       {metrics && (
         <>
-          <TelemetryMetricStrip summary={metrics.summary} />
+          <TelemetryMetricStrip summary={metrics.summary} cacheByProvider={metrics.cacheByProvider} />
           <TelemetryBreakdownTable rows={metrics.breakdown} />
         </>
       )}

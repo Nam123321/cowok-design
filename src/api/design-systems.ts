@@ -15,6 +15,7 @@ import {
 export interface ListDesignSystemsParams {
   q?: string;
   category?: string;
+  platform?: string;
   themeMode?: string;
   slice?: "components";
   limit?: number;
@@ -32,6 +33,7 @@ export class DesignSystemsClient {
     const qs = new URLSearchParams();
     if (params.q?.trim()) qs.set("q", params.q.trim());
     if (params.category?.trim() && params.category !== "all") qs.set("category", params.category.trim());
+    if (params.platform?.trim() && params.platform !== "all") qs.set("platform", params.platform.trim());
     if (params.themeMode?.trim() && params.themeMode !== "all") qs.set("themeMode", params.themeMode.trim());
     if (params.slice) qs.set("slice", params.slice);
     if (params.limit !== undefined) qs.set("limit", String(params.limit));

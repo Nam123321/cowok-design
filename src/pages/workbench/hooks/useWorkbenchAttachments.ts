@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect } from "react";
 import { formatShortInlineQuoteToken } from "../../../components/workbench/composer-list-helper";
 import { StructuredCommentEnvelopeSchema } from "../../../lib/validations/element-comment";
+import { registerCommentTarget } from "../../../features/flow/utils/comment-navigation-registry";
 import { MIN_SELECTION_LENGTH } from "../constants";
 
 import { DEFAULT_FLOW_PROJECT_ID } from "../constants";
@@ -51,6 +52,18 @@ function useWindowQuoteListener(setQuoteTooltip: React.Dispatch<React.SetStateAc
 
 function focusComposerTextareaDelayed(): void {
   if (typeof window === "undefined") return;
+  const isLeftChatShortened =
+    typeof document !== "undefined" && Boolean(document.querySelector('[data-testid="chat-collapsed-rail"]'));
+  if (isLeftChatShortened) {
+    window.setTimeout(() => {
+      if (typeof document === "undefined") return;
+      const floatingEl = document.querySelector<HTMLTextAreaElement>(
+        '[data-testid="floating-chat-composer-textarea"]'
+      );
+      floatingEl?.focus();
+    }, 60);
+    return;
+  }
   window.dispatchEvent(new CustomEvent("cowok:ensure-chat-open"));
   window.setTimeout(() => {
     if (typeof document === "undefined") return;
@@ -135,6 +148,15 @@ export function useWorkbenchAttachments(projectId?: string, sessionId?: string) 
       });
       setAttachmentChips((prev) => (prev.includes(chip) ? prev : [...prev, chip]));
       setAttachmentSnippets((prev) => ({ ...prev, [chip]: payload }));
+      registerCommentTarget({
+        commentId: env.commentId,
+        projectId: env.projectId ?? projectId,
+        nodeId: env.nodeId,
+        elementFfId: env.elementFfId,
+        regionRect: env.regionRect,
+        slideUid: env.slideUid,
+        commentBody: env.commentBody,
+      });
       focusComposerTextareaDelayed();
     };
     window.addEventListener("cowok:structured-comment", onStructuredComment);
@@ -145,8 +167,20 @@ export function useWorkbenchAttachments(projectId?: string, sessionId?: string) 
     const trimmed = nodeKeyOrChip.trim();
     if (!trimmed) return;
     const chip = trimmed.startsWith("@[") || trimmed.startsWith("[") ? trimmed : `[Node ${trimmed}]`;
-    setAttachmentChips((prev) => (prev.includes(chip) ? prev : [...prev, chip]));
-  }, [setAttachmentChips]);
+    if (typeof window !== "undefined") {
+      const isLeftChatShortened =
+        typeof document !== "undefined" && Boolean(document.querySelector('[data-testid="chat-collapsed-rail"]'));
+      if (!isLeftChatShortened) {
+        window.dispatchEvent(new CustomEvent("cowok:ensure-chat-open"));
+      }
+      window.dispatchEvent(
+        new CustomEvent("cowok:insert-composer-token", {
+          detail: { token: chip, fullText: chip, kind: "node" },
+        })
+      );
+      focusComposerTextareaDelayed();
+    }
+  }, []);
 
   const handleRemoveAttachmentChip = useCallback((chip: string) => {
     setAttachmentChips((prev) => prev.filter((c) => c !== chip));

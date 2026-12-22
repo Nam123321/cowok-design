@@ -34,7 +34,7 @@ const HUMAN_ACTION_BTN_STYLE: React.CSSProperties = {
 export const DesignSystemDiscoveryPill: React.FC<{ msg: ChatMessage }> = ({ msg }) => {
   const { t } = useTranslation();
   if (!shouldShowDesignSystemCta(msg)) return null;
-  const label = t("designSystems.chatCtaPill", "✦ Khám phá Thư viện 134 Design System");
+  const label = t("designSystems.chatCtaPill", "✦ Khám phá Thư viện 376 Design System");
   return (
     <div style={{ marginTop: "8px", display: "flex", alignItems: "center", gap: "6px" }}>
       <button
