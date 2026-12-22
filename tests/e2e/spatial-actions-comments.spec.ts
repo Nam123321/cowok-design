@@ -138,13 +138,13 @@ test.describe("Spatial 4-Action Pill, Right-Click Interact, Multi-Slot CMS & Com
       await expect(page.getByTestId("comment-pod-popover")).toHaveCount(0);
       await expect(collapsedRail).toBeVisible();
       await expect(
-        page.getByTestId("floating-chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]').filter({ hasText: /@\[Comment/ })
+        page.getByTestId("floating-chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]:not([data-testid^="attachment-chip-open-"])').filter({ hasText: /@\[Comment/ })
       ).toHaveCount(2);
 
       // Re-expanding Left Chat preserves the 2 queued comments seamlessly
       await collapsedRail.locator("button.btn-shorten-chat").click();
       await expect(
-        page.getByTestId("chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]').filter({ hasText: /@\[Comment/ })
+        page.getByTestId("chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]:not([data-testid^="attachment-chip-open-"])').filter({ hasText: /@\[Comment/ })
       ).toHaveCount(2);
     } else {
       await expect(page.getByTestId("chat-composer-wrapper")).toContainText("@[Comment");
@@ -156,7 +156,7 @@ test.describe("Spatial 4-Action Pill, Right-Click Interact, Multi-Slot CMS & Com
       await page.getByTestId("comment-pod-send-agent").click();
       await expect(page.getByTestId("comment-pod-popover")).toHaveCount(0);
       await expect(
-        page.getByTestId("chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]').filter({ hasText: /@\[Comment/ })
+        page.getByTestId("chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]:not([data-testid^="attachment-chip-open-"])').filter({ hasText: /@\[Comment/ })
       ).toHaveCount(2);
 
       // Collapsing Left Chat surfaces the Floating Chat with 2 queued comments (auto-expanded when comments exist with no node selected).
@@ -168,13 +168,13 @@ test.describe("Spatial 4-Action Pill, Right-Click Interact, Multi-Slot CMS & Com
       await expect(floatingChat).toBeVisible();
       await expect(page.getByTestId("floating-chat-composer-wrapper")).toContainText("@[Comment");
       await expect(
-        page.getByTestId("floating-chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]').filter({ hasText: /@\[Comment/ })
+        page.getByTestId("floating-chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]:not([data-testid^="attachment-chip-open-"])').filter({ hasText: /@\[Comment/ })
       ).toHaveCount(2);
 
       // Re-expanding Left Chat preserves the 2 queued comments seamlessly
       await collapsedRail.locator("button.btn-shorten-chat").click();
       await expect(
-        page.getByTestId("chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]').filter({ hasText: /@\[Comment/ })
+        page.getByTestId("chat-composer-wrapper").locator('[data-testid^="attachment-chip-"]:not([data-testid^="attachment-chip-open-"])').filter({ hasText: /@\[Comment/ })
       ).toHaveCount(2);
     }
 
