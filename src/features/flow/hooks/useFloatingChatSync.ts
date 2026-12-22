@@ -12,7 +12,7 @@ export const FLOATING_CHAT_BOUNDS = {
   MIN_WIDTH: 360,
   MAX_WIDTH: 900,
   MIN_HEIGHT: 220,
-  MAX_HEIGHT: 850,
+  MAX_HEIGHT: 520,
   DEFAULT_BOTTOM: 16,
   DEFAULT_LEFT: 16,
 } as const;
@@ -170,7 +170,7 @@ function resolveInitialWidth(storageKey: string): number {
 function resolveInitialHeight(storageKey: string): number | null {
   const parsed = readStoredFloatingGeometry(storageKey);
   if (!parsed || typeof parsed.height !== "number") return null;
-  const maxAllowed = Math.min(FLOATING_CHAT_BOUNDS.MAX_HEIGHT, window.innerHeight - 24);
+  const maxAllowed = Math.min(FLOATING_CHAT_BOUNDS.MAX_HEIGHT, Math.round(window.innerHeight * 0.62));
   return clampBound(parsed.height, FLOATING_CHAT_BOUNDS.MIN_HEIGHT, maxAllowed);
 }
 

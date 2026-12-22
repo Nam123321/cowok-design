@@ -127,6 +127,7 @@ const UnifiedProviderGroups: React.FC<{
       onToggleConnect={onToggleConnect}
       onRecheckAll={() => { doctor.refresh({ active: true, refreshUsage: true }).catch(() => undefined); }}
       onProbeTool={(cliId) => { doctor.probeTool(cliId).catch(() => undefined); }}
+      usageProviders={doctor.usageProviders}
       byosAccounts={byos.byosAccounts}
       byosSetupNotice={byos.byosSetupNotice}
       onSwitchByosAccount={byos.handleSwitchByosAccount}

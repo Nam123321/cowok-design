@@ -12,6 +12,7 @@ import {
 } from "./html-sandbox-crypto";
 import { buildDomAndPatchSnippets } from "./html-sandbox-dom-snippets";
 import { buildBridgeListenersSnippet } from "./html-sandbox-listeners";
+import { SUBSTATE_TEXT_ALIASES } from "./app-shell-preview-dom";
 
 export {
   computeArtifactSha256,
@@ -272,10 +273,32 @@ function buildLiveStateChipsHelperSnippet(): string {
       var mid = m.getAttribute("data-cowok-modal") || m.id || "";
       pushChip("modal", mid, m.getAttribute("data-cowok-label") || mid, '[data-cowok-modal="' + mid + '"]', m.getAttribute("data-open") === "true" && !m.hidden);
     });
-    document.querySelectorAll("[data-cowok-tab]").forEach(function(tb) {
-      var tid = tb.getAttribute("data-cowok-tab") || "";
-      var isAct = tb.getAttribute("aria-selected") === "true" || (tb.classList && (tb.classList.contains("active") || tb.classList.contains("is-active")));
-      pushChip("tab", tid, (tb.textContent || tid).trim(), '[data-cowok-tab="' + tid + '"]', isAct);
+    var tabEls = Array.prototype.slice.call(document.querySelectorAll("[data-cowok-tab]"));
+    var SUBSTATE_ALIASES = ${safeInlineJson(SUBSTATE_TEXT_ALIASES)};
+    var tabGroups = [];
+    function normSubTok(raw) { var k = String(raw || "").trim().toLowerCase(); return k ? (SUBSTATE_ALIASES[k] || "") : ""; }
+    function getGroupBucket(root) {
+      for (var i = 0; i < tabGroups.length; i++) { if (tabGroups[i].root === root) return tabGroups[i]; }
+      var b = { root: root, els: [], toks: Object.create(null), tokCount: 0 };
+      tabGroups.push(b);
+      return b;
+    }
+    tabEls.forEach(function(tb) {
+      var root = (tb.closest && tb.closest('[data-cowok-motion="tabs"]')) || document;
+      var bucket = getGroupBucket(root);
+      var tok = normSubTok(tb.getAttribute("data-cowok-tab")) || normSubTok(tb.textContent);
+      bucket.els.push({ el: tb, tok: tok });
+      if (tok && !bucket.toks[tok]) { bucket.toks[tok] = true; bucket.tokCount += 1; }
+    });
+    tabGroups.forEach(function(bucket) {
+      var isSubstateGroup = bucket.tokCount >= 3;
+      bucket.els.forEach(function(entry) {
+        if (isSubstateGroup && entry.tok) return;
+        var tb = entry.el;
+        var tid = tb.getAttribute("data-cowok-tab") || "";
+        var isAct = tb.getAttribute("aria-selected") === "true" || (tb.classList && (tb.classList.contains("active") || tb.classList.contains("is-active")));
+        pushChip("tab", tid, (tb.textContent || tid).trim(), '[data-cowok-tab="' + tid + '"]', isAct);
+      });
     });
     document.querySelectorAll("[data-cowok-billing]").forEach(function(bb) {
       var bid = bb.getAttribute("data-cowok-billing") || "";

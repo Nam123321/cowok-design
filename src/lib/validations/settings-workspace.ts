@@ -79,6 +79,10 @@ export const QC_CONCURRENCY_MIN = 1;
 export const QC_CONCURRENCY_MAX = 4;
 export const QC_CONCURRENCY_DEFAULT = 2;
 
+export const EXECUTION_TIMEOUT_MIN_MINUTES = 5;
+export const EXECUTION_TIMEOUT_MAX_MINUTES = 60;
+export const EXECUTION_TIMEOUT_DEFAULT_MINUTES = 15;
+
 export const PerformancePrefsSchema = z.object({
   autoContextSlice: z.boolean().default(true),
   qcConcurrencyLimit: z
@@ -87,8 +91,15 @@ export const PerformancePrefsSchema = z.object({
     .min(QC_CONCURRENCY_MIN)
     .max(QC_CONCURRENCY_MAX)
     .default(QC_CONCURRENCY_DEFAULT),
+  executionTimeoutMinutes: z
+    .number()
+    .int()
+    .min(EXECUTION_TIMEOUT_MIN_MINUTES)
+    .max(EXECUTION_TIMEOUT_MAX_MINUTES)
+    .default(EXECUTION_TIMEOUT_DEFAULT_MINUTES),
   reduceMotion: z.boolean().default(false),
   hardwareAcceleration: z.boolean().default(true),
+  spellCheckEnabled: z.boolean().default(false),
 });
 export type PerformancePrefs = z.infer<typeof PerformancePrefsSchema>;
 
@@ -104,8 +115,10 @@ export type VerifiedLicenseSummary = z.infer<typeof VerifiedLicenseSummarySchema
 export const DEFAULT_PERFORMANCE_PREFS: PerformancePrefs = {
   autoContextSlice: true,
   qcConcurrencyLimit: 2,
+  executionTimeoutMinutes: EXECUTION_TIMEOUT_DEFAULT_MINUTES,
   reduceMotion: false,
   hardwareAcceleration: true,
+  spellCheckEnabled: false,
 };
 
 const LEGACY_TAB_MAP: Record<string, ResolvedSettingsRoute> = {

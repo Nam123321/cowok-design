@@ -59,6 +59,8 @@ const NonHtmlStageWrapper: React.FC<{
     <NonHtmlTabView
       activeTab={s.nav.activeTab}
       inlineCodeText={s.vp.inlineCodeText}
+      projectId={props.projectId}
+      sessionId={props.sessionId}
       onUpdateMarkdown={(nextMd, nextRev) => s.nav.updateTabMarkdown(s.nav.activeTab.id, nextMd, nextRev)}
       onQuoteText={props.onQuoteText}
       onAttachRegionToChat={props.onAttachRegionToChat}

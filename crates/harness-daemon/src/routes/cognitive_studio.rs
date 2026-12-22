@@ -98,6 +98,8 @@ struct GenerateBrandProposalsRequest {
     #[serde(default)]
     selected_proposal_id: Option<String>,
     #[serde(default)]
+    active_screen_id: Option<String>,
+    #[serde(default)]
     sketch_pages: Vec<SketchPageInput>,
 }
 
@@ -1998,6 +2000,188 @@ fn resolve_linked_design_system(
     (None, false)
 }
 
+fn insert_mode_token_if_hex(
+    map: &mut std::collections::BTreeMap<String, String>,
+    key: &str,
+    raw: Option<&str>,
+) {
+    if let Some(hex) = raw.and_then(extract_first_hex_color) {
+        map.insert(key.to_string(), hex);
+    }
+}
+
+fn hex_rel_luminance(hex: &str) -> Option<f64> {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() != 6 {
+        return None;
+    }
+    let ch = |i: usize| -> Option<f64> {
+        let v = u8::from_str_radix(&h[i..i + 2], 16).ok()? as f64 / 255.0;
+        Some(if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        })
+    };
+    Some(0.2126 * ch(0)? + 0.7152 * ch(2)? + 0.0722 * ch(4)?)
+}
+
+fn ensure_visible_border_hex(
+    surface_hex: Option<&str>,
+    hairline_hex: Option<&str>,
+) -> Option<String> {
+    let clean_hairline = hairline_hex.and_then(extract_first_hex_color);
+    let Some(surface) = surface_hex.and_then(extract_first_hex_color) else {
+        return clean_hairline;
+    };
+    let Some(surf_lum) = hex_rel_luminance(&surface) else {
+        return clean_hairline;
+    };
+    if let Some(ref hl) = clean_hairline {
+        if let Some(hl_lum) = hex_rel_luminance(hl) {
+            if (surf_lum - hl_lum).abs() >= 0.035 {
+                return Some(hl.clone());
+            }
+        }
+    }
+    Some(if surf_lum < 0.35 {
+        "#4B505B".to_string()
+    } else {
+        "#CDD2DA".to_string()
+    })
+}
+
+fn is_safe_px_radius(raw: &str) -> bool {
+    let t = raw.trim();
+    if let Some(num) = t.strip_suffix("px") {
+        num.parse::<f64>()
+            .map(|v| (0.0..=999.0).contains(&v))
+            .unwrap_or(false)
+    } else {
+        false
+    }
+}
+
+fn promote_active_screen_first(pages: &mut Vec<SketchPageInput>, active_screen_id: Option<&str>) {
+    let Some(target_raw) = active_screen_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "default")
+    else {
+        return;
+    };
+    let target = target_raw.to_ascii_lowercase();
+    if let Some(pos) = pages.iter().position(|p| {
+        let sid = p.screen_id.to_ascii_lowercase();
+        sid == target || sid.rsplit("::").next() == Some(target.as_str())
+    }) {
+        if pos > 0 {
+            let item = pages.remove(pos);
+            pages.insert(0, item);
+        }
+    }
+}
+
+fn populate_brand_seed_from_design_system(
+    brand_seed: &mut html_forge::brand_studio::SpecBrandSeed,
+    ds: &super::design_systems::DesignSystemEntry,
+    explicit_ds_request: bool,
+) {
+    let ds_accent = ds
+        .palette
+        .primary_hex
+        .as_deref()
+        .or(ds.palette.accent_hex.as_deref())
+        .and_then(extract_first_hex_color);
+    let ds_surface = ds
+        .palette
+        .surface_hex
+        .as_deref()
+        .or(ds.palette.background_hex.as_deref())
+        .and_then(extract_first_hex_color);
+    if explicit_ds_request {
+        if let Some(hex) = ds_accent {
+            brand_seed.confirmed_accent_hex = Some(hex);
+        }
+        if let Some(hex) = ds_surface {
+            brand_seed.confirmed_surface_hex = Some(hex);
+        }
+        brand_seed.mode_token_overrides.clear();
+        for (mode_id, mp) in &ds.palette.mode_palettes {
+            let mut m = std::collections::BTreeMap::new();
+            insert_mode_token_if_hex(&mut m, "--bg-canvas", Some(mp.background_hex.as_str()));
+            insert_mode_token_if_hex(&mut m, "--bg-surface", Some(mp.surface_hex.as_str()));
+            insert_mode_token_if_hex(&mut m, "--text-primary", Some(mp.text_hex.as_str()));
+            insert_mode_token_if_hex(&mut m, "--text-secondary", mp.muted_hex.as_deref());
+            if let Some(border_hex) =
+                ensure_visible_border_hex(Some(mp.surface_hex.as_str()), mp.hairline_hex.as_deref())
+            {
+                m.insert("--border-default".to_string(), border_hex);
+            }
+            insert_mode_token_if_hex(&mut m, "--action-primary", Some(mp.primary_hex.as_str()));
+            if let Some(sec_hex) = ds
+                .palette
+                .accent_hex
+                .as_deref()
+                .and_then(extract_first_hex_color)
+            {
+                m.insert("--action-secondary".to_string(), sec_hex);
+            }
+            if let Some(btn_r) = ds
+                .component_tokens
+                .get("button-primary")
+                .and_then(|t| t.get("rounded"))
+                .or_else(|| ds.rounded_tokens.get("md"))
+                .filter(|r| is_safe_px_radius(r))
+            {
+                m.insert("--brand-btn-radius".to_string(), btn_r.trim().to_string());
+            }
+            if let Some(card_r) = ds
+                .rounded_tokens
+                .get("card")
+                .or_else(|| ds.rounded_tokens.get("lg"))
+                .filter(|r| is_safe_px_radius(r))
+            {
+                m.insert("--brand-card-radius".to_string(), card_r.trim().to_string());
+            }
+            insert_mode_token_if_hex(&mut m, "--text-on-accent", Some(mp.on_primary_hex.as_str()));
+            insert_mode_token_if_hex(
+                &mut m,
+                "--action-primary-fg",
+                Some(mp.on_primary_hex.as_str()),
+            );
+            if !m.is_empty() {
+                brand_seed
+                    .mode_token_overrides
+                    .insert(mode_id.to_ascii_lowercase(), m);
+            }
+        }
+        if !ds.typography.heading_font.trim().is_empty() {
+            brand_seed.font_heading = Some(ds.typography.heading_font.clone());
+        }
+        if !ds.typography.body_font.trim().is_empty() {
+            brand_seed.font_body = Some(ds.typography.body_font.clone());
+        }
+        if let Some(ref mono) = ds.typography.mono_font {
+            if !mono.trim().is_empty() {
+                brand_seed.font_mono = Some(mono.clone());
+            }
+        }
+    } else {
+        if brand_seed.confirmed_accent_hex.is_none() {
+            brand_seed.confirmed_accent_hex = ds_accent;
+        }
+        if brand_seed.confirmed_surface_hex.is_none() {
+            brand_seed.confirmed_surface_hex = ds_surface;
+        }
+        if brand_seed.font_heading.is_none() && !ds.typography.heading_font.trim().is_empty() {
+            brand_seed.font_heading = Some(ds.typography.heading_font.clone());
+        }
+        if brand_seed.font_body.is_none() && !ds.typography.body_font.trim().is_empty() {
+            brand_seed.font_body = Some(ds.typography.body_font.clone());
+        }
+    }
+}
+
 /// `POST /api/v1/cognitive/brand-proposals`
 pub async fn handle_post_brand_proposals(
     State(state): State<DaemonAppState>,
@@ -2053,53 +2237,9 @@ pub async fn handle_post_brand_proposals(
     );
     let mut effective_refs = req.reference_apps.clone();
     if let Some(ds) = resolved_ds {
-        let ds_accent = ds
-            .palette
-            .accent_hex
-            .as_deref()
-            .or(ds.palette.primary_hex.as_deref())
-            .and_then(extract_first_hex_color);
-        let ds_surface = ds
-            .palette
-            .surface_hex
-            .as_deref()
-            .or(ds.palette.background_hex.as_deref())
-            .and_then(extract_first_hex_color);
-        if explicit_ds_request {
-            if let Some(hex) = ds_accent {
-                brand_seed.confirmed_accent_hex = Some(hex);
-            }
-            if let Some(hex) = ds_surface {
-                brand_seed.confirmed_surface_hex = Some(hex);
-            }
-            brand_seed.mode_token_overrides.clear();
-            if !ds.typography.heading_font.trim().is_empty() {
-                brand_seed.font_heading = Some(ds.typography.heading_font.clone());
-            }
-            if !ds.typography.body_font.trim().is_empty() {
-                brand_seed.font_body = Some(ds.typography.body_font.clone());
-            }
-            if let Some(ref mono) = ds.typography.mono_font {
-                if !mono.trim().is_empty() {
-                    brand_seed.font_mono = Some(mono.clone());
-                }
-            }
-        } else {
-            if brand_seed.confirmed_accent_hex.is_none() {
-                brand_seed.confirmed_accent_hex = ds_accent;
-            }
-            if brand_seed.confirmed_surface_hex.is_none() {
-                brand_seed.confirmed_surface_hex = ds_surface;
-            }
-            if brand_seed.font_heading.is_none() && !ds.typography.heading_font.trim().is_empty() {
-                brand_seed.font_heading = Some(ds.typography.heading_font.clone());
-            }
-            if brand_seed.font_body.is_none() && !ds.typography.body_font.trim().is_empty() {
-                brand_seed.font_body = Some(ds.typography.body_font.clone());
-            }
-            if effective_refs.is_empty() {
-                effective_refs.push(ds.title.clone());
-            }
+        populate_brand_seed_from_design_system(&mut brand_seed, ds, explicit_ds_request);
+        if !explicit_ds_request && effective_refs.is_empty() {
+            effective_refs.push(ds.title.clone());
         }
     }
     let proposals = match html_forge::brand_studio::generate_spec_driven_brand_proposals(
@@ -2146,11 +2286,12 @@ pub async fn handle_post_brand_proposals(
             request_id,
         );
     }
-    let (pages, needs_first_screen) = if req.sketch_pages.is_empty() {
+    let (mut pages, needs_first_screen) = if req.sketch_pages.is_empty() {
         load_project_sketch_pages(&conn, &tenant_id, &req.project_id)
     } else {
         (req.sketch_pages.clone(), false)
     };
+    promote_active_screen_first(&mut pages, req.active_screen_id.as_deref());
     let preview_bundle = match render_tokenized_brand_preview(&pages, selected, &active_mode) {
         Ok(b) => BrandPreviewBundleResponse {
             bundle: b,

@@ -7,12 +7,32 @@ import type {
 } from "../lib/validations/account";
 
 const ACCOUNT_CHANGED_EVENT = "cowok:account-changed";
+const EXPLICIT_DELETE_KEY = "cowok:account-explicitly-deleted";
 
 const EMPTY_ACCOUNT_STATE: AccountSessionState = {
   signedIn: false,
   hasRegisteredAccount: false,
   account: null,
 };
+
+function isExplicitlyDeleted(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(EXPLICIT_DELETE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function setExplicitlyDeleted(deleted: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (deleted) window.localStorage.setItem(EXPLICIT_DELETE_KEY, "1");
+    else window.localStorage.removeItem(EXPLICIT_DELETE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function notifyAccountChanged(next: AccountSessionState): void {
   if (typeof window === "undefined") return;
@@ -28,7 +48,18 @@ export function useLocalAccount() {
 
   const refresh = useCallback(async () => {
     try {
-      const next = await apiAccount.getMe();
+      let next = await apiAccount.getMe();
+      if (!next.signedIn && !next.hasRegisteredAccount && !isExplicitlyDeleted()) {
+        try {
+          const detected = await apiAccount.autoDetect({ force: false });
+          if (detected && typeof detected.signedIn === "boolean") {
+            next = detected;
+            if (detected.signedIn) notifyAccountChanged(detected);
+          }
+        } catch {
+          // Graceful fallback if OS detection is unavailable
+        }
+      }
       setState(next);
       setDaemonAvailable(true);
       setError(null);
@@ -55,11 +86,30 @@ export function useLocalAccount() {
     return () => window.removeEventListener(ACCOUNT_CHANGED_EVENT, onChanged);
   }, [refresh]);
 
+  const autoDetect = useCallback(async (force = false) => {
+    setSaving(true);
+    setError(null);
+    try {
+      const next = await apiAccount.autoDetect({ force });
+      if (next.signedIn) setExplicitlyDeleted(false);
+      setState(next);
+      setDaemonAvailable(true);
+      notifyAccountChanged(next);
+      return next;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "account_auto_detect_failed");
+      throw err;
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+
   const signIn = useCallback(async (input: AccountSignInInput) => {
     setSaving(true);
     setError(null);
     try {
       const next = await apiAccount.signIn(input);
+      setExplicitlyDeleted(false);
       setState(next);
       setDaemonAvailable(true);
       notifyAccountChanged(next);
@@ -111,6 +161,7 @@ export function useLocalAccount() {
     setError(null);
     try {
       const res = await apiAccount.deleteAccount();
+      setExplicitlyDeleted(true);
       const next: AccountSessionState = {
         signedIn: res.signedIn,
         hasRegisteredAccount: res.hasRegisteredAccount,
@@ -128,5 +179,5 @@ export function useLocalAccount() {
     }
   }, []);
 
-  return { state, loading, daemonAvailable, saving, error, refresh, signIn, updateProfile, signOut, deleteAccount };
+  return { state, loading, daemonAvailable, saving, error, refresh, autoDetect, signIn, updateProfile, signOut, deleteAccount };
 }

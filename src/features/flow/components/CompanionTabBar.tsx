@@ -8,6 +8,15 @@ import { useTranslation } from "../../../hooks/useTranslation";
 import type { DeliverableCapsuleDto } from "../../../lib/validations/deliverables";
 import type { SpecItemWithDrift } from "../../../lib/validations/harness-daemon";
 import type { CanvasTabItem } from "./CompanionCanvasTab";
+import {
+  clearActiveDraggedCanvasTab,
+  extractDroppedCanvasTab,
+  getActiveDraggedCanvasTab,
+  isCanvasTabDragEvent,
+  startCanvasTabPointerDrag,
+  wasRecentTabDrag,
+  type DraggedCanvasTabPayload,
+} from "../utils/canvas-tab-pointer-drag";
 
 const ICON_SIZE_SM = 12;
 const ICON_SIZE_MD = 13;
@@ -90,11 +99,26 @@ const FROZEN_ACTIONS_STYLE: React.CSSProperties = {
   position: "relative",
 };
 
+export const CANVAS_TAB_DRAG_MIME = "application/x-cowok-canvas-tab";
+const TAB_MAX_WIDTH_PX = 180;
+
+export {
+  clearActiveDraggedCanvasTab,
+  extractDroppedCanvasTab,
+  getActiveDraggedCanvasTab,
+  isCanvasTabDragEvent,
+  type DraggedCanvasTabPayload,
+};
+
 const buildTabPillStyle = (isActive: boolean): React.CSSProperties => ({
   display: "inline-flex",
   alignItems: "center",
   gap: "6px",
   height: "28px",
+  maxWidth: `${TAB_MAX_WIDTH_PX}px`,
+  minWidth: 0,
+  overflow: "hidden",
+  flexShrink: 0,
   padding: "0 10px",
   borderRadius: "6px 6px 0 0",
   fontSize: "12px",
@@ -117,23 +141,38 @@ const CanvasTabPill: React.FC<{
   onClose: (e: React.MouseEvent, tabId: string) => void;
 }> = ({ tab, isActive, onSelect, onClose }) => {
   const { t } = useTranslation();
+  const fullLabel = tab.filePath || tab.title;
   return (
     <div
       role="tab"
       aria-selected={isActive}
       data-testid={`canvas-tab-${tab.id}`}
-      onClick={() => onSelect(tab.id, tab.format)}
-      style={buildTabPillStyle(isActive)}
+      title={fullLabel}
+      onPointerDown={(e) => {
+        startCanvasTabPointerDrag(e, {
+          fileName: fullLabel,
+          title: tab.title,
+          format: tab.format,
+          content: tab.markdownContent ?? "",
+        });
+      }}
+      onClick={() => {
+        if (wasRecentTabDrag()) return;
+        onSelect(tab.id, tab.format);
+      }}
+      style={{ ...buildTabPillStyle(isActive), cursor: "grab", touchAction: "none" }}
     >
-      <BrandIcon name={tab.iconName} size={ICON_SIZE_SM} color="currentColor" />
-      <span>{tab.title}</span>
+      <BrandIcon name={tab.iconName} size={ICON_SIZE_SM} color="currentColor" style={{ flexShrink: 0 }} />
+      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0, flex: 1 }}>
+        {tab.title}
+      </span>
       {tab.isClosable && (
         <button
           type="button"
           data-testid={`canvas-tab-close-${tab.id}`}
           onClick={(e) => onClose(e, tab.id)}
           aria-label={`${t("canvas.closeTab", "Đóng tab")} ${tab.title}`}
-          style={{ border: "none", background: "transparent", cursor: "pointer", fontSize: "13px", lineHeight: 1, color: "var(--text-muted)", padding: "0 2px", marginLeft: "2px" }}
+          style={{ border: "none", background: "transparent", cursor: "pointer", fontSize: "13px", lineHeight: 1, color: "var(--text-muted)", padding: "0 2px", marginLeft: "2px", flexShrink: 0 }}
         >
           ×
         </button>

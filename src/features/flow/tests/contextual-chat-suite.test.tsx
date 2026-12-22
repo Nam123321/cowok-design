@@ -133,7 +133,7 @@ describe("Story 04.3: Keyed Parallel Engine, Contextual Multi-Node Floating Chat
 
       const chatWin = screen.getByTestId("contextual-node-floating-chat");
       expect(chatWin.style.height).toBe("auto");
-      expect(chatWin.style.maxHeight).toContain("850px");
+      expect(chatWin.style.maxHeight).toContain("520px");
       expect(screen.getByTestId("floating-chat-composer-wrapper")).toBeDefined();
 
       // Verify composite header tag and chips
@@ -315,10 +315,11 @@ describe("Story 04.3: Keyed Parallel Engine, Contextual Multi-Node Floating Chat
       );
 
       expect(screen.getByText(/Yêu cầu chung toàn phiên từ Sidebar/)).toBeDefined();
-      const input = screen.getByTestId("floating-chat-composer-textarea") as HTMLTextAreaElement;
-      expect(input.value).toBe("Nháp đang gõ dở từ Sidebar");
+      const input = screen.getByTestId("floating-chat-composer-textarea") as HTMLDivElement;
+      expect(input.getAttribute("data-serialized-value")).toBe("Nháp đang gõ dở từ Sidebar");
 
-      fireEvent.change(input, { target: { value: "Cập nhật tiếp trên Floating Card" } });
+      input.textContent = "Cập nhật tiếp trên Floating Card";
+      fireEvent.input(input);
       expect(sharedChatStore.getDraft(scope)).toBe("Cập nhật tiếp trên Floating Card");
     });
 

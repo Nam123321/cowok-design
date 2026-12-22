@@ -759,7 +759,7 @@ pub(crate) async fn run_deck_prompt_via_byos(
     for (adapter_id, model_id) in candidates {
         let transport_prompt = if adapter_id == "agy" {
             let wrapped = format!(
-                "[HEADLESS_PRINT_MODE] Do NOT invoke any filesystem, browser, MCP, or shell tools. Output ONLY the requested response directly.\n\n{prompt}"
+                "[HEADLESS_PRINT_MODE] Do NOT invoke ANY native host/IDE tools (filesystem, browser, web search / `search_web` / `WebSearch`, URL fetch / `read_url_content`, MCP, subagents, workflows, or shell tools). Output ONLY the requested response directly.\n\n{prompt}"
             );
             format!(
                 "{}\n",

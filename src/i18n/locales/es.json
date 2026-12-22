@@ -267,7 +267,22 @@
     "toolSyncFriendlyLead": "He completado la revisión y sincronización del espacio de trabajo de este proyecto.",
     "stoppedNotice": "Se detuvo la respuesta según tu solicitud.",
     "focusNodeInCanvas": "Enfocar pantalla en DAG y HTML",
-    "quoteJumpTitle": "Ir al mensaje citado"
+    "quoteJumpTitle": "Ir al mensaje citado",
+    "commentJumpTitle": "Ir a la pantalla y comentario",
+    "slashCommandsLabel": "Comandos slash",
+    "slashActionBadge": "Acción",
+    "slashSkillBadge": "Habilidad",
+    "slashLearnDesc": "Proponer una nueva lección o regla a la cola de revisión",
+    "slashCrystallizeDesc": "Fijar la variante ganadora del Torneo como estándar",
+    "slashLoading": "Cargando skills...",
+    "slashNoMatches": "No se encontraron comandos",
+    "slashHint": "↑↓ · Enter/Tab · Esc",
+    "fileMentionLabel": "Adjuntar archivo del proyecto (@)",
+    "mentionTabBadge": "Pestaña",
+    "mentionVaultBadge": "Archivo",
+    "fileMentionEmpty": "Aún no hay archivos en el proyecto",
+    "dropAttachTrayHint": "Suelta para adjuntar al chat",
+    "dropInsertInlineTagHint": "Suelta para insertar etiqueta en el cursor"
   },
   "canvas": {
     "userflowLens": "Flujo de usuario",
@@ -788,7 +803,13 @@
     "subSupportSubmit": "Enviar solicitud",
     "subSupportHistory": "Historial de solicitudes",
     "quotaObservabilityLinkTitle": "Ver rendimiento de IA y ahorro de KV-Cache",
-    "quotaObservabilityLinkDesc": "Revisa la reutilización de caché, causas de pérdida y ahorros estimados en la pestaña Rendimiento y costos."
+    "quotaObservabilityLinkDesc": "Revisa la reutilización de caché, causas de pérdida y ahorros estimados en la pestaña Rendimiento y costos.",
+    "executionTimeoutLabel": "Tiempo máximo por turno del Agent (minutos)",
+    "executionTimeoutDesc": "15 minutos por defecto para tareas multiportal/multipantalla; configurable hasta 60 minutos.",
+    "minutesDefaultSuffix": "min (Predeterminado)",
+    "minutesUnit": "min",
+    "spellCheckTitle": "Autocorrección y revisión ortográfica",
+    "spellCheckDesc": "Desactivado por defecto para evitar cambios automáticos en términos técnicos o código en el chat."
   },
   "flow": {
     "dagCanvas": "Lienzo DAG 2D",
@@ -867,7 +888,14 @@
     "edgeStyleTitle": "Estilo de conectores",
     "edgeStyleBranching": "Ramificación ortogonal",
     "edgeStyleChamfer45": "Chaflán de 45°",
-    "edgeStyleSmooth": "Curva suave"
+    "edgeStyleSmooth": "Curva suave",
+    "nodeActiveHtmlBadge": "Seleccionado / HTML activo",
+    "edgeRoleSource": "Origen",
+    "edgeRoleTarget": "Destino",
+    "edgeRoleTargetEdgeCase": "Destino · Excepción",
+    "searchNodeTitle": "Buscar pantalla / nodo (entre portales)",
+    "searchNodePlaceholder": "Título, screenKey, ruta...",
+    "searchNodeEmpty": "No se encontraron nodos"
   },
   "brand": {
     "symbolAlt": "símbolo de la marca cowok"
@@ -2177,9 +2205,13 @@
     "openStudioTooltip": "Editar paleta de marca, tipografía y logotipos del proyecto (Brand Studio)",
     "activeDesignSystemLabel": "Sistema de diseño vinculado",
     "switchDesignSystemBtn": "Cambiar sistema",
-    "searchSystemPlaceholder": "Buscar entre 134 sistemas...",
+    "searchSystemPlaceholder": "Buscar entre 376 sistemas...",
     "noLinkedDesignSystem": "Ninguno seleccionado (base del proyecto)",
-    "linkedFromStep2": "Sincronizado con el paso 2"
+    "linkedFromStep2": "Sincronizado con el paso 2",
+    "libraryModesLabel": "Modos disponibles de {{name}}",
+    "libraryModesHint": "Mostrando solo los modos declarados por este sistema. Pide al Agent diseñar modos adicionales.",
+    "askAgentAddModeBtn": "+ Pedir modo al Agent",
+    "askAgentAddModePrompt": "A partir de los tokens originales de {{name}}, diseña un modo {{mode}} que cumpla WCAG AA."
   },
   "studioDrawer": {
     "askAi": "Preguntar IA",
@@ -3340,7 +3372,7 @@
     "manualSwitchFooterNote": "Solo 1 cuenta activa por proveedor a la vez con cambio manual — sin rotación automática.",
     "complianceClaude": "Cada perfil de Claude Code usa un directorio aislado mediante la CLI oficial (sin extracción de tokens OAuth).",
     "complianceCodex": "Cada perfil de Codex CLI separa sus credenciales para proteger límites personales y empresariales.",
-    "complianceAgy": "Cada cuenta de Google Antigravity se aísla en su propio directorio HOME, manteniendo 1 sola cuenta activa con cambio manual.",
+    "complianceAgy": "En macOS, agy CLI comparte el llavero de macOS con Antigravity 2.0, por lo que solo se puede usar una sesión de Google OAuth por usuario de macOS. Para usar cuentas separadas, añade una API Key de Gemini (BYOK Vault).",
     "complianceCopilot": "GitHub Copilot cambia manualmente mediante GitHub CLI oficial manteniendo 1 sesión activa.",
     "complianceOllama": "Ollama funciona 100 % en local sin envío de datos externos.",
     "showManualCmd": "O ver comando de instalación manual",
@@ -3418,7 +3450,9 @@
     "profileKeyOptionalPlaceholder": "Clave de perfil (opcional, auto)",
     "oauthWaitingHint": "Esperando inicio de sesión en el navegador — la cuenta se conectará automáticamente.",
     "reopenBrowserBtn": "Reabrir navegador",
-    "launchingOAuthHint": "Creando perfil aislado y abriendo navegador de acceso..."
+    "launchingOAuthHint": "Creando perfil aislado y abriendo navegador de acceso...",
+    "statusMismatch": "No coincide",
+    "mismatchStatusBadge": "No coincide"
   },
   "decision": {
     "groupTitle": "3. Motor de Decisión IA (Decision Engine)",
@@ -3645,7 +3679,21 @@
     "guideFinopsReductionTip": "Si es bajo, consulta los eventos de pérdida de caché.",
     "guideDefaultWhat": "Mide la eficiencia operativa de tu asistente IA local.",
     "guideDefaultGood": "Valores estables con mínimos errores.",
-    "guideDefaultTip": "Pulsa Actualizar para ver las mediciones más recientes."
+    "guideDefaultTip": "Pulsa Actualizar para ver las mediciones más recientes.",
+    "modelBreakdownTitle": "Desglose de tokens por Provider / Model",
+    "colModelProvider": "Proveedor / Modelo",
+    "colTurns": "Turnos",
+    "colTokensIn": "Entrada",
+    "colTokensOut": "Salida",
+    "colTokensCached": "Caché KV",
+    "colTotalTokens": "Totales",
+    "colTotalExCache": "Sin caché",
+    "colSource": "Origen",
+    "decisionSummaryTitle": "Decision-1 y enrutamiento",
+    "decisionCallsUnit": "llamadas",
+    "totalTokensLabel": "Total de tokens usados",
+    "totalTokensExCacheLabel": "Total tokens (sin caché KV)",
+    "estimatedCliTokensLabel": "Tokens CLI estimados (sin facturar)"
   },
   "learnPropose": {
     "saveAsLessonBtn": "Guardar como lección",
@@ -4643,7 +4691,7 @@
     "pinSuccessToast": "{{name}} fijado en referencias del proyecto",
     "closeShowcaseBtn": "Cerrar vista previa",
     "agentRecommendedBadge": "Sugerencia",
-    "openLibraryCta": "Explorar 134 Sistemas de Diseño",
+    "openLibraryCta": "Explorar 376 Sistemas de Diseño",
     "uiKitHeading": "Kit interactivo · Fijar al proyecto o enviar al Agente",
     "colorRolesHeading": "Roles de color y superficies",
     "typeScaleHeading": "Tipografía y escala",
@@ -4653,7 +4701,11 @@
     "demoSearchPlaceholder": "Buscar componentes o flujos...",
     "demoActiveStatus": "Activo",
     "typeGlyphSample": "Áa",
-    "spacingRadiusHeading": "Radio, espaciado y adaptable"
+    "spacingRadiusHeading": "Radio, espaciado y adaptable",
+    "platAll": "Todas",
+    "platWeb": "Web",
+    "platMobile": "Móvil",
+    "platCross": "Web+Móvil"
   },
   "account": {
     "firstRunTitle": "Iniciar sesión en el espacio",
@@ -4701,7 +4753,10 @@
     "saveProfileBtn": "Guardar perfil",
     "deleteLocalProfileBtn": "Eliminar perfil local",
     "cloudBoundaryTitle": "¿Cuándo se necesita iniciar sesión en la nube?",
-    "cloudBoundaryDesc": "Con BYOS CLI o claves API locales, Cowok Design funciona localmente sin cuenta Cloud. El acceso OIDC solo se solicita si activas sincronización en la nube o créditos alojados."
+    "cloudBoundaryDesc": "Con BYOS CLI o claves API locales, Cowok Design funciona localmente sin cuenta Cloud. El acceso OIDC solo se solicita si activas sincronización en la nube o créditos alojados.",
+    "detectLocalBtn": "Detectar desde este dispositivo",
+    "detectedLocalNotice": "Se detectó automáticamente la cuenta local del dispositivo.",
+    "detectLocalEmptyNotice": "No se encontró información de usuario local en este dispositivo. Puedes ingresarla manualmente."
   },
   "overview": {
     "toggleBtn": "Resumen de sesión y specs",
@@ -4735,6 +4790,12 @@
     "backToList": "Volver a la lista",
     "savedSuccess": "Guardado",
     "loadingFeContract": "Cargando el contrato de datos FE...",
-    "feContractLoadError": "No se pudo cargar el contrato de datos FE."
+    "feContractLoadError": "No se pudo cargar el contrato de datos FE.",
+    "sessionArtifactsGroup": "Generado en esta sesión",
+    "saveArtifactBtn": "Guardar en el proyecto",
+    "savedArtifactBadge": "Guardado",
+    "artifactPreviewTab": "Vista previa",
+    "artifactSourceTab": "Código",
+    "saveArtifactFailed": "No se pudo guardar el archivo"
   }
 }

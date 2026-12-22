@@ -15,6 +15,7 @@ import type {
   VerifiedLicenseSummary,
 } from "../../lib/validations/settings-workspace";
 import {
+  EXECUTION_TIMEOUT_DEFAULT_MINUTES,
   QC_CONCURRENCY_MAX,
   QC_CONCURRENCY_MIN,
 } from "../../lib/validations/settings-workspace";
@@ -67,6 +68,7 @@ const QC_WORKER_COUNTS = Array.from(
   { length: QC_CONCURRENCY_MAX - QC_CONCURRENCY_MIN + 1 },
   (_, index) => QC_CONCURRENCY_MIN + index
 );
+const EXECUTION_TIMEOUT_OPTIONS_MIN = [5, 10, 15, 20, 30, 45, 60] as const;
 
 const CARD_STYLE: React.CSSProperties = {
   padding: "16px",
@@ -280,6 +282,7 @@ const PerformanceSwitchesCard: React.FC<{ prefs: PerformancePrefs; onChange: (n:
       <SwitchRow testId="settings-perf-auto-slice" title={t("settings.autoContextSliceTitle", "Tự động cắt lát Ngữ cảnh (Auto Context Slice)")} description={t("settings.autoContextSliceDesc", "Giới hạn token ngữ cảnh tự động theo ngân sách 24K/48K để giữ phản hồi nhanh và tránh tràn RAM.")} checked={prefs.autoContextSlice} onToggle={(v) => onChange({ ...prefs, autoContextSlice: v })} />
       <SwitchRow testId="settings-perf-reduce-motion" title={t("settings.reduceMotionTitle", "Giảm chuyển động (Reduced Motion)")} description={t("settings.reduceMotionDesc", "Giảm hiệu ứng chuyển cảnh trên đồ thị 2D DAG và trình diễn Slide.")} checked={prefs.reduceMotion} onToggle={(v) => onChange({ ...prefs, reduceMotion: v })} />
       <SwitchRow testId="settings-perf-hw-accel" title={t("settings.hwAccelTitle", "Tăng tốc phần cứng Canvas (Hardware Acceleration)")} description={t("settings.hwAccelDesc", "Ưu tiên GPU compositing cho khung Preview HTML và kéo thả node lớn.")} checked={prefs.hardwareAcceleration} onToggle={(v) => onChange({ ...prefs, hardwareAcceleration: v })} />
+      <SwitchRow testId="settings-perf-spellcheck" title={t("settings.spellCheckTitle", "Tự động kiểm tra & sửa lỗi chính tả (Spellcheck)")} description={t("settings.spellCheckDesc", "Tắt mặc định để không tự đổi từ khi gõ tiếng Việt hoặc tên kỹ thuật/code trong khung chat.")} checked={Boolean(prefs.spellCheckEnabled)} onToggle={(v) => onChange({ ...prefs, spellCheckEnabled: v })} />
       <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
         <label style={{ fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-secondary)" }}>{t("settings.qcConcurrencyLabel", "Số worker Chromium Visual QC song song (1–4)")}</label>
         <div style={{ display: "flex", gap: "8px" }}>
@@ -287,6 +290,28 @@ const PerformanceSwitchesCard: React.FC<{ prefs: PerformancePrefs; onChange: (n:
             <button key={n} type="button" data-testid={`settings-qc-workers-${n}`} onClick={() => onChange({ ...prefs, qcConcurrencyLimit: n })} style={{ ...choiceBtnStyle(prefs.qcConcurrencyLimit === n), minWidth: "52px", textAlign: "center" }}>{`${n}×`}</button>
           ))}
         </div>
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+        <label htmlFor="settings-perf-timeout-select" style={{ fontSize: "11.5px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-secondary)" }}>
+          {t("settings.executionTimeoutLabel", "Thời gian chờ tối đa mỗi lượt Agent (phút)")}
+        </label>
+        <span style={{ fontSize: "11px", color: "var(--text-muted)", lineHeight: LINE_HEIGHT_COMPACT }}>
+          {t("settings.executionTimeoutDesc", "Mặc định 15 phút cho tác vụ nhiều portal/màn hình; có thể tăng lên tới 60 phút.")}
+        </span>
+        <CowokSelect
+          id="settings-perf-timeout-select"
+          testId="settings-perf-timeout-select"
+          ariaLabel={t("settings.executionTimeoutLabel", "Thời gian chờ tối đa mỗi lượt Agent (phút)")}
+          value={String(prefs.executionTimeoutMinutes ?? EXECUTION_TIMEOUT_DEFAULT_MINUTES)}
+          onChange={(val) => onChange({ ...prefs, executionTimeoutMinutes: Number(val) || EXECUTION_TIMEOUT_DEFAULT_MINUTES })}
+          options={EXECUTION_TIMEOUT_OPTIONS_MIN.map((m) => ({
+            value: String(m),
+            label:
+              m === EXECUTION_TIMEOUT_DEFAULT_MINUTES
+                ? `${m} ${t("settings.minutesDefaultSuffix", "phút (Mặc định)")}`
+                : `${m} ${t("settings.minutesUnit", "phút")}`,
+          }))}
+        />
       </div>
     </div>
   );

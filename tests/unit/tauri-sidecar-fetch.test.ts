@@ -122,4 +122,25 @@ describe("tauri-sidecar-fetch bridge (Story 12.2 Desktop WebView)", () => {
 
     cleanup();
   });
+
+  it("returns structured 503 JSON instead of calling relative originalFetch when sidecar never becomes ready", async () => {
+    const fetchSpy = vi.spyOn(window, "fetch");
+    const invokeSpy = vi.fn().mockResolvedValue({ sidecarUrl: null, sidecarDaemonNonce: null });
+    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
+      invoke: invokeSpy,
+    };
+
+    const cleanup = installTauriSidecarFetchBridge(window, {
+      waitTimeoutMs: 60,
+      pollIntervalMs: 20,
+    });
+
+    const resp = await window.fetch("/api/plugins/registry");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(resp.status).toBe(503);
+    const body = (await resp.json()) as { code?: string };
+    expect(body.code).toBe("SIDECAR_UNAVAILABLE");
+
+    cleanup();
+  });
 });

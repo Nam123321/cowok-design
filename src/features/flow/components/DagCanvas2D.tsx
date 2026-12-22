@@ -1,6 +1,6 @@
 // @story 04.1, 04.4, 05.5
 // @implements AC-04, AC-07, AC-08, Story 05.5 3-Tier Flow DAG Lens & 4-SubState Node Pills
-import React, { useCallback, useContext, useMemo, useRef } from "react";
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "@/hooks/useTranslation";
 import type { ProvenanceStatus } from "@/lib/validations/brand-assets";
 import type { ApplyEdgeCasesResult, SynthesizedFlowPlan } from "@/lib/validations/flow-synthesize";
@@ -19,6 +19,8 @@ import {
 import { NodeExecutionJob, NodeQueueSummary, NodeJobStatus } from "../store/keyed-parallel-coordinator";
 import { DagSvgEdges } from "./DagSvgEdges";
 import { DagNodeCard, PortMouseDownArgs } from "./DagNodeCard";
+import type { EdgeHighlightRole } from "./DagNodeHeaderAndPorts";
+import { DagNodeSearchPopover, type SearchableDagNode } from "./DagNodeSearchPopover";
 import { DagRightVerticalDock } from "./DagRightVerticalDock";
 import { DagRadarMinimap } from "./DagRadarMinimap";
 import { EdgeConditionInspector } from "./EdgeConditionInspector";
@@ -84,6 +86,7 @@ interface DagNodesListProps {
   nodes: WorkbenchNode[];
   orphanNodeIds: Set<string>;
   selectedNodeId: string | null;
+  edgeHighlightRoles?: ReadonlyMap<string, EdgeHighlightRole>;
   readOnly?: boolean;
   onNodeMouseDown: (e: React.MouseEvent, node: WorkbenchNode) => void;
   onPortMouseDown: (args: PortMouseDownArgs) => void;
@@ -101,6 +104,7 @@ const DagNodesList = React.memo(function DagNodesList({
   nodes,
   orphanNodeIds,
   selectedNodeId,
+  edgeHighlightRoles,
   readOnly = false,
   onNodeMouseDown,
   onPortMouseDown,
@@ -146,6 +150,7 @@ const DagNodesList = React.memo(function DagNodesList({
             onMeasureNodeSize={onMeasureNodeSize}
             flowTier={tierMeta.nodeTiers.get(node.id) || "PRIMARY"}
             severityBand={tierMeta.nodeSeverities.get(node.id)}
+            edgeHighlightRole={edgeHighlightRoles?.get(node.id) ?? null}
             executionStatus={getNodeStatus(node.id) || undefined}
           />
         );
@@ -171,8 +176,10 @@ function resolveDockControlProps(opts: {
   addTitle: string;
   edgeStyle: import("../utils/dag-edge-path").DagEdgeStyle;
   onChangeEdgeStyle: (style: import("../utils/dag-edge-path").DagEdgeStyle) => void;
+  isSearchOpen: boolean;
+  onToggleSearch: () => void;
 }) {
-  const { isReadOnly, state, props, ix, addTitle, edgeStyle, onChangeEdgeStyle } = opts;
+  const { isReadOnly, state, props, ix, addTitle, edgeStyle, onChangeEdgeStyle, isSearchOpen, onToggleSearch } = opts;
   const { onAddNode, onAutoLayout, onUndo, onRedo, onToggleMinimap, onDeployDraft, onDiscardDraft, orphanCount } = props;
   const handleAdd = () => (onAddNode ? onAddNode(addTitle) : undefined);
   return {
@@ -185,6 +192,8 @@ function resolveDockControlProps(opts: {
     isReadOnly,
     edgeStyle,
     onChangeEdgeStyle,
+    isSearchOpen,
+    onToggleSearch,
     onAddNode: isReadOnly ? NOOP : handleAdd,
     onAutoLayout: isReadOnly ? undefined : onAutoLayout,
     onUndo: isReadOnly ? NOOP : onUndo || NOOP,
@@ -210,13 +219,15 @@ const DagCanvasHudLayer: React.FC<{
   onCancelJob: (jobId: string) => void;
   edgeStyle: import("../utils/dag-edge-path").DagEdgeStyle;
   onChangeEdgeStyle: (style: import("../utils/dag-edge-path").DagEdgeStyle) => void;
-}> = ({ props, visibleNodes, nodeTiers, ix, handleUpdateVp, summary, activeJobs, onCancelJob, edgeStyle, onChangeEdgeStyle }) => {
+  isSearchOpen: boolean;
+  onToggleSearch: () => void;
+}> = ({ props, visibleNodes, nodeTiers, ix, handleUpdateVp, summary, activeJobs, onCancelJob, edgeStyle, onChangeEdgeStyle, isSearchOpen, onToggleSearch }) => {
   const { t } = useTranslation();
   const isContextReadOnly = useContext(ReadOnlyCanvasContext);
   const isReadOnly = isContextReadOnly || props.state.activePortalKey === "all";
   const selectedTransition = props.state.transitions.find((tr) => tr.id === props.state.selectedTransitionId) || null;
   const edgeActions = resolveEdgeInspectorActions(isReadOnly, props);
-  const dockProps = resolveDockControlProps({ isReadOnly, state: props.state, props, ix, addTitle: t("flow.defaultNewNodeTitle", "Màn hình mới"), edgeStyle, onChangeEdgeStyle });
+  const dockProps = resolveDockControlProps({ isReadOnly, state: props.state, props, ix, addTitle: t("flow.defaultNewNodeTitle", "Màn hình mới"), edgeStyle, onChangeEdgeStyle, isSearchOpen, onToggleSearch });
   return (
     <>
       <DagExecutionSummaryBadge summary={summary} activeJobs={activeJobs} onCancelJob={onCancelJob} />
@@ -233,8 +244,53 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = (props) => {
   const { state } = props;
   const { t } = useTranslation();
   const vm = useDagCanvasSetup(props, t);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const pendingFocusNodeIdRef = useRef<string | null>(null);
   const propsRef = useRef(props);
   propsRef.current = props;
+
+  useEffect(() => {
+    const pendingId = pendingFocusNodeIdRef.current;
+    if (!pendingId) return;
+    if (!state.nodes.some((n) => n.id === pendingId)) return;
+    pendingFocusNodeIdRef.current = null;
+    propsRef.current.onSelectNode(pendingId, false);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("cowok:focus-dag-node", { detail: { nodeId: pendingId, targetZoom: 1 } }));
+    }
+  }, [state.nodes]);
+
+  const edgeHighlightRoles = useMemo(() => {
+    const map = new Map<string, EdgeHighlightRole>();
+    if (!state.selectedTransitionId) return map;
+    const tr = state.transitions.find((item) => item.id === state.selectedTransitionId);
+    if (!tr) return map;
+    map.set(tr.sourceNodeId, "source");
+    const targetTier = vm.view.meta.nodeTiers.get(tr.targetNodeId);
+    const edgeTier = vm.view.meta.edgeTiers.get(tr.id);
+    const isEdgeCaseTarget =
+      tr.edgeType === "fallback" ||
+      tr.edgeType === "loopback" ||
+      edgeTier === "EDGE_CASE" ||
+      targetTier === "EDGE_CASE";
+    map.set(tr.targetNodeId, isEdgeCaseTarget ? "target-edge-case" : "target-main");
+    return map;
+  }, [state.selectedTransitionId, state.transitions, vm.view.meta.edgeTiers, vm.view.meta.nodeTiers]);
+
+  const handleSearchSelectNode = useCallback((picked: SearchableDagNode) => {
+    setIsSearchOpen(false);
+    const curPortal = propsRef.current.state.activePortalKey || "default";
+    const needsPortalSwitch = Boolean(picked.portalKey && picked.portalKey !== curPortal && propsRef.current.onSelectPortal);
+    if (needsPortalSwitch) {
+      pendingFocusNodeIdRef.current = picked.id;
+      propsRef.current.onSelectPortal?.(picked.portalKey);
+      return;
+    }
+    propsRef.current.onSelectNode(picked.id, false);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("cowok:focus-dag-node", { detail: { nodeId: picked.id, targetZoom: 1 } }));
+    }
+  }, []);
 
   const stableSelectTransition = useCallback((id: string | null) => propsRef.current.onSelectTransition(id), []);
   const stableUpdateNodeNote = useCallback((nodeId: string, note: string) => propsRef.current.onUpdateNodeNote(nodeId, note), []);
@@ -262,6 +318,7 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = (props) => {
           nodes={vm.view.visibleNodes}
           orphanNodeIds={vm.orphanNodeIds}
           selectedNodeId={state.selectedNodeId}
+          edgeHighlightRoles={edgeHighlightRoles}
           readOnly={vm.isReadOnly}
           onNodeMouseDown={vm.ix.handleNodeMouseDown}
           onPortMouseDown={vm.ix.handlePortMouseDown}
@@ -279,7 +336,18 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = (props) => {
         <DagEdgeCaseLensBar stackedInOverlay projectId={vm.activeProjectId} sessionId={props.sessionId} activePortalKey={portalKey} nodes={vm.view.baseNodes} showEdgeCaseFlows={vm.showEdgeCaseFlows} onToggleEdgeCaseFlows={vm.setShowEdgeCaseFlows} edgeCaseBranchCount={vm.view.edgeCaseCount} lastSummary={vm.auxMeta.lastSummary} onAppliedEdgeCases={vm.handleAppliedEdgeCases} isReadOnly={vm.isReadOnly} isDraftDirty={Boolean(props.isDraftDirty ?? state.isDraftDirty)} targetPersonas={vm.lensMeta.targetPersonas} provenanceCounts={vm.lensMeta.provenanceCounts} edgeCaseCategoryCounts={vm.lensMeta.edgeCaseCategoryCounts} />
         <DagPortalSwitcherBar activePortalKey={portalKey} availablePortals={portals} onSelectPortal={props.onSelectPortal} onCreatePortal={props.onCreatePortal} isReadOnly={vm.isReadOnly} />
       </div>
-      <DagCanvasHudLayer props={props} visibleNodes={vm.view.visibleNodes} nodeTiers={vm.view.meta.nodeTiers} ix={vm.ix} handleUpdateVp={vm.handleUpdateVp} summary={vm.coordinator.summary} activeJobs={vm.activeJobs} onCancelJob={vm.handleCancelJob} edgeStyle={vm.edgeStyle} onChangeEdgeStyle={vm.handleChangeEdgeStyle} />
+      <DagCanvasHudLayer props={props} visibleNodes={vm.view.visibleNodes} nodeTiers={vm.view.meta.nodeTiers} ix={vm.ix} handleUpdateVp={vm.handleUpdateVp} summary={vm.coordinator.summary} activeJobs={vm.activeJobs} onCancelJob={vm.handleCancelJob} edgeStyle={vm.edgeStyle} onChangeEdgeStyle={vm.handleChangeEdgeStyle} isSearchOpen={isSearchOpen} onToggleSearch={() => setIsSearchOpen((v) => !v)} />
+      {isSearchOpen && (
+        <DagNodeSearchPopover
+          projectId={vm.activeProjectId}
+          sessionId={props.sessionId}
+          activePortalKey={portalKey}
+          availablePortals={portals}
+          currentNodes={state.nodes}
+          onSelectResult={handleSearchSelectNode}
+          onClose={() => setIsSearchOpen(false)}
+        />
+      )}
     </div>
   );
 };

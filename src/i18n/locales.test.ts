@@ -39,7 +39,7 @@ describe("i18n 9-locale parity and completeness", () => {
       "diff", "manifest", "semver", "v{{ver}}", "rev {{rev}}", "git",
       "markdown", "+ markdown", "anthropic claude", "deepseek", "google gemini",
       "openai", "openrouter", "google ai studio · gemini-decision-1",
-      "saas", "fintech", "devtools"
+      "saas", "fintech", "devtools", "↑↓ · enter/tab · esc"
     ]);
 
     for (const section of Object.keys(en) as (keyof typeof en)[]) {

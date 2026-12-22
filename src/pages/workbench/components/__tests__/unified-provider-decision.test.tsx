@@ -12,6 +12,9 @@ import { collectSelectableModels } from "@/hooks/useDoctorProvidersUsage";
 import { setGlobalLocale } from "@/hooks/useTranslation";
 import { useAgentChatConversation } from "@/pages/workbench/hooks/useAgentChatConversation";
 import { OnboardingWizardModal } from "../OnboardingWizardModal";
+import { FLAGSHIP_BYOS_PROVIDERS } from "../ByosFlagshipProviderCard";
+import { ByosProviderManagePanel } from "../ByosProviderManagePanel";
+import type { ByosAccountDto } from "@/lib/validations/decision";
 import { SettingsApiBentoPanel } from "../SettingsApiBentoPanel";
 import { SettingsGeneralModelsPane } from "../SettingsGeneralModelsPane";
 import { SettingsProviderQuotaPanel } from "../SettingsProviderQuotaPanel";
@@ -1195,6 +1198,42 @@ describe("Story 16.2: Unified 3-Group Provider Frame, 2-Tab Decision Engine Setu
     fireEvent.click(screen.getByTestId("byos-account-disconnect-acc-2"));
     fireEvent.click(screen.getByTestId("byos-account-disconnect-confirm-acc-2"));
     await waitFor(() => expect(onDisconnect).toHaveBeenCalledWith("acc-2"));
+
+    // Verify live IDENTITY_MISMATCH from doctor/usage replaces misleading green Connected/Active badges
+    rerender(
+      <SettingsDetectedProvidersPanel
+        readyTools={[readyAgy]}
+        setupTools={[]}
+        moreTools={[]}
+        connectedIds={["agy"]}
+        loading={false}
+        probingId={null}
+        onToggleConnect={onToggleConnect}
+        onRecheckAll={vi.fn()}
+        onProbeTool={vi.fn()}
+        usageProviders={[
+          {
+            id: "agy",
+            name: "Google Antigravity CLI",
+            providerGroup: "google",
+            status: "ready",
+            accountLabel: "luutrudata1188@gmail.com",
+            ok: true,
+            checkedAt: new Date().toISOString(),
+            checkedAtEpochMs: Date.now(),
+            quotaStatus: "UNAVAILABLE",
+            quotaSource: "agy_identity_mismatch",
+            note: "IDENTITY_MISMATCH: agy đang dùng luutrudata1188@gmail.com khác với profile namtrongnguyen11@gmail.com",
+            models: [],
+          },
+        ]}
+        byosAccounts={[acc1, acc2]}
+        onRenameByosAccount={onRename}
+        onDisconnectByosAccount={onDisconnect}
+      />
+    );
+    expect(screen.getByTestId("byos-1click-setup-agy").textContent).toContain("luutrudata1188@gmail.com");
+    expect(screen.getByTestId("byos-account-mismatch-warning-acc-1").textContent).toContain("IDENTITY_MISMATCH");
   });
 
   it("renders waiting OAuth banner for pending AGY isolated profile and auto-polls detect until authenticated", async () => {
@@ -1392,6 +1431,43 @@ describe("Story 16.2: Unified 3-Group Provider Frame, 2-Tab Decision Engine Setu
       );
     } finally {
       openSpy.mockRestore();
+    }
+  });
+
+  it("allows manually re-activating a lone Standby account and blocks AGY multi-account UI on macOS", () => {
+    const origPlatform = navigator.platform;
+    Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+    try {
+      const agyMeta = FLAGSHIP_BYOS_PROVIDERS.find((p) => p.id === "agy")!;
+      const loneStandby: ByosAccountDto = {
+        id: "agy-only-1",
+        providerId: "agy",
+        accountLabel: "luutrudata1188@gmail.com",
+        profileKey: "default",
+        profileIsolationMode: "SHARED_OS_KEYCHAIN",
+        authMethod: "cli_oauth",
+        isActive: false,
+        switchPolicy: "manual_only",
+        cooldownUntil: null,
+        lastErrorCode: null,
+      };
+      render(
+        <ByosProviderManagePanel
+          meta={agyMeta}
+          unifiedState="connected"
+          accounts={[loneStandby]}
+          probing={false}
+          onProbeNow={vi.fn()}
+          onRefreshAccounts={vi.fn()}
+          onSwitchAccount={vi.fn()}
+          onOpenAddDrawer={vi.fn()}
+        />
+      );
+      expect(screen.getByTestId("byos-switch-account-btn-agy-only-1")).toBeTruthy();
+      expect(screen.queryByTestId("byos-add-account-toggle-agy")).toBeNull();
+      expect(screen.getByTestId("byos-agy-macos-single-session-notice")).toBeTruthy();
+    } finally {
+      Object.defineProperty(navigator, "platform", { value: origPlatform, configurable: true });
     }
   });
 });

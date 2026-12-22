@@ -267,7 +267,22 @@
     "toolSyncFriendlyLead": "J'ai terminé la vérification et la synchronisation de l'espace de travail pour ce projet.",
     "stoppedNotice": "Réponse arrêtée à votre demande.",
     "focusNodeInCanvas": "Afficher l'écran dans DAG & HTML",
-    "quoteJumpTitle": "Aller au message cité"
+    "quoteJumpTitle": "Aller au message cité",
+    "commentJumpTitle": "Aller à l'écran et au commentaire",
+    "slashCommandsLabel": "Commandes slash",
+    "slashActionBadge": "Commande",
+    "slashSkillBadge": "Compétence",
+    "slashLearnDesc": "Proposer une nouvelle leçon ou règle dans la file de révision",
+    "slashCrystallizeDesc": "Promouvoir la variante gagnante du Tournoi en standard",
+    "slashLoading": "Chargement des skills...",
+    "slashNoMatches": "Aucune commande correspondante",
+    "slashHint": "↑↓ · Enter/Tab · Esc",
+    "fileMentionLabel": "Joindre un fichier du projet (@)",
+    "mentionTabBadge": "Onglet",
+    "mentionVaultBadge": "Fichier",
+    "fileMentionEmpty": "Aucun fichier dans le projet",
+    "dropAttachTrayHint": "Relâcher pour joindre au chat",
+    "dropInsertInlineTagHint": "Relâcher pour insérer le tag au curseur"
   },
   "canvas": {
     "userflowLens": "Flux utilisateur",
@@ -788,7 +803,13 @@
     "subSupportSubmit": "Envoyer une demande",
     "subSupportHistory": "Historique des demandes",
     "quotaObservabilityLinkTitle": "Voir la performance IA et les économies KV-Cache",
-    "quotaObservabilityLinkDesc": "Consultez le taux de réutilisation du cache, les causes d'invalidation et les économies estimées dans Performance et coûts."
+    "quotaObservabilityLinkDesc": "Consultez le taux de réutilisation du cache, les causes d'invalidation et les économies estimées dans Performance et coûts.",
+    "executionTimeoutLabel": "Délai maximal par tour d'Agent (minutes)",
+    "executionTimeoutDesc": "15 minutes par défaut pour les tâches multi-portails/écrans ; jusqu'à 60 minutes.",
+    "minutesDefaultSuffix": "min (Défaut)",
+    "minutesUnit": "min",
+    "spellCheckTitle": "Correction automatique et orthographe",
+    "spellCheckDesc": "Désactivé par défaut pour éviter de modifier les termes techniques ou noms de code dans le chat."
   },
   "flow": {
     "dagCanvas": "Canevas DAG 2D",
@@ -867,7 +888,14 @@
     "edgeStyleTitle": "Style des connecteurs",
     "edgeStyleBranching": "Branchement orthogonal",
     "edgeStyleChamfer45": "Chanfreiné 45°",
-    "edgeStyleSmooth": "Courbe fluide"
+    "edgeStyleSmooth": "Courbe fluide",
+    "nodeActiveHtmlBadge": "Sélectionné / HTML actif",
+    "edgeRoleSource": "Origine",
+    "edgeRoleTarget": "Cible",
+    "edgeRoleTargetEdgeCase": "Cible · Cas limite",
+    "searchNodeTitle": "Rechercher un écran / nœud (multi-portail)",
+    "searchNodePlaceholder": "Titre, screenKey, route...",
+    "searchNodeEmpty": "Aucun nœud correspondant"
   },
   "brand": {
     "symbolAlt": "symbole de la marque cowok"
@@ -2177,9 +2205,13 @@
     "openStudioTooltip": "Modifier la palette, la typographie et les logos du projet (Brand Studio)",
     "activeDesignSystemLabel": "Système de design lié",
     "switchDesignSystemBtn": "Changer",
-    "searchSystemPlaceholder": "Rechercher parmi 134 systèmes...",
+    "searchSystemPlaceholder": "Rechercher parmi 376 systèmes...",
     "noLinkedDesignSystem": "Aucun sélectionné (base du projet)",
-    "linkedFromStep2": "Synchronisé avec l'étape 2"
+    "linkedFromStep2": "Synchronisé avec l'étape 2",
+    "libraryModesLabel": "Modes disponibles depuis {{name}}",
+    "libraryModesHint": "Affiche uniquement les modes déclarés par ce système. Demandez à l’Agent de concevoir des modes supplémentaires.",
+    "askAgentAddModeBtn": "+ Demander un mode à l’Agent",
+    "askAgentAddModePrompt": "À partir des tokens sources de {{name}}, concevez un mode {{mode}} conforme au contraste WCAG AA."
   },
   "studioDrawer": {
     "askAi": "Demander IA",
@@ -3340,7 +3372,7 @@
     "manualSwitchFooterNote": "Toujours 1 seul compte actif par fournisseur avec bascule manuelle uniquement — aucune rotation automatique.",
     "complianceClaude": "Chaque profil Claude Code utilise un répertoire isolé via la CLI officielle (aucune extraction de jeton OAuth).",
     "complianceCodex": "Chaque profil Codex CLI sépare les identifiants personnels et professionnels avec bascule manuelle.",
-    "complianceAgy": "Chaque compte Google Antigravity est isolé dans son propre répertoire HOME, avec 1 seul compte actif basculé manuellement.",
+    "complianceAgy": "Sur macOS, agy CLI partage le trousseau macOS avec Antigravity 2.0 : une seule session Google OAuth peut être active par utilisateur macOS. Pour utiliser des comptes distincts, ajoutez une clé API Gemini (BYOK Vault).",
     "complianceCopilot": "GitHub Copilot bascule directement via la CLI GitHub officielle avec 1 compte actif.",
     "complianceOllama": "Ollama fonctionne entièrement en local sans transfert de données vers l’extérieur.",
     "showManualCmd": "Ou afficher la commande manuelle",
@@ -3418,7 +3450,9 @@
     "profileKeyOptionalPlaceholder": "Clé de profil (optionnel, auto)",
     "oauthWaitingHint": "En attente de connexion dans le navigateur — le compte se connectera automatiquement.",
     "reopenBrowserBtn": "Rouvrir le navigateur",
-    "launchingOAuthHint": "Création du profil isolé et ouverture du navigateur..."
+    "launchingOAuthHint": "Création du profil isolé et ouverture du navigateur...",
+    "statusMismatch": "Incohérent",
+    "mismatchStatusBadge": "Incohérent"
   },
   "decision": {
     "groupTitle": "3. Moteur de Décision IA (Decision Engine)",
@@ -3645,7 +3679,21 @@
     "guideFinopsReductionTip": "Si ce taux est faible, examinez les causes de perte de cache.",
     "guideDefaultWhat": "Indicateur mesurant l'efficacité locale de votre assistant IA.",
     "guideDefaultGood": "Valeurs stables avec très peu d'erreurs.",
-    "guideDefaultTip": "Cliquez sur Actualiser pour charger les mesures récentes."
+    "guideDefaultTip": "Cliquez sur Actualiser pour charger les mesures récentes.",
+    "modelBreakdownTitle": "Répartition des tokens par Provider / Model",
+    "colModelProvider": "Fournisseur / Modèle",
+    "colTurns": "Tours",
+    "colTokensIn": "Entrée",
+    "colTokensOut": "Sortie",
+    "colTokensCached": "Cache KV",
+    "colTotalTokens": "Totaux",
+    "colTotalExCache": "Hors cache",
+    "colSource": "Origine",
+    "decisionSummaryTitle": "Decision-1 et routage",
+    "decisionCallsUnit": "appels",
+    "totalTokensLabel": "Total des tokens utilisés",
+    "totalTokensExCacheLabel": "Total tokens (hors cache KV)",
+    "estimatedCliTokensLabel": "Tokens CLI estimés (non facturés)"
   },
   "learnPropose": {
     "saveAsLessonBtn": "Enregistrer comme leçon",
@@ -4643,7 +4691,7 @@
     "pinSuccessToast": "{{name}} épinglé dans les références",
     "closeShowcaseBtn": "Fermer l'aperçu",
     "agentRecommendedBadge": "Choix Agent",
-    "openLibraryCta": "Explorer les 134 Design Systems",
+    "openLibraryCta": "Explorer les 376 Design Systems",
     "uiKitHeading": "Kit UI interactif · Épingler ou envoyer à l'Agent",
     "colorRolesHeading": "Rôles chromatiques et surfaces",
     "typeScaleHeading": "Typographie et échelle",
@@ -4653,7 +4701,11 @@
     "demoSearchPlaceholder": "Rechercher un composant ou flux...",
     "demoActiveStatus": "Actif",
     "typeGlyphSample": "Àa",
-    "spacingRadiusHeading": "Rayon, espacement et adaptatif"
+    "spacingRadiusHeading": "Rayon, espacement et adaptatif",
+    "platAll": "Toutes",
+    "platWeb": "Web",
+    "platMobile": "App mobile",
+    "platCross": "Web + App mobile"
   },
   "account": {
     "firstRunTitle": "Connexion à l'espace",
@@ -4701,7 +4753,10 @@
     "saveProfileBtn": "Enregistrer le profil",
     "deleteLocalProfileBtn": "Supprimer le profil local",
     "cloudBoundaryTitle": "Quand la connexion Cloud est-elle requise ?",
-    "cloudBoundaryDesc": "Avec BYOS CLI ou vos clés API locales, Cowok Design fonctionne 100 % hors-ligne sans compte Cloud. La connexion OIDC n'est requise que pour la synchronisation Cloud ou les crédits hébergés."
+    "cloudBoundaryDesc": "Avec BYOS CLI ou vos clés API locales, Cowok Design fonctionne 100 % hors-ligne sans compte Cloud. La connexion OIDC n'est requise que pour la synchronisation Cloud ou les crédits hébergés.",
+    "detectLocalBtn": "Détecter depuis cet appareil",
+    "detectedLocalNotice": "Compte local de l'appareil détecté automatiquement.",
+    "detectLocalEmptyNotice": "Aucune information utilisateur trouvée sur cet appareil. Saisissez-les manuellement."
   },
   "overview": {
     "toggleBtn": "Vue d'ensemble et spécifications",
@@ -4735,6 +4790,12 @@
     "backToList": "Retour à la liste",
     "savedSuccess": "Enregistré",
     "loadingFeContract": "Chargement du contrat de données FE...",
-    "feContractLoadError": "Impossible de charger le contrat de données FE."
+    "feContractLoadError": "Impossible de charger le contrat de données FE.",
+    "sessionArtifactsGroup": "Généré dans cette session",
+    "saveArtifactBtn": "Enregistrer dans le projet",
+    "savedArtifactBadge": "Enregistré",
+    "artifactPreviewTab": "Aperçu",
+    "artifactSourceTab": "Origine",
+    "saveArtifactFailed": "Échec de l'enregistrement"
   }
 }

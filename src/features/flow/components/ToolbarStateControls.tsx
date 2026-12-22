@@ -8,6 +8,7 @@ import {
   type FixtureVariant,
 } from "../../../lib/validations/screen-fixture";
 import type { LiveStageStateChip } from "../utils/sandbox-bridge-protocol";
+import { resolveSubstateToken } from "../utils/app-shell-preview-dom";
 import {
   DISABLED_CONTROL_OPACITY,
   GROUP_WRAP_STYLE,
@@ -17,20 +18,31 @@ import { CompactOptionDropdown } from "./toolbarPortalPrimitives";
 
 const SUBSTATE_BOLD_WEIGHT = 700;
 
+const SUBSTATE_GROUP_TRAY_STYLE: React.CSSProperties = {
+  ...GROUP_WRAP_STYLE,
+  backgroundColor: "var(--bg-subtle)",
+  border: "1px solid var(--border-default)",
+  borderRadius: "var(--radius-sm)",
+  padding: "2px",
+  gap: "2px",
+  flexShrink: 0,
+};
+
 function subStateBtnStyle(isActive: boolean, isReadOnly: boolean): React.CSSProperties {
   return {
     height: "20px",
-    padding: "0 6px",
-    border: "none",
+    padding: "0 7px",
+    border: isActive ? "1px solid var(--border-default)" : "1px solid transparent",
     borderRadius: "var(--radius-xs)",
     fontSize: "9.5px",
     fontFamily: "var(--font-mono)",
     fontWeight: isActive ? SUBSTATE_BOLD_WEIGHT : WEIGHT_MEDIUM,
     backgroundColor: isActive ? "var(--bg-selected)" : "transparent",
-    color: isActive ? "var(--action-primary)" : "var(--text-muted)",
+    color: isActive ? "var(--action-primary)" : "var(--text-secondary)",
     opacity: isReadOnly ? DISABLED_CONTROL_OPACITY : 1,
     cursor: isReadOnly ? "not-allowed" : "pointer",
     whiteSpace: "nowrap",
+    transition: "all var(--duration-fast) var(--ease-standard)",
   };
 }
 
@@ -63,7 +75,13 @@ export const SubStateSwitcher: React.FC<{
     );
   }
   return (
-    <div data-testid="fixture-substate-switcher" style={GROUP_WRAP_STYLE}>
+    <div
+      data-testid="fixture-substate-switcher"
+      data-substate-layout="inline"
+      role="group"
+      aria-label={t("canvas.subStateAria", "Trạng thái dữ liệu màn hình")}
+      style={SUBSTATE_GROUP_TRAY_STYLE}
+    >
       {variantsToShow.map((variant) => (
         <button
           key={variant}
@@ -81,16 +99,34 @@ export const SubStateSwitcher: React.FC<{
   );
 };
 
+const MIN_SUBSTATE_GROUP_COUNT = 3;
+
+function filterNonSubstateLiveChips(chips: LiveStageStateChip[]): LiveStageStateChip[] {
+  const matchedTokens = new Set<string>();
+  const chipToken = new Map<LiveStageStateChip, string>();
+  for (const chip of chips) {
+    if (chip.kind !== "tab") continue;
+    const tok = resolveSubstateToken(chip.id) ?? resolveSubstateToken(chip.label);
+    if (tok) {
+      matchedTokens.add(tok);
+      chipToken.set(chip, tok);
+    }
+  }
+  if (matchedTokens.size < MIN_SUBSTATE_GROUP_COUNT) return chips;
+  return chips.filter((chip) => !chipToken.has(chip));
+}
+
 export const LiveStateChipsStrip: React.FC<{
   chips?: LiveStageStateChip[];
   isReadOnly?: boolean;
   onActivateChip?: (chip: LiveStageStateChip) => void;
 }> = ({ chips = [], isReadOnly = false, onActivateChip }) => {
   const { t } = useTranslation();
-  if (chips.length === 0) return null;
+  const visibleChips = filterNonSubstateLiveChips(chips);
+  if (visibleChips.length === 0) return null;
   return (
     <div data-testid="toolbar-live-state-chips" style={{ ...GROUP_WRAP_STYLE, overflowX: "auto", maxWidth: "240px" }}>
-      {chips.map((chip) => (
+      {visibleChips.map((chip) => (
         <button
           key={`${chip.kind}:${chip.id}`}
           type="button"

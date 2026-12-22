@@ -8,6 +8,11 @@ import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { FeDataContractTabView, FriendlySpecReader } from "../../../features/brand-studio/HiddenSpecDrawer";
 import { classifyLivingSpecStatus, LIVING_SPEC_STATUS_META, TIER2_LIVING_SPECS } from "../../../features/brand-studio/living-spec-status";
 import { dispatchOpenSpecInCanvas, dispatchOpenCanvasFileTab, resolveCanvasTabParamsForFile } from "../../../features/flow/utils/open-canvas-file";
+import {
+  encodeUtf8ToBase64,
+  stripScriptsForArtifactPreview,
+  type SessionChatArtifact,
+} from "../../../features/flow/utils/chat-artifact-extractor";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
 import type { FeDataContractDraft, HiddenSpecDocument, HiddenSpecKey } from "../../../lib/validations/cognitive-studio";
@@ -22,7 +27,8 @@ const EDITOR_ROWS = 14;
 export type OverviewDetailItem =
   | { kind: "tier1"; canonicalKey: string; legacyKey: string; filename: string }
   | { kind: "tier2"; capsule: DeliverableCapsuleDto; slot: (typeof TIER2_LIVING_SPECS)[number]; contentMarkdown: string; revision: number }
-  | { kind: "input"; fileName: string; relPath: string; isTextPreviewable: boolean; mimeType: string; snippet?: string };
+  | { kind: "input"; fileName: string; relPath: string; isTextPreviewable: boolean; mimeType: string; snippet?: string }
+  | { kind: "artifact"; artifact: SessionChatArtifact };
 
 export interface SessionOverviewDetailPaneProps {
   projectId?: string;
@@ -35,6 +41,8 @@ export interface SessionOverviewDetailPaneProps {
   onClosePanel: () => void;
   onSpecsUpdated: () => void;
   onTier2Saved?: (capsuleId: string, canonicalKey: string, contentMarkdown: string, revision: number) => void;
+  savedArtifactHashes?: ReadonlySet<string>;
+  onArtifactSaved?: (contentHash: string) => void;
 }
 
 function encodeUtf8Base64(text: string): string {
@@ -604,14 +612,144 @@ const FeContractDetailBody: React.FC<{
   );
 };
 
+const ArtifactDetailBody: React.FC<{
+  projectId?: string;
+  artifact: SessionChatArtifact;
+  isSaved: boolean;
+  onArtifactSaved?: (contentHash: string) => void;
+  onClosePanel: () => void;
+}> = ({ projectId, artifact, isSaved, onArtifactSaved, onClosePanel }) => {
+  const { t } = useTranslation();
+  const isHtml = artifact.kind === "html";
+  const [mode, setMode] = useState<"preview" | "source">(isHtml ? "preview" : "source");
+  const [saving, setSaving] = useState(false);
+  const [saveErr, setSaveErr] = useState<string | null>(null);
+  const canUseVault = Boolean(projectId && UUID_RE.test(projectId));
+
+  useEffect(() => {
+    setMode(artifact.kind === "html" ? "preview" : "source");
+    setSaveErr(null);
+  }, [artifact.id, artifact.kind]);
+
+  const handleSave = async () => {
+    if (!canUseVault || !projectId || saving || isSaved) return;
+    setSaving(true);
+    setSaveErr(null);
+    try {
+      await apiHarnessDaemon.uploadProjectInputFile(projectId, {
+        fileName: artifact.fileName,
+        contentBase64: encodeUtf8ToBase64(artifact.content),
+      });
+      onArtifactSaved?.(artifact.contentHash);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("cowok:project-inputs-updated", { detail: { projectId } }));
+      }
+    } catch (err) {
+      setSaveErr(err instanceof Error ? err.message : t("overview.saveArtifactFailed", "Không thể lưu tệp"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div data-testid="overview-artifact-detail-body" style={{ display: "flex", flexDirection: "column", gap: "10px", flex: 1, minHeight: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+        <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+          {isHtml && (
+            <button type="button" data-testid="overview-artifact-mode-preview" onClick={() => setMode("preview")} style={MODE_PILL_STYLE(mode === "preview")}>
+              {t("overview.artifactPreviewTab", "Xem trước")}
+            </button>
+          )}
+          <button type="button" data-testid="overview-artifact-mode-source" onClick={() => setMode("source")} style={MODE_PILL_STYLE(mode === "source")}>
+            {t("overview.artifactSourceTab", "Mã nguồn")}
+          </button>
+        </div>
+        <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            data-testid="overview-artifact-open-canvas-btn"
+            onClick={() => {
+              const params = resolveCanvasTabParamsForFile(artifact.fileName, artifact.content);
+              dispatchOpenCanvasFileTab({ ...params, projectId });
+              onClosePanel();
+            }}
+            style={HEADER_ACTION_BTN_STYLE}
+          >
+            <BrandIcon name="external-link" size={ICON_SM} color="currentColor" />
+            <span>{t("overview.openInCanvasTooltip", "Mở xem trên Canvas")}</span>
+          </button>
+          {canUseVault && (
+            <button
+              type="button"
+              disabled={saving || isSaved}
+              data-testid="overview-artifact-save-detail-btn"
+              onClick={() => { void handleSave(); }}
+              style={{
+                ...HEADER_ACTION_BTN_STYLE,
+                borderColor: isSaved ? "var(--state-success)" : "var(--action-primary)",
+                backgroundColor: isSaved ? "var(--state-success-soft)" : "var(--action-primary)",
+                color: isSaved ? "var(--state-success)" : "var(--action-primary-fg)",
+                cursor: isSaved ? "default" : saving ? "wait" : "pointer",
+              }}
+            >
+              <BrandIcon name={isSaved ? "check" : "save"} size={ICON_SM} color="currentColor" />
+              <span>{isSaved ? t("overview.savedArtifactBadge", "Đã lưu") : saving ? "..." : t("overview.saveArtifactBtn", "Lưu vào dự án")}</span>
+            </button>
+          )}
+        </div>
+      </div>
+      {saveErr && <div role="alert" style={{ fontSize: "11px", color: "var(--state-danger)" }}>{saveErr}</div>}
+      {isHtml && mode === "preview" ? (
+        <iframe
+          title={artifact.title}
+          data-testid="overview-artifact-preview-iframe"
+          sandbox=""
+          srcDoc={stripScriptsForArtifactPreview(artifact.content)}
+          style={{
+            width: "100%",
+            flex: 1,
+            minHeight: "460px",
+            border: "1px solid var(--border-default)",
+            borderRadius: "var(--radius-sm)",
+            backgroundColor: "var(--bg-canvas)",
+          }}
+        />
+      ) : (
+        <pre
+          data-testid="overview-artifact-source-pre"
+          style={{
+            margin: 0,
+            flex: 1,
+            minHeight: "360px",
+            overflow: "auto",
+            padding: "10px",
+            borderRadius: "var(--radius-xs)",
+            border: "1px solid var(--border-default)",
+            backgroundColor: "var(--bg-canvas)",
+            color: "var(--text-primary)",
+            fontFamily: "var(--font-mono)",
+            fontSize: "11px",
+            lineHeight: "1.45",
+            whiteSpace: "pre-wrap",
+            wordBreak: "break-word",
+          }}
+        >
+          {artifact.content}
+        </pre>
+      )}
+    </div>
+  );
+};
+
 function resolveDetailHeaderTitle(item: OverviewDetailItem): string {
   if (item.kind === "tier1") return item.filename;
   if (item.kind === "tier2") return `${item.capsule.slug}/${item.slot.filename}`;
+  if (item.kind === "artifact") return item.artifact.fileName;
   return item.fileName;
 }
 
 export const SessionOverviewDetailPane: React.FC<SessionOverviewDetailPaneProps> = ({
-  projectId, activePortalKey, activeScreenId, item, specs, isNarrowViewport, onBack, onClosePanel, onSpecsUpdated, onTier2Saved,
+  projectId, activePortalKey, activeScreenId, item, specs, isNarrowViewport, onBack, onClosePanel, onSpecsUpdated, onTier2Saved, savedArtifactHashes, onArtifactSaved,
 }) => {
   const { t } = useTranslation();
   const title = resolveDetailHeaderTitle(item);
@@ -643,6 +781,15 @@ export const SessionOverviewDetailPane: React.FC<SessionOverviewDetailPaneProps>
         )}
         {item.kind === "input" && (
           <InputFileDetailBody projectId={projectId} item={item} onClosePanel={onClosePanel} onFilesUpdated={onSpecsUpdated} />
+        )}
+        {item.kind === "artifact" && (
+          <ArtifactDetailBody
+            projectId={projectId}
+            artifact={item.artifact}
+            isSaved={Boolean(savedArtifactHashes?.has(item.artifact.contentHash))}
+            onArtifactSaved={onArtifactSaved}
+            onClosePanel={onClosePanel}
+          />
         )}
       </div>
     </div>

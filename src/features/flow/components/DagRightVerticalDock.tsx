@@ -28,6 +28,8 @@ export interface DagRightVerticalDockProps {
   onResetZoom: () => void;
   onFitView: () => void;
   onToggleMinimap: () => void;
+  isSearchOpen?: boolean;
+  onToggleSearch?: () => void;
 }
 
 const DOCK_Z_INDEX = 20;
@@ -339,9 +341,20 @@ export const DagRightVerticalDock: React.FC<DagRightVerticalDockProps> = (p) => 
   const addLabel = t("flow.addNodeButton", "Thêm Node mới");
   return (
     <aside className="dag-right-vertical-dock" aria-label={t("flow.dagDockAria", "Thanh công cụ đồ thị 2D")} style={DOCK_CONTAINER_STYLE}>
-      <DockButton onClick={p.onAddNode} disabled={isReadOnly} title={addLabel} ariaLabel={addLabel} fontWeight={FONT_WEIGHT_SEMIBOLD}>
+      <DockButton testId="dag-dock-add-node-btn" onClick={p.onAddNode} disabled={isReadOnly} title={addLabel} ariaLabel={addLabel} fontWeight={FONT_WEIGHT_SEMIBOLD}>
         <BrandIcon name="plus" size={DOCK_ICON_SIZE_LG} color="currentColor" />
       </DockButton>
+      {p.onToggleSearch && (
+        <DockButton
+          testId="dag-dock-search-btn"
+          onClick={p.onToggleSearch}
+          active={Boolean(p.isSearchOpen)}
+          title={t("flow.searchNodeTitle", "Tìm màn hình / node (liên portal)")}
+          ariaLabel={t("flow.searchNodeTitle", "Tìm màn hình / node (liên portal)")}
+        >
+          <BrandIcon name="search" size={DOCK_ICON_SIZE} color="currentColor" />
+        </DockButton>
+      )}
       {p.onAutoLayout && (
         <DockButton onClick={p.onAutoLayout} title={t("flow.autoLayoutTitle", "Tự động sắp xếp bố cục (Auto-Layout)")} ariaLabel={t("flow.autoLayout", "Tự động sắp xếp bố cục")}>
           <BrandIcon name="layout" size={DOCK_ICON_SIZE} color="currentColor" />

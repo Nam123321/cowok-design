@@ -197,10 +197,32 @@
       var mid = m.getAttribute("data-cowok-modal") || m.id || "";
       pushChip("modal", mid, m.getAttribute("data-cowok-label") || mid, '[data-cowok-modal="' + mid + '"]', m.getAttribute("data-open") === "true" && !m.hidden);
     });
-    document.querySelectorAll("[data-cowok-tab]").forEach(function(tb) {
-      var tid = tb.getAttribute("data-cowok-tab") || "";
-      var isAct = tb.getAttribute("aria-selected") === "true" || (tb.classList && (tb.classList.contains("active") || tb.classList.contains("is-active")));
-      pushChip("tab", tid, (tb.textContent || tid).trim(), '[data-cowok-tab="' + tid + '"]', isAct);
+    var tabEls = Array.prototype.slice.call(document.querySelectorAll("[data-cowok-tab]"));
+    var SUBSTATE_ALIASES = {"default":"default","mặc định":"default","loading":"loading","đang tải":"loading","empty":"empty","trống":"empty","dữ liệu trống":"empty","error":"error","lỗi":"error","默认":"default","加载中":"loading","空状态":"empty","错误":"error","デフォルト":"default","読み込み中":"loading","空":"empty","エラー":"error","기본":"default","불러오는 중":"loading","비어 있음":"empty","오류":"error","défaut":"default","chargement":"loading","vide":"empty","erreur":"error","predeterminado":"default","cargando":"loading","vacío":"empty","padrão":"default","carregando":"loading","vazio":"empty","erro":"error","predefinito":"default","caricamento":"loading","vuoto":"empty","errore":"error"};
+    var tabGroups = [];
+    function normSubTok(raw) { var k = String(raw || "").trim().toLowerCase(); return k ? (SUBSTATE_ALIASES[k] || "") : ""; }
+    function getGroupBucket(root) {
+      for (var i = 0; i < tabGroups.length; i++) { if (tabGroups[i].root === root) return tabGroups[i]; }
+      var b = { root: root, els: [], toks: Object.create(null), tokCount: 0 };
+      tabGroups.push(b);
+      return b;
+    }
+    tabEls.forEach(function(tb) {
+      var root = (tb.closest && tb.closest('[data-cowok-motion="tabs"]')) || document;
+      var bucket = getGroupBucket(root);
+      var tok = normSubTok(tb.getAttribute("data-cowok-tab")) || normSubTok(tb.textContent);
+      bucket.els.push({ el: tb, tok: tok });
+      if (tok && !bucket.toks[tok]) { bucket.toks[tok] = true; bucket.tokCount += 1; }
+    });
+    tabGroups.forEach(function(bucket) {
+      var isSubstateGroup = bucket.tokCount >= 3;
+      bucket.els.forEach(function(entry) {
+        if (isSubstateGroup && entry.tok) return;
+        var tb = entry.el;
+        var tid = tb.getAttribute("data-cowok-tab") || "";
+        var isAct = tb.getAttribute("aria-selected") === "true" || (tb.classList && (tb.classList.contains("active") || tb.classList.contains("is-active")));
+        pushChip("tab", tid, (tb.textContent || tid).trim(), '[data-cowok-tab="' + tid + '"]', isAct);
+      });
     });
     document.querySelectorAll("[data-cowok-billing]").forEach(function(bb) {
       var bid = bb.getAttribute("data-cowok-billing") || "";
@@ -650,12 +672,53 @@
       if (r1.value && r1 !== r0) p.textContent = String(r1.key ? (r1.key + ": " + r1.value) : r1.value);
     }
   }
+  function syncSubstateTabPanels(norm) {
+    if (!document.querySelectorAll) return;
+    var targetTok = String(norm || "DEFAULT").trim().toLowerCase();
+    var aliases = {"default":"default","mặc định":"default","loading":"loading","đang tải":"loading","empty":"empty","trống":"empty","dữ liệu trống":"empty","error":"error","lỗi":"error","默认":"default","加载中":"loading","空状态":"empty","错误":"error","デフォルト":"default","読み込み中":"loading","空":"empty","エラー":"error","기본":"default","불러오는 중":"loading","비어 있음":"empty","오류":"error","défaut":"default","chargement":"loading","vide":"empty","erreur":"error","predeterminado":"default","cargando":"loading","vacío":"empty","padrão":"default","carregando":"loading","vazio":"empty","erro":"error","predefinito":"default","caricamento":"loading","vuoto":"empty","errore":"error"};
+    var panelEls = Array.prototype.slice.call(document.querySelectorAll("[data-cowok-tab-panel],[data-cowok-panel]"));
+    if (panelEls.length === 0) return;
+    var groups = [];
+    function normPanelTok(raw) { var k = String(raw || "").trim().toLowerCase(); return k ? (aliases[k] || "") : ""; }
+    function getBucket(root) {
+      for (var i = 0; i < groups.length; i++) { if (groups[i].root === root) return groups[i]; }
+      var b = { root: root, items: [], toks: Object.create(null), tokCount: 0 };
+      groups.push(b);
+      return b;
+    }
+    panelEls.forEach(function(p) {
+      var raw = p.getAttribute("data-cowok-tab-panel") || p.getAttribute("data-cowok-panel") || "";
+      var tok = normPanelTok(raw);
+      if (!tok) return;
+      var root = (p.closest && p.closest('[data-cowok-motion="tabs"]')) || document;
+      var b = getBucket(root);
+      b.items.push({ el: p, tok: tok });
+      if (!b.toks[tok]) { b.toks[tok] = true; b.tokCount += 1; }
+    });
+    groups.forEach(function(b) {
+      if (b.tokCount < 3 || !b.toks[targetTok]) return;
+      b.items.forEach(function(entry) {
+        var show = entry.tok === targetTok;
+        entry.el.hidden = !show;
+        entry.el.setAttribute("aria-hidden", String(!show));
+        if (entry.el.classList) { entry.el.classList.toggle("active", show); entry.el.classList.toggle("is-active", show); }
+      });
+      b.root.querySelectorAll("[data-cowok-tab]").forEach(function(tb) {
+        var tok = normPanelTok(tb.getAttribute("data-cowok-tab")) || normPanelTok(tb.textContent);
+        if (!tok) return;
+        var act = tok === targetTok;
+        tb.setAttribute("aria-selected", String(act));
+        if (tb.classList) { tb.classList.toggle("active", act); tb.classList.toggle("is-active", act); }
+      });
+    });
+  }
   function applyFixtureHydration(variant, fixtureJson) {
     if (!document.body) return;
     ensureFixtureAndHoverStyleTag();
     var norm = String(variant || "DEFAULT").toUpperCase();
     document.body.setAttribute("data-ff-substate", norm);
     document.querySelectorAll("[data-ff-fixture-slot]").forEach(function(el){ el.textContent = norm; });
+    syncSubstateTabPanels(norm);
     var parsedRows = [];
     try {
       var rawObj = fixtureJson ? JSON.parse(String(fixtureJson)) : null;

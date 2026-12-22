@@ -176,7 +176,17 @@ export class HarnessDaemonTransport {
         `Session bootstrap failed with HTTP ${res.status}`
       );
     }
-    const json = (await res.json()) as { sessionToken?: string };
+    const rawText = await res.text();
+    let json: { sessionToken?: string };
+    try {
+      json = JSON.parse(rawText) as { sessionToken?: string };
+    } catch {
+      throw new HarnessDaemonApiError(
+        HTTP_STATUS_BAD_GATEWAY,
+        "SESSION_BOOTSTRAP_INVALID_JSON",
+        "Session bootstrap returned an invalid response"
+      );
+    }
     const tok = typeof json.sessionToken === "string" ? json.sessionToken : "";
     if (!tok) {
       throw new HarnessDaemonApiError(
@@ -265,7 +275,17 @@ export class HarnessDaemonTransport {
     if (!rawText.trim()) {
       return undefined as T;
     }
-    return schema.parse(JSON.parse(rawText));
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      throw new HarnessDaemonApiError(
+        HTTP_STATUS_BAD_GATEWAY,
+        "INVALID_JSON_RESPONSE",
+        `Expected JSON response from ${path} (HTTP ${res.status})`
+      );
+    }
+    return schema.parse(parsed);
   }
 
   /** Performs an authenticated fetch returning the raw Response so custom error envelopes can be parsed intact. */

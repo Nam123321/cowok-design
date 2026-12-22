@@ -129,6 +129,10 @@ pub struct DesignSystemEntry {
     pub title: String,
     pub category: String,
     #[serde(default)]
+    pub platforms: Vec<String>,
+    #[serde(default)]
+    pub source_repo: Option<String>,
+    #[serde(default)]
     pub vibe_tags: Vec<String>,
     #[serde(default)]
     pub theme_modes: Vec<String>,
@@ -218,6 +222,8 @@ pub struct ListDesignSystemsQuery {
     pub q: Option<String>,
     #[serde(default)]
     pub category: Option<String>,
+    #[serde(default)]
+    pub platform: Option<String>,
     #[serde(default)]
     pub theme_mode: Option<String>,
     #[serde(default)]
@@ -366,6 +372,11 @@ pub async fn handle_list_design_systems(
         .as_deref()
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty() && *s != "all");
+    let platform_lower = query
+        .platform
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty() && *s != "all");
     let mode_lower = query
         .theme_mode
         .as_deref()
@@ -378,6 +389,22 @@ pub async fn handle_list_design_systems(
         .filter(|it| {
             if let Some(cat) = cat_lower.as_ref() {
                 if it.category.to_ascii_lowercase() != *cat {
+                    return false;
+                }
+            }
+            if let Some(plat) = platform_lower.as_ref() {
+                let has_web = it.platforms.iter().any(|p| p.eq_ignore_ascii_case("web"));
+                let has_mobile = it
+                    .platforms
+                    .iter()
+                    .any(|p| p.eq_ignore_ascii_case("mobile"));
+                let ok = match plat.as_str() {
+                    "cross" => has_web && has_mobile,
+                    "mobile" => has_mobile,
+                    "web" => has_web || (!has_web && !has_mobile),
+                    _ => true,
+                };
+                if !ok {
                     return false;
                 }
             }

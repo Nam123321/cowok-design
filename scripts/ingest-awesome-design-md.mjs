@@ -686,9 +686,9 @@ function inferCategory(slug, textLower) {
   if (/aljazeera|nytimes|bloomberg|economist|medium|substack|guardian|verge|wired|monocle|editorial/.test(slug + " " + textLower)) {
     return "editorial";
   }
-  if (/developer|api|sdk|cli|terminal|database/.test(textLower)) return "devtools";
-  if (/ai|model|agent|inference|llm/.test(textLower)) return "ai";
-  if (/payment|bank|crypto|trading|wallet|ledger/.test(textLower)) return "fintech";
+  if (/\b(?:developer|api|sdk|cli|terminal|database)\b/.test(textLower)) return "devtools";
+  if (/\b(?:ai|model|agent|inference|llm)\b/.test(textLower)) return "ai";
+  if (/\b(?:payment|bank|crypto|trading|wallet|ledger)\b/.test(textLower)) return "fintech";
   return "saas-workspace";
 }
 

@@ -144,9 +144,13 @@ function resolveHeaderStepLabel(opts: {
   return null;
 }
 
+export type EdgeHighlightRole = "source" | "target-main" | "target-edge-case";
+
 export const DagNodeHeader: React.FC<{
   node: WorkbenchNode;
   isDraft: boolean;
+  isSelected?: boolean;
+  edgeHighlightRole?: EdgeHighlightRole | null;
   compactMode?: boolean;
   readOnly?: boolean;
   stepIndex?: number;
@@ -160,6 +164,8 @@ export const DagNodeHeader: React.FC<{
 }> = ({
   node,
   isDraft,
+  isSelected = false,
+  edgeHighlightRole = null,
   compactMode = false,
   readOnly = false,
   stepIndex,
@@ -178,10 +184,46 @@ export const DagNodeHeader: React.FC<{
   const typeLabel = t(typeMeta.key, typeMeta.fallback);
   const stepLabel = compactMode ? resolveHeaderStepLabel({ flowTier, stepIndex, t }) : null;
 
+  const edgeRoleBadge = edgeHighlightRole === "source"
+    ? { label: t("flow.edgeRoleSource", "Nguồn"), bg: "var(--bg-selected)", fg: "var(--action-primary)", border: "var(--action-primary)" }
+    : edgeHighlightRole === "target-main"
+      ? { label: t("flow.edgeRoleTarget", "Đích"), bg: "var(--state-success-soft)", fg: "var(--state-success)", border: "var(--state-success)" }
+      : edgeHighlightRole === "target-edge-case"
+        ? { label: t("flow.edgeRoleTargetEdgeCase", "Đích · Ngoại lệ"), bg: "var(--state-warning-soft)", fg: "var(--state-warning)", border: "var(--state-warning)" }
+        : null;
+
   return (
-    <div style={HEADER_STYLE}>
+    <div style={{
+      ...HEADER_STYLE,
+      backgroundColor: isSelected ? "var(--bg-selected)" : edgeRoleBadge ? edgeRoleBadge.bg : HEADER_STYLE.backgroundColor,
+    }}>
       <div style={{ display: "flex", alignItems: "center", gap: "5px", minWidth: 0, overflow: "hidden" }}>
-        <BrandIcon name={typeMeta.icon} size={11} strokeWidth={1.85} color="var(--text-secondary)" />
+        {isSelected && !edgeRoleBadge && (
+          <span
+            data-testid={`dag-node-active-dot-${node.id}`}
+            title={t("flow.nodeActiveHtmlBadge", "Đang chọn / mở HTML")}
+            style={{ width: "7px", height: "7px", borderRadius: "50%", backgroundColor: "var(--action-primary)", flexShrink: 0 }}
+          />
+        )}
+        <BrandIcon name={typeMeta.icon} size={11} strokeWidth={1.85} color={isSelected ? "var(--action-primary)" : "var(--text-secondary)"} />
+        {edgeRoleBadge && (
+          <span
+            data-testid={`dag-node-edge-role-${node.id}`}
+            style={{
+              fontSize: "9px",
+              fontWeight: 700,
+              color: edgeRoleBadge.fg,
+              backgroundColor: "var(--bg-surface)",
+              border: `1px solid ${edgeRoleBadge.border}`,
+              padding: "0 5px",
+              borderRadius: "var(--radius-pill)",
+              whiteSpace: "nowrap",
+              flexShrink: 0,
+            }}
+          >
+            {edgeRoleBadge.label}
+          </span>
+        )}
         {stepLabel && (
           <span
             title={node.screenKey}

@@ -23,6 +23,10 @@
 | **Lenis Smooth Scroll** | https://github.com/darkroomengineering/lenis | MIT | Recommended MIT inertial smooth-scrolling companion for exported storytelling pages. |
 | **Awesome Reverse Engineered** | https://github.com/alexgaoth/awesome-reverse-engineered | MIT / Apache-2.0 | Clean-room architectural reference index for optional catalog synchronization. |
 | **Reverse Engineer Anything (REA)** | https://github.com/nicobailey/reverse-engineer-anything | MIT | Optional external upstream peer for design-only token & visual hierarchy extraction. |
+| **awesome-design-md** | https://github.com/VoltAgent/awesome-design-md | MIT | Pinned commit `69b1e3d195b71f99e6d718c484871cdcc149dd18`; offline curated web/cross subset (`134` systems) of `packages/design-craft/catalogs/design-systems/` (`376` total). |
+| **stringers** | https://github.com/komako-workshop/stringers | MIT | Pinned commit `a15c61f7c150f70805514667e2d293d1beaabb7b`; deduplicated mobile-first `DESIGN.md` references (`242` net-new systems with `platforms: ["mobile"]`, enriched `dos`/`donts`) and `optional-packs/mobile-ios-craft/`. |
+| **phation** | https://github.com/pnhathuy09/phation | MIT | Pinned commit `321766a3e194e0cb1b6b0a9a2916087108c66573`; token-lean `motion-standard-core.md`, 6 `motion-feels.json` personalities, `motion-share.mjs` parameter codec, 3-pass `motion-audit.mjs` heuristics, and expanded MIT component metadata in `popular-components.fe.json`. |
+| **reanimate** | https://github.com/NiazMorshed2007/reanimate | MIT | Pinned commit `3f7a55a2986a84ca2173e86ee9127eefe31d046d`; easing speed-CV and overshoot curve classification concepts incorporated into `engine/motion-audit.mjs` (`classifyEasingCurve`). |
 
 ---
 

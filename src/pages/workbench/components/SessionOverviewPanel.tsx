@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { getHiddenSpecs } from "../../../api/cognitive-studio";
 import { apiDeliverables } from "../../../api/deliverables";
+import { apiHarnessDaemon } from "../../../api/harness-daemon";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
 import type { HiddenSpecDocument } from "../../../lib/validations/cognitive-studio";
@@ -16,6 +17,11 @@ import {
   type LivingSpecStatus,
 } from "../../../features/brand-studio/living-spec-status";
 import { sharedChatStore, toSessionChatKey } from "../../../features/flow/store/shared-chat-sync";
+import {
+  encodeUtf8ToBase64,
+  extractSessionChatArtifacts,
+  type SessionChatArtifact,
+} from "../../../features/flow/utils/chat-artifact-extractor";
 import { extractAttachmentFilename } from "../../../features/flow/utils/open-canvas-file";
 import { SessionOverviewDetailPane, type OverviewDetailItem } from "./SessionOverviewDetailPane";
 import { SessionOverviewInputsSection } from "./SessionOverviewInputsSection";
@@ -48,6 +54,12 @@ const NARROW_DRAWER_BREAKPOINT_PX = 760;
 interface LiveQueueSnapshot { isProcessing: boolean; queuedCount: number; }
 interface Tier2SpecMeta { specKey: string; revision: number; contentMarkdown: string; }
 
+function formatArtifactBytes(bytes: number, formatNumber: (n: number) => string): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${formatNumber(Math.max(1, Math.round(bytes / 1024)))} KB`;
+  return `${formatNumber(bytes)} B`;
+}
+
 function collectSessionChatInsights(sessionKey: string) {
   const msgs = sharedChatStore.getMessages(sessionKey);
   const files = new Set<string>();
@@ -63,7 +75,8 @@ function collectSessionChatInsights(sessionKey: string) {
     for (const sk of m.skillTrace?.activatedSkills ?? []) if (sk.skillId) skills.add(sk.skillId);
     for (const st of m.reactTrace ?? []) if (st.toolName) tools.add(st.toolName);
   }
-  return { chatFiles: Array.from(files), skills: Array.from(skills), tools: Array.from(tools) };
+  const artifacts = extractSessionChatArtifacts(msgs);
+  return { chatFiles: Array.from(files), skills: Array.from(skills), tools: Array.from(tools), artifacts };
 }
 
 function collectAttachedFallbackFiles(attachmentChips: string[], chatFiles: string[], attachmentSnippets?: Record<string, string>) {
@@ -103,24 +116,120 @@ const ROW_BTN_BASE: React.CSSProperties = {
   gap: "6px", fontSize: "11.5px", color: "var(--text-primary)", cursor: "pointer", textAlign: "left",
 };
 
-const OverviewDeliverablesSection: React.FC<{ projectId?: string; capsules: DeliverableCapsuleDto[]; onClose: () => void }> = ({ projectId, capsules, onClose }) => {
+const OverviewDeliverablesSection: React.FC<{
+  projectId?: string;
+  capsules: DeliverableCapsuleDto[];
+  chatArtifacts: SessionChatArtifact[];
+  selectedArtifactId?: string | null;
+  savedArtifactIds: ReadonlySet<string>;
+  savingArtifactId: string | null;
+  onSelectArtifact: (artifact: SessionChatArtifact) => void;
+  onSaveArtifact: (artifact: SessionChatArtifact) => void;
+  onClose: () => void;
+}> = ({
+  projectId,
+  capsules,
+  chatArtifacts,
+  selectedArtifactId,
+  savedArtifactIds,
+  savingArtifactId,
+  onSelectArtifact,
+  onSaveArtifact,
+  onClose,
+}) => {
   const { t, locale } = useTranslation();
   const { formatNumber } = useFormatter({ locale });
+  const canSaveToVault = Boolean(projectId && UUID_RE.test(projectId));
+  const totalCount = capsules.length + chatArtifacts.length;
   return (
     <section data-testid="overview-section-deliverables" style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: "4px" }}>
-      <SectionHeading label={t("overview.deliverablesSection", "Ấn phẩm & Artifacts")} count={formatNumber(capsules.length)} />
-      {capsules.length === 0 ? (
+      <SectionHeading label={t("overview.deliverablesSection", "Ấn phẩm & Artifacts")} count={formatNumber(totalCount)} />
+      {totalCount === 0 ? (
         <div style={{ fontSize: "11px", color: "var(--text-muted)", padding: "3px 6px" }}>{t("overview.emptyDeliverables", "Chưa có ấn phẩm riêng")}</div>
       ) : (
-        capsules.map((cap) => (
-          <button key={cap.id} type="button" data-testid={`overview-deliverable-${cap.slug}`} onClick={() => { window.dispatchEvent(new CustomEvent("cowok:open-deliverable-tab", { detail: { projectId, capsule: cap } })); onClose(); }} style={ROW_BTN_BASE}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
-              <BrandIcon name={cap.kind === "deck" ? "layers" : "globe"} size={ICON_MD} color="var(--action-primary)" />
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{cap.title || cap.slug}</span>
-            </span>
-            <span style={{ fontSize: "10px", fontFamily: "var(--font-mono)", color: "var(--text-muted)" }}>{cap.kind}</span>
-          </button>
-        ))
+        <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+          {capsules.map((cap) => (
+            <button key={cap.id} type="button" data-testid={`overview-deliverable-${cap.slug}`} onClick={() => { window.dispatchEvent(new CustomEvent("cowok:open-deliverable-tab", { detail: { projectId, capsule: cap } })); onClose(); }} style={ROW_BTN_BASE}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+                <BrandIcon name={cap.kind === "deck" ? "layers" : "globe"} size={ICON_MD} color="var(--action-primary)" />
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{cap.title || cap.slug}</span>
+              </span>
+              <span style={{ fontSize: "10px", fontFamily: "var(--font-mono)", color: "var(--text-muted)" }}>{cap.kind}</span>
+            </button>
+          ))}
+          {chatArtifacts.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "2px", marginTop: capsules.length > 0 ? "4px" : 0 }}>
+              {capsules.length > 0 && (
+                <div style={{ fontSize: "10px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-muted)", padding: "2px 6px" }}>
+                  {t("overview.sessionArtifactsGroup", "Tài liệu & HTML tạo trong phiên")}
+                </div>
+              )}
+              {chatArtifacts.map((art) => {
+                const isSelected = selectedArtifactId === art.id;
+                const isSaved = savedArtifactIds.has(art.contentHash);
+                const isSaving = savingArtifactId === art.id;
+                return (
+                  <div
+                    key={art.id}
+                    data-testid={`overview-artifact-${art.id}`}
+                    data-active={isSelected ? "true" : undefined}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "4px",
+                      padding: "2px 4px",
+                      borderRadius: "var(--radius-xs)",
+                      backgroundColor: isSelected ? "var(--bg-selected)" : "transparent",
+                      border: isSelected ? "1px solid var(--border-focus)" : "1px solid transparent",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      data-testid={`overview-artifact-open-${art.id}`}
+                      onClick={() => onSelectArtifact(art)}
+                      title={`${art.title} (${art.fileName})`}
+                      style={{ ...ROW_BTN_BASE, flex: 1, minWidth: 0, padding: "3px 4px" }}
+                    >
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+                        <BrandIcon name={art.kind === "html" ? "globe" : "code"} size={ICON_MD} color="var(--action-primary)" />
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{art.title}</span>
+                      </span>
+                      <span style={{ fontSize: "9.5px", fontFamily: "var(--font-mono)", color: "var(--text-muted)", flexShrink: 0 }}>
+                        {`${art.kind} · ${formatArtifactBytes(art.sizeBytes, formatNumber)}`}
+                      </span>
+                    </button>
+                    {canSaveToVault && (
+                      <button
+                        type="button"
+                        disabled={isSaving || isSaved}
+                        data-testid={`overview-artifact-save-${art.id}`}
+                        title={isSaved ? t("overview.savedArtifactBadge", "Đã lưu") : t("overview.saveArtifactBtn", "Lưu vào dự án")}
+                        aria-label={isSaved ? t("overview.savedArtifactBadge", "Đã lưu") : t("overview.saveArtifactBtn", "Lưu vào dự án")}
+                        onClick={() => onSaveArtifact(art)}
+                        style={{
+                          width: "22px",
+                          height: "22px",
+                          padding: 0,
+                          borderRadius: "var(--radius-xs)",
+                          border: "1px solid transparent",
+                          backgroundColor: "transparent",
+                          color: isSaved ? "var(--state-success)" : "var(--text-muted)",
+                          cursor: isSaved ? "default" : isSaving ? "wait" : "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          flexShrink: 0,
+                        }}
+                      >
+                        <BrandIcon name={isSaved ? "check" : "save"} size={ICON_SM} color="currentColor" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
     </section>
   );
@@ -408,6 +517,43 @@ export const SessionOverviewPanel: React.FC<SessionOverviewPanelProps> = ({
   activeProjectRef.current = projectId;
   const [refreshTick, setRefreshTick] = useState(0);
   const [selectedDetail, setSelectedDetail] = useState<OverviewDetailItem | null>(null);
+  const [savedArtifactIds, setSavedArtifactIds] = useState<Set<string>>(() => new Set());
+  const [savingArtifactId, setSavingArtifactId] = useState<string | null>(null);
+
+  const handleSaveArtifactToVault = useCallback(
+    async (art: SessionChatArtifact) => {
+      if (!projectId || !UUID_RE.test(projectId)) return;
+      setSavingArtifactId(art.id);
+      try {
+        await apiHarnessDaemon.uploadProjectInputFile(projectId, {
+          fileName: art.fileName,
+          contentBase64: encodeUtf8ToBase64(art.content),
+        });
+        setSavedArtifactIds((prev) => {
+          const next = new Set(prev);
+          next.add(art.contentHash);
+          return next;
+        });
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("cowok:project-inputs-updated", { detail: { projectId } }));
+        }
+      } catch (err) {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("cowok:toast", {
+              detail: {
+                kind: "danger",
+                message: err instanceof Error ? err.message : t("overview.saveArtifactFailed", "Không thể lưu tệp"),
+              },
+            })
+          );
+        }
+      } finally {
+        setSavingArtifactId((cur) => (cur === art.id ? null : cur));
+      }
+    },
+    [projectId, t]
+  );
 
   useEffect(() => {
     tier2SeqRef.current += 1;
@@ -485,7 +631,20 @@ export const SessionOverviewPanel: React.FC<SessionOverviewPanelProps> = ({
                 setSelectedDetail({ kind: "input", ...inputItem });
               }}
             />
-            <OverviewDeliverablesSection projectId={projectId} capsules={specsData.capsules} onClose={onClose} />
+            <OverviewDeliverablesSection
+              projectId={projectId}
+              capsules={specsData.capsules}
+              chatArtifacts={chatInsights.artifacts}
+              selectedArtifactId={selectedDetail?.kind === "artifact" ? selectedDetail.artifact.id : null}
+              savedArtifactIds={savedArtifactIds}
+              savingArtifactId={savingArtifactId}
+              onSelectArtifact={(art) => {
+                tier2SeqRef.current += 1;
+                setSelectedDetail({ kind: "artifact", artifact: art });
+              }}
+              onSaveArtifact={(art) => { void handleSaveArtifactToVault(art); }}
+              onClose={onClose}
+            />
             <OverviewSpecsSection
               specs={specsData.specs}
               capsules={specsData.capsules}
@@ -512,6 +671,14 @@ export const SessionOverviewPanel: React.FC<SessionOverviewPanelProps> = ({
           onBack={() => setSelectedDetail(null)}
           onClosePanel={onClose}
           onSpecsUpdated={() => setRefreshTick((v) => v + 1)}
+          savedArtifactHashes={savedArtifactIds}
+          onArtifactSaved={(contentHash) => {
+            setSavedArtifactIds((prev) => {
+              const next = new Set(prev);
+              next.add(contentHash);
+              return next;
+            });
+          }}
           onTier2Saved={(capsuleId, canonicalKey, contentMarkdown, revision) => {
             specsData.setTier2Cache((prev) => ({
               ...prev,

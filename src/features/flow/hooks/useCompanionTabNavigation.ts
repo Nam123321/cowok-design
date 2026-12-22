@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { apiWorkbenchPersistence } from "../../../api/workbench-persistence";
 import { apiDeliverables } from "../../../api/deliverables";
+import { registerOpenCanvasTabFiles } from "../../../components/workbench/FileMentionPopover";
 import type { DeliverableCapsuleDto } from "../../../lib/validations/deliverables";
 import {
   createCanvasTabByKind,
@@ -443,6 +444,10 @@ export function useTabNavigationState(
 
   useWorkspaceTabsPersistence({ projectId, sessionId, sessionEntryKind, tabs, activeTabId: activeTab.id, setTabs, setInternalActiveTabId, onHydratedActiveTab: onTabChange });
   useDeliverableListLoader(projectId, sessionId, setCapsules);
+
+  useEffect(() => {
+    registerOpenCanvasTabFiles(tabs);
+  }, [tabs]);
 
   const handleTabSelect = useCallback((tabId: string, format: CanvasTabItem["format"]) => {
     setInternalActiveTabId(tabId);

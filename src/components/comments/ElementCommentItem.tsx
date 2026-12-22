@@ -7,6 +7,7 @@ import type { ElementCommentResponse } from "../../lib/validations/element-comme
 export interface ElementCommentItemProps {
   comment: ElementCommentResponse;
   isZeroRectCollapsed?: boolean;
+  isHighlighted?: boolean;
   onResolve?: (commentId: string) => void;
   onReanchor?: (commentId: string) => void;
 }
@@ -14,21 +15,35 @@ export interface ElementCommentItemProps {
 export const ElementCommentItem: React.FC<ElementCommentItemProps> = ({
   comment,
   isZeroRectCollapsed,
+  isHighlighted = false,
   onResolve,
   onReanchor,
 }) => {
   const { t } = useTranslation();
   const isStale = comment.anchorStatus === "stale";
   const isResolved = comment.anchorStatus === "resolved";
+  const itemRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (isHighlighted) {
+      itemRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    }
+  }, [isHighlighted]);
 
   return (
     <div
+      ref={itemRef}
       className="element-comment-item"
       data-testid={`comment-item-${comment.id}`}
+      data-highlighted={isHighlighted ? "true" : undefined}
       style={{
         padding: "10px",
-        backgroundColor: "var(--bg-subtle)",
-        border: isStale ? "1px solid var(--agent-accent)" : "1px solid var(--border-default)",
+        backgroundColor: isHighlighted ? "var(--bg-selected)" : "var(--bg-subtle)",
+        border: isHighlighted
+          ? "2px solid var(--border-focus)"
+          : isStale
+            ? "1px solid var(--agent-accent)"
+            : "1px solid var(--border-default)",
+        boxShadow: isHighlighted ? "0 0 0 3px var(--focus-ring)" : "none",
         borderRadius: "var(--radius-sm)",
         display: "flex",
         flexDirection: "column",

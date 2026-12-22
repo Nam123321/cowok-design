@@ -40,6 +40,13 @@ export const AccountUpdateProfileInputSchema = z.object({
 
 export const AccountSignOutInputSchema = z.object({}).strict().optional();
 
+export const AccountAutoDetectInputSchema = z
+  .object({
+    force: z.boolean().optional().default(false),
+  })
+  .optional()
+  .default({ force: false });
+
 export const DeleteAccountResponseSchema = z.object({
   deleted: z.boolean(),
   signedIn: z.boolean(),

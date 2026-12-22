@@ -22,8 +22,8 @@ use crate::flow_transition_handlers::{
     handle_list_transitions, handle_update_transition,
 };
 use crate::routes::account::{
-    handle_account_sign_in, handle_account_sign_out, handle_delete_account_me,
-    handle_get_account_me, handle_update_account_me,
+    handle_account_sign_in, handle_account_sign_out, handle_auto_detect_account,
+    handle_delete_account_me, handle_get_account_me, handle_update_account_me,
 };
 use crate::routes::doctor_vault::{
     handle_delete_vault_key, handle_get_doctor_cli_matrix, handle_list_vault_keys,
@@ -208,6 +208,10 @@ fn flow_workbench_routes() -> Router<DaemonAppState> {
         )
         .route("/api/v1/account/sign-in", post(handle_account_sign_in))
         .route("/api/v1/account/sign-out", post(handle_account_sign_out))
+        .route(
+            "/api/v1/account/auto-detect",
+            post(handle_auto_detect_account),
+        )
         .route(
             "/api/v1/vault/keys",
             get(handle_list_vault_keys).post(handle_upsert_vault_key),

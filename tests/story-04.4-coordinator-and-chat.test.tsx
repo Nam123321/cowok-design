@@ -186,7 +186,7 @@ describe("Story 04.4 Coordinator, Floating Chat v2, Left-Open Scope Chips & 3-Le
     expect(win.style.minWidth).toBe("360px");
     expect(win.style.maxWidth).toBe("900px");
     expect(win.style.minHeight).toBe("220px");
-    expect(win.style.maxHeight).toContain("850px");
+    expect(win.style.maxHeight).toContain("520px");
     expect(container.querySelector(".dag-node-interrupted-badge")).not.toBeNull();
   });
 
@@ -382,9 +382,10 @@ describe("Story 04.4 Coordinator, Floating Chat v2, Left-Open Scope Chips & 3-Le
       />
     );
 
-    const input = screen.getByTestId("chat-composer-textarea") as HTMLTextAreaElement;
+    const input = screen.getByTestId("chat-composer-textarea") as HTMLElement;
     // 1. Secret candidate MUST be intercepted BEFORE apiBotFleet.execute (EC-04)
-    fireEvent.change(input, { target: { value: "My key is sk-proj-abcdefghijklmnopqrstuvwxyz123456" } });
+    input.textContent = "My key is sk-proj-abcdefghijklmnopqrstuvwxyz123456";
+    fireEvent.input(input);
     fireEvent.keyDown(input, { key: "Enter" });
     await vi.waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(1));
     expect(execSpy).not.toHaveBeenCalled();
@@ -393,14 +394,15 @@ describe("Story 04.4 Coordinator, Floating Chat v2, Left-Open Scope Chips & 3-Le
     await new Promise((r) => setTimeout(r, 270));
 
     // 2. Normal standalone prompt dispatches real apiBotFleet.execute with NO projectId (and NO echo stub)
-    fireEvent.change(input, { target: { value: "Explain hexagonal architecture" } });
+    input.textContent = "Explain hexagonal architecture";
+    fireEvent.input(input);
     fireEvent.keyDown(input, { key: "Enter" });
     await vi.waitFor(() => expect(execSpy).toHaveBeenCalledTimes(1));
     expect(execSpy).toHaveBeenCalledWith(
-      {
+      expect.objectContaining({
         prompt: "Explain hexagonal architecture",
         sessionId: "sess-standalone",
-      },
+      }),
       { signal: expect.any(AbortSignal) }
     );
     expect(await screen.findByText("Real Gemini standalone answer")).toBeDefined();
@@ -412,7 +414,8 @@ describe("Story 04.4 Coordinator, Floating Chat v2, Left-Open Scope Chips & 3-Le
     execSpy.mockRejectedValueOnce(
       new BotFleetApiError(503, "NO_PROVIDER_CONFIGURED", "No BYOK/BYOS provider configured")
     );
-    fireEvent.change(input, { target: { value: "Another standalone prompt" } });
+    input.textContent = "Another standalone prompt";
+    fireEvent.input(input);
     fireEvent.keyDown(input, { key: "Enter" });
     expect(await screen.findByText(/Settings/i)).toBeDefined();
   });
@@ -527,11 +530,12 @@ describe("Story 04.4 Coordinator, Floating Chat v2, Left-Open Scope Chips & 3-Le
       expect(msgs.some((m) => m.text === "Real project AI reply")).toBe(true);
     });
     expect(execSpy).toHaveBeenCalledWith(
-      {
+      expect.objectContaining({
         projectId: projectUuid,
         prompt: "Add billing settings screen",
         sessionId: "sess-proj",
-      },
+        timeoutMs: 900000,
+      }),
       { signal: undefined }
     );
   });

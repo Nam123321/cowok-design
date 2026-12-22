@@ -267,7 +267,22 @@
     "toolSyncFriendlyLead": "Tôi đã hoàn tất kiểm tra và đồng bộ dữ liệu không gian làm việc cho dự án.",
     "stoppedNotice": "Đã dừng phản hồi theo yêu cầu của bạn.",
     "focusNodeInCanvas": "Mở màn hình trên DAG & HTML",
-    "quoteJumpTitle": "Đi tới tin nhắn được trích dẫn"
+    "quoteJumpTitle": "Đi tới tin nhắn được trích dẫn",
+    "commentJumpTitle": "Đi tới màn hình và bình luận",
+    "slashCommandsLabel": "Lệnh nhanh (Slash Commands)",
+    "slashActionBadge": "Lệnh",
+    "slashSkillBadge": "Kỹ năng",
+    "slashLearnDesc": "Đề xuất một bài học hoặc quy tắc mới vào hàng đợi duyệt của dự án",
+    "slashCrystallizeDesc": "Chốt phương án thắng trong Design Tournament thành chuẩn thiết kế",
+    "slashLoading": "Đang tải danh sách skill...",
+    "slashNoMatches": "Không tìm thấy lệnh phù hợp",
+    "slashHint": "↑↓ · Enter/Tab · Esc",
+    "fileMentionLabel": "Đính kèm tệp dự án (@)",
+    "mentionTabBadge": "Tab",
+    "mentionVaultBadge": "Tệp",
+    "fileMentionEmpty": "Chưa có tệp nào trong dự án",
+    "dropAttachTrayHint": "Thả để đính kèm vào khung chat",
+    "dropInsertInlineTagHint": "Thả để chèn thẻ gọn tại con trỏ"
   },
   "canvas": {
     "userflowLens": "Luồng người dùng",
@@ -788,7 +803,13 @@
     "subSupportSubmit": "Gửi yêu cầu",
     "subSupportHistory": "Lịch sử phản hồi",
     "quotaObservabilityLinkTitle": "Xem hiệu suất AI & chi phí tiết kiệm KV-Cache",
-    "quotaObservabilityLinkDesc": "Theo dõi tỷ lệ dùng lại bộ nhớ đệm, nguyên nhân mất Cache và ước tính chi phí tiết kiệm trong tab Hiệu suất & Chi phí."
+    "quotaObservabilityLinkDesc": "Theo dõi tỷ lệ dùng lại bộ nhớ đệm, nguyên nhân mất Cache và ước tính chi phí tiết kiệm trong tab Hiệu suất & Chi phí.",
+    "executionTimeoutLabel": "Thời gian chờ tối đa mỗi lượt Agent (phút)",
+    "executionTimeoutDesc": "Mặc định 15 phút cho tác vụ nhiều portal/màn hình; có thể tăng lên tới 60 phút.",
+    "minutesDefaultSuffix": "phút (Mặc định)",
+    "minutesUnit": "phút",
+    "spellCheckTitle": "Tự động kiểm tra & sửa lỗi chính tả (Spellcheck)",
+    "spellCheckDesc": "Tắt mặc định để không tự đổi từ khi gõ tiếng Việt hoặc tên kỹ thuật/code trong khung chat."
   },
   "flow": {
     "dagCanvas": "Khung đồ thị DAG 2D",
@@ -867,7 +888,14 @@
     "edgeStyleTitle": "Kiểu đường nối dây",
     "edgeStyleBranching": "Đường thẳng phân nhánh",
     "edgeStyleChamfer45": "Vát góc 45°",
-    "edgeStyleSmooth": "Đường cong mượt"
+    "edgeStyleSmooth": "Đường cong mượt",
+    "nodeActiveHtmlBadge": "Đang chọn / mở HTML",
+    "edgeRoleSource": "Nguồn",
+    "edgeRoleTarget": "Đích",
+    "edgeRoleTargetEdgeCase": "Đích · Ngoại lệ",
+    "searchNodeTitle": "Tìm màn hình / node (liên portal)",
+    "searchNodePlaceholder": "Tìm tên, screenKey, route...",
+    "searchNodeEmpty": "Không tìm thấy node phù hợp"
   },
   "brand": {
     "symbolAlt": "biểu tượng thương hiệu cowok"
@@ -2177,9 +2205,13 @@
     "openStudioTooltip": "Chỉnh bảng màu thương hiệu, chữ và logo dự án (Brand Studio)",
     "activeDesignSystemLabel": "Design System liên kết",
     "switchDesignSystemBtn": "Đổi Design System",
-    "searchSystemPlaceholder": "Tìm & chọn trong 134 hệ...",
+    "searchSystemPlaceholder": "Tìm & chọn trong 376 hệ...",
     "noLinkedDesignSystem": "Chưa chọn hệ nào (dùng mặc định dự án)",
-    "linkedFromStep2": "Đồng bộ từ Bước 2"
+    "linkedFromStep2": "Đồng bộ từ Bước 2",
+    "libraryModesLabel": "Chế độ màu gốc từ {{name}}",
+    "libraryModesHint": "Đang tuân thủ đúng các mode sẵn có của hệ này. Muốn thêm mode khác, hãy yêu cầu Agent tự thiết kế.",
+    "askAgentAddModeBtn": "+ Nhờ Agent thêm mode",
+    "askAgentAddModePrompt": "Từ hệ {{name}}, hãy đọc token gốc và thiết kế thêm {{mode}} mode giữ đúng tương phản WCAG AA."
   },
   "studioDrawer": {
     "askAi": "Hỏi AI",
@@ -3340,7 +3372,7 @@
     "manualSwitchFooterNote": "Luôn duy trì 1 tài khoản hoạt động cho mỗi nhà cung cấp và chỉ chuyển thủ công — tuyệt đối không tự xoay vòng tài khoản.",
     "complianceClaude": "Mỗi tài khoản Claude Code được tách thư mục cấu hình riêng và chạy qua CLI chính chủ (không trích xuất OAuth token, chỉ 1 tài khoản hoạt động tại một thời điểm).",
     "complianceCodex": "Mỗi hồ sơ Codex CLI lưu phiên đăng nhập tách biệt để giữ ranh giới dữ liệu giữa tài khoản cá nhân và doanh nghiệp, luôn chuyển thủ công.",
-    "complianceAgy": "Mỗi tài khoản Google Antigravity được cách ly qua thư mục HOME riêng biệt, giữ đúng 1 tài khoản đang dùng và luôn chuyển thủ công.",
+    "complianceAgy": "Trên macOS, agy CLI hiện dùng chung macOS Keychain với Antigravity 2.0 nên tại 1 thời điểm chỉ chạy 1 phiên Google OAuth trên cùng user macOS. Muốn tách tài khoản độc lập, hãy dùng Gemini API Key (BYOK Vault).",
     "complianceCopilot": "Chuyển đổi tài khoản GitHub Copilot thực hiện trực tiếp qua GitHub CLI chính chủ, giữ đúng 1 tài khoản đang dùng.",
     "complianceOllama": "Ollama chạy hoàn toàn cục bộ trên thiết bị của bạn (không gửi dữ liệu ra ngoài).",
     "showManualCmd": "Hoặc xem lệnh cài thủ công qua Terminal",
@@ -3418,7 +3450,9 @@
     "profileKeyOptionalPlaceholder": "Mã hồ sơ (tuỳ chọn, tự tạo nếu để trống)",
     "oauthWaitingHint": "Đang chờ xác nhận tài khoản trên trình duyệt — hệ thống sẽ tự động kết nối ngay khi bạn chọn xong.",
     "reopenBrowserBtn": "Mở lại trình duyệt",
-    "launchingOAuthHint": "Đang tạo hồ sơ tách biệt và mở trình duyệt đăng nhập..."
+    "launchingOAuthHint": "Đang tạo hồ sơ tách biệt và mở trình duyệt đăng nhập...",
+    "statusMismatch": "Lệch tài khoản",
+    "mismatchStatusBadge": "Lệch phiên"
   },
   "decision": {
     "groupTitle": "3. Bộ trọng tài AI (Decision Engine)",
@@ -3645,7 +3679,21 @@
     "guideFinopsReductionTip": "Nếu tỷ lệ thấp, kiểm tra tab Nguyên nhân mất Cache để tránh làm vỡ bộ nhớ đệm.",
     "guideDefaultWhat": "Chỉ số đo lường hiệu suất hoạt động của hệ thống AI cục bộ.",
     "guideDefaultGood": "Ổn định và không tăng đột biến lỗi.",
-    "guideDefaultTip": "Nhấn Làm mới để cập nhật số liệu mới nhất."
+    "guideDefaultTip": "Nhấn Làm mới để cập nhật số liệu mới nhất.",
+    "modelBreakdownTitle": "Phân rã Token theo Provider / Model",
+    "colModelProvider": "Nhà cung cấp / Mô hình",
+    "colTurns": "Lượt",
+    "colTokensIn": "Đầu vào",
+    "colTokensOut": "Đầu ra",
+    "colTokensCached": "Bộ đệm KV",
+    "colTotalTokens": "Tổng",
+    "colTotalExCache": "Trừ Cache",
+    "colSource": "Nguồn",
+    "decisionSummaryTitle": "Decision-1 & Điều tuyến",
+    "decisionCallsUnit": "lượt gọi",
+    "totalTokensLabel": "Tổng Token đã dùng",
+    "totalTokensExCacheLabel": "Tổng Token (trừ KV Cache)",
+    "estimatedCliTokensLabel": "Token CLI ước lượng (chưa tính phí)"
   },
   "learnPropose": {
     "saveAsLessonBtn": "Lưu thành bài học",
@@ -4643,7 +4691,7 @@
     "pinSuccessToast": "Đã ghim {{name}} vào Kho tham chiếu dự án",
     "closeShowcaseBtn": "Đóng xem trước",
     "agentRecommendedBadge": "Agent gợi ý",
-    "openLibraryCta": "Khám phá Thư viện 134 Design System",
+    "openLibraryCta": "Khám phá Thư viện 376 Design System",
     "uiKitHeading": "Thư viện thành phần trực quan · Bấm để ghim hoặc gửi Agent",
     "colorRolesHeading": "Vai trò màu sắc & độ tương phản",
     "typeScaleHeading": "Hệ thống kiểu chữ & kích thước",
@@ -4653,7 +4701,11 @@
     "demoSearchPlaceholder": "Tìm thành phần hoặc luồng...",
     "demoActiveStatus": "Hoạt động",
     "typeGlyphSample": "Aă",
-    "spacingRadiusHeading": "Bo góc, Khoảng cách & Responsive"
+    "spacingRadiusHeading": "Bo góc, Khoảng cách & Responsive",
+    "platAll": "Mọi nền tảng",
+    "platWeb": "Web",
+    "platMobile": "Di động",
+    "platCross": "Web + Di động"
   },
   "account": {
     "firstRunTitle": "Đăng nhập không gian làm việc",
@@ -4701,7 +4753,10 @@
     "saveProfileBtn": "Lưu hồ sơ",
     "deleteLocalProfileBtn": "Xóa hồ sơ cục bộ",
     "cloudBoundaryTitle": "Khi nào mới cần đăng nhập Cloud?",
-    "cloudBoundaryDesc": "Khi dùng BYOS CLI hoặc API Key cục bộ, Cowok Design chạy hoàn toàn trên máy mà không cần tài khoản Cloud. Đăng nhập Cloud (OIDC) chỉ kích hoạt nếu bạn bật đồng bộ đa máy, Hosted Credits hoặc nhóm Team."
+    "cloudBoundaryDesc": "Khi dùng BYOS CLI hoặc API Key cục bộ, Cowok Design chạy hoàn toàn trên máy mà không cần tài khoản Cloud. Đăng nhập Cloud (OIDC) chỉ kích hoạt nếu bạn bật đồng bộ đa máy, Hosted Credits hoặc nhóm Team.",
+    "detectLocalBtn": "Tự nhận diện từ máy",
+    "detectedLocalNotice": "Đã tự động nhận diện tài khoản trên máy.",
+    "detectLocalEmptyNotice": "Không tìm thấy thông tin người dùng trên máy. Bạn có thể nhập thủ công."
   },
   "overview": {
     "toggleBtn": "Tổng quan phiên & Đặc tả",
@@ -4735,6 +4790,12 @@
     "backToList": "Danh sách",
     "savedSuccess": "Đã lưu",
     "loadingFeContract": "Đang tải hợp đồng dữ liệu FE...",
-    "feContractLoadError": "Không thể tải hợp đồng dữ liệu FE."
+    "feContractLoadError": "Không thể tải hợp đồng dữ liệu FE.",
+    "sessionArtifactsGroup": "Tài liệu & HTML tạo trong phiên",
+    "saveArtifactBtn": "Lưu vào dự án",
+    "savedArtifactBadge": "Đã lưu",
+    "artifactPreviewTab": "Xem trước",
+    "artifactSourceTab": "Mã nguồn",
+    "saveArtifactFailed": "Không thể lưu tệp"
   }
 }

@@ -6,7 +6,7 @@ import { LlmProviderLogo } from "../../../components/ui/LlmProviderLogo";
 import { useTranslation } from "../../../hooks/useTranslation";
 import type { BotFleetProvidersStatusData } from "../../../lib/validations/bot-fleet";
 import type { ByosAccountDto, ByosFlagshipProviderId } from "../../../lib/validations/decision";
-import type { CliDiagnosticItem } from "../../../lib/validations/workbench-settings";
+import type { CliDiagnosticItem, ProviderUsageDto } from "../../../lib/validations/workbench-settings";
 import {
   ByosFlagshipProviderCard,
   FLAGSHIP_BYOS_PROVIDERS,
@@ -27,6 +27,7 @@ export interface SettingsDetectedProvidersPanelProps {
   onRecheckAll: () => void;
   onProbeTool: (cliId: string) => void;
   botFleetStatus?: BotFleetProvidersStatusData | null;
+  usageProviders?: ProviderUsageDto[];
   byosAccounts?: ByosAccountDto[];
   byosSetupNotice?: string | null;
   onSwitchByosAccount?: (providerId: ByosAccountDto["providerId"], accountId: string) => void | Promise<void>;
@@ -163,13 +164,26 @@ function useUnifiedFlagshipState(allTools: CliDiagnosticItem[], byosAccounts: By
 function resolveFlagshipCardsRow(
   toolByFlagshipId: Map<ByosFlagshipProviderId, CliDiagnosticItem>,
   accountsByFlagshipId: Map<ByosFlagshipProviderId, ByosAccountDto[]>,
+  usageByFlagshipId: Map<ByosFlagshipProviderId, ProviderUsageDto>,
   activeManageId: ByosFlagshipProviderId | null,
   onSelect: (id: ByosFlagshipProviderId) => void
 ) {
   return FLAGSHIP_BYOS_PROVIDERS.map((meta) => {
     const tool = toolByFlagshipId.get(meta.id);
     const accs = accountsByFlagshipId.get(meta.id) ?? [];
-    return <ByosFlagshipProviderCard key={meta.id} meta={meta} selected={activeManageId === meta.id} unifiedState={resolveFlagshipUnifiedState(tool, accs).state} accounts={accs} detectedLabel={tool?.accountLabel} onSelect={() => onSelect(meta.id)} />;
+    const usage = usageByFlagshipId.get(meta.id);
+    return (
+      <ByosFlagshipProviderCard
+        key={meta.id}
+        meta={meta}
+        selected={activeManageId === meta.id}
+        unifiedState={resolveFlagshipUnifiedState(tool, accs).state}
+        accounts={accs}
+        detectedLabel={tool?.accountLabel}
+        usageProvider={usage}
+        onSelect={() => onSelect(meta.id)}
+      />
+    );
   });
 }
 
@@ -191,6 +205,14 @@ export const SettingsDetectedProvidersPanel: React.FC<SettingsDetectedProvidersP
   const [drawerProviderId, setDrawerProviderId] = useState<ByosFlagshipProviderId | null>(null);
   const allTools = useMemo(() => [...p.readyTools, ...p.setupTools, ...p.moreTools], [p.readyTools, p.setupTools, p.moreTools]);
   const { toolByFlagshipId, accountsByFlagshipId, multiAccountProviderId } = useUnifiedFlagshipState(allTools, p.byosAccounts);
+  const usageByFlagshipId = useMemo(() => {
+    const map = new Map<ByosFlagshipProviderId, ProviderUsageDto>();
+    for (const usage of p.usageProviders ?? []) {
+      const pid = normalizeFlagshipAccountPid(usage.id);
+      if (pid && !map.has(pid)) map.set(pid, usage);
+    }
+    return map;
+  }, [p.usageProviders]);
 
   const activeManageId = selectedId ?? multiAccountProviderId;
   const activeManageMeta = activeManageId ? FLAGSHIP_BYOS_PROVIDERS.find((m) => m.id === activeManageId) ?? null : null;
@@ -204,7 +226,7 @@ export const SettingsDetectedProvidersPanel: React.FC<SettingsDetectedProvidersP
       <DetectedPanelHeader loading={p.loading} onRecheckAll={p.onRecheckAll} onOpenAddDrawer={openDrawerForDefault} />
       <div data-testid="byos-manual-account-switcher" data-switch-policy="manual_only" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
         <div data-testid="byos-unified-bento-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "7px" }}>
-          {resolveFlagshipCardsRow(toolByFlagshipId, accountsByFlagshipId, activeManageId, (id) => setSelectedId((cur) => (cur === id ? null : id)))}
+          {resolveFlagshipCardsRow(toolByFlagshipId, accountsByFlagshipId, usageByFlagshipId, activeManageId, (id) => setSelectedId((cur) => (cur === id ? null : id)))}
         </div>
         {activeManageMeta && (() => {
           const activeTool = toolByFlagshipId.get(activeManageMeta.id);
@@ -215,6 +237,7 @@ export const SettingsDetectedProvidersPanel: React.FC<SettingsDetectedProvidersP
               meta={activeManageMeta}
               unifiedState={resolveFlagshipUnifiedState(activeTool, accountsByFlagshipId.get(activeManageMeta.id) ?? []).state}
               detectedTool={activeTool}
+              usageProvider={usageByFlagshipId.get(activeManageMeta.id)}
               accounts={accountsByFlagshipId.get(activeManageMeta.id) ?? []}
               isProviderEnabled={isEnabled}
               onToggleProviderEnabled={activeTool ? () => p.onToggleConnect(activeTool) : undefined}

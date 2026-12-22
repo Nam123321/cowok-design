@@ -1,6 +1,6 @@
 // @story 04.1, 07.1, 10.3, 13.1
 // @implements PA-3 2-Tier Scope Separation — Tab-Local Contextual Stage Toolbar
-import React, { useEffect, useRef, useState } from "react";
+import React from "react";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { SsotToolbarStrip } from "../../../features/ssot-registry";
 import { DEFAULT_TABS } from "../../../features/flow/components/companion-canvas-data";
@@ -22,14 +22,9 @@ export interface ContextualStageToolbarProps {
 }
 
 const ICON_SIZE_SM = 11;
-const ICON_SIZE_MD = 12;
 const ICON_STROKE = 1.85;
 const FONT_WEIGHT_MEDIUM = 500;
 const FONT_WEIGHT_SEMIBOLD = 600;
-const POPOVER_OFFSET_PX = 6;
-const POPOVER_MARGIN_PX = 8;
-const POPOVER_Z_INDEX = 90;
-const INLINE_MENU_MIN_WIDTH_PX = 188;
 
 export function resolveStageTabKind(
   activeTabId: string,
@@ -245,98 +240,6 @@ const TournamentLauncherButton: React.FC<{
   );
 };
 
-const StageMoreToolsMenu: React.FC<{
-  onOpenCertification?: () => void;
-}> = ({ onOpenCertification }) => {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const [coords, setCoords] = useState({ top: 42, right: 16 });
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open || typeof window === "undefined") return;
-    const onPointerDown = (ev: MouseEvent) => {
-      const target = ev.target as Node | null;
-      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
-      setOpen(false);
-    };
-    const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
-
-  const label = t("workbench.moreStageTools", "Thêm công cụ");
-  if (!onOpenCertification) return null;
-  const handleToggle = () => {
-    if (!open && triggerRef.current && typeof window !== "undefined") {
-      const rect = triggerRef.current.getBoundingClientRect();
-      setCoords({
-        top: Math.round(rect.bottom + POPOVER_OFFSET_PX),
-        right: Math.max(POPOVER_MARGIN_PX, Math.round(window.innerWidth - rect.right)),
-      });
-    }
-    setOpen((prev) => !prev);
-  };
-
-  return (
-    <>
-      <button
-        ref={triggerRef}
-        type="button"
-        data-testid="nav-stage-more-btn"
-        aria-label={label}
-        title={label}
-        aria-expanded={open}
-        onClick={handleToggle}
-        style={{
-          ...ACTION_BTN_STYLE,
-          padding: "0 7px",
-          borderColor: open ? "var(--action-primary)" : "var(--border-subtle)",
-          backgroundColor: open ? "var(--bg-selected)" : "var(--bg-workspace)",
-          color: open ? "var(--action-primary)" : "var(--text-secondary)",
-        }}
-      >
-        <BrandIcon name="more-horizontal" size={ICON_SIZE_MD} strokeWidth={ICON_STROKE} color="currentColor" />
-      </button>
-      {open && (
-        <div
-          ref={menuRef}
-          role="menu"
-          data-testid="nav-stage-more-menu"
-          style={{
-            position: "fixed",
-            top: `${coords.top}px`,
-            right: `${coords.right}px`,
-            zIndex: POPOVER_Z_INDEX,
-            minWidth: `${INLINE_MENU_MIN_WIDTH_PX}px`,
-            padding: "4px",
-            borderRadius: "var(--radius-sm)",
-            border: "1px solid var(--border-default)",
-            backgroundColor: "var(--bg-surface)",
-            boxShadow: "var(--shadow-md)",
-            display: "flex",
-            flexDirection: "column",
-            gap: "4px",
-          }}
-        >
-          <CertificationLauncherButton
-            fullWidth
-            label={t("evalCertification.navButton", "Chứng nhận Phát hành")}
-            onClick={() => { setOpen(false); onOpenCertification(); }}
-          />
-        </div>
-      )}
-    </>
-  );
-};
-
 const INLINE_TOOLBAR_ROOT_STYLE: React.CSSProperties = {
   display: "inline-flex",
   alignItems: "center",
@@ -409,10 +312,10 @@ export const ContextualStageToolbar: React.FC<ContextualStageToolbarProps> = ({
       <StageToolbarFrame
         tabKind={tabKind}
         variant={variant}
-        leftSlot={<StageContextBadge iconName="code" label={t("workbench.stageContextCode", "Ngữ cảnh Mã nguồn · TSX")} />}
+        leftSlot={null}
         rightSlot={
           <>
-            {onOpenVisualQc && <VisualQcTriggerButton label={t("visualQc.checkTokenButton", "Kiểm tra Token (QC)")} onClick={onOpenVisualQc} />}
+            {onOpenVisualQc && <VisualQcTriggerButton label={t("visualQc.navReadinessPill", "Visual QC")} onClick={onOpenVisualQc} />}
             {certBtn}
           </>
         }
@@ -427,9 +330,9 @@ export const ContextualStageToolbar: React.FC<ContextualStageToolbarProps> = ({
       leftSlot={variant === "inline" ? null : <SsotToolbarStrip projectId={projectId} />}
       rightSlot={
         <>
-          {onOpenVisualQc && <VisualQcTriggerButton label={t("visualQc.navReadinessPill", "Kiểm định QC")} onClick={onOpenVisualQc} />}
+          {onOpenVisualQc && <VisualQcTriggerButton label={t("visualQc.navReadinessPill", "Visual QC")} onClick={onOpenVisualQc} />}
           {variant === "inline" ? (
-            <StageMoreToolsMenu onOpenCertification={onOpenCertification} />
+            certBtn
           ) : (
             <>
               {onOpenTournament && <TournamentLauncherButton label={t("tournament.navButton", "Đấu trường Thiết kế")} activeRunCount={activeTournamentRunCount} onClick={onOpenTournament} />}

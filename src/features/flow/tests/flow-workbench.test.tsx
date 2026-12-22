@@ -724,8 +724,9 @@ describe("Flow Workbench Core Test Suite (Story 04.1)", () => {
       const { rerender } = render(
         <AgentChatPanel activeSessionId="sess-a" isShortened={false} onToggleShorten={() => {}} width={340} />
       );
-      const inputA = screen.getByRole("textbox");
-      fireEvent.change(inputA, { target: { value: "Prompt only for session A" } });
+      const inputA = screen.getByRole("textbox") as HTMLDivElement;
+      inputA.textContent = "Prompt only for session A";
+      fireEvent.input(inputA);
       fireEvent.keyDown(inputA, { key: "Enter", code: "Enter" });
       expect(screen.getByText("Prompt only for session A")).toBeTruthy();
 

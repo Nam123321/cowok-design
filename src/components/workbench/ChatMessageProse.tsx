@@ -1,6 +1,11 @@
 import React, { useState } from "react";
 import { BrandIcon } from "@/components/ui/BrandIcon";
 import { useTranslation } from "@/hooks/useTranslation";
+import {
+  dispatchOpenCanvasFileTab,
+  resolveCanvasTabParamsForFile,
+} from "@/features/flow/utils/open-canvas-file";
+import { isSafeExternalUrl, openExternalUrlSafely, shortenUrlLabel, trimTrailingUrlPunctuation } from "./url-chip-utils";
 
 interface ProseSegment {
   kind: "prose" | "code" | "tech-section" | "tool-sync";
@@ -197,7 +202,7 @@ function buildNodeLookup(
 }
 
 function renderInlineFormatting(text: string, opts?: InlineFormattingOpts): React.ReactNode[] {
-  const tokenRe = /(\*\*(?:[^*`]|`[^`]*`)+\*\*|`[^`]+`|\*(?:[^*\n`]|`[^`]*`)+\*)/g;
+  const tokenRe = /(\*\*(?:[^*`]|`[^`]*`)+\*\*|`[^`]+`|\*(?:[^*\n`]|`[^`]*`)+\*|https?:\/\/[^\s<>"'`)\]]+)/gi;
   const nodes: React.ReactNode[] = [];
   let last = 0;
   let m: RegExpExecArray | null;
@@ -276,6 +281,50 @@ function renderInlineFormatting(text: string, opts?: InlineFormattingOpts): Reac
             {inner}
           </code>
         );
+      }
+    } else if (/^https?:\/\//i.test(tok)) {
+      const { url, trailing } = trimTrailingUrlPunctuation(tok);
+      if (isSafeExternalUrl(url)) {
+        nodes.push(
+          <button
+            key={`lnk-${idx++}`}
+            type="button"
+            title={url}
+            aria-label={url}
+            onClick={(e) => {
+              e.stopPropagation();
+              openExternalUrlSafely(url);
+            }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "4px",
+              maxWidth: "230px",
+              padding: "0 7px",
+              margin: "0 2px",
+              borderRadius: "var(--radius-pill)",
+              border: "1px dashed var(--action-link)",
+              backgroundColor: "var(--bg-surface)",
+              color: "var(--action-link)",
+              fontSize: "11.5px",
+              fontWeight: 600,
+              lineHeight: 1.45,
+              cursor: "pointer",
+              verticalAlign: "baseline",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            <BrandIcon name="link" size={10} color="currentColor" style={{ flexShrink: 0 }} />
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {shortenUrlLabel(url)}
+            </span>
+          </button>
+        );
+        if (trailing) nodes.push(trailing);
+      } else {
+        nodes.push(tok);
       }
     } else if (tok.startsWith("*") && tok.endsWith("*")) {
       const innerEm = tok.slice(1, -1);
@@ -578,6 +627,36 @@ const CollapsibleTechDrawer: React.FC<{
     }).catch(() => {});
   };
 
+  const isHtmlSegment =
+    segment.kind === "code" &&
+    (segment.lang === "html" ||
+      segment.lang === "htm" ||
+      /^\s*(?:<!doctype\s+html|<html\b)/i.test(segment.body));
+
+  const handleOpenHtmlInCanvas = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(segment.body);
+    const rawTitle = (titleMatch?.[1] ?? `html-prototype-${idx + 1}`)
+      .replace(/&amp;/gi, "&")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'")
+      .replace(/\s+/g, " ")
+      .trim();
+    const slug = rawTitle
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48)
+      .replace(/-+$/g, "");
+    const fileName = `${slug || `html-prototype-${idx + 1}`}.html`;
+    const params = resolveCanvasTabParamsForFile(fileName, segment.body);
+    dispatchOpenCanvasFileTab(params);
+  };
+
   return (
     <div
       data-testid="chat-tech-details-card"
@@ -589,42 +668,80 @@ const CollapsibleTechDrawer: React.FC<{
         overflow: "hidden",
       }}
     >
-      <button
-        type="button"
-        data-testid="chat-tech-details-toggle"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((v) => !v)}
+      <div
         style={{
           width: "100%",
-          padding: "7px 10px",
-          border: "none",
-          background: "transparent",
+          padding: "5px 8px",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: "8px",
-          cursor: "pointer",
-          color: "var(--text-secondary)",
-          fontSize: "11.5px",
-          fontWeight: 500,
-          textAlign: "left",
+          gap: "6px",
         }}
       >
-        <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
-          <BrandIcon name="code" size={12} color="var(--action-primary)" />
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-primary)" }}>
-            {resolvedTitle}
+        <button
+          type="button"
+          data-testid="chat-tech-details-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            padding: "2px 2px",
+            border: "none",
+            background: "transparent",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "8px",
+            cursor: "pointer",
+            color: "var(--text-secondary)",
+            fontSize: "11.5px",
+            fontWeight: 500,
+            textAlign: "left",
+          }}
+        >
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+            <BrandIcon name="code" size={12} color="var(--action-primary)" />
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-primary)" }}>
+              {resolvedTitle}
+            </span>
           </span>
-        </span>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexShrink: 0, fontSize: "11px", color: "var(--action-primary)" }}>
-          <span>{actionLabel}</span>
-          <BrandIcon
-            name={expanded ? "chevron-down" : "chevron-right"}
-            size={10}
-            color="currentColor"
-          />
-        </span>
-      </button>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexShrink: 0, fontSize: "11px", color: "var(--action-primary)" }}>
+            <span>{actionLabel}</span>
+            <BrandIcon
+              name={expanded ? "chevron-down" : "chevron-right"}
+              size={10}
+              color="currentColor"
+            />
+          </span>
+        </button>
+        {isHtmlSegment && (
+          <button
+            type="button"
+            data-testid={`chat-html-open-canvas-${idx}`}
+            title={t("overview.openInCanvasTooltip", "Mở xem trên Canvas")}
+            onClick={handleOpenHtmlInCanvas}
+            style={{
+              height: "22px",
+              padding: "0 8px",
+              borderRadius: "var(--radius-xs)",
+              border: "1px solid var(--action-primary)",
+              backgroundColor: "var(--bg-selected)",
+              color: "var(--action-primary)",
+              fontSize: "10.5px",
+              fontWeight: 600,
+              cursor: "pointer",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "4px",
+              flexShrink: 0,
+            }}
+          >
+            <BrandIcon name="external-link" size={10} color="currentColor" />
+            <span>{t("overview.artifactPreviewTab", "Xem trước")}</span>
+          </button>
+        )}
+      </div>
       {expanded && (
         <div
           data-testid={`chat-tech-details-body-${idx}`}

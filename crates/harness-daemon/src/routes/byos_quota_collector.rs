@@ -53,6 +53,7 @@ pub struct AgyQuotaCollectionResult {
     pub note: Option<String>,
     pub cache_age_seconds: u64,
     pub ttl_seconds: u64,
+    pub authenticated_email: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -233,6 +234,162 @@ fn resolve_agy_cli_version_key(agy_bin: &Path) -> String {
     }
 }
 
+struct TempLogGuard {
+    path: PathBuf,
+}
+
+impl TempLogGuard {
+    fn create() -> Option<Self> {
+        let path =
+            std::env::temp_dir().join(format!("cowok-agy-usage-{}.log", uuid::Uuid::new_v4()));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        opts.open(&path).ok()?;
+        Some(Self { path })
+    }
+}
+
+impl Drop for TempLogGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// Reads ONLY the non-secret `id_token_email` metadata field from `antigravity-oauth-token`.
+pub(crate) fn extract_agy_token_email_at(token_path: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(token_path).ok()?;
+    let json: Value = serde_json::from_str(&raw).ok()?;
+    let email = json.get("id_token_email").and_then(Value::as_str)?.trim();
+    (email.contains('@') && email.len() <= 160 && !email.chars().any(char::is_whitespace))
+        .then(|| email.to_ascii_lowercase())
+}
+
+fn normalize_email_candidate(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    (trimmed.contains('@') && trimmed.len() <= 160 && !trimmed.chars().any(char::is_whitespace))
+        .then(|| trimmed.to_ascii_lowercase())
+}
+
+/// Extracts `(authenticated_email, effective_auth_source)` from an isolated `agy --log-file` output.
+pub(crate) fn parse_agy_auth_identity_from_log(log_text: &str) -> (Option<String>, Option<String>) {
+    let mut email: Option<String> = None;
+    let mut source: Option<String> = None;
+    for line in log_text.lines() {
+        if let Some(pos) = line.find("applyAuthResult: email=") {
+            let rest = &line[pos + "applyAuthResult: email=".len()..];
+            let candidate = rest.split([',', ' ', '\t']).next();
+            if let Some(parsed) = normalize_email_candidate(candidate) {
+                email = Some(parsed);
+            }
+        } else if email.is_none() {
+            if let Some(pos) = line.find("OAuth: authenticated successfully as ") {
+                let rest = &line[pos + "OAuth: authenticated successfully as ".len()..];
+                let candidate = rest.split_whitespace().next();
+                email = normalize_email_candidate(candidate);
+            }
+        }
+        if let Some(pos) = line.find("ChainedAuth: authenticated via ") {
+            if let Some(eff_pos) = line[pos..].find("(effective: ") {
+                let rest = &line[pos + eff_pos + "(effective: ".len()..];
+                let eff = rest.split(')').next().map(str::trim).unwrap_or("");
+                if !eff.is_empty() && eff.len() <= 32 {
+                    source = Some(eff.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    (email, source)
+}
+
+/// Runs a zero-token `agy --no-server --output-format json -p=/usage` probe with a
+/// private `0o600` temp log (auto-deleted on drop) to read the live authenticated email
+/// and effective auth source (e.g. `keyring` on macOS Keychain).
+pub(crate) fn probe_agy_live_auth_identity(
+    agy_bin: &Path,
+    target_home: &Path,
+) -> (Option<String>, Option<String>) {
+    let log_guard = TempLogGuard::create();
+    let Some(ref lg) = log_guard else {
+        return (None, None);
+    };
+    let real_home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| target_home.to_path_buf());
+    let enriched_path = build_enriched_path(&real_home);
+    let mut cmd = std::process::Command::new(agy_bin);
+    cmd.args(["--no-server", "--log-file"])
+        .arg(&lg.path)
+        .args(["--output-format", "json", "-p=/usage"])
+        .env_clear()
+        .env("PATH", &enriched_path)
+        .env("HOME", target_home.as_os_str());
+    for var in ["USER", "LOGNAME", "TERM", "LANG", "TMPDIR", "SHELL"] {
+        if let Ok(v) = std::env::var(var) {
+            cmd.env(var, v);
+        }
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let Ok(mut child) = cmd.spawn() else {
+        return (None, None);
+    };
+    let deadline = Instant::now() + Duration::from_secs(12);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(120));
+            }
+            _ => {
+                kill_child_process_group(&mut child);
+                break;
+            }
+        }
+    }
+    let log_text = std::fs::read_to_string(&lg.path).unwrap_or_default();
+    parse_agy_auth_identity_from_log(&log_text)
+}
+
+fn identity_mismatch_result(
+    profile_key: &str,
+    switch_epoch: u64,
+    expected_email: &str,
+    actual_email: &str,
+    auth_source: Option<&str>,
+) -> AgyQuotaCollectionResult {
+    let src_hint = match auth_source {
+        Some("keyring") => "qua macOS Keychain (thường do Antigravity 2.0 ghi đè phiên chung)",
+        Some(other) => other,
+        None => "bằng phiên khác",
+    };
+    AgyQuotaCollectionResult {
+        quota_status: "UNAVAILABLE".to_string(),
+        quota_source: "agy_identity_mismatch".to_string(),
+        profile_key: profile_key.to_string(),
+        switch_epoch,
+        five_hour: None,
+        weekly: None,
+        quota_groups: Vec::new(),
+        note: Some(format!(
+            "IDENTITY_MISMATCH: agy CLI xác thực {src_hint} bằng {actual_email}, khác với tài khoản profile {expected_email}. Đã chặn hiển thị quota sai tài khoản."
+        )),
+        cache_age_seconds: 0,
+        ttl_seconds: AGY_QUOTA_TTL_SECS,
+        authenticated_email: Some(actual_email.to_string()),
+    }
+}
+
 fn upsert_agy_cache_entry(
     cache: &mut HashMap<TenantProfileKey, CachedAgyEntry>,
     cache_key: TenantProfileKey,
@@ -240,7 +397,7 @@ fn upsert_agy_cache_entry(
     captured_epoch: u64,
     now: Instant,
 ) {
-    if res.quota_status == "LIVE" {
+    if res.quota_status == "LIVE" || res.quota_source == "agy_identity_mismatch" {
         cache.insert(
             cache_key,
             CachedAgyEntry {
@@ -453,6 +610,7 @@ fn unavailable_result(
         note: Some(note.to_string()),
         cache_age_seconds: 0,
         ttl_seconds: AGY_QUOTA_TTL_SECS,
+        authenticated_email: None,
     }
 }
 
@@ -502,6 +660,7 @@ fn execute_agy_usage_blocking(
     tenant_id: &str,
     profile_key: &str,
     switch_epoch: u64,
+    expected_account_label: Option<&str>,
 ) -> AgyQuotaCollectionResult {
     let Some(agy_bin) = resolve_cli_binary_path_pub("agy") else {
         return unavailable_result(profile_key, switch_epoch, "Chưa cài đặt agy CLI trên máy.");
@@ -544,7 +703,17 @@ fn execute_agy_usage_blocking(
         real_home
     };
 
+    let token_email = extract_agy_token_email_at(
+        &target_home.join(".gemini/antigravity-cli/antigravity-oauth-token"),
+    );
+    let expected_email = normalize_email_candidate(expected_account_label).or(token_email);
+    let log_guard = TempLogGuard::create();
+
     let mut cmd = std::process::Command::new(&agy_bin);
+    cmd.arg("--no-server");
+    if let Some(ref lg) = log_guard {
+        cmd.arg("--log-file").arg(&lg.path);
+    }
     cmd.args(["--output-format", "json", "-p=/usage"])
         .env_clear()
         .env("PATH", &enriched_path);
@@ -630,8 +799,25 @@ fn execute_agy_usage_blocking(
         .lock()
         .map(|b| String::from_utf8_lossy(&b).to_string())
         .unwrap_or_default();
+    let (actual_email, auth_source) = log_guard
+        .as_ref()
+        .and_then(|lg| std::fs::read_to_string(&lg.path).ok())
+        .map(|txt| parse_agy_auth_identity_from_log(&txt))
+        .unwrap_or((None, None));
+    drop(log_guard);
     if !exit_ok && stdout_str.trim().is_empty() {
         return unavailable_result(profile_key, switch_epoch, "CLI_EXEC_FAILED");
+    }
+    if let (Some(ref exp), Some(act)) = (expected_email, actual_email.as_ref()) {
+        if !exp.eq_ignore_ascii_case(act) {
+            return identity_mismatch_result(
+                profile_key,
+                switch_epoch,
+                exp,
+                act,
+                auth_source.as_deref(),
+            );
+        }
     }
 
     let now_ms = Utc::now().timestamp_millis();
@@ -651,6 +837,7 @@ fn execute_agy_usage_blocking(
             note: Some("Đồng bộ trực tiếp qua agy -p=/usage (0 token)".to_string()),
             cache_age_seconds: 0,
             ttl_seconds: AGY_QUOTA_TTL_SECS,
+            authenticated_email: actual_email,
         },
         AgyParseOutcome::UnsupportedCliVersion => {
             trip_agy_version(cli_version_key, Instant::now());
@@ -667,6 +854,7 @@ fn spawn_or_join_agy_refresh(
     profile_key: &str,
     captured_epoch: u64,
     epoch_counter: Option<Arc<std::sync::atomic::AtomicU64>>,
+    expected_account_label: Option<String>,
 ) -> watch::Receiver<Option<AgyQuotaCollectionResult>> {
     let flight_key: TenantFlightKey = (
         tenant_id.to_string(),
@@ -687,7 +875,12 @@ fn spawn_or_join_agy_refresh(
         let tid_blocking = tid_owned.clone();
         let pk_blocking = pkey_owned.clone();
         let res = tokio::task::spawn_blocking(move || {
-            execute_agy_usage_blocking(&tid_blocking, &pk_blocking, captured_epoch)
+            execute_agy_usage_blocking(
+                &tid_blocking,
+                &pk_blocking,
+                captured_epoch,
+                expected_account_label.as_deref(),
+            )
         })
         .await
         .unwrap_or_else(|_| unavailable_result(&pkey_owned, captured_epoch, "COLLECT_JOIN_ERR"));
@@ -724,18 +917,21 @@ pub async fn get_agy_quota_cached_or_trigger(
     captured_epoch: u64,
     epoch_counter: Option<Arc<std::sync::atomic::AtomicU64>>,
     force_refresh: bool,
+    expected_account_label: Option<&str>,
 ) -> AgyQuotaCollectionResult {
     let real_home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/tmp"));
-    let passive_authed = if profile_key == "default" {
-        check_passive_auth_in_home("agy", &real_home, true)
+    let target_home_opt = if profile_key == "default" {
+        Some(real_home.clone())
     } else {
         resolve_provider_profile_dir_for_tenant(&real_home, tenant_id, "agy", profile_key)
             .ok()
             .flatten()
-            .is_some_and(|d| d.is_dir() && check_passive_auth_in_home("agy", &d, false))
     };
+    let passive_authed = target_home_opt.as_ref().is_some_and(|d| {
+        d.is_dir() && check_passive_auth_in_home("agy", d, profile_key == "default")
+    });
     if !passive_authed {
         return unavailable_result(
             profile_key,
@@ -743,6 +939,11 @@ pub async fn get_agy_quota_cached_or_trigger(
             "AUTH_REQUIRED: Hồ sơ Google Antigravity này chưa đăng nhập.",
         );
     }
+    let expected_email = normalize_email_candidate(expected_account_label).or_else(|| {
+        target_home_opt.as_ref().and_then(|d| {
+            extract_agy_token_email_at(&d.join(".gemini/antigravity-cli/antigravity-oauth-token"))
+        })
+    });
 
     let cache_key: TenantProfileKey = (tenant_id.to_string(), profile_key.to_string());
     let now = Instant::now();
@@ -752,8 +953,16 @@ pub async fn get_agy_quota_cached_or_trigger(
             .filter(|e| e.switch_epoch == captured_epoch)
         {
             let age = now.duration_since(entry.cached_at).as_secs();
-            let ttl_valid = !force_refresh && age < AGY_QUOTA_TTL_SECS;
+            let cache_identity_matches = match (
+                expected_email.as_deref(),
+                entry.result.authenticated_email.as_deref(),
+            ) {
+                (Some(exp), Some(act)) => exp.eq_ignore_ascii_case(act),
+                _ => true,
+            };
+            let ttl_valid = !force_refresh && age < AGY_QUOTA_TTL_SECS && cache_identity_matches;
             let fresh_debounced = force_refresh
+                && cache_identity_matches
                 && last_fresh_map()
                     .lock()
                     .ok()
@@ -773,7 +982,13 @@ pub async fn get_agy_quota_cached_or_trigger(
         }
     }
 
-    let mut rx = spawn_or_join_agy_refresh(tenant_id, profile_key, captured_epoch, epoch_counter);
+    let mut rx = spawn_or_join_agy_refresh(
+        tenant_id,
+        profile_key,
+        captured_epoch,
+        epoch_counter,
+        expected_email.clone(),
+    );
     if !force_refresh {
         return AgyQuotaCollectionResult {
             quota_status: "LOADING".to_string(),
@@ -786,6 +1001,7 @@ pub async fn get_agy_quota_cached_or_trigger(
             note: Some("Đang đồng bộ hạn mức trực tiếp từ agy...".to_string()),
             cache_age_seconds: 0,
             ttl_seconds: AGY_QUOTA_TTL_SECS,
+            authenticated_email: expected_email,
         };
     }
 
@@ -881,6 +1097,7 @@ mod tests {
             note: Some("tenant-a-live".to_string()),
             cache_age_seconds: 0,
             ttl_seconds: AGY_QUOTA_TTL_SECS,
+            authenticated_email: None,
         };
         upsert_agy_cache_entry(
             &mut cache,
@@ -939,5 +1156,83 @@ mod tests {
         assert!(joined.contains("/opt/homebrew/bin"));
         assert!(joined.contains("/usr/local/bin"));
         assert!(joined.contains("/usr/bin"));
+    }
+
+    #[test]
+    fn extracts_agy_token_email_and_detects_keyring_identity_mismatch() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let tok_path = tmp.path().join("antigravity-oauth-token");
+        std::fs::write(
+            &tok_path,
+            r#"{"token":{"access_token":"redacted"},"id_token_email":"NamTrongNguyen11@gmail.com"}"#,
+        )
+        .expect("write token");
+        assert_eq!(
+            extract_agy_token_email_at(&tok_path).as_deref(),
+            Some("namtrongnguyen11@gmail.com")
+        );
+        // Configured profile DB email must win over a CLI-overwritten token file.
+        let resolved_expected = normalize_email_candidate(Some("namtrongnguyen11@gmail.com"))
+            .or_else(|| extract_agy_token_email_at(&tok_path));
+        assert_eq!(
+            resolved_expected.as_deref(),
+            Some("namtrongnguyen11@gmail.com")
+        );
+
+        let sample_log = concat!(
+            "I1220 14:19:36.886227 483 keyring.go:60] keyringAuth: loaded token, expired=false\n",
+            "I1220 14:19:36.886295 1 auth.go:187] ChainedAuth: authenticated via keyring (effective: keyring)\n",
+            "I1220 14:19:36.886308 1 server_oauth.go:385] applyAuthResult: email=luutrudata1188@gmail.com, authMethod=consumer\n",
+        );
+        let (email, src) = parse_agy_auth_identity_from_log(sample_log);
+        assert_eq!(email.as_deref(), Some("luutrudata1188@gmail.com"));
+        assert_eq!(src.as_deref(), Some("keyring"));
+
+        let mut cache: HashMap<TenantProfileKey, CachedAgyEntry> = HashMap::new();
+        let t0 = Instant::now();
+        let stale_live = AgyQuotaCollectionResult {
+            quota_status: "LIVE".to_string(),
+            quota_source: "agy_cli_usage".to_string(),
+            profile_key: "default".to_string(),
+            switch_epoch: 1,
+            five_hour: None,
+            weekly: None,
+            quota_groups: Vec::new(),
+            note: Some("old".to_string()),
+            cache_age_seconds: 0,
+            ttl_seconds: AGY_QUOTA_TTL_SECS,
+            authenticated_email: Some("namtrongnguyen11@gmail.com".to_string()),
+        };
+        let key = ("local-default".to_string(), "default".to_string());
+        upsert_agy_cache_entry(&mut cache, key.clone(), stale_live, 1, t0);
+        let mismatch = identity_mismatch_result(
+            "default",
+            1,
+            "namtrongnguyen11@gmail.com",
+            "luutrudata1188@gmail.com",
+            src.as_deref(),
+        );
+        upsert_agy_cache_entry(
+            &mut cache,
+            key.clone(),
+            mismatch,
+            1,
+            t0 + Duration::from_secs(5),
+        );
+        let stored = cache.get(&key).expect("mismatch entry");
+        assert_eq!(stored.result.quota_status, "UNAVAILABLE");
+        assert_eq!(stored.result.quota_source, "agy_identity_mismatch");
+        assert!(stored
+            .result
+            .note
+            .as_deref()
+            .unwrap_or("")
+            .contains("luutrudata1188@gmail.com"));
+        assert!(stored
+            .result
+            .note
+            .as_deref()
+            .unwrap_or("")
+            .contains("namtrongnguyen11@gmail.com"));
     }
 }

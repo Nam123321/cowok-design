@@ -8,6 +8,7 @@ import {
   SetDefaultIdeSchema,
 } from "./validations/github-ide-integration";
 import {
+  AccountAutoDetectInputSchema,
   AccountSignInInputSchema,
   AccountSignOutInputSchema,
   AccountUpdateProfileInputSchema,
@@ -191,6 +192,7 @@ const ROUTE_TABLE: RouteEntry[] = [
   proxyRoute("DELETE", /^\/api\/account\/me$/, () => "/api/v1/account/me"),
   proxyRoute("POST", /^\/api\/account\/sign-in$/, () => "/api/v1/account/sign-in", AccountSignInInputSchema),
   proxyRoute("POST", /^\/api\/account\/sign-out$/, () => "/api/v1/account/sign-out", AccountSignOutInputSchema),
+  proxyRoute("POST", /^\/api\/account\/auto-detect$/, () => "/api/v1/account/auto-detect", AccountAutoDetectInputSchema),
   proxyRoute("PUT", /^\/api\/settings\/vault$/, () => "/api/v1/settings/vault", VaultConfigInputSchema),
   proxyRoute("GET", /^\/api\/agent-settings$/, () => "/api/v1/agent-settings"),
   proxyRoute("PUT", /^\/api\/agent-settings$/, () => "/api/v1/agent-settings", UpsertAgentSettingInputSchema),

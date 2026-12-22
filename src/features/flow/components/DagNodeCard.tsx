@@ -5,7 +5,7 @@ import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { useTranslation } from "@/hooks/useTranslation";
 import { WorkbenchNode, NodeSubState } from "../store/flow-workbench-store";
 import type { NodeJobStatus } from "../store/keyed-parallel-coordinator";
-import { DagNodeHeader, DagNodePorts, PortMouseDownArgs } from "./DagNodeHeaderAndPorts";
+import { DagNodeHeader, DagNodePorts, type EdgeHighlightRole, PortMouseDownArgs } from "./DagNodeHeaderAndPorts";
 
 export type { PortMouseDownArgs };
 
@@ -35,19 +35,39 @@ export interface DagNodeCardProps {
   onMeasureNodeSize?: (nodeId: string, width: number, height: number) => void;
   flowTier?: "PRIMARY" | "EDGE_CASE";
   severityBand?: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+  edgeHighlightRole?: EdgeHighlightRole | null;
   executionStatus?: { status: NodeJobStatus; queuePosition?: number };
 }
 
-const getNodeBorder = (isSelected: boolean, isDraft: boolean, flowTier?: "PRIMARY" | "EDGE_CASE"): string => {
-  if (isSelected) return "2px solid var(--action-primary)";
-  if (flowTier === "EDGE_CASE") return "1.5px dashed var(--state-warning)";
-  if (isDraft) return "1.5px dashed var(--action-primary)";
-  return "1px solid var(--border-subtle)";
+const getNodeVisualFrame = (
+  isSelected: boolean,
+  isDraft: boolean,
+  flowTier?: "PRIMARY" | "EDGE_CASE",
+  edgeHighlightRole?: EdgeHighlightRole | null
+): { border: string; boxShadow: string; zIndex: number } => {
+  if (edgeHighlightRole === "source") {
+    return { border: "2.5px solid var(--action-primary)", boxShadow: "0 0 0 4px var(--dag-source-ring), var(--shadow-md)", zIndex: 11 };
+  }
+  if (edgeHighlightRole === "target-edge-case") {
+    return { border: "2.5px dashed var(--state-warning)", boxShadow: "0 0 0 4px var(--dag-edgecase-ring), var(--shadow-md)", zIndex: 11 };
+  }
+  if (edgeHighlightRole === "target-main") {
+    return { border: "2.5px solid var(--state-success)", boxShadow: "0 0 0 4px var(--dag-target-ring), var(--shadow-md)", zIndex: 11 };
+  }
+  if (isSelected) {
+    return { border: "2.5px solid var(--action-primary)", boxShadow: "0 0 0 4px var(--dag-selected-ring), var(--shadow-lg)", zIndex: 12 };
+  }
+  if (flowTier === "EDGE_CASE") {
+    return { border: "1.5px dashed var(--state-warning)", boxShadow: "var(--shadow-sm)", zIndex: IDLE_CARD_Z_INDEX };
+  }
+  if (isDraft) {
+    return { border: "1.5px dashed var(--action-primary)", boxShadow: "var(--shadow-sm)", zIndex: IDLE_CARD_Z_INDEX };
+  }
+  return { border: "1px solid var(--border-subtle)", boxShadow: "var(--shadow-sm)", zIndex: IDLE_CARD_Z_INDEX };
 };
 
 const WARNING_ICON_SIZE = 10;
 const EDGE_CASE_FONT_WEIGHT = 600;
-const SELECTED_CARD_Z_INDEX = 10;
 const IDLE_CARD_Z_INDEX = 2;
 
 const TITLE_INPUT_STYLE: React.CSSProperties = {
@@ -232,26 +252,29 @@ export const DagNodeCard = React.memo(function DagNodeCard(props: DagNodeCardPro
   const startRename = () => { if (!isReadOnly) { setRenameDraft(props.node.title); setIsRenaming(true); } };
   const commitRename = () => { setIsRenaming(false); const trimmed = renameDraft.trim(); if (trimmed && trimmed !== props.node.title) props.onRenameNode?.(props.node.id, trimmed); };
 
+  const visualFrame = getNodeVisualFrame(props.isSelected, isDraft, props.flowTier, props.edgeHighlightRole);
   return (
     <div
       ref={cardRef}
       className="dag-node-card"
       data-testid={`dag-node-${props.node.id}`}
       data-flow-tier={props.flowTier || "PRIMARY"}
+      data-selected={props.isSelected ? "true" : undefined}
+      data-edge-role={props.edgeHighlightRole || undefined}
       data-measured-height={measuredSize.height}
       aria-label={t("flow.nodeCardNamed", "{{label}} · {{title}}", { label: t("flow.nodeCard", "Screen Node Card"), title: props.node.title || props.node.screenKey })}
       onMouseDown={(e) => props.onNodeMouseDown(e, props.node)}
       style={{
         position: "absolute", left: `${props.node.posX}px`, top: `${props.node.posY}px`,
         width: `${props.nodeWidth}px`, minHeight: `${props.nodeHeight}px`,
-        zIndex: props.isSelected ? SELECTED_CARD_Z_INDEX : IDLE_CARD_Z_INDEX,
-        backgroundColor: "var(--bg-surface)", border: getNodeBorder(props.isSelected, isDraft, props.flowTier),
-        borderRadius: "var(--radius-md)", boxShadow: props.isSelected ? "var(--shadow-md)" : "var(--shadow-sm)",
+        zIndex: visualFrame.zIndex,
+        backgroundColor: "var(--bg-surface)", border: visualFrame.border,
+        borderRadius: "var(--radius-md)", boxShadow: visualFrame.boxShadow,
         pointerEvents: "auto", cursor: isReadOnly ? "default" : "move",
         display: "flex", flexDirection: "column", justifyContent: "space-between", boxSizing: "border-box",
       }}
     >
-      <DagNodeHeader node={props.node} isDraft={isDraft} compactMode={props.compactMode} readOnly={isReadOnly} stepIndex={props.stepIndex} flowTier={props.flowTier} onStartRename={startRename} onStartEditNote={() => setIsEditingNote(true)} onCommentOnNode={props.onCommentOnNode} onDuplicateNode={isReadOnly ? undefined : props.onDuplicateNode} onDeleteNode={isReadOnly ? undefined : props.onDeleteNode} executionStatus={props.executionStatus} />
+      <DagNodeHeader node={props.node} isDraft={isDraft} isSelected={props.isSelected} edgeHighlightRole={props.edgeHighlightRole} compactMode={props.compactMode} readOnly={isReadOnly} stepIndex={props.stepIndex} flowTier={props.flowTier} onStartRename={startRename} onStartEditNote={() => setIsEditingNote(true)} onCommentOnNode={props.onCommentOnNode} onDuplicateNode={isReadOnly ? undefined : props.onDuplicateNode} onDeleteNode={isReadOnly ? undefined : props.onDeleteNode} executionStatus={props.executionStatus} />
       <DagNodeBody node={props.node} isOrphan={props.isOrphan} readOnly={isReadOnly} isRenaming={isRenaming} renameDraft={renameDraft} onChangeRenameDraft={setRenameDraft} onCommitRename={commitRename} onCancelRename={() => setIsRenaming(false)} onStartRename={startRename} isEditingNote={isEditingNote} onCloseNoteEditor={() => setIsEditingNote(false)} onUpdateNote={props.onUpdateNote} flowTier={props.flowTier} severityBand={props.severityBand} />
       <DagNodePorts node={props.node} nodeWidth={measuredSize.width} nodeHeight={measuredSize.height} readOnly={isReadOnly} onPortMouseDown={props.onPortMouseDown} />
     </div>

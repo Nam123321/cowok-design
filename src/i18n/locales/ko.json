@@ -267,7 +267,22 @@
     "toolSyncFriendlyLead": "이 프로젝트의 워크스페이스 컨텍스트 확인 및 동기화를 완료했습니다.",
     "stoppedNotice": "요청에 따라 응답을 중지했습니다.",
     "focusNodeInCanvas": "DAG 및 HTML에서 화면 보기",
-    "quoteJumpTitle": "인용한 메시지로 이동"
+    "quoteJumpTitle": "인용한 메시지로 이동",
+    "commentJumpTitle": "화면 및 댓글로 이동",
+    "slashCommandsLabel": "슬래시 명령어",
+    "slashActionBadge": "명령",
+    "slashSkillBadge": "스킬",
+    "slashLearnDesc": "새 학습 카드 또는 규칙을 프로젝트 검토 대기열에 제안",
+    "slashCrystallizeDesc": "Design Tournament 우승안을 프로젝트 표준으로 확정",
+    "slashLoading": "스킬 불러오는 중...",
+    "slashNoMatches": "일치하는 명령어가 없습니다",
+    "slashHint": "↑↓ · Enter/Tab · Esc",
+    "fileMentionLabel": "프로젝트 파일 첨부 (@)",
+    "mentionTabBadge": "탭",
+    "mentionVaultBadge": "파일",
+    "fileMentionEmpty": "프로젝트 파일이 없습니다",
+    "dropAttachTrayHint": "놓아서 채팅에 첨부",
+    "dropInsertInlineTagHint": "놓아서 커서 위치에 태그 삽입"
   },
   "canvas": {
     "userflowLens": "사용자 흐름",
@@ -788,7 +803,13 @@
     "subSupportSubmit": "문의 제출",
     "subSupportHistory": "문의 내역",
     "quotaObservabilityLinkTitle": "AI 성능 및 KV 캐시 비용 절감 보기",
-    "quotaObservabilityLinkDesc": "성능 및 비용 탭에서 캐시 재사용률, 무효화 원인 및 절감액을 확인하세요."
+    "quotaObservabilityLinkDesc": "성능 및 비용 탭에서 캐시 재사용률, 무효화 원인 및 절감액을 확인하세요.",
+    "executionTimeoutLabel": "Agent 턴당 최대 제한 시간(분)",
+    "executionTimeoutDesc": "다중 포털/화면 작업 기준 기본 15분이며 최대 60분까지 설정할 수 있습니다.",
+    "minutesDefaultSuffix": "분 (기본값)",
+    "minutesUnit": "분",
+    "spellCheckTitle": "자동 수정 및 맞춤법 검사",
+    "spellCheckDesc": "채팅에서 기술 용어나 코드명이 자동으로 바뀌지 않도록 기본값이 꺼짐입니다."
   },
   "flow": {
     "dagCanvas": "DAG 2D 캔버스",
@@ -867,7 +888,14 @@
     "edgeStyleTitle": "연결선 스타일",
     "edgeStyleBranching": "직교 분기선",
     "edgeStyleChamfer45": "45° 모따기선",
-    "edgeStyleSmooth": "부드러운 곡선"
+    "edgeStyleSmooth": "부드러운 곡선",
+    "nodeActiveHtmlBadge": "선택됨 / HTML 열림",
+    "edgeRoleSource": "출발",
+    "edgeRoleTarget": "도착",
+    "edgeRoleTargetEdgeCase": "도착 · 예외",
+    "searchNodeTitle": "화면 / 노드 검색 (포털 전체)",
+    "searchNodePlaceholder": "이름, screenKey, 경로 검색...",
+    "searchNodeEmpty": "일치하는 노드가 없습니다"
   },
   "brand": {
     "symbolAlt": "cowok 브랜드 심볼"
@@ -2177,9 +2205,13 @@
     "openStudioTooltip": "프로젝트 브랜드 색상, 타이포, 로고 설정(Brand Studio)",
     "activeDesignSystemLabel": "연결된 디자인 시스템",
     "switchDesignSystemBtn": "시스템 변경",
-    "searchSystemPlaceholder": "134개 시스템 검색 및 선택...",
+    "searchSystemPlaceholder": "376개 시스템 검색 및 선택...",
     "noLinkedDesignSystem": "선택 안 함(프로젝트 기본값)",
-    "linkedFromStep2": "2단계와 동기화됨"
+    "linkedFromStep2": "2단계와 동기화됨",
+    "libraryModesLabel": "{{name}} 기본 제공 모드",
+    "libraryModesHint": "이 디자인 시스템이 선언한 모드만 표시합니다. 다른 모드가 필요하면 Agent에게 설계를 요청하세요.",
+    "askAgentAddModeBtn": "+ Agent에 모드 추가 요청",
+    "askAgentAddModePrompt": "{{name}}의 원본 토큰을 읽고 WCAG AA 대비를 충족하는 {{mode}} 모드를 설계해 주세요."
   },
   "studioDrawer": {
     "askAi": "AI 질문",
@@ -3340,7 +3372,7 @@
     "manualSwitchFooterNote": "공급자당 항상 1개의 활성 계정만 유지하며 수동으로만 전환합니다(자동 순환 금지).",
     "complianceClaude": "Claude Code는 공식 CLI로 프로필별 설정 폴더를 분리 실행합니다(OAuth 토큰 추출 없음, 동시 1개만 활성).",
     "complianceCodex": "Codex CLI는 개인/업무 경계를 위해 로그인 세션을 분리 저장하고 수동 전환합니다.",
-    "complianceAgy": "각 Google Antigravity 계정은 독립된 HOME 프로필 디렉터리로 격리되며, 한 번에 1개 계정만 수동 전환하여 사용합니다.",
+    "complianceAgy": "macOS에서는 agy CLI가 Antigravity 2.0과 키체인을 공유하므로 동일한 macOS 사용자당 하나의 Google OAuth 세션만 사용할 수 있습니다. 별도 계정을 쓰려면 Gemini API Key(BYOK Vault)를 추가하세요.",
     "complianceCopilot": "GitHub Copilot 계정은 공식 GitHub CLI로 안전하게 수동 전환됩니다.",
     "complianceOllama": "Ollama는 기기 내에서 100% 로컬로 실행됩니다(외부 전송 없음).",
     "showManualCmd": "터미널 수동 설치 명령 보기",
@@ -3418,7 +3450,9 @@
     "profileKeyOptionalPlaceholder": "프로필 키(선택 사항, 자동 생성)",
     "oauthWaitingHint": "브라우저 로그인 대기 중 — 인증을 완료하면 자동으로 연결됩니다.",
     "reopenBrowserBtn": "브라우저 다시 열기",
-    "launchingOAuthHint": "격리된 프로필을 만들고 브라우저 로그인을 여는 중..."
+    "launchingOAuthHint": "격리된 프로필을 만들고 브라우저 로그인을 여는 중...",
+    "statusMismatch": "계정 불일치",
+    "mismatchStatusBadge": "세션 불일치"
   },
   "decision": {
     "groupTitle": "3. AI 의사결정 엔진 (Decision Engine)",
@@ -3645,7 +3679,21 @@
     "guideFinopsReductionTip": "비율이 낮다면 캐시 미스 탭에서 초기화 원인을 점검하세요.",
     "guideDefaultWhat": "로컬 AI 어시스턴트의 실행 효율을 측정하는 지표입니다.",
     "guideDefaultGood": "오류 급증 없이 안정적인 상태입니다.",
-    "guideDefaultTip": "새로고침을 눌러 최신 수치를 확인하세요."
+    "guideDefaultTip": "새로고침을 눌러 최신 수치를 확인하세요.",
+    "modelBreakdownTitle": "Provider / Model 별 토큰 분석",
+    "colModelProvider": "공급자 / 모델",
+    "colTurns": "턴",
+    "colTokensIn": "입력",
+    "colTokensOut": "출력",
+    "colTokensCached": "KV 캐시",
+    "colTotalTokens": "합계",
+    "colTotalExCache": "캐시 제외",
+    "colSource": "출처",
+    "decisionSummaryTitle": "Decision-1 및 라우팅",
+    "decisionCallsUnit": "회 호출",
+    "totalTokensLabel": "총 사용 토큰",
+    "totalTokensExCacheLabel": "총 토큰(KV 캐시 제외)",
+    "estimatedCliTokensLabel": "추정 CLI 토큰(미청구)"
   },
   "learnPropose": {
     "saveAsLessonBtn": "교훈으로 저장",
@@ -4643,7 +4691,7 @@
     "pinSuccessToast": "{{name}}을(를) 프로젝트 참조 라이브러리에 고정했습니다",
     "closeShowcaseBtn": "미리보기 닫기",
     "agentRecommendedBadge": "Agent 추천",
-    "openLibraryCta": "134개 디자인 시스템 탐색",
+    "openLibraryCta": "376개 디자인 시스템 탐색",
     "uiKitHeading": "라이브 컴포넌트 키트 · 고정 또는 Agent 전송",
     "colorRolesHeading": "색상 역할 및 표면 계층",
     "typeScaleHeading": "타이포그래피 조합 및 스케일",
@@ -4653,7 +4701,11 @@
     "demoSearchPlaceholder": "컴포넌트 또는 플로우 검색...",
     "demoActiveStatus": "활성",
     "typeGlyphSample": "가a",
-    "spacingRadiusHeading": "모서리 반경·간격·반응형"
+    "spacingRadiusHeading": "모서리 반경·간격·반응형",
+    "platAll": "모든 플랫폼",
+    "platWeb": "Web",
+    "platMobile": "모바일",
+    "platCross": "Web+모바일"
   },
   "account": {
     "firstRunTitle": "워크스페이스 로그인",
@@ -4701,7 +4753,10 @@
     "saveProfileBtn": "프로필 저장",
     "deleteLocalProfileBtn": "로컬 프로필 삭제",
     "cloudBoundaryTitle": "클라우드 로그인이 필요한 경우",
-    "cloudBoundaryDesc": "로컬 BYOS CLI나 API 키를 사용할 때는 계정 없이 완전히 로컬로 실행됩니다. 클라우드 동기화, 호스트 크레딧 또는 팀 협업 시에만 로그인이 필요합니다."
+    "cloudBoundaryDesc": "로컬 BYOS CLI나 API 키를 사용할 때는 계정 없이 완전히 로컬로 실행됩니다. 클라우드 동기화, 호스트 크레딧 또는 팀 협업 시에만 로그인이 필요합니다.",
+    "detectLocalBtn": "이 기기에서 자동 감지",
+    "detectedLocalNotice": "로컬 기기 계정을 자동으로 감지했습니다.",
+    "detectLocalEmptyNotice": "이 기기에서 사용자 정보를 찾지 못했습니다. 직접 입력할 수 있습니다."
   },
   "overview": {
     "toggleBtn": "세션 개요 및 사양",
@@ -4735,6 +4790,12 @@
     "backToList": "목록으로",
     "savedSuccess": "저장됨",
     "loadingFeContract": "FE 데이터 계약을 불러오는 중...",
-    "feContractLoadError": "FE 데이터 계약을 불러올 수 없습니다."
+    "feContractLoadError": "FE 데이터 계약을 불러올 수 없습니다.",
+    "sessionArtifactsGroup": "현재 세션에서 생성됨",
+    "saveArtifactBtn": "프로젝트에 저장",
+    "savedArtifactBadge": "저장됨",
+    "artifactPreviewTab": "미리보기",
+    "artifactSourceTab": "소스",
+    "saveArtifactFailed": "파일을 저장할 수 없습니다"
   }
 }

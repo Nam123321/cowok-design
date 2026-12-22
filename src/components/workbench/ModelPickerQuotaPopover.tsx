@@ -1,6 +1,6 @@
 // @story 04.4, 04.5
 // @implements Clean-Room EV-002 (5-Hour & Weekly Provider Quota Sync Popover + Searchable Model Switcher)
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BrandIcon } from "@/components/ui/BrandIcon";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useFormatter } from "@/hooks/useFormatter";
@@ -9,6 +9,7 @@ import {
   useDoctorProvidersUsage,
   type SelectableChatModel,
 } from "@/hooks/useDoctorProvidersUsage";
+import { apiWorkbenchSettings } from "@/api/workbench-settings";
 import type { ProviderUsageDto, QuotaWindowDto } from "@/lib/validations/workbench-settings";
 import { loadPersistedSettings, savePersistedSettings } from "@/utils/workbench-settings-storage";
 
@@ -88,10 +89,10 @@ const QuotaWindowBar: React.FC<{
     : `${left}% ${t("quota.percentLeft", "còn lại")}`;
 
   return (
-    <div data-testid={`quota-window-${label}`} style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "10.5px", gap: "8px" }}>
-        <span style={{ color: "var(--text-secondary)", fontWeight: 500 }}>{label}</span>
-        <span style={{ color: atLimit ? "var(--state-warning)" : "var(--text-primary)", fontWeight: atLimit ? 600 : 500 }}>
+    <div data-testid={`quota-window-${label}`} style={{ display: "flex", flexDirection: "column", gap: "3px", minWidth: 0 }}>
+      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", fontSize: "10.5px", columnGap: "8px", rowGap: "2px", minWidth: 0 }}>
+        <span style={{ color: "var(--text-secondary)", fontWeight: 500, flexShrink: 0 }}>{label}</span>
+        <span style={{ color: atLimit ? "var(--state-warning)" : "var(--text-primary)", fontWeight: atLimit ? 600 : 500, textAlign: "right", minWidth: 0, overflowWrap: "anywhere" }}>
           {statusHeadline}
           {resetStr ? ` · ${t("quota.resetsAt", "đặt lại")} ${resetStr}` : ""}
         </span>
@@ -119,13 +120,28 @@ const UsageHeaderBlock: React.FC<{
   onRefresh: () => void;
 }> = ({ provider, checkedAtMs, loading, onRefresh }) => {
   const { t } = useTranslation();
+  const isMismatch = Boolean(provider?.quotaSource?.includes("identity_mismatch"));
   return (
-    <div data-testid="composer-usage-block" style={{ padding: "8px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-workspace)", border: "1px solid var(--border-subtle)", display: "flex", flexDirection: "column", gap: "6px" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
-        <span style={{ fontSize: "11px", fontWeight: 600, color: "var(--text-primary)" }}>
+    <div
+      data-testid="composer-usage-block"
+      style={{
+        padding: "8px",
+        borderRadius: "var(--radius-xs)",
+        backgroundColor: "var(--bg-workspace)",
+        border: "1px solid var(--border-subtle)",
+        display: "flex",
+        flexDirection: "column",
+        gap: "6px",
+        minWidth: 0,
+        flexShrink: 0,
+        overflowX: "auto",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", columnGap: "8px", rowGap: "2px", minWidth: 0 }}>
+        <span style={{ fontSize: "11px", fontWeight: 600, color: "var(--text-primary)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={provider?.name}>
           {provider ? `${provider.name}` : t("quota.usageTitle", "Hạn mức gói AI")}
         </span>
-        <span style={{ fontSize: "10px", color: "var(--text-muted)" }}>
+        <span style={{ fontSize: "10px", color: "var(--text-muted)", flexShrink: 0, whiteSpace: "nowrap" }}>
           {formatCheckedAge(checkedAtMs, t)}
         </span>
       </div>
@@ -136,12 +152,12 @@ const UsageHeaderBlock: React.FC<{
         <QuotaWindowBar label={t("quota.weeklyWindow", "Tuần")} window={provider.weekly} />
       )}
       {!provider?.fiveHour?.available && !provider?.weekly?.available && (
-        <div style={{ fontSize: "10px", color: "var(--text-muted)", lineHeight: 1.35 }}>
+        <div style={{ fontSize: "10px", color: isMismatch ? "var(--state-warning)" : "var(--text-muted)", lineHeight: 1.4, overflowWrap: "anywhere" }}>
           {provider?.note || t("quota.noQuotaFeed", "Nhà cung cấp chưa xuất dữ liệu 5h/Tuần cục bộ.")}
         </div>
       )}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", fontSize: "10px", paddingTop: "2px" }}>
-        <span style={{ color: "var(--text-muted)" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", columnGap: "8px", rowGap: "2px", fontSize: "10px", paddingTop: "2px", minWidth: 0 }}>
+        <span style={{ color: "var(--text-muted)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: "1 1 120px" }} title={provider?.plan || provider?.accountLabel || undefined}>
           {provider?.plan || provider?.accountLabel || t("quota.autoClearHint", "Tự đồng bộ khi có phản hồi mới.")}
         </span>
         <button
@@ -149,11 +165,217 @@ const UsageHeaderBlock: React.FC<{
           data-testid="quota-check-again-btn"
           onClick={onRefresh}
           disabled={loading}
-          style={{ border: "none", background: "transparent", color: "var(--action-primary)", textDecoration: "underline", fontSize: "10px", fontWeight: 600, cursor: loading ? "wait" : "pointer", padding: 0 }}
+          style={{ border: "none", background: "transparent", color: "var(--action-primary)", textDecoration: "underline", fontSize: "10px", fontWeight: 600, cursor: loading ? "wait" : "pointer", padding: 0, flexShrink: 0 }}
         >
           {loading ? "..." : t("quota.checkAgain", "Kiểm tra lại")}
         </button>
       </div>
+    </div>
+  );
+};
+
+interface GroupedModelSection {
+  key: string;
+  providerId: string;
+  providerName: string;
+  complianceLane: string | null;
+  accountLabel: string | null;
+  quickQuota: string | null;
+  isMismatch: boolean;
+  hasSelectedModel: boolean;
+  items: SelectableChatModel[];
+}
+
+function laneBadgeText(lane?: string | null): string {
+  if (lane === "byok_api") return "BYOK API";
+  if (lane === "local_runtime") return "Local";
+  if (lane === "byos_local_cli") return "BYOS CLI";
+  return "";
+}
+
+function formatQuickQuota(usage?: ProviderUsageDto): string | null {
+  if (!usage) return null;
+  const target = usage.fiveHour?.available ? usage.fiveHour : usage.weekly?.available ? usage.weekly : null;
+  if (!target) return null;
+  const used = Math.min(100, Math.max(0, Math.round(target.usedPercent ?? 0)));
+  const left = Math.min(100, Math.max(0, Math.round(target.remainingPercent ?? 100 - used)));
+  return `${left}%`;
+}
+
+function useClampedPopoverStyle(
+  open: boolean,
+  triggerRef: React.RefObject<HTMLButtonElement | null>,
+  popoverRef: React.RefObject<HTMLDivElement | null>
+): React.CSSProperties {
+  const [style, setStyle] = useState<React.CSSProperties>({
+    position: "absolute",
+    bottom: "30px",
+    left: 0,
+    width: "min(336px, calc(100vw - 16px))",
+    maxWidth: "calc(100vw - 16px)",
+  });
+
+  const recompute = useCallback(() => {
+    if (typeof window === "undefined" || !triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const margin = 8;
+    const width = Math.min(340, Math.max(240, vw - margin * 2));
+    const maxLeft = Math.max(margin, vw - width - margin);
+    const left = Math.min(Math.max(margin, rect.left), maxLeft);
+    const bottom = Math.max(margin, vh - rect.top + 6);
+    const maxHeight = Math.max(220, Math.min(500, rect.top - margin * 2));
+    setStyle({
+      position: "fixed",
+      left: `${Math.round(left)}px`,
+      bottom: `${Math.round(bottom)}px`,
+      width: `${Math.round(width)}px`,
+      maxWidth: `calc(100vw - ${margin * 2}px)`,
+      maxHeight: `${Math.round(maxHeight)}px`,
+      overflowY: "auto",
+      overflowX: "hidden",
+    });
+  }, [triggerRef]);
+
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    recompute();
+    const onScroll = (ev: Event) => {
+      const target = ev.target as Node | null;
+      if (target && popoverRef.current?.contains(target)) return;
+      recompute();
+    };
+    window.addEventListener("resize", recompute);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("resize", recompute);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [open, recompute, popoverRef]);
+
+  return style;
+}
+
+const ProviderModelGroup: React.FC<{
+  group: GroupedModelSection;
+  expanded: boolean;
+  selectedModelId: string;
+  onToggle: () => void;
+  onPickModel: (m: SelectableChatModel) => void;
+}> = ({ group, expanded, selectedModelId, onToggle, onPickModel }) => {
+  const badge = laneBadgeText(group.complianceLane);
+  return (
+    <div
+      data-testid={`composer-model-group-${group.providerName}`}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        flexShrink: 0,
+        gap: "2px",
+        borderRadius: "var(--radius-xs)",
+        border: group.hasSelectedModel ? "1px solid var(--border-default)" : "1px solid var(--border-subtle)",
+        backgroundColor: expanded ? "var(--bg-surface)" : "var(--bg-workspace)",
+        overflow: "hidden",
+      }}
+    >
+      <button
+        type="button"
+        data-testid={`composer-model-group-toggle-${group.providerName}`}
+        aria-expanded={expanded}
+        onClick={onToggle}
+        style={{
+          width: "100%",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "6px",
+          padding: "5px 7px",
+          border: "none",
+          background: "transparent",
+          cursor: "pointer",
+          textAlign: "left",
+          minWidth: 0,
+          flexShrink: 0,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: "5px", minWidth: 0, flex: 1 }}>
+          <BrandIcon
+            name="chevron-down"
+            size={10}
+            color="var(--text-muted)"
+            style={{
+              flexShrink: 0,
+              transform: expanded ? "rotate(0deg)" : "rotate(-90deg)",
+              transition: "transform var(--duration-fast)",
+            }}
+          />
+          <div style={{ display: "flex", flexDirection: "column", minWidth: 0, flex: 1, gap: "1px" }}>
+            <span style={{ fontSize: "10px", fontWeight: 600, color: "var(--text-primary)", textTransform: "uppercase", letterSpacing: "0.03em", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {group.providerName} ({group.items.length})
+            </span>
+            {group.accountLabel && (
+              <span
+                title={group.accountLabel}
+                style={{ fontSize: "9.5px", color: group.isMismatch ? "var(--state-warning)" : "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+              >
+                {group.accountLabel}
+              </span>
+            )}
+          </div>
+        </div>
+        <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
+          {group.isMismatch && (
+            <span title="Account identity mismatch" style={{ fontSize: "9.5px", color: "var(--state-warning)", fontWeight: 700 }}>
+              !
+            </span>
+          )}
+          {group.quickQuota && !group.isMismatch && (
+            <span style={{ fontSize: "9.5px", fontWeight: 600, color: "var(--text-secondary)", padding: "1px 4px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-subtle)" }}>
+              {group.quickQuota}
+            </span>
+          )}
+          {badge && (
+            <span style={{ fontSize: "9px", padding: "1px 5px", borderRadius: "var(--radius-xs)", backgroundColor: group.complianceLane === "byok_api" ? "var(--state-success-soft)" : "var(--bg-subtle)", color: group.complianceLane === "byok_api" ? "var(--state-success)" : "var(--text-secondary)", fontWeight: 600, whiteSpace: "nowrap" }}>
+              {badge}
+            </span>
+          )}
+        </div>
+      </button>
+
+      {expanded && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "1px", padding: "2px 4px 4px", borderTop: "1px solid var(--border-subtle)" }}>
+          {group.items.map((m) => {
+            const selected = selectedModelId === m.id;
+            const ctxBadge = formatContextCompact(m.contextWindow);
+            const effortBadge = m.supportedEfforts?.length ? `${m.supportedEfforts.length} effort` : null;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                data-testid={`composer-model-option-${m.id}`}
+                onClick={() => onPickModel(m)}
+                style={{ width: "100%", textAlign: "left", padding: "5px 7px", fontSize: "11px", borderRadius: "var(--radius-xs)", cursor: "pointer", border: "none", borderLeft: selected ? "2px solid var(--action-primary)" : "2px solid transparent", backgroundColor: selected ? "var(--bg-selected)" : "transparent", color: "var(--text-primary)", fontWeight: selected ? 600 : 400, display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", minWidth: 0, flexShrink: 0 }}
+              >
+                <div style={{ display: "flex", flexDirection: "column", gap: "1px", minWidth: 0, flex: 1 }}>
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.label}</span>
+                  <span style={{ fontSize: "9.5px", color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {m.id}
+                    {ctxBadge ? ` · ${ctxBadge}` : ""}
+                    {effortBadge ? ` · ${effortBadge}` : ""}
+                  </span>
+                </div>
+                {selected && (
+                  <span style={{ fontSize: "11px", color: "var(--action-primary)", flexShrink: 0, fontWeight: 700 }}>
+                    ✓
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };
@@ -166,8 +388,41 @@ export const ModelPickerQuotaPopover: React.FC<ModelPickerQuotaPopoverProps> = (
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [effort, setEffort] = useState<string>(() => loadPersistedSettings().reasoningEffort || "auto");
+  const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const popoverStyle = useClampedPopoverStyle(open, triggerRef, popoverRef);
   const doctor = useDoctorProvidersUsage(true);
+
+  const closePopover = useCallback(() => {
+    setOpen(false);
+    setSearchQuery("");
+  }, []);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onMouseDown = (ev: MouseEvent) => {
+      const target = ev.target as Node | null;
+      if (!target) return;
+      if (containerRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+      closePopover();
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.stopPropagation();
+        closePopover();
+        triggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, closePopover]);
 
   const models = useMemo(
     () =>
@@ -251,36 +506,91 @@ export const ModelPickerQuotaPopover: React.FC<ModelPickerQuotaPopoverProps> = (
     ? Math.max(0, Math.round(activeUsage.weekly.remainingPercent ?? 100 - (activeUsage.weekly.usedPercent ?? 0)))
     : null;
 
-  const groupedFilteredModels = useMemo(() => {
-    const groups = new Map<string, { providerName: string; complianceLane: string | null; items: SelectableChatModel[] }>();
+  const groupedFilteredModels = useMemo<GroupedModelSection[]>(() => {
+    const usageById = new Map<string, ProviderUsageDto>();
+    const usageByName = new Map<string, ProviderUsageDto>();
+    for (const u of doctor.usageProviders) {
+      if (u.id) usageById.set(u.id, u);
+      if (u.name) usageByName.set(u.name, u);
+    }
+    const groups = new Map<string, GroupedModelSection>();
     for (const m of filteredModels) {
       const key = m.providerName || m.providerId || "AI";
       const existing = groups.get(key);
       if (existing) {
         existing.items.push(m);
+        if (m.id === selectedModel.id) existing.hasSelectedModel = true;
       } else {
+        const providerId = m.providerId || "";
+        const usage = (providerId ? usageById.get(providerId) : undefined) ?? usageByName.get(key);
         groups.set(key, {
+          key,
+          providerId,
           providerName: key,
           complianceLane: m.complianceLane ?? null,
+          accountLabel: usage?.accountLabel ?? null,
+          quickQuota: formatQuickQuota(usage),
+          isMismatch: Boolean(usage?.quotaSource?.includes("identity_mismatch")),
+          hasSelectedModel: m.id === selectedModel.id,
           items: [m],
         });
       }
     }
     return Array.from(groups.values());
-  }, [filteredModels]);
+  }, [filteredModels, doctor.usageProviders, selectedModel.id]);
 
-  const laneBadgeText = (lane?: string | null): string => {
-    if (lane === "byok_api") return "BYOK API";
-    if (lane === "local_runtime") return "Local";
-    if (lane === "byos_local_cli") return "BYOS CLI";
-    return "";
+  const isGroupExpanded = (group: GroupedModelSection, idx: number): boolean => {
+    if (searchQuery.trim().length > 0) return true;
+    if (group.key in expandedGroups) return Boolean(expandedGroups[group.key]);
+    if (group.hasSelectedModel) return true;
+    const anySelected = groupedFilteredModels.some((g) => g.hasSelectedModel);
+    return !anySelected && idx === 0;
+  };
+
+  const handleToggleGroup = (group: GroupedModelSection, idx: number) => {
+    const next = !isGroupExpanded(group, idx);
+    setExpandedGroups((prev) => ({ ...prev, [group.key]: next }));
+  };
+
+  const handlePickModel = (m: SelectableChatModel) => {
+    onSelectModel({ id: m.id, label: m.label });
+    const nextEff = m.defaultEffort || (m.supportedEfforts?.length ? "medium" : "auto");
+    setEffort(nextEff);
+    savePersistedSettings({ defaultModel: m.id, reasoningEffort: nextEff });
+    const providerPrefix = m.id.includes(":") ? m.id.split(":")[0] : m.providerId || "auto";
+    void apiWorkbenchSettings
+      .listAgentSettings()
+      .then((rows) => {
+        const existing = rows.find((r) => r.isDefault) || rows[0];
+        return apiWorkbenchSettings.upsertAgentSetting({
+          providerId: providerPrefix || existing?.providerId || "auto",
+          modelId: m.id,
+          endpointUrl: existing?.endpointUrl || "",
+          credentialRef: existing?.credentialRef || "",
+          status: existing?.status || "configured",
+          permissionMode: existing?.permissionMode || "auto_sandbox",
+          vaultMode:
+            existing?.vaultMode === "keychain" ||
+            existing?.vaultMode === "ram_only" ||
+            existing?.vaultMode === "ephemeral"
+              ? existing.vaultMode
+              : "vault_0600",
+          onboardingDone: existing?.onboardingDone ?? false,
+          isDefault: true,
+        });
+      })
+      .catch(() => undefined);
+    closePopover();
   };
 
   return (
-    <div style={{ position: "relative", display: "inline-flex", alignItems: "center", gap: "5px", minWidth: 0, maxWidth: "100%", flexShrink: 1 }}>
+    <div ref={containerRef} style={{ position: "relative", display: "inline-flex", alignItems: "center", gap: "5px", minWidth: 0, maxWidth: "100%", flexShrink: 1 }}>
       <button
+        ref={triggerRef}
         type="button"
         data-testid="composer-model-picker-btn"
+        aria-expanded={open}
+        aria-haspopup="listbox"
         onClick={() => setOpen((v) => !v)}
         title={t("chat.selectModel", "Chọn mô hình AI đã kết nối")}
         aria-label={t("chat.selectModel", "Chọn mô hình AI đã kết nối")}
@@ -346,7 +656,25 @@ export const ModelPickerQuotaPopover: React.FC<ModelPickerQuotaPopoverProps> = (
       )}
 
       {open && (
-        <div data-testid="composer-model-popover" style={{ position: "absolute", bottom: "30px", left: 0, width: "332px", backgroundColor: "var(--bg-surface)", border: "1px solid var(--border-default)", borderRadius: "var(--radius-sm)", boxShadow: "var(--shadow-lg)", padding: "8px", zIndex: 30, display: "flex", flexDirection: "column", gap: "7px" }}>
+        <div
+          ref={popoverRef}
+          data-testid="composer-model-popover"
+          style={{
+            ...popoverStyle,
+            backgroundColor: "var(--bg-surface)",
+            border: "1px solid var(--border-default)",
+            borderRadius: "var(--radius-sm)",
+            boxShadow: "var(--shadow-lg)",
+            padding: "8px",
+            zIndex: 1200,
+            display: "flex",
+            flexDirection: "column",
+            gap: "7px",
+            boxSizing: "border-box",
+            overflowY: "hidden",
+            overflowX: "hidden",
+          }}
+        >
           <UsageHeaderBlock
             provider={activeUsage}
             checkedAtMs={doctor.checkedAtEpochMs}
@@ -359,9 +687,12 @@ export const ModelPickerQuotaPopover: React.FC<ModelPickerQuotaPopoverProps> = (
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={t("quota.searchModels", "Tìm mô hình hoặc nhập ID tùy chỉnh...")}
-            style={{ width: "100%", height: "26px", padding: "0 8px", fontSize: "11px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-workspace)", color: "var(--text-primary)", boxSizing: "border-box" }}
+            style={{ width: "100%", height: "26px", flexShrink: 0, padding: "0 8px", fontSize: "11px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-workspace)", color: "var(--text-primary)", boxSizing: "border-box" }}
           />
-          <div style={{ maxHeight: "268px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "6px" }}>
+          <div
+            data-testid="composer-model-scroll-list"
+            style={{ flex: "1 1 auto", minHeight: "88px", maxHeight: "268px", overflowY: "auto", overflowX: "hidden", overscrollBehavior: "contain", paddingRight: "2px", display: "flex", flexDirection: "column", gap: "5px", minWidth: 0 }}
+          >
             {groupedFilteredModels.length === 0 ? (
               <div
                 data-testid="composer-model-empty"
@@ -382,8 +713,7 @@ export const ModelPickerQuotaPopover: React.FC<ModelPickerQuotaPopoverProps> = (
                       const customId = searchQuery.trim();
                       onSelectModel({ id: customId, label: customId });
                       savePersistedSettings({ defaultModel: customId });
-                      setSearchQuery("");
-                      setOpen(false);
+                      closePopover();
                     }}
                     style={{ padding: "4px 10px", fontSize: "10.5px", fontWeight: 600, borderRadius: "var(--radius-xs)", border: "1px solid var(--action-primary)", backgroundColor: "var(--bg-selected)", color: "var(--action-primary)", cursor: "pointer" }}
                   >
@@ -392,61 +722,20 @@ export const ModelPickerQuotaPopover: React.FC<ModelPickerQuotaPopoverProps> = (
                 )}
               </div>
             ) : (
-              groupedFilteredModels.map((group) => {
-                const badge = laneBadgeText(group.complianceLane);
-                return (
-                  <div key={group.providerName} data-testid={`composer-model-group-${group.providerName}`} style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "2px 6px", fontSize: "9.5px", fontWeight: 600, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.03em" }}>
-                      <span>{group.providerName} ({group.items.length})</span>
-                      {badge && (
-                        <span style={{ padding: "1px 5px", borderRadius: "var(--radius-xs)", backgroundColor: group.complianceLane === "byok_api" ? "var(--state-success-soft)" : "var(--bg-subtle)", color: group.complianceLane === "byok_api" ? "var(--state-success)" : "var(--text-secondary)", fontWeight: 600 }}>
-                          {badge}
-                        </span>
-                      )}
-                    </div>
-                    {group.items.map((m) => {
-                      const selected = selectedModel.id === m.id;
-                      const ctxBadge = formatContextCompact(m.contextWindow);
-                      const effortBadge = m.supportedEfforts?.length
-                        ? `${m.supportedEfforts.length} effort`
-                        : null;
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          data-testid={`composer-model-option-${m.id}`}
-                          onClick={() => {
-                            onSelectModel({ id: m.id, label: m.label });
-                            const nextEff = m.defaultEffort || (m.supportedEfforts?.length ? "medium" : "auto");
-                            setEffort(nextEff);
-                            savePersistedSettings({ defaultModel: m.id, reasoningEffort: nextEff });
-                            setOpen(false);
-                          }}
-                          style={{ width: "100%", textAlign: "left", padding: "5px 8px", fontSize: "11px", borderRadius: "var(--radius-xs)", cursor: "pointer", border: "none", borderLeft: selected ? "2px solid var(--action-primary)" : "2px solid transparent", backgroundColor: selected ? "var(--bg-selected)" : "transparent", color: "var(--text-primary)", fontWeight: selected ? 600 : 400, display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}
-                        >
-                          <div style={{ display: "flex", flexDirection: "column", gap: "1px", minWidth: 0, flex: 1 }}>
-                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.label}</span>
-                            <span style={{ fontSize: "9.5px", color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                              {m.id}
-                              {ctxBadge ? ` · ${ctxBadge}` : ""}
-                              {effortBadge ? ` · ${effortBadge}` : ""}
-                            </span>
-                          </div>
-                          {selected && (
-                            <span style={{ fontSize: "11px", color: "var(--action-primary)", flexShrink: 0, fontWeight: 700 }}>
-                              ✓
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                );
-              })
+              groupedFilteredModels.map((group, idx) => (
+                <ProviderModelGroup
+                  key={group.key}
+                  group={group}
+                  expanded={isGroupExpanded(group, idx)}
+                  selectedModelId={selectedModel.id}
+                  onToggle={() => handleToggleGroup(group, idx)}
+                  onPickModel={handlePickModel}
+                />
+              ))
             )}
           </div>
           {effortChoices.length > 0 && (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "4px 6px", borderTop: "1px solid var(--border-subtle)", borderBottom: "1px solid var(--border-subtle)", fontSize: "11px" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0, padding: "4px 6px", borderTop: "1px solid var(--border-subtle)", borderBottom: "1px solid var(--border-subtle)", fontSize: "11px" }}>
               <span style={{ color: "var(--text-secondary)" }}>{t("quota.thinkingEffort", "Mức suy luận")}</span>
               <select
                 data-testid="popover-effort-select"
@@ -464,7 +753,7 @@ export const ModelPickerQuotaPopover: React.FC<ModelPickerQuotaPopoverProps> = (
             type="button"
             data-testid="manage-ai-accounts-btn"
             onClick={() => { setOpen(false); onOpenSettings?.("models"); }}
-            style={{ padding: "5px 8px", fontSize: "11px", borderRadius: "var(--radius-xs)", border: "none", background: "transparent", cursor: "pointer", color: "var(--action-primary)", fontWeight: 500, display: "flex", alignItems: "center", justifyContent: "space-between", gap: "5px" }}
+            style={{ flexShrink: 0, padding: "5px 8px", fontSize: "11px", borderRadius: "var(--radius-xs)", border: "none", background: "transparent", cursor: "pointer", color: "var(--action-primary)", fontWeight: 500, display: "flex", alignItems: "center", justifyContent: "space-between", gap: "5px" }}
           >
             <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
               <BrandIcon name="settings" size={11} color="currentColor" />

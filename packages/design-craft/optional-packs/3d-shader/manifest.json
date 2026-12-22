@@ -6,7 +6,6 @@
   "description": "Interactive Three.js, React Three Fiber, and GLSL shader pack with pre-flight dependency checks, SSR guards, <= 2 WebGL context cap, deep .dispose() cleanup, and print fallback.",
   "skillEntry": "SKILL.md",
   "triggers": [
-    "3d",
     "three.js",
     "threejs",
     "react three fiber",

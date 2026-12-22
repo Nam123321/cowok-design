@@ -267,7 +267,22 @@
     "toolSyncFriendlyLead": "このプロジェクトのワークスペースコンテキストの確認と同期が完了しました。",
     "stoppedNotice": "ご要望により応答を停止しました。",
     "focusNodeInCanvas": "DAG と HTML で画面を表示",
-    "quoteJumpTitle": "引用メッセージへ移動"
+    "quoteJumpTitle": "引用メッセージへ移動",
+    "commentJumpTitle": "画面とコメントへ移動",
+    "slashCommandsLabel": "スラッシュコマンド",
+    "slashActionBadge": "操作",
+    "slashSkillBadge": "スキル",
+    "slashLearnDesc": "新しいレッスンやルールをプロジェクトのレビュー待ちに追加",
+    "slashCrystallizeDesc": "Design Tournament の勝利案を標準として保存",
+    "slashLoading": "スキルを読み込み中...",
+    "slashNoMatches": "一致するコマンドがありません",
+    "slashHint": "↑↓ · Enter/Tab · Esc",
+    "fileMentionLabel": "プロジェクトファイルを添付 (@)",
+    "mentionTabBadge": "タブ",
+    "mentionVaultBadge": "ファイル",
+    "fileMentionEmpty": "プロジェクトファイルがありません",
+    "dropAttachTrayHint": "離してチャットに添付",
+    "dropInsertInlineTagHint": "離してカーソル位置にタグを挿入"
   },
   "canvas": {
     "userflowLens": "ユーザーフロー",
@@ -788,7 +803,13 @@
     "subSupportSubmit": "問い合わせ送信",
     "subSupportHistory": "履歴一覧",
     "quotaObservabilityLinkTitle": "AI性能とKVキャッシュ削減効果を見る",
-    "quotaObservabilityLinkDesc": "性能・コストタブでキャッシュ利用率、失効原因、推定削減額を確認できます。"
+    "quotaObservabilityLinkDesc": "性能・コストタブでキャッシュ利用率、失効原因、推定削減額を確認できます。",
+    "executionTimeoutLabel": "Agent 1ターンあたりの最大タイムアウト（分）",
+    "executionTimeoutDesc": "マルチポータル/複数画面タスク向けに既定15分、最大60分まで変更可能。",
+    "minutesDefaultSuffix": "分（既定）",
+    "minutesUnit": "分",
+    "spellCheckTitle": "自動修正・スペルチェック",
+    "spellCheckDesc": "チャット内の技術用語やコード名が勝手に書き換えられないよう、既定ではオフです。"
   },
   "flow": {
     "dagCanvas": "DAG 2D キャンバス",
@@ -867,7 +888,14 @@
     "edgeStyleTitle": "接続線のスタイル",
     "edgeStyleBranching": "直交ブランチ線",
     "edgeStyleChamfer45": "45° 面取り線",
-    "edgeStyleSmooth": "スムーズ曲線"
+    "edgeStyleSmooth": "スムーズ曲線",
+    "nodeActiveHtmlBadge": "選択中 / HTML 表示中",
+    "edgeRoleSource": "開始",
+    "edgeRoleTarget": "遷移先",
+    "edgeRoleTargetEdgeCase": "遷移先 · 例外",
+    "searchNodeTitle": "画面 / ノードを検索（ポータル横断）",
+    "searchNodePlaceholder": "名前、screenKey、ルートを検索...",
+    "searchNodeEmpty": "一致するノードがありません"
   },
   "brand": {
     "symbolAlt": "cowok ブランドシンボル"
@@ -2177,9 +2205,13 @@
     "openStudioTooltip": "ブランド配色・タイポ・ロゴ設定を編集（Brand Studio）",
     "activeDesignSystemLabel": "連携デザインシステム",
     "switchDesignSystemBtn": "システム変更",
-    "searchSystemPlaceholder": "134件から検索して選択...",
+    "searchSystemPlaceholder": "376件から検索して選択...",
     "noLinkedDesignSystem": "未選択（プロジェクト基準を使用）",
-    "linkedFromStep2": "ステップ2と同期済み"
+    "linkedFromStep2": "ステップ2と同期済み",
+    "libraryModesLabel": "{{name}} の標準モード",
+    "libraryModesHint": "このデザインシステムが提供するモードのみ表示しています。追加したい場合は Agent に設計を依頼してください。",
+    "askAgentAddModeBtn": "+ Agent にモード追加を依頼",
+    "askAgentAddModePrompt": "{{name}} の元トークンを読み取り、WCAG AA コントラストを満たす {{mode}} モードを設計してください。"
   },
   "studioDrawer": {
     "askAi": "AIに質問",
@@ -3340,7 +3372,7 @@
     "manualSwitchFooterNote": "プロバイダーごとに常に1アカウントのみ有効化し、手動のみで切り替えます（自動ローテーションなし）。",
     "complianceClaude": "Claude Code は公式 CLI を通じプロファイル別に設定フォルダを分離します（OAuth トークン抽出なし・同時1アカウントのみ有効）。",
     "complianceCodex": "Codex CLI は個人・業務の境界を保つためログイン情報を分離保存し、手動で切り替えます。",
-    "complianceAgy": "各Google Antigravityアカウントは専用のHOMEプロフィールディレクトリで分離され、常に1アカウントのみ手動で切り替えて利用します。",
+    "complianceAgy": "macOS では agy CLI が Antigravity 2.0 とキーチェーンを共有するため、同じ macOS ユーザーでは 1 つの Google OAuth セッションのみ利用できます。別アカウントを使う場合は Gemini API Key（BYOK Vault）を追加してください。",
     "complianceCopilot": "GitHub Copilot は公式 GitHub CLI で安全に手動切替します。",
     "complianceOllama": "Ollama は端末内で完全ローカル実行されます（外部送信ゼロ）。",
     "showManualCmd": "手動インストールコマンドを表示",
@@ -3418,7 +3450,9 @@
     "profileKeyOptionalPlaceholder": "プロファイルキー（任意・自動生成）",
     "oauthWaitingHint": "ブラウザでのサインイン完了を待機中 — 認証後に自動接続されます。",
     "reopenBrowserBtn": "ブラウザを再表示",
-    "launchingOAuthHint": "分離プロファイルを作成し、ブラウザでサインインを開いています..."
+    "launchingOAuthHint": "分離プロファイルを作成し、ブラウザでサインインを開いています...",
+    "statusMismatch": "アカウント不一致",
+    "mismatchStatusBadge": "セッション不一致"
   },
   "decision": {
     "groupTitle": "3. AI意思決定エンジン (Decision Engine)",
@@ -3645,7 +3679,21 @@
     "guideFinopsReductionTip": "低い場合はキャッシュ失効タブでリセット原因を確認しましょう。",
     "guideDefaultWhat": "ローカルAIアシスタントの動作効率を測る指標です。",
     "guideDefaultGood": "エラーが少なく安定している状態です。",
-    "guideDefaultTip": "更新ボタンを押すと最新値を再取得します。"
+    "guideDefaultTip": "更新ボタンを押すと最新値を再取得します。",
+    "modelBreakdownTitle": "Provider / Model 別トークン内訳",
+    "colModelProvider": "プロバイダー / モデル",
+    "colTurns": "ターン",
+    "colTokensIn": "入力",
+    "colTokensOut": "出力",
+    "colTokensCached": "KV キャッシュ",
+    "colTotalTokens": "合計",
+    "colTotalExCache": "キャッシュ除外",
+    "colSource": "ソース",
+    "decisionSummaryTitle": "Decision-1・ルーティング",
+    "decisionCallsUnit": "回",
+    "totalTokensLabel": "使用トークン合計",
+    "totalTokensExCacheLabel": "合計トークン（KV キャッシュ除外）",
+    "estimatedCliTokensLabel": "推定 CLI トークン（課金対象外）"
   },
   "learnPropose": {
     "saveAsLessonBtn": "教訓として保存",
@@ -4643,7 +4691,7 @@
     "pinSuccessToast": "{{name}} を参照ライブラリに固定しました",
     "closeShowcaseBtn": "プレビューを閉じる",
     "agentRecommendedBadge": "Agent提案",
-    "openLibraryCta": "134のデザインシステムを見る",
+    "openLibraryCta": "376のデザインシステムを見る",
     "uiKitHeading": "ライブUIキット · クリックで固定またはAgentへ送信",
     "colorRolesHeading": "カラーロールとサーフェス階層",
     "typeScaleHeading": "タイポグラフィの組み合わせとスケール",
@@ -4653,7 +4701,11 @@
     "demoSearchPlaceholder": "コンポーネントやフローを検索...",
     "demoActiveStatus": "稼働中",
     "typeGlyphSample": "あa",
-    "spacingRadiusHeading": "角丸・余白・レスポンシブ"
+    "spacingRadiusHeading": "角丸・余白・レスポンシブ",
+    "platAll": "すべて",
+    "platWeb": "Web",
+    "platMobile": "モバイル",
+    "platCross": "Web+モバイル"
   },
   "account": {
     "firstRunTitle": "ワークスペースにサインイン",
@@ -4701,7 +4753,10 @@
     "saveProfileBtn": "プロフィールを保存",
     "deleteLocalProfileBtn": "ローカルプロフィールを削除",
     "cloudBoundaryTitle": "クラウドログインが必要になる場合",
-    "cloudBoundaryDesc": "ローカル BYOS CLI または API キー利用時はアカウント不要で動作します。クラウド同期・ホストクレジット・チーム機能を使う場合のみクラウドログインが必要です。"
+    "cloudBoundaryDesc": "ローカル BYOS CLI または API キー利用時はアカウント不要で動作します。クラウド同期・ホストクレジット・チーム機能を使う場合のみクラウドログインが必要です。",
+    "detectLocalBtn": "この端末から自動検出",
+    "detectedLocalNotice": "端末のローカルアカウントを自動検出しました。",
+    "detectLocalEmptyNotice": "端末のユーザー情報が見つかりませんでした。手動で入力してください。"
   },
   "overview": {
     "toggleBtn": "セッション概要と仕様",
@@ -4735,6 +4790,12 @@
     "backToList": "一覧へ戻る",
     "savedSuccess": "保存済み",
     "loadingFeContract": "FE データ契約を読み込み中...",
-    "feContractLoadError": "FE データ契約を読み込めませんでした。"
+    "feContractLoadError": "FE データ契約を読み込めませんでした。",
+    "sessionArtifactsGroup": "このセッションで生成",
+    "saveArtifactBtn": "プロジェクトに保存",
+    "savedArtifactBadge": "保存済み",
+    "artifactPreviewTab": "プレビュー",
+    "artifactSourceTab": "ソース",
+    "saveArtifactFailed": "ファイルの保存に失敗しました"
   }
 }

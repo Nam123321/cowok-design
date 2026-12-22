@@ -17,6 +17,7 @@ export interface ByosAccountActionRowProps {
   showProviderLogo?: boolean;
   variant?: "card" | "inline";
   busy?: boolean;
+  identityMismatchWarning?: string | null;
   testIdPrefix?: string;
   switchBtnTestId?: string;
   onSwitch?: (acc: ByosAccountDto) => void | Promise<void>;
@@ -37,20 +38,24 @@ const EDIT_INPUT_STYLE: React.CSSProperties = {
   boxSizing: "border-box",
 };
 
-function resolveStatusDotColor(account: ByosAccountDto): string {
-  if (account.authMethod === "cli_oauth_pending") return "var(--state-warning)";
+function resolveStatusDotColor(account: ByosAccountDto, hasMismatch: boolean): string {
+  if (account.authMethod === "cli_oauth_pending" || hasMismatch) return "var(--state-warning)";
   if (account.isActive) return "var(--state-success)";
   return "var(--text-muted)";
 }
 
-const AccountStatusPills: React.FC<{ account: ByosAccountDto }> = ({ account }) => {
+const AccountStatusPills: React.FC<{ account: ByosAccountDto; hasMismatch: boolean }> = ({ account, hasMismatch }) => {
   const { t } = useTranslation();
-  const isAuthConnected = account.authMethod !== "cli_oauth_pending";
+  const isAuthConnected = account.authMethod !== "cli_oauth_pending" && !hasMismatch;
   const isCooling = Boolean(account.cooldownUntil && account.cooldownUntil > Date.now());
   return (
     <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexWrap: "wrap" }}>
       <span style={{ fontSize: "9.5px", fontWeight: WEIGHT_MEDIUM, padding: "1px 6px", borderRadius: "var(--radius-pill)", backgroundColor: isAuthConnected ? "var(--state-success-soft)" : "var(--state-warning-soft)", color: isAuthConnected ? "var(--state-success)" : "var(--state-warning)" }}>
-        {isAuthConnected ? t("byos.connectedStatusBadge", "Đã kết nối") : t("byos.pendingSignInBadge", "Cần đăng nhập")}
+        {hasMismatch
+          ? t("byos.mismatchStatusBadge", "Lệch phiên")
+          : isAuthConnected
+            ? t("byos.connectedStatusBadge", "Đã kết nối")
+            : t("byos.pendingSignInBadge", "Cần đăng nhập")}
       </span>
       <span style={{ fontSize: "9.5px", fontWeight: WEIGHT_SEMIBOLD, padding: "1px 6px", borderRadius: "var(--radius-pill)", backgroundColor: account.isActive ? "var(--bg-selected)" : "var(--bg-workspace)", color: account.isActive ? "var(--action-primary)" : "var(--text-secondary)", border: "1px solid var(--border-subtle)" }}>
         {account.isActive ? t("byos.activeShortBadge", "Active") : t("byos.standbyStatusBadge", "Standby")}
@@ -97,6 +102,7 @@ const AccountRowView: React.FC<{
   showProviderLogo: boolean;
   canSwitch: boolean;
   busy: boolean;
+  identityMismatchWarning?: string | null;
   prefix: string;
   switchBtnTestId?: string;
   confirmingDisconnect: boolean;
@@ -110,6 +116,7 @@ const AccountRowView: React.FC<{
   showProviderLogo,
   canSwitch,
   busy,
+  identityMismatchWarning,
   prefix,
   switchBtnTestId,
   confirmingDisconnect,
@@ -120,16 +127,18 @@ const AccountRowView: React.FC<{
   onCancelDisconnect,
 }) => {
   const { t } = useTranslation();
+  const hasMismatch = Boolean(identityMismatchWarning);
   return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
       <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0, flex: "1 1 220px", flexWrap: "wrap" }}>
-        <span aria-hidden="true" style={{ width: `${STATUS_DOT_SIZE}px`, height: `${STATUS_DOT_SIZE}px`, borderRadius: "var(--radius-pill)", backgroundColor: resolveStatusDotColor(account), flexShrink: 0 }} />
+        <span aria-hidden="true" style={{ width: `${STATUS_DOT_SIZE}px`, height: `${STATUS_DOT_SIZE}px`, borderRadius: "var(--radius-pill)", backgroundColor: resolveStatusDotColor(account, hasMismatch), flexShrink: 0 }} />
         {showProviderLogo && <LlmProviderLogo provider={account.providerId} size={LOGO_SIZE} />}
         <span style={{ fontSize: "11px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{account.accountLabel}</span>
         {account.profileKey && account.profileKey !== "default" && (
           <code style={{ fontSize: "9.5px", fontFamily: "var(--font-mono)", padding: "1px 5px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-workspace)", border: "1px solid var(--border-subtle)", color: "var(--text-muted)" }}>{account.profileKey}</code>
         )}
-        <AccountStatusPills account={account} />
+        <AccountStatusPills account={account} hasMismatch={hasMismatch} />
       </div>
       <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
         {canSwitch && (
@@ -182,6 +191,16 @@ const AccountRowView: React.FC<{
         )}
       </div>
     </div>
+    {identityMismatchWarning && (
+      <div
+        role="alert"
+        data-testid={`${prefix}-mismatch-warning-${account.id}`}
+        style={{ fontSize: "10px", color: "var(--state-warning)", lineHeight: 1.4, overflowWrap: "anywhere" }}
+      >
+        {identityMismatchWarning}
+      </div>
+    )}
+    </div>
   );
 };
 
@@ -191,6 +210,7 @@ export const ByosAccountActionRow: React.FC<ByosAccountActionRowProps> = ({
   showProviderLogo = false,
   variant = "card",
   busy = false,
+  identityMismatchWarning,
   testIdPrefix = "byos-account",
   switchBtnTestId,
   onSwitch,
@@ -199,10 +219,17 @@ export const ByosAccountActionRow: React.FC<ByosAccountActionRowProps> = ({
 }) => {
   const [editing, setEditing] = useState(false);
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
-  const canSwitch = sameProviderCount > 1 && !account.isActive && Boolean(onSwitch);
+  // Allow manually re-activating even a single remaining Standby account after deleting the previous Active slot.
+  const canSwitch = !account.isActive && Boolean(onSwitch);
+  const hasMismatch = Boolean(identityMismatchWarning);
+  const borderColor = hasMismatch
+    ? "var(--state-warning)"
+    : account.isActive
+      ? "var(--state-success)"
+      : "var(--border-subtle)";
   const containerStyle: React.CSSProperties = variant === "inline"
     ? { padding: "7px 12px", backgroundColor: "transparent" }
-    : { padding: "7px 9px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-subtle)", border: account.isActive ? "1px solid var(--state-success)" : "1px solid var(--border-subtle)" };
+    : { padding: "7px 9px", borderRadius: "var(--radius-xs)", backgroundColor: "var(--bg-subtle)", border: `1px solid ${borderColor}` };
 
   return (
     <div data-testid={`${testIdPrefix}-row-${account.id}`} style={containerStyle}>
@@ -214,6 +241,7 @@ export const ByosAccountActionRow: React.FC<ByosAccountActionRowProps> = ({
           showProviderLogo={showProviderLogo}
           canSwitch={canSwitch}
           busy={busy}
+          identityMismatchWarning={identityMismatchWarning}
           prefix={testIdPrefix}
           switchBtnTestId={switchBtnTestId}
           confirmingDisconnect={confirmingDisconnect}

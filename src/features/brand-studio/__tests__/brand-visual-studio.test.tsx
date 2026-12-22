@@ -391,8 +391,9 @@ describe("Story 05.6 — Brand Visual Studio, Dynamic themeModes, Gallery, Hidde
     expect(screen.getByTestId("studio-subchat-attach-btn")).toBeTruthy();
 
     // Sub-Chat command updates proposal style & syncs back to active Main Chat
-    const input = screen.getByTestId("studio-subchat-input") as HTMLTextAreaElement;
-    fireEvent.change(input, { target: { value: "Chuyển bo góc mềm và mật độ gọn" } });
+    const input = screen.getByTestId("studio-subchat-input") as HTMLElement;
+    input.textContent = "Chuyển bo góc mềm và mật độ gọn";
+    fireEvent.input(input);
     fireEvent.click(screen.getByTestId("studio-subchat-send-btn"));
     await waitFor(() => expect(onSync).toHaveBeenCalledWith(expect.stringContaining("[Brand Studio]")));
 
@@ -530,6 +531,7 @@ describe("Story 05.6 — Brand Visual Studio, Dynamic themeModes, Gallery, Hidde
 
   it("renders full-height starter iframe without 240px clip and switches Design System via BrandDesignSystemSelector", async () => {
     const proposalRefCalls: string[][] = [];
+    const proposalModeCalls: string[][] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       const method = init?.method ?? "GET";
@@ -568,17 +570,20 @@ describe("Story 05.6 — Brand Visual Studio, Dynamic themeModes, Gallery, Hidde
         );
       }
       if (url.includes("/api/v1/cognitive/brand-proposals") && method === "POST") {
-        const body = JSON.parse(String(init?.body ?? "{}")) as { referenceApps?: string[] };
+        const body = JSON.parse(String(init?.body ?? "{}")) as { referenceApps?: string[]; themeModes?: string[]; activeModeId?: string };
         proposalRefCalls.push(body.referenceApps ?? []);
+        proposalModeCalls.push(body.themeModes ?? []);
         const refTitle = body.referenceApps?.[0] || "Spec";
+        const respModes = body.themeModes && body.themeModes.length > 0 ? body.themeModes : ["warm"];
+        const respActive = body.activeModeId ?? respModes[0];
         return new Response(
           JSON.stringify({
             ok: true,
             requestId: "req-bp-ds",
             data: {
               projectId: PROJECT_ID,
-              requestedModes: ["warm"],
-              activeModeId: "warm",
+              requestedModes: respModes,
+              activeModeId: respActive,
               selectedProposalId: "brand-spec-primary",
               proposals: [{ ...SAMPLE_PROPOSAL_WARM, id: "brand-spec-primary", brandName: `${refTitle} · Chuẩn gốc`, inspirationRefs: [refTitle] }],
               previewBundle: {
@@ -593,7 +598,7 @@ describe("Story 05.6 — Brand Visual Studio, Dynamic themeModes, Gallery, Hidde
                     title: "Project Starter",
                     pageRole: "hero",
                     modeId: "warm",
-                    renderedHtml: '<html data-brand-mode="warm"><body><main><h1>Clean Starter</h1></main></body></html>',
+                    renderedHtml: '<html data-brand-mode="warm"><body><div class="state-toggle"><button data-cowok-tab="default">Default</button><button data-cowok-tab="loading">Loading</button><button data-cowok-tab="empty">Empty</button><button data-cowok-tab="error">Error</button></div><main><h1>Clean Starter</h1></main></body></html>',
                     contentSha256: "d".repeat(64),
                     wcagAaVerified: true,
                     contrastReports: [],
@@ -617,8 +622,24 @@ describe("Story 05.6 — Brand Visual Studio, Dynamic themeModes, Gallery, Hidde
     expect(iframe.style.maxHeight).toBe("840px");
 
     fireEvent.click(screen.getByTestId("brand-ds-switch-btn"));
+    expect(await screen.findByTestId("brand-ds-picker-panel")).toBeTruthy();
+    expect(screen.getByTestId("design-system-platform-strip")).toBeTruthy();
+    expect(screen.getByTestId("design-system-category-strip")).toBeTruthy();
+    expect(await screen.findByTestId("design-system-thumb-stripe")).toBeTruthy();
     fireEvent.click(await screen.findByTestId("brand-ds-option-stripe"));
     await waitFor(() => expect(proposalRefCalls.some((refs) => refs.includes("Stripe"))).toBe(true));
+    expect(proposalModeCalls.some((m) => m.length === 1 && m[0] === "light")).toBe(true);
     expect(await screen.findByText("Stripe · Chuẩn gốc")).toBeTruthy();
+    expect(screen.getByTestId("studio-request-mode-light")).toBeTruthy();
+    expect(screen.queryByTestId("studio-request-mode-dark")).toBeNull();
+    expect(screen.queryByTestId("studio-request-mode-night")).toBeNull();
+    expect(screen.queryByTestId("studio-request-mode-warm")).toBeNull();
+    expect(screen.queryByTestId("studio-request-mode-dim")).toBeNull();
+    expect(screen.getByTestId("brand-linked-mode-badge").textContent).toBe("light");
+    expect(screen.getByTestId("brand-library-modes-hint")).toBeTruthy();
+    expect(screen.getByTestId("brand-request-custom-mode-btn")).toBeTruthy();
+    const updatedIframe = await screen.findByTestId("sketch-preview-iframe-project-starter");
+    expect(updatedIframe.getAttribute("srcdoc") || "").not.toContain('data-cowok-tab="default"');
+    expect(updatedIframe.getAttribute("srcdoc") || "").toContain("Clean Starter");
   });
 });

@@ -263,6 +263,18 @@ export function useLiveHtmlPaneController(props: CompanionLiveHtmlRightPaneProps
   const [isAppShellEnabled, setIsAppShellEnabled] = useState(true);
   const [htmlEditorError, setHtmlEditorError] = useState<string | null>(null);
   const [isCommentsDrawerOpen, setIsCommentsDrawerOpen] = useState(false);
+  const [highlightedComment, setHighlightedComment] = useState<{ commentId?: string; shortId?: string } | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onNavigateToComment = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ nodeId?: string; commentId?: string; shortId?: string }>).detail;
+      if (!detail?.nodeId) return;
+      setIsCommentsDrawerOpen(true);
+      setHighlightedComment({ commentId: detail.commentId, shortId: detail.shortId });
+    };
+    window.addEventListener("cowok:navigate-to-comment", onNavigateToComment);
+    return () => window.removeEventListener("cowok:navigate-to-comment", onNavigateToComment);
+  }, []);
   const [isLiveCompareSplit, setIsLiveCompareSplit] = useState(false);
   const [isComparingOriginal, setIsComparingOriginal] = useState(false);
   const [appliedWebglStageFx, setAppliedWebglStageFx] = useState<AppliedWebglStageFxState | null>(null);
@@ -331,7 +343,7 @@ export function useLiveHtmlPaneController(props: CompanionLiveHtmlRightPaneProps
   spatialSelectRef.current = spatial.handleSpatialTargetSelect;
   const ext = useStageMotionAnd3dBindings({ props, state, bridge, actions, appliedWebglStageFx, setAppliedWebglStageFx });
   return {
-    t: state.t, locale, activeSubState: state.activeSubState, availableSubStates: state.availableSubStates, hasStageContent: Boolean(props.selectedNodeId || state.effectiveCustomHtml?.trim()), htmlEditorError, setHtmlEditorError, isCommentsDrawerOpen, setIsCommentsDrawerOpen,
+    t: state.t, locale, activeSubState: state.activeSubState, availableSubStates: state.availableSubStates, hasStageContent: Boolean(props.selectedNodeId || state.effectiveCustomHtml?.trim()), htmlEditorError, setHtmlEditorError, isCommentsDrawerOpen, setIsCommentsDrawerOpen, highlightedComment,
     isAppShellEnabled, onToggleAppShell: useCallback(() => setIsAppShellEnabled((v) => !v), []), densityScale: state.densityScale, handleSelectDensityScale: ext.handleSelectDensityScale, isLiveCompareSplit, isComparingOriginal, setIsComparingOriginal,
     handleToggleLiveCompare: useCallback(() => setIsLiveCompareSplit((v) => !v), []), isReducedMotionEmulated: state.isReducedMotionEmulated, handleToggleReducedMotion: ext.handleToggleReducedMotion,
     baselineSrcDoc: ext.baselineSrcDoc, bridge: { ...bridge, protocolError: bridge.protocolError || deckWarning }, actions, spatial, handleApplyInlineHtml, wrappedSrcDoc, nodeBadgeKey, routeBadge, visiblePins, live3d: ext.live3d, rawHtml: composedRawHtml,

@@ -82,26 +82,42 @@ describe("Conversation-scoped Canvas Isolation", () => {
   });
 
   it("isolates attached files and quoted snippets per (projectId, sessionId)", () => {
-    const { result, rerender } = renderHook(
-      ({ projectId, sessionId }: { projectId?: string; sessionId?: string }) =>
-        useWorkbenchAttachments(projectId, sessionId),
-      { initialProps: { projectId: PROJECT_UUID as string | undefined, sessionId: "sess-1" as string | undefined } }
-    );
+    const insertedTokens: string[] = [];
+    const onInsertToken = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ token?: string }>).detail;
+      if (detail?.token) insertedTokens.push(detail.token);
+    };
+    window.addEventListener("cowok:insert-composer-token", onInsertToken);
+    try {
+      const { result, rerender } = renderHook(
+        ({ projectId, sessionId }: { projectId?: string; sessionId?: string }) =>
+          useWorkbenchAttachments(projectId, sessionId),
+        { initialProps: { projectId: PROJECT_UUID as string | undefined, sessionId: "sess-1" as string | undefined } }
+      );
 
-    act(() => {
-      result.current.handleCommentOnNode("prd-a.md");
-    });
-    expect(result.current.attachmentChips).toEqual(["[Node prd-a.md]"]);
+      act(() => {
+        result.current.handleCommentOnNode("prd-a.md");
+      });
+      expect(insertedTokens).toEqual(["[Node prd-a.md]"]);
 
-    rerender({ projectId: PROJECT_UUID, sessionId: "sess-2" });
-    expect(result.current.attachmentChips).toEqual([]);
-    expect(result.current.attachmentSnippets).toEqual({});
+      act(() => {
+        result.current.handleAddFileChips(["prd-a.md"], { "prd-a.md": "snippet-a" });
+      });
+      expect(result.current.attachmentChips).toEqual(["@[File: prd-a.md]"]);
 
-    rerender({ projectId: undefined, sessionId: "standalone-1" });
-    expect(result.current.attachmentChips).toEqual([]);
+      rerender({ projectId: PROJECT_UUID, sessionId: "sess-2" });
+      expect(result.current.attachmentChips).toEqual([]);
+      expect(result.current.attachmentSnippets).toEqual({});
 
-    rerender({ projectId: PROJECT_UUID, sessionId: "sess-1" });
-    expect(result.current.attachmentChips).toEqual(["[Node prd-a.md]"]);
+      rerender({ projectId: undefined, sessionId: "standalone-1" });
+      expect(result.current.attachmentChips).toEqual([]);
+
+      rerender({ projectId: PROJECT_UUID, sessionId: "sess-1" });
+      expect(result.current.attachmentChips).toEqual(["@[File: prd-a.md]"]);
+      expect(result.current.attachmentSnippets).toEqual({ "@[File: prd-a.md]": "snippet-a" });
+    } finally {
+      window.removeEventListener("cowok:insert-composer-token", onInsertToken);
+    }
   });
 
   it("clears proposals immediately when switching to a conversation with zero nodes", async () => {

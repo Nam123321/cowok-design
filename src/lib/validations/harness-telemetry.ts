@@ -73,11 +73,16 @@ export const HarnessVisibilityBucketEnum = z.enum(["official_catalog", "custom_p
 
 export const HarnessMetricsSummarySchema = z.object({
   totalEvents: z.number(),
+  turnCount: z.number().optional(),
   firstTryHitRate: z.number(),
+  turnFirstTryHitRate: z.number().optional(),
   reRequestRate: z.number(),
   gropingCount: z.number(),
   primaryGoalDriftRate: z.number(),
+  schemaV2DriftRate: z.number().nullable().optional(),
+  schemaV2Turns: z.number().optional(),
   cacheHitRatio: z.number(),
+  cacheHitMeasured: z.boolean().optional(),
   statelessProbeCount: z.number(),
   tokensIn: z.number(),
   tokensOut: z.number(),
@@ -99,11 +104,22 @@ export const HarnessMetricsBreakdownRowSchema = z.object({
   avgLatencyMs: z.number(),
 });
 
+export const ProviderCacheBreakdownRowSchema = z.object({
+  providerKind: z.string(),
+  telemetrySource: z.string(),
+  turns: z.number(),
+  measured: z.boolean(),
+  cacheHitRatio: z.number().nullable(),
+  providerInputTokens: z.number(),
+  providerCacheReadTokens: z.number(),
+});
+
 export const HarnessMetricsDataSchema = z.object({
   scope: HarnessMetricsScopeEnum,
   projectId: z.string().nullable(),
   summary: HarnessMetricsSummarySchema,
   breakdown: z.array(HarnessMetricsBreakdownRowSchema),
+  cacheByProvider: z.array(ProviderCacheBreakdownRowSchema).optional(),
 });
 
 export const HarnessMetricsResponseSchema = z.object({
@@ -156,6 +172,7 @@ export type HarnessEntityKind = z.infer<typeof HarnessEntityKindEnum>;
 export type HarnessVisibilityBucket = z.infer<typeof HarnessVisibilityBucketEnum>;
 export type HarnessMetricsSummary = z.infer<typeof HarnessMetricsSummarySchema>;
 export type HarnessMetricsBreakdownRow = z.infer<typeof HarnessMetricsBreakdownRowSchema>;
+export type ProviderCacheBreakdownRow = z.infer<typeof ProviderCacheBreakdownRowSchema>;
 export type HarnessMetricsData = z.infer<typeof HarnessMetricsDataSchema>;
 export type HarnessMetricsResponse = z.infer<typeof HarnessMetricsResponseSchema>;
 export type SanitizedTicketPreviewRequest = z.input<typeof SanitizedTicketPreviewRequestSchema>;
@@ -172,6 +189,41 @@ export const TelemetrySourceEnum = z.enum([
   "mixed",
 ]);
 
+export const SessionModelBreakdownRowSchema = z
+  .object({
+    providerKind: z.string(),
+    modelId: z.string(),
+    telemetrySource: TelemetrySourceEnum,
+    turns: z.number().int().min(0),
+    tokensIn: z.number().int().min(0),
+    tokensOut: z.number().int().min(0),
+    cachedTokens: z.number().int().min(0),
+    totalTokens: z.number().int().min(0),
+    totalTokensExCache: z.number().int().min(0),
+    cacheHitRatio: z.number().min(0).max(1).nullable(),
+    avgLatencyMs: z.number().min(0),
+  })
+  .refine(
+    (row) => row.telemetrySource === "provider_actual" || row.cacheHitRatio === null,
+    { message: "cacheHitRatio must be null for non-provider-actual rows" }
+  );
+
+export const SessionDecisionTierRowSchema = z.object({
+  tierUsed: z.string(),
+  calls: z.number().int().min(0),
+  avgLatencyMs: z.number().min(0),
+});
+
+export const SessionDecisionSummarySchema = z.object({
+  scope: z.string().optional(),
+  totalCalls: z.number().int().min(0),
+  exactMatchCount: z.number().int().min(0),
+  fallbackCount: z.number().int().min(0),
+  breakerTrippedCount: z.number().int().min(0),
+  avgLatencyMs: z.number().min(0),
+  tiers: z.array(SessionDecisionTierRowSchema),
+});
+
 export const SessionMetricsDataSchema = z.object({
   sessionId: z.string(),
   projectId: z.string().nullable(),
@@ -184,11 +236,18 @@ export const SessionMetricsDataSchema = z.object({
   cachedInputTokens: z.number().int().min(0),
   uncachedInputTokens: z.number().int().min(0),
   outputTokens: z.number().int().min(0),
+  totalTokens: z.number().int().min(0).optional(),
+  totalTokensExCache: z.number().int().min(0).optional(),
+  estimatedInputTokens: z.number().int().min(0).optional(),
+  estimatedOutputTokens: z.number().int().min(0).optional(),
+  estimatedCachedTokens: z.number().int().min(0).optional(),
   providerActualTurns: z.number().int().min(0),
   unmeasuredCliTurns: z.number().int().min(0),
   walWriteP95Ms: z.number().min(0),
   retentionCount: z.number().int().min(0),
   retentionLimit: z.number().int().min(0),
+  modelBreakdown: z.array(SessionModelBreakdownRowSchema).optional(),
+  decisionSummary: SessionDecisionSummarySchema.nullable().optional(),
 });
 
 export const SessionMetricsResponseSchema = z.object({
@@ -250,6 +309,9 @@ export const FinopsCounterfactualResponseSchema = z.object({
 });
 
 export type TelemetrySource = z.infer<typeof TelemetrySourceEnum>;
+export type SessionModelBreakdownRow = z.infer<typeof SessionModelBreakdownRowSchema>;
+export type SessionDecisionTierRow = z.infer<typeof SessionDecisionTierRowSchema>;
+export type SessionDecisionSummary = z.infer<typeof SessionDecisionSummarySchema>;
 export type SessionMetricsData = z.infer<typeof SessionMetricsDataSchema>;
 export type SessionMetricsResponse = z.infer<typeof SessionMetricsResponseSchema>;
 export type CacheMissCause = z.infer<typeof CacheMissCauseEnum>;

@@ -593,4 +593,88 @@ describe("Story 18.4 Tenant Advanced KV-Cache HUD, Zod SDK & BFF Routes", () => 
     await waitFor(() => expect(metricsSpy).toHaveBeenCalledWith("sess-scoped-184"));
     await waitFor(() => expect(screen.getByTestId("tenant-hud-session-select")).toBeTruthy());
   });
+
+  it("renders per-model breakdown, Decision-1 summary, total tokens, ex-cache tokens, and estimated CLI note", async () => {
+    const richMetrics: SessionMetricsData = {
+      ...SAMPLE_UNMEASURED_METRICS,
+      totalTokens: 97_755,
+      totalTokensExCache: 97_755,
+      estimatedInputTokens: 92_681,
+      estimatedOutputTokens: 5_074,
+      estimatedCachedTokens: 0,
+      modelBreakdown: [
+        {
+          providerKind: "agy",
+          modelId: "gemini-pro-orchestrator-neon",
+          telemetrySource: "unmeasured_cli",
+          turns: 24,
+          tokensIn: 92_681,
+          tokensOut: 5_074,
+          cachedTokens: 0,
+          totalTokens: 97_755,
+          totalTokensExCache: 97_755,
+          cacheHitRatio: null,
+          avgLatencyMs: 381_607,
+        },
+      ],
+      decisionSummary: {
+        scope: "project",
+        totalCalls: 9,
+        exactMatchCount: 8,
+        fallbackCount: 1,
+        breakerTrippedCount: 0,
+        avgLatencyMs: 0.1,
+        tiers: [{ tierUsed: "LOCAL_FTS5_BM25", calls: 9, avgLatencyMs: 0.1 }],
+      },
+    };
+    expect(SessionMetricsResponseSchema.parse({ ok: true, data: richMetrics }).data.modelBreakdown).toHaveLength(1);
+    expect(() =>
+      SessionMetricsResponseSchema.parse({
+        ok: true,
+        data: {
+          ...richMetrics,
+          modelBreakdown: [{ ...richMetrics.modelBreakdown![0], cacheHitRatio: 0.5 }],
+        },
+      })
+    ).toThrow();
+    render(<TenantHarnessHudPanel activeSessionId={SESSION_ID} port={makePort({
+      fetchSessionMetrics: vi.fn(async () => ({ ok: true as const, data: richMetrics, requestId: "req-rich" })),
+    })} />);
+    fireEvent.click(screen.getByTestId("tenant-advanced-hud-toggle"));
+
+    await waitFor(() => expect(screen.getByTestId("tenant-hud-model-breakdown-table")).toBeTruthy());
+    expect(screen.getByTestId("tenant-hud-model-breakdown-table").querySelectorAll('th[scope="col"]')).toHaveLength(9);
+    expect(screen.getByTestId("tenant-hud-model-row-gemini-pro-orchestrator-neon").textContent).toContain("97,755");
+    expect(screen.getByTestId("tenant-hud-decision-summary").textContent).toContain("LOCAL_FTS5_BM25");
+    expect(screen.getByTestId("tenant-hud-decision-summary").textContent).toContain("Project");
+    expect(screen.getByTestId("tenant-hud-total-tokens").textContent).toContain("97,755");
+    expect(screen.getByTestId("tenant-hud-total-tokens-ex-cache").textContent).toContain("97,755");
+    expect(screen.getByTestId("tenant-hud-estimated-token-note").textContent).toContain("92,681");
+  });
+
+  it("masks unmeasured cache ratio and labels mixed sessions honestly as Provider Actual", async () => {
+    const mixedMetrics: SessionMetricsData = {
+      ...SAMPLE_UNMEASURED_METRICS,
+      telemetrySource: "mixed",
+      providerActualTurns: 2,
+      unmeasuredCliTurns: 1,
+      cachedInputTokens: 600,
+      uncachedInputTokens: 400,
+      outputTokens: 200,
+      cacheHitRatio: 0.6,
+      totalTokens: 1_200,
+      totalTokensExCache: 600,
+      estimatedInputTokens: 5_000,
+      estimatedOutputTokens: 300,
+      estimatedCachedTokens: 0,
+    };
+    render(<TenantHarnessHudPanel activeSessionId={SESSION_ID} port={makePort({
+      fetchSessionMetrics: vi.fn(async () => ({ ok: true as const, data: mixedMetrics, requestId: "req-mixed" })),
+    })} />);
+    fireEvent.click(screen.getByTestId("tenant-advanced-hud-toggle"));
+
+    await waitFor(() => expect(screen.getByTestId("tenant-hud-total-tokens")).toBeTruthy());
+    expect(screen.getByTestId("tenant-hud-total-tokens").textContent).toContain("Provider Actual");
+    expect(screen.getByTestId("tenant-hud-estimated-token-note").textContent).toContain("5,000");
+  });
 });
