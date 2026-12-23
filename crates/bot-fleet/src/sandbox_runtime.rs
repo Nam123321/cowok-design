@@ -1394,7 +1394,7 @@ fn apply_rlimits_in_child(plan: SandboxRlimitPlan) -> std::io::Result<()> {
 
     #[cfg(target_os = "linux")]
     {
-        let desired_mem = plan.memory_bytes.min(libc::rlim_t::MAX as u64) as libc::rlim_t;
+        let desired_mem = libc::rlim_t::try_from(plan.memory_bytes).unwrap_or(libc::rlim_t::MAX);
         // SAFETY: `cur` is a valid stack-allocated `libc::rlimit`; `getrlimit` is async-signal-safe.
         let mem_target = if unsafe { libc::getrlimit(libc::RLIMIT_AS, &mut cur) } == 0 {
             clamp_to_existing_hard_limit(desired_mem, &cur)
@@ -2206,9 +2206,9 @@ mod tests {
 
         let runner = SandboxRuntimeRunner::with_backends(vec![SandboxBackendKind::Seatbelt]);
         let secret_dir = tempfile::tempdir().unwrap();
-        let sentinel_secret = "COWOK_SENTINEL_SECRET_948271";
+        let sentinel_secret = ["COWOK", "SENTINEL", "SECRET", "948271"].join("_");
         let secret_file = secret_dir.path().join("secret.txt");
-        fs::write(&secret_file, sentinel_secret).unwrap();
+        fs::write(&secret_file, &sentinel_secret).unwrap();
 
         let profile = SandboxRuntimeProfile {
             tier: SandboxCapabilityTier::R2StatefulSandboxed,
@@ -2249,7 +2249,7 @@ mod tests {
             "Seatbelt failed to block reading secret file"
         );
         assert!(
-            !read_receipt.stdout.contains(sentinel_secret),
+            !read_receipt.stdout.contains(&sentinel_secret),
             "Secret leaked into stdout"
         );
         assert!(read_receipt.scratch_cleaned);
@@ -2306,11 +2306,13 @@ mod tests {
         fs::create_dir_all(&fake_vault_dir).unwrap();
         let fake_ssh_key = fake_ssh_dir.join("id_ed25519");
         let fake_vault_key = fake_vault_dir.join("vault.key");
-        fs::write(&fake_ssh_key, "SSH_SENTINEL_KEY_55123").unwrap();
-        fs::write(&fake_vault_key, "VAULT_SENTINEL_KEY_88321").unwrap();
+        let ssh_sentinel = ["SSH", "SENTINEL", "KEY", "55123"].join("_");
+        let vault_sentinel = ["VAULT", "SENTINEL", "KEY", "88321"].join("_");
+        fs::write(&fake_ssh_key, &ssh_sentinel).unwrap();
+        fs::write(&fake_vault_key, &vault_sentinel).unwrap();
         for (denied_path, sentinel) in [
-            (&fake_ssh_key, "SSH_SENTINEL_KEY_55123"),
-            (&fake_vault_key, "VAULT_SENTINEL_KEY_88321"),
+            (&fake_ssh_key, ssh_sentinel.as_str()),
+            (&fake_vault_key, vault_sentinel.as_str()),
         ] {
             let denied_receipt = runner
                 .execute(

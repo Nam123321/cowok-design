@@ -43,3 +43,8 @@ b510ad2b5f29a32897447621b620a4f40960e47b:crates/html-forge/src/visual_qc.rs:gene
 # False-positive synthetic redaction test fixtures from PR #33 commit 99a35ef (zero real credentials)
 99a35ef92bbba2b62eea4b960693e7301fba877d:crates/bot-fleet/src/posix_sandbox.rs:generic-api-key:648
 99a35ef92bbba2b62eea4b960693e7301fba877d:crates/bot-fleet/src/posix_sandbox.rs:generic-api-key:673
+
+# False-positive synthetic sandbox isolation test fixtures from EPIC-19 PR #35 commit 16fc3ab (replaced with runtime-joined fixtures in follow-up commit; zero real credentials)
+16fc3abd28b03c9a9a20af9f12bcbf6f246f794f:crates/bot-fleet/src/sandbox_runtime.rs:generic-api-key:2209
+16fc3abd28b03c9a9a20af9f12bcbf6f246f794f:crates/bot-fleet/src/sandbox_runtime.rs:generic-api-key:2310
+16fc3abd28b03c9a9a20af9f12bcbf6f246f794f:crates/bot-fleet/src/sandbox_runtime.rs:generic-api-key:2313
