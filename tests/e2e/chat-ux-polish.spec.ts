@@ -179,11 +179,11 @@ test.describe("Chat UX Polish R26 E2E (Items 1–7)", () => {
         })
       );
     });
-    await expect(ta).toHaveValue(/1\. Kiem tra @\[Quote: "khung chat đa ngôn…"\]/);
+    await expect(ta).toHaveAttribute("data-raw-value", /1\. Kiem tra @\[Quote: "khung chat đa ngôn…"\]/);
     await expect(page.locator("#chatAttachmentTray")).toHaveCount(0);
 
     await page.keyboard.press("Shift+Enter");
-    await expect(ta).toHaveValue(/2\. $/);
+    await expect(ta).toHaveAttribute("data-raw-value", /2\. $/);
 
     // Fill to exceed 168px max-height while stream is at bottom and assert scroll remains pinned to bottom with zero upward jump
     await ta.fill(Array.from({ length: 12 }, (_, i) => `${i + 1}. Dòng kiểm tra chiều cao tối đa composer số ${i + 1}`).join("\n"));

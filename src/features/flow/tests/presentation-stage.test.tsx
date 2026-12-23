@@ -480,7 +480,7 @@ describe("Story 06.1 Presentation Stage & HostRuntimeContract", () => {
         onAttachFiles={onAttachFiles}
       />
     );
-    expect(document.getElementById("chatAttachmentTray")?.textContent).toContain("@[File: landing.html]");
+    expect(document.getElementById("chatAttachmentTray")?.textContent).toContain("landing.html");
     const fileInput = screen.getByTestId("chat-composer-file-input") as HTMLInputElement;
     const sampleFile = new File(["<h1>Hi</h1>"], "brief.md", { type: "text/markdown" });
     fireEvent.change(fileInput, { target: { files: [sampleFile] } });

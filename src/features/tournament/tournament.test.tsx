@@ -710,9 +710,10 @@ describe("Story 10.3 DesignTournamentStudioDrawer (StudioDrawerShell [5.26])", (
     fireEvent.click(screen.getByTestId("tournament-quick-start-btn"));
     await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
 
-    const chatInput = screen.getByTestId("studio-subchat-input") as HTMLTextAreaElement;
-    fireEvent.change(chatInput, { target: { value: "/crystallize Executive Ops Kit" } });
-    fireEvent.click(screen.getByTestId("studio-subchat-send-btn"));
+      const chatInput = screen.getByTestId("studio-subchat-input") as HTMLElement;
+      chatInput.textContent = "/crystallize Executive Ops Kit";
+      fireEvent.input(chatInput);
+      fireEvent.click(screen.getByTestId("studio-subchat-send-btn"));
 
     await waitFor(() => expect(crystallizeSpy).toHaveBeenCalledTimes(1));
     expect(crystallizeSpy).toHaveBeenCalledWith(
@@ -749,9 +750,10 @@ describe("Story 10.3 DesignTournamentStudioDrawer (StudioDrawerShell [5.26])", (
         />
       );
 
-      const chatInput = screen.getByTestId("studio-subchat-input") as HTMLTextAreaElement;
+      const chatInput = screen.getByTestId("studio-subchat-input") as HTMLElement;
       const instruction = "Giữ thanh điều hướng trái của Option B nhưng làm gọn KPI như Option A";
-      fireEvent.change(chatInput, { target: { value: instruction } });
+      chatInput.textContent = instruction;
+      fireEvent.input(chatInput);
       fireEvent.click(screen.getByTestId("studio-subchat-send-btn"));
 
       await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));

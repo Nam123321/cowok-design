@@ -695,6 +695,7 @@ export const RichInlineComposerField: React.FC<RichInlineComposerFieldProps> = (
       data-testid={textareaTestId ?? `${prefix}-textarea`}
       data-empty={inputValue.length === 0 ? "true" : "false"}
       data-placeholder={placeholder}
+      data-raw-value={inputValue}
       data-serialized-value={inputValue}
       style={EDITOR_STYLE}
       onCompositionStart={() => { isComposingRef.current = true; }}

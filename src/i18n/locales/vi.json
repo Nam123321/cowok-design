@@ -271,7 +271,7 @@
     "commentJumpTitle": "Đi tới màn hình và bình luận",
     "slashCommandsLabel": "Lệnh nhanh (Slash Commands)",
     "slashActionBadge": "Lệnh",
-    "slashSkillBadge": "Skill",
+    "slashSkillBadge": "Kỹ năng",
     "slashLearnDesc": "Đề xuất một bài học hoặc quy tắc mới vào hàng đợi duyệt của dự án",
     "slashCrystallizeDesc": "Chốt phương án thắng trong Design Tournament thành chuẩn thiết kế",
     "slashLoading": "Đang tải danh sách skill...",
@@ -3719,11 +3719,11 @@
     "guideDefaultGood": "Ổn định và không tăng đột biến lỗi.",
     "guideDefaultTip": "Nhấn Làm mới để cập nhật số liệu mới nhất.",
     "modelBreakdownTitle": "Phân rã Token theo Provider / Model",
-    "colModelProvider": "Provider / Model",
+    "colModelProvider": "Nhà cung cấp / Mô hình",
     "colTurns": "Lượt",
     "colTokensIn": "Đầu vào",
     "colTokensOut": "Đầu ra",
-    "colTokensCached": "KV Cache",
+    "colTokensCached": "Bộ đệm KV",
     "colTotalTokens": "Tổng",
     "colTotalExCache": "Trừ Cache",
     "colSource": "Nguồn",
@@ -4742,8 +4742,8 @@
     "spacingRadiusHeading": "Bo góc, Khoảng cách & Responsive",
     "platAll": "Mọi nền tảng",
     "platWeb": "Web",
-    "platMobile": "Mobile",
-    "platCross": "Web+Mobile"
+    "platMobile": "Di động",
+    "platCross": "Web + Di động"
   },
   "account": {
     "firstRunTitle": "Đăng nhập không gian làm việc",

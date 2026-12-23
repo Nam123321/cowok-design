@@ -3719,7 +3719,7 @@
     "guideDefaultGood": "오류 급증 없이 안정적인 상태입니다.",
     "guideDefaultTip": "새로고침을 눌러 최신 수치를 확인하세요.",
     "modelBreakdownTitle": "Provider / Model 별 토큰 분석",
-    "colModelProvider": "Provider / Model",
+    "colModelProvider": "공급자 / 모델",
     "colTurns": "턴",
     "colTokensIn": "입력",
     "colTokensOut": "출력",

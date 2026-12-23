@@ -391,8 +391,9 @@ describe("Story 05.6 — Brand Visual Studio, Dynamic themeModes, Gallery, Hidde
     expect(screen.getByTestId("studio-subchat-attach-btn")).toBeTruthy();
 
     // Sub-Chat command updates proposal style & syncs back to active Main Chat
-    const input = screen.getByTestId("studio-subchat-input") as HTMLTextAreaElement;
-    fireEvent.change(input, { target: { value: "Chuyển bo góc mềm và mật độ gọn" } });
+    const input = screen.getByTestId("studio-subchat-input") as HTMLElement;
+    input.textContent = "Chuyển bo góc mềm và mật độ gọn";
+    fireEvent.input(input);
     fireEvent.click(screen.getByTestId("studio-subchat-send-btn"));
     await waitFor(() => expect(onSync).toHaveBeenCalledWith(expect.stringContaining("[Brand Studio]")));
 

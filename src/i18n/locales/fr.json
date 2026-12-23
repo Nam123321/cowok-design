@@ -270,8 +270,8 @@
     "quoteJumpTitle": "Aller au message cité",
     "commentJumpTitle": "Aller à l'écran et au commentaire",
     "slashCommandsLabel": "Commandes slash",
-    "slashActionBadge": "Action",
-    "slashSkillBadge": "Skill",
+    "slashActionBadge": "Commande",
+    "slashSkillBadge": "Compétence",
     "slashLearnDesc": "Proposer une nouvelle leçon ou règle dans la file de révision",
     "slashCrystallizeDesc": "Promouvoir la variante gagnante du Tournoi en standard",
     "slashLoading": "Chargement des skills...",
@@ -928,7 +928,7 @@
     "edgeStyleChamfer45": "Chanfreiné 45°",
     "edgeStyleSmooth": "Courbe fluide",
     "nodeActiveHtmlBadge": "Sélectionné / HTML actif",
-    "edgeRoleSource": "Source",
+    "edgeRoleSource": "Origine",
     "edgeRoleTarget": "Cible",
     "edgeRoleTargetEdgeCase": "Cible · Cas limite",
     "searchNodeTitle": "Rechercher un écran / nœud (multi-portail)",
@@ -3719,14 +3719,14 @@
     "guideDefaultGood": "Valeurs stables avec très peu d'erreurs.",
     "guideDefaultTip": "Cliquez sur Actualiser pour charger les mesures récentes.",
     "modelBreakdownTitle": "Répartition des tokens par Provider / Model",
-    "colModelProvider": "Provider / Model",
+    "colModelProvider": "Fournisseur / Modèle",
     "colTurns": "Tours",
     "colTokensIn": "Entrée",
     "colTokensOut": "Sortie",
     "colTokensCached": "Cache KV",
-    "colTotalTokens": "Total",
+    "colTotalTokens": "Totaux",
     "colTotalExCache": "Hors cache",
-    "colSource": "Source",
+    "colSource": "Origine",
     "decisionSummaryTitle": "Decision-1 et routage",
     "decisionCallsUnit": "appels",
     "totalTokensLabel": "Total des tokens utilisés",
@@ -4742,8 +4742,8 @@
     "spacingRadiusHeading": "Rayon, espacement et adaptatif",
     "platAll": "Toutes",
     "platWeb": "Web",
-    "platMobile": "Mobile",
-    "platCross": "Web+Mobile"
+    "platMobile": "App mobile",
+    "platCross": "Web + App mobile"
   },
   "account": {
     "firstRunTitle": "Connexion à l'espace",
@@ -4833,7 +4833,7 @@
     "saveArtifactBtn": "Enregistrer dans le projet",
     "savedArtifactBadge": "Enregistré",
     "artifactPreviewTab": "Aperçu",
-    "artifactSourceTab": "Source",
+    "artifactSourceTab": "Origine",
     "saveArtifactFailed": "Échec de l'enregistrement"
   }
 }

@@ -3719,7 +3719,7 @@
     "guideDefaultGood": "数值稳定且异常偏低。",
     "guideDefaultTip": "点击刷新获取最新统计数据。",
     "modelBreakdownTitle": "按 Provider / Model 拆分的 Token",
-    "colModelProvider": "Provider / Model",
+    "colModelProvider": "提供商 / 模型",
     "colTurns": "轮次",
     "colTokensIn": "输入",
     "colTokensOut": "输出",
