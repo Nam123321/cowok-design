@@ -16,6 +16,7 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 
 const ROOT_AGENTS_PATH = '.agents/AGENTS.md';
+const ROOT_AGENTS_FALLBACK_PATH = 'AGENTS.md';
 const MAX_ROOT_AGENTS_LINES = 110;
 const MAX_SCOPED_AGENTS_LINES = 60;
 const SCOPED_AGENTS_FILES = [
@@ -34,16 +35,21 @@ const RULE_TABLE_RE =
   /<!-- BEGIN ENFORCED MISTAKE-CLASS RULE TABLE -->([\s\S]*?)<!-- END ENFORCED MISTAKE-CLASS RULE TABLE -->/;
 
 function checkRootAgentsTable(violations) {
-  const fullPath = path.join(REPO_ROOT, ROOT_AGENTS_PATH);
-  if (!fs.existsSync(fullPath)) {
-    violations.push(`[RULE-ROT] Missing ${ROOT_AGENTS_PATH}.`);
+  const relPath = [ROOT_AGENTS_PATH, ROOT_AGENTS_FALLBACK_PATH].find((rel) =>
+    fs.existsSync(path.join(REPO_ROOT, rel))
+  );
+  if (!relPath) {
+    violations.push(
+      `[RULE-ROT] Missing ${ROOT_AGENTS_PATH} (and fallback ${ROOT_AGENTS_FALLBACK_PATH}).`
+    );
     return;
   }
+  const fullPath = path.join(REPO_ROOT, relPath);
   const content = fs.readFileSync(fullPath, 'utf8');
   const lines = content.split(/\r?\n/);
   if (lines.length > MAX_ROOT_AGENTS_LINES) {
     violations.push(
-      `[AGENTS-BLOAT] ${ROOT_AGENTS_PATH} has ${lines.length} lines (max ${MAX_ROOT_AGENTS_LINES}). ` +
+      `[AGENTS-BLOAT] ${relPath} has ${lines.length} lines (max ${MAX_ROOT_AGENTS_LINES}). ` +
         'Move domain rules into path-scoped AGENTS.md files or mechanical tests/linters.'
     );
   }

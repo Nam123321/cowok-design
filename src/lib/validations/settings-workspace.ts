@@ -1,4 +1,4 @@
-// @story 16.6, 18.4
+// @story 16.6, 18.4, 19.1
 // @implements Unified 7-Tab Settings Shell with Horizontal Sub-Tabs & Legacy Deep-Link Compatibility
 import { z } from "zod";
 
@@ -100,6 +100,8 @@ export const PerformancePrefsSchema = z.object({
   reduceMotion: z.boolean().default(false),
   hardwareAcceleration: z.boolean().default(true),
   spellCheckEnabled: z.boolean().default(false),
+  webResearchEnabled: z.boolean().default(true),
+  agyAllowWebSearch: z.boolean().default(false),
 });
 export type PerformancePrefs = z.infer<typeof PerformancePrefsSchema>;
 
@@ -119,6 +121,8 @@ export const DEFAULT_PERFORMANCE_PREFS: PerformancePrefs = {
   reduceMotion: false,
   hardwareAcceleration: true,
   spellCheckEnabled: false,
+  webResearchEnabled: true,
+  agyAllowWebSearch: false,
 };
 
 const LEGACY_TAB_MAP: Record<string, ResolvedSettingsRoute> = {

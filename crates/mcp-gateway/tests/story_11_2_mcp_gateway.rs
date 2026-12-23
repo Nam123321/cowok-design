@@ -830,12 +830,21 @@ fn t15_sync_tool_policies_with_empty_descriptions_preserves_canonical_descriptio
         .as_array()
         .cloned()
         .unwrap();
-    assert_eq!(tools.len(), 17);
+    let expected_callable_count = default_tool_policies()
+        .iter()
+        .filter(|p| p.mcp_callable)
+        .count();
+    assert_eq!(tools.len(), expected_callable_count);
     for tool_name in [
         "cowok_discover",
         "cowok_userflow_graph",
         "cowok_screen_studio",
         "cowok_qc_audit",
+        "cowok_web_research",
+        "cowok_workspace_files",
+        "cowok_visual_verify",
+        "cowok_external_mcp_call",
+        "cowok_rea_sandbox_exec",
     ] {
         let entry = tools
             .iter()

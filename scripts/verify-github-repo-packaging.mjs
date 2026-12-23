@@ -247,7 +247,18 @@ export function verifyCowokDesignPackaging(repoRoot, options = {}) {
   const agentsPath = path.join(resolvedRoot, "AGENTS.md");
   if (fs.existsSync(agentsPath)) {
     const agentsText = fs.readFileSync(agentsPath, "utf8");
-    if (!agentsText.includes(".cowok-design/specs/")) {
+    const constitutionParts = [agentsText];
+    for (const rel of [
+      ".iwish/references/project-agents-constitution.md",
+      "specs/PROJECT_CONSTITUTION.md",
+    ]) {
+      const abs = path.join(resolvedRoot, ...rel.split("/"));
+      if (agentsText.includes(rel) && fs.existsSync(abs)) {
+        constitutionParts.push(fs.readFileSync(abs, "utf8"));
+      }
+    }
+    const agentsConstitution = constitutionParts.join("\n");
+    if (!agentsConstitution.includes(".cowok-design/specs/")) {
       violations.push({
         scope: "cowok-design",
         code: "AGENTS_MISSING_SSOT_LAWS",
@@ -255,7 +266,10 @@ export function verifyCowokDesignPackaging(repoRoot, options = {}) {
         detail: "Root AGENTS.md must define Constitutional Living Spec SSOT Laws for .cowok-design/specs/.",
       });
     }
-    if (!agentsText.includes(".agent/skills/") || !agentsText.includes("packages/design-craft/skills/")) {
+    if (
+      !agentsConstitution.includes(".agent/skills/") ||
+      !agentsConstitution.includes("packages/design-craft/skills/")
+    ) {
       violations.push({
         scope: "cowok-design",
         code: "AGENTS_MISSING_QUARANTINE_FENCE",

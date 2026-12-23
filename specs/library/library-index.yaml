@@ -1,0 +1,53 @@
+schema_version: "2.0"
+id: "spoke:library-index"
+status: "ACTIVE"
+summary: "Index of preserved read-only legacy I-Wish 1.0 dossiers, ADRs, epic evaluations, unknowns reports, and the project constitution"
+applies_when: "Looking up historical design rationale, ADRs, legacy reviews, or evaluation transcripts"
+entries:
+  - id: "LIB-CONSTITUTION"
+    title: "cowok-design Agent Operating Constitution (5 SSOT Laws, 14-Skill Quarantine, 4 Engineering Invariants)"
+    path: ".iwish/references/project-agents-constitution.md"
+    disposition: "CANONICAL_PRESERVED_VERBATIM"
+    hub_refs: ["PRODUCT.md", "ARCHITECTURE.md", "DESIGN.md", "SECURITY_AND_OPS.md"]
+
+  - id: "LIB-IDEA-DISCOVERY"
+    title: "Stage 1 Idea Discovery & 9 Research Dossiers"
+    path: "_iwish-output/1. Idea Discovery/"
+    disposition: "READONLY_ARCHIVE"
+    hub_refs: ["PRODUCT.md", "specs/research/deep-research-synthesis.md"]
+
+  - id: "LIB-PRODUCT-PLANNING"
+    title: "Legacy Product Planning Docs (2.1..2.13, TDR, Readiness Report)"
+    path: "_iwish-output/2. Product Planning/"
+    disposition: "READONLY_ARCHIVE"
+    hub_refs: ["PRODUCT.md", "ARCHITECTURE.md", "DATA_AND_API.md", "DESIGN.md"]
+
+  - id: "LIB-ADRS"
+    title: "Architecture Decision Records (ADR-001..ADR-010)"
+    path: "_iwish-output/2. Product Planning/ADRs/"
+    disposition: "READONLY_ARCHIVE_INDEXED"
+    hub_refs: ["ARCHITECTURE.md", "specs/architecture/adr-registry.md"]
+
+  - id: "LIB-LEGACY-EPICS"
+    title: "Legacy I-Wish 1.0 Epics & Stories (VS-01..VS-07, Epic-01..Epic-19)"
+    path: "_iwish-output/3. Development/1. Epic & Story/"
+    disposition: "READONLY_ARCHIVE"
+    hub_refs: ["ROADMAP.md", "specs/roadmap/legacy-spec-disposition.yaml"]
+
+  - id: "LIB-EPIC-EVALS"
+    title: "Epic Evaluation Reports & Party-Mode Transcripts"
+    path: "_iwish-output/epic-evaluations/"
+    disposition: "READONLY_ARCHIVE"
+    hub_refs: ["QUALITY_AND_RELEASE.md"]
+
+  - id: "LIB-REVIEWS"
+    title: "Historical Story & Codex Code Reviews"
+    path: "_iwish-output/reviews/"
+    disposition: "READONLY_ARCHIVE"
+    hub_refs: ["QUALITY_AND_RELEASE.md"]
+
+  - id: "LIB-UNKNOWNS"
+    title: "Epic Unknowns Reports (Epic-01..Epic-17)"
+    path: "_iwish-output/unknowns/reports/"
+    disposition: "READONLY_ARCHIVE"
+    hub_refs: ["QUALITY_AND_RELEASE.md"]

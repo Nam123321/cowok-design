@@ -5,6 +5,10 @@ import { BrandIcon } from "@/components/ui/BrandIcon";
 import { useFormatter } from "@/hooks/useFormatter";
 import { useTranslation } from "@/hooks/useTranslation";
 import {
+  groupReactTraceByRound,
+  ReactRoundGroupBadge,
+} from "@/components/workbench/ChatStreamPrimitives";
+import {
   COPY_TOAST_RESET_MS,
   DS_PILL_ICON_SIZE,
   FORK_ICON_SIZE,
@@ -159,6 +163,13 @@ export const AgentTraceSummaryRow: React.FC<{
                 <span key={sk.skillId} style={{ padding: "1px 6px", borderRadius: "var(--radius-pill)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-surface)", color: "var(--text-secondary)", fontFamily: "var(--font-mono)", fontSize: "10px" }}>
                   {sk.skillId}
                 </span>
+              ))}
+            </div>
+          )}
+          {steps.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
+              {groupReactTraceByRound(steps).map((group) => (
+                <ReactRoundGroupBadge key={`round-${group.round}`} group={group} />
               ))}
             </div>
           )}

@@ -1,0 +1,316 @@
+schema_version: '2.0'
+generated_at: '2026-12-23T03:43:20Z'
+hubs:
+  PRODUCT.md:
+    id: HUB-PRODUCT
+    path: specs/PRODUCT.md
+    status: ACTIVE
+    summary: Executive Product Vision, Personas, 2-Tier Living Spec Constitution,
+      Multi-Portal Hierarchy & Functional Requirements Index (FR-01..FR-56)
+    applies_when: Checking FRs ([@fr:*]), Personas ([@persona:*]), Constitutional
+      Laws, or Feature Hierarchy
+    apply_to_globs:
+    - src/features/**
+    - specs/product/**
+    token_estimate: 1400
+    anchors_count: 6
+    defines_anchors:
+    - '[@hub:PRODUCT]'
+    - '[@spoke:personas]'
+    references_anchors:
+    - '[@spoke:strategy-and-discovery]'
+    - '[@spoke:prd-and-functional-reqs]'
+    - '[@spoke:user-journeys]'
+    - '[@spoke:feature-hierarchy-dag]'
+    shard: specs/_index/product.yaml
+  ARCHITECTURE.md:
+    id: HUB-ARCHITECTURE
+    path: specs/ARCHITECTURE.md
+    status: ACTIVE
+    summary: 5-Layer Day-1 Rust Hybrid Harness Architecture (12 crates + 5 packages
+      + Vite 8/React 19 SPA), Capacity Phasing, Colocation & ADR/TDR Registry
+    applies_when: Designing system architecture, checking phasing thresholds, ADRs
+      ([@adr:*]), crate boundaries, or colocation paths
+    apply_to_globs:
+    - crates/**
+    - src/features/**
+    - specs/architecture/**
+    - src/api/**
+    - src/app/**
+    - src/assets/**
+    - src/components/**
+    - src/hooks/**
+    - src/host/**
+    - src/i18n/**
+    - src/lib/**
+    - src/pages/**
+    - src/plugins/**
+    - src/portals/**
+    - packages/**
+    - prisma/**
+    token_estimate: 1408
+    anchors_count: 4
+    defines_anchors:
+    - '[@hub:ARCHITECTURE]'
+    references_anchors:
+    - '[@spoke:tech-stack-phasing]'
+    - '[@spoke:colocation-profile]'
+    - '[@spoke:adr-registry]'
+    shard: specs/_index/architecture.yaml
+  DESIGN.md:
+    id: HUB-DESIGN
+    path: specs/DESIGN.md
+    status: ACTIVE
+    summary: Pure Vanilla CSS Design System (Zero-Tailwind), 4 Workbench Modes, 5-Phase
+      Cognitive UX, StudioDrawerShell, Unified 2-Tab Edit Plane, 9-Locale Guardian
+      & SuperAdmin Shell
+    applies_when: Designing or coding UI, checking design tokens, responsive rules,
+      host shells, or UX patterns ([@pattern:*])
+    apply_to_globs:
+    - src/features/**
+    - specs/design/**
+    - specs/brand/**
+    token_estimate: 775
+    anchors_count: 6
+    defines_anchors:
+    - '[@hub:DESIGN]'
+    references_anchors:
+    - '[@spoke:tokens-and-brand]'
+    - '[@spoke:host-shell-contract]'
+    - '[@spoke:layout-and-responsive]'
+    - '[@spoke:ux-patterns-registry]'
+    - '[@spoke:iconography-and-a11y]'
+    shard: specs/_index/design.yaml
+  DATA_AND_API.md:
+    id: HUB-DATA
+    path: specs/DATA_AND_API.md
+    status: ACTIVE
+    summary: Single-Authority Rust SQLite WAL (V1..V57, 124 Prisma mirror models),
+      2-Tier Living Spec Projection, 74 Axum Route Modules (+ mod.rs) & Universal
+      Open MCP Contracts
+    applies_when: Touching database models ([@entity:*]), migrations, DDR claims,
+      REST APIs ([@api:*]), MCP tools, or event queues
+    apply_to_globs:
+    - prisma/**
+    - crates/**
+    - src/api/**
+    - specs/data/**
+    - src/app/**
+    - src/assets/**
+    - src/components/**
+    - src/features/**
+    - src/hooks/**
+    - src/host/**
+    - src/i18n/**
+    - src/lib/**
+    - src/pages/**
+    - src/plugins/**
+    - src/portals/**
+    - packages/**
+    token_estimate: 800
+    anchors_count: 5
+    defines_anchors:
+    - '[@hub:DATA_AND_API]'
+    references_anchors:
+    - '[@spoke:domain-ontology]'
+    - '[@spoke:entities-and-ddr]'
+    - '[@spoke:api-contracts]'
+    - '[@spoke:events-and-queues]'
+    shard: specs/_index/data.yaml
+  AI_AND_AGENTS.md:
+    id: HUB-AI
+    path: specs/AI_AND_AGENTS.md
+    status: ACTIVE
+    summary: cowok & advisor Orchestration, 5-Stage DecisionCascadeClient, Multi-Model
+      Harness Spine (ADR-009/010), Hybrid KV-Cache, Tenant FTS5 RAG & Epic-19 Runtime
+      Evolution
+    applies_when: Touching product AI features, model routing, BYOS/BYOK gateways,
+      RAG pipelines, agent tools, or telemetry
+    apply_to_globs:
+    - crates/**
+    - specs/ai/**
+    - src/api/**
+    - src/app/**
+    - src/assets/**
+    - src/components/**
+    - src/features/**
+    - src/hooks/**
+    - src/host/**
+    - src/i18n/**
+    - src/lib/**
+    - src/pages/**
+    - src/plugins/**
+    - src/portals/**
+    - packages/**
+    - prisma/**
+    token_estimate: 879
+    anchors_count: 4
+    defines_anchors:
+    - '[@hub:AI_AND_AGENTS]'
+    references_anchors:
+    - '[@spoke:model-routing-policy]'
+    - '[@spoke:rag-and-graph-topology]'
+    - '[@spoke:prompt-templates-registry]'
+    shard: specs/_index/ai.yaml
+  SECURITY_AND_OPS.md:
+    id: HUB-SECURITY
+    path: specs/SECURITY_AND_OPS.md
+    status: ACTIVE
+    summary: 4-Gate Plugin RBAC, 14-Skill Quarantine Fence, Dual-Ingress Loopback
+      Auth, FS Jail/OS Sandbox, SuperAdmin Zero-Leak Boundary, Ports & MIT/Apache
+      License Policy
+    applies_when: Touching authentication, authorization, tenant isolation, sandboxing,
+      SSRF/IDPI, PII/telemetry, ports, or 3rd-party licenses
+    apply_to_globs:
+    - crates/**
+    - specs/ops/**
+    - src/api/**
+    - src/app/**
+    - src/assets/**
+    - src/components/**
+    - src/features/**
+    - src/hooks/**
+    - src/host/**
+    - src/i18n/**
+    - src/lib/**
+    - src/pages/**
+    - src/plugins/**
+    - src/portals/**
+    - packages/**
+    - prisma/**
+    token_estimate: 803
+    anchors_count: 5
+    defines_anchors:
+    - '[@hub:SECURITY_AND_OPS]'
+    references_anchors:
+    - '[@spoke:access-control-policy]'
+    - '[@spoke:privacy-and-audit-trace]'
+    - '[@spoke:infra-and-ports]'
+    - '[@spoke:dependency-and-license-policy]'
+    shard: specs/_index/security.yaml
+  QUALITY_AND_RELEASE.md:
+    id: HUB-QUALITY
+    path: specs/QUALITY_AND_RELEASE.md
+    status: ACTIVE
+    summary: Verification Pyramid, Real Test Commands (Vitest/Playwright/Cargo/Prisma),
+      Visual QC R01..R54, Sealed Anti-Goodhart Eval, 4-Channel Release & Debt Ratchet
+    applies_when: Writing tests, running quality gates, executing user simulations,
+      or preparing releases/rollbacks
+    apply_to_globs:
+    - tests/**
+    - specs/quality/**
+    token_estimate: 673
+    anchors_count: 5
+    defines_anchors:
+    - '[@hub:QUALITY_AND_RELEASE]'
+    references_anchors:
+    - '[@spoke:test-strategy]'
+    - '[@spoke:quality-gates]'
+    - '[@spoke:release-and-rollback]'
+    - '[@spoke:qa-scenarios-index]'
+    shard: specs/_index/quality.yaml
+  ROADMAP.md:
+    id: HUB-ROADMAP
+    path: specs/ROADMAP.md
+    status: ACTIVE
+    summary: 'Value Streams VS-01..VS-07, Completed Baseline (EPIC-01..EPIC-18), Active
+      Next Epic (EPIC-19: STORY-19.1..19.5) & Provide/Consume Epic DAG'
+    applies_when: Planning epics/stories, checking cross-epic dependencies, or executing
+      EPIC-19
+    apply_to_globs:
+    - specs/epics/**
+    - specs/roadmap/**
+    token_estimate: 3285
+    anchors_count: 22
+    defines_anchors:
+    - '[@hub:ROADMAP]'
+    - '[@spoke:epic-dependency-dag]'
+    - '[@spoke:legacy-spec-disposition]'
+    references_anchors:
+    - '[@epic:EPIC-01]'
+    - '[@epic:EPIC-02]'
+    - '[@epic:EPIC-03]'
+    - '[@epic:EPIC-04]'
+    - '[@epic:EPIC-05]'
+    - '[@epic:EPIC-06]'
+    - '[@epic:EPIC-07]'
+    - '[@epic:EPIC-08]'
+    - '[@epic:EPIC-09]'
+    - '[@epic:EPIC-10]'
+    - '[@epic:EPIC-11]'
+    - '[@epic:EPIC-12]'
+    - '[@epic:EPIC-13]'
+    - '[@epic:EPIC-14]'
+    - '[@epic:EPIC-15]'
+    - '[@epic:EPIC-16]'
+    - '[@epic:EPIC-17]'
+    - '[@epic:EPIC-18]'
+    - '[@epic:EPIC-19]'
+    shard: specs/_index/roadmap.yaml
+shards:
+  product:
+    domain: product
+    path: specs/_index/product.yaml
+    entries_count: 7
+    token_estimate: 8600
+  research:
+    domain: research
+    path: specs/_index/research.yaml
+    entries_count: 1
+    token_estimate: 916
+  architecture:
+    domain: architecture
+    path: specs/_index/architecture.yaml
+    entries_count: 3
+    token_estimate: 2120
+  design:
+    domain: design
+    path: specs/_index/design.yaml
+    entries_count: 7
+    token_estimate: 3839
+  data:
+    domain: data
+    path: specs/_index/data.yaml
+    entries_count: 4
+    token_estimate: 3117
+  ai:
+    domain: ai
+    path: specs/_index/ai.yaml
+    entries_count: 3
+    token_estimate: 1178
+  security:
+    domain: security
+    path: specs/_index/security.yaml
+    entries_count: 4
+    token_estimate: 1387
+  quality:
+    domain: quality
+    path: specs/_index/quality.yaml
+    entries_count: 4
+    token_estimate: 1574
+  roadmap:
+    domain: roadmap
+    path: specs/_index/roadmap.yaml
+    entries_count: 26
+    token_estimate: 26358
+  library:
+    domain: library
+    path: specs/_index/library.yaml
+    entries_count: 1
+    token_estimate: 572
+  memory:
+    domain: memory
+    path: specs/_index/memory.yaml
+    entries_count: 0
+    token_estimate: 0
+visual_workbenches:
+  architecture_phasing_simulator:
+    path: specs/architecture/visuals/architecture-phasing-simulator.html
+    status: NOT_GENERATED
+  design_system_and_portals:
+    path: specs/design/visuals/design-system-and-portals.html
+    status: NOT_GENERATED
+stats:
+  active_hubs: 8/8
+  total_entries: 60
+  total_anchors: 226

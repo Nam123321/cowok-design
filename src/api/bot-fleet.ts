@@ -9,6 +9,11 @@ import {
   type BotFleetExecuteResponse,
   BotFleetExecuteRequestSchema,
   BotFleetExecuteResponseSchema,
+  type BotFleetPermissionDecisionRequest,
+  type BotFleetPermissionDecisionResponse,
+  BotFleetPermissionDecisionRequestSchema,
+  BotFleetPermissionDecisionResponseSchema,
+  JitPermissionCardSchema,
   type BotFleetProvidersStatusResponse,
   BotFleetProvidersStatusResponseSchema,
   type HarnessSessionMetricsResponse,
@@ -19,6 +24,10 @@ import {
   type HarnessDaemonClientConfig,
   HarnessDaemonTransport,
 } from "./harness-daemon-transport";
+import {
+  loadPersistedSettings,
+  resolveWebResearchRuntimeFlags,
+} from "@/utils/workbench-settings-storage";
 
 export class BotFleetApiError extends Error {
   readonly status: number;
@@ -89,6 +98,7 @@ export const BotFleetLiveEventSchema = z.object({
   durationMs: z.number().optional(),
   activatedSkills: z.array(z.string()).optional(),
   steerIds: z.array(z.string()).optional(),
+  permissionCard: JitPermissionCardSchema.optional(),
   timestampMs: z.number(),
 });
 export type BotFleetLiveEvent = z.infer<typeof BotFleetLiveEventSchema>;
@@ -121,11 +131,13 @@ function parseSseBlockLines(block: string, onEvent: (ev: BotFleetLiveEvent) => v
     .filter((l) => l.startsWith("data:"))
     .map((l) => l.slice(SSE_DATA_PREFIX_LEN).trimStart());
   if (dataLines.length === 0) return;
+  const payload = dataLines.join("\n").trim();
+  if (payload.length === 0) return;
   try {
-    const parsed = BotFleetLiveEventSchema.parse(JSON.parse(dataLines.join("\n")));
+    const parsed = BotFleetLiveEventSchema.parse(JSON.parse(payload));
     onEvent(parsed);
-  } catch {
-    /* ignore malformed keepalive or non-JSON SSE frames */
+  } catch (err) {
+    console.warn("[bot-fleet] ignored invalid SSE frame:", err);
   }
 }
 
@@ -150,10 +162,13 @@ export class BotFleetApiClient extends HarnessDaemonTransport {
     payload: BotFleetExecutePayload,
     opts?: BotFleetExecuteRequestOptions
   ): Promise<BotFleetExecuteResponse> {
-    const normalizedInput =
-      payload.projectId === null || payload.projectId === undefined
-        ? { ...payload, projectId: undefined }
-        : payload;
+    const runtimeWebFlags = resolveWebResearchRuntimeFlags(loadPersistedSettings().performancePrefs);
+    const normalizedInput = {
+      ...payload,
+      projectId: payload.projectId === null || payload.projectId === undefined ? undefined : payload.projectId,
+      webResearchEnabled: payload.webResearchEnabled ?? runtimeWebFlags.webResearchEnabled,
+      agyAllowWebSearch: payload.agyAllowWebSearch ?? runtimeWebFlags.agyAllowWebSearch,
+    };
     const validated = BotFleetExecutePayloadSchema.parse(normalizedInput);
     const wireBody: Record<string, unknown> = { ...validated };
     if (wireBody.projectId === undefined || wireBody.projectId === null) {
@@ -277,6 +292,21 @@ export class BotFleetApiClient extends HarnessDaemonTransport {
     );
   }
 
+  submitPermissionDecision(
+    payload: BotFleetPermissionDecisionRequest
+  ): Promise<BotFleetPermissionDecisionResponse> {
+    const validated = BotFleetPermissionDecisionRequestSchema.parse(payload);
+    return this.requestValidated(
+      "/api/v1/bot-fleet/permission-decision",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(validated),
+      },
+      BotFleetPermissionDecisionResponseSchema
+    );
+  }
+
   getSessionMetrics(sessionId: string): Promise<HarnessSessionMetricsResponse> {
     const sid = encodeURIComponent(sessionId.trim());
     return this.requestValidated(
@@ -298,4 +328,10 @@ export function executeBotFleetPrompt(
 
 export function getBotFleetProvidersStatus(): Promise<BotFleetProvidersStatusResponse> {
   return apiBotFleet.getProvidersStatus();
+}
+
+export function submitPermissionDecision(
+  payload: BotFleetPermissionDecisionRequest
+): Promise<BotFleetPermissionDecisionResponse> {
+  return apiBotFleet.submitPermissionDecision(payload);
 }

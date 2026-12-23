@@ -210,3 +210,128 @@ export const McpGatewayErrorResponseSchema = z.object({
   }),
 });
 export type McpGatewayErrorResponse = z.infer<typeof McpGatewayErrorResponseSchema>;
+
+// @story 19.4 Outbound External MCP Client & Headless Visual Verify Contracts
+const MAX_SERVER_ID_LEN = 64;
+const MAX_EXTERNAL_TIMEOUT_MS = 30_000;
+const MIN_EXTERNAL_TIMEOUT_MS = 100;
+const DEFAULT_EXTERNAL_TIMEOUT_MS = 12_000;
+const SERVER_ID_RE = /^[a-z0-9_-]+$/;
+const ENV_VAR_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export const ExternalMcpTransportSchema = z.enum(["stdio", "https"]);
+export type ExternalMcpTransport = z.infer<typeof ExternalMcpTransportSchema>;
+
+export function isValidRemoteHttpsMcpUrl(raw: string): { ok: true } | { ok: false; reason: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, reason: "Remote MCP server URL must not be empty." };
+  }
+  if (/[\s\\\u0000-\u001f]/.test(trimmed)) {
+    return { ok: false, reason: "Remote MCP URL must not contain whitespace or control characters." };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, reason: "Remote MCP URL is not a valid URL." };
+  }
+  if (parsed.protocol !== "https:") {
+    return {
+      ok: false,
+      reason: `Remote MCP servers must use https:// (got ${parsed.protocol}).`,
+    };
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    return {
+      ok: false,
+      reason: "Remote MCP URLs must not contain embedded credentials.",
+    };
+  }
+  if (!parsed.hostname) {
+    return { ok: false, reason: "Remote MCP URL is missing a host." };
+  }
+  return { ok: true };
+}
+
+export const ExternalMcpServerBindingSchema = z
+  .object({
+    serverId: z.string().trim().min(1).max(MAX_SERVER_ID_LEN).regex(SERVER_ID_RE),
+    displayName: z.string().trim().min(1).max(MAX_ID_LEN),
+    transport: ExternalMcpTransportSchema,
+    commandOrUrl: z.string().trim().min(1).max(MAX_PATH_LEN),
+    args: z.array(z.string().max(MAX_PATH_LEN)).max(64).default([]),
+    envAllowlist: z.array(z.string().regex(ENV_VAR_RE)).max(32).default([]),
+    enabled: z.boolean().default(false),
+    allowMutatingTools: z.boolean().default(false),
+    timeoutMs: z
+      .number()
+      .int()
+      .min(MIN_EXTERNAL_TIMEOUT_MS)
+      .max(MAX_EXTERNAL_TIMEOUT_MS)
+      .default(DEFAULT_EXTERNAL_TIMEOUT_MS),
+  })
+  .strict()
+  .superRefine((val, ctx) => {
+    if (val.transport === "https") {
+      const check = isValidRemoteHttpsMcpUrl(val.commandOrUrl);
+      if (!check.ok) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["commandOrUrl"],
+          message: check.reason,
+        });
+      }
+    }
+  });
+export type ExternalMcpServerBinding = z.infer<typeof ExternalMcpServerBindingSchema>;
+
+export const DiscoveredExternalToolSchema = z.object({
+  serverId: z.string().min(1).max(MAX_SERVER_ID_LEN),
+  name: z.string().min(1).max(MAX_TOOL_NAME_LEN),
+  description: z.string().max(2048).default(""),
+  inputSchema: z.unknown().default({}),
+  permissionTier: McpPermissionTierSchema,
+  isMutating: z.boolean(),
+  poisoningStripped: z.boolean().default(false),
+});
+export type DiscoveredExternalTool = z.infer<typeof DiscoveredExternalToolSchema>;
+
+export const VisualVerifyViewportReportSchema = z.object({
+  viewport: z.string().min(1),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  scrollWidth: z.number().int().min(0),
+  clientWidth: z.number().int().min(0),
+  hasHorizontalOverflow: z.boolean(),
+  consoleErrors: z.array(z.string()).default([]),
+  screenshotCasSha256: z.string().nullable().optional(),
+  screenshotBytesLen: z.number().int().min(0).nullable().optional(),
+});
+export type VisualVerifyViewportReport = z.infer<typeof VisualVerifyViewportReportSchema>;
+
+export const VisualVerifyStatusSchema = z.enum([
+  "PASS",
+  "FAIL",
+  "VISUAL_RUNTIME_UNAVAILABLE",
+]);
+export type VisualVerifyStatus = z.infer<typeof VisualVerifyStatusSchema>;
+
+export const VisualVerifyReceiptSchema = z.object({
+  status: VisualVerifyStatusSchema,
+  runtimeAvailable: z.boolean(),
+  browserBinary: z.string().nullable().optional(),
+  fallbackTool: z.string().nullable().optional(),
+  reasonCode: z.string().nullable().optional(),
+  desktop: VisualVerifyViewportReportSchema.nullable().optional(),
+  mobile: VisualVerifyViewportReportSchema.nullable().optional(),
+  staticQcSummary: z.unknown().nullable().optional(),
+});
+export type VisualVerifyReceipt = z.infer<typeof VisualVerifyReceiptSchema>;
+
+export const VisualVerifyStatusResponseSchema = z.object({
+  ok: z.literal(true),
+  data: VisualVerifyReceiptSchema,
+  requestId: z.string().min(1),
+});
+export type VisualVerifyStatusResponse = z.infer<typeof VisualVerifyStatusResponseSchema>;

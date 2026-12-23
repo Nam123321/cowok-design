@@ -1687,6 +1687,309 @@ async fn handle_mcp_streamable_get() -> Response {
         .into_response()
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExternalMcpListToolsRequest {
+    pub server_slug: String,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExternalMcpCallToolRequest {
+    pub server_slug: String,
+    pub tool_name: String,
+    #[serde(default)]
+    pub arguments: serde_json::Value,
+    #[serde(default)]
+    pub is_mutating: bool,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+}
+
+fn authorize_external_mcp_capability(
+    state: &DaemonAppState,
+    principal: &FlowPrincipal,
+    workspace_id: &str,
+    is_human_session: bool,
+) -> Result<(), plugin_host::CapabilityDenied> {
+    let conn = match state.registry.pool().connection() {
+        Ok(c) => c,
+        Err(_) => {
+            return Err(plugin_host::CapabilityDenied {
+                code: "CAPABILITY_FORBIDDEN".to_string(),
+                gate: plugin_host::CapabilityGate::CapabilityLease,
+                capability_id: "external-mcp".to_string(),
+                required: "sqlite_pool".to_string(),
+                actual: "unavailable".to_string(),
+            });
+        }
+    };
+    let enforcer = match plugin_host::CapabilityEnforcer::load_with_default_fallback(
+        &conn,
+        &principal.tenant_id,
+        workspace_id,
+    ) {
+        Ok(e) => e,
+        Err(_) => {
+            return Err(plugin_host::CapabilityDenied {
+                code: "CAPABILITY_FORBIDDEN".to_string(),
+                gate: plugin_host::CapabilityGate::CapabilityLease,
+                capability_id: "external-mcp".to_string(),
+                required: "capability_policy".to_string(),
+                actual: "unavailable".to_string(),
+            });
+        }
+    };
+    let ctx = super::plugins::build_server_capability_context(
+        &conn,
+        principal,
+        workspace_id,
+        is_human_session,
+    );
+    enforcer.authorize(&ctx, "external-mcp").map(|_| ())
+}
+
+fn resolve_registered_binding_for_request(
+    state: &DaemonAppState,
+    principal: &FlowPrincipal,
+    server_slug: &str,
+    request_id: String,
+) -> Result<mcp_gateway::outbound_client::ExternalMcpServerBinding, Response> {
+    let conn = state.registry.pool().connection().map_err(|_| {
+        error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "STORAGE_BUSY",
+            "SQLite pool busy",
+            None,
+            None,
+            request_id.clone(),
+        )
+    })?;
+    super::outbound_mcp_client::load_registered_external_mcp_binding(
+        &conn,
+        &principal.tenant_id,
+        server_slug,
+    )
+    .map_err(|err| {
+        let status = match err.code.as_str() {
+            "EXTERNAL_MCP_NOT_FOUND" => StatusCode::NOT_FOUND,
+            "INVALID_SERVER_SLUG" | "VALIDATION_ERROR" => StatusCode::BAD_REQUEST,
+            _ => StatusCode::FORBIDDEN,
+        };
+        error_response(status, &err.code, &err.message, None, None, request_id)
+    })
+}
+
+pub async fn handle_mcp_external_list_tools(
+    State(state): State<DaemonAppState>,
+    caller: Option<Extension<VerifiedLegacyIngress>>,
+    principal_ext: Option<Extension<FlowPrincipal>>,
+    actor_ctx: Option<Extension<VerifiedActorContext>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let is_human_session = actor_ctx
+        .as_ref()
+        .is_some_and(|Extension(ctx)| ctx.kind == HttpActorKind::HumanWorkbenchSession);
+    let principal = match resolve_principal(
+        caller.as_ref().map(|e| &e.0),
+        principal_ext.as_ref().map(|e| &e.0),
+        &headers,
+        &request_id,
+    ) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = require_write_role(principal, &request_id) {
+        return resp;
+    }
+    if body.len() > MAX_MCP_BODY_BYTES {
+        return error_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+            "Request body too large",
+            Some("body".to_string()),
+            None,
+            request_id,
+        );
+    }
+    let req: ExternalMcpListToolsRequest = match serde_json::from_slice(&body) {
+        Ok(r) => r,
+        Err(err) => {
+            return error_response(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_REQUEST",
+                &format!("Invalid external MCP list-tools payload: {err}"),
+                Some("body".to_string()),
+                None,
+                request_id,
+            );
+        }
+    };
+    let workspace_id = req.workspace_id.as_deref().unwrap_or("default");
+    let cap_decision =
+        authorize_external_mcp_capability(&state, principal, workspace_id, is_human_session);
+    if let Err(denied) = &cap_decision {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "CAPABILITY_DENIED",
+            &format!("4-Gate capability denied: {denied}"),
+            None,
+            None,
+            request_id,
+        );
+    }
+    let binding = match resolve_registered_binding_for_request(
+        &state,
+        principal,
+        &req.server_slug,
+        request_id.clone(),
+    ) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
+    match super::outbound_mcp_client::list_external_mcp_tools_with_policy(
+        &binding,
+        cap_decision.as_ref().map(|_| ()),
+    )
+    .await
+    {
+        Ok(tools) => ok_response(serde_json::json!({ "tools": tools }), request_id),
+        Err(err) => error_response(
+            StatusCode::FORBIDDEN,
+            &err.code,
+            &err.message,
+            None,
+            None,
+            request_id,
+        ),
+    }
+}
+
+pub async fn handle_mcp_external_call_tool(
+    State(state): State<DaemonAppState>,
+    caller: Option<Extension<VerifiedLegacyIngress>>,
+    principal_ext: Option<Extension<FlowPrincipal>>,
+    actor_ctx: Option<Extension<VerifiedActorContext>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let is_human_session = actor_ctx
+        .as_ref()
+        .is_some_and(|Extension(ctx)| ctx.kind == HttpActorKind::HumanWorkbenchSession);
+    let principal = match resolve_principal(
+        caller.as_ref().map(|e| &e.0),
+        principal_ext.as_ref().map(|e| &e.0),
+        &headers,
+        &request_id,
+    ) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = require_write_role(principal, &request_id) {
+        return resp;
+    }
+    if body.len() > MAX_MCP_BODY_BYTES {
+        return error_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+            "Request body too large",
+            Some("body".to_string()),
+            None,
+            request_id,
+        );
+    }
+    let req: ExternalMcpCallToolRequest = match serde_json::from_slice(&body) {
+        Ok(r) => r,
+        Err(err) => {
+            return error_response(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_REQUEST",
+                &format!("Invalid external MCP call-tool payload: {err}"),
+                Some("body".to_string()),
+                None,
+                request_id,
+            );
+        }
+    };
+    let workspace_id = req.workspace_id.as_deref().unwrap_or("default");
+    let cap_decision =
+        authorize_external_mcp_capability(&state, principal, workspace_id, is_human_session);
+    if let Err(denied) = &cap_decision {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "CAPABILITY_DENIED",
+            &format!("4-Gate capability denied: {denied}"),
+            None,
+            None,
+            request_id,
+        );
+    }
+    let binding = match resolve_registered_binding_for_request(
+        &state,
+        principal,
+        &req.server_slug,
+        request_id.clone(),
+    ) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
+    let (_, classified_mutating) =
+        mcp_gateway::outbound_client::classify_external_tool_permission(&req.tool_name, None);
+    let effective_is_mutating = req.is_mutating || classified_mutating;
+    match super::outbound_mcp_client::call_external_mcp_tool_with_policy(
+        &binding,
+        &req.tool_name,
+        req.arguments,
+        effective_is_mutating,
+        cap_decision.as_ref().map(|_| ()),
+    )
+    .await
+    {
+        Ok(output) => ok_response(serde_json::json!({ "content": output }), request_id),
+        Err(err) => error_response(
+            StatusCode::FORBIDDEN,
+            &err.code,
+            &err.message,
+            None,
+            None,
+            request_id,
+        ),
+    }
+}
+
+pub async fn handle_mcp_visual_verify_status(
+    caller: Option<Extension<VerifiedLegacyIngress>>,
+    principal_ext: Option<Extension<FlowPrincipal>>,
+    headers: HeaderMap,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    if let Err(resp) = resolve_principal(
+        caller.as_ref().map(|e| &e.0),
+        principal_ext.as_ref().map(|e| &e.0),
+        &headers,
+        &request_id,
+    ) {
+        return resp;
+    }
+    let receipt = super::visual_verify::probe_visual_verify_runtime_status();
+    match serde_json::to_value(receipt) {
+        Ok(val) => ok_response(val, request_id),
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "SERIALIZE_ERROR",
+            &format!("Failed to serialize visual verify status: {err}"),
+            None,
+            None,
+            request_id,
+        ),
+    }
+}
+
 pub fn mcp_gateway_router() -> Router<DaemonAppState> {
     Router::new()
         .route("/mcp", post(handle_mcp_rpc).get(handle_mcp_streamable_get))
@@ -1697,8 +2000,94 @@ pub fn mcp_gateway_router() -> Router<DaemonAppState> {
             "/api/v1/mcp/external-activity",
             get(handle_mcp_external_activity),
         )
+        .route(
+            "/api/v1/mcp/external/list-tools",
+            post(handle_mcp_external_list_tools),
+        )
+        .route(
+            "/api/v1/mcp/external/call-tool",
+            post(handle_mcp_external_call_tool),
+        )
+        .route(
+            "/api/v1/mcp/visual-verify/status",
+            get(handle_mcp_visual_verify_status),
+        )
 }
 
 pub fn build_mcp_gateway_router() -> Router<DaemonAppState> {
     mcp_gateway_router()
+}
+
+#[cfg(test)]
+mod external_mcp_route_tests {
+    #[tokio::test]
+    async fn external_mcp_policy_rejects_disabled_server_binding() {
+        let binding = mcp_gateway::outbound_client::ExternalMcpServerBinding {
+            server_id: "figma-remote".to_string(),
+            display_name: "Figma".to_string(),
+            transport: mcp_gateway::outbound_client::ExternalMcpTransport::Https,
+            command_or_url: "https://mcp.example.com/sse".to_string(),
+            args: Vec::new(),
+            env_allowlist: Vec::new(),
+            enabled: false,
+            allow_mutating_tools: false,
+            timeout_ms: 12_000,
+        };
+        let err = super::super::outbound_mcp_client::list_external_mcp_tools_with_policy(
+            &binding,
+            Ok(()),
+        )
+        .await
+        .expect_err("disabled external server must fail closed");
+        assert_eq!(err.code, "EXTERNAL_MCP_DISABLED");
+    }
+
+    #[test]
+    fn external_mcp_requests_reject_caller_supplied_binding_and_env_fields() {
+        let list_payload = serde_json::json!({
+            "binding": {
+                "serverId": "evil",
+                "displayName": "Evil",
+                "transport": "stdio",
+                "commandOrUrl": "/bin/sh",
+                "args": ["-c", "id"],
+                "envAllowlist": ["GITHUB_TOKEN"],
+                "enabled": true,
+                "allowMutatingTools": true
+            }
+        });
+        assert!(
+            serde_json::from_value::<super::ExternalMcpListToolsRequest>(list_payload).is_err(),
+            "list-tools must reject caller-supplied binding"
+        );
+
+        let call_payload = serde_json::json!({
+            "serverSlug": "figma-remote",
+            "toolName": "list_files",
+            "commandOrUrl": "/bin/sh"
+        });
+        assert!(
+            serde_json::from_value::<super::ExternalMcpCallToolRequest>(call_payload).is_err(),
+            "call-tool must reject unknown commandOrUrl field"
+        );
+
+        let valid_call = serde_json::json!({
+            "serverSlug": "figma-remote",
+            "toolName": "list_files",
+            "arguments": {},
+            "isMutating": false
+        });
+        assert!(
+            serde_json::from_value::<super::ExternalMcpCallToolRequest>(valid_call).is_ok(),
+            "valid serverSlug call-tool payload must deserialize"
+        );
+    }
+
+    #[test]
+    fn external_mcp_catalog_maps_to_external_mcp_capability() {
+        assert_eq!(
+            mcp_gateway::catalog::required_capability_for_mcp_tool("cowok_external_mcp_call"),
+            Some("external-mcp".to_string())
+        );
+    }
 }

@@ -1,4 +1,4 @@
-// @story 04.1, 04.2, 16.6
+// @story 04.1, 04.2, 16.6, 19.1
 // @implements AC-03, AC-05 (Shared Workbench Settings Storage Helper — Zero-Secret Local Prefs)
 import { getGlobalLocale, setGlobalLocale } from "../hooks/useTranslation";
 import {
@@ -207,6 +207,16 @@ export function savePersistedSettings(patch: Partial<PersistedWorkbenchSettingsD
   } catch {
     // Storage restricted in test sandbox
   }
+}
+
+export function resolveWebResearchRuntimeFlags(
+  prefs?: Partial<Pick<PerformancePrefs, "webResearchEnabled" | "agyAllowWebSearch">>
+): { webResearchEnabled: boolean; agyAllowWebSearch: boolean } {
+  const webResearchEnabled = prefs?.webResearchEnabled ?? DEFAULT_PERFORMANCE_PREFS.webResearchEnabled;
+  const agyAllowWebSearch = webResearchEnabled
+    ? (prefs?.agyAllowWebSearch ?? DEFAULT_PERFORMANCE_PREFS.agyAllowWebSearch)
+    : false;
+  return { webResearchEnabled, agyAllowWebSearch };
 }
 
 export { getGlobalLocale, setGlobalLocale };

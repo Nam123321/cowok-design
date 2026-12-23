@@ -204,6 +204,14 @@ function writeStandalonePackageJson(outputDir: string, manifest: Record<string, 
     ],
     engines: { node: ">=20.0.0" },
     dependencies: {},
+    peerDependencies: {
+      "puppeteer-core": ">=21.0.0",
+    },
+    peerDependenciesMeta: {
+      "puppeteer-core": {
+        optional: true,
+      },
+    },
   };
   writeJsonFile(path.join(outputDir, "package.json"), pkg);
 }
@@ -354,13 +362,33 @@ function syncMultiHostManifests(outputDir: string, manifest: Record<string, unkn
 }
 
 function auditMjsImports(outputDir: string): string[] {
+  const pkgPath = path.join(outputDir, "package.json");
+  const optionalPeerSpecs = new Set<string>();
+  if (fs.existsSync(pkgPath)) {
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as {
+      peerDependencies?: Record<string, string>;
+      peerDependenciesMeta?: Record<string, { optional?: boolean }>;
+    };
+    const peerDeps = pkg.peerDependencies ?? {};
+    const peerMeta = pkg.peerDependenciesMeta ?? {};
+    for (const name of Object.keys(peerDeps)) {
+      if (peerMeta[name]?.optional === true) {
+        optionalPeerSpecs.add(name);
+      }
+    }
+  }
   const mjsFiles = collectFilesRecursive(outputDir).filter((f) => f.endsWith(".mjs"));
   const violations: string[] = [];
   for (const rel of mjsFiles) {
     const text = fs.readFileSync(path.join(outputDir, rel), "utf8");
     for (const match of text.matchAll(IMPORT_SPECIFIER_RE)) {
       const spec = match[1];
-      const allowed = spec.startsWith("node:") || spec.startsWith("./") || spec.startsWith("../");
+      const isDynamicImport = /^import\s*\(/.test(match[0]);
+      const allowed =
+        spec.startsWith("node:") ||
+        spec.startsWith("./") ||
+        spec.startsWith("../") ||
+        (isDynamicImport && optionalPeerSpecs.has(spec));
       if (!allowed) {
         violations.push(`${rel} imports disallowed external specifier '${spec}'`);
       }

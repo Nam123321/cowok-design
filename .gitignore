@@ -41,3 +41,12 @@ _SSOT
 __pycache__/
 *.pyc
 .profile.lock
+
+# I-Wish 2.0 local runtime state (never commit)
+specs/architecture/visuals/*.html
+specs/architecture/visuals/iwish-*.js
+specs/architecture/visuals/iwish-*.json
+specs/design/visuals/*.html
+specs/design/visuals/iwish-*.js
+specs/design/visuals/iwish-*.json
+tests/e2e/*.iwish.spec.ts

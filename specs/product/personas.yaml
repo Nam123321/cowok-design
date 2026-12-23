@@ -1,0 +1,61 @@
+schema_version: "2.0"
+id: "spoke:personas"
+hub: "PRODUCT.md"
+status: "ACTIVE"
+summary: "Primary human and AI-agent personas served by cowok-design across app and superadmin portals"
+applies_when: "Authoring user journeys, UX flows, Story acceptance criteria, or simulate-user evaluations"
+personas:
+  - id: "founder-nontech"
+    anchor: "[@persona:founder-nontech]"
+    name: "Non-Tech Founder / Executive"
+    portal: "app"
+    goals:
+      - "Turn product briefs, .docx, PDFs, and CSVs into executable UI prototypes and 16:9 pitch/report decks without coding."
+      - "Edit slide copy and KPI metrics directly in dual-pane CMS (<16ms sync) and export offline HTML/PDF."
+      - "Report bugs or request features via in-app Support Drawer without needing GitHub."
+    pain_points:
+      - "Overwhelmed by technical jargon (SSOT, AST, CLI flags, API keys)."
+      - "Fears broken layouts, silent overwrites, or leaking API keys."
+
+  - id: "pm-designer-marketer"
+    anchor: "[@persona:pm-designer-marketer]"
+    name: "PM / Product Designer / Marketer"
+    portal: "app"
+    goals:
+      - "Iterate on multi-portal flows, brand identities, themes, and interactive charts with fast visual comparison."
+      - "Pin element-anchored comments, run Quick Variations or CMP-07 Design Tournament, and lock promoted brand standards."
+      - "Export clean Share & Present kits (HTML, PDF, Canva-Ready, Figma Scene Graph JSON)."
+    pain_points:
+      - "AI tools drift away from confirmed brand guidelines and break cross-screen coherence."
+      - "Manual screenshot checking across Desktop 1440px and Mobile 390px is slow."
+
+  - id: "vibe-coder-engineer"
+    anchor: "[@persona:vibe-coder-engineer]"
+    name: "Vibe Coder / Full-Stack Engineer"
+    portal: "app"
+    goals:
+      - "Coordinate BYOS CLIs (agy, claude, codex) and BYOK APIs in parallel with truthful token/cache telemetry."
+      - "Inspect ChangeProposal diffs, FE data contracts (.draft.ts), and push clean GitHub PRs or runnable ZIP exports."
+      - "Research external URLs/GitHub READMEs safely and run visual/sandboxed verification without compromising host security."
+    pain_points:
+      - "Sequential 1-tool-per-round ReAct loops, missing workspace file read tools, and unmeasured CLI telemetry."
+      - "Silent permission denials or unsafe execution of untrusted external repositories."
+
+  - id: "external-ai-agent"
+    anchor: "[@persona:external-ai-agent]"
+    name: "External AI Agent Host (Cowok.ai, Claude Code, Codex, Antigravity, Cursor)"
+    portal: "app"
+    goals:
+      - "Consume Living Specs, Design DNA, and deterministic tools via Universal Open MCP (stdio & HTTP/SSE) under 4-Gate RBAC."
+      - "Propose isolated changes without corrupting confirmed specs or bypassing Human approval gates."
+    pain_points:
+      - "Ambiguous local paths, unframed untrusted content (IDPI), and missing structured clarification channels."
+
+  - id: "superadmin-ops"
+    anchor: "[@persona:superadmin-ops]"
+    name: "Cloud Control Plane Operator (SuperAdmin / Support / Curator / Analyst)"
+    portal: "superadmin"
+    goals:
+      - "Triage non-tech support tickets, cluster feature requests, monitor zero-PII activation funnels (k >= 5), and manage Ed25519 canary rollouts and skill quarantine advisories."
+    pain_points:
+      - "Strict separation required between Plane 2 cloud operations and Plane 1 public client binaries."

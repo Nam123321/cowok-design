@@ -1,0 +1,195 @@
+schema_version: '2.0'
+domain: design
+entries:
+- id: spoke:brand-guideline
+  title: Brand Guideline — cowok-brand-product-system-v4.3
+  path: specs/brand/brand-guideline.md
+  hub: DESIGN.md
+  status: ACTIVE
+  task_status: completed
+  summary: Canonical visual identity, Zero-Tailwind Vanilla CSS policy, 4 host themes,
+    143/145 Brand SVG Icons, and 9-locale Formatting Guardian
+  applies_when: Applying brand tokens, icons, themes, or typography across host UI
+    or flagship preset
+  apply_to_globs:
+  - src/features/**
+  - specs/design/**
+  - specs/brand/**
+  tags:
+  - brand
+  - tokens
+  - zero-tailwind
+  - iconology
+  - i18n
+  token_estimate: 616
+  defines_anchors:
+  - '[@spoke:brand-guideline]'
+  references_anchors:
+  - '[@hub:DESIGN]'
+  links_to:
+  - '[@hub:DESIGN]'
+  linked_from:
+  - specs/design/tokens-and-brand.md
+- id: tokens
+  title: tokens
+  path: specs/brand/tokens/tokens.json
+  hub: DESIGN.md
+  status: ACTIVE
+  task_status: completed
+  summary: tokens (specs/brand/tokens/tokens.json)
+  applies_when: Working on design or tokens
+  apply_to_globs:
+  - src/features/**
+  - specs/design/**
+  - specs/brand/**
+  tags:
+  - design
+  - tokens
+  token_estimate: 1451
+  defines_anchors: []
+  references_anchors: []
+  links_to: []
+  linked_from: []
+- id: spoke:host-shell-contract
+  title: Multi-Portal Host Shell Contract (app + superadmin)
+  path: specs/design/host-shell-contract.md
+  hub: DESIGN.md
+  status: ACTIVE
+  task_status: completed
+  summary: Authoritative router entries, shell wrappers, and compile-time isolation
+    between app and superadmin portals
+  applies_when: Adding routes, modifying App.jsx, WorkbenchShell, or SuperAdminPortalApp
+  apply_to_globs:
+  - src/features/**
+  - specs/design/**
+  - specs/brand/**
+  tags:
+  - host-shell
+  - portals
+  - routing
+  - superadmin
+  token_estimate: 344
+  defines_anchors:
+  - '[@spoke:host-shell-contract]'
+  references_anchors:
+  - '[@hub:DESIGN]'
+  - '[@hub:SECURITY]'
+  links_to:
+  - '[@hub:DESIGN]'
+  - '[@hub:SECURITY]'
+  linked_from: []
+- id: spoke:iconography-and-a11y
+  title: Iconography, WCAG AA Accessibility & 9-Locale Formatting Guardian
+  path: specs/design/iconography-and-a11y.md
+  hub: DESIGN.md
+  status: ACTIVE
+  task_status: completed
+  summary: Brand SVG icon manifest policy, WCAG 2.2 AA contrast/target floors, and
+    9-locale i18n parity contract
+  applies_when: Adding icons, user-facing strings, numbers/dates, or running accessibility
+    checks
+  apply_to_globs:
+  - src/features/**
+  - specs/design/**
+  - specs/brand/**
+  tags:
+  - icons
+  - a11y
+  - wcag
+  - i18n
+  - locales
+  token_estimate: 303
+  defines_anchors:
+  - '[@spoke:iconography-and-a11y]'
+  references_anchors:
+  - '[@hub:DESIGN]'
+  links_to:
+  - '[@hub:DESIGN]'
+  linked_from: []
+- id: spoke:layout-and-responsive
+  title: Layout, Viewports & Responsive Breakpoints
+  path: specs/design/layout-and-responsive.md
+  hub: DESIGN.md
+  status: ACTIVE
+  task_status: completed
+  summary: Baseline preview viewports, deck aspect ratios, drawer constraints, and
+    print hygiene
+  applies_when: Building layouts, drawers, slides, or responsive CSS
+  apply_to_globs:
+  - src/features/**
+  - specs/design/**
+  - specs/brand/**
+  tags:
+  - layout
+  - responsive
+  - viewport
+  - breakpoints
+  token_estimate: 291
+  defines_anchors:
+  - '[@spoke:layout-and-responsive]'
+  references_anchors:
+  - '[@hub:DESIGN]'
+  links_to:
+  - '[@hub:DESIGN]'
+  linked_from: []
+- id: spoke:tokens-and-brand
+  title: Design Tokens & Brand Separation Contract
+  path: specs/design/tokens-and-brand.md
+  hub: DESIGN.md
+  status: ACTIVE
+  task_status: completed
+  summary: Connects src/styles/tokens.css to DTCG tokens.json and separates host chrome
+    themes from user-defined product themeModes[]
+  applies_when: Editing CSS variables, themes, or Brand Visual Studio
+  apply_to_globs:
+  - src/features/**
+  - specs/design/**
+  - specs/brand/**
+  tags:
+  - tokens
+  - brand
+  - themes
+  - css-variables
+  token_estimate: 298
+  defines_anchors:
+  - '[@spoke:tokens-and-brand]'
+  references_anchors:
+  - '[@hub:DESIGN]'
+  - '[@spoke:brand-guideline]'
+  links_to:
+  - '[@hub:DESIGN]'
+  - '[@spoke:brand-guideline]'
+  linked_from: []
+- id: spoke:ux-patterns-registry
+  title: UX Patterns Registry & Reusable Workbench Primitives
+  path: specs/design/ux-patterns-registry.md
+  hub: DESIGN.md
+  status: ACTIVE
+  task_status: completed
+  summary: Registered UI/UX patterns shared across workbench flows, studios, and Epic-19
+    interactive cards
+  applies_when: Designing screens, reusing shared studio drawers, or adding chat cards
+  apply_to_globs:
+  - src/features/**
+  - specs/design/**
+  - specs/brand/**
+  tags:
+  - patterns
+  - components
+  - ux
+  token_estimate: 536
+  defines_anchors:
+  - '[@spoke:ux-patterns-registry]'
+  - '[@pattern:cognitive-phase-stepper]'
+  - '[@pattern:studio-drawer-shell]'
+  - '[@pattern:unified-2tab-edit-plane]'
+  - '[@pattern:cmp-07-design-tournament]'
+  - '[@pattern:split-export-modal]'
+  - '[@pattern:jit-permission-card]'
+  references_anchors:
+  - '[@hub:DESIGN]'
+  links_to:
+  - '[@hub:DESIGN]'
+  linked_from:
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.2/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/epic.md

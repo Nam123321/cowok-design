@@ -1,0 +1,87 @@
+schema_version: '2.0'
+project:
+  name: cowok-design
+  slug: cowok-design
+  mode: brownfield
+  project_archetype: general
+  legacy_dir: _iwish-output
+  mission: Design-first AI Workspace & Living Specification Harness OS (Rust/Tauri
+    + Vite v8/React 19 + Design-Craft)
+  ai_features: true
+  portals:
+  - id: app
+    title: cowok-design Workbench
+    shell_mode: shelled
+    router_file: src/App.jsx
+    shell_wrapper: WorkbenchShell
+  - id: superadmin
+    title: Cloud Control Plane & SuperAdmin Portal
+    shell_mode: shelled
+    router_file: src/portals/superadmin/SuperAdminPortalApp.tsx
+    shell_wrapper: SuperAdminShell
+enabled_hubs:
+- PRODUCT.md
+- ARCHITECTURE.md
+- DESIGN.md
+- DATA_AND_API.md
+- AI_AND_AGENTS.md
+- SECURITY_AND_OPS.md
+- QUALITY_AND_RELEASE.md
+- ROADMAP.md
+design:
+  profile: minimal
+  tokens_source: specs/brand/tokens/tokens.json
+brand:
+  managed_dir: specs/brand
+  publish_targets: []
+tech_stack:
+  languages:
+  - TypeScript
+  - React 19
+  - Vite 8
+  - Rust
+  - SQLite WAL (rusqlite) / Prisma Mirror
+  package_manager: pnpm
+  colocation:
+    frontend_features_dir: src/features
+    backend_dir: crates
+    prisma_schema_dir: prisma
+    client_sdk_dir: src/api
+    agents_dir: agents
+commands:
+  dev: pnpm dev
+  test: pnpm test
+  build: pnpm build
+  sync: iwish sync
+  viz_arch: iwish viz arch
+  viz_design: iwish viz design
+infrastructure:
+  ports:
+    cowok-redis-cache: 6383
+    cowok-redis-queue: 6381
+    cowok-falkordb: 6380
+    cowok-redis-vector: 6382
+  prohibited_ports:
+  - 3689
+  - 5000
+  - 6333
+  - 6334
+  - 6379
+  - 7000
+  - 8080
+  - 8788
+  - 11434
+  - 21184
+  - 37226
+  - 47921
+  - 54321
+  - 54322
+  - 54323
+  - 54324
+decision_engine:
+  active_provider: gemini-decision-1
+  wire_protocol: gemini_decisions_v1
+  auth_env_var: GEMINI_API_KEY
+  user_approved_local_fallback: false
+  offline_fallback: offline-local-deterministic
+  endpoint: https://generativelanguage.googleapis.com/v1beta/decisions

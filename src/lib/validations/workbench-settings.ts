@@ -41,6 +41,7 @@ export const McpServerDtoSchema = z.object({
   commandOrUrl: z.string().min(1),
   permissionTier: z.string().default("read_only"),
   enabled: z.boolean(),
+  allowMutatingTools: z.boolean().default(false),
   lastHealthStatus: z.string(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -54,6 +55,7 @@ export const UpsertMcpServerInputSchema = z.object({
   commandOrUrl: z.string().min(1),
   permissionTier: z.string().default("read_only"),
   enabled: z.boolean().default(true),
+  allowMutatingTools: z.boolean().optional(),
 });
 
 export const DeleteMcpServerResponseSchema = z.object({

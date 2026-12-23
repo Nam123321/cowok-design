@@ -17,6 +17,8 @@ import {
   type McpToolToggleRequest,
   McpToolToggleRequestSchema,
   McpToolToggleResponseSchema,
+  type VisualVerifyReceipt,
+  VisualVerifyStatusResponseSchema,
 } from "../lib/validations/mcp-gateway";
 import { HarnessDaemonTransport, type HarnessDaemonClientConfig } from "./harness-daemon-transport";
 
@@ -66,6 +68,15 @@ export class McpGatewayClient extends HarnessDaemonTransport {
       body: JSON.stringify(validated),
     });
     return McpJsonRpcResponseSchema.parse(raw);
+  }
+
+  async getVisualVerifyStatus(): Promise<VisualVerifyReceipt> {
+    const raw = await this.request(
+      "/api/v1/mcp/visual-verify/status",
+      VisualVerifyStatusResponseSchema,
+      { method: "GET" }
+    );
+    return VisualVerifyStatusResponseSchema.parse(raw).data;
   }
 }
 

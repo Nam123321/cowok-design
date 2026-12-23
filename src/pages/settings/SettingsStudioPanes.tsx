@@ -1,4 +1,4 @@
-// @story 16.6
+// @story 16.6, 19.1
 // @implements AC-01, AC-02, AC-05 (STUDIO Group Sub-Panes: Agents, General, Appearance, Performance, Automations)
 import React, { useState } from "react";
 import { BrandIcon } from "../../components/ui/BrandIcon";
@@ -99,21 +99,165 @@ const SwitchRow: React.FC<{
   description: string;
   checked: boolean;
   onToggle: (next: boolean) => void;
-}> = ({ testId, title, description, checked, onToggle }) => (
-  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", padding: "10px 12px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-workspace)" }}>
-    <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
-      <span style={{ fontSize: "12px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>{title}</span>
+  disabled?: boolean;
+  badge?: string;
+  helperText?: string;
+}> = ({ testId, title, description, checked, onToggle, disabled = false, badge, helperText }) => (
+  <div
+    style={{
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: "12px",
+      padding: "10px 12px",
+      borderRadius: "var(--radius-xs)",
+      border: "1px solid var(--border-subtle)",
+      backgroundColor: "var(--bg-workspace)",
+      opacity: disabled ? 0.65 : 1,
+    }}
+  >
+    <div style={{ display: "flex", flexDirection: "column", gap: "2px", minWidth: 0, flex: 1 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+        <span style={{ fontSize: "12px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>{title}</span>
+        {badge && (
+          <span
+            data-testid={`${testId}-badge`}
+            style={{
+              fontSize: "10px",
+              fontWeight: WEIGHT_SEMIBOLD,
+              padding: "1px 6px",
+              borderRadius: "var(--radius-pill)",
+              border: "1px solid var(--border-default)",
+              backgroundColor: "var(--bg-subtle)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            {badge}
+          </span>
+        )}
+      </div>
       <span style={{ fontSize: "11px", color: "var(--text-muted)", lineHeight: LINE_HEIGHT_COMPACT }}>{description}</span>
+      {helperText && (
+        <span data-testid={`${testId}-helper`} style={{ fontSize: "10.5px", color: "var(--text-secondary)", lineHeight: LINE_HEIGHT_COMPACT }}>
+          {helperText}
+        </span>
+      )}
     </div>
-    <button type="button" role="switch" aria-checked={checked} aria-label={title} data-testid={testId} onClick={() => onToggle(!checked)} style={{ flexShrink: 0, minWidth: "42px", height: "24px", padding: "2px", borderRadius: "var(--radius-pill)", border: "1px solid var(--border-default)", backgroundColor: checked ? "var(--action-primary)" : "var(--bg-subtle)", display: "inline-flex", alignItems: "center", justifyContent: checked ? "flex-end" : "flex-start", cursor: "pointer" }}>
-      <span style={{ width: "18px", height: "18px", borderRadius: "50%", backgroundColor: checked ? "var(--action-primary-fg)" : "var(--text-muted)", display: "inline-block" }} />
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-disabled={disabled ? "true" : undefined}
+      aria-label={title}
+      disabled={disabled}
+      data-testid={testId}
+      onClick={() => {
+        if (disabled) return;
+        onToggle(!checked);
+      }}
+      style={{
+        flexShrink: 0,
+        minWidth: "44px",
+        minHeight: "44px",
+        padding: 0,
+        border: "none",
+        background: "transparent",
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        cursor: disabled ? "not-allowed" : "pointer",
+      }}
+    >
+      <span
+        aria-hidden="true"
+        style={{
+          width: "42px",
+          height: "24px",
+          padding: "2px",
+          borderRadius: "var(--radius-pill)",
+          border: "1px solid var(--border-default)",
+          backgroundColor: checked ? "var(--action-primary)" : "var(--bg-subtle)",
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: checked ? "flex-end" : "flex-start",
+        }}
+      >
+        <span style={{ width: "18px", height: "18px", borderRadius: "50%", backgroundColor: checked ? "var(--action-primary-fg)" : "var(--text-muted)", display: "inline-block" }} />
+      </span>
     </button>
   </div>
 );
 
-const AgentsStudioTab: React.FC<Pick<SettingsStudioPanesProps, "dialogState" | "onSelectTab">> = ({
-  dialogState: s,
-}) => {
+const WebResearchSettingsCard: React.FC<{
+  prefs: PerformancePrefs;
+  onChange: (next: PerformancePrefs) => void;
+}> = ({ prefs, onChange }) => {
+  const { t } = useTranslation();
+  const webResearchEnabled = prefs.webResearchEnabled ?? true;
+  const agyAllowWebSearch = webResearchEnabled && Boolean(prefs.agyAllowWebSearch);
+
+  return (
+    <div style={CARD_STYLE} data-testid="settings-card-web-research">
+      <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+        <div style={{ fontSize: "13px", fontWeight: WEIGHT_SEMIBOLD, color: "var(--text-primary)" }}>
+          {t("settings.webResearch.cardTitle", "Web Research & Search")}
+        </div>
+        <div style={{ fontSize: "11px", color: "var(--text-muted)", lineHeight: LINE_HEIGHT_COMPACT }}>
+          {t(
+            "settings.webResearch.cardSubtitle",
+            "Control how Cowok fetches public docs and GitHub repos. Private networks and restricted ports are always blocked."
+          )}
+        </div>
+      </div>
+
+      <SwitchRow
+        testId="toggle-web-research-enabled"
+        title={t("settings.webResearch.enabledTitle", "Enable Web Research")}
+        description={t(
+          "settings.webResearch.enabledDesc",
+          "Allow fetching public HTTPS pages and GitHub repositories with SSRF, DNS-pinning, and license guards."
+        )}
+        checked={webResearchEnabled}
+        onToggle={(next) => onChange({ ...prefs, webResearchEnabled: next })}
+      />
+
+      <SwitchRow
+        testId="toggle-agy-allow-web-search"
+        title={t("settings.webResearch.agySearchTitle", "Allow Agy Web Search")}
+        badge={t("settings.webResearch.sessionOnlyBadge", "Session-only")}
+        description={t(
+          "settings.webResearch.agySearchDesc",
+          "Grant scoped search_web access for the current session only. Never bypasses other tool permissions."
+        )}
+        checked={agyAllowWebSearch}
+        disabled={!webResearchEnabled}
+        helperText={
+          !webResearchEnabled
+            ? t(
+                "settings.webResearch.agyRequiresParent",
+                "Turn on Web Research above to enable session-only web search."
+              )
+            : undefined
+        }
+        onToggle={(next) => onChange({ ...prefs, agyAllowWebSearch: next })}
+      />
+
+      <div style={{ fontSize: "10.5px", color: "var(--text-muted)", lineHeight: LINE_HEIGHT_COMPACT }}>
+        {t(
+          "settings.webResearch.guardSummary",
+          "Always-on guards: HTTPS only, DNS pinning, Private/Local Network Blocked, Prohibited Port, and License/ToS Restricted."
+        )}
+      </div>
+    </div>
+  );
+};
+
+const AgentsStudioTab: React.FC<
+  Pick<
+    SettingsStudioPanesProps,
+    "dialogState" | "onSelectTab" | "performancePrefs" | "onPerformancePrefsChange"
+  >
+> = ({ dialogState: s, performancePrefs, onPerformancePrefsChange }) => {
   return (
     <div data-testid="settings-pane-agents" style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
       <ModelsByosSection
@@ -129,6 +273,7 @@ const AgentsStudioTab: React.FC<Pick<SettingsStudioPanesProps, "dialogState" | "
         onToggleShowKeys={() => s.setShowKeys((v) => !v)}
         onAgentPrefsChange={(v, pm) => { s.setVaultMode(v); s.setPermissionMode(pm); }}
       />
+      <WebResearchSettingsCard prefs={performancePrefs} onChange={onPerformancePrefsChange} />
     </div>
   );
 };
@@ -379,7 +524,14 @@ export const SettingsStudioPanes: React.FC<SettingsStudioPanesProps> = (p) => {
     if (sub === "performance") {
       return <PerformanceStudioTab prefs={p.performancePrefs} onChange={p.onPerformancePrefsChange} />;
     }
-    return <AgentsStudioTab dialogState={p.dialogState} onSelectTab={p.onSelectTab} />;
+    return (
+      <AgentsStudioTab
+        dialogState={p.dialogState}
+        onSelectTab={p.onSelectTab}
+        performancePrefs={p.performancePrefs}
+        onPerformancePrefsChange={p.onPerformancePrefsChange}
+      />
+    );
   }
   const extSub = (p.activeSubTab || "plugins") as ExtensionsSubTabId;
   return (

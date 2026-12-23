@@ -282,7 +282,23 @@
     "mentionVaultBadge": "ファイル",
     "fileMentionEmpty": "プロジェクトファイルがありません",
     "dropAttachTrayHint": "離してチャットに添付",
-    "dropInsertInlineTagHint": "離してカーソル位置にタグを挿入"
+    "dropInsertInlineTagHint": "離してカーソル位置にタグを挿入",
+    "jitPermission": {
+      "approveOnce": "1回のみ許可",
+      "deny": "拒否",
+      "customAnswer": "カスタム回答",
+      "customPlaceholder": "指示を入力...",
+      "submitCustom": "送信",
+      "revealParams": "表示",
+      "hideParams": "隠す",
+      "resolvedApproved": "1回のみ許可済み",
+      "resolvedDenied": "拒否済み",
+      "resolvedCustom": "回答済み",
+      "cancelledNotice": "リクエストがキャンセルされました",
+      "submitError": "応答を送信できませんでした。もう一度お試しください。",
+      "parallelRound": "並列",
+      "roundSteps": "ステップ"
+    }
   },
   "canvas": {
     "userflowLens": "ユーザーフロー",
@@ -809,7 +825,29 @@
     "minutesDefaultSuffix": "分（既定）",
     "minutesUnit": "分",
     "spellCheckTitle": "自動修正・スペルチェック",
-    "spellCheckDesc": "チャット内の技術用語やコード名が勝手に書き換えられないよう、既定ではオフです。"
+    "spellCheckDesc": "チャット内の技術用語やコード名が勝手に書き換えられないよう、既定ではオフです。",
+    "webResearch": {
+      "cardTitle": "Webリサーチと検索",
+      "cardSubtitle": "Cowokが公開ドキュメントとGitHubリポジトリを取得する方法を設定します。内部ネットワークと禁止ポートは常にブロックされます。",
+      "enabledTitle": "Webリサーチを有効化",
+      "enabledDesc": "SSRF・DNSピン留め・ライセンス検証のもとで公開HTTPSページとGitHubリポジトリの取得を許可します。",
+      "agySearchTitle": "Agy Web検索を許可",
+      "sessionOnlyBadge": "セッション限定",
+      "agySearchDesc": "現在のセッションのみ制限付きのsearch_web権限を付与します。他のツール権限はバイパスしません。",
+      "agyRequiresParent": "セッション限定Web検索を有効にするには、上のWebリサーチをオンにしてください。",
+      "guardSummary": "常時保護：HTTPS限定、DNSピン留め、内部/ローカル遮断、禁止ポート遮断、ライセンス/ToS制限。"
+    },
+    "visualVerifyUnavailableTitle": "ライブブラウザ検証は利用できません",
+    "visualVerifyUnavailableBody": "ローカルの Chromium が見つかりません。静的 QC 監査 ({{fallback}}) は虚偽の合格記録なしで利用できます。",
+    "externalMcpTitle": "外部 MCP サーバーとツールポリシー",
+    "externalMcpDesc": "リモートサーバーは DNS ピン留め SSRF 保護付き HTTPS が必須です。変更系ツールは明示的に有効化するまで無効のままです。",
+    "externalMcpEmpty": "外部 MCP サーバーは設定されていません。",
+    "externalMcpHideBtn": "非表示",
+    "externalMcpRevealBtn": "表示",
+    "externalMcpEnabledLabel": "有効",
+    "externalMcpAllowMutatingLabel": "変更系ツールを許可",
+    "externalMcpAllowMutatingWarning": "警告: 外部への書き込みや状態変更を許可します。不要な場合はオフのままにしてください。",
+    "mcpHttpsRequiredError": "リモート MCP サーバーは認証情報を含まない https:// を使用する必要があります。"
   },
   "flow": {
     "dagCanvas": "DAG 2D キャンバス",

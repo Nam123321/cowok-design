@@ -73,6 +73,7 @@ import * as pluginImportRepoRoute from "../app/api/v1/plugins/import-repo/route"
 import * as ephemeralToolsExecuteRoute from "../app/api/v1/plugins/ephemeral-tools/execute/route";
 import * as learnLedgerRoute from "../app/api/v1/learn/ledger/route";
 import * as botFleetExecuteRoute from "../app/api/v1/bot-fleet/execute/route";
+import * as botFleetPermissionDecisionRoute from "../app/api/v1/bot-fleet/permission-decision/route";
 import * as botFleetProvidersStatusRoute from "../app/api/v1/bot-fleet/providers/status/route";
 import * as botFleetStreamRoute from "../app/api/v1/bot-fleet/stream/route";
 import * as botFleetSteerRoute from "../app/api/v1/bot-fleet/steer/route";
@@ -293,6 +294,7 @@ const ROUTE_TABLE: RouteEntry[] = [
   { method: "GET", pattern: /^\/api\/bot-fleet\/stream$/, extractParams: noParams, resolveHandler: () => botFleetStreamRoute.GET },
   { method: "POST", pattern: /^\/api\/bot-fleet\/steer$/, extractParams: noParams, resolveHandler: () => botFleetSteerRoute.POST },
   { method: "DELETE", pattern: /^\/api\/bot-fleet\/steer$/, extractParams: noParams, resolveHandler: () => botFleetSteerRoute.DELETE },
+  { method: "POST", pattern: /^\/api\/bot-fleet\/permission-decision$/, extractParams: noParams, resolveHandler: () => botFleetPermissionDecisionRoute.POST },
   proxyRoute("POST", /^\/api\/bot-fleet\/cancel$/, () => "/api/v1/bot-fleet/cancel", { body: BotFleetCancelRequestSchema }),
   proxyRoute("GET", /^\/api\/harness\/session-metrics\/([^/]+)$/, (m) => `/api/v1/harness/session-metrics/${safeEncodeSegment(m[1])}`),
   { method: "POST", pattern: /^\/api\/rea\/ingest$/, extractParams: noParams, resolveHandler: () => reaIngestRoute.POST },

@@ -100,6 +100,7 @@ export function reduceBotFleetStreamEvent(
         activatedSkills,
         steps: [],
         streamingText: "",
+        pendingPermissionCard: null,
       };
     case "focus.updated":
       return {
@@ -135,11 +136,18 @@ export function reduceBotFleetStreamEvent(
         activatedSkills,
         streamingText: `${prev.streamingText}${ev.delta ?? ""}`,
       };
+    case "permission.requested":
+      return {
+        ...prev,
+        activatedSkills,
+        pendingPermissionCard: ev.permissionCard ?? prev.pendingPermissionCard ?? null,
+      };
     case "turn.completed":
       return {
         ...prev,
         activatedSkills,
         active: false,
+        pendingPermissionCard: null,
       };
     default:
       return prev;

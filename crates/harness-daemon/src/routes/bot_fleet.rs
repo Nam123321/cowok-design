@@ -153,6 +153,10 @@ pub struct BotFleetExecuteRequest {
     pub prompt: String,
     #[serde(default = "default_timeout_ms")]
     pub timeout_ms: u64,
+    #[serde(default)]
+    pub web_research_enabled: Option<bool>,
+    #[serde(default)]
+    pub agy_allow_web_search: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -928,8 +932,9 @@ pub(crate) fn extract_agy_conversation_id(raw_stdout: &str) -> Option<String> {
                     !s.is_empty()
                         && s.len() <= 128
                         && s.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
-                        && s.bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                        && s.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
+                        })
                 })
             {
                 return Some(cid.to_string());
@@ -1097,6 +1102,106 @@ pub(crate) fn parse_agy_stream_json_output(raw_stdout: &str) -> (Option<String>,
         final_response = Some(deltas);
     }
     (final_response, error_msg)
+}
+
+/// Authoritative token/cache usage parsed from `agy --output-format stream-json` NDJSON lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AgyStreamUsage {
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_creation_tokens: i64,
+}
+
+fn parse_agy_usage_object(val: &serde_json::Value) -> Option<AgyStreamUsage> {
+    let obj = val.as_object()?;
+    let non_neg = |k: &str| obj.get(k).and_then(|v| v.as_i64()).map(|n| n.max(0));
+    let input_opt = non_neg("input_tokens").or_else(|| non_neg("inputTokens"));
+    let output_opt = non_neg("output_tokens").or_else(|| non_neg("outputTokens"));
+    if input_opt.is_none() && output_opt.is_none() {
+        return None;
+    }
+    let cache_read = non_neg("cache_read_tokens")
+        .or_else(|| non_neg("cache_read_input_tokens"))
+        .or_else(|| non_neg("cached_input_tokens"))
+        .or_else(|| non_neg("cacheReadTokens"))
+        .unwrap_or(0);
+    let cache_create = non_neg("cache_creation_tokens")
+        .or_else(|| non_neg("cache_creation_input_tokens"))
+        .or_else(|| non_neg("cacheCreationTokens"))
+        .unwrap_or(0);
+    Some(AgyStreamUsage {
+        input_tokens: input_opt.unwrap_or(0),
+        output_tokens: output_opt.unwrap_or(0),
+        cache_read_tokens: cache_read,
+        cache_creation_tokens: cache_create,
+    })
+}
+
+/// Extracts real provider usage from `agy --output-format stream-json` NDJSON.
+/// Prefers `result.usage`; falls back to summing `step_update.usage`; returns `None` on ERROR or missing usage.
+pub(crate) fn extract_agy_stream_json_usage(raw_stdout: &str) -> Option<AgyStreamUsage> {
+    let mut result_usage: Option<AgyStreamUsage> = None;
+    let mut step_sum = AgyStreamUsage {
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_creation_tokens: 0,
+    };
+    let mut saw_step_usage = false;
+    let mut saw_error = false;
+    for line in raw_stdout.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('{') {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            continue;
+        };
+        match val.get("event").and_then(|v| v.as_str()) {
+            Some("result") => {
+                if let Some(res) = val.get("result") {
+                    let status = res.get("status").and_then(|v| v.as_str()).unwrap_or("");
+                    if status.eq_ignore_ascii_case("ERROR") {
+                        saw_error = true;
+                    } else if let Some(u) = res.get("usage").and_then(parse_agy_usage_object) {
+                        result_usage = Some(u);
+                    }
+                }
+            }
+            Some("step_update") => {
+                if let Some(su) = val.get("step_update") {
+                    let state = su.get("state").and_then(|v| v.as_str()).unwrap_or("");
+                    if !state.eq_ignore_ascii_case("ERROR") {
+                        if let Some(u) = su.get("usage").and_then(parse_agy_usage_object) {
+                            saw_step_usage = true;
+                            step_sum.input_tokens =
+                                step_sum.input_tokens.saturating_add(u.input_tokens);
+                            step_sum.output_tokens =
+                                step_sum.output_tokens.saturating_add(u.output_tokens);
+                            step_sum.cache_read_tokens = step_sum
+                                .cache_read_tokens
+                                .saturating_add(u.cache_read_tokens);
+                            step_sum.cache_creation_tokens = step_sum
+                                .cache_creation_tokens
+                                .saturating_add(u.cache_creation_tokens);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if saw_error {
+        return None;
+    }
+    if result_usage.is_some() {
+        result_usage
+    } else if saw_step_usage {
+        Some(step_sum)
+    } else {
+        None
+    }
 }
 
 /// Extracts the first full HTML5 prototype from an LLM response (fenced ```html or raw <!DOCTYPE html>)
@@ -2327,24 +2432,6 @@ fn emit_bot_fleet_v39_telemetry(state: &DaemonAppState, p: BotFleetTelemetryPara
     );
 }
 
-/// Extracts an explicit fenced ```tool_call { "tool": "...", "args": {...} } ``` request emitted by the LLM.
-fn extract_react_tool_call(raw: &str) -> Option<(String, serde_json::Value)> {
-    let lower = raw.to_ascii_lowercase();
-    let start_marker = lower.find("```tool_call")?;
-    let after = &raw[start_marker + "```tool_call".len()..];
-    let nl = after.find('\n')?;
-    let body = &after[nl + 1..];
-    let end = body.find("```")?;
-    let json_str = body[..end].trim();
-    let parsed: serde_json::Value = serde_json::from_str(json_str).ok()?;
-    let tool = parsed.get("tool")?.as_str()?.trim().to_string();
-    let args = match parsed.get("args").cloned() {
-        Some(val) if !val.is_null() => val,
-        _ => serde_json::json!({}),
-    };
-    Some((tool, args))
-}
-
 pub fn resolve_design_craft_cli_script(
     workspace_root: &std::path::Path,
 ) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
@@ -2880,16 +2967,45 @@ fn schema_from_design_craft_hint(hint_opt: Option<&str>, tool_name: &str) -> ser
 
 /// Executes a single deterministic ReAct tool call requested by the LLM.
 #[allow(clippy::too_many_arguments)]
+pub(crate) fn is_default_tool_policy_blocked(
+    default_pol: &mcp_gateway::ToolPolicyRecord,
+    approved_once: bool,
+) -> bool {
+    let is_human_only = matches!(
+        default_pol.permission_tier,
+        mcp_gateway::PermissionTier::HumanOnly
+    );
+    is_human_only || (!approved_once && (!default_pol.enabled || !default_pol.mcp_callable))
+}
+
+struct ReactToolCallCtx<'a> {
+    state: &'a DaemonAppState,
+    tenant_id: &'a str,
+    project_id: &'a str,
+    session_id: Option<&'a str>,
+    principal_role: &'a str,
+    cancel_flag: Option<&'a std::sync::atomic::AtomicBool>,
+    web_research_enabled: bool,
+    agy_allow_web_search: bool,
+    approved_once: bool,
+}
+
 fn execute_react_tool(
-    state: &DaemonAppState,
-    tenant_id: &str,
-    project_id: &str,
-    session_id: Option<&str>,
-    principal_role: &str,
+    ctx: &ReactToolCallCtx<'_>,
     tool_name: &str,
     args: &serde_json::Value,
-    cancel_flag: Option<&std::sync::atomic::AtomicBool>,
 ) -> (String, Vec<serde_json::Value>) {
+    let ReactToolCallCtx {
+        state,
+        tenant_id,
+        project_id,
+        session_id,
+        principal_role,
+        cancel_flag,
+        web_research_enabled,
+        agy_allow_web_search,
+        approved_once,
+    } = *ctx;
     use super::mcp_sqlite_backend::SqliteMcpWorkspaceBackend;
     use mcp_gateway::McpWorkspaceBackend;
 
@@ -2941,10 +3057,8 @@ fn execute_react_tool(
         .optional()
     {
         Ok(Some((enabled, mcp_callable, permission_tier))) => {
-            if enabled == 0
-                || mcp_callable == 0
-                || permission_tier.trim().eq_ignore_ascii_case("HUMAN_ONLY")
-            {
+            let is_human_only = permission_tier.trim().eq_ignore_ascii_case("HUMAN_ONLY");
+            if is_human_only || (!approved_once && (enabled == 0 || mcp_callable == 0)) {
                 return (
                     serde_json::json!({
                         "code": "TOOL_DISABLED",
@@ -2965,13 +3079,7 @@ fn execute_react_tool(
                 .into_iter()
                 .find(|p| p.tool_name == canonical_tool_name)
             {
-                if !default_pol.enabled
-                    || !default_pol.mcp_callable
-                    || matches!(
-                        default_pol.permission_tier,
-                        mcp_gateway::PermissionTier::HumanOnly
-                    )
-                {
+                if is_default_tool_policy_blocked(&default_pol, approved_once) {
                     return (
                         serde_json::json!({
                             "code": "TOOL_DISABLED",
@@ -3010,7 +3118,8 @@ fn execute_react_tool(
         principal_role,
         false,
     )
-    .with_session_id(session_id.map(str::to_string));
+    .with_session_id(session_id.map(str::to_string))
+    .with_web_research_policy(web_research_enabled, agy_allow_web_search);
     if let Err(err) = backend.authorize_capability(tool_name, args) {
         return (
             serde_json::to_string(&err)
@@ -3084,7 +3193,25 @@ fn execute_react_tool(
     }
 }
 
-const MAX_REACT_ROUNDS: u8 = 8;
+fn is_read_only_react_tool(tool_name: &str) -> bool {
+    matches!(
+        tool_name.trim(),
+        "cowok_discover"
+            | "cowok_project_context"
+            | "cowok_qc_audit"
+            | "cowok_decision_route"
+            | "cowok_export_html_bundle"
+            | "cowok_web_research"
+            | "cowok_workspace_files"
+            | "cowok_visual_verify"
+            | "cowok_ask_user"
+            | "get_app_state"
+            | "read_hidden_spec"
+            | "list_skills"
+            | "audit_html_qc"
+    )
+}
+
 const FINAL_SYNTHESIS_RESERVE_MS: u64 = 45_000;
 const OBSERVATION_ERROR_SUMMARY: &str =
     "Thao tác công cụ trả về lỗi kiểm tra (không làm thay đổi dữ liệu).";
@@ -3412,6 +3539,8 @@ struct ByosExecutionExtra {
     non_vision_warning: Option<String>,
     turn_nonce: String,
     resumed_base_prompt: String,
+    web_research_enabled: bool,
+    agy_allow_web_search: bool,
 }
 
 /// Persisted external CLI thread metadata from `session_provider_threads` (V57).
@@ -4156,38 +4285,40 @@ async fn execute_byos_adapter(
         .unwrap_or_else(|| "default".to_string());
     let slot_wait_budget = std::time::Duration::from_millis(timeout_ms.clamp(15_000, 120_000));
     let adapter_sem = byos_per_adapter_semaphore(tenant_id, &sem_profile_key, &chosen_adapter);
-    let mut _adapter_permit = match acquire_byos_adapter_slot_with_sse(
-        adapter_sem,
-        &extra.live_scope,
-        &execution_id,
-        &session_id,
-        project_id,
-        &chosen_adapter,
-        &sem_profile_key,
-        &cancel_flag,
-        slot_wait_budget,
-        std::time::Duration::from_secs(2),
-    )
-    .await
-    {
-        Ok(p) => p,
-        Err(err) => {
-            return byos_slot_error_response(
-                state,
-                err,
-                false,
-                &extra.live_scope,
-                &execution_id,
-                &session_id,
-                project_id,
-                &chosen_adapter,
-                model_id,
-                skill_trace,
-                extra.non_vision_warning,
-                request_id,
-            );
-        }
-    };
+    let mut _adapter_permit = Some(
+        match acquire_byos_adapter_slot_with_sse(
+            adapter_sem,
+            &extra.live_scope,
+            &execution_id,
+            &session_id,
+            project_id,
+            &chosen_adapter,
+            &sem_profile_key,
+            &cancel_flag,
+            slot_wait_budget,
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        {
+            Ok(p) => p,
+            Err(err) => {
+                return byos_slot_error_response(
+                    state,
+                    err,
+                    false,
+                    &extra.live_scope,
+                    &execution_id,
+                    &session_id,
+                    project_id,
+                    &chosen_adapter,
+                    model_id,
+                    skill_trace,
+                    extra.non_vision_warning,
+                    request_id,
+                );
+            }
+        },
+    );
     let mut _permit = match acquire_byos_adapter_slot_with_sse(
         byos_concurrency_semaphore(),
         &extra.live_scope,
@@ -4248,41 +4379,43 @@ async fn execute_byos_adapter(
     if effective_profile_key != sem_profile_key {
         sem_profile_key = effective_profile_key;
         drop(_permit);
-        drop(_adapter_permit);
+        drop(_adapter_permit.take());
         let new_adapter_sem =
             byos_per_adapter_semaphore(tenant_id, &sem_profile_key, &chosen_adapter);
-        _adapter_permit = match acquire_byos_adapter_slot_with_sse(
-            new_adapter_sem,
-            &extra.live_scope,
-            &execution_id,
-            &session_id,
-            project_id,
-            &chosen_adapter,
-            &sem_profile_key,
-            &cancel_flag,
-            slot_wait_budget,
-            std::time::Duration::from_secs(2),
-        )
-        .await
-        {
-            Ok(p) => p,
-            Err(err) => {
-                return byos_slot_error_response(
-                    state,
-                    err,
-                    false,
-                    &extra.live_scope,
-                    &execution_id,
-                    &session_id,
-                    project_id,
-                    &chosen_adapter,
-                    model_id,
-                    skill_trace,
-                    extra.non_vision_warning,
-                    request_id,
-                );
-            }
-        };
+        _adapter_permit = Some(
+            match acquire_byos_adapter_slot_with_sse(
+                new_adapter_sem,
+                &extra.live_scope,
+                &execution_id,
+                &session_id,
+                project_id,
+                &chosen_adapter,
+                &sem_profile_key,
+                &cancel_flag,
+                slot_wait_budget,
+                std::time::Duration::from_secs(2),
+            )
+            .await
+            {
+                Ok(p) => p,
+                Err(err) => {
+                    return byos_slot_error_response(
+                        state,
+                        err,
+                        false,
+                        &extra.live_scope,
+                        &execution_id,
+                        &session_id,
+                        project_id,
+                        &chosen_adapter,
+                        model_id,
+                        skill_trace,
+                        extra.non_vision_warning,
+                        request_id,
+                    );
+                }
+            },
+        );
         _permit = match acquire_byos_adapter_slot_with_sse(
             byos_concurrency_semaphore(),
             &extra.live_scope,
@@ -4558,7 +4691,15 @@ async fn execute_byos_adapter(
     };
     let loop_start = std::time::Instant::now();
     let live_scope = extra.live_scope.clone();
-    let max_rounds = if enable_react { MAX_REACT_ROUNDS } else { 1 };
+    let max_rounds = if enable_react {
+        super::bot_fleet_permissions::MAX_DYNAMIC_REACT_ROUNDS
+    } else {
+        1
+    };
+    let mut dynamic_budget =
+        super::bot_fleet_permissions::DynamicReactBudget::new(total_budget_ms, max_rounds);
+    let mut approved_once_tools: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
     let mut last_pgid_reaped = false;
     let mut last_timed_out = false;
     let mut was_cancelled = false;
@@ -4971,6 +5112,15 @@ async fn execute_byos_adapter(
                 }
             }
 
+            if chosen_adapter == "agy" {
+                if let Some((flag, val)) = super::web_research::build_agy_web_search_settings_arg(
+                    extra.web_research_enabled && extra.agy_allow_web_search,
+                ) {
+                    spec.args.push(flag.to_string());
+                    spec.args.push(val.to_string());
+                }
+            }
+
             if let Some(ref acc) = active_byos_account {
                 spec.extra_env.push((
                     "COWOK_BYOS_ACCOUNT_ID".to_string(),
@@ -5154,7 +5304,24 @@ async fn execute_byos_adapter(
 
         executed_rounds_count += 1;
         if chosen_adapter == "agy" {
-            all_rounds_provider_actual = false;
+            let agy_usage_opt =
+                if agy_err.is_none() && !output.timed_out && output.exit_code == Some(0) {
+                    extract_agy_stream_json_usage(&output.stdout)
+                } else {
+                    None
+                };
+            if let Some(usage) = agy_usage_opt {
+                total_provider_input_tokens =
+                    total_provider_input_tokens.saturating_add(usage.input_tokens);
+                total_provider_output_tokens =
+                    total_provider_output_tokens.saturating_add(usage.output_tokens);
+                total_provider_cache_read_tokens =
+                    total_provider_cache_read_tokens.saturating_add(usage.cache_read_tokens);
+                total_provider_cache_creation_tokens = total_provider_cache_creation_tokens
+                    .saturating_add(usage.cache_creation_tokens);
+            } else {
+                all_rounds_provider_actual = false;
+            }
         } else if let Some(ref parsed_cli) = parsed_cli_structured {
             if let Some(ref ext_tid) = parsed_cli.external_thread_id {
                 active_external_thread_id = Some(ext_tid.clone());
@@ -5574,92 +5741,439 @@ async fn execute_byos_adapter(
         last_pgid_reaped = output.pgid_reaped;
         last_timed_out = output.timed_out;
 
-        if enable_react && !is_forced_final_round && round + 1 < max_rounds {
-            if let Some((tool_name, tool_args)) = extract_react_tool_call(&round_text) {
-                let step_idx = (react_trace.len() as u8).saturating_add(1);
-                react_trace.push(ReactTraceStep {
-                    step: step_idx,
-                    phase: "action".to_string(),
-                    tool_name: Some(tool_name.clone()),
-                    summary: format!("LLM requested live tool '{tool_name}'"),
-                    duration_ms: output.duration_ms,
-                });
-                let st_tool = state.clone();
-                let tid_tool = tenant_id.to_string();
-                let pid_tool = project_id.to_string();
-                let sid_tool = session_id.clone();
-                let role_tool = principal_role.clone();
-                let tname_clone = tool_name.clone();
-                let targs_clone = inject_execution_scope_into_tool_args(
-                    &tool_args,
-                    &extra.portal_key,
-                    capsule_id.as_deref(),
-                    extra.node_id.as_deref(),
+        if enable_react
+            && !is_forced_final_round
+            && dynamic_budget.can_continue_round(round)
+            && round + 1 < max_rounds
+        {
+            let calls = super::bot_fleet_permissions::extract_react_tool_calls(&round_text);
+            if !calls.is_empty() {
+                let mut hit_stall = false;
+                for (t, a) in &calls {
+                    if dynamic_budget.record_call_and_check_stall(t, a) {
+                        hit_stall = true;
+                        break;
+                    }
+                }
+                if hit_stall {
+                    stall_breaker_count = stall_breaker_count.saturating_add(1);
+                    react_trace.push(ReactTraceStep {
+                        step: (react_trace.len() as u8).saturating_add(1),
+                        phase: "error".to_string(),
+                        tool_name: calls.first().map(|(n, _)| n.clone()),
+                        summary: "Stall breaker triggered after 3 consecutive identical tool calls"
+                            .to_string(),
+                        duration_ms: 0,
+                    });
+                    break 'round_loop;
+                }
+                let batches = super::bot_fleet_permissions::partition_tool_call_batches(
+                    calls,
+                    is_read_only_react_tool,
                 );
-                let cflag_tool = Arc::clone(&cancel_flag);
-                let mut ev_start =
-                    build_live_stream_ev("step.tool_start", &execution_id, &session_id, project_id);
-                ev_start.tool_name = Some(tool_name.clone());
-                ev_start.focus = Some(format!("Đang chạy {tool_name}..."));
-                ev_start.summary = Some(format!("Invoke tool '{tool_name}'"));
-                super::bot_fleet_stream::emit_live_event(&live_scope, ev_start);
-                let t0_tool = std::time::Instant::now();
-                let (tool_out, mut new_evts) = tokio::task::spawn_blocking(move || {
-                    execute_react_tool(
-                        &st_tool,
-                        &tid_tool,
-                        &pid_tool,
-                        Some(sid_tool.as_str()),
-                        &role_tool,
-                        &tname_clone,
-                        &targs_clone,
-                        Some(cflag_tool.as_ref()),
-                    )
-                })
-                .await
-                .unwrap_or_else(|_| ("{\"error\":\"tool_worker_failed\"}".to_string(), Vec::new()));
-                collected_ui_events.append(&mut new_evts);
-                let tool_dur_ms = t0_tool.elapsed().as_millis() as u64;
-                let obs_summary = humanize_tool_observation(&tool_name, &tool_out)
-                    .unwrap_or_else(|| OBSERVATION_ERROR_SUMMARY.to_string());
-                let mut ev_end =
-                    build_live_stream_ev("step.tool_end", &execution_id, &session_id, project_id);
-                ev_end.tool_name = Some(tool_name.clone());
-                ev_end.duration_ms = Some(tool_dur_ms);
-                ev_end.summary = Some(obs_summary.clone());
-                super::bot_fleet_stream::emit_live_event(&live_scope, ev_end);
-                react_trace.push(ReactTraceStep {
-                    step: step_idx.saturating_add(1),
-                    phase: "observation".to_string(),
-                    tool_name: Some(tool_name.clone()),
-                    summary: obs_summary,
-                    duration_ms: tool_dur_ms,
-                });
-                if let Some(err_sig) =
-                    compute_tool_error_signature(&tool_name, &tool_args, &tool_out)
-                {
-                    if last_tool_error_sig.as_deref() == Some(err_sig.as_str()) {
-                        consecutive_tool_errors = consecutive_tool_errors.saturating_add(1);
-                    } else {
-                        last_tool_error_sig = Some(err_sig);
-                        consecutive_tool_errors = 1;
-                    }
-                    if consecutive_tool_errors >= 3 {
-                        stall_breaker_count = stall_breaker_count.saturating_add(1);
-                        react_trace.push(ReactTraceStep {
-                            step: (react_trace.len() as u8).saturating_add(1),
-                            phase: "error".to_string(),
-                            tool_name: Some(tool_name),
-                            summary:
-                                "Stall breaker triggered after 3 consecutive identical tool errors"
+                let mut obs_blocks: Vec<String> = Vec::new();
+                for batch in batches {
+                    match batch {
+                        super::bot_fleet_permissions::ToolExecutionBatch::ReadOnlyParallel(
+                            group,
+                        ) => {
+                            let mut futs = Vec::with_capacity(group.len());
+                            for (tool_name, tool_args) in group {
+                                let step_idx = (react_trace.len() as u8).saturating_add(1);
+                                react_trace.push(ReactTraceStep {
+                                    step: step_idx,
+                                    phase: "action".to_string(),
+                                    tool_name: Some(tool_name.clone()),
+                                    summary: format!("LLM requested live tool '{tool_name}'"),
+                                    duration_ms: output.duration_ms,
+                                });
+                                let mut ev_start = build_live_stream_ev(
+                                    "step.tool_start",
+                                    &execution_id,
+                                    &session_id,
+                                    project_id,
+                                );
+                                ev_start.tool_name = Some(tool_name.clone());
+                                ev_start.focus = Some(format!("Đang chạy {tool_name}..."));
+                                ev_start.summary = Some(format!("Invoke tool '{tool_name}'"));
+                                super::bot_fleet_stream::emit_live_event(&live_scope, ev_start);
+
+                                let st_tool = state.clone();
+                                let tid_tool = tenant_id.to_string();
+                                let pid_tool = project_id.to_string();
+                                let sid_tool = session_id.clone();
+                                let role_tool = principal_role.clone();
+                                let tname_clone = tool_name.clone();
+                                let targs_clone = inject_execution_scope_into_tool_args(
+                                    &tool_args,
+                                    &extra.portal_key,
+                                    capsule_id.as_deref(),
+                                    extra.node_id.as_deref(),
+                                );
+                                let cflag_tool = Arc::clone(&cancel_flag);
+                                let wr_en = extra.web_research_enabled;
+                                let agy_ws = extra.agy_allow_web_search;
+                                let approved_once_flag = approved_once_tools.remove(&tool_name);
+                                let t0_tool = std::time::Instant::now();
+                                futs.push(async move {
+                                    let (tool_out, new_evts) =
+                                        tokio::task::spawn_blocking(move || {
+                                            execute_react_tool(
+                                                &ReactToolCallCtx {
+                                                    state: &st_tool,
+                                                    tenant_id: &tid_tool,
+                                                    project_id: &pid_tool,
+                                                    session_id: Some(sid_tool.as_str()),
+                                                    principal_role: &role_tool,
+                                                    cancel_flag: Some(cflag_tool.as_ref()),
+                                                    web_research_enabled: wr_en,
+                                                    agy_allow_web_search: agy_ws,
+                                                    approved_once: approved_once_flag,
+                                                },
+                                                &tname_clone,
+                                                &targs_clone,
+                                            )
+                                        })
+                                        .await
+                                        .unwrap_or_else(
+                                            |_| {
+                                                (
+                                                    "{\"error\":\"tool_worker_failed\"}"
+                                                        .to_string(),
+                                                    Vec::new(),
+                                                )
+                                            },
+                                        );
+                                    (
+                                        tool_name,
+                                        tool_args,
+                                        step_idx,
+                                        t0_tool.elapsed().as_millis() as u64,
+                                        tool_out,
+                                        new_evts,
+                                    )
+                                });
+                            }
+                            let results = futures_util::future::join_all(futs).await;
+                            for (
+                                tool_name,
+                                tool_args,
+                                step_idx,
+                                tool_dur_ms,
+                                tool_out,
+                                mut new_evts,
+                            ) in results
+                            {
+                                collected_ui_events.append(&mut new_evts);
+                                let obs_summary = humanize_tool_observation(&tool_name, &tool_out)
+                                    .unwrap_or_else(|| OBSERVATION_ERROR_SUMMARY.to_string());
+                                let mut ev_end = build_live_stream_ev(
+                                    "step.tool_end",
+                                    &execution_id,
+                                    &session_id,
+                                    project_id,
+                                );
+                                ev_end.tool_name = Some(tool_name.clone());
+                                ev_end.duration_ms = Some(tool_dur_ms);
+                                ev_end.summary = Some(obs_summary.clone());
+                                super::bot_fleet_stream::emit_live_event(&live_scope, ev_end);
+                                react_trace.push(ReactTraceStep {
+                                    step: step_idx.saturating_add(1),
+                                    phase: "observation".to_string(),
+                                    tool_name: Some(tool_name.clone()),
+                                    summary: obs_summary,
+                                    duration_ms: tool_dur_ms,
+                                });
+                                if let Some(err_sig) =
+                                    compute_tool_error_signature(&tool_name, &tool_args, &tool_out)
+                                {
+                                    if last_tool_error_sig.as_deref() == Some(err_sig.as_str()) {
+                                        consecutive_tool_errors =
+                                            consecutive_tool_errors.saturating_add(1);
+                                    } else {
+                                        last_tool_error_sig = Some(err_sig);
+                                        consecutive_tool_errors = 1;
+                                    }
+                                    if consecutive_tool_errors >= 3 {
+                                        stall_breaker_count = stall_breaker_count.saturating_add(1);
+                                        react_trace.push(ReactTraceStep {
+                                            step: (react_trace.len() as u8).saturating_add(1),
+                                            phase: "error".to_string(),
+                                            tool_name: Some(tool_name),
+                                            summary: "Stall breaker triggered after 3 consecutive identical tool errors".to_string(),
+                                            duration_ms: 0,
+                                        });
+                                        break 'round_loop;
+                                    }
+                                } else {
+                                    last_tool_error_sig = None;
+                                    consecutive_tool_errors = 0;
+                                }
+                                obs_blocks.push(format_react_tool_observation_content(
+                                    &tool_out,
+                                    &turn_nonce,
+                                ));
+                            }
+                        }
+                        super::bot_fleet_permissions::ToolExecutionBatch::InteractiveAsk((
+                            tool_name,
+                            tool_args,
+                        )) => {
+                            let step_idx = (react_trace.len() as u8).saturating_add(1);
+                            react_trace.push(ReactTraceStep {
+                                step: step_idx,
+                                phase: "action".to_string(),
+                                tool_name: Some(tool_name.clone()),
+                                summary: format!("Waiting for user decision on '{tool_name}'"),
+                                duration_ms: 0,
+                            });
+                            // Release BYOS adapter semaphore BEFORE awaiting human input (up to 300s).
+                            drop(_adapter_permit.take());
+                            let req_id = format!("perm-{}", Uuid::new_v4().simple());
+                            let card = super::bot_fleet_permissions::JitPermissionCardPayload {
+                                request_id: req_id.clone(),
+                                session_id: session_id.clone(),
+                                kind: tool_args
+                                    .get("kind")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("clarification")
                                     .to_string(),
-                            duration_ms: 0,
-                        });
-                        break 'round_loop;
+                                title: tool_args
+                                    .get("title")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("Confirmation required")
+                                    .to_string(),
+                                prompt: tool_args
+                                    .get("prompt")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    .to_string(),
+                                tool_name: tool_args
+                                    .get("toolName")
+                                    .and_then(|v| v.as_str())
+                                    .map(str::to_string),
+                                target_preview: tool_args
+                                    .get("targetPreview")
+                                    .and_then(|v| v.as_str())
+                                    .map(str::to_string),
+                                options: tool_args
+                                    .get("options")
+                                    .and_then(|v| v.as_array())
+                                    .map(|arr| {
+                                        arr.iter()
+                                            .filter_map(|v| v.as_str().map(str::to_string))
+                                            .collect()
+                                    })
+                                    .unwrap_or_default(),
+                                created_at_ms: Utc::now().timestamp_millis(),
+                            };
+                            let decision = match super::bot_fleet_permissions::pending_permission_registry()
+                                .register(tenant_id, &live_scope, card.clone())
+                            {
+                                Ok(rx) => {
+                                    let mut ev_card = build_live_stream_ev(
+                                        "permission.requested",
+                                        &execution_id,
+                                        &session_id,
+                                        project_id,
+                                    );
+                                    ev_card.tool_name = Some("cowok_ask_user".to_string());
+                                    ev_card.permission_card = serde_json::to_value(&card).ok();
+                                    super::bot_fleet_stream::emit_live_event(&live_scope, ev_card);
+                                    let cflag_wait = Arc::clone(&cancel_flag);
+                                    tokio::select! {
+                                        res = rx => res.unwrap_or(super::bot_fleet_permissions::PermissionDecisionPayload {
+                                            decision: super::bot_fleet_permissions::PermissionDecisionKind::Deny,
+                                            custom_answer: None,
+                                            cancelled: true,
+                                        }),
+                                        _ = async {
+                                            loop {
+                                                if cflag_wait.load(std::sync::atomic::Ordering::SeqCst) {
+                                                    break;
+                                                }
+                                                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                                            }
+                                        } => {
+                                            super::bot_fleet_permissions::pending_permission_registry().cancel_scope(&live_scope);
+                                            super::bot_fleet_permissions::PermissionDecisionPayload {
+                                                decision: super::bot_fleet_permissions::PermissionDecisionKind::Deny,
+                                                custom_answer: None,
+                                                cancelled: true,
+                                            }
+                                        }
+                                        _ = tokio::time::sleep(std::time::Duration::from_secs(300)) => {
+                                            super::bot_fleet_permissions::pending_permission_registry().cancel_scope(&live_scope);
+                                            super::bot_fleet_permissions::PermissionDecisionPayload {
+                                                decision: super::bot_fleet_permissions::PermissionDecisionKind::Deny,
+                                                custom_answer: None,
+                                                cancelled: true,
+                                            }
+                                        }
+                                    }
+                                }
+                                Err(_) => super::bot_fleet_permissions::PermissionDecisionPayload {
+                                    decision: super::bot_fleet_permissions::PermissionDecisionKind::Deny,
+                                    custom_answer: None,
+                                    cancelled: true,
+                                },
+                            };
+                            if decision.decision
+                                == super::bot_fleet_permissions::PermissionDecisionKind::ApproveOnce
+                                && !decision.cancelled
+                            {
+                                if let Some(ref target_tool) = card.tool_name {
+                                    approved_once_tools.insert(target_tool.clone());
+                                }
+                            }
+                            let tool_out = serde_json::to_string(&decision)
+                                .unwrap_or_else(|_| "{\"cancelled\":true}".to_string());
+                            obs_blocks.push(format_react_tool_observation_content(
+                                &tool_out,
+                                &turn_nonce,
+                            ));
+                            if cancel_flag.load(std::sync::atomic::Ordering::SeqCst)
+                                || decision.cancelled
+                            {
+                                was_cancelled =
+                                    cancel_flag.load(std::sync::atomic::Ordering::SeqCst);
+                                break 'round_loop;
+                            }
+                            let re_sem = byos_per_adapter_semaphore(
+                                tenant_id,
+                                &sem_profile_key,
+                                &chosen_adapter,
+                            );
+                            match acquire_byos_adapter_slot_with_sse(
+                                re_sem,
+                                &extra.live_scope,
+                                &execution_id,
+                                &session_id,
+                                project_id,
+                                &chosen_adapter,
+                                &sem_profile_key,
+                                &cancel_flag,
+                                slot_wait_budget,
+                                std::time::Duration::from_secs(2),
+                            )
+                            .await
+                            {
+                                Ok(p) => _adapter_permit = Some(p),
+                                Err(_) => break 'round_loop,
+                            }
+                        }
+                        super::bot_fleet_permissions::ToolExecutionBatch::MutatingSerial((
+                            tool_name,
+                            tool_args,
+                        )) => {
+                            let step_idx = (react_trace.len() as u8).saturating_add(1);
+                            react_trace.push(ReactTraceStep {
+                                step: step_idx,
+                                phase: "action".to_string(),
+                                tool_name: Some(tool_name.clone()),
+                                summary: format!("LLM requested live tool '{tool_name}'"),
+                                duration_ms: output.duration_ms,
+                            });
+                            let st_tool = state.clone();
+                            let tid_tool = tenant_id.to_string();
+                            let pid_tool = project_id.to_string();
+                            let sid_tool = session_id.clone();
+                            let role_tool = principal_role.clone();
+                            let tname_clone = tool_name.clone();
+                            let targs_clone = inject_execution_scope_into_tool_args(
+                                &tool_args,
+                                &extra.portal_key,
+                                capsule_id.as_deref(),
+                                extra.node_id.as_deref(),
+                            );
+                            let cflag_tool = Arc::clone(&cancel_flag);
+                            let wr_en = extra.web_research_enabled;
+                            let agy_ws = extra.agy_allow_web_search;
+                            let approved_once_flag = approved_once_tools.remove(&tool_name);
+                            let mut ev_start = build_live_stream_ev(
+                                "step.tool_start",
+                                &execution_id,
+                                &session_id,
+                                project_id,
+                            );
+                            ev_start.tool_name = Some(tool_name.clone());
+                            ev_start.focus = Some(format!("Đang chạy {tool_name}..."));
+                            ev_start.summary = Some(format!("Invoke tool '{tool_name}'"));
+                            super::bot_fleet_stream::emit_live_event(&live_scope, ev_start);
+                            let t0_tool = std::time::Instant::now();
+                            let (tool_out, mut new_evts) = tokio::task::spawn_blocking(move || {
+                                execute_react_tool(
+                                    &ReactToolCallCtx {
+                                        state: &st_tool,
+                                        tenant_id: &tid_tool,
+                                        project_id: &pid_tool,
+                                        session_id: Some(sid_tool.as_str()),
+                                        principal_role: &role_tool,
+                                        cancel_flag: Some(cflag_tool.as_ref()),
+                                        web_research_enabled: wr_en,
+                                        agy_allow_web_search: agy_ws,
+                                        approved_once: approved_once_flag,
+                                    },
+                                    &tname_clone,
+                                    &targs_clone,
+                                )
+                            })
+                            .await
+                            .unwrap_or_else(|_| {
+                                ("{\"error\":\"tool_worker_failed\"}".to_string(), Vec::new())
+                            });
+                            collected_ui_events.append(&mut new_evts);
+                            let tool_dur_ms = t0_tool.elapsed().as_millis() as u64;
+                            let obs_summary = humanize_tool_observation(&tool_name, &tool_out)
+                                .unwrap_or_else(|| OBSERVATION_ERROR_SUMMARY.to_string());
+                            let mut ev_end = build_live_stream_ev(
+                                "step.tool_end",
+                                &execution_id,
+                                &session_id,
+                                project_id,
+                            );
+                            ev_end.tool_name = Some(tool_name.clone());
+                            ev_end.duration_ms = Some(tool_dur_ms);
+                            ev_end.summary = Some(obs_summary.clone());
+                            super::bot_fleet_stream::emit_live_event(&live_scope, ev_end);
+                            react_trace.push(ReactTraceStep {
+                                step: step_idx.saturating_add(1),
+                                phase: "observation".to_string(),
+                                tool_name: Some(tool_name.clone()),
+                                summary: obs_summary,
+                                duration_ms: tool_dur_ms,
+                            });
+                            if let Some(err_sig) =
+                                compute_tool_error_signature(&tool_name, &tool_args, &tool_out)
+                            {
+                                if last_tool_error_sig.as_deref() == Some(err_sig.as_str()) {
+                                    consecutive_tool_errors =
+                                        consecutive_tool_errors.saturating_add(1);
+                                } else {
+                                    last_tool_error_sig = Some(err_sig);
+                                    consecutive_tool_errors = 1;
+                                }
+                                if consecutive_tool_errors >= 3 {
+                                    stall_breaker_count = stall_breaker_count.saturating_add(1);
+                                    react_trace.push(ReactTraceStep {
+                                        step: (react_trace.len() as u8).saturating_add(1),
+                                        phase: "error".to_string(),
+                                        tool_name: Some(tool_name),
+                                        summary: "Stall breaker triggered after 3 consecutive identical tool errors".to_string(),
+                                        duration_ms: 0,
+                                    });
+                                    break 'round_loop;
+                                }
+                            } else {
+                                last_tool_error_sig = None;
+                                consecutive_tool_errors = 0;
+                            }
+                            obs_blocks.push(format_react_tool_observation_content(
+                                &tool_out,
+                                &turn_nonce,
+                            ));
+                        }
                     }
-                } else {
-                    last_tool_error_sig = None;
-                    consecutive_tool_errors = 0;
                 }
                 let remaining_after_tool =
                     total_budget_ms.saturating_sub(loop_start.elapsed().as_millis() as u64);
@@ -5668,7 +6182,7 @@ async fn execute_byos_adapter(
                 {
                     "This is your final synthesis round. Do NOT emit another tool_call. Summarize cleanly in the user's language: (1) which specs, userflow nodes, or screens were saved/updated, (2) which waves/tasks remain next, and (3) one clear prompt the user can send to continue."
                 } else {
-                    "You may call one more `cowok_*` tool if needed, or synthesize your final natural-language answer with clear progress and next steps."
+                    "You may call up to 4 read-only `cowok_*` tools in parallel (or mutating tools sequentially) if needed, or synthesize your final natural-language answer with clear progress and next steps."
                 };
                 let steer_tail = drain_checkpoint_steers_for_round(
                     &live_scope,
@@ -5678,12 +6192,10 @@ async fn execute_byos_adapter(
                 )
                 .map(|s| format!("\n\n{s}"))
                 .unwrap_or_default();
-                let wrapped_tool_out =
-                    format_react_tool_observation_content(&tool_out, &turn_nonce);
                 let delta_msg = format!(
                     "[TOOL_OBSERVATION round={}]\n{}\n\n{}{}",
                     round + 1,
-                    wrapped_tool_out,
+                    obs_blocks.join("\n\n"),
                     next_hint,
                     steer_tail
                 );
@@ -6410,6 +6922,8 @@ pub async fn handle_bot_fleet_execute(
                 non_vision_warning: hydrated.non_vision_warning,
                 turn_nonce,
                 resumed_base_prompt,
+                web_research_enabled: req.web_research_enabled.unwrap_or(true),
+                agy_allow_web_search: req.agy_allow_web_search.unwrap_or(false),
             },
             request_id,
         )
@@ -6565,6 +7079,8 @@ pub async fn handle_bot_fleet_execute(
                             non_vision_warning: hydrated.non_vision_warning,
                             turn_nonce,
                             resumed_base_prompt,
+                            web_research_enabled: req.web_research_enabled.unwrap_or(true),
+                            agy_allow_web_search: req.agy_allow_web_search.unwrap_or(false),
                         },
                         request_id,
                     )
@@ -6748,6 +7264,8 @@ pub async fn handle_bot_fleet_execute(
                         non_vision_warning: hydrated.non_vision_warning,
                         turn_nonce,
                         resumed_base_prompt,
+                        web_research_enabled: req.web_research_enabled.unwrap_or(true),
+                        agy_allow_web_search: req.agy_allow_web_search.unwrap_or(false),
                     },
                     request_id,
                 )
@@ -6928,8 +7446,12 @@ pub async fn handle_bot_fleet_execute(
     let byok_max_rounds = if disable_react_tools {
         1
     } else {
-        MAX_REACT_ROUNDS
+        super::bot_fleet_permissions::MAX_DYNAMIC_REACT_ROUNDS
     };
+    let mut byok_dynamic_budget =
+        super::bot_fleet_permissions::DynamicReactBudget::new(timeout_ms, byok_max_rounds);
+    let byok_wr_en = req.web_research_enabled.unwrap_or(true);
+    let byok_agy_ws = req.agy_allow_web_search.unwrap_or(false);
 
     for round in 0..byok_max_rounds {
         if byok_cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
@@ -7001,15 +7523,18 @@ pub async fn handle_bot_fleet_execute(
                     final_res = Some(res);
                     break;
                 }
-                if !is_forced_final_round && round + 1 < byok_max_rounds {
+                if !is_forced_final_round
+                    && byok_dynamic_budget.can_continue_round(round)
+                    && round + 1 < byok_max_rounds
+                {
                     let native_calls: Vec<_> =
                         res.native_tool_calls.iter().take(8).cloned().collect();
-                    let fallback_call = if native_calls.is_empty() {
-                        extract_react_tool_call(&res.raw_content)
+                    let fallback_calls = if native_calls.is_empty() {
+                        super::bot_fleet_permissions::extract_react_tool_calls(&res.raw_content)
                     } else {
-                        None
+                        Vec::new()
                     };
-                    if !native_calls.is_empty() || fallback_call.is_some() {
+                    if !native_calls.is_empty() || !fallback_calls.is_empty() {
                         let remaining_after_tool_est =
                             timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64);
                         let steer_tail = drain_checkpoint_steers_for_round(
@@ -7029,6 +7554,28 @@ pub async fn handle_bot_fleet_execute(
                         };
                         let mut hit_stall_breaker = false;
                         if !native_calls.is_empty() {
+                            for native_tc in &native_calls {
+                                if byok_dynamic_budget.record_call_and_check_stall(
+                                    &native_tc.name,
+                                    &native_tc.arguments,
+                                ) {
+                                    byok_stall_breaker_count =
+                                        byok_stall_breaker_count.saturating_add(1);
+                                    react_trace.push(ReactTraceStep {
+                                        step: (react_trace.len() as u8).saturating_add(1),
+                                        phase: "error".to_string(),
+                                        tool_name: Some(native_tc.name.clone()),
+                                        summary: "Stall breaker triggered after 3 consecutive identical tool calls".to_string(),
+                                        duration_ms: 0,
+                                    });
+                                    hit_stall_breaker = true;
+                                    break;
+                                }
+                            }
+                            if hit_stall_breaker {
+                                final_res = Some(res);
+                                break;
+                            }
                             if round == 0 {
                                 byok_wire_ctx.multi_turn_messages.push(WireTurnMessage {
                                     role: "user".to_string(),
@@ -7089,14 +7636,19 @@ pub async fn handle_bot_fleet_execute(
                                 let (tool_out, mut new_evts) =
                                     tokio::task::spawn_blocking(move || {
                                         execute_react_tool(
-                                            &st_tool,
-                                            &tid_tool,
-                                            &pid_tool,
-                                            Some(sid_tool.as_str()),
-                                            &role_tool,
+                                            &ReactToolCallCtx {
+                                                state: &st_tool,
+                                                tenant_id: &tid_tool,
+                                                project_id: &pid_tool,
+                                                session_id: Some(sid_tool.as_str()),
+                                                principal_role: &role_tool,
+                                                cancel_flag: Some(cflag_tool.as_ref()),
+                                                web_research_enabled: byok_wr_en,
+                                                agy_allow_web_search: byok_agy_ws,
+                                                approved_once: false,
+                                            },
                                             &tname_clone,
                                             &targs_clone,
-                                            Some(cflag_tool.as_ref()),
                                         )
                                     })
                                     .await
@@ -7170,107 +7722,294 @@ pub async fn handle_bot_fleet_execute(
                                 break;
                             }
                             active_zone2 = format!("{next_hint}{steer_tail}");
-                        } else if let Some((tool_name, tool_args)) = fallback_call {
-                            let step_idx = (react_trace.len() as u8).saturating_add(1);
-                            react_trace.push(ReactTraceStep {
-                                step: step_idx,
-                                phase: "action".to_string(),
-                                tool_name: Some(tool_name.clone()),
-                                summary: format!("LLM requested live tool '{tool_name}'"),
-                                duration_ms: res.duration_ms,
-                            });
-                            let st_tool = state.clone();
-                            let tid_tool = tenant_id.clone();
-                            let pid_tool = resolved_project_id.clone();
-                            let sid_tool = safe_session_id.clone();
-                            let role_tool = principal.role.clone();
-                            let tname_clone = tool_name.clone();
-                            let targs_clone = inject_execution_scope_into_tool_args(
-                                &tool_args,
-                                &portal_key,
-                                req.capsule_id.as_deref(),
-                                req.node_id.as_deref(),
-                            );
-                            let mut ev_start = build_live_stream_ev(
-                                "step.tool_start",
-                                &execution_id,
-                                &safe_session_id,
-                                &resolved_project_id,
-                            );
-                            ev_start.tool_name = Some(tool_name.clone());
-                            ev_start.focus = Some(format!("Đang chạy {tool_name}..."));
-                            ev_start.summary = Some(format!("Invoke tool '{tool_name}'"));
-                            super::bot_fleet_stream::emit_live_event(&live_scope, ev_start);
-                            let t0_tool = std::time::Instant::now();
-                            let cflag_tool = Arc::clone(&byok_cancel_flag);
-                            let (tool_out, mut new_evts) = tokio::task::spawn_blocking(move || {
-                                execute_react_tool(
-                                    &st_tool,
-                                    &tid_tool,
-                                    &pid_tool,
-                                    Some(sid_tool.as_str()),
-                                    &role_tool,
-                                    &tname_clone,
-                                    &targs_clone,
-                                    Some(cflag_tool.as_ref()),
-                                )
-                            })
-                            .await
-                            .unwrap_or_else(|_| {
-                                ("{\"error\":\"tool_worker_failed\"}".to_string(), Vec::new())
-                            });
-                            collected_ui_events.append(&mut new_evts);
-                            let tool_dur_ms = t0_tool.elapsed().as_millis() as u64;
-                            let obs_summary = humanize_tool_observation(&tool_name, &tool_out)
-                                .unwrap_or_else(|| OBSERVATION_ERROR_SUMMARY.to_string());
-                            let mut ev_end = build_live_stream_ev(
-                                "step.tool_end",
-                                &execution_id,
-                                &safe_session_id,
-                                &resolved_project_id,
-                            );
-                            ev_end.tool_name = Some(tool_name.clone());
-                            ev_end.duration_ms = Some(tool_dur_ms);
-                            ev_end.summary = Some(obs_summary.clone());
-                            super::bot_fleet_stream::emit_live_event(&live_scope, ev_end);
-                            react_trace.push(ReactTraceStep {
-                                step: step_idx.saturating_add(1),
-                                phase: "observation".to_string(),
-                                tool_name: Some(tool_name.clone()),
-                                summary: obs_summary,
-                                duration_ms: tool_dur_ms,
-                            });
-                            if let Some(err_sig) =
-                                compute_tool_error_signature(&tool_name, &tool_args, &tool_out)
-                            {
-                                if byok_last_error_sig.as_deref() == Some(err_sig.as_str()) {
-                                    byok_consecutive_errors =
-                                        byok_consecutive_errors.saturating_add(1);
-                                } else {
-                                    byok_last_error_sig = Some(err_sig);
-                                    byok_consecutive_errors = 1;
-                                }
-                                if byok_consecutive_errors >= 3 {
+                        } else if !fallback_calls.is_empty() {
+                            for (t, a) in &fallback_calls {
+                                if byok_dynamic_budget.record_call_and_check_stall(t, a) {
                                     byok_stall_breaker_count =
                                         byok_stall_breaker_count.saturating_add(1);
                                     react_trace.push(ReactTraceStep {
                                         step: (react_trace.len() as u8).saturating_add(1),
                                         phase: "error".to_string(),
-                                        tool_name: Some(tool_name),
-                                        summary: "Stall breaker triggered after 3 consecutive identical tool errors".to_string(),
+                                        tool_name: Some(t.clone()),
+                                        summary: "Stall breaker triggered after 3 consecutive identical tool calls".to_string(),
                                         duration_ms: 0,
                                     });
-                                    final_res = Some(res);
+                                    hit_stall_breaker = true;
                                     break;
                                 }
-                            } else {
-                                byok_last_error_sig = None;
-                                byok_consecutive_errors = 0;
+                            }
+                            if hit_stall_breaker {
+                                final_res = Some(res);
+                                break;
+                            }
+                            let batches = super::bot_fleet_permissions::partition_tool_call_batches(
+                                fallback_calls,
+                                is_read_only_react_tool,
+                            );
+                            let mut obs_blocks: Vec<String> = Vec::new();
+                            let mut batch_stall = false;
+                            for batch in batches {
+                                let seq_items: Vec<(String, serde_json::Value)> = match batch {
+                                    super::bot_fleet_permissions::ToolExecutionBatch::ReadOnlyParallel(group) => {
+                                        let mut futs = Vec::with_capacity(group.len());
+                                        let mut meta = Vec::with_capacity(group.len());
+                                        for (tool_name, tool_args) in group {
+                                            let step_idx = (react_trace.len() as u8).saturating_add(1);
+                                            react_trace.push(ReactTraceStep {
+                                                step: step_idx,
+                                                phase: "action".to_string(),
+                                                tool_name: Some(tool_name.clone()),
+                                                summary: format!("LLM requested live tool '{tool_name}'"),
+                                                duration_ms: res.duration_ms,
+                                            });
+                                            let mut ev_start = build_live_stream_ev(
+                                                "step.tool_start",
+                                                &execution_id,
+                                                &safe_session_id,
+                                                &resolved_project_id,
+                                            );
+                                            ev_start.tool_name = Some(tool_name.clone());
+                                            ev_start.focus = Some(format!("Đang chạy {tool_name}..."));
+                                            ev_start.summary = Some(format!("Invoke tool '{tool_name}'"));
+                                            super::bot_fleet_stream::emit_live_event(&live_scope, ev_start);
+                                            let st_tool = state.clone();
+                                            let tid_tool = tenant_id.clone();
+                                            let pid_tool = resolved_project_id.clone();
+                                            let sid_tool = safe_session_id.clone();
+                                            let role_tool = principal.role.clone();
+                                            let tname_clone = tool_name.clone();
+                                            let targs_clone = inject_execution_scope_into_tool_args(
+                                                &tool_args,
+                                                &portal_key,
+                                                req.capsule_id.as_deref(),
+                                                req.node_id.as_deref(),
+                                            );
+                                            let cflag_tool = Arc::clone(&byok_cancel_flag);
+                                            let t0_tool = std::time::Instant::now();
+                                            meta.push((step_idx, tool_name, tool_args, t0_tool));
+                                            futs.push(async move {
+                                                tokio::task::spawn_blocking(move || {
+                                                    execute_react_tool(
+                                                        &ReactToolCallCtx {
+                                                            state: &st_tool,
+                                                            tenant_id: &tid_tool,
+                                                            project_id: &pid_tool,
+                                                            session_id: Some(sid_tool.as_str()),
+                                                            principal_role: &role_tool,
+                                                            cancel_flag: Some(cflag_tool.as_ref()),
+                                                            web_research_enabled: byok_wr_en,
+                                                            agy_allow_web_search: byok_agy_ws,
+                                                            approved_once: false,
+                                                        },
+                                                        &tname_clone,
+                                                        &targs_clone,
+                                                    )
+                                                })
+                                                .await
+                                                .unwrap_or_else(|_| {
+                                                    ("{\"error\":\"tool_worker_failed\"}".to_string(), Vec::new())
+                                                })
+                                            });
+                                        }
+                                        let results = futures_util::future::join_all(futs).await;
+                                        for ((step_idx, tool_name, tool_args, t0_tool), (tool_out, mut new_evts)) in
+                                            meta.into_iter().zip(results)
+                                        {
+                                            collected_ui_events.append(&mut new_evts);
+                                            let tool_dur_ms = t0_tool.elapsed().as_millis() as u64;
+                                            let obs_summary = humanize_tool_observation(&tool_name, &tool_out)
+                                                .unwrap_or_else(|| OBSERVATION_ERROR_SUMMARY.to_string());
+                                            let mut ev_end = build_live_stream_ev(
+                                                "step.tool_end",
+                                                &execution_id,
+                                                &safe_session_id,
+                                                &resolved_project_id,
+                                            );
+                                            ev_end.tool_name = Some(tool_name.clone());
+                                            ev_end.duration_ms = Some(tool_dur_ms);
+                                            ev_end.summary = Some(obs_summary.clone());
+                                            super::bot_fleet_stream::emit_live_event(&live_scope, ev_end);
+                                            react_trace.push(ReactTraceStep {
+                                                step: step_idx.saturating_add(1),
+                                                phase: "observation".to_string(),
+                                                tool_name: Some(tool_name.clone()),
+                                                summary: obs_summary,
+                                                duration_ms: tool_dur_ms,
+                                            });
+                                            obs_blocks.push(format!(
+                                                "[TOOL_OBSERVATION round={} tool={tool_name}]\n{}",
+                                                round + 1,
+                                                format_react_tool_observation_content(&tool_out, &turn_nonce),
+                                            ));
+                                            if let Some(err_sig) =
+                                                compute_tool_error_signature(&tool_name, &tool_args, &tool_out)
+                                            {
+                                                if byok_last_error_sig.as_deref() == Some(err_sig.as_str()) {
+                                                    byok_consecutive_errors =
+                                                        byok_consecutive_errors.saturating_add(1);
+                                                } else {
+                                                    byok_last_error_sig = Some(err_sig);
+                                                    byok_consecutive_errors = 1;
+                                                }
+                                                if byok_consecutive_errors >= 3 {
+                                                    byok_stall_breaker_count =
+                                                        byok_stall_breaker_count.saturating_add(1);
+                                                    react_trace.push(ReactTraceStep {
+                                                        step: (react_trace.len() as u8).saturating_add(1),
+                                                        phase: "error".to_string(),
+                                                        tool_name: Some(tool_name),
+                                                        summary: "Stall breaker triggered after 3 consecutive identical tool errors".to_string(),
+                                                        duration_ms: 0,
+                                                    });
+                                                    batch_stall = true;
+                                                    break;
+                                                }
+                                            } else {
+                                                byok_last_error_sig = None;
+                                                byok_consecutive_errors = 0;
+                                            }
+                                        }
+                                        if batch_stall {
+                                            break;
+                                        }
+                                        Vec::new()
+                                    }
+                                    super::bot_fleet_permissions::ToolExecutionBatch::InteractiveAsk(item) => vec![item],
+                                    super::bot_fleet_permissions::ToolExecutionBatch::MutatingSerial(item) => vec![item],
+                                };
+                                for (tool_name, tool_args) in seq_items {
+                                    let step_idx = (react_trace.len() as u8).saturating_add(1);
+                                    react_trace.push(ReactTraceStep {
+                                        step: step_idx,
+                                        phase: "action".to_string(),
+                                        tool_name: Some(tool_name.clone()),
+                                        summary: format!("LLM requested live tool '{tool_name}'"),
+                                        duration_ms: res.duration_ms,
+                                    });
+                                    let st_tool = state.clone();
+                                    let tid_tool = tenant_id.clone();
+                                    let pid_tool = resolved_project_id.clone();
+                                    let sid_tool = safe_session_id.clone();
+                                    let role_tool = principal.role.clone();
+                                    let tname_clone = tool_name.clone();
+                                    let targs_clone = inject_execution_scope_into_tool_args(
+                                        &tool_args,
+                                        &portal_key,
+                                        req.capsule_id.as_deref(),
+                                        req.node_id.as_deref(),
+                                    );
+                                    let mut ev_start = build_live_stream_ev(
+                                        "step.tool_start",
+                                        &execution_id,
+                                        &safe_session_id,
+                                        &resolved_project_id,
+                                    );
+                                    ev_start.tool_name = Some(tool_name.clone());
+                                    ev_start.focus = Some(format!("Đang chạy {tool_name}..."));
+                                    ev_start.summary = Some(format!("Invoke tool '{tool_name}'"));
+                                    super::bot_fleet_stream::emit_live_event(&live_scope, ev_start);
+                                    let t0_tool = std::time::Instant::now();
+                                    let cflag_tool = Arc::clone(&byok_cancel_flag);
+                                    let (tool_out, mut new_evts) =
+                                        tokio::task::spawn_blocking(move || {
+                                            execute_react_tool(
+                                                &ReactToolCallCtx {
+                                                    state: &st_tool,
+                                                    tenant_id: &tid_tool,
+                                                    project_id: &pid_tool,
+                                                    session_id: Some(sid_tool.as_str()),
+                                                    principal_role: &role_tool,
+                                                    cancel_flag: Some(cflag_tool.as_ref()),
+                                                    web_research_enabled: byok_wr_en,
+                                                    agy_allow_web_search: byok_agy_ws,
+                                                    approved_once: false,
+                                                },
+                                                &tname_clone,
+                                                &targs_clone,
+                                            )
+                                        })
+                                        .await
+                                        .unwrap_or_else(
+                                            |_| {
+                                                (
+                                                    "{\"error\":\"tool_worker_failed\"}"
+                                                        .to_string(),
+                                                    Vec::new(),
+                                                )
+                                            },
+                                        );
+                                    collected_ui_events.append(&mut new_evts);
+                                    let tool_dur_ms = t0_tool.elapsed().as_millis() as u64;
+                                    let obs_summary =
+                                        humanize_tool_observation(&tool_name, &tool_out)
+                                            .unwrap_or_else(|| {
+                                                OBSERVATION_ERROR_SUMMARY.to_string()
+                                            });
+                                    let mut ev_end = build_live_stream_ev(
+                                        "step.tool_end",
+                                        &execution_id,
+                                        &safe_session_id,
+                                        &resolved_project_id,
+                                    );
+                                    ev_end.tool_name = Some(tool_name.clone());
+                                    ev_end.duration_ms = Some(tool_dur_ms);
+                                    ev_end.summary = Some(obs_summary.clone());
+                                    super::bot_fleet_stream::emit_live_event(&live_scope, ev_end);
+                                    react_trace.push(ReactTraceStep {
+                                        step: step_idx.saturating_add(1),
+                                        phase: "observation".to_string(),
+                                        tool_name: Some(tool_name.clone()),
+                                        summary: obs_summary,
+                                        duration_ms: tool_dur_ms,
+                                    });
+                                    obs_blocks.push(format!(
+                                        "[TOOL_OBSERVATION round={} tool={tool_name}]\n{}",
+                                        round + 1,
+                                        format_react_tool_observation_content(
+                                            &tool_out,
+                                            &turn_nonce
+                                        ),
+                                    ));
+                                    if let Some(err_sig) = compute_tool_error_signature(
+                                        &tool_name, &tool_args, &tool_out,
+                                    ) {
+                                        if byok_last_error_sig.as_deref() == Some(err_sig.as_str())
+                                        {
+                                            byok_consecutive_errors =
+                                                byok_consecutive_errors.saturating_add(1);
+                                        } else {
+                                            byok_last_error_sig = Some(err_sig);
+                                            byok_consecutive_errors = 1;
+                                        }
+                                        if byok_consecutive_errors >= 3 {
+                                            byok_stall_breaker_count =
+                                                byok_stall_breaker_count.saturating_add(1);
+                                            react_trace.push(ReactTraceStep {
+                                                step: (react_trace.len() as u8).saturating_add(1),
+                                                phase: "error".to_string(),
+                                                tool_name: Some(tool_name),
+                                                summary: "Stall breaker triggered after 3 consecutive identical tool errors".to_string(),
+                                                duration_ms: 0,
+                                            });
+                                            batch_stall = true;
+                                            break;
+                                        }
+                                    } else {
+                                        byok_last_error_sig = None;
+                                        byok_consecutive_errors = 0;
+                                    }
+                                }
+                                if batch_stall {
+                                    break;
+                                }
+                            }
+                            if batch_stall {
+                                final_res = Some(res);
+                                break;
                             }
                             active_zone2.push_str(&format!(
-                                "\n\n[TOOL_OBSERVATION round={}]\n{}\n\n{}{}",
-                                round + 1,
-                                format_react_tool_observation_content(&tool_out, &turn_nonce),
+                                "\n\n{}\n\n{}{}",
+                                obs_blocks.join("\n\n"),
                                 next_hint,
                                 steer_tail
                             ));
@@ -7292,7 +8031,8 @@ pub async fn handle_bot_fleet_execute(
                     if let Some(vs) = verify_step {
                         react_trace.push(vs.clone());
                         if sanitizer_failed
-                            && round + 1 < MAX_REACT_ROUNDS
+                            && byok_dynamic_budget.can_continue_round(round)
+                            && round + 1 < byok_max_rounds
                             && timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64)
                                 > FINAL_SYNTHESIS_RESERVE_MS + 10_000
                         {
@@ -7309,7 +8049,8 @@ pub async fn handle_bot_fleet_execute(
                                 clean_html,
                             );
                         if !contract_defects.is_empty()
-                            && round + 1 < MAX_REACT_ROUNDS
+                            && byok_dynamic_budget.can_continue_round(round)
+                            && round + 1 < byok_max_rounds
                             && timeout_ms.saturating_sub(loop_start.elapsed().as_millis() as u64)
                                 > FINAL_SYNTHESIS_RESERVE_MS + 10_000
                         {
@@ -7612,6 +8353,7 @@ pub async fn handle_bot_fleet_cancel(
         req.project_id.as_deref(),
         &safe_sid,
     );
+    super::bot_fleet_permissions::pending_permission_registry().cancel_scope(&scope_key);
     let project_label = req
         .project_id
         .as_deref()
@@ -7662,6 +8404,10 @@ pub fn build_bot_fleet_router() -> Router<DaemonAppState> {
         .route("/api/v1/bot-fleet/execute", post(handle_bot_fleet_execute))
         .route("/api/v1/bot-fleet/cancel", post(handle_bot_fleet_cancel))
         .route(
+            "/api/v1/bot-fleet/permission-decision",
+            post(super::bot_fleet_permissions::handle_bot_fleet_permission_decision),
+        )
+        .route(
             "/api/v1/bot-fleet/providers/status",
             get(handle_get_bot_fleet_providers_status),
         )
@@ -7695,6 +8441,7 @@ fn build_live_stream_ev(
         duration_ms: None,
         activated_skills: None,
         steer_ids: None,
+        permission_card: None,
         timestamp_ms: Utc::now().timestamp_millis(),
     }
 }
@@ -7827,6 +8574,51 @@ mod t7_and_cooldown_tests {
             !body_str.contains(r#""event":"init""#) && !body_str.contains("step_update"),
             "timeout response must never leak raw NDJSON lines: {body_str}"
         );
+    }
+
+    #[test]
+    fn agy_stream_json_usage_prefers_result_falls_back_to_steps_and_returns_none_on_error() {
+        let with_result_usage = concat!(
+            r#"{"event":"step_update","step_update":{"usage":{"input_tokens":10,"output_tokens":5,"cache_read_tokens":2}}}"#,
+            "\n",
+            r#"{"event":"result","result":{"status":"OK","response":"done","usage":{"input_tokens":1200,"output_tokens":340,"cache_read_tokens":800,"cache_creation_tokens":50}}}"#,
+            "\n"
+        );
+        assert_eq!(
+            extract_agy_stream_json_usage(with_result_usage),
+            Some(AgyStreamUsage {
+                input_tokens: 1200,
+                output_tokens: 340,
+                cache_read_tokens: 800,
+                cache_creation_tokens: 50,
+            })
+        );
+
+        let step_only_usage = concat!(
+            r#"{"event":"step_update","step_update":{"usage":{"input_tokens":400,"output_tokens":100,"cache_read_tokens":150}}}"#,
+            "\n",
+            r#"{"event":"step_update","step_update":{"usage":{"input_tokens":200,"output_tokens":80,"cache_read_tokens":50,"cache_creation_tokens":10}}}"#,
+            "\n"
+        );
+        assert_eq!(
+            extract_agy_stream_json_usage(step_only_usage),
+            Some(AgyStreamUsage {
+                input_tokens: 600,
+                output_tokens: 180,
+                cache_read_tokens: 200,
+                cache_creation_tokens: 10,
+            })
+        );
+
+        let errored = concat!(
+            r#"{"event":"step_update","step_update":{"usage":{"input_tokens":100,"output_tokens":20}}}"#,
+            "\n",
+            r#"{"event":"result","result":{"status":"ERROR","error":"boom"}}"#,
+            "\n"
+        );
+        assert_eq!(extract_agy_stream_json_usage(errored), None);
+        assert_eq!(extract_agy_stream_json_usage(r#"{"event":"init"}"#), None);
+        assert_eq!(extract_agy_stream_json_usage(""), None);
     }
 
     #[test]
@@ -8089,5 +8881,63 @@ mod t7_and_cooldown_tests {
             Some("deepseek"),
             Some("deepseek-chat")
         ));
+    }
+
+    #[test]
+    fn hi_08_default_policy_approve_once_and_byok_dynamic_budget() {
+        let human_only = mcp_gateway::ToolPolicyRecord {
+            tool_name: "cowok_publish_live".to_string(),
+            permission_tier: mcp_gateway::PermissionTier::HumanOnly,
+            enabled: false,
+            mcp_callable: false,
+            description: "Human only".to_string(),
+            updated_at: 0,
+        };
+        assert!(is_default_tool_policy_blocked(&human_only, false));
+        assert!(is_default_tool_policy_blocked(&human_only, true));
+
+        let disabled_non_human = mcp_gateway::ToolPolicyRecord {
+            tool_name: "cowok_web_research".to_string(),
+            permission_tier: mcp_gateway::PermissionTier::ReadOnly,
+            enabled: false,
+            mcp_callable: true,
+            description: "Disabled read-only".to_string(),
+            updated_at: 0,
+        };
+        assert!(is_default_tool_policy_blocked(&disabled_non_human, false));
+        assert!(!is_default_tool_policy_blocked(&disabled_non_human, true));
+
+        let non_callable = mcp_gateway::ToolPolicyRecord {
+            tool_name: "cowok_external_mcp_call".to_string(),
+            permission_tier: mcp_gateway::PermissionTier::Inspect,
+            enabled: true,
+            mcp_callable: false,
+            description: "Non-callable inspect".to_string(),
+            updated_at: 0,
+        };
+        assert!(is_default_tool_policy_blocked(&non_callable, false));
+        assert!(!is_default_tool_policy_blocked(&non_callable, true));
+
+        // BYOK DynamicReactBudget allows rounds beyond legacy cap of 8 and triggers 3-strike stall.
+        let mut budget = crate::routes::bot_fleet_permissions::DynamicReactBudget::new(
+            180_000,
+            crate::routes::bot_fleet_permissions::MAX_DYNAMIC_REACT_ROUNDS,
+        );
+        assert!(budget.can_continue_round_at_elapsed(10, 5_000));
+        assert!(!budget.can_continue_round_at_elapsed(
+            crate::routes::bot_fleet_permissions::MAX_DYNAMIC_REACT_ROUNDS,
+            5_000
+        ));
+        let args = serde_json::json!({"query":"design tokens"});
+        assert!(!budget.record_call_and_check_stall("cowok_discover", &args));
+        assert!(!budget.record_call_and_check_stall("cowok_discover", &args));
+        assert!(budget.record_call_and_check_stall("cowok_discover", &args));
+
+        let raw = "```tool_call\n{\"tool\":\"cowok_project_context\",\"args\":{}}\n```\n\
+                   ```tool_call\n{\"tool\":\"cowok_qc_audit\",\"args\":{\"strict\":true}}\n```";
+        let calls = crate::routes::bot_fleet_permissions::extract_react_tool_calls(raw);
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].0, "cowok_project_context");
+        assert_eq!(calls[1].0, "cowok_qc_audit");
     }
 }

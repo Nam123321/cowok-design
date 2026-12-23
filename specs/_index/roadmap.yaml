@@ -1,0 +1,1227 @@
+schema_version: '2.0'
+domain: roadmap
+entries:
+- id: EPIC-01
+  title: Cargo Workspace, Domain Contracts (ts-rs) & SQLite WAL Registry
+  path: specs/epics/VS-01-rust-core-harness/EPIC-01/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Completed maturity baseline epic (VS-01) covering FR-01, FR-11, FR-12
+  applies_when: Inspecting completed baseline contracts provided by EPIC-01
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-01
+  - baseline
+  - completed
+  token_estimate: 521
+  defines_anchors: []
+  references_anchors:
+  - '[@entity:Project]'
+  - '[@entity:ProjectSpec]'
+  - '[@entity:SpecRevision]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-01]'
+  - '[@fr:FR-01]'
+  - '[@fr:FR-11]'
+  - '[@fr:FR-12]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@entity:Project]'
+  - '[@entity:ProjectSpec]'
+  - '[@entity:SpecRevision]'
+  - '[@epic:EPIC-01]'
+  - '[@fr:FR-01]'
+  - '[@fr:FR-11]'
+  - '[@fr:FR-12]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: EPIC-02
+  title: JIT Prompt Assembler, KV-Cache Compiler, Hidden SSOT & Craft Skills
+  path: specs/epics/VS-01-rust-core-harness/EPIC-02/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Completed maturity baseline epic (VS-01) covering FR-14, FR-32
+  applies_when: Inspecting completed baseline contracts provided by EPIC-02
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-02
+  - baseline
+  - completed
+  token_estimate: 579
+  defines_anchors: []
+  references_anchors:
+  - '[@epic:EPIC-01]'
+  - '[@entity:ComponentPattern]'
+  - '[@entity:AppShellLock]'
+  - '[@entity:ContextAssemblyTelemetry]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-02]'
+  - '[@fr:FR-14]'
+  - '[@fr:FR-32]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-01]'
+  - '[@entity:ComponentPattern]'
+  - '[@entity:AppShellLock]'
+  - '[@entity:ContextAssemblyTelemetry]'
+  - '[@epic:EPIC-02]'
+  - '[@fr:FR-14]'
+  - '[@fr:FR-32]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: EPIC-03
+  title: Project-Scoped Configurable Constraint Engine & <1ms data-ff-id Patcher
+  path: specs/epics/VS-01-rust-core-harness/EPIC-03/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Completed maturity baseline epic (VS-01) covering FR-10, FR-13
+  applies_when: Inspecting completed baseline contracts provided by EPIC-03
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-03
+  - baseline
+  - completed
+  token_estimate: 525
+  defines_anchors: []
+  references_anchors:
+  - '[@epic:EPIC-01]'
+  - '[@entity:ConstraintProfile]'
+  - '[@entity:ConstraintRule]'
+  - '[@entity:GateReport]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-03]'
+  - '[@fr:FR-10]'
+  - '[@fr:FR-13]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-01]'
+  - '[@entity:ConstraintProfile]'
+  - '[@entity:ConstraintRule]'
+  - '[@entity:GateReport]'
+  - '[@epic:EPIC-03]'
+  - '[@fr:FR-10]'
+  - '[@fr:FR-13]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: EPIC-04
+  title: Flow-First 2D SVG Bezier DAG Studio, Security Kernel, Onboarding Doctor &
+    Chat CAS
+  path: specs/epics/VS-02-flow-first-workbench/EPIC-04/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Completed maturity baseline epic (VS-02) covering FR-01, FR-02, FR-03,
+    FR-06, FR-31
+  applies_when: Inspecting completed baseline contracts provided by EPIC-04
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-04
+  - baseline
+  - completed
+  token_estimate: 637
+  defines_anchors: []
+  references_anchors:
+  - '[@epic:EPIC-01]'
+  - '[@epic:EPIC-03]'
+  - '[@entity:FlowGraph]'
+  - '[@entity:FlowNode]'
+  - '[@entity:FlowTransition]'
+  - '[@entity:CasBlob]'
+  - '[@entity:CasAttachment]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-04]'
+  - '[@fr:FR-01]'
+  - '[@fr:FR-02]'
+  - '[@fr:FR-03]'
+  - '[@fr:FR-06]'
+  - '[@fr:FR-31]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-01]'
+  - '[@epic:EPIC-03]'
+  - '[@entity:FlowGraph]'
+  - '[@entity:FlowNode]'
+  - '[@entity:FlowTransition]'
+  - '[@entity:CasBlob]'
+  - '[@entity:CasAttachment]'
+  - '[@epic:EPIC-04]'
+  - '[@fr:FR-01]'
+  - '[@fr:FR-02]'
+  - '[@fr:FR-03]'
+  - '[@fr:FR-06]'
+  - '[@fr:FR-31]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: EPIC-05
+  title: Option 5 Storyboard, Live HTML, ChangeProposals, Sketch-to-Polish & Brand
+    Studio
+  path: specs/epics/VS-02-flow-first-workbench/EPIC-05/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Completed maturity baseline epic (VS-02) covering FR-02, FR-03, FR-04,
+    FR-05, FR-06, FR-07, FR-08, FR-09, FR-33
+  applies_when: Inspecting completed baseline contracts provided by EPIC-05
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-05
+  - baseline
+  - completed
+  token_estimate: 764
+  defines_anchors:
+  - '[@epic:EPIC-05]'
+  references_anchors:
+  - '[@epic:EPIC-04]'
+  - '[@entity:Storyboard]'
+  - '[@entity:SdiIntent]'
+  - '[@entity:ChangeProposal]'
+  - '[@entity:VersionSnapshot]'
+  - '[@entity:GithubPullRequest]'
+  - '[@entity:FlowNode]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@fr:FR-02]'
+  - '[@fr:FR-03]'
+  - '[@fr:FR-04]'
+  - '[@fr:FR-05]'
+  - '[@fr:FR-06]'
+  - '[@fr:FR-07]'
+  - '[@fr:FR-08]'
+  - '[@fr:FR-09]'
+  - '[@fr:FR-33]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-04]'
+  - '[@entity:Storyboard]'
+  - '[@entity:SdiIntent]'
+  - '[@entity:ChangeProposal]'
+  - '[@entity:VersionSnapshot]'
+  - '[@entity:GithubPullRequest]'
+  - '[@entity:FlowNode]'
+  - '[@fr:FR-02]'
+  - '[@fr:FR-03]'
+  - '[@fr:FR-04]'
+  - '[@fr:FR-05]'
+  - '[@fr:FR-06]'
+  - '[@fr:FR-07]'
+  - '[@fr:FR-08]'
+  - '[@fr:FR-09]'
+  - '[@fr:FR-33]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: EPIC-06
+  title: Dual-Pane 16:9 HTML Presentation & Non-Tech CMS Workbench
+  path: specs/epics/VS-03-presentation-cms-studio/EPIC-06/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Completed maturity baseline epic (VS-03) covering FR-15, FR-16, FR-17,
+    FR-34
+  applies_when: Inspecting completed baseline contracts provided by EPIC-06
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-06
+  - baseline
+  - completed
+  token_estimate: 653
+  defines_anchors: []
+  references_anchors:
+  - '[@epic:EPIC-01]'
+  - '[@epic:EPIC-03]'
+  - '[@entity:PresentationDeck]'
+  - '[@entity:DeckSlide]'
+  - '[@entity:WordingSlot]'
+  - '[@entity:DashboardChartDraft]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-06]'
+  - '[@fr:FR-15]'
+  - '[@fr:FR-16]'
+  - '[@fr:FR-17]'
+  - '[@fr:FR-34]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-01]'
+  - '[@epic:EPIC-03]'
+  - '[@entity:PresentationDeck]'
+  - '[@entity:DeckSlide]'
+  - '[@entity:WordingSlot]'
+  - '[@entity:DashboardChartDraft]'
+  - '[@epic:EPIC-06]'
+  - '[@fr:FR-15]'
+  - '[@fr:FR-16]'
+  - '[@fr:FR-17]'
+  - '[@fr:FR-34]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: EPIC-07
+  title: Pooled 1-Chromium CDP Visual QC & Split Share vs Developer Handoff Exporter
+  path: specs/epics/VS-03-presentation-cms-studio/EPIC-07/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Completed maturity baseline epic (VS-03) covering FR-18
+  applies_when: Inspecting completed baseline contracts provided by EPIC-07
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-07
+  - baseline
+  - completed
+  token_estimate: 535
+  defines_anchors: []
+  references_anchors:
+  - '[@epic:EPIC-06]'
+  - '[@entity:QcGateRun]'
+  - '[@entity:ExportBundleRun]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-07]'
+  - '[@fr:FR-18]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-06]'
+  - '[@entity:QcGateRun]'
+  - '[@entity:ExportBundleRun]'
+  - '[@epic:EPIC-07]'
+  - '[@fr:FR-18]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: EPIC-08
+  title: agentskills.io Repackager, Split DE+DR Runtime, design-craft & Zero-Hardcode
+    Spine
+  path: specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-08/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Completed maturity baseline epic (VS-04) covering FR-19, FR-20, FR-21,
+    FR-35, FR-39
+  applies_when: Inspecting completed baseline contracts provided by EPIC-08
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-08
+  - baseline
+  - completed
+  token_estimate: 797
+  defines_anchors: []
+  references_anchors:
+  - '[@epic:EPIC-01]'
+  - '[@epic:EPIC-02]'
+  - '[@entity:SkillPlugin]'
+  - '[@entity:KnowledgeCard]'
+  - '[@entity:PluginCronSchedule]'
+  - '[@entity:UserSkillRegistry]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-08]'
+  - '[@fr:FR-19]'
+  - '[@fr:FR-20]'
+  - '[@fr:FR-21]'
+  - '[@fr:FR-35]'
+  - '[@fr:FR-39]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-01]'
+  - '[@epic:EPIC-02]'
+  - '[@entity:SkillPlugin]'
+  - '[@entity:KnowledgeCard]'
+  - '[@entity:PluginCronSchedule]'
+  - '[@entity:UserSkillRegistry]'
+  - '[@epic:EPIC-08]'
+  - '[@fr:FR-19]'
+  - '[@fr:FR-20]'
+  - '[@fr:FR-21]'
+  - '[@fr:FR-35]'
+  - '[@fr:FR-39]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: EPIC-09
+  title: Two-Store /rea DNA Forge & 5-Stage Rust DecisionCascadeClient
+  path: specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-09/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Completed maturity baseline epic (VS-04) covering FR-22, FR-23
+  applies_when: Inspecting completed baseline contracts provided by EPIC-09
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-09
+  - baseline
+  - completed
+  token_estimate: 556
+  defines_anchors: []
+  references_anchors:
+  - '[@epic:EPIC-08]'
+  - '[@entity:DecisionAuditLog]'
+  - '[@entity:DecisionEnginePref]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-09]'
+  - '[@fr:FR-22]'
+  - '[@fr:FR-23]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-08]'
+  - '[@entity:DecisionAuditLog]'
+  - '[@entity:DecisionEnginePref]'
+  - '[@epic:EPIC-09]'
+  - '[@fr:FR-22]'
+  - '[@fr:FR-23]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: EPIC-15
+  title: Creative Medium JIT Packs, GenUI Tournament Proof & Multi-Tool Export
+  path: specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-15/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Completed maturity baseline epic (VS-04) covering FR-40, FR-41, FR-42
+  applies_when: Inspecting completed baseline contracts provided by EPIC-15
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-15
+  - baseline
+  - completed
+  token_estimate: 597
+  defines_anchors:
+  - '[@epic:EPIC-15]'
+  references_anchors:
+  - '[@epic:EPIC-07]'
+  - '[@epic:EPIC-08]'
+  - '[@entity:CanvaImportJob]'
+  - '[@entity:ExportBundleRun]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@fr:FR-40]'
+  - '[@fr:FR-41]'
+  - '[@fr:FR-42]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-07]'
+  - '[@epic:EPIC-08]'
+  - '[@entity:CanvaImportJob]'
+  - '[@entity:ExportBundleRun]'
+  - '[@fr:FR-40]'
+  - '[@fr:FR-41]'
+  - '[@fr:FR-42]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: EPIC-16
+  title: Model-Agnostic Creative Plugins, Unified BYOS/Decision Setup & Active /learn
+  path: specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-16/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Completed maturity baseline epic (VS-04) covering FR-43, FR-44, FR-45,
+    FR-46
+  applies_when: Inspecting completed baseline contracts provided by EPIC-16
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-16
+  - baseline
+  - completed
+  token_estimate: 752
+  defines_anchors: []
+  references_anchors:
+  - '[@epic:EPIC-08]'
+  - '[@epic:EPIC-09]'
+  - '[@epic:EPIC-11]'
+  - '[@entity:HarnessPluginUsageEvent]'
+  - '[@entity:HarnessSessionDiagnostic]'
+  - '[@entity:CloudActivityRollup]'
+  - '[@entity:DecisionEnginePref]'
+  - '[@entity:ByosAccount]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-16]'
+  - '[@fr:FR-43]'
+  - '[@fr:FR-44]'
+  - '[@fr:FR-45]'
+  - '[@fr:FR-46]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-08]'
+  - '[@epic:EPIC-09]'
+  - '[@epic:EPIC-11]'
+  - '[@entity:HarnessPluginUsageEvent]'
+  - '[@entity:HarnessSessionDiagnostic]'
+  - '[@entity:CloudActivityRollup]'
+  - '[@entity:DecisionEnginePref]'
+  - '[@entity:ByosAccount]'
+  - '[@epic:EPIC-16]'
+  - '[@fr:FR-43]'
+  - '[@fr:FR-44]'
+  - '[@fr:FR-45]'
+  - '[@fr:FR-46]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: EPIC-17
+  title: Verb-First JIT Plugin Governance, Unified Edit Plane (Multi-FX) & Dynamic
+    QC
+  path: specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-17/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Completed maturity baseline epic (VS-04) covering FR-11, FR-49, FR-50,
+    FR-51
+  applies_when: Inspecting completed baseline contracts provided by EPIC-17
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-17
+  - baseline
+  - completed
+  token_estimate: 1151
+  defines_anchors: []
+  references_anchors:
+  - '[@epic:EPIC-08]'
+  - '[@epic:EPIC-16]'
+  - '[@entity:EffectivePluginState]'
+  - '[@entity:DeliverableCapsule]'
+  - '[@entity:DeliverableSpecDocument]'
+  - '[@entity:CompiledSpecConstraint]'
+  - '[@entity:DesignExceptionWaiver]'
+  - '[@entity:SceneChoreographyTimeline]'
+  - '[@entity:PrepLabAsset]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-17]'
+  - '[@fr:FR-11]'
+  - '[@fr:FR-49]'
+  - '[@fr:FR-50]'
+  - '[@fr:FR-51]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-08]'
+  - '[@epic:EPIC-16]'
+  - '[@entity:EffectivePluginState]'
+  - '[@entity:DeliverableCapsule]'
+  - '[@entity:DeliverableSpecDocument]'
+  - '[@entity:CompiledSpecConstraint]'
+  - '[@entity:DesignExceptionWaiver]'
+  - '[@entity:SceneChoreographyTimeline]'
+  - '[@entity:PrepLabAsset]'
+  - '[@epic:EPIC-17]'
+  - '[@fr:FR-11]'
+  - '[@fr:FR-49]'
+  - '[@fr:FR-50]'
+  - '[@fr:FR-51]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: EPIC-10
+  title: cowok Master Orchestrator, File Leases, Builder!=Scorer & CMP-07 Tournament
+  path: specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-10/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Completed maturity baseline epic (VS-05) covering FR-24, FR-25, FR-26,
+    FR-27, FR-39
+  applies_when: Inspecting completed baseline contracts provided by EPIC-10
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-10
+  - baseline
+  - completed
+  token_estimate: 630
+  defines_anchors: []
+  references_anchors:
+  - '[@epic:EPIC-08]'
+  - '[@epic:EPIC-09]'
+  - '[@entity:WorkerFileLease]'
+  - '[@entity:FleetJuryVerdict]'
+  - '[@entity:TournamentRun]'
+  - '[@entity:TournamentVariant]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-10]'
+  - '[@fr:FR-24]'
+  - '[@fr:FR-25]'
+  - '[@fr:FR-26]'
+  - '[@fr:FR-27]'
+  - '[@fr:FR-39]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-08]'
+  - '[@epic:EPIC-09]'
+  - '[@entity:WorkerFileLease]'
+  - '[@entity:FleetJuryVerdict]'
+  - '[@entity:TournamentRun]'
+  - '[@entity:TournamentVariant]'
+  - '[@epic:EPIC-10]'
+  - '[@fr:FR-24]'
+  - '[@fr:FR-25]'
+  - '[@fr:FR-26]'
+  - '[@fr:FR-27]'
+  - '[@fr:FR-39]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: EPIC-11
+  title: POSIX BYOS/BYOK Runner (0600 FD + -PGID) & Universal Open MCP Gateway
+  path: specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-11/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Completed maturity baseline epic (VS-05) covering FR-28, FR-29
+  applies_when: Inspecting completed baseline contracts provided by EPIC-11
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-11
+  - baseline
+  - completed
+  token_estimate: 568
+  defines_anchors: []
+  references_anchors:
+  - '[@epic:EPIC-10]'
+  - '[@entity:McpServer]'
+  - '[@entity:McpToolPolicy]'
+  - '[@entity:McpExternalActivityLog]'
+  - '[@entity:ByosAccount]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-11]'
+  - '[@fr:FR-28]'
+  - '[@fr:FR-29]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-10]'
+  - '[@entity:McpServer]'
+  - '[@entity:McpToolPolicy]'
+  - '[@entity:McpExternalActivityLog]'
+  - '[@entity:ByosAccount]'
+  - '[@epic:EPIC-11]'
+  - '[@fr:FR-28]'
+  - '[@fr:FR-29]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: EPIC-12
+  title: 4-Channel Packaging, Standalone /api/* Parity & OCI Distribution
+  path: specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-12/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Completed maturity baseline epic (VS-05) covering FR-30
+  applies_when: Inspecting completed baseline contracts provided by EPIC-12
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-12
+  - baseline
+  - completed
+  token_estimate: 523
+  defines_anchors: []
+  references_anchors:
+  - '[@epic:EPIC-07]'
+  - '[@epic:EPIC-11]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-12]'
+  - '[@fr:FR-30]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-07]'
+  - '[@epic:EPIC-11]'
+  - '[@epic:EPIC-12]'
+  - '[@fr:FR-30]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: EPIC-18
+  title: Multi-Model Session Continuity Spine, Hybrid KV-Cache & Dual-Tier Observability
+  path: specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-18/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Completed maturity baseline epic (VS-05) covering FR-47, FR-48
+  applies_when: Inspecting completed baseline contracts provided by EPIC-18
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-18
+  - baseline
+  - completed
+  token_estimate: 732
+  defines_anchors: []
+  references_anchors:
+  - '[@epic:EPIC-04]'
+  - '[@epic:EPIC-11]'
+  - '[@epic:EPIC-17]'
+  - '[@entity:SessionTurn]'
+  - '[@entity:SessionCompactionAnchor]'
+  - '[@entity:GeminiCacheHandle]'
+  - '[@entity:SessionProviderThread]'
+  - '[@entity:ProjectInputChunk]'
+  - '[@entity:OrchestratorWave]'
+  - '[@entity:HarnessSessionDiagnostic]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-18]'
+  - '[@fr:FR-47]'
+  - '[@fr:FR-48]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-04]'
+  - '[@epic:EPIC-11]'
+  - '[@epic:EPIC-17]'
+  - '[@entity:SessionTurn]'
+  - '[@entity:SessionCompactionAnchor]'
+  - '[@entity:GeminiCacheHandle]'
+  - '[@entity:SessionProviderThread]'
+  - '[@entity:ProjectInputChunk]'
+  - '[@entity:OrchestratorWave]'
+  - '[@entity:HarnessSessionDiagnostic]'
+  - '[@epic:EPIC-18]'
+  - '[@fr:FR-47]'
+  - '[@fr:FR-48]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: STORY-19.1
+  title: Safe Web Research Tool (cowok_web_research), SSRF/IDPI Guards & Opt-In Settings
+    Toggle
+  path: specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.1/story.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Expose DNS-pinned SSRF-safe public URL & GitHub API/README research tool
+    (cowok_web_research) with IDPI nonce framing, License/ToS firewall, and opt-in
+    Settings toggle across all providers.
+  applies_when: Implementing or reviewing STORY-19.1 (cowok_web_research)
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - story
+  - STORY-19.1
+  - EPIC-19
+  - mcp
+  - ssrf
+  - idpi
+  - web-research
+  token_estimate: 1883
+  defines_anchors:
+  - '[@story:STORY-19.1]'
+  references_anchors:
+  - '[@epic:EPIC-19]'
+  - '[@api:epic19-web-research]'
+  - '[@fr:FR-52]'
+  - '[@spoke:infra-and-ports]'
+  - '[@entity:McpToolPolicy]'
+  - '[@api:mcp-universal-gateway]'
+  links_to:
+  - '[@epic:EPIC-19]'
+  - '[@api:epic19-web-research]'
+  - '[@fr:FR-52]'
+  - '[@spoke:infra-and-ports]'
+  - '[@entity:McpToolPolicy]'
+  - '[@api:mcp-universal-gateway]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: STORY-19.2
+  title: Parallel Multi-Tool ReAct Loop, Dynamic Round Budget & JIT ask_user Permission
+    Cards
+  path: specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.2/story.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Upgrade bot_fleet ReAct loop to execute up to 4 concurrent read-only tool
+    calls per round, serialize mutating writes, use dynamic time-budget continuation,
+    and render inline JIT ask_user permission/clarification cards.
+  applies_when: Implementing or reviewing STORY-19.2 (parallel ReAct loop & ask_user
+    cards)
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - story
+  - STORY-19.2
+  - EPIC-19
+  - react-loop
+  - concurrency
+  - jit-permission
+  token_estimate: 1584
+  defines_anchors:
+  - '[@story:STORY-19.2]'
+  references_anchors:
+  - '[@epic:EPIC-19]'
+  - '[@api:epic19-permission-decision]'
+  - '[@pattern:jit-permission-card]'
+  - '[@fr:FR-53]'
+  - '[@entity:SessionTurn]'
+  links_to:
+  - '[@epic:EPIC-19]'
+  - '[@api:epic19-permission-decision]'
+  - '[@pattern:jit-permission-card]'
+  - '[@fr:FR-53]'
+  - '[@entity:SessionTurn]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: STORY-19.3
+  title: Project-Jailed cowok_workspace_files Tool & Real agy 1.6.1 provider_actual
+    Telemetry
+  path: specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.3/story.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Add strictly jailed read-only cowok_workspace_files (list/read/grep with
+    O_NOFOLLOW, secret denylist, IDPI framing) and wire real agy 1.6.1 stream-json
+    usage into provider_actual telemetry.
+  applies_when: Implementing or reviewing STORY-19.3 (cowok_workspace_files & agy
+    usage telemetry)
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - story
+  - STORY-19.3
+  - EPIC-19
+  - workspace-jail
+  - agy
+  - telemetry
+  token_estimate: 1359
+  defines_anchors:
+  - '[@story:STORY-19.3]'
+  references_anchors:
+  - '[@epic:EPIC-19]'
+  - '[@api:epic19-workspace-files]'
+  - '[@fr:FR-54]'
+  - '[@entity:McpToolPolicy]'
+  - '[@entity:HarnessSessionDiagnostic]'
+  links_to:
+  - '[@epic:EPIC-19]'
+  - '[@api:epic19-workspace-files]'
+  - '[@fr:FR-54]'
+  - '[@entity:McpToolPolicy]'
+  - '[@entity:HarnessSessionDiagnostic]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: STORY-19.4
+  title: Outbound External MCP Client & Headless Live Browser Visual Verification
+    Loop
+  path: specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.4/story.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Add opt-in outbound external MCP JSON-RPC client (stdio + SSRF-safe https)
+    under 4-Gate RBAC and headless live browser visual verification tool (cowok_visual_verify)
+    with graceful degradation.
+  applies_when: Implementing or reviewing STORY-19.4 (outbound MCP client & visual
+    verify)
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - story
+  - STORY-19.4
+  - EPIC-19
+  - mcp-client
+  - visual-verify
+  - chromium
+  token_estimate: 1648
+  defines_anchors:
+  - '[@story:STORY-19.4]'
+  references_anchors:
+  - '[@epic:EPIC-19]'
+  - '[@api:epic19-visual-verify]'
+  - '[@fr:FR-55]'
+  - '[@entity:McpToolPolicy]'
+  - '[@api:mcp-universal-gateway]'
+  links_to:
+  - '[@epic:EPIC-19]'
+  - '[@api:epic19-visual-verify]'
+  - '[@fr:FR-55]'
+  - '[@entity:McpToolPolicy]'
+  - '[@api:mcp-universal-gateway]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: STORY-19.5
+  title: OS/Container Ephemeral Sandbox Runtime for Agent Execution & /rea Tier R2/R3
+  path: specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.5/story.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Implement fail-closed ephemeral OS/container sandbox runner (macOS Seatbelt
+    sandbox-exec, Linux bwrap, OCI --network=none --read-only --cap-drop=ALL) for
+    agent execution and /rea Tier R2/R3.
+  applies_when: Implementing or reviewing STORY-19.5 (OS/container sandbox runtime)
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - story
+  - STORY-19.5
+  - EPIC-19
+  - sandbox
+  - seatbelt
+  - bwrap
+  - oci
+  - rea
+  token_estimate: 1304
+  defines_anchors:
+  - '[@story:STORY-19.5]'
+  references_anchors:
+  - '[@epic:EPIC-19]'
+  - '[@fr:FR-56]'
+  links_to:
+  - '[@epic:EPIC-19]'
+  - '[@fr:FR-56]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: EPIC-19
+  title: Agent Runtime Capabilities, Safe Web Research, JIT Permissions & Kernel-Isolated
+    Execution Sandbox
+  path: specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: 'Close post-Epic-18 runtime execution gaps: SSRF/IDPI-safe web research,
+    parallel multi-tool ReAct + JIT ask_user cards, jailed workspace file reads +
+    real agy 1.6.1 telemetry, outbound MCP + headless visual verify, and fail-closed
+    OS/container sandbox for /rea R2/R3'
+  applies_when: Working on EPIC-19 or child stories STORY-19.1 through STORY-19.5
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-19
+  - VS-05
+  - runtime
+  - mcp
+  - sandbox
+  - telemetry
+  token_estimate: 2096
+  defines_anchors:
+  - '[@epic:EPIC-19]'
+  references_anchors:
+  - '[@epic:EPIC-08]'
+  - '[@epic:EPIC-09]'
+  - '[@epic:EPIC-11]'
+  - '[@epic:EPIC-18]'
+  - '[@entity:McpToolPolicy]'
+  - '[@entity:HarnessSessionDiagnostic]'
+  - '[@entity:CasAttachment]'
+  - '[@api:epic19-web-research]'
+  - '[@api:epic19-permission-decision]'
+  - '[@api:epic19-workspace-files]'
+  - '[@api:epic19-visual-verify]'
+  - '[@pattern:jit-permission-card]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-18]'
+  - '[@epic:EPIC-09]'
+  - '[@epic:EPIC-08]'
+  - '[@epic:EPIC-11]'
+  - '[@entity:McpToolPolicy]'
+  - '[@entity:HarnessSessionDiagnostic]'
+  - '[@entity:CasAttachment]'
+  - '[@api:epic19-web-research]'
+  - '[@api:epic19-permission-decision]'
+  - '[@api:epic19-workspace-files]'
+  - '[@api:epic19-visual-verify]'
+  - '[@pattern:jit-permission-card]'
+  linked_from:
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.1/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.2/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.3/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.4/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.5/story.md
+  readme_status: USER_CONFIRMED
+- id: EPIC-13
+  title: Sealed Anti-Goodhart Benchmark Runner & 25-Case /simulate-user Suite
+  path: specs/epics/VS-06-release-certification/EPIC-13/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Completed maturity baseline epic (VS-06) covering FR-36, FR-39
+  applies_when: Inspecting completed baseline contracts provided by EPIC-13
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-13
+  - baseline
+  - completed
+  token_estimate: 463
+  defines_anchors:
+  - '[@epic:EPIC-13]'
+  references_anchors:
+  - '[@epic:EPIC-07]'
+  - '[@epic:EPIC-10]'
+  - '[@entity:EvalBenchmarkRun]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@fr:FR-36]'
+  - '[@fr:FR-39]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-07]'
+  - '[@epic:EPIC-10]'
+  - '[@entity:EvalBenchmarkRun]'
+  - '[@fr:FR-36]'
+  - '[@fr:FR-39]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: EPIC-14
+  title: Cloud Control Plane, Non-Tech Support Desk & SuperAdmin Portal
+  path: specs/epics/VS-07-cloud-control-plane-superadmin/EPIC-14/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Completed maturity baseline epic (VS-07) covering FR-37, FR-38
+  applies_when: Inspecting completed baseline contracts provided by EPIC-14
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-14
+  - baseline
+  - completed
+  token_estimate: 607
+  defines_anchors:
+  - '[@epic:EPIC-14]'
+  references_anchors:
+  - '[@epic:EPIC-11]'
+  - '[@epic:EPIC-12]'
+  - '[@entity:CloudSupportTicket]'
+  - '[@entity:CloudFeatureCluster]'
+  - '[@entity:CloudTelemetryEvent]'
+  - '[@entity:CloudReleaseRollout]'
+  - '[@entity:TelemetryOutbox]'
+  - '[@entity:LocalSupportTicket]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@fr:FR-37]'
+  - '[@fr:FR-38]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-11]'
+  - '[@epic:EPIC-12]'
+  - '[@entity:CloudSupportTicket]'
+  - '[@entity:CloudFeatureCluster]'
+  - '[@entity:CloudTelemetryEvent]'
+  - '[@entity:CloudReleaseRollout]'
+  - '[@entity:TelemetryOutbox]'
+  - '[@entity:LocalSupportTicket]'
+  - '[@fr:FR-37]'
+  - '[@fr:FR-38]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: spoke:epic-dependency-dag
+  title: epic-dependency-dag
+  path: specs/roadmap/epic-dependency-dag.yaml
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: 7 Value Streams, 19 Epics (EPIC-01..EPIC-18 completed baseline + EPIC-19
+    active draft), 100% FR-01..FR-56 coverage, zero DAG cycles
+  applies_when: Sequencing epics, checking Tarjan/Kahn acyclicity, running iwish impact,
+    or preparing EPIC-19 sprints
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - roadmap
+  - epic-dependency-dag
+  token_estimate: 4063
+  defines_anchors:
+  - '[@entity:ProjectSpec]'
+  - '[@entity:SpecRevision]'
+  - '[@epic:EPIC-01]'
+  - '[@entity:AppShellLock]'
+  - '[@entity:ComponentPattern]'
+  - '[@entity:ContextAssemblyTelemetry]'
+  - '[@entity:ConstraintProfile]'
+  - '[@entity:ConstraintRule]'
+  - '[@entity:GateReport]'
+  - '[@epic:EPIC-03]'
+  - '[@entity:CasAttachment]'
+  - '[@entity:CasBlob]'
+  - '[@entity:FlowGraph]'
+  - '[@entity:FlowTransition]'
+  - '[@epic:EPIC-04]'
+  - '[@entity:ChangeProposal]'
+  - '[@entity:GithubPullRequest]'
+  - '[@entity:SdiIntent]'
+  - '[@entity:Storyboard]'
+  - '[@entity:VersionSnapshot]'
+  - '[@entity:DashboardChartDraft]'
+  - '[@entity:DeckSlide]'
+  - '[@entity:WordingSlot]'
+  - '[@epic:EPIC-06]'
+  - '[@entity:ExportBundleRun]'
+  - '[@entity:QcGateRun]'
+  - '[@epic:EPIC-02]'
+  - '[@entity:KnowledgeCard]'
+  - '[@entity:PluginCronSchedule]'
+  - '[@entity:UserSkillRegistry]'
+  - '[@epic:EPIC-08]'
+  - '[@entity:DecisionAuditLog]'
+  - '[@entity:DecisionEnginePref]'
+  - '[@epic:EPIC-09]'
+  - '[@entity:FleetJuryVerdict]'
+  - '[@entity:TournamentRun]'
+  - '[@entity:TournamentVariant]'
+  - '[@entity:WorkerFileLease]'
+  - '[@epic:EPIC-10]'
+  - '[@entity:ByosAccount]'
+  - '[@entity:McpExternalActivityLog]'
+  - '[@entity:McpServer]'
+  - '[@epic:EPIC-07]'
+  - '[@epic:EPIC-11]'
+  - '[@entity:EvalBenchmarkRun]'
+  - '[@epic:EPIC-12]'
+  - '[@entity:CloudFeatureCluster]'
+  - '[@entity:CloudReleaseRollout]'
+  - '[@entity:CloudTelemetryEvent]'
+  - '[@entity:LocalSupportTicket]'
+  - '[@entity:TelemetryOutbox]'
+  - '[@entity:CanvaImportJob]'
+  - '[@entity:CloudActivityRollup]'
+  - '[@entity:HarnessPluginUsageEvent]'
+  - '[@epic:EPIC-16]'
+  - '[@entity:CompiledSpecConstraint]'
+  - '[@entity:DeliverableSpecDocument]'
+  - '[@entity:DesignExceptionWaiver]'
+  - '[@entity:PrepLabAsset]'
+  - '[@entity:SceneChoreographyTimeline]'
+  - '[@epic:EPIC-17]'
+  - '[@entity:GeminiCacheHandle]'
+  - '[@entity:OrchestratorWave]'
+  - '[@entity:ProjectInputChunk]'
+  - '[@entity:SessionCompactionAnchor]'
+  - '[@entity:SessionProviderThread]'
+  - '[@epic:EPIC-18]'
+  references_anchors:
+  - '[@entity:Project]'
+  - '[@entity:FlowNode]'
+  - '[@entity:PresentationDeck]'
+  - '[@entity:SkillPlugin]'
+  - '[@entity:McpToolPolicy]'
+  - '[@entity:CloudSupportTicket]'
+  - '[@entity:HarnessSessionDiagnostic]'
+  - '[@entity:DeliverableCapsule]'
+  - '[@entity:EffectivePluginState]'
+  - '[@entity:SessionTurn]'
+  links_to:
+  - '[@entity:Project]'
+  - '[@entity:FlowNode]'
+  - '[@entity:PresentationDeck]'
+  - '[@entity:SkillPlugin]'
+  - '[@entity:McpToolPolicy]'
+  - '[@entity:CloudSupportTicket]'
+  - '[@entity:HarnessSessionDiagnostic]'
+  - '[@entity:DeliverableCapsule]'
+  - '[@entity:EffectivePluginState]'
+  - '[@entity:SessionTurn]'
+  linked_from:
+  - specs/product/prd-and-functional-reqs.md
+  - specs/epics/VS-01-rust-core-harness/EPIC-01/epic.md
+  - specs/epics/VS-01-rust-core-harness/EPIC-02/epic.md
+  - specs/epics/VS-01-rust-core-harness/EPIC-03/epic.md
+  - specs/epics/VS-02-flow-first-workbench/EPIC-04/epic.md
+  - specs/epics/VS-02-flow-first-workbench/EPIC-05/epic.md
+  - specs/epics/VS-03-presentation-cms-studio/EPIC-06/epic.md
+  - specs/epics/VS-03-presentation-cms-studio/EPIC-07/epic.md
+  - specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-08/epic.md
+  - specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-09/epic.md
+  - specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-15/epic.md
+  - specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-16/epic.md
+  - specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-17/epic.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-10/epic.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-11/epic.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-12/epic.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-18/epic.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/epic.md
+  - specs/epics/VS-06-release-certification/EPIC-13/epic.md
+  - specs/epics/VS-07-cloud-control-plane-superadmin/EPIC-14/epic.md
+- id: spoke:legacy-spec-disposition
+  title: legacy-spec-disposition
+  path: specs/roadmap/legacy-spec-disposition.yaml
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: legacy-spec-disposition (specs/roadmap/legacy-spec-disposition.yaml)
+  applies_when: Working on roadmap or legacy-spec-disposition
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - roadmap
+  - legacy-spec-disposition
+  token_estimate: 831
+  defines_anchors: []
+  references_anchors: []
+  links_to: []
+  linked_from: []

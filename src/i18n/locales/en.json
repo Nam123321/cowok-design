@@ -282,7 +282,23 @@
     "mentionVaultBadge": "File",
     "fileMentionEmpty": "No project files yet",
     "dropAttachTrayHint": "Release to attach to chat",
-    "dropInsertInlineTagHint": "Release to insert compact tag at cursor"
+    "dropInsertInlineTagHint": "Release to insert compact tag at cursor",
+    "jitPermission": {
+      "approveOnce": "Approve Once",
+      "deny": "Deny",
+      "customAnswer": "Custom Answer",
+      "customPlaceholder": "Type your instruction...",
+      "submitCustom": "Send",
+      "revealParams": "Reveal",
+      "hideParams": "Hide",
+      "resolvedApproved": "Approved once",
+      "resolvedDenied": "Denied",
+      "resolvedCustom": "Answered",
+      "cancelledNotice": "Request cancelled",
+      "submitError": "Could not send your response. Please try again.",
+      "parallelRound": "parallel",
+      "roundSteps": "steps"
+    }
   },
   "canvas": {
     "userflowLens": "Userflow",
@@ -809,7 +825,29 @@
     "minutesDefaultSuffix": "min (Default)",
     "minutesUnit": "min",
     "spellCheckTitle": "Auto-correct & Spellcheck",
-    "spellCheckDesc": "Off by default to prevent browsers from rewriting technical terms or code names in chat."
+    "spellCheckDesc": "Off by default to prevent browsers from rewriting technical terms or code names in chat.",
+    "webResearch": {
+      "cardTitle": "Web Research & Search",
+      "cardSubtitle": "Control how Cowok fetches public docs and GitHub repos. Private networks and restricted ports are always blocked.",
+      "enabledTitle": "Enable Web Research",
+      "enabledDesc": "Allow fetching public HTTPS pages and GitHub repositories with SSRF, DNS-pinning, and license guards.",
+      "agySearchTitle": "Allow Agy Web Search",
+      "sessionOnlyBadge": "Session-only",
+      "agySearchDesc": "Grant scoped search_web access for the current session only. Never bypasses other tool permissions.",
+      "agyRequiresParent": "Turn on Web Research above to enable session-only web search.",
+      "guardSummary": "Always-on guards: HTTPS only, DNS pinning, Private/Local Network Blocked, Prohibited Port, and License/ToS Restricted."
+    },
+    "visualVerifyUnavailableTitle": "Live browser verification unavailable",
+    "visualVerifyUnavailableBody": "No local Chromium runtime was detected. Static QC audit ({{fallback}}) remains available without fabricating visual pass receipts.",
+    "externalMcpTitle": "External MCP Servers & Tool Policies",
+    "externalMcpDesc": "Remote servers require HTTPS with DNS-pinned SSRF guards. Mutating tools stay disabled unless explicitly opted in.",
+    "externalMcpEmpty": "No external MCP server bindings configured.",
+    "externalMcpHideBtn": "Hide",
+    "externalMcpRevealBtn": "Reveal",
+    "externalMcpEnabledLabel": "Enabled",
+    "externalMcpAllowMutatingLabel": "Allow mutating tools",
+    "externalMcpAllowMutatingWarning": "Warning: allows external writes or state changes. Keep off unless required.",
+    "mcpHttpsRequiredError": "Remote MCP servers must use https:// without embedded credentials."
   },
   "flow": {
     "dagCanvas": "DAG 2D Canvas",

@@ -198,6 +198,12 @@ function mockDaemonEndpoints() {
     backups: [],
     generatedAt: new Date().toISOString(),
   });
+  vi.spyOn(apiMcpGateway, "getVisualVerifyStatus").mockResolvedValue({
+    status: "VISUAL_RUNTIME_UNAVAILABLE",
+    runtimeAvailable: false,
+    fallbackTool: "cowok_qc_audit",
+    reasonCode: "VISUAL_RUNTIME_UNAVAILABLE",
+  });
 }
 
 describe("Story 16.6: Full-Viewport Settings Workspace, Interactive Footer & IA Cleanup", () => {
@@ -239,6 +245,8 @@ describe("Story 16.6: Full-Viewport Settings Workspace, Interactive Footer & IA 
         reduceMotion: true,
         hardwareAcceleration: true,
         spellCheckEnabled: false,
+        webResearchEnabled: true,
+        agyAllowWebSearch: false,
       },
       ...({ apiKey: "sk-secret-must-not-persist", oauthToken: "tok-secret" } as Record<string, unknown>),
     });

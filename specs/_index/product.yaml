@@ -1,0 +1,294 @@
+schema_version: '2.0'
+domain: product
+entries:
+- id: PROJECT_CONSTITUTION
+  title: AGENTS.md — cowok-design Agent Operating Constitution
+  path: specs/PROJECT_CONSTITUTION.md
+  hub: PRODUCT.md
+  status: ACTIVE
+  task_status: completed
+  summary: AGENTS.md — cowok-design Agent Operating Constitution (specs/PROJECT_CONSTITUTION.md)
+  applies_when: Working on product or PROJECT_CONSTITUTION
+  apply_to_globs:
+  - src/features/**
+  - specs/product/**
+  tags:
+  - product
+  - PROJECT_CONSTITUTION
+  token_estimate: 1676
+  defines_anchors: []
+  references_anchors: []
+  links_to: []
+  linked_from: []
+- id: spoke:project-overview
+  title: cowok-design — Executive Project Overview & Living Architecture Narrative
+  path: specs/PROJECT_OVERVIEW.md
+  hub: PRODUCT.md
+  status: ACTIVE
+  task_status: completed
+  summary: Executive cross-hub overview covering positioning, 5 Constitutional Laws,
+    12-crate Rust + React 19 topology, data/AI/security contracts, and EPIC-01..EPIC-19
+    roadmap
+  applies_when: Onboarding to cowok-design, compiling viz-spec workbenches, or reviewing
+    end-to-end SSOT alignment
+  apply_to_globs:
+  - src/features/**
+  - specs/product/**
+  tags:
+  - overview
+  - positioning
+  - architecture
+  - security
+  - roadmap
+  token_estimate: 1017
+  defines_anchors:
+  - '[@spoke:project-overview]'
+  references_anchors:
+  - '[@hub:PRODUCT]'
+  - '[@hub:ARCHITECTURE]'
+  - '[@hub:DESIGN]'
+  - '[@hub:DATA]'
+  - '[@hub:AI]'
+  - '[@hub:SECURITY]'
+  - '[@hub:QUALITY]'
+  - '[@hub:ROADMAP]'
+  links_to:
+  - '[@hub:PRODUCT]'
+  - '[@hub:ARCHITECTURE]'
+  - '[@hub:DESIGN]'
+  - '[@hub:DATA]'
+  - '[@hub:AI]'
+  - '[@hub:SECURITY]'
+  - '[@hub:QUALITY]'
+  - '[@hub:ROADMAP]'
+  linked_from: []
+- id: spoke:feature-hierarchy-dag
+  title: Multi-Portal Value Stream & Feature Hierarchy DAG
+  path: specs/product/feature-hierarchy-dag.md
+  hub: PRODUCT.md
+  status: ACTIVE
+  task_status: completed
+  summary: Maps all 7 Value Streams (VS-01..VS-07) and 19 Epics across app and superadmin
+    portals
+  applies_when: Navigating feature ownership, portal boundaries, or Value Stream scopes
+  apply_to_globs:
+  - src/features/**
+  - specs/product/**
+  tags:
+  - value-streams
+  - feature-hierarchy
+  - portals
+  - dag
+  token_estimate: 534
+  defines_anchors:
+  - '[@spoke:feature-hierarchy-dag]'
+  references_anchors:
+  - '[@hub:PRODUCT]'
+  - '[@hub:ROADMAP]'
+  links_to:
+  - '[@hub:PRODUCT]'
+  - '[@hub:ROADMAP]'
+  linked_from: []
+- id: spoke:personas
+  title: personas
+  path: specs/product/personas.yaml
+  hub: PRODUCT.md
+  status: ACTIVE
+  task_status: completed
+  summary: Primary human and AI-agent personas served by cowok-design across app and
+    superadmin portals
+  applies_when: Authoring user journeys, UX flows, Story acceptance criteria, or simulate-user
+    evaluations
+  apply_to_globs:
+  - src/features/**
+  - specs/product/**
+  tags:
+  - product
+  - personas
+  token_estimate: 851
+  defines_anchors:
+  - '[@persona:founder-nontech]'
+  - '[@persona:pm-designer-marketer]'
+  - '[@persona:vibe-coder-engineer]'
+  - '[@persona:external-ai-agent]'
+  - '[@persona:superadmin-ops]'
+  references_anchors: []
+  links_to: []
+  linked_from:
+  - specs/product/user-journeys.md
+- id: spoke:prd-and-functional-reqs
+  title: Canonical Functional Requirements Catalog (FR-01..FR-56)
+  path: specs/product/prd-and-functional-reqs.md
+  hub: PRODUCT.md
+  status: ACTIVE
+  task_status: completed
+  summary: Complete atomic FR catalog preserving legacy FR-01..FR-51, backfilling
+    Epic-18 FR-47..FR-48, and adding active Epic-19 FR-52..FR-56
+  applies_when: Tracing Epics/Stories to functional requirements, checking FR coverage,
+    or verifying zero orphan FRs
+  apply_to_globs:
+  - src/features/**
+  - specs/product/**
+  tags:
+  - prd
+  - fr-catalog
+  - traceability
+  - requirements
+  token_estimate: 2931
+  defines_anchors:
+  - '[@spoke:prd-and-functional-reqs]'
+  - '[@fr:FR-01]'
+  - '[@fr:FR-02]'
+  - '[@fr:FR-03]'
+  - '[@fr:FR-04]'
+  - '[@fr:FR-05]'
+  - '[@fr:FR-06]'
+  - '[@fr:FR-07]'
+  - '[@fr:FR-08]'
+  - '[@fr:FR-09]'
+  - '[@fr:FR-10]'
+  - '[@fr:FR-11]'
+  - '[@fr:FR-12]'
+  - '[@fr:FR-13]'
+  - '[@fr:FR-14]'
+  - '[@fr:FR-15]'
+  - '[@fr:FR-16]'
+  - '[@fr:FR-17]'
+  - '[@fr:FR-18]'
+  - '[@fr:FR-19]'
+  - '[@fr:FR-20]'
+  - '[@fr:FR-21]'
+  - '[@fr:FR-22]'
+  - '[@fr:FR-23]'
+  - '[@fr:FR-24]'
+  - '[@fr:FR-25]'
+  - '[@fr:FR-26]'
+  - '[@fr:FR-27]'
+  - '[@fr:FR-28]'
+  - '[@fr:FR-29]'
+  - '[@fr:FR-30]'
+  - '[@fr:FR-31]'
+  - '[@fr:FR-32]'
+  - '[@fr:FR-33]'
+  - '[@fr:FR-34]'
+  - '[@fr:FR-35]'
+  - '[@fr:FR-36]'
+  - '[@fr:FR-37]'
+  - '[@fr:FR-38]'
+  - '[@fr:FR-39]'
+  - '[@fr:FR-40]'
+  - '[@fr:FR-41]'
+  - '[@fr:FR-42]'
+  - '[@fr:FR-43]'
+  - '[@fr:FR-44]'
+  - '[@fr:FR-45]'
+  - '[@fr:FR-46]'
+  - '[@fr:FR-47]'
+  - '[@fr:FR-48]'
+  - '[@fr:FR-49]'
+  - '[@fr:FR-50]'
+  - '[@fr:FR-51]'
+  - '[@fr:FR-52]'
+  - '[@fr:FR-53]'
+  - '[@fr:FR-54]'
+  - '[@fr:FR-55]'
+  - '[@fr:FR-56]'
+  references_anchors:
+  - '[@hub:PRODUCT]'
+  - '[@hub:ROADMAP]'
+  - '[@spoke:epic-dependency-dag]'
+  links_to:
+  - '[@hub:PRODUCT]'
+  - '[@hub:ROADMAP]'
+  - '[@spoke:epic-dependency-dag]'
+  linked_from:
+  - specs/epics/VS-01-rust-core-harness/EPIC-01/epic.md
+  - specs/epics/VS-01-rust-core-harness/EPIC-02/epic.md
+  - specs/epics/VS-01-rust-core-harness/EPIC-03/epic.md
+  - specs/epics/VS-02-flow-first-workbench/EPIC-04/epic.md
+  - specs/epics/VS-02-flow-first-workbench/EPIC-05/epic.md
+  - specs/epics/VS-03-presentation-cms-studio/EPIC-06/epic.md
+  - specs/epics/VS-03-presentation-cms-studio/EPIC-07/epic.md
+  - specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-08/epic.md
+  - specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-09/epic.md
+  - specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-15/epic.md
+  - specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-16/epic.md
+  - specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-17/epic.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-10/epic.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-11/epic.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-12/epic.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-18/epic.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.1/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.2/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.3/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.4/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.5/story.md
+  - specs/epics/VS-06-release-certification/EPIC-13/epic.md
+  - specs/epics/VS-07-cloud-control-plane-superadmin/EPIC-14/epic.md
+- id: spoke:strategy-and-discovery
+  title: Product Strategy, 7 Pillars, Solution Packs GP-1..GP-6 & Anti-Goals
+  path: specs/product/strategy-and-discovery.md
+  hub: PRODUCT.md
+  status: ACTIVE
+  task_status: completed
+  summary: Strategic positioning, 6 packaged solution bundles (GP-1..GP-6), M1..M5
+    rubric milestones, and explicit product anti-goals
+  applies_when: Evaluating product scope, prioritization, anti-goals, or Epic-19 strategic
+    fit
+  apply_to_globs:
+  - src/features/**
+  - specs/product/**
+  tags:
+  - strategy
+  - positioning
+  - solution-packs
+  - anti-goals
+  token_estimate: 856
+  defines_anchors:
+  - '[@spoke:strategy-and-discovery]'
+  references_anchors:
+  - '[@hub:PRODUCT]'
+  - '[@hub:ROADMAP]'
+  links_to:
+  - '[@hub:PRODUCT]'
+  - '[@hub:ROADMAP]'
+  linked_from: []
+- id: spoke:user-journeys
+  title: Core User Journeys & 5-Phase Cognitive Progressive UX
+  path: specs/product/user-journeys.md
+  hub: PRODUCT.md
+  status: ACTIVE
+  task_status: completed
+  summary: End-to-end journeys for app workbench (5 adaptive entry modes, Dual-Pane
+    CMS, OPC Fleet, Epic-19 runtime flows) and superadmin portal
+  applies_when: Designing flows, running simulate-user, or planning UI stories
+  apply_to_globs:
+  - src/features/**
+  - specs/product/**
+  tags:
+  - journeys
+  - ux
+  - flows
+  - cognitive-progression
+  token_estimate: 735
+  defines_anchors:
+  - '[@spoke:user-journeys]'
+  references_anchors:
+  - '[@hub:PRODUCT]'
+  - '[@spoke:personas]'
+  - '[@hub:DESIGN]'
+  - '[@persona:founder-nontech]'
+  - '[@persona:pm-designer-marketer]'
+  - '[@persona:vibe-coder-engineer]'
+  - '[@persona:external-ai-agent]'
+  - '[@persona:superadmin-ops]'
+  links_to:
+  - '[@hub:PRODUCT]'
+  - '[@spoke:personas]'
+  - '[@hub:DESIGN]'
+  - '[@persona:founder-nontech]'
+  - '[@persona:pm-designer-marketer]'
+  - '[@persona:vibe-coder-engineer]'
+  - '[@persona:external-ai-agent]'
+  - '[@persona:superadmin-ops]'
+  linked_from: []
